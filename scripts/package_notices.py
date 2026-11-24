@@ -13,6 +13,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -21,6 +22,7 @@ import tempfile
 import tomllib
 import zipfile
 from pathlib import Path, PurePosixPath
+from urllib.parse import quote, urljoin, urlsplit
 
 NOTICE = re.compile(r"^(?:LICEN[CS]E|COPYRIGHT|NOTICE|COPYING|UNLICENSE)(?:$|[._-])", re.I)
 LEGAL = "THIRD-PARTY-LICENSES"
@@ -147,6 +149,122 @@ def local_licenses(folder):
     return found
 
 
+
+RUNTIME_NOTICES = "lib/licenses/INDEX.json"
+SHARED_LIBRARY = re.compile(r"lib/[^/]+\.so(?:\.[^/]+)?$")
+DEB_PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]*$")
+
+
+def debian_owner(path):
+    # Merged-/usr installations may record the same library as /lib or /usr/lib.
+    names = [str(path)]
+    if path.is_relative_to('/usr/lib') or path.is_relative_to('/usr/lib64'):
+        names.append('/' + path.relative_to('/usr').as_posix())
+    for name in names:
+        found = subprocess.run(['dpkg-query', '-S', name], capture_output=True, text=True)
+        owners = [line.rsplit(': ', 1)[0] for line in found.stdout.splitlines()
+                  if line.endswith(': ' + name)]
+        if found.returncode == 0 and len(owners) == 1:
+            return owners[0]
+    raise ValueError(f'cannot identify the installed Debian package for {path}')
+
+
+def debian_package(owner):
+    fields = ['Package', 'Version', 'Architecture', 'source:Package', 'source:Version']
+    query = '\t'.join('${' + field + '}' for field in fields)
+    binary, version, arch, source, revision = subprocess.check_output(
+        ['dpkg-query', '-W', '-f=' + query, owner], text=True).split('\t')
+    package = dict(binary_package=binary, binary_version=version, architecture=arch,
+                   source_package=source, source_version=revision)
+    # The installed version may have rotated out of the local APT package index.
+    # --print-uris only consults configured indices. It also works for apt.llvm.org.
+    query = subprocess.run(['apt-get', '--print-uris', 'download', f'{binary}:{arch}={version}'],
+                           capture_output=True, text=True)
+    for line in query.stdout.splitlines():
+        if query.returncode == 0 and line.startswith("'"):
+            uri = shlex.split(line)[0]
+            parts = urlsplit(uri)
+            if parts.scheme in ('https', 'http') and not (parts.username or parts.query):
+                package['deb_url'] = uri
+                break
+    return package
+
+
+def stage_runtime_notices(root, donors, share):
+    """Install exact source identities and notices beside their native runtime libraries."""
+    libraries = {'lib/' + p.name for p in (root/'lib').iterdir() if SHARED_LIBRARY.fullmatch('lib/' + p.name)}
+    check(libraries and donors.keys() == libraries, 'missing or extra library notice provenance')
+    dest = (root/RUNTIME_NOTICES).parent
+    dest.mkdir()
+    index = {'format': 1, 'libraries': {}, 'packages': {}, 'notice_files_sha256': {}}
+    for name, record in sorted(donors.items()):
+        pkg = {f: record[f] for f in ('binary_package', 'binary_version', 'architecture', 'source_package', 'source_version')}
+        binary = pkg['binary_package']
+        check(DEB_PACKAGE.fullmatch(binary) and DEB_PACKAGE.fullmatch(pkg['source_package'])
+              and all(pkg.values()), 'invalid Debian runtime source identity for ' + name)
+        check(HEX.fullmatch(record['source_sha256']), 'invalid original ELF digest for ' + name)
+        if 'deb_url' in record:
+            pkg['deb_url'] = record['deb_url']
+            dsc = pkg['source_package'] + '_' + pkg['source_version'].split(':')[-1] + '.dsc'
+            pkg['source_pool_candidate'] = urljoin(record['deb_url'], quote(dsc, safe='+~'))
+        if 'deb_sha256' in record:
+            check(HEX.fullmatch(record['deb_sha256']), 'invalid DEB digest for ' + name)
+            pkg['deb_sha256'] = record['deb_sha256']
+        pkg['source_selector'] = pkg['source_package'] + '=' + pkg['source_version']
+        index['libraries'][name] = dict(binary_package=binary, source_sha256=record['source_sha256'],
+                                         installed_sha256=digest(root/name))
+        if binary in index['packages']:
+            check(index['packages'][binary] == pkg, 'inconsistent package versions for ' + binary)
+            continue
+        index['packages'][binary] = pkg
+        copyright_file = share/'doc'/binary/'copyright'
+        texts = {binary+'/copyright': copyright_file}
+        for ref in re.findall(rb'/usr/share/common-licenses/([A-Za-z0-9][A-Za-z0-9_.+-]*)', copyright_file.read_bytes()):
+            label = ref.decode('ascii').rstrip('.')
+            texts['common-licenses/'+label] = share/'common-licenses'/label
+        for rel, original in sorted(texts.items()):
+            if rel in index['notice_files_sha256']:
+                continue
+            target = dest/rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(original, target)
+            target.chmod(0o644)
+            index['notice_files_sha256'][rel] = digest(target)
+    (root/RUNTIME_NOTICES).write_text(json.dumps(index, sort_keys=True, indent=2) + '\n')
+    return index
+
+
+def stage_debian_runtime_notices(root, source_map):
+    donors, packages = {}, {}
+    for name, origin in json.loads(source_map.read_text()).items():
+        path = Path(origin['path']).resolve(strict=True)
+        check(digest(path) == origin['sha256'], 'original ELF changed while bundling: ' + name)
+        owner = debian_owner(path)
+        if owner not in packages:
+            packages[owner] = debian_package(owner)
+        donors[name] = dict(packages[owner], source_sha256=origin['sha256'])
+    return stage_runtime_notices(root, donors, Path('/usr/share'))
+
+
+def runtime_notice_index(root, meta):
+    files = {entry['name']: entry['sha256'] for entry in meta.get('artifacts', [])}
+    libraries = {name for name in files if SHARED_LIBRARY.fullmatch(name)}
+    if RUNTIME_NOTICES not in files:
+        check(all(name.startswith('lib/libLLVM') for name in libraries),
+              'expanded LLVM runtime requires manifested Linux library notices and provenance')
+        return None  # Older packages bundled LLVM alone.
+    index = json.loads((root/RUNTIME_NOTICES).read_bytes())
+    check(index['format'] == 1 and index['libraries'].keys() == libraries,
+          'runtime notice index differs from the packaged libraries')
+    for name, record in index['libraries'].items():
+        check(record['installed_sha256'] == files[name] and HEX.fullmatch(record['source_sha256'])
+              and record['binary_package'] in index['packages'], 'runtime library differs from its provenance: ' + name)
+    for binary in index['packages']:
+        check(binary+'/copyright' in index['notice_files_sha256'], 'missing copyright for ' + binary)
+    for name, expected in index['notice_files_sha256'].items():
+        check(files.get('lib/licenses/'+str(path_name(name))) == expected, 'unmanifested runtime notice: ' + name)
+    return {'file': RUNTIME_NOTICES, 'sha256': files[RUNTIME_NOTICES]}
+
 def add_notices(root, meta, windows, opt):
     commit = meta["source_commit"]
     check(not (root / "LICENSE").exists() and not (root / LEGAL).exists(),
@@ -230,6 +348,9 @@ def add_notices(root, meta, windows, opt):
             exact_version=exact)
     llvm_libs = [a["name"] for a in meta.get("artifacts", [])
                  if re.search(r"/libLLVM[^/]*\.so(?:\.|$)", a["name"])]
+    runtime = runtime_notice_index(root, meta)
+    if runtime:
+        index['installed_linux_runtime_notices'] = runtime
     if llvm_libs:
         check(opt.llvm_notices and opt.llvm_version, "bundled libLLVM requires --llvm-notices and --llvm-version")
         for lib in llvm_libs:

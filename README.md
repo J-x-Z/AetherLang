@@ -19,9 +19,12 @@ sh install.sh --package . --prefix "$HOME/.aetherlang" --manifest-sha256 "$MANIF
 Set `MANIFEST_SHA256` to the digest listed for that platform in the release
 notes. Building programs requires Clang. The macOS Rust seed also requires
 LLVM 21.1. The packaged Aether-written compiler and JXZ target macOS 27.0
-or newer. The x86-64 and ARM64 GNU/Linux archives include the LLVM shared library
-used by the Rust seed. The release notes list the glibc requirements and other
-shared-library dependencies for each archive. Windows ships
+or newer. The original 0.2.0 GNU/Linux archives include libLLVM and need
+Ubuntu-compatible libraries such as `libedit.so.2` and `libxml2.so.2` for
+the Rust LLVM seed. New builds using `--bundle-linux-llvm` package LLVM's
+direct and transitive libraries, including ICU, in a private `lib/` directory.
+They still use the host ELF loader, glibc and GCC runtimes. Check the release
+notes for the tested baseline of the archive you downloaded. Windows ships
 the self-hosted compiler and JXZ. Extract the ZIP and run the PowerShell
 validation command in the installation section below.
 
@@ -61,9 +64,9 @@ textual IR emitted by that seed. The stable packages use LLVM 21.
 
 The toolchain includes an `aether-mcp --root PROJECT` stdio server for project checks,
 definitions, references and paged symbol search. It accepts both Script and
-Core and uses JXZ to resolve project dependencies. If a rolling Linux
-distribution lacks the shared libraries required by the packaged Rust seed,
-select the self-hosted tools. This configuration passed on Arch Linux ARM:
+Core and uses JXZ to resolve project dependencies. With the original Linux
+0.2.0 archive on a distribution missing the Rust seed's dependencies, select
+the self-hosted tools. This configuration passed on Arch Linux ARM:
 
 ```sh
 bin="$HOME/.aetherlang/bin"
@@ -139,8 +142,10 @@ sh install.sh --package "$build/local-release" --prefix "$HOME/.aetherlang" --ma
 
 Set `MANIFEST_SHA256` to the hash printed by the package command. A POSIX release
 contains `aethc` (Rust seed), `aethc-native` (Aether), their JXZ executables and
-the standard library. On Linux, `--bundle-linux-llvm` includes the seed's LLVM
-library. The installer verifies file checksums and switches versions atomically.
+the standard library. On GNU/Linux, install `patchelf` on the build host to use
+`--bundle-linux-llvm`. The release workflow loads the dependencies after moving
+the installation and checks which files the loader actually selected. The
+installer verifies file checksums and switches versions atomically.
 Use the archive matching your operating system and CPU architecture.
 The Windows x86-64 bundle runs on Windows 11 with llvm-mingw UCRT Clang.
 Its PowerShell entry verifies the files, compiles another generation of the

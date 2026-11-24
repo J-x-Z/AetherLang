@@ -8,6 +8,8 @@ import platform
 import re
 import subprocess
 
+from linux_runtime import is_system_library
+
 
 def output(*args):
     env = {k: v for k, v in os.environ.items() if not k.startswith('LD_')}
@@ -62,6 +64,34 @@ def inspect(path, root, machine):
                 runpath=re.findall(r'\((?:RUNPATH|RPATH)\).*?\[(.+?)\]', dynamic))
 
 
+def check_runtime(files):
+    seed = files['aethc']
+    llvm, = [name for name in seed['needed'] if name.startswith('libLLVM')]
+    if seed['runpath'] != ['$ORIGIN/lib']:
+        raise ValueError('aethc must use only its package-relative lib directory')
+    wanted = {name for name in seed['resolved'] if not is_system_library(name)}
+    shipped = {path for path in files if path.startswith('lib/')}
+    if shipped != {'lib/' + name for name in wanted} or llvm not in wanted:
+        raise ValueError(f'packaged libraries differ from the LLVM seed dependency tree: {shipped}, {wanted}')
+    # A missing transitive dependency can still load from /usr/lib on the
+    # Ubuntu builder. Check actual paths after relocation, including each DSO
+    # loaded independently, so a matching system SONAME cannot hide the defect.
+    for path in ['aethc', *sorted(shipped)]:
+        elf = files[path]
+        if path != 'aethc':
+            if elf['soname'] != [path.removeprefix('lib/')]:
+                raise ValueError(f'{path}: bundled filename and DT_SONAME disagree')
+            if elf['runpath'] not in ([], ['$ORIGIN']):
+                raise ValueError(f'{path}: unexpected search path {elf["runpath"]}')
+        for name, resolved in elf['resolved'].items():
+            if is_system_library(name):
+                if resolved.startswith('$PACKAGE/'):
+                    raise ValueError(f'{path}: host runtime {name} was bundled')
+            elif resolved != '$PACKAGE/lib/' + name:
+                raise ValueError(f'{path}: {name} resolved outside the package: {resolved}')
+    return llvm
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--package', type=Path, required=True)
@@ -79,12 +109,7 @@ def main():
         with path.open('rb') as stream:
             if stream.read(4) == b'\x7fELF':
                 files[item['name']] = inspect(path, root, machine)
-    seed = files['aethc']
-    llvm, = [name for name in seed['needed'] if name.startswith('libLLVM')]
-    library = 'lib/' + llvm
-    if (seed['resolved'][llvm] != '$PACKAGE/' + library or files[library]['soname'] != [llvm]
-            or '$ORIGIN/lib' not in ':'.join(seed['runpath']).split(':')):
-        raise ValueError('the seed must resolve the matching LLVM SONAME inside the relocated package')
+    llvm = check_runtime(files)
     versions = {s for binary in files.values() for tags in binary['version_needs'].values() for s in tags}
     # These are minimum *symbol versions* in the shipped ELF files. Separate
     # SONAMEs and named capabilities (e.g. GLIBC_ABI_DT_RELR) matter too.

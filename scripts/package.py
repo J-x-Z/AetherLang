@@ -6,22 +6,26 @@ import json
 import os
 from pathlib import Path
 import platform
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
 from build_selfhost import build as build_selfhost
+from linux_runtime import bundle_linux_llvm
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--output', type=Path, required=True, help='new local release directory')
 p.add_argument('--work-dir', type=Path, required=True, help='persistent bootstrap evidence')
 p.add_argument('--bundle-linux-llvm', action='store_true',
-               help='include the Linux compiler LLVM shared library and verify its relative RUNPATH')
+               help='include the Linux seed’s LLVM runtime dependencies with private relative search paths')
+p.add_argument('--debian-runtime-notices', action='store_true',
+               help='stage Debian package notices for the bundled Linux runtime')
 args = p.parse_args()
 if args.bundle_linux_llvm and sys.platform != 'linux':
     p.error('--bundle-linux-llvm requires a native Linux host')
+if args.debian_runtime_notices and not args.bundle_linux_llvm:
+    p.error('--debian-runtime-notices requires --bundle-linux-llvm')
 root = Path(__file__).resolve().parents[1]
 work, out = args.work_dir.resolve(), args.output.resolve()
 out.parent.mkdir(parents=True, exist_ok=True)
@@ -41,23 +45,6 @@ def digest(path):
         for chunk in iter(lambda: stream.read(1024 * 1024), b''):
             sha.update(chunk)
     return sha.hexdigest()
-
-def bundle_linux_llvm(seed):
-    # Use the actual SONAME selected by the linker, including distro suffixes.
-    deps = output('ldd', seed)
-    matches = re.findall(r'^\s*(libLLVM[^/\s]*\.so[^/\s]*) => (/.+?) \(0x[0-9a-f]+\)$', deps, re.M)
-    if len(matches) != 1:
-        sys.exit(f'expected one resolved LLVM shared library for {seed}:\n{deps}')
-    name, source = matches[0]
-    library = seed.parent / 'lib' / name
-    library.parent.mkdir()
-    shutil.copy2(source, library)
-    clean_env = {k: v for k, v in os.environ.items() if k != 'LD_LIBRARY_PATH'}
-    relocated = subprocess.check_output(['ldd', seed], env=clean_env, text=True)
-    if f'{name} => {library} (' not in relocated or 'not found' in relocated:
-        sys.exit(f'packaged compiler dependencies could not be resolved locally:\n{relocated}')
-    command(seed, '--version', env=clean_env)
-    return relocated.replace(str(seed.parent), '$PACKAGE').splitlines()
 
 def source_commit():
     changes = output('git', 'status', '--porcelain', '--', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml',
@@ -99,7 +86,12 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
         seed = stage / ('aethc' if backend == 'llvm' else 'aethc-c')
         shutil.copy2(target/'release/aethc', seed)
         if backend == 'llvm' and args.bundle_linux_llvm:
-            relocated_deps = bundle_linux_llvm(seed)
+            relocated_deps, sources = bundle_linux_llvm(seed)
+            provenance = work/'linux-runtime-sources.json'
+            provenance.write_text(json.dumps(sources, indent=2)+'\n')
+            if args.debian_runtime_notices:
+                from package_notices import stage_debian_runtime_notices
+                stage_debian_runtime_notices(stage, provenance)
         jxz = stage / ('jxz' if backend == 'llvm' else 'jxz-c')
         command('sh', 'jxz/build.sh', jxz, env={**env, 'AETHC': str(seed), 'AETHER_BACKEND': backend})
         command(jxz, '--version')

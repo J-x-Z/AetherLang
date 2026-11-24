@@ -22,7 +22,9 @@ mkdir -p "$proof" "$work/extracted"
 export TMPDIR="$work/tmp"
 mkdir "$TMPDIR"
 unset LD_LIBRARY_PATH AETHER_PATH AETHC
-python3 scripts/package.py --bundle-linux-llvm --work-dir "$work/bootstrap" --output "$work/$package"
+python3 -B tests/linux_runtime_bundle.py
+python3 -B tests/linux_runtime_notices.py
+python3 scripts/package.py --bundle-linux-llvm --debian-runtime-notices --work-dir "$work/bootstrap" --output "$work/$package"
 cargo vendor --locked --versioned-dirs "$work/vendor" > "$work/vendor-config.toml"
 python3 scripts/package_notices.py --package "$work/$package" --output "$archive" \
     --vendor "$work/vendor" --rust-docs "$(rustc --print sysroot)/share/doc/rust" \
@@ -40,8 +42,11 @@ bin="$work/relocated install/bin"
 python3 scripts/linux_abi.py --package "$bin" --output "$proof/elf-abi.json"
 python3 tests/mcp_protocol.py > "$proof/mcp-protocol.log" 2>&1
 for compiler in aethc aethc-native; do
-    case "$compiler" in aethc) driver=jxz ;; *) driver=jxz-native ;; esac
-    python3 tests/mcp_queries.py --compiler "$bin/$compiler" --jxz "$bin/$driver" \
+    case "$compiler" in
+        aethc) driver=jxz; set -- ;;
+        aethc-native) driver=jxz-native; set -- --compiler "$bin/$compiler" --jxz "$bin/$driver" ;;
+    esac
+    python3 tests/mcp_queries.py "$@" \
         --server "$bin/aether-mcp" --work-dir "$work/mcp-$compiler" > "$proof/mcp-$compiler.log" 2>&1
     python3 jxz/tests/integration.py --jxz "$bin/$driver" --aethc "$bin/$compiler" \
         --backend llvm --work-dir "$work/jxz-$compiler" > "$proof/jxz-$compiler.log" 2>&1
