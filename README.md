@@ -7,9 +7,14 @@ multi-package projects, runs programs and discovers tests.
 
 ## Install a release
 
-Download the archive for your platform and its checksums from
-[GitHub Releases](https://github.com/J-x-Z/AetherLang/releases). On macOS and Linux,
-extract the archive, enter the directory containing `manifest.json` and run:
+For GNU/Linux 0.2.0, download the r2 archive for your architecture.
+[x86-64](https://github.com/J-x-Z/AetherLang/releases/download/v0.2.0/aetherlang-v0.2.0-linux-x86_64-r2.tgz) · [ARM64](https://github.com/J-x-Z/AetherLang/releases/download/v0.2.0/aetherlang-v0.2.0-linux-aarch64-r2.tgz)
+
+The release page includes checksums, manifest digests and packages for macOS
+and Windows. [GitHub Releases](https://github.com/J-x-Z/AetherLang/releases/tag/v0.2.0)
+
+On macOS and Linux, extract the archive and run the installer from the directory
+containing `manifest.json`.
 
 ```sh
 sh install.sh --package . --prefix "$HOME/.aetherlang" --manifest-sha256 "$MANIFEST_SHA256"
@@ -19,12 +24,12 @@ sh install.sh --package . --prefix "$HOME/.aetherlang" --manifest-sha256 "$MANIF
 Set `MANIFEST_SHA256` to the digest listed for that platform in the release
 notes. Building programs requires Clang. The macOS Rust seed also requires
 LLVM 21.1. The packaged Aether-written compiler and JXZ target macOS 27.0
-or newer. The original 0.2.0 GNU/Linux archives include libLLVM and need
-Ubuntu-compatible libraries such as `libedit.so.2` and `libxml2.so.2` for
-the Rust LLVM seed. New builds using `--bundle-linux-llvm` package LLVM's
-direct and transitive libraries, including ICU, in a private `lib/` directory.
-They still use the host ELF loader, glibc and GCC runtimes. Check the release
-notes for the tested baseline of the archive you downloaded. Windows ships
+or newer. The r2 GNU/Linux archives package LLVM and its dependencies, including
+libedit, libxml2 and ICU, in a private `lib/` directory. They require the host
+ELF loader, glibc 2.39 or later, and a C++ runtime providing `GLIBCXX_3.4.30`
+and `CXXABI_1.3.13`. The original 0.2.0 GNU/Linux archives still require
+Ubuntu-compatible libraries such as `libedit.so.2` and `libxml2.so.2`.
+Windows ships
 the self-hosted compiler and JXZ. Extract the ZIP and run the PowerShell
 validation command in the installation section below.
 
