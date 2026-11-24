@@ -16,7 +16,13 @@
 | Windows 原生自举、按值结构体、JXZ、MCP | [使用同一 Windows 归档及 Linux 种子的原生检查](https://github.com/J-x-Z/AetherLang/actions/runs/44377855758) |
 | 归档哈希、签名与分发回读 | `archives.json`、`FileVeil.log`、`public-readback.json` |
 
-下次维护可从 Linux 种子的分发兼容性入手：在一台缺 `libedit.so.2`、`libxml2.so.2` 的滚动发行版上验证一种可搬移的 LLVM 依赖方案。当前可以直接选包内 `aethc-native` 与 `jxz-native` 运行 MCP。16 比特 GPU 结果及已覆盖平台见[设备表](docs/QUANTUM.md)。
+### Linux 0.2.0 打包修订 r2（本地）
+
+原版 Ubuntu 构建的 LLVM 种子在 Arch 上因缺少 `libedit.so.2`、`libxml2.so.2` 而无法启动。`99320dc` 将 LLVM 的直接、间接共享库一并打包，并验证安装目录搬移后的实际加载位置。r2 保留原版编译器、JXZ 和标准库，两个种子的 SHA-256 分别与对应的 0.2.0 发布件相同。
+
+修订归档位于 `WORK/linux-seed-portability-20261124/dist`，包含两份 `*-r2.tgz`、`SHA256SUMS` 和 `MANIFEST-SHA256SUMS`。复用原版二进制的步骤及来源记录在同级 `reseal_020.py` 和 `local/donor-*.json`。在配置好 LLVM 21、Rust、Clang 和 patchelf 的 Ubuntu 构建机上，从源码重建的入口仍是 `sh scripts/release_linux.sh /path/to/new-work-dir`。
+
+Arch Linux ARM（glibc 2.43）及本机翻译执行的 Arch x86-64 用户态（glibc 2.44）均先复现了旧问题，再从 r2 归档安装、搬移，运行默认 MCP 四项查询，并将同一程序经 LLVM O2 生成对象、链接和执行，输出 `338350`、`25`。两套环境均从安装树加载 12 个私有 ELF 库。原始回执在 `local/accept/{arm64,amd64}/results.json`，归档回读在 `independent-readback.json`。远端物理 x86 主机这次离线。GitHub v0.2.0 仍提供原始归档；原包在缺库宿主上可显式选 `aethc-native` 与 `jxz-native` 启动 MCP。
 
 ## 0.1.0 之后的开发快照
 
