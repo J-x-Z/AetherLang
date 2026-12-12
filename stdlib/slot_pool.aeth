@@ -1,0 +1,73 @@
+// Stable keys for host-owned arrays of windows, entities or pending requests.
+// Choose a fresh nonzero namespace for every pool whose keys may still be in
+// circulation, including replacements. Validate at dispatch, never cache an
+// index across release. Keys identify a lifetime, not an access permission.
+use alloc::{alloc_allocate, alloc_deallocate, ALLOC_ARGUMENT, ALLOC_CAPACITY};
+use result::Result;
+use option::Option;
+
+pub struct SlotKey { pub namespace: u64, pub index: u64, pub generation: u64 }
+struct SlotState { generation: u64, next: u64 }
+pub struct SlotPool { namespace: u64, capacity: u64, head: u64, entries: *SlotState }
+
+// Free slots link to the next free index. Capacity terminates the list.
+// A live slot is never on the list and has a distinguished next value.
+const LIVE: u64 = 18446744073709551615;
+
+pub fn slot_pool_new(namespace: u64, capacity: u64) -> Result<own SlotPool, i32> {
+    if namespace == 0 || capacity == 0 { return Result::Err(ALLOC_ARGUMENT); }
+    let stride: u64 = size_of(SlotState) as u64;
+    let limit: u64 = (((-1 as isize) as usize) >> 1) as u64;
+    if capacity > limit / stride { return Result::Err(ALLOC_CAPACITY); }
+    let bytes: *u8 = alloc_allocate(capacity * stride, align_of(SlotState) as u64)?;
+    let entries: *SlotState = bytes as *SlotState;
+    let mut i: u64 = 0;
+    while i < capacity {
+        entries[i] = SlotState { generation: 1, next: i + 1 };
+        i += 1;
+    }
+    let owner: own SlotPool = unsafe {
+        SlotPool { namespace: namespace, capacity: capacity, head: 0, entries: entries } as own SlotPool
+    };
+    Result::Ok(owner)
+}
+
+@drop
+fn release_pool(pool: own SlotPool) {
+    unsafe { alloc_deallocate(pool.entries as *u8); }
+}
+
+pub fn slot_acquire(pool: &mut own SlotPool) -> Option<SlotKey> {
+    let index: u64 = pool.head;
+    if index >= pool.capacity { return Option::None; }
+    unsafe {
+        pool.head = pool.entries[index].next;
+        pool.entries[index].next = LIVE;
+        Option::Some(SlotKey { namespace: pool.namespace, index: index, generation: pool.entries[index].generation })
+    }
+}
+
+pub fn slot_index(pool: &own SlotPool, key: SlotKey) -> Option<u64> {
+    if key.namespace != pool.namespace || key.index >= pool.capacity { return Option::None; }
+    let state: SlotState = unsafe { pool.entries[key.index] };
+    if state.next != LIVE || key.generation != state.generation { return Option::None; }
+    Option::Some(key.index)
+}
+
+pub fn slot_release(pool: &mut own SlotPool, key: SlotKey) -> bool {
+    let index: u64 = match slot_index(pool, key) {
+        Option::Some(i) => i,
+        Option::None => { return false; },
+    };
+    unsafe {
+        // Retire an exhausted slot permanently instead of reviving an old key.
+        if key.generation == 18446744073709551615 {
+            pool.entries[index].next = pool.capacity;
+        } else {
+            pool.entries[index].generation = key.generation + 1;
+            pool.entries[index].next = pool.head;
+            pool.head = index;
+        }
+    }
+    return true;
+}

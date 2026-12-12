@@ -1,0 +1,77 @@
+use slot_pool::{SlotPool, SlotKey, slot_pool_new, slot_acquire, slot_index, slot_release};
+use alloc::{ALLOC_ARGUMENT, ALLOC_CAPACITY, ALLOC_MEMORY};
+use result::Result;
+use option::Option;
+extern "C" {
+    fn legacy_begin();
+    fn legacy_finish() -> i32;
+    fn legacy_fail_after(count: u64);
+    fn legacy_observe(pointer: *void);
+    fn r01_calls() -> u64;
+}
+
+fn issued(pool: &mut own SlotPool) -> Result<SlotKey, i32> {
+    match slot_acquire(pool) {
+        Option::Some(key) => Result::Ok(key),
+        Option::None => Result::Err(10),
+    }
+}
+fn absent(pool: &own SlotPool, key: SlotKey) -> bool {
+    match slot_index(pool, key) { Option::None => true, _ => false, }
+}
+fn exercise() -> Result<(), i32> {
+    let mut windows: own SlotPool = slot_pool_new(7, 2)?;
+    let mut entities: own SlotPool = slot_pool_new(8, 1)?;
+    let initial: SlotKey = issued(&mut windows)?;
+    let second: SlotKey = issued(&mut windows)?;
+    let foreign: SlotKey = issued(&mut entities)?;
+    if initial.index != 0 || second.index != 1 || foreign.index != initial.index ||
+            foreign.generation != initial.generation { return Result::Err(11); }
+    if !absent(&windows, foreign) || slot_release(&mut windows, foreign) { return Result::Err(12); }
+    let fake: SlotKey = SlotKey { namespace: 7, index: 18446744073709551615, generation: 1 };
+    if !absent(&windows, fake) || slot_release(&mut windows, fake) { return Result::Err(13); }
+    match slot_acquire(&mut windows) { Option::None => {}, _ => { return Result::Err(14); }, }
+    if !slot_release(&mut windows, initial) || slot_release(&mut windows, initial) ||
+            !absent(&windows, initial) { return Result::Err(15); }
+    let mut current: SlotKey = issued(&mut windows)?;
+    let mut event: u64 = 0;
+    while event < 4096 {
+        if current.index != initial.index || current.generation != event + 2 ||
+                !absent(&windows, initial) || slot_release(&mut windows, initial) {
+            return Result::Err(16);
+        }
+        match slot_index(&windows, current) { Option::Some(0) => {}, _ => { return Result::Err(17); }, }
+        if !slot_release(&mut windows, current) { return Result::Err(18); }
+        current = issued(&mut windows)?;
+        event += 1;
+    }
+    // Reach the final generation without iterating 2^64 times.
+    unsafe { windows.entries[current.index].generation = 18446744073709551615; }
+    let final_key: SlotKey = SlotKey { namespace: 7, index: 0, generation: 18446744073709551615 };
+    if !slot_release(&mut windows, final_key) || !absent(&windows, final_key) ||
+            slot_release(&mut windows, final_key) { return Result::Err(19); }
+    match slot_acquire(&mut windows) { Option::None => {}, _ => { return Result::Err(20); }, }
+    if !slot_release(&mut windows, second) { return Result::Err(21); }
+    let survivor: SlotKey = issued(&mut windows)?;
+    if survivor.index != 1 || absent(&entities, foreign) { return Result::Err(22); }
+    unsafe { legacy_observe(windows.entries as *void); legacy_observe(entities.entries as *void); }
+    Result::Ok(())
+}
+
+fn rejected(namespace: u64, capacity: u64, expected: i32) -> bool {
+    match slot_pool_new(namespace, capacity) {
+        Result::Err(e) => e == expected,
+        Result::Ok(pool) => { unsafe { legacy_observe(pool.entries as *void); } false },
+    }
+}
+fn main() -> i32 {
+    legacy_begin();
+    if !rejected(0, 1, ALLOC_ARGUMENT) || !rejected(1, 0, ALLOC_ARGUMENT) ||
+            !rejected(1, 18446744073709551615, ALLOC_CAPACITY) || r01_calls() != 0 { return 23; }
+    legacy_fail_after(0);
+    if !rejected(7, 2, ALLOC_MEMORY) || legacy_finish() != 0 { return 24; }
+    legacy_begin();
+    match exercise() { Result::Ok(_) => {}, Result::Err(e) => { return e; }, }
+    if r01_calls() != 2 { return 25; }
+    return legacy_finish();
+}
