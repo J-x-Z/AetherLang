@@ -38,9 +38,91 @@ fn tensor_cases() -> Result<(), i32> {
     let rank4: *Tensor = tensor_zeros(4, &four[0] as *u64)?;
     tensor_set(rank4, 3, 9.0)?;
     if !near(tensor_get(rank4, 3)?, 9.0) { return Result::Err(111); }
-    match tensor_add(rank4, copy) { Result::Err(_) => {}, Result::Ok(_) => { return Result::Err(112); } }
+    let expanded: *Tensor = tensor_add(rank4, copy)?;
+    if tensor_rank(expanded) != 4 || tensor_dim(expanded, 0)? != 2 ||
+       tensor_dim(expanded, 1)? != 1 || tensor_dim(expanded, 2)? != 2 ||
+       tensor_dim(expanded, 3)? != 2 || tensor_get(expanded, 6)? != 12.0 ||
+       tensor_get(expanded, 7)? != 15.0 { return Result::Err(112); }
+    tensor_free(expanded);
     match tensor_matmul(rank4, copy) { Result::Err(_) => {}, Result::Ok(_) => { return Result::Err(113); } }
     tensor_free(rank4); tensor_free(copy); tensor_free(sliced);
+    Result::Ok(())
+}
+
+fn broadcast_cases() -> Result<(), i32> {
+    // A transposed slice with a nonzero storage offset holds [[1,2,3],[4,5,6]].
+    let dims: [u64; 2] = [4, 2];
+    let values: [f64; 8] = [-1.0, -2.0, 1.0, 4.0, 2.0, 5.0, 3.0, 6.0];
+    let source: *Tensor = tensor_from_data(2, &dims[0] as *u64, &values[0] as *f64)?;
+    let view: *Tensor = tensor_transpose(source)?;
+    let x: *Tensor = tensor_slice(view, 1, 1, 4, 1)?;
+    tensor_free(source); tensor_free(view);
+    let width: [u64; 1] = [3];
+    let biases: [f64; 3] = [10.0, 20.0, 30.0];
+    let b: *Tensor = tensor_from_data(1, &width[0] as *u64, &biases[0] as *f64)?;
+    let col: *Tensor = tensor_slice(x, 1, 0, 1, 1)?;
+    let shifted: *Tensor = tensor_add(b, x)?;
+    let delta: *Tensor = tensor_sub(col, b)?;
+    let mut i: u64 = 0;
+    while i < 6 {
+        let bias: f64 = biases[i % 3];
+        let first: f64 = if i < 3 { 1.0 } else { 4.0 };
+        if tensor_get(shifted, i)? != bias + (i + 1) as f64 ||
+           tensor_get(delta, i)? != first - bias { return Result::Err(114); }
+        i += 1;
+    }
+    tensor_free(shifted); tensor_free(delta);
+    let scalar: *Tensor = tensor_zeros(0, 0 as *u64)?;
+    tensor_set(scalar, 0, 2.0)?;
+    let tape: *Tape = ad_new()?;
+    let xi: u64 = ad_variable(tape, x)?;
+    let bi: u64 = ad_variable(tape, b)?;
+    let ci: u64 = ad_variable(tape, col)?;
+    let scale: u64 = ad_variable(tape, scalar)?;
+    // L = sum(scale * (x + b) * (col - b)). Both paths into b must accumulate.
+    let plus: u64 = ad_add(tape, xi, bi)?;
+    let minus: u64 = ad_sub(tape, ci, bi)?;
+    let scaled: u64 = ad_mul(tape, scale, ad_mul(tape, plus, minus)?)?;
+    let objective: u64 = ad_sum(tape, scaled)?;
+    ad_backward(tape, objective)?;
+    let gx: *Tensor = ad_gradient(tape, xi)?;
+    let gb: *Tensor = ad_gradient(tape, bi)?;
+    let gc: *Tensor = ad_gradient(tape, ci)?;
+    if tensor_get(gc, 0)? != 132.0 || tensor_get(gc, 1)? != 150.0 ||
+       tensor_get(ad_gradient(tape, scale)?, 0)? != -2894.0 { return Result::Err(115); }
+    let bias_gradient: [f64; 3] = [-80.0, -164.0, -248.0];
+    i = 0;
+    while i < 3 {
+        if tensor_get(gb, i)? != bias_gradient[i] ||
+           tensor_get(gx, i)? != 2.0 * (1.0 - biases[i]) ||
+           tensor_get(gx, i + 3)? != 2.0 * (4.0 - biases[i]) { return Result::Err(116); }
+        i += 1;
+    }
+    // Outer product: each column sums the original rows, and vice versa.
+    let outer: u64 = ad_mul(tape, ci, bi)?;
+    ad_backward(tape, ad_sum(tape, outer)?)?;
+    if tensor_get(gc, 0)? != 60.0 || tensor_get(gc, 1)? != 60.0 ||
+       tensor_get(gb, 0)? != 5.0 || tensor_get(gb, 1)? != 5.0 ||
+       tensor_get(gb, 2)? != 5.0 { return Result::Err(121); }
+    // Neither a zero extent nor a mismatched non-singleton may be silently enlarged.
+    let empty: *Tensor = tensor_slice(x, 0, 1, 1, 1)?;
+    let ei: u64 = ad_variable(tape, empty)?;
+    match ad_add(tape, ci, ei) { Result::Err(1) => {}, _ => { return Result::Err(117); } }
+    let bad: *Tensor = tensor_transpose(x)?;
+    match tensor_add(bad, b) { Result::Err(1) => {}, _ => { return Result::Err(118); } }
+    let zero: u64 = ad_mul(tape, bi, ei)?;
+    let z: *Tensor = ad_value(tape, zero)?;
+    if tensor_len(z) != 0 || tensor_dim(z, 0)? != 0 || tensor_dim(z, 1)? != 3 {
+        return Result::Err(119);
+    }
+    ad_backward(tape, ad_sum(tape, zero)?)?;
+    i = 0;
+    while i < 3 {
+        if tensor_get(gb, i)? != 0.0 { return Result::Err(120); }
+        i += 1;
+    }
+    ad_free(tape); tensor_free(bad); tensor_free(empty); tensor_free(scalar);
+    tensor_free(col); tensor_free(b); tensor_free(x);
     Result::Ok(())
 }
 
@@ -151,5 +233,5 @@ fn train() -> Result<(), i32> {
     if initial < 0.1 || final_loss > 0.00000001 || abs(fitted - 1.2) > 0.001 { return Result::Err(301); }
     Result::Ok(())
 }
-fn run() -> Result<(), i32> { tensor_cases()?; finite_difference()?; unused_branch()?; train()?; Result::Ok(()) }
+fn run() -> Result<(), i32> { tensor_cases()?; broadcast_cases()?; finite_difference()?; unused_branch()?; train()?; Result::Ok(()) }
 fn main() -> i32 { match run() { Result::Ok(_) => 0, Result::Err(error) => { printf("failure=%d\n", error); error } } }

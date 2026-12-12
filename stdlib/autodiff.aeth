@@ -133,17 +133,23 @@ pub fn ad_backward(tape: *Tape, loss: u64) -> Result<(), i32> {
                         row += 1;
                     }
                 } else {
+                    // Tape values and gradients share the same contiguous
+                    // layout. Zero input strides sum expanded axes in place.
+                    let mut cursor: TensorBroadcast = tensor_broadcast(left.value, right.value)?;
                     let mut i: u64 = 0;
                     while i < node.value.len {
                         let g: f64 = node.gradient.storage.data[i];
+                        let a: u64 = cursor.left;
+                        let b: u64 = cursor.right;
                         if node.operation == 1 {
-                            left.gradient.storage.data[i] += g; right.gradient.storage.data[i] += g;
+                            left.gradient.storage.data[a] += g; right.gradient.storage.data[b] += g;
                         } else if node.operation == 2 {
-                            left.gradient.storage.data[i] += g; right.gradient.storage.data[i] -= g;
+                            left.gradient.storage.data[a] += g; right.gradient.storage.data[b] -= g;
                         } else {
-                            left.gradient.storage.data[i] += g * right.value.storage.data[i];
-                            right.gradient.storage.data[i] += g * left.value.storage.data[i];
+                            left.gradient.storage.data[a] += g * right.value.storage.data[b];
+                            right.gradient.storage.data[b] += g * left.value.storage.data[a];
                         }
+                        tensor_broadcast_advance(&cursor as *TensorBroadcast);
                         i += 1;
                     }
                 }

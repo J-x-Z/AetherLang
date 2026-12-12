@@ -7,12 +7,18 @@ library. This is a bounded CPU implementation, not JAX API or GPU compatibility.
 
 `Tensor` holds f64 elements with rank 0 through 4. Shapes, strides and offsets
 are checked before allocation or view construction; shape products cannot wrap.
-Rank 0 has one element. Zero-length dimensions are valid. Arithmetic is
-same-shape add/subtract/multiply; matmul accepts rank-2 compatible dimensions.
+Rank 0 has one element. Zero-length dimensions are valid. Elementwise addition,
+subtraction and multiplication align shapes from the last axis. Matching
+extents are preserved. Missing axes and extents of one expand to the other
+extent, including zero. Any other mismatch returns shape error 1. For example,
+`[2, 3] + [3]` adds a shared bias to each row and `[2, 1] * [3]` produces a
+`[2, 3]` outer product. Matrix multiplication requires compatible rank-2 inputs.
 Transpose and positive-step, half-open slices produce shared-storage views.
 Operations read logical row-major indices, including non-contiguous inputs.
-Broadcasting, negative strides, dynamic ranks, BLAS and GPU execution are not
-implemented by this API.
+Broadcasting uses zero strides to reuse input storage and allocates only the
+output tensor. Call `tensor_same_shape` first if an application requires exact
+shape equality. Negative strides, arbitrary ranks, BLAS and GPU execution
+remain outside this API.
 
 Every successful tensor constructor, clone, transpose or slice returns one
 owning `*Tensor` handle. Call `tensor_free` exactly once per handle. A view retains
@@ -35,7 +41,10 @@ mutation cannot change the recorded forward pass. Values and gradients returned
 by `ad_value` and `ad_gradient` are borrowed handles: do not free or mutate them;
 clone if an independent value must outlive the tape. `ad_free` frees all nodes.
 Backward resets gradients, follows only ancestors of the selected loss, and
-accumulates every incoming edge, including repeated operands. Invalid node IDs
+accumulates every incoming edge, including repeated operands. It sums gradients
+over expanded axes into the original input shapes. For `sum(x + bias)` with
+`x` shaped `[batch, features]` and `bias` shaped `[features]`, each bias
+gradient is `batch`, including zero when the batch is empty. Invalid node IDs
 return error 10; a non-scalar loss returns 11. Failed recording leaves the
 previous tape intact. There is no automatic tape retention across backward or
 higher-order differentiation.
@@ -55,8 +64,8 @@ Run the reproducible workload with an external work directory:
 python3 tests/math_values.py --compiler /path/to/aethc --work-dir /external/math
 ```
 
-It compares C and LLVM at O0/O2, checks retained non-contiguous views and shape
-errors, differentiates every parameter of a matmul/tanh/squared-loss expression
+It compares C and LLVM at O0/O2, checks retained non-contiguous views, shape
+errors, broadcasts and their gradients, differentiates every parameter of a matmul/tanh/squared-loss expression
 against finite differences, and runs 240 gradient-descent steps. A separate
 allocator shim injects failure at each allocation boundary and checks that live
 allocation counts return to zero. C and LLVM emitted failure workloads run with

@@ -149,16 +149,74 @@ pub fn tensor_same_shape(a: *Tensor, b: *Tensor) -> bool {
     while axis < a.rank { if a.shape[axis] != b.shape[axis] { return false; } axis += 1; }
     true
 }
+// A row-major traversal of two input layouts. Missing and singleton axes have
+// zero stride, so an expanded dimension never requires a materialized copy.
+pub struct TensorBroadcast {
+    rank: u64,
+    shape: [u64; 4],
+    coords: [u64; 4],
+    left_step: [u64; 4],
+    right_step: [u64; 4],
+    left: u64,
+    right: u64,
+}
+pub fn tensor_broadcast(a: *Tensor, b: *Tensor) -> Result<TensorBroadcast, i32> {
+    let rank: u64 = if a.rank > b.rank { a.rank } else { b.rank };
+    let mut cursor: TensorBroadcast = TensorBroadcast {
+        rank: rank, shape: [1, 1, 1, 1], coords: [0, 0, 0, 0],
+        left_step: [0, 0, 0, 0], right_step: [0, 0, 0, 0],
+        left: a.offset, right: b.offset,
+    };
+    let mut axis: u64 = 0;
+    while axis < rank {
+        if axis >= rank - a.rank {
+            let i: u64 = axis - (rank - a.rank);
+            cursor.shape[axis] = a.shape[i];
+            if a.shape[i] != 1 { cursor.left_step[axis] = a.strides[i]; }
+        }
+        if axis >= rank - b.rank {
+            let j: u64 = axis - (rank - b.rank);
+            if b.shape[j] != 1 {
+                if cursor.shape[axis] != 1 && cursor.shape[axis] != b.shape[j] {
+                    return Result::Err(TENSOR_SHAPE);
+                }
+                cursor.shape[axis] = b.shape[j];
+                cursor.right_step[axis] = b.strides[j];
+            }
+        }
+        axis += 1;
+    }
+    Result::Ok(cursor)
+}
+// Advance only for nonempty output. On carry, rewind each input by its
+// previous coordinate, never computing an address beyond the final element.
+pub fn tensor_broadcast_advance(cursor: *TensorBroadcast) {
+    let mut axis: u64 = cursor.rank;
+    while axis > 0 {
+        axis -= 1;
+        if cursor.coords[axis] + 1 < cursor.shape[axis] {
+            cursor.coords[axis] += 1;
+            cursor.left += cursor.left_step[axis];
+            cursor.right += cursor.right_step[axis];
+            return;
+        }
+        cursor.left -= cursor.coords[axis] * cursor.left_step[axis];
+        cursor.right -= cursor.coords[axis] * cursor.right_step[axis];
+        cursor.coords[axis] = 0;
+    }
+}
 fn binary(a: *Tensor, b: *Tensor, op: i32) -> Result<*Tensor, i32> {
-    if !tensor_same_shape(a, b) { return Result::Err(TENSOR_SHAPE); }
-    let out: *Tensor = tensor_zeros(a.rank, &a.shape[0] as *u64)?;
+    let mut cursor: TensorBroadcast = tensor_broadcast(a, b)?;
+    let out: *Tensor = tensor_zeros(cursor.rank, &cursor.shape[0] as *u64)?;
     let mut i: u64 = 0;
-    while i < a.len {
-        let x: f64 = a.storage.data[physical(a, i)]; let y: f64 = b.storage.data[physical(b, i)];
+    while i < out.len {
+        let x: f64 = a.storage.data[cursor.left];
+        let y: f64 = b.storage.data[cursor.right];
         let mut value: f64 = x + y;
         if op == 1 { value = x - y; }
         if op == 2 { value = x * y; }
         out.storage.data[i] = value;
+        tensor_broadcast_advance(&cursor as *TensorBroadcast);
         i += 1;
     }
     Result::Ok(out)
