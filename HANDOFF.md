@@ -6,7 +6,7 @@
 
 ## 2026-12-13 交互程序与语言更新
 
-功能与回归检查点 `913c1bc`，含 `a338478` 的两套编译器修复。当前提交和远端用 `git rev-parse HEAD origin/master` 核对。此次提交源码，发行包及日常安装仍为 0.2.0。独立验证目录为 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/upgrade-20261213`。验证文件包括 `boot-checked/results.json`、`selfhost-checked/regular-bootstrap.json`、`core-checked/results.json` 和 `bench-final/measurements.json`。
+开发包基于 `1caed4e`，之后补充了元组中的临时所有者回归。功能检查点为 `913c1bc`，含 `a338478` 的两套编译器修复。当前提交和远端用 `git rev-parse HEAD origin/master` 核对。此次提交源码，发行包及日常安装仍为 0.2.0。独立验证目录为 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/upgrade-20261213`。验证文件包括 `boot-checked/results.json`、`selfhost-checked/regular-bootstrap.json`、`core-checked/results.json` 和 `bench-final/measurements.json`。
 
 ```sh
 sh scripts/build.sh llvm
@@ -20,6 +20,8 @@ sh scripts/test.sh llvm
 ```
 
 `Option` 传播、临时所有者清理、帧内存、代号检查、三维刚体和旋转面板回放已接入。下一步在 Plyra 独立分支用真实输入记录比对点击路由与重绘，重点验证窗口销毁重建、拖动、缩放和持续刷新。当前仓库的离线回放不覆盖真实显示器。
+
+独立安装位于该验证目录的 `local/bin`，两套编译器均能从安装路径找到标准库并执行面板回放。macOS 包在 `macos-arm64-dev`，Windows x64 交叉包在 `windows-x64-dev`。
 
 ## 2026-12-13 首轮开发版
 

@@ -39,7 +39,22 @@ module=w/'modules';module.mkdir(exist_ok=True)
 (module/'left.aeth').write_text('pub type Pair=(i32,i64);pub fn make()->Pair{(20,22)}')
 (module/'right.aeth').write_text('pub type Pair=(i32,i64);pub fn sum(pair:Pair)->i64{pair.0 as i64+pair.1}')
 (module/'main.aeth').write_text('use left::make;use right::{Pair,sum};extern "C"{fn opaque(p:*(i32,i64));}fn main()->i32{let pair:Pair=make();if sum(pair)!=42{return 1;}0}')
-for name,source,expected in [('values',root/'tests/regressions/bootstrap/tuple_values.aeth',b'tuple-values=ok\n'),('modules',module/'main.aeth',b'')]:
+# Reading a copyable field does not borrow the temporary. Keep it live
+# through evaluation of the tuple, then destroy it exactly once.
+owner = 'struct R{fd:i32}fn make()->own R{unsafe{return R{fd:3} as own R;}}'
+temporary = w/'temporary-owner-field.aeth'
+temporary.write_text(owner + """
+static mut closed:i32=0;
+@drop fn release(x:own R){closed+=x.fd;}
+fn main()->i32 {
+    let fd:i32=make().fd;
+    if fd!=3 || closed!=3 { return 1; }
+    let pair:(i32,i32)=(make().fd,closed);
+    if pair.0!=3 || pair.1!=3 || closed!=6 { return 2; }
+    return 0;
+}
+""")
+for name,source,expected in [('temporary-owner-field',temporary,b''),('values',root/'tests/regressions/bootstrap/tuple_values.aeth',b'tuple-values=ok\n'),('modules',module/'main.aeth',b'')]:
     run(name+'-check',[compiler,source,'-I',root/'stdlib','--check'])
     if a.reference_compiler:run(name+'-reference-check',[a.reference_compiler.resolve(),'check',source,'-I',root/'stdlib'])
     for fmt in a.formats:
@@ -65,6 +80,7 @@ invalid={
  'immutable':('fn bad(){let t:(i32,)=(1,);t.0=2;}','immutable'),
  'shared-write':('fn bad(t:&(i32,)){t.0=2;}','shared reference'),
  'temporary-address':('fn bad()->&(i32,){&(1,)}','address requires a place'),
+ 'temporary-owner-address':(owner+'fn bad()->&i32{&make().fd}','address requires a place'),
  'temporary-field-address':('fn bad()->&i32{&(1,).0}','address requires a place'),
  'foreign-param':('extern "C"{fn bad(t:(i32,i64));}','tuple values have no stable C ABI'),
  'foreign-return':('extern "C"{fn bad()->(i32,i64);}','tuple values have no stable C ABI'),
@@ -89,8 +105,7 @@ for name,(text,diagnostic) in invalid.items():
 for name,text in {
  'exclusive-reference-payload':'fn bad(x:&mut i32)->(&mut i32,){(x,)}',
  'owned-payload':'struct R{fd:i32}fn bad(x:own R){let t:(own R,)=(x,);}',
- 'temporary-owner-field':'struct R{fd:i32}fn make()->own R{unsafe{return R{fd:3} as own R;}}@drop fn release(x:own R){}fn bad(){let fd:i32=make().fd;}',
 }.items():
     source=w/(name+'.aeth');source.write_text(text)
-    run(name+'-boundary',[compiler,source,'--check'],status=1,diagnostic=('addressable place' if name=='temporary-owner-field' else 'aggregate'))
+    run(name+'-boundary',[compiler,source,'--check'],status=1,diagnostic='aggregate')
 print(f'{len(records)} tuple checks passed')
