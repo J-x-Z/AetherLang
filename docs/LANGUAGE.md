@@ -235,7 +235,21 @@ fn increment(n:i32)->i32 [requires n>0, ensures result==n+1] pure { n+1 }
 
 ### 4.2 错误值、容器与分配
 
-从 `option` 导入 `Option`，从 `result` 导入 `Result`。使用模式匹配或 `option_or`、`result_or`。返回 `Result` 的函数可用 `?` 传播相同错误类型。泛型向量使用 `Vec<T>`，通过 `vec_new`、`vec_push`、`vec_free` 管理。独立的 arena/stack API 见[分配器源码](../stdlib/alloc.aeth)。
+从 `option` 导入 `Option`，从 `result` 导入 `Result`。使用模式匹配或 `option_or`、`result_or`。同步函数中的 `?` 只求值一次。对 `Option`，`Some(x)` 取出 x，`None` 立即返回目标类型的 `None`。对 `Result`，`Ok(x)` 取出 x，`Err(e)` 返回错误类型相同的 `Err(e)`。两种形式不能混用。泛型向量使用 `Vec<T>`，通过 `vec_new`、`vec_push`、`vec_free` 管理。独立的 arena/stack API 见[分配器源码](../stdlib/alloc.aeth)。
+
+```aeth
+use option::Option;
+
+fn next(value: Option<i32>) -> Option<i64> {
+    Option::Some((value? as i64) + 1)
+}
+```
+
+### 4.3 帧存储和事件路由
+
+- `owned_arena_new(bytes)?` 创建固定容量的 `own FrameArena`，退出作用域自动释放。用 `let items: Result<*Event, i32> = owned_arena_array(&mut arena, n);` 取得对齐的未初始化空间。只存放无需析构的普通数据，写入后才能读取。`owned_arena_reset` 使所有旧指针失效，编译器无法检查裸指针跨帧使用。不要单独释放其中的地址。
+- `slot_pool_new(namespace, capacity)?` 创建 `own SlotPool`。由调用方为仍可能收到旧事件的池选择不重复的非零命名空间。保存 `slot_acquire` 返回的 `SlotKey`，派发时用 `slot_index(&pool, key)?` 重新查验。释放后旧键永久失效，代号用尽的槽停止复用。池只管理身份，数据及线程同步由宿主管理。
+- [面板回放](../examples/upgrade/panel_events.aeth) 通过 [spatial](../stdlib/spatial.aeth) 把射线变换到面板局部空间，再用 viewport 换算为像素。点受平移影响，方向不受影响。`Rigid3` 使用右手系、弧度和 f64，只表示旋转和平移。缩放、剪切需要其他变换。
 
 ## C ABI 声明与定义（2026-11-15实现）
 
@@ -305,7 +319,7 @@ fn main() -> i32 { native_callback(1) - 2 }
 
 `owned_tensor` 和 `owned_quantum` 分别提供 `own TensorHandle` 和 `own LeaseHandle`。创建空句柄后，通过可变借用取得资源。重新申请失败会保留现有资源；提前返回或使用 `?` 返回错误会清理所有已取得的资源。借用所有者时，通过显式 `unsafe` 才能取得原始指针或复制含指针的原始字段。原始 ABI 和内存接口仍由调用者保证生存期。可用 `owned_tensor_create(rank, shape)?`、`owned_lease_create(pool, qubits)?` 一次取得已初始化的所有者。资源池本身必须保持有效，直到租约全部归还。
 
-`Result<own T, E>` 按值传递时会移动整个结果。两分支枚举只要具有一个 `Ok(own T)` 和一个不含所有者的 `Err(E)` 就采用相同规则，声明顺序不限。同步 `?` 或无守卫 `match` 可以取走所有者。未取走的成功值在退出作用域时释放，直接作为表达式语句丢弃时在该语句结束时释放。错误分支不析构成功载荷。不能复制、匹配后复用、通过借用移出，或将其嵌入其他聚合与外部 ABI。异步任务先解包，再传入 `own T`，取消时按已有任务清理规则释放。
+`Option<own T>` 和 `Result<own T, E>` 按值传递时会移动整个枚举。两分支枚举具有 `Some(own T)` 和无载荷的 `None`，或 `Ok(own T)` 和不含所有者及引用的 `Err(E)` 时采用相同规则。枚举名和声明顺序不限。同步 `?` 或无守卫 `match` 可以取走所有者。未取走的成功值在退出作用域时释放，直接作为表达式语句丢弃时在该语句结束时释放。空值和错误分支不析构成功载荷。读取临时所有者的可复制字段（例如 `lookup(key)?.id`）时，所有者保留到完整表达式结束。后续实参早退时仍会逆序释放。不能借用或写入临时所有者的字段。不能复制、匹配后复用、通过借用移出，或将其嵌入其他聚合与外部 ABI。异步任务先解包，再传入 `own T`，取消时按已有任务清理规则释放。
 
 ### 子进程生命周期
 

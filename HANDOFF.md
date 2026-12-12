@@ -4,9 +4,26 @@
 
 本机日常终端可直接运行 `aethc`、`aethc-native`、`jxz` 和 `jxz-native`。工具链安装在外置卷 `/Volumes/WINDOWS/work/aetherlang-toolchain`。
 
-## 2026-12-13 本地开发版
+## 2026-12-13 交互程序与语言更新
 
-从 `5a2a67c` 开始，本地开发工具包对应 `9a894c4`。日常安装和 GitHub 仍为原发行版。外置验收目录为 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/upgrade-20261212`。新工具在该目录的 `local/bin`，可仅在当前终端将其置于 PATH 首位。开发包为 `aetherlang-9a894c4-macos-arm64.tar.gz`、`aetherlang-9a894c4-windows-x64.zip` 和 `viewport-sdk.zip`，校验见 `SHA256SUMS`。实测数据在 `benchmark/measurements.json`。
+功能与回归检查点 `913c1bc`，含 `a338478` 的两套编译器修复。当前提交和远端用 `git rev-parse HEAD origin/master` 核对。此次提交源码，发行包及日常安装仍为 0.2.0。独立验证目录为 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/upgrade-20261213`。验证文件包括 `boot-checked/results.json`、`selfhost-checked/regular-bootstrap.json`、`core-checked/results.json` 和 `bench-final/measurements.json`。
+
+```sh
+sh scripts/build.sh llvm
+build="${CARGO_TARGET_DIR:-target}"
+python3 -B scripts/build_selfhost.py --seed "$build/release/aethc" --work-dir "$build/selfhost" --output "$build/aethc-native"
+for test in arena spatial; do
+    python3 -B "tests/$test.py" --compiler "$build/aethc-native" --work-dir "$build/$test"
+done
+# 全链路包含 Core 四阶段、所有权和上面两组检查
+sh scripts/test.sh llvm
+```
+
+`Option` 传播、临时所有者清理、帧内存、代号检查、三维刚体和旋转面板回放已接入。下一步在 Plyra 独立分支用真实输入记录比对点击路由与重绘，重点验证窗口销毁重建、拖动、缩放和持续刷新。当前仓库的离线回放不覆盖真实显示器。
+
+## 2026-12-13 首轮开发版
+
+从 `5a2a67c` 开始，本地开发工具包对应 `9a894c4`。该目录保留首轮开发版，用于同机比较。外置验收目录为 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/upgrade-20261212`。新工具在该目录的 `local/bin`，可仅在当前终端将其置于 PATH 首位。开发包为 `aetherlang-9a894c4-macos-arm64.tar.gz`、`aetherlang-9a894c4-windows-x64.zip` 和 `viewport-sdk.zip`，校验见 `SHA256SUMS`。实测数据在 `benchmark/measurements.json`。
 
 - `5b64f76` 实现张量尾轴广播和梯度归约。`05bf4d4` 支持 `Result<own T, E>`，修复自举参数重绑导致的重复析构。
 - `ae876e6` 处理 Windows 目标、库选择和子进程生命周期。`316d26c` 增加 JXZ 分目标构建、回滚和清理。

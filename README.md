@@ -5,6 +5,11 @@ Use `.ath` for indentation-based Script and `.aeth` for explicit Core. Core
 provides control over memory layout, ownership and C interfaces. JXZ builds
 multi-package projects, runs programs and discovers tests.
 
+The current source tree adds synchronous `?` for `Option`, owned fallible
+resources, tensor broadcasting with gradient reduction and target-specific
+JXZ builds. Build from source for these changes. The published 0.2.0 archives
+predate them. [Upgrade notes and measurements](docs/UPGRADE.md)
+
 ## Install a release
 
 For GNU/Linux 0.2.0, download the r2 archive for your architecture.
@@ -105,6 +110,23 @@ data, statistics, files, subprocesses and exit status. Interactive notebooks,
 a general statistical-model library, dataframe interoperability and plotting
 remain gaps for users of those ecosystems. [Numerical API](docs/MATH.md) ·
 [Computational workloads](tests/regressions/compute)
+
+## Interactive applications
+
+The [panel replay](examples/upgrade/panel_events.aeth) rotates a 3D surface,
+projects rays into logical pixels and rejects late input after a slot is reused.
+It reuses a fixed frame arena for 240 frames. The program exits with zero when
+each hit and miss matches the expected result. No display server is required.
+
+```sh
+"$build/aethc-native" build examples/upgrade/panel_events.aeth --sysroot . --backend llvm -O2 -o "$build/panels"
+"$build/panels"
+```
+
+The [fixed-step loop](examples/upgrade/fixed_step.aeth) and
+[host frame API](examples/upgrade/viewport_frame.h) separate simulation time,
+input mapping and redraw regions. The host supplies clocks, rendering and
+presentation. [Memory and event lifetimes](docs/LANGUAGE.md#43-帧存储和事件路由)
 
 ## Systems, quantum simulation and project tools
 

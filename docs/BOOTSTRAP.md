@@ -180,10 +180,11 @@ python3 tests/bootstrap_patterns.py --compiler "$WORK/core-stage4" \
   --reference-compiler "$WORK/aethc" --work-dir "$WORK/core-patterns" --sanitize
 ```
 
-`Ok`/`Err` enum propagation with `?` evaluates its
-operand once and returns the actual error payload, requiring an identical error
-type. The enum name is unrestricted; both
-source and return enums must have exactly one payload in each `Ok`/`Err` variant.
+Synchronous `?` evaluates its operand once. Both enums must have exactly two
+variants of the same family. `Ok(T)/Err(E)` propagates the original error with
+an identical error type. `Some(T)/None` returns the target's empty variant
+without reading a payload. Names of the enum types, success types and tag
+order can differ. Conversions between the two families require an explicit match.
 `Option`, `Result`, `Vec<T>` and zero-sized `Vec<()>` consumers run natively.
 Enum values, including enums nested in a struct, currently have no foreign
 by-value ABI; use explicit pointer interfaces at that boundary.
@@ -334,7 +335,7 @@ Core keeps `own T` distinct from the plain nominal record `T`. Adopting or relea
 
 Declare one internal, non-generic `@drop fn release(value: own T)` per canonical type. Both emitters consume the same lowered cleanup statements: reverse declaration order at scope exit, return, break, continue and `?`. A transferred value is skipped, and the destructor's own parameter is exempt. Call transfers commit only after every argument has evaluated, so an early return from a later argument still cleans the caller's live resource. An explicit close that returns an error can release the payload with an unsafe cast and report the result.
 
-An internal two-variant enum with a single `Ok(own T)` and an owner-free `Err(E)` moves as one value. Unguarded matches and synchronous `?` transfer its payload. Scope cleanup checks the actual success tag, including when Err is declared first. A discarded owner or owned result lives to the end of its statement. Other nested ownership, foreign ABI transfers and generic destructors remain unsupported in Core. Owned value blocks and call-argument temporaries preserve moves and cleanup. Arguments are evaluated and saved in order: if a later argument replaces a consumed source binding, the call still receives the original value; if it exits early, the saved owners are destroyed. Access to a raw-pointer field of an owned resource remains an explicit unsafe operation. These restrictions preserve existing manual ABI behavior while the projection-aware ownership surface grows.
+An internal `Some(own T)/None` or `Ok(own T)/Err(E)` enum moves as one value. E must be owner-free and reference-free. Unguarded matches and synchronous `?` transfer its payload. Scope cleanup checks the actual success tag, in either declaration order. A field read from a temporary owner keeps the owner live through the full expression, including nested calls and propagation. The field cannot be borrowed or assigned. A discarded owner or owned result lives to the end of its statement. Other nested ownership, foreign ABI transfers and generic destructors remain unsupported in Core. Owned value blocks and call-argument temporaries preserve moves and cleanup. Arguments are evaluated and saved in order: if a later argument replaces a consumed source binding, the call still receives the original value; if it exits early, the saved owners are destroyed. Access to a raw-pointer field of an owned resource remains an explicit unsafe operation. These restrictions preserve existing manual ABI behavior while the projection-aware ownership surface grows.
 
 `tests/core_owned.py` compares shared rejection cases with the primary compiler and executes actual descriptor closure, heap release, conditional transfers, early exits and packed payloads through C and LLVM at O0/O2 and with ASan/UBSan.
 

@@ -1,6 +1,38 @@
 # AetherLang 集中升级交付
 
-## 2026-12-13 本地开发版
+## 2026-12-13 源码更新
+
+本轮以 `9a894c4` 为比较点，功能与回归提交到 `913c1bc`。下方也保留了从上次公开主线 `5a2a67c` 起的变更和测量。现有 v0.2.0 包未包含本轮源码。
+
+本机以 Rust 1.100.0、LLVM 21 构建，Cargo 全套 248 项通过，新增 C 输出确定性测试另行通过。LLVM 种子四阶段自举 144 项通过，常规编译器两代 C 和 LLVM IR 各自相同。所有权检查共 295 条命令，含 ASan 和 UBSan。额外运行了 205 项枚举检查和 134 项语义检查。Windows x64 面板程序的 C 和 LLVM 产物均在 macOS 上交叉链接并检查 PE 导入表，未在 Windows 运行。
+
+| 需求与参考 | 在 AetherLang 中落实的规则 | 验收 |
+| --- | --- | --- |
+| [Rust 的 ?](https://doc.rust-lang.org/reference/expressions/operator-expr.html#the-try-propagation-expression) | Rust 种子与自举编译器均按分支名、载荷数判断两种枚举。允许成功类型不同，保留严格的错误类型检查。禁止两族隐式互转 | [所有权回归](../tests/regressions/bootstrap/owned/optional.aeth) 检查逆序标签、泛型、成功与空值、提前退出、短路、嵌套实参和临时所有者析构顺序 |
+| [Zig 分配器选择](https://ziglang.org/documentation/master/#Choosing-an-Allocator) 和 [Rust Layout](https://doc.rust-lang.org/std/alloc/struct.Layout.html) | 保留原始分配接口。新增可自动释放的帧存储，对齐、数组乘法和容量检查按目标指针宽度执行 | [240 帧](../tests/regressions/arena/frame.aeth) 复用一次底层申请。注入申请失败，检查移动、越界、对齐、重置和退出释放 |
+| [Bevy Entity](https://docs.rs/bevy/latest/bevy/ecs/entity/struct.Entity.html#method.generation) 和 [slotmap](https://docs.rs/slotmap/latest/slotmap/) | 使用命名空间、槽号和代号查验事件身份，固定容量、常数时间申请与释放。代号达到上限后停用该槽 | [生命周期](../tests/regressions/slots/lifecycle.aeth) 实测 4,096 次复用无增量堆申请，拒绝旧键、错池、越界与重复释放 |
+| [Godot Transform3D](https://docs.godotengine.org/en/stable/classes/class_transform3d.html) | 将点、方向和刚体求逆分开，处理非有限数与退化旋转。保留 f64 数值类型，不假设引擎二进制布局 | [刚体测试](../tests/regressions/spatial/rigid.aeth) 和 [面板事件回放](../examples/upgrade/panel_events.aeth) 检查 240 帧共 720 个事件，每帧只接受映射至 (800,180) 的当前窗口点击 |
+
+[运行入口](../scripts/test.sh) 在可用的种子后端和自举双后端执行回归。两套编译器分别使用 C、LLVM 的 O0 和 O2，在 macOS ARM64 上完成面板、帧存储、槽位和空间数学共 32 次程序运行。纯 C 种子不再被要求生成 LLVM，完整自举仍检查两条路径。内存重置后的裸指针、跨池命名空间分配、图像同步和屏幕呈现仍由调用方负责。尚未在 Plyra 主场景上机。
+
+### C 输出可复现性
+
+JXZ 在同一源码、同一编译器和相同参数下，连续三次 `--emit-c` 曾出现三个不同的哈希。差异集中在局部数组的声明顺序。C 后端现按 IR 寄存器编号遍历类型，仍优先生成依赖的布局。[驱动回归](../tests/driver.rs) 同时检查四种长度的局部数组的声明顺序和三次独立进程输出的一致性。实际 JXZ 三次输出已逐字节比对，生成的 C 经 Clang 链接并运行。该验证不保证跨平台二进制逐字节相同。
+
+### 本轮性能
+
+在同一台 macOS ARM64 主机上以 [benchmark_host.py](../scripts/benchmark_host.py) 对照 `9a894c4` 和 `913c1bc` 两个发布模式的种子。共用本次 JXZ、标准库和 25 万行输入，每项预热后交替测量七轮。下表取耗时和峰值 RSS 各自的中位数。
+
+| 任务 | 耗时 ms | 峰值 RSS MiB |
+| --- | --- | --- |
+| JXZ 语义检查 | 171.43 → 171.66 | 69.47 → 69.02 |
+| JXZ 输出 C | 315.82 → 313.25 | 75.16 → 74.69 |
+| JXZ 输出 LLVM 对象 | 752.85 → 751.43 | 102.44 → 102.25 |
+| CSV 线性回归 | 54.85 → 54.54 | 1.66 → 1.64 |
+
+种子从 4,701,000 增至 4,703,144 字节。JXZ 对象均为 105,688 字节且内容相同。回归可执行程序均为 34,112 字节。耗时变化均小于 1%，这组数据不足以说明有稳定提速。
+
+## 2026-12-13 首轮开发版
 
 本次从 `5a2a67c` 升到 `9a894c4`。保留 C 和 LLVM 两个后端，增加三种交叉目标。工具仍报告 0.2.0，复验时用提交号和开发目录识别。没有发布新标签。可从 [HANDOFF](../HANDOFF.md) 重建。
 
@@ -11,7 +43,7 @@
 | 可能失败的资源构造 | `owned_tensor_create` 和 `owned_lease_create` 直接返回 `Result<own T, i32>`。同步 `?` 与无守卫 `match` 能安全取出资源 | [所有权用例](../tests/regressions/bootstrap/owned/result.aeth) 覆盖反序枚举、错误退出、丢弃、循环、通配符。旧自举器在 `consume(x, {x = get(2); 9})` 中会产生析构序列 11，修复后为 12。229 条资源命令通过，独立 ASan / UBSan 分配计数 1,031 次，结束存活 0 |
 | 异步生命周期 | 将成功载荷转交给异步任务，取消时按逆序释放 | [异步资源](../tests/regressions/async/resources.aeth) 在嵌套等待处取消，析构顺序 3、2、4。种子 210 项，自举 284 项。先同步解包，未扩展为任意聚合跨挂起点 |
 | 数值计算 | 加、减、乘支持末轴对齐广播，反向计算在展开轴归约。非连续视图无需铺满复制 | [数学说明](MATH.md) 和 27 项数学检查。有限差分最大误差约 5.46e-12。限 CPU 上的 f64、0 至 4 阶。若必须形状相同，运算前调用 `tensor_same_shape` |
-| 子进程 | 限时等待、轮询、直接子进程强制取消、缓存退出状态。共享 Windows 命令行编码 | [生命周期](../tests/process_lifecycle.py) 同时检查中断重试、路径含空格、引号和空参数、重复取消以及回收。超时不取消，取消后仍须等待。未承诺后代进程树和带上限的输出捕获 |
+| 子进程 | 对照 [Go os/exec](https://pkg.go.dev/os/exec#Cmd.Start) 的参数与回收约定，提供限时等待、轮询、直接子进程强制取消、缓存退出状态。共享 Windows 命令行编码 | [生命周期](../tests/process_lifecycle.py) 同时检查中断重试、路径含空格、引号和空参数、重复取消以及回收。超时不取消，取消后仍须等待。未承诺后代进程树和带上限的输出捕获 |
 | 构建 | 修正三段式 Windows 目标被当作 ELF、显式 stdlib 路径误用 POSIX 模块的问题。JXZ 按目标隔离输出、清理和回滚 | [交叉入口](../jxz/README.md) 使用 Rust 种子与 Zig。C 和 LLVM 分别链接 Windows x64、Linux x64 和 ARM64，检查架构、目标导入与失败回滚。跨目标产物未在对应主机执行 |
 | C 对接 | Rust 种子按系统头文件固定参数区分字节指针与 C 文本，保留 FILE 句柄、变参和用户函数类型 | JXZ 原有 528 条指针符号警告降为 0，启用 `-Werror=pointer-sign` 和 `-Werror=incompatible-pointer-types` 可通过。另一路自举 C 发射器仍有 libc 声明警告，必须单独处理 |
 
