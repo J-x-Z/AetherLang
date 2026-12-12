@@ -15,6 +15,31 @@ fn success(output: &Output) { assert!(output.status.success(), "stdout={}\nstder
 fn run(exe: &Path, code: i32) { assert_eq!(Command::new(exe).status().unwrap().code(), Some(code)); }
 
 #[test]
+fn local_array_layouts_are_reproducible_across_compiler_processes() {
+    let p = Project::new();
+    p.source("main.aeth", r#"
+        fn main()->i32 {
+            let a:[i32;7]=[1;7];
+            let b:[i32;2]=[2;2];
+            let c:[i32;5]=[3;5];
+            let d:[i32;4]=[4;4];
+            return a[6]+b[1]+c[4]+d[3];
+        }
+    "#);
+    let emit = || {
+        success(&p.compiler(&["build", "main.aeth", "--emit-c", "-O2", "-o", "local.c"]));
+        fs::read_to_string(p.0.join("local.c")).unwrap()
+    };
+    let first = emit();
+    let positions = [7, 2, 5, 4].map(|len| {
+        first.find(&format!("struct __aeth_array_a{len}_i32 {{")).unwrap()
+    });
+    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+    assert_eq!(first, emit());
+    assert_eq!(first, emit());
+}
+
+#[test]
 fn imports_compile_bodies_aliases_and_private_helpers_from_any_cwd() {
     let p = Project::new();
     p.source("src/math.aeth", "fn hidden(x: i32) -> i32 { return x * 2; } pub fn twice(x: i32) -> i32 { return hidden(x); }");

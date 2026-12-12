@@ -1110,7 +1110,11 @@ impl CCodeGen {
                     if let Instruction::Layout { ty, .. } = instruction { self.emit_layout(ty, module, &mut emitted)?; }
                 }
             }
-            for ty in function.register_types.values() {
+            // Layouts used only by local values must follow a stable order
+            // across compiler processes. Dependencies are still emitted first.
+            let mut registers: Vec<_> = function.register_types.iter().collect();
+            registers.sort_unstable_by_key(|(register, _)| register.0);
+            for (_, ty) in registers {
                 let ty = match ty { IRType::Ptr(inner) => inner.as_ref(), other => other };
                 self.emit_layout(ty, module, &mut emitted)?;
             }
