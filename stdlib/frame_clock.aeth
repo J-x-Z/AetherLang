@@ -1,0 +1,47 @@
+// A fixed simulation rate driven by monotonic timestamps supplied by the host.
+// The remainder is measured in billionths of a tick, independent of refresh rate.
+use result::Result;
+pub const CLOCK_INVALID: i32 = 1;
+pub const CLOCK_REVERSED: i32 = 2;
+const SECOND: u64 = 1000000000;
+
+pub struct FrameClock {
+    last_ns: u64,
+    phase: u64,
+    rate: u32,
+    max_steps: u32,
+}
+pub struct FrameStep {
+    steps: u32,
+    skipped: u64,
+    phase: u64,
+}
+
+pub fn frame_clock(start_ns: u64, rate: u32, max_steps: u32) -> Result<FrameClock, i32> {
+    if rate == 0 || rate > 1000000000 || max_steps == 0 {
+        return Result::Err(CLOCK_INVALID);
+    }
+    Result::Ok(FrameClock { last_ns: start_ns, phase: 0, rate: rate, max_steps: max_steps })
+}
+
+// Ignore a paused interval, retaining the current fraction of a tick.
+pub fn frame_resume(clock: &mut FrameClock, now_ns: u64) -> Result<(), i32> {
+    if now_ns < clock.last_ns { return Result::Err(CLOCK_REVERSED); }
+    clock.last_ns = now_ns;
+    Result::Ok(())
+}
+
+// Drop excess whole ticks after a stall. Callers can observe the exact loss.
+// Split before multiplying so a full-width timestamp delta cannot overflow.
+pub fn frame_advance(clock: &mut FrameClock, now_ns: u64) -> Result<FrameStep, i32> {
+    if now_ns < clock.last_ns { return Result::Err(CLOCK_REVERSED); }
+    let delta: u64 = now_ns - clock.last_ns;
+    let rate: u64 = clock.rate as u64;
+    let fractional: u64 = (delta % SECOND) * rate + clock.phase;
+    let due: u64 = (delta / SECOND) * rate + fractional / SECOND;
+    let limit: u64 = clock.max_steps as u64;
+    let steps: u64 = if due > limit { limit } else { due };
+    clock.last_ns = now_ns;
+    clock.phase = fractional % SECOND;
+    Result::Ok(FrameStep { steps: steps as u32, skipped: due - steps, phase: clock.phase })
+}

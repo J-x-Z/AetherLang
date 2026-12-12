@@ -1,0 +1,49 @@
+use viewport::*;
+use result::Result;
+extern "C" { fn nextafter(x: f64, toward: f64) -> f64; }
+
+fn run() -> Result<(), i32> {
+    let source: ViewportRect = ViewportRect { x: -320, y: 40, width: 640, height: 480 };
+    let display: ViewportRect = ViewportRect { x: 200, y: -800, width: 960, height: 600 };
+    let logical: ViewportPoint = ViewportPoint { x: -12.5, y: 44.0 };
+    let point: ViewportPoint = viewport_map(source, display, logical)?;
+    if point.x != 661.25 || point.y != -795.0 { return Result::Err(10); }
+    let back: ViewportPoint = viewport_map(display, source, point)?;
+    if back.x != logical.x || back.y != logical.y { return Result::Err(11); }
+    if viewport_contains(display, ViewportPoint { x: 200.0, y: -200.0 })? { return Result::Err(12); }
+    let nan: f64 = 0.0 / 0.0;
+    if viewport_contains(source, ViewportPoint { x: nan, y: 40.0 })? { return Result::Err(13); }
+    match viewport_map(source, display, ViewportPoint { x: 1.0 / 0.0, y: 41.0 }) {
+        Result::Err(2) => {}, _ => { return Result::Err(14); }
+    }
+    let dirty: ViewportRect = ViewportRect { x: -324, y: 41, width: 5, height: 3 };
+    let clipped: ViewportRect = viewport_damage(source, display, dirty)?;
+    if clipped.x != 200 || clipped.y != -799 || clipped.width != 2 || clipped.height != 4 {
+        return Result::Err(15);
+    }
+    let outside: ViewportRect = ViewportRect { x: 320, y: 40, width: 5, height: 2 };
+    let empty: ViewportRect = viewport_damage(source, display, outside)?;
+    if empty.width != 0 || empty.height != 0 { return Result::Err(16); }
+    match viewport_damage(empty, display, dirty) {
+        Result::Err(1) => {}, _ => { return Result::Err(17); }
+    }
+    let invalid: ViewportRect = ViewportRect { x: 0, y: 0, width: -1, height: 1 };
+    match viewport_clip(invalid, display) {
+        Result::Err(1) => {}, _ => { return Result::Err(18); }
+    }
+    // Products approach 2^62. Each exclusive edge still fits the pixel domain.
+    let wide: ViewportRect = ViewportRect { x: -2147483647 - 1, y: 0, width: 2147483647, height: 1 };
+    let high: ViewportRect = ViewportRect { x: 1, y: 0, width: 2147483647, height: 1 };
+    let tail: ViewportRect = ViewportRect { x: -2, y: 0, width: 1, height: 1 };
+    let last: ViewportRect = viewport_damage(wide, high, tail)?;
+    if last.x != 2147483647 || last.width != 1 { return Result::Err(19); }
+    let edge: ViewportPoint = ViewportPoint { x: nextafter(-1.0, -2.0), y: 0.0 };
+    let at: ViewportPoint = viewport_map(wide, high, edge)?;
+    if !viewport_contains(high, at)? { return Result::Err(20); }
+    let overflow: ViewportRect = ViewportRect { x: 2, y: 0, width: 2147483647, height: 1 };
+    match viewport_damage(wide, overflow, tail) {
+        Result::Err(3) => {}, _ => { return Result::Err(21); }
+    }
+    Result::Ok(())
+}
+fn main() -> i32 { match run() { Result::Ok(_) => 0, Result::Err(code) => code } }

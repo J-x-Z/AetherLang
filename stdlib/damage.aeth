@@ -1,0 +1,75 @@
+// One frame of pixel damage in a single viewport. The active rectangles
+// form a union; overlapping L shapes stay separate to avoid painting gaps.
+// At capacity, a further unmergeable rectangle requests one full redraw.
+use viewport::{ViewportRect, viewport_clip, VIEWPORT_INVALID, VIEWPORT_OUTSIDE};
+use result::Result;
+use option::Option;
+
+pub const DAMAGE_CAPACITY: u64 = 16;
+pub struct DamageRegion {
+    bounds: ViewportRect,
+    rects: [ViewportRect; 16],
+    count: u64,
+}
+
+pub fn damage_new(bounds: ViewportRect) -> Result<DamageRegion, i32> {
+    let checked: ViewportRect = viewport_clip(bounds, bounds)?;
+    if checked.width == 0 { return Result::Err(VIEWPORT_INVALID); }
+    Result::Ok(DamageRegion { bounds: bounds, rects: [bounds; 16], count: 0 })
+}
+pub fn damage_reset(region: &mut DamageRegion) { region.count = 0; }
+pub fn damage_count(region: &DamageRegion) -> u64 { region.count }
+pub fn damage_get(region: &DamageRegion, index: u64) -> Result<ViewportRect, i32> {
+    if index >= region.count { return Result::Err(VIEWPORT_OUTSIDE); }
+    Result::Ok(region.rects[index])
+}
+
+fn right(r: ViewportRect) -> i64 { (r.x as i64) + (r.width as i64) }
+fn bottom(r: ViewportRect) -> i64 { (r.y as i64) + (r.height as i64) }
+fn covers(a: ViewportRect, b: ViewportRect) -> bool {
+    a.x <= b.x && a.y <= b.y && right(a) >= right(b) && bottom(a) >= bottom(b)
+}
+// Only merge when the bounding box exactly equals the geometric union.
+fn merge(a: ViewportRect, b: ViewportRect) -> Option<ViewportRect> {
+    if covers(a, b) { return Option::Some(a); }
+    if covers(b, a) { return Option::Some(b); }
+    let horizontal: bool = a.y == b.y && a.height == b.height &&
+        right(a) >= (b.x as i64) && right(b) >= (a.x as i64);
+    let vertical: bool = a.x == b.x && a.width == b.width &&
+        bottom(a) >= (b.y as i64) && bottom(b) >= (a.y as i64);
+    if !horizontal && !vertical { return Option::None; }
+    let x: i32 = if a.x < b.x { a.x } else { b.x };
+    let y: i32 = if a.y < b.y { a.y } else { b.y };
+    let x1: i64 = if right(a) > right(b) { right(a) } else { right(b) };
+    let y1: i64 = if bottom(a) > bottom(b) { bottom(a) } else { bottom(b) };
+    Option::Some(ViewportRect {
+        x: x, y: y, width: (x1 - (x as i64)) as i32, height: (y1 - (y as i64)) as i32,
+    })
+}
+
+pub fn damage_add(region: &mut DamageRegion, dirty: ViewportRect) -> Result<(), i32> {
+    // Clipping can fail. Do it before touching any of the existing entries.
+    let mut next: ViewportRect = viewport_clip(dirty, region.bounds)?;
+    if next.width == 0 { return Result::Ok(()); }
+    let mut i: u64 = 0;
+    while i < region.count {
+        match merge(region.rects[i], next) {
+            Option::None => { i += 1; },
+            Option::Some(combined) => {
+                next = combined;
+                region.count -= 1;
+                region.rects[i] = region.rects[region.count];
+                // A bridge may make a previously tested neighbor mergeable.
+                i = 0;
+            },
+        }
+    }
+    if region.count == DAMAGE_CAPACITY {
+        region.rects[0] = region.bounds;
+        region.count = 1;
+    } else {
+        region.rects[region.count] = next;
+        region.count += 1;
+    }
+    Result::Ok(())
+}

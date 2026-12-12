@@ -1,0 +1,85 @@
+// Caller-owned POD input and output. Recompute damage for both presentation and
+// rendering, but always hit-test the displayed widget in logical coordinates.
+use viewport::*;
+use damage::{DamageRegion, damage_new, damage_add, damage_get, damage_count};
+use result::Result;
+
+@repr(C) pub struct FrameInput {
+    logical: ViewportRect,
+    display: ViewportRect,
+    buffer: ViewportRect,
+    widget: ViewportRect,
+    dirty: ViewportRect,
+    pointer: ViewportPoint,
+}
+@repr(C) pub struct FrameOutput {
+    display_damage: ViewportRect,
+    buffer_damage: ViewportRect,
+    logical_pointer: ViewportPoint,
+    inside: i32,
+    hit: i32,
+}
+
+fn project_frame(frame: *FrameInput) -> Result<FrameOutput, i32> {
+    let display: ViewportRect = viewport_damage(frame.logical, frame.display, frame.dirty)?;
+    let buffer: ViewportRect = viewport_damage(frame.logical, frame.buffer, frame.dirty)?;
+    let widget: ViewportRect = viewport_clip(frame.widget, frame.logical)?;
+    let mut output: FrameOutput = FrameOutput {
+        display_damage: display, buffer_damage: buffer,
+        logical_pointer: ViewportPoint { x: 0.0, y: 0.0 }, inside: 0, hit: 0,
+    };
+    match viewport_map(frame.display, frame.logical, frame.pointer) {
+        Result::Ok(point) => {
+            output.inside = 1;
+            output.logical_pointer = point;
+            if viewport_contains(widget, point)? { output.hit = 1; }
+        },
+        Result::Err(code) => {
+            if code != VIEWPORT_OUTSIDE { return Result::Err(code); }
+        },
+    }
+    Result::Ok(output)
+}
+
+// Return zero on success. Invalid frames leave the caller's output untouched.
+#[no_mangle]
+fn aether_viewport_frame(frame: *FrameInput, output: *FrameOutput) -> i32 {
+    if frame == 0 as *FrameInput || output == 0 as *FrameOutput { return VIEWPORT_INVALID; }
+    match project_frame(frame) {
+        Result::Ok(value) => { *output = value; 0 },
+        Result::Err(code) => code,
+    }
+}
+
+@repr(C) pub struct DamageBatch {
+    count: u64,
+    rects: [ViewportRect; 16],
+}
+
+// Combine damage from multiple surfaces after they have been mapped into
+// the same output space. Never publish a partial result if validation fails.
+fn collect(bounds: ViewportRect, rects: *ViewportRect, count: u64) -> Result<DamageBatch, i32> {
+    let mut region: DamageRegion = damage_new(bounds)?;
+    let mut i: u64 = 0;
+    while i < count {
+        damage_add(&mut region, rects[i])?;
+        i += 1;
+    }
+    let mut batch: DamageBatch = DamageBatch { count: damage_count(&region), rects: [bounds; 16] };
+    i = 0;
+    while i < batch.count {
+        batch.rects[i] = damage_get(&region, i)?;
+        i += 1;
+    }
+    Result::Ok(batch)
+}
+
+#[no_mangle]
+fn aether_viewport_collect(bounds: *ViewportRect, rects: *ViewportRect, count: u64, out: *DamageBatch) -> i32 {
+    if bounds == 0 as *ViewportRect || out == 0 as *DamageBatch ||
+        (count != 0 && rects == 0 as *ViewportRect) { return VIEWPORT_INVALID; }
+    match collect(*bounds, rects, count) {
+        Result::Ok(value) => { *out = value; 0 },
+        Result::Err(code) => code,
+    }
+}

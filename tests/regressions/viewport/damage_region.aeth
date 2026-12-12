@@ -1,0 +1,73 @@
+use viewport::ViewportRect;
+use damage::*;
+use result::Result;
+
+fn rect(x: i32, y: i32, w: i32, h: i32) -> ViewportRect {
+    ViewportRect { x: x, y: y, width: w, height: h }
+}
+// Independent pixel oracle for this small desktop, including the outside ring.
+fn pixel(r: ViewportRect, x: i32, y: i32) -> bool {
+    x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height
+}
+fn replay() -> Result<(), i32> {
+    let bounds: ViewportRect = rect(-16, -4, 34, 8);
+    let mut region: DamageRegion = damage_new(bounds)?;
+    let old: ViewportRect = rect(-19, -5, 6, 4);
+    let moved: ViewportRect = rect(4, -2, 4, 4);
+    let overlay: ViewportRect = rect(6, 0, 4, 4);
+    damage_add(&mut region, old)?;
+    damage_add(&mut region, moved)?;
+    damage_add(&mut region, overlay)?;
+    damage_add(&mut region, moved)?;
+    damage_add(&mut region, rect(5, -1, 1, 1))?;
+    damage_add(&mut region, rect(18, 0, 1, 1))?;
+    match damage_add(&mut region, rect(2147483647, 0, 2, 1)) {
+        Result::Err(3) => {}, _ => { return Result::Err(10); }
+    }
+    if damage_count(&region) != 3 { return Result::Err(11); }
+    let mut y: i32 = -5;
+    while y <= 4 {
+        let mut x: i32 = -17;
+        while x <= 18 {
+            let want: bool = pixel(bounds, x, y) &&
+                (pixel(old, x, y) || pixel(moved, x, y) || pixel(overlay, x, y));
+            let mut found: bool = false;
+            let mut i: u64 = 0;
+            while i < damage_count(&region) {
+                if pixel(damage_get(&region, i)?, x, y) { found = true; }
+                i += 1;
+            }
+            if found != want { return Result::Err(12); }
+            x += 1;
+        }
+        y += 1;
+    }
+    damage_reset(&mut region);
+    damage_add(&mut region, rect(0, 0, 6, 1))?;
+    damage_add(&mut region, rect(0, 1, 3, 1))?;
+    damage_add(&mut region, rect(3, 1, 3, 1))?;
+    let merged: ViewportRect = damage_get(&region, 0)?;
+    if damage_count(&region) != 1 || merged.x != 0 || merged.y != 0 ||
+        merged.width != 6 || merged.height != 2 { return Result::Err(13); }
+
+    damage_reset(&mut region);
+    let mut i: i32 = 0;
+    while i < 16 {
+        damage_add(&mut region, rect(-16 + i * 2, 0, 1, 1))?;
+        i += 1;
+    }
+    damage_add(&mut region, rect(-16, 0, 1, 1))?;
+    damage_add(&mut region, rect(14, 1, 1, 1))?;
+    if damage_count(&region) != 16 { return Result::Err(14); }
+    damage_add(&mut region, rect(16, 0, 1, 1))?;
+    damage_add(&mut region, moved)?;
+    let full: ViewportRect = damage_get(&region, 0)?;
+    if damage_count(&region) != 1 || full.x != -16 || full.y != -4 ||
+        full.width != 34 || full.height != 8 { return Result::Err(15); }
+    damage_reset(&mut region);
+    match damage_get(&region, 0) { Result::Err(2) => {}, _ => { return Result::Err(16); } }
+    damage_add(&mut region, moved)?;
+    if damage_get(&region, 0)?.width != moved.width { return Result::Err(17); }
+    Result::Ok(())
+}
+fn main() -> i32 { match replay() { Result::Ok(_) => 0, Result::Err(code) => code } }

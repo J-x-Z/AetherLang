@@ -1,0 +1,93 @@
+// Allocation-free, axis-aligned mappings. A viewport is a half-open region
+// [x,x+width) x [y,y+height). Negative desktop origins are valid. Pixel
+// coordinates fit i32; a final exclusive edge may be one past INT_MAX.
+use result::Result;
+extern "C" { @pure fn nextafter(x: f64, toward: f64) -> f64; }
+
+pub const VIEWPORT_INVALID: i32 = 1;
+pub const VIEWPORT_OUTSIDE: i32 = 2;
+pub const VIEWPORT_OVERFLOW: i32 = 3;
+
+@repr(C) pub struct ViewportRect {
+    pub x: i32, pub y: i32, pub width: i32, pub height: i32,
+}
+@repr(C) pub struct ViewportPoint { pub x: f64, pub y: f64 }
+
+fn right(rect: ViewportRect) -> i64 { (rect.x as i64) + (rect.width as i64) }
+fn bottom(rect: ViewportRect) -> i64 { (rect.y as i64) + (rect.height as i64) }
+fn validate(rect: ViewportRect, allow_empty: bool) -> Result<(), i32> {
+    if rect.width < 0 || rect.height < 0 { return Result::Err(VIEWPORT_INVALID); }
+    if !allow_empty && (rect.width == 0 || rect.height == 0) {
+        return Result::Err(VIEWPORT_INVALID);
+    }
+    if right(rect) > 2147483648 || bottom(rect) > 2147483648 {
+        return Result::Err(VIEWPORT_OVERFLOW);
+    }
+    Result::Ok(())
+}
+fn contains(rect: ViewportRect, p: ViewportPoint) -> bool {
+    p.x >= (rect.x as f64) && p.x < (right(rect) as f64) &&
+    p.y >= (rect.y as f64) && p.y < (bottom(rect) as f64)
+}
+pub fn viewport_contains(rect: ViewportRect, p: ViewportPoint) -> Result<bool, i32> {
+    validate(rect, true)?;
+    Result::Ok(contains(rect, p))
+}
+
+// Map pointer input directly from display to logical space, independent of
+// dynamic render resolution. Swap the rectangles for the reverse mapping.
+fn map_axis(point: f64, start: i32, size: i32, dest: i32, extent: i32) -> f64 {
+    let origin: f64 = dest as f64;
+    let end: f64 = origin + (extent as f64);
+    let mapped: f64 = origin + (point - (start as f64)) * (extent as f64) / (size as f64);
+    // Floating-point addition may round a valid point onto the exclusive edge.
+    if mapped >= end { return nextafter(end, origin); }
+    mapped
+}
+pub fn viewport_map(source: ViewportRect, dest: ViewportRect, p: ViewportPoint) -> Result<ViewportPoint, i32> {
+    validate(source, false)?;
+    validate(dest, false)?;
+    if !contains(source, p) { return Result::Err(VIEWPORT_OUTSIDE); }
+    Result::Ok(ViewportPoint {
+        x: map_axis(p.x, source.x, source.width, dest.x, dest.width),
+        y: map_axis(p.y, source.y, source.height, dest.y, dest.height),
+    })
+}
+
+pub fn viewport_clip(rect: ViewportRect, bounds: ViewportRect) -> Result<ViewportRect, i32> {
+    validate(rect, true)?;
+    validate(bounds, true)?;
+    let x: i32 = if rect.x > bounds.x { rect.x } else { bounds.x };
+    let y: i32 = if rect.y > bounds.y { rect.y } else { bounds.y };
+    let end_x: i64 = if right(rect) < right(bounds) { right(rect) } else { right(bounds) };
+    let end_y: i64 = if bottom(rect) < bottom(bounds) { bottom(rect) } else { bottom(bounds) };
+    if end_x <= (x as i64) || end_y <= (y as i64) {
+        return Result::Ok(ViewportRect { x: 0, y: 0, width: 0, height: 0 });
+    }
+    Result::Ok(ViewportRect {
+        x: x, y: y, width: (end_x - (x as i64)) as i32, height: (end_y - (y as i64)) as i32,
+    })
+}
+
+// Source clipping keeps each product below 2^62. Round lower edges down
+// and upper edges up with exact integer ratios, even on fractional scales.
+fn damage_edge(offset: i64, size: i32, extent: i32, upper: bool) -> i64 {
+    let adjustment: i64 = if upper { (size as i64) - 1 } else { 0 };
+    (offset * (extent as i64) + adjustment) / (size as i64)
+}
+pub fn viewport_damage(source: ViewportRect, dest: ViewportRect, dirty: ViewportRect) -> Result<ViewportRect, i32> {
+    validate(source, false)?;
+    validate(dest, false)?;
+    let clipped: ViewportRect = viewport_clip(dirty, source)?;
+    if clipped.width == 0 { return Result::Ok(clipped); }
+    let dx: i64 = (clipped.x as i64) - (source.x as i64);
+    let dy: i64 = (clipped.y as i64) - (source.y as i64);
+    let x: i64 = damage_edge(dx, source.width, dest.width, false);
+    let y: i64 = damage_edge(dy, source.height, dest.height, false);
+    let end_x: i64 = damage_edge(dx + (clipped.width as i64), source.width, dest.width, true);
+    let end_y: i64 = damage_edge(dy + (clipped.height as i64), source.height, dest.height, true);
+    Result::Ok(ViewportRect {
+        x: ((dest.x as i64) + x) as i32, y: ((dest.y as i64) + y) as i32,
+        width: (end_x - x) as i32, height: (end_y - y) as i32,
+    })
+}

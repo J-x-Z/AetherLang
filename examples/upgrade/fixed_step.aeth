@@ -1,0 +1,57 @@
+// Replay the same movement with different presentation schedules.
+use frame_clock::{FrameClock, FrameStep, frame_clock, frame_advance, frame_resume, CLOCK_REVERSED, CLOCK_INVALID};
+use result::Result;
+
+fn simulate(refresh: u64) -> Result<i64, i32> {
+    let mut clock: FrameClock = frame_clock(0, 120, 8)?;
+    let mut position: i64 = 0;
+    let mut velocity: i64 = 0;
+    let mut frame: u64 = 1;
+    while frame <= refresh * 10 {
+        let tick: FrameStep = frame_advance(&mut clock, frame * 1000000000 / refresh)?;
+        if tick.skipped != 0 { return Result::Err(10); }
+        let mut i: u32 = 0;
+        while i < tick.steps {
+            velocity += 1;
+            position += velocity;
+            i += 1;
+        }
+        frame += 1;
+    }
+    Result::Ok(position)
+}
+fn replay() -> Result<i32, i32> {
+    // Exactly 1200 simulation steps over 10 s, despite fractional frame times.
+    if simulate(60)? != 720600 || simulate(144)? != 720600 || simulate(165)? != 720600 {
+        return Result::Err(11);
+    }
+    let mut clock: FrameClock = frame_clock(0, 60, 4)?;
+    let before: FrameStep = frame_advance(&mut clock, 25000000)?;
+    if before.steps != 1 || before.phase != 500000000 { return Result::Err(12); }
+    match frame_advance(&mut clock, 0) {
+        Result::Err(code) => { if code != CLOCK_REVERSED { return Result::Err(13); } },
+        _ => { return Result::Err(14); },
+    }
+    let stall: FrameStep = frame_advance(&mut clock, 1025000000)?;
+    if stall.steps != 4 || stall.skipped != 56 || stall.phase != before.phase { return Result::Err(15); }
+    frame_resume(&mut clock, 9025000000)?;
+    let after: FrameStep = frame_advance(&mut clock, 9035000000)?;
+    if after.steps != 1 || after.skipped != 0 || after.phase != 100000000 { return Result::Err(16); }
+    match frame_resume(&mut clock, 1) {
+        Result::Err(code) => { if code != CLOCK_REVERSED { return Result::Err(17); } },
+        _ => { return Result::Err(18); },
+    }
+    if clock.last_ns != 9035000000 || clock.phase != after.phase { return Result::Err(19); }
+    match frame_clock(0, 1000000001, 1) {
+        Result::Err(code) => { if code != CLOCK_INVALID { return Result::Err(20); } },
+        _ => { return Result::Err(21); },
+    }
+    let mut fast: FrameClock = frame_clock(0, 1000000000, 8)?;
+    let end: u64 = 18446744073709551615;
+    let wide: FrameStep = frame_advance(&mut fast, end)?;
+    if wide.steps != 8 || wide.skipped != end - 8 || wide.phase != 0 { return Result::Err(22); }
+    Result::Ok(0)
+}
+fn main() -> i32 {
+    match replay() { Result::Ok(code) => code, Result::Err(code) => code }
+}
