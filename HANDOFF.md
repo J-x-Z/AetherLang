@@ -1,8 +1,41 @@
 # AetherLang 工程交接
 
-外置源码位于 `/Volumes/WINDOWS/work/AetherLang`，分支 `work/aetherlang-upgrade`。升级起点为 `aceff15`，本版四个宿主包的源码为 `faec8d37de854e2de32fe0fb87e5e210813ea360`。当前分支提交用 `git rev-parse HEAD` 查询。[主线任务](MAINLINE_TASKS.md) · [升级报告与实测指标](docs/UPGRADE.md)
+外置源码位于 `/Volumes/WINDOWS/work/AetherLang`，分支 `work/aetherlang-upgrade`。升级起点为 `aceff15`，已发布 0.2.0 首批四个宿主包的源码为 `faec8d37de854e2de32fe0fb87e5e210813ea360`。当前分支提交用 `git rev-parse HEAD` 查询。[主线任务](MAINLINE_TASKS.md) · [升级报告与实测指标](docs/UPGRADE.md)
 
 本机日常终端可直接运行 `aethc`、`aethc-native`、`jxz` 和 `jxz-native`。工具链安装在外置卷 `/Volumes/WINDOWS/work/aetherlang-toolchain`。
+
+## 2026-12-13 本地开发版
+
+从 `5a2a67c` 开始，本地开发工具包对应 `9a894c4`。日常安装和 GitHub 仍为原发行版。外置验收目录为 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/upgrade-20261212`。新工具在该目录的 `local/bin`，可仅在当前终端将其置于 PATH 首位。开发包为 `aetherlang-9a894c4-macos-arm64.tar.gz`、`aetherlang-9a894c4-windows-x64.zip` 和 `viewport-sdk.zip`，校验见 `SHA256SUMS`。实测数据在 `benchmark/measurements.json`。
+
+- `5b64f76` 实现张量尾轴广播和梯度归约。`05bf4d4` 支持 `Result<own T, E>`，修复自举参数重绑导致的重复析构。
+- `ae876e6` 处理 Windows 目标、库选择和子进程生命周期。`316d26c` 增加 JXZ 分目标构建、回滚和清理。
+- `467e418` 增加固定步长、输入映射、区域重绘与 C ABI。`2abf33c` 增加 Rust 像素回放。`9a894c4` 修复 C 文本参数和打包工具链记录。
+- 下次可在 Plyra 单独分支用记录下来的真实帧与当前合成器对照，首帧、尺寸改变、缓冲区内容失效均全量重绘。不要把离线宿主回放计为真机接入。
+
+在仓库根目录复验，工作目录用新路径即可。现有 macOS 缓存位于外置卷。
+
+```sh
+base=/Volumes/WINDOWS/work/aetherlang-upgrade-work
+export CARGO_TARGET_DIR="$base/target" CARGO_HOME="$base/cargo-home" CARGO_BUILD_JOBS=3
+export LLVM_SYS_211_PREFIX=/opt/homebrew/opt/llvm@21 CC=/usr/bin/clang
+out=$(mktemp -d "$base/replay.XXXXXX")
+export TMPDIR="$out"
+sh scripts/build.sh llvm
+seed="$CARGO_TARGET_DIR/release/aethc"
+python3 -B tests/bootstrap_core.py --compiler "$seed" --backend llvm --work-dir "$out/boot"
+python3 -B tests/core_owned.py --seed "$seed" --compiler "$out/boot/stage4" --work-dir "$out/owned"
+for test in viewport process_lifecycle math_values target_layout; do
+  python3 -B "tests/$test.py" --compiler "$seed" --work-dir "$out/$test"
+done
+"$seed" build examples/upgrade/viewport_frame.aeth --backend llvm -O2 --emit-obj -o "$out/frame.o"
+"$LLVM_SYS_211_PREFIX/bin/llvm-ar" rcs "$out/libaether_viewport.a" "$out/frame.o"
+rustc --edition=2021 -O examples/upgrade/viewport_host.rs -L "native=$out" -o "$out/replay"
+"$out/replay"
+AETHC="$seed" AETHER_BACKEND=llvm sh jxz/build.sh "$out/jxz"
+export ZIG_GLOBAL_CACHE_DIR="$base/zig-global"
+python3 -B jxz/tests/cross.py --jxz "$out/jxz" --aethc "$seed" --work-dir "$out/cross"
+```
 
 ## 0.2.0 交接
 
