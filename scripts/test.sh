@@ -132,7 +132,7 @@ if clang --version >/dev/null 2>&1; then
     CC=clang python3 tests/bootstrap_enums.py --compiler "$CARGO_TARGET_DIR/bootstrap-core/stage4" --work-dir "$CARGO_TARGET_DIR/bootstrap-enums" --sanitize
     CC=clang python3 tests/bootstrap_jxz.py --compiler "$CARGO_TARGET_DIR/bootstrap-core/stage4" --work-dir "$CARGO_TARGET_DIR/bootstrap-jxz"
     CC=clang python3 tests/core_references.py --compiler "$CARGO_TARGET_DIR/bootstrap-core/stage4" --seed "$compiler" --work-dir "$CARGO_TARGET_DIR/core-references"
-    CC=clang python3 tests/core_owned.py --compiler "$CARGO_TARGET_DIR/bootstrap-core/stage4" --seed "$compiler" --work-dir "$CARGO_TARGET_DIR/core-owned"
+    CC=clang python3 tests/core_owned.py --compiler "$CARGO_TARGET_DIR/bootstrap-core/stage4" --seed "$compiler" --work-dir "$CARGO_TARGET_DIR/core-owned" --seed-backends $backends
     CC=clang python3 tests/bootstrap_closures.py --compiler "$CARGO_TARGET_DIR/bootstrap-core/stage4" --seed "$compiler" --work-dir "$CARGO_TARGET_DIR/bootstrap-closures"
     CC=clang python3 tests/bootstrap_dynamic.py --compiler "$CARGO_TARGET_DIR/bootstrap-core/stage4" --seed "$compiler" --work-dir "$CARGO_TARGET_DIR/bootstrap-dynamic"
     CC=clang python3 tests/bootstrap_async.py --compiler "$CARGO_TARGET_DIR/bootstrap-core/stage4" --seed "$compiler" --work-dir "$CARGO_TARGET_DIR/bootstrap-async"

@@ -10,6 +10,7 @@ import subprocess
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--compiler',type=Path,required=True)
 p.add_argument('--seed',type=Path,required=True)
+p.add_argument('--seed-backends',nargs='+',choices=['c','llvm'],default=['c','llvm'])
 p.add_argument('--work-dir',type=Path,required=True)
 p.add_argument('--fixtures',type=Path,default=Path(__file__).resolve().parent/'regressions/bootstrap/owned')
 a=p.parse_args();work=a.work_dir.resolve();work.mkdir(parents=True,exist_ok=True)
@@ -28,7 +29,7 @@ for name in ['cleanup','descriptors','error_paths','heap','packed','temporary_ar
         generated=work/f'{name}.{ "c" if backend=="c" else "ll"}'
         run([core,source,'-o',generated]+(['--emit-llvm'] if backend=='llvm' else []))
         for level in [0,2]:
-            if name=='result':
+            if name=='result' and backend in a.seed_backends:
                 seed_binary=work/f'seed-{name}-{backend}-{level}'
                 run([seed,'build',source,'--backend',backend,f'-O{level}','-o',seed_binary])
                 r=run([seed_binary]);assert r.stdout=='' and r.stderr==''
