@@ -1,0 +1,106 @@
+// Right-handed f64 geometry. Rotations store (x,y,z,w), use radians, and
+// compose parent * child (apply child first). Positive Y turns -Z toward -X.
+// Rigid3 is rotation plus translation only. These C-layout values own no heap
+// storage. The underlying engine's scalar width and layout may differ.
+use result::Result;
+extern "C" {
+    fn sqrt(x: f64) -> f64;
+    fn sin(x: f64) -> f64;
+    fn cos(x: f64) -> f64;
+}
+
+pub const SPATIAL_DEGENERATE: i32 = 1;
+pub const SPATIAL_NONFINITE: i32 = 2;
+@repr(C) pub struct Vec3 { pub x: f64, pub y: f64, pub z: f64 }
+@repr(C) pub struct Quat { pub x: f64, pub y: f64, pub z: f64, pub w: f64 }
+@repr(C) pub struct Rigid3 { pub rotation: Quat, pub origin: Vec3 }
+
+fn finite(n: f64) -> bool { n <= 1.7976931348623157e308 && n >= -1.7976931348623157e308 }
+fn magnitude(n: f64) -> f64 { if n < 0.0 { -n } else { n } }
+fn larger(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
+
+// Basic vector arithmetic follows IEEE floating-point rules. Normalization,
+// rotations and rigid operations reject invalid inputs and nonfinite results.
+pub fn vec3(x: f64, y: f64, z: f64) -> Vec3 { Vec3 { x: x, y: y, z: z } }
+pub fn vec3_finite(v: Vec3) -> bool { finite(v.x) && finite(v.y) && finite(v.z) }
+pub fn vec3_add(a: Vec3, b: Vec3) -> Vec3 { vec3(a.x + b.x, a.y + b.y, a.z + b.z) }
+pub fn vec3_sub(a: Vec3, b: Vec3) -> Vec3 { vec3(a.x - b.x, a.y - b.y, a.z - b.z) }
+pub fn vec3_scale(v: Vec3, k: f64) -> Vec3 { vec3(v.x * k, v.y * k, v.z * k) }
+pub fn vec3_dot(a: Vec3, b: Vec3) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+pub fn vec3_cross(a: Vec3, b: Vec3) -> Vec3 {
+    vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+fn max_component(v: Vec3) -> f64 {
+    larger(magnitude(v.x), larger(magnitude(v.y), magnitude(v.z)))
+}
+fn checked(v: Vec3) -> Result<Vec3, i32> {
+    if !vec3_finite(v) { return Result::Err(SPATIAL_NONFINITE); }
+    Result::Ok(v)
+}
+pub fn vec3_normalize(v: Vec3) -> Result<Vec3, i32> {
+    if !vec3_finite(v) { return Result::Err(SPATIAL_NONFINITE); }
+    let scale: f64 = max_component(v);
+    if scale == 0.0 { return Result::Err(SPATIAL_DEGENERATE); }
+    // Divide each component before squaring. Even the reciprocal of a tiny
+    // nonzero scale can overflow, so do not precompute 1 / scale here.
+    let u: Vec3 = vec3(v.x / scale, v.y / scale, v.z / scale);
+    Result::Ok(vec3_scale(u, 1.0 / sqrt(vec3_dot(u, u))))
+}
+
+pub fn quat_identity() -> Quat { Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 } }
+pub fn quat_normalize(q: Quat) -> Result<Quat, i32> {
+    let v: Vec3 = vec3(q.x, q.y, q.z);
+    if !vec3_finite(v) || !finite(q.w) { return Result::Err(SPATIAL_NONFINITE); }
+    let scale: f64 = larger(max_component(v), magnitude(q.w));
+    if scale == 0.0 { return Result::Err(SPATIAL_DEGENERATE); }
+    let u: Vec3 = vec3(q.x / scale, q.y / scale, q.z / scale);
+    let w: f64 = q.w / scale;
+    let length: f64 = sqrt(vec3_dot(u, u) + w * w);
+    Result::Ok(Quat { x: u.x / length, y: u.y / length, z: u.z / length, w: w / length })
+}
+pub fn quat_axis_angle(axis: Vec3, radians: f64) -> Result<Quat, i32> {
+    if !finite(radians) { return Result::Err(SPATIAL_NONFINITE); }
+    let unit: Vec3 = vec3_normalize(axis)?;
+    let v: Vec3 = vec3_scale(unit, sin(radians * 0.5));
+    Result::Ok(Quat { x: v.x, y: v.y, z: v.z, w: cos(radians * 0.5) })
+}
+pub fn quat_compose(parent: Quat, child: Quat) -> Result<Quat, i32> {
+    let a: Quat = quat_normalize(parent)?;
+    let b: Quat = quat_normalize(child)?;
+    let v: Vec3 = vec3(a.x, a.y, a.z);
+    let u: Vec3 = vec3(b.x, b.y, b.z);
+    let xyz: Vec3 = vec3_add(vec3_add(vec3_scale(v, b.w), vec3_scale(u, a.w)), vec3_cross(v, u));
+    quat_normalize(Quat { x: xyz.x, y: xyz.y, z: xyz.z, w: a.w * b.w - vec3_dot(v, u) })
+}
+fn rotate_unit(q: Quat, v: Vec3) -> Result<Vec3, i32> {
+    if !vec3_finite(v) { return Result::Err(SPATIAL_NONFINITE); }
+    // Keep the intermediate cross products in range even for large inputs.
+    let scale: f64 = if max_component(v) > 1.0e306 { 32.0 } else { 1.0 };
+    let scaled: Vec3 = vec3(v.x / scale, v.y / scale, v.z / scale);
+    let axis: Vec3 = vec3(q.x, q.y, q.z);
+    let twice: Vec3 = vec3_scale(vec3_cross(axis, scaled), 2.0);
+    let delta: Vec3 = vec3_add(vec3_scale(twice, q.w), vec3_cross(axis, twice));
+    checked(vec3_scale(vec3_add(scaled, delta), scale))
+}
+pub fn quat_rotate(q: Quat, v: Vec3) -> Result<Vec3, i32> {
+    rotate_unit(quat_normalize(q)?, v)
+}
+
+pub fn rigid_direction(t: Rigid3, v: Vec3) -> Result<Vec3, i32> {
+    if !vec3_finite(t.origin) { return Result::Err(SPATIAL_NONFINITE); }
+    quat_rotate(t.rotation, v)
+}
+pub fn rigid_point(t: Rigid3, p: Vec3) -> Result<Vec3, i32> {
+    checked(vec3_add(rigid_direction(t, p)?, t.origin))
+}
+pub fn rigid_compose(parent: Rigid3, child: Rigid3) -> Result<Rigid3, i32> {
+    let rotation: Quat = quat_compose(parent.rotation, child.rotation)?;
+    let origin: Vec3 = rigid_point(parent, child.origin)?;
+    Result::Ok(Rigid3 { rotation: rotation, origin: origin })
+}
+pub fn rigid_inverse(t: Rigid3) -> Result<Rigid3, i32> {
+    let q: Quat = quat_normalize(t.rotation)?;
+    let inverse: Quat = Quat { x: -q.x, y: -q.y, z: -q.z, w: q.w };
+    let origin: Vec3 = rotate_unit(inverse, vec3_scale(t.origin, -1.0))?;
+    Result::Ok(Rigid3 { rotation: inverse, origin: origin })
+}

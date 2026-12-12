@@ -1,0 +1,76 @@
+use spatial::*;
+use result::Result;
+
+fn close(a: Vec3, b: Vec3) -> bool {
+    let error: Vec3 = vec3_sub(a, b);
+    vec3_dot(error, error) < 1.0e-20
+}
+
+fn geometry() -> Result<(), i32> {
+    let x: Vec3 = vec3(1.0, 0.0, 0.0);
+    let y: Vec3 = vec3(0.0, 1.0, 0.0);
+    let z: Vec3 = vec3(0.0, 0.0, 1.0);
+    if !close(vec3_cross(x, y), z) || vec3_dot(x, y) != 0.0 { return Result::Err(10); }
+    let quarter: f64 = 1.5707963267948966;
+    let pitch: Quat = quat_axis_angle(vec3_scale(x, 8.0), quarter)?;
+    let yaw: Quat = quat_axis_angle(y, quarter)?;
+    if !close(quat_rotate(yaw, z)?, x) { return Result::Err(11); }
+    let turn: Quat = quat_compose(yaw, pitch)?;
+    if !close(quat_rotate(turn, y)?, x) ||
+       !close(quat_rotate(quat_compose(pitch, yaw)?, y)?, z) { return Result::Err(12); }
+    let parent: Rigid3 = Rigid3 { rotation: yaw, origin: vec3(10.0, 2.0, -1.0) };
+    let child: Rigid3 = Rigid3 { rotation: pitch, origin: vec3(0.0, 2.0, -4.0) };
+    let world: Rigid3 = rigid_compose(parent, child)?;
+    if !close(world.origin, vec3(6.0, 4.0, -1.0)) ||
+       !close(rigid_direction(world, y)?, x) ||
+       !close(rigid_point(world, y)?, vec3(7.0, 4.0, -1.0)) { return Result::Err(13); }
+    let local: Rigid3 = rigid_inverse(world)?;
+    let v: Vec3 = vec3(-1.25, 0.5, 2.0);
+    if !close(rigid_point(local, rigid_point(world, v)?)?, v) ||
+       !close(rigid_direction(local, rigid_direction(world, v)?)?, v) { return Result::Err(14); }
+
+    // Project a world-space cursor ray onto a rotated panel's local z=0 plane.
+    let panel: Rigid3 = Rigid3 { rotation: yaw, origin: vec3(6.0, 2.0, -5.0) };
+    let inverse: Rigid3 = rigid_inverse(panel)?;
+    let eye: Vec3 = rigid_point(inverse, vec3(10.0, 2.5, -4.0))?;
+    let ray: Vec3 = rigid_direction(inverse, vec3(-1.0, 0.0, 0.0))?;
+    let hit: Vec3 = vec3_add(eye, vec3_scale(ray, -eye.z / ray.z));
+    if !close(hit, vec3(-1.0, 0.5, 0.0)) { return Result::Err(15); }
+
+    let step: Quat = quat_axis_angle(y, quarter / 90.0)?;
+    let mut accumulated: Quat = quat_identity();
+    let mut i: i32 = 0;
+    while i < 360 {
+        accumulated = quat_compose(accumulated, step)?;
+        i += 1;
+    }
+    if !close(quat_rotate(accumulated, v)?, v) { return Result::Err(16); }
+    Result::Ok(())
+}
+
+fn extremes() -> Result<(), i32> {
+    let zero: Vec3 = vec3(0.0, 0.0, 0.0);
+    match quat_axis_angle(zero, 1.0) { Result::Err(1) => {}, _ => { return Result::Err(20); } }
+    let bad: Quat = Quat { x: 0.0, y: 0.0, z: 0.0, w: 0.0 };
+    match quat_rotate(bad, zero) { Result::Err(1) => {}, _ => { return Result::Err(21); } }
+    let nan: f64 = 0.0 / 0.0;
+    let inf: f64 = 1.0 / 0.0;
+    match vec3_normalize(vec3(nan, 1.0, 1.0)) { Result::Err(2) => {}, _ => { return Result::Err(22); } }
+    match quat_axis_angle(vec3(1.0, 0.0, 0.0), inf) { Result::Err(2) => {}, _ => { return Result::Err(23); } }
+    let nonfinite: Quat = Quat { x: 0.0, y: inf, z: 0.0, w: 1.0 };
+    match quat_normalize(nonfinite) { Result::Err(2) => {}, _ => { return Result::Err(24); } }
+    let huge: Vec3 = vec3(1.0e308, 0.0, 0.0);
+    let identity: Rigid3 = Rigid3 { rotation: quat_identity(), origin: huge };
+    match rigid_point(identity, huge) { Result::Err(2) => {}, _ => { return Result::Err(25); } }
+    let unit: Vec3 = vec3(0.6, 0.8, 0.0);
+    if !close(vec3_normalize(vec3(3.0e200, 4.0e200, 0.0))?, unit) ||
+       !close(vec3_normalize(vec3(3.0e-200, 4.0e-200, 0.0))?, unit) { return Result::Err(26); }
+    let scaled: Quat = Quat { x: 0.0, y: 0.0, z: -1.0e200, w: -1.0e200 };
+    if !close(quat_rotate(scaled, unit)?, vec3(-0.8, 0.6, 0.0)) { return Result::Err(27); }
+    Result::Ok(())
+}
+
+fn main() -> i32 {
+    match geometry() { Result::Ok(_) => {}, Result::Err(code) => { return code; } }
+    match extremes() { Result::Ok(_) => 0, Result::Err(code) => code }
+}
