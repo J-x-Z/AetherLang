@@ -1,0 +1,9 @@
+use owned_arena::{FrameArena, owned_arena_new, owned_arena_reset};
+use result::Result;
+fn invalid() -> Result<(), i32> {
+    let mut first: own FrameArena = owned_arena_new(64)?;
+    let moved: own FrameArena = first;
+    owned_arena_reset(&mut first);
+    Result::Ok(())
+}
+fn main() -> i32 { return 0; }

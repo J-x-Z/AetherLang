@@ -1,0 +1,37 @@
+// One fixed-capacity allocation for a frame, scratch pass or batch. Reset
+// retains the allocation and invalidates every returned pointer, even when
+// the next frame happens to reuse its address. Storage is uninitialized.
+// Raw pointers may not outlive the arena. Never free them individually.
+// Reset/drop do not run per-element destructors: store plain data only.
+use alloc::{ArenaAllocator, arena_new, arena_free, arena_reset, arena_allocate, arena_allocate_array};
+use result::Result;
+
+pub struct FrameArena { storage: ArenaAllocator }
+
+pub fn owned_arena_new(capacity: u64) -> Result<own FrameArena, i32> {
+    let raw: ArenaAllocator = arena_new(capacity)?;
+    let owner: own FrameArena = unsafe { FrameArena { storage: raw } as own FrameArena };
+    Result::Ok(owner)
+}
+
+@drop
+fn release_arena(owner: own FrameArena) {
+    let mut raw: FrameArena = unsafe { owner as FrameArena };
+    arena_free(&mut raw.storage as *ArenaAllocator);
+}
+
+pub fn owned_arena_allocate(owner: &mut own FrameArena, size: u64, alignment: u64) -> Result<*u8, i32> {
+    unsafe { arena_allocate(&mut owner.storage as *ArenaAllocator, size, alignment) }
+}
+
+pub fn owned_arena_array<T>(owner: &mut own FrameArena, count: u64) -> Result<*T, i32> {
+    unsafe { arena_allocate_array(&mut owner.storage as *ArenaAllocator, count) }
+}
+
+pub fn owned_arena_used(owner: &own FrameArena) -> u64 { unsafe { owner.storage.pos } }
+pub fn owned_arena_remaining(owner: &own FrameArena) -> u64 {
+    unsafe { owner.storage.capacity - owner.storage.pos }
+}
+pub fn owned_arena_reset(owner: &mut own FrameArena) {
+    unsafe { arena_reset(&mut owner.storage as *ArenaAllocator); }
+}

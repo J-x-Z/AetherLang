@@ -1,0 +1,114 @@
+use alloc::{ArenaAllocator, arena_from_raw, arena_allocate, arena_reallocate,
+           ALLOC_ARGUMENT, ALLOC_MEMORY, ALLOC_CAPACITY};
+use owned_arena::{FrameArena, owned_arena_new, owned_arena_allocate, owned_arena_array,
+                 owned_arena_reset, owned_arena_used, owned_arena_remaining};
+use result::Result;
+extern "C" {
+    fn legacy_begin();
+    fn legacy_observe(pointer: *void);
+    fn legacy_fail_after(count: u64);
+    fn legacy_finish() -> i32;
+    fn r01_calls() -> u64;
+}
+
+struct Vertex { x: f32, y: f32, color: u32 }
+
+fn simulate() -> Result<(), i32> {
+    let mut arena: own FrameArena = owned_arena_new(4096)?;
+    let mut frame: u32 = 0;
+    let mut address: u64 = 0;
+    while frame < 240 {
+        let bytes: *u8 = owned_arena_allocate(&mut arena, 3, 1)?;
+        if frame == 0 { address = bytes as u64; }
+        if (bytes as u64) != address { return Result::Err(11); }
+        let storage: Result<*Vertex, i32> = owned_arena_array(&mut arena, 256);
+        let vertices: *Vertex = storage?;
+        if (vertices as u64) % (align_of(Vertex) as u64) != 0 { return Result::Err(12); }
+        bytes[2] = 87;
+        vertices[255] = Vertex { x: 0.5, y: 0.25, color: frame };
+        let extra: *u8 = owned_arena_allocate(&mut arena, 128, 64)?;
+        if (extra as u64) % 64 != 0 { return Result::Err(13); }
+        legacy_observe(vertices as *void);
+        let available: u64 = owned_arena_remaining(&arena);
+        if available + owned_arena_used(&arena) != 4096 { return Result::Err(14); }
+        let tail: *u8 = owned_arena_allocate(&mut arena, available, 1)?;
+        tail[available - 1] = 8;
+        match owned_arena_allocate(&mut arena, 1, 1) {
+            Result::Err(e) => { if e != ALLOC_CAPACITY { return Result::Err(e); } },
+            _ => { return Result::Err(15); },
+        }
+        if bytes[2] != 87 || vertices[255].color != frame || owned_arena_used(&arena) != 4096 {
+            return Result::Err(16);
+        }
+        owned_arena_reset(&mut arena);
+        if owned_arena_used(&arena) != 0 || owned_arena_remaining(&arena) != 4096 { return Result::Err(17); }
+        frame += 1;
+    }
+    let overflow: Result<*Vertex, i32> = owned_arena_array(&mut arena, 4611686018427387905);
+    match overflow { Result::Err(e) => { if e != ALLOC_CAPACITY { return Result::Err(e); } }, _ => { return Result::Err(18); }, }
+    match owned_arena_allocate(&mut arena, 1, 3) {
+        Result::Err(e) => { if e != ALLOC_ARGUMENT { return Result::Err(e); } },
+        _ => { return Result::Err(19); },
+    }
+    if owned_arena_used(&arena) != 0 { return Result::Err(20); }
+    Result::Ok(())
+}
+
+fn early_exit() -> Result<(), i32> {
+    let mut arena: own FrameArena = owned_arena_new(64)?;
+    let first: *u8 = owned_arena_allocate(&mut arena, 1, 1)?;
+    legacy_observe(first as *void);
+    // Propagate a capacity failure, exercising the destructor on this path.
+    owned_arena_allocate(&mut arena, 64, 1)?;
+    Result::Ok(())
+}
+
+fn check_raw() -> Result<(), i32> {
+    let mut bytes: [u8; 32] = [0; 32];
+    let mut raw: ArenaAllocator = arena_from_raw(&mut bytes[0] as *u8, 32)?;
+    let p: *u8 = arena_allocate(&mut raw as *ArenaAllocator, 8, 1)?;
+    p[0] = 42;
+    match arena_reallocate(&mut raw as *ArenaAllocator, p, 0, 7, 1) {
+        Result::Err(e) => { if e != ALLOC_ARGUMENT { return Result::Err(e); } },
+        _ => { return Result::Err(21); },
+    }
+    if raw.pos != 8 || p[0] != 42 { return Result::Err(22); }
+    raw.pos = 33;
+    match arena_allocate(&mut raw as *ArenaAllocator, 1, 1) {
+        Result::Err(e) => { if e != ALLOC_ARGUMENT { return Result::Err(e); } },
+        _ => { return Result::Err(23); },
+    }
+    Result::Ok(())
+}
+
+fn main() -> i32 {
+    match check_raw() { Result::Ok(_) => {}, Result::Err(e) => { return e; }, }
+    legacy_begin();
+    legacy_fail_after(0);
+    match owned_arena_new(256) {
+        Result::Err(e) => { if e != ALLOC_MEMORY { return 25; } },
+        Result::Ok(h) => { unsafe { legacy_observe(h.storage.base as *void); } return 24; },
+    }
+    if legacy_finish() != 0 { return 26; }
+    legacy_begin();
+    match simulate() { Result::Ok(_) => {}, Result::Err(e) => { return e; }, }
+    if r01_calls() != 1 { return 28; }
+    if legacy_finish() != 0 { return 29; }
+    legacy_begin();
+    match early_exit() {
+        Result::Err(e) => { if e != ALLOC_CAPACITY { return e; } },
+        Result::Ok(_) => { return 27; },
+    }
+    if r01_calls() != 1 || legacy_finish() != 0 { return 32; }
+    legacy_begin();
+    {
+        let first: Result<own FrameArena, i32> = owned_arena_new(64);
+        let moved: Result<own FrameArena, i32> = first;
+        match moved {
+            Result::Ok(mut_handle) => { unsafe { legacy_observe(mut_handle.storage.base as *void); } },
+            _ => { return 30; },
+        }
+    }
+    if r01_calls() != 1 { return 31; }
+    return legacy_finish();
+}
