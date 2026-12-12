@@ -11,6 +11,48 @@ use crate::backend::codegen::CodeGen;
 use crate::middle::ir::*;
 use crate::utils::{Error, Result};
 
+fn byte_pointer(ty: &IRType) -> bool {
+    matches!(ty, IRType::Ptr(inner) if matches!(inner.unqualified(), IRType::U8 | IRType::I8))
+}
+
+/// C's plain char is distinct from both signed and unsigned byte types.
+/// Only adapt fixed text slots declared by host headers. In particular do
+/// not cast arbitrary pointer types, the variadic tail, or char ** slots.
+struct HeaderText {
+    params: Vec<(usize, &'static str)>,
+    byte_result: bool,
+}
+
+impl HeaderText {
+    fn declaration(ext: &IRExtern) -> Option<Self> {
+        let input = "const char*";
+        let buffer = "char*";
+        let (slots, result): (&[(usize, &'static str)], bool) = match ext.name.as_str() {
+            "strlen" | "strnlen" | "puts" | "fputs" | "perror" | "remove" | "system"
+            | "atoi" | "atol" | "atoll" | "atof" | "unsetenv" | "printf" | "scanf"
+            | "vprintf" | "vscanf" => (&[(0, input)], false),
+            "getenv" | "strdup" | "strndup" | "strchr" | "strrchr" => (&[(0, input)], true),
+            "strcmp" | "strncmp" | "strcoll" | "strspn" | "strcspn" | "rename" | "setenv"
+            | "fopen" | "freopen" | "popen" | "sscanf" | "vsscanf" => (&[(0, input), (1, input)], false),
+            "strstr" | "strpbrk" => (&[(0, input), (1, input)], true),
+            "fprintf" | "fscanf" | "vfprintf" | "vfscanf" | "dprintf" | "vdprintf"
+            | "fdopen" => (&[(1, input)], false),
+            "strcpy" | "strncpy" | "strcat" | "strncat" | "strtok" => (&[(0, buffer), (1, input)], true),
+            "sprintf" | "vsprintf" | "strxfrm" => (&[(0, buffer), (1, input)], false),
+            "snprintf" | "vsnprintf" => (&[(0, buffer), (2, input)], false),
+            "realpath" => (&[(0, input), (1, buffer)], true),
+            "mkstemp" => (&[(0, buffer)], false),
+            "mkdtemp" | "fgets" => (&[(0, buffer)], true),
+            "strerror" => (&[], true),
+            _ => return None,
+        };
+        let params = slots.iter().copied().filter(|&(i, _)|
+            ext.params.get(i).is_some_and(|(_, ty)| byte_pointer(ty))
+        ).collect();
+        Some(Self { params, byte_result: result && byte_pointer(&ext.ret_type) })
+    }
+}
+
 /// A hosted stdio declaration may spell an opaque FILE handle as a byte address.
 /// Convert only the FILE positions. Other fixed arguments and the variadic tail
 /// remain visible to the type and format checks of the system header.
@@ -33,9 +75,6 @@ impl StdioStream {
             "fgets" | "getline" => (Some(2), false),
             "fread" | "fwrite" | "getdelim" => (Some(3), false),
             _ => return None,
-        };
-        let byte_pointer = |ty: &IRType| {
-            matches!(ty, IRType::Ptr(inner) if matches!(inner.unqualified(), IRType::U8 | IRType::I8))
         };
         let byte_parameter = parameter.filter(|&i| ext.params.get(i).is_some_and(|(_, ty)| byte_pointer(ty)));
         Some(Self {
@@ -78,6 +117,7 @@ pub struct CCodeGen {
     current_func_param_count: usize,
     extern_conversions: HashMap<String, String>,
     stdio_streams: HashMap<String, StdioStream>,
+    header_text: HashMap<String, HeaderText>,
 }
 
 impl CCodeGen {
@@ -101,6 +141,7 @@ impl CCodeGen {
             current_func_param_count: 0,
             extern_conversions: HashMap::new(),
             stdio_streams: HashMap::new(),
+            header_text: HashMap::new(),
         }
 
 
@@ -364,7 +405,7 @@ impl CCodeGen {
                 Constant::Float(f) if f.is_infinite() => if f.is_sign_negative() { "(-__builtin_inf())".into() } else { "__builtin_inf()".into() },
                 Constant::Float(f) => format!("{:?}", f),
                 Constant::Bool(b) => if *b { "1" } else { "0" }.to_string(),
-                Constant::String(s) => format!("\"{}\"", Self::escape_for_c(s)),
+                Constant::String(s) => format!("((uint8_t*)\"{}\")", Self::escape_for_c(s)),
                 Constant::Null => "NULL".to_string(),
             },
             Value::Parameter(i) => {
@@ -705,7 +746,17 @@ impl CCodeGen {
                 if let Some(arg) = stream.and_then(|s| s.byte_parameter).and_then(|i| args_str.get_mut(i)) {
                     *arg = format!("(FILE*)({arg})");
                 }
-                let result_cast = if stream.is_some_and(|s| s.byte_result) { "(void*)" } else { "" };
+                let text = self.header_text.get(func);
+                if let Some(text) = text {
+                    for &(i, ty) in &text.params {
+                        if let Some(arg) = args_str.get_mut(i) {
+                            *arg = format!("({ty})({arg})");
+                        }
+                    }
+                }
+                let result_cast = if stream.is_some_and(|s| s.byte_result) || text.is_some_and(|s| s.byte_result) {
+                    "(void*)"
+                } else { "" };
 
                 // Check if user-defined function returns void
                 let ret_ty = self.func_ret_types.get(func).cloned();
@@ -1220,8 +1271,12 @@ impl CCodeGen {
         ];
         let mut declared = HashSet::new();
         self.stdio_streams.clear();
+        self.header_text.clear();
         for ext in &module.externs {
             if !module.no_std {
+                if let Some(text) = HeaderText::declaration(ext) {
+                    self.header_text.insert(ext.name.clone(), text);
+                }
                 if let Some(stream) = StdioStream::declaration(ext) {
                     self.stdio_streams.insert(ext.name.clone(), stream);
                     continue;

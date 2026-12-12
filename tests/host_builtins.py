@@ -51,9 +51,16 @@ if 'c' in args.backends and os.name == 'posix':
     output = work/'posix-headers'
     emitted = output.with_suffix('.c')
     run([compiler, posix, '--emit-c', '-o', emitted])
-    run([os.environ.get('CC','clang'), '-std=c11', '-Werror=implicit-function-declaration',
+    run([os.environ.get('CC','clang'), '-std=c11', '-Werror=implicit-function-declaration', '-Werror=pointer-sign',
          emitted, '-o', output])
     assert run([output]).stdout == 'ok'
+    # JXZ combines application byte strings, libc text, FILE handles, PATH
+    # lookups and writable temporary paths in one translation unit.
+    jxz = work/'jxz-strict'
+    run([compiler, root/'jxz/src/main.aeth', '--sysroot', root, '--emit-c', '-O2', '-o', jxz.with_suffix('.c')])
+    run([os.environ.get('CC', 'clang'), '-std=c11', '-Werror=pointer-sign',
+         '-Werror=incompatible-pointer-types', jxz.with_suffix('.c'), '-lm', '-o', jxz])
+    assert 'jxz ' in run([jxz, '--version']).stdout
 
 # Clang 23 diagnoses uint8_t** passed to libc char** as an error.
 for backend in args.backends:
@@ -74,7 +81,7 @@ if os.name == 'posix' and 'c' in args.backends:
     run([compiler,source,'--emit-c','-o',emitted])
     for dialect in ['c11','gnu11']:
         binary = work/f'temp-dir-{dialect}'
-        run(['clang','-std='+dialect,'-Werror=incompatible-pointer-types',emitted,'-o',binary])
+        run(['clang','-std='+dialect,'-Werror=incompatible-pointer-types','-Werror=pointer-sign',emitted,'-o',binary])
         run([binary,work/'owned-XXXXXX'])
 
 for target,bits in [('x86_64-pc-windows-msvc',32),('x86_64-unknown-linux-gnu',64)]:

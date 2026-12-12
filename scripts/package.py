@@ -53,6 +53,9 @@ def source_commit():
         sys.exit('Commit release inputs before packaging:\n' + changes)
     return output('git', 'rev-parse', 'HEAD')
 
+# Resolve rustc with the same selection rule as scripts/build.sh. An outer
+# shell can have a different system rustc ahead of the pinned toolchain.
+rust_version = output('sh', '-ec', '. ./scripts/toolchain.sh >/dev/null; rustc --version')
 commit = source_commit()
 target = Path(os.environ.get('CARGO_TARGET_DIR', root/'target')).resolve()
 env = dict(os.environ, CARGO_TARGET_DIR=str(target))
@@ -125,7 +128,7 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
     deps = relocated_deps or output(*deps, stage/'aethc').splitlines()
     manifest = dict(release_id=out.name, source_commit=commit, platform=dict(system=platform.system(), machine=platform.machine()),
                     compiler_features=['llvm', 'c'], artifacts=files, stdlib=dict(files=libs),
-                    bootstrap=checks, regular_compiler={key: value for key, value in regular.items() if key != 'commands'}, core_generated_c_sha256=generated[0], rust=output('rustc', '--version'),
+                    bootstrap=checks, regular_compiler={key: value for key, value in regular.items() if key != 'commands'}, core_generated_c_sha256=generated[0], rust=rust_version,
                     clang=output('clang', '--version').splitlines()[0], dynamic_dependencies=deps[1:] if sys.platform == 'darwin' else deps)
     receipt = stage/'manifest.json'
     receipt.write_text(json.dumps(manifest, ensure_ascii=False, indent=2)+'\n')
