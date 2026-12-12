@@ -1,0 +1,24 @@
+use process::ExitStatus;
+extern "C" {
+    fn sleep(seconds: u32) -> u32;
+    fn waitpid(pid: i32, status: *i32, options: i32) -> i32;
+    fn gettimeofday(out: *void, zone: *void) -> i32;
+}
+
+pub fn now_ms() -> u64 {
+    let mut stamp: [u64; 2] = [0, 0];
+    if gettimeofday(&mut stamp[0] as *u64 as *void, 0 as *void) != 0 { return 0; }
+    // Darwin writes a 32-bit microsecond field and Linux writes a 64-bit one.
+    stamp[0] * 1000 + (stamp[1] & 4294967295) / 1000
+}
+pub fn delay() { sleep(6); }
+pub fn was_cancelled(status: ExitStatus) -> bool {
+    !status.exited && status.signal == 9
+}
+pub fn ready_code() -> i32 { 37 }
+pub fn resources() -> i32 {
+    let mut raw: i32 = 0;
+    // No remaining child, running or unreaped (ECHILD on Darwin and Linux).
+    if waitpid(-1, &mut raw as *i32, 1) == -1 && __errno_get() == 10 { return 0; }
+    return -1;
+}

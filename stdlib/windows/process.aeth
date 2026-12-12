@@ -1,0 +1,158 @@
+// Win64 counterpart to the single-child POSIX API. UTF-8 argv and cwd are
+// borrowed through spawn. The child uses the current environment and default
+// startup streams. No inheritable process handles are passed to the child.
+// Errors carry the Win32 code in ProcessError.code. ExitStatus.raw preserves
+// every DWORD bit, including the valid process exit code STILL_ACTIVE (259).
+use result::Result;
+use option::Option;
+use host_command::boot_windows_command;
+
+pub const PROCESS_ARGUMENT: i32 = 1;
+pub const PROCESS_EXEC: i32 = 6;
+pub const PROCESS_WAIT: i32 = 7;
+pub const PROCESS_SIGNAL: i32 = 8;
+pub const PROCESS_MEMORY: i32 = 9;
+const ERROR_INVALID_PARAMETER: i32 = 87;
+const WAIT_TIMEOUT: u32 = 258;
+const INFINITE: u32 = 4294967295;
+const CANCELLED: u32 = 1223;
+
+pub struct ProcessError { stage: i32, code: i32 }
+pub struct Command { argv: **u8, cwd: *u8 }
+pub struct ExitStatus { exited: bool, code: i32, signal: i32, raw: i32 }
+// A Child owns one process handle. Access it through one mutable location.
+pub struct Child { handle: *void, reaped: bool, status: i32, cancelling: bool }
+
+@repr(C) struct Startup {
+    cb: u32, reserved: *u16, desktop: *u16, title: *u16, x: u32, y: u32,
+    width: u32, height: u32, columns: u32, rows: u32, fill: u32, flags: u32,
+    show: u16, size: u16, bytes: *u8, input: *void, output: *void, error: *void,
+}
+@repr(C) struct ProcessInfo { process: *void, thread: *void, pid: u32, tid: u32 }
+extern "C" {
+    fn malloc(size: u64) -> *void;
+    fn free(data: *void);
+    fn MultiByteToWideChar(page: u32, flags: u32, data: *u8, count: i32, output: *u16, capacity: i32) -> i32;
+    fn CreateProcessW(application: *u16, command: *u16, process_security: *void, thread_security: *void,
+                      inherit: i32, flags: u32, environment: *void, directory: *u16,
+                      startup: *Startup, info: *ProcessInfo) -> i32;
+    fn CloseHandle(handle: *void) -> i32;
+    fn GetLastError() -> u32;
+    fn WaitForSingleObject(handle: *void, timeout: u32) -> u32;
+    fn GetExitCodeProcess(handle: *void, code: *u32) -> i32;
+    fn TerminateProcess(handle: *void, exit_code: u32) -> i32;
+}
+
+fn failure(stage: i32, code: i32) -> ProcessError {
+    ProcessError { stage: stage, code: code }
+}
+fn wide(text: *u8) -> Result<*u16, ProcessError> {
+    let count: i32 = MultiByteToWideChar(65001, 8, text, -1, 0 as *u16, 0);
+    if count <= 0 { return Result::Err(failure(PROCESS_ARGUMENT, GetLastError() as i32)); }
+    if count > 32767 { return Result::Err(failure(PROCESS_ARGUMENT, 206)); }
+    let out: *u16 = malloc((count as u64) * 2) as *u16;
+    if out == (0 as *u16) { return Result::Err(failure(PROCESS_MEMORY, 8)); }
+    if MultiByteToWideChar(65001, 8, text, -1, out, count) != count {
+        let code: i32 = GetLastError() as i32;
+        free(out as *void);
+        return Result::Err(failure(PROCESS_ARGUMENT, code));
+    }
+    Result::Ok(out)
+}
+
+pub fn command_new(argv: **u8) -> Command {
+    Command { argv: argv, cwd: 0 as *u8 }
+}
+pub fn process_spawn(command: *Command) -> Result<Child, ProcessError> {
+    if command == (0 as *Command) || command.argv == (0 as **u8) ||
+            command.argv[0] == (0 as *u8) || command.argv[0][0] == 0 {
+        return Result::Err(failure(PROCESS_ARGUMENT, ERROR_INVALID_PARAMETER));
+    }
+    // The executable is parsed separately from later CRT arguments.
+    let mut i: u64 = 0;
+    while command.argv[0][i] != 0 {
+        if command.argv[0][i] == 34 { return Result::Err(failure(PROCESS_ARGUMENT, ERROR_INVALID_PARAMETER)); }
+        i = i + 1;
+    }
+    let quoted: *u8 = boot_windows_command(command.argv);
+    if quoted == (0 as *u8) { return Result::Err(failure(PROCESS_ARGUMENT, ERROR_INVALID_PARAMETER)); }
+    let converted: Result<*u16, ProcessError> = wide(quoted);
+    free(quoted as *void);
+    let line: *u16 = converted?;
+    let mut directory: *u16 = 0 as *u16;
+    if command.cwd != (0 as *u8) {
+        match wide(command.cwd) {
+            Result::Ok(value) => { directory = value; },
+            Result::Err(e) => { free(line as *void); return Result::Err(e); },
+        }
+    }
+    let mut startup: Startup = Startup {
+        cb: size_of(Startup) as u32, reserved: 0 as *u16, desktop: 0 as *u16, title: 0 as *u16,
+        x: 0, y: 0, width: 0, height: 0, columns: 0, rows: 0, fill: 0, flags: 0,
+        show: 0, size: 0, bytes: 0 as *u8, input: 0 as *void, output: 0 as *void, error: 0 as *void,
+    };
+    let mut info: ProcessInfo = ProcessInfo { process: 0 as *void, thread: 0 as *void, pid: 0, tid: 0 };
+    let ok: i32 = CreateProcessW(0 as *u16, line, 0 as *void, 0 as *void, 0, 0, 0 as *void,
+                                 directory, &mut startup as *Startup, &mut info as *ProcessInfo);
+    let code: i32 = GetLastError() as i32;
+    free(directory as *void);
+    free(line as *void);
+    if ok == 0 { return Result::Err(failure(PROCESS_EXEC, code)); }
+    CloseHandle(info.thread);
+    Result::Ok(Child { handle: info.process, reaped: false, status: 0, cancelling: false })
+}
+
+fn decode_status(code: i32) -> ExitStatus {
+    ExitStatus { exited: true, code: code, signal: 0, raw: code }
+}
+pub fn process_status_code(status: ExitStatus) -> i32 { status.code }
+fn wait_raw(child: *Child, milliseconds: u32) -> Result<Option<ExitStatus>, ProcessError> {
+    if child == (0 as *Child) { return Result::Err(failure(PROCESS_ARGUMENT, ERROR_INVALID_PARAMETER)); }
+    if child.reaped { return Result::Ok(Option::Some(decode_status(child.status))); }
+    if child.handle == (0 as *void) { return Result::Err(failure(PROCESS_ARGUMENT, ERROR_INVALID_PARAMETER)); }
+    let waited: u32 = WaitForSingleObject(child.handle, milliseconds);
+    if waited == WAIT_TIMEOUT { return Result::Ok(Option::None); }
+    if waited != 0 { return Result::Err(failure(PROCESS_WAIT, GetLastError() as i32)); }
+    let mut code: u32 = 0;
+    if GetExitCodeProcess(child.handle, &mut code as *u32) == 0 {
+        return Result::Err(failure(PROCESS_WAIT, GetLastError() as i32));
+    }
+    if CloseHandle(child.handle) == 0 {
+        return Result::Err(failure(PROCESS_WAIT, GetLastError() as i32));
+    }
+    child.handle = 0 as *void;
+    child.reaped = true;
+    child.status = code as i32;
+    Result::Ok(Option::Some(decode_status(child.status)))
+}
+pub fn child_wait_for(child: *Child, timeout_ms: u32) -> Result<Option<ExitStatus>, ProcessError> {
+    if timeout_ms == INFINITE { return Result::Err(failure(PROCESS_ARGUMENT, ERROR_INVALID_PARAMETER)); }
+    wait_raw(child, timeout_ms)
+}
+pub fn child_poll(child: *Child) -> Result<Option<ExitStatus>, ProcessError> { wait_raw(child, 0) }
+pub fn child_wait(child: *Child) -> Result<ExitStatus, ProcessError> {
+    let value: Option<ExitStatus> = wait_raw(child, INFINITE)?;
+    match value {
+        Option::Some(status) => Result::Ok(status),
+        Option::None => Result::Err(failure(PROCESS_WAIT, WAIT_TIMEOUT as i32)),
+    }
+}
+// Direct child only. On success, use child_wait_for or child_wait to finalize.
+pub fn child_cancel(child: *Child) -> Result<(), ProcessError> {
+    match child_poll(child)? {
+        Option::Some(_) => { return Result::Ok(()); },
+        Option::None => {},
+    }
+    // A second request can race the asynchronous completion of the first.
+    if child.cancelling { return Result::Ok(()); }
+    if TerminateProcess(child.handle, CANCELLED) != 0 {
+        child.cancelling = true;
+        return Result::Ok(());
+    }
+    let code: i32 = GetLastError() as i32;
+    // A concurrent exit can make TerminateProcess fail with ACCESS_DENIED.
+    match child_poll(child)? {
+        Option::Some(_) => Result::Ok(()),
+        Option::None => Result::Err(failure(PROCESS_SIGNAL, code)),
+    }
+}

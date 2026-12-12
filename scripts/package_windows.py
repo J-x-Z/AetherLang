@@ -47,6 +47,10 @@ has_csv_suite = subprocess.check_output(
 ).strip() == csv_files[0]
 if has_csv_suite:
     suite_files.extend(csv_files)
+process_suite = ['tests/process_lifecycle.py', 'tests/regressions/process/lifecycle.aeth',
+                 'tests/regressions/process/lifecycle_windows.aeth']
+if subprocess.check_output(['git', 'ls-tree', '--name-only', commit, '--', process_suite[0]], cwd=repo):
+    suite_files.extend(process_suite)
 snapshot_fixture = 'tests/regressions/large_value_snapshot.aeth'
 has_snapshot_fixture = bool(subprocess.check_output(
     ['git', 'ls-tree', '--name-only', commit, '--', snapshot_fixture], cwd=repo))
@@ -132,10 +136,11 @@ try:
     for name, exe in [('compiler','aethc.exe'),('jxz','jxz.exe')]:
         shutil.copy2(cross[name][0]/exe, stage/exe)
     shutil.copytree(source/'stdlib',stage/'stdlib')
-    # Install the frozen revision's Windows stdio implementation when present.
-    windows_stdio = source/'stdlib/windows/stdio_binary.aeth'
-    if windows_stdio.is_file():
-        shutil.copy2(windows_stdio, stage/'stdlib/stdio_binary.aeth')
+    # Native self-hosted tools resolve platform modules at the library root.
+    platform_modules = {}
+    for adapter in sorted((source/'stdlib/windows').glob('*.aeth')):
+        shutil.copy2(adapter, stage/'stdlib'/adapter.name)
+        platform_modules['stdlib/'+adapter.name] = 'stdlib/windows/'+adapter.name
     shutil.copytree(cross['compiler'][0]/'source',stage/'source/core')
     shutil.copytree(cross['jxz'][0]/'source',stage/'source/jxz')
     for path in [*suite_files, *frozen_mcp]:
@@ -236,8 +241,7 @@ command and pass `-B`, the absolute path to `tools\mcp\aether_mcp.py`,
                   platform_selection={'source/core/host_platform.aeth':'platform_windows.aeth',
                                       'source/jxz/host.aeth':'host_windows.aeth'},
                   products=products, files=files)
-    if windows_stdio.is_file():
-        manifest['platform_selection']['stdlib/stdio_binary.aeth'] = 'stdlib/windows/stdio_binary.aeth'
+    manifest['platform_selection'].update(platform_modules)
     (stage/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n')
     checksums=[f"{x['sha256']}  {x['name']}" for x in files]
     checksums.append(sha(stage/'manifest.json')+'  manifest.json')

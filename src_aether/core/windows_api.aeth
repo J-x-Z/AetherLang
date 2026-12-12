@@ -152,9 +152,9 @@ pub fn win_standard_close(startup:*WinStartup){
 }
 pub fn win_run_tool(args:**u8)->bool{
  let command:*u16=win_command(args);if command==0 as *u16{return false;}
- let startup:*WinStartup=malloc(size_of(WinStartup)) as *WinStartup;let process:*WinProcess=malloc(size_of(WinProcess)) as *WinProcess;
+ let startup:*WinStartup=malloc(size_of(WinStartup) as u64) as *WinStartup;let process:*WinProcess=malloc(size_of(WinProcess) as u64) as *WinProcess;
  if startup==0 as *WinStartup||process==0 as *WinProcess{free(command as *void);free(startup as *void);free(process as *void);win_errno(12);return false;}
- memset(startup as *void,0,size_of(WinStartup));memset(process as *void,0,size_of(WinProcess));startup.cb=size_of(WinStartup) as u32;startup.flags=256;startup.input=win_standard(4294967286);startup.output=win_standard(4294967285);startup.error=win_standard(4294967284);
+ memset(startup as *void,0,size_of(WinStartup) as u64);memset(process as *void,0,size_of(WinProcess) as u64);startup.cb=size_of(WinStartup) as u32;startup.flags=256;startup.input=win_standard(4294967286);startup.output=win_standard(4294967285);startup.error=win_standard(4294967284);
  if startup.input==0 as *void||startup.output==0 as *void||startup.error==0 as *void{win_standard_close(startup);free(startup as *void);free(process as *void);free(command as *void);return false;}
  let started:i32=CreateProcessW(0 as *u16,command,0 as *void,0 as *void,1,0,0 as *void,0 as *u16,startup,process);let error:u32=GetLastError();win_standard_close(startup);free(startup as *void);free(command as *void);
  if started==0{free(process as *void);win_error_code(error);return false;}CloseHandle(process.thread);

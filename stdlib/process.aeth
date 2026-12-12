@@ -12,6 +12,10 @@ extern "C" {
     fn fork() -> i32;
     fn execve(file: *u8, argv: **u8, envp: **u8) -> i32;
     fn waitpid(pid: i32, status: *i32, options: i32) -> i32;
+    fn uname(buffer: *void) -> i32;
+    fn strcmp(a: *u8, b: *u8) -> i32;
+    fn clock_gettime(clock: i32, stamp: *void) -> i32;
+    fn nanosleep(request: *void, remaining: *void) -> i32;
     fn kill(pid: i32, signal: i32) -> i32;
     fn chdir(path: *u8) -> i32;
     fn _exit(code: i32);
@@ -25,16 +29,16 @@ extern "C" {
     fn memcpy(destination: *void, source: *void, size: u64) -> *void;
     static environ: **u8;
 }
-const PROCESS_ARGUMENT: i32 = 1;
-const PROCESS_DESCRIPTOR: i32 = 2;
-const PROCESS_PIPE: i32 = 3;
-const PROCESS_FORK: i32 = 4;
-const PROCESS_CWD: i32 = 5;
-const PROCESS_EXEC: i32 = 6;
-const PROCESS_WAIT: i32 = 7;
-const PROCESS_SIGNAL: i32 = 8;
-const PROCESS_MEMORY: i32 = 9;
-const PROCESS_PROTOCOL: i32 = 10;
+pub const PROCESS_ARGUMENT: i32 = 1;
+pub const PROCESS_DESCRIPTOR: i32 = 2;
+pub const PROCESS_PIPE: i32 = 3;
+pub const PROCESS_FORK: i32 = 4;
+pub const PROCESS_CWD: i32 = 5;
+pub const PROCESS_EXEC: i32 = 6;
+pub const PROCESS_WAIT: i32 = 7;
+pub const PROCESS_SIGNAL: i32 = 8;
+pub const PROCESS_MEMORY: i32 = 9;
+pub const PROCESS_PROTOCOL: i32 = 10;
 
 pub struct ProcessError { stage: i32, code: i32 }
 pub struct Command {
@@ -141,19 +145,28 @@ fn close_copies(copies: *Descriptor) -> i32 {
     }
     first
 }
-fn wait_raw(child: *Child, options: i32) -> Result<Option<ExitStatus>, ProcessError> {
+fn wait_once(child: *Child, options: i32) -> Result<Option<ExitStatus>, ProcessError> {
+    if child == (0 as *Child) { return Result::Err(error(PROCESS_ARGUMENT, EINVAL)); }
     if child.reaped { return Result::Ok(Option::Some(decode_status(child.status))); }
     if child.pid <= 0 { return Result::Err(error(PROCESS_ARGUMENT, EINVAL)); }
     let mut raw: i32 = 0;
+    let result: i32 = waitpid(child.pid, &raw as *i32, options);
+    if result == child.pid {
+        child.reaped = true;
+        child.status = raw;
+        return Result::Ok(Option::Some(decode_status(raw)));
+    }
+    if result == 0 { return Result::Ok(Option::None); }
+    Result::Err(error(PROCESS_WAIT, __errno_get()))
+}
+fn wait_raw(child: *Child, options: i32) -> Result<Option<ExitStatus>, ProcessError> {
     loop {
-        let result: i32 = waitpid(child.pid, &raw as *i32, options);
-        if result == child.pid {
-            child.reaped = true; child.status = raw;
-            return Result::Ok(Option::Some(decode_status(raw)));
+        match wait_once(child, options) {
+            Result::Ok(status) => { return Result::Ok(status); },
+            Result::Err(failure) => {
+                if failure.stage != PROCESS_WAIT || failure.code != EINTR { return Result::Err(failure); }
+            },
         }
-        if result == 0 { return Result::Ok(Option::None); }
-        let code: i32 = __errno_get();
-        if code != EINTR { return Result::Err(error(PROCESS_WAIT, code)); }
     }
 }
 pub fn child_wait(child: *Child) -> Result<ExitStatus, ProcessError> {
@@ -161,7 +174,75 @@ pub fn child_wait(child: *Child) -> Result<ExitStatus, ProcessError> {
     match status { Option::Some(value) => Result::Ok(value), Option::None => Result::Err(error(PROCESS_WAIT, EIO)), }
 }
 pub fn child_poll(child: *Child) -> Result<Option<ExitStatus>, ProcessError> { wait_raw(child, WNOHANG) }
+
+// Darwin and Linux have different CLOCK_MONOTONIC ids. Both supported 64-bit
+// ABIs represent timespec as two signed 64-bit fields.
+fn monotonic_clock() -> Result<i32, ProcessError> {
+    let mut host: [u8; 2048] = [0; 2048];
+    let name: *u8 = &mut host[0] as *u8;
+    if uname(name as *void) != 0 { return Result::Err(error(PROCESS_WAIT, __errno_get())); }
+    if strcmp(name, "Darwin") == 0 { return Result::Ok(6); }
+    if strcmp(name, "Linux") == 0 { return Result::Ok(1); }
+    Result::Err(error(PROCESS_WAIT, EINVAL))
+}
+fn monotonic_ns(clock: i32) -> Result<u64, ProcessError> {
+    let mut stamp: [i64; 2] = [0, 0];
+    if clock_gettime(clock, &mut stamp[0] as *i64 as *void) != 0 {
+        return Result::Err(error(PROCESS_WAIT, __errno_get()));
+    }
+    Result::Ok((stamp[0] as u64) * 1000000000 + (stamp[1] as u64))
+}
+
+// A finite timeout is in milliseconds. Zero polls once. The all-ones value
+// is reserved by Windows for infinite waits; use child_wait for that case.
+// None leaves the child live and the caller responsible for a later wait.
+pub fn child_wait_for(child: *Child, timeout_ms: u32) -> Result<Option<ExitStatus>, ProcessError> {
+    if timeout_ms == 4294967295 || child == (0 as *Child) {
+        return Result::Err(error(PROCESS_ARGUMENT, EINVAL));
+    }
+    if timeout_ms == 0 || child.reaped { return child_poll(child); }
+    let clock: i32 = monotonic_clock()?;
+    let start: u64 = monotonic_ns(clock)?;
+    let budget: u64 = (timeout_ms as u64) * 1000000;
+    loop {
+        match wait_once(child, WNOHANG) {
+            Result::Ok(Option::Some(status)) => { return Result::Ok(Option::Some(status)); },
+            Result::Ok(Option::None) => {},
+            Result::Err(failure) => {
+                if failure.stage != PROCESS_WAIT || failure.code != EINTR { return Result::Err(failure); }
+            },
+        }
+        let elapsed: u64 = monotonic_ns(clock)? - start;
+        if elapsed >= budget { return Result::Ok(Option::None); }
+        let remaining: u64 = budget - elapsed;
+        let delay: u64 = if remaining < 5000000 { remaining } else { 5000000 };
+        let request: [i64; 2] = [0, delay as i64];
+        if nanosleep(&request[0] as *i64 as *void, 0 as *void) < 0 {
+            let code: i32 = __errno_get();
+            if code != EINTR { return Result::Err(error(PROCESS_WAIT, code)); }
+        }
+    }
+}
+// Force termination of this child only. A successful signal is asynchronous.
+// The caller still owns the wait obligation until a status has been returned.
+pub fn child_cancel(child: *Child) -> Result<(), ProcessError> {
+    match child_poll(child)? {
+        Option::Some(_) => { return Result::Ok(()); },
+        Option::None => {},
+    }
+    match child_signal(child, SIGKILL) {
+        Result::Ok(_) => Result::Ok(()),
+        Result::Err(failure) => {
+            // The child may have exited between the poll and the signal.
+            match child_poll(child)? {
+                Option::Some(_) => Result::Ok(()),
+                Option::None => Result::Err(failure),
+            }
+        },
+    }
+}
 pub fn child_signal(child: *Child, signal: i32) -> Result<(), ProcessError> {
+    if child == (0 as *Child) { return Result::Err(error(PROCESS_ARGUMENT, EINVAL)); }
     if child.reaped { return Result::Err(error(PROCESS_SIGNAL, ECHILD)); }
     if child.pid <= 0 { return Result::Err(error(PROCESS_ARGUMENT, EINVAL)); }
     if kill(child.pid, signal) < 0 { return Result::Err(error(PROCESS_SIGNAL, __errno_get())); }

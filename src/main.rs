@@ -103,7 +103,16 @@ fn default_backend() -> &'static str { if cfg!(any(feature = "llvm", feature = "
 
 fn main() {
     env_logger::init();
-    let cli = Cli::parse();
+    let mut cli = Cli::parse();
+    // LLVM's target machine treats a three-part arch-os-abi as
+    // arch-vendor-os, silently emitting ELF for a Windows request.
+    if let Some((arch, suffix)) = cli.target.split_once('-') {
+        if matches!(suffix, "windows-gnu" | "windows-msvc" | "windows-gnullvm") {
+            cli.target = format!("{arch}-pc-{suffix}");
+        } else if matches!(suffix, "linux-gnu" | "linux-musl") {
+            cli.target = format!("{arch}-unknown-{suffix}");
+        }
+    }
     if let Err(error) = run(&cli) {
         match cli.error_format {
             ErrorFormat::Human => eprintln!("error: {}", error.render()),
@@ -196,8 +205,21 @@ fn module_search(cli: &Cli) -> Result<ModuleSearch, String> {
 }
 
 fn search_paths(cli: &Cli) -> Result<Vec<PathBuf>, String> {
-    let mut paths = cli.module_paths.clone();
-    if let Some(env) = std::env::var_os("AETHER_PATH") { paths.extend(std::env::split_paths(&env)); }
+    let mut paths = Vec::new();
+    let windows = cli.target.split('-').any(|part| part == "windows")
+        || (cli.target == "native" && cfg!(windows));
+    // An explicit stdlib path must select the same adapters as --sysroot.
+    // Do not search arbitrary application subdirectories named windows.
+    let mut add_library = |library: PathBuf| {
+        if windows && library.ends_with("stdlib") && library.join("windows").is_dir() {
+            paths.push(library.join("windows"));
+        }
+        paths.push(library);
+    };
+    cli.module_paths.iter().cloned().for_each(&mut add_library);
+    if let Some(env) = std::env::var_os("AETHER_PATH") {
+        std::env::split_paths(&env).for_each(&mut add_library);
+    }
     let library_at = |prefix: &Path| {
         [prefix.join("stdlib"), prefix.join("lib/aetherlang/stdlib")]
             .into_iter().find(|path| path.is_dir())
@@ -205,7 +227,7 @@ fn search_paths(cli: &Cli) -> Result<Vec<PathBuf>, String> {
     if let Some(prefix) = &cli.sysroot {
         let library = library_at(prefix).ok_or_else(|| format!(
             "sysroot {} has no stdlib/ or lib/aetherlang/stdlib/ directory", prefix.display()))?;
-        paths.push(library);
+        add_library(library);
         return Ok(paths);
     }
     // Darwin may retain executable or directory symlinks in current_exe().
@@ -219,7 +241,7 @@ fn search_paths(cli: &Cli) -> Result<Vec<PathBuf>, String> {
             } else { None }
         });
         if let Some(library) = installed {
-            paths.push(library);
+            add_library(library);
             return Ok(paths);
         }
     }
@@ -235,7 +257,7 @@ fn search_paths(cli: &Cli) -> Result<Vec<PathBuf>, String> {
             fs::canonicalize(build_root.join(profile))
                 .is_ok_and(|directory| executable == directory.join(&filename))
         }) {
-            paths.push(manifest.join("stdlib"));
+            add_library(manifest.join("stdlib"));
         }
     }
     Ok(paths)

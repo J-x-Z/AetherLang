@@ -61,6 +61,9 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
     (stage/'stdlib').mkdir()
     for path in sorted((root/'stdlib').glob('*.aeth')):
         shutil.copy2(path, stage/'stdlib'/path.name)
+    (stage/'stdlib/windows').mkdir()
+    for path in sorted((root/'stdlib/windows').glob('*.aeth')):
+        shutil.copy2(path, stage/'stdlib/windows'/path.name)
     shutil.copy2(root/'install.sh', stage/'install.sh')
     shutil.copy2(root/'tools/mcp/aether-mcp', stage/'aether-mcp')
     for path in ('runtime/llvm/target_init.c', 'runtime/metal/bridge.m', 'runtime/metal/bridge.h',
@@ -115,9 +118,9 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
     if source_commit() != commit:
         sys.exit('source identity changed during the regular compiler build')
     (work/'regular-bootstrap.json').write_text(json.dumps(regular, indent=2)+'\n')
-    libs = {str(f.relative_to(stage)): digest(f) for f in sorted((stage/'stdlib').iterdir())}
+    libs = {str(f.relative_to(stage)): digest(f) for f in sorted((stage/'stdlib').rglob('*.aeth'))}
     files = [dict(name=str(f.relative_to(stage)), bytes=f.stat().st_size, sha256=digest(f))
-             for f in sorted(stage.rglob('*')) if f.is_file() and f.parent != stage/'stdlib']
+             for f in sorted(stage.rglob('*')) if f.is_file() and stage/'stdlib' not in f.parents]
     deps = ['otool', '-L'] if sys.platform == 'darwin' else ['ldd']
     deps = relocated_deps or output(*deps, stage/'aethc').splitlines()
     manifest = dict(release_id=out.name, source_commit=commit, platform=dict(system=platform.system(), machine=platform.machine()),

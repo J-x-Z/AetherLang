@@ -307,6 +307,12 @@ fn main() -> i32 { native_callback(1) - 2 }
 
 `Result<own T, E>` 按值传递时会移动整个结果。两分支枚举只要具有一个 `Ok(own T)` 和一个不含所有者的 `Err(E)` 就采用相同规则，声明顺序不限。同步 `?` 或无守卫 `match` 可以取走所有者。未取走的成功值在退出作用域时释放，直接作为表达式语句丢弃时在该语句结束时释放。错误分支不析构成功载荷。不能复制、匹配后复用、通过借用移出，或将其嵌入其他聚合与外部 ABI。异步任务先解包，再传入 `own T`，取消时按已有任务清理规则释放。
 
+### 子进程生命周期
+
+`process` 模块在 Linux、macOS 和 Windows x64 提供共同的 `command_new`、`process_spawn`、`child_poll`、`child_wait_for`、`child_cancel` 和 `child_wait`。参数为以空指针结尾的 argv，按字面传入。Windows 使用 UTF-8 和 CreateProcessW。工作目录通过 `command.cwd` 设置。POSIX 版本另有描述符和环境变量控制。
+
+`child_wait_for(ptr, ms)` 返回 `Result<Option<ExitStatus>, ProcessError>`。零毫秒等价于轮询，超时返回 `None`，无限等待请用 `child_wait`。最大 u32 值保留。每个子进程应由同一个调用方持有，避免复制 `Child` 或并发操作。`child_cancel` 请求强制结束直接子进程，不遍历后代。取消后仍须等待并回收，成功后重复等待返回缓存状态。可运行示例见 [lifecycle.aeth](../tests/regressions/process/lifecycle.aeth)。
+
 ### 复合赋值
 
 两种源表示均支持 `+= -= *= /= %= &= |= ^= <<= >>=`。先求左侧地址并读取旧值，再求右侧，最后写回；索引或其他左侧表达式只求值一次。Core 中赋值表达式的结果是 `()`。复合赋值遵循对应二元运算的整数位宽、移位与错误规则。原始指针的加减按元素移动，偏移值按其原始有符号性扩展至目标指针宽度。Script 使用 `and/or` 做短路逻辑运算，`&/|/^` 是整数位运算。

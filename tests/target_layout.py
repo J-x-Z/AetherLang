@@ -2,6 +2,7 @@
 """Check target-dependent integer types, and execute 32-bit code if wasm tools are available."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -18,15 +19,43 @@ work.mkdir(parents=True, exist_ok=True)
 source = Path(__file__).resolve().parent / 'regressions/layout/pointer_width.aeth'
 records = []
 
-def run(command, expected=0):
+def run(command, expected=0, env=None):
     cmd = list(map(str, command))
-    result = subprocess.run(cmd, text=True, capture_output=True, timeout=30)
+    result = subprocess.run(cmd, text=True, capture_output=True, timeout=30, env=env)
     records.append(dict(command=cmd, status=result.returncode, expected=expected,
                         stdout=result.stdout, stderr=result.stderr))
     (work / 'results.json').write_text(json.dumps(records, indent=2))
     assert result.returncode == expected, f'{cmd}: {result.stderr} {result.stdout}'
     return result
 
+
+# An explicit path to the stdlib must not hide the target adapter.
+root = Path(__file__).resolve().parents[1]
+stdlib = root / 'stdlib'
+probe = work / 'probe.aeth'
+probe.write_text('use process::process_spawn; fn main(){}')
+for options, env in [(['--sysroot', root], {}), (['-I', stdlib], {}),
+                     ([], {'AETHER_PATH': str(stdlib)})]:
+    r = run([compiler, 'symbols', '--target', 'x86_64-windows-gnu', *options, probe],
+            env={**os.environ, 'AETHER_PATH': str(work), **env})
+    files = {Path(s['definition']['file']).resolve() for s in json.loads(r.stdout)['symbols']
+             if s['name'] == 'process_spawn'}
+    assert files == {stdlib / 'windows/process.aeth'}, files
+
+# The object header, not the name passed to LLVM, establishes the format.
+if 'llvm' in args.backends:
+    small = work / 'object_format.aeth'
+    small.write_text('fn main()->i32 { 0 }\n')
+    for target in ['x86_64-windows-gnu', 'x86_64-windows-msvc', 'x86_64-pc-windows-gnu',
+                   'x86_64-linux-gnu', 'aarch64-linux-musl']:
+        obj = work / (target + '.o')
+        run([compiler, small, '--target', target, '--backend', 'llvm', '--emit-obj', '-o', obj])
+        header = obj.read_bytes()[:20]
+        if 'windows' in target:
+            assert header[:2] == b'\x64\x86', (target, header)
+        else:
+            machine = 183 if target.startswith('aarch64') else 62
+            assert header[:4] == b'\x7fELF' and int.from_bytes(header[18:20], 'little') == machine
 
 # Independent bindings for a shared C symbol must preserve the Aether spelling
 # at each use, including reexports and qualified static accesses.

@@ -1,0 +1,84 @@
+use process::{Command, Child, ExitStatus, ProcessError, command_new, process_spawn, child_wait,
+              child_poll, child_wait_for, child_cancel, PROCESS_ARGUMENT, PROCESS_EXEC};
+use lifecycle_os::{delay, was_cancelled, ready_code, resources, now_ms};
+use result::Result;
+use option::Option;
+extern "C" { fn strcmp(a: *u8, b: *u8) -> i32; }
+
+fn run_child(program: *u8, cancel: bool) -> Result<i32, ProcessError> {
+    let mode: *u8 = if cancel { "delay" as *u8 } else { "ready" as *u8 };
+    let args: [*u8; 6] = [program, mode, "a b" as *u8, "a\"b\\" as *u8, "" as *u8, 0 as *u8];
+    let mut command: Command = command_new(&args[0] as **u8);
+    command.cwd = "." as *u8;
+    let mut child: Child = process_spawn(&mut command as *Command)?;
+    let ptr: *Child = &mut child as *Child;
+    if cancel {
+        match child_wait_for(ptr, 4294967295) {
+            Result::Err(e) => { if e.stage != PROCESS_ARGUMENT { return Result::Ok(10); } },
+            Result::Ok(_) => { return Result::Ok(11); },
+        }
+        match child_wait_for(ptr, 0)? {
+            Option::None => {},
+            Option::Some(_) => { return Result::Ok(12); },
+        }
+        let started: u64 = now_ms();
+        match child_wait_for(ptr, 40)? {
+            Option::None => {},
+            Option::Some(_) => { return Result::Ok(13); },
+        }
+        let elapsed: u64 = now_ms() - started;
+        child_cancel(ptr)?;
+        child_cancel(ptr)?;
+        if elapsed < 20 || elapsed > 2000 { return Result::Ok(20); }
+    }
+    let status: ExitStatus = match child_wait_for(ptr, 2000)? {
+        Option::Some(value) => value,
+        Option::None => { return Result::Ok(14); },
+    };
+    if cancel {
+        if !was_cancelled(status) { return Result::Ok(15); }
+    } else {
+        if !status.exited || status.code != ready_code() { return Result::Ok(16); }
+    }
+    // Completed children cache the exact result. No second kill, wait or close.
+    child_cancel(ptr)?;
+    let again: ExitStatus = child_wait(ptr)?;
+    if again.raw != status.raw { return Result::Ok(17); }
+    match child_poll(ptr)? {
+        Option::Some(value) => { if value.raw != status.raw { return Result::Ok(18); } },
+        Option::None => { return Result::Ok(19); },
+    }
+    return Result::Ok(0);
+}
+
+fn main(argc: i32, argv: **u8) -> i32 {
+    if argc > 1 {
+        if argc != 5 || strcmp(argv[2], "a b") != 0 || strcmp(argv[3], "a\"b\\") != 0 || argv[4][0] != 0 { return 2; }
+        if strcmp(argv[1], "delay") == 0 { delay(); }
+        return ready_code();
+    }
+    match child_wait_for(0 as *Child, 1) {
+        Result::Err(e) => { if e.stage != PROCESS_ARGUMENT { return 3; } },
+        Result::Ok(_) => { return 4; },
+    }
+    let missing: [*u8; 2] = ["./missing-process-does-not-exist" as *u8, 0 as *u8];
+    let mut command: Command = command_new(&missing[0] as **u8);
+    match process_spawn(&mut command as *Command) {
+        Result::Err(e) => { if e.stage != PROCESS_EXEC || e.code == 0 { return 5; } },
+        Result::Ok(_) => { return 6; },
+    }
+    let mut before: i32 = 0;
+    let mut cycle: i32 = 0;
+    while cycle < 9 {
+        match run_child(argv[0], cycle % 2 == 1) {
+            Result::Ok(code) => { if code != 0 { return code; } },
+            Result::Err(e) => { return 30 + e.stage; },
+        }
+        let live: i32 = resources();
+        if live < 0 { return 7; }
+        if cycle == 0 { before = live; }
+        if live > before { return 8; }
+        cycle = cycle + 1;
+    }
+    return 0;
+}

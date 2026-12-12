@@ -1,0 +1,20 @@
+use process::ExitStatus;
+extern "C" {
+    fn Sleep(milliseconds: u32);
+    fn GetCurrentProcess() -> *void;
+    fn GetProcessHandleCount(process: *void, count: *u32) -> i32;
+    fn GetTickCount64() -> u64;
+}
+
+pub fn now_ms() -> u64 { GetTickCount64() }
+pub fn delay() { Sleep(6000); }
+pub fn was_cancelled(status: ExitStatus) -> bool {
+    status.exited && status.code == 1223
+}
+// A completed process may have STILL_ACTIVE as its actual exit code.
+pub fn ready_code() -> i32 { 259 }
+pub fn resources() -> i32 {
+    let mut count: u32 = 0;
+    if GetProcessHandleCount(GetCurrentProcess(), &mut count as *u32) == 0 { return -1; }
+    return count as i32;
+}

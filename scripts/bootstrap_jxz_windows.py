@@ -9,7 +9,10 @@ p.add_argument('--jxz-source',type=Path);p.add_argument('--stdlib',type=Path);p.
 a=p.parse_args();repo=Path(__file__).resolve().parent.parent;seed=a.compiler.resolve();base=a.work_dir.resolve();base.mkdir(parents=True,exist_ok=True);w=Path(tempfile.mkdtemp(prefix='run-',dir=base));(base/'latest.json').write_text(json.dumps({'run_dir':str(w)},indent=2))
 source=w/'source';source.mkdir();stdlib=w/'stdlib';shutil.copytree(a.stdlib or repo/'stdlib',stdlib)
 for f in (a.jxz_source or repo/'jxz/src').glob('*.aeth'):shutil.copyfile(f,source/f.name)
-for name in ['windows_api.aeth','host_command.aeth']:shutil.copyfile((a.host_source or repo/'src_aether/core')/name,source/name)
+host_source = a.host_source or repo/'src_aether/core'
+shutil.copyfile(host_source/'windows_api.aeth',source/'windows_api.aeth')
+command = host_source/'host_command.aeth'
+shutil.copyfile(command if command.is_file() else stdlib/'windows/host_command.aeth',source/'host_command.aeth')
 shutil.copyfile(source/'host_windows.aeth',source/'host.aeth')
 records=[];report={'native_windows_executed':False,'status':'in-progress','seed_sha256':hashlib.sha256(seed.read_bytes()).hexdigest(),'source_hashes':{str(f.relative_to(w)):hashlib.sha256(f.read_bytes()).hexdigest() for folder in [source,stdlib] for f in sorted(folder.rglob('*.aeth'))},'checks':records}
 cache=base/'zig-cache';cache.mkdir(exist_ok=True);env={**os.environ,'TMPDIR':str(w),'ZIG_GLOBAL_CACHE_DIR':str(cache),'ZIG_LOCAL_CACHE_DIR':str(w/'zig-local')}
