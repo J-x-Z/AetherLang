@@ -19,9 +19,12 @@ fn br_type(ctx:*BootContext,ty:*BootType,token:*BootToken,foreign:bool)->bool{
  }
  let ok:*BootNode=boot_owned_success(ty);
  if ok!=0 as *BootNode{
-  let error:*BootType=boot_enum_variant(ty,"Err").params.ty;
-  if br_contains(error,0)||br_contains_owner(error,0){
-   boot_error(ctx,token,"owned Result requires a copyable reference-free error");return false;
+  let shape:BootTryShape=boot_try_shape(ty);
+  if shape.failure.params!=0 as *BootNode{
+   let error:*BootType=shape.failure.params.ty;
+   if br_contains(error,0)||br_contains_owner(error,0){
+    boot_error(ctx,token,"owned Result requires a copyable reference-free error");return false;
+   }
   }
   return br_type(ctx,ok.params.ty,token,foreign);
  }
@@ -148,7 +151,7 @@ fn br_expr(state:*BootBorrowState,node:*BootNode,consume:bool)->*BootBorrowOrigi
   return br_expr(state,node.left,consume);
  }
  if node.kind==BN_MEMBER&&(node.flags&BF_UNSAFE)==0&&br_raw_payload(node.ty,0)&&(node.left.ty.kind==BY_OWN||(boot_reference(node.left.ty)&&node.left.ty.inner.kind==BY_OWN)){boot_error(state.ctx,node.token,"unsafe block required to expose an owned raw pointer field");return 0 as *BootBorrowOrigin;}
- if (node.kind==BN_MEMBER||node.kind==BN_INDEX)&&!boot_indirect(node.left.ty)&&node.left.ty.kind!=BY_OWN&&!boot_place_form(node.left){
+ if (node.kind==BN_MEMBER||node.kind==BN_INDEX)&&!boot_indirect(node.left.ty)&&!boot_place_form(node.left){
   let origins:*BootBorrowOrigin=br_expr(state,node.left,false);br_expr(state,node.right,false);if br_contains(node.ty,0){return origins;}return 0 as *BootBorrowOrigin;
  }
  if node.kind==BN_MEMBER||node.kind==BN_INDEX||(node.kind==BN_UNARY&&node.op==42){

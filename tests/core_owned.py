@@ -22,14 +22,14 @@ def run(command,status=0):
     (work/'results.json').write_text(json.dumps(dict(core_sha256=hashlib.sha256(core.read_bytes()).hexdigest(),seed_sha256=hashlib.sha256(seed.read_bytes()).hexdigest(),checks=records),indent=2))
     assert r.returncode==status,(command,r.returncode,r.stdout,r.stderr)
     return r
-for name in ['cleanup','descriptors','error_paths','heap','packed','temporary_arguments','result']:
+for name in ['cleanup','descriptors','error_paths','heap','packed','temporary_arguments','result','optional']:
     source=a.fixtures/f'{name}.aeth'
     run([seed,'check',source]);run([core,source,'--check'])
     for backend in ['c','llvm']:
         generated=work/f'{name}.{ "c" if backend=="c" else "ll"}'
         run([core,source,'-o',generated]+(['--emit-llvm'] if backend=='llvm' else []))
         for level in [0,2]:
-            if name=='result' and backend in a.seed_backends:
+            if name in ('result','optional') and backend in a.seed_backends:
                 seed_binary=work/f'seed-{name}-{backend}-{level}'
                 run([seed,'build',source,'--backend',backend,f'-O{level}','-o',seed_binary])
                 r=run([seed_binary]);assert r.stdout=='' and r.stderr==''
@@ -48,7 +48,22 @@ discarded.write_text(prefix+'static mut closed:i32=0;@drop fn close(x:own R){clo
 for backend in ['c','llvm']:
     binary=work/f'discarded-{backend}'
     run([core,'build',discarded,'--backend',backend,'-O2','-o',binary]);run([binary])
+optional = prefix + 'enum Maybe{None,Some(own R)}fn find()->Maybe{let a:own R=make();Maybe::Some(a)}'
 negative={
+ 'option_field_borrow':optional+'fn bad()->Maybe{let y:&i32=&find()?.fd;find()}',
+ 'option_field_write':optional+'fn bad()->Maybe{find()?.fd=0;find()}',
+ 'option_after_match':optional+'fn bad(){let x:Maybe=find();match x{_=>{}}let y:Maybe=x;}',
+ 'option_after_try':optional+'fn bad()->Maybe{let x:Maybe=find();let a:own R=x?;x}',
+ 'option_copy_payload':optional+'fn bad(){match find(){Maybe::Some(x)=>{let y:own R=x;let z:own R=x;},_=>{}}}',
+ 'option_guard':optional+'fn bad(){match find(){Maybe::Some(x) if x.fd==0=>{},_=>{}}}',
+ 'option_nested':optional+'struct Box{item:Maybe}fn bad(){let b:Box=Box{item:find()};}',
+ 'option_ffi':optional+'extern "C"{fn bad(x:Maybe);}',
+ 'option_some_empty':'enum M{Some,None}fn bad(x:M)->M{x?;M::None}',
+ 'option_extra':'enum M{Some(i32),None,Pending}fn bad(x:M)->M{M::Some(x?)}',
+ 'option_none_payload':'enum M{Some(i32),None(i32)}fn bad(x:M)->M{M::Some(x?)}',
+ 'option_to_result':'enum M{Some(i32),None}enum R{Ok(i32),Err(i32)}fn bad(x:M)->R{R::Ok(x?)}',
+ 'result_to_option':'enum M{Some(i32),None}enum R{Ok(i32),Err(i32)}fn bad(x:R)->M{M::Some(x?)}',
+ 'option_lifetime':'enum M{Some(&i32),None}fn bad()->M{let x:i32=1;let m:M=M::Some(&x);M::Some(m?)}',
  'reuse_discarded':prefix+'fn bad(){let x:own R=make();x;let y:own R=x;}',
  'reuse_discarded_result':affine+'fn bad(){let x:Outcome=open();x;let y:Outcome=x;}',
  'result_from_borrow':affine+'fn bad(view:&Outcome)->Outcome{return *view;}',

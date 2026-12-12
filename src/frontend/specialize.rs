@@ -1066,6 +1066,7 @@ impl Specializer {
                 let t = self.expr(expr, None)?;
                 Ok(t.and_then(|t| {
                     self.enum_variant_fields(&t, "Ok")
+                        .or_else(|| self.enum_variant_fields(&t, "Some"))
                         .and_then(|v| v.into_iter().next())
                 }))
             }

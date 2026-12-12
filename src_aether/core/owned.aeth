@@ -5,7 +5,7 @@ use enum_model::*;
 // flags preserve exactly-once cleanup across conditional moves and loop exits.
 struct OwnDrop{ty:*BootType,function:*BootNode,next:*OwnDrop}
 struct OwnLocal{binding:*BootNode,flag:*BootNode,drop:*BootNode,depth:i32,next:*OwnLocal}
-struct OwnState{ctx:*BootContext,drops:*OwnDrop,locals:*OwnLocal,depth:i32,loop_depth:i32,value_depth:i32}
+struct OwnState{ctx:*BootContext,drops:*OwnDrop,locals:*OwnLocal,depth:i32,loop_depth:i32,value_depth:i32,pending:*OwnChain,full_depth:i32}
 struct OwnChain{head:*BootNode,tail:*BootNode}
 fn ow_chain(ctx:*BootContext)->*OwnChain{return boot_alloc(ctx,size_of(OwnChain) as u64) as *OwnChain;}
 fn ow_append(chain:*OwnChain,node:*BootNode){
@@ -69,6 +69,26 @@ fn ow_value(ctx:*BootContext,chain:*OwnChain,value:*BootNode,token:*BootToken)->
 fn ow_expr(state:*OwnState,node:*BootNode)->*BootNode{
  if node==0 as *BootNode||state.ctx.failed{return node;}
  let ctx:*BootContext=state.ctx;
+ // Keep an rvalue owner alive until the enclosing expression finishes.
+ // Only the slot is hoisted. Construction stays at the original evaluation
+ // point, including the right operand of a short-circuiting expression.
+ if node.kind==BN_MEMBER&&node.left.ty.kind==BY_OWN&&!boot_place_form(node.left){
+  let value:*BootNode=ow_expr(state,node.left);
+  if ctx.failed{return node;}
+  if state.pending==0 as *OwnChain{state.pending=ow_chain(ctx);}
+  let binding:*BootNode=ow_let(ctx,value);
+  let store:*BootNode=boot_node(ctx,BN_ASSIGN,node.token);
+  let site:*OwnChain=ow_chain(ctx);if ctx.failed{return node;}
+  binding.left=0 as *BootNode;ow_append(state.pending,binding);
+  let flag:*BootNode=ow_register(state,binding,0 as *BootNode);
+  if ctx.failed{return node;}
+  state.locals.depth=state.full_depth;
+  store.left=ow_ident(ctx,binding);store.right=value;store.ty=binding.ty;ow_append(site,store);
+  if flag!=0 as *BootNode{
+   flag.left.value=0;ow_append(state.pending,flag);ow_append(site,ow_flag(ctx,flag,true));
+  }
+  node.left=ow_ident(ctx,binding);return ow_value(ctx,site,node,node.token);
+ }
  if node.kind==BN_IDENT&&(node.flags&BF_OWN_MOVE)!=0{
   node.flags=node.flags&((-1 as i32)^BF_OWN_MOVE);let local:*OwnLocal=ow_local(state,node.decl);
   if local==0 as *OwnLocal||local.flag==0 as *BootNode{return node;}
@@ -102,27 +122,66 @@ fn ow_expr(state:*OwnState,node:*BootNode)->*BootNode{
  let mut argument:*BootNode=node.params;let mut first:*BootNode=0 as *BootNode;let mut tail:*BootNode=0 as *BootNode;
  while argument!=0 as *BootNode&&!ctx.failed{let next:*BootNode=argument.next;argument.next=0 as *BootNode;let value:*BootNode=ow_expr(state,argument);if tail==0 as *BootNode{first=value;}else{tail.next=value;}tail=value;argument=next;}node.params=first;return node;
 }
+// Pending owners participate in the ordinary early-return cleanup. At the
+// normal join, save the result and release just this expression's owners.
+fn ow_full_expr(state:*OwnState,node:*BootNode)->*BootNode{
+ if node==0 as *BootNode{return node;}
+ let saved:*OwnLocal=state.locals;let outer:*OwnChain=state.pending;
+ let depth:i32=state.full_depth;state.full_depth=state.depth;
+ state.pending=0 as *OwnChain;
+ let result:*BootNode=ow_expr(state,node);let prefix:*OwnChain=state.pending;
+ state.pending=outer;state.full_depth=depth;
+ if prefix==0 as *OwnChain||state.ctx.failed{return result;}
+ let ctx:*BootContext=state.ctx;
+ // Statements keep their assignable places and need no result slot.
+ let statement:bool=node.kind==BN_ASSIGN||node.kind==BN_EXPR;
+ let mut value:*BootNode=result;
+ if !statement{value=ow_let(ctx,result);}
+ if ctx.failed{return node;}
+ ow_append(prefix,value);
+ while state.locals!=saved{
+  ow_append(prefix,ow_cleanup_one(state,state.locals));state.locals=state.locals.next;
+ }
+ if statement{return prefix.head;}
+ return ow_value(ctx,prefix,ow_ident(ctx,value),node.token);
+}
 fn ow_stmt(state:*OwnState,node:*BootNode)->*BootNode{
  if node==0 as *BootNode||state.ctx.failed{return node;}let ctx:*BootContext=state.ctx;
  if node.kind==BN_BLOCK{
   let saved:*OwnLocal=state.locals;state.depth+=1;let chain:*OwnChain=ow_chain(ctx);if ctx.failed{return node;}
   let mut item:*BootNode=node.body;while item!=0 as *BootNode&&!ctx.failed{let next:*BootNode=item.next;item.next=0 as *BootNode;ow_append(chain,ow_stmt(state,item));item=next;}
-  ow_append(chain,ow_cleanup(state,state.depth));node.body=chain.head;state.locals=saved;state.depth-=1;return node;
+  ow_append(chain,ow_cleanup(state,state.depth));node.body=chain.head;
+  // A lowered call or ? may have introduced temporaries whose storage
+  // belongs to the enclosing expression. Retain those in creation order.
+  let mut item_local:*OwnLocal=state.locals;let mut last:*OwnLocal=0 as *OwnLocal;
+  state.locals=saved;
+  while item_local!=saved{
+   let next:*OwnLocal=item_local.next;
+   if item_local.depth<state.depth{
+    if last==0 as *OwnLocal{state.locals=item_local;}else{last.next=item_local;}
+    last=item_local;last.next=saved;
+   }
+   item_local=next;
+  }
+  state.depth-=1;return node;
  }
  if node.kind==BN_LET{
-  node.left=ow_expr(state,node.left);if boot_affine(node.ty){node.next=ow_register(state,node,0 as *BootNode);}return node;
+  // Compiler-generated argument and ? bindings share the expression scope.
+  if (node.flags&BF_EXPR_BINDING)!=0{node.left=ow_expr(state,node.left);}
+  else{node.left=ow_full_expr(state,node.left);}
+  if boot_affine(node.ty){node.next=ow_register(state,node,0 as *BootNode);}
+  return node;
  }
  if node.kind==BN_ASSIGN{
-  node.left=ow_expr(state,node.left);node.right=ow_expr(state,node.right);
-  if boot_affine(node.left.ty){
-   let local:*OwnLocal=ow_local(state,node.left.decl);let chain:*OwnChain=ow_chain(ctx);let temp:*BootNode=ow_let(ctx,node.right);if ctx.failed{return node;}
+  if !boot_affine(node.left.ty){return ow_full_expr(state,node);}
+  node.right=ow_full_expr(state,node.right);
+  let local:*OwnLocal=ow_local(state,node.left.decl);let chain:*OwnChain=ow_chain(ctx);let temp:*BootNode=ow_let(ctx,node.right);if ctx.failed{return node;}
    ow_append(chain,temp);ow_append(chain,ow_cleanup_one(state,local));node.right=ow_ident(ctx,temp);ow_append(chain,node);
    if local!=0 as *OwnLocal&&local.flag!=0 as *BootNode{ow_append(chain,ow_flag(ctx,local.flag,true));}return chain.head;
-  }return node;
  }
  if node.kind==BN_RETURN||node.kind==BN_YIELD{
   let chain:*OwnChain=ow_chain(ctx);if ctx.failed{return node;}
-  if node.left!=0 as *BootNode{node.left=ow_expr(state,node.left);let value:*BootNode=ow_let(ctx,node.left);ow_append(chain,value);node.left=ow_ident(ctx,value);}
+  if node.left!=0 as *BootNode{node.left=ow_full_expr(state,node.left);let value:*BootNode=ow_let(ctx,node.left);ow_append(chain,value);node.left=ow_ident(ctx,value);}
   let mut depth:i32=0;if node.kind==BN_YIELD{depth=state.value_depth+1;}
   ow_append(chain,ow_cleanup(state,depth));ow_append(chain,node);return chain.head;
  }
@@ -130,14 +189,14 @@ fn ow_stmt(state:*OwnState,node:*BootNode)->*BootNode{
   let chain:*OwnChain=ow_chain(ctx);if ctx.failed{return node;}ow_append(chain,ow_cleanup(state,state.loop_depth+1));ow_append(chain,node);return chain.head;
  }
  if node.kind==BN_WHILE{
-  node.left=ow_expr(state,node.left);let saved:i32=state.loop_depth;state.loop_depth=state.depth;node.body=ow_stmt(state,node.body);state.loop_depth=saved;return node;
+  node.left=ow_full_expr(state,node.left);let saved:i32=state.loop_depth;state.loop_depth=state.depth;node.body=ow_stmt(state,node.body);state.loop_depth=saved;return node;
  }
- if node.kind==BN_IF{node.left=ow_expr(state,node.left);node.body=ow_stmt(state,node.body);node.third=ow_stmt(state,node.third);return node;}
+ if node.kind==BN_IF{node.left=ow_full_expr(state,node.left);node.body=ow_stmt(state,node.body);node.third=ow_stmt(state,node.third);return node;}
  if node.kind==BN_EXPR{
   // A discarded affine expression is a move into a statement-scoped owner.
   // Reuse normal cleanup, including the Ok check on a fallible constructor.
   if boot_affine(node.left.ty){return ow_stmt(state,ow_block(ctx,ow_let(ctx,node.left),node.token));}
-  node.left=ow_expr(state,node.left);
+  return ow_full_expr(state,node);
  }
  return node;
 }
@@ -187,7 +246,7 @@ pub fn boot_owned_call_temps(ctx:*BootContext,node:*BootNode){
   let next:*BootNode=arg.next;arg.next=0 as *BootNode;let mut value:*BootNode=arg;
   {
    let binding:*BootNode=boot_node(ctx,BN_LET,arg.token);let reference:*BootNode=boot_node(ctx,BN_IDENT,arg.token);if ctx.failed{return;}
-   binding.name=boot_alloc(ctx,64) as *u8;if ctx.failed{return;}snprintf(binding.name,64,"@call_arg_%d",binding.id);binding.ty=arg.ty;binding.left=arg;
+   binding.name=boot_alloc(ctx,64) as *u8;if ctx.failed{return;}snprintf(binding.name,64,"@call_arg_%d",binding.id);binding.ty=arg.ty;binding.left=arg;binding.flags=BF_EXPR_BINDING;
    reference.name=binding.name;reference.decl=binding;reference.ty=binding.ty;value=reference;
    if tail==0 as *BootNode{body.body=binding;}else{tail.next=binding;}tail=binding;
   }

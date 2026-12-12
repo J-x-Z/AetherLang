@@ -1684,7 +1684,7 @@ impl SemanticAnalyzer {
     fn check_match(&mut self, expr: &Expr, arms: &[MatchArm], span: Span, expected: Option<&ResolvedType>) -> Result<ResolvedType> {
         let scrutinee = self.check_expr(expr)?;
         if self.facts.owned_success(&scrutinee).is_some() && arms.iter().any(|arm| arm.guard.is_some()) {
-            return Err(Error::semantic_expected("E2405", "unguarded arms when moving an owned Result", span));
+            return Err(Error::semantic_expected("E2405", "unguarded arms when moving an owned Option or Result", span));
         }
         let mut result = ResolvedType::NEVER;
         let mut first_value: Option<&Expr> = None;

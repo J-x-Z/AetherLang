@@ -11,20 +11,15 @@ fn unsupported(message: impl Into<String>, span: Span) -> Error {
 }
 
 impl SemanticFacts {
-    // The only affine aggregate currently supported is an Ok(own T) / Err(E)
-    // sum. Match the same structural contract as the try operator.
+    // Successful variants may own one resource. Reuse the exact shape of '?'.
     pub(crate) fn owned_success<'a>(&'a self, ty: &ResolvedType) -> Option<(usize, &'a ResolvedType)> {
         let ResolvedType::Enum { name } = ty else { return None };
         let variants = self.enum_variants.get(name)?;
-        if variants.len() != 2 || !variants.iter().any(|(n, f)| n == "Err" && f.len() == 1) {
-            return None;
-        }
-        variants.iter().enumerate().find_map(|(index, (name, fields))| {
-            match fields.as_slice() {
-                [owned @ ResolvedType::Owned(_)] if name == "Ok" => Some((index, owned)),
-                _ => None,
-            }
-        })
+        let shape = crate::frontend::try_shape::TryShape::classify(
+            variants.iter().map(|(n, f)| (n.as_str(), f.len())),
+        )?;
+        let payload = &variants[shape.success].1[0];
+        matches!(payload, ResolvedType::Owned(_)).then_some((shape.success, payload))
     }
 
     pub(crate) fn is_affine(&self, ty: &ResolvedType) -> bool {
@@ -176,7 +171,7 @@ impl SemanticAnalyzer {
                         if owner.is_some() && (!allow || analyzer.owner_payload_contains(
                             ty, &mut HashSet::new(), |field| matches!(field, ResolvedType::Reference { .. })
                         )) {
-                            return Err(unsupported("an owned Result requires direct storage and a reference-free error", span));
+                            return Err(unsupported("an owned Option or Result requires direct storage and a reference-free failure case", span));
                         }
                         for (index, (_, fields)) in variants.iter().enumerate() {
                             for field in fields {

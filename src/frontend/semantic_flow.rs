@@ -1614,30 +1614,28 @@ impl<'a> Flow<'a> {
                     return Ok(None);
                 };
                 self.consume_owned_value(&value);
-                let (ok, ok_type, err, error_type) =
-                    self.analyzer.result_payloads(&value.ty, *span)?;
-                let (_, _, returned_err, _) =
-                    self.analyzer.result_payloads(&self.return_type, *span)?;
-                let error = self.project_value(
-                    &value,
-                    &[Projection::Variant(err), Projection::Index(Some(0))],
-                    error_type,
-                );
+                let (source, ok_type, error_type) = self.analyzer.try_payloads(&value.ty, *span)?;
+                let (target, _, _) = self.analyzer.try_payloads(&self.return_type, *span)?;
                 let mut returned = Value::empty(self.return_type.clone());
-                Self::replace_references(
-                    &mut returned,
-                    &[
-                        Projection::Variant(returned_err),
-                        Projection::Index(Some(0)),
-                    ],
-                    &error,
-                    false,
-                );
+                // None has no storage and cannot carry a loan from Some.
+                if let Some(error_type) = error_type {
+                    let error = self.project_value(
+                        &value,
+                        &[Projection::Variant(source.failure), Projection::Index(Some(0))],
+                        error_type,
+                    );
+                    Self::replace_references(
+                        &mut returned,
+                        &[Projection::Variant(target.failure), Projection::Index(Some(0))],
+                        &error,
+                        false,
+                    );
+                }
                 self.check_return(&returned, *span)?;
                 self.return_states.push(self.state.clone());
                 self.project_value(
                     &value,
-                    &[Projection::Variant(ok), Projection::Index(Some(0))],
+                    &[Projection::Variant(source.success), Projection::Index(Some(0))],
                     ok_type,
                 )
             }

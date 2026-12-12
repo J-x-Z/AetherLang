@@ -6,6 +6,7 @@ pub mod lexer;
 pub mod ast;
 pub mod parser;
 pub mod semantic;
+pub(crate) mod try_shape;
 
 pub mod resolve;
 

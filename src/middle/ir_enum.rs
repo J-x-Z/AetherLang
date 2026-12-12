@@ -419,7 +419,7 @@ impl IRGenerator {
                 let moved = match &arm.pattern {
                     ast::Pattern::Binding { .. } => true,
                     ast::Pattern::Variant { variant, fields, .. } =>
-                        variant.name == "Ok" && matches!(fields.as_slice(), [ast::Pattern::Binding { .. }]),
+                        matches!(variant.name.as_str(), "Ok" | "Some") && matches!(fields.as_slice(), [ast::Pattern::Binding { .. }]),
                     _ => false,
                 };
                 if moved { self.transfer_owned_value(&value); }
@@ -464,24 +464,23 @@ impl IRGenerator {
         let ty = self
             .get_value_type(&value)
             .ok_or_else(|| Error::CodeGen("? operand has no type".into()))?;
-        let definition = self.enum_definition(&ty).ok_or_else(|| {
-            Error::CodeGen("error propagation with '?' requires Result enum".into())
-        })?;
-        let returned_ty = self.current_fn.as_ref().unwrap().ret_type.clone();
-        let returned = self.enum_definition(&returned_ty).ok_or_else(|| {
-            Error::CodeGen("error propagation with '?' requires a Result return type".into())
-        })?;
-        let index = |d: &IREnum, name: &str| {
-            d.variants
-                .iter()
-                .position(|v| v.name == name && v.fields.len() == 1)
-                .ok_or_else(|| Error::CodeGen("Result requires Ok(T) and Err(E)".into()))
+        let shape = |definition: &IREnum| {
+            crate::frontend::try_shape::TryShape::classify(
+                definition.variants.iter().map(|v| (v.name.as_str(), v.fields.len())),
+            ).ok_or_else(|| Error::CodeGen("invalid enum shape for '?'".into()))
         };
-        let ok = index(&definition, "Ok")?;
-        let err = index(&definition, "Err")?;
-        let returned_err = index(&returned, "Err")?;
-        if definition.variants[err].fields != returned.variants[returned_err].fields {
-            return Err(Error::CodeGen("? error payload types differ".into()));
+        let definition = self.enum_definition(&ty)
+            .ok_or_else(|| Error::CodeGen("expected enum operand for '?'".into()))?;
+        let returned_ty = self.current_fn.as_ref().unwrap().ret_type.clone();
+        let returned = self.enum_definition(&returned_ty)
+            .ok_or_else(|| Error::CodeGen("expected enum return type for '?'".into()))?;
+        let source = shape(&definition)?;
+        let target = shape(&returned)?;
+        let (ok, err, returned_err) = (source.success, source.failure, target.failure);
+        if source.has_error != target.has_error ||
+            definition.variants[err].fields != returned.variants[returned_err].fields
+        {
+            return Err(Error::CodeGen("incompatible failure cases for '?'".into()));
         }
         self.transfer_owned_value(&value);
         let storage = self.allocate_local(&ty, Some(value));
@@ -506,10 +505,14 @@ impl IRGenerator {
             else_target: failure,
         });
         self.current_block = failure;
-        let (payload, payload_ty) = self.enum_payload_place(storage.clone(), &definition, err)?;
-        let (field, field_ty) = self.aggregate_field(payload, &payload_ty, 0)?;
-        let value = self.load_address(field, field_ty);
-        let value = self.construct_enum_values(&returned, returned_err, vec![value])?;
+        let failure_fields = if source.has_error {
+            let (payload, payload_ty) = self.enum_payload_place(storage.clone(), &definition, err)?;
+            let (field, field_ty) = self.aggregate_field(payload, &payload_ty, 0)?;
+            vec![self.load_address(field, field_ty)]
+        } else {
+            Vec::new()
+        };
+        let value = self.construct_enum_values(&returned, returned_err, failure_fields)?;
         self.emit_checked_return(Some(value))?;
         self.current_block = success;
         let (payload, payload_ty) = self.enum_payload_place(storage, &definition, ok)?;

@@ -1,0 +1,93 @@
+// Reverse the discriminants in one of the two structurally compatible sums.
+enum Maybe<T> { None, Some(T) }
+enum Found<T> { Some(T), None }
+struct Slot { id:i32 }
+static mut closed:i64 = 0;
+static mut calls:i32 = 0;
+@drop fn close(slot:own Slot) { closed = closed * 10 + (slot.id as i64); }
+
+fn lookup(id:i32) -> Maybe<own Slot> {
+    calls += 1;
+    if id == 0 { return Maybe::None; }
+    let slot:own Slot = unsafe { Slot{id:id} as own Slot };
+    Maybe::Some(slot)
+}
+
+fn total(a:i32, b:i32) -> Found<i64> {
+    let first:own Slot = lookup(a)?;
+    let second:own Slot = lookup(b)?;
+    Found::Some((first.id + second.id) as i64)
+}
+
+fn transfer(id:i32) -> Found<own Slot> {
+    let value:own Slot = lookup(id)?;
+    Found::Some(value)
+}
+
+fn wrap<T>(a:T)->Maybe<T> { Maybe::Some(a) }
+fn through_generic(x:Found<i32>)->Maybe<i32> { wrap(x?) }
+
+fn pair(first:i32, second:i32, before:i64)->i32 {
+    if closed!=before { return -1; }
+    first+second
+}
+fn fields(a:i32,b:i32)->Found<i32> {
+    let before:i64=closed;
+    let sum:i32=pair(lookup(a)?.id,lookup(b)?.id,before);
+    Found::Some(sum)
+}
+
+static mut seen:i32=0;
+fn visit(id:i32){seen=id;}
+fn places(skip:bool)->Maybe<i32>{
+    let mut table:[i32;3]=[0,0,0];
+    if skip && lookup(3)?.id==3 { return Maybe::None; }
+    visit(lookup(1)?.id);
+    table[lookup(2)?.id]=seen;
+    Maybe::Some(table[2])
+}
+
+fn sink(a:i32, b:own Slot)->i32 { a+b.id }
+fn mixed(a:i32,b:i32)->Maybe<i32> {
+    let sum:i32=sink(lookup(a)?.id,lookup(b)?);
+    Maybe::Some(sum)
+}
+
+fn nested()->Maybe<i32> {
+    let n:i32=lookup(lookup(2)?.id+1)?.id;
+    let m:i32=sink(lookup(4)?.id,lookup(5)?)+lookup(6)?.id;
+    Maybe::Some(n+m)
+}
+
+fn main()->i32 {
+    match total(0, 9) { Found::None=>{}, _=>{return 1;} }
+    if calls!=1 || closed!=0 {return 2;}
+    match total(1, 0) { Found::None=>{}, _=>{return 3;} }
+    if calls!=3 || closed!=1 {return 4;}
+    match total(2,3) { Found::Some(5)=>{}, _=>{return 5;} }
+    if calls!=5 || closed!=132 {return 6;}
+    match transfer(4) {
+        Found::Some(resource)=>{if resource.id!=4 || closed!=132 {return 7;}},
+        _=>{return 8;},
+    }
+    match lookup(5) { Maybe::Some(_)=>{}, _=>{return 9;} }
+    transfer(0);
+    transfer(6);
+    if closed!=132456 || calls!=9 {return 10;}
+    match through_generic(Found::Some(42)) { Maybe::Some(42)=>{}, _=>{return 11;} }
+    match through_generic(Found::None) { Maybe::None=>{}, _=>{return 12;} }
+    match fields(7,8) { Found::Some(15)=>{}, _=>{return 13;} }
+    if closed!=13245687 {return 14;}
+    match fields(9,0) { Found::None=>{}, _=>{return 15;} }
+    if closed!=132456879 || calls!=13 {return 16;}
+    closed=0;
+    match places(false) { Maybe::Some(1)=>{}, _=>{return 17;} }
+    if closed!=12 || calls!=15 {return 18;}
+    match mixed(3,4) { Maybe::Some(7)=>{}, _=>{return 19;} }
+    match mixed(5,0) { Maybe::None=>{}, _=>{return 20;} }
+    if closed!=12435 || calls!=19 {return 21;}
+    closed=0;
+    match nested() { Maybe::Some(18)=>{}, _=>{return 22;} }
+    if closed!=32564 || calls!=24 {return 23;}
+    return 0;
+}

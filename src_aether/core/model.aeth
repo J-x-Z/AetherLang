@@ -115,3 +115,4 @@ pub const BN_MEMORY:i32=59;
 
 pub const BF_VOLATILE:i32=4194304;
 pub const BF_INTERRUPT:i32=8388608;
+pub const BF_EXPR_BINDING:i32=16777216;

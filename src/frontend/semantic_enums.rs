@@ -1,4 +1,5 @@
-//! Canonical enum payload types, pattern binding, and Result propagation.
+//! Canonical enum payload types, pattern binding, and synchronous propagation.
+use crate::frontend::try_shape::TryShape;
 use super::*;
 impl SemanticAnalyzer {
     pub(super) fn collect_enum_facts(&mut self, program: &Program) -> Result<()> {
@@ -61,48 +62,19 @@ impl SemanticAnalyzer {
         }
         Ok(())
     }
-    pub(super) fn result_payloads(
+    pub(super) fn try_payloads(
         &self,
         ty: &ResolvedType,
         span: Span,
-    ) -> Result<(usize, ResolvedType, usize, ResolvedType)> {
-        let ResolvedType::Enum { name } = ty else {
-            return Err(Error::semantic_expected(
-                "E2104",
-                "Result enum with one-payload Ok and Err variants",
-                span,
-            ));
-        };
-        let variants = self
-            .facts
-            .enum_variants
-            .get(name)
-            .ok_or_else(|| Error::semantic_expected("E2104", "concrete Result enum", span))?;
-        if variants.len() != 2 {
-            return Err(Error::semantic_expected(
-                "E2104",
-                "Result enum with exactly Ok and Err variants",
-                span,
-            ));
-        }
-        let ok = variants
-            .iter()
-            .enumerate()
-            .find(|(_, (name, fields))| name == "Ok" && fields.len() == 1);
-        let err = variants
-            .iter()
-            .enumerate()
-            .find(|(_, (name, fields))| name == "Err" && fields.len() == 1);
-        match (ok, err) {
-            (Some((oi, (_, of))), Some((ei, (_, ef)))) => {
-                Ok((oi, of[0].clone(), ei, ef[0].clone()))
-            }
-            _ => Err(Error::semantic_expected(
-                "E2104",
-                "Result enum with one-payload Ok and Err variants",
-                span,
-            )),
-        }
+    ) -> Result<(TryShape, ResolvedType, Option<ResolvedType>)> {
+        let invalid = || Error::semantic_expected(
+            "E2104", "a two-variant Ok(T)/Err(E) or Some(T)/None enum for '?'", span,
+        );
+        let ResolvedType::Enum { name } = ty else { return Err(invalid()); };
+        let variants = self.facts.enum_variants.get(name).ok_or_else(invalid)?;
+        let shape = TryShape::classify(variants.iter().map(|(n, f)| (n.as_str(), f.len())))
+            .ok_or_else(invalid)?;
+        Ok((shape, variants[shape.success].1[0].clone(), variants[shape.failure].1.first().cloned()))
     }
     pub(super) fn bind_pattern(
         &mut self,
@@ -238,12 +210,18 @@ impl SemanticAnalyzer {
         if operand == ResolvedType::NEVER {
             return Ok(operand);
         }
-        let (_, ok, _, error) = self.result_payloads(&operand, span)?;
-        let returned = self.current_return.clone().ok_or_else(|| {
-            Error::semantic_expected("E2104", "Result-returning function for '?'", span)
+        let (_, ok, error) = self.try_payloads(&operand, span)?;
+        let returned = self.current_return.as_ref().ok_or_else(|| {
+            Error::semantic_expected("E2104", "a Result or Option return type for '?'", span)
         })?;
-        let (_, _, _, return_error) = self.result_payloads(&returned, span)?;
-        self.require_type(&return_error, &error, span)?;
+        let (_, _, return_error) = self.try_payloads(returned, span)?;
+        match (return_error, error) {
+            (Some(expected), Some(actual)) => self.require_type(&expected, &actual, span)?,
+            (None, None) => {}
+            _ => return Err(Error::semantic_expected(
+                "E2104", "matching '?' families: Option to Option or Result to Result", span,
+            )),
+        }
         Ok(ok)
     }
 }
