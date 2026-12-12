@@ -15,6 +15,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import tomllib
 
 from windows_support import inspect_pe
 
@@ -34,6 +35,9 @@ out.parent.mkdir(parents=True, exist_ok=True)
 base.mkdir(parents=True, exist_ok=True)
 work = Path(tempfile.mkdtemp(prefix='windows-package-', dir=base))
 commit = subprocess.check_output(['git', 'rev-parse', '--verify', a.revision+'^{commit}'], cwd=repo, text=True).strip()
+# The package can target a revision other than the working tree or build seed.
+cargo_manifest = subprocess.check_output(['git', 'show', commit + ':Cargo.toml'], cwd=repo, text=True)
+version = tomllib.loads(cargo_manifest)['package']['version']
 source = work/'source'
 source.mkdir()
 suite_files = ['scripts/bootstrap_windows.py', 'scripts/bootstrap_jxz_windows.py',
@@ -235,7 +239,7 @@ command and pass `-B`, the absolute path to `tools\mcp\aether_mcp.py`,
 ''')
     files=[dict(name=f.relative_to(stage).as_posix(), bytes=f.stat().st_size, sha256=sha(f))
            for f in sorted(stage.rglob('*')) if f.is_file()]
-    manifest=dict(format='aether-windows-native-bundle-1', source_commit=commit,
+    manifest=dict(format='aether-windows-native-bundle-1', version=version, source_commit=commit,
                   target='x86_64-windows-gnu', native_windows_executed=False,
                   status='cross-linked; Windows-native acceptance pending', seed={'sha256':report['seed']['sha256']}, zig=report['zig'],
                   platform_selection={'source/core/host_platform.aeth':'platform_windows.aeth',

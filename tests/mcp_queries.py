@@ -45,8 +45,9 @@ class Client:
             return reply["result"]
 
     def __enter__(self):
-        self.send("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+        hello = self.send("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
                                  "clientInfo": {"name": "aether-integration", "version": "1"}})
+        self.version = hello["serverInfo"]["version"]
         self.send("notifications/initialized", {}, notify=True)
         return self
 
@@ -60,6 +61,8 @@ class Client:
         assert reply["isError"] == expect_error, reply
         data = reply["structuredContent"]
         assert json.loads(reply["content"][0]["text"]) == data
+        if not expect_error:
+            assert data["compiler"].split()[1] == self.version, (data["compiler"], self.version)
         return data
 
 

@@ -4,6 +4,10 @@
 
 本机日常终端可直接运行 `aethc`、`aethc-native`、`jxz` 和 `jxz-native`。工具链安装在外置卷 `/Volumes/WINDOWS/work/aetherlang-toolchain`。
 
+## 2026-12-13 日用版 0.2.1
+
+使用 `scripts/package.py` 构建带版本的 macOS 包，安装到上述外置工具链目录。`bin/manifest.json` 的 `version` 和 `source_commit` 标识实际版本，`bin` 为原子切换的版本链接。检查 `aethc --version`、`aethc-native --version` 和 MCP、LSP 初始化响应。JXZ 版本独立。以下开发包记录为切换前的验证基线。
+
 ## 2026-12-13 交互程序与语言更新
 
 开发包基于 `1caed4e`，之后补充了元组中的临时所有者回归。功能检查点为 `913c1bc`，含 `a338478` 的两套编译器修复。当前提交和远端用 `git rev-parse HEAD origin/master` 核对。此次提交源码，发行包及日常安装仍为 0.2.0。独立验证目录为 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/upgrade-20261213`。验证文件包括 `boot-checked/results.json`、`selfhost-checked/regular-bootstrap.json`、`core-checked/results.json` 和 `bench-final/measurements.json`。

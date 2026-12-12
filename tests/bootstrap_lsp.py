@@ -41,6 +41,8 @@ t='use left::Point as L; use right::Point as R; fn main()->i32{let a:L=L{x:1};le
 p=file('fields.aeth',t);ot='use left::Point; fn f(p:*Point)->i32{return p.x;} fn main()->i32{return 0;}'
 o=file('other.aeth',ot)
 r=run('fields',[init,opened(p,t),opened(o,ot),opened(l,lt),query(2,'definition',p,t,'x+b'),query(3,'definition',p,t,'x;}'),query(4,'references',l,lt,'x:i32',True),changed(o,'fn main()->i32{return 0;}',2),query(5,'references',l,lt,'x:i32'),*end]);by=replies(r)
+version=subprocess.check_output([compiler,'--version'],text=True).split()[1]
+assert by[1]['result']['serverInfo']['version']==version,by[1]
 assert by[2]['result']['uri']==l.as_uri(),by[2];assert by[3]['result']['uri']==rr.as_uri(),by[3]
 assert len(by[4]['result'])==4,by[4];assert len(by[5]['result'])==2,by[5]
 # Exact local binding identities and generic method callee source locations.

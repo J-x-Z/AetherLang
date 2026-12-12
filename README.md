@@ -5,7 +5,7 @@ Use `.ath` for indentation-based Script and `.aeth` for explicit Core. Core
 provides control over memory layout, ownership and C interfaces. JXZ builds
 multi-package projects, runs programs and discovers tests.
 
-The current source tree adds synchronous `?` for `Option`, owned fallible
+AetherLang 0.2.1 adds synchronous `?` for `Option`, owned fallible
 resources, tensor broadcasting with gradient reduction and target-specific
 JXZ builds. Build from source for these changes. The published 0.2.0 archives
 predate them. [Upgrade notes and measurements](docs/UPGRADE.md)

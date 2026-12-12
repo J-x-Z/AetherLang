@@ -113,6 +113,10 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
     shutil.copy2(work/'bootstrap-llvm/stage4', stage/'aethc-core')
     native = stage / 'aethc-native'
     regular = build_selfhost(stage / 'aethc-core', work/'regular', native, 'llvm')
+    version = output(stage/'aethc', '--version').split()[1]
+    if (output(stage/'aethc-c', '--version') != f'aethc {version}'
+            or output(native, '--version') != f'aethc {version} (self-hosted)'):
+        sys.exit('packaged compiler versions disagree')
     for backend in ('c', 'llvm'):
         jxz_native = stage / ('jxz-native-c' if backend == 'c' else 'jxz-native')
         command('sh', 'jxz/build.sh', jxz_native,
@@ -126,7 +130,7 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
              for f in sorted(stage.rglob('*')) if f.is_file() and stage/'stdlib' not in f.parents]
     deps = ['otool', '-L'] if sys.platform == 'darwin' else ['ldd']
     deps = relocated_deps or output(*deps, stage/'aethc').splitlines()
-    manifest = dict(release_id=out.name, source_commit=commit, platform=dict(system=platform.system(), machine=platform.machine()),
+    manifest = dict(release_id=out.name, version=version, source_commit=commit, platform=dict(system=platform.system(), machine=platform.machine()),
                     compiler_features=['llvm', 'c'], artifacts=files, stdlib=dict(files=libs),
                     bootstrap=checks, regular_compiler={key: value for key, value in regular.items() if key != 'commands'}, core_generated_c_sha256=generated[0], rust=rust_version,
                     clang=output('clang', '--version').splitlines()[0], dynamic_dependencies=deps[1:] if sys.platform == 'darwin' else deps)
