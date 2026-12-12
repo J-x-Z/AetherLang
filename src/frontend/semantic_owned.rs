@@ -492,6 +492,17 @@ mod tests {
     }
 
     #[test]
+    fn optional_owners_are_affine_in_either_tag_order() {
+        for variants in ["Some(own Handle),None", "None,Some(own Handle)"] {
+            let declaration = format!("enum Option{{{variants}}}");
+            check(&declaration).unwrap();
+            check(&format!("{declaration} fn take(x:Option)->Option{{let h:own Handle=x?;Option::Some(h)}}")).unwrap();
+            let reuse = format!("{declaration} fn bad(x:Option)->Option{{let h:own Handle=x?;x}}");
+            assert!(matches!(check(&reuse), Err(Error::Semantic { code: "E2301", .. })));
+        }
+    }
+
+    #[test]
     fn ownership_boundaries_are_explicit() {
         for source in [
             "fn main(){let x:own Handle=Handle{raw:1} as own Handle;}",
@@ -502,7 +513,9 @@ mod tests {
             "fn main(){let mut x:own Handle=make(1);x=make(2);}",
             "fn bad(flag:bool){let mut x:own Handle=make(1);if flag{consume(x);}x=make(2);}",
             "struct Box{value:own Handle}",
-            "enum Option{Some(own Handle),None}",
+            "enum Option{Some(own Handle),None(i32)}",
+            "enum Option{Some(own Handle),None,Pending}",
+            "enum Option{Some(own Handle),None} struct Nested{slot:Option}",
             "fn main(){let x:own Handle=make(1);(x,);}",
             "fn main(){let x:own Handle=make(1);[x];}",
             "fn bad(x:*own Handle){}",

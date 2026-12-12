@@ -470,10 +470,10 @@ impl IRGenerator {
             ).ok_or_else(|| Error::CodeGen("invalid enum shape for '?'".into()))
         };
         let definition = self.enum_definition(&ty)
-            .ok_or_else(|| Error::CodeGen("expected enum operand for '?'".into()))?;
+            .ok_or_else(|| Error::CodeGen("error propagation with '?' requires an Option or Result enum operand".into()))?;
         let returned_ty = self.current_fn.as_ref().unwrap().ret_type.clone();
         let returned = self.enum_definition(&returned_ty)
-            .ok_or_else(|| Error::CodeGen("expected enum return type for '?'".into()))?;
+            .ok_or_else(|| Error::CodeGen("error propagation with '?' requires an Option or Result return type".into()))?;
         let source = shape(&definition)?;
         let target = shape(&returned)?;
         let (ok, err, returned_err) = (source.success, source.failure, target.failure);
