@@ -24,6 +24,45 @@ can select `llvm` or `c` explicitly. `AETHC` selects the compiler executable and
 `CC` selects its linker/C compiler; neither accepts shell text or flag strings.
 Compiler diagnostics and nonzero exit codes are preserved. `run` returns the program's exit status (or 128 + terminating signal).
 
+### Hosted cross builds
+
+Use the Rust seed as `AETHC` and install Zig on the build host. The self-hosted
+compiler's explicit cross target currently covers freestanding x86-64 only.
+JXZ itself can be built by either compiler.
+
+```sh
+jxz check --target x86_64-w64-windows-gnu
+jxz build --release --target x86_64-w64-windows-gnu
+jxz build --target x86_64-unknown-linux-gnu
+jxz build --target aarch64-unknown-linux-gnu
+jxz clean --target x86_64-w64-windows-gnu
+```
+
+`build`, `check`, `symbols` and `clean` accept these three triples.
+Their shorter Zig spellings (`x86_64-windows-gnu`, `x86_64-linux-gnu`,
+`aarch64-linux-gnu`) and `x86_64-pc-windows-gnu` resolve to the corresponding
+four-part triples shown above.
+An explicit triple selects a subdirectory of `[build].target`, with its own
+lock, inventory and recovery journal. For example, the first build writes
+`target/x86_64-w64-windows-gnu/<package>.exe` with the default output root.
+Use the same triple to clean that directory. Omitting the flag or passing
+`--target native` selects the host output. `run` and `test` use the host.
+
+For cross builds the compiler emits an LLVM object by default, or C source
+with `AETHER_BACKEND=c`. JXZ runs `zig cc` for the selected target, stripping
+symbols to keep a single executable. Set `ZIG` to the Zig executable path if
+needed. Analysis uses the same compiler target and requires no Zig installation.
+Cross builds accept source dependencies and reject `link_objects` in the
+project or its dependencies because those paths have no target qualification.
+
+On a POSIX host, verify both backends, linked PE and ELF architectures,
+publication rollback and target isolation with the following command.
+
+```sh
+python3 jxz/tests/cross.py --jxz /external/build/jxz \
+  --aethc /absolute/path/to/aethc --work-dir /external/build/jxz-cross
+```
+
 ### Machine-readable project analysis
 
 Run `jxz check [file]` or `jxz symbols [file]` in the manifest directory. Both

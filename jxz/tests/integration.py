@@ -107,6 +107,58 @@ sys.exit(23)
         self.assertEqual([value for flag, value in pairs if flag == '-I'], modules)
         self.assertEqual([value for flag, value in pairs if flag == '--link-object'], objects)
 
+    def test_target_validation_and_analysis_share_the_same_triple(self):
+        self.manifest()
+        self.source()
+        target = 'x86_64-w64-windows-gnu'
+        capture, env = self.capturing_compiler()
+        for args in [('build', '--target'), ('build', '--target', '../unsafe'),
+                     ('clean', '--target', '..'), ('build', '--release', '--release'),
+                     ('check', '--target', 'native', '--target', target)]:
+            self.run_jxz(*args, expected=2, env=env)
+        self.assertFalse(capture.exists())
+        for command, spelling in [('check', target), ('check', 'x86_64-windows-gnu'),
+                                  ('symbols', 'x86_64-pc-windows-gnu')]:
+            self.run_jxz(command, '--target', spelling, 'src/main.aeth', expected=23, env=env)
+            argv = json.loads(capture.read_text())
+            self.assertEqual(argv[0], command)
+            self.assertEqual(argv[argv.index('--target') + 1], target)
+            self.assertEqual(argv[-2:], ['--', 'src/main.aeth'])
+        self.assertFalse((self.root / 'target').exists())
+
+    def test_cross_build_rejects_host_objects_even_in_transitive_packages(self):
+        target = 'x86_64-unknown-linux-gnu'
+        capture, env = self.capturing_compiler()
+        self.manifest()
+        self.source()
+        self.build_settings("link_objects=['missing-host.o']")
+        self.assertIn('link_objects', self.run_jxz('build', '--target', target, expected=1, env=env).stderr)
+        self.local_library('leaf', 'leaf', build="link_objects=['missing-host.a']")
+        self.local_library('middle', 'middle', 'pub fn helper()->i32{1}', dependencies="leaf={path='../leaf'}")
+        self.manifest()
+        self.build_settings("[dependencies]\nmiddle={path='middle'}")
+        rejected = self.run_jxz('build', '--target', target, expected=1, env=env)
+        self.assertIn('link_objects', rejected.stderr)
+        self.assertIn('leaf', rejected.stderr)
+        self.assertFalse(capture.exists())
+        self.assertFalse((self.root / 'target').exists())
+
+    def test_target_directory_isolation_including_symbolic_links(self):
+        self.manifest()
+        self.source()
+        self.run_jxz('build', '--target', 'native')
+        output = self.root / 'target' / 'program'
+        original = output.read_bytes()
+        target = 'x86_64-w64-windows-gnu'
+        link = output.parent / target
+        link.symlink_to('.', target_is_directory=True)
+        for command in ('clean', 'build'):
+            self.assertIn('symbolic', self.run_jxz(command, '--target', target, expected=1).stderr)
+            self.assertEqual(output.read_bytes(), original)
+        link.unlink()
+        self.run_jxz('clean', '--target', target)
+        self.assertEqual(output.read_bytes(), original)
+
     def test_analysis_uses_configured_entry_and_modules_without_artifacts(self):
         self.manifest(source='nested/start.aeth')
         self.build_settings("module_paths=['module roots']\nlink_objects=['not-built.o']")

@@ -139,7 +139,18 @@ fn append_paths(paths:*Vec<*u8>,directory:*u8,values:**u8,count:u64,root:*u8,roo
     }
     return true;
 }
-fn export_graph(graph:*Graph,cfg:*Config,native_inputs:bool)->bool {
+// Analysis ignores link products. Cross builds must reject unqualified
+// objects even if they do not exist yet, before touching the output tree.
+const MODULES_ONLY:i32=0;
+const HOST_LINK:i32=1;
+const CROSS_LINK:i32=2;
+fn reject_native_inputs(cfg:*Config)->bool {
+    if cfg.link_object_count==0 { return false; }
+    config_error("jxz: cross targets reject unqualified link_objects in the following package");
+    config_error(cfg.name);
+    return true;
+}
+fn export_graph(graph:*Graph,cfg:*Config,native_inputs:i32)->bool {
     // Name ordering makes arguments and records independent of traversal order.
     let mut i:u64=1;
     while i<graph.packages.len {
@@ -163,17 +174,21 @@ fn export_graph(graph:*Graph,cfg:*Config,native_inputs:bool)->bool {
             || !append_field(&mut cfg.dependency_record as *Vec<u8>,package.directory,9)
             || !append_field(&mut cfg.dependency_record as *Vec<u8>,package.entry,10) { return false; }
         if !append_paths(&mut cfg.resolved_paths as *Vec<*u8>,package.directory,package.cfg.module_paths,package.cfg.module_path_count,graph.root,cfg.module_paths,cfg.module_path_count) { return false; }
-        if native_inputs && !append_paths(&mut cfg.resolved_objects as *Vec<*u8>,package.directory,package.cfg.link_objects,package.cfg.link_object_count,graph.root,cfg.link_objects,cfg.link_object_count) { return false; }
+        if native_inputs==CROSS_LINK && reject_native_inputs(&package.cfg as *Config) { return false; }
+        if native_inputs==HOST_LINK && !append_paths(&mut cfg.resolved_objects as *Vec<*u8>,package.directory,package.cfg.link_objects,package.cfg.link_object_count,graph.root,cfg.link_objects,cfg.link_object_count) { return false; }
         i=i+1;
     }
     return true;
 }
-pub fn dependencies_resolve(cfg:*Config)->bool { return resolve_graph(cfg,true,false,false); }
-pub fn dependencies_fetch(cfg:*Config,update:bool)->bool { return resolve_graph(cfg,false,false,update); }
+pub fn dependencies_resolve(cfg:*Config)->bool { return resolve_graph(cfg,HOST_LINK,false,false); }
+pub fn dependencies_resolve_cross(cfg:*Config)->bool {
+    return !reject_native_inputs(cfg) && resolve_graph(cfg,CROSS_LINK,false,false);
+}
+pub fn dependencies_fetch(cfg:*Config,update:bool)->bool { return resolve_graph(cfg,MODULES_ONLY,false,update); }
 // Editor analysis shares graph validation and module mapping, but native object
 // files need not have been built. Their manifest syntax is still checked.
-pub fn dependencies_resolve_modules(cfg:*Config)->bool { return resolve_graph(cfg,false,true,false); }
-fn resolve_graph(cfg:*Config,native_inputs:bool,readonly:bool,update:bool)->bool {
+pub fn dependencies_resolve_modules(cfg:*Config)->bool { return resolve_graph(cfg,MODULES_ONLY,true,false); }
+fn resolve_graph(cfg:*Config,native_inputs:i32,readonly:bool,update:bool)->bool {
     if cfg.dependencies.len==0 { return true; }
     let mut graph:Graph=Graph{packages:vec_new(),root:realpath(".",0 as *u8),root_name:cfg.name,bytes:cfg.storage.len,registry:registry_new(readonly,update)};
     if graph.root==(0 as *u8) { return false; }

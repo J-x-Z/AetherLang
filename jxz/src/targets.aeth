@@ -1,0 +1,69 @@
+// Explicit hosted targets use the same LLVM triple for checks, code and paths.
+// Only known triples can become directory names or be passed to the linker.
+extern "C" {
+    fn malloc(size:u64)->*void;
+    fn memcpy(out:*void, src:*void, size:u64)->*void;
+    fn strlen(s:*u8)->u64;
+    fn strcmp(a:*u8, b:*u8)->i32;
+    fn strncmp(a:*u8, b:*u8, n:u64)->i32;
+}
+
+pub struct BuildTarget { pub triple:*u8, pub zig:*u8, pub windows:bool }
+
+pub fn native_target(windows:bool)->BuildTarget {
+    BuildTarget { triple:"", zig:"", windows:windows }
+}
+
+pub fn parse_target(name:*u8, host_windows:bool)->BuildTarget {
+    if strcmp(name,"native")==0 { return native_target(host_windows); }
+    if strcmp(name,"x86_64-w64-windows-gnu")==0 || strcmp(name,"x86_64-windows-gnu")==0
+        || strcmp(name,"x86_64-pc-windows-gnu")==0 {
+        return BuildTarget { triple:"x86_64-w64-windows-gnu", zig:"x86_64-windows-gnu", windows:true };
+    }
+    if strcmp(name,"x86_64-unknown-linux-gnu")==0 || strcmp(name,"x86_64-linux-gnu")==0 {
+        return BuildTarget { triple:"x86_64-unknown-linux-gnu", zig:"x86_64-linux-gnu", windows:false };
+    }
+    if strcmp(name,"aarch64-unknown-linux-gnu")==0 || strcmp(name,"aarch64-linux-gnu")==0 {
+        return BuildTarget { triple:"aarch64-unknown-linux-gnu", zig:"aarch64-linux-gnu", windows:false };
+    }
+    BuildTarget { triple:0 as *u8, zig:0 as *u8, windows:false }
+}
+
+// Shared by the Windows filesystem adapter and POSIX-to-Windows builds.
+pub fn windows_name_valid(name:*u8)->bool {
+    let n:u64=strlen(name);
+    if n==0 || n>255 || name[n-1]==46 || name[n-1]==32 { return false; }
+    let mut base:[u8;5]=[0;5];
+    let mut i:u64=0;
+    while name[i]!=0 {
+        let c:u8=name[i];
+        if c==58 || c==60 || c==62 || c==34 || c==124 || c==63 || c==42 { return false; }
+        i=i+1;
+    }
+    i=0;
+    while i<4 && name[i]!=0 && name[i]!=46 {
+        let mut c:u8=name[i];
+        if c>=97 && c<=122 { c=c-32; }
+        base[i]=c;
+        i=i+1;
+    }
+    if name[i]==0 || name[i]==46 {
+        let stem:*u8=&base[0] as *u8;
+        if strcmp(stem,"CON")==0 || strcmp(stem,"PRN")==0 || strcmp(stem,"AUX")==0 || strcmp(stem,"NUL")==0 { return false; }
+        if i==4 && (strncmp(stem,"COM",3)==0 || strncmp(stem,"LPT",3)==0) && base[3]>=49 && base[3]<=57 { return false; }
+    }
+    return true;
+}
+
+pub fn program_name(name:*u8, target:BuildTarget)->*u8 {
+    let n:u64=strlen(name);
+    if target.windows && (n>251 || !windows_name_valid(name)) { return 0 as *u8; }
+    let suffix:*u8=if target.windows { ".exe" } else { "" };
+    let size:u64=strlen(suffix)+1;
+    let path:*u8=malloc(n+size) as *u8;
+    if path!=0 as *u8 {
+        memcpy(path as *void,name as *void,n);
+        memcpy((path+n) as *void,suffix as *void,size);
+    }
+    return path;
+}

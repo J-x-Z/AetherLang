@@ -1,3 +1,4 @@
+use targets::windows_name_valid;
 // Windows host boundary for JXZ. Project policy remains shared Aether code.
 pub use windows_api::{fopen,fseek,ftell,remove,rename,access,realpath,mkstemp,fdopen,close};
 use windows_api::{BCryptGenRandom,CloseHandle,CreateFileW,CreateProcessW,DuplicateHandle,GetCurrentProcess,GetExitCodeProcess,GetFileAttributesW,GetLastError,WaitForSingleObject,WinProcess,WinStartup,_errno,memset,read,win_absolute,win_arguments,win_arguments_free,win_command,win_environment,win_errno,win_error_code,win_standard,win_standard_close,win_utf8,win_wide,write};
@@ -30,15 +31,8 @@ pub fn environment_get(key:*u8)->*u8{unsafe{
 pub fn environment_tool(key:*u8,fallback:*u8)->*u8{let value:*u8=environment_get(key);if value==0 as *u8||value[0]==0{return fallback;}return value;}
 fn host_copy(text:*u8)->*u8{let n:u64=strlen(text);let p:*u8=malloc(n+1) as *u8;if p!=0 as *u8{memcpy(p as *void,text as *void,n+1);}return p;}
 pub fn host_absolute(path:*u8)->bool{return path[0]==47||path[0]==92||((path[0]>=65&&path[0]<=90||path[0]>=97&&path[0]<=122)&&path[1]==58);}
-pub fn host_name_valid(name:*u8)->bool{
- let n:u64=strlen(name);if n==0||n>255||name[n-1]==46||name[n-1]==32{return false;}
- let mut base:[u8;5]=[0;5];let mut i:u64=0;while name[i]!=0{let c:u8=name[i];if c==58||c==60||c==62||c==34||c==124||c==63||c==42{return false;}i=i+1;}
- i=0;while i<4&&name[i]!=0&&name[i]!=46{let mut c:u8=name[i];if c>=97&&c<=122{c=c-32;}base[i]=c;i=i+1;}
- if name[i]==0||name[i]==46{if strcmp(&base[0] as *u8,"CON")==0||strcmp(&base[0] as *u8,"PRN")==0||strcmp(&base[0] as *u8,"AUX")==0||strcmp(&base[0] as *u8,"NUL")==0{return false;}
- if i==4&&(strncmp(&base[0] as *u8,"COM",3)==0||strncmp(&base[0] as *u8,"LPT",3)==0)&&base[3]>=49&&base[3]<=57{return false;}}
- return true;
-}
-pub fn host_program_name(name:*u8)->*u8{let n:u64=strlen(name);if n>251{host_error("jxz: Windows executable name exceeds 251 UTF8 bytes");return 0 as *u8;}let p:*u8=malloc(n+5) as *u8;if p!=0 as *u8{memcpy(p as *void,name as *void,n);memcpy((p+n) as *void,".exe" as *void,5);}return p;}
+pub fn host_name_valid(name:*u8)->bool { return windows_name_valid(name); }
+pub fn host_windows_target()->bool { return true; }
 pub fn path_join(a:*u8,b:*u8)->*u8{let x:u64=strlen(a);let y:u64=strlen(b);if x>1048576||y>1048576{return 0 as *u8;}let p:*u8=malloc(x+y+2) as *u8;if p!=0 as *u8{memcpy(p as *void,a as *void,x);p[x]=47;memcpy((p+x+1) as *void,b as *void,y+1);}return p;}
 pub fn mkdir(path:*u8,mode:u32)->i32{let p:*u16=win_wide(path);if p==0 as *u16{return -1;}let ok:i32=CreateDirectoryW(p,0 as *void);let e:u32=GetLastError();free(p as *void);if ok==0{win_error_code(e);return -1;}return 0;}
 pub fn rmdir(path:*u8)->i32{let p:*u16=win_wide(path);if p==0 as *u16{return -1;}let ok:i32=RemoveDirectoryW(p);let e:u32=GetLastError();free(p as *void);if ok==0{win_error_code(e);return -1;}return 0;}
