@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Count backing allocations, failed constructions and releases over 240 frames."""
+"""Check frame allocations, slot lifetimes and end-to-end 3D event dispatch."""
 import argparse
 import json
 import os
@@ -35,10 +35,16 @@ run([os.environ.get("CC", "clang"), "-std=c11", "-O0", "-fno-builtin", "-c",
      fixtures.parent / "legacy_runtime/failure_allocator.c", "-o", allocator])
 reject = run([compiler, "check", fixtures / "moved.aeth", "-I", root / "stdlib"], expected=1)
 assert "moved" in reject.stderr.split(".aeth:")[-1], reject.stderr
+programs = (
+    ("arena", fixtures / "frame.aeth", ["--link-object", allocator]),
+    ("slots", fixtures.parent / "slots/lifecycle.aeth", ["--link-object", allocator]),
+    ("panels", root / "examples/upgrade/panel_events.aeth", []),
+)
 for backend in args.backends:
     for opt in (0, 2):
-        exe = work / f"arena-{backend}-O{opt}"
-        run([compiler, "build", fixtures / "frame.aeth", "-I", root / "stdlib",
-             "--backend", backend, f"-O{opt}", "--link-object", allocator, "-o", exe])
-        run([exe])
-        print(f"{backend} O{opt}: 240 frames, one backing allocation, no leaks")
+        for name, source, link in programs:
+            exe = work / f"{name}-{backend}-O{opt}"
+            run([compiler, "build", source, "-I", root / "stdlib",
+                 "--backend", backend, f"-O{opt}", *link, "-o", exe])
+            run([exe])
+        print(f"{backend} O{opt}: 240 frames, slot reuse and panel event dispatch passed")

@@ -1,0 +1,89 @@
+// A 2 by 1 world-space panel. The host could provide the world rays and pose.
+// A delayed input event carries the key at capture time, never a bare address.
+use spatial::*;
+use slot_pool::{SlotKey, SlotPool, slot_pool_new, slot_acquire, slot_index, slot_release};
+use owned_arena::{FrameArena, owned_arena_new, owned_arena_array, owned_arena_reset};
+use viewport::{ViewportRect, ViewportPoint, viewport_map, VIEWPORT_OUTSIDE};
+use option::Option;
+use result::Result;
+
+struct Event { key: SlotKey, origin: Vec3, direction: Vec3 }
+struct Panel { pose: Rigid3, pixels: ViewportRect }
+
+fn resolve(pool: &own SlotPool, panels: *Panel, key: SlotKey) -> Option<Panel> {
+    let i: u64 = slot_index(pool, key)?;
+    Option::Some(panels[i])
+}
+
+fn dispatch(pool: &own SlotPool, panels: *Panel, event: Event) -> Result<Option<ViewportPoint>, i32> {
+    let panel: Panel = match resolve(pool, panels, event.key) {
+        Option::Some(p) => p,
+        Option::None => { return Result::Ok(Option::None); },
+    };
+    let inverse: Rigid3 = rigid_inverse(panel.pose)?;
+    let start: Vec3 = rigid_point(inverse, event.origin)?;
+    let ray: Vec3 = vec3_normalize(rigid_direction(inverse, event.direction)?)?;
+    // Front-face input only. Reject nearly parallel rays before division.
+    if ray.z >= -1.0e-10 || start.z < 0.0 { return Result::Ok(Option::None); }
+    let at: Vec3 = vec3_add(start, vec3_scale(ray, -start.z / ray.z));
+    if !vec3_finite(at) { return Result::Err(SPATIAL_NONFINITE); }
+    let surface: ViewportRect = ViewportRect { x: 0, y: 0, width: 2, height: 1 };
+    let point: ViewportPoint = ViewportPoint { x: at.x + 1.0, y: 0.5 - at.y };
+    match viewport_map(surface, panel.pixels, point) {
+        Result::Ok(value) => Result::Ok(Option::Some(value)),
+        Result::Err(code) => {
+            if code != VIEWPORT_OUTSIDE { return Result::Err(code); }
+            Result::Ok(Option::None)
+        },
+    }
+}
+
+fn replay() -> Result<(), i32> {
+    let mut pool: own SlotPool = slot_pool_new(41, 1)?;
+    let mut scratch: own FrameArena = owned_arena_new(1024)?;
+    let mut key: SlotKey = match slot_acquire(&mut pool) {
+        Option::Some(k) => k, _ => { return Result::Err(10); },
+    };
+    let mut panels: [Panel; 1] = [Panel {
+        pose: Rigid3 { rotation: quat_identity(), origin: vec3(3.0, -1.0, -5.0) },
+        pixels: ViewportRect { x: 0, y: 0, width: 1280, height: 720 },
+    }];
+    let mut frame: u64 = 0;
+    while frame < 240 {
+        let old: SlotKey = key;
+        if !slot_release(&mut pool, old) { return Result::Err(11); }
+        key = match slot_acquire(&mut pool) {
+            Option::Some(k) => k, _ => { return Result::Err(12); },
+        };
+        // Reuse the index, but never the identity, on every frame.
+        let q: Quat = quat_axis_angle(vec3(0.0, 1.0, 0.0), (frame as f64) * 0.025)?;
+        panels[0].pose.rotation = q;
+        let pose: Rigid3 = panels[0].pose;
+        let events: Result<*Event, i32> = owned_arena_array(&mut scratch, 3);
+        let batch: *Event = events?;
+        let eye: Vec3 = rigid_point(pose, vec3(0.25, 0.25, 2.0))?;
+        let ray: Vec3 = rigid_direction(pose, vec3(0.0, 0.0, -1.0))?;
+        batch[0] = Event { key: old, origin: eye, direction: ray };
+        batch[1] = Event { key: key, origin: eye, direction: ray };
+        batch[2] = Event { key: key, origin: eye, direction: vec3_scale(ray, -1.0) };
+        let mut i: u64 = 0;
+        while i < 3 {
+            let hit: Option<ViewportPoint> = dispatch(&pool, &panels[0] as *Panel, batch[i])?;
+            match hit {
+                Option::Some(p) => {
+                    if i != 1 || p.x < 799.99999 || p.x > 800.00001 ||
+                       p.y < 179.99999 || p.y > 180.00001 { return Result::Err(13); }
+                },
+                Option::None => { if i == 1 { return Result::Err(14); } },
+            }
+            i += 1;
+        }
+        owned_arena_reset(&mut scratch);
+        frame += 1;
+    }
+    Result::Ok(())
+}
+
+fn main() -> i32 {
+    match replay() { Result::Ok(_) => 0, Result::Err(code) => code }
+}

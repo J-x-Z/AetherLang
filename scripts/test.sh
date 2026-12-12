@@ -54,7 +54,7 @@ if [ "$phase" != selfhost ]; then
     # $backends is an intentional list of fixed tokens selected above.
     python3 scripts/validate.py --compiler "$compiler" --work-dir "$CARGO_TARGET_DIR/validation" --backends $backends
     python3 tests/array_indices.py --compiler "$compiler" --work-dir "$CARGO_TARGET_DIR/array-indices" --backends $backends
-    for suite in dynamic_values closure_values async_runtime array_repeat aggregate_abi system_values global_linkage semantic_values runtime_foundation generic_runtime memory_runtime simd_values platform_intrinsics process_runtime process_lifecycle viewport math_values terminal_stats quantum_values cuda_bindings literal_escapes extern_definitions c_void_pointers install_output vec_alignment vec32 darwin_target freestanding target_layout interfaces_methods ffi_modules contracts legacy_runtime text_map host_builtins sha256 compute_runtime compute_applications compute_jit compute_planning; do
+    for suite in dynamic_values closure_values async_runtime array_repeat aggregate_abi system_values global_linkage semantic_values runtime_foundation generic_runtime memory_runtime simd_values platform_intrinsics process_runtime process_lifecycle viewport arena spatial math_values terminal_stats quantum_values cuda_bindings literal_escapes extern_definitions c_void_pointers install_output vec_alignment vec32 darwin_target freestanding target_layout interfaces_methods ffi_modules contracts legacy_runtime text_map host_builtins sha256 compute_runtime compute_applications compute_jit compute_planning; do
         python3 "tests/$suite.py" --compiler "$compiler" --work-dir "$CARGO_TARGET_DIR/$suite" --backends $backends
     done
     case "$(uname -s)/$(uname -m)" in
@@ -93,6 +93,9 @@ if clang --version >/dev/null 2>&1; then
     native_compiler="$CARGO_TARGET_DIR/bootstrap-core/aethc-native"
     CC=clang python3 scripts/build_selfhost.py --seed "$CARGO_TARGET_DIR/bootstrap-core/stage4" \
         --work-dir "$CARGO_TARGET_DIR/regular-bootstrap" --output "$native_compiler"
+    for suite in arena spatial; do
+        python3 "tests/$suite.py" --compiler "$native_compiler" --work-dir "$CARGO_TARGET_DIR/native-$suite"
+    done
     python3 tests/array_indices.py --compiler "$native_compiler" --work-dir "$CARGO_TARGET_DIR/native-array-indices"
     if [ "${AETHER_TEST_QEMU:-0}" = 1 ]; then
         python3 tests/kernel_boot.py --selfhost "$native_compiler" --seed "$compiler" \
