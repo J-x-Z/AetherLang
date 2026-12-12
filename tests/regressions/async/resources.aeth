@@ -5,6 +5,11 @@ static mut order:i64=0;
 static mut made:i32=0;
 @drop fn release(ticket:own Ticket){live=live-1;order=order*10+ticket.id as i64;}
 fn ticket(id:i32)->own Ticket{live=live+1;made=made+1;unsafe{Ticket{id:id} as own Ticket}}
+fn try_ticket(id:i32)->Result<own Ticket,i32> {
+    if id==0{return Result::Err(7);}
+    let t:own Ticket=ticket(id);
+    Result::Ok(t)
+}
 async fn leaf(value:own Ticket)->i32 {
     await yield_now();
     return value.id;
@@ -50,5 +55,15 @@ fn main()->i32 {
     match immediate.poll(){Ready(7)=>{},_=>{return 19;}}
     if live!=0||order!=21{return 20;}
     match immediate.poll(){Finished()=>{},_=>{return 21;}}
+    order=0;
+    match try_ticket(4) {
+        Result::Ok(t)=>{
+            let mut pending:_=work(t,false);
+            match pending.poll(){Pending()=>{},_=>{return 22;}}
+            pending.cancel();
+        },
+        Result::Err(_)=>{return 23;},
+    }
+    if live!=0||order!=324{return 24;}
     return 0;
 }

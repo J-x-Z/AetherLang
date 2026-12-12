@@ -7,6 +7,13 @@ pub fn owned_tensor_new() -> own TensorHandle {
     unsafe { TensorHandle { data: 0 as *Tensor } as own TensorHandle }
 }
 
+// On success the caller owns a fully initialized tensor.
+pub fn owned_tensor_create(rank: u64, shape: *u64) -> Result<own TensorHandle, i32> {
+    let data: *Tensor = tensor_zeros(rank, shape)?;
+    let handle: own TensorHandle = unsafe { TensorHandle { data: data } as own TensorHandle };
+    Result::Ok(handle)
+}
+
 @drop
 fn release_tensor_handle(value: own TensorHandle) {
     unsafe { tensor_free(value.data); }

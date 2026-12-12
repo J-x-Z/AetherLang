@@ -21,13 +21,17 @@ def run(command,status=0):
     (work/'results.json').write_text(json.dumps(dict(core_sha256=hashlib.sha256(core.read_bytes()).hexdigest(),seed_sha256=hashlib.sha256(seed.read_bytes()).hexdigest(),checks=records),indent=2))
     assert r.returncode==status,(command,r.returncode,r.stdout,r.stderr)
     return r
-for name in ['cleanup','descriptors','error_paths','heap','packed','temporary_arguments']:
+for name in ['cleanup','descriptors','error_paths','heap','packed','temporary_arguments','result']:
     source=a.fixtures/f'{name}.aeth'
     run([seed,'check',source]);run([core,source,'--check'])
     for backend in ['c','llvm']:
         generated=work/f'{name}.{ "c" if backend=="c" else "ll"}'
         run([core,source,'-o',generated]+(['--emit-llvm'] if backend=='llvm' else []))
         for level in [0,2]:
+            if name=='result':
+                seed_binary=work/f'seed-{name}-{backend}-{level}'
+                run([seed,'build',source,'--backend',backend,f'-O{level}','-o',seed_binary])
+                r=run([seed_binary]);assert r.stdout=='' and r.stderr==''
             binary=work/f'{name}-{backend}-{level}'
             run(['clang',f'-O{level}',generated,'-lm','-o',binary])
             r=run([binary]);assert r.stdout=='' and r.stderr==''
@@ -35,7 +39,27 @@ for name in ['cleanup','descriptors','error_paths','heap','packed','temporary_ar
         run(['clang','-O1','-g','-fsanitize=address,undefined','-fno-sanitize-recover=all',generated,'-lm','-o',sanitized])
         r=run([sanitized]);assert r.stdout=='' and r.stderr==''
 prefix='struct R{fd:i32}fn make()->own R{unsafe{return R{fd:7} as own R;}}'
+affine = prefix + 'enum Outcome{Err(i32),Ok(own R)}fn open()->Outcome{let h:own R=make();return Outcome::Ok(h);}'
+# An unbound owner now has statement lifetime, as in the seed compiler.
+# Execute the former rejected expression and verify immediate destruction.
+discarded=work/'ignored_owner_result.aeth'
+discarded.write_text(prefix+'static mut closed:i32=0;@drop fn close(x:own R){closed+=x.fd;}fn bad(){make();}fn main()->i32{bad();if closed!=7{return 1;}return 0;}')
+for backend in ['c','llvm']:
+    binary=work/f'discarded-{backend}'
+    run([core,'build',discarded,'--backend',backend,'-O2','-o',binary]);run([binary])
 negative={
+ 'reuse_discarded':prefix+'fn bad(){let x:own R=make();x;let y:own R=x;}',
+ 'reuse_discarded_result':affine+'fn bad(){let x:Outcome=open();x;let y:Outcome=x;}',
+ 'result_from_borrow':affine+'fn bad(view:&Outcome)->Outcome{return *view;}',
+ 'result_branch_move':affine+'fn bad(flag:bool){let x:Outcome=open();if flag{let y:Outcome=x;}let z:Outcome=x;}',
+ 'reuse_result':affine+'fn bad(){let x:Outcome=open();let y:Outcome=x;let z:Outcome=x;}',
+ 'reuse_extracted':affine+'fn bad(){let x:Outcome=open();match x{Outcome::Ok(a)=>{let b:own R=a;let n:i32=a.fd;},_=>{}}}',
+ 'result_guard':affine+'fn bad(){match open(){Outcome::Ok(a) if a.fd>0=>{},_=>{}}}',
+ 'result_container':affine+'struct Box{value:Outcome}fn bad(){let box:Box=Box{value:open()};}',
+ 'result_overwrite':affine+'fn bad(){let mut x:Outcome=open();x=open();}',
+ 'result_after_match':affine+'fn bad(){let x:Outcome=open();match x{_=>{}}let y:Outcome=x;}',
+ 'result_external':affine+'extern "C"{fn bad(value:Outcome);}',
+ 'result_two_owners':prefix+'enum Bad{Ok(own R),Err(own R)}fn bad(value:Bad){}',
  'duplicate_owner':prefix+'fn bad(){let a:own R=make();let b:own R=a;let fd:i32=a.fd;}',
  'write_moved_field':prefix+'fn bad(){let mut a:own R=make();let b:own R=a;a.fd=2;}',
  'borrow_moved_owner':prefix+'fn bad(){let a:own R=make();let b:own R=a;let view:&own R=&a;let fd:i32=view.fd;}',
@@ -64,7 +88,6 @@ for name,source in negative.items():
 boundaries={
  'owner_array':prefix+'fn bad(){let a:own R=make();let values:[own R;1]=[a];}',
  'owner_record':prefix+'struct Box{value:own R}fn bad(){let a:own R=make();let b:Box=Box{value:a};}',
- 'ignored_owner_result':prefix+'fn bad(){make();}',
  'generic_destructor':'struct Box<T>{value:T}@drop fn bad<T>(value:own Box<T>){}',
  'drop_on_record':'@drop struct Bad{x:i32}',
  'repr_on_drop':'@repr(C) @drop fn bad(){}',

@@ -394,7 +394,7 @@ impl<'a> Flow<'a> {
         })
     }
     fn declare(&mut self, name: &Ident, ty: ResolvedType, value: Option<Value>) -> BindingId {
-        if matches!(ty,ResolvedType::Owned(_)) { self.owned_bindings.insert(name.span,ty.clone()); }
+        if self.analyzer.facts.is_affine(&ty) { self.owned_bindings.insert(name.span,ty.clone()); }
         if let Some(value)=&value { self.consume_owned_value(value); }
         let id = if let Some(id) = self.declarations.get(&name.span) {
             *id
@@ -424,7 +424,7 @@ impl<'a> Flow<'a> {
         self.state.slots.insert(
             id,
             Slot {
-                owned_live: value.is_some() && matches!(ty.unqualified(), ResolvedType::Owned(_)),
+                owned_live: value.is_some() && self.analyzer.facts.is_affine(ty.unqualified()),
                 initialized: Initialization::new(value.is_some()),
                 written: Initialization::new(value.is_some()),
                 value: {
@@ -687,7 +687,7 @@ impl<'a> Flow<'a> {
         Ok(value)
     }
     fn read_one(&mut self, address: &Address, consume: bool, span: Span) -> Result<Value> {
-        let owned = matches!(address.ty.unqualified(), ResolvedType::Owned(_));
+        let owned = self.analyzer.facts.is_affine(address.ty.unqualified());
         if self.validate && consume && owned && (!matches!(address.place.root, Root::Local(_)) || !address.place.path.is_empty() || !address.permits.is_empty()) {
             return Err(Error::semantic_expected("E2405", "move from a direct owned binding, not borrowed or projected storage", span));
         }
@@ -699,7 +699,7 @@ impl<'a> Flow<'a> {
                     .slots
                     .get(&id)
                     .ok_or_else(|| self.error("reference to live local storage", span))?;
-                if self.validate && matches!(self.bindings[id].ty.unqualified(), ResolvedType::Owned(_)) && !slot.initialized.default {
+                if self.validate && self.analyzer.facts.is_affine(self.bindings[id].ty.unqualified()) && !slot.initialized.default {
                     return Err(Error::semantic_expected("E2301", format!("'{}' definitely initialized before use (it may be uninitialized or moved)", self.bindings[id].name), span));
                 }
                 let init = slot.initialized.at(&address.place.path);
@@ -911,7 +911,7 @@ impl<'a> Flow<'a> {
         definite: bool,
         span: Span,
     ) -> Result<()> {
-        if self.validate && matches!(address.ty.unqualified(), ResolvedType::Owned(_)) {
+        if self.validate && self.analyzer.facts.is_affine(address.ty.unqualified()) {
             let Root::Local(id) = address.place.root else { return Err(Error::semantic_expected("E2405", "owned assignment to a direct local binding", span)); };
             if !address.place.path.is_empty() || !address.permits.is_empty() {
                 return Err(Error::semantic_expected("E2405", "owned assignment to a direct local binding", span));
@@ -957,7 +957,7 @@ impl<'a> Flow<'a> {
                         slot.initialized.set(&address.place.path, true);
                     }
                     slot.written.set(&address.place.path, true);
-                    if matches!(address.ty.unqualified(), ResolvedType::Owned(_)) { slot.owned_live = true; }
+                    if self.analyzer.facts.is_affine(address.ty.unqualified()) { slot.owned_live = true; }
                     Self::replace_references(
                         &mut slot.value,
                         &address.place.path,
@@ -1379,7 +1379,7 @@ impl<'a> Flow<'a> {
             self.writable(&alternate, span)?;
         }
         if let Root::Local(id) = address.place.root {
-            if self.validate && !address.place.path.is_empty() && matches!(self.bindings[id].ty.unqualified(), ResolvedType::Owned(_)) && self.state.slots.get(&id).is_some_and(|slot| !slot.initialized.default) {
+            if self.validate && !address.place.path.is_empty() && self.analyzer.facts.is_affine(self.bindings[id].ty.unqualified()) && self.state.slots.get(&id).is_some_and(|slot| !slot.initialized.default) {
                 return Err(Error::semantic_expected("E2301", "initialized owner before accessing its fields", span));
             }
             if self.validate && address.permits.is_empty() && !self.bindings[id].mutable {
@@ -1476,7 +1476,7 @@ impl<'a> Flow<'a> {
                 let Some(address) = self.address(expression, live)? else {
                     return Ok(None);
                 };
-                if self.validate && consume && matches!(address.ty.unqualified(), ResolvedType::Owned(_)) && !matches!(expression, Expr::Ident(_)) {
+                if self.validate && consume && self.analyzer.facts.is_affine(address.ty.unqualified()) && !matches!(expression, Expr::Ident(_)) {
                     return Err(Error::semantic_expected("E2405", "move from a direct owned binding, not borrowed or projected storage", expression.span()));
                 }
                 self.read(&address, consume, expression.span())?
@@ -1613,6 +1613,7 @@ impl<'a> Flow<'a> {
                 let Some(value) = self.expr(expr, true, live)? else {
                     return Ok(None);
                 };
+                self.consume_owned_value(&value);
                 let (ok, ok_type, err, error_type) =
                     self.analyzer.result_payloads(&value.ty, *span)?;
                 let (_, _, returned_err, _) =

@@ -3,8 +3,8 @@ use option::Option;
 use result::Result;
 use quantum::{QuantumPool,quantum_pool_new,quantum_pool_close};
 use owned_vec::{owned_vec_new,owned_vec_push,owned_vec_get,owned_vec_len};
-use owned_tensor::{TensorHandle,owned_tensor_new,owned_tensor_zeros,owned_tensor_get,owned_tensor_set};
-use owned_quantum::{LeaseHandle,owned_lease_new,owned_lease_acquire,owned_lease_probability};
+use owned_tensor::{TensorHandle,owned_tensor_create,owned_tensor_new,owned_tensor_zeros,owned_tensor_get,owned_tensor_set};
+use owned_quantum::{LeaseHandle,owned_lease_create,owned_lease_new,owned_lease_acquire,owned_lease_probability};
 
 struct Ticket<const N:usize> { id:i32 }
 static mut ticket_sum:usize=0;
@@ -37,8 +37,21 @@ fn batch(pool:*QuantumPool, fail:bool)->Result<i32,i32> {
     if fail {owned_lease_acquire(&mut lease,pool,7)?;}
     Result::Ok(17)
 }
+fn acquired(pool:*QuantumPool)->Result<i32,i32> {
+    let shape:[u64;2]=[2,3];
+    let mut tensor:own TensorHandle=owned_tensor_create(2,&shape[0] as *u64)?;
+    owned_tensor_set(&mut tensor,3,4.5)?;
+    if owned_tensor_get(&tensor,3)?!=4.5{return Result::Err(71);}
+    let lease:own LeaseHandle=owned_lease_create(pool,6)?;
+    if owned_lease_probability(&lease,0)?!=1.0{return Result::Err(72);}
+    // The pool is full. Propagating this error must release both live owners.
+    let other:own LeaseHandle=owned_lease_create(pool,6)?;
+    Result::Ok(0)
+}
 fn main()->i32 {
     let pool:*QuantumPool=match quantum_pool_new(1024,6,1){Result::Ok(p)=>p,Result::Err(_)=>{return 1;},};
+    match acquired(pool) {Result::Err(3)=>{}, _=>{return 73;}}
+    if pool.used_bytes!=0 || pool.live_states!=0 || pool.refs!=1 {return 74;}
     let mut i:i32=0;
     while i<128 {
         let fail:bool=i%2==1;

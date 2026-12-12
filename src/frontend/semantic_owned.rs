@@ -10,6 +10,28 @@ fn unsupported(message: impl Into<String>, span: Span) -> Error {
     }
 }
 
+impl SemanticFacts {
+    // The only affine aggregate currently supported is an Ok(own T) / Err(E)
+    // sum. Match the same structural contract as the try operator.
+    pub(crate) fn owned_success<'a>(&'a self, ty: &ResolvedType) -> Option<(usize, &'a ResolvedType)> {
+        let ResolvedType::Enum { name } = ty else { return None };
+        let variants = self.enum_variants.get(name)?;
+        if variants.len() != 2 || !variants.iter().any(|(n, f)| n == "Err" && f.len() == 1) {
+            return None;
+        }
+        variants.iter().enumerate().find_map(|(index, (name, fields))| {
+            match fields.as_slice() {
+                [owned @ ResolvedType::Owned(_)] if name == "Ok" => Some((index, owned)),
+                _ => None,
+            }
+        })
+    }
+
+    pub(crate) fn is_affine(&self, ty: &ResolvedType) -> bool {
+        matches!(ty, ResolvedType::Owned(_)) || self.owned_success(ty).is_some()
+    }
+}
+
 impl SemanticAnalyzer {
     pub(super) fn resolve_owned_type(
         &self,
@@ -150,9 +172,15 @@ impl SemanticAnalyzer {
                 }
                 ResolvedType::Enum { name } if seen.insert(name.clone()) => {
                     if let Some(variants) = analyzer.facts.enum_variants.get(name) {
-                        for (_, fields) in variants {
-                            for ty in fields {
-                                visit(analyzer, ty, false, span, seen)?;
+                        let owner = analyzer.facts.owned_success(ty);
+                        if owner.is_some() && (!allow || analyzer.owner_payload_contains(
+                            ty, &mut HashSet::new(), |field| matches!(field, ResolvedType::Reference { .. })
+                        )) {
+                            return Err(unsupported("an owned Result requires direct storage and a reference-free error", span));
+                        }
+                        for (index, (_, fields)) in variants.iter().enumerate() {
+                            for field in fields {
+                                visit(analyzer, field, owner.is_some_and(|(i, _)| i == index), span, seen)?;
                             }
                         }
                     }
@@ -165,6 +193,7 @@ impl SemanticAnalyzer {
     }
 
     pub(super) fn destructor_for(&self, ty: &ResolvedType) -> Option<&String> {
+        let ty = self.facts.owned_success(ty).map_or(ty, |(_, payload)| payload);
         let ResolvedType::Owned(inner) = ty else {
             return None;
         };
@@ -375,11 +404,8 @@ impl SemanticAnalyzer {
                     }
                 }
                 Item::Enum(def) => {
-                    for variant in &def.variants {
-                        for ty in &variant.fields {
-                            self.validate_owned_shape(&self.resolve_type(ty)?, false, ty.span())?;
-                        }
-                    }
+                    let ty = ResolvedType::Enum { name: def.name.name.clone() };
+                    self.validate_owned_shape(&ty, true, def.name.span)?;
                 }
                 Item::Extern(block) => {
                     for item in &block.items {

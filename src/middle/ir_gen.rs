@@ -543,7 +543,9 @@ impl IRGenerator {
     fn generate_expr(&mut self, expr: &ast::Expr) -> Result<Value> {
         if self.get_current_terminator().is_some() { return Ok(Value::Unit); }
         let value = self.generate_expr_inner(expr)?;
-        if let Some(ty @ ResolvedType::Owned(_))=self.checked_expr_type(expr) {
+        if let Some(ty) = self.checked_expr_type(expr).filter(|ty|
+            self.semantic_facts.as_ref().is_some_and(|facts| facts.is_affine(ty))
+        ) {
             let ty = ty.clone();
             self.move_owned_binding(expr);
             self.remember_owned_temporary(&value,&ty)?;

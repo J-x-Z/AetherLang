@@ -8,6 +8,7 @@ struct Resource {
     flag: Value,
     ty: IRType,
     destructor: String,
+    success_tag: Option<usize>,
     depth: usize,
     temporary: bool,
 }
@@ -22,8 +23,10 @@ pub(super) struct OwnedScopes {
 }
 
 impl IRGenerator {
-    fn owned_destructor(&self, ty: &ResolvedType) -> Option<String> {
-        let ResolvedType::Owned(inner) = ty else {
+    fn owned_destructor(&self, ty: &ResolvedType) -> Option<(String, Option<usize>)> {
+        let success = self.semantic_facts.as_ref()?.owned_success(ty);
+        let payload = success.map_or(ty, |(_, field)| field);
+        let ResolvedType::Owned(inner) = payload else {
             return None;
         };
         self.semantic_facts
@@ -32,7 +35,7 @@ impl IRGenerator {
             .get(&crate::frontend::semantic::SemanticAnalyzer::type_identity(
                 inner,
             ))
-            .cloned()
+            .map(|name| (name.clone(), success.map(|(index, _)| index)))
     }
 
     pub(super) fn begin_owned(&mut self, function: &ast::Function) {
@@ -98,7 +101,7 @@ impl IRGenerator {
         &mut self,
         address: Value,
         ty: IRType,
-        destructor: String,
+        (destructor, success_tag): (String, Option<usize>),
         temporary: bool,
     ) -> usize {
         let flag = self.allocate_owned_storage(&IRType::Bool, None);
@@ -118,6 +121,7 @@ impl IRGenerator {
             flag,
             ty,
             destructor,
+            success_tag,
             depth: self.owned.depth,
             temporary,
         });
@@ -239,7 +243,11 @@ impl IRGenerator {
         // Clear before entering user code, so a destructor cannot re-enter this
         // same cleanup with the slot still claiming ownership.
         self.set_owned_live(index, false);
-        let value = self.load_address(resource.address, resource.ty);
+        let value = if let Some(index) = resource.success_tag {
+            self.load_owned_success(resource.address, &resource.ty, index, next)?
+        } else {
+            self.load_address(resource.address, resource.ty)
+        };
         self.emit_current_with_type(
             Instruction::Call {
                 dest: None,

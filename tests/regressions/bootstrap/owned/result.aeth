@@ -1,0 +1,65 @@
+// Nonstandard declaration order catches an assumed success discriminator of 0.
+enum Outcome<T> { Err(i32), Ok(T) }
+struct Handle { id: i32 }
+static mut trace: i64 = 0;
+@drop fn release(value: own Handle) { trace = trace * 10 + value.id as i64; }
+fn acquire(id: i32) -> Outcome<own Handle> {
+    if id == 0 { return Outcome::Err(9); }
+    let handle: own Handle = unsafe { Handle { id: id } as own Handle };
+    Outcome::Ok(handle)
+}
+fn forward(value: Outcome<own Handle>) -> Outcome<own Handle> { value }
+fn transfer(id: i32) -> Outcome<own Handle> {
+    let handle: own Handle = acquire(id)?;
+    return Outcome::Ok(handle);
+}
+fn use_pair() -> Outcome<i32> {
+    let first: own Handle = transfer(5)?;
+    let second: Outcome<own Handle> = acquire(6);
+    let failure: own Handle = transfer(0)?;
+    Outcome::Ok(failure.id)
+}
+fn consume(result: Outcome<own Handle>, marker: i32) -> i32 { marker }
+fn consume_handle(value: own Handle, marker: i32) -> i32 { marker }
+fn main() -> i32 {
+    { let first: Outcome<own Handle> = acquire(1); }
+    { let failed: Outcome<own Handle> = acquire(0); }
+    if trace != 1 { return 1; }
+    let second: Outcome<own Handle> = acquire(2);
+    match forward(second) {
+        Outcome::Ok(h) => { if h.id != 2 || trace != 1 { return 2; } },
+        Outcome::Err(_) => { return 3; },
+    }
+    match acquire(3) { Outcome::Ok(_) => {}, _ => { return 4; } }
+    if trace != 123 { return 5; }
+    match acquire(4) { _ => {} }
+    if trace != 1234 { return 6; }
+    match use_pair() { Outcome::Err(9) => {}, _ => { return 7; } }
+    if trace != 123465 { return 8; }
+    let mut i: i32 = 7;
+    while i <= 9 {
+        let result: Outcome<own Handle> = acquire(i);
+        match result { Outcome::Ok(h) => { i = h.id + 1; }, _ => { return 9; } }
+    }
+    if trace != 123465789 { return 10; }
+    trace = 0;
+    {
+        let mut slot: Outcome<own Handle> = acquire(1);
+        let n: i32 = consume(slot, { slot = acquire(2); 9 });
+        if n != 9 || trace != 1 { return 11; }
+    }
+    if trace != 12 { return 12; }
+    {
+        let mut slot: own Handle = unsafe { Handle { id: 3 } as own Handle };
+        let n: i32 = consume_handle(slot, { slot = unsafe { Handle { id: 4 } as own Handle }; 7 });
+        if n != 7 || trace != 123 { return 13; }
+    }
+    if trace != 1234 { return 14; }
+    acquire(5);
+    acquire(0);
+    if trace != 12345 { return 15; }
+    let last: Outcome<own Handle> = acquire(6);
+    last;
+    if trace != 123456 { return 16; }
+    return 0;
+}

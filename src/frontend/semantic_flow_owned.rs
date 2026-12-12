@@ -95,7 +95,7 @@ impl Flow<'_> {
         let Some(mut value) = self.expr_inner(expression, consume, live)? else {
             return Ok(None);
         };
-        if consume && matches!(value.ty, ResolvedType::Owned(_)) {
+        if consume && self.analyzer.facts.is_affine(&value.ty) {
             self.consume_owned_value(&value);
             value.owners.clear();
             let span = expression.span();

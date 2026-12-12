@@ -154,6 +154,29 @@ impl IRGenerator {
             self.aggregate_field(base, &IRType::Struct(definition.name.clone()), 1)?;
         self.aggregate_field(payload, &ty, variant)
     }
+    // Inspect the tag before reading storage shared with the error variant.
+    pub(super) fn load_owned_success(
+        &mut self, address: Value, ty: &IRType, index: usize, skip: BlockId,
+    ) -> Result<Value> {
+        let definition = self.enum_definition(ty)
+            .ok_or_else(|| Error::CodeGen("missing owned Result layout".into()))?;
+        let (tag, tag_ty) = self.aggregate_field(address.clone(), ty, 0)?;
+        let tag = self.load_address(tag, tag_ty.clone());
+        let expected = self.coerce_value(Value::Constant(Constant::Int(index as i64)), &tag_ty);
+        let test = self.alloc_register();
+        self.emit_current_with_type(Instruction::BinOp {
+            dest: test, op: IRBinOp::Eq, left: tag, right: expected,
+        }, IRType::Bool);
+        let active = self.add_block("drop_success");
+        self.set_terminator_current(Terminator::Branch {
+            cond: Value::Register(test), then_target: active, else_target: skip,
+        });
+        self.current_block = active;
+        let (payload, payload_ty) = self.enum_payload_place(address, &definition, index)?;
+        let (field, field_ty) = self.aggregate_field(payload, &payload_ty, 0)?;
+        Ok(self.load_address(field, field_ty))
+    }
+
     fn construct_enum_values(
         &mut self,
         definition: &IREnum,
@@ -175,6 +198,7 @@ impl IRGenerator {
             for (index, value) in values.into_iter().enumerate() {
                 let (field, field_ty) =
                     self.aggregate_field(payload.clone(), &payload_ty, index)?;
+                self.transfer_owned_value(&value);
                 let value = self.coerce_value(value, &field_ty);
                 self.emit_current(Instruction::Store { ptr: field, value });
             }
@@ -218,7 +242,8 @@ impl IRGenerator {
                 self.set_terminator_current(Terminator::Jump { target: matched })
             }
             ast::Pattern::Binding { name, .. } => {
-                let address = self.allocate_local(ty, Some(value));
+                let address = self.owner_local_storage(name.span, ty, Some(value));
+                self.bind_owned(name.span, address.clone(), true)?;
                 self.locals
                     .insert(name.name.clone(), (address.clone(), ty.clone()));
                 self.local_addresses.insert(name.name.clone(), address);
@@ -342,9 +367,14 @@ impl IRGenerator {
         expr: &Expr,
         arms: &[ast::MatchArm],
     ) -> Result<Value> {
-        let temporary_start=self.owned_checkpoint();
+        let affine = self.checked_expr_type(expr).is_some_and(|ty|
+            self.semantic_facts.as_ref().is_some_and(|facts| facts.owned_success(ty).is_some())
+        );
+        if affine { self.owned.depth += 1; }
+        let temporary_start = self.owned_checkpoint();
         let value = self.generate_expr(expr)?;
-        self.cleanup_owned_temporaries(temporary_start,self.owned.depth,None)?;
+        if affine { self.owned.depth -= 1; }
+        self.cleanup_owned_temporaries(temporary_start, self.owned.depth, affine.then_some(&value))?;
         if self.get_current_terminator().is_some() {
             return Ok(Value::Unit);
         }
@@ -370,6 +400,7 @@ impl IRGenerator {
             };
             let locals = self.locals.clone();
             let addresses = self.local_addresses.clone();
+            if affine { self.owned.depth += 1; }
             self.pattern_branch(&arm.pattern, value.clone(), &ty, guard, next)?;
             if let Some(condition) = &arm.guard {
                 self.current_block = guard;
@@ -383,10 +414,21 @@ impl IRGenerator {
                 });
             }
             self.current_block = body;
+            if affine {
+                // A wildcard leaves the temporary responsible for cleanup.
+                let moved = match &arm.pattern {
+                    ast::Pattern::Binding { .. } => true,
+                    ast::Pattern::Variant { variant, fields, .. } =>
+                        variant.name == "Ok" && matches!(fields.as_slice(), [ast::Pattern::Binding { .. }]),
+                    _ => false,
+                };
+                if moved { self.transfer_owned_value(&value); }
+            }
             let result = self.generate_expr(&arm.body)?;
             if self.get_current_terminator().is_none() {
                 reaches_exit = true;
                 self.transfer_owned_value(&result);
+                if affine { self.cleanup_owned_scope(self.owned.depth)?; }
                 let arm_type = self.require_value_type(&result)?;
                 if !matches!(arm_type, IRType::Unit | IRType::Void) {
                     let ty = result_ty.get_or_insert(arm_type).clone();
@@ -395,6 +437,7 @@ impl IRGenerator {
                 }
                 self.set_terminator_current(Terminator::Jump { target: exit });
             }
+            if affine { self.owned.depth -= 1; }
             self.locals = locals;
             self.local_addresses = addresses;
             self.current_block = next;
@@ -440,6 +483,7 @@ impl IRGenerator {
         if definition.variants[err].fields != returned.variants[returned_err].fields {
             return Err(Error::CodeGen("? error payload types differ".into()));
         }
+        self.transfer_owned_value(&value);
         let storage = self.allocate_local(&ty, Some(value));
         let (tag, tag_ty) = self.aggregate_field(storage.clone(), &ty, 0)?;
         let tag = self.load_address(tag, tag_ty.clone());

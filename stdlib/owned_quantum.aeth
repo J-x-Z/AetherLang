@@ -7,6 +7,12 @@ pub fn owned_lease_new() -> own LeaseHandle {
     unsafe { LeaseHandle { lease: 0 as *QuantumLease } as own LeaseHandle }
 }
 
+pub fn owned_lease_create(pool: *QuantumPool, qubits: u32) -> Result<own LeaseHandle, i32> {
+    let lease: *QuantumLease = quantum_pool_state(pool, qubits)?;
+    let handle: own LeaseHandle = unsafe { LeaseHandle { lease: lease } as own LeaseHandle };
+    Result::Ok(handle)
+}
+
 @drop
 fn release_lease_handle(value: own LeaseHandle) {
     unsafe { quantum_lease_free(value.lease); }
