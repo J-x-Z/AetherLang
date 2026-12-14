@@ -1,4 +1,4 @@
-"""Load Aether's exported f64-parameter Quake kernels in the CUDA-Q 0.16 SDK."""
+"""Load Aether's exported f64-parameter Quake kernels in the CUDA-Q 0.16 or 0.17 SDK."""
 import math
 
 from cudaq import cudaq_runtime

@@ -49,6 +49,7 @@ test_quantum_templates() {
 compiler="$CARGO_TARGET_DIR/debug/aethc"
 if [ "$phase" != selfhost ]; then
     python3 "$root/scripts/test_build_paths.py"
+    python3 -B tests/cudaq_layout.py
     python3 -B tests/mcp_protocol.py
     python3 tests/package_install.py --work-dir "$CARGO_TARGET_DIR/package-install"
     # $backends is an intentional list of fixed tokens selected above.

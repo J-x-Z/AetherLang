@@ -4,6 +4,10 @@
 
 本机日常终端可直接运行 `aethc`、`aethc-native`、`jxz` 和 `jxz-native`。工具链安装在外置卷 `/Volumes/WINDOWS/work/aetherlang-toolchain`。
 
+## 2026-12-15 vQPU 与内核（开发分支，未发布）
+
+自 `fb4de42` 开始，日用安装保持 0.2.1。输出目录 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/vqpu-20261215`。起点实测见 `baseline/`，包括 CPU FP64、16 位 Metal、QEMU 定时器和 CUDA-Q 0.16 QPP/Quake。复验使用 `python3 -B tests/quantum_values.py --compiler aethc --backends llvm --work-dir <out>`，编译器参数可传绝对路径。接续顺序为独立 SDK 兼容层、QISA 校验和解释执行、可选采样、设备反馈与内核代理。0.16、0.17 实测各 22 项 SDK 检查，0.17 两后端 32 项 ABI 边界通过。用 `python3 -B scripts/build_cudaq.py --sdk <site-packages> --output <bridge>` 构建 0.17。下一步实现 QISA v1 和资源校验。
+
 ## 2026-12-13 日用版 0.2.1
 
 使用 `scripts/package.py` 构建带版本的 macOS 包，安装到上述外置工具链目录。`bin/manifest.json` 的 `version` 和 `source_commit` 标识实际版本，`bin` 为原子切换的版本链接。检查 `aethc --version`、`aethc-native --version` 和 MCP、LSP 初始化响应。JXZ 版本独立。以下开发包记录为切换前的验证基线。
