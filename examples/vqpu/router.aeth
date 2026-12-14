@@ -1,0 +1,16 @@
+// Hand a register to a loop and use an event as a checked dynamic index.
+fn kernel() {
+    let initial: QReg = qreg(2);
+    init(initial);
+    let pair: QReg = take(initial);
+    let mut more: Bit = true;
+    while more {
+        let selector: Bit = wait(12);
+        x(pair[selector]);
+        more = wait(13);
+    }
+    let a: Bit = mz(pair[0]);
+    let b: Bit = mz(pair[1]);
+    reset(pair);
+    qfree(pair);
+}

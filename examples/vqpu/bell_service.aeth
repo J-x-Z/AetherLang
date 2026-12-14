@@ -1,0 +1,14 @@
+// Input channel 7 selects Z (0) or X (1) after preparing the joint state.
+// Output bits 1 and 2 must agree in either basis.
+fn kernel() {
+    let pair: QReg = qreg(2);
+    init(pair);
+    h(pair[0]);
+    cx(pair[0], pair[1]);
+    let basis: Bit = wait(7);
+    if basis { h(pair); }
+    let left: Bit = mz(pair[0]);
+    let right: Bit = mz(pair[1]);
+    reset(pair);
+    qfree(pair);
+}

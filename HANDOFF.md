@@ -6,7 +6,7 @@
 
 ## 2026-12-15 vQPU 与内核（开发分支，未发布）
 
-自 `fb4de42` 开始，日用安装保持 0.2.1。输出目录 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/vqpu-20261215`。起点实测见 `baseline/`，包括 CPU FP64、16 位 Metal、QEMU 定时器和 CUDA-Q 0.16 QPP/Quake。复验使用 `python3 -B tests/quantum_values.py --compiler aethc --backends llvm --work-dir <out>`，编译器参数可传绝对路径。接续顺序为独立 SDK 兼容层、QISA 校验和解释执行、可选采样、设备反馈与内核代理。0.16、0.17 实测各 22 项 SDK 检查，0.17 两后端 32 项 ABI 边界通过。用 `python3 -B scripts/build_cudaq.py --sdk <site-packages> --output <bridge>` 构建 0.17。构建适配见 `567a59a`。QISA v1、按需联合态、单次轨迹反馈、配额与检查点已在两编译器两后端 O0/O2 和 ASan/UBSan 复验。运行 `python3 -B tests/vqpu.py --compiler "$(command -v aethc)" --selfhost "$(command -v aethc-native)" --work-dir <out>`。下一步从 Core AST 生成同一映像并执行反馈与隐形传态。
+自 `fb4de42` 开始，日用安装保持 0.2.1。输出目录 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/vqpu-20261215`。起点实测见 `baseline/`，包括 CPU FP64、16 位 Metal、QEMU 定时器和 CUDA-Q 0.16 QPP/Quake。复验使用 `python3 -B tests/quantum_values.py --compiler aethc --backends llvm --work-dir <out>`，编译器参数可传绝对路径。接续顺序为独立 SDK 兼容层、QISA 校验和解释执行、可选采样、设备反馈与内核代理。0.16、0.17 实测各 22 项 SDK 检查，0.17 两后端 32 项 ABI 边界通过。用 `python3 -B scripts/build_cudaq.py --sdk <site-packages> --output <bridge>` 构建 0.17。构建适配见 `567a59a`。QISA v1、按需联合态、单次轨迹反馈、配额与检查点已在两编译器两后端 O0/O2 和 ASan/UBSan 复验。运行 `python3 -B tests/vqpu.py --compiler "$(command -v aethc)" --selfhost "$(command -v aethc-native)" --work-dir <out>`。参考机提交为 `11a1bb0`。Core AST 编译、读回、双编译器两后端逐字节对照和 5 组隐形传态共 177 项通过，结果在 `kernels-check/results.json`。用 `sh scripts/build_qisa.sh <out>`、`<out>/qisac build examples/vqpu/feedback.aeth <out>/f.aqi`、`<out>/vqrun <out>/f.aqi 1` 直接运行。下一步验证可选稳定子采样和隔离加载。
 
 ## 2026-12-13 日用版 0.2.1
 

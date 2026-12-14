@@ -1,0 +1,350 @@
+// Restricted Core -> QISA v1. The ordinary compiler never imports this file.
+// Type-check capabilities before lowering; verify the resulting CFG separately.
+use model::*;
+use runtime::*;
+use result::Result;
+use quantum::quantum_angle_valid;
+use qisa::*;
+extern "C" { fn strtod(text:*u8,end:**u8)->f64; }
+
+const QC_WIRE:i32=1;
+const QC_REG:i32=2;
+const QC_BIT:i32=3;
+const QC_ANGLE:i32=4;
+struct QCBinding {
+    name:*u8, kind:i32, start:u32, width:u32, mutable:bool, next:*QCBinding
+}
+struct QCLower {
+    ctx:*BootContext, bindings:*QCBinding, words:*QWord, tokens:**BootToken, angles:*f64,
+    count:u32, qubits:u32, bits:u32, constants:u32, depth:u32
+}
+struct QCRef { first:u32, width:u32, selector:i32 }
+
+fn qc_issue(c:*QCLower, token:*BootToken, w:QWord)->u32 {
+    if c.ctx.failed { return 0; }
+    if c.count>=QISA_MAX_WORDS {
+        boot_error(c.ctx,token,"QISA instruction limit exceeded"); return 0;
+    }
+    let pc:u32=c.count;
+    c.words[pc]=w; c.tokens[pc]=token; c.count+=1;
+    return pc;
+}
+fn qc_lookup(c:*QCLower, name:*u8)->*QCBinding {
+    let mut item:*QCBinding=c.bindings;
+    while item!=0 as *QCBinding {
+        if strcmp(name,item.name)==0 {return item;}
+        item=item.next;
+    }
+    return item;
+}
+fn qc_name(c:*QCLower, node:*BootNode)->*QCBinding {
+    if node.kind!=BN_IDENT || node.lookup!=0 as *BootModule {
+        boot_error(c.ctx,node.token,"expected a local register name");return 0 as *QCBinding;
+    }
+    let item:*QCBinding=qc_lookup(c,node.name);
+    if item==0 as *QCBinding {boot_error(c.ctx,node.token,"unknown or out-of-scope register");}
+    else if item.kind==0 {boot_error(c.ctx,node.token,"use of moved quantum register");}
+    return item;
+}
+fn qc_declare(c:*QCLower, node:*BootNode, kind:i32, start:u32, width:u32) {
+    if c.ctx.failed {return;}
+    if qc_lookup(c,node.name)!=0 as *QCBinding {boot_error(c.ctx,node.token,"register shadowing is not allowed");return;}
+    let item:*QCBinding=boot_alloc(c.ctx,size_of(QCBinding) as u64) as *QCBinding;
+    if c.ctx.failed {return;}
+    item.kind=kind;item.name=node.name;item.start=start;item.width=width;
+    item.mutable=(node.flags & 1)!=0;item.next=c.bindings;c.bindings=item;
+}
+fn qc_bit(c:*QCLower, node:*BootNode)->u32 {
+    let item:*QCBinding=qc_name(c,node);
+    if c.ctx.failed {return 0;}
+    if item.kind!=QC_BIT {boot_error(c.ctx,node.token,"expected a classical Bit, measure a Qubit with mz first");return 0;}
+    return item.start;
+}
+fn qc_integer(c:*QCLower, node:*BootNode, max:u64)->u32 {
+    if node.kind!=BN_INT {boot_error(c.ctx,node.token,"expected an unsigned integer literal");return 0;}
+    let mut n:u64=0;
+    boot_integer_value(c.ctx,node.token,max,&mut n as *u64);
+    return n as u32;
+}
+fn qc_wire(c:*QCLower, node:*BootNode, whole:bool)->QCRef {
+    let mut sel:QCRef=QCRef{first:0,width:1,selector:-1};
+    let mut name:*BootNode=node;
+    if node.kind==BN_INDEX {name=node.left;}
+    let item:*QCBinding=qc_name(c,name);
+    if c.ctx.failed {return sel;}
+    sel.first=item.start;
+    if node.kind==BN_INDEX && item.kind==QC_REG {
+        if node.right.kind==BN_INT {
+            sel.first+=qc_integer(c,node.right,(item.width-1) as u64);
+        } else if item.width==2 {
+            sel.selector=qc_bit(c,node.right) as i32;
+        } else {boot_error(c.ctx,node.token,"Bit indexing requires a two-wire QReg");}
+    } else if node.kind==BN_IDENT && whole && item.kind==QC_REG {
+        sel.width=item.width;
+    } else if node.kind!=BN_IDENT || item.kind!=QC_WIRE {
+        boot_error(c.ctx,node.token,"expected a Qubit or indexed QReg");
+    }
+    return sel;
+}
+fn qc_value(c:*QCLower, token:*BootToken, text:*u8)->f64 {
+    let mut end:*u8=0 as *u8;
+    let angle:f64=strtod(text,&mut end as **u8);
+    if end==text || *end!=0 || !quantum_angle_valid(angle) {
+        boot_error(c.ctx,token,"rotation requires a finite f64 in radians");return 0.0;
+    }
+    return angle;
+}
+fn qc_constant(c:*QCLower, token:*BootToken, angle:f64)->u32 {
+    if c.constants>=QISA_MAX_WORDS {boot_error(c.ctx,token,"QISA constant limit exceeded");return 0;}
+    let slot:u32=c.constants;c.angles[slot]=angle;c.constants+=1;return slot;
+}
+fn qc_angle(c:*QCLower, expr:*BootNode)->u32 {
+    let mut term:*BootNode=expr;
+    if term.kind==BN_UNARY && term.op==45 {term=term.left;}
+    let mut angle:f64=0.0;
+    if term.kind==BN_IDENT {
+        let param:*QCBinding=qc_name(c,term);
+        if c.ctx.failed {return 0;}
+        if param.kind!=QC_ANGLE {boot_error(c.ctx,term.token,"expected f64 angle parameter");return 0;}
+        if term==expr {return param.start;}
+        angle=c.angles[param.start];
+    } else if term.kind==BN_FLOAT || term.kind==BN_INT {
+        angle=qc_value(c,term.token,term.name);
+    } else {boot_error(c.ctx,term.token,"expected literal or parameter angle");return 0;}
+    if expr!=term {angle= -angle;}
+    return qc_constant(c,term.token,angle);
+}
+fn qc_call(c:*QCLower, call:*BootNode)->bool {
+    if call.kind!=BN_CALL || call.left==0 as *BootNode || call.left.kind!=BN_IDENT ||
+       call.lookup!=0 as *BootModule || call.name==0 as *u8 {
+        boot_error(c.ctx,call.token,"expected a QISA intrinsic call");return false;
+    }
+    return true;
+}
+fn qc_arity(c:*QCLower, call:*BootNode, expected:u32)->bool {
+    let mut count:u32=0;
+    let mut arg:*BootNode=call.params;
+    while arg!=0 as *BootNode {count+=1;arg=arg.next;}
+    if count!=expected {boot_error(c.ctx,call.token,"wrong QISA operand count");return false;}
+    return true;
+}
+// A Bit index is lowered to two checked static wire choices. There are no
+// unchecked indirect register reads in the interpreter or GPU decoder.
+fn qc_selected(c:*QCLower, token:*BootToken, w:QWord, selector:i32, control:bool) {
+    if selector<0 {qc_issue(c,token,w);return;}
+    let pc:u32=c.count;
+    qc_issue(c,token,qword(QA_BRANCH,selector as u32,1,pc+3));
+    qc_issue(c,token,w);
+    qc_issue(c,token,qword(QA_JUMP,pc+4,0,0));
+    let mut other:QWord=w;
+    if control {other.b+=1;} else {other.a+=1;}
+    qc_issue(c,token,other);
+}
+fn qc_write_bit(c:*QCLower, expr:*BootNode, dest:u32) {
+    if expr.kind==BN_BOOL {
+        qc_issue(c,expr.token,qword(QA_SET,dest,expr.value as u32,0));return;
+    }
+    if !qc_call(c,expr) || !qc_arity(c,expr,1) {return;}
+    if strcmp(expr.name,"mz")==0 {
+        let wire:QCRef=qc_wire(c,expr.params,false);
+        qc_selected(c,expr.token,qword(QA_MZ,wire.first,dest,0),wire.selector,false);
+    } else if strcmp(expr.name,"wait")==0 {
+        let channel:u32=qc_integer(c,expr.params,4294967295);
+        if channel==0 {boot_error(c.ctx,expr.token,"event channel zero is reserved");return;}
+        qc_issue(c,expr.token,qword(QA_WAIT,channel,dest,0));
+    } else {boot_error(c.ctx,expr.token,"a Bit requires mz, wait or a boolean");}
+}
+fn qc_let(c:*QCLower, node:*BootNode) {
+    let call:*BootNode=node.left;
+    if node.ty.kind!=BY_STRUCT || node.ty.name==0 as *u8 {
+        boot_error(c.ctx,node.token,"kernel locals must have type Qubit, QReg or Bit");return;
+    }
+    if strcmp(node.ty.name,"Bit")==0 {
+        if c.bits>=32 {boot_error(c.ctx,node.token,"more than 32 classical registers");return;}
+        qc_write_bit(c,call,c.bits);
+        qc_declare(c,node,QC_BIT,c.bits,1);c.bits+=1;return;
+    }
+    let reg:bool=strcmp(node.ty.name,"QReg")==0;
+    if !reg && strcmp(node.ty.name,"Qubit")!=0 {boot_error(c.ctx,node.token,"unknown quantum register type");return;}
+    if call.kind!=BN_CALL {boot_error(c.ctx,call.token,"quantum registers cannot be copied; use take(name)");return;}
+    if !qc_call(c,call) {return;}
+    if (node.flags & 1)!=0 {boot_error(c.ctx,node.token,"quantum bindings cannot be rebound");return;}
+    let mut kind:i32=QC_WIRE;
+    if reg {kind=QC_REG;}
+    if strcmp(call.name,"take")==0 {
+        if !qc_arity(c,call,1) {return;}
+        let saved:*QCBinding=qc_name(c,call.params);
+        if c.ctx.failed {return;}
+        if c.depth!=0 || saved.kind!=kind {
+            boot_error(c.ctx,node.token,"take requires a matching whole register in the entry block");return;
+        }
+        qc_declare(c,node,kind,saved.start,saved.width);
+        let mut i:u32=0;
+        while i<saved.width && !c.ctx.failed {
+            qc_issue(c,call.token,qword(QA_TAKE,saved.start+i,0,0));i+=1;
+        }
+        saved.kind=0;return;
+    }
+    let mut width:u32=1;
+    if reg && strcmp(call.name,"qreg")==0 {
+        if !qc_arity(c,call,1) {return;}
+        width=qc_integer(c,call.params,24);
+    } else if !reg && strcmp(call.name,"qalloc")==0 {
+        if !qc_arity(c,call,0) {return;}
+    } else {boot_error(c.ctx,call.token,"use qalloc() for Qubit or qreg(width) for QReg");return;}
+    if width==0 || c.qubits+width>24 {boot_error(c.ctx,call.token,"QISA requires 1..24 wires per allocation within the task limit");return;}
+    qc_declare(c,node,kind,c.qubits,width);
+    let mut i:u32=0;
+    while i<width && !c.ctx.failed {
+        qc_issue(c,call.token,qword(QA_ALLOC,c.qubits,0,0));c.qubits+=1;i+=1;
+    }
+}
+
+fn qc_opcode(name:*u8)->u32 {
+    if strcmp(name,"h")==0 {return 1;}
+    if strcmp(name,"x")==0 {return 2;}
+    if strcmp(name,"y")==0 {return 3;}
+    if strcmp(name,"z")==0 {return 4;}
+    if strcmp(name,"rx")==0 {return 5;}
+    if strcmp(name,"ry")==0 {return 6;}
+    if strcmp(name,"rz")==0 {return 7;}
+    if strcmp(name,"cx")==0 {return 8;}
+    if strcmp(name,"cz")==0 {return 9;}
+    if strcmp(name,"swap")==0 {return 10;}
+    if strcmp(name,"init")==0 {return QA_INIT;}
+    if strcmp(name,"reset")==0 {return QA_RESET;}
+    if strcmp(name,"qfree")==0 {return QA_FREE;}
+    if strcmp(name,"suspend")==0 {return QA_YIELD;}
+    return 0;
+}
+fn qc_effect(c:*QCLower, call:*BootNode) {
+    if !qc_call(c,call) {return;}
+    let op:u32=qc_opcode(call.name);
+    if op==0 {boot_error(c.ctx,call.token,"unknown effect or ignored measurement in quantum kernel");return;}
+    if op==QA_YIELD {
+        if qc_arity(c,call,0) {qc_issue(c,call.token,qword(op,0,0,0));}
+        return;
+    }
+    let pair:bool=op>=8 && op<=10;
+    let rotate:bool=op>=5 && op<=7;
+    if !qc_arity(c,call,if pair || rotate {2} else {1}) {return;}
+    let first:QCRef=qc_wire(c,call.params,!pair);
+    if c.ctx.failed {return;}
+    if pair {
+        let target:QCRef=qc_wire(c,call.params.next,false);
+        if c.ctx.failed {return;}
+        if first.selector>=0 && target.selector>=0 {
+            boot_error(c.ctx,call.token,"only one dynamic operand is permitted for a two-wire operation");return;
+        }
+        let w:QWord=qword(op,target.first,first.first,0);
+        if first.selector>=0 {qc_selected(c,call.token,w,first.selector,true);}
+        else {qc_selected(c,call.token,w,target.selector,false);}
+        return;
+    }
+    if (op==QA_INIT || op==QA_FREE) && first.selector>=0 {
+        boot_error(c.ctx,call.token,"lifetime operations require a static wire or entire register");return;
+    }
+    let mut slot:u32=0;
+    if rotate {slot=qc_angle(c,call.params.next);}
+    let mut i:u32=0;
+    while i<first.width && !c.ctx.failed {
+        qc_selected(c,call.token,qword(op,first.first+i,0,slot),first.selector,false);
+        i+=1;
+    }
+}
+fn qc_control(c:*QCLower, node:*BootNode) {
+    let mut cond:*BootNode=node.left;
+    let mut skip:u32=0;
+    if cond.kind==BN_UNARY && cond.op==33 {cond=cond.left;skip=1;}
+    let reg:u32=qc_bit(c,cond);
+    if c.ctx.failed {return;}
+    let branch:u32=qc_issue(c,node.token,qword(QA_BRANCH,reg,skip,0));
+    qc_block(c,node.body);
+    if c.ctx.failed {return;}
+    if node.kind==BN_WHILE {
+        qc_issue(c,node.token,qword(QA_JUMP,branch,0,0));
+        c.words[branch].c=c.count;
+    } else if node.third!=0 as *BootNode {
+        let done:u32=qc_issue(c,node.token,qword(QA_JUMP,0,0,0));
+        c.words[branch].c=c.count;
+        if node.third.kind==BN_IF {qc_control(c,node.third);}
+        else {qc_block(c,node.third);}
+        c.words[done].a=c.count;
+    } else {c.words[branch].c=c.count;}
+}
+fn qc_block(c:*QCLower, block:*BootNode) {
+    let scope:*QCBinding=c.bindings;
+    let mut node:*BootNode=block.body;
+    while node!=0 as *BootNode && !c.ctx.failed {
+        if node.kind==BN_LET {qc_let(c,node);}
+        else if node.kind==BN_EXPR {qc_effect(c,node.left);}
+        else if node.kind==BN_ASSIGN {
+            let dest:*QCBinding=qc_name(c,node.left);
+            if c.ctx.failed {return;}
+            if !dest.mutable || dest.kind!=QC_BIT {boot_error(c.ctx,node.token,"only a mutable Bit may be assigned");return;}
+            if node.op==0 {qc_write_bit(c,node.right,dest.start);}
+            else if node.op==94 {
+                let right:u32=qc_bit(c,node.right);
+                qc_issue(c,node.token,qword(QA_XOR,dest.start,right,0));
+            } else {boot_error(c.ctx,node.token,"unsupported Bit assignment");return;}
+        } else if node.kind==BN_IF || node.kind==BN_WHILE {
+            c.depth+=1;qc_control(c,node);c.depth-=1;
+        } else {boot_error(c.ctx,node.token,"statement is outside the QISA Core subset");return;}
+        node=node.next;
+    }
+    c.bindings=scope;
+}
+
+fn qc_problem(code:i32)->*u8 {
+    if code==QA_OPERAND {return "invalid quantum operand or aliased control and target";}
+    if code==QA_LIFETIME {return "invalid wire lifetime, repeated init, mismatched branch or missing qfree";}
+    if code==QA_DIRTY {return "qfree requires an independent zero state; reset first";}
+    if code==QA_UNDEFINED {return "classical register is undefined along an incoming path";}
+    if code==QA_FLOW {return "invalid or unreachable quantum control flow";}
+    return "QISA image verification failed";
+}
+pub fn qisa_lower(ctx:*BootContext, argc:i32, argv:**u8)->*QImage {
+    let entry:*BootNode=ctx.program.body;
+    if entry==0 as *BootNode || entry.kind!=BN_FN || entry.next!=0 as *BootNode ||
+       entry.body==0 as *BootNode || entry.flags!=0 || entry.ty.kind!=BY_VOID ||
+       entry.generics!=0 as *BootNode || entry.effect_explicit || strcmp(entry.name,"kernel")!=0 {
+        boot_error(ctx,ctx.tokens,"expected one fn kernel with optional f64 parameters");return 0 as *QImage;
+    }
+    let c:*QCLower=boot_alloc(ctx,size_of(QCLower) as u64) as *QCLower;
+    if ctx.failed {return 0 as *QImage;}
+    c.ctx=ctx;
+    c.words=boot_alloc(ctx,(QISA_MAX_WORDS as u64)*(size_of(QWord) as u64)) as *QWord;
+    c.tokens=boot_alloc(ctx,(QISA_MAX_WORDS as u64)*(size_of(*BootToken) as u64)) as **BootToken;
+    c.angles=boot_alloc(ctx,(QISA_MAX_WORDS as u64)*8) as *f64;
+    if ctx.failed {return 0 as *QImage;}
+    let mut param:*BootNode=entry.params;
+    let mut index:i32=0;
+    while param!=0 as *BootNode && !ctx.failed {
+        if param.ty.kind!=BY_F64 || param.flags!=0 || index>=argc || index>=1024 {
+            boot_error(ctx,param.token,"expected one finite argument per immutable f64 parameter (up to 1024)");return 0 as *QImage;
+        }
+        let angle:f64=qc_value(c,param.token,argv[index]);
+        let slot:u32=qc_constant(c,param.token,angle);
+        qc_declare(c,param,QC_ANGLE,slot,1);
+        param=param.next;index+=1;
+    }
+    if index!=argc {boot_error(ctx,entry.token,"too many kernel arguments");return 0 as *QImage;}
+    qc_block(c,entry.body);
+    qc_issue(c,entry.token,qword(QA_END,0,0,0));
+    if ctx.failed {return 0 as *QImage;}
+    let image:*QImage=match qisa_new(c.qubits,c.bits,c.count,c.constants) {
+        Result::Ok(v)=>v,Result::Err(e)=>{boot_error(ctx,entry.token,"cannot allocate QISA image");return 0 as *QImage;},
+    };
+    let mut i:u32=0;
+    while i<c.count {
+        image.code[i]=c.words[i];
+        image.locations[i]=QSource{line:c.tokens[i].line as u32,column:c.tokens[i].column as u32};
+        i+=1;
+    }
+    i=0;
+    while i<c.constants {image.angles[i]=c.angles[i];i+=1;}
+    let mut pc:u32=0;
+    let status:i32=qisa_verify(image,&mut pc as *u32);
+    if status!=0 {boot_error(ctx,c.tokens[pc],qc_problem(status));qisa_free(image);return 0 as *QImage;}
+    return image;
+}

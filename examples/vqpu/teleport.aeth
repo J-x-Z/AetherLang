@@ -1,0 +1,21 @@
+// A single simulated task. Pause before projection, after the two
+// measurements, and after the conditional corrections on the receiver.
+fn kernel(theta: f64, phi: f64) {
+    let r: QReg = qreg(3);
+    init(r);
+    ry(r[0], theta);
+    rz(r[0], phi);
+    h(r[1]);
+    cx(r[1], r[2]);
+    cx(r[0], r[1]);
+    h(r[0]);
+    suspend();
+    let phase: Bit = mz(r[0]);
+    let parity: Bit = mz(r[1]);
+    suspend();
+    if parity { x(r[2]); }
+    if phase { z(r[2]); }
+    suspend();
+    reset(r);
+    qfree(r);
+}

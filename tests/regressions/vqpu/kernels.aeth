@@ -1,0 +1,129 @@
+use result::Result;
+use quantum::*;
+use qisa::*;
+use qregister::*;
+use vqpu::*;
+use vq_service::*;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn cos(x:f64)->f64;
+    fn sin(x:f64)->f64;
+}
+
+fn read_image(path:*u8)->Result<*QImage,i32> {
+    let mut input:Vec<u8>=read_path_bytes(path,2097184)?;
+    let mut pc:u32=0;
+    let result:Result<*QImage,i32>=qisa_load(input.data,input.len,&mut pc as *u32);
+    vec_free(&mut input as *Vec<u8>);
+    return result;
+}
+fn has_gate(f:*VQFrame,op:u32)->bool {
+    let mut i:u32=0;
+    while i<f.events && i<64 {
+        if f.history[i].op==op {return true;}
+        i+=1;
+    }
+    return false;
+}
+fn feedback(image:*QImage)->Result<i32,i32> {
+    let mut bit:u32=0;
+    while bit<2 {
+        let task:*VQTask=vq_start(image,1,0,256,80)?;
+        let mut draw:u32=bit*4294967295;
+        if vq_inject(task,&mut draw as *u32,1)!=0 || vq_run(task,40)!=VQ_YIELDED ||
+           vq_run(task,40)!=VQ_COMPLETE || task.frame.bits!=bit || task.frame.defined!=3 {return Result::Err(61);}
+        let step:VQTrace=task.frame.history[8];
+        if step.op!=QA_BRANCH || step.value!=1-bit || step.next!=10-bit ||
+           has_gate(task.frame,2)!=(bit==1) {return Result::Err(62);}
+        printf("feedback m=%u branch_next=%u X=%u corrected=0\n",bit,step.next,bit);
+        bit+=1;vq_destroy(task);
+    }
+    Result::Ok(0)
+}
+fn service(bell:*QImage,other:*QImage)->Result<i32,i32> {
+    let s:*VQService=vqs_create(1001,256,true)?;
+    let mut i:u32=0;
+    let mut ones:[u32;2]=[0;2];
+    let mut pc:u32=0;
+    let mut bases:[u32;2]=[0;2];
+    while i<4096 {
+        let a:VQJob=vqs_submit(s,1,bell.header as *u8,bell.size as u64,i,128,50,&mut pc as *u32)?;
+        let b:VQJob=vqs_submit(s,2,other.header as *u8,other.size as u64,i+1,128,50,&mut pc as *u32)?;
+        let refused:i32=match vqs_submit(s,3,other.header as *u8,other.size as u64,0,1,50,&mut pc as *u32) {
+            Result::Err(e)=>e,Result::Ok(v)=>0,
+        };
+        if refused!=Q_LIMIT || vqs_retire(s,2,a)!=VQ_OWNER {return Result::Err(63);}
+        let task:*VQTask=vqs_borrow(s,1,a)?;
+        let peer:*VQTask=vqs_borrow(s,2,b)?;
+        let mut j:u32=0;
+        while vqs_tick(s,5)!=0 {j+=1;if j>12 {return Result::Err(64);}}
+        if task.frame.state!=VQ_WAITING || peer.frame.state!=VQ_COMPLETE || qbank_members(task.frame.bank,0)!=3 ||
+           qbank_release(task.frame.bank,0)!=VQ_JOINT || qbank_transferable(task.frame.bank,a.id,2)!=VQ_JOINT {return Result::Err(65);}
+        let ticket:VQTicket=vq_ticket(task)?;
+        let basis:u32=vq_random(719,i) & 1;
+        if ticket.channel!=7 || vqs_reply(s,2,a,ticket,basis)!=VQ_OWNER ||
+           vqs_reply(s,1,a,ticket,basis)!=0 || vqs_tick(s,32)!=a.id {return Result::Err(66);}
+        let pair:u32=task.frame.bits>>1;
+        if task.frame.state!=VQ_COMPLETE || (pair!=0 && pair!=3) {return Result::Err(67);}
+        bases[basis]+=1;
+        if pair==3 {ones[basis]+=1;}
+        if vqs_retire(s,1,a)!=0 || vqs_retire(s,2,b)!=0 || vqs_retire(s,1,a)!=VQ_STALE ||
+           s.active!=0 || s.reserved!=0 {return Result::Err(68);}
+        i+=1;
+    }
+    i=0;
+    while i<2 {
+        if bases[i]<1700 || ones[i]*100<44*bases[i] || ones[i]*100>56*bases[i] {return Result::Err(69);}
+        printf("service basis=%u trials=%u 11=%u mismatches=0\n",i,bases[i],ones[i]);
+        i+=1;
+    }
+    vqs_destroy(s);
+    Result::Ok(0)
+}
+fn teleport(image:*QImage)->Result<i32,i32> {
+    let theta:f64=image.angles[0];let phi:f64=image.angles[1];
+    let mut bits:u32=0;
+    while bits<4 {
+        let task:*VQTask=vq_start(image,42,10,512,100)?;
+        let mut injection:[u32;2]=[0;2];
+        injection[0]=(bits & 1)*4294967295;
+        injection[1]=(bits>>1)*4294967295;
+        if vq_inject(task,&mut injection[0] as *u32,2)!=0 || vq_run(task,64)!=VQ_YIELDED ||
+           qbank_members(task.frame.bank,0)!=7 || vq_checkpoint(task)!=0 {return Result::Err(70);}
+        if vq_run(task,16)!=VQ_YIELDED || task.frame.bits!=bits || vq_restore(task)!=0 ||
+           task.frame.draws!=0 || task.frame.defined!=0 || qbank_members(task.frame.bank,2)!=7 {return Result::Err(71);}
+        if vq_run(task,16)!=VQ_YIELDED || task.frame.bits!=bits || task.frame.draws!=2 ||
+           task.account.pool.live_states!=3 || vq_checkpoint(task)!=0 {return Result::Err(72);}
+        if vq_run(task,16)!=VQ_YIELDED || vq_restore(task)!=0 || task.frame.bits!=bits ||
+           task.frame.draws!=2 || vq_run(task,16)!=VQ_YIELDED {return Result::Err(73);}
+        let f:*VQFrame=task.frame;
+        if has_gate(f,2)!=((bits & 2)!=0) || has_gate(f,4)!=((bits & 1)!=0) {return Result::Err(74);}
+        let x:f64=qbank_expect(f.bank,2,1)?;
+        let y:f64=qbank_expect(f.bank,2,2)?;
+        let z:f64=qbank_expect(f.bank,2,0)?;
+        let fidelity:f64=(1.0+x*sin(theta)*cos(phi)+y*sin(theta)*sin(phi)+z*cos(theta))/2.0;
+        if !(fidelity>0.999999999999 && fidelity<1.000000000001) {return Result::Err(75);}
+        if vq_run(task,16)!=VQ_COMPLETE || task.account.pool.used_bytes!=0 {return Result::Err(76);}
+        vq_destroy(task);bits+=1;
+    }
+    printf("teleport theta=%.4f phi=%.4f all outcomes fidelity=1 within 1e-12\n",theta,phi);
+    Result::Ok(0)
+}
+fn run(argc:i32,argv:**u8)->Result<i32,i32> {
+    if argc<4 {return Result::Err(80);}
+    let a:*QImage=read_image(argv[1])?;
+    let b:*QImage=read_image(argv[2])?;
+    feedback(a)?;service(b,a)?;
+    qisa_free(a);qisa_free(b);
+    let mut i:i32=3;
+    while i<argc {
+        let t:*QImage=read_image(argv[i])?;
+        teleport(t)?;qisa_free(t);i+=1;
+    }
+    Result::Ok(0)
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    return match run(argc,argv){Result::Err(e)=>e,Result::Ok(v)=>v};
+}

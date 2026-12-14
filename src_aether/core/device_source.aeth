@@ -1,0 +1,44 @@
+// A bounded, single-module Core frontend shared by restricted device targets.
+// No host import resolver, macro execution or SDK lookup is involved.
+use model::*;
+use runtime::*;
+use lexer::boot_lex;
+use parser::boot_parse;
+use host_platform::{fopen,fseek,ftell};
+
+pub fn device_read(ctx:*BootContext, limit:u64)->bool {
+    let file:*void=fopen(ctx.path,"rb");
+    if file==0 as *void {boot_error(ctx,ctx.cursor,"cannot open input");return false;}
+    if fseek(file,0,2)!=0 {fclose(file);boot_error(ctx,ctx.cursor,"cannot seek input");return false;}
+    let length:i64=ftell(file);
+    if length<0 || (length as u64)>limit || fseek(file,0,0)!=0 {
+        fclose(file);boot_error(ctx,ctx.cursor,"invalid or oversized input");return false;
+    }
+    ctx.length=length as u64;
+    ctx.source=boot_alloc(ctx,ctx.length+1) as *u8;
+    if ctx.failed {fclose(file);return false;}
+    let count:u64=fread(ctx.source as *void,1,ctx.length,file);
+    let status:i32=ferror(file);
+    let closed:i32=fclose(file);
+    if count!=ctx.length || status!=0 || closed!=0 {boot_error(ctx,ctx.cursor,"incomplete input");return false;}
+    return true;
+}
+pub fn device_parse(ctx:*BootContext)->bool {
+    if !device_read(ctx,1048576) {return false;}
+    let module:*BootModule=boot_alloc(ctx,size_of(BootModule) as u64) as *BootModule;
+    if ctx.failed {return false;}
+    module.path=ctx.path; module.source=ctx.source; module.length=ctx.length;
+    ctx.module=module;
+    if !boot_lex(ctx) {return false;}
+    module.tokens=ctx.tokens;
+    return boot_parse(ctx);
+}
+pub fn device_write(ctx:*BootContext, path:*u8, data:*u8, bytes:u64)->bool {
+    if strcmp(path,ctx.path)==0 {boot_error(ctx,ctx.cursor,"input and output must differ");return false;}
+    let file:*void=fopen(path,"wb");
+    if file==0 as *void {boot_error(ctx,ctx.cursor,"cannot open output");return false;}
+    let count:u64=fwrite(data,1,bytes,file);
+    let status:i32=fclose(file);
+    if count!=bytes || status!=0 {boot_error(ctx,ctx.cursor,"cannot write output");return false;}
+    return true;
+}

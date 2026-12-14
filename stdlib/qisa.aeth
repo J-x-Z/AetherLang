@@ -26,6 +26,8 @@ pub const QA_END:u32 = 20;
 pub const QA_SET:u32 = 21;      // bit[a] = b
 pub const QA_XOR:u32 = 22;      // bit[a] ^= bit[b]
 
+pub const QA_TAKE:u32 = 23;     // renew the external wire generation
+
 pub const QA_FORMAT:i32 = 10;
 pub const QA_OPERAND:i32 = 11;
 pub const QA_LIFETIME:i32 = 12;
@@ -84,7 +86,7 @@ fn qa_shape(h:*QHeader, w:QWord)->bool {
         if w.op>=5 { return w.c<h.constants; }
         return w.c==0;
     }
-    if w.op==QA_ALLOC || w.op==QA_INIT || w.op==QA_RESET || w.op==QA_FREE {
+    if w.op==QA_ALLOC || w.op==QA_INIT || w.op==QA_RESET || w.op==QA_FREE || w.op==QA_TAKE {
         return w.a<h.qubits && w.b==0 && w.c==0;
     }
     if w.op==QA_MZ { return w.a<h.qubits && w.b<h.bits && w.c==0; }
@@ -146,6 +148,7 @@ fn qa_step(state:*QAFlow, w:QWord)->i32 {
         return 0;
     }
     if (state.ready & bit)==0 { return QA_LIFETIME; }
+    if w.op==QA_TAKE { return 0; }
     if w.op==QA_RESET { state.zero=state.zero | bit; return 0; }
     if w.op==QA_FREE {
         if (state.zero & bit)==0 { return QA_DIRTY; }

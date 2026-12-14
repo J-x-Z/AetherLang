@@ -1,0 +1,78 @@
+// Serialized supervisor of independent QISA contexts. Reserve the entire
+// state quota before admission, including scratch space and checkpoints.
+// Caller identity is supplied by the supervisor, never by the image.
+use result::Result;
+use quantum::{Q_ALLOC,Q_INVALID,Q_LIMIT};
+use qregister::{VQ_STALE,VQ_OWNER};
+use vqpu::*;
+extern "C" {fn calloc(n:u64,bytes:u64)->*void;fn free(p:*void);}
+pub struct VQJob { namespace:u64, id:u64, slot:u32 }
+struct VQEntry { task:*VQTask, caller:u64, id:u64, reserved:u64 }
+pub struct VQService {
+    namespace:u64, next:u64, limit:u64, reserved:u64, enabled:bool,
+    cursor:u32, active:u32, slots:[VQEntry;16]
+}
+pub fn vqs_create(namespace:u64, limit:u64, enabled:bool)->Result<*VQService,i32> {
+    if namespace==0 || limit==0 {return Result::Err(Q_INVALID);}
+    let s:*VQService=calloc(1,size_of(VQService) as u64) as *VQService;
+    if s==0 as *VQService {return Result::Err(Q_ALLOC);}
+    s.namespace=namespace;s.limit=limit;s.enabled=enabled;
+    Result::Ok(s)
+}
+pub fn vqs_destroy(s:*VQService) {
+    if s==0 as *VQService {return;}
+    let mut i:u32=0;
+    while i<16 {vq_destroy(s.slots[i].task);i+=1;}
+    free(s as *void);
+}
+pub fn vqs_submit(s:*VQService,caller:u64,bytes:*u8,length:u64,seed:u32,quota:u64,
+                  max_steps:u32,bad:*u32)->Result<VQJob,i32> {
+    if s==0 as *VQService || caller==0 {return Result::Err(Q_INVALID);}
+    if s.active>=16 || s.next==18446744073709551615 || quota>s.limit-s.reserved {return Result::Err(Q_LIMIT);}
+    let mut i:u32=0;
+    while i<16 && s.slots[i].task!=0 as *VQTask {i+=1;}
+    if i>=16 {return Result::Err(Q_LIMIT);}
+    let id:u64=s.next+1;
+    let task:*VQTask=vq_open(bytes,length,id,seed,quota,max_steps,s.enabled,bad)?;
+    s.slots[i]=VQEntry{task:task,caller:caller,id:id,reserved:quota};
+    s.next=id;s.active+=1;s.reserved+=quota;
+    Result::Ok(VQJob{namespace:s.namespace,id:id,slot:i})
+}
+// Borrow only until exit from the serialized supervisor. Do not pass this
+// pointer into a guest or retain it across retirement.
+pub fn vqs_borrow(s:*VQService,caller:u64,job:VQJob)->Result<*VQTask,i32> {
+    if s==0 as *VQService || s.namespace!=job.namespace || job.slot>=16 {return Result::Err(VQ_STALE);}
+    let entry:VQEntry=s.slots[job.slot];
+    if entry.task==0 as *VQTask || entry.id!=job.id {return Result::Err(VQ_STALE);}
+    if caller!=entry.caller {return Result::Err(VQ_OWNER);}
+    Result::Ok(entry.task)
+}
+pub fn vqs_retire(s:*VQService,caller:u64,job:VQJob)->i32 {
+    let task:*VQTask=match vqs_borrow(s,caller,job) {Result::Ok(v)=>v,Result::Err(e)=>{return e;}};
+    s.reserved-=s.slots[job.slot].reserved;
+    s.slots[job.slot].task=0 as *VQTask;
+    s.active-=1;vq_destroy(task);
+    return 0;
+}
+pub fn vqs_reply(s:*VQService,caller:u64,job:VQJob,ticket:VQTicket,value:u32)->i32 {
+    let task:*VQTask=match vqs_borrow(s,caller,job) {Result::Ok(v)=>v,Result::Err(e)=>{return e;}};
+    return vq_reply(task,job.id,ticket,value);
+}
+// One round-robin slice or 0 when all tasks are waiting or terminal.
+pub fn vqs_tick(s:*VQService, slice:u32)->u64 {
+    if s==0 as *VQService || slice==0 {return 0;}
+    let mut visited:u32=0;
+    while visited<16 {
+        let entry:VQEntry=s.slots[s.cursor];
+        s.cursor=(s.cursor+1) & 15;
+        if entry.task!=0 as *VQTask {
+            let status:i32=entry.task.frame.state;
+            if status==VQ_READY || status==VQ_YIELDED {
+                vq_run(entry.task,slice);
+                return entry.id;
+            }
+        }
+        visited+=1;
+    }
+    return 0;
+}

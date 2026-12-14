@@ -1,0 +1,56 @@
+// Command-line supervisor. Execute the portable image without any SDK.
+// Optional arguments after the seed are single-bit replies in request order.
+use result::Result;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+use parse_int::parse_bounded_i64;
+use vqpu::*;
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+
+fn drive(task:*VQTask, argc:i32, argv:**u8)->i32 {
+    let mut arg:i32=3;
+    let mut tail:u32=0;
+    loop {
+        let state:i32=vq_run(task,64);
+        let f:*VQFrame=task.frame;
+        while tail<f.events {
+            let t:VQTrace=f.history[tail & 63];
+            printf("pc=%u op=%u value=%u next=%u\n",t.pc,t.op,t.value,t.next);
+            tail+=1;
+        }
+        if state==VQ_COMPLETE {
+            if arg<argc {printf("unused event replies\n");return 2;}
+            printf("bits=%u defined=%u steps=%u draws=%u peak=%llu live=%llu\n",
+                   f.bits,f.defined,f.steps,f.draws,task.account.peak,task.account.pool.used_bytes);
+            return 0;
+        }
+        if state==VQ_FAILED {printf("fault=%d pc=%u\n",f.fault,f.pc);return 1;}
+        if state==VQ_WAITING {
+            let ticket:VQTicket=match vq_ticket(task){Result::Ok(t)=>t,Result::Err(e)=>{return e;}};
+            let mut bit:i64=0;
+            if arg>=argc || !parse_bounded_i64(argv[arg],1,&mut bit as *i64) || bit<0 {
+                printf("expected 0 or 1 for channel %u request %u\n",ticket.channel,ticket.serial);return 2;
+            }
+            if vq_reply(task,1,ticket,bit as u32)!=0 {return 1;}
+            arg+=1;
+        }
+    }
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    let mut seed:i64=1;
+    if argc<2 || (argc>=3 && (!parse_bounded_i64(argv[2],4294967295,&mut seed as *i64) || seed<0)) {
+        printf("usage: vqrun program.aqi [seed [event-bit ...]]\n");return 2;
+    }
+    let mut input:Vec<u8>=match read_path_bytes(argv[1],2097184) {
+        Result::Ok(v)=>v,Result::Err(e)=>{printf("cannot read image (%d)\n",e);return 1;},
+    };
+    let mut pc:u32=0;
+    let opened:Result<*VQTask,i32>=vq_open(input.data,input.len,1,seed as u32,67108864,100000,true,&mut pc as *u32);
+    vec_free(&mut input as *Vec<u8>);
+    let task:*VQTask=match opened {
+        Result::Ok(v)=>v,Result::Err(e)=>{printf("invalid image: error %d at pc %u\n",e,pc);return 1;},
+    };
+    let status:i32=drive(task,argc,argv);
+    vq_destroy(task);
+    return status;
+}

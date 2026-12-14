@@ -112,6 +112,11 @@ fn vq_step(task:*VQTask)->i32 {
         status=qbank_apply(f.bank,qisa_gate(task.image,w));
     } else if w.op==QA_ALLOC { status=qbank_allocate(f.bank,w.a); }
     else if w.op==QA_INIT { status=qbank_initialize(f.bank,w.a); }
+    else if w.op==QA_TAKE {
+        if (f.bank.ready & qmask(w.a))==0 { return QA_LIFETIME; }
+        if f.bank.slots[w.a].generation==4294967295 { return Q_LIMIT; }
+        f.bank.slots[w.a].generation+=1;
+    }
     else if w.op==QA_FREE { status=qbank_release(f.bank,w.a); }
     else if w.op==QA_MZ || w.op==QA_RESET {
         let mut random:u32=vq_random(f.seed,f.draws);

@@ -1,0 +1,61 @@
+// Standalone target driver. Build using either the Rust seed or native Core.
+use model::*;
+use runtime::*;
+use device_source::*;
+use qisa::*;
+use qisa_lower::qisa_lower;
+use result::Result;
+
+fn qc_label(op:u32)->*u8 {
+    if op==1 {return "H";} if op==2 {return "X";} if op==3 {return "Y";} if op==4 {return "Z";}
+    if op==5 {return "RX";} if op==6 {return "RY";} if op==7 {return "RZ";}
+    if op==8 {return "CX";} if op==9 {return "CZ";} if op==10 {return "SWAP";}
+    if op==QA_ALLOC {return "ALLOC";} if op==QA_INIT {return "INIT";} if op==QA_MZ {return "MZ";}
+    if op==QA_BRANCH {return "BRANCH";} if op==QA_JUMP {return "JUMP";} if op==QA_RESET {return "RESET";}
+    if op==QA_FREE {return "FREE";} if op==QA_YIELD {return "YIELD";} if op==QA_WAIT {return "WAIT";}
+    if op==QA_SET {return "SET";} if op==QA_XOR {return "XOR";}
+    if op==QA_TAKE {return "TAKE";}
+    return "END";
+}
+fn qc_listing(image:*QImage) {
+    let h:*QHeader=image.header;
+    printf("AQI v%u bytes=%u wires=%u bits=%u words=%u constants=%u\n",h.version,h.bytes,h.qubits,h.bits,h.count,h.constants);
+    let mut i:u32=0;
+    while i<h.constants {printf("k%u = %.17g\n",i,image.angles[i]);i+=1;}
+    i=0;
+    while i<h.count {
+        let w:QWord=image.code[i];
+        let loc:QSource=image.locations[i];
+        printf("%05u  %-7s %u %u %u  @%u:%u\n",i,qc_label(w.op),w.a,w.b,w.c,loc.line,loc.column);
+        i+=1;
+    }
+}
+fn qc_driver(ctx:*BootContext,argc:i32,argv:**u8)->i32 {
+    if argc==3 && strcmp(argv[1],"dump")==0 {
+        if !device_read(ctx,2097184) {return 1;}
+        let mut pc:u32=0;
+        let image:*QImage=match qisa_load(ctx.source,ctx.length,&mut pc as *u32) {
+            Result::Ok(v)=>v,Result::Err(e)=>{printf("invalid image: error %d at pc %u\n",e,pc);return 1;},
+        };
+        qc_listing(image);qisa_free(image);return 0;
+    }
+    if argc>=4 && strcmp(argv[1],"build")==0 {
+        if !device_parse(ctx) {return 1;}
+        let image:*QImage=qisa_lower(ctx,argc-4,argv+4);
+        if image==0 as *QImage {return 1;}
+        let ok:bool=device_write(ctx,argv[3],image.header as *u8,image.size as u64);
+        if ok {qc_listing(image);}
+        qisa_free(image);
+        if !ok {return 1;}
+        return 0;
+    }
+    return 2;
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc<3 {printf("usage: qisac build kernel.aeth out.aqi [angles ...] | dump file.aqi\n");return 2;}
+    let ctx:*BootContext=boot_context_new(0 as *u8,0,argv[2]);
+    if ctx==0 as *BootContext {return 1;}
+    let status:i32=qc_driver(ctx,argc,argv);
+    boot_context_free(ctx);
+    return status;
+}

@@ -1,0 +1,17 @@
+// Compile with the QISA backend. The two wires initially have separate states.
+fn kernel() {
+    let a: Qubit = qalloc();
+    let b: Qubit = qalloc();
+    init(a);
+    init(b);
+    h(a);
+    cx(a, b);
+    suspend();
+    let m: Bit = mz(a);
+    if m { x(b); }
+    let corrected: Bit = mz(b);
+    reset(a);
+    reset(b);
+    qfree(a);
+    qfree(b);
+}
