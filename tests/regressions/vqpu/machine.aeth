@@ -1,0 +1,132 @@
+use result::Result;
+use quantum::*;
+use qisa::*;
+use qregister::*;
+use vqpu::*;
+extern "C" { fn printf(fmt:*u8,...)->i32; }
+
+fn bell_program()->Result<*QImage,i32> {
+    let c:*Circuit=quantum_new(2)?;
+    quantum_gate(c,Q_H,0,0,0.0);
+    quantum_gate(c,Q_CX,1,0,0.0);
+    let image:*QImage=qisa_circuit(c)?;
+    quantum_free(c);
+    Result::Ok(image)
+}
+fn resources(image:*QImage)->Result<i32,i32> {
+    let small:*VQTask=vq_start(image,2,7,127,64)?;
+    let other:*VQTask=vq_start(image,3,7,128,64)?;
+    if vq_run(small,5)!=VQ_READY || small.frame.pc!=5 || small.account.pool.used_bytes!=64 {return Result::Err(30);}
+    let h:QHandle=qbank_handle(small.frame.bank,0)?;
+    let before:*QuantumLease=small.frame.bank.slots[0].block;
+    if vq_run(small,10)!=VQ_FAILED || small.frame.fault!=Q_LIMIT || small.frame.pc!=5 ||
+       small.account.pool.live_states!=2 || small.account.pool.used_bytes!=64 {return Result::Err(31);}
+    if small.frame.bank.slots[0].block!=before || qbank_authorize(small.frame.bank,2,h)!=0 ||
+       before.state.amplitudes[1].re<0.707 || qbank_members(small.frame.bank,1)!=2 {return Result::Err(32);}
+    if vq_run(other,32)!=VQ_YIELDED || other.account.peak!=128 || other.account.pool.used_bytes!=64 {return Result::Err(33);}
+    let bank:*QBank=other.frame.bank;
+    if qbank_members(bank,0)!=3 || qbank_members(bank,1)!=3 || qbank_release(bank,1)!=VQ_JOINT ||
+       qbank_transferable(bank,3,1)!=VQ_JOINT || qbank_transferable(bank,3,3)!=0 {return Result::Err(34);}
+    if qbank_authorize(bank,3,h)!=VQ_OWNER || qbank_transferable(bank,2,3)!=VQ_OWNER {return Result::Err(35);}
+    let key:QHandle=qbank_handle(bank,1)?;
+    let full:*QuantumState=bank.slots[1].block.state;
+    let coherence:f64=full.amplitudes[0].re*full.amplitudes[3].re;
+    if coherence<0.4999999 || coherence>0.5000001 {return Result::Err(36);}
+    if vq_checkpoint(other)!=0 || other.account.pool.used_bytes!=128 {return Result::Err(37);}
+    if vq_run(other,1)!=VQ_FAILED || other.frame.fault!=Q_LIMIT || other.frame.draws!=0 ||
+       other.frame.bits!=0 || other.frame.pc!=7 || bank.slots[1].block.state!=full {return Result::Err(38);}
+    if vq_restore(other)!=0 || qbank_authorize(other.frame.bank,3,key)!=VQ_STALE ||
+       other.account.pool.used_bytes!=64 || other.spent!=8 {return Result::Err(39);}
+    if vq_run(other,1)!=VQ_READY || qbank_members(other.frame.bank,0)!=1 ||
+       qbank_members(other.frame.bank,1)!=2 || other.account.pool.live_states!=2 {return Result::Err(40);}
+    if vq_run(other,24)!=VQ_COMPLETE || other.account.pool.used_bytes!=0 ||
+       (other.frame.bits!=0 && other.frame.bits!=3) {return Result::Err(41);}
+    if vq_cancel(small,3)!=VQ_OWNER || vq_cancel(small,2)!=0 || vq_cancel(small,2)!=VQ_STALE ||
+       small.account.pool.used_bytes!=0 || vq_run(small,1)!=VQ_CANCELLED {return Result::Err(42);}
+    vq_destroy(small);vq_destroy(other);
+
+    // Enough to stage the remainder, not the isolated qubit. Both the original
+    // and the checkpoint must survive; failed staging must not leak a lease.
+    let partial:*VQTask=vq_start(image,4,7,160,40)?;
+    if vq_run(partial,32)!=VQ_YIELDED || vq_checkpoint(partial)!=0 ||
+       vq_run(partial,1)!=VQ_FAILED || partial.frame.fault!=Q_LIMIT ||
+       partial.account.peak!=160 || partial.account.pool.used_bytes!=128 {return Result::Err(43);}
+    if vq_restore(partial)!=0 || vq_run(partial,20)!=VQ_COMPLETE {return Result::Err(44);}
+    vq_destroy(partial);
+
+    let stale:*VQTask=vq_start(image,5,1,128,64)?;
+    if vq_run(stale,2)!=VQ_READY {return Result::Err(45);}
+    let a:QHandle=qbank_handle(stale.frame.bank,0)?;
+    if qbank_initialize(stale.frame.bank,0)!=QA_LIFETIME || qbank_release(stale.frame.bank,0)!=0 ||
+       qbank_allocate(stale.frame.bank,0)!=0 || qbank_initialize(stale.frame.bank,0)!=0 ||
+       qbank_authorize(stale.frame.bank,5,a)!=VQ_STALE {return Result::Err(46);}
+    vq_destroy(stale);
+    Result::Ok(0)
+}
+fn events(image:*QImage)->Result<i32,i32> {
+    let mut pc:u32=0;
+    let refused:i32=match vq_open(image.header as *u8,image.size as u64,7,0,128,100,false,&mut pc as *u32) {
+        Result::Err(e)=>e,Result::Ok(v)=>{vq_destroy(v);return Result::Err(47);},
+    };
+    if refused!=VQ_DISABLED {return Result::Err(48);}
+    let classic:*QImage=qisa_new(0,2,6,0)?;
+    classic.code[0]=qword(QA_WAIT,98,0,0);
+    classic.code[1]=qword(QA_SET,1,1,0);
+    classic.code[2]=qword(QA_XOR,1,0,0);
+    classic.code[3]=qword(QA_BRANCH,1,1,0);
+    classic.code[4]=qword(QA_YIELD,0,0,0);
+    classic.code[5]=qword(QA_END,0,0,0);
+    let task:*VQTask=vq_open(classic.header as *u8,classic.size as u64,9,0,1,32,false,&mut pc as *u32)?;
+    let limited:*VQTask=vq_start(classic,10,0,1,2)?;
+    qisa_free(classic);
+    if vq_run(task,12)!=VQ_WAITING || task.frame.pc!=1 || vq_checkpoint(task)!=0 {return Result::Err(49);}
+    let old:VQTicket=vq_ticket(task)?;
+    if vq_restore(task)!=0 || vq_reply(task,9,old,1)!=VQ_STALE {return Result::Err(50);}
+    let now:VQTicket=vq_ticket(task)?;
+    if now.serial!=old.serial || now.epoch==old.epoch || vq_reply(task,8,now,0)!=VQ_OWNER ||
+       vq_reply(task,9,now,2)!=VQ_EVENT || vq_run(task,2)!=VQ_WAITING {return Result::Err(51);}
+    if vq_checkpoint(task)!=0 || vq_reply(task,9,now,0)!=0 || vq_reply(task,9,now,0)!=VQ_EVENT ||
+       vq_restore(task)!=VQ_REPLAY {return Result::Err(52);}
+    if vq_run(task,12)!=VQ_WAITING || vq_reply(task,9,now,1)!=VQ_STALE {return Result::Err(53);}
+    let next:VQTicket=vq_ticket(task)?;
+    if next.serial!=2 || vq_reply(task,9,next,1)!=0 || vq_run(task,32)!=VQ_YIELDED ||
+       task.frame.bits!=1 || vq_run(task,32)!=VQ_COMPLETE {return Result::Err(54);}
+    if vq_run(limited,3)!=VQ_WAITING {return Result::Err(55);}
+    let last:VQTicket=vq_ticket(limited)?;
+    if vq_reply(limited,10,last,0)!=0 || vq_run(limited,8)!=VQ_FAILED || limited.frame.fault!=VQ_FUEL ||
+       limited.spent!=2 || limited.frame.pc!=2 {return Result::Err(56);}
+    vq_destroy(task);vq_destroy(limited);
+    Result::Ok(0)
+}
+fn stats(image:*QImage)->Result<i32,i32> {
+    let mut seed:u32=0;
+    let mut ones:u32=0;
+    while seed<4096 {
+        let task:*VQTask=vq_start(image,1,seed,256,100)?;
+        if vq_run(task,12)!=VQ_YIELDED {return Result::Err(60);}
+        if (seed & 1)==1 {
+            let mut q:u32=0;
+            while q<2 {
+                if qbank_apply(task.frame.bank,QuantumGate{kind:Q_H,target:q,control:0,angle:0.0})!=0 {return Result::Err(61);}
+                q+=1;
+            }
+        }
+        if vq_run(task,32)!=VQ_COMPLETE || (task.frame.bits!=0 && task.frame.bits!=3) {return Result::Err(62);}
+        if task.frame.bits==3 {ones+=1;}
+        vq_destroy(task);
+        seed+=1;
+    }
+    if ones<1888 || ones>2208 {return Result::Err(63);}
+    printf("Bell X/Z 4096 shots 00=%u 11=%u mismatches=0\n",4096-ones,ones);
+    Result::Ok(0)
+}
+fn check()->Result<i32,i32> {
+    let image:*QImage=bell_program()?;
+    resources(image)?;
+    events(image)?;
+    stats(image)?;
+    qisa_free(image);
+    printf("isolation, rollback, consumed tickets and fuel passed\n");
+    Result::Ok(0)
+}
+fn main()->i32 { return match check(){Result::Err(e)=>e,Result::Ok(v)=>v}; }

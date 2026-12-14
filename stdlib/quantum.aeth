@@ -204,7 +204,9 @@ pub fn quantum_gate_matrix(gate:QuantumGate)->[Complex64;4] {
 }
 fn q_apply(state:*QuantumState,gate:QuantumGate) {
     let target:u64=(1 as u64)<<(gate.target as u64);
-    let control:u64=(1 as u64)<<(gate.control as u64);
+    // A unary gate ignores control. Legacy callers may pass any u32 here.
+    let mut control:u64=0;
+    if gate.kind>=Q_CX { control=(1 as u64)<<(gate.control as u64); }
     if gate.kind==Q_SWAP {
         let mut i:u64=0;
         while i<state.length {
@@ -228,6 +230,15 @@ fn q_apply(state:*QuantumState,gate:QuantumGate) {
         i=i+1;
     }
 }
+// Apply one validated instruction to an existing state without rebuilding or
+// replaying the circuit. Failed validation leaves all amplitudes untouched.
+pub fn quantum_apply(state:*QuantumState, gate:QuantumGate)->i32 {
+    if state==0 as *QuantumState || !quantum_gate_valid(state.qubits,gate) ||
+       state.amplitudes==0 as *Complex64 || state.length!=((1 as u64)<<(state.qubits as u64)) { return Q_INVALID; }
+    q_apply(state,gate);
+    return 0;
+}
+
 // Apply the original rotation and a separate shift: angle + pi/2 loses the
 // shift entirely for large finite angles. Matrix composition keeps it exact.
 fn q_simulate_shift(circuit:*Circuit,max_qubits:u32,index:u64,shift:f64)->Result<*QuantumState,i32> {

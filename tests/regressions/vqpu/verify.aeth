@@ -1,0 +1,110 @@
+use result::Result;
+use quantum::*;
+use qisa::*;
+extern "C" { fn printf(fmt:*u8,...)->i32; }
+
+fn check(image:*QImage, expected:i32)->bool {
+    let mut pc:u32=0;
+    let actual:i32=qisa_verify(image,&mut pc as *u32);
+    if actual!=expected { printf("expected %d got %d at pc %u\n",expected,actual,pc); return false; }
+    return true;
+}
+fn rejected(start:*u8, len:u64, expected:i32)->bool {
+    let mut pc:u32=0;
+    match qisa_load(start,len,&mut pc as *u32) {
+        Result::Ok(copy)=>{qisa_free(copy);return false;},
+        Result::Err(code)=>code==expected,
+    }
+}
+fn exercise()->Result<i32,i32> {
+    let image:*QImage=qisa_new(2,2,10,1)?;
+    let code:*QWord=image.code;
+    image.angles[0]=1.25;
+    code[0]=qword(QA_ALLOC,0,0,0);
+    code[1]=qword(QA_INIT,0,0,0);
+    code[2]=qword(6,0,0,0);
+    code[3]=qword(QA_MZ,0,0,0);
+    code[4]=qword(QA_BRANCH,0,1,6);
+    code[5]=qword(2,0,0,0);
+    code[6]=qword(QA_RESET,0,0,0);
+    code[7]=qword(QA_FREE,0,0,0);
+    code[8]=qword(QA_YIELD,0,0,0);
+    code[9]=qword(QA_END,0,0,0);
+    image.locations[5]=QSource{line:14,column:9};
+    if !check(image,0) {return Result::Err(101);}
+    let mut bad:u32=99;
+    let mut data:[u8;512]=[0;512];
+    let start:*u8=&mut data[1] as *u8;
+    if qisa_encode(image,start,279,&mut bad as *u32)!=Q_LIMIT || data[1]!=0 {return Result::Err(102);}
+    if qisa_encode(image,start,511,&mut bad as *u32)!=0 || image.size!=280 {return Result::Err(103);}
+    if start[0]!=65 || start[1]!=81 || start[2]!=73 || start[3]!=49 || start[32]!=11 {return Result::Err(104);}
+    let copy:*QImage=qisa_load(start,280,&mut bad as *u32)?;
+    start[4]=2;
+    if !rejected(start,280,QA_FORMAT) || copy.header.version!=1 || copy.angles[0]!=1.25 ||
+       copy.locations[5].line!=14 || copy.locations[5].column!=9 {return Result::Err(105);}
+    qisa_free(copy);
+    start[4]=1;
+    if !rejected(start,279,QA_FORMAT) || !rejected(start,281,QA_FORMAT) || !rejected(start,31,QA_FORMAT) {return Result::Err(106);}
+    start[23]=255;
+    if !rejected(start,280,QA_FORMAT) {return Result::Err(107);}
+    start[23]=0; start[32]=254;
+    if !rejected(start,280,QA_OPERAND) {return Result::Err(108);}
+    start[32]=11; start[199]=127; start[198]=248;
+    if !rejected(start,280,QA_OPERAND) {return Result::Err(109);}
+    code[5]=qword(8,0,0,0);
+    if !check(image,QA_OPERAND) {return Result::Err(110);}
+    code[5]=qword(8,0,1,0);
+    if !check(image,QA_LIFETIME) {return Result::Err(111);}
+    code[5]=qword(QA_INIT,0,0,0);
+    if !check(image,QA_LIFETIME) {return Result::Err(112);}
+    code[5]=qword(QA_FREE,0,0,0);
+    if !check(image,QA_DIRTY) {return Result::Err(113);}
+    code[5]=qword(QA_ALLOC,1,0,0);
+    if !check(image,QA_LIFETIME) {return Result::Err(114);}
+    code[5]=qword(QA_SET,1,0,0);
+    code[6]=qword(QA_XOR,0,1,0);
+    if !check(image,QA_UNDEFINED) {return Result::Err(115);}
+    code[6]=qword(QA_RESET,0,0,0);
+    code[4]=qword(QA_BRANCH,0,1,10);
+    if !check(image,QA_OPERAND) {return Result::Err(116);}
+    code[4]=qword(QA_BRANCH,0,1,2);
+    if !check(image,0) {return Result::Err(117);}
+    code[8]=qword(1,0,0,0);
+    if !check(image,QA_LIFETIME) {return Result::Err(118);}
+    code[8]=qword(QA_JUMP,9,0,0);
+    code[9]=qword(QA_YIELD,0,0,0);
+    if !check(image,QA_FLOW) {return Result::Err(119);}
+    code[9]=qword(QA_END,1,0,0);
+    if !check(image,QA_OPERAND) {return Result::Err(120);}
+    code[9]=qword(QA_END,0,0,0);
+    code[8]=qword(QA_END,0,0,0);
+    if !check(image,QA_FLOW) {return Result::Err(121);}
+    qisa_free(image);
+
+    // First visit to the join sees |0>. The backward edge removes this proof.
+    let loop_image:*QImage=qisa_new(1,1,8,0)?;
+    let p:*QWord=loop_image.code;
+    p[0]=qword(QA_ALLOC,0,0,0); p[1]=qword(QA_INIT,0,0,0);
+    p[2]=qword(QA_WAIT,8,0,0); p[3]=qword(QA_BRANCH,0,0,6);
+    p[4]=qword(1,0,0,0); p[5]=qword(QA_JUMP,2,0,0);
+    p[6]=qword(QA_FREE,0,0,0); p[7]=qword(QA_END,0,0,0);
+    if !check(loop_image,QA_DIRTY) {return Result::Err(122);}
+    qisa_free(loop_image);
+
+    let circuit:*Circuit=quantum_new(2)?;
+    quantum_gate(circuit,Q_X,0,4294967295,0.0);
+    quantum_gate(circuit,Q_RZ,1,0,0.75);
+    quantum_gate(circuit,Q_CX,1,0,0.0);
+    let from_circuit:*QImage=qisa_circuit(circuit)?;
+    if !check(from_circuit,0) || from_circuit.code[4].b!=0 || from_circuit.angles[0]!=0.75 {return Result::Err(123);}
+    let state:*QuantumState=quantum_simulate(circuit,2)?;
+    let before:Complex64=state.amplitudes[3];
+    if before.re<0.9 || quantum_apply(state,QuantumGate{kind:8,target:1,control:1,angle:0.0})!=Q_INVALID ||
+       state.amplitudes[3].re!=before.re {return Result::Err(124);}
+    quantum_state_free(state); quantum_free(circuit); qisa_free(from_circuit);
+    printf("QISA v1 wire, flow, loop, lifetime and gate checks passed\n");
+    Result::Ok(0)
+}
+fn main()->i32 {
+    return match exercise(){Result::Ok(v)=>v,Result::Err(e)=>e};
+}

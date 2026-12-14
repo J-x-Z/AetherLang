@@ -1,0 +1,275 @@
+// Privileged FP64 register store for the Aether simulator. A lease represents
+// an entire joint pure state. Only the slot with axis 0 owns its release.
+// Ordinary QISA instructions never receive a lease, pointer or amplitude.
+use result::Result;
+use quantum::*;
+use qisa::{qmask,QA_LIFETIME,QA_DIRTY,QA_OPERAND};
+extern "C" {
+    fn calloc(n:u64,bytes:u64)->*void;
+    fn free(p:*void);
+    fn sqrt(x:f64)->f64;
+}
+
+pub const VQ_STALE:i32=16;
+pub const VQ_OWNER:i32=17;
+pub const VQ_JOINT:i32=18;
+pub const VQ_NUMERIC:i32=19;
+pub struct QAccount { pool:*QuantumPool, peak:u64 }
+pub struct QWire { block:*QuantumLease, axis:u32, generation:u32 }
+pub struct QBank {
+    account:*QAccount, owner:u64, epoch:u64, slots:[QWire;24],
+    limit:u32, live:u32, ready:u32, zero:u32
+}
+pub struct QHandle { owner:u64, epoch:u64, slot:u32, generation:u32 }
+
+pub fn qbank_new(account:*QAccount, owner:u64, epoch:u64, limit:u32)->Result<*QBank,i32> {
+    if limit>24 || account==0 as *QAccount || account.pool==0 as *QuantumPool || owner==0 || epoch==0 {
+        return Result::Err(Q_INVALID);
+    }
+    let bank:*QBank=calloc(1,size_of(QBank) as u64) as *QBank;
+    if bank==0 as *QBank { return Result::Err(Q_ALLOC); }
+    bank.account=account; bank.owner=owner; bank.epoch=epoch; bank.limit=limit;
+    Result::Ok(bank)
+}
+pub fn qbank_destroy(bank:*QBank) {
+    if bank==0 as *QBank { return; }
+    let mut i:u32=0;
+    while i<bank.limit {
+        if bank.slots[i].axis==0 { quantum_lease_free(bank.slots[i].block); }
+        i+=1;
+    }
+    free(bank as *void);
+}
+
+fn qr_lease(bank:*QBank, n:u32)->Result<*QuantumLease,i32> {
+    let lease:*QuantumLease=quantum_pool_state(bank.account.pool,n)?;
+    if bank.account.pool.used_bytes>bank.account.peak { bank.account.peak=bank.account.pool.used_bytes; }
+    Result::Ok(lease)
+}
+fn qr_ready(bank:*QBank, q:u32)->bool {
+    return bank!=0 as *QBank && q<bank.limit && (bank.ready & qmask(q))!=0;
+}
+pub fn qbank_allocate(bank:*QBank, q:u32)->i32 {
+    if bank==0 as *QBank || q>=bank.limit { return QA_OPERAND; }
+    if (bank.live & qmask(q))!=0 { return QA_LIFETIME; }
+    if bank.slots[q].generation==4294967295 { return Q_LIMIT; }
+    bank.slots[q].generation+=1;
+    bank.live=bank.live | qmask(q);
+    return 0;
+}
+pub fn qbank_initialize(bank:*QBank, q:u32)->i32 {
+    if bank==0 as *QBank || q>=bank.limit { return QA_OPERAND; }
+    if (bank.live & qmask(q))==0 || qr_ready(bank,q) { return QA_LIFETIME; }
+    let lease:*QuantumLease=match qr_lease(bank,1) {
+        Result::Ok(v)=>v, Result::Err(e)=>{return e;},
+    };
+    bank.slots[q].block=lease;
+    bank.slots[q].axis=0;
+    bank.ready=bank.ready | qmask(q);
+    bank.zero=bank.zero | qmask(q);
+    return 0;
+}
+pub fn qbank_release(bank:*QBank, q:u32)->i32 {
+    if !qr_ready(bank,q) { return QA_LIFETIME; }
+    if bank.slots[q].block.state.qubits!=1 { return VQ_JOINT; }
+    let bit:u32=qmask(q);
+    if (bank.zero & bit)==0 { return QA_DIRTY; }
+    quantum_lease_free(bank.slots[q].block);
+    bank.slots[q].block=0 as *QuantumLease;
+    bank.ready=bank.ready ^ bit;
+    bank.live=bank.live ^ bit;
+    bank.zero=bank.zero ^ bit;
+    return 0;
+}
+
+pub fn qbank_handle(bank:*QBank, q:u32)->Result<QHandle,i32> {
+    if !qr_ready(bank,q) { return Result::Err(QA_LIFETIME); }
+    Result::Ok(QHandle{owner:bank.owner,epoch:bank.epoch,slot:q,generation:bank.slots[q].generation})
+}
+pub fn qbank_authorize(bank:*QBank, caller:u64, key:QHandle)->i32 {
+    if bank==0 as *QBank || bank.owner!=caller || key.owner!=caller { return VQ_OWNER; }
+    if key.epoch!=bank.epoch || !qr_ready(bank,key.slot) ||
+       bank.slots[key.slot].generation!=key.generation { return VQ_STALE; }
+    return 0;
+}
+// A dependency block is conservative, not an entanglement test.
+pub fn qbank_members(bank:*QBank, q:u32)->u32 {
+    if !qr_ready(bank,q) { return 0; }
+    let block:*QuantumLease=bank.slots[q].block;
+    let mut members:u32=0;
+    let mut i:u32=0;
+    while i<bank.limit {
+        if bank.slots[i].block==block { members=members | qmask(i); }
+        i+=1;
+    }
+    return members;
+}
+pub fn qbank_transferable(bank:*QBank, caller:u64, mask:u32)->i32 {
+    if bank==0 as *QBank || bank.owner!=caller { return VQ_OWNER; }
+    if mask==0 || (mask & bank.ready)!=mask { return VQ_STALE; }
+    let mut i:u32=0;
+    while i<bank.limit {
+        if (mask & qmask(i))!=0 {
+            let whole:u32=qbank_members(bank,i);
+            if (mask & whole)!=whole { return VQ_JOINT; }
+        }
+        i+=1;
+    }
+    return 0;
+}
+
+// The old pair and new block coexist until tensor construction succeeds.
+// The left state supplies low axes. No operation permutes the public wire IDs.
+fn qr_merge(bank:*QBank, left:*QuantumLease, right:*QuantumLease)->i32 {
+    if left==right { return 0; }
+    let a:*QuantumState=left.state;
+    let b:*QuantumState=right.state;
+    let joined:*QuantumLease=match qr_lease(bank,a.qubits+b.qubits) {
+        Result::Ok(v)=>v,Result::Err(e)=>{return e;},
+    };
+    let mut j:u64=0;
+    while j<b.length {
+        let y:Complex64=b.amplitudes[j];
+        let mut i:u64=0;
+        while i<a.length {
+            let x:Complex64=a.amplitudes[i];
+            joined.state.amplitudes[i+j*a.length]=Complex64{re:x.re*y.re-x.im*y.im,im:x.re*y.im+x.im*y.re};
+            i+=1;
+        }
+        j+=1;
+    }
+    let mut q:u32=0;
+    while q<bank.limit {
+        if bank.slots[q].block==left { bank.slots[q].block=joined; }
+        else if bank.slots[q].block==right {
+            bank.slots[q].axis+=a.qubits; bank.slots[q].block=joined;
+        }
+        q+=1;
+    }
+    quantum_lease_free(left); quantum_lease_free(right);
+    return 0;
+}
+pub fn qbank_apply(bank:*QBank, logical:QuantumGate)->i32 {
+    if bank==0 as *QBank || !quantum_gate_valid(bank.limit,logical) { return QA_OPERAND; }
+    if !qr_ready(bank,logical.target) { return QA_LIFETIME; }
+    let mut physical:QuantumGate=logical;
+    let mut touched:u32=qmask(logical.target);
+    if logical.kind>=Q_CX {
+        if !qr_ready(bank,logical.control) { return QA_LIFETIME; }
+        let status:i32=qr_merge(bank,bank.slots[logical.target].block,bank.slots[logical.control].block);
+        if status!=0 { return status; }
+        physical.control=bank.slots[logical.control].axis;
+        touched=touched | qmask(logical.control);
+    }
+    physical.target=bank.slots[logical.target].axis;
+    let applied:i32=quantum_apply(bank.slots[logical.target].block.state,physical);
+    if applied!=0 { return applied; }
+    bank.zero=bank.zero ^ (bank.zero & touched);
+    return 0;
+}
+
+fn qr_basis(state:*QuantumState, bit:u32) {
+    state.amplitudes[0]=Complex64{re:0.0,im:0.0};
+    state.amplitudes[1]=Complex64{re:0.0,im:0.0};
+    state.amplitudes[bit].re=1.0;
+}
+// Project onto a computational basis vector, then remove exactly that axis.
+// On allocation failure the input block, handles and output bit are untouched.
+pub fn qbank_measure(bank:*QBank, q:u32, uniform:f64, reset:bool, out:*u32)->i32 {
+    if !qr_ready(bank,q) { return QA_LIFETIME; }
+    if !(uniform>=0.0 && uniform<1.0) || out==0 as *u32 { return QA_OPERAND; }
+    let slot:QWire=bank.slots[q];
+    let state:*QuantumState=slot.block.state;
+    let bit:u64=(1 as u64)<<(slot.axis as u64);
+    let mut p0:f64=0.0;
+    let mut p1:f64=0.0;
+    let mut i:u64=0;
+    while i<state.length {
+        let value:Complex64=state.amplitudes[i];
+        let mass:f64=value.re*value.re+value.im*value.im;
+        if (i & bit)==0 { p0+=mass; } else { p1+=mass; }
+        i+=1;
+    }
+    let total:f64=p0+p1;
+    if !(total>0.999999 && total<1.000001) { return VQ_NUMERIC; }
+    let mut result:u32=0;
+    let mut mass:f64=p0;
+    if p0==0.0 || (p1>0.0 && uniform*total>=p0) { result=1; mass=p1; }
+    if !(mass>0.0) { return VQ_NUMERIC; }
+    let mut basis:u32=result;
+    if reset { basis=0; }
+    if state.qubits==1 { qr_basis(state,basis); }
+    else {
+        let rest:*QuantumLease=match qr_lease(bank,state.qubits-1) {
+            Result::Ok(v)=>v,Result::Err(e)=>{return e;},
+        };
+        let split:*QuantumLease=match qr_lease(bank,1) {
+            Result::Ok(v)=>v,Result::Err(e)=>{quantum_lease_free(rest);return e;},
+        };
+        let scale:f64=sqrt(mass);
+        let select:u64=(result as u64)*bit;
+        let mut k:u64=0;
+        i=0;
+        while i<state.length {
+            if (i & bit)==select {
+                let value:Complex64=state.amplitudes[i];
+                rest.state.amplitudes[k]=Complex64{re:value.re/scale,im:value.im/scale};
+                k+=1;
+            }
+            i+=1;
+        }
+        qr_basis(split.state,basis);
+        let mut wire:u32=0;
+        while wire<bank.limit {
+            if bank.slots[wire].block==slot.block {
+                if wire==q { bank.slots[wire].block=split; bank.slots[wire].axis=0; }
+                else {
+                    bank.slots[wire].block=rest;
+                    if bank.slots[wire].axis>slot.axis { bank.slots[wire].axis-=1; }
+                }
+            }
+            wire+=1;
+        }
+        quantum_lease_free(slot.block);
+    }
+    bank.zero=bank.zero ^ (bank.zero & qmask(q));
+    if reset { bank.zero=bank.zero | qmask(q); }
+    *out=result;
+    return 0;
+}
+
+pub fn qbank_expect(bank:*QBank, q:u32, axis:i32)->Result<f64,i32> {
+    if !qr_ready(bank,q) { return Result::Err(QA_LIFETIME); }
+    let slot:QWire=bank.slots[q];
+    quantum_expect(slot.block.state,slot.axis,axis)
+}
+
+// A privileged in-memory checkpoint is charged to the same account. The
+// snapshot owns exactly one new lease per block, even with permuted axes.
+pub fn qbank_checkpoint(bank:*QBank)->Result<*QBank,i32> {
+    if bank==0 as *QBank { return Result::Err(Q_INVALID); }
+    let copy:*QBank=qbank_new(bank.account,bank.owner,bank.epoch,bank.limit)?;
+    copy.live=bank.live; copy.ready=bank.ready; copy.zero=bank.zero;
+    let mut q:u32=0;
+    while q<bank.limit {
+        let slot:QWire=bank.slots[q];
+        copy.slots[q].generation=slot.generation;
+        if slot.axis==0 && slot.block!=0 as *QuantumLease {
+            let state:*QuantumState=slot.block.state;
+            let next:*QuantumLease=match qr_lease(bank,state.qubits) {
+                Result::Ok(v)=>v,Result::Err(e)=>{qbank_destroy(copy);return Result::Err(e);},
+            };
+            let mut i:u64=0;
+            while i<state.length { next.state.amplitudes[i]=state.amplitudes[i]; i+=1; }
+            let mut j:u32=0;
+            while j<bank.limit {
+                if bank.slots[j].block==slot.block {
+                    copy.slots[j].block=next; copy.slots[j].axis=bank.slots[j].axis;
+                }
+                j+=1;
+            }
+        }
+        q+=1;
+    }
+    Result::Ok(copy)
+}

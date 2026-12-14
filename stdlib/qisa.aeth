@@ -1,0 +1,302 @@
+// Aether QISA v1. PCs count complete instructions. Images contain no pointers.
+// Layout on little-endian hosts: header, words, binary64 constants, source map.
+use result::Result;
+use quantum::{Circuit,QuantumGate,quantum_validate,quantum_rotation,quantum_angle_valid,Q_ALLOC,Q_LIMIT};
+extern "C" {
+    fn calloc(n:u64, bytes:u64)->*void;
+    fn memcpy(dest:*void, source:*void, bytes:usize)->*void;
+    fn free(ptr:*void);
+}
+
+pub const QISA_VERSION:u32 = 1;
+pub const QISA_MAGIC:u32 = 0x31495141;
+pub const QISA_MAX_WORDS:u32 = 65536;
+// Opcodes 1..10 are the stable QuantumGate kinds. a is target, b is
+// control/other, c indexes radians for RX..RZ. Unused operands MUST be 0.
+pub const QA_ALLOC:u32 = 11;
+pub const QA_INIT:u32 = 12;
+pub const QA_MZ:u32 = 13;       // a wire -> b bit
+pub const QA_BRANCH:u32 = 14;   // if bit[a] == b then PC = c
+pub const QA_JUMP:u32 = 15;     // PC = a
+pub const QA_RESET:u32 = 16;
+pub const QA_FREE:u32 = 17;
+pub const QA_YIELD:u32 = 18;
+pub const QA_WAIT:u32 = 19;     // consume one authenticated event a -> bit b
+pub const QA_END:u32 = 20;
+pub const QA_SET:u32 = 21;      // bit[a] = b
+pub const QA_XOR:u32 = 22;      // bit[a] ^= bit[b]
+
+pub const QA_FORMAT:i32 = 10;
+pub const QA_OPERAND:i32 = 11;
+pub const QA_LIFETIME:i32 = 12;
+pub const QA_UNDEFINED:i32 = 13;
+pub const QA_DIRTY:i32 = 14;
+pub const QA_FLOW:i32 = 15;
+
+pub struct QWord { op:u32, a:u32, b:u32, c:u32 }
+pub struct QSource { line:u32, column:u32 }
+pub struct QHeader {
+    magic:u32, version:u32, bytes:u32, qubits:u32,
+    bits:u32, count:u32, constants:u32, flags:u32
+}
+pub struct QImage { header:*QHeader, code:*QWord, angles:*f64, locations:*QSource, size:u32 }
+
+pub fn qword(op:u32, a:u32, b:u32, c:u32)->QWord {
+    QWord { op:op, a:a, b:b, c:c }
+}
+pub fn qmask(bit:u32)->u32 { (1 as u32) << bit }
+
+fn qa_layout(qubits:u32, bits:u32, count:u32, constants:u32)->u32 {
+    let one:u32 = 1;
+    if *((&one as *u32) as *u8) != 1 || size_of(QHeader)!=32 || size_of(QWord)!=16 || size_of(QSource)!=8 { return 0; }
+    if qubits>24 || bits>32 || count==0 || count>QISA_MAX_WORDS || constants>QISA_MAX_WORDS { return 0; }
+    return 32 + count*24 + constants*8;
+}
+
+pub fn qisa_new(qubits:u32, bits:u32, count:u32, constants:u32)->Result<*QImage,i32> {
+    let size:u32 = qa_layout(qubits,bits,count,constants);
+    if size==0 { return Result::Err(QA_FORMAT); }
+    let image:*QImage = calloc(1,size_of(QImage) as u64 + size as u64) as *QImage;
+    if image==0 as *QImage { return Result::Err(Q_ALLOC); }
+    let start:*u8 = (image + 1) as *u8;
+    image.header = start as *QHeader;
+    *image.header = QHeader { magic:QISA_MAGIC, version:QISA_VERSION, bytes:size, qubits:qubits,
+                              bits:bits, count:count, constants:constants, flags:0 };
+    image.size = size;
+    image.code = (start + 32) as *QWord;
+    image.angles = (image.code + (count as u64)) as *f64;
+    image.locations = (image.angles + (constants as u64)) as *QSource;
+    Result::Ok(image)
+}
+
+pub fn qisa_free(image:*QImage) { free(image as *void); }
+
+fn qa_header(h:*QHeader, size:u64)->bool {
+    if h==0 as *QHeader || h.magic!=QISA_MAGIC || h.version!=QISA_VERSION || h.flags!=0 { return false; }
+    return size>0 && (h.bytes as u64)==size && h.bytes==qa_layout(h.qubits,h.bits,h.count,h.constants);
+}
+
+fn qa_shape(h:*QHeader, w:QWord)->bool {
+    if w.op>=1 && w.op<=10 {
+        if w.a>=h.qubits { return false; }
+        if w.op>=8 { return w.b<h.qubits && w.a!=w.b && w.c==0; }
+        if w.b!=0 { return false; }
+        if w.op>=5 { return w.c<h.constants; }
+        return w.c==0;
+    }
+    if w.op==QA_ALLOC || w.op==QA_INIT || w.op==QA_RESET || w.op==QA_FREE {
+        return w.a<h.qubits && w.b==0 && w.c==0;
+    }
+    if w.op==QA_MZ { return w.a<h.qubits && w.b<h.bits && w.c==0; }
+    if w.op==QA_BRANCH { return w.a<h.bits && w.b<2 && w.c<h.count; }
+    if w.op==QA_JUMP { return w.a<h.count && w.b==0 && w.c==0; }
+    if w.op==QA_WAIT { return w.a>0 && w.b<h.bits && w.c==0; }
+    if w.op==QA_SET { return w.a<h.bits && w.b<2 && w.c==0; }
+    if w.op==QA_XOR { return w.a<h.bits && w.b<h.bits && w.c==0; }
+    return (w.op==QA_YIELD || w.op==QA_END) && w.a==0 && w.b==0 && w.c==0;
+}
+
+// Forward must-analysis. Joins require the same allocated and initialized
+// wires. A zero proof or classical definition is valid on *every* entry path.
+struct QAFlow { live:u32, ready:u32, zero:u32, defined:u32, seen:bool, queued:bool }
+struct QAWork { states:*QAFlow, todo:*u32, used:u32 }
+fn qa_merge(work:*QAWork, pc:u32, incoming:QAFlow)->i32 {
+    let state:*QAFlow = work.states + (pc as u64);
+    if state.seen {
+        if state.live!=incoming.live || state.ready!=incoming.ready { return QA_LIFETIME; }
+        let zero:u32 = state.zero & incoming.zero;
+        let defined:u32 = state.defined & incoming.defined;
+        if zero==state.zero && defined==state.defined { return 0; }
+        state.zero=zero;
+        state.defined=defined;
+    } else {
+        state.live=incoming.live; state.ready=incoming.ready;
+        state.zero=incoming.zero; state.defined=incoming.defined;
+        state.seen=true;
+    }
+    if !state.queued {
+        work.todo[work.used]=pc; work.used+=1; state.queued=true;
+    }
+    return 0;
+}
+
+fn qa_step(state:*QAFlow, w:QWord)->i32 {
+    if w.op==QA_END {
+        if state.live!=0 { return QA_LIFETIME; }
+        return 0;
+    }
+    if w.op==QA_YIELD || w.op==QA_JUMP { return 0; }
+    if w.op==QA_WAIT { state.defined=state.defined | qmask(w.b); return 0; }
+    let bit:u32 = qmask(w.a);
+    if w.op==QA_SET { state.defined=state.defined | bit; return 0; }
+    if w.op==QA_BRANCH || w.op==QA_XOR {
+        if (state.defined & bit)==0 { return QA_UNDEFINED; }
+        if w.op==QA_XOR && (state.defined & qmask(w.b))==0 { return QA_UNDEFINED; }
+        return 0;
+    }
+    if w.op==QA_ALLOC {
+        if (state.live & bit)!=0 { return QA_LIFETIME; }
+        state.live=state.live | bit;
+        return 0;
+    }
+    if w.op==QA_INIT {
+        if (state.live & bit)==0 || (state.ready & bit)!=0 { return QA_LIFETIME; }
+        state.ready=state.ready | bit;
+        state.zero=state.zero | bit;
+        return 0;
+    }
+    if (state.ready & bit)==0 { return QA_LIFETIME; }
+    if w.op==QA_RESET { state.zero=state.zero | bit; return 0; }
+    if w.op==QA_FREE {
+        if (state.zero & bit)==0 { return QA_DIRTY; }
+        state.zero=state.zero ^ bit;
+        state.ready=state.ready ^ bit;
+        state.live=state.live ^ bit;
+        return 0;
+    }
+    if w.op==QA_MZ { state.defined=state.defined | qmask(w.b); }
+    let mut touched:u32 = bit;
+    if w.op>=8 && w.op<=10 {
+        if (state.ready & qmask(w.b))==0 { return QA_LIFETIME; }
+        touched=touched | qmask(w.b);
+    }
+    state.zero=state.zero ^ (state.zero & touched);
+    return 0;
+}
+
+fn qa_graph(image:*QImage, work:*QAWork, bad:*u32)->i32 {
+    let start:QAFlow = QAFlow {live:0,ready:0,zero:0,defined:0,seen:false,queued:false};
+    qa_merge(work,0,start);
+    let mut ended:bool=false;
+    while work.used>0 {
+        work.used-=1;
+        let pc:u32=work.todo[work.used];
+        *bad=pc;
+        work.states[pc].queued=false;
+        let mut next:QAFlow=work.states[pc];
+        let w:QWord=image.code[pc];
+        let status:i32=qa_step(&mut next as *QAFlow,w);
+        if status!=0 { return status; }
+        if w.op==QA_END { ended=true; }
+        else if w.op==QA_JUMP {
+            let jump:i32=qa_merge(work,w.a,next);
+            if jump!=0 { return jump; }
+        } else {
+            if pc+1>=image.header.count { return QA_FLOW; }
+            let fall:i32=qa_merge(work,pc+1,next);
+            if fall!=0 { return fall; }
+            if w.op==QA_BRANCH {
+                let branch:i32=qa_merge(work,w.c,next);
+                if branch!=0 { return branch; }
+            }
+        }
+    }
+    if !ended { return QA_FLOW; }
+    let mut pc:u32=0;
+    while pc<image.header.count {
+        if !work.states[pc].seen { *bad=pc; return QA_FLOW; }
+        pc+=1;
+    }
+    return 0;
+}
+
+pub fn qisa_verify(image:*QImage, bad:*u32)->i32 {
+    if bad==0 as *u32 { return QA_FORMAT; }
+    *bad=0;
+    if image==0 as *QImage || !qa_header(image.header,image.size as u64) { return QA_FORMAT; }
+    let h:*QHeader=image.header;
+    if image.code!=((h+1) as *QWord) || image.angles!=((image.code+(h.count as u64)) as *f64) ||
+       image.locations!=((image.angles+(h.constants as u64)) as *QSource) { return QA_FORMAT; }
+    let mut i:u32=0;
+    while i<h.constants {
+        if !quantum_angle_valid(image.angles[i]) { return QA_OPERAND; }
+        i+=1;
+    }
+    let mut pc:u32=0;
+    while pc<h.count {
+        if !qa_shape(h,image.code[pc]) { *bad=pc; return QA_OPERAND; }
+        pc+=1;
+    }
+    let states:*QAFlow=calloc(h.count as u64,size_of(QAFlow) as u64) as *QAFlow;
+    let todo:*u32=calloc(h.count as u64,4) as *u32;
+    if states==0 as *QAFlow || todo==0 as *u32 {
+        free(states as *void); free(todo as *void); return Q_ALLOC;
+    }
+    let mut work:QAWork=QAWork{states:states,todo:todo,used:0};
+    let result:i32=qa_graph(image,&mut work as *QAWork,bad);
+    free(states as *void); free(todo as *void);
+    return result;
+}
+
+// Copy to caller-owned disjoint storage only after authorization to execute.
+pub fn qisa_encode(image:*QImage, dest:*u8, capacity:u64, bad:*u32)->i32 {
+    if dest==0 as *u8 || image==0 as *QImage { return QA_FORMAT; }
+    if capacity<(image.size as u64) { return Q_LIMIT; }
+    let status:i32=qisa_verify(image,bad);
+    if status!=0 { return status; }
+    memcpy(dest as *void,image.header as *void,image.size as usize);
+    return 0;
+}
+
+// Read the header into aligned storage. No allocation depends on an unchecked
+// count. The returned immutable copy does not alias the input bytes.
+pub fn qisa_load(data:*u8, bytes:u64, bad:*u32)->Result<*QImage,i32> {
+    if data==0 as *u8 || bytes<32 || bad==0 as *u32 { return Result::Err(QA_FORMAT); }
+    *bad=0;
+    let mut h:QHeader=QHeader{magic:0,version:0,bytes:0,qubits:0,bits:0,count:0,constants:0,flags:0};
+    memcpy((&mut h as *QHeader) as *void,data as *void,32);
+    if !qa_header(&h as *QHeader,bytes) { return Result::Err(QA_FORMAT); }
+    let image:*QImage=qisa_new(h.qubits,h.bits,h.count,h.constants)?;
+    memcpy(image.header as *void,data as *void,bytes as usize);
+    let status:i32=qisa_verify(image,bad);
+    if status!=0 { qisa_free(image); return Result::Err(status); }
+    Result::Ok(image)
+}
+
+pub fn qisa_gate(image:*QImage, w:QWord)->QuantumGate {
+    let mut angle:f64=0.0;
+    if w.op>=5 && w.op<=7 { angle=image.angles[w.c]; }
+    QuantumGate {kind:w.op as i32,target:w.a,control:w.b,angle:angle}
+}
+
+// Lower a bound Circuit or template. At YIELD all logical wires are live.
+// Continuing performs terminal readout in wire order and explicit cleanup.
+pub fn qisa_circuit(circuit:*Circuit)->Result<*QImage,i32> {
+    if !quantum_validate(circuit) || circuit.qubits>24 { return Result::Err(QA_OPERAND); }
+    let n:u32=circuit.qubits;
+    if circuit.gates.len>((QISA_MAX_WORDS-5*n-2) as u64) { return Result::Err(Q_LIMIT); }
+    let count:u32=circuit.gates.len as u32;
+    let mut constants:u32=0;
+    let mut i:u32=0;
+    while i<count {
+        if quantum_rotation(circuit.gates.data[i].kind) { constants+=1; }
+        i+=1;
+    }
+    let image:*QImage=qisa_new(n,n,count+5*n+2,constants)?;
+    let mut q:u32=0;
+    while q<n {
+        image.code[2*q]=qword(QA_ALLOC,q,0,0);
+        image.code[2*q+1]=qword(QA_INIT,q,0,0);
+        q+=1;
+    }
+    let mut slot:u32=0;
+    let mut pc:u32=2*n;
+    i=0;
+    while i<count {
+        let g:QuantumGate=circuit.gates.data[i];
+        let mut w:QWord=qword(g.kind as u32,g.target,0,0);
+        if quantum_rotation(g.kind) { image.angles[slot]=g.angle; w.c=slot; slot+=1; }
+        if g.kind>=8 { w.b=g.control; }
+        image.code[pc]=w; pc+=1; i+=1;
+    }
+    image.code[pc]=qword(QA_YIELD,0,0,0); pc+=1;
+    q=0;
+    while q<n {
+        image.code[pc]=qword(QA_MZ,q,q,0);
+        image.code[pc+1]=qword(QA_RESET,q,0,0);
+        image.code[pc+2]=qword(QA_FREE,q,0,0);
+        pc+=3; q+=1;
+    }
+    image.code[pc]=qword(QA_END,0,0,0);
+    Result::Ok(image)
+}
