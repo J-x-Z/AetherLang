@@ -1,0 +1,119 @@
+// These acceptance sizes count tableau wires, sparse support and MPS
+// bonds. None of the three tests exports a dense state.
+use result::Result;
+use quantum::*;
+use quantum_tableau::*;
+use quantum_mps::*;
+use quantum_sparse::*;
+use vqpu::{vq_random,vq_uniform};
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn cos(x:f64)->f64;
+    fn sin(x:f64)->f64;
+    fn fabs(x:f64)->f64;
+}
+fn gate(k:i32,a:u32,b:u32,r:f64)->QuantumGate {
+    QuantumGate{kind:k,target:a,control:b,angle:r}
+}
+fn tableau(pool:*QuantumPool,n:u32)->Result<i32,i32> {
+    let t:*QTableau=qt_new(pool,n)?;
+    if qt_apply(t,gate(Q_H,0,0,0.0))!=0 {return Result::Err(50);}
+    let mut j:u32=1;
+    while j<n {
+        if qt_apply(t,gate(Q_CX,j,j-1,0.0))!=0 {return Result::Err(51);}
+        j+=1;
+    }
+    let mut trial:u32=0;
+    while trial<4 {
+        let copy:*QTableau=qt_copy(t)?;
+        if trial==3 && qt_apply(copy,gate(Q_Z,n-1,0,0.0))!=0 {return Result::Err(52);}
+        j=0;
+        if trial>=2 {
+            while j<n {
+                if qt_apply(copy,gate(Q_H,j,0,0.0))!=0 {return Result::Err(53);}
+                j+=1;
+            }
+        }
+        let mut parity:u32=0;
+        j=0;
+        while j<n {
+            let u:f64=if trial==0 {0.25} else if trial==1 {0.75} else {vq_uniform(vq_random(737,j))};
+            let mut b:u32=0;
+            if qt_measure(copy,n-j-1,u,true,&mut b as *u32)!=0 || (trial<2 && b!=trial) {
+                return Result::Err(54);
+            }
+            parity=parity^b;j+=1;
+        }
+        if trial>=2 && parity!=trial-2 {return Result::Err(55);}
+        qt_free(copy);trial+=1;
+    }
+    printf("tableau q=%u bytes=%llu peak=%llu z_mismatch=0 x_plus=0 x_minus=1\n",n,t.storage.bytes,pool.peak_bytes);
+    qt_free(t);Result::Ok(0)
+}
+fn sparse(pool:*QuantumPool)->Result<i32,i32> {
+    let s:*QSparse=qs_new(pool,62,4096)?;
+    let mut i:u32=0;
+    while i<12 {
+        if qs_apply(s,gate(Q_H,i,0,0.0))!=0 || qs_apply(s,gate(Q_CX,i+50,i,0.0))!=0 {return Result::Err(56);}
+        i+=1;
+    }
+    if qs_apply(s,gate(Q_RZ,61,0,0.123))!=0 || qs_apply(s,gate(Q_H,17,0,0.0))!=Q_LIMIT ||
+       s.len!=4096 {return Result::Err(57);}
+    let mut norm:f64=0.0;let mut worst:f64=0.0;
+    i=0;
+    while i<s.len {
+        let key:u64=(i as u64)|((i as u64)<<50);
+        let sign:f64=if i>=2048 {1.0} else { -1.0 };
+        if s.items[i].key!=key {return Result::Err(58);}
+        let z:Complex64=s.items[i].value;
+        norm+=q_abs2(z);
+        let err:f64=fabs(z.re-cos(0.0615)/64.0)+fabs(z.im-sign*sin(0.0615)/64.0);
+        if err>worst {worst=err;}
+        i+=1;
+    }
+    let mut one:u32=0;
+    if !(fabs(norm-1.0)<1.0e-12 && worst<1.0e-14) ||
+       qs_measure(s,61,0.85,false,&mut one as *u32)!=0 || one!=1 || s.len!=2048 ||
+       fabs(qs_expect(s,11,0)?+1.0)>1.0e-11 {return Result::Err(59);}
+    printf("sparse q=62 support=4096 bytes=%llu max_l1=%.12g norm=%.12g rollback=1\n",
+           s.storage.bytes,worst,fabs(norm-1.0));
+    qs_free(s);Result::Ok(0)
+}
+fn mps(pool:*QuantumPool,approx:bool)->Result<i32,i32> {
+    let cap:u32=if approx {1} else {2};
+    let a:*QMps=qm_new(pool,256,cap,approx)?;
+    if qm_apply(a,gate(Q_RY,0,0,1.0471975511965976))!=0 {return Result::Err(60);}
+    let mut i:u32=1;
+    while i<256 {
+        if qm_apply(a,gate(Q_CX,i,i-1,0.0))!=0 {return Result::Err(61);}
+        i+=1;
+    }
+    let z:f64=qm_expect(a,255,0)?;
+    let target:f64=if approx {1.0} else {0.5};
+    let loss:f64=if approx {0.25} else {0.0};
+    if !(fabs(z-target)<1.0e-11 && fabs(a.sum_loss-loss)<1.0e-11) || a.peak_bond!=cap ||
+       (approx && a.truncations!=1) || (!approx && a.truncations!=0) {return Result::Err(62);}
+    let mut b:u32=0;
+    if qm_measure(a,0,0.875,true,&mut b as *u32)!=0 || b!=cap-1 ||
+       fabs(qm_expect(a,255,0)?-(1.0-2.0*(b as f64)))>1.0e-11 {return Result::Err(63);}
+    printf("mps q=256 bytes=%llu bond=%u truncated=%u loss=%.12g z_bias=%.12g z_error=%.12g\n",
+           a.storage.bytes,cap,a.truncations,a.sum_loss,fabs(z-0.5),fabs(z-target));
+    qm_free(a);Result::Ok(0)
+}
+fn exercise(pool:*QuantumPool)->Result<i32,i32> {
+    tableau(pool,1024)?;
+    tableau(pool,2048)?;
+    sparse(pool)?;
+    mps(pool,false)?;
+    mps(pool,true)?;
+    if pool.used_bytes!=0 || pool.live_states!=0 {return Result::Err(64);}
+    Result::Ok(0)
+}
+fn main()->i32 {
+    let p:*QuantumPool=match quantum_engine_pool(8388608,2048,4) {
+        Result::Ok(v)=>v,Result::Err(e)=>{return e;},
+    };
+    let status:i32=match exercise(p){Result::Ok(v)=>v,Result::Err(e)=>{printf("error=%d\n",e);e},};
+    quantum_pool_close(p);
+    return status;
+}

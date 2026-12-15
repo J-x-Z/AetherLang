@@ -1,0 +1,147 @@
+// FP64 scale oracle. This does not call the device's matrix constructor,
+// q_apply, quantum_simulate or the device pair-index code.
+use quantum::*;
+use qisa::qmask;
+use result::Result;
+extern "C" {
+    fn sin(x:f64)->f64;
+    fn cos(x:f64)->f64;
+    fn sqrt(x:f64)->f64;
+    fn calloc(n:u64,bytes:u64)->*void;
+    fn free(p:*void);
+}
+pub struct GridOracle {n:u32,split:u32,full:*Complex64,low:*Complex64,high:*Complex64}
+fn angle(q:u32)->f64 {0.98+0.08*(((7*q+3)%11) as f64)}
+fn add(c:*Circuit,k:i32,a:u32,b:u32,r:f64)->Result<i32,i32> {
+    let status:i32=quantum_gate(c,k,a,b,r);
+    if status!=0 {return Result::Err(status);}
+    Result::Ok(0)
+}
+// Every basis state is occupied with a nonuniform magnitude and phase.
+// The highest and lowest bit supply both targets and controls.
+pub fn grid_circuit(n:u32)->Result<*Circuit,i32> {
+    let c:*Circuit=quantum_new(n)?;
+    let mut i:u32=0;
+    while i<n {add(c,Q_RY,i,0,angle(i))?;i+=1;}
+    add(c,Q_RZ,n-1,0,0.417)?;
+    add(c,Q_RZ,0,0,-0.813)?;
+    if n>=2 {
+        add(c,Q_CX,n-1,0,0.0)?;
+        add(c,Q_CZ,n/2-1,n-1,0.0)?;
+        add(c,Q_SWAP,0,n-1,0.0)?;
+    }
+    if n>=3 {add(c,Q_CX,1,n-1,0.0)?;}
+    add(c,Q_X,n/2,0,0.0)?;
+    Result::Ok(c)
+}
+pub fn grid_layer(n:u32,start:u32,end:u32)->Result<*Circuit,i32> {
+    if n<3 || start>=end || end>4096 {return Result::Err(Q_INVALID);}
+    let c:*Circuit=quantum_new(n)?;
+    let mut i:u32=start;
+    while i<end {
+        let k:[i32;11]=[Q_RX,Q_RY,Q_CX,Q_RZ,Q_CZ,Q_H,Q_RX,Q_SWAP,Q_RY,Q_Y,Q_RZ];
+        let a:u32=if i%4==0 {n-1} else {(i*13+7)%n};
+        let b:u32=if a==n-1 {0} else {n-1};
+        let r:f64=0.001*(((i*193+83)%6371) as f64)-3.1;
+        add(c,k[i%11],a,b,r)?;i+=1;
+    }
+    Result::Ok(c)
+}
+fn evolve(f:*GridOracle,g:QuantumGate) {
+    let v:*Complex64=f.full;
+    let length:u32=qmask(f.n);
+    let hop:u32=qmask(g.target);
+    let ctrl:u32=if g.kind>=8 {qmask(g.control)} else {0};
+    let c:f64=cos(g.angle*0.5);
+    let s:f64=sin(g.angle*0.5);
+    let h:f64=1.0/sqrt(2.0);
+    let mut base:u32=0;
+    while base<length {
+        let mut i:u32=base;
+        while i<base+hop {
+            if (i & ctrl)==ctrl {
+                let mut j:u32=i+hop;
+                if g.kind==Q_SWAP {j-=ctrl;}
+                let a:Complex64=v[i];
+                let b:Complex64=v[j];
+                if g.kind==Q_RY {
+                    v[i]=q_complex(c*a.re-s*b.re,c*a.im-s*b.im);
+                    v[j]=q_complex(s*a.re+c*b.re,s*a.im+c*b.im);
+                } else if g.kind==Q_RX {
+                    v[i]=q_complex(c*a.re+s*b.im,c*a.im-s*b.re);
+                    v[j]=q_complex(s*a.im+c*b.re,c*b.im-s*a.re);
+                } else if g.kind==Q_RZ {
+                    v[i]=q_complex(c*a.re+s*a.im,c*a.im-s*a.re);
+                    v[j]=q_complex(c*b.re-s*b.im,c*b.im+s*b.re);
+                } else if g.kind==Q_H {
+                    v[i]=q_complex(h*(a.re+b.re),h*(a.im+b.im));
+                    v[j]=q_complex(h*(a.re-b.re),h*(a.im-b.im));
+                } else if g.kind==Q_Y {
+                    v[i]=q_complex(b.im,-b.re);v[j]=q_complex(-a.im,a.re);
+                } else if g.kind==Q_CZ || g.kind==Q_Z {
+                    v[j]=q_complex(-b.re,-b.im);
+                } else {v[i]=b;v[j]=a;}
+            }
+            i+=1;
+        }
+        base+=2*hop;
+    }
+}
+pub fn grid_advance(f:*GridOracle,c:*Circuit) {
+    let mut i:u64=0;
+    while i<c.gates.len {evolve(f,c.gates.data[i]);i+=1;}
+}
+// A separate analytic stress oracle. Build two product tables and invert
+// the final permutation at each index, avoiding an O(2^n) reference copy.
+fn product(v:*Complex64,offset:u32,len:u32,n:u32) {
+    v[0]=q_complex(1.0,0.0);
+    let mut i:u32=0;
+    while i<len {
+        let q:u32=i+offset;
+        let theta:f64=angle(q)*0.5;
+        let phase:f64=if q==0 { -0.4065 } else if q==n-1 {0.2085} else {0.0};
+        let a:Complex64=q_complex(cos(theta)*cos(phase),-cos(theta)*sin(phase));
+        let b:Complex64=q_complex(sin(theta)*cos(phase),sin(theta)*sin(phase));
+        let mut j:u32=0;
+        while j<qmask(i) {
+            let u:Complex64=v[j];
+            v[j]=q_mul(u,a);v[j+qmask(i)]=q_mul(u,b);j+=1;
+        }
+        i+=1;
+    }
+}
+pub fn grid_release(f:*GridOracle) {
+    free(f.full as *void);free(f.low as *void);free(f.high as *void);free(f as *void);
+}
+pub fn grid_oracle(c:*Circuit,stream:bool)->Result<*GridOracle,i32> {
+    let n:u32=c.qubits;
+    if n==0 || n>30 || (stream && n<3) || (!stream && n>22) {return Result::Err(Q_LIMIT);}
+    let f:*GridOracle=calloc(1,size_of(GridOracle) as u64) as *GridOracle;
+    if f==0 as *GridOracle {return Result::Err(Q_ALLOC);}
+    f.n=n;f.split=n/2;
+    if stream {
+        f.low=calloc(qmask(f.split) as u64,16) as *Complex64;
+        f.high=calloc(qmask(n-f.split) as u64,16) as *Complex64;
+        if f.low==0 as *Complex64 || f.high==0 as *Complex64 {grid_release(f);return Result::Err(Q_ALLOC);}
+        product(f.low,0,f.split,n);product(f.high,f.split,n-f.split,n);
+    } else {
+        f.full=calloc(qmask(n) as u64,16) as *Complex64;
+        if f.full==0 as *Complex64 {grid_release(f);return Result::Err(Q_ALLOC);}
+        f.full[0].re=1.0;
+        grid_advance(f,c);
+    }
+    Result::Ok(f)
+}
+pub fn grid_value(f:*GridOracle,index:u32)->Complex64 {
+    if f.full!=0 as *Complex64 {return f.full[index];}
+    let n:u32=f.n;
+    let high:u32=qmask(n-1);
+    let mut k:u32=index^qmask(n/2);
+    if (k&high)!=0 {k=k^2;}
+    if (k&1)!=k>>(n-1) {k=k^(high|1);}
+    let minus:bool=(k&high)!=0 && (k&qmask(n/2-1))!=0;
+    if (k&1)!=0 {k=k^high;}
+    let v:Complex64=q_mul(f.low[k&(qmask(f.split)-1)],f.high[k>>f.split]);
+    if minus {return q_complex(-v.re,-v.im);}
+    return v;
+}

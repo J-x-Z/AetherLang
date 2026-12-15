@@ -33,7 +33,7 @@ class Tools:
         self.device = args.device
         self.records = []
         self.loader = self.out / "loader.o"
-        self.link = ["--link-object", self.loader] + ([] if sys.platform == "darwin" else ["-l", "dl"])
+        self.link = ["--link-object", self.loader] + ([] if sys.platform in ("darwin","win32") else ["-l", "dl"])
         self.run([self.cc, "-std=c11", "-O2", "-c", self.sysroot / "runtime/compute/loader.c", "-o", self.loader])
         if args.devicec:
             self.devicec = args.devicec.resolve()
@@ -49,7 +49,7 @@ class Tools:
                           self.sysroot / "runtime/metal/bridge.m", "-framework", "Foundation", "-framework",
                           "Metal", "-o", self.provider])
             elif self.device == "vulkan":
-                self.provider = self.out / ("vulkan.dylib" if sys.platform=="darwin" else "vulkan.so")
+                self.provider = self.out / ("vulkan.dylib" if sys.platform=="darwin" else "vulkan.dll" if os.name=="nt" else "vulkan.so")
                 cmd = [sys.executable, "-B", self.sysroot / "scripts/build_vulkan.py", "--output", self.provider]
                 if sys.platform == "darwin":
                     prefix = Path(os.environ.get("HOMEBREW_PREFIX", "/opt/homebrew" if platform.machine()=="arm64" else "/usr/local"))

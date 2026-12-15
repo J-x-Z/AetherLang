@@ -1,0 +1,255 @@
+// Complete differential readback, including amplitudes near zero. The
+// process supervisor preflights host memory before it invokes this binary.
+use result::Result;
+use compute::*;
+use device::*;
+use quantum::*;
+use qisa::*;
+use vq_device::*;
+use vqpu::*;
+use grid_oracle::*;
+use grid_tasks::*;
+use parse_int::parse_bounded_i64;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn fopen(path:*u8,mode:*u8)->*void;
+    fn fclose(stream:*void)->i32;
+    fn fread(buf:*void,size:u64,count:u64,stream:*void)->u64;
+    fn ferror(stream:*void)->i32;
+    fn calloc(n:u64,bytes:u64)->*void;
+    fn free(p:*void);
+    fn fabs(x:f64)->f64;
+    fn sqrt(x:f64)->f64;
+    fn vqb_time()->u64;
+    fn vqb_waited()->u64;
+    fn vqb_peak_rss()->u64;
+}
+fn number(a:*u8,limit:i64)->Result<u64,i32> {
+    let mut value:i64=0;
+    if !parse_bounded_i64(a,limit,&mut value as *i64) || value<0 {return Result::Err(Q_INVALID);}
+    Result::Ok(value as u64)
+}
+fn load(path:*u8,dst:*void,limit:u64)->Result<u64,i32> {
+    let f:*void=fopen(path,"rb");
+    if f==0 as *void {return Result::Err(65);}
+    let len:u64=fread(dst,1,limit,f);
+    let err:i32=ferror(f);
+    if fclose(f)!=0 || err!=0 || len==0 || len>=limit {return Result::Err(66);}
+    Result::Ok(len)
+}
+fn session(argv:**u8,budget:u64)->Result<*DeviceSession,i32> {
+    let backend:i32=if strcmp(argv[3],"metal")==0 {COMPUTE_METAL} else {COMPUTE_VULKAN};
+    let data:*u8=calloc(16777297,1) as *u8;
+    if data==0 as *u8 {return Result::Err(Q_ALLOC);}
+    let bytes:u64=match load(argv[2],data as *void,16777297) {
+        Result::Ok(n)=>n,Result::Err(e)=>{free(data as *void);return Result::Err(e);},
+    };
+    let result:Result<*DeviceSession,i32>=device_open(101,backend,argv[1],budget,data,bytes);
+    free(data as *void);return result;
+}
+fn maximum(a:f64,b:f64)->f64 {if a>b {a} else {b}}
+const WINDOW:u32=65536;
+// Each chunk contains the two halves for the high wire. Pair every
+// amplitude exactly once for X and Y and independently accumulate Z bins.
+fn compare(v:*VQD,f:*GridOracle,buf:*f32,depth:u32)->i32 {
+    let mut raw:[u32;23]=[0;23];
+    let p:*VQDStatus=(&mut raw[0] as *u32) as *VQDStatus;
+    if vqd_report(v,0,p)!=0 || p.state!=101 || p.gates!=depth ||
+       p.ready!=v.size-1 || p.fault!=0 {
+        printf("bad status state=%u fault=%u gates=%u pc=%u ready=%u\n",p.state,p.fault,p.gates,p.pc,p.ready);
+        return 67;
+    }
+    let q:u32=v.qubits;
+    let selected:[u32;3]=[q-1,0,q/2];
+    let bits:u32=if q<3 {q} else {3};
+    let mut view:VQDView=VQDView{bins:[0.0;16],x:0.0,y:0.0,peak_drift:0.0};
+    let at:u64=vqb_time();
+    if vqd_observe(v,0,&selected[0] as *u32,bits,&mut view as *VQDView)!=0 {return 68;}
+    let obs:u64=vqb_time();
+    let mut expected:[f64;8]=[0.0;8];
+    let mut measured:[f64;8]=[0.0;8];
+    let mut x:f64=0.0;let mut y:f64=0.0;
+    let mut mass:f64=0.0;let mut ideal:f64=0.0;
+    let mut worst:f64=0.0;let mut l2:f64=0.0;let mut tv:f64=0.0;let mut probability:f64=0.0;
+    let mut overlap:Complex64=q_complex(0.0,0.0);
+    let mut offset:u32=0;let mut nbytes:u64=0;let mut read_ns:u64=0;
+    let half:u32=v.size/2;
+    buf[0]=91.0;buf[4*WINDOW+1]=37.0;
+    let a:*f32=buf+1;
+    let b:*f32=a+((2*WINDOW) as u64);
+    if vqd_read_amplitudes(v,0,v.size,1,a,2)!=Q_INVALID ||
+       vqd_read_amplitudes(v,0,0,4294967295,a,2)!=Q_INVALID ||
+       vqd_read_amplitudes(v,0,v.size-1,1,a,1)!=Q_INVALID ||
+       vqd_read_amplitudes(v,v.groups,0,1,a,2)!=Q_INVALID {return 69;}
+    while offset<half {
+        let n:u32=if half-offset>WINDOW {WINDOW} else {half-offset};
+        let start:u64=vqb_time();
+        if vqd_read_amplitudes(v,0,offset,n,a,2*WINDOW)!=0 ||
+           vqd_read_amplitudes(v,0,offset+half,n,b,2*WINDOW)!=0 {return 70;}
+        read_ns+=vqb_time()-start;nbytes+=16*(n as u64);
+        let mut k:u32=0;
+        while k<n {
+            let i:u32=offset+k;
+            let t:Complex64=grid_value(f,i);
+            let u:Complex64=grid_value(f,i+half);
+            x+=2.0*(t.re*u.re+t.im*u.im);
+            y+=2.0*(t.re*u.im-t.im*u.re);
+            let mut item:u32=0;
+            while item<2 {
+                let pair:*f32=if item==0 {a} else {b};
+                let want:Complex64=if item==0 {t} else {u};
+                let re:f64=pair[2*k] as f64;
+                let im:f64=pair[2*k+1] as f64;
+                let diff:f64=(re-want.re)*(re-want.re)+(im-want.im)*(im-want.im);
+                let actual:f64=re*re+im*im;
+                let target:f64=q_abs2(want);
+                if !(actual>=0.0 && actual<1.001 && target>=0.0 && target<1.001) {return 71;}
+                let prob:f64=fabs(actual-target);
+                mass+=actual;ideal+=target;
+                worst=maximum(worst,diff);l2+=diff;tv+=prob;probability=maximum(probability,prob);
+                overlap.re+=re*want.re+im*want.im;overlap.im+=im*want.re-re*want.im;
+                let mut bin:u32=item;
+                if q>=2 {bin+=2*(i&1);}
+                if q>=3 {bin+=4*((i>>(q/2))&1);}
+                expected[bin]+=target;measured[bin]+=actual;
+                item+=1;
+            }
+            k+=1;
+        }
+        offset+=n;
+    }
+    if buf[0]!=91.0 || buf[4*WINDOW+1]!=37.0 || nbytes!=8*(v.size as u64) {return 72;}
+    let mut z:f64=0.0;let mut got_z:f64=0.0;
+    let mut bins:f64=0.0;let mut reduction:f64=0.0;
+    let mut i:u32=0;
+    while i<qmask(bits) {
+        let d:f64=view.bins[i] as f64;
+        if !(d>=0.0 && d<1.001) {return 73;}
+        bins=maximum(bins,fabs(d-expected[i]));reduction=maximum(reduction,fabs(d-measured[i]));
+        if (i&1)==0 {z+=expected[i];got_z+=d;} else {z-=expected[i];got_z-=d;}
+        i+=1;
+    }
+    let ex:f64=fabs(x-(view.x as f64));let ey:f64=fabs(y-(view.y as f64));let ez:f64=fabs(z-got_z);
+    let norm:f64=fabs(mass-1.0);let fidelity:f64=fabs(1.0-q_abs2(overlap)/(mass*ideal));
+    printf("layer q=%u gates=%u amplitudes=%u max_abs=%.12g l2=%.12g tv=%.12g max_prob=%.12g norm=%.12g ref_norm=%.12g infidelity=%.12g bins=%.12g reduction=%.12g x=%.12g y=%.12g z=%.12g pre_scale=%.12g observe_ns=%llu read_ns=%llu compare_ns=%llu\n",
+        q,depth,v.size,sqrt(worst),sqrt(l2),tv*0.5,probability,norm,fabs(ideal-1.0),fidelity,bins,reduction,
+        ex,ey,ez,view.peak_drift as f64,obs-at,read_ns,vqb_time()-obs-read_ns);
+    // One acceptance envelope for all widths, prefixes and both providers.
+    if !(fabs(ideal-1.0)<1.0e-10 && norm<0.000005 && sqrt(worst)<0.000002 &&
+         sqrt(l2)<0.000005 && tv*0.5<0.000005 && probability<0.000002 &&
+         fidelity<0.0000000001 && bins<0.000005 && reduction<0.000001 &&
+         ex<0.000005 && ey<0.000005 && ez<0.000005 && view.peak_drift<0.000005) {return 74;}
+    return 0;
+}
+fn compare_dense(s:*DeviceSession,q:u32,deep:bool,stream:bool,buf:*f32)->Result<i32,i32> {
+    let c:*Circuit=grid_circuit(q)?;
+    let mut depth:u32=c.gates.len as u32;
+    let start:u64=vqb_time();
+    let f:*GridOracle=grid_oracle(c,stream)?;
+    let cpu:u64=vqb_time();
+    let v:*VQD=vqd_evolve_live(s,99,c)?;
+    let evolved:u64=vqb_time();
+    printf("evolve q=%u gates=%u stream=%d cpu_ns=%llu gpu_ns=%llu stripes=%u passes=%llu submits=%llu state_bytes=%llu waited_ns=%llu\n",
+        q,depth,stream as i32,cpu-start,evolved-cpu,v.stripes,s.passes,s.queue.submitted,8*(v.size as u64),vqb_waited());
+    quantum_free(c);
+    let mut status:i32=compare(v,f,buf,depth);
+    if vqd_checkpoint(v,0)!=Q_UNSUPPORTED {return Result::Err(75);}
+    if deep {
+        let levels:[u32;6]=[63,64,65,128,257,384];
+        let mut i:u32=0;
+        while i<6 && status==0 {
+            let next:u32=levels[i];
+            let batch:*Circuit=grid_layer(q,depth,next)?;
+            let a:u64=vqb_time();grid_advance(f,batch);let b:u64=vqb_time();
+            let submits:u64=s.queue.submitted;let passes:u64=s.passes;
+            status=vqd_append(v,0,batch);
+            printf("append q=%u gates=%u cpu_ns=%llu gpu_ns=%llu passes=%llu submits=%llu\n",
+                q,next,b-a,vqb_time()-b,s.passes-passes,s.queue.submitted-submits);
+            quantum_free(batch);
+            if status==0 {status=compare(v,f,buf,next);}
+            depth=next;i+=1;
+        }
+    }
+    grid_release(f);vqd_free(v);
+    if status!=0 {return Result::Err(status);}
+    Result::Ok(0)
+}
+fn joint(s:*DeviceSession,q:u32,argv:**u8,buf:*f32)->Result<i32,i32> {
+    let g:u64=number(argv[7],1024)?;
+    let bytes:u64=load(argv[8],buf as *void,1048576)?;
+    let mut pc:u32=0;
+    let im:*QImage=qisa_load(buf as *u8,bytes,&mut pc as *u32)?;
+    if im.header.qubits!=q {qisa_free(im);return Result::Err(Q_INVALID);}
+    let result:Result<i32,i32>=grid_tasks(s,im,g as u32,buf);
+    qisa_free(im);return result;
+}
+fn run(argv:**u8)->Result<i32,i32> {
+    let n:u64=number(argv[4],30)?;
+    let q:u32=n as u32;
+    let budget:u64=number(argv[5],17179869184)?;
+    let start:u64=vqb_time();
+    let s:*DeviceSession=session(argv,budget)?;
+    let ready:u64=vqb_time();
+    let caps:ComputeDeviceCaps=compute_device_caps(s.queue);
+    let retained:u64=s.queue.used;
+    printf("device backend=%d id=%llu max_buffer=%llu heap=%llu available=%llu pipeline_ns=%llu name=%s\n",
+        s.queue.backend,caps.device_id,caps.max_buffer_bytes,caps.heap_bytes,caps.available_bytes,ready-start,&caps.name[0] as *u8);
+    let buf:*f32=calloc((4*WINDOW+2) as u64,4) as *f32;
+    if buf==0 as *f32 {device_close(s);return Result::Err(Q_ALLOC);}
+    let result:Result<i32,i32>=if strcmp(argv[6],"caps")==0 {Result::Ok(0)}
+        else if strcmp(argv[6],"tasks")==0 {joint(s,q,argv,buf)}
+        else {compare_dense(s,q,strcmp(argv[6],"deep")==0,strcmp(argv[6],"analytic")==0,buf)};
+    free(buf as *void);
+    printf("usage q=%u peak=%llu rss=%llu submits=%llu passes=%llu syncs=%llu uploaded=%llu downloaded=%llu waited_ns=%llu retained=%llu wall_ns=%llu\n",
+        q,s.queue.peak,vqb_peak_rss(),s.queue.submitted,s.passes,s.syncs,s.uploaded,s.downloaded,vqb_waited(),s.queue.used-retained,vqb_time()-start);
+    let leak:bool=s.queue.used!=retained;
+    device_close(s);
+    result?;
+    if leak {return Result::Err(76);}
+    Result::Ok(0)
+}
+// Independent FP64 CPU differential, including the analytic stress oracle
+// on overlapping sizes. No GPU or Python quantum module is needed here.
+fn cpu(q:u32)->Result<i32,i32> {
+    if q==0 || q>22 {return Result::Err(Q_INVALID);}
+    let c:*Circuit=grid_circuit(q)?;
+    let begin:u64=vqb_time();
+    let oracle:*GridOracle=grid_oracle(c,false)?;
+    let mid:u64=vqb_time();
+    let actual:*QuantumState=quantum_simulate(c,22)?;
+    let end:u64=vqb_time();
+    let calc:*GridOracle=if q>=3 {grid_oracle(c,true)?} else {0 as *GridOracle};
+    let mut k:u32=0;
+    let mut error:f64=0.0;let mut analytic:f64=0.0;
+    while (k as u64)<actual.length {
+        let a:Complex64=actual.amplitudes[k];
+        let b:Complex64=grid_value(oracle,k);
+        let d:f64=fabs(a.re-b.re)+fabs(a.im-b.im);
+        if !(d<1.0e-12) {return Result::Err(77);}
+        if d>error {error=d;}
+        if calc!=0 as *GridOracle {
+            let z:Complex64=grid_value(calc,k);
+            let delta:f64=fabs(a.re-z.re)+fabs(a.im-z.im);
+            if !(delta<1.0e-12) {return Result::Err(78);}
+            if delta>analytic {analytic=delta;}
+        }
+        k+=1;
+    }
+    if calc!=0 as *GridOracle {grid_release(calc);}
+    quantum_free(c);quantum_state_free(actual);grid_release(oracle);
+    printf("cpu q=%u amplitudes=%u max_l1=%.12g analytic_l1=%.12g reference_ns=%llu native_ns=%llu rss=%llu\n",
+           q,k,error,analytic,mid-begin,end-mid,vqb_peak_rss());
+    Result::Ok(0)
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc==3 && strcmp(argv[1],"cpu")==0 {
+        let n:u64=match number(argv[2],22){Result::Ok(v)=>v,Result::Err(e)=>{return e;},};
+        return match cpu(n as u32){Result::Ok(v)=>v,Result::Err(e)=>e,};
+    }
+    if argc==2 && strcmp(argv[1],"limits")==0 {
+        return match grid_limits(){Result::Ok(v)=>v,Result::Err(e)=>e,};
+    }
+    if argc<7 || (strcmp(argv[6],"tasks")==0 && argc!=9) {return 2;}
+    return match run(argv){Result::Ok(v)=>v,Result::Err(e)=>{printf("scale error=%d\n",e);e},};
+}

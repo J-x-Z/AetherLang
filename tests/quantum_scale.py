@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+"""Budgeted state-vector, concurrent grid and compact-engine acceptance."""
+
+import argparse
+import ctypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+from statistics import median
+import subprocess
+import sys
+import time
+
+from device_support import ROOT, Tools, options
+
+MIB = 1 << 20
+REQUIRED = (*range(1, 9), 12, 16, 17, 20, 22)
+PRESSURE = (24, 26, 28)
+EQUAL = ((22, 1), (16, 64), (14, 256), (12, 1024))
+
+
+def headroom():
+    """Physical headroom only. Never count swap or compressed pages as available."""
+    if sys.platform == "darwin":
+        vm = subprocess.check_output(["vm_stat"], text=True)
+        size = int(re.search(r"page size of (\d+)", vm)[1])
+        page = {k: int(n) * size for k, n in re.findall(r"^([^:]+):\s+(\d+)", vm, re.M)}
+        available = page["Pages free"] + min(page["Pages inactive"], page["File-backed pages"])
+        status = subprocess.check_output(["memory_pressure", "-Q"], text=True)
+        physical = int(re.search(r"system has (\d+)", status)[1])
+        percent = int(re.search(r"free percentage: (\d+)", status)[1])
+        if percent < 20:
+            available = 0
+        level = subprocess.run(
+            ["sysctl", "-n", "kern.memorystatus_vm_pressure_level"], capture_output=True, text=True
+        )
+        if not level.returncode and level.stdout.strip() not in ("0", "1"):
+            available = 0
+    elif sys.platform.startswith("linux"):
+        mem = Path("/proc/meminfo").read_text()
+        physical, available = [
+            1024 * int(re.search(rf"^{field}:\s+(\d+)", mem, re.M)[1])
+            for field in ("MemTotal", "MemAvailable")
+        ]
+        # Respect a smaller container or service cgroup, including ancestors.
+        base = Path("/sys/fs/cgroup")
+        paths = {base}
+        for row in Path("/proc/self/cgroup").read_text().splitlines():
+            if row.startswith("0::"):
+                current = base / row[3:].lstrip("/")
+                paths.update(p for p in [current, *current.parents] if base in p.parents)
+        for path in paths:
+            for cap in ("memory.max", "memory.high"):
+                limit = path / cap
+                if limit.exists() and (n := limit.read_text().strip()).isdigit():
+                    physical = min(physical, int(n))
+                    available = min(available, int(n) - int((path / "memory.current").read_text()))
+    elif os.name == "nt":
+
+        class Memory(ctypes.Structure):
+            _fields_ = [
+                ("length", ctypes.c_uint32),
+                ("load", ctypes.c_uint32),
+                ("values", ctypes.c_uint64 * 7),
+            ]
+
+        mem = Memory()
+        mem.length = ctypes.sizeof(mem)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(mem)):
+            raise RuntimeError("GlobalMemoryStatusEx")
+        physical, available = mem.values[0], mem.values[1]
+    else:
+        raise RuntimeError("No reliable physical memory probe on this platform")
+    return physical, max(0, available)
+
+
+def allowance(total, available, ceiling):
+    # Hold back 1-2 GiB on normal hosts and another third of the remainder.
+    reserve = min(2048 * MIB, max(256 * MIB, total // 10))
+    return max(0, min(total // 4, (available - reserve) * 2 // 3, ceiling))
+
+
+def estimate(kind, q, count):
+    """Conservative simultaneous byte estimates. Each case runs in a fresh process."""
+    states = (1 << q) * count if q else 0
+    live = states * 8
+    gpu = kind in ("full", "deep", "analytic", "tasks")
+    snapshot = live if kind == "tasks" else 0
+    if not gpu:
+        live = 0
+    # At most 1024 workers per wide trajectory up to 28 wires. Include
+    # cursors, readouts, matrix/instruction parking, driver padding and meta.
+    width = max(1024, 1 << max(q - 18, 0)) if q > 16 else 1
+    frames = count * width * 2688 if gpu else 0
+    queue = live + snapshot + frames + 8 * MIB if gpu else 0
+    host = {
+        "joint": 96 * MIB + 32,
+        "compact": 8 * MIB,
+        "cpu": states * 32 + (1 << ((q + 1) // 2)) * 32,
+        "full": states * 16,
+        "deep": states * 16,
+        "analytic": (1 << ((q + 1) // 2)) * 32,
+        "tasks": 0,
+    }[kind]
+    # Charges deliberately overlap. The image loader, 1 MiB read windows,
+    # host executable, compiled pipeline and provider can coexist. Do not
+    # double-count mapped storage on UMA or infer a dedicated VRAM heap.
+    overhead = (320 if gpu else 96) * MIB
+    return dict(
+        state=live,
+        checkpoint=snapshot,
+        control=frames,
+        queue=queue,
+        host=host,
+        overhead=overhead,
+        combined=queue + host + overhead,
+        largest=max(live + snapshot, frames),
+    )
+
+
+def denial(plan, budget, caps):
+    if plan["combined"] > budget:
+        return f"combined {plan['combined']} exceeds safe host budget {budget}"
+    if plan["queue"]:
+        if 0 < caps["max_buffer"] < plan["largest"]:
+            return "device buffer limit"
+        for name in ("available", "heap"):
+            if caps[name] and plan["queue"] > caps[name] // 2:
+                return f"device {name} reserve"
+    return ""
+
+
+def parse(output):
+    rows = []
+    for line in output.splitlines():
+        row = {"type": line.split()[0]}
+        for k, v in re.findall(r"(\w+)=([^ ]+)", line):
+            try:
+                row[k] = int(v) if v.isdigit() else float(v)
+            except ValueError:
+                row[k] = v
+        if " name=" in line:
+            row["name"] = line.split(" name=")[-1]
+        rows.append(row)
+    return rows
+
+
+def cases(a):
+    if not a.only or "core" in a.only:
+        yield "joint", 0, 1
+        yield "compact", 0, 1
+        for q in REQUIRED:
+            yield "cpu", q, 1
+    if not a.device:
+        return
+    if not a.only or "dense" in a.only:
+        for q in REQUIRED:
+            yield "deep" if q == 22 else "full", q, 1
+    if not a.only or "tasks" in a.only:
+        for q, g in (*EQUAL, (17, 4)):
+            yield "tasks", q, g
+    if a.mode == "stress" and (not a.only or "pressure" in a.only):
+        for q in a.pressure_qubits:
+            yield "analytic", q, 1
+
+
+def feedback(t, qc, q):
+    # Compile the same Aether program with the declared top wire adjusted.
+    src = (ROOT / "examples/vqpu/scale_feedback.aeth").read_text()
+    assert "qreg(22)" in src and src.count("[21]") >= 3
+    source = t.out / f"feedback-{q}.aeth"
+    source.write_text(src.replace("qreg(22)", f"qreg({q})").replace("[21]", f"[{q - 1}]"))
+    image = source.with_suffix(".aqi")
+    t.run([qc, "build", source, image])
+    return image
+
+
+def verify(rows, kind, q, count, caps, plan):
+    if kind == "joint":
+        assert "remaining=0" in rows[0]["raw"]
+    elif kind == "compact":
+        assert [r["q"] for r in rows] == [1024, 2048, 62, 256, 256]
+    elif kind == "cpu":
+        assert rows[0]["amplitudes"] == 1 << q
+    else:
+        usage = rows[-1]
+        assert rows[0]["id"] == caps["id"] and usage["type"] == "usage" and usage["retained"] == 0
+        assert usage["submits"] == usage["syncs"] and usage["peak"] <= plan["queue"]
+        if kind == "tasks":
+            task = rows[1]
+            assert task["groups"] == count == task["served"]
+            assert task["state_bytes"] == plan["state"] == task["snapshot_bytes"]
+            assert task["scheduling_read"] == 0 and task["feedback_submits"] == 1
+            assert task["max_steps"] - task["min_steps"] <= 2
+            assert task["cancelled"] == task["recovered"] == 1
+        else:
+            layers = [r for r in rows if r["type"] == "layer"]
+            assert all(r["amplitudes"] == 1 << q for r in layers)
+            assert len(layers) == (7 if kind == "deep" else 1)
+            assert usage["downloaded"] >= len(layers) * plan["state"]
+            if kind == "deep":
+                assert [r["gates"] for r in layers] == [29, 63, 64, 65, 128, 257, 384]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    options(parser)
+    parser.set_defaults(backends=["llvm"])
+    parser.add_argument("--qisac", type=Path)
+    parser.add_argument("--mode", choices=["acceptance", "stress"], default="acceptance")
+    parser.add_argument("--only", nargs="+", choices=["core", "dense", "tasks", "pressure"])
+    parser.add_argument(
+        "--pressure-qubits",
+        nargs="+",
+        type=int,
+        choices=[*PRESSURE, 29, 30],
+        default=PRESSURE,
+        help="select individual stress sizes or opt in above 28",
+    )
+    parser.add_argument("--repeat", type=int, choices=range(1, 32), default=1)
+    parser.add_argument("--cap-mib", type=int, default=16384, help="extra ceiling, never overrides headroom")
+    parser.add_argument("--strict-stress", action="store_true")
+    a = parser.parse_args()
+    if a.cap_mib < 1 or (not a.device and (a.mode == "stress" or a.only and a.only != ["core"])):
+        parser.error("GPU cases require --device and a positive cap")
+    if a.mode != "stress" and (
+        a.strict_stress or a.pressure_qubits != PRESSURE or a.only and "pressure" in a.only
+    ):
+        parser.error("use --mode stress for pressure cases")
+    if not __debug__:
+        parser.error("assertions required")
+    assert allowance(16 << 30, 500 * MIB, 8 << 30) == 0
+    assert estimate("tasks", 12, 1024)["state"] == estimate("tasks", 22, 1)["state"] == 32 * MIB
+    assert denial(estimate("analytic", 28, 1), 1 << 30, {})
+    t = Tools(a)
+    suffix = ".exe" if os.name == "nt" else ""
+    report = dict(
+        host=platform.platform(),
+        device=t.device,
+        mode=a.mode,
+        required=list(REQUIRED),
+        cases=[],
+        passed=0,
+        skipped=0,
+        failed=0,
+        blocked=0,
+    )
+    out = t.out / "scale.json"
+
+    def save():
+        out.write_text(json.dumps(report, indent=2) + "\n")
+
+    def check(plan, caps):
+        total, available = headroom()
+        budget = allowance(total, available, a.cap_mib * MIB)
+        return dict(total=total, available=available, budget=budget, reason=denial(plan, budget, caps))
+
+    # A single process owns one workload. Build sequentially and re-probe
+    # before every launch. Unknown memory or failed probes stop allocation.
+    timing = t.out / "timing.o"
+    t.run([t.cc, "-std=c11", "-O2", "-c", ROOT / "tests/regressions/compute/device_timing.c", "-o", timing])
+    t.link = ["--link-object", timing] + (
+        [] if sys.platform == "darwin" else ["-l", "psapi" if os.name == "nt" else "dl"]
+    )
+    qc = a.qisac.resolve() if a.qisac else t.out / ("qisac" + suffix)
+    if t.device and (not a.only or "tasks" in a.only) and not a.qisac:
+        t.build("src_aether/core/qisac.aeth", qc, a.backends[0], link=False)
+    if t.device:
+        image = t.kernel("runtime/device/vqpu.aeth")[0]
+        report["kernel"] = hashlib.sha256(image.read_bytes()).hexdigest()
+    for backend in a.backends:
+        app = t.out / (f"scale-{backend}" + suffix)
+        t.build("tests/regressions/compute/grid_scale.aeth", app, backend)
+        assert "words32=ok" in t.run([app, "limits"])
+        caps = {}
+        if t.device:
+            base = [app, t.provider, image, t.device]
+            if check(dict(combined=320 * MIB, queue=0), {})["reason"]:
+                raise RuntimeError("insufficient headroom for device initialization")
+            caps = parse(t.run([*base, 1, 8 * MIB, "caps"]))[0]
+            assert caps["backend"] == {"metal": 2, "vulkan": 3}[a.device]
+            report["caps"] = caps
+        for kind, q, count in cases(a):
+            plan = estimate(kind, q, count)
+            record = dict(kind=kind, q=q, count=count, backend=backend, plan=plan, trials=[])
+            report["cases"].append(record)
+            if kind in ("joint", "compact"):
+                unit = "joint22" if kind == "joint" else "scale_compact"
+                exe = t.out / (f"{unit}-{backend}" + suffix)
+                t.build(f"tests/regressions/vqpu/{unit}.aeth", exe, backend, link=False)
+                cmd = [exe]
+            elif kind == "cpu":
+                cmd = [app, "cpu", q]
+            else:
+                cmd = [*base, q, plan["queue"], kind]
+                if kind == "tasks":
+                    cmd.extend([count, feedback(t, qc, q)])
+            record["cmd"] = list(map(str, cmd))
+            runs = 1 if kind in ("joint", "compact", "analytic") else a.repeat
+            for _ in range(runs):
+                mem = check(plan, caps)
+                trial = dict(memory=mem)
+                record["trials"].append(trial)
+                save()
+                if mem["reason"]:
+                    key = "skipped" if kind == "analytic" and not a.strict_stress else "blocked"
+                    report[key] += 1
+                    record["status"] = key
+                    print(key, backend, kind, count, q, mem["reason"], flush=True)
+                    break
+                start = time.monotonic_ns()
+                try:
+                    raw = t.run(cmd)
+                    rows = parse(raw) if kind != "joint" else [{"type": "joint", "raw": raw}]
+                    trial.update(elapsed_ns=time.monotonic_ns() - start, rows=rows)
+                    verify(rows, kind, q, count, caps, plan)
+                except (AssertionError, subprocess.TimeoutExpired, KeyError, IndexError) as exc:
+                    trial["error"] = repr(exc)
+                    record["status"] = "failed"
+                    report["failed"] += 1
+                    print("FAILED", kind, q, count, exc, flush=True)
+                    break
+            else:
+                values = [x["elapsed_ns"] for x in record["trials"]]
+                record["median_process_ns"] = median(values)
+                record["status"] = "passed"
+                report["passed"] += 1
+                print("PASS", backend, kind, f"{count}x{q}", f"{median(values) / 1e6:.2f} ms", flush=True)
+            save()
+    print("scale", {k: report[k] for k in ("passed", "failed", "skipped", "blocked")}, out)
+    return int(bool(report["failed"] or report["blocked"]))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

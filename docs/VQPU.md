@@ -14,7 +14,7 @@ python3 -B tests/vqpu.py --compiler "$SEED" --selfhost "$NATIVE" --work-dir "$OU
 
 入口为 kernel，f64 参数在生成映像时绑定。qalloc 或 qreg 分配唯一逻辑身份，init 恰好一次，take 更新代际。控制门用控制线在前的顺序。mz 产生经典 Bit，if 仅读已定义的 Bit，wait 在指定通道挂起，suspend 在下一条指令前让出。分支汇合必须保持相同生命周期。量子位经 reset 恢复零态后才能 qfree。测量、复位、外部请求及经典条件是可观察边界。例子见 [含相位的隐形传态](../examples/vqpu/teleport.aeth) 和 [按消息选择测量基](../examples/vqpu/bell_service.aeth)。
 
-内部 QISA v1 和标准 QIR 独立。AQI1 为小端，头部 8 个 u32 依次是魔数、版本、总字节、线数、经典位数、指令数、常量数、保留零。随后是每条 16 字节的 op、a、b、c，f64 弧度常量表，再接每条的行列号各 u32。PC 从 0 按指令编号，最多 65,536 条、24 线、32 经典位。装载校验长度和所有操作数，拒绝未知版本、非有限参数、不可达代码及未定义数据流。
+内部 QISA v1 和标准 QIR 独立。AQI1 为小端，头部 8 个 u32 依次是魔数、版本、总字节、线数、经典位数、指令数、常量数、保留零。随后是每条 16 字节的 op、a、b、c，f64 弧度常量表，再接每条的行列号各 u32。PC 从 0 按指令编号，最多 65,536 条、31 线、32 经典位。装载校验长度和所有操作数，拒绝未知版本、非有限参数、不可达代码及未定义数据流。
 
 | op | 指令 | 含义 |
 | --- | --- | --- |
@@ -111,7 +111,7 @@ jxz qisa sample metal "$OUT/bell.aqi" 4096 731 6 \
   "$OUT/metal.dylib" "$OUT/vqpu.adk" "$OUT/sample.adk" 1023 7 1
 ~~~
 
-GPU 命令在掩码后加提供方、同目标的 vQPU 和归约工件、并行批大小。Vulkan 使用对应库及两个 vulkan 目标工件。主机只发送固定的实验参数和消息。设备分配各工作组的随机流，执行 QISA、校验 WAIT、填写回复，再按掩码原子累加。每批对每条消息固定两次提交，另有初始化、最后一次运行、归约共三次。整轮只有末尾读取直方图和四个错误计数，驱动另有每次提交 4 字节的故障检查。无逐条轨迹或振幅读回。任一消息未按预期消费时不交付部分分布。
+GPU 命令在掩码后加提供方、同目标的 vQPU 和归约工件、并行批大小。Vulkan 使用对应库及两个 vulkan 目标工件。主机只发送固定的实验参数和消息。设备分配各工作组的随机流，执行 QISA、校验 WAIT、填写回复，再按掩码原子累加。每批对每条消息先执行再回复，另有初始化、最后一次运行和归约。宽网格的大工作量可拆为多条命令。除宽网格能力探针外，整轮只有末尾读取直方图和四个错误计数，驱动另有每次提交 4 字节的故障检查。无逐条轨迹或振幅读回。任一消息未按预期消费时不交付部分分布。
 
 并行上限为 4096，默认工具的设备队列预算为 64 MiB，16 位电路可从 16 组开始。设备模式 6 和 7 分别对应 Metal 与 Vulkan。以程序长度除以 256 向上取整再加 YIELD 数为两次外部消息间的固定派发轮数，上限 256。无环程序有静态上界，遇到内部循环超过此上界报告 VQ_FUEL。复杂的交互程序使用 vqd_run、vqd_ticket 和 vqd_reply，自行推进预算。编译与执行的自动验证见 tests/quantum_sample.py。
 
@@ -129,3 +129,32 @@ jxz qisa sample metal-parity "$OUT/n.aqi" 4096 731 7 0.25 "$OUT/metal.dylib" "$O
 最后一个数字给出每个 X 门后独立翻转的概率。经典位按掩码由低到高压紧。编译时逆序传播 Pauli 影响，一个事件可同时改变多个输出位。0 和 1 精确处理，其余概率按 2⁻³² 量化，若舍入后变成确定事件则拒绝。最多 256 个影响结果的随机故障。拒绝旋转、反馈、外部消息和对已重置位的再次测量。需要这些操作时选通用执行器。Vulkan 可换用 vulkan-parity 和对应工件。
 
 从 Aether 调用 qf_project 可直接传入各物理位对多个奇偶量的贡献掩码，qf_flip 可附加相关输出翻转。examples/quantum/parity_ghz.aeth 在 1024 位 GHZ 上联合观察两端和全局奇偶。CPU 生成稳定子与采样方案，GPU 只接收方案和计数参数。至多八箱时，大批次每线程先在寄存器打包至多 15 个结果再合并。每批一次提交，回读直方图和驱动错误标志。qf_counts 和 qfd_counts 共享计数器规则与内存配额，调用方分别用 vq_histogram_free、qf_free 释放结果和方案。没有稠密展开、振幅读回或任意测量后的状态恢复。
+
+## 稠密态规模与验收
+
+QISA v1 的逻辑线数现可达 31，受活跃掩码限制。线数与联合块规模分开计算。CPU 显式使用 quantum_dense_pool 可给宽联合态分配 FP64 预算，旧 quantum_pool_new、无池构造器和 AQS1 磁盘快照仍以 24 线为界。AQS1 在保存与恢复两端拒绝更宽的任务。旧版装载器会拒绝超过 24 线的新版映像。
+
+设备通过 vqd_layout 先计算五个缓冲的长度和所需字节。u64 检查通过后才收窄到 ADK1 的 u32 字索引。vqd_open 和 vqd_evolve 预留与活跃状态等大的恢复区。vqd_open_live 和 vqd_evolve_live 只分配活跃向量，拒绝快照。vqd_read_amplitudes 以复振幅为偏移和元素数，以 f32 个数为目标容量，禁止跨行、跨快照读取。设备缓冲还受单次分配上限、驱动对齐和剩余队列预算限制。vqd_layout 不承诺一定能分配。
+
+小向量保留单工作组的动态执行，短的直线前缀可平行分片。更大向量每条轨迹按预算分配多个工作组。每个工作组维护私有游标，读取同一个不可变程序。量子门、投影局部和、全局折叠及坍缩分派之间由设备队列保证可见性。每 64 门检查一次范数再缩放。所有分片按相同顺序归约和取样，独立执行同一分支。工作组之间无需忙等。每个逻辑时间片以 GPU 派发次数为上界。无回边且不能跳过暂停点时，可按段缩短上界。恢复后重用通用上界。一次提交至多 256 次派发，大向量还按每条命令最多 16 GiB 活跃状态遍历量分批。该计数用于安排工作量，实际内存流量由操作决定。
+
+更新设备程序请重新执行 jxz device。宽状态和单份状态会先通过 4 字节能力探针拒绝旧控制器。默认队列或 CPU 池预算为 64 MiB，run 和 sample 都可指定正整数上限。各引擎独立计费，预算不包括运行库、SDK、普通堆内存或驻留集。硬件、层级和严格模式均须显式选择。
+
+~~~sh
+jxz qisa build examples/vqpu/scale_feedback.aeth "$OUT/grid.aqi"
+jxz qisa run --budget-mib 128 "$OUT/grid.aqi" 731
+jxz qisa sample --budget-mib 80 metal "$OUT/grid.aqi" 5 731 3 \
+  "$OUT/metal.dylib" "$OUT/vqpu.adk" "$OUT/sample.adk" 2
+
+sh scripts/test.sh quantum-scale --compiler "$NATIVE" --work-dir "$OUT/core"
+sh scripts/test.sh quantum-scale --compiler "$NATIVE" --work-dir "$OUT/metal" --device metal --repeat 3
+sh scripts/test.sh quantum-scale --compiler "$NATIVE" --work-dir "$OUT/vulkan" --device vulkan --mode stress --repeat 3
+sh scripts/test.sh quantum-scale --compiler "$NATIVE" --work-dir "$OUT/pressure" --device vulkan \
+  --mode stress --only pressure --pressure-qubits 28 --strict-stress
+~~~
+
+直接入口为 python3 -B tests/quantum_scale.py。可附 --provider 指定驱动库，--devicec 和 --qisac 指定已构建的工具。无设备参数仅运行 CPU。设备验收要求 1–8、12、16、17、20、22 位逐振幅比对。22 位每个采样层对照单独实现的 FP64 参考，联合验证范数、保真度、逐项概率、总变差、高位 X/Y/Z 与多位边缘分布。深度覆盖初始 29 门及 63、64、65、128、257、384 门。误差门槛在 grid_scale.aeth 中固定。四种并发组合均保留 32 MiB 状态和 32 MiB 快照区。额外的 4×17 验证多个合作网格并行。公平性按每个就绪任务在同一轮内完成一个等额时间片检验，不保证物理执行顺序。
+
+stress 追加 24、26、28 位单份向量。使用同一非均匀复数制备、长跨度控制和置换电路。高位分块读取每个复数，与独立的解析乘积和逆置换比对。解析方法先在 3–22 位的验收尺寸与完整向量交叉验证。压力组不运行深层参考或全态快照。29 和 30 位仅可按 --pressure-qubits 明确请求，是否能运行取决于设备。
+
+scale.json 记录每个进程的内存预估、余量、运行结果和耗时，results.json 保留命令及输出。预检计算两份状态、执行器控制行、队列余量、工作窗口、参考态和运行库预留，按实际用到的项收费。每次执行前重新探测宿主物理内存，排除交换区，并核对 GPU 的最大缓冲和可用堆信息。--cap-mib 只能进一步压低预算。正式用例因预算不足会非零退出，压力组记录跳过原因，--strict-stress 要求每项都运行。

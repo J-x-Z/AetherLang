@@ -22,7 +22,7 @@
 - [x] K　[无 SDK 自举和移除验证](docs/VQPU.md)，双版本临时入口、测量前后跨进程快照、原生 Metal 服务。
 
 - [x] 稳定子仿射采样。128 组精确分布及 1024 位 GHZ 联合奇偶采样，实测见 frames/。CPU、M4 Metal、MoltenVK 逐箱相同。
-- [ ] L　追加规格见输出目录 brief/scale-22q.md 。下一步把稠密态的 16 位回归与 22 位正式验收分开，按内存探测分级到 28 位，覆盖 11＋11 位合并、四种等内存调度及逐幅误差。
+- [x] L　见 [规模与验收](docs/VQPU.md)。ba4179c 完成 11＋11 位原子合并及回滚。sh scripts/test.sh quantum-scale --compiler "$NATIVE" --work-dir "$OUT/grid" --device metal --mode stress --repeat 3。M4 Metal、MoltenVK 的 22 位全态与四组并发、24 至 28 位压力组通过。证据在 grid/accepted-{metal,vulkan,vk28}，Vulkan 最大项在内存余量恢复后单独通过。两条路径 CLI 各 184 项。下一步核对 AQP1 错误回传、打包及无 SDK 再验收。
 
 ## 2026-12-13 日用版 0.2.1
 

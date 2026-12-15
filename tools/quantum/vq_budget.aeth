@@ -1,0 +1,16 @@
+// Shared CLI policy. The amount is a cap on the selected engine's pool or
+// queue. It is not a request to allocate that many bytes unconditionally.
+use parse_int::parse_bounded_i64;
+use result::Result;
+extern "C" {fn strcmp(a:*u8,b:*u8)->i32;}
+pub struct VQArgs {argc:i32,argv:**u8,budget:u64}
+pub fn vq_args(argc:i32,argv:**u8)->Result<VQArgs,i32> {
+    if argc<2 || strcmp(argv[1],"--budget-mib")!=0 {
+        return Result::Ok(VQArgs{argc:argc,argv:argv,budget:67108864});
+    }
+    let mut mib:i64=0;
+    if argc<4 || !parse_bounded_i64(argv[2],8796093022207,&mut mib as *i64) || mib<=0 {
+        return Result::Err(2);
+    }
+    Result::Ok(VQArgs{argc:argc-2,argv:argv+2,budget:(mib as u64)*1048576})
+}

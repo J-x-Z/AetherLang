@@ -1,0 +1,155 @@
+// All rows receive exactly one equal timeslice per round. No host decision
+// is made from a measurement while the feedback segment executes.
+use result::Result;
+use compute::*;
+use device::*;
+use quantum::*;
+use qisa::*;
+use qregister::{VQ_OWNER,VQ_STALE};
+use vq_device::*;
+use vqpu::*;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn vqb_time()->u64;
+}
+const MANY:u64=18446744073709551615;
+fn denied(q:u32,g:u32,c:u32,snapshot:bool,budget:u64)->i32 {
+    return match vqd_layout(q,g,c,snapshot,budget){Result::Err(e)=>e,Result::Ok(v)=>0,};
+}
+pub fn grid_limits()->Result<i32,i32> {
+    let live:VQDLayout=vqd_layout(28,1,100,false,MANY)?;
+    let full:VQDLayout=vqd_layout(22,1,100,true,MANY)?;
+    let edge:VQDLayout=vqd_layout(30,1,1,false,MANY)?;
+    if live.largest_buffer!=2147483648 || live.state_bytes!=2147483648 || live.checkpoint_bytes!=0 ||
+       edge.largest_buffer!=8589934592 || edge.stripes!=4096 ||
+       full.amplitudes!=4194304 || full.checkpoint_bytes!=33554432 || full.state_bytes!=33554432 ||
+       denied(30,1,1,true,MANY)!=Q_LIMIT || denied(29,2,1,true,MANY)!=Q_LIMIT ||
+       denied(31,1,1,false,MANY)!=Q_LIMIT || denied(22,512,1,false,MANY)!=Q_LIMIT ||
+       denied(22,0,1,false,MANY)!=Q_INVALID || denied(1,65536,1,false,MANY)!=Q_INVALID ||
+       denied(32,1,1,false,MANY)!=Q_INVALID || denied(22,1,100,true,67108864)!=COMPUTE_BUDGET {
+        return Result::Err(90);
+    }
+    // Smallest possible 22-wire grid. One byte less would exceed the
+    // maximum number of tiles per workgroup. No driver allocation yet.
+    let min:u64=67108864+64+48*356+16*2688;
+    let tight:VQDLayout=vqd_layout(22,1,100,true,min)?;
+    if tight.stripes!=16 || tight.requested_bytes!=min || denied(22,1,100,true,min-1)!=COMPUTE_BUDGET {
+        return Result::Err(91);
+    }
+    printf("limits words32=ok live28=%llu wide30=%llu tight22=%llu stripes=%u\n",
+           live.largest_buffer,edge.largest_buffer,min,tight.stripes);
+    Result::Ok(0)
+}
+// Compare the entire resident state with the expected post-projection
+// basis vector for each seed. No other row may contribute a single value.
+fn basis(v:*VQD,g:u32,bit:u32,buf:*f32)->bool {
+    let index:u32=bit*(v.size/2+2);
+    let mut i:u32=0;
+    while i<v.size {
+        let n:u32=if v.size-i<=65536 {v.size-i} else {65536};
+        if vqd_read_amplitudes(v,g,i,n,buf,131072)!=0 {return false;}
+        let mut k:u32=0;
+        while k<n {
+            let value:f32=buf[2*k];
+            if buf[2*k+1]!=0.0 {return false;}
+            if k+i==index {
+                if !(value>=0.999999 && value<=1.000001) {return false;}
+            } else if value!=0.0 {return false;}
+            k+=1;
+        }
+        i+=n;
+    }
+    return true;
+}
+fn schedule(v:*VQD,seeds:*u32,buf:*f32)->Result<i32,i32> {
+    let s:*DeviceSession=v.session;
+    let q:u32=v.qubits;
+    let g:u32=v.groups;
+    let mut raw:[u32;23]=[0;23];
+    let p:*VQDStatus=(&mut raw[0] as *u32) as *VQDStatus;
+    let prev:u64=s.downloaded;
+    let t0:u64=vqb_time();
+    if vqd_run(v,1)!=0 || s.downloaded!=prev {return Result::Err(92);}
+    let first:u64=vqb_time()-t0;
+    let mut i:u32=0;
+    while i<g {
+        if vqd_report(v,i,p)!=0 || p.seed!=seeds[i] || p.state!=101 || p.gates!=2 ||
+           p.draws!=0 || p.steps!=2*q+3 || p.pc!=p.steps || p.spent!=p.steps {return Result::Err(93);}
+        i+=1;
+    }
+    let selected:u32=g/2;
+    let before_save:u64=vqb_time();
+    if vqd_checkpoint(v,selected)!=0 || vqd_checkpoint(v,selected)!=VQ_SNAPSHOT {return Result::Err(94);}
+    let after_save:u64=vqb_time();
+    let down:u64=s.downloaded;
+    let submits:u64=s.queue.submitted;
+    let dispatch:u64=s.passes;
+    if vqd_run(v,1)!=0 || down!=s.downloaded || v.events_read!=0 {return Result::Err(95);}
+    let feedback:u64=vqb_time()-after_save;
+    let delta:u64=s.queue.submitted-submits;
+    let passes:u64=s.passes-dispatch;
+    let mut ones:u32=0;let mut shortest:u32=4294967295;let mut longest:u32=0;
+    let mut saved_spent:u32=0;
+    i=0;
+    while i<g {
+        let expected:u32=vq_random(seeds[i],0)>>31;
+        ones+=expected;
+        if vqd_report(v,i,p)!=0 || p.bits!=expected || p.seed!=seeds[i] || p.defined!=3 ||
+           p.epoch!=1 || p.draws!=2 || p.state!=101 || p.pc!=2*q+10 || p.gates!=2+2*expected ||
+           p.steps!=2*q+8+2*expected || !basis(v,i,expected,buf) {
+            printf("row=%u seed=%u expected=%u bits=%u state=%u pc=%u fault=%u steps=%u draws=%u\n",
+                   i,seeds[i],expected,p.bits,p.state,p.pc,p.fault,p.steps,p.draws);
+            return Result::Err(96);
+        }
+        if i==selected {saved_spent=p.spent;}
+        if p.steps<shortest {shortest=p.steps;}
+        if p.steps>longest {longest=p.steps;}
+        i+=1;
+    }
+    if g>=64 && (ones==0 || ones==g) {return Result::Err(97);}
+    let start_restore:u64=vqb_time();
+    if vqd_restore(v,selected)!=0 || vqd_report(v,selected,p)!=0 || p.epoch!=2 ||
+       p.draws!=0 || p.bits!=0 || p.pc!=2*q+3 || p.spent!=saved_spent ||
+       vqd_restore(v,selected)!=VQ_SNAPSHOT {return Result::Err(98);}
+    let restore:u64=vqb_time()-start_restore;
+    if vqd_cancel(v,0,999)!=VQ_OWNER {return Result::Err(99);}
+    if g>1 && (vqd_cancel(v,0,v.owner)!=0 || vqd_cancel(v,0,v.owner)!=VQ_STALE) {return Result::Err(100);}
+    let replay:u64=vqb_time();
+    if vqd_run(v,1)!=0 {return Result::Err(101);}
+    let replay_ns:u64=vqb_time()-replay;
+    i=0;
+    while i<g {
+        if vqd_report(v,i,p)!=0 {return Result::Err(102);}
+        if i==selected {
+            let b:u32=vq_random(seeds[i],0)>>31;
+            if p.state!=101 || p.epoch!=2 || p.draws!=2 || p.bits!=b || p.spent!=saved_spent+5+2*b ||
+               !basis(v,i,b,buf) {return Result::Err(103);}
+        } else if i==0 {
+            if p.state!=105 || p.epoch!=2 || p.draws!=2 {return Result::Err(104);}
+        } else if p.state!=103 || p.draws!=q+2 || p.live!=0 || p.epoch!=1 {return Result::Err(105);}
+        i+=1;
+    }
+    if g==1 && (vqd_checkpoint(v,0)!=0 || vqd_cancel(v,0,v.owner)!=0 ||
+        vqd_restore(v,0)!=VQ_SNAPSHOT || vqd_cancel(v,0,v.owner)!=VQ_STALE) {return Result::Err(106);}
+    if vqd_run(v,1)!=0 || vqd_report(v,selected,p)!=0 ||
+       (g==1 && p.state!=105) || (g>1 && (p.state!=103 || p.live!=0 || p.draws!=q+2)) {
+        return Result::Err(107);
+    }
+    printf("tasks groups=%u q=%u stripes=%u served=%u ones=%u branch0=%u branch1=%u min_steps=%u max_steps=%u cancelled=1 recovered=1 state_bytes=%llu snapshot_bytes=%llu first_ns=%llu save_check_ns=%llu feedback_ns=%llu feedback_submits=%llu feedback_passes=%llu scheduling_read=0 restore_check_ns=%llu replay_ns=%llu\n",
+        g,q,v.stripes,g,ones,g-ones,ones,shortest,longest,8*(v.size as u64)*(g as u64),
+        8*(v.size as u64)*(g as u64),first,after_save-before_save,feedback,delta,passes,restore,replay_ns);
+    Result::Ok(0)
+}
+pub fn grid_tasks(s:*DeviceSession,im:*QImage,groups:u32,buf:*f32)->Result<i32,i32> {
+    if groups==0 || groups>1024 {return Result::Err(Q_INVALID);}
+    let mut seed:[u32;1024]=[0;1024];
+    let mut i:u32=0;
+    while i<groups {seed[i]=((i as u64)*494371+731) as u32;i+=1;}
+    let v:*VQD=vqd_open(s,8,im,&mut seed[0] as *u32,groups,256,4096)?;
+    let stale:DeviceKey=v.keys[3];
+    let status:Result<i32,i32>=schedule(v,&mut seed[0] as *u32,buf);
+    vqd_free(v);
+    status?;
+    if device_read(s,stale,0,1,buf as *void)!=DEV_STALE {return Result::Err(108);}
+    Result::Ok(0)
+}

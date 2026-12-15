@@ -1,6 +1,9 @@
-// QISA controller. One workgroup owns one trajectory, including its state,
-// instruction pointer, register file, RNG and circular trace. Every pass is
-// bounded. A barrier separates operations on overlapping amplitude pairs.
+// QISA controller. One trajectory owns either a single workgroup or a
+// bounded grid. In a grid the first group owns the visible control row.
+// Peers replicate its cursor at the start of a slice. Every group then
+// follows the same QISA branches, using a deterministic two-pass Born sum.
+// Workgroups never spin on one another. Only the next dispatch may consume
+// another group's writes. Words 26..30 are private scheduler registers.
 struct Complex { re:f32, im:f32 }
 const READY:u32=100;
 const YIELDED:u32=101;
@@ -16,15 +19,30 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
     // amplitude bank. Group 0 owns the real frame, other groups keep only
     // private 32-word cursors. Inter-pass visibility is a driver dependency.
     let action:u32=words[6];
-    let stripe:u32=action/7;
-    let base:u32=group_id()*(640-608*stripe)+min(group_id(),1)*608*stripe;
+    let prefix_mode:u32=action/7;
+    let shift:u32=words[14]&15;
+    let width:u32=1<<shift;
+    let grid:bool=width>1;
+    let capacity:u32=(len(ctl)/640)>>shift;
+    let task:u32=group_id()>>shift;
+    let stripe:u32=group_id()&(width-1);
+    let row:u32=task+capacity*stripe;
+    let leader:u32=task*640;
+    let base:u32=row*(640-608*prefix_mode)+min(row,1)*608*prefix_mode;
     let count:u32=words[1];
     let size:u32=words[3];
     let stride:u32=size*2;
-    let origin:u32=(1-stripe)*group_id()*stride*2;
-    let tiles:u32=(size+63)/64;
-    let pairs:u32=(size+127)/128;
-    let batches:u32=(1-stripe)*pairs+stripe;
+    let origin:u32=(1-prefix_mode)*task*stride*(2-words[15]);
+    let tiles:u32=(size+64*width-1)>>(6+shift);
+    let pairs:u32=(size+128*width-1)>>(7+shift);
+    let batches:u32=(1-prefix_mode)*pairs+prefix_mode;
+    let scratch:u32=row*32;
+    let tick:u32=broadcast(ctl[base+30]);
+    let phase:u32=broadcast(ctl[base+28]);
+    let extra:u32=words[7];
+    let ticks:u32=extra+(action/5)*(2+2*((extra+63)/64));
+    let first:bool=!grid || tick==1;
+    let last:bool=!grid || tick+1==ticks;
     let before:u32=broadcast(ctl[base]);
     let fence:u32=broadcast(ctl[base+20]);
     let epoch:u32=broadcast(ctl[base+21]);
@@ -41,18 +59,37 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
             ctl[base+9]=size-1;ctl[base+10]=size-1;ctl[base+11]=size-1;
             ctl[base+16]=prefix;ctl[base+22]=prefix;
             if group_id()==0 {
-                for index in 0..min(prefix,32) {
+                for index in 0..min(prefix,62) {
                     let tr:u32=64+4*index;
                     ctl[tr]=index;ctl[tr+1]=words[16+4*index];ctl[tr+2]=0;ctl[tr+3]=index+1;
                 }
             }
         }
-    } else if action!=0 && action!=7 && group_id()!=words[13] {
+    } else if action!=0 && action!=7 && task!=words[13] {
         // A supervisor operation targets exactly one trajectory.
+    } else if grid && (action==0 || action==5) && tick==0 {
+        // No peer writes to the leader except its private tick. In a new
+        // experiment the sample kernel only needs to clear the public row.
+        let initial:u32=broadcast(ctl[leader]);
+        if stripe!=0 {
+            for part in 0..5 {
+                let index:u32=me+64*part;
+                if index!=30 {ctl[base+index]=ctl[leader+index];}
+            }
+        }
+        if initial==0 && action==0 {
+            for tile in 0..min(tiles,4096) {
+                let k:u32=(tile*width+stripe)*64+me;
+                if k<size {psi[origin+2*k]=0.0;psi[origin+2*k+1]=0.0;}
+            }
+            if me==0 && stripe==0 {psi[origin]=1.0;}
+        }
+        barrier();
+        if me==0 {ctl[base+30]=1;}
     } else if action==2 || action==3 {
         // Copy to/from a second charged device bank, never through the host.
         let saved:u32=broadcast(ctl[base+319+320]);
-        let pending:u32=broadcast(ctl[base+17]);
+        let pending:u32=broadcast(ctl[leader+17]);
         let snapshot_fence:u32=broadcast(ctl[base+20+320]);
         let valid:bool=action==2 && saved==0 && pending==0 && (before==READY || before==YIELDED || before==WAITING) ||
                         action==3 && saved==1 && pending==0 && fence==snapshot_fence && before!=CANCELLED && epoch<4294967295;
@@ -60,8 +97,8 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
             let mut src:u32=0;
             let mut dst:u32=1;
             if action==3 {src=1;dst=0;}
-            for tile in 0..min(tiles,1024) {
-                let at:u32=tile*64+me;
+            for tile in 0..min(tiles,4096) {
+                let at:u32=(tile*width+stripe)*64+me;
                 if at<size {
                     let i:u32=origin+at*2;
                     psi[i+dst*stride]=psi[i+src*stride];
@@ -70,7 +107,7 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
             }
             for part in 0..5 {
                 let index:u32=me+64*part;
-                if index!=30 && index!=319 {ctl[base+dst*320+index]=ctl[base+src*320+index];}
+                if index!=17 && index!=30 && index!=319 {ctl[base+dst*320+index]=ctl[base+src*320+index];}
             }
             barrier();
             if me==0 {
@@ -96,19 +133,43 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
             }
         }
     } else if action==6 {
-        if me==0 {ctl[base+639]=0;ctl[base+31]=0;}
+        if me==0 {
+            ctl[base+639]=0;ctl[base+31]=0;
+            if extra==0x31475251 {ctl[base+31]=0x31475251;}
+        }
     } else if action==1 && (before==0 || before==CANCELLED || before==FAILED) {
         if me==0 {ctl[base+31]=16;}
+    } else if action==1 && grid && tick==1 {
+        // Second reduction on the leading group. Each column is consumed
+        // before its lane-zero entry can be overwritten with the result.
+        if stripe==0 {
+            for column in 0..18 {
+                let mut subtotal:f32=0.0;
+                for j in 0..min((width+63)/64,64) {
+                    let u:u32=me+64*j;
+                    if u<width {subtotal=subtotal+readout[(task+u*capacity)*32+column];}
+                }
+                low[me]=subtotal;barrier();
+                for level in 0..6 {
+                    let half:u32=32>>level;
+                    if me<half {low[me]=low[me]+low[me+half];}
+                    barrier();
+                }
+                if me==0 {readout[scratch+column]=low[0];}
+                barrier();
+            }
+        }
+        if me==0 {ctl[base+30]=0;}
     } else if action==1 {
         // Diagnostic extension. The controller never needs a host read of
         // these observables in order to decide its next instruction.
         let bits:u32=words[8];
         let selected:u32=words[9];
-        let result:u32=group_id()*32;
+        let result:u32=scratch;
         for bin in 0..min(1<<bits,16) {
-            let mut sum:f32=0.0;
-            for tile in 0..min(tiles,1024) {
-                let k:u32=me+tile*64;
+            let mut sum:f32=0.0;let mut block:f32=0.0;
+            for tile in 0..min(tiles,4096) {
+                let k:u32=me+(tile*width+stripe)*64;
                 if k<size {
                     let mut label:u32=0;
                     for bit in 0..min(bits,4) {
@@ -117,11 +178,12 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
                     if label==bin {
                         let a:f32=psi[origin+2*k];
                         let b:f32=psi[origin+2*k+1];
-                        sum=sum+a*a+b*b;
+                        block=block+a*a+b*b;
                     }
                 }
+                if (tile&31)==31 {sum=sum+block;block=0.0;}
             }
-            low[me]=sum;barrier();
+            low[me]=sum+block;barrier();
             for level in 0..6 {
                 let half:u32=32>>level;
                 if me<half {low[me]=low[me]+low[me+half];}
@@ -133,24 +195,26 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
         // X and Y of the first selected wire. Z is recovered from bins.
         let mask:u32=1<<selected;
         let mut x:f32=0.0;
-        let mut y:f32=0.0;
-        for tile in 0..min(pairs,512) {
-            let k:u32=me+tile*64;
+        let mut y:f32=0.0;let mut bx:f32=0.0;let mut by:f32=0.0;
+        for tile in 0..min(pairs,4096) {
+            let k:u32=me+(tile*width+stripe)*64;
             if k<size/2 {
                 let i:u32=(k & (mask-1)) | ((k & ~(mask-1))<<1);
                 let p:u32=origin+2*i;
                 let q:u32=p+2*mask;
-                x=x+2.0*(psi[p]*psi[q]+psi[p+1]*psi[q+1]);
-                y=y+2.0*(psi[p]*psi[q+1]-psi[p+1]*psi[q]);
+                bx=bx+2.0*(psi[p]*psi[q]+psi[p+1]*psi[q+1]);
+                by=by+2.0*(psi[p]*psi[q+1]-psi[p+1]*psi[q]);
             }
+            if (tile&31)==31 {x=x+bx;y=y+by;bx=0.0;by=0.0;}
         }
-        low[me]=x;high[me]=y;barrier();
+        low[me]=x+bx;high[me]=y+by;barrier();
         for level in 0..6 {
             let half:u32=32>>level;
             if me<half {low[me]=low[me]+low[me+half];high[me]=high[me]+high[me+half];}
             barrier();
         }
         if me==0 {
+            if grid {ctl[base+30]=1;}
             ctl[base+31]=0;readout[result+16]=low[0];readout[result+17]=high[0];
             // Stamp the sole observable authorized for the service channel.
             ctl[base+24]=0;
@@ -168,7 +232,7 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
         let mut draws:u32=ctl[base+5];
         let mut steps:u32=ctl[base+6];
         let mut gates:u32=ctl[base+7];
-        let peak:u32=group_id()*32+18;
+        let peak:u32=scratch+18;
         let mut live:u32=ctl[base+9];
         let initial_ready:u32=broadcast(ctl[base+10]);
         let mut ready:u32=initial_ready;
@@ -183,28 +247,38 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
         // Additional synchronous batches are gates only. They may run at a
         // public suspension point with every wire live. The original
         // program and its continuation remain immutable.
-        let extra:u32=words[7];
-        if action==5 && (before!=YIELDED || initial_ready!=(1<<words[2])-1 ||
-                         extra==0 || extra>256 || extra>words[5]-used) {
+        let previous:u32=broadcast(ctl[base+31]);
+        let prior_start:u32=broadcast(ctl[base+27]);
+        let prior_pc:u32=broadcast(ctl[base+29]);
+        let mut next_phase:u32=phase;
+        if grid && me==0 {
+            ctl[base+30]=tick+1;
+            if last {ctl[base+30]=0;}
+        }
+        if action==5 && ((first && (before!=YIELDED || initial_ready!=(1<<words[2])-1 ||
+                         extra==0 || extra>256 || extra>words[5]-used)) || (!first && previous!=0)) {
             if me==0 {ctl[base+31]=24;}
         } else {
-            if action==5 {
+            if first && me==0 {ctl[base+27]=used;ctl[base+29]=resume;}
+            if action==5 && first {
                 pc=count;
                 if me==0 {ctl[base+31]=0;}
             }
             if before==0 {
                 if me==0 {readout[peak]=0.0;}
-                for tile in 0..min(tiles,1024) {
-                    let k:u32=64*tile+me;
-                    if k<size {
-                        psi[origin+2*k]=0.0;
-                        psi[origin+2*k+1]=0.0;
-                        if k==0 {psi[origin]=1.0;}
+                if !grid {
+                    for tile in 0..min(tiles,1024) {
+                        let k:u32=64*tile+me;
+                        if k<size {
+                            psi[origin+2*k]=0.0;
+                            psi[origin+2*k+1]=0.0;
+                            if k==0 {psi[origin]=1.0;}
+                        }
                     }
                 }
                 state=READY;
             }
-            if before==YIELDED {state=READY;}
+            if before==YIELDED && first {state=READY;}
             if before==WAITING && ctl[base+17]!=0 {
                 if ctl[base+18]==serial && ctl[base+19]==epoch && ctl[base+17]<=2 {
                     bits=(bits & ~(1<<dest)) | ((ctl[base+17]-1)<<dest);
@@ -213,13 +287,63 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
                 } else {fault=22;state=FAILED;}
             }
             barrier();
+            // A wide trajectory arrives here after the 64th gate's writes
+            // are visible globally. First produce a mass per workgroup, then
+            // have every stripe reduce the same array and rescale its tile.
+            if grid && phase>=2 {
+                let mut subtotal:f32=0.0;let mut block:f32=0.0;
+                if phase==2 {
+                    for tile in 0..min(tiles,4096) {
+                        let k:u32=me+64*(tile*width+stripe);
+                        if k<size {
+                            let ri:u32=origin+2*k;
+                            let a:f32=psi[ri];let b:f32=psi[ri+1];
+                            block=block+a*a+b*b;
+                        }
+                        if (tile&31)==31 {subtotal=subtotal+block;block=0.0;}
+                    }
+                } else {
+                    for j in 0..min((width+63)/64,64) {
+                        let u:u32=me+j*64;
+                        if u<width {subtotal=subtotal+readout[(task+u*capacity)*32+20];}
+                    }
+                }
+                low[me]=subtotal+block;barrier();
+                for level in 0..6 {
+                    let half:u32=32>>level;
+                    if me<half {low[me]=low[me]+low[me+half];}
+                    barrier();
+                }
+                let mass:f32=low[0];
+                if phase==2 {
+                    if me==0 {readout[scratch+20]=mass;}
+                    next_phase=3;
+                } else {
+                    next_phase=0;
+                    if mass>0.9999 && mass<1.0001 {
+                        let drift:f32=abs(mass-1.0);
+                        if me==0 && drift>readout[peak] {readout[peak]=drift;}
+                        let scale:f32=sqrt(mass);
+                        for tile in 0..min(tiles,4096) {
+                            let k:u32=me+64*(tile*width+stripe);
+                            if k<size {
+                                let ri:u32=origin+2*k;
+                                psi[ri]=psi[ri]/scale;psi[ri+1]=psi[ri+1]/scale;
+                            }
+                        }
+                    } else {state=FAILED;fault=19;}
+                }
+            }
             for step in 0..256 {
+                if grid && phase>=2 {break;}
                 if action==7 && step>=1 || action==5 && step>=extra || action!=5 && step>=words[4] {break;}
                 let active:u32=broadcast(state);
                 if active!=READY {break;}
                 let current:u32=broadcast(pc);
+                if grid && action==5 && current==count+extra {break;}
                 if (action!=5 && current>=count) || (action==5 && current>=count+extra) {fault=15;state=FAILED;break;}
                 let cost:u32=broadcast(spent);
+                if grid && action==0 && ((first && cost-used>=words[4]) || (!first && cost-prior_start>=words[4])) {break;}
                 if cost>=words[5] {fault=21;state=FAILED;break;}
                 let ip:u32=16+4*current;
                 let op:u32=words[ip];
@@ -235,8 +359,8 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
                     let m:u32=8*current;
                     // Insert a zero into target axis of k. For SWAP only the
                     // (target=0,other=1) lane owns both members of the pair.
-                    for tile in 0..min(batches,512) {
-                        let k:u32=64*(tile+stripe*group_id())+me;
+                    for tile in 0..min(batches,4096) {
+                        let k:u32=64*(tile*width+stripe+prefix_mode*group_id())+me;
                         if k<size/2 {
                             let i:u32=(k & (bit-1)) | ((k & ~(bit-1))<<1);
                             if op<8 || (i & other)!=0 {
@@ -260,7 +384,9 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
                     // host slicing. Reject a large defect before rescaling.
                     gates=gates+1;
                     let checkpoint:u32=broadcast(gates);
-                    if checkpoint%64==0 {
+                    if checkpoint%64==0 && grid {
+                        next_phase=2;
+                    } else if checkpoint%64==0 {
                         let mut subtotal:f32=0.0;
                         for tile in 0..min(tiles,1024) {
                             let k:u32=me+64*tile;
@@ -298,16 +424,28 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
                 else if op==13 || op==16 {
                     let mut p0:f32=0.0;
                     let mut p1:f32=0.0;
-                    for tile in 0..min(tiles,1024) {
-                        let k:u32=tile*64+me;
-                        if k<size {
-                            let re:f32=psi[origin+2*k];
-                            let im:f32=psi[origin+2*k+1];
-                            let mass:f32=re*re+im*im;
-                            if (k & bit)==0 {p0=p0+mass;} else {p1=p1+mass;}
+                    let mut b0:f32=0.0;let mut b1:f32=0.0;
+                    if grid && phase==1 {
+                        for j in 0..min((width+63)/64,64) {
+                            let u:u32=me+j*64;
+                            if u<width {
+                                let pos:u32=(task+u*capacity)*32;
+                                p0=p0+readout[pos+20];p1=p1+readout[pos+21];
+                            }
+                        }
+                    } else {
+                        for tile in 0..min(tiles,4096) {
+                            let k:u32=(tile*width+stripe)*64+me;
+                            if k<size {
+                                let re:f32=psi[origin+2*k];
+                                let im:f32=psi[origin+2*k+1];
+                                let mass:f32=re*re+im*im;
+                                if (k & bit)==0 {b0=b0+mass;} else {b1=b1+mass;}
+                            }
+                            if (tile&31)==31 {p0=p0+b0;p1=p1+b1;b0=0.0;b1=0.0;}
                         }
                     }
-                    low[me]=p0;high[me]=p1;barrier();
+                    low[me]=p0+b0;high[me]=p1+b1;barrier();
                     for level in 0..6 {
                         let half:u32=32>>level;
                         if me<half {
@@ -316,6 +454,11 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
                         }
                         barrier();
                     }
+                    if grid && phase==0 {
+                        if me==0 {readout[scratch+20]=low[0];readout[scratch+21]=high[0];}
+                        next_phase=1;pc=current;spent=cost;break;
+                    }
+                    next_phase=0;
                     let total:f32=low[0]+high[0];
                     let mut random:u32=seed+(draws+1)*2654435769;
                     random=(random ^ (random>>16))*2146121005;
@@ -338,8 +481,8 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
                         zero=zero & ~bit;
                     } else {zero=zero | bit;}
                     draws=draws+1;
-                    for tile in 0..min(pairs,512) {
-                        let k:u32=tile*64+me;
+                    for tile in 0..min(pairs,4096) {
+                        let k:u32=(tile*width+stripe)*64+me;
                         if k<size/2 {
                             let i:u32=(k & (bit-1)) | ((k & ~(bit-1))<<1);
                             let src:u32=origin+2*(i | (outcome<<a));
@@ -373,10 +516,16 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
                     ctl[trace]=current;ctl[trace+1]=op;ctl[trace+2]=value;ctl[trace+3]=pc;
                 }
                 steps=steps+1;events=events+1;
+                if grid && (op<=10 || op==13 || op==16) {break;}
             }
-            if action==5 && state==READY {state=YIELDED;pc=resume;}
+            if action==5 && last && state==READY {
+                state=YIELDED;pc=resume;
+                if grid {pc=prior_pc;}
+            }
+            if grid && last && next_phase!=0 {state=FAILED;fault=21;}
             barrier();
             if me==0 {
+                ctl[base+28]=next_phase;
                 ctl[base]=state;ctl[base+1]=pc;ctl[base+2]=bits;ctl[base+3]=defined;
                 ctl[base+5]=draws;ctl[base+6]=steps;ctl[base+7]=gates;
                 ctl[base+9]=live;ctl[base+10]=ready;ctl[base+11]=zero;

@@ -1,6 +1,7 @@
 // Run one QISA image repeatedly. Replies are an ordered transcript shared
 // by every trajectory. A bad message or incomplete trajectory fails the run.
 use result::Result;
+use vq_budget::{VQArgs,vq_args};
 use quantum::*;
 use vqpu::*;
 use qisa::*;
@@ -39,9 +40,9 @@ fn engine(name:*u8)->Result<u32,i32> {
     if strcmp(name,"vulkan-parity")==0 {return Result::Ok(VQ_PARITY_VULKAN);}
     Result::Err(Q_UNSUPPORTED)
 }
-fn open_session(backend:i32,provider:*u8,path:*u8)->Result<*DeviceSession,i32> {
+fn open_session(backend:i32,provider:*u8,path:*u8,budget:u64)->Result<*DeviceSession,i32> {
     let mut data:Vec<u8>=read_path_bytes(path,16777296)?;
-    let opened:Result<*DeviceSession,i32>=device_open(1,backend,provider,67108864,data.data,data.len);
+    let opened:Result<*DeviceSession,i32>=device_open(1,backend,provider,budget,data.data,data.len);
     vec_free(&mut data as *Vec<u8>);
     return opened;
 }
@@ -52,9 +53,9 @@ fn finish(s:*DeviceSession,before:u64) {
            s.queue.used-before,&caps.name[0] as *u8);
     device_close(s);
 }
-fn sample_gpu(p:*VQExperiment,backend:i32,argv:**u8)->Result<*VQHistogram,i32> {
+fn sample_gpu(p:*VQExperiment,backend:i32,argv:**u8,budget:u64)->Result<*VQHistogram,i32> {
     let batch:u32=number(argv[9])?;
-    let s:*DeviceSession=open_session(backend,argv[6],argv[7])?;
+    let s:*DeviceSession=open_session(backend,argv[6],argv[7],budget)?;
     let mut aux:Vec<u8>=match read_path_bytes(argv[8],16777296) {
         Result::Ok(v)=>v,Result::Err(e)=>{device_close(s);return Result::Err(e);},
     };
@@ -63,14 +64,14 @@ fn sample_gpu(p:*VQExperiment,backend:i32,argv:**u8)->Result<*VQHistogram,i32> {
     vec_free(&mut aux as *Vec<u8>);
     finish(s,before);return result;
 }
-fn device_parity(plan:*QFramePlan,p:*VQExperiment,mode:u32,argv:**u8)->Result<*VQHistogram,i32> {
+fn device_parity(plan:*QFramePlan,p:*VQExperiment,mode:u32,argv:**u8,budget:u64)->Result<*VQHistogram,i32> {
     let backend:i32=if mode==VQ_PARITY_METAL {COMPUTE_METAL} else {COMPUTE_VULKAN};
-    let s:*DeviceSession=open_session(backend,argv[7],argv[8])?;
+    let s:*DeviceSession=open_session(backend,argv[7],argv[8],budget)?;
     let before:u64=s.queue.used;
     let result:Result<*VQHistogram,i32>=qfd_counts(s,plan,p.seed,p.shots);
     finish(s,before);return result;
 }
-fn parity(p:*VQExperiment,mode:u32,argv:**u8)->Result<*VQHistogram,i32> {
+fn parity(p:*VQExperiment,mode:u32,argv:**u8,budget:u64)->Result<*VQHistogram,i32> {
     let mut end:*u8=0 as *u8;
     let flip:f64=strtod(argv[6],&mut end as **u8);
     if end==argv[6] || *end!=0 || !(flip>=0.0 && flip<=1.0) {return Result::Err(Q_INVALID);}
@@ -86,18 +87,18 @@ fn parity(p:*VQExperiment,mode:u32,argv:**u8)->Result<*VQHistogram,i32> {
         } else if c!=43 && c!=45 && c!=46 {return Result::Err(Q_INVALID);}
         i+=1;
     }
-    let pool:*QuantumPool=quantum_engine_pool(67108864,QISA_MAX_WIRES,4)?;
+    let pool:*QuantumPool=quantum_engine_pool(budget,QISA_MAX_WIRES,4)?;
     let plan:*QFramePlan=match qf_compile(pool,p,flip) {
         Result::Ok(x)=>x,Result::Err(e)=>{quantum_pool_close(pool);return Result::Err(e);},
     };
     let result:Result<*VQHistogram,i32>=if mode==VQ_PARITY {
         qf_counts(plan,p.seed,p.shots)
-    } else {device_parity(plan,p,mode,argv)};
+    } else {device_parity(plan,p,mode,argv,budget)};
     printf("rank=%u offset=%u events=%u flip_x=%.17g host_peak=%llu\n",plan.rank,plan.offset,plan.events,flip,pool.peak_bytes);
     qf_free(plan);quantum_pool_close(pool);
     return result;
 }
-fn run(argc:i32,argv:**u8)->Result<i32,i32> {
+fn run(argc:i32,argv:**u8,budget:u64)->Result<i32,i32> {
     let mode:u32=engine(argv[1])?;
     let shots:u32=number(argv[3])?;
     let seed:u32=number(argv[4])?;
@@ -126,11 +127,11 @@ fn run(argc:i32,argv:**u8)->Result<i32,i32> {
                                         inputs:inputs,count:cnt,fuel:100000};
     let p:*VQExperiment=&mut plan as *VQExperiment;
     let result:Result<*VQHistogram,i32>=if mode>=VQ_PARITY {
-        parity(p,mode,argv)
+        parity(p,mode,argv,budget)
     } else if mode>=VQ_METAL {
         let backend:i32=if mode==VQ_METAL {COMPUTE_METAL} else {COMPUTE_VULKAN};
-        sample_gpu(p,backend,argv)
-    } else {vq_sample(p,mode,67108864)};
+        sample_gpu(p,backend,argv,budget)
+    } else {vq_sample(p,mode,budget)};
     qisa_free(image);
     let h:*VQHistogram=result?;
     printf("shots=%u mask=%u seed=%u mode=%u reason=%u batches=%u peak=%llu\n",
@@ -140,13 +141,18 @@ fn run(argc:i32,argv:**u8)->Result<i32,i32> {
     vq_histogram_free(h);
     Result::Ok(0)
 }
-fn main(argc:i32,argv:**u8)->i32 {
+fn main(rawc:i32,rawv:**u8)->i32 {
+    let args:VQArgs=match vq_args(rawc,rawv) {
+        Result::Ok(v)=>v,Result::Err(e)=>{printf("expected --budget-mib followed by a positive integer and a command\n");return e;},
+    };
+    let argc:i32=args.argc;let argv:**u8=args.argv;let budget:u64=args.budget;
     if argc<6 {
+        printf("optional prefix: vqsample --budget-mib N ... (default 64)\n");
         printf("vqsample auto|blocks|tableau|sparse|mps|density image.aqi shots seed bit-mask [channel bit ...]\n");
         printf("vqsample metal|vulkan image.aqi shots seed bit-mask provider vqpu.adk sample.adk batch [channel bit ...]\n");
         printf("vqsample parity image.aqi shots seed bit-mask flip-x-probability\n");
         printf("vqsample metal-parity|vulkan-parity image.aqi shots seed bit-mask flip-x-probability provider parity.adk\n");
         return 2;
     }
-    return match run(argc,argv){Result::Ok(v)=>v,Result::Err(e)=>{printf("status=%d\n",e);1},};
+    return match run(argc,argv,budget){Result::Ok(v)=>v,Result::Err(e)=>{printf("status=%d\n",e);1},};
 }

@@ -1,0 +1,16 @@
+// A single live trajectory. The GPU decides both branches. In the
+// second suspension q[0] must be zero and q[1] must equal q[21].
+fn kernel() {
+    let q:QReg=qreg(22);
+    init(q);
+    h(q[21]);
+    cx(q[21],q[0]);
+    suspend();
+    let m:Bit=mz(q[21]);
+    if m {x(q[0]);}
+    let corrected:Bit=mz(q[0]);
+    if m {x(q[1]);}
+    suspend();
+    reset(q);
+    qfree(q);
+}

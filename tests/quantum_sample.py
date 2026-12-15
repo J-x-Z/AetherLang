@@ -159,6 +159,11 @@ def main():
         router = build("router")
         noisy = build("noisy_clifford")
         jxz("run", feedback, 31, needle="live=0")
+        wide = build("scale_feedback")
+        jxz("run", "--budget-mib", 1, wide, 731, needle="live=0")
+        for command in ("run", "sample"):
+            for amount in ("0", "-1", "8796093022208", "2.3"):
+                jxz(command, "--budget-mib", amount, feedback, status=2, needle="positive integer")
         if args.bin_dir:
             checkpoint = t.out / "reloaded.aqs"
             t.run([tools / "qresume", "save", teleport, checkpoint, 2], needle="live=0")
@@ -191,6 +196,36 @@ def main():
                     assert text in out, out
                 assert re.search(r" device=\S", out), out
             return counts
+
+        # 22-wire grid with final partial batch. Only the portable kernel
+        # handshake and the final histogram are downloaded here.
+        expected = collect("blocks", wide, 5, 731, 3)
+        if args.device:
+            cmd = [args.device, wide, 5, 731, 3, t.provider, vq, reduce, 2]
+            jxz("sample", "--budget-mib", 1, *cmd, status=1, needle="status=6")
+            wide_output = jxz("sample", "--budget-mib", 80, *cmd)
+            assert (
+                "batches=3" in wide_output
+                and "submits=10" in wide_output
+                and "downloaded=36 retained=0" in wide_output
+            ), wide_output
+            assert {
+                int(a): int(b) for a, b in re.findall(r"^bin (\d+) (\d+)$", wide_output, re.M)
+            } == expected
+            # Multiple cooperating workgroups, waiting for external events.
+            waiting = t.out / "wide-wait.aeth"
+            waiting.write_text(
+                "fn kernel() { let q:QReg=qreg(17); init(q); h(q[16]); cx(q[16],q[0]); "
+                "let b:Bit=wait(7); if b {x(q[0]);} let low:Bit=mz(q[0]); let high:Bit=mz(q[16]); "
+                "reset(q); qfree(q); }\n"
+            )
+            wait_image = waiting.with_suffix(".aqi")
+            jxz("build", waiting, wait_image)
+            for bit in (0, 1):
+                expected = collect("blocks", wait_image, 11, 357, 6, 7, bit)
+                result = jxz("sample", args.device, wait_image, 11, 357, 6, t.provider, vq, reduce, 4, 7, bit)
+                hist = {int(a): int(b) for a, b in re.findall(r"^bin (\d+) (\d+)$", result, re.M)}
+                assert hist == expected and set(hist) == ({1, 2} if bit else {0, 3}), result
 
         # The common seed stream must match within Aether. Do not impose
         # this equality on external SDK samplers.
