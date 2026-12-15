@@ -6,23 +6,11 @@
 
 ## 2026-12-15 vQPU 与内核（开发分支，未发布）
 
-自 `fb4de42` 开始，日用安装保持 0.2.1。输出目录 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/vqpu-20261215`。起点实测见 `baseline/`，包括 CPU FP64、16 位 Metal、QEMU 定时器和 CUDA-Q 0.16 QPP/Quake。复验使用 `python3 -B tests/quantum_values.py --compiler aethc --backends llvm --work-dir <out>`，编译器参数可传绝对路径。接续顺序为独立 SDK 兼容层、QISA 校验和解释执行、可选采样、设备反馈与内核代理。0.16、0.17 实测各 22 项 SDK 检查，0.17 两后端 32 项 ABI 边界通过。用 `python3 -B scripts/build_cudaq.py --sdk <site-packages> --output <bridge>` 构建 0.17。构建适配见 `567a59a`。QISA v1、按需联合态、单次轨迹反馈、配额与检查点已在两编译器两后端 O0/O2 和 ASan/UBSan 复验。运行 `python3 -B tests/vqpu.py --compiler "$(command -v aethc)" --selfhost "$(command -v aethc-native)" --work-dir <out>`。参考机提交为 `11a1bb0`。Core AST 编译、读回、双编译器两后端逐字节对照和 5 组隐形传态共 177 项通过，结果在 `kernels-check/results.json`。用 `sh scripts/build_qisa.sh <out>`、`<out>/qisac build examples/vqpu/feedback.aeth <out>/f.aqi`、`<out>/vqrun <out>/f.aqi 1` 直接运行。Core 编译与任务服务见 `9154eed`。可选 SDK 进程加载、纯态对照和稳定子带噪声采样实测在 providers/results.json，0.16 和 0.17 的 QPP、Stim 均通过。cuStabilizer 在本机只有拒绝错误目标的证据。复验见 docs/QUANTUM.md。已接入 Core 设备目标，M4 Metal 与 MoltenVK 各 46 项通过。复验用 `python3 -B tests/device_programs.py --compiler "$(command -v aethc)" --work-dir <out> --device metal`，CPU 省略 --device。QISA 设备反馈、测量、设备内检查点、跨消息、16 位全量及 384 门分段运行通过。运行 python3 -B tests/vqpu_device.py --compiler "$(command -v aethc)" --work-dir <out> --device metal --bench。可换成 vulkan。单组版见 e1bc915。12–16 位、1–63 门的直线电路可改用多工作组，31 次 M4 全量读回中位数见 device/qwide-{metal,vulkan}/bench.json。多组版见 3f876e9。Rust 与自举 LLVM 现支持 x86_64 和 aarch64 的裸机聚合 ABI，严格对齐已修复 MMU 关闭时的异常。运行 python3 -B tests/bootstrap_kernel_target.py --seed <seed> --compiler <native> --cc <clang21> --work-dir <out> --qemu --arm-qemu。双架构 O0/O2 57 项通过。裸机目标见 859f49a。tests/kernel_agent.py --seed <seed> --selfhost <native> --work-dir <out> --qemu 的 12 种组合及 tests/aether_boot.py 的 Aether 0a659fe 临时 UEFI 集成通过，串口记录在 boot/uefi/efi-2mx45fxz。消息端口见 cd4f64b。tests/devbus_driver.py --compiler <seed> --selfhost <native> --work-dir <out> --linux <bzImage> 实测 macOS C/LLVM，隔离 Linux 6.12.117 QEMU 以 UID 65534 完成读写、短读错误、取消及重启。文件服务见 04bb988。M4 的 GPU 调度与文件、量子双向通信通过，实测在 device/service-{metal,vulkan}/results.json。16 组并发、54 个完成、背压、重启及旧回复隔离通过。复验见 [设备与内核](docs/DEVICE_KERNEL.md)。设备调度见 364cf7c。H 的 [隔离环境及能力表](docs/QUANTUM_PLUGINS.md) 已实测，h/full/plugins.json 的六条路径全部通过，h/legacy/results.json 保留原 95 项兼容检查。外部适配见 926d35e。I 的稳定子和稀疏态通过 tests/vqpu.py --only compact machine 双编译器双后端及 ASan/UBSan 38 项，结果在 native/check-compact。examples/quantum/ghz1024.aeth 的 1024 位 GHZ 通过 Z 相关性和 X 偶校验，单表 540936 字节。紧凑表示见 3171801。密度矩阵、MPS 及五种 CPU 表示的同一控制流测试已通过 57 项，详见 native/check-mixed，使用 tests/vqpu.py --only mps density compact。混态和 MPS 见 67cfb03。受控/伴随变换和共享参数梯度见 [vQPU](docs/VQPU.md)，native/check-signed 的 transform 与 kernels 共 200 项。参数变换见 cb82d39。AQS1 的所有者、代次、配额、损坏、重放与双编译器双后端已通过 19 项。隔离自举与移除实测在 closure/isolation-jmls7j87/result.json。跨进程快照见 7c9bf82。J 的 692 次数值与采样对照在 diff/full/diff.json，故障注入及重放在 diff/contracts/。差分见 f45c585。终端 jxz qisa run/sample 已实际在 CPU 和设备运行，sample/seed 66 项，sample/metal 和 sample/vulkan 各 96 项。下一步补齐本地包、交付复测。
+本轮从 `fb4de42` 开始，运行代码及包对应 `fa484deac5c18aab48acc24b5a73bd2943d2cb77`。日用安装仍是原 0.2.1。[升级报告、指标及完整复验命令](docs/VQPU_UPGRADE.md) · [量子程序](docs/VQPU.md) · [设备和内核](docs/DEVICE_KERNEL.md) · [插件](docs/QUANTUM_PLUGINS.md)
 
-### 同轮验收清单
-
-两份输入已原样保留在输出目录 `brief/`。只在本分支开发，不更新日用安装或发布。每个勾选项对应实际运行，硬件范围单列。
-
-- [x] A/B　`9154eed` Core 到 QISA，联合态、测量、生命周期、事件隔离和恢复。
-- [x] C　Core 设备编译器、JXZ 缓存、Metal 与 Vulkan、GPU 量子反馈和调度、CPU 代理 I/O、16 位与误差和性能。
-- [x] D/E　CPU 与裸机共用消息、权限、页池、虚拟块设备、QEMU，核对 Aether UEFI 及 Linux 驱动复用边界。
-- [x] F/G　`d066b13` 原生无 SDK 运行、CUDA-Q 0.16/0.17、Stim 带噪声扩展，cuStabilizer 仅可用性拒绝。
-- [x] H　六条隔离适配路径。另接 Aer/QASM3、Cirq、独立 Stim、QDK/Q#/QIR、PennyLane。逐一保留锁文件、实测和负例。
-- [x] I　原生 tableau 1024 GHZ、精确稀疏态、密度矩阵/Kraus、MPS、自动受控和伴随、共享参数梯度、转换与资源边界。
-- [x] J　带缩减与故障注入的[差分工具](docs/VQPU.md)、同负载计时。5 位 8 门的错误已缩至 2 位 2 门，重放定位在源文件第 5 行。
-- [x] K　[无 SDK 自举和移除验证](docs/VQPU.md)，双版本临时入口、测量前后跨进程快照、原生 Metal 服务。
-
-- [x] 稳定子仿射采样。128 组精确分布及 1024 位 GHZ 联合奇偶采样，实测见 frames/。CPU、M4 Metal、MoltenVK 逐箱相同。
-- [x] L　见 [规模与验收](docs/VQPU.md)。ba4179c 完成 11＋11 位原子合并及回滚。sh scripts/test.sh quantum-scale --compiler "$NATIVE" --work-dir "$OUT/grid" --device metal --mode stress --repeat 3。M4 Metal、MoltenVK 的 22 位全态与四组并发、24 至 28 位压力组通过。证据在 grid/accepted-{metal,vulkan,vk28}，Vulkan 最大项在内存余量恢复后单独通过。两条路径 CLI 各 184 项。下一步核对 AQP1 错误回传、打包及无 SDK 再验收。
+- 外置记录根目录 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/vqpu-20261215`。三份任务输入在 `brief/`。独立包 `package/aether-local-fa484de` 已经双种子四代自举及安装验证。构建用 `python3 -B scripts/package.py --output "$OUT/rebuild" --work-dir "$OUT/bootstrap"`，先按报告设置全新输出目录和缓存。
+- 已交付 Core → QISA、设备程序、原生五种表示、受控和伴随变换、六类插件、无 SDK 恢复、ABUS 和 QEMU 代理。Mac M4 的 36 项 CPU 和 48 项 Metal、Vulkan 规模检查全过。22 位正式规格，28 位仅为受预算约束的压力组。Linux x86-64 来宾通过 CPU 测试。
+- 下一步在 Windows x64 实机解压 `grid/cross/aether-quantum-22q-windows-x64-fa484de.zip`，在有 Python 3 和 Vulkan 驱动时运行 `run.cmd --backends llvm c`，保留 `results/`。NVIDIA Linux 另按 [CUDA-Q](docs/QUANTUM.md#isolated-cuda-q-providers) 检查 cuStabilizer，Mac 只验证了缺失目标的明确拒绝。Aether UEFI 已验证代理交接，原生 GPU 驱动和 DMA 隔离尚未实现。
 
 ## 2026-12-13 日用版 0.2.1
 

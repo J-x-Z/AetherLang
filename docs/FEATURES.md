@@ -2,6 +2,8 @@
 
 两种源文件进入相同的语义检查和 IR。当前源码的增量验证见[升级报告](UPGRADE.md)。`tests/core_owned.py` 对照两套编译器的 `Option` 和 `Result` 所有权与同步传播。`tests/arena.py`、`tests/spatial.py` 覆盖固定容量帧内存、槽位代号、刚体变换和三维事件回放。
 
+当前开发分支的 [vQPU、GPU 设备内核与裸机代理实测](VQPU_UPGRADE.md) 单独记录了 22 位正式验收、24–28 位压力测试、六类插件和异机限制。编程接口见 [QISA 与执行器](VQPU.md) 和[设备与内核](DEVICE_KERNEL.md)。
+
 下表记录本地主线基础冻结至 `f84e9d4` 的实测能力。双宿主基础包也固定于 `f84e9d4`，Shell 联验包固定于 `423e664`。任务状态见[主线任务](../MAINLINE_TASKS.md)。
 
 | 能力 | 语法与检查 | 生成、链接和执行 | 可复现入口 |
