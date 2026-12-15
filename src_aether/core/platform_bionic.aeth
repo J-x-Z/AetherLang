@@ -1,0 +1,2 @@
+// Selected as host_libc.aeth when building the Android native compiler.
+pub fn boot_linux_errno()->*u8 {return "__errno";}

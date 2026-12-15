@@ -1,0 +1,2 @@
+// Linux uname alone cannot distinguish glibc/musl from Bionic.
+pub fn boot_linux_errno()->*u8 {return "__errno_location";}

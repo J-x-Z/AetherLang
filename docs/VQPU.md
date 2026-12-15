@@ -258,6 +258,24 @@ stress 追加 24、26、28 位单份向量。使用同一非均匀复数制备�
 
 scale.json 记录每个进程的内存预估、余量、运行结果和耗时，results.json 保留命令及输出。预检计算两份状态、执行器控制行、队列余量、工作窗口、参考态和运行库预留，按实际用到的项收费。每次执行前重新探测宿主物理内存，排除交换区，并核对 GPU 的最大缓冲和可用堆信息。--cap-mib 只能进一步压低预算。正式用例因预算不足会非零退出，压力组记录跳过原因，--strict-stress 要求每项都运行。
 
+### Android arm64 日用工具
+
+在已安装 NDK、glslc 和 SPIR-V Tools 的构建机上，`BIN` 指向本机 LLVM 种子及 devicec，`OUT` 指向可写外置目录。
+
+```sh
+python3 -B scripts/package_android.py --compiler "$BIN/aethc" --devicec "$BIN/devicec" \
+    --cc "$NDK_BIN/aarch64-linux-android29-clang" --work-dir "$OUT/adk" --output "$OUT/phone-core"
+```
+
+保存构建输出的清单摘要。将目录传入设备的私有可执行存储，在 Termux 以应用自己的身份进入该目录。已安装 Clang 时可本机构建 Core、运行 JXZ、编译 QISA、执行 Vulkan 采样与观测。包内含自举 Core 编译器，Rust 种子的完整 Script 前端和跨目标工具仍需在桌面运行。
+
+```sh
+sh android_daily.sh full
+sh install_android.sh "$PREFIX" "$MANIFEST_SHA256"
+```
+
+没有 Clang 的 Android shell 可以设置私有 `TMPDIR` 运行 `sh android_daily.sh emit`，此项只验证检查、C 和 LLVM 文本输出、JXZ 和量子工具。安装采用独立的 `opt/aetherlang/releases/<摘要>` 和相对命令链接，保留旧包。在旧目录用旧摘要重新执行安装命令即可切回。安装器只接受带源提交的包，遇到既有同名命令会停止。
+
 ### 不在目标机安装编译器的验证
 
 用启用 LLVM 的种子、Zig、可信的 x86-64 Linux 内核与 QEMU 可在宿主运行 Linux 检查。来宾只有 512 MiB 内存，无网络、宿主挂载或交换设备，工作进程切换为 UID 65534，地址空间限制为 256 MiB。验收涵盖索引、16 和 22 位全态、块合并、稳定子、稀疏态与 MPS。模拟 CPU 的计时不能代表物理机器。
