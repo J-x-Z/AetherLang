@@ -17,7 +17,8 @@ pub struct VQExperiment {
     image:*QImage,shots:u32,seed:u32,mask:u32,inputs:*VQInput,count:u32,fuel:u32
 }
 pub struct VQHistogram {
-    counts:*u32,length:u32,shots:u32,peak:u64,mode:u32,reason:u32,batches:u32,storage:*QuantumStorage,parallel:u32
+    counts:*u32,length:u32,shots:u32,peak:u64,mode:u32,reason:u32,batches:u32,storage:*QuantumStorage,parallel:u32,
+    components:u32,widest:u32
 }
 pub fn vq_histogram_free(h:*VQHistogram) {
     if h!=0 as *VQHistogram {
@@ -65,7 +66,7 @@ pub fn vq_histogram_pooled(pool:*QuantumPool,n:u32)->Result<*VQHistogram,i32> {
     h.length=n;
     Result::Ok(h)
 }
-fn vq_project_bits(mask:u32,bits:u32)->u32 {
+pub fn vq_project_bits(mask:u32,bits:u32)->u32 {
     let mut k:u32=0;let mut result:u32=0;let mut i:u32=0;
     while i<32 {
         if (mask&qmask(i))!=0 {result=result | (((bits>>i)&1)<<k);k+=1;}

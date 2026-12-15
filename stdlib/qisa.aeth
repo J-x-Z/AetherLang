@@ -55,6 +55,15 @@ pub fn qword(op:u32, a:u32, b:u32, c:u32)->QWord {
 }
 pub fn qmask(bit:u32)->u32 { (1 as u32) << bit }
 
+// Union of complete wire sets. Planners start with disjoint singletons
+// or a live partition and pass only pairs from a verified instruction.
+pub fn qisa_join(sets:*u32,n:u32,a:u32,b:u32) {
+    if sets==0 as *u32 || n>QISA_MAX_WIRES || a>=n || b>=n || sets[a]==sets[b] {return;}
+    let both:u32=sets[a]|sets[b];
+    let mut i:u32=0;
+    while i<n {if (both&qmask(i))!=0 {sets[i]=both;}i+=1;}
+}
+
 fn qa_layout(qubits:u32, bits:u32, count:u32, constants:u32)->u32 {
     let one:u32 = 1;
     if *((&one as *u32) as *u8) != 1 || size_of(QHeader)!=32 || size_of(QWord)!=16 || size_of(QSource)!=8 { return 0; }

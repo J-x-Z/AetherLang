@@ -13,12 +13,21 @@ from pathlib import Path
 from device_support import ROOT, Tools, cpu_dispatch, options
 
 
-def qisa_fixture(path, words):
+def qisa_fixture(path, words, qubits=1, bits=2):
     # QISA v1 permits backedges independently of the source front end.
     n = len(words)
-    header = struct.pack("<8I", 0x31495141, 1, 32 + 24 * n, 1, 2, n, 0, 0)
+    header = struct.pack("<8I", 0x31495141, 1, 32 + 24 * n, qubits, bits, n, 0, 0)
     path.write_bytes(header + b"".join(struct.pack("<4I", *w) for w in words) + bytes(8 * n))
     return path
+
+
+def joint_image(path, n):
+    words = [(op, q, 0, 0) for q in range(n) for op in (11, 12)]
+    words += [(1, n-1, 0, 0)] + [(8, q, n-1, 0) for q in range(n-1)]
+    # The first readout is a reset of an unobserved, entangled wire.
+    words += [(18, 0, 0, 0), (16, 1, 0, 0), (13, 0, 31, 0), (13, n-1, 0, 0)]
+    words += [(op, q, 0, 0) for q in range(n) for op in (16, 17)] + [(20, 0, 0, 0)]
+    return qisa_fixture(path, words, n, 32)
 
 
 def retry_image(path):
@@ -30,6 +39,46 @@ def retry_image(path):
         (1, 0, 0, 0), (13, 0, 1, 0), (16, 0, 0, 0), (17, 0, 0, 0),
         (20, 0, 0, 0),
     ])
+
+def uniform(seed, draw):
+    w = (seed + (draw + 1) * 2654435769) & 0xffffffff
+    w = ((w ^ (w >> 16)) * 2146121005) & 0xffffffff
+    w = ((w ^ (w >> 15)) * 2221713035) & 0xffffffff
+    return (((w ^ (w >> 16)) >> 9) + 0.5) / 8388608
+
+
+def born_reference(lib):
+    # Traverse synthetic, nonuniform complex leaves. A direct enumeration
+    # of conditional subspaces supplies the independent expected counts.
+    U, F = ct.c_uint32, ct.c_float
+    plan = (U * 13)(4, 7, 91, 0xfffffff0, 1, 7, 8, 0, 1, 4, 0, 8, 4)
+    ctl, psi, tree = (U * 640)(), (F * 32)(), (F * 16)()
+    ctl[0], ctl[10] = 101, 15
+    weights = [2, 1, 1, 0, 2, 2, 0, 0, 1, 3, 0, 0, 1, 0, 1, 2]
+    for i, w in enumerate(weights):
+        psi[2 * i + (i % 2)] = math.sqrt(w / sum(weights)) * (-1) ** (i // 2)
+    bits, bins, ticks = (U * 91)(*([2] * 91)), (U * 20)(), (U * 2)()
+    expected = [0] * 20
+    for shot in range(91):
+        word, keys = 2, range(16)
+        for i in range(4):
+            left, right = keys[:len(keys) // 2], keys[len(keys) // 2:]
+            p0 = sum(weights[k] for k in left)
+            p1 = sum(weights[k] for k in right)
+            if uniform(plan[3] + shot, plan[5 + i * 2]) * (p0 + p1) >= p0:
+                word |= plan[6 + i * 2]
+                keys = right
+            else:
+                keys = left
+        expected[word] += 1
+    for corrupt in (False, True):
+        if corrupt:
+            psi[0] = 1.0
+            bins[:] = [0] * 20
+            expected = [0] * 16 + [91, 0, 0, 0]
+        for _ in range(5):
+            cpu_dispatch(lib, 72622387, [plan, ctl, psi, tree, bits, bins, ticks], 2)
+        assert list(ticks) == [0, 0] and list(bins) == expected, (list(bins), expected)
 
 def cpu_reduction(lib):
     # Exercise the actual compiled device program on CPU. No precomputed counts.
@@ -123,11 +172,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     options(parser)
     parser.add_argument("--bin-dir", type=Path, help="use packaged tools directly")
+    parser.add_argument("--wide", action="store_true", help="require a 22-wire shared state and 2^20 shots")
+    parser.add_argument("--bench-shared", action="store_true", help="compare terminal sampling against full trajectories")
     args = parser.parse_args()
+    if (args.wide or args.bench_shared) and not args.device:
+        parser.error("wide and timing runs need --device")
     t = Tools(args)
     root = args.bin_dir or ROOT
     sample = root / "runtime/device/sample.aeth"
     cpu_reduction(t.kernel(sample, "cpu")[0])
+    born_reference(t.kernel(root / "runtime/device/born.aeth", "cpu")[0])
     parity = root / "runtime/device/parity.aeth"
     parity_reference(t.kernel(parity, "cpu")[0])
     kernel = None
@@ -135,6 +189,7 @@ def main():
         kernel = t.quantum_kernel("parity")
         vq = t.quantum_kernel("vqpu")
         reduce = t.quantum_kernel("sample")
+        born = t.quantum_kernel("born")
 
     for backend in args.backends[:1] if args.bin_dir else args.backends:
         tools = args.bin_dir or (t.out / ("tools " + backend))
@@ -230,6 +285,65 @@ def main():
         if args.device:
             assert collect(args.device, synthesized, 4096, 731, 7, parallel=256) == expected
         print("Grover", backend, expected)
+
+        four = build("four_banks", math.pi / 3)
+        banks = collect("blocks", four, 1021, 0xfffffff0, 255)
+        assert len(banks) == 16 and all((x >> 4) == ((x & 15) ^ 4) for x in banks)
+        tiny = joint_image(t.out / "joint-5.aqi", 5)
+        endpoints = collect("blocks", tiny, 1009, 731, 0x80000001)
+        assert set(endpoints) == {0, 3}
+        if args.device:
+            shared = args.device + "-shared"
+            assets = [] if args.bin_dir else [t.provider, vq, born]
+
+            def tree(image, shots, seed, mask, width, components):
+                out = jxz("sample", "--json", shared, image, shots, seed, mask, *assets)
+                r = json.loads(out)
+                assert r["shots"] == sum(r["counts"]) == r["parallel"] == shots, r
+                assert r["backend"] == shared and r["retained"] == 0 and "rank" not in r, r
+                assert (r["widest"], r["components"], r["batches"]) == (width, components, 1), r
+                assert r["downloaded"] == 4 * (components + 4 + (1 << mask.bit_count())), r
+                print("shared", backend, image.name, {k: v for k, v in r.items() if k != "counts"})
+                return {k: v for k, v in enumerate(r["counts"]) if v}
+
+            assert tree(synthesized, 4096, 731, 7, 3, 1) == expected
+            assert tree(four, 1021, 0xfffffff0, 255, 8, 4) == banks
+            assert tree(tiny, 1009, 731, 0x80000001, 5, 1) == endpoints
+            for image in (feedback, bell):
+                out = jxz("sample", shared, image, 13, 73, 1, *assets, status=1)
+                assert "submits=0 " in out and "status=25\n" in out and "retained=0" in out, out
+            full = joint_image(t.out / "joint-31.aqi", 31)
+            out = jxz("sample", shared, full, 1, 731, 1, *assets, status=1)
+            assert "status=3\n" in out and "submits=0 " in out and "retained=0" in out, out
+            joint = joint_image(t.out / "joint-22.aqi", 22)
+            out = jxz("sample", "--budget-mib", 1, shared, joint, 1, 731, 1, *assets, status=1)
+            assert "status=6\n" in out and "submits=0 " in out and "retained=0" in out, out
+            if args.wide:
+                from quantum_scale import MIB, allowance, headroom
+                if allowance(*headroom(), 384 * MIB) < 384 * MIB:
+                    raise RuntimeError("insufficient headroom for 22-wire terminal sampling")
+                shots = 1 << 20
+                ones = sum(uniform(731 + i, 0) >= .5 for i in range(shots))
+                actual = tree(joint, shots, 731, 0x80000001, 22, 1)
+                assert actual == {0: shots - ones, 3: ones}, actual
+                print("22-wire terminal", backend, actual)
+            if args.bench_shared:
+                # Include process start and driver initialization on both
+                # paths. Warm each once and alternate the order by pair.
+                fixture = joint_image(t.out / "joint-12.aqi", 12)
+                timings = {args.device: [], shared: []}
+                ones = sum(uniform(731 + i, 0) >= .5 for i in range(4096))
+                for pair in range(10):
+                    for mode in list(timings)[::1 if pair % 2 == 0 else -1]:
+                        paths = assets if mode == shared else (
+                            [] if args.bin_dir else [t.provider, vq, reduce, "auto"]
+                        )
+                        result = json.loads(jxz("sample", "--json", mode, fixture, 4096, 731, 0x80000001, *paths))
+                        assert result.pop("counts") == [4096 - ones, 0, 0, ones] and not result["retained"]
+                        if pair:
+                            timings[mode].append(dict(ms=t.records[-1]["seconds"] * 1000, **result))
+                (t.out / f"terminal-{backend}.json").write_text(json.dumps(timings, indent=2) + "\n")
+                print("terminal CLI", backend, {k: median(r["ms"] for r in rows) for k, rows in timings.items()})
 
         retry = retry_image(t.out / "retry.aqi")
         fuel = qisa_fixture(t.out / "fuel.aqi", [(21, 0, 1, 0), (14, 0, 1, 1), (20, 0, 0, 0)])

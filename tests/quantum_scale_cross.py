@@ -178,7 +178,7 @@ def portable(a):
             assets.mkdir(parents=True)
             for file in [provider, image.name]:
                 shutil.copyfile(directory / file, assets / file)
-            for name in ("pauli", "sample", "parity"):
+            for name in ("pauli", "sample", "parity", "born"):
                 built = t.kernel(f"runtime/device/{name}.aeth", "vulkan")[0]
                 shutil.copyfile(built, assets / built.name)
             for name, params in [("two_spin", ["0.1", "0.3"]), ("bell_service", []), ("noisy_clifford", [])]:

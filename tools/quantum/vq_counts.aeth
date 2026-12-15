@@ -6,7 +6,7 @@ use fd::fd_write_all;
 use json::{json_write_u64,json_write_f64};
 use vq_format::*;
 use vq_sample::VQHistogram;
-use quantum_frames::VQ_PARITY;
+use quantum_frames::{VQ_PARITY,VQ_PARITY_VULKAN};
 extern "C" {fn printf(fmt:*u8,...)->i32;}
 pub struct VQSampleReport {
     backend:i32,device:[u8;256],submits:u64,passes:u64,syncs:u64,uploaded:u64,downloaded:u64,retained:u64,
@@ -33,7 +33,11 @@ fn vqs_document(out:*Vec<u8>,s:*VQSampleReport,name:*u8,h:*VQHistogram,mask:u32,
     field(out,",\"downloaded\":",s.downloaded)?;
     field(out,",\"peak_bytes\":",h.peak)?;
     field(out,",\"retained\":",s.retained)?;
-    if h.mode>=VQ_PARITY {
+    if h.components!=0 {
+        field(out,",\"components\":",h.components as u64)?;
+        field(out,",\"widest\":",h.widest as u64)?;
+    }
+    if h.mode>=VQ_PARITY && h.mode<=VQ_PARITY_VULKAN {
         literal(out,",\"flip_x\":")?;json_write_f64(out,s.flip)?;
         field(out,",\"rank\":",s.rank as u64)?;
         field(out,",\"offset\":",s.offset as u64)?;

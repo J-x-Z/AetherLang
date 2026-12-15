@@ -145,8 +145,7 @@ pub fn vq_offload(t:*VQTask,owner:u64,s:*DeviceSession)->Result<VQTransfer,i32> 
         touched=touched|qmask(w.a);
         if w.op>=(Q_CX as u32) {
             touched=touched|qmask(w.b);
-            let both:u32=sets[w.a]|sets[w.b];q=0;
-            while q<b.limit {if (both&qmask(q))!=0 {sets[q]=both;}q+=1;}
+            qisa_join(&mut sets[0] as *u32,b.limit,w.a,w.b);
         }
         end+=1;
     }

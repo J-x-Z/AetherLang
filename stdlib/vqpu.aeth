@@ -165,14 +165,7 @@ fn vq_plan(image:*QImage,owner:u64,seed:u32,budget:u64,steps:u32,
                 let cut:u32=if w.a<w.b {w.a} else {w.b};
                 if w.op==(Q_SWAP as u32) {cuts[cut]+=2;} else {cuts[cut]+=1;}
             }
-            if mode==VQ_AUTO && groups[w.a]!=groups[w.b] {
-                let both:u32=groups[w.a]|groups[w.b];
-                let mut j:u32=0;
-                while j<n {
-                    if (both&qmask(j))!=0 {groups[j]=both;}
-                    j+=1;
-                }
-            }
+            if mode==VQ_AUTO {qisa_join(&mut groups[0] as *u32,n,w.a,w.b);}
         }
         if w.op>=(Q_RX as u32) && w.op<=(Q_RZ as u32) {clifford=false;}
         if w.op==(Q_H as u32) || w.op==(Q_RX as u32) || w.op==(Q_RY as u32) {growth+=1;}

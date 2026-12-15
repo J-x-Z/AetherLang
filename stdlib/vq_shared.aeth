@@ -1,0 +1,215 @@
+// Reuse a pure prefix for many terminal measurements. Each connected
+// component has its own conditional probability tree. No live state is
+// shared across a feedback branch. Every such program is rejected here.
+use compute::*;
+use device::*;
+use quantum::*;
+use qisa::*;
+use vqpu::{VQ_FUEL,VQ_EVENT};
+use vq_sample::*;
+use vq_device::{VQD,VQDLayout,vqd_layout,vqd_evolve_live,vqd_free};
+use result::Result;
+
+pub const VQ_SHARED_METAL:u32=11;
+pub const VQ_SHARED_VULKAN:u32=12;
+struct BornPlan {
+    sets:[u32;31],order:[u32;31],draw:[u32;31],output:[u32;31],
+    used:u32,shift:u32,sizes:[u32;5]
+}
+struct BornJob {
+    session:*DeviceSession,owner:u64,kernel:DeviceKernel,keys:[DeviceKey;5],
+    bound:u32,p:*VQExperiment,h:*VQHistogram,plan:*BornPlan
+}
+
+fn born_plan(a:*BornPlan,p:*VQExperiment,h:*VQHistogram)->i32 {
+    let im:*QImage=p.image;let n:u32=im.header.qubits;
+    if p.count!=0 {return VQ_EVENT;}
+    if n==0 {return Q_UNSUPPORTED;}
+    let mut i:u32=0;
+    while i<n {a.sets[i]=qmask(i);i+=1;}
+    let mut tail:bool=false;let mut seen:u32=0;let mut defined:u32=0;
+    let mut draws:u32=0;let mut gates:u32=0;
+    i=0;
+    while i<im.header.count {
+        let w:QWord=im.code[i];
+        if w.op==QA_MZ || w.op==QA_RESET {
+            tail=true;
+            let bit:u32=qmask(w.a);
+            if w.op==QA_MZ {
+                if (seen&bit)!=0 || (defined&qmask(w.b))!=0 {return Q_UNSUPPORTED;}
+                defined=defined|qmask(w.b);
+                a.output[w.a]=vq_project_bits(p.mask,qmask(w.b));
+            }
+            // RESET of an otherwise unread axis still projects the rest.
+            // Later resets of the same wire still consume their own draw.
+            if (seen&bit)==0 {
+                a.order[a.used]=w.a;a.used+=1;a.draw[w.a]=draws;seen=seen|bit;
+            }
+            draws+=1;
+        } else if w.op==QA_FREE {tail=true;}
+        else if w.op==QA_YIELD || w.op==QA_END || w.op==QA_TAKE {}
+        else if tail {return Q_UNSUPPORTED;}
+        else if w.op>=1 && w.op<=10 {
+            gates+=1;
+            if w.op>=8 {qisa_join(&mut a.sets[0] as *u32,n,w.a,w.b);}
+        } else if w.op!=QA_ALLOC && w.op!=QA_INIT {return Q_UNSUPPORTED;}
+        i+=1;
+    }
+    if (defined&p.mask)!=p.mask {return QA_UNDEFINED;}
+    if im.header.count>p.fuel {return VQ_FUEL;}
+    i=0;
+    while i<n {
+        if (seen&qmask(i))==0 {a.order[a.used]=i;a.used+=1;}
+        let mut rest:u32=a.sets[i];
+        if (rest&(qmask(i)-1))==0 {
+            h.components+=1;
+            let mut width:u32=0;
+            while rest!=0 {rest=rest&(rest-1);width+=1;}
+            if width>h.widest {h.widest=width;}
+        }
+        i+=1;
+    }
+    if h.widest>30 || gates>QISA_MAX_WORDS-5*h.widest-2 {return Q_LIMIT;}
+    let size:u32=qmask(h.widest);
+    a.shift=6;
+    while a.shift<20 && (qmask(a.shift)<p.shots || qmask(a.shift)<size/2) {a.shift+=1;}
+    a.sizes[0]=5+2*h.widest;a.sizes[1]=size;a.sizes[2]=p.shots;
+    a.sizes[3]=h.length+4;a.sizes[4]=qmask(a.shift-6);
+    return 0;
+}
+
+// Bound allocations before starting even the first component. Use the
+// full-width grid cost and reserve alignment and command space separately.
+fn born_budget(s:*DeviceSession,a:*BornPlan,p:*VQExperiment,h:*VQHistogram)->i32 {
+    let caps:ComputeDeviceCaps=compute_device_caps(s.queue);
+    if s.queue.used>s.queue.limit {return COMPUTE_BUDGET;}
+    let mut quota:u64=s.queue.limit-s.queue.used;
+    if caps.heap_bytes!=0 && caps.heap_bytes/2<quota {quota=caps.heap_bytes/2;}
+    if caps.available_bytes!=0 && caps.available_bytes/2<quota {quota=caps.available_bytes/2;}
+    let mut fixed:u64=12*16384;
+    let mut i:u32=0;
+    while i<5 {
+        let bytes:u64=4*(a.sizes[i] as u64);
+        if caps.max_buffer_bytes!=0 && bytes>caps.max_buffer_bytes {return COMPUTE_BOUNDS;}
+        fixed+=bytes;i+=1;
+    }
+    // Lowering the factor to a circuit inserts allocation and terminal
+    // instructions. Account for them even in the largest possible factor.
+    let mut words:u32=p.image.header.count+5*h.widest+2;
+    if words>QISA_MAX_WORDS {words=QISA_MAX_WORDS;}
+    let layout:VQDLayout=match vqd_layout(h.widest,1,words,false,21474836480) {
+        Result::Ok(x)=>x,Result::Err(e)=>{return e;},
+    };
+    if caps.max_buffer_bytes!=0 && layout.largest_buffer>caps.max_buffer_bytes {return COMPUTE_BOUNDS;}
+    if layout.requested_bytes+fixed>quota {return COMPUTE_BUDGET;}
+    return 0;
+}
+
+fn born_factor(job:*BornJob,mask:u32,last:bool)->i32 {
+    let a:*BornPlan=job.plan;let p:*VQExperiment=job.p;let s:*DeviceSession=job.session;
+    let im:*QImage=p.image;
+    let mut plan:[u32;65]=[0;65];
+    let mut axis:[u32;31]=[0;31];
+    let mut j:u32=0;let mut width:u32=0;
+    while j<a.used {
+        let wire:u32=a.order[j];
+        if (mask&qmask(wire))!=0 {
+            axis[wire]=width;
+            plan[5+2*width]=a.draw[wire];plan[6+2*width]=a.output[wire];
+            width+=1;
+        }
+        j+=1;
+    }
+    plan[0]=width;plan[1]=a.shift;plan[2]=p.shots;plan[3]=p.seed;
+    if last {plan[4]=1;}
+    let c:*Circuit=match quantum_new(width) {
+        Result::Ok(x)=>x,Result::Err(e)=>{return e;},
+    };
+    // The first measured axis is the highest bit of a leaf index.
+    j=0;
+    while j<im.header.count {
+        let w:QWord=im.code[j];
+        if w.op>=1 && w.op<=10 && (mask&qmask(w.a))!=0 {
+            let g:QuantumGate=qisa_gate(im,w);
+            let control:u32=if w.op>=8 {width-1-axis[w.b]} else {0};
+            let code:i32=quantum_gate(c,g.kind,width-1-axis[w.a],control,g.angle);
+            if code!=0 {quantum_free(c);return code;}
+        }
+        j+=1;
+    }
+    let run:Result<*VQD,i32>=vqd_evolve_live(s,job.owner,c);
+    quantum_free(c);
+    let v:*VQD=match run {Result::Ok(x)=>x,Result::Err(e)=>{return e;},};
+    let keys:[DeviceKey;7]=[job.keys[0],v.keys[2],v.keys[3],job.keys[1],job.keys[2],job.keys[3],job.keys[4]];
+    let mut rc:i32=device_upload(s,job.keys[0],0,5+2*width,(&plan[0] as *u32) as *void);
+    if rc==0 {rc=device_submit_kernel(s,job.kernel,&keys[0] as *DeviceKey,7,a.sizes[4],width+1);}
+    if rc==0 {rc=device_wait(s);}
+    vqd_free(v);
+    return rc;
+}
+fn born_execute(job:*BornJob)->i32 {
+    let s:*DeviceSession=job.session;let h:*VQHistogram=job.h;
+    let a:*BornPlan=job.plan;
+    let kinds:[u32;5]=[DEV_U32,DEV_F32,DEV_U32,DEV_ATOMIC,DEV_U32];
+    // device_alloc clears every word, including ticks, partial bits and counts.
+    while job.bound<5 {
+        let k:u32=job.bound;
+        job.keys[k]=match device_alloc(s,kinds[k],a.sizes[k]) {
+            Result::Ok(x)=>x,Result::Err(e)=>{return e;},
+        };
+        job.bound+=1;
+    }
+    let mut i:u32=0;let mut done:u32=0;
+    while i<a.used {
+        let mask:u32=a.sets[i];
+        if (mask&(qmask(i)-1))==0 {
+            done+=1;
+            let code:i32=born_factor(job,mask,done==h.components);
+            if code!=0 {return code;}
+        }
+        i+=1;
+    }
+    let read:i32=device_read(s,job.keys[3],0,h.length+4,h.counts as *void);
+    if read!=0 {return read;}
+    if h.counts[h.length]!=0 {return Q_NUMERIC;}
+    i=0;
+    while i<h.length {
+        if h.counts[i]>job.p.shots-h.shots {return Q_NUMERIC;}
+        h.shots+=h.counts[i];i+=1;
+    }
+    if h.shots!=job.p.shots {return Q_NUMERIC;}
+    h.parallel=h.shots;h.batches=1;h.peak=s.queue.peak;
+    h.mode=if s.queue.backend==COMPUTE_METAL {VQ_SHARED_METAL} else {VQ_SHARED_VULKAN};
+    return 0;
+}
+fn born_prepare(s:*DeviceSession,owner:u64,p:*VQExperiment,h:*VQHistogram,image:*u8,bytes:u64)->i32 {
+    let mut a:BornPlan=BornPlan{sets:[0;31],order:[0;31],draw:[0;31],output:[0;31],used:0,shift:0,sizes:[0;5]};
+    let plan:*BornPlan=&mut a as *BornPlan;
+    let valid:i32=born_plan(plan,p,h);
+    if valid!=0 {return valid;}
+    let check:i32=device_validate(image,bytes,s.queue.backend);
+    if check!=0 {return check;}
+    if (image as *DeviceHeader).layout!=72622387 {return DEV_IMAGE;}
+    let budget:i32=born_budget(s,plan,p,h);
+    if budget!=0 {return budget;}
+    let k:DeviceKernel=match device_load_kernel(s,image,bytes) {
+        Result::Ok(x)=>x,Result::Err(e)=>{return e;},
+    };
+    let empty:DeviceKey=DeviceKey{context:0,epoch:0,slot:0,generation:0};
+    let mut job:BornJob=BornJob{session:s,owner:owner,kernel:k,keys:[empty;5],bound:0,p:p,h:h,plan:plan};
+    let rc:i32=born_execute(&mut job as *BornJob);
+    while job.bound>0 {job.bound-=1;device_free(s,job.keys[job.bound]);}
+    let close:i32=device_unload_kernel(s,k);
+    if rc!=0 {return rc;}
+    return close;
+}
+pub fn vqd_sample_shared(s:*DeviceSession,owner:u64,p:*VQExperiment,image:*u8,bytes:u64)->Result<*VQHistogram,i32> {
+    if s==0 as *DeviceSession || owner==0 || s.header.layout!=140307 {return Result::Err(Q_INVALID);}
+    if s.lost {return Result::Err(COMPUTE_DEVICE);}
+    if s.command!=0 as *void {return Result::Err(COMPUTE_BUSY);}
+    let n:u32=vq_bin_count(p)?;
+    let h:*VQHistogram=vq_histogram_new(n)?;
+    let rc:i32=born_prepare(s,owner,p,h,image,bytes);
+    if rc!=0 {vq_histogram_free(h);return Result::Err(rc);}
+    Result::Ok(h)
+}
