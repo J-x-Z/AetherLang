@@ -1,0 +1,129 @@
+use quantum::*;
+use quantum_pauli::*;
+use quantum_template::*;
+use quantum_transform::*;
+use result::Result;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn sin(t:f64)->f64;
+    fn cos(t:f64)->f64;
+    fn fabs(t:f64)->f64;
+}
+
+// Check every four-wire word against explicit single-qubit gates, including
+// odd and even numbers of Ys. The oracle does not use the phase masks.
+fn all_words()->Result<i32,i32> {
+    let c:*Circuit=quantum_new(4)?;
+    let mut q:u32=0;
+    while q<4 {
+        quantum_gate(c,Q_RY,q,0,0.31+0.4*(q as f64));
+        quantum_gate(c,Q_RZ,q,0,0.47-0.5*(q as f64));q+=1;
+    }
+    quantum_gate(c,Q_CX,3,0,0.0);quantum_gate(c,Q_CZ,2,1,0.0);
+    let s:*QuantumState=quantum_simulate(c,4)?;
+    let h:*QuantumState=quantum_state_new(4,4)?;
+    let axes:*u8="IXYZ";
+    let mut words:[PauliTerm;256]=[PauliTerm{x:0,z:0,weight:0.0};256];
+    let mut oracle:[f64;256]=[0.0;256];
+    let mut i:u32=0;
+    let mut want:f64=0.0;
+    while i<256 {
+        let check:*QuantumState=quantum_simulate(c,4)?;
+        let mut text:[u8;4]=[0;4];
+        q=0;
+        while q<4 {
+            let op:u32=(i>>(2*q))&3;
+            text[3-q]=axes[op];
+            if op!=0 && quantum_apply(check,QuantumGate{kind:(op as i32)+1,target:q,control:0,angle:0.0})!=0 {
+                return Result::Err(50);
+            }
+            q+=1;
+        }
+        let mut j:u64=0;
+        while j<s.length {
+            let a:Complex64=q_mul(q_conj(s.amplitudes[j]),check.amplitudes[j]);
+            oracle[i]+=a.re;j+=1;
+        }
+        quantum_state_free(check);
+        let weight:f64=((i%11) as f64)*0.13-0.67;
+        words[i]=pauli_label(&text[0] as *u8,4,weight)?;
+        want+=weight*oracle[i];i+=1;
+    }
+    let terms:*PauliTerm=&mut words[0] as *PauliTerm;
+    let mut lanes:[f64;256]=[0.0;256];
+    let got:f64=quantum_observe(s,terms,256,&mut lanes[0] as *f64,256)?;
+    let parallel:f64=pauli_apply(s,terms,256,h)?;
+    if !(fabs(got-want)<1.0e-12 && fabs(got-parallel)<1.0e-12) {return Result::Err(51);}
+    i=0;
+    while i<256 {
+        if !(fabs(lanes[i]-oracle[i])<1.0e-13) {return Result::Err(52);}
+        i+=1;
+    }
+    // Validate the complete list before touching even the first result.
+    terms[255].x=16;lanes[0]=987.0;
+    let status:i32=match quantum_observe(s,terms,256,&mut lanes[0] as *f64,256) {
+        Result::Err(e)=>e,Result::Ok(_)=>0,
+    };
+    if status!=Q_INVALID || lanes[0]!=987.0 {return Result::Err(53);}
+    terms[255].x=0;
+    if match quantum_observe(s,terms,256,&mut lanes[0] as *f64,255) {Result::Err(e)=>e!=Q_INVALID,Result::Ok(_)=>true} {
+        return Result::Err(54);
+    }
+    if match pauli_label("YQ",2,1.0) {Result::Err(e)=>e!=Q_INVALID,Result::Ok(_)=>true} {return Result::Err(55);}
+    if match pauli_apply(s,terms,1,s) {Result::Err(e)=>e!=Q_INVALID,Result::Ok(_)=>true} {return Result::Err(56);}
+    quantum_state_free(s);quantum_state_free(h);quantum_free(c);
+    Result::Ok(0)
+}
+
+// ry(t), CX, rz(t) prepares cos(t/2)|00> + exp(it) sin(t/2)|11>
+// up to global phase. XX = -YY = sin(t)cos(t), XY = sin(t)^2.
+fn shared_slots()->Result<i32,i32> {
+    let c:*Circuit=quantum_new(2)?;
+    quantum_gate(c,Q_RY,0,0,0.0);quantum_gate(c,Q_CX,1,0,0.0);quantum_gate(c,Q_RZ,1,0,0.0);
+    let mut t:CircuitTemplate=quantum_template_new(c,1)?;
+    let p:*CircuitTemplate=&mut t as *CircuitTemplate;
+    if quantum_template_parameter(p,0,0)!=0 || quantum_template_parameter(p,2,0)!=0 {return Result::Err(60);}
+    let u:*QUnitary=qu_template(p)?;
+    quantum_template_free(p);quantum_free(c);
+    let mut words:[PauliTerm;5]=[PauliTerm{x:0,z:0,weight:0.0};5];
+    let w:*PauliTerm=&mut words[0] as *PauliTerm;
+    w[0]=pauli_label("XX",2,0.75)?;w[1]=pauli_label("YY",2,-0.25)?;
+    w[2]=pauli_label("XY",2,-1.5)?;w[3]=pauli_label("IZ",2,2.0)?;w[4]=pauli_label("II",2,-0.3)?;
+    let pool:*QuantumPool=quantum_pool_new(136,2,3)?;
+    let mut i:u32=0;
+    while i<8 {
+        let x:f64=(i as f64)-2.43;
+        let g:*QGradient=qu_gradient_hamiltonian(pool,u,&x as *f64,1,w,5)?;
+        let val:f64=sin(x)*cos(x)-1.5*sin(x)*sin(x)+2.0*cos(x)-0.3;
+        let deriv:f64=cos(2.0*x)-1.5*sin(2.0*x)-2.0*sin(x);
+        if !(fabs(g.value-val)<1.0e-12 && fabs(g.values[0]-deriv)<1.0e-12) {return Result::Err(61);}
+        qu_gradient_free(g);i+=1;
+    }
+    if pool.used_bytes!=0 || pool.peak_bytes!=136 || pool.live_states!=0 {return Result::Err(62);}
+    quantum_pool_close(pool);
+    let tight:*QuantumPool=quantum_pool_new(135,2,3)?;
+    let x:f64=1.0;
+    let error:i32=match qu_gradient_hamiltonian(tight,u,&x as *f64,1,w,5) {
+        Result::Err(e)=>e,Result::Ok(_)=>0,
+    };
+    if error!=Q_LIMIT || tight.live_states!=0 || tight.used_bytes!=0 {return Result::Err(63);}
+    quantum_pool_close(tight);qu_free(u);
+    let s:*QuantumState=quantum_state_new(2,2)?;
+    let d:*QuantumState=quantum_state_new(2,2)?;
+    w[0]=pauli_label("II",2,1.0e20)?;w[1]=pauli_label("II",2,1.0)?;w[2]=pauli_label("II",2,-1.0e20)?;
+    let v:f64=quantum_observe(s,w,3,0 as *f64,0)?;
+    let a:f64=pauli_apply(s,w,3,d)?;
+    if v!=1.0 || a!=1.0 || d.amplitudes[0].re!=1.0 {return Result::Err(64);}
+    w[0].weight=1.0e308;w[1].weight=1.0e308;
+    if match quantum_observe(s,w,2,0 as *f64,0) {Result::Err(e)=>e!=Q_NUMERIC,Result::Ok(_)=>true} {
+        return Result::Err(65);
+    }
+    quantum_state_free(s);quantum_state_free(d);
+    Result::Ok(0)
+}
+fn run()->Result<i32,i32> {
+    all_words()?;shared_slots()?;
+    printf("Pauli words=256 shared gradients=8 cutoff=136 rollback=ok\n");
+    Result::Ok(0)
+}
+fn main()->i32 {return match run(){Result::Ok(v)=>v,Result::Err(e)=>{printf("failure %d\n",e);e},};}

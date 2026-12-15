@@ -1,0 +1,133 @@
+// A Pauli product is i^popcount(x & z) X^x Z^z. Bit q addresses
+// wire q. The rightmost character of a label names wire zero.
+// Results are exact state-vector contractions, without sampling or collapse.
+use result::Result;
+use quantum::*;
+
+pub struct PauliTerm { x:u64,z:u64,weight:f64 }
+pub struct PauliSum { sum:f64,correction:f64 }
+
+// A counted label can contain arbitrary bytes. Only uppercase I, X, Y, Z
+// are valid. The mask constructor is useful for generated Hamiltonians.
+pub fn pauli_label(text:*u8,width:u32,weight:f64)->Result<PauliTerm,i32> {
+    if text==0 as *u8 || width==0 || width>62 || !quantum_angle_valid(weight) {
+        return Result::Err(Q_INVALID);
+    }
+    let mut x:u64=0;let mut z:u64=0;let mut i:u32=0;
+    while i<width {
+        let c:u8=text[i];
+        if c!=73 && c!=88 && c!=89 && c!=90 {return Result::Err(Q_INVALID);}
+        x=x<<1;z=z<<1;
+        if c==88 || c==89 {x=x|1;}
+        if c==89 || c==90 {z=z|1;}
+        i+=1;
+    }
+    Result::Ok(PauliTerm{x:x,z:z,weight:weight})
+}
+
+pub fn pauli_validate(qubits:u32,terms:*PauliTerm,count:u32)->i32 {
+    if terms==0 as *PauliTerm || qubits==0 || qubits>62 || count==0 {return Q_INVALID;}
+    if count>65536 {return Q_LIMIT;}
+    let limit:u64=(1 as u64)<<(qubits as u64);
+    let mut i:u32=0;
+    while i<count {
+        let t:PauliTerm=terms[i];
+        if (t.x|t.z)>=limit || !quantum_angle_valid(t.weight) {return Q_INVALID;}
+        i+=1;
+    }
+    return 0;
+}
+
+pub fn pauli_y_count(t:PauliTerm)->u32 {
+    let mut y:u64=t.x&t.z;let mut n:u32=0;
+    while y!=0 {n+=1;y=y&(y-1);}
+    return n;
+}
+pub fn pauli_odd(bits:u64)->bool {
+    let mut v:u64=bits^(bits>>32);
+    v=v^(v>>16);v=v^(v>>8);v=v^(v>>4);
+    return ((27030 as u64)>>(v&15)&1)!=0;
+}
+// Neumaier correction also retains small terms when a larger opposite
+// coefficient arrives later. Never turn a nonfinite energy into a result.
+pub fn pauli_add(a:*PauliSum,v:f64) {
+    let next:f64=a.sum+v;
+    let left:f64=if a.sum<0.0 {-a.sum} else {a.sum};
+    let right:f64=if v<0.0 {-v} else {v};
+    if left>=right {a.correction+=(a.sum-next)+v;}
+    else {a.correction+=(v-next)+a.sum;}
+    a.sum=next;
+}
+pub fn pauli_total(a:PauliSum)->Result<f64,i32> {
+    let value:f64=a.sum+a.correction;
+    if !quantum_angle_valid(value) {return Result::Err(Q_NUMERIC);}
+    Result::Ok(value)
+}
+// P|i> = i^ys (-1)^popcount(i & z) |i xor x>.
+pub fn pauli_action(a:Complex64,ys:u32,odd:bool)->Complex64 {
+    let mut y:Complex64=a;
+    if (ys&1)!=0 {y=q_complex(-a.im,a.re);}
+    if ((ys&2)!=0)!=odd {y=q_scale(y,-1.0);}
+    return y;
+}
+
+// values holds the unweighted individual expectations. Use null and zero
+// to request only the energy. Output must be disjoint from the inputs.
+// A validation error writes nothing. On Q_NUMERIC discard partial results.
+pub fn quantum_observe(state:*QuantumState,terms:*PauliTerm,count:u32,values:*f64,capacity:u32)->Result<f64,i32> {
+    if !quantum_state_valid(state) || (values==0 as *f64 && capacity!=0) ||
+       (values!=0 as *f64 && capacity<count) {return Result::Err(Q_INVALID);}
+    let check:i32=pauli_validate(state.qubits,terms,count);
+    if check!=0 {return Result::Err(check);}
+    let mut energy:PauliSum=PauliSum{sum:0.0,correction:0.0};
+    let mut k:u32=0;
+    while k<count {
+        let t:PauliTerm=terms[k];let ys:u32=pauli_y_count(t);
+        let mut sum:PauliSum=PauliSum{sum:0.0,correction:0.0};
+        let mut i:u64=0;
+        while i<state.length {
+            let j:u64=i^t.x;
+            let v:Complex64=pauli_action(state.amplitudes[i],ys,pauli_odd(i&t.z));
+            let dst:Complex64=state.amplitudes[j];
+            pauli_add(&mut sum as *PauliSum,dst.re*v.re+dst.im*v.im);
+            i+=1;
+        }
+        let value:f64=pauli_total(sum)?;
+        if values!=0 as *f64 {values[k]=value;}
+        pauli_add(&mut energy as *PauliSum,t.weight*value);
+        k+=1;
+    }
+    pauli_total(energy)
+}
+
+// H|psi> is the seed of a single reverse sweep for the entire Hamiltonian.
+// Accumulate by destination so cancellation is compensated without storing
+// another vector of residuals. The result vector need not be normalized.
+pub fn pauli_apply(state:*QuantumState,terms:*PauliTerm,count:u32,dual:*QuantumState)->Result<f64,i32> {
+    if !quantum_state_valid(state) || !quantum_state_valid(dual) || state.qubits!=dual.qubits ||
+       state.amplitudes==dual.amplitudes {return Result::Err(Q_INVALID);}
+    let check:i32=pauli_validate(state.qubits,terms,count);
+    if check!=0 {return Result::Err(check);}
+    let mut energy:PauliSum=PauliSum{sum:0.0,correction:0.0};
+    let mut i:u64=0;
+    while i<state.length {
+        let mut re:PauliSum=PauliSum{sum:0.0,correction:0.0};
+        let mut im:PauliSum=PauliSum{sum:0.0,correction:0.0};
+        let mut k:u32=0;
+        while k<count {
+            let t:PauliTerm=terms[k];
+            let j:u64=i^t.x;
+            let v:Complex64=pauli_action(state.amplitudes[j],pauli_y_count(t),pauli_odd(j&t.z));
+            pauli_add(&mut re as *PauliSum,v.re*t.weight);
+            pauli_add(&mut im as *PauliSum,v.im*t.weight);
+            k+=1;
+        }
+        let x:f64=pauli_total(re)?;
+        let y:f64=pauli_total(im)?;
+        dual.amplitudes[i]=q_complex(x,y);
+        let a:Complex64=state.amplitudes[i];
+        pauli_add(&mut energy as *PauliSum,a.re*x+a.im*y);
+        i+=1;
+    }
+    pauli_total(energy)
+}

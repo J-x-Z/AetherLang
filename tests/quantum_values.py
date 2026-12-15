@@ -31,7 +31,7 @@ def run(name, command, environment=None):
     assert result.returncode == 0, records[-1]
     return result
 
-for name in (['budget'] if args.budgets_only else ['reference', 'budget', 'state_shape']):
+for name in (['budget'] if args.budgets_only else ['reference', 'budget', 'state_shape', 'observables']):
     source = root / f'regressions/quantum/{name}.aeth'
     run(f'{name}/semantic check', [compiler, 'check', source])
     outputs = []
