@@ -31,6 +31,10 @@ fn boot_p_expect(ctx:*BootContext,kind:i32,message:*u8)->bool {
  boot_error(ctx,ctx.cursor,message);return false;
 }
 pub fn boot_p_reserved(text:*u8)->bool {
+ if strcmp(text,"ref")==0 || strcmp(text,"own")==0 || strcmp(text,"in")==0 || strcmp(text,"volatile")==0 {return true;}
+ if strcmp(text,"interface")==0 || strcmp(text,"asm")==0 || strcmp(text,"trait")==0 || strcmp(text,"where")==0 {return true;}
+ if strcmp(text,"shared")==0 || strcmp(text,"pure")==0 || strcmp(text,"effect")==0 {return true;}
+ if strcmp(text,"requires")==0 || strcmp(text,"ensures")==0 || strcmp(text,"invariant")==0 {return true;}
  if strcmp(text,"async")==0||strcmp(text,"await")==0{return true;}
  if strcmp(text,"fn")==0 || strcmp(text,"let")==0 || strcmp(text,"mut")==0 || strcmp(text,"if")==0 || strcmp(text,"else")==0 {return true;}
  if strcmp(text,"while")==0 || strcmp(text,"return")==0 || strcmp(text,"break")==0 || strcmp(text,"continue")==0 {return true;}
@@ -462,6 +466,10 @@ fn boot_p_function(ctx:*BootContext,foreign:bool)->*BootNode {
   let parameter:*BootToken=boot_p_name(ctx);
   if parameter==0 as *BootToken {return 0 as *BootNode;}
   if !boot_p_expect(ctx,58,"expected ':' in parameter") {return 0 as *BootNode;}
+  // Match the seed's legacy by-value parameter qualifiers. Checked
+  // borrows use &T or &mut T and have a different calling convention.
+  if boot_p_word(ctx,"mut"){flags=flags|1;boot_p_advance(ctx);}
+  else if boot_p_word(ctx,"ref"){flags=flags|BF_PARAM_REF;boot_p_advance(ctx);}
   let ty:*BootType=boot_p_type(ctx);
   if ty==0 as *BootType {return 0 as *BootNode;}
   let param:*BootNode=boot_node(ctx,BN_PARAM,parameter);

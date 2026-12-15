@@ -8,7 +8,10 @@ fn read(value:&i64)->i64{return *value;}
 fn add(value:&mut i64,amount:i64){*value+=amount;}
 fn view(value:&Pair)->&i64{return &value.right;}
 fn nested(value:&i64)->&i64{let temporary:i64=99;return first(value,&temporary);}
+fn qualified_value(x:ref i32,y:mut i32)->i32{y+=x;return y;}
 fn main()->i32{
+ let original:i32=7;
+ if qualified_value(5,original)!=12 || original!=7 {return 13;}
  let mut number:i64=3;
  let borrowed:&i64=identity(&number);if *borrowed!=3{return 1;}
  number=5;

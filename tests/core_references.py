@@ -25,6 +25,8 @@ for backend in ['c','llvm']:
   binary=work/f'values-{backend}-{level}'
   run(['clang',f'-O{level}',generated,'-lm','-o',binary]);r=run([binary]);assert r.stdout=='' and r.stderr==''
 negative={
+ 'legacy_owner':'struct R{x:i32}fn f(x:ref own R){}',
+ 'legacy_readonly':'fn f(x:ref i32){x=2;}',
  'return_local':'fn bad()->&i64{let x:i64=1;return &x;}',
  'return_parameter_storage':'fn bad(x:i64)->&i64{return &x;}',
  'return_through_call':'fn id(x:&i64)->&i64{return x;}fn bad()->&i64{let x:i64=1;return id(&x);}',
@@ -44,6 +46,8 @@ negative={
  'argument_alias':'fn both(a:&mut i64,b:&i64){}fn f(){let mut x:i64=1;both(&mut x,&x);}',
  'reborrow_parent':'fn f(){let mut x:i64=1;let r:&mut i64=&mut x;let s:&mut i64=&mut *r;*r=3;*s=4;}',
 }
+for word in 'ref own in volatile interface asm trait where shared pure effect requires ensures invariant'.split():
+ negative['keyword_'+word]=f'fn f(){{let {word}:i32=1;}}'
 for name,source in negative.items():
  path=work/f'{name}.aeth';path.write_text(source+'fn main()->i32{return 0;}')
  run([seed,'check',path],1);run([core,path,'--check'],1);run([core,path,'-o',work/'rejected.c'],1)
