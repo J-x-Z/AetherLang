@@ -90,6 +90,7 @@ def shot_reports():
         return json.dumps(dict(shots=shots, mask=mask, counts=counts)).encode()
 
     yield report(5, [1, 0, 1, 2]), 0, b"0.5\n"
+    yield report(1, [2, 1], 3), 0, b"0.33333333333333331\n"
     yield report(1 << 31, [0, 4]), 0, b"-1\n"
     yield report(65535, [0] * 65535 + [4]), 0, b"1\n"
     yield report(1, [2, 2]) + b"\x00", 1, b""

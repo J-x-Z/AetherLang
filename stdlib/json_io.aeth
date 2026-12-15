@@ -1,8 +1,10 @@
-// Hosted JSON input. Read exactly one document through EOF. The raw input
+// Hosted JSON streams. Read exactly one document through EOF. The raw input
 // buffer is released after parsing, including failures. No strlen on files.
 use binary_io::{fd_read_bytes, read_path_bytes};
-use json::{JsonDoc, JsonInput, JSON_MAX_BYTES, JSON_IO, json_decode_bytes};
-use vec::{Vec, vec_free};
+use json::{JsonDoc, JsonValue, JsonInput, JSON_MAX_BYTES, JSON_IO, json_decode_bytes, json_compact, json_write_f64};
+use vec::{Vec, vec_new, vec_free, vec_push};
+use bytes::BYTES_MEMORY;
+use fd::fd_write_all;
 use result::Result;
 
 fn json_consume(raw: Result<Vec<u8>, i32>) -> JsonInput {
@@ -24,4 +26,39 @@ pub fn json_read_fd(fd: i32) -> JsonInput {
 // Own the opened descriptor only until this function returns.
 pub fn json_read_file(path: *u8) -> JsonInput {
     json_consume(read_path_bytes(path, JSON_MAX_BYTES))
+}
+
+// Buffer one complete JSON value before writing to the borrowed descriptor.
+// Invalid numbers and encoding failures leave the stream untouched. An I/O
+// error may occur after a short write. Do not replay a partial record.
+pub struct JsonOutput { code: i32, io_code: i32 }
+fn json_send(fd: i32, buffer: Vec<u8>) -> JsonOutput {
+    let mut out: Vec<u8> = buffer;
+    let mut status: JsonOutput = JsonOutput { code: 0, io_code: 0 };
+    if !vec_push(&mut out as *Vec<u8>, 10 as u8) {
+        status.code = BYTES_MEMORY;
+    } else {
+        match fd_write_all(fd, out.data, out.len) {
+            Result::Err(e) => { status.code = JSON_IO; status.io_code = e; },
+            Result::Ok(_) => {},
+        }
+    }
+    vec_free(&mut out as *Vec<u8>);
+    status
+}
+pub fn json_emit_fd(fd: i32, value: *JsonValue) -> JsonOutput {
+    match json_compact(value) {
+        Result::Ok(bytes) => json_send(fd, bytes),
+        Result::Err(e) => JsonOutput { code: e, io_code: 0 },
+    }
+}
+pub fn json_emit_f64_fd(fd: i32, value: f64) -> JsonOutput {
+    let mut out: Vec<u8> = vec_new();
+    match json_write_f64(&mut out as *Vec<u8>, value) {
+        Result::Ok(_) => json_send(fd, out),
+        Result::Err(e) => {
+            vec_free(&mut out as *Vec<u8>);
+            JsonOutput { code: e, io_code: 0 }
+        },
+    }
 }

@@ -204,7 +204,7 @@ def main():
             raw = jxz("sample", *opts, mode, image, 257, 4294967295, mask, *extra)
             result = json.loads(raw)
             signed = sum((-1) ** i.bit_count() * n for i, n in enumerate(result["counts"]))
-            assert math.isclose(float(t.run([script], stdin=raw)), signed / 257, rel_tol=5e-6)
+            assert json.loads(t.run([script], stdin=raw)) == signed / 257
             assert result["shots"] == sum(result["counts"]) == 257
             assert result["mask"] == mask and len(result["counts"]) == 1 << mask.bit_count()
             assert result["seed"] == 4294967295 and result["backend"] == mode

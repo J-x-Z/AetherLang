@@ -1,4 +1,5 @@
 use json::*;
+use json_io::*;
 use bytes::BYTES_MEMORY;
 use vec::{Vec,vec_free};
 use result::Result;
@@ -9,6 +10,16 @@ extern "C" {
 fn trial(src:*u8)->i32 {
     let input:JsonInput=json_decode(src);
     if input.code!=0 {return input.code;}
+    let emitted:JsonOutput=json_emit_fd(-1,input.doc.root);
+    if emitted.code!=JSON_IO || emitted.io_code==0 {
+        json_free(input.doc);
+        return if emitted.code==BYTES_MEMORY {BYTES_MEMORY} else {87};
+    }
+    let number:JsonOutput=json_emit_f64_fd(-1,1.0/3.0);
+    if number.code!=JSON_IO || number.io_code==0 {
+        json_free(input.doc);
+        return if number.code==BYTES_MEMORY {BYTES_MEMORY} else {88};
+    }
     let result:Result<Vec<u8>,i32>=json_compact(input.doc.root);
     json_free(input.doc);
     match result {

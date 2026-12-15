@@ -1,9 +1,10 @@
 use bytes::*;
 use json::*;
+use json_io::*;
 use text::{utf8_encode, TEXT_UTF8};
 use vec::{Vec, vec_free, vec_new};
 use binary_io::read_path_bytes;
-use fd::fd_write_all;
+use fd::{Descriptor, Pipe, fd_close, fd_pipe, fd_write_all};
 use result::Result;
 extern "C" {
     fn strlen(src: *u8) -> usize;
@@ -65,7 +66,33 @@ fn output(out: *Vec<u8>) -> Result<(),i32> {
     }
     Result::Ok(())
 }
+fn streams() -> Result<(),i32> {
+    let mut p: Pipe = fd_pipe()?;
+    let zero: f64 = 0.0;
+    let bad: JsonOutput = json_emit_f64_fd(p.writer.value, zero/zero);
+    let missing: JsonOutput = json_emit_fd(p.writer.value, 0 as *JsonValue);
+    if bad.code!=JSON_RANGE || bad.io_code!=0 || missing.code!=JSON_TYPE {return Result::Err(49);}
+    let input: JsonInput = json_decode("{\"value\":18446744073709551615}");
+    if input.code!=0 {return Result::Err(input.code);}
+    let ok: JsonOutput = json_emit_fd(p.writer.value,input.doc.root);
+    json_free(input.doc);
+    if ok.code!=0 || ok.io_code!=0 {return Result::Err(50);}
+    fd_close(&mut p.writer as *Descriptor)?;
+    let again: JsonInput = json_read_fd(p.reader.value);
+    fd_close(&mut p.reader as *Descriptor)?;
+    if again.code!=0 {return Result::Err(51);}
+    let got: Result<u64,i32> = json_u64(json_get(again.doc.root,"value"));
+    json_free(again.doc);
+    if got? != 18446744073709551615 {return Result::Err(52);}
+    let read: JsonInput = json_read_fd(-1);
+    let write: JsonOutput = json_emit_f64_fd(-1, 1.0);
+    if read.code!=JSON_IO || read.io_code==0 || write.code!=JSON_IO || write.io_code==0 {
+        return Result::Err(53);
+    }
+    Result::Ok(())
+}
 fn check() -> Result<(),i32> {
+    streams()?;
     let s: *u8 = "{\"z\":null,\"ok\":true,\"\":false,\"A\\u0000B\":\"A\\u0000B\",\"n\":[-9223372036854775808,9223372036854775807,18446744073709551615,-9223372036854775809,18446744073709551616,1.0,1e400,1e-400,3.141592653589793],\"unicode\":\"\\u4e2d\\ud83d\\ude80\"}";
     let doc: *JsonDoc = json_parse(s,strlen(s) as u64)?;
     let rc: Result<(),i32> = fixture(doc.root);
