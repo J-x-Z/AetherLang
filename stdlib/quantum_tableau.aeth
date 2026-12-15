@@ -1,0 +1,205 @@
+// Binary symplectic tableau. A row denotes i^p X^x Z^z. Keep the full
+// mod-four exponent even during row products. The first n rows are duals,
+// the next n generators, and the last row is scratch for deterministic MZ.
+use quantum::*;
+use result::Result;
+extern "C" {
+    fn malloc(n:u64)->*void;
+    fn free(p:*void);
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+    fn sqrt(x:f64)->f64;
+}
+pub struct QTableau {n:u32,words:u32,stride:u32,storage:*QuantumStorage,data:*u64}
+pub fn qt_bytes(n:u32)->u64 {
+    if n==0 || n>4096 {return 0;}
+    return (2*(n as u64)+1)*(2*(((n as u64)+63)/64)+1)*8;
+}
+fn qt_row(t:*QTableau,i:u32)->*u64 {t.data+((i*t.stride) as u64)}
+fn qt_bit(q:u32)->u64 {(1 as u64)<<((q&63) as u64)}
+fn qt_zero(t:*QTableau,r:*u64) {
+    let mut j:u32=0;
+    while j<t.stride {r[j]=0;j+=1;}
+}
+pub fn qt_new(pool:*QuantumPool,n:u32)->Result<*QTableau,i32> {
+    let bytes:u64=qt_bytes(n);
+    if bytes==0 {return Result::Err(Q_LIMIT);}
+    let mem:*QuantumStorage=quantum_storage(pool,n,bytes)?;
+    let t:*QTableau=malloc(size_of(QTableau) as u64) as *QTableau;
+    if t==0 as *QTableau {quantum_storage_free(mem);return Result::Err(Q_ALLOC);}
+    t.n=n;t.words=(n+63)/64;t.stride=2*t.words+1;
+    t.storage=mem;t.data=mem.data as *u64;
+    let mut i:u32=0;
+    while i<n {
+        let x:*u64=qt_row(t,i);
+        let z:*u64=qt_row(t,i+n);
+        x[i/64]=qt_bit(i);z[t.words+i/64]=qt_bit(i);i+=1;
+    }
+    Result::Ok(t)
+}
+pub fn qt_free(t:*QTableau) {
+    if t!=0 as *QTableau {quantum_storage_free(t.storage);free(t as *void);}
+}
+pub fn qt_copy(t:*QTableau)->Result<*QTableau,i32> {
+    if t==0 as *QTableau {return Result::Err(Q_INVALID);}
+    let out:*QTableau=qt_new(t.storage.pool,t.n)?;
+    memcpy(out.data as *void,t.data as *void,t.storage.bytes as usize);
+    Result::Ok(out)
+}
+fn qt_parity(word:u64)->u64 {
+    let mut x:u64=word;
+    x=x^(x>>32);x=x^(x>>16);x=x^(x>>8);x=x^(x>>4);x=x^(x>>2);
+    return (x^(x>>1))&1;
+}
+fn qt_mul(t:*QTableau,a:*u64,b:*u64) {
+    let mut parity:u64=0;
+    let k:u32=t.words;
+    let mut j:u32=0;
+    while j<k {
+        parity=parity^(a[k+j] & b[j]);
+        a[j]=a[j]^b[j];a[k+j]=a[k+j]^b[k+j];j+=1;
+    }
+    a[2*k]=(a[2*k]+b[2*k]+2*qt_parity(parity))&3;
+}
+fn qt_single(t:*QTableau,op:i32,q:u32) {
+    let bit:u64=qt_bit(q);
+    let a:u32=q/64;let b:u32=t.words+a;let p:u32=2*t.words;
+    let mut i:u32=0;
+    while i<2*t.n {
+        let r:*u64=qt_row(t,i);
+        let x:bool=(r[a] & bit)!=0;
+        let z:bool=(r[b] & bit)!=0;
+        if op==Q_H {
+            if x && z {r[p]=r[p]^2;}
+            if x!=z {r[a]=r[a]^bit;r[b]=r[b]^bit;}
+        } else if op==Q_X || op==Q_Y || op==Q_Z {
+            if (op==Q_X && z) || (op==Q_Z && x) || (op==Q_Y && (x!=z)) {r[p]=r[p]^2;}
+        } else if x {
+            let d:u64=if op==11 {1} else {3};
+            r[b]=r[b]^bit;r[p]=(r[p]+d)&3;
+        }
+        i+=1;
+    }
+}
+pub fn qt_phase(t:*QTableau,q:u32,dagger:bool)->i32 {
+    if t==0 as *QTableau || q>=t.n {return Q_INVALID;}
+    let op:i32=if dagger {12} else {11};
+    qt_single(t,op,q);return 0;
+}
+fn qt_cx(t:*QTableau,c:u32,q:u32) {
+    let a:u64=qt_bit(c);let b:u64=qt_bit(q);
+    let j:u32=c/64;let k:u32=q/64;
+    let mut i:u32=0;
+    while i<2*t.n {
+        let r:*u64=qt_row(t,i);
+        if (r[j]&a)!=0 {r[k]=r[k]^b;}
+        if (r[k+t.words]&b)!=0 {r[j+t.words]=r[j+t.words]^a;}
+        i+=1;
+    }
+}
+pub fn qt_apply(t:*QTableau,g:QuantumGate)->i32 {
+    if t==0 as *QTableau || g.target>=t.n || !quantum_angle_valid(g.angle) ||
+       (g.kind>=Q_CX && (g.control>=t.n || g.control==g.target)) {return Q_INVALID;}
+    let q:u32=g.target;let c:u32=g.control;
+    if g.kind>=Q_H && g.kind<=Q_Z {qt_single(t,g.kind,q);}
+    else if g.kind==Q_CX {qt_cx(t,c,q);}
+    else if g.kind==Q_CZ {qt_single(t,Q_H,q);qt_cx(t,c,q);qt_single(t,Q_H,q);}
+    else if g.kind==Q_SWAP {qt_cx(t,c,q);qt_cx(t,q,c);qt_cx(t,c,q);}
+    else {return Q_UNSUPPORTED;}
+    return 0;
+}
+// A Hermitian Pauli expectation is 0 if a generator anticommutes.
+// Otherwise multiply the generators selected by the symplectic dual.
+fn qt_anti(t:*QTableau,r:*u64,q:u32,axis:i32)->bool {
+    let x:bool=(r[q/64]&qt_bit(q))!=0;
+    let z:bool=(r[t.words+q/64]&qt_bit(q))!=0;
+    if axis==0 {return x;}
+    if axis==1 {return z;}
+    return x!=z;
+}
+pub fn qt_expect(t:*QTableau,q:u32,axis:i32)->Result<f64,i32> {
+    if t==0 as *QTableau || q>=t.n || axis<0 || axis>2 {return Result::Err(Q_INVALID);}
+    let r:*u64=qt_row(t,2*t.n);
+    qt_zero(t,r);
+    let mut i:u32=0;
+    while i<t.n {
+        let gen:*u64=qt_row(t,i+t.n);
+        if qt_anti(t,gen,q,axis) {return Result::Ok(0.0);}
+        if qt_anti(t,qt_row(t,i),q,axis) {qt_mul(t,r,gen);}
+        i+=1;
+    }
+    let phase:u64=if axis==2 {1} else {0};
+    let p:u64=r[t.words*2];
+    if p==phase {return Result::Ok(1.0);}
+    if p==phase+2 {return Result::Ok(-1.0);}
+    Result::Err(Q_NUMERIC)
+}
+pub fn qt_measure(t:*QTableau,q:u32,u:f64,reset:bool,out:*u32)->i32 {
+    if t==0 as *QTableau || q>=t.n || out==0 as *u32 || !(u>=0.0 && u<1.0) {return Q_INVALID;}
+    let mut pivot:u32=t.n;
+    let bit:u64=qt_bit(q);
+    let j:u32=q/64;
+    while pivot<2*t.n && (qt_row(t,pivot)[j]&bit)==0 {pivot+=1;}
+    let mut value:u32=0;
+    if pivot==2*t.n {
+        let z:f64=match qt_expect(t,q,0) {Result::Ok(v)=>v,Result::Err(e)=>{return e;},};
+        if z<0.0 {value=1;}
+    } else {
+        let r:*u64=qt_row(t,pivot);
+        let mut i:u32=0;
+        while i<2*t.n {
+            let dst:*u64=qt_row(t,i);
+            if i!=pivot && i+t.n!=pivot && (dst[j]&bit)!=0 {qt_mul(t,dst,r);}
+            i+=1;
+        }
+        let other:*u64=qt_row(t,pivot-t.n);
+        memcpy(other as *void,r as *void,((t.stride as u64)*8) as usize);
+        qt_zero(t,r);r[t.words+j]=bit;
+        if u>=0.5 {value=1;r[2*t.words]=2;}
+    }
+    if reset && value!=0 {qt_single(t,Q_X,q);}
+    *out=value;return 0;
+}
+
+// Diagnostic export of a small tableau. Pick a supported basis vector by
+// sequential projection on a clone. Apply each (I+S) in place. A stabilizer
+// group specifies a ray, so the lowest nonzero amplitude is chosen positive.
+pub fn qt_dense(t:*QTableau)->Result<*QuantumLease,i32> {
+    if t==0 as *QTableau {return Result::Err(Q_INVALID);}
+    if t.n>16 {return Result::Err(Q_LIMIT);}
+    let tmp:*QTableau=qt_copy(t)?;
+    let mut basis:u64=0;
+    let mut i:u32=t.n;
+    while i>0 {
+        i-=1;
+        let mut b:u32=0;
+        let rc:i32=qt_measure(tmp,i,0.0,false,&mut b as *u32);
+        if rc!=0 {qt_free(tmp);return Result::Err(rc);}
+        basis=basis | ((b as u64)<<(i as u64));
+    }
+    qt_free(tmp);
+    let lease:*QuantumLease=quantum_pool_state(t.storage.pool,t.n)?;
+    let state:*QuantumState=lease.state;let a:*Complex64=state.amplitudes;
+    a[0]=q_complex(0.0,0.0);a[basis]=q_complex(1.0,0.0);
+    while i<t.n {
+        let row:*u64=qt_row(t,t.n+i);
+        let x:u64=row[0];let z:u64=row[1];
+        let mut j:u64=0;
+        while j<state.length {
+            let k:u64=j^x;
+            if j<=k {
+                let phase:Complex64=q_pow_i((row[2]+2*qt_parity(j&z)) as u32);
+                let v:Complex64=a[j];let w:Complex64=a[k];
+                a[j]=q_add(v,q_mul(q_conj(phase),w));
+                if k!=j {a[k]=q_add(w,q_mul(phase,v));}
+            }
+            j+=1;
+        }
+        i+=1;
+    }
+    let mut norm:f64=0.0;let mut at:u64=0;
+    while at<state.length {norm+=q_abs2(a[at]);at+=1;}
+    if !(norm>0.0) {quantum_lease_free(lease);return Result::Err(Q_NUMERIC);}
+    let scale:f64=1.0/sqrt(norm);at=0;
+    while at<state.length {a[at]=q_scale(a[at],scale);at+=1;}
+    Result::Ok(lease)
+}

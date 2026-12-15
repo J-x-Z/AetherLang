@@ -1,0 +1,53 @@
+// A 1024-wire stabilizer computation with no dense state allocation.
+use quantum::*;
+use quantum_tableau::*;
+use result::Result;
+use vqpu::{vq_uniform,vq_random};
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+fn gate(kind:i32,q:u32)->QuantumGate {QuantumGate{kind:kind,target:q,control:0,angle:0.0}}
+fn trial(t:*QTableau,basis:u32,seed:u32)->Result<u32,i32> {
+    let mut i:u32=0;
+    if basis==1 {
+        while i<t.n {if qt_apply(t,gate(Q_H,i))!=0 {return Result::Err(53);}i+=1;}
+    }
+    i=0;
+    let mut parity:u32=0;let mut first:u32=0;
+    while i<t.n {
+        let mut bit:u32=0;
+        if qt_measure(t,i,vq_uniform(vq_random(seed,i)),true,&mut bit as *u32)!=0 {return Result::Err(54);}
+        if i==0 {first=bit;}
+        if basis==0 && bit!=first {return Result::Err(55);}
+        parity=parity^bit;i+=1;
+    }
+    if basis==1 && parity!=0 {return Result::Err(56);}
+    Result::Ok(first)
+}
+fn experiment(pool:*QuantumPool)->Result<i32,i32> {
+    let t:*QTableau=qt_new(pool,1024)?;
+    if qt_apply(t,gate(Q_H,0))!=0 {return Result::Err(50);}
+    let mut i:u32=1;
+    while i<1024 {
+        if qt_apply(t,gate(Q_CX,i))!=0 {return Result::Err(51);}
+        i+=1;
+    }
+    if qt_expect(t,1023,0)?!=0.0 {return Result::Err(52);}
+    let mut z:u32=0;let mut x:u32=0;
+    i=0;
+    while i<16 {
+        let copy:*QTableau=qt_copy(t)?;
+        let answer:u32=trial(copy,i%2,i)?;
+        if i%2==0 {z+=answer;} else {x+=answer;}
+        qt_free(copy);i+=1;
+    }
+    if z==0 || z==8 || x==0 || x==8 {return Result::Err(57);}
+    printf("GHZ n=1024 bytes=%llu peak=%llu Z_trials=8 Z_ones=%u X_trials=8 X_ones=%u X_odd=0\n",
+           t.storage.bytes,pool.peak_bytes,z,x);
+    qt_free(t);
+    Result::Ok(0)
+}
+fn main()->i32 {
+    let p:*QuantumPool=match quantum_engine_pool(1200000,1024,2){Result::Ok(v)=>v,Result::Err(e)=>{return e;},};
+    let rc:i32=match experiment(p){Result::Ok(v)=>v,Result::Err(e)=>{printf("error=%d\n",e);e},};
+    if rc==0 && (p.used_bytes!=0 || p.live_states!=0) {return 58;}
+    quantum_pool_close(p);return rc;
+}

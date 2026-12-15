@@ -1,0 +1,151 @@
+use result::Result;
+use quantum::*;
+use quantum_sparse::*;
+use quantum_tableau::*;
+use quantum_provider::aq_difference;
+use qisa::*;
+use qregister::*;
+use vqpu::*;
+extern "C" {fn printf(fmt:*u8,...)->i32;fn fabs(x:f64)->f64;}
+fn gate(op:i32,q:u32,c:u32,a:f64)->QuantumGate {
+    QuantumGate{kind:op,target:q,control:c,angle:a}
+}
+fn differential(pool:*QuantumPool)->Result<i32,i32> {
+    let t:*QTableau=qt_new(pool,5)?;
+    let s:*QSparse=qs_new(pool,5,32)?;
+    let d:*QuantumLease=quantum_pool_state(pool,5)?;
+    let ops:[i32;9]=[Q_H,Q_X,Q_Y,Q_Z,Q_CX,Q_CZ,Q_SWAP,11,12];
+    let mut i:u32=0;
+    while i<192 {
+        let word:u32=vq_random(777,i);
+        let q:u32=word%5;
+        let ctrl:u32=(q+1+(word>>8)%4)%5;
+        let op:i32=ops[(word>>14)%9];
+        let mut g:QuantumGate=gate(op,q,ctrl,0.0);
+        if op>=11 {
+            if qt_phase(t,q,op==12)!=0 {return Result::Err(51);}
+            g.kind=Q_RZ;g.angle=if op==11 {1.5707963267948966} else {-1.5707963267948966};
+        } else if qt_apply(t,g)!=0 {return Result::Err(52);}
+        if qs_apply(s,g)!=0 || quantum_apply(d.state,g)!=0 {return Result::Err(53);}
+        let a:*QuantumLease=qt_dense(t)?;
+        let b:*QuantumLease=qs_dense(s)?;
+        if aq_difference(a.state,d.state)>0.000000000001 || aq_difference(b.state,d.state)>0.000000000001 {
+            printf("step=%u op=%d qt=%g qs=%g\n",i,op,aq_difference(a.state,d.state),aq_difference(b.state,d.state));
+            return Result::Err(54);
+        }
+        let mut axis:i32=0;
+        while axis<3 {
+            let v:f64=quantum_expect(d.state,q,axis)?;
+            let x:f64=qt_expect(t,q,axis)?;
+            let y:f64=qs_expect(s,q,axis)?;
+            if fabs(v-x)>0.000000000001 || fabs(v-y)>0.000000000001 {return Result::Err(55);}
+            axis+=1;
+        }
+        quantum_lease_free(a);quantum_lease_free(b);
+        i+=1;
+    }
+    if qt_apply(t,gate(Q_RZ,0,0,0.25))!=Q_UNSUPPORTED {return Result::Err(56);}
+    let before:*QuantumLease=qs_dense(s)?;
+    let again:*QSparse=qs_from_dense(pool,before.state,32)?;
+    let after:*QuantumLease=qs_dense(again)?;
+    if aq_difference(before.state,after.state)>0.000000000001 {return Result::Err(57);}
+    qs_free(again);quantum_lease_free(after);quantum_lease_free(before);
+    qt_free(t);qs_free(s);quantum_lease_free(d);Result::Ok(0)
+}
+fn sparse(pool:*QuantumPool)->Result<i32,i32> {
+    let a:*QSparse=qs_new(pool,48,1)?;
+    let h:QuantumGate=gate(Q_H,46,0,0.0);
+    if qs_apply(a,h)!=Q_LIMIT || a.len!=1 || a.items[0].key!=0 || a.items[0].value.re!=1.0 {
+        return Result::Err(60);
+    }
+    qs_free(a);
+    let s:*QSparse=qs_new(pool,48,2)?;
+    if qs_apply(s,h)!=0 || s.len!=2 || qs_apply(s,h)!=0 || s.len!=1 ||
+       qs_apply(s,gate(Q_RY,46,0,0.0000000000000000000001))!=0 || s.len!=2 ||
+       s.items[1].value.re<=0.0 {return Result::Err(61);}
+    // Even a directly observable 1e-44 probability must survive.
+    let rare:f64=q_abs2(s.items[1].value);
+    if !(rare>0.0 && rare<0.00000000000000000001) {return Result::Err(62);}
+    qs_free(s);
+    let b:*QSparse=qs_new(pool,48,2)?;
+    if qs_apply(b,h)!=0 || qs_apply(b,gate(Q_CX,0,46,0.0))!=0 {return Result::Err(63);}
+    let mut m:u32=2;
+    if qs_measure(b,0,1.0,false,&mut m as *u32)!=Q_INVALID || m!=2 || b.len!=2 ||
+       qs_measure(b,0,0.75,true,&mut m as *u32)!=0 || m!=1 || b.len!=1 ||
+       b.items[0].key!=((1 as u64)<<46) || qs_measure(b,46,0.0,true,&mut m as *u32)!=0 ||
+       m!=1 || b.items[0].key!=0 || fabs(b.items[0].value.re-1.0)>0.000000000000001 {
+        return Result::Err(64);
+    }
+    qs_free(b);Result::Ok(0)
+}
+fn trajectory()->Result<i32,i32> {
+    let image:*QImage=qisa_new(2,2,16,1)?;
+    image.code[0]=qword(QA_ALLOC,0,0,0);image.code[1]=qword(QA_INIT,0,0,0);
+    image.code[2]=qword(QA_ALLOC,1,0,0);image.code[3]=qword(QA_INIT,1,0,0);
+    image.code[4]=qword(1,0,0,0);image.code[5]=qword(8,1,0,0);
+    image.code[6]=qword(QA_YIELD,0,0,0);image.code[7]=qword(QA_MZ,0,0,0);
+    image.code[8]=qword(QA_BRANCH,0,0,10);image.code[9]=qword(2,1,0,0);
+    image.code[10]=qword(QA_MZ,1,1,0);
+    image.code[11]=qword(QA_RESET,0,0,0);image.code[12]=qword(QA_RESET,1,0,0);
+    image.code[13]=qword(QA_FREE,0,0,0);image.code[14]=qword(QA_FREE,1,0,0);
+    image.code[15]=qword(QA_END,0,0,0);
+    let mut mode:u32=VQ_BLOCKS;
+    while mode<=VQ_SPARSE {
+        let mut seed:u32=0;
+        while seed<64 {
+            let t:*VQTask=vq_planned(image,9,seed,4096,64,mode)?;
+            if vq_run(t,32)!=VQ_YIELDED || vq_checkpoint(t)!=0 {return Result::Err(66);}
+            let key:QHandle=qbank_handle(t.frame.bank,0)?;
+            let z:f64=qbank_expect(t.frame.bank,1,0)?;
+            if fabs(z)>0.000000000001 || qbank_transferable(t.frame.bank,9,1)!=VQ_JOINT {return Result::Err(67);}
+            let expected:u32=if vq_uniform(vq_random(seed,0))>=0.5 {1} else {0};
+            if vq_run(t,32)!=VQ_COMPLETE || t.frame.bits!=expected || t.frame.draws!=4 ||
+               t.frame.bank.live!=0 || vq_restore(t)!=0 || qbank_authorize(t.frame.bank,9,key)!=VQ_STALE ||
+               vq_run(t,32)!=VQ_COMPLETE || t.frame.bits!=expected || t.frame.draws!=4 {
+                return Result::Err(68);
+            }
+            vq_destroy(t);seed+=1;
+        }
+        mode+=1;
+    }
+    image.code[9]=qword(6,1,0,0);image.angles[0]=0.75;
+    let rejected:i32=match vq_planned(image,9,1,4096,64,VQ_TABLEAU){
+        Result::Err(e)=>e,Result::Ok(t)=>{vq_destroy(t);return Result::Err(69);},
+    };
+    if rejected!=Q_UNSUPPORTED {return Result::Err(70);}
+    let small:*VQTask=vq_planned(image,2,1,qs_bytes(4),64,VQ_SPARSE)?;
+    if vq_run(small,32)!=VQ_YIELDED || vq_checkpoint(small)!=Q_LIMIT ||
+       small.saved!=0 as *VQFrame || vq_run(small,32)!=VQ_COMPLETE {return Result::Err(71);}
+    vq_destroy(small);qisa_free(image);
+    let c:*Circuit=quantum_new(19)?;
+    quantum_gate(c,Q_H,0,0,0.0);
+    let mut i:u32=1;
+    while i<19 {quantum_gate(c,Q_CX,i,0,0.0);i+=1;}
+    let cliff:*QImage=qisa_circuit(c)?;
+    let a:*VQTask=vq_planned(cliff,7,1,4096,512,VQ_AUTO)?;
+    if a.representation!=VQ_TABLEAU || a.reason!=VQ_CLIFFORD || vq_run(a,256)!=VQ_YIELDED ||
+       vq_run(a,256)!=VQ_COMPLETE || (a.frame.bits!=0 && a.frame.bits!=524287) {return Result::Err(72);}
+    vq_destroy(a);qisa_free(cliff);
+    quantum_gate(c,Q_RZ,18,0,0.23);
+    let low:*QImage=qisa_circuit(c)?;
+    let b:*VQTask=vq_planned(low,7,1,96,512,VQ_AUTO)?;
+    if b.representation!=VQ_SPARSE || b.reason!=VQ_LOW_SUPPORT || vq_run(b,256)!=VQ_YIELDED ||
+       b.frame.bank.sparse.len!=2 || vq_run(b,256)!=VQ_COMPLETE ||
+       (b.frame.bits!=0 && b.frame.bits!=524287) {return Result::Err(73);}
+    vq_destroy(b);qisa_free(low);quantum_free(c);Result::Ok(0)
+}
+fn run()->Result<i32,i32> {
+    let p:*QuantumPool=quantum_engine_pool(1048576,64,16)?;
+    differential(p)?;sparse(p)?;trajectory()?;
+    if p.live_states!=0 || p.used_bytes!=0 {return Result::Err(80);}
+    let one:*QTableau=qt_new(p,1)?;
+    quantum_pool_close(p);
+    let status:i32=match qt_copy(one){Result::Err(e)=>e,Result::Ok(t)=>{qt_free(t);return Result::Err(81);},};
+    qt_free(one);
+    if status!=Q_CLOSED {return Result::Err(82);}
+    printf("compact prefixes=192 trajectories=192 sparse=48 planner=19 checkpoint=ok\n");
+    Result::Ok(0)
+}
+fn main()->i32 {
+    return match run(){Result::Ok(v)=>v,Result::Err(e)=>{printf("failure %d\n",e);e},};
+}

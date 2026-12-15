@@ -1,0 +1,180 @@
+// Exact sparse pure state. Sorted, unique basis keys. Each independent
+// pair is summed once in scratch before testing capacity. Only exact zeros
+// disappear. Commit by swapping banks after the entire operation succeeds.
+use quantum::*;
+use result::Result;
+extern "C" {
+    fn malloc(n:u64)->*void;
+    fn free(p:*void);
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+    fn sqrt(x:f64)->f64;
+}
+pub struct QEntry {key:u64,value:Complex64}
+pub struct QSparse {
+    n:u32,len:u32,capacity:u32,storage:*QuantumStorage,items:*QEntry,work:*QEntry
+}
+pub fn qs_bytes(capacity:u32)->u64 {2*(capacity as u64)*(size_of(QEntry) as u64)}
+pub fn qs_new(pool:*QuantumPool,n:u32,capacity:u32)->Result<*QSparse,i32> {
+    if n==0 || n>62 || capacity==0 {return Result::Err(Q_INVALID);}
+    let mem:*QuantumStorage=quantum_storage(pool,n,qs_bytes(capacity))?;
+    let s:*QSparse=malloc(size_of(QSparse) as u64) as *QSparse;
+    if s==0 as *QSparse {quantum_storage_free(mem);return Result::Err(Q_ALLOC);}
+    s.storage=mem;s.n=n;s.len=1;s.capacity=capacity;
+    s.items=mem.data as *QEntry;s.work=s.items+(capacity as u64);
+    s.items[0]=QEntry{key:0,value:q_complex(1.0,0.0)};
+    Result::Ok(s)
+}
+pub fn qs_free(s:*QSparse) {
+    if s!=0 as *QSparse {quantum_storage_free(s.storage);free(s as *void);}
+}
+pub fn qs_copy(s:*QSparse)->Result<*QSparse,i32> {
+    if s==0 as *QSparse {return Result::Err(Q_INVALID);}
+    let copy:*QSparse=qs_new(s.storage.pool,s.n,s.capacity)?;
+    copy.len=s.len;
+    memcpy(copy.items as *void,s.items as *void,((s.len as u64)*(size_of(QEntry) as u64)) as usize);
+    Result::Ok(copy)
+}
+fn qs_find(s:*QSparse,key:u64)->u32 {
+    let mut a:u32=0;let mut b:u32=s.len;
+    while a<b {
+        let mid:u32=(a+b)/2;
+        if s.items[mid].key<key {a=mid+1;} else {b=mid;}
+    }
+    if a<s.len && s.items[a].key==key {return a;}
+    return s.len;
+}
+fn qs_down(p:*QEntry,start:u32,n:u32) {
+    let mut i:u32=start;
+    while 2*i+1<n {
+        let mut child:u32=2*i+1;
+        if child+1<n && p[child+1].key>p[child].key {child+=1;}
+        if p[child].key<=p[i].key {break;}
+        let tmp:QEntry=p[i];p[i]=p[child];p[child]=tmp;i=child;
+    }
+}
+fn qs_swap(s:*QSparse,n:u32,sort:bool) {
+    let p:*QEntry=s.work;
+    if sort && n>1 {
+        let mut i:u32=n/2;
+        while i>0 {i-=1;qs_down(p,i,n);}
+        i=n;
+        while i>1 {
+            i-=1;let tmp:QEntry=p[i];p[i]=p[0];p[0]=tmp;
+            qs_down(p,0,i);
+        }
+    }
+    s.work=s.items;s.items=p;s.len=n;
+}
+fn qs_put(s:*QSparse,n:*u32,key:u64,v:Complex64)->i32 {
+    if v.re==0.0 && v.im==0.0 {return 0;}
+    if !quantum_angle_valid(v.re) || !quantum_angle_valid(v.im) {return Q_NUMERIC;}
+    if *n>=s.capacity {return Q_LIMIT;}
+    s.work[*n]=QEntry{key:key,value:v};*n=*n+1;return 0;
+}
+pub fn qs_apply(s:*QSparse,g:QuantumGate)->i32 {
+    if s==0 as *QSparse || !quantum_gate_valid(s.n,g) {return Q_INVALID;}
+    let bit:u64=(1 as u64)<<(g.target as u64);
+    let ctrl:u64=if g.kind>=Q_CX {(1 as u64)<<(g.control as u64)} else {0};
+    let matrix:[Complex64;4]=quantum_gate_matrix(g);
+    let mut count:u32=0;
+    let mut i:u32=0;
+    while i<s.len {
+        let e:QEntry=s.items[i];
+        let key:u64=e.key;
+        i+=1;
+        if g.kind==Q_SWAP {
+            let mut dst:u64=key;
+            if ((key&bit)!=0)!=((key&ctrl)!=0) {dst=key^bit^ctrl;}
+            s.work[count]=QEntry{key:dst,value:e.value};count+=1;
+        } else if ctrl!=0 && (key&ctrl)==0 {
+            if count>=s.capacity {return Q_LIMIT;}
+            s.work[count]=e;count+=1;
+        } else {
+            let j:u32=qs_find(s,key^bit);
+            let mut lo:u64=key;
+            let mut x:Complex64=e.value;let mut y:Complex64=q_complex(0.0,0.0);
+            if (key&bit)!=0 {
+                if j<s.len {continue;}
+                lo=key^bit;y=e.value;x=q_complex(0.0,0.0);
+            } else if j<s.len {y=s.items[j].value;}
+            let a:Complex64=q_add(q_mul(matrix[0],x),q_mul(matrix[1],y));
+            let b:Complex64=q_add(q_mul(matrix[2],x),q_mul(matrix[3],y));
+            let rc:i32=qs_put(s,&mut count as *u32,lo,a);if rc!=0 {return rc;}
+            let right:i32=qs_put(s,&mut count as *u32,lo|bit,b);if right!=0 {return right;}
+        }
+    }
+    if count==0 {return Q_NUMERIC;}
+    qs_swap(s,count,true);return 0;
+}
+pub fn qs_measure(s:*QSparse,q:u32,u:f64,reset:bool,out:*u32)->i32 {
+    if s==0 as *QSparse || q>=s.n || out==0 as *u32 || !(u>=0.0 && u<1.0) {return Q_INVALID;}
+    let bit:u64=(1 as u64)<<(q as u64);
+    let mut p0:f64=0.0;let mut p1:f64=0.0;let mut i:u32=0;
+    while i<s.len {
+        let e:QEntry=s.items[i];
+        if (e.key&bit)==0 {p0+=q_abs2(e.value);} else {p1+=q_abs2(e.value);}
+        i+=1;
+    }
+    let total:f64=p0+p1;
+    if !(total>0.999999 && total<1.000001) {return Q_NUMERIC;}
+    let one:bool=p0==0.0 || (p1>0.0 && u*total>=p0);
+    let mass:f64=if one {p1} else {p0};
+    if !(mass>0.0) {return Q_NUMERIC;}
+    let scale:f64=1.0/sqrt(mass);
+    let mut n:u32=0;i=0;
+    while i<s.len {
+        let e:QEntry=s.items[i];
+        if ((e.key&bit)!=0)==one {
+            let dst:u64=if reset && one {e.key^bit} else {e.key};
+            let rc:i32=qs_put(s,&mut n as *u32,dst,q_scale(e.value,scale));
+            if rc!=0 {return rc;}
+        }
+        i+=1;
+    }
+    if n==0 {return Q_NUMERIC;}
+    qs_swap(s,n,false);*out=if one {1} else {0};return 0;
+}
+pub fn qs_expect(s:*QSparse,q:u32,axis:i32)->Result<f64,i32> {
+    if s==0 as *QSparse || q>=s.n || axis<0 || axis>2 {return Result::Err(Q_INVALID);}
+    let bit:u64=(1 as u64)<<(q as u64);
+    let mut value:f64=0.0;let mut i:u32=0;
+    while i<s.len {
+        let e:QEntry=s.items[i];
+        if axis==0 {
+            if (e.key&bit)==0 {value+=q_abs2(e.value);} else {value-=q_abs2(e.value);}
+        } else if (e.key&bit)==0 {
+            let j:u32=qs_find(s,e.key|bit);
+            if j<s.len {
+                let prod:Complex64=q_mul(q_conj(e.value),s.items[j].value);
+                if axis==1 {value+=2.0*prod.re;} else {value+=2.0*prod.im;}
+            }
+        }
+        i+=1;
+    }
+    Result::Ok(value)
+}
+pub fn qs_dense(s:*QSparse)->Result<*QuantumLease,i32> {
+    if s==0 as *QSparse {return Result::Err(Q_INVALID);}
+    let v:*QuantumLease=quantum_pool_state(s.storage.pool,s.n)?;
+    v.state.amplitudes[0]=q_complex(0.0,0.0);
+    let mut i:u32=0;
+    while i<s.len {
+        v.state.amplitudes[s.items[i].key]=s.items[i].value;i+=1;
+    }
+    Result::Ok(v)
+}
+pub fn qs_from_dense(p:*QuantumPool,v:*QuantumState,cap:u32)->Result<*QSparse,i32> {
+    if v==0 as *QuantumState || v.qubits==0 || v.qubits>24 || v.amplitudes==0 as *Complex64 ||
+       v.length!=((1 as u64)<<(v.qubits as u64)) {return Result::Err(Q_INVALID);}
+    let s:*QSparse=qs_new(p,v.qubits,cap)?;
+    let mut count:u32=0;let mut norm:f64=0.0;let mut i:u64=0;
+    while i<v.length {
+        let a:Complex64=v.amplitudes[i];
+        let rc:i32=qs_put(s,&mut count as *u32,i,a);
+        if rc!=0 {qs_free(s);return Result::Err(rc);}
+        norm+=q_abs2(a);i+=1;
+    }
+    if !(norm>0.999999 && norm<1.000001) {qs_free(s);return Result::Err(Q_NUMERIC);}
+    qs_swap(s,count,false);
+    Result::Ok(s)
+}

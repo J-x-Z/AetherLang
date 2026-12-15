@@ -4,6 +4,9 @@ use result::Result;
 use quantum::{QuantumPool,quantum_pool_new,quantum_pool_close,Q_INVALID,Q_ALLOC,Q_LIMIT};
 use qisa::*;
 use qregister::*;
+use quantum::{Q_H,Q_RX,Q_RY,Q_RZ,Q_UNSUPPORTED};
+use quantum_sparse::{qs_new,qs_bytes};
+use quantum_tableau::{qt_new,qt_bytes};
 extern "C" { fn calloc(n:u64,bytes:u64)->*void; fn free(p:*void); }
 
 pub const VQ_READY:i32=100;
@@ -28,7 +31,7 @@ pub struct VQFrame {
 pub struct VQTask {
     image:*QImage, account:QAccount, frame:*VQFrame, saved:*VQFrame,
     limit:u32, spent:u32, serial:u32, fence:u64, saved_fence:u64,
-    injected:[u32;32], samples:u32
+    injected:[u32;32], samples:u32, representation:u32, reason:u32, version:u32
 }
 
 fn vq_frame_free(frame:*VQFrame) {
@@ -50,7 +53,7 @@ pub fn vq_open(bytes:*u8, length:u64, owner:u64, seed:u32, budget:u64,
     if !enabled && image.header.qubits!=0 { qisa_free(image); return Result::Err(VQ_DISABLED); }
     let task:*VQTask=calloc(1,size_of(VQTask) as u64) as *VQTask;
     if task==0 as *VQTask { qisa_free(image);return Result::Err(Q_ALLOC); }
-    task.image=image; task.limit=max_steps;
+    task.image=image; task.limit=max_steps;task.representation=VQ_BLOCKS;task.version=1;
     task.frame=calloc(1,size_of(VQFrame) as u64) as *VQFrame;
     if task.frame==0 as *VQFrame { vq_destroy(task);return Result::Err(Q_ALLOC); }
     // Up to 24 blocks per live or checkpointed bank, plus staging.
@@ -68,6 +71,58 @@ pub fn vq_start(image:*QImage, owner:u64, seed:u32, budget:u64, steps:u32)->Resu
     if image==0 as *QImage { return Result::Err(Q_INVALID); }
     let mut pc:u32=0;
     vq_open(image.header as *u8,image.size as u64,owner,seed,budget,steps,true,&mut pc as *u32)
+}
+
+pub const VQ_AUTO:u32=0;
+pub const VQ_BLOCKS:u32=1;
+pub const VQ_TABLEAU:u32=2;
+pub const VQ_SPARSE:u32=3;
+pub const VQ_EXPLICIT:u32=0;
+pub const VQ_CLIFFORD:u32=1;
+pub const VQ_LOW_SUPPORT:u32=2;
+pub const VQ_GENERAL:u32=3;
+// Plan once over every instruction, including both sides of branches.
+// Only H/Rx/Ry can double support. Backedges use the full support bound.
+// Never migrate a trajectory by replaying its measurements.
+pub fn vq_planned(image:*QImage,owner:u64,seed:u32,budget:u64,steps:u32,mode:u32)->Result<*VQTask,i32> {
+    if mode>VQ_SPARSE {return Result::Err(Q_INVALID);}
+    let t:*VQTask=vq_start(image,owner,seed,budget,steps)?;
+    let n:u32=t.image.header.qubits;
+    if mode==VQ_BLOCKS {return Result::Ok(t);}
+    let mut clifford:bool=true;
+    let mut growth:u32=0;
+    let mut backward:bool=false;
+    let mut i:u32=0;
+    while i<t.image.header.count {
+        let w:QWord=t.image.code[i];
+        if w.op>=(Q_RX as u32) && w.op<=(Q_RZ as u32) {clifford=false;}
+        if w.op==(Q_H as u32) || w.op==(Q_RX as u32) || w.op==(Q_RY as u32) {growth+=1;}
+        if (w.op==QA_JUMP && w.a<=i) || (w.op==QA_BRANCH && w.c<=i) {backward=true;}
+        i+=1;
+    }
+    if growth>n || (growth!=0 && backward) {growth=n;}
+    let capacity:u32=qmask(growth);
+    let mut selected:u32=mode;
+    if mode==VQ_AUTO {
+        if n>=5 && clifford && qt_bytes(n)<=budget {
+            selected=VQ_TABLEAU;t.reason=VQ_CLIFFORD;
+        } else if n>=growth+3 && qs_bytes(capacity)<=budget {
+            selected=VQ_SPARSE;t.reason=VQ_LOW_SUPPORT;
+        } else {selected=VQ_BLOCKS;t.reason=VQ_GENERAL;}
+    }
+    let bank:*QBank=t.frame.bank;
+    if selected==VQ_TABLEAU {
+        if !clifford || n==0 {vq_destroy(t);return Result::Err(Q_UNSUPPORTED);}
+        bank.tableau=match qt_new(t.account.pool,n) {
+            Result::Ok(v)=>v,Result::Err(e)=>{vq_destroy(t);return Result::Err(e);},
+        };
+    } else if selected==VQ_SPARSE {
+        bank.sparse=match qs_new(t.account.pool,n,capacity) {
+            Result::Ok(v)=>v,Result::Err(e)=>{vq_destroy(t);return Result::Err(e);},
+        };
+    }
+    t.representation=selected;t.account.peak=t.account.pool.peak_bytes;
+    Result::Ok(t)
 }
 
 // Counter-based deterministic stream. Use exactly representable midpoints

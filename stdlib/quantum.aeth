@@ -6,6 +6,7 @@ use result::Result;
 use quantum_readout::{ReadoutPlan,readout_plan,readout_add};
 extern "C" {
     fn malloc(size:u64)->*void;
+    fn calloc(n:u64,bytes:u64)->*void;
     fn free(pointer:*void);
     fn sin(x:f64)->f64;
     fn cos(x:f64)->f64;
@@ -25,6 +26,9 @@ const Q_INVALID:i32=1;
 const Q_ALLOC:i32=2;
 const Q_LIMIT:i32=3;
 const Q_CLOSED:i32=4;
+pub const Q_NUMERIC:i32=19;
+pub const Q_UNSUPPORTED:i32=25;
+pub const Q_APPROXIMATE:i32=26;
 
 // Plain C layout is also the version-1 CUDA-Q bridge gate record.
 pub struct QuantumGate { kind:i32, target:u32, control:u32, angle:f64 }
@@ -40,7 +44,7 @@ pub struct QuantumState { qubits:u32, length:u64, amplitudes:*Complex64 }
 // Pointer copies are borrowed aliases, not additional owning references.
 pub struct QuantumPool {
     byte_limit:u64, used_bytes:u64, max_qubits:u32,
-    max_live_states:u64, live_states:u64, refs:u64, closed:bool
+    max_live_states:u64, live_states:u64, refs:u64, closed:bool, peak_bytes:u64
 }
 // state is borrowed from the lease: release through quantum_lease_free only.
 // Do not independently call quantum_state_free or edit the accounting fields.
@@ -60,10 +64,17 @@ pub fn quantum_state_bytes(qubits:u32)->Result<u64,i32> {
 pub fn quantum_pool_new(byte_limit:u64,max_qubits:u32,max_live_states:u64)->Result<*QuantumPool,i32> {
     if byte_limit==0 || max_live_states==0 || max_qubits==0 || max_qubits>62 {return Result::Err(Q_INVALID);}
     if max_qubits>24 {return Result::Err(Q_LIMIT);}
+    return quantum_engine_pool(byte_limit,max_qubits,max_live_states);
+}
+// Compact engines can represent more wires. Dense allocations retain the
+// independent 24-wire cap even when this constructor is used.
+pub fn quantum_engine_pool(byte_limit:u64,max_qubits:u32,max_live_states:u64)->Result<*QuantumPool,i32> {
+    if byte_limit==0 || max_live_states==0 || max_qubits==0 {return Result::Err(Q_INVALID);}
+    if max_qubits>4096 {return Result::Err(Q_LIMIT);}
     let pool:*QuantumPool=malloc(size_of(QuantumPool) as u64) as *QuantumPool;
     if pool==0 as *QuantumPool {return Result::Err(Q_ALLOC);}
     pool.byte_limit=byte_limit;pool.used_bytes=0;pool.max_qubits=max_qubits;
-    pool.max_live_states=max_live_states;pool.live_states=0;pool.refs=1;pool.closed=false;
+    pool.max_live_states=max_live_states;pool.live_states=0;pool.refs=1;pool.closed=false;pool.peak_bytes=0;
     Result::Ok(pool)
 }
 // Consumes the sole owner reference and forbids new allocations. Existing
@@ -89,16 +100,43 @@ pub fn quantum_pool_state(pool:*QuantumPool,qubits:u32)->Result<*QuantumLease,i3
     if lease==0 as *QuantumLease {quantum_state_free(state);return Result::Err(Q_ALLOC);}
     lease.state=state;lease.pool=pool;lease.charged_bytes=charge;
     // Commit accounting only after every allocation succeeds.
-    pool.used_bytes=pool.used_bytes+charge;pool.live_states=pool.live_states+1;pool.refs=pool.refs+1;
+    q_charge(pool,charge);
     Result::Ok(lease)
 }
 pub fn quantum_lease_free(lease:*QuantumLease) {
     if lease==0 as *QuantumLease {return;}
     let pool:*QuantumPool=lease.pool;let charge:u64=lease.charged_bytes;
     quantum_state_free(lease.state);free(lease as *void);
-    pool.used_bytes=pool.used_bytes-charge;pool.live_states=pool.live_states-1;pool.refs=pool.refs-1;
+    q_release(pool,charge);
+}
+fn q_charge(pool:*QuantumPool,charge:u64) {
+    pool.used_bytes+=charge;pool.live_states+=1;pool.refs+=1;
+    if pool.peak_bytes<pool.used_bytes {pool.peak_bytes=pool.used_bytes;}
+}
+fn q_release(pool:*QuantumPool,charge:u64) {
+    pool.used_bytes-=charge;pool.live_states-=1;pool.refs-=1;
     if pool.refs==0 {free(pool as *void);}
 }
+// Each compact object owns one zeroed, charged storage block. The bytes
+// include all preallocated scratch, excluding allocator and handle overhead.
+pub struct QuantumStorage {pool:*QuantumPool,bytes:u64,data:*void}
+pub fn quantum_storage(pool:*QuantumPool,qubits:u32,bytes:u64)->Result<*QuantumStorage,i32> {
+    if pool==0 as *QuantumPool || qubits==0 || bytes==0 {return Result::Err(Q_INVALID);}
+    if pool.closed {return Result::Err(Q_CLOSED);}
+    if qubits>pool.max_qubits || pool.live_states>=pool.max_live_states ||
+       bytes>pool.byte_limit-pool.used_bytes || bytes>1073741824 {return Result::Err(Q_LIMIT);}
+    let buf:*QuantumStorage=malloc(size_of(QuantumStorage) as u64) as *QuantumStorage;
+    if buf==0 as *QuantumStorage {return Result::Err(Q_ALLOC);}
+    buf.data=calloc(1,bytes);
+    if buf.data==0 as *void {free(buf as *void);return Result::Err(Q_ALLOC);}
+    buf.bytes=bytes;buf.pool=pool;q_charge(pool,bytes);
+    Result::Ok(buf)
+}
+pub fn quantum_storage_free(buf:*QuantumStorage) {
+    if buf==0 as *QuantumStorage {return;}
+    free(buf.data);q_release(buf.pool,buf.bytes);free(buf as *void);
+}
+
 // Reference simulation uses the same validated gates and q_apply algorithm.
 pub fn quantum_simulate_in_pool(circuit:*Circuit,pool:*QuantumPool)->Result<*QuantumLease,i32> {
     if !quantum_validate(circuit) {return Result::Err(Q_INVALID);}
@@ -173,11 +211,22 @@ pub fn quantum_state_new(qubits:u32,max_qubits:u32)->Result<*QuantumState,i32> {
     amplitudes[0].re=1.0;
     Result::Ok(state)
 }
-fn q_complex(re:f64,im:f64)->Complex64 {Complex64{re:re,im:im}}
-fn q_mul(a:Complex64,b:Complex64)->Complex64 {
+pub fn q_complex(re:f64,im:f64)->Complex64 {Complex64{re:re,im:im}}
+pub fn q_mul(a:Complex64,b:Complex64)->Complex64 {
     q_complex(a.re*b.re-a.im*b.im,a.re*b.im+a.im*b.re)
 }
-fn q_add(a:Complex64,b:Complex64)->Complex64 {q_complex(a.re+b.re,a.im+b.im)}
+pub fn q_add(a:Complex64,b:Complex64)->Complex64 {q_complex(a.re+b.re,a.im+b.im)}
+pub fn q_conj(a:Complex64)->Complex64 {q_complex(a.re,-a.im)}
+pub fn q_scale(a:Complex64,k:f64)->Complex64 {q_complex(a.re*k,a.im*k)}
+pub fn q_sub(a:Complex64,b:Complex64)->Complex64 {q_complex(a.re-b.re,a.im-b.im)}
+pub fn q_abs2(a:Complex64)->f64 {return a.re*a.re+a.im*a.im;}
+pub fn q_pow_i(exponent:u32)->Complex64 {
+    let p:u32=exponent & 3;
+    if p==0 {return q_complex(1.0,0.0);}
+    if p==1 {return q_complex(0.0,1.0);}
+    if p==2 {return q_complex(-1.0,0.0);}
+    return q_complex(0.0,-1.0);
+}
 // Row-major 2×2 action on an active amplitude pair of a validated gate.
 // For SWAP the pair differs in both target and control bits.
 pub fn quantum_gate_matrix(gate:QuantumGate)->[Complex64;4] {

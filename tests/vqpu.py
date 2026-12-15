@@ -110,7 +110,7 @@ def rejected_sources(qc):
         assert not dst.exists()
 
 
-suites = ["verify", "machine", "kernels"]
+suites = ["verify", "machine", "kernels", "compact"]
 if args.only and not set(args.only) <= set(suites):
     parser.error(f"--only requires names from {suites}")
 for name in args.only or suites:

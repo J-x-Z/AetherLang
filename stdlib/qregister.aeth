@@ -3,6 +3,8 @@
 // Ordinary QISA instructions never receive a lease, pointer or amplitude.
 use result::Result;
 use quantum::*;
+use quantum_tableau::*;
+use quantum_sparse::*;
 use qisa::{qmask,QA_LIFETIME,QA_DIRTY,QA_OPERAND};
 extern "C" {
     fn calloc(n:u64,bytes:u64)->*void;
@@ -18,7 +20,7 @@ pub struct QAccount { pool:*QuantumPool, peak:u64 }
 pub struct QWire { block:*QuantumLease, axis:u32, generation:u32 }
 pub struct QBank {
     account:*QAccount, owner:u64, epoch:u64, slots:[QWire;24],
-    limit:u32, live:u32, ready:u32, zero:u32
+    limit:u32, live:u32, ready:u32, zero:u32, tableau:*QTableau, sparse:*QSparse
 }
 pub struct QHandle { owner:u64, epoch:u64, slot:u32, generation:u32 }
 
@@ -33,6 +35,7 @@ pub fn qbank_new(account:*QAccount, owner:u64, epoch:u64, limit:u32)->Result<*QB
 }
 pub fn qbank_destroy(bank:*QBank) {
     if bank==0 as *QBank { return; }
+    qt_free(bank.tableau);qs_free(bank.sparse);
     let mut i:u32=0;
     while i<bank.limit {
         if bank.slots[i].axis==0 { quantum_lease_free(bank.slots[i].block); }
@@ -45,6 +48,9 @@ fn qr_lease(bank:*QBank, n:u32)->Result<*QuantumLease,i32> {
     let lease:*QuantumLease=quantum_pool_state(bank.account.pool,n)?;
     if bank.account.pool.used_bytes>bank.account.peak { bank.account.peak=bank.account.pool.used_bytes; }
     Result::Ok(lease)
+}
+fn qr_compact(bank:*QBank)->bool {
+    return bank.tableau!=0 as *QTableau || bank.sparse!=0 as *QSparse;
 }
 fn qr_ready(bank:*QBank, q:u32)->bool {
     return bank!=0 as *QBank && q<bank.limit && (bank.ready & qmask(q))!=0;
@@ -60,6 +66,11 @@ pub fn qbank_allocate(bank:*QBank, q:u32)->i32 {
 pub fn qbank_initialize(bank:*QBank, q:u32)->i32 {
     if bank==0 as *QBank || q>=bank.limit { return QA_OPERAND; }
     if (bank.live & qmask(q))==0 || qr_ready(bank,q) { return QA_LIFETIME; }
+    if qr_compact(bank) {
+        // Every unused compact axis is in |0>. FREE requires RESET.
+        bank.ready=bank.ready | qmask(q);bank.zero=bank.zero | qmask(q);
+        return 0;
+    }
     let lease:*QuantumLease=match qr_lease(bank,1) {
         Result::Ok(v)=>v, Result::Err(e)=>{return e;},
     };
@@ -71,7 +82,7 @@ pub fn qbank_initialize(bank:*QBank, q:u32)->i32 {
 }
 pub fn qbank_release(bank:*QBank, q:u32)->i32 {
     if !qr_ready(bank,q) { return QA_LIFETIME; }
-    if bank.slots[q].block.state.qubits!=1 { return VQ_JOINT; }
+    if !qr_compact(bank) && bank.slots[q].block.state.qubits!=1 { return VQ_JOINT; }
     let bit:u32=qmask(q);
     if (bank.zero & bit)==0 { return QA_DIRTY; }
     quantum_lease_free(bank.slots[q].block);
@@ -95,6 +106,7 @@ pub fn qbank_authorize(bank:*QBank, caller:u64, key:QHandle)->i32 {
 // A dependency block is conservative, not an entanglement test.
 pub fn qbank_members(bank:*QBank, q:u32)->u32 {
     if !qr_ready(bank,q) { return 0; }
+    if qr_compact(bank) {return bank.ready;}
     let block:*QuantumLease=bank.slots[q].block;
     let mut members:u32=0;
     let mut i:u32=0;
@@ -152,6 +164,17 @@ fn qr_merge(bank:*QBank, left:*QuantumLease, right:*QuantumLease)->i32 {
 pub fn qbank_apply(bank:*QBank, logical:QuantumGate)->i32 {
     if bank==0 as *QBank || !quantum_gate_valid(bank.limit,logical) { return QA_OPERAND; }
     if !qr_ready(bank,logical.target) { return QA_LIFETIME; }
+    if qr_compact(bank) {
+        let mut changed:u32=qmask(logical.target);
+        if logical.kind>=Q_CX {
+            if !qr_ready(bank,logical.control) {return QA_LIFETIME;}
+            changed=changed | qmask(logical.control);
+        }
+        let result:i32=if bank.tableau!=0 as *QTableau {qt_apply(bank.tableau,logical)}
+                       else {qs_apply(bank.sparse,logical)};
+        if result==0 {bank.zero=bank.zero ^ (bank.zero & changed);}
+        return result;
+    }
     let mut physical:QuantumGate=logical;
     let mut touched:u32=qmask(logical.target);
     if logical.kind>=Q_CX {
@@ -178,6 +201,15 @@ fn qr_basis(state:*QuantumState, bit:u32) {
 pub fn qbank_measure(bank:*QBank, q:u32, uniform:f64, reset:bool, out:*u32)->i32 {
     if !qr_ready(bank,q) { return QA_LIFETIME; }
     if !(uniform>=0.0 && uniform<1.0) || out==0 as *u32 { return QA_OPERAND; }
+    if qr_compact(bank) {
+        let rc:i32=if bank.tableau!=0 as *QTableau {qt_measure(bank.tableau,q,uniform,reset,out)}
+                   else {qs_measure(bank.sparse,q,uniform,reset,out)};
+        if rc==0 {
+            bank.zero=bank.zero ^ (bank.zero & qmask(q));
+            if reset {bank.zero=bank.zero | qmask(q);}
+        }
+        return rc;
+    }
     let slot:QWire=bank.slots[q];
     let state:*QuantumState=slot.block.state;
     let bit:u64=(1 as u64)<<(slot.axis as u64);
@@ -240,6 +272,8 @@ pub fn qbank_measure(bank:*QBank, q:u32, uniform:f64, reset:bool, out:*u32)->i32
 
 pub fn qbank_expect(bank:*QBank, q:u32, axis:i32)->Result<f64,i32> {
     if !qr_ready(bank,q) { return Result::Err(QA_LIFETIME); }
+    if bank.tableau!=0 as *QTableau {return qt_expect(bank.tableau,q,axis);}
+    if bank.sparse!=0 as *QSparse {return qs_expect(bank.sparse,q,axis);}
     let slot:QWire=bank.slots[q];
     quantum_expect(slot.block.state,slot.axis,axis)
 }
@@ -249,6 +283,17 @@ pub fn qbank_expect(bank:*QBank, q:u32, axis:i32)->Result<f64,i32> {
 pub fn qbank_checkpoint(bank:*QBank)->Result<*QBank,i32> {
     if bank==0 as *QBank { return Result::Err(Q_INVALID); }
     let copy:*QBank=qbank_new(bank.account,bank.owner,bank.epoch,bank.limit)?;
+    if bank.tableau!=0 as *QTableau {
+        copy.tableau=match qt_copy(bank.tableau){
+            Result::Ok(v)=>v,Result::Err(e)=>{qbank_destroy(copy);return Result::Err(e);},
+        };
+    }
+    if bank.sparse!=0 as *QSparse {
+        copy.sparse=match qs_copy(bank.sparse){
+            Result::Ok(v)=>v,Result::Err(e)=>{qbank_destroy(copy);return Result::Err(e);},
+        };
+    }
+    bank.account.peak=bank.account.pool.peak_bytes;
     copy.live=bank.live; copy.ready=bank.ready; copy.zero=bank.zero;
     let mut q:u32=0;
     while q<bank.limit {
