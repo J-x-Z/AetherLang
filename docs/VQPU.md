@@ -31,19 +31,41 @@ python3 -B tests/vqpu.py --compiler "$SEED" --selfhost "$NATIVE" --work-dir "$OU
 
 ## 原生执行器
 
-vq_start 使用原 FP64 块策略。vq_planned 在运行前扫描所有分支，显式模式不静默切换。VQ_AUTO 对至少五线且可容纳的 Clifford 程序优先使用 tableau，再对最大支持集比全空间小至少八倍的程序尝试稀疏表示，其余走联合块。H、RX、RY 各最多翻倍，含回边时保守计入全空间。VQTask.reason 记录显式选择、Clifford、低支持集或一般程序。上限是实现约束，实际可运行规模取决于预算。
+默认的 `vq_start` 按需合并 FP64 块。用 `vq_planned(..., VQ_AUTO)` 可在开跑前比较表示。规划器扫描所有分支，用双线门连接分量估算块峰值。Clifford 电路优先考虑能降低内存的 tableau，五线以下仅在块预算不足时考虑。其余电路比较稀疏态和相邻双线门的精确 MPS。H、RX、RY 最多各将支持集翻倍，含增长和回边时按全空间计算。跨切口的 CX、CZ 和 SWAP 分别按至多 2、2 和 4 倍估计键维，并受两侧空间维数限制。只有能通过预算与键维检查时才自动选择 MPS。选择理由见 `VQTask.reason`。显式模式保持用户指定的表示。实际合并、快照和工作区仍逐次扣除预算。
 
 | 表示 | 执行和限制 | 转换或观测 |
 | --- | --- | --- |
 | VQ_BLOCKS | FP64。相关门前按需合并，两旧块与新块共存时仍受同一池限制 | 测量后分离。合并失败不改句柄、状态或所有权 |
-| VQ_TABLEAU | 位打包的双基与稳定子，行表示 i^p X^x Z^z。独立 qt_new 最多 4096 线，qt_phase 另有 S 和 S†。拒绝一般旋转 | 约束和 Pauli 期望。qt_dense 只对至多 16 线导出，最低非零项取正，未保存不可观察的整体相位 |
+| VQ_TABLEAU | 位打包的双基与稳定子，行表示 i^p X^x Z^z。独立 qt_new 最多 4096 线，qt_phase 另有 S 和 S†。拒绝一般旋转 | 约束和 Pauli 期望。qt_support_size 从 GF(2) 秩计算支持集，qt_sparse 可将至多 62 线直接导出到有容量限制的稀疏表。qt_dense 按池的稠密上限导出，最低非零项取正，未保存不可观察的整体相位 |
 | VQ_SPARSE | 排序的基态键和 complex128 振幅。独立 qs_new 至多 62 线。成对合并后只消去精确零。工作区满时旧表仍可用 | qs_dense 和 qs_from_dense 双向，必须满足稠密态和容量限制 |
 | VQ_DENSITY | 至多 8 线，行优先 complex128，单线 Kraus 集先验证迹保持性。qd_valid 检查归一化、厄米性和正半定性 | qd_from_dense 构造外积，qd_partial 按给定线序保留子系统。混态无通用纯态逆转换 |
-| VQ_MPS | 独立接口至多 256 线，键维 1–32。单线门与相邻 CX、CZ、SWAP。QR 移动正交中心，局部复 Jacobi SVD 分解两线张量 | qm_dense 至多 16 线，qm_from_dense 至多 11 线且需容纳中间完整键。非相邻操作提前拒绝 |
+| VQ_MPS | 独立接口至多 256 线，键维 1–32。单线门与相邻 CX、CZ、SWAP。QR 移动正交中心，局部复 Jacobi SVD 分解两线张量 | qm_dense 使用池的稠密上限，qm_from_dense 至多 11 线且需容纳中间完整键。非相邻操作提前拒绝 |
 
-通过 quantum_engine_pool 给独立紧凑引擎授权，普通 quantum_pool_new 的 24 线限制不变。所有状态、工作区和副本占用同一策略下的字节和对象额度，peak_bytes 不包括小型句柄、堆管理和进程 RSS。释放池所有者后禁止新分配，已有对象仍可读和释放。任务内的紧凑表示把所有已初始化线视作一个保守联合块。部分移交会失败。禁止根据幅度大小猜测可分性，不提供任意纯态到 tableau 的自动识别。显式转换生成独立的模拟器副本，不改变原任务、逻辑线序、事件或随机流。
+通过 quantum_engine_pool 给独立紧凑引擎授权，普通 quantum_pool_new 的 24 线限制不变。所有状态、工作区和副本占用同一策略下的字节和对象额度，peak_bytes 不包括小型句柄、堆管理和进程 RSS。释放池所有者后禁止新分配，已有对象仍可读和释放。任务内的紧凑表示把所有已初始化线视作一个保守联合块。部分移交会失败。禁止根据幅度大小猜测可分性，不提供任意纯态到 tableau 的自动识别。独立导出接口创建副本。任务整体迁移见下文。
 
 vq_chain 的最后一个布尔参数显式启用截断。精确模式不主动丢弃非零奇异值，舍入残余也可能导致保守的 Q_LIMIT。近似模式按平方奇异值保留最大项，报告 peak_bond、truncations、last_loss、sum_loss 和 distance_bound。每次损失是丢弃权重除以操作前总权重。纯态迹距离上界累加各次损失平方根，最多 1，条件投影后保守放宽到 1。近似值不能用作精确导出或自动回退的依据。qd_phase_damping 将相干项乘以 sqrt(1-p)，完全振幅阻尼和按一次随机结果投影具有不同的混态语义。
+
+### 在运行中换表示和设备
+
+| 调用 | 时机与代价 | 成功后的行为 |
+| --- | --- | --- |
+| [`vq_migrate(task, owner, target, capacity)`](../stdlib/vq_migrate.aeth) | CPU 任务在 YIELD，全部线已初始化，未保留快照，未执行过近似截断。新旧状态和转换工作区必须同时装入预算 | 保留 PC、随机流、事件与执行预算。换表示后重新获取块句柄。AUTO 无收益可原样返回 |
+| [`vq_offload(task, owner, session)`](../stdlib/vq_transfer.aeth) | 同样的暂停条件，源为 VQ_BLOCKS。两个 YIELD 间为 1–255 个酉门。整块按本段的连接分量重排，逐个送到 GPU | 显式 FP64 → FP32 → FP64，在第二个 YIELD 交还 CPU。未完成全部分量时保留原块与原位置 |
+| [`vqd_relocate(batch, caller, destination, staging_bytes)`](../stdlib/vq_device.aeth) | 两个空闲、有不同上下文编号且布局兼容的 QRG2 会话。调用方串行访问。目标须容纳全部五个绑定，分段中转窗口最少 4 KiB，最多使用 1 MiB | 携带活跃态、检查点、燃料、轨迹和已接收的回复。不重放，未回复的 WAIT 须重新获取票据。目标分配或复制失败时释放暂存，源绑定不换 |
+
+块与稀疏表可直接互转。tableau 可以按带相位的稳定子轨道导出到稀疏表。更一般的转换可能需要完整稠密临时量。转入精确 MPS 要求至多 11 线且余下双线门相邻，转入密度矩阵至多 8 线。拒绝任意混态回转纯态和任意纯态导入 tableau。源设备丢失时仍需从有效检查点恢复。
+
+`vq_migrate(t, owner, VQ_AUTO, 0)` 对非链表示估计余下支持集，适合时收紧或转入稀疏态。对 MPS，结合当前各切口的秩、后续相邻门和回边保守缩容。独立调用 `qm_resize(chain, 0)` 只收紧到当前最大秩。预算不足或要求丢弃非零列时不更改原链。这里利用的是可验证的结构和实际分解结果，不按小振幅猜测纠缠消失。
+
+### 从测量结果继续计算
+
+[`QDInstrument`](../stdlib/quantum_density.aeth) 在一条线上接受最多 16 个二阶复 Kraus 算子。等标签合并为可见结果，先将同标签的条件密度贡献相加，再按该结果的总概率归一化。用 `qd_distribution` 查看分布，`qd_instrument` 按给定随机数采样，`qd_postselect` 指定结果。零概率事件和非法完备关系不改变状态。暂停的 VQ_DENSITY 任务可以调用 `vq_instrument`，成功消耗一次随机数，快照连同条件状态和流位置一起恢复。
+
+### 从矩阵或真值表生成电路
+
+[`quantum_synthesize(n, matrix, length, limit)`](../stdlib/quantum_synthesis.aeth) 接受 1–5 线的行优先 Complex64 数组，逻辑线 0 为最低位。`length` 按复数个数计。`quantum_phase_oracle` 接受 1–12 线的 0/1 真值表，置位的基态乘以 −1。两者都在优化前执行门数上限检查，最多 65536 门。
+
+结果满足 `U = exp(i * global_phase) C`。需要与其他分支相干叠加时，使用 `quantum_synthesis_control(result, when)` 保留相对相位。由调用方分别用 `quantum_free` 和 `qu_free` 释放电路与受控模板。`quantum_optimize` 和 `qu_optimize` 只在有限窗口内穿越作用域不交的门消去可证的逆门。见 [Grover 示例](../examples/vqpu/grover.aeth)。
 
 ## 受控、伴随和梯度
 
@@ -147,11 +169,26 @@ jxz qisa sample metal "$OUT/bell.aqi" 4096 731 6 \
   "$OUT/metal.dylib" "$OUT/vqpu.adk" "$OUT/sample.adk" 1023 7 1
 ~~~
 
-GPU 命令在掩码后加提供方、同目标的 vQPU 和归约工件、并行批大小。Vulkan 使用对应库及两个 vulkan 目标工件。主机只发送固定的实验参数和消息。设备分配各工作组的随机流，执行 QISA、校验 WAIT、填写回复，再按掩码原子累加。每批对每条消息先执行再回复，另有初始化、最后一次运行和归约。宽网格的大工作量可拆为多条命令。除网格或单缓冲能力探针外，整轮只有末尾读取直方图和四个错误计数，驱动另有每次提交 4 字节的故障检查。无逐条轨迹或振幅读回。任一消息未按预期消费时不交付部分分布。
+GPU 命令在掩码后加提供方、同目标的 vQPU 和归约工件、并行批大小。Vulkan 使用对应库及两个 vulkan 目标工件。主机只发送固定的实验参数和消息。设备分配各工作组的随机流，执行 QISA、校验 WAIT、填写回复，再按掩码原子累加。每批对每条消息先执行再回复，另有初始化、最后一次运行和归约。宽网格的大工作量可拆为多条命令。在两次外部消息之间无内部循环时，除能力探针外，整轮只有末尾读取直方图和四个错误计数，驱动另有每次提交 4 字节的故障检查。无逐条轨迹或振幅读回。任一消息未按预期消费时不交付部分分布。
 
 批大小可填 1 到 4096 的整数或 auto。整数指定并发上限，按这一次实验的总 shots 截断。超出预算时报错。auto 调用 vqd_sample_auto，按队列余量、字索引、单缓冲限制、直方图和控制行的成本选择只保留活跃态的批大小。对已报告的显存堆和余量至多取一半，另外预留 128 KiB 对齐及元数据空间。默认队列预算为 64 MiB。设备没有报告的物理内存不能靠队列上限推断。parallel 为所选容量，末批可更小。采样种子跟随实验编号，批大小不改变随机流。任何设备或分配错误均直接返回。
 
-支持 QRG2 的设备可在没有 WAIT、回边、可绕过的暂停点且总长不超过 256 条的完整采样中自动恢复 YIELD。每次暂停仍结束当前派发。没有读回分支或暂停原因。交互接口保留每次暂停。QRG1 工件和旧调用方可继续按原时序执行。设备模式 6 和 7 分别对应 Metal 与 Vulkan。一般调度以程序长度除以 256 向上取整再加 YIELD 数为两次外部消息间的固定派发轮数，上限 256。无环程序有静态上界，遇到内部循环超过此上界报告 VQ_FUEL。复杂的交互程序使用 vqd_run、vqd_ticket 和 vqd_reply，自行推进预算。编译与执行的自动验证见 tests/quantum_sample.py。
+整轮采样可在设备上自动恢复 YIELD，交互调用仍在每次暂停时返回。把 WAIT 视作外部消息边界后，若两次消息之间没有环，则按程序长度除以 256 向上取整再加暂停点数安排派发。内部有环时用新版 sample 工件检查整批进度。每次探测返回 8 字节计数，直到全部轨迹暂停、结束或确实耗尽指令预算。不读回逐轨迹分支、PC 或测量结果。仅支持旧归约协议的工件无法执行该内部循环路径。交互式调用可直接用 `vqd_run`、`vqd_ticket` 和 `vqd_reply`。
+
+### 只在末尾测量的批量实验
+
+若所有门都在测量之前，可以显式启用 [共享采样](../stdlib/vq_shared.aeth)。日用包可自动找到同一后端的 vQPU 和 [born 内核](../runtime/device/born.aeth)。
+
+~~~sh
+jxz qisa build examples/vqpu/four_banks.aeth "$OUT/four.aqi" 1.0471975511965976
+jxz qisa sample --json blocks "$OUT/four.aqi" 1021 4294967280 255
+jxz qisa sample --json metal-shared "$OUT/four.aqi" 1021 4294967280 255
+jxz qisa sample --json vulkan-shared "$OUT/four.aqi" 1021 4294967280 255
+~~~
+
+`components` 为分量数，`widest` 为最大分量线数。按门关系分块，逐个生成 FP32 纯态和条件概率树。每次采样占 4 字节累积结果，随机数按原 MZ、RESET 顺序取用。设备保留联合概率，不能用各线边缘概率独立抽样。手动指定时在掩码后依次给出提供方、vqpu.adk、born.adk。
+
+该模式拒绝反馈、事件、重复测量同一线和覆盖同一经典目标。概率阈值附近不同精度可能产生不同单次结果。交互程序和一般采样继续使用 `metal` 或 `vulkan`，各条并行轨迹持有各自的完整活跃态。
 
 ### 从采样结果到 Script
 

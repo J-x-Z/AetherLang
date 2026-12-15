@@ -6,18 +6,20 @@
 
 ## 2026-12-15 日用 0.3.0
 
-起点 `7de3b7c`，Mac 过渡包 `2ff3a64` 已切换日用并保留旧 0.2.1。外置记录 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/v030-stable-20261215`，安装记录 `before.link`、`after.link`，实测记录 `{arch-arm,win-final,cachyos}/verified`。三台异机测试临时空间均已清理。`a6ddc73` 使自举编译器识别 CUDA 库中的记录布局，Mac 和 CachyOS 各通过 136 项布局测试。Linux 双卡通过 120 项正式测试及 24/26/28 位压力，CUDA-Q 0.17 四目标 99 项，CUPTI 实测 cuStabilizer、cuStateVec FP64，另测 cuBLAS 双后端 -O0/-O2。
+日用包对应 `0bf05ad6edd57b72820283800ed82a7a9ef527f1`，从 `7de3b7c` 继续。Mac 已切换到该包，保留 `fb4de42` 的 0.2.1 和 `2ff3a64` 过渡包。本轮增量未推送或打发行标签。[构建、测试与实测](docs/VQPU_UPGRADE.md#030-日用升级) · [执行契约](docs/VQPU.md#在运行中换表示和设备)
 
-- 本地开发使用 `sh scripts/build.sh llvm`、`python3 -B tests/vqpu.py --compiler "$CARGO_TARGET_DIR/release/aethc" --selfhost "$V3/layout-030/aethc-native" --work-dir "$V3/vqpu"`，`V3` 为上述外置记录目录，`CARGO_TARGET_DIR` 指向同级 `vqpu-20261215/target`。
-- `04346e9` 自动规划与调容，`f94b270` 带状态迁移，`e3b91e2` 分量级 GPU 往返，`580a646` 取消竞态，`7882247` 设备预算与故障隔离。`adapt2.log` 133 项，`migrate1.log` 57 项，`transfer2.log` 与 `gpu-guard2.log` 记录 M4 Metal 和 Vulkan。`soak1-{metal,vulkan}/long.log` 各 600 秒的长稳验收已启动，结束后核对统计。下一项是小规模酉合成与受控门优化。测量研究采用独立的通用接口，未公开研究材料留在仓库外。最后按 [实测与复验](docs/VQPU_UPGRADE.md#复验安装包) 同步日用包。
+- `V3=/Volumes/WINDOWS/work/aetherlang-upgrade-work/v030-stable-20261215`。运行 `python3 -B "$V3/receipt-030.py"` 复核 83 份记录和三组异机清单。归档、清单在 `$V3/release`，当前及旧入口记录在 `release.link`、`after.link`、`before.link`。
+- 快速开发用 `CARGO_TARGET_DIR="$V3/../vqpu-20261215/target" sh scripts/build.sh llvm`。安装包验收用 `BIN=/Volumes/WINDOWS/work/aetherlang-toolchain/bin` 和可写的 `OUT`，见[命令](docs/VQPU_UPGRADE.md#复验安装包)。
+- 已完成精确表示选择和迁移、分量卸载与整批会话搬迁、小型酉矩阵合成、带标签测量、共享末端采样、循环调度与回滚。C 与 LLVM 自举各 144 项，vQPU 478 项，M4 正式矩阵 120 项，24、26 线压力通过，28 线按预算跳过。两条设备路径各持续 600 秒。
+- 下一项是在两块物理显卡上用同一修订复验迁移，尤其是带待处理回复、快照及失败回滚的 2×22 线批次。当前跨会话实测是同一 M4 上 Metal 与 MoltenVK 双向。异机旧记录在 `$V3/{arch-arm,win-final,cachyos}/verified`，不覆盖最新增量。
 
-## 2026-12-15 vQPU、内核与跨设备验收
+## 2026-12-15 vQPU、内核与跨设备验收（0.2.1 历史基线）
 
 起点 `fb4de42`，Mac 首轮 `fa484de`，当前构建与测试源码 `125315ee435758614db419950b9171a6f4728e18`。本轮同步源码，未发新版或替换日用 0.2.1。[结果、语言差距与命令](docs/VQPU_UPGRADE.md#跨设备验收) · [量子程序](docs/VQPU.md) · [设备和内核](docs/DEVICE_KERNEL.md) · [插件](docs/QUANTUM_PLUGINS.md)
 
 - 外置记录根目录 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/vqpu-20261215`。三份输入在 `brief/`。在记录根目录用 `shasum -a 256 -c native-acceptance/acceptance.sha256` 验证跨设备证据。构建用 `python3 -B scripts/package.py --output "$OUT/rebuild" --work-dir "$OUT/bootstrap"`，先按[复验说明](docs/VQPU_UPGRADE.md#在干净目录复验)设置新目录和缓存。独立包 `package/aether-local-125315e` 通过四代自举与隔离安装。
 - Core → QISA、设备程序、五种表示、变换、六类插件、无 SDK 恢复、ABUS 与 QEMU 代理已有测试。CachyOS 通过自举、JXZ、双显卡与 CUDA-Q 0.17 的 cuStabilizer、cuStateVec。修复 Stim 概率端点、PCIe 读回、Adreno 测量同步和故障后的资源释放。C、LLVM 均通过 M4、RTX 3060、Radeon、Fold6 的 22 位正式验收，压力组前三者至 28 位，手机至 24 位。原始日志在 `native-acceptance/linux-final` 及 `native-acceptance/android/ownership-results`。临时测试目录已从两台设备清理。
-- 下一项异机任务为 Windows x64 原生验收。在有 Python 3 和 Vulkan 驱动的机器上解压 `native-acceptance/aether-quantum-22q-windows-x64-125315e.zip`，运行 `run.cmd --backends llvm c`，保留 `results/`。语言侧优先补异步错误传播和取消析构，再加源码行表。内核侧仍缺原生 GPU 驱动和 DMA 隔离。
+- 当时待验的 Windows x64 设备测试已在上方补齐。原复验命令如下。在有 Python 3 和 Vulkan 驱动的机器上解压 `native-acceptance/aether-quantum-22q-windows-x64-125315e.zip`，运行 `run.cmd --backends llvm c`，保留 `results/`。语言侧优先补异步错误传播和取消析构，再加源码行表。内核侧仍缺原生 GPU 驱动和 DMA 隔离。
 
 ## 2026-12-13 日用版 0.2.1
 

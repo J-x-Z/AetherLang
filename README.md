@@ -6,7 +6,9 @@ provides control over memory layout, ownership and C interfaces. JXZ builds
 multi-package projects, runs programs and discovers tests.
 
 The 0.3.0 source tree adds [quantum parameter scans](docs/VQPU.md#03-参数扫描与可观测量),
-energy gradients, GPU readout and bounded JSON input for Script and Core.
+energy gradients, [state migration](docs/VQPU.md#在运行中换表示和设备),
+[terminal measurement sampling](docs/VQPU.md#只在末尾测量的批量实验) on GPU
+and bounded JSON input for Script and Core.
 The published 0.2.0 archives predate these changes. Build from source or use a
 verified 0.3.0 package. [Upgrade notes and measurements](docs/UPGRADE.md)
 
@@ -180,7 +182,9 @@ and device kernels. An unavailable device returns an error. See the
   host builds passed the 22-qubit [full-state checks](docs/VQPU_UPGRADE.md#跨设备验收)
   on Apple M4, NVIDIA RTX 3060 Laptop, AMD Radeon and Adreno 750.
   The separate CUDA-Q 0.17 adapter ran cuStateVec FP64 and cuStabilizer on
-  NVIDIA Linux. These are classical simulations.
+  NVIDIA Linux. These are classical simulations. On Apple M4, the 0.3.0
+  tools can move a paused batch between compatible Metal and Vulkan sessions.
+  [Measurements and limits](docs/VQPU_UPGRADE.md#日用包的验收与代价)
 - **Project tools.** JXZ checks, builds, runs and tests projects with local or
   locked registry dependencies and preserves child failures. The compiler has
   JSON diagnostics, a symbol index and a stdio language server for unsaved

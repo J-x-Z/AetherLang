@@ -34,14 +34,18 @@
 | `true` / `false` | 布尔字面量 |
 | `asm` | 内联汇编 |
 
-#### AI-Native 新关键字 🆕
+#### 语言及保留关键字
 | 关键字 | 用途 |
 |--------|------|
 | `pub` | 公开可见性 |
 | `type` / `trait` / `where` | 类型系统 |
-| `own` / `ref` / `shared` | 所有权 |
-| `pure` / `effect` | 效果系统 |
-| `requires` / `ensures` / `invariant` | 契约编程 |
+| `own` / `ref` / `shared` | 所有权与参数修饰、设备共享存储 |
+| `pure` / `effect` | 效果声明 |
+| `requires` / `ensures` / `invariant` | 契约声明 |
+
+0.3.0 自举编译器与 Rust 种子的标识符规则对齐。若旧版自举项目将 `ref own in volatile interface asm trait where shared pure effect requires ensures invariant` 中的词用作变量、参数或模块别名，请换名。例如 `use common as via_b;`。设备代码中的 `shared(...)` 调用仍可用于申请共享存储。
+
+旧式参数 `x:mut i32` 和 `x:ref i32` 仍按值传递。前者允许修改局部副本，后者只读，禁止 `ref own` 组合。需要受检查的借用时使用 `x:&i32` 或 `x:&mut i32`。可用 [Core 引用回归](../tests/core_references.py) 对照两套编译器。
 
 ### 1.2 运算符
 

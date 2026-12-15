@@ -1,12 +1,12 @@
 # AetherLang 量子与内核升级实测
 
-2026-12-15，开发分支 `work/aetherlang-upgrade`。起点 `fb4de42`，首轮 Mac 测量对应 `fa484de`，跨设备修订后的构建对应 `125315e`，沿用版本号 0.2.1。Apple M4 配有 16 GiB 统一内存，Metal 与 MoltenVK 都使用这块 GPU。跨设备组另含 CachyOS 双显卡和 Fold6。下文的量子执行都是经典模拟。
+2026-12-15，开发分支 `work/aetherlang-upgrade`。本机日用版 0.3.0 源码 `0bf05ad`，前一轮 0.2.1 从 `fb4de42` 经 `fa484de` 到 `125315e`。Apple M4 配有 16 GiB 统一内存，Metal 与 MoltenVK 共享这一块 GPU。下文的量子执行都是经典模拟。
 
 原先可在 CPU 上求完整状态、通过固定计算算子执行 GPU 门、调用 CUDA-Q 0.16 和导出 Quake。基线重跑通过 20 项量子、16 项计算、9 项应用检查及 QEMU 定时器。升级后，`.aeth` 可以直接表示有暂停、测量、条件门和消息的程序。QISA 服务及 GPU 内核由 AetherLang 实现，宿主保留驱动、授权、设备提交和故障恢复。工具、库和测试入口都在本仓库。Aether 与 AetherOS 的仓库没有改动。
 
 ## 0.3.0 日用升级
 
-本节从 `7de3b7c` 继续。下文的跨设备验收、CUDA-Q、压力极限和系统内核记录均保留原修订号。新版使用同一块 M4 分别运行 Metal 和 MoltenVK。新观测内核的实测范围单独列出。
+本节从 `7de3b7c` 继续。0.3.0 日用包的源码为 `0bf05ad`。跨设备基线与后续本机验证分开记录。Metal 和 MoltenVK 运行在同一块 M4 上。下方 0.2.1 历史记录保留各自的修订号。
 
 - 从只读取单线统计扩展到 [多项观测、梯度和批量绑定](VQPU.md#03-参数扫描与可观测量)。任务分离电路、观测量与参数行，借鉴 [Qiskit Estimator 的输入组织方式](https://quantum.cloud.ibm.com/docs/en/qiskit/primitive-input-output)。接口采用固定列数的二维表，列顺序由 `slots` 决定。
 - 借鉴 [Julia 的输出预分配](https://docs.julialang.org/en/v1.13/manual/performance-tips/)，调用方可提供结果区。GPU 复用电路、观察器和归约缓冲区。按内容比较设备计划，权重变更只需重算主机上的加权和。按共轭关系配对振幅，减少重复读。对任意 X、Y、Z 组合验证复相位和线序。
@@ -14,31 +14,123 @@
 - 修复借用稠密态的形状检查、释放时仍有挂起命令、求导额外占用快照空间及导入覆盖本地 C 函数声明。验证含分配失败、取消、恢复、代际失效和预算不足的路径。非法任务、设备故障和文件错误分别诊断。
 - [Script 和 JSON](LANGUAGE.md#15-数值与脚本互操作030) 补齐了带符号边界、泛型导入、读写文件描述符和数值往返。参考 [Python 的非有限数处理选项](https://docs.python.org/3/library/json.html)，任务交换固定使用有限数，重复键报错。采样报告能直接交给 `.ath` 脚本继续分析。
 
-### 复验安装包
+### 根据状态选择执行器
 
-下列命令只从安装包读取编译器、标准库、设备提供方和 GPU 内核。测试程序来自同一修订的源码。执行前设置 `BIN` 指向安装目录下的 `bin`，设 `OUT` 为可写目录。Metal 和 Vulkan 依次运行，对应包须包含该目标。
+- [规划与迁移](VQPU.md#在运行中换表示和设备)将三个问题分开处理。开跑前按门与切口选择表示。暂停时可按当前支持集和后续门收缩内存。跨设备时检查布局和目标余量，先复制，最后更换绑定。对同线序 SWAP、已知为零的控制和阻止释放的纠缠分别回归。
+- 11+11 线在预算允许时合成一个 22 线联合态。跨块纠缠后拒绝直接拆借，按测量结果有效分离。合并峰值 67,174,400 字节，投影分离峰值 100,663,328 字节。31 线稀疏转换不要求事先分配 2³¹ 项，验证了少一字节时原任务仍能继续。62 线 tableau 的两项复振幅直接导出，完整 2⁶² 项支持集提前拒绝。
+- 96 线 GHZ 链实际最大键维 2，将已分配容量 32 收紧到 2，池占用从 3,309,568 降到 12,928 字节。另一测试在两个 Bell 对之后预留 SWAP 所需的键维 4。分配量不包括堆元数据和进程本身。
+- 两个 YIELD 之间的 65 门段执行 22 线 FP64 → FP32 → FP64 往返。与 CPU 全部 4,194,304 个复振幅逐项比较，实虚差绝对值之和的最大值在 Metal 和 Vulkan 分别为 2.055×10⁻⁹ 以内和 2.085×10⁻⁹ 以内。跨 GPU 会话搬迁另测两条 22 线交互轨迹，每次复制 136,987,296 字节，中转窗口 1 MiB，保留快照、回复和执行位置。未验证物理独立显卡间的迁移。
+
+### 合成、测量与参考范围
+
+- [酉变换合成](VQPU.md#从矩阵或真值表生成电路)按 Gray 顺序安排复 Givens 消元，合并不相交的操作，用统一控制旋转实现。逐列验证 1–5 线含复相位的非对称 Fourier 矩阵，包括受控情形中的相对相位。五线样例调度后 12,513 门，再消去逆门得到 12,255 门。另用固定种子 731 独立生成随机正交归一复矩阵、带相位置换、二阶分块和对角矩阵共 160 个。每个后端检查 1,984 列，最大复数模差低于 8.62×10⁻¹⁴。相位真值表驱动的 [Grover](../examples/vqpu/grover.aeth) 在标记项上得到 121/128 的理论概率，种子 731 下 CPU 和两条 GPU 路径均命中 3866/4096 次。
+- [带标签测量](VQPU.md#从测量结果继续计算)保留测量后的联合状态。两种装置的单次输出可相同，连续两次都输出 1 的概率却分别是 1/2 和 1/4。用该例检查通道、分组、后选择和恢复。加权直方图阈值比较覆盖有符号 64 位权重和无符号 64 位计数，以任意精度整数作对照。
+- [OpenAI 265 的面积律](https://github.com/openai/math/blob/main/preprints/A-two-dimensional-area-law-from-a-global-spectral-gap-September-24-2026/paper.pdf)与 [PEPS 近似](https://github.com/openai/math/blob/main/preprints/Polynomial-PEPS-approximation-of-gapped-square-grid-ground-states-September-24-2026/paper.pdf)需要特定方格哈密顿量的唯一基态、谱隙等条件。它们无法保证任意电路可压缩，也没有为通用电路给出高效收缩器。工程上更直接的参照是 [Vidal 的低纠缠模拟](https://arxiv.org/abs/quant-ph/0301063) 和 [Aaronson–Gottesman 的稳定子算法](https://arxiv.org/abs/quant-ph/0406196)。
+- [OpenAI 283](https://github.com/openai/math/blob/main/preprints/Polynomial-Time-Unitary-Synthesis-from-a-Boolean-Oracle-October-5-2026/paper.pdf)给出依赖目标的布尔预言机条件下的常数误差结果，未给出高效构造该预言机的经典算法。这里显式读取矩阵或真值表，输入随线数指数增长。另见 [Möttönen 等的统一控制旋转](https://arxiv.org/abs/quant-ph/0407010) 与 [Shende 等的电路合成](https://arxiv.org/abs/quant-ph/0406176)。
+
+### 自主调度和长期运行
+
+在同一台 M4 上的开发构建分别维持单一会话 600 秒。长测时两份 vQPU 设备映像的 SHA-256 与最终包逐一相同，安装包另执行 C 和 LLVM 的短时故障回归。每批 8 条 12 线轨迹中取消一条，另外 7 条执行带反馈的 Bell 程序。一次设备命令连续运行 32 轮，每批有一次快照恢复。宿主仍负责分批、命令提交与故障恢复。CPU 不读取中途测量来决定分支。两个会话外各独立注入 4 次故障。
+
+| 路径 | 批次 | 轨迹 | 设备反馈轮数 | 提交 | 上传 / 下载字节 | 队列峰值字节 | 进程预热 / 峰值 MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Metal | 37,716 | 301,728 | 16,896,768 | 226,296 | 92,630,496 / 55,970,544 | 622,592 | 17.61 / 20.38 |
+| Vulkan | 39,290 | 314,320 | 17,601,920 | 235,740 | 96,496,240 / 58,306,360 | 560,384 | 30.88 / 31.11 |
+
+每批释放后队列占用为零。修复了完成后迟到的取消毒化复用槽、非法释放推进 PC、归一化损坏未报错、内部有环采样误报燃料耗尽和耗尽的 Vulkan 堆被当作未知余量等问题。内部循环需要新版归约工件，按批读取 8 字节进度。该时段的记录可以发现持续增长和丢进度，不能外推到无人值守数天。
+
+### 异机验收范围
+
+- 0.3 过渡版的 CachyOS 运行了 NVIDIA 和 AMD 两套 Vulkan 路径。C、LLVM 共 120 项正式检查，另通过 24、26、28 线压力。CUDA-Q 0.17 四目标 99 项，CUPTI 记录实际设备内核。额外验证 cuStabilizer、cuStateVec FP64 和 cuBLAS 单双精度。修正 `@repr(C)` 和 `#[repr(C)]` 的自举解析差异后，在该机与 Mac 各通过 136 项布局检查。
+- Windows x64 在 RTX 3060 和 Radeon 上实际执行跨构建的 PE，正式检查合计 120 项。另以相同 PE 交错测量启动开销，三次中位数分别从 13.733 到 7.085 秒、13.619 到 7.004 秒。这里未完成 Windows 原生自举。
+- ARM64 Linux 的 Adreno 830 使用 Turnip。跨构建 C、LLVM 通过 78 项，设备上利用 LLVM C API 与 GNU ld 适配器重建后另通过 21 项。24、26 线通过，28 线受单缓冲区限制。Fold6 的验证保留在旧版记录中。
+- 后续新增的迁移、合成、测量和共享采样以本机验证为准。上述异机结果不覆盖这些增量。外部模拟器对照的快速组运行了 22 个电路、350 次比较和 7 个非法输入，失败和缺失均为零。MPS 非相邻门与超出插件采样配额的组合未运行。
+
+### 日用包的验收与代价
+
+`0bf05ad` 在 16 GiB M4 上使用 Rust 1.100.0、LLVM 21 和现有 C 工具链。修复 macOS 打包时 rust-objcopy 找不到配套 LLVM 的问题，未更换系统库。Rust 回归通过 253 项。C 和 LLVM 路线各完成四阶段 Core 自举、144 项检查，常用编译器再生成的 C 和 LLVM IR 分别达到文本固定点。安装后复查 201 个文件，包内文件合计 11,871,995 字节，归档 4,938,554 字节。旧 0.2.1 仍可回退。
+
+对同一份 JXZ 源码和标准库交替调用 `fb4de42` 与 `0bf05ad` 两个安装版本。每种任务各预热一次，表列随后九次中位数。峰值 RSS 取生成对象的进程，CSV 用两版各自编译的 25 万行回归程序。用 [benchmark_host.py](../scripts/benchmark_host.py) 的 `--reference` 和 `--candidate` 指定两套同名编译器，另给出 `--work-dir` 和 `--samples 9`。
+
+| 编译器 | 字节 | 检查 ms | 输出 C ms | 输出对象 ms | 对象阶段 RSS MiB | CSV 运行 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust 种子 | 4,703,240 → 4,486,448 | 172.16 → 169.57 | 312.83 → 307.38 | 729.12 → 728.64 | 104.30 → 102.84 | 55.25 → 55.48 |
+| Aether 自举 | 375,472 → 375,440 | 19.63 → 20.56 | 28.31 → 28.89 | 470.36 → 466.05 | 61.45 → 61.42 | 54.79 → 55.29 |
+
+四份 CSV 程序都是 34,112 字节。编译和运行时间有小幅双向波动。Clang 在编译部分手写 libc 声明时仍会报告类型差异，在消费 LLVM IR 时会提示目标三元组覆盖。两条路径实测能链接运行，未验证把所有警告提升为错误的构建。
+
+- 安装包通过 117 项引用语义检查及 478 项 vQPU 检查。种子和自举编译器分别走 C、LLVM 的 O0/O2，另用 ASan、UBSan 检查由种子生成的 C。交互终端实测 JXZ、MCP 四个工具、Script 读取直方图、快照恢复和分支执行。两套编译器各通过 Script 65 项、JSON 166 项。布局 136 项，含 LLVM、JNI、OpenBLAS 和 Metal 的模块检查 50 项。x86-64 与 AArch64 裸机目标和 C ABI 合计通过 59 项，含 QEMU 运行，未上物理裸机。
+- 正式矩阵 120 项通过。22 线 29、63、64、65、128、257 和 384 门各检查全部振幅，最大绝对误差在 Metal 为 5.58×10⁻⁹ 以内，在 Vulkan 为 5.30×10⁻⁹ 以内。8 项 Pauli 观测另测一次提交，回读 36 字节，最大单项误差分别为 1.05×10⁻⁷ 和 1.82×10⁻⁷ 以内。
+- 压力测试的 24、26 线在 Metal 上分别用 157、524 ms，在 Vulkan 上分别用 155、555 ms。26 线队列峰值分别为 539,672,576 和 539,643,728 字节。28 线预计共需 2,494,693,376 字节，超过该轮两个安全预算，均跳过。下方旧版在不同内存余量下的压力结果不计入此轮。
+- 设备采样每条路径通过 167 项安装包检查。[31 线示例](../examples/vqpu/four_banks.aeth) 拆成 8、8、8、7 线后，1021 次抽样的全部 256 个计数与 CPU 一致。22 线单块的 1,048,576 次末端采样只需 3 次提交、50 次派发、上传 6724 字节和下载 36 字节。两条路径的两个非零计数都是 525,728 和 522,848。Metal、Vulkan 峰值分别为 57,425,920 和 57,363,044 字节。
+
+[共享采样](VQPU.md#只在末尾测量的批量实验)另以 12 线、4096 次抽样比较一般反馈执行器和只读状态树。每种模式预热一次，此后交替次序测 9 对命令，全部校验计数。端到端时间含进程启动和驱动初始化。
+
+| 接口 | 一般 → 共享中位时间 ms | 队列峰值字节 | 提交 | 派发 | 上传 / 下载字节 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Metal | 80.76 → 45.90 | 67,026,944 → 196,608 | 10 → 3 | 13 → 28 | 3324 / 36 → 3760 / 36 |
+| Vulkan | 92.20 → 35.26 | 66,956,476 → 88,532 | 10 → 3 | 13 → 28 | 3324 / 36 → 3760 / 36 |
+
+两条路径在全部 9 对测量中都由共享模式领先，但单个状态也需要概率树，派发次数和上传量有所增加。测量后继续运算、分支或等待消息的轨迹仍各自持有完整稠密态。接下来优先在两块物理显卡之间复验迁移，再研究带反馈时如何只复制发生分歧的块。
+
+### 构建 macOS 日用工具链
+
+从提交 `0bf05ad` 的干净源码目录开始。以下命令适用于安装了对应 LLVM、Rust、Clang、Vulkan 头文件、MoltenVK 和着色器编译器的 Apple Silicon 主机。`OUT` 应设在可写的工作卷上。仅构建 Metal 时去掉三个 Vulkan 参数，并按实际提供的目标筛选下方测试。安装到独立目录不改变当前命令入口。
 
 ~~~sh
+set -eu
+export CARGO_TARGET_DIR="$OUT/target" TMPDIR="$OUT/tmp" CARGO_BUILD_JOBS=3
+mkdir -p "$CARGO_TARGET_DIR" "$TMPDIR"
+pkg="$OUT/aetherlang-v0.3.0-macos-arm64"
+python3 -B scripts/package.py --output "$pkg" --work-dir "$OUT/bootstrap" \
+  --bundle-vulkan --vulkan-include /opt/homebrew/include \
+  --vulkan-library /opt/homebrew/lib/libMoltenVK.dylib
+sh install.sh --package "$pkg" --prefix "$OUT/isolated" \
+  --manifest-sha256 "$(shasum -a 256 "$pkg/manifest.json" | cut -d' ' -f1)"
+BIN="$OUT/isolated/bin"
+~~~
+
+### 复验安装包
+
+在与安装包相同的源码修订根目录运行。`BIN` 指向安装目录下的 `bin`，`OUT` 为可写目录。CPU 回归显式以同修订源码作为 sysroot。带 `--bin-dir` 的设备测试使用安装包中的库、工具、设备提供方和内核。Metal 和 Vulkan 在同时提供两种接口的包上依次运行。
+
+~~~sh
+set -eu
+mkdir -p "$OUT"
+python3 -B tests/core_references.py --compiler "$BIN/aethc-core" --seed "$BIN/aethc" \
+  --work-dir "$OUT/refs"
+python3 -B tests/vqpu.py --compiler "$BIN/aethc" --selfhost "$BIN/aethc-native" \
+  --work-dir "$OUT/vqpu"
 for d in metal vulkan; do
   sh scripts/test.sh quantum-observe --compiler "$BIN/aethc-native" --bin-dir "$BIN" \
     --work-dir "$OUT/observe-$d" --device "$d" --wide --backends llvm c
   python3 -B tests/quantum_sample.py --compiler "$BIN/aethc-native" --bin-dir "$BIN" \
-    --work-dir "$OUT/sample-$d" --device "$d" --backends llvm
+    --work-dir "$OUT/sample-$d" --device "$d" --backends llvm --wide --bench-shared
+  if [ "$d" = metal ]; then set --; else set -- --only dense tasks; fi
   sh scripts/test.sh quantum-scale --bin-dir "$BIN" --device "$d" \
-    --work-dir "$OUT/scale-$d" --backends llvm c
+    --work-dir "$OUT/scale-$d" --backends llvm c "$@"
+  sh scripts/test.sh quantum-scale --bin-dir "$BIN" --device "$d" \
+    --work-dir "$OUT/pressure-$d" --backends llvm --mode stress --only pressure
+  sh scripts/test.sh quantum-soak --compiler "$BIN/aethc-native" --bin-dir "$BIN" \
+    --work-dir "$OUT/soak-$d" --device "$d" --backends llvm --seconds 600
 done
+python3 -B tests/vqpu_device.py --compiler "$BIN/aethc-native" --bin-dir "$BIN" \
+  --device vulkan --peer metal --backends llvm c --transfer-qubits 22 \
+  --work-dir "$OUT/relocate"
 ~~~
+
+删掉 `--seconds 600` 即使用短时故障回归。正式 120 项由一次 CPU 36 项和两个设备接口各 42 项组成。压力测试先计算可用物理内存、单缓冲区、堆和中间副本开销。跳过的档位不计通过。
 
 ## 0.2.1 开发版与跨设备基线
 
 以下结果用于区分已上机验证的旧路径和 0.3.0 新增的执行路径。迁移到其他设备后需用新版安装包重新验证。
 
-## 验收与责任边界
+## 0.2.1 当时的验收与责任边界
 
 | 项 | 本轮判定 | 证据和限制 |
 | --- | --- | --- |
 | A 源码和指令 | 通过 | Core 解析及受限检查、带行列的 AQI1、装载器、反汇编、JXZ。两套编译器和 C、LLVM 对照同源映像。参数在建映像时绑定。动态 Bit 索引限两线寄存器 |
-| B 资源语义 | 通过 | CPU 逐块分配、合并、投影分离、代际、唯一移交、快照和取消。GPU 每条轨迹独占一整份稠密态，拒绝拆借其中的振幅。没有通用跨后端带状态迁移 |
+| B 资源语义 | 通过 | CPU 逐块分配、合并、投影分离、代际、唯一移交、快照和取消。GPU 每条轨迹独占一整份稠密态，拒绝拆借其中的振幅。本版本尚无带状态迁移。新版支持范围见[迁移契约](VQPU.md#在运行中换表示和设备) |
 | C 设备内核 | 四块 GPU 通过 | MSL 和 SPIR-V 实跑。设备完成 Born 归约、抽样、投影、反馈、派生子任务及汇合。CPU 预录和提交有界批次，处理授权请求。无永久占用 GPU 的线程 |
 | D CPU 底座 | 模拟通过 | 相同 ABUS、页池和权限逻辑用于宿主、x86-64 与 AArch64 QEMU。检查无 libc 裸机对象、栈、ABI、中断及计时 |
 | E 启动和驱动 | 部分通过 | Aether UEFI 临时副本调用代理后继续架构初始化。Linux 6.12.117 来宾 UID 65534 跑文件支持的虚拟块设备。尚无 Aether 原生 GPU 驱动、设备直通或 DMA 隔离实现 |
