@@ -134,7 +134,11 @@ fn aq_transfer(p:*AqProvider,c:*Circuit,request:*AqMessage,reply:*AqReply,
     }
     let info:AqInfo=reply.info;
     if info.version!=1 || info.bytes!=96 || info.reserved!=0 || info.max_qubits>24 ||
-       info.max_qubits==0 || (request.target!=0 && request.target!=info.target) {return AQ_PROTOCOL;}
+       info.max_qubits==0 || info.target>65535 || ((info.target==0)!=((info.features&AQ_LEGACY)!=0)) ||
+       (info.gates & 0xfffff801)!=0 || request.qubits>info.max_qubits || request.shots>info.max_shots ||
+       (request.flip_x!=0.0 && (info.features&AQ_FLIP_X)==0) ||
+       (request.op!=1 && reply.placement!=0) ||
+       (request.target!=0 && request.target!=info.target) {return AQ_PROTOCOL;}
     if request.op==0 {
         if reply.executed!=0 || reply.entries!=0 || reply.placement!=0 {return AQ_PROTOCOL;}
     } else {
@@ -143,7 +147,7 @@ fn aq_transfer(p:*AqProvider,c:*Circuit,request:*AqMessage,reply:*AqReply,
             if (info.features & AQ_EXTENSION)==0 || reply.entries<16 || reply.entries>request.capacity ||
                fread(payload,1,reply.entries,output)!=reply.entries {return AQ_PROTOCOL;}
             let header:*u32=payload as *u32;
-            if header[0]!=0x31585141 || header[1]!=1 ||
+            if header[0]!=0x31585141 || header[1]!=1 || header[2]<2 || header[2]>1048576 ||
                16+(header[2] as u64)+(header[3] as u64)!=reply.entries {return AQ_PROTOCOL;}
         } else {
             if reply.entries!=request.capacity {return AQ_PROTOCOL;}

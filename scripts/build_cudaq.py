@@ -19,6 +19,8 @@ def wheel_version(root, package):
         Parser().parsestr(meta.read_text())["Version"]
         for meta in root.glob(package + "-*.dist-info/METADATA")
     }
+    if versions and not all(versions):
+        raise ValueError(f"missing {package} Version metadata in {root}")
     if len(versions) > 1:
         raise ValueError(f"conflicting {package} versions in {root}")
     return next(iter(versions), None)
@@ -29,11 +31,21 @@ def sdk_layout(sdk, core=None):
     # but headers, NVQIR and MLIR in cudaq_core/cudaq/core.
     version = wheel_version(sdk, "cuda_quantum_cu*")
     if core is None:
-        core = next((p for p in [sdk / "cudaq_core/cudaq/core", sdk / "cudaq/core"]
-                     if (p / "lib").is_dir()), sdk)
+        choices = {p.resolve() for p in (sdk / "cudaq_core/cudaq/core", sdk / "cudaq/core")
+                   if (p / "lib").is_dir()}
+        if len(choices) > 1:
+            raise ValueError("multiple cudaq-core layouts, select --core <prefix>")
+        core = next(iter(choices), sdk)
     if not (core / "lib").is_dir() or not (sdk / "lib").is_dir():
         raise ValueError("expected lib/ in both --sdk and --core prefixes")
-    core_version = wheel_version(core.parent.parent.parent, "cudaq_core") if core != sdk else None
+    # Locate metadata relative to the chosen core. Never infer the
+    # frontend version for an explicit, independently installed core.
+    core_root = core
+    if core.parts[-3:] == ("cudaq_core", "cudaq", "core"):
+        core_root = core.parents[2]
+    elif core.parts[-2:] == ("cudaq", "core"):
+        core_root = core.parents[1]
+    core_version = wheel_version(core_root, "cudaq_core") if core != sdk else None
     if version and core_version and version != core_version:
         raise ValueError(f"CUDA-Q {version} and cudaq-core {core_version} do not match")
     if version and version.split(".")[:2] == ["0", "17"] and core == sdk and not (sdk / "include/cudaq").is_dir():

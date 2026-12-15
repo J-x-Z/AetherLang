@@ -17,7 +17,7 @@ import traceback
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime/quantum"))
 from client import NAMES, installed, Provider
-from portable import Failure
+from portable import Failure, MAGIC, REPLY
 
 
 def deny(status, func, *args, **kwargs):
@@ -198,6 +198,81 @@ def check(name, p, work):
     return rec
 
 
+def malformed_replies(work, run, probe, cross, image, sample, detectors):
+    # A local fixture supplies complete, correctly sized AQP1 success
+    # headers. Both readers must reject the payload before handing it on.
+    frame = work / "bad-response.aqp"
+    cat = Path("/bin/cat")
+    host = Provider(cat, frame, 0)
+    total = 0
+
+    def reject(status, op, payload=b"", target=1, cap=1, placement=0, qubits=3, max_shots=4096, seq=1):
+        nonlocal total
+        client = host
+        params = {}
+        if op == 0:
+            cli = [probe, cat, frame]
+        elif op == 1:
+            cli = [cross, cat, frame, image]
+            params = dict(n=3, gates=gates)
+        elif op == 2:
+            cli = [sample, cat, frame, "stim"]
+            client = replace(host, target=3)
+            params = dict(n=3, gates=gates, shots=4096)
+        else:
+            cli = [detectors, cat, frame]
+            client = replace(host, target=7)
+            params = dict(extension={"extension": "stim.detectors.v1"})
+        num = len(payload) // (1, 16, 8, 1)[op]
+        frame.write_bytes(
+            REPLY.pack(
+                MAGIC,
+                1,
+                REPLY.size,
+                0,
+                int(op != 0),
+                placement,
+                num,
+                seq,
+                1,
+                96,
+                target,
+                cap,
+                0x7FE,
+                qubits,
+                max_shots,
+                0,
+                b"test",
+                b"fixture",
+                b"",
+            )
+            + payload
+        )
+        deny(status, client.call, op=op, **params)
+        assert f"status={status} " in run(*cli, status=1 if op == 0 else status)
+        total += 1
+
+    for fault in (dict(placement=1), dict(qubits=0), dict(qubits=25), dict(target=0), dict(seq=2)):
+        reject(43, 0, **fault)
+    for amplitude in (0.0, 2.0, float("nan"), float("inf")):
+        reject(44, 1, struct.pack("<d", amplitude) + bytes(120), placement=1)
+    reject(47, 1, struct.pack("<d", 1.0) + bytes(120), placement=2)
+    reject(43, 1, bytes(128), placement=1, qubits=2)
+    bins = struct.pack("<Q", 4096) + bytes(56)
+    for fault in (dict(placement=2), dict(max_shots=10)):
+        reject(43, 2, bins, target=3, cap=8, **fault)
+    reject(43, 2, bins, target=3, cap=1)
+    reject(43, 2, bins, target=4, cap=8 | 32)
+    for n in (4095, 4097, (1 << 64) - 1):
+        reject(44, 2, struct.pack("<Q", n) + bytes(56), target=3, cap=8)
+    for payload in (bytes(16), struct.pack("<4sIII", b"AQX1", 1, 2, 3) + b"{}"):
+        reject(43, 3, payload, target=7, cap=1 << 15)
+    deny(43, host.exchange, b"truncated")
+    deny(43, host.call, op=9)
+    deny(3, host.call, op=1, n=21)
+    return total
+
+
 def transport(p, work):
     query = p.message()
     for case in [query[:32], query + b"!", query[:4] + struct.pack("<I", 2) + query[8:]]:
@@ -285,6 +360,8 @@ def main():
     image = work / "portable.aqi"
     run(qisac, "build", "examples/vqpu/parameterized.aeth", image, "0.43", "-0.85")
     run(qisac, "build", "examples/vqpu/dispatch.aeth", work / "dynamic.aqi", "0.7")
+    sampler = build("examples/quantum/clifford_sampling.aeth", "clifford")
+    report["rejected_replies"] = malformed_replies(work, run, probe, cross, image, sampler, detectors)
     digest = hashlib.sha256(cross.read_bytes()).hexdigest()
     report["core_sha256"] = digest
     names = args.only or [*NAMES, "cudaq"]

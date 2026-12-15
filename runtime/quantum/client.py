@@ -1,7 +1,9 @@
 """Host-only AQP1 reader, shared by CLI, tests and differential replay."""
 
 from dataclasses import dataclass
+import math
 import os
+import struct
 from pathlib import Path
 import signal
 import subprocess
@@ -47,11 +49,22 @@ class Provider:
     timeout: float = 60
 
     def message(self, op=0, n=0, shots=0, noise=0.0, gates=(), serial=1, extension=None, limit=MAX_OUTPUT):
+        require(
+            type(op) is int and 0 <= op <= 3 and type(n) is int and 0 <= n <= 24,
+            "invalid opcode or width",
+            43,
+        )
+        require(
+            type(serial) is int and 0 < serial < 1 << 64 and 0 <= self.target <= 65535,
+            "invalid serial or target",
+            43,
+        )
         if op == 3:
             body = dump(extension)
             require(2 <= len(body) <= MAX_INPUT and 16 <= limit <= MAX_OUTPUT, "extension bounds", 43)
             count = len(body)
         else:
+            require(len(gates) <= 65536, "gate limit", 3)
             body = b"".join(GATE.pack(kind, a, b, 0, theta) for kind, a, b, theta in gates)
             count = len(gates)
             limit = (1 << n) if op else 0
@@ -59,6 +72,48 @@ class Provider:
         return header + body
 
     def exchange(self, request, cancel=None):
+        require(len(request) >= REQUEST.size, "truncated request", 43)
+        magic, version, size, op, n, requested, device, reserved, count, noise, limit, serial = (
+            REQUEST.unpack_from(request)
+        )
+        require(
+            (magic, version, size, device, reserved) == (MAGIC, 1, REQUEST.size, self.target, 0)
+            and serial
+            and op <= 3
+            and math.isfinite(noise),
+            "request header",
+            43,
+        )
+        if op == 3:
+            require(
+                n == requested == 0
+                and noise == 0
+                and 2 <= count <= MAX_INPUT
+                and 16 <= limit <= MAX_OUTPUT
+                and len(request) == size + count,
+                "extension bounds",
+                43,
+            )
+        elif op:
+            require(
+                1 <= n <= 24
+                and limit == 1 << n
+                and count <= 65536
+                and len(request) == size + count * GATE.size
+                and (
+                    (op == 1 and not requested and noise == 0)
+                    or (op == 2 and 1 <= requested <= 1048576 and 0 <= noise <= 1)
+                ),
+                "circuit bounds",
+                43,
+            )
+            require(limit * (16 if op == 1 else 8) <= MAX_OUTPUT, "result exceeds client byte budget", 3)
+        else:
+            require(
+                n == requested == count == limit == 0 and noise == 0 and len(request) == size,
+                "query bounds",
+                43,
+            )
         require(self.broker.is_file() and self.plugin.is_file(), "missing worker or plugin", 40)
         start = time.perf_counter_ns()
         # Give each request its own anonymous file pair. A hung SDK cannot
@@ -126,7 +181,6 @@ class Provider:
             reserved,
         ) = values[:16]
         sdk, engine, diag = (x.split(b"\0", 1)[0].decode(errors="replace") for x in values[-3:])
-        _, _, _, op, _, _, _, _, _, _, limit, serial = REQUEST.unpack_from(request)
         require(
             (magic, version, size, seq) == (MAGIC, 1, REPLY.size, serial) and executed <= 1,
             "invalid reply",
@@ -137,7 +191,17 @@ class Provider:
             require(not body and not num, "error with payload", 43)
             raise Failure(status, diag)
         require(
-            (abi, bs, reserved) == (1, 96, 0) and self.target in (0, target) and executed == int(op != 0),
+            (abi, bs, reserved) == (1, 96, 0)
+            and self.target in (0, target)
+            and executed == int(op != 0)
+            and 0 <= target <= 65535
+            and (target == 0) == bool(cap & 64)
+            and 1 <= qubits <= 24
+            and n <= qubits
+            and requested <= shots
+            and not gates & ~0x7FE
+            and (not noise or cap & 16)
+            and (op == 1 or placement == 0),
             "target, ABI or execution mismatch",
             43,
         )
@@ -151,6 +215,14 @@ class Provider:
                 "unexpected state placement",
                 47,
             )
+            norm = sum(x * x + y * y for x, y in struct.iter_unpack("<dd", body))
+            require(abs(norm - 1.0) <= 1e-9, "invalid state norm", 44)
+        elif op == 2:
+            require(cap & 8, "unadvertised sampling", 43)
+            require(sum(v for (v,) in struct.iter_unpack("<Q", body)) == requested, "invalid shot count", 44)
+        elif op == 3:
+            require(cap & (1 << 15), "unadvertised extension", 43)
+            read_frame(body)
         info = dict(
             target=target,
             sdk=sdk,

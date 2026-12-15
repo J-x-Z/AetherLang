@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Test optional adapter SDK discovery without importing a vendor package."""
+
 from pathlib import Path
 import sys
 import tempfile
@@ -39,6 +40,30 @@ class Layout(unittest.TestCase):
             sdk_layout(self.sdk)
         meta.write_text("Version: 0.17.0\n")
         self.assertEqual(sdk_layout(self.sdk), ([self.sdk, core], "0.17.0", "0.17.0"))
+
+    def test_flat_and_ambiguous(self):
+        metadata(self.sdk, "cuda_quantum_cu13", "0.17.0")
+        flat = self.sdk / "cudaq/core"
+        (flat / "lib").mkdir(parents=True)
+        meta = metadata(self.sdk, "cudaq_core", "0.16.0")
+        with self.assertRaisesRegex(ValueError, "do not match"):
+            sdk_layout(self.sdk)
+        meta.write_text("Version: 0.17.0\n")
+        (self.sdk / "cudaq_core/cudaq/core/lib").mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, "multiple cudaq-core"):
+            sdk_layout(self.sdk)
+        self.assertEqual(sdk_layout(self.sdk, flat)[2], "0.17.0")
+
+    def test_explicit_metadata(self):
+        external = self.sdk / "separate"
+        (external / "lib").mkdir(parents=True)
+        metadata(self.sdk, "cuda_quantum_cu13", "0.17.0")
+        meta = metadata(external, "cudaq_core", "0.16.0")
+        with self.assertRaisesRegex(ValueError, "do not match"):
+            sdk_layout(self.sdk, external)
+        meta.write_text("Name: cudaq-core\n")
+        with self.assertRaisesRegex(ValueError, "Version metadata"):
+            sdk_layout(self.sdk, external)
 
     def test_explicit(self):
         external = self.sdk / "separate"
