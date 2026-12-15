@@ -21,6 +21,8 @@ p.add_argument('--bundle-vulkan', action='store_true',
                help='include a native Vulkan provider and quantum kernels (requires Vulkan headers and glslc)')
 p.add_argument('--vulkan-include', type=Path, help='optional Vulkan include directory')
 p.add_argument('--vulkan-library', type=Path, help='optional path to a host Vulkan library, e.g. MoltenVK')
+p.add_argument('--llvm-feature', choices=('llvm', 'llvm23'), default='llvm',
+               help='select the host LLVM SDK used by the seed (default LLVM 21.1)')
 p.add_argument('--bundle-linux-llvm', action='store_true',
                help='include the Linux seed’s LLVM runtime dependencies with private relative search paths')
 p.add_argument('--debian-runtime-notices', action='store_true',
@@ -110,7 +112,7 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
                 build_env['CARGO_ENCODED_RUSTFLAGS'] = '\x1f'.join(filter(None, [build_env['CARGO_ENCODED_RUSTFLAGS'], flag]))
             else:
                 build_env['RUSTFLAGS'] = ' '.join(filter(None, [build_env.get('RUSTFLAGS'), flag]))
-        command('sh', 'scripts/build.sh', backend, env=build_env)
+        command('sh', 'scripts/build.sh', args.llvm_feature if backend == 'llvm' else backend, env=build_env)
         seed = stage / ('aethc' if backend == 'llvm' else 'aethc-c')
         shutil.copy2(target/'release/aethc', seed)
         if backend == 'llvm' and args.bundle_linux_llvm:
@@ -182,7 +184,7 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
     deps = ['otool', '-L'] if sys.platform == 'darwin' else ['ldd']
     deps = relocated_deps or output(*deps, stage/'aethc').splitlines()
     manifest = dict(release_id=out.name, version=version, source_commit=commit, platform=dict(system=platform.system(), machine=platform.machine()),
-                    compiler_features=['llvm', 'c'], observation_devices=['cpu', *devices],
+                    compiler_features=['llvm', 'c'], llvm_feature=args.llvm_feature, observation_devices=['cpu', *devices],
                     artifacts=files, stdlib=dict(files=libs),
                     bootstrap=checks, regular_compiler={key: value for key, value in regular.items() if key != 'commands'}, core_generated_c_sha256=generated[0], rust=rust_version,
                     clang=output('clang', '--version').splitlines()[0], dynamic_dependencies=deps[1:] if sys.platform == 'darwin' else deps)

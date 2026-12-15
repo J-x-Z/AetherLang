@@ -66,7 +66,7 @@ inline assembly and vector facilities. The self-hosted compiler supports typed
 atomics, memory fences and volatile access. Build a C-only seed with
 `sh scripts/build.sh c`. [Capabilities](docs/FEATURES.md) · [Bootstrap](docs/BOOTSTRAP.md)
 
-To opt into LLVM 23.1 for the Rust seed, run `sh scripts/build.sh llvm23`.
+To opt into LLVM 23.1 for the Rust seed, run `sh scripts/build.sh llvm23`. For a local POSIX package built with the same SDK, pass `--llvm-feature llvm23` to `scripts/package.py`.
 Use a separate `CARGO_TARGET_DIR` to keep both executables. Set
 `LLVM_SYS_231_PREFIX` when autodetection needs a path. Use Clang 23 to read
 textual IR emitted by that seed. The stable packages use LLVM 21.
