@@ -127,11 +127,13 @@ pub fn device_load_kernel(s:*DeviceSession,data:*u8,length:u64)->Result<DeviceKe
     p.header=*h;p.generation+=1;
     Result::Ok(DeviceKernel{context:s.context,epoch:s.epoch,slot:i,generation:p.generation})
 }
+// Key checks also guard destruction. After wait consumes a failed command
+// the owner must still be able to drop a live allocation or pipeline.
+// Only operations that use the device reject a quarantined session.
 fn dev_kernel_key(s:*DeviceSession,k:DeviceKernel)->i32 {
     if s==0 as *DeviceSession || k.context!=s.context || k.epoch!=s.epoch || k.slot>=4 ||
        k.generation!=s.pipelines[k.slot].generation || s.pipelines[k.slot].program==0 as *void {return DEV_STALE;}
     if s.command!=0 as *void {return COMPUTE_BUSY;}
-    if s.lost {return COMPUTE_DEVICE;}
     return 0;
 }
 pub fn device_unload_kernel(s:*DeviceSession,k:DeviceKernel)->i32 {
@@ -155,7 +157,6 @@ fn dev_validate_key(s:*DeviceSession,key:DeviceKey)->i32 {
     if s==0 as *DeviceSession || key.slot>=16 || s.context!=key.context || s.epoch!=key.epoch ||
        key.generation!=s.slots[key.slot].generation || s.slots[key.slot].buffer==0 as *ComputeBuffer {return DEV_STALE;}
     if s.command!=0 as *void {return COMPUTE_BUSY;}
-    if s.lost {return COMPUTE_DEVICE;}
     return 0;
 }
 pub fn device_free(s:*DeviceSession,key:DeviceKey)->i32 {
@@ -209,6 +210,7 @@ fn dev_download(s:*DeviceSession,slot:DeviceSlot,offset:u64,bytes:u64,host:*u8)-
 fn dev_copy(s:*DeviceSession,key:DeviceKey,offset:u32,count:u32,host:*void,upload:bool)->i32 {
     let status:i32=dev_validate_key(s,key);
     if status!=0 {return status;}
+    if s.lost {return COMPUTE_DEVICE;}
     let slot:DeviceSlot=s.slots[key.slot];
     if host==0 as *void || offset>slot.length || count>slot.length-offset {return COMPUTE_BOUNDS;}
     let bytes:u64=(count as u64)*4;

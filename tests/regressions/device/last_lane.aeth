@@ -1,0 +1,8 @@
+// A later valid read must not clear the last lane's earlier bounds failure.
+fn kernel(state:WriteF32,matrix:ReadF32) {
+    if lane()==63 {
+        let x:f32=matrix[7];
+        state[0]=x;
+        state[3]=x+matrix[5];
+    }
+}

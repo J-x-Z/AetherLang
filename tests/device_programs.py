@@ -59,13 +59,17 @@ for name, ty, buffers, groups, expected in [
         t.kernel(source, "vulkan")
     if args.device:
         binary, current = t.kernel(source)
+        if name == "pair":
+            guard, _ = t.kernel("tests/regressions/device/last_lane.aeth")
         for backend in args.backends:
             exe = t.out / f"dispatch-{backend}"
             if name == "add":
                 t.build("tests/regressions/device/dispatch.aeth",exe,backend)
             print(t.run([exe,t.provider,binary,args.device,name]).strip())
             if name == "pair":
-                t.run([exe,t.provider,binary,args.device,"bounds"],needle="fault quarantined")
+                t.run([exe,t.provider,guard,args.device,"pair"],needle="Y|0>")
+                for image in [binary,guard]:
+                    t.run([exe,t.provider,image,args.device,"bounds"],needle="fault quarantined retained=0")
             if name == "add":
                 print(t.run([exe,t.provider,binary,args.device,"readback"],needle="retained=0").strip())
                 broken = t.out/"broken.adk"

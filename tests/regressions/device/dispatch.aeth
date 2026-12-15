@@ -94,6 +94,7 @@ fn reduce(s:*DeviceSession)->Result<i32,i32> {
     Result::Ok(0)
 }
 fn pair(s:*DeviceSession,small:bool)->Result<i32,i32> {
+    let initial:u64=s.queue.used;
     let a:DeviceKey=device_alloc(s,DEV_F32,4)?;
     let b:DeviceKey=device_alloc(s,DEV_F32,if small {7} else {8})?;
     let mut state:[f32;4]=[1.0,0.0,0.0,0.0];
@@ -105,13 +106,17 @@ fn pair(s:*DeviceSession,small:bool)->Result<i32,i32> {
     let w:i32=device_wait(s);
     if small {
         if w!=COMPUTE_BOUNDS || !s.lost || device_read(s,a,0,1,(&mut state[0] as *f32) as *void)!=COMPUTE_DEVICE {return Result::Err(68);}
-        printf("device bounds fault quarantined\n");return Result::Ok(0);
+        if device_upload(s,a,0,1,(&mut state[0] as *f32) as *void)!=COMPUTE_DEVICE ||
+           device_submit(s,&args[0] as *DeviceKey,2,1,1)!=COMPUTE_DEVICE {return Result::Err(78);}
+        if device_free(s,a)!=0 || device_free(s,a)!=DEV_STALE || device_free(s,b)!=0 ||
+           s.queue.used!=initial || device_reset(s)!=COMPUTE_DEVICE {return Result::Err(79);}
+        return Result::Ok(0);
     }
     if w!=0 || device_read(s,a,0,4,(&mut state[0] as *f32) as *void)!=0 || state[3]!=1.0 || state[0]!=0.0 {return Result::Err(69);}
     printf("Y|0> = i|1>\n");
     Result::Ok(0)
 }
-fn operation(s:*DeviceSession,name:*u8)->Result<i32,i32> {
+fn operation(s:*DeviceSession,name:*u8,data:*u8,length:u64)->Result<i32,i32> {
     if strcmp(name,"readback")==0 {
         let data:*u32=calloc(262166,4) as *u32;
         if data==0 as *u32 {return Result::Err(70);}
@@ -119,7 +124,14 @@ fn operation(s:*DeviceSession,name:*u8)->Result<i32,i32> {
         free(data as *void);return result;
     }
     if strcmp(name,"reduce")==0 {return reduce(s);}
-    if strcmp(name,"pair")==0 || strcmp(name,"bounds")==0 {return pair(s,strcmp(name,"bounds")==0);}
+    if strcmp(name,"pair")==0 {return pair(s,false);}
+    if strcmp(name,"bounds")==0 {
+        let k:DeviceKernel=device_load_kernel(s,data,length)?;
+        let result:i32=pair(s,true)?;
+        if device_unload_kernel(s,k)!=0 || device_unload_kernel(s,k)!=DEV_STALE || !s.lost {return Result::Err(80);}
+        printf("device bounds fault quarantined retained=0\n");
+        return Result::Ok(result);
+    }
     return exercise(s);
 }
 fn run(argv:**u8)->Result<i32,i32> {
@@ -127,9 +139,12 @@ fn run(argv:**u8)->Result<i32,i32> {
     let backend:i32=if strcmp(argv[3],"metal")==0 {COMPUTE_METAL} else {COMPUTE_VULKAN};
     let limit:u64=if strcmp(argv[4],"readback")==0 {4194304} else {1048576};
     let opened:Result<*DeviceSession,i32>=device_open(1,backend,argv[1],limit,bytes.data,bytes.len);
+    let s:*DeviceSession=match opened {
+        Result::Ok(session)=>session,
+        Result::Err(e)=>{vec_free(&mut bytes as *Vec<u8>);return Result::Err(e);}
+    };
+    let result:Result<i32,i32>=operation(s,argv[4],bytes.data,bytes.len);
     vec_free(&mut bytes as *Vec<u8>);
-    let s:*DeviceSession=opened?;
-    let result:Result<i32,i32>=operation(s,argv[4]);
     device_close(s);
     return result;
 }
