@@ -1,0 +1,212 @@
+// Supervise one bounded scheduler shard. Exclusively borrow a BusHost and
+// a DeviceSession, optionally with one vQPU trajectory. The caller owns
+// their lifetimes, and serializes every transition, including reset.
+use result::Result;
+use device::*;
+use compute::*;
+use devbus::*;
+use devbus_posix::*;
+use vq_device::VQD;
+extern "C" {
+    fn calloc(n:u64,bytes:u64)->*void;
+    fn free(p:*void);
+    fn memcmp(a:*void,b:*void,n:usize)->i32;
+}
+@repr(C)
+pub struct DeviceRoot {seed:u32,flags:u32,priority:u32,offset:u32}
+@repr(C)
+pub struct DeviceDone {
+    tag:u32,root:u32,status:u32,value:u32,digest:u32,path:u32,children:u32,file_value:u32
+}
+pub struct DeviceService {
+    s:*DeviceSession,host:*BusHost,kernel:DeviceKernel,keys:[DeviceKey;5],owned:u32,
+    epoch:u32,loaded:bool,signals:bool,posted:u32,remaining:u32,ack:u32,cancel:u32,
+    last:[u32;17],requests:u64,retries:u64,dispatches:u64
+}
+// Private to the supervisor. Contains no handles to native allocations.
+// Replay is restricted to acknowledged, quiescent classical jobs.
+pub struct DeviceMark {
+    version:u32,owner:u32,epoch:u32,reads:u64,writes:u64,history:[u32;256],
+    board:[u32;256]
+}
+pub fn dvs_close(d:*DeviceService) {
+    if d==0 as *DeviceService {return;}
+    while d.owned>0 {
+        d.owned-=1;device_free(d.s,d.keys[d.owned]);
+    }
+    if d.loaded {device_unload_kernel(d.s,d.kernel);}
+    free(d as *void);
+}
+fn dvs_bind(d:*DeviceService,p:*u32) {
+    let h:*BusHost=d.host;
+    p[0]=1;p[1]=if d.signals {1} else {0};
+    p[2]=h.resource.owner;p[3]=h.resource.epoch;
+    p[4]=h.resource.slot;p[5]=h.resource.generation;
+    p[6]=h.page.slot;p[7]=h.page.generation;p[8]=h.port.high;
+}
+fn dvs_init(d:*DeviceService,data:*u8,length:u64,v:*VQD)->i32 {
+    let s:*DeviceSession=d.s;
+    d.kernel=match device_load_kernel(s,data,length) {
+        Result::Ok(k)=>k,Result::Err(e)=>{return e;},
+    };
+    d.loaded=true;
+    if (data as *DeviceHeader).layout!=83012 {return DEV_IMAGE;}
+    let lens:[u32;5]=[256,64,256,640,32];
+    let mut z:[u32;640]=[0;640];
+    let n:u32=if d.signals {3} else {5};
+    while d.owned<n {
+        let i:u32=d.owned;
+        let kind:u32=if i==4 {DEV_F32} else {DEV_U32};
+        d.keys[i]=match device_alloc(s,kind,lens[i]) {
+            Result::Ok(k)=>k,Result::Err(e)=>{return e;},
+        };
+        d.owned+=1;
+        let rc:i32=device_upload(s,d.keys[i],0,lens[i],(&z[0] as *u32) as *void);
+        if rc!=0 {return rc;}
+    }
+    if d.signals {d.keys[3]=v.keys[2];d.keys[4]=v.keys[4];}
+    dvs_bind(d,&mut z[0] as *u32);
+    return device_upload(s,d.keys[0],0,9,(&z[0] as *u32) as *void);
+}
+pub fn dvs_open(s:*DeviceSession,h:*BusHost,data:*u8,length:u64,v:*VQD)->Result<*DeviceService,i32> {
+    if s==0 as *DeviceSession || h==0 as *BusHost || !h.port.live || h.port.lost || h.port.active!=0 ||
+       !bus_compatible() || size_of(DeviceRoot)!=16 || size_of(DeviceDone)!=32 ||
+       (v!=0 as *VQD && (v.session!=s || v.groups!=1 || v.owner!=(h.port.owner as u64))) {
+        return Result::Err(COMPUTE_ARGUMENT);
+    }
+    let d:*DeviceService=calloc(1,size_of(DeviceService) as u64) as *DeviceService;
+    if d==0 as *DeviceService {return Result::Err(COMPUTE_ALLOCATION);}
+    d.s=s;d.host=h;d.epoch=h.port.epoch;d.signals=v!=0 as *VQD;
+    let rc:i32=dvs_init(d,data,length,v);
+    if rc!=0 {dvs_close(d);return Result::Err(rc);}
+    Result::Ok(d)
+}
+fn dvs_current(d:*DeviceService)->bool {
+    return d!=0 as *DeviceService && d.epoch==d.host.port.epoch && d.host.port.live &&
+           !d.host.port.lost && d.s.epoch==d.kernel.epoch;
+}
+pub fn dvs_post(d:*DeviceService,tag:u32,roots:*DeviceRoot,n:u32)->i32 {
+    if !dvs_current(d) {return DEV_STALE;}
+    if d.remaining!=0 {return COMPUTE_BUSY;}
+    if roots==0 as *DeviceRoot || tag<=d.posted || n==0 || n>3 {return COMPUTE_ARGUMENT;}
+    let mut wants:u32=0;let mut signals:u32=0;
+    let mut i:u32=0;
+    while i<n {
+        if roots[i].flags>3 || roots[i].priority>3 {return COMPUTE_ARGUMENT;}
+        wants+=roots[i].flags & 1;signals+=roots[i].flags>>1;i+=1;
+    }
+    if wants>1 || signals>1 || (signals!=0 && !d.signals) {return COMPUTE_ARGUMENT;}
+    let rc:i32=device_upload(d.s,d.keys[0],192,4*n,roots as *void);
+    if rc!=0 {return rc;}
+    let header:[u32;2]=[tag,n];
+    let result:i32=device_upload(d.s,d.keys[0],16,2,(&header[0] as *u32) as *void);
+    if result==0 {d.posted=tag;d.remaining=n;}
+    return result;
+}
+pub fn dvs_cancel(d:*DeviceService,tag:u32,root:u32)->i32 {
+    if !dvs_current(d) || tag!=d.posted || d.remaining==0 {return DEV_STALE;}
+    if d.cancel!=0 || root>=3 {return COMPUTE_ARGUMENT;}
+    d.cancel=root+1;return 0;
+}
+pub fn dvs_run(d:*DeviceService,rounds:u32)->i32 {
+    if !dvs_current(d) {return DEV_STALE;}
+    if d.cancel!=0 || d.ack!=0 {
+        let cmd:[u32;2]=[d.cancel,d.ack];
+        let rc:i32=device_upload(d.s,d.keys[0],20,2,(&cmd[0] as *u32) as *void);
+        if rc!=0 {return rc;}
+    }
+    let submit:i32=device_submit_kernel(d.s,d.kernel,&d.keys[0] as *DeviceKey,5,1,rounds);
+    if submit!=0 {return submit;}
+    d.cancel=0;d.ack=0;d.dispatches+=1;
+    return device_wait(d.s);
+}
+// The only read in the I/O path is the 64-byte ABUS request. Polling a
+// second time before a dispatch re-sends the cached reply, never the I/O.
+pub fn dvs_step(d:*DeviceService)->i32 {
+    if !dvs_current(d) {return DEV_STALE;}
+    let h:*BusHost=d.host;
+    let b:*Bus=&mut h.port as *Bus;
+    if b.active!=0 {return COMPUTE_BUSY;}
+    let mut words:[u32;16]=[0;16];
+    let p:*u32=&mut words[0] as *u32;
+    let rc:i32=device_read(d.s,d.keys[1],0,16,p as *void);
+    if rc!=0 {return rc;}
+    if words[0]==0 {return BUS_EMPTY as i32;}
+    let m:*BusMessage=p as *BusMessage;
+    let reply:*u32=&mut d.last[0] as *u32;
+    if m.id!=0 && m.id==reply[6] && memcmp(p as *void,reply as *void,56)==0 &&
+       m.status==0 && m.value==0 {d.retries+=1;}
+    else {
+        let mut status:u32=BUS_DENIED;
+        if m.op==BUS_READ && m.length==4 && m.at==0 && m.page==h.page.slot &&
+           m.page_generation==h.page.generation {
+            status=bus_submit(b,p as *u8,64,0);
+        }
+        reply[16]=0;
+        if status==0 {
+            let step:u32=bus_host_step(h,0);
+            if step!=0 {return step as i32;}
+            let done:u32=bus_poll(b,reply as *BusMessage);
+            if done!=0 {return done as i32;}
+            if reply[14]==0 {
+                let page:*u8=bus_page(b,h.page);
+                if page==0 as *u8 {return DEV_STALE;}
+                reply[16]=*(page as *u32);
+            }
+        } else {
+            *(reply as *BusMessage)=*m;reply[14]=status;reply[15]=0;
+        }
+        d.requests+=1;
+    }
+    return device_upload(d.s,d.keys[1],16,17,reply as *void);
+}
+// Drain is a two-phase transfer. The next dispatch advances the ring head.
+pub fn dvs_drain(d:*DeviceService,out:*DeviceDone,capacity:u32)->Result<u32,i32> {
+    if !dvs_current(d) {return Result::Err(DEV_STALE);}
+    if out==0 as *DeviceDone || capacity==0 || d.ack!=0 {return Result::Err(COMPUTE_ARGUMENT);}
+    let mut a:[u32;16]=[0;16];
+    let rc:i32=device_read(d.s,d.keys[0],13,13,(&mut a[0] as *u32) as *void);
+    if rc!=0 {return Result::Err(rc);}
+    if a[0]!=0 {return Result::Err(a[0] as i32);}
+    let mut n:u32=a[12];
+    if n>2 || n>d.remaining || a[11]>1 {return Result::Err(DEV_IMAGE);}
+    if n>capacity {n=capacity;}
+    let mut i:u32=0;
+    while i<n {
+        let pos:u32=32+8*((a[11]+i)%2);
+        let read:i32=device_read(d.s,d.keys[0],pos,8,(&mut out[i] as *DeviceDone) as *void);
+        if read!=0 {return Result::Err(read);}
+        if out[i].tag!=d.posted || out[i].root>=3 {return Result::Err(DEV_STALE);}
+        i+=1;
+    }
+    d.ack=n;d.remaining-=n;Result::Ok(n)
+}
+pub fn dvs_checkpoint(d:*DeviceService,m:*DeviceMark)->i32 {
+    if !dvs_current(d) {return DEV_STALE;}
+    if m==0 as *DeviceMark || d.signals {return COMPUTE_ARGUMENT;}
+    if d.ack!=0 || d.remaining!=0 || d.host.port.active!=0 {return COMPUTE_BUSY;}
+    m.version=0;
+    let rc:i32=device_read(d.s,d.keys[0],0,256,(&mut m.board[0] as *u32) as *void);
+    if rc!=0 {return rc;}
+    if m.board[9]!=0 || m.board[13]!=0 || m.board[16]!=0 || m.board[25]!=0 {return COMPUTE_BUSY;}
+    let tr:i32=device_read(d.s,d.keys[2],0,256,(&mut m.history[0] as *u32) as *void);
+    if tr!=0 {return tr;}
+    m.epoch=d.epoch;m.owner=d.host.port.owner;m.reads=d.host.reads;m.writes=d.host.writes;
+    m.version=1;return 0;
+}
+// Restore into an empty service on a new epoch. Never roll back a file effect.
+// A checkpoint is a trusted local value, not a format for untrusted bytes.
+pub fn dvs_restore(d:*DeviceService,m:*DeviceMark)->i32 {
+    if !dvs_current(d) || d.signals || d.posted!=0 || m==0 as *DeviceMark || m.version!=1 ||
+       m.owner!=d.host.port.owner || m.epoch>=d.epoch || m.reads!=d.host.reads ||
+       m.writes!=d.host.writes {return DEV_STALE;}
+    let tr:i32=device_upload(d.s,d.keys[2],0,256,(&m.history[0] as *u32) as *void);
+    if tr!=0 {return tr;}
+    let mut board:[u32;256]=[0;256];
+    let mut i:u32=0;
+    while i<256 {board[i]=m.board[i];i+=1;}
+    dvs_bind(d,&mut board[0] as *u32);
+    let rc:i32=device_upload(d.s,d.keys[0],0,256,(&board[0] as *u32) as *void);
+    if rc==0 {d.posted=board[31];}
+    return rc;
+}

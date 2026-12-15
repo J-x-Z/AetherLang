@@ -28,10 +28,12 @@ pub struct DeviceHeader {
     bytes:u32,shared_count:u32,device_id:u64,reserved:u64
 }
 pub struct DeviceKey { context:u64, epoch:u32, slot:u32, generation:u64 }
+pub struct DeviceKernel { context:u64,epoch:u32,slot:u32,generation:u64 }
+struct DevicePipeline { header:DeviceHeader, program:*void, generation:u64 }
 struct DeviceSlot { buffer:*ComputeBuffer, generation:u64, kind:u32, length:u32 }
 pub struct DeviceSession {
     context:u64,epoch:u32,header:DeviceHeader,queue:*ComputeQueue,program:*void,
-    meta:*ComputeBuffer,slots:[DeviceSlot;16],command:*void,
+    meta:*ComputeBuffer,slots:[DeviceSlot;16],pipelines:[DevicePipeline;4],command:*void,
     native_error:i64,lost:bool,passes:u64,uploaded:u64,downloaded:u64,syncs:u64
 }
 
@@ -89,15 +91,51 @@ pub fn device_open(context:u64,backend:i32,path:*u8,budget:u64,data:*u8,length:u
     s.meta=match dev_allocate(s,8) {
         Result::Ok(v)=>v,Result::Err(e)=>{device_close(s);return Result::Err(e);},
     };
+    s.program=match dev_compile(s,data,h) {
+        Result::Ok(program)=>program,Result::Err(e)=>{device_close(s);return Result::Err(e);},
+    };
+    Result::Ok(s)
+}
+fn dev_compile(s:*DeviceSession,data:*u8,h:*DeviceHeader)->Result<*void,i32> {
     let mut code:i32=0;
-    s.program=aether_device_compile(queue.provider,(data+48) as *void,h.bytes as u64,h.count+1,
-                                    &mut code as *i32,&mut s.native_error as *i64);
-    if s.program==0 as *void {
-        device_close(s);
+    let program:*void=aether_device_compile(s.queue.provider,(data+48) as *void,h.bytes as u64,h.count+1,
+                                          &mut code as *i32,&mut s.native_error as *i64);
+    if program==0 as *void {
         if code==0 {return Result::Err(COMPUTE_DEVICE);}
         return Result::Err(code);
     }
-    Result::Ok(s)
+    Result::Ok(program)
+}
+// Additional pipelines use the same queue and device allocation table. A
+// completion transfers ownership without staging the outputs on the CPU.
+pub fn device_load_kernel(s:*DeviceSession,data:*u8,length:u64)->Result<DeviceKernel,i32> {
+    if s==0 as *DeviceSession {return Result::Err(COMPUTE_ARGUMENT);}
+    if s.lost {return Result::Err(COMPUTE_DEVICE);}
+    if s.command!=0 as *void {return Result::Err(COMPUTE_BUSY);}
+    let valid:i32=device_validate(data,length,s.queue.backend);
+    if valid!=0 {return Result::Err(valid);}
+    let h:*DeviceHeader=data as *DeviceHeader;
+    if h.device_id!=0 && compute_device_id(s.queue)!=h.device_id {return Result::Err(DEV_PLACEMENT);}
+    let mut i:u32=0;
+    while i<4 && (s.pipelines[i].program!=0 as *void || s.pipelines[i].generation==18446744073709551615) {i+=1;}
+    if i==4 {return Result::Err(COMPUTE_BUDGET);}
+    let p:*DevicePipeline=&mut s.pipelines[i] as *DevicePipeline;
+    p.program=dev_compile(s,data,h)?;
+    p.header=*h;p.generation+=1;
+    Result::Ok(DeviceKernel{context:s.context,epoch:s.epoch,slot:i,generation:p.generation})
+}
+fn dev_kernel_key(s:*DeviceSession,k:DeviceKernel)->i32 {
+    if s==0 as *DeviceSession || k.context!=s.context || k.epoch!=s.epoch || k.slot>=4 ||
+       k.generation!=s.pipelines[k.slot].generation || s.pipelines[k.slot].program==0 as *void {return DEV_STALE;}
+    if s.command!=0 as *void {return COMPUTE_BUSY;}
+    if s.lost {return COMPUTE_DEVICE;}
+    return 0;
+}
+pub fn device_unload_kernel(s:*DeviceSession,k:DeviceKernel)->i32 {
+    let valid:i32=dev_kernel_key(s,k);
+    if valid!=0 {return valid;}
+    aether_device_release(s.queue.provider,s.pipelines[k.slot].program);
+    s.pipelines[k.slot].program=0 as *void;return 0;
 }
 pub fn device_alloc(s:*DeviceSession,kind:u32,n:u32)->Result<DeviceKey,i32> {
     if s==0 as *DeviceSession || kind<1 || kind>3 || n==0 {return Result::Err(COMPUTE_ARGUMENT);}
@@ -141,7 +179,18 @@ pub fn device_read(s:*DeviceSession,key:DeviceKey,offset:u32,n:u32,data:*void)->
     return dev_copy(s,key,offset,n,data,false);
 }
 pub fn device_submit(s:*DeviceSession,bindings:*DeviceKey,count:u32,groups:u32,rounds:u32)->i32 {
-    if s==0 as *DeviceSession || bindings==0 as *DeviceKey || count!=s.header.count ||
+    if s==0 as *DeviceSession {return COMPUTE_ARGUMENT;}
+    return dev_dispatch(s,s.program,&s.header as *DeviceHeader,bindings,count,groups,rounds);
+}
+pub fn device_submit_kernel(s:*DeviceSession,k:DeviceKernel,bindings:*DeviceKey,count:u32,groups:u32,rounds:u32)->i32 {
+    let valid:i32=dev_kernel_key(s,k);
+    if valid!=0 {return valid;}
+    let p:*DevicePipeline=&mut s.pipelines[k.slot] as *DevicePipeline;
+    return dev_dispatch(s,p.program,&p.header as *DeviceHeader,bindings,count,groups,rounds);
+}
+fn dev_dispatch(s:*DeviceSession,program:*void,h:*DeviceHeader,bindings:*DeviceKey,
+                count:u32,groups:u32,rounds:u32)->i32 {
+    if bindings==0 as *DeviceKey || count!=h.count ||
        groups==0 || groups>65535 || rounds==0 || rounds>256 {return COMPUTE_ARGUMENT;}
     if s.lost {return COMPUTE_DEVICE;}
     if s.command!=0 as *void {return COMPUTE_BUSY;}
@@ -152,7 +201,7 @@ pub fn device_submit(s:*DeviceSession,bindings:*DeviceKey,count:u32,groups:u32,r
         let valid:i32=dev_validate_key(s,key);
         if valid!=0 {return valid;}
         let slot:DeviceSlot=s.slots[key.slot];
-        if slot.kind!=dev_kind((s.header.layout>>(4*i)) & 15) {return COMPUTE_DTYPE;}
+        if slot.kind!=dev_kind((h.layout>>(4*i)) & 15) {return COMPUTE_DTYPE;}
         let mut j:u32=0;
         while j<i {
             if bindings[j].slot==key.slot {return COMPUTE_ALIAS;}
@@ -163,7 +212,7 @@ pub fn device_submit(s:*DeviceSession,bindings:*DeviceKey,count:u32,groups:u32,r
     }
     handles[count]=s.meta.storage.native;
     let mut code:i32=0;
-    s.command=aether_device_dispatch(s.queue.provider,s.program,&mut handles[0] as **void,count+1,
+    s.command=aether_device_dispatch(s.queue.provider,program,&mut handles[0] as **void,count+1,
                                     groups,rounds,&mut code as *i32,&mut s.native_error as *i64);
     if s.command==0 as *void {
         if code==0 {return COMPUTE_EXECUTION;}
@@ -189,6 +238,14 @@ pub fn device_wait(s:*DeviceSession)->i32 {
 fn dev_drop_slots(s:*DeviceSession) {
     let mut i:u32=0;
     while i<16 {compute_buffer_free(&mut s.slots[i].buffer as **ComputeBuffer);i+=1;}
+    i=0;
+    while i<4 {
+        if s.pipelines[i].program!=0 as *void {
+            aether_device_release(s.queue.provider,s.pipelines[i].program);
+            s.pipelines[i].program=0 as *void;
+        }
+        i+=1;
+    }
 }
 // Context reset invalidates every key. A terminal device error requires a
 // fresh device_open with a fresh namespace rather than reusing the driver.

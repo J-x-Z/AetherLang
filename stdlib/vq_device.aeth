@@ -123,7 +123,7 @@ pub fn vqd_run(v:*VQD,rounds:u32)->i32 {
     v.started=true;
     return vqd_dispatch(v,rounds);
 }
-fn vqd_manage(v:*VQD,g:u32,action:u32,extra:u32,selection:*u32,bits:u32)->i32 {
+fn vqd_command(v:*VQD,g:u32,action:u32,extra:u32,selection:*u32,bits:u32)->i32 {
     if v==0 as *VQD || g>=v.groups {return Q_INVALID;}
     let mut message:[u32;8]=[action,extra,bits,0,0,0,0,g];
     let mut i:u32=0;
@@ -135,7 +135,16 @@ fn vqd_manage(v:*VQD,g:u32,action:u32,extra:u32,selection:*u32,bits:u32)->i32 {
     }
     let mut rc:i32=device_upload(v.session,v.keys[0],6,8,(&mut message[0] as *u32) as *void);
     if rc!=0 {return rc;}
-    rc=vqd_dispatch(v,1);
+    return vqd_dispatch(v,1);
+}
+// Leave the diagnostic bins on the device for another trusted pipeline.
+// It must check the per-trajectory status at word 31 before consuming them.
+pub fn vqd_sense(v:*VQD,g:u32,selection:*u32,bits:u32)->i32 {
+    if bits==0 || bits>4 || selection==0 as *u32 {return Q_INVALID;}
+    return vqd_command(v,g,1,0,selection,bits);
+}
+fn vqd_manage(v:*VQD,g:u32,action:u32,extra:u32,selection:*u32,bits:u32)->i32 {
+    let mut rc:i32=vqd_command(v,g,action,extra,selection,bits);
     if rc!=0 {return rc;}
     let mut code:u32=0;
     rc=device_read(v.session,v.keys[2],g*640+31,1,(&mut code as *u32) as *void);

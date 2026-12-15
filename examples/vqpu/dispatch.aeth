@@ -1,0 +1,12 @@
+// The scheduler observes wire 0 in simulator mode. Only a classical reply
+// reaches the program. The signal is encoded on wire 1 and measured there.
+fn kernel(theta:f64) {
+    let q:QReg=qreg(2);
+    init(q);
+    ry(q[0],theta);
+    let decision:Bit=wait(31);
+    if decision {x(q[1]);}
+    let signal:Bit=mz(q[1]);
+    reset(q);
+    qfree(q);
+}

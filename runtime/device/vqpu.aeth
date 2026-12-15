@@ -150,7 +150,14 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
             if me<half {low[me]=low[me]+low[me+half];high[me]=high[me]+high[me+half];}
             barrier();
         }
-        if me==0 {ctl[base+31]=0;readout[result+16]=low[0];readout[result+17]=high[0];}
+        if me==0 {
+            ctl[base+31]=0;readout[result+16]=low[0];readout[result+17]=high[0];
+            // Stamp the sole observable authorized for the service channel.
+            ctl[base+24]=0;
+            if before==WAITING && bits==1 && selected==0 {
+                ctl[base+24]=ctl[base+13];ctl[base+25]=epoch;
+            }
+        }
     } else {
         let mut state:u32=before;
         let resume:u32=broadcast(ctl[base+1]);

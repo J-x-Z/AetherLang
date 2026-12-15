@@ -1,0 +1,238 @@
+// Each workgroup owns one independent shard. Eight fixed task records,
+// three root slots, five dynamically leased child slots. Lane zero owns
+// the queues. All 64 lanes participate in the data-dependent reductions.
+// No progress assumption about other workgroups is needed.
+const FREE:u32=0;
+const READY:u32=1;
+const RUNNING:u32=2;
+const WAIT_IO:u32=3;
+const JOIN:u32=4;
+const DONE:u32=5;
+const CANCELLED:u32=6;
+const FAILED:u32=7;
+const PUBLISH:u32=8;
+const HASH:u32=1;
+const FORK:u32=2;
+const MIX:u32=3;
+const ROTATE:u32=4;
+const COMBINE:u32=5;
+const ABUS:u32=1398096449;
+fn kernel(board:WriteU32,mail:WriteU32,trace:WriteU32,quantum:WriteU32,sense:ReadF32) {
+    let scratch:SharedU32=shared();
+    let me:u32=lane();
+    let base:u32=group_id()*256;
+    let port:u32=group_id()*64;
+    let frame:u32=group_id()*640;
+    let view:u32=group_id()*32;
+    let tasks:u32=base+64;
+    if me==0 {
+        let consume:u32=board[base+21];
+        if consume<=board[base+25] {
+            board[base+24]=(board[base+24]+consume)%2;
+            board[base+25]=board[base+25]-consume;
+        } else {board[base+13]=5;}
+        board[base+21]=0;
+        // A response echoes the complete, already issued ABUS descriptor.
+        // A stale response cannot wake a different continuation.
+        if mail[port+16]!=0 {
+            let who:u32=board[base+9];
+            let mut valid:bool=who>=1 && who<=3 && mail[port]==ABUS;
+            for w in 0..14 {
+                if mail[port+w]!=mail[port+16+w] {valid=false;}
+            }
+            if valid {
+                let dst:u32=tasks+16*(who-1);
+                if board[dst]==WAIT_IO {
+                    if mail[port+30]==0 && mail[port+31]==4 {
+                        board[dst+12]=mail[port+32];board[dst]=READY;
+                    } else {board[dst]=PUBLISH;board[dst+14]=12;}
+                    board[base+9]=0;mail[port]=0;
+                } else {board[base+13]=4;}
+            } else {board[base+13]=4;}
+            mail[port+16]=0;
+        }
+        let tag:u32=board[base+16];
+        if tag!=0 {
+            let num:u32=board[base+17];
+            let mut valid:bool=board[base]==1 && num>0 && num<=3 && tag>board[base+31];
+            let mut waiting:u32=0;
+            let mut signals:u32=0;
+            for n in 0..3 {
+                let r:u32=tasks+16*n;
+                let desc:u32=base+192+4*n;
+                if board[r]==PUBLISH || (board[r]>=READY && board[r]<=JOIN) {valid=false;}
+                if n<num {
+                    let flags:u32=board[desc+1];
+                    if flags>3 || board[desc+2]>3 {valid=false;}
+                    waiting=waiting+(flags&1);signals=signals+((flags>>1)&1);
+                }
+            }
+            if waiting>1 || signals>1 || signals>board[base+1] {valid=false;}
+            if valid {
+                for n in 0..3 {
+                    let r:u32=tasks+16*n;
+                    let desc:u32=base+192+4*n;
+                    for k in 0..16 {board[r+k]=0;}
+                    if n<num {
+                        board[r]=READY;board[r+1]=HASH;board[r+2]=tag;
+                        board[r+4]=board[desc];board[r+5]=board[desc+2];
+                        board[r+11]=board[desc+1];board[r+13]=board[desc+3];
+                    }
+                }
+                board[base+31]=tag;board[base+29]=0;
+            } else {board[base+13]=8;}
+            board[base+16]=0;
+        }
+        let cancel:u32=board[base+20];
+        if cancel!=0 {
+            if cancel<=3 {
+                let slot:u32=cancel-1;
+                let dst:u32=tasks+slot*16;
+                if board[dst]>=READY && board[dst]<=JOIN {
+                    if board[base+9]==cancel {board[base+9]=0;mail[port]=0;}
+                    for n in 0..5 {
+                        let sub:u32=tasks+48+16*n;
+                        if board[sub+3]==slot {board[sub]=FREE;}
+                    }
+                    board[dst]=PUBLISH;board[dst+14]=9;
+                } else {board[base+13]=14;}
+            } else {board[base+13]=5;}
+            board[base+20]=0;
+        }
+    }
+    barrier();
+    // A bounded quantum. Completion draining is independent of ready credits.
+    for tick in 0..8 {
+        if me==0 {
+            let mut chosen:u32=8;
+            let mut score:u32=0;
+            let mut mask:u32=0;
+            for n in 0..3 {
+                let src:u32=tasks+16*n;
+                if board[src]==PUBLISH {
+                    if board[base+25]<2 {
+                        let dest:u32=base+32+8*((board[base+24]+board[base+25])%2);
+                        let error:u32=board[src+14];
+                        board[dest]=board[src+2];board[dest+1]=n;
+                        board[dest+2]=error;board[dest+3]=board[src+10];
+                        board[dest+4]=board[src+7];board[dest+5]=board[src+8];
+                        board[dest+6]=board[src+15];board[dest+7]=board[src+12];
+                        board[base+25]=board[base+25]+1;
+                        board[base+51]=board[base+51]+1;
+                        if error==0 {
+                            board[src]=DONE;
+                            board[base+30]=board[base+30]^board[src+10];
+                        } else {
+                            board[src]=FAILED;board[base+22]=board[base+22]+1;
+                            if error==9 {board[src]=CANCELLED;}
+                        }
+                    } else {board[base+23]=board[base+23]+1;}
+                }
+            }
+            // Age outranks static priority after four quanta. Rotate ties.
+            for n in 0..8 {
+                let slot:u32=(n+board[base+14])&7;
+                let job:u32=tasks+16*slot;
+                if board[job]==READY {
+                    let rank:u32=board[job+5]+board[job+6];
+                    mask=mask|(1<<slot);
+                    if chosen==8 || rank>score {chosen=slot;score=rank;}
+                    board[job+6]=min(64,board[job+6]+1);
+                }
+            }
+            board[base+15]=mask;board[base+50]=chosen;
+            if chosen!=8 {
+                let job:u32=tasks+16*chosen;
+                board[job]=RUNNING;board[job+6]=0;
+                board[base+14]=(chosen+1)&7;board[base+10]=board[base+10]+1;
+            } else {board[base+28]=board[base+28]+1;}
+        }
+        barrier();
+        let selected:u32=broadcast(board[base+50]);
+        if selected==8 {break;}
+        let j:u32=tasks+16*selected;
+        let kind:u32=board[j+1];
+        let seed:u32=board[j+4];
+        let mut word:u32=seed^(me*2654435769);
+        word=(word^(word>>16))*2146121005;
+        word=(word^(word>>15))*2221713035;
+        scratch[me]=word^(word>>16);
+        barrier();
+        for level in 0..6 {
+            let half:u32=32>>level;
+            if me<half {scratch[me]=scratch[me]^scratch[me+half];}
+            barrier();
+        }
+        if me==0 {
+            let digest:u32=scratch[0];
+            if kind==HASH {
+                let path:u32=digest&1;
+                board[j+7]=digest;board[j+8]=path;board[j+1]=FORK;
+                board[base+29]=board[base+29]|(path<<selected);
+                if (board[j+11]&1)==1 {
+                    if board[base+8]==4294967295 || board[base+9]!=0 {
+                        board[j]=PUBLISH;board[j+14]=15;
+                    } else {
+                        let ticket:u32=board[base+8]+1;
+                        board[base+8]=ticket;board[base+9]=selected+1;board[j]=WAIT_IO;
+                        mail[port]=ABUS;mail[port+1]=1;mail[port+2]=64;mail[port+3]=2;
+                        mail[port+4]=board[base+2];mail[port+5]=board[base+3];mail[port+6]=ticket;
+                        mail[port+7]=board[base+4];mail[port+8]=board[base+5];
+                        mail[port+9]=board[j+13];mail[port+10]=4;
+                        mail[port+11]=board[base+6];mail[port+12]=board[base+7];
+                        mail[port+13]=0;mail[port+14]=0;mail[port+15]=0;
+                    }
+                } else {board[j]=READY;}
+            } else if kind==FORK {
+                let needed:u32=1+board[j+8];
+                let mut available:u32=0;
+                for n in 0..5 {if board[tasks+48+n*16]==FREE {available=available+1;}}
+                if available>=needed {
+                    let mut made:u32=0;
+                    for n in 0..5 {
+                        let child:u32=tasks+48+n*16;
+                        if made<needed && board[child]==FREE {
+                            made=made+1;
+                            board[child]=READY;board[child+1]=MIX+board[j+8];
+                            board[child+2]=board[j+2];board[child+3]=selected;
+                            board[child+4]=board[j+7]^(made*2246822519);
+                            board[child+5]=1;board[child+6]=0;
+                        }
+                    }
+                    board[j]=JOIN;board[j+1]=COMBINE;
+                    board[j+9]=needed;board[j+10]=board[j+7]^board[j+12];board[j+15]=needed;
+                    board[base+52]=board[base+52]+needed;
+                } else {board[j]=READY;board[base+27]=board[base+27]+1;}
+            } else if kind==MIX || kind==ROTATE {
+                let parent:u32=tasks+16*board[j+3];
+                let mut output:u32=digest;
+                if kind==ROTATE {output=(digest<<7)|(digest>>25);}
+                board[parent+10]=board[parent+10]^output;
+                board[parent+9]=board[parent+9]-1;
+                if board[parent+9]==0 {board[parent]=READY;}
+                board[j]=FREE;
+            } else if kind==COMBINE {
+                board[j+10]=(board[j+10]*16777619)^seed;
+                board[j]=PUBLISH;
+                if board[base+9]!=0 {board[base+26]=board[base+26]+1;}
+                if (board[j+11]&2)!=0 {
+                    // The vQPU is a second program on the same context. Only
+                    // this trusted shard may signal its waiting continuation.
+                    if quantum[frame]==102 && quantum[frame+12]==31 && quantum[frame+17]==0 &&
+                       quantum[frame+13]!=0 && quantum[frame+24]==quantum[frame+13] &&
+                       quantum[frame+25]==quantum[frame+21] && quantum[frame+31]==0 && sense[view]+sense[view+1]>0.999 &&
+                       sense[view]+sense[view+1]<1.001 {
+                        let mut bit:u32=board[j+12]&1;
+                        if sense[view+1]>sense[view] {bit=bit^1;}
+                        quantum[frame+17]=bit+1;quantum[frame+18]=quantum[frame+13];
+                        quantum[frame+19]=quantum[frame+21];board[base+12]=bit+1;
+                    } else {board[j+14]=4;}
+                }
+            } else {board[j]=PUBLISH;board[j+14]=2;}
+            let t:u32=base+4*(board[base+11]%64);
+            trace[t]=board[j+2];trace[t+1]=selected;trace[t+2]=kind;trace[t+3]=digest;
+            board[base+11]=board[base+11]+1;
+        }
+        barrier();
+    }
+}

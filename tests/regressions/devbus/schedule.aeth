@@ -1,0 +1,186 @@
+use device_service::*;
+use result::Result;
+use device::*;
+use compute::*;
+use devbus::*;
+use devbus_posix::*;
+use fd::{Descriptor,fd_open_read,fd_close};
+use qisa::*;
+use vq_device::*;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn calloc(n:u64,bytes:u64)->*void;
+    fn free(p:*void);
+}
+fn exercise(s:*DeviceSession,h:*BusHost,data:*u8,n:u64,image:*u8,seed:u32)->Result<i32,i32> {
+    let mut input:Vec<u8>=read_path_bytes(image,2097184)?;
+    let mut pc:u32=0;
+    let im:*QImage=qisa_load(input.data,input.len,&mut pc as *u32)?;
+    vec_free(&mut input as *Vec<u8>);
+    let rng:u32=417;
+    let v:*VQD=vqd_open(s,700,im,&rng as *u32,1,32,80)?;
+    qisa_free(im);
+    let d:*DeviceService=dvs_open(s,h,data,n,v)?;
+    let roots:[u32;8]=[seed,3,3,0,12648430,0,0,0];
+    let selection:u32=0;
+    let down:u64=s.downloaded;
+    let calls:u64=s.queue.submitted;
+    let passes:u64=s.passes;
+    // Exact same command sequence for every input. No PC, decision, task
+    // state or quantum result reaches this code until all five are finished.
+    if dvs_post(d,91,(&roots[0] as *u32) as *DeviceRoot,2)!=0 {return Result::Err(41);}
+    if vqd_run(v,1)!=0 || vqd_sense(v,0,&selection as *u32,1)!=0 {return Result::Err(42);}
+    let first:i32=dvs_run(d,3);
+    if first!=0 {return Result::Err(first);}
+    let io:i32=dvs_step(d);
+    if io!=0 {return Result::Err(io);}
+    if dvs_run(d,3)!=0 || vqd_run(v,1)!=0 {return Result::Err(43);}
+    if s.downloaded-down!=64 || s.queue.submitted-calls!=5 || s.passes-passes!=9 ||
+       d.requests!=1 || h.reads!=1 || h.writes!=0 {return Result::Err(44);}
+    let mut status:[u32;23]=[0;23];
+    let mut board:[u32;64]=[0;64];
+    let mut tr:[u32;256]=[0;256];
+    let mut records:[u32;16]=[0;16];
+    let done:*DeviceDone=(&mut records[0] as *u32) as *DeviceDone;
+    if device_read(s,d.keys[0],0,64,(&mut board[0] as *u32) as *void)!=0 ||
+       device_read(s,d.keys[2],0,256,(&mut tr[0] as *u32) as *void)!=0 ||
+       vqd_report(v,0,(&mut status[0] as *u32) as *VQDStatus)!=0 {return Result::Err(45);}
+    printf("service seed=%u mask=%u decisions=%u progress=%u signal=%u state=%u bits=%u submits=5 passes=9 io=1 bytes=64 fault=%u\n",
+           seed,board[29],board[11],board[26],board[12],status[0],status[2],board[13]);
+    if dvs_drain(d,done,2)?!=2 || done[0].root!=1 || done[1].root!=0 || board[26]!=1 ||
+       status[0]!=103 || status[2]!=3*(board[12]-1) || board[12]==0 || board[11]>64 {
+        return Result::Err(46);
+    }
+    let mut i:u32=0;
+    while i<2 {
+        let r:DeviceDone=done[i];
+        printf("done %u %u %u %u %u %u %u %u\n",r.tag,r.root,r.status,r.value,r.digest,r.path,r.children,r.file_value);
+        if r.status!=0 {return Result::Err(47);}
+        i+=1;
+    }
+    i=0;
+    while i<board[11] {
+        printf("trace %u %u %u %u\n",tr[4*i],tr[4*i+1],tr[4*i+2],tr[4*i+3]);i+=1;
+    }
+    let handle:DeviceKernel=d.kernel;
+    dvs_close(d);vqd_free(v);
+    if device_unload_kernel(s,handle)!=DEV_STALE {return Result::Err(48);}
+    Result::Ok(0)
+}
+fn stress(s:*DeviceSession,h:*BusHost,data:*u8,n:u64)->Result<i32,i32> {
+    let mut d:*DeviceService=dvs_open(s,h,data,n,0 as *VQD)?;
+    let mut roots:[u32;12]=[1,0,3,0,1,0,3,0,1,0,3,0];
+    let r:*DeviceRoot=(&mut roots[0] as *u32) as *DeviceRoot;
+    let mut records:[u32;16]=[0;16];
+    let out:*DeviceDone=(&mut records[0] as *u32) as *DeviceDone;
+    let mut stats:[u32;64]=[0;64];
+    let m:*DeviceMark=calloc(1,size_of(DeviceMark) as u64) as *DeviceMark;
+    if m==0 as *DeviceMark {return Result::Err(49);}
+    let mut tag:u32=1;
+    let mut seen:u32=0;
+    while tag<=17 {
+        if dvs_post(d,tag,r,3)!=0 || dvs_post(d,tag,r,3)!=COMPUTE_BUSY ||
+           dvs_run(d,4)!=0 || dvs_checkpoint(d,m)!=COMPUTE_BUSY {return Result::Err(50);}
+        if dvs_drain(d,out,2)?!=2 || out[0].status!=0 || out[1].status!=0 {return Result::Err(51);}
+        seen=(1 as u32)<<out[0].root | (1 as u32)<<out[1].root;
+        if dvs_run(d,1)!=0 || dvs_drain(d,out,2)?!=1 || out[0].status!=0 ||
+           (seen | ((1 as u32)<<out[0].root))!=7 {return Result::Err(52);}
+        tag+=1;roots[0]=tag*923;roots[4]+=37;
+    }
+    if dvs_run(d,1)!=0 || dvs_checkpoint(d,m)!=0 || m.board[51]!=51 || m.board[11]<=64 ||
+       m.board[23]==0 || m.board[27]==0 || m.board[28]==0 {return Result::Err(53);}
+    let stale:DeviceKey=d.keys[0];let old:DeviceKernel=d.kernel;
+    if device_reset(s)!=0 || dvs_run(d,1)!=DEV_STALE || device_unload_kernel(s,old)!=DEV_STALE ||
+       device_free(s,stale)!=DEV_STALE || bus_host_reset(h)!=0 {return Result::Err(54);}
+    dvs_close(d);d=dvs_open(s,h,data,n,0 as *VQD)?;
+    if dvs_restore(d,m)!=0 || dvs_restore(d,m)!=DEV_STALE || dvs_post(d,17,r,1)==0 {return Result::Err(55);}
+    roots[1]=1;
+    if dvs_post(d,18,r,1)!=0 || dvs_run(d,1)!=0 || dvs_run(d,2)!=0 ||
+       dvs_drain(d,out,1)?!=0 || dvs_cancel(d,17,0)!=DEV_STALE ||
+       dvs_cancel(d,18,0)!=0 || dvs_run(d,1)!=0 || dvs_drain(d,out,1)?!=1 ||
+       out[0].status!=BUS_CANCELLED || dvs_step(d)!=(BUS_EMPTY as i32) {return Result::Err(56);}
+    roots[3]=3;
+    if dvs_post(d,19,r,1)!=0 || dvs_run(d,1)!=0 || dvs_step(d)!=0 ||
+       d.last[14]!=BUS_RANGE || dvs_run(d,1)!=0 || dvs_drain(d,out,1)?!=1 ||
+       out[0].status!=BUS_IO || h.reads!=1 {return Result::Err(57);}
+    roots[3]=0;
+    if dvs_post(d,20,r,1)!=0 || dvs_run(d,1)!=0 || dvs_step(d)!=0 || dvs_step(d)!=0 ||
+       d.retries!=1 || h.reads!=2 || dvs_run(d,2)!=0 || dvs_drain(d,out,1)?!=1 ||
+       out[0].status!=0 {return Result::Err(58);}
+    if dvs_post(d,21,r,1)!=0 || dvs_run(d,1)!=0 ||
+       device_upload(s,d.keys[1],16,17,(&d.last[0] as *u32) as *void)!=0 ||
+       dvs_run(d,2)!=0 || device_read(s,d.keys[0],0,64,(&mut stats[0] as *u32) as *void)!=0 ||
+       stats[9]!=1 || stats[13]!=BUS_STALE || stats[25]!=0 || stats[51]!=54 {return Result::Err(59);}
+    printf("stress wraps=%u full=%u yields=%u idle=%u completed=%u retries=%llu stale=%u reads=%llu\n",
+           stats[11]/64,stats[23],stats[27],stats[28],stats[51],d.retries,stats[13],h.reads);
+    dvs_close(d);
+    if bus_host_reset(h)!=0 {return Result::Err(60);}
+    d=dvs_open(s,h,data,n,0 as *VQD)?;
+    if dvs_restore(d,m)!=DEV_STALE {return Result::Err(61);}
+    free(m as *void);dvs_close(d);Result::Ok(0)
+}
+// Independent workgroups concurrently publish into disjoint completion
+// rings. No inter-group spin or dependence on a particular launch order.
+fn shards(s:*DeviceSession,data:*u8,n:u64)->Result<i32,i32> {
+    let k:DeviceKernel=device_load_kernel(s,data,n)?;
+    let keys:*DeviceKey=calloc(5,size_of(DeviceKey) as u64) as *DeviceKey;
+    if keys==0 as *DeviceKey {return Result::Err(63);}
+    let lens:[u32;5]=[256,64,256,640,32];
+    let mut i:u32=0;
+    while i<5 {
+        let ty:u32=if i==4 {DEV_F32} else {DEV_U32};
+        keys[i]=device_alloc(s,ty,16*lens[i])?;
+        let zeros:*void=calloc((16*lens[i]) as u64,4);
+        if device_upload(s,keys[i],0,16*lens[i],zeros)!=0 {return Result::Err(64);}
+        free(zeros);i+=1;
+    }
+    let mut board:[u32;256]=[0;256];
+    board[0]=1;board[17]=2;
+    i=0;
+    while i<16 {
+        board[16]=201+i;board[192]=i*13331+883;board[196]=i*379+173;
+        if device_upload(s,keys[0],256*i,256,(&board[0] as *u32) as *void)!=0 {return Result::Err(65);}
+        i+=1;
+    }
+    if device_submit_kernel(s,k,keys,5,16,3)!=0 || device_unload_kernel(s,k)!=COMPUTE_BUSY ||
+       device_wait(s)!=0 {return Result::Err(66);}
+    i=0;
+    while i<16 {
+        if device_read(s,keys[0],256*i,64,(&mut board[0] as *u32) as *void)!=0 ||
+           board[25]!=2 || board[13]!=0 || board[22]!=0 || board[32]!=201+i ||
+           board[40]!=201+i || board[33]==board[41] {return Result::Err(67);}
+        printf("shard %u %u\n",i,board[30]);i+=1;
+    }
+    i=0;
+    while i<5 {device_free(s,keys[i]);i+=1;}
+    free(keys as *void);
+    if device_unload_kernel(s,k)!=0 {return Result::Err(68);}
+    Result::Ok(0)
+}
+fn run(argv:**u8)->Result<i32,i32> {
+    let mut bytes:Vec<u8>=read_path_bytes(argv[2],16777296)?;
+    let backend:i32=if strcmp(argv[3],"metal")==0 {COMPUTE_METAL} else {COMPUTE_VULKAN};
+    let opened:Result<*DeviceSession,i32>=device_open(11,backend,argv[1],4194304,bytes.data,bytes.len);
+    vec_free(&mut bytes as *Vec<u8>);
+    let s:*DeviceSession=opened?;
+    let start:u64=s.queue.used;
+    let mut kernels:Vec<u8>=read_path_bytes(argv[4],16777296)?;
+    let mut fd:Descriptor=fd_open_read(argv[5])?;
+    let mut h:*BusHost=bus_host_open(fd.value,4,bus_right(BUS_READ),700,4)?;
+    fd_close(&mut fd as *Descriptor)?;
+    let seed:u32=if strcmp(argv[7],"one")==0 {1} else {0};
+    exercise(s,h,kernels.data,kernels.len,argv[6],seed)?;
+    if seed==0 {stress(s,h,kernels.data,kernels.len)?;shards(s,kernels.data,kernels.len)?;}
+    let caps:ComputeDeviceCaps=compute_device_caps(s.queue);
+    printf("device=%s used=%llu\n",&caps.name[0] as *u8,s.queue.used-start);
+    if s.queue.used!=start || bus_host_close(&mut h as **BusHost)!=0 {return Result::Err(62);}
+    vec_free(&mut kernels as *Vec<u8>);
+    device_close(s);Result::Ok(0)
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=8 {return 2;}
+    return match run(argv){Result::Ok(v)=>v,Result::Err(e)=>{printf("schedule failure=%d\n",e);e}};
+}
