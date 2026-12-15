@@ -294,53 +294,55 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
                         }
                         barrier();
                     }
-                    // Publish both partial sums, then reconverge the whole
-                    // group before ending the pass. No lane may project from
-                    // just its stripe. A dispatch dependency joins the grid.
-                    if grid && phase==0 && me==0 {
-                        readout[scratch+20]=low[0];readout[scratch+21]=high[0];
-                    }
-                    barrier();
+                    // Keep publication and projection mutually exclusive until the
+                    // whole workgroup reconverges. Early exits between the two
+                    // phases can project only part of a stripe on mobile drivers.
                     if grid && phase==0 {
-                        next_phase=1;pc=current;spent=cost;break;
-                    }
-                    next_phase=0;
-                    let total:f32=low[0]+high[0];
-                    let mut random:u32=seed+(draws+1)*2654435769;
-                    random=(random ^ (random>>16))*2146121005;
-                    random=(random ^ (random>>15))*2221713035;
-                    random=random ^ (random>>16);
-                    if draws<ctl[base+23] {random=ctl[base+32+draws];}
-                    let sample:f32=((random>>9) as f32+0.5)/8388608.0;
-                    let mut outcome:u32=0;
-                    let mut probability:f32=low[0];
-                    if low[0]==0.0 || (high[0]>0.0 && sample*total>=low[0]) {
-                        outcome=1;probability=high[0];
-                    }
-                    if !(total>0.999 && total<1.001 && probability>0.0) {state=FAILED;fault=19;}
-                    let valid:u32=broadcast(state);
-                    if valid==FAILED {pc=current;break;}
-                    let norm:f32=sqrt(probability);
-                    if op==13 {
-                        value=outcome;
-                        defined=defined | other; bits=(bits & ~other) | (value<<b);
-                        zero=zero & ~bit;
-                    } else {zero=zero | bit;}
-                    draws=draws+1;
-                    for tile in 0..min(pairs,4096) {
-                        let k:u32=(tile*width+stripe)*64+me;
-                        if k<size/2 {
-                            let i:u32=(k & (bit-1)) | ((k & ~(bit-1))<<1);
-                            let src:u32=origin+2*(i | (outcome<<a));
-                            let dst:u32=origin+2*(i | (value<<a));
-                            let discard:u32=origin+2*(i | ((1-value)<<a));
-                            let re:f32=psi[src]/norm;
-                            let im:f32=psi[src+1]/norm;
-                            psi[dst]=re;psi[dst+1]=im;
-                            psi[discard]=0.0;psi[discard+1]=0.0;
+                        if me==0 {
+                            readout[scratch+20]=low[0];readout[scratch+21]=high[0];
+                        }
+                        next_phase=1;pc=current;spent=cost;
+                    } else {
+                        next_phase=0;
+                        let total:f32=low[0]+high[0];
+                        let mut random:u32=seed+(draws+1)*2654435769;
+                        random=(random ^ (random>>16))*2146121005;
+                        random=(random ^ (random>>15))*2221713035;
+                        random=random ^ (random>>16);
+                        if draws<ctl[base+23] {random=ctl[base+32+draws];}
+                        let sample:f32=((random>>9) as f32+0.5)/8388608.0;
+                        let mut outcome:u32=0;
+                        let mut probability:f32=low[0];
+                        if low[0]==0.0 || (high[0]>0.0 && sample*total>=low[0]) {
+                            outcome=1;probability=high[0];
+                        }
+                        if !(total>0.999 && total<1.001 && probability>0.0) {state=FAILED;fault=19;}
+                        let valid:u32=broadcast(state);
+                        if valid==FAILED {pc=current;} else {
+                            let norm:f32=sqrt(probability);
+                            if op==13 {
+                                value=outcome;
+                                defined=defined | other; bits=(bits & ~other) | (value<<b);
+                                zero=zero & ~bit;
+                            } else {zero=zero | bit;}
+                            draws=draws+1;
+                            for tile in 0..min(pairs,4096) {
+                                let k:u32=(tile*width+stripe)*64+me;
+                                if k<size/2 {
+                                    let i:u32=(k & (bit-1)) | ((k & ~(bit-1))<<1);
+                                    let src:u32=origin+2*(i | (outcome<<a));
+                                    let dst:u32=origin+2*(i | (value<<a));
+                                    let discard:u32=origin+2*(i | ((1-value)<<a));
+                                    let re:f32=psi[src]/norm;
+                                    let im:f32=psi[src+1]/norm;
+                                    psi[dst]=re;psi[dst+1]=im;
+                                    psi[discard]=0.0;psi[discard+1]=0.0;
+                                }
+                            }
                         }
                     }
-                    barrier();
+                    let measured:u32=broadcast(state);
+                    if (grid && phase==0) || measured==FAILED {break;}
                 } else if op==14 {
                     if ((bits>>a)&1)==b {pc=c;value=1;}
                 } else if op==15 {pc=a;}

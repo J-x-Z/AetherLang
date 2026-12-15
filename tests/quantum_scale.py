@@ -166,7 +166,9 @@ def cases(a):
         for q in (8, 16, 22):
             yield "swap", q, 1
     if not a.only or "tasks" in a.only:
-        for q, g in (*EQUAL, (17, 4)):
+        # Two banks of two full states exercise the 128 MiB limit and
+        # interleaved per-trajectory reductions after checkpoint/resume.
+        for q, g in (*EQUAL, (17, 4), (22, 2)):
             yield "tasks", q, g
     if a.mode == "stress" and (not a.only or "pressure" in a.only):
         for q in a.pressure_qubits:
@@ -225,6 +227,8 @@ def verify(rows, kind, q, count, caps, plan):
             assert 0 <= task["ones"] == task["branch1"] <= count and task["branch0"] + task["ones"] == count
             assert task["state_bytes"] == plan["state"] == task["snapshot_bytes"]
             assert task["scheduling_read"] == 0 and task["feedback_submits"] == 1
+            # Golden first draws from uniform(731 + 494371 * row, 0) >= 0.5.
+            assert task["ones"] == {1: 1, 2: 2, 4: 2, 64: 33, 256: 127, 1024: 483}[count]
             assert task["min_steps"] > 0 and 0 <= task["max_steps"] - task["min_steps"] <= 2
             assert task["cancelled"] == task["recovered"] == 1
         else:
