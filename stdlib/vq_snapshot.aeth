@@ -26,7 +26,8 @@ fn vqs_hash(data:*u8,len:u64,dest:*u8,compare:bool)->bool {
 fn vqs_effect_free(image:*QImage)->bool {
     let mut i:u32=0;
     while i<image.header.count {if image.code[i].op==QA_WAIT {return false;}i+=1;}
-    return image.header.qubits!=0;
+    // AQS1 reserves exactly 24 wire descriptors at byte 1312.
+    return image.header.qubits!=0 && image.header.qubits<=24;
 }
 fn vqs_owner(b:*QBank,key:*QuantumLease)->u32 {
     let mut i:u32=0;

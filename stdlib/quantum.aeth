@@ -43,7 +43,7 @@ pub struct QuantumState { qubits:u32, length:u64, amplitudes:*Complex64 }
 // The pool owns one reference; every successful lease owns one more.
 // Pointer copies are borrowed aliases, not additional owning references.
 pub struct QuantumPool {
-    byte_limit:u64, used_bytes:u64, max_qubits:u32,
+    byte_limit:u64, used_bytes:u64, max_qubits:u32, dense_limit:u32,
     max_live_states:u64, live_states:u64, refs:u64, closed:bool, peak_bytes:u64
 }
 // state is borrowed from the lease: release through quantum_lease_free only.
@@ -66,6 +66,14 @@ pub fn quantum_pool_new(byte_limit:u64,max_qubits:u32,max_live_states:u64)->Resu
     if max_qubits>24 {return Result::Err(Q_LIMIT);}
     return quantum_engine_pool(byte_limit,max_qubits,max_live_states);
 }
+// An explicit byte budget also gates wider dense vectors. Keep the legacy
+// pool and the unbudgeted constructor at their original allocation limits.
+pub fn quantum_dense_pool(byte_limit:u64,max_qubits:u32,max_live_states:u64)->Result<*QuantumPool,i32> {
+    if max_qubits>31 {return Result::Err(Q_LIMIT);}
+    let pool:*QuantumPool=quantum_engine_pool(byte_limit,max_qubits,max_live_states)?;
+    pool.dense_limit=max_qubits;
+    Result::Ok(pool)
+}
 // Compact engines can represent more wires. Dense allocations retain the
 // independent 24-wire cap even when this constructor is used.
 pub fn quantum_engine_pool(byte_limit:u64,max_qubits:u32,max_live_states:u64)->Result<*QuantumPool,i32> {
@@ -73,7 +81,7 @@ pub fn quantum_engine_pool(byte_limit:u64,max_qubits:u32,max_live_states:u64)->R
     if max_qubits>4096 {return Result::Err(Q_LIMIT);}
     let pool:*QuantumPool=malloc(size_of(QuantumPool) as u64) as *QuantumPool;
     if pool==0 as *QuantumPool {return Result::Err(Q_ALLOC);}
-    pool.byte_limit=byte_limit;pool.used_bytes=0;pool.max_qubits=max_qubits;
+    pool.byte_limit=byte_limit;pool.used_bytes=0;pool.max_qubits=max_qubits;pool.dense_limit=24;
     pool.max_live_states=max_live_states;pool.live_states=0;pool.refs=1;pool.closed=false;pool.peak_bytes=0;
     Result::Ok(pool)
 }
@@ -89,13 +97,13 @@ pub fn quantum_pool_close(pool:*QuantumPool) {
 pub fn quantum_pool_state(pool:*QuantumPool,qubits:u32)->Result<*QuantumLease,i32> {
     if pool==0 as *QuantumPool || qubits==0 || qubits>62 {return Result::Err(Q_INVALID);}
     if pool.closed {return Result::Err(Q_CLOSED);}
-    if qubits>pool.max_qubits || pool.live_states>=pool.max_live_states {return Result::Err(Q_LIMIT);}
+    if qubits>pool.max_qubits || qubits>pool.dense_limit || pool.live_states>=pool.max_live_states {return Result::Err(Q_LIMIT);}
     let charge:u64=quantum_state_bytes(qubits)?;
     // Subtract before comparing instead of adding a request to used_bytes.
     // All supported states charge at least 32 bytes, so the byte limit also
     // bounds refs/live_states well below u64 overflow even with maximal limits.
     if charge>pool.byte_limit-pool.used_bytes {return Result::Err(Q_LIMIT);}
-    let state:*QuantumState=quantum_state_new(qubits,pool.max_qubits)?;
+    let state:*QuantumState=q_alloc_vector(qubits)?;
     let lease:*QuantumLease=malloc(size_of(QuantumLease) as u64) as *QuantumLease;
     if lease==0 as *QuantumLease {quantum_state_free(state);return Result::Err(Q_ALLOC);}
     lease.state=state;lease.pool=pool;lease.charged_bytes=charge;
@@ -200,10 +208,15 @@ pub fn quantum_state_free(state:*QuantumState) {
 pub fn quantum_state_new(qubits:u32,max_qubits:u32)->Result<*QuantumState,i32> {
     if qubits==0 || qubits>62 {return Result::Err(Q_INVALID);}
     if qubits>max_qubits || qubits>24 {return Result::Err(Q_LIMIT);}
+    q_alloc_vector(qubits)
+}
+fn q_alloc_vector(qubits:u32)->Result<*QuantumState,i32> {
+    let bytes:u64=quantum_state_bytes(qubits)?;
+    if bytes>(((-1 as isize) as usize)>>1) as u64 {return Result::Err(Q_LIMIT);}
     let length:u64=(1 as u64)<<(qubits as u64);
     let state:*QuantumState=malloc(size_of(QuantumState) as u64) as *QuantumState;
     if state==0 as *QuantumState {return Result::Err(Q_ALLOC);}
-    let amplitudes:*Complex64=malloc(length*(size_of(Complex64) as u64)) as *Complex64;
+    let amplitudes:*Complex64=malloc(bytes) as *Complex64;
     if amplitudes==0 as *Complex64 {free(state as *void);return Result::Err(Q_ALLOC);}
     state.qubits=qubits;state.length=length;state.amplitudes=amplitudes;
     let mut i:u64=0;

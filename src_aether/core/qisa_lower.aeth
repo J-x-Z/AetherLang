@@ -188,11 +188,11 @@ fn qc_let(c:*QCLower, node:*BootNode) {
     let mut width:u32=1;
     if reg && strcmp(call.name,"qreg")==0 {
         if !qc_arity(c,call,1) {return;}
-        width=qc_integer(c,call.params,24);
+        width=qc_integer(c,call.params,QISA_MAX_WIRES as u64);
     } else if !reg && strcmp(call.name,"qalloc")==0 {
         if !qc_arity(c,call,0) {return;}
     } else {boot_error(c.ctx,call.token,"use qalloc() for Qubit or qreg(width) for QReg");return;}
-    if width==0 || c.qubits+width>24 {boot_error(c.ctx,call.token,"QISA requires 1..24 wires per allocation within the task limit");return;}
+    if width==0 || c.qubits+width>QISA_MAX_WIRES {boot_error(c.ctx,call.token,"QISA requires 1..31 wires per allocation within the task limit");return;}
     qc_declare(c,node,kind,c.qubits,width);
     let mut i:u32=0;
     while i<width && !c.ctx.failed {

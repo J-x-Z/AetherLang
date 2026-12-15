@@ -7,7 +7,7 @@ use quantum_tableau::*;
 use quantum_sparse::*;
 use quantum_mps::*;
 use quantum_density::*;
-use qisa::{qmask,QA_LIFETIME,QA_DIRTY,QA_OPERAND};
+use qisa::{qmask,QISA_MAX_WIRES,QA_LIFETIME,QA_DIRTY,QA_OPERAND};
 extern "C" {
     fn calloc(n:u64,bytes:u64)->*void;
     fn free(p:*void);
@@ -21,14 +21,14 @@ pub const VQ_NUMERIC:i32=19;
 pub struct QAccount { pool:*QuantumPool, peak:u64 }
 pub struct QWire { block:*QuantumLease, axis:u32, generation:u32 }
 pub struct QBank {
-    account:*QAccount, owner:u64, epoch:u64, slots:[QWire;24],
+    account:*QAccount, owner:u64, epoch:u64, slots:[QWire;31],
     limit:u32, live:u32, ready:u32, zero:u32, tableau:*QTableau, sparse:*QSparse,
     chain:*QMps, density:*QDensity
 }
 pub struct QHandle { owner:u64, epoch:u64, slot:u32, generation:u32 }
 
 pub fn qbank_new(account:*QAccount, owner:u64, epoch:u64, limit:u32)->Result<*QBank,i32> {
-    if limit>24 || account==0 as *QAccount || account.pool==0 as *QuantumPool || owner==0 || epoch==0 {
+    if limit>QISA_MAX_WIRES || account==0 as *QAccount || account.pool==0 as *QuantumPool || owner==0 || epoch==0 {
         return Result::Err(Q_INVALID);
     }
     let bank:*QBank=calloc(1,size_of(QBank) as u64) as *QBank;
@@ -350,8 +350,8 @@ pub fn qbank_dense(bank:*QBank,caller:u64)->Result<*QuantumLease,i32> {
     if bank.sparse!=0 as *QSparse {return qs_dense(bank.sparse);}
     if bank.chain!=0 as *QMps {return qm_dense(bank.chain);}
     let out:*QuantumLease=qr_lease(bank,bank.limit)?;
-    let mut representative:[u32;24]=[0;24];
-    let mut heads:[u32;24]=[0;24];
+    let mut representative:[u32;31]=[0;31];
+    let mut heads:[u32;31]=[0;31];
     let mut count:u32=0;
     let mut q:u32=0;
     while q<bank.limit {
@@ -368,7 +368,7 @@ pub fn qbank_dense(bank:*QBank,caller:u64)->Result<*QuantumLease,i32> {
     }
     let mut basis:u32=0;
     while basis<qmask(bank.limit) {
-        let mut indices:[u32;24]=[0;24];
+        let mut indices:[u32;31]=[0;31];
         q=0;
         while q<bank.limit {
             let r:u32=representative[q];

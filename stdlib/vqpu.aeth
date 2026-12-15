@@ -1,7 +1,7 @@
 // Aether QISA reference controller. One host supervisor serializes access
 // to each task. A quantum instruction commits as a unit before preemption.
 use result::Result;
-use quantum::{QuantumPool,quantum_pool_new,quantum_pool_close,Q_INVALID,Q_ALLOC,Q_LIMIT};
+use quantum::{QuantumPool,quantum_dense_pool,quantum_pool_close,Q_INVALID,Q_ALLOC,Q_LIMIT};
 use qisa::*;
 use qregister::*;
 use quantum::{Q_H,Q_RX,Q_RY,Q_RZ,Q_UNSUPPORTED};
@@ -59,8 +59,8 @@ pub fn vq_open(bytes:*u8, length:u64, owner:u64, seed:u32, budget:u64,
     task.image=image; task.limit=max_steps;task.representation=VQ_BLOCKS;task.version=1;
     task.frame=calloc(1,size_of(VQFrame) as u64) as *VQFrame;
     if task.frame==0 as *VQFrame { vq_destroy(task);return Result::Err(Q_ALLOC); }
-    // Up to 24 blocks per live or checkpointed bank, plus staging.
-    task.account.pool=match quantum_pool_new(budget,24,50) {
+    // Up to QISA_MAX_WIRES blocks per live or checkpointed bank, plus staging.
+    task.account.pool=match quantum_dense_pool(budget,QISA_MAX_WIRES,64) {
         Result::Ok(pool)=>pool,Result::Err(e)=>{vq_destroy(task);return Result::Err(e);},
     };
     task.frame.bank=match qbank_new(&mut task.account as *QAccount,owner,1,image.header.qubits) {

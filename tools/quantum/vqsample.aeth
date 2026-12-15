@@ -86,7 +86,7 @@ fn parity(p:*VQExperiment,mode:u32,argv:**u8)->Result<*VQHistogram,i32> {
         } else if c!=43 && c!=45 && c!=46 {return Result::Err(Q_INVALID);}
         i+=1;
     }
-    let pool:*QuantumPool=quantum_engine_pool(67108864,24,4)?;
+    let pool:*QuantumPool=quantum_engine_pool(67108864,QISA_MAX_WIRES,4)?;
     let plan:*QFramePlan=match qf_compile(pool,p,flip) {
         Result::Ok(x)=>x,Result::Err(e)=>{quantum_pool_close(pool);return Result::Err(e);},
     };

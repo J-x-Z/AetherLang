@@ -83,6 +83,7 @@ def rejected_sources(qc):
     src = work / "bad.aeth"
     dst = work / "not-built.aqi"
     cases = [
+        ("let wide: QReg = qreg(31);", "1..31 wires"),
         ("let b: Qubit = a;", "cannot be copied"),
         ("let b: Qubit = take(a); x(a);", "moved"),
         ("qfree(a); let b: Qubit = take(a);", "lifetime"),
@@ -105,6 +106,11 @@ def rejected_sources(qc):
     signed.write_text("fn kernel(theta:f64) { let q:Qubit=qalloc(); init(q); ry(q,theta); ry(q,-theta); reset(q); qfree(q); }\n")
     listing = run([qc, "build", signed, work / "signed.aqi", "0.123"])
     assert "constants=1" in listing and "-k0" in listing
+    wide = work / "wide.aeth"
+    wide.write_text("fn kernel() { let q:QReg=qreg(31); init(q); h(q[30]); cx(q[30],q[0]); reset(q); qfree(q); }\n")
+    out = work / "wide.aqi"
+    assert run([qc, "build", wide, out]) == run([qc, "dump", out])
+    assert int.from_bytes(out.read_bytes()[12:16], "little") == 31
     for body, reason in cases:
         src.write_text("fn kernel() {\n let a: Qubit = qalloc(); init(a);\n " + body + "\n}\n")
         output = run([qc, "build", src, dst], status=1)
@@ -115,6 +121,10 @@ def rejected_sources(qc):
 
 
 suites = ["verify", "machine", "kernels", "compact", "density", "mps", "transform", "snapshot", "frames"]
+# The 96 MiB projection transaction belongs to the scale suite. Keep
+# default embedded/CI checks small while allowing the full toolchain matrix.
+if args.only:
+    suites.append("joint22")
 if args.only and not set(args.only) <= set(suites):
     parser.error(f"--only requires names from {suites}")
 for name in args.only or suites:

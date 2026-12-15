@@ -1,0 +1,121 @@
+// Two GHZ logical qubits, each in an independent eleven-wire block.
+// A logical CZ has a minus sign only for the joint |11> component.
+use qisa::*;
+use qregister::*;
+use quantum::*;
+use vqpu::*;
+use vq_snapshot::*;
+use result::Result;
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+const JOIN:u64=67174400;    // (2^22 + 2 * 2^11) complex128
+const SPLIT:u64=100663328;  // (2^22 + 2^21 + 2) complex128
+
+fn gate(b:*QBank,k:i32,q:u32,c:u32)->i32 {
+    qbank_apply(b,QuantumGate{kind:k,target:q,control:c,angle:0.0})
+}
+fn blocks(b:*QBank,limit:u64)->Result<i32,i32> {
+    let p:*QuantumPool=b.account.pool;
+    let mut i:u32=0;
+    while i<22 {
+        if qbank_allocate(b,i)!=0 || qbank_initialize(b,i)!=0 {return Result::Err(101);}
+        if i%11==0 {
+            if gate(b,Q_H,i,0)!=0 {return Result::Err(102);}
+        } else if gate(b,Q_CX,i,i-1)!=0 {return Result::Err(103);}
+        i+=1;
+    }
+    let first:*QuantumLease=b.slots[0].block;
+    let last:*QuantumLease=b.slots[21].block;
+    let key:QHandle=qbank_handle(b,21)?;
+    let half:u32=qmask(11)-1;
+    let all:u32=qmask(22)-1;
+    if first==last || first.state.length!=2048 || last.state.length!=2048 ||
+       qbank_members(b,0)!=half || qbank_members(b,21)!=half<<11 ||
+       qbank_transferable(b,b.owner,half)!=0 || p.live_states!=2 || p.used_bytes!=65536 {
+        return Result::Err(104);
+    }
+    let zero:u32=b.zero;
+    let status:i32=gate(b,Q_CZ,21,0);
+    if limit<JOIN {
+        if status!=Q_LIMIT || p.live_states!=2 || p.used_bytes!=65536 || b.zero!=zero ||
+           b.slots[0].block!=first || b.slots[21].block!=last || qbank_members(b,0)!=half ||
+           qbank_authorize(b,b.owner,key)!=0 || first.state.amplitudes[2047].re<0.707 ||
+           last.state.amplitudes[2047].re<0.707 {return Result::Err(105);}
+        return Result::Ok(0);
+    }
+    if status!=0 || p.peak_bytes!=JOIN || p.used_bytes!=67108864 || p.live_states!=1 ||
+       qbank_members(b,0)!=all || qbank_transferable(b,b.owner,half)!=VQ_JOINT ||
+       qbank_transferable(b,b.owner,all)!=0 || qbank_release(b,21)!=VQ_JOINT ||
+       qbank_authorize(b,b.owner,key)!=0 {return Result::Err(106);}
+    let joint:*QuantumLease=b.slots[0].block;
+    let a:*Complex64=joint.state.amplitudes;
+    if a[0].re<0.499999999999 || a[half].re<0.499999999999 ||
+       a[half<<11].re<0.499999999999 || a[all].re> -0.499999999999 {return Result::Err(107);}
+    let mut outcome:u32=7;
+    let ms:i32=qbank_measure(b,0,0.75,false,&mut outcome as *u32);
+    if limit<SPLIT {
+        if ms!=Q_LIMIT || outcome!=7 || p.used_bytes!=67108864 || p.live_states!=1 ||
+           b.slots[0].block!=joint || qbank_members(b,21)!=all || a[all].re> -0.499999999999 ||
+           qbank_authorize(b,b.owner,key)!=0 {return Result::Err(108);}
+        return Result::Ok(0);
+    }
+    if ms!=0 || outcome!=1 || p.peak_bytes!=SPLIT || p.used_bytes!=33554464 ||
+       qbank_transferable(b,b.owner,1)!=0 || qbank_transferable(b,b.owner,all-1)!=0 ||
+       qbank_members(b,21)!=all-1 || qbank_release(b,0)!=QA_DIRTY {return Result::Err(109);}
+    // After the conditional projection the second block is GHZ minus.
+    i=21;
+    while i>11 {if gate(b,Q_CX,i,i-1)!=0 {return Result::Err(110);}i-=1;}
+    if gate(b,Q_H,11,0)!=0 || qbank_expect(b,11,0)?> -0.999999999999 ||
+       qbank_expect(b,10,0)?> -0.999999999999 {return Result::Err(111);}
+    i=0;
+    while i<22 {
+        if qbank_measure(b,i,0.25,true,&mut outcome as *u32)!=0 ||
+           qbank_release(b,i)!=0 {return Result::Err(112);}
+        i+=1;
+    }
+    if p.used_bytes!=0 || p.live_states!=0 || b.live!=0 ||
+       qbank_authorize(b,b.owner,key)!=VQ_STALE {return Result::Err(113);}
+    Result::Ok(0)
+}
+fn trial(limit:u64)->Result<i32,i32> {
+    let p:*QuantumPool=quantum_dense_pool(limit,22,32)?;
+    let mut account:QAccount=QAccount{pool:p,peak:0};
+    let b:*QBank=qbank_new(&mut account as *QAccount,1,1,22)?;
+    let result:Result<i32,i32>=blocks(b,limit);
+    qbank_destroy(b);
+    if p.live_states!=0 || p.used_bytes!=0 {return Result::Err(114);}
+    quantum_pool_close(p);
+    return result;
+}
+fn bounds()->Result<i32,i32> {
+    // The 31-wire logical limit does not imply a 32 GiB allocation.
+    let c:*Circuit=quantum_new(31)?;
+    quantum_gate(c,Q_H,30,0,0.0);quantum_gate(c,Q_CX,0,30,0.0);
+    let im:*QImage=qisa_circuit(c)?;
+    let t:*VQTask=vq_start(im,9,11,4096,512)?;
+    if vq_run(t,256)!=VQ_YIELDED || qbank_members(t.frame.bank,0)!=(qmask(30)|1) {
+        return Result::Err(115);
+    }
+    match vqs_save(t,9) {Result::Ok(v)=>{quantum_storage_free(v);return Result::Err(116);},
+        Result::Err(e)=>{if e!=VQ_SNAPSHOT {return Result::Err(e);}},}
+    if vq_run(t,256)!=VQ_COMPLETE || t.account.pool.used_bytes!=0 {return Result::Err(117);}
+    vq_destroy(t);qisa_free(im);quantum_free(c);
+    let pool:*QuantumPool=quantum_dense_pool(4096,31,1)?;
+    if quantum_state_bytes(28)?!=4294967296 || quantum_state_bytes(31)?!=34359738368 {return Result::Err(118);}
+    match quantum_pool_state(pool,31) {
+        Result::Ok(v)=>{quantum_lease_free(v);return Result::Err(119);},
+        Result::Err(e)=>{if e!=Q_LIMIT || pool.peak_bytes!=0 {return Result::Err(120);}},
+    }
+    quantum_pool_close(pool);
+    Result::Ok(0)
+}
+fn main()->i32 {
+    let budgets:[u64;3]=[JOIN-1,SPLIT-1,SPLIT];
+    let mut i:u32=0;
+    while i<3 {
+        match trial(budgets[i]){Result::Err(e)=>{printf("budget=%llu rc=%d\n",budgets[i],e);return e;},Result::Ok(v)=>{},}
+        i+=1;
+    }
+    match bounds(){Result::Err(e)=>{return e;},Result::Ok(v)=>{},}
+    printf("11+11 CZ join_peak=%llu split_peak=%llu rollback=2 remaining=0 logical=31\n",JOIN,SPLIT);
+    return 0;
+}

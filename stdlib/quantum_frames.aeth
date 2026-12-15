@@ -123,7 +123,7 @@ pub fn qf_counts(p:*QFramePlan,seed:u32,shots:u32)->Result<*VQHistogram,i32> {
 // Trace the effect of each candidate X fault backwards through the suffix.
 // x[q] and z[q] are the output masks toggled by X_q and Z_q at this cut.
 fn qf_propagate(p:*QFramePlan,image:*QImage,stop:u32,x:*u32,flip:f64)->i32 {
-    let mut z:[u32;24]=[0;24];
+    let mut z:[u32;31]=[0;31];
     let mut i:u32=stop;
     while i>0 {
         i-=1;
@@ -171,7 +171,7 @@ fn qf_lower(p:*VQExperiment,t:*QTableau,flip:f64)->Result<*QFramePlan,i32> {
     let stop:u32=i;
     if i>=p.fuel {return Result::Err(VQ_FUEL);}
     if (seen&p.mask)!=p.mask {return Result::Err(QA_UNDEFINED);}
-    let mut x:[u32;24]=[0;24];let mut bits:u32=0;
+    let mut x:[u32;31]=[0;31];let mut bits:u32=0;
     i=0;
     while i<32 {
         if (p.mask&qmask(i))!=0 {x[source[i]]=x[source[i]] | qmask(bits);bits+=1;}

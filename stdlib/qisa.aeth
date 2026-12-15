@@ -10,6 +10,9 @@ extern "C" {
 
 pub const QISA_VERSION:u32 = 1;
 pub const QISA_MAGIC:u32 = 0x31495141;
+// One bit per wire. Keep the high bit available for a one-past mask.
+// The image describes logical wires. Each executor budgets its own storage.
+pub const QISA_MAX_WIRES:u32=31;
 pub const QISA_MAX_WORDS:u32 = 65536;
 // Rotation operand c is a constant index. Its high bit requests negation,
 // so occurrences of theta and -theta refer to the same differentiable slot.
@@ -55,7 +58,7 @@ pub fn qmask(bit:u32)->u32 { (1 as u32) << bit }
 fn qa_layout(qubits:u32, bits:u32, count:u32, constants:u32)->u32 {
     let one:u32 = 1;
     if *((&one as *u32) as *u8) != 1 || size_of(QHeader)!=32 || size_of(QWord)!=16 || size_of(QSource)!=8 { return 0; }
-    if qubits>24 || bits>32 || count==0 || count>QISA_MAX_WORDS || constants>QISA_MAX_WORDS { return 0; }
+    if qubits>QISA_MAX_WIRES || bits>32 || count==0 || count>QISA_MAX_WORDS || constants>QISA_MAX_WORDS { return 0; }
     return 32 + count*24 + constants*8;
 }
 
@@ -272,7 +275,7 @@ pub fn qisa_gate(image:*QImage, w:QWord)->QuantumGate {
 // Lower a bound Circuit or template. At YIELD all logical wires are live.
 // Continuing performs terminal readout in wire order and explicit cleanup.
 pub fn qisa_circuit(circuit:*Circuit)->Result<*QImage,i32> {
-    if !quantum_validate(circuit) || circuit.qubits>24 { return Result::Err(QA_OPERAND); }
+    if !quantum_validate(circuit) || circuit.qubits>QISA_MAX_WIRES { return Result::Err(QA_OPERAND); }
     let n:u32=circuit.qubits;
     if circuit.gates.len>((QISA_MAX_WORDS-5*n-2) as u64) { return Result::Err(Q_LIMIT); }
     let count:u32=circuit.gates.len as u32;
