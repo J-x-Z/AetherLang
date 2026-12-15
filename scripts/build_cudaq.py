@@ -48,7 +48,7 @@ def main():
     parser.add_argument("--source", type=Path)
     parser.add_argument("--include", action="append", type=Path, default=[])
     parser.add_argument("--runtime-path", action="append", type=Path, default=[])
-    parser.add_argument("--backend", choices=["qpp", "custatevec-fp64"], default="qpp")
+    parser.add_argument("--backend", choices=["qpp", "custatevec-fp64", "stim", "custabilizer"], default="qpp")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--cxx", default=os.environ.get("CXX", "clang++"))
     a = parser.parse_args()
@@ -62,6 +62,14 @@ def main():
     mac = platform.system() == "Darwin"
     cmd = [a.cxx, "-std=c++20", "-O2", "-fPIC", "-dynamiclib" if mac else "-shared",
            str(root / "runtime/cudaq/bridge.cpp")]
+    kinds = {"qpp": "AQ_QPP", "custatevec-fp64": "AQ_CUSTATEVEC",
+             "stim": "AQ_STIM", "custabilizer": "AQ_CUSTABILIZER"}
+    cmd += ["-DAQ_TARGET=" + kinds[a.backend], '-DAQ_NAME="' + a.backend + '"',
+            '-DAQ_SDK="' + (version or "unknown") + '"']
+    if a.backend in ("stim", "custabilizer"):
+        if not any(any((p / "lib").glob(f"libnvqir-{a.backend}.*")) for p in prefixes):
+            parser.error(f"NVQIR target {a.backend} is unavailable in this SDK")
+        cmd += ["-DAQ_SAMPLER"]
     include = [p / "include" for p in prefixes] + a.include
     if a.source:
         include += [a.source / "runtime", a.source / "runtime/include", a.source / "cudaq/include"]
@@ -74,6 +82,12 @@ def main():
         cmd += ["-Wl,-rpath," + str(path.resolve())]
     cmd += ["-lcudaq-builder", "-lcudaq", "-lcudaq-common", "-lcudaq-platform-default",
             "-lcudaq-em-default", "-lnvqir", "-lnvqir-" + a.backend]
+    if a.backend in ("stim", "custabilizer"):
+        # sample() instantiates the launching and logging templates in the
+        # adapter. 0.17 moved parts of these APIs into new shared libraries.
+        for name in ["cudaq-mlir-runtime", "cudaq-logger", "cudaq-operator"]:
+            if any(any(path.glob("lib" + name + ".*")) for path in libraries):
+                cmd.append("-l" + name)
     if mac:
         cmd += ["-Wl,-install_name," + str(out)]
     cmd += ["-o", str(out)]

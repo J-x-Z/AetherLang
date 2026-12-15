@@ -1,0 +1,225 @@
+// Optional POSIX host client. Each exchange starts a fresh broker for a
+// caller-named, trusted plugin. No vendor installation is referenced at link
+// time. A query is explicit; the native policy does not start any process.
+use result::Result;
+use option::Option;
+use vec::{Vec,vec_new,vec_reserve,vec_free};
+use quantum::*;
+use process::{Command,Child,ExitStatus,command_new,process_spawn,child_wait_for,child_cancel,child_wait};
+
+extern "C" {
+    fn tmpfile()->*void;
+    fn fileno(file:*void)->i32;
+    fn fclose(file:*void)->i32;
+    fn fwrite(ptr:*void,size:u64,count:u64,file:*void)->u64;
+    fn fread(ptr:*void,size:u64,count:u64,file:*void)->u64;
+    fn fseek(file:*void,offset:i64,origin:i32)->i32;
+    fn fgetc(file:*void)->i32;
+    fn ferror(file:*void)->i32;
+    fn sqrt(x:f64)->f64;
+}
+pub const AQ_NATIVE:u32=0;
+pub const AQ_AUTO:u32=1;
+pub const AQ_REQUIRE:u32=2;
+pub const AQ_COMPARE:u32=3;
+pub const AQ_QPP:u32=1;
+pub const AQ_CUSTATEVEC:u32=2;
+pub const AQ_STIM:u32=3;
+pub const AQ_CUSTABILIZER:u32=4;
+pub const AQ_MISSING:i32=40;
+pub const AQ_ABI:i32=41;
+pub const AQ_UNAVAILABLE:i32=42;
+pub const AQ_PROTOCOL:i32=43;
+pub const AQ_INVALID_RESULT:i32=44;
+pub const AQ_TRANSPORT:i32=45;
+pub const AQ_TIMEOUT:i32=46;
+pub const AQ_MISMATCH:i32=47;
+pub const AQ_FP64_STATE:u32=1;
+pub const AQ_QUAKE:u32=2;
+pub const AQ_TEMPLATE:u32=4;
+pub const AQ_SHOTS:u32=8;
+pub const AQ_FLIP_X:u32=16;
+pub const AQ_GPU_TARGET:u32=32;
+pub const AQ_LEGACY:u32=64;
+const AQ_MAGIC:u32=0x31505141;
+
+pub struct AqProvider { broker:*u8, plugin:*u8, target:u32, timeout_ms:u32, serial:u64 }
+pub struct AqInfo {
+    version:u32, bytes:u32, target:u32, features:u32, gates:u32, max_qubits:u32,
+    max_shots:u32, reserved:u32, sdk:[u8;32], name:[u8;32]
+}
+pub struct AqReply {
+    magic:u32,version:u32,bytes:u32,status:i32,executed:u32,placement:u32,
+    entries:u64,request:u64,info:AqInfo,diagnostic:[u8;256]
+}
+pub struct AqReport { reply:AqReply, fallback:i32, compared:bool, difference:f64 }
+struct AqMessage {
+    magic:u32,version:u32,bytes:u32,op:u32,qubits:u32,shots:u32,target:u32,reserved:u32,
+    count:u64,flip_x:f64,capacity:u64,request:u64
+}
+struct AqGate { kind:i32,target:u32,control:u32,padding:u32,angle:f64 }
+
+pub fn aq_provider(broker:*u8,plugin:*u8,target:u32)->AqProvider {
+    AqProvider {broker:broker,plugin:plugin,target:target,timeout_ms:60000,serial:0}
+}
+pub fn aq_report()->AqReport {
+    let info:AqInfo=AqInfo{version:0,bytes:0,target:0,features:0,gates:0,max_qubits:0,
+                           max_shots:0,reserved:0,sdk:[0;32],name:[0;32]};
+    let r:AqReply=AqReply{magic:0,version:0,bytes:0,status:0,executed:0,placement:0,
+                           entries:0,request:0,info:info,diagnostic:[0;256]};
+    AqReport{reply:r,fallback:0,compared:false,difference:0.0}
+}
+fn aq_send(p:*AqProvider,input:*void,output:*void)->i32 {
+    let argv:[*u8;3]=[p.broker,p.plugin,0 as *u8];
+    let mut command:Command=command_new(&argv[0] as **u8);
+    command.stdin_fd=fileno(input); command.stdout_fd=fileno(output);
+    if command.stdin_fd<0 || command.stdout_fd<0 {return AQ_TRANSPORT;}
+    let mut child:Child=match process_spawn(&mut command as *Command) {
+        Result::Ok(v)=>v,Result::Err(e)=>{return AQ_TRANSPORT;},
+    };
+    let mut status:i32=AQ_TRANSPORT;
+    match child_wait_for(&mut child as *Child,p.timeout_ms) {
+        Result::Ok(value)=>match value {
+            Option::Some(exit)=>{if exit.exited && exit.code==0 {return 0;}return AQ_TRANSPORT;},
+            Option::None=>{status=AQ_TIMEOUT;},
+        },
+        Result::Err(e)=>{},
+    }
+    child_cancel(&mut child as *Child);
+    child_wait(&mut child as *Child);
+    return status;
+}
+fn aq_transfer(p:*AqProvider,c:*Circuit,request:*AqMessage,reply:*AqReply,
+               payload:*void,input:*void,output:*void)->i32 {
+    if fwrite(request as *void,64,1,input)!=1 {return AQ_TRANSPORT;}
+    let mut i:u64=0;
+    while i<request.count {
+        let g:QuantumGate=c.gates.data[i];
+        let gate:AqGate=AqGate{kind:g.kind,target:g.target,control:g.control,padding:0,angle:g.angle};
+        if fwrite((&gate as *AqGate) as *void,24,1,input)!=1 {return AQ_TRANSPORT;}
+        i+=1;
+    }
+    if fseek(input,0,0)!=0 {return AQ_TRANSPORT;}
+    let status:i32=aq_send(p,input,output);
+    if status!=0 {return status;}
+    if fseek(output,0,0)!=0 || fread(reply as *void,392,1,output)!=1 {return AQ_PROTOCOL;}
+    reply.diagnostic[255]=0; reply.info.name[31]=0; reply.info.sdk[31]=0;
+    if reply.magic!=AQ_MAGIC || reply.bytes!=392 || reply.version!=1 ||
+       reply.request!=request.request || reply.executed>1 {return AQ_PROTOCOL;}
+    if reply.status!=0 {
+        if reply.entries!=0 || fgetc(output)!= -1 || ferror(output)!=0 {return AQ_PROTOCOL;}
+        return reply.status;
+    }
+    if reply.info.version!=1 || reply.info.bytes!=96 || reply.entries!=request.capacity ||
+       (request.target!=0 && request.target!=reply.info.target) {return AQ_PROTOCOL;}
+    if request.op!=0 {
+        if reply.executed!=1 || payload==0 as *void {return AQ_PROTOCOL;}
+        let stride:u64=if request.op==1 {16} else {8};
+        if fread(payload,stride,request.capacity,output)!=request.capacity {return AQ_PROTOCOL;}
+    }
+    if fgetc(output)!= -1 || ferror(output)!=0 {return AQ_PROTOCOL;}
+    return 0;
+}
+fn aq_exchange(p:*AqProvider,c:*Circuit,op:u32,shots:u32,noise:f64,payload:*void,r:*AqReport)->i32 {
+    if p==0 as *AqProvider || p.broker==0 as *u8 || p.plugin==0 as *u8 || p.broker[0]!=47 ||
+       p.plugin[0]!=47 || p.target>4 || p.timeout_ms==0 || p.timeout_ms==4294967295 ||
+       p.serial==18446744073709551615 {return Q_INVALID;}
+    if size_of(AqMessage)!=64 || size_of(AqInfo)!=96 || size_of(AqReply)!=392 || size_of(AqGate)!=24 {return AQ_ABI;}
+    p.serial+=1;
+    let mut request:AqMessage=AqMessage{magic:AQ_MAGIC,version:1,bytes:64,op:op,qubits:0,shots:shots,
+        target:p.target,reserved:0,count:0,flip_x:noise,capacity:0,request:p.serial};
+    if op!=0 {
+        request.qubits=c.qubits; request.count=c.gates.len;
+        request.capacity=(1 as u64)<<(c.qubits as u64);
+    }
+    // Bounded binary messages, no shell and no pipe deadlock with a large
+    // state. Both anonymous streams close even on protocol failure or timeout.
+    let input:*void=tmpfile();
+    if input==0 as *void {return AQ_TRANSPORT;}
+    let output:*void=tmpfile();
+    if output==0 as *void {fclose(input);return AQ_TRANSPORT;}
+    let status:i32=aq_transfer(p,c,&mut request as *AqMessage,&mut r.reply as *AqReply,payload,input,output);
+    let a:i32=fclose(input);let b:i32=fclose(output);
+    if a!=0 || b!=0 {return AQ_TRANSPORT;}
+    return status;
+}
+
+pub fn aq_probe(p:*AqProvider,r:*AqReport)->i32 {
+    if r==0 as *AqReport {return Q_INVALID;}
+    *r=aq_report();
+    return aq_exchange(p,0 as *Circuit,0,0,0.0,0 as *void,r);
+}
+
+// Align a single global phase using the complex inner product. Never permute
+// wires or align phases of individual basis coefficients independently.
+pub fn aq_difference(a:*QuantumState,b:*QuantumState)->f64 {
+    if a==0 as *QuantumState || b==0 as *QuantumState || a.length!=b.length || a.qubits!=b.qubits ||
+       a.amplitudes==0 as *Complex64 || b.amplitudes==0 as *Complex64 {return 2.0;}
+    let mut re:f64=0.0;let mut im:f64=0.0;let mut i:u64=0;
+    while i<a.length {
+        let x:Complex64=a.amplitudes[i];let y:Complex64=b.amplitudes[i];
+        re+=x.re*y.re+x.im*y.im;im+=x.re*y.im-x.im*y.re;i+=1;
+    }
+    let length:f64=sqrt(re*re+im*im);
+    if !(length>0.0 && length<1.000000001) {return 2.0;}
+    re=re/length;im=im/length;
+    let mut largest:f64=0.0;i=0;
+    while i<a.length {
+        let x:Complex64=a.amplitudes[i];let y:Complex64=b.amplitudes[i];
+        let dr:f64=x.re*re-x.im*im-y.re;
+        let di:f64=x.re*im+x.im*re-y.im;
+        let d:f64=dr*dr+di*di;
+        if d>largest {largest=d;}
+        i+=1;
+    }
+    return sqrt(largest);
+}
+
+pub fn aq_state(p:*AqProvider,policy:u32,c:*Circuit,limit:u32,r:*AqReport)->Result<*QuantumState,i32> {
+    if r==0 as *AqReport {return Result::Err(Q_INVALID);}
+    *r=aq_report();
+    if policy>AQ_COMPARE || !quantum_validate(c) {return Result::Err(Q_INVALID);}
+    if policy==AQ_NATIVE {return quantum_simulate(c,limit);}
+    if c.gates.len>65536 {return Result::Err(Q_LIMIT);}
+    let remote:*QuantumState=quantum_state_new(c.qubits,limit)?;
+    let status:i32=aq_exchange(p,c,1,0,0.0,remote.amplitudes as *void,r);
+    if status!=0 {
+        quantum_state_free(remote);
+        if policy==AQ_AUTO && p!=0 as *AqProvider && p.target==0 && r.reply.executed==0 &&
+           (status==AQ_MISSING || status==AQ_ABI || status==AQ_UNAVAILABLE) {
+            r.fallback=status;return quantum_simulate(c,limit);
+        }
+        return Result::Err(status);
+    }
+    if policy==AQ_COMPARE {
+        let local:*QuantumState=match quantum_simulate(c,limit) {
+            Result::Ok(v)=>v,Result::Err(e)=>{quantum_state_free(remote);return Result::Err(e);},
+        };
+        r.difference=aq_difference(local,remote);r.compared=true;quantum_state_free(local);
+        if !(r.difference<=0.000000001) {quantum_state_free(remote);return Result::Err(AQ_MISMATCH);}
+    }
+    Result::Ok(remote)
+}
+
+// cudaq.clifford.v1: exact requested local target, no state-vector fallback.
+// The caller owns the returned histogram and releases it with vec_free.
+pub fn aq_clifford(p:*AqProvider,c:*Circuit,shots:u32,flip_x:f64,limit:u32,r:*AqReport)->Result<Vec<u64>,i32> {
+    if r==0 as *AqReport {return Result::Err(Q_INVALID);}
+    *r=aq_report();
+    if p==0 as *AqProvider || (p.target!=AQ_STIM && p.target!=AQ_CUSTABILIZER) ||
+       shots<2 || shots>1048576 || !(flip_x>=0.0 && flip_x<=1.0) ||
+       !quantum_validate(c) {return Result::Err(Q_INVALID);}
+    if c.qubits>20 || c.qubits>limit || c.gates.len>65536 {return Result::Err(Q_LIMIT);}
+    let mut i:u64=0;
+    while i<c.gates.len {
+        if quantum_rotation(c.gates.data[i].kind) {return Result::Err(AQ_UNAVAILABLE);}
+        i+=1;
+    }
+    let n:u64=(1 as u64)<<(c.qubits as u64);
+    let mut bins:Vec<u64>=vec_new();
+    if !vec_reserve(&mut bins as *Vec<u64>,n) {return Result::Err(Q_ALLOC);}
+    let status:i32=aq_exchange(p,c,2,shots,flip_x,bins.data as *void,r);
+    if status!=0 {vec_free(&mut bins as *Vec<u64>);return Result::Err(status);}
+    bins.len=n;
+    Result::Ok(bins)
+}

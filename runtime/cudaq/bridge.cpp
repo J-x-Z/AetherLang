@@ -1,7 +1,22 @@
 // CUDA-Q SDK adapter only: Aether owns circuits, validation, optimizers and
 // the reference simulator. No C++ container or exception crosses this ABI.
 #include "cudaq/builder/kernel_builder.h"
+#include "provider.h"
+#ifdef AQ_SAMPLER
+#include "cudaq/algorithms/sample.h"
+#include "nvqir/CircuitSimulator.h"
+extern "C" nvqir::CircuitSimulator *getCircuitSimulator();
+#else
 #include "cudaq/algorithms/get_state.h"
+#endif
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#ifndef AQ_TARGET
+#define AQ_TARGET AQ_QPP
+#define AQ_NAME "qpp"
+#define AQ_SDK "unknown"
+#endif
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -10,14 +25,12 @@
 #include <exception>
 #include <mutex>
 #include <vector>
-struct AetherQuantumGate { std::int32_t kind; std::uint32_t target, control; double angle; };
 struct AetherTemplateGate { AetherQuantumGate gate; std::int64_t slot; };
 static_assert(sizeof(AetherTemplateGate)==32 && offsetof(AetherTemplateGate,slot)==24);
 static const AetherQuantumGate &gate_of(const AetherQuantumGate &g) { return g; }
 static const AetherQuantumGate &gate_of(const AetherTemplateGate &g) { return g.gate; }
 static std::int64_t slot_of(const AetherQuantumGate &) { return -1; }
 static std::int64_t slot_of(const AetherTemplateGate &g) { return g.slot; }
-struct AetherComplex64 { double re, im; };
 static_assert(sizeof(AetherQuantumGate)==24 && offsetof(AetherQuantumGate,angle)==16);
 static_assert(sizeof(AetherComplex64)==16);
 static std::mutex sdk_mutex;
@@ -72,11 +85,94 @@ static int with_kernel(std::uint32_t qubits, const Record *gates,
         case 10:kernel.swap(q[g.control],target);break;
       }
     }
+#ifdef AQ_SAMPLER
+    kernel.mz(q);
+#endif
     return consume(kernel);
   } catch(const std::exception &e) {return failure(100,e.what(),error,error_capacity);}
   catch(...) {return failure(100,"unknown CUDA-Q exception",error,error_capacity);}
 }
 
+extern "C" std::int32_t aether_cudaq_query_v1(std::uint32_t bytes,
+    AetherCudaqInfo *out, char *error, std::uint64_t capacity) noexcept {
+  static_assert(sizeof(AetherCudaqInfo) == 96);
+  if (error && capacity) error[0] = 0;
+  if (!out || bytes != sizeof(*out))
+    return failure(AQ_ABI, "invalid capability record size", error, capacity);
+  *out = {};
+  out->version = 1;
+  out->bytes = sizeof(*out);
+  out->target = AQ_TARGET;
+  std::snprintf(out->sdk, sizeof(out->sdk), "%s", AQ_SDK);
+  std::snprintf(out->name, sizeof(out->name), "%s", AQ_NAME);
+#ifdef AQ_SAMPLER
+  try {
+    std::lock_guard<std::mutex> lock(sdk_mutex);
+    const auto *sim = getCircuitSimulator();
+    if (!sim || sim->name() != AQ_NAME)
+      return failure(AQ_UNAVAILABLE, "loaded simulator does not match requested target", error, capacity);
+  } catch (...) {
+    return failure(AQ_UNAVAILABLE, "cannot initialize requested simulator", error, capacity);
+  }
+  out->features = AQ_SHOTS | AQ_FLIP_X;
+  out->gates = 0x71e; // bits 1..4 and 8..10, no continuous rotations
+  out->max_qubits = 20; // dense uint64 histogram, not a state vector
+  out->max_shots = AQ_MAX_SHOTS;
+#else
+  out->features = AQ_FP64_STATE | AQ_QUAKE | AQ_TEMPLATE;
+  out->gates = 0x7fe;
+  out->max_qubits = 24;
+#endif
+  if (AQ_TARGET == AQ_CUSTABILIZER || AQ_TARGET == AQ_CUSTATEVEC)
+    out->features |= AQ_GPU_TARGET;
+  return 0;
+}
+
+#ifdef AQ_SAMPLER
+// cudaq.clifford.v1. Terminal readout only. A batch of one can take the
+// upstream CPU fallback even on the GPU target, so it is never admitted.
+extern "C" std::int32_t aether_cudaq_clifford_v1(std::uint32_t qubits,
+    const AetherQuantumGate *gates, std::uint64_t count, std::uint32_t shots,
+    double flip_x, std::uint64_t *bins, std::uint64_t capacity,
+    char *error, std::uint64_t error_capacity) noexcept {
+  if (error && error_capacity) error[0] = 0;
+  if (!qubits || qubits > 20 || !bins || capacity != (std::uint64_t{1} << qubits) ||
+      count > AQ_MAX_GATES || (count && !gates) || shots < 2 || shots > AQ_MAX_SHOTS ||
+      !(flip_x >= 0 && flip_x <= 1))
+    return failure(1, "invalid Clifford histogram request", error, error_capacity);
+  for (std::uint64_t i = 0; i < count; ++i)
+    if (gates[i].kind >= 5 && gates[i].kind <= 7)
+      return failure(AQ_UNAVAILABLE, "Clifford sampling does not accept rotation gates", error, error_capacity);
+  AetherCudaqInfo info;
+  if (auto rc = aether_cudaq_query_v1(sizeof(info), &info, error, error_capacity))
+    return rc;
+  return with_kernel(qubits, gates, count, 0, error, error_capacity, [&](auto &kernel) {
+    cudaq::sample_options options;
+    options.shots = shots;
+    if (flip_x > 0)
+      options.noise.add_all_qubit_channel("x", cudaq::bit_flip_channel(flip_x));
+    const auto counts = cudaq::sample(options, kernel);
+    std::vector<std::uint64_t> scratch(capacity);
+    std::uint64_t total = 0;
+    for (const auto &[key, n] : counts) {
+      if (key.size() != qubits || n > shots - total)
+        return failure(AQ_INVALID_RESULT, "invalid SDK histogram shape", error, error_capacity);
+      std::uint64_t index = 0;
+      for (std::uint32_t i = 0; i < qubits; ++i) {
+        if (key[i] != '0' && key[i] != '1')
+          return failure(AQ_INVALID_RESULT, "nonbinary SDK outcome", error, error_capacity);
+        index |= std::uint64_t(key[i] == '1') << i; // SDK leftmost bit is logical q0
+      }
+      scratch[index] += n;
+      total += n;
+    }
+    if (total != shots)
+      return failure(AQ_INVALID_RESULT, "incomplete SDK histogram", error, error_capacity);
+    std::copy(scratch.begin(), scratch.end(), bins);
+    return 0;
+  });
+}
+#else
 extern "C" std::int32_t aether_cudaq_state(std::uint32_t qubits,
     const AetherQuantumGate *gates,std::uint64_t count,AetherComplex64 *output,
     std::uint64_t capacity,char *error,std::uint64_t error_capacity,std::int32_t *on_gpu) noexcept {
@@ -145,3 +241,4 @@ extern "C" std::int32_t aether_cudaq_template_quake(std::uint32_t qubits,
 }
 
 extern "C" void aether_cudaq_quake_free(char *text) noexcept { std::free(text); }
+#endif

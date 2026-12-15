@@ -1,0 +1,53 @@
+// Explicit vendor extension. No implicit fallback to QPP or native execution.
+use quantum::*;
+use quantum_provider::*;
+use vec::{Vec,vec_free};
+use result::Result;
+extern "C" {fn printf(fmt:*u8,...)->i32;fn strcmp(a:*u8,b:*u8)->i32;}
+
+fn experiment(p:*AqProvider,r:*AqReport,c:*Circuit)->Result<i32,i32> {
+    quantum_gate(c,Q_H,0,0,0.0);
+    quantum_gate(c,Q_CX,2,0,0.0);
+    quantum_gate(c,Q_CZ,2,0,0.0);
+    quantum_gate(c,Q_X,1,0,0.0);
+    let mut pass:u32=0;
+    while pass<3 {
+        let mut flip:f64=pass as f64;
+        if pass==2 {flip=0.25;}
+        let mut bins:Vec<u64>=aq_clifford(p,c,4096,flip,3,r)?;
+        // H-CX-CZ entangles wires 0 and 2. Noise after X on wire 1
+        // changes only the middle bit. Histogram bit q is physical wire q.
+        let same:u64=bins.data[0]+bins.data[5];
+        let opposite:u64=bins.data[2]+bins.data[7];
+        let ones:u64=bins.data[5]+bins.data[7];
+        printf("cudaq.clifford.v1 sdk=%s target=%s flip_x=%.2f shots=%llu q1_zero=%llu q0_one=%llu\n",
+            &r.reply.info.sdk[0] as *u8,&r.reply.info.name[0] as *u8,flip,same+opposite,same,ones);
+        vec_free(&mut bins as *Vec<u64>);
+        if r.reply.executed!=1 || same+opposite!=4096 || ones<1850 || ones>2246 {return Result::Err(51);}
+        if (pass==0 && same!=0) || (pass==1 && same!=4096) ||
+           (pass==2 && (same<850 || same>1198)) {return Result::Err(52);}
+        pass+=1;
+    }
+    // An unsupported gate must fail before a child starts.
+    quantum_gate(c,Q_RY,0,0,0.125);
+    let serial:u64=p.serial;
+    let code:i32=match aq_clifford(p,c,128,0.0,3,r) {
+        Result::Ok(v)=>{let mut bins:Vec<u64>=v;vec_free(&mut bins as *Vec<u64>);0},
+        Result::Err(e)=>e,
+    };
+    if code!=AQ_UNAVAILABLE || p.serial!=serial {return Result::Err(53);}
+    Result::Ok(0)
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=4 {printf("usage: clifford /absolute/broker /absolute/plugin stim|custabilizer\n");return 2;}
+    let mut target:u32=AQ_STIM;
+    if strcmp(argv[3],"custabilizer")==0 {target=AQ_CUSTABILIZER;}
+    else if strcmp(argv[3],"stim")!=0 {return 2;}
+    let mut p:AqProvider=aq_provider(argv[1],argv[2],target);
+    let mut r:AqReport=aq_report();
+    let circuit:*Circuit=match quantum_new(3){Result::Ok(v)=>v,Result::Err(e)=>{return e;}};
+    let status:i32=match experiment(&mut p as *AqProvider,&mut r as *AqReport,circuit) {
+        Result::Ok(v)=>v,Result::Err(e)=>{printf("status=%d %s\n",e,&r.reply.diagnostic[0] as *u8);e},
+    };
+    quantum_free(circuit);return status;
+}

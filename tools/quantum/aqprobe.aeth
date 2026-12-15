@@ -1,0 +1,16 @@
+use quantum_provider::*;
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=3 {printf("usage: aqprobe /absolute/broker /absolute/plugin\n");return 2;}
+    let mut p:AqProvider=aq_provider(argv[1],argv[2],0);
+    let mut r:AqReport=aq_report();
+    let status:i32=aq_probe(&mut p as *AqProvider,&mut r as *AqReport);
+    if status!=0 {printf("status=%d %s\n",status,&r.reply.diagnostic[0] as *u8);return 1;}
+    let i:AqInfo=r.reply.info;
+    printf("abi=%u sdk=%s target=%s id=%u loaded=1 executed=%u gates=0x%x max_qubits=%u max_shots=%u\n",
+       i.version,&i.sdk[0] as *u8,&i.name[0] as *u8,i.target,r.reply.executed,i.gates,i.max_qubits,i.max_shots);
+    printf("fp64_state=%u quake=%u template=%u sample=%u flip_x=%u gpu_target=%u legacy=%u mid_measure=0 feedback=0 import=0\n",
+        i.features & 1,(i.features>>1) & 1,(i.features>>2) & 1,(i.features>>3) & 1,
+        (i.features>>4) & 1,(i.features>>5) & 1,(i.features>>6) & 1);
+    return 0;
+}

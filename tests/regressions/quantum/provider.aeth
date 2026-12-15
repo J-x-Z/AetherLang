@@ -1,0 +1,39 @@
+use result::Result;
+use quantum::*;
+use quantum_provider::*;
+use vec::{Vec,vec_free};
+extern "C" {fn printf(fmt:*u8,...)->i32;fn strcmp(a:*u8,b:*u8)->i32;}
+
+fn execute(p:*AqProvider,policy:u32,r:*AqReport,c:*Circuit)->Result<i32,i32> {
+    let state:*QuantumState=aq_state(p,policy,c,4,r)?;
+    let z:f64=quantum_expect(state,0,0)?;
+    quantum_state_free(state);
+    if z> -0.999999 {return Result::Err(71);}
+    if policy==AQ_COMPARE && (!r.compared || r.difference>0.000000001) {return Result::Err(72);}
+    printf("result target=%u executed=%u placement=%u fallback=%d compared=%d difference=%g z=%g\n",
+        r.reply.info.target,r.reply.executed,r.reply.placement,r.fallback,r.compared as i32,r.difference,z);
+    Result::Ok(0)
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=4 {return 2;}
+    let mut p:AqProvider=aq_provider(argv[1],argv[2],0);
+    let mut r:AqReport=aq_report();
+    let mut policy:u32=AQ_COMPARE;
+    if strcmp(argv[3],"auto")==0 {policy=AQ_AUTO;}
+    if strcmp(argv[3],"native")==0 {policy=AQ_NATIVE;}
+    if strcmp(argv[3],"require")==0 {policy=AQ_REQUIRE;}
+    if strcmp(argv[3],"gpu")==0 {policy=AQ_AUTO;p.target=AQ_CUSTATEVEC;}
+    if strcmp(argv[3],"timeout")==0 {policy=AQ_AUTO;p.timeout_ms=25;}
+    let c:*Circuit=match quantum_new(3){Result::Ok(v)=>v,Result::Err(e)=>{return e;}};
+    quantum_gate(c,Q_X,0,0,0.0);
+    quantum_gate(c,Q_H,2,0,0.0);
+    quantum_gate(c,Q_CX,1,2,0.0);
+    quantum_gate(c,Q_RZ,2,0,0.71);
+    quantum_gate(c,Q_RY,1,0,-0.308);
+    quantum_gate(c,Q_SWAP,2,1,0.0);
+    let status:i32=match execute(&mut p as *AqProvider,policy,&mut r as *AqReport,c) {
+        Result::Ok(v)=>v,Result::Err(e)=>{printf("status=%d executed=%u fallback=%d %s\n",e,r.reply.executed,r.fallback,&r.reply.diagnostic[0] as *u8);e},
+    };
+    if policy==AQ_NATIVE && p.serial!=0 {return 73;}
+    quantum_free(c);return status;
+}

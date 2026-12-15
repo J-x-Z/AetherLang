@@ -338,3 +338,55 @@ the fp64 bridge use `quantum_marginal`. Two Bell states can have identical
 one-qubit marginals and disjoint two-qubit distributions. The reference tests
 exercise that distinction and the 16-qubit workload checks the specified bit
 order against analytical probabilities.
+
+## Isolated CUDA-Q providers
+
+The existing v1 state and Quake entry points keep their signatures and ownership
+rules. The POSIX broker loads exactly one explicitly named library per process.
+An absent optional query symbol keeps legacy FP64 execution available, with
+unknown SDK version and target. A query describes the adapter contract. It does
+not certify hardware placement. Only a completed state request supplies the
+SDK's CPU or GPU placement flag. The broker is process isolation for incompatible
+SDKs, not a sandbox for untrusted native plugins.
+
+Build with an existing C++ SDK or extracted split 0.17 wheels. In a Python
+installation, pass the directory containing the frontend lib directory and
+cudaq_core/cudaq/core. For separate prefixes use --core. A 0.16 wheel needs
+matching source headers as described above. Build each SDK in a different
+output directory. No global Python environment change is required.
+
+~~~sh
+sh scripts/build_qhost.sh "$out"
+python3 scripts/build_cudaq.py --sdk "$sdk" --backend qpp --output "$out/state.dylib"
+python3 scripts/build_cudaq.py --sdk "$sdk" --backend stim --output "$out/stim.dylib"
+"$out/aqprobe" "$out/aq-broker" "$out/stim.dylib"
+aethc build examples/quantum/clifford_sampling.aeth --sysroot . --backend llvm -O2 -o "$out/shots"
+"$out/shots" "$out/aq-broker" "$out/stim.dylib" stim
+python3 tests/cudaq_provider.py --compiler "$(command -v aethc)" --work-dir "$out/check" \
+    --bridge "$out/state.dylib" --stim "$out/stim.dylib"
+~~~
+
+Use absolute paths. On Linux use .so filenames. For a local NVIDIA installation
+with the CUDA-Q 0.17 cuStabilizer target, build with --backend custabilizer and
+pass custabilizer to the sample, then --custabilizer /absolute/plugin.so to the
+test suite. No remote or billable target is selected. [NVIDIA's simulator
+documentation](https://nvidia.github.io/cuda-quantum/latest/using/backends/sims/noisy.html)
+describes the different paths for batched and single-shot execution.
+
+The quantum_provider module offers aq_probe, aq_state and aq_clifford. The
+state policies are AQ_NATIVE (no broker), AQ_AUTO (FP64, unspecified target,
+pre-execution unavailability only), AQ_REQUIRE and AQ_COMPARE (native reference
+with one global phase correction, maximum complex residual 1e-9). Placement,
+execution, discrepancy and fallback status are in AqReport. Never retry a
+timed-out or already executed request. Every operation owns its result. Use
+quantum_state_free or vec_free as appropriate. Each call incurs process startup,
+SDK initialization, JIT work and host readback. Bound inputs to 65,536 gates and
+the chosen state limit. External workspace is outside the native pool.
+
+The optional cudaq.clifford.v1 extension accepts H, X, Y, Z, CX, CZ and SWAP
+with terminal readout, 2 to 1,048,576 shots and an optional independent bit-flip
+channel after each uncontrolled X. Dense histogram bit q represents logical
+wire q, up to 20 wires. The extension refuses rotations, feedback, single-shot
+dispatch and target substitution. These are classical counts, with no claim of
+a recoverable quantum state. The legacy direct-link state backend remains
+appropriate for repeated calls to one known SDK.
