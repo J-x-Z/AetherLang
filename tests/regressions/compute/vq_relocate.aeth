@@ -1,0 +1,138 @@
+// Two controllers with unrelated handles, contexts and queues. Move the
+// entire workload twice, including a checkpoint and one accepted message.
+use result::Result;
+use compute::*;
+use device::*;
+use quantum::*;
+use qisa::*;
+use qregister::*;
+use vqpu::*;
+use vq_device::*;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn strcmp(a:*u8,b:*u8)->i32;
+}
+fn program(n:u32)->Result<*QImage,i32> {
+    let im:*QImage=qisa_new(n,3,4*n+10,0)?;
+    let mut k:u32=0;
+    while k<n {
+        im.code[2*k]=qword(QA_ALLOC,k,0,0);
+        im.code[2*k+1]=qword(QA_INIT,k,0,0);
+        im.code[2*n+9+2*k]=qword(QA_RESET,k,0,0);
+        im.code[2*n+10+2*k]=qword(QA_FREE,k,0,0);
+        k+=1;
+    }
+    let p:u32=2*n;
+    im.code[p]=qword(1,0,0,0);
+    im.code[p+1]=qword(8,n-1,0,0);
+    im.code[p+2]=qword(QA_YIELD,0,0,0);
+    im.code[p+3]=qword(QA_MZ,0,0,0);
+    im.code[p+4]=qword(QA_WAIT,7,1,0);
+    im.code[p+5]=qword(QA_BRANCH,1,0,p+7);
+    im.code[p+6]=qword(2,n-1,0,0);
+    im.code[p+7]=qword(QA_YIELD,0,0,0);
+    im.code[p+8]=qword(QA_MZ,n-1,2,0);
+    im.code[4*n+9]=qword(QA_END,0,0,0);
+    Result::Ok(im)
+}
+fn fail(v:*VQD,who:u64,to:*DeviceSession,cap:u64)->i32 {
+    return match vqd_relocate(v,who,to,cap){Result::Ok(_)=>0,Result::Err(e)=>e,};
+}
+fn rollback(v:*VQD,to:*DeviceSession)->Result<i32,i32> {
+    let source:*DeviceSession=v.session;
+    let first:u64=to.queue.used;
+    if fail(v,222,to,4096)!=VQ_OWNER || fail(v,17,to,4095)!=Q_INVALID ||
+       fail(v,17,source,4096)!=Q_INVALID {return Result::Err(40);}
+    // Fill twelve slots, leaving only four out of five bindings available.
+    let key:DeviceKey=device_alloc(to,DEV_U32,1)?;
+    let mut reserved:[DeviceKey;12]=[key;12];
+    let mut i:u32=1;
+    while i<12 {reserved[i]=device_alloc(to,DEV_U32,1)?;i+=1;}
+    let old:u64=to.queue.used;
+    if fail(v,17,to,4096)!=COMPUTE_BUDGET || v.session!=source ||
+       to.queue.used!=old || to.queue.peak<=old {return Result::Err(41);}
+    i=0;while i<12 {if device_free(to,reserved[i])!=0 {return Result::Err(42);}i+=1;}
+    if to.queue.used!=first {return Result::Err(43);}
+    Result::Ok(0)
+}
+fn experiment(a:*DeviceSession,b:*DeviceSession,n:u32)->Result<i32,i32> {
+    let base:u64=a.queue.used;let other:u64=b.queue.used;
+    let im:*QImage=program(n)?;
+    let seeds:[u32;2]=[31,73];
+    let v:*VQD=vqd_open(a,17,im,&seeds[0] as *u32,2,128,1024)?;
+    qisa_free(im);
+    let old:DeviceKey=v.keys[2];
+    let mut raw:u32=0;
+    if vqd_inject(v,0,&mut raw as *u32,1)!=0 {return Result::Err(44);}
+    raw=4294967295;
+    if vqd_inject(v,1,&mut raw as *u32,1)!=0 || vqd_run(v,1)!=0 ||
+       vqd_checkpoint(v,0)!=0 || vqd_checkpoint(v,1)!=0 {return Result::Err(45);}
+    if n==2 {rollback(v,b)?;}
+    let c:*Circuit=quantum_new(n)?;quantum_gate(c,Q_X,n-1,0,0.0);
+    if vqd_append(v,0,c)!=0 || vqd_append(v,1,c)!=0 {return Result::Err(46);}
+    quantum_free(c);
+    let window:u64=if n==2 {4096} else {1048576};
+    let bytes:u64=vqd_relocate(v,17,b,window)?;
+    if v.session!=b || a.queue.used!=base || device_read(a,old,0,1,(&mut raw as *u32) as *void)!=DEV_STALE ||
+       vqd_restore(v,0)!=0 || vqd_restore(v,1)!=0 || vqd_run(v,1)!=0 {return Result::Err(47);}
+    let t0:VQDEvent=vqd_ticket(v,0)?;let t1:VQDEvent=vqd_ticket(v,1)?;
+    if t0.epoch!=2 || t1.epoch!=2 || t0.serial!=1 || t1.channel!=7 ||
+       vqd_reply(v,17,t0,1)!=0 {return Result::Err(48);}
+    let returned:u64=vqd_relocate(v,17,a,window)?;
+    if returned!=bytes || v.session!=a || b.queue.used!=other ||
+       vqd_reply(v,17,t1,1)!=VQ_STALE {return Result::Err(49);}
+    let fresh:VQDEvent=vqd_ticket(v,1)?;
+    if vqd_reply(v,17,fresh,1)!=0 || vqd_reply(v,17,fresh,1)!=VQ_EVENT ||
+       vqd_run(v,1)!=0 {return Result::Err(50);}
+    let mut row:[u32;23]=[0;23];let state:*VQDStatus=(&mut row[0] as *u32) as *VQDStatus;
+    let mut g:u32=0;
+    while g<2 {
+        if vqd_report(v,g,state)!=0 || state.state!=101 || state.seed!=seeds[g] ||
+           state.bits!=g+2 || state.fault!=0 || state.epoch!=2 || state.fence!=2 || state.draws!=1 ||
+           state.spent!=state.steps+1 || state.steps!=2*n+8 || state.events!=state.steps {return Result::Err(51);}
+        let mut history:[u32;252]=[0;252];
+        if vqd_trace(v,g,(&mut history[0] as *u32) as *VQTrace,63)!=0 ||
+           history[(2*n+3)*4+2]!=g || history[(2*n+4)*4+1]!=QA_WAIT {return Result::Err(52);}
+        g+=1;
+    }
+    if vqd_run(v,1)!=0 {return Result::Err(53);}
+    g=0;while g<2 {
+        if vqd_report(v,g,state)!=0 || state.state!=103 || state.bits!=6-3*g || state.live!=0 ||
+           state.draws!=n+2 || state.spent!=4*n+11 || state.fault!=0 {return Result::Err(54);}
+        g+=1;
+    }
+    vqd_free(v);
+    if a.queue.used!=base || b.queue.used!=other || a.lost || b.lost {return Result::Err(55);}
+    printf("relocate q=%u groups=2 bytes=%llu staging=%llu bits=6,3 checkpoint=ok pending=ok remaining=0\n",n,bytes,window);
+    Result::Ok(0)
+}
+fn open_session(id:u64,argv:**u8)->Result<*DeviceSession,i32> {
+    let mut bytes:Vec<u8>=read_path_bytes(argv[1],16777296)?;
+    let kind:i32=if strcmp(argv[2],"metal")==0 {COMPUTE_METAL} else {COMPUTE_VULKAN};
+    let r:Result<*DeviceSession,i32>=device_open(id,kind,argv[0],201326592,bytes.data,bytes.len);
+    vec_free(&mut bytes as *Vec<u8>);
+    return r;
+}
+fn execute(a:*DeviceSession,b:*DeviceSession,n:u32)->Result<i32,i32> {
+    experiment(a,b,2)?;
+    experiment(a,b,n)?;
+    printf("relocate from=%d via=%d rollback=ok peak=%llu,%llu\n",a.queue.backend,b.queue.backend,a.queue.peak,b.queue.peak);
+    Result::Ok(0)
+}
+fn run(argv:**u8,n:u32)->Result<i32,i32> {
+    let a:*DeviceSession=open_session(111,argv+1)?;
+    let b:*DeviceSession=match open_session(112,argv+4) {
+        Result::Ok(x)=>x,Result::Err(e)=>{device_close(a);return Result::Err(e);},
+    };
+    let result:Result<i32,i32>=execute(a,b,n);
+    device_close(b);device_close(a);
+    return result;
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    let mut n:u32=17;
+    if argc==8 && strcmp(argv[7],"22")==0 {n=22;}
+    else if argc!=7 {return 2;}
+    return match run(argv,n){Result::Ok(v)=>v,Result::Err(e)=>{printf("relocate failure=%d\n",e);e}};
+}

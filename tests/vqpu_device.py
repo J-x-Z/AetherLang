@@ -43,16 +43,31 @@ def reference(path, source):
     print("CPU feedback trajectories=2 corrected=0")
 
 
+def transfer_preflight(required_mib):
+    from quantum_scale import MIB, allowance, headroom
+    required = required_mib * MIB
+    total, available = headroom()
+    if allowance(total, available, required) < required:
+        raise RuntimeError(f"transfer preflight failed: need {required}, available {available}")
+    print("transfer preflight", dict(required=required, available=available))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     options(p)
     p.add_argument("--qisac", type=Path)
+    p.add_argument("--bin-dir", type=Path, help="exercise packaged tools and controllers")
+    p.add_argument("--peer", choices=["metal", "vulkan"], help="also move live batches between sessions")
     p.add_argument("--bench", action="store_true")
     p.add_argument("--transfer-qubits", type=int, choices=[17, 22], default=17)
     a = p.parse_args()
     if a.bench and not a.device:
         p.error("--bench requires --device")
+    if (a.peer or a.transfer_qubits == 22) and not a.device:
+        p.error("device transfer testing requires --device")
     t = Tools(a)
+    if a.bin_dir:
+        a.qisac = a.bin_dir / "qisac"
     qc = a.qisac.resolve() if a.qisac else t.out / "qisac"
     if not a.qisac:
         t.build("src_aether/core/qisac.aeth", qc, a.backends[0], link=False)
@@ -60,13 +75,21 @@ def main():
     for name, params in [("feedback", []), ("teleport", ["1.57", "0.42"]), ("bell_service", [])]:
         images.append(t.out / f"{name}.aqi")
         t.run([qc, "build", f"examples/vqpu/{name}.aeth", images[-1], *params])
-    source = "runtime/device/vqpu.aeth"
+    source = t.sysroot / "runtime/device/vqpu.aeth"
     cpu, info = t.kernel(source, "cpu")
     assert info["layout"] == 140307
     t.run([sys.executable, "-B", __file__, "--cpu-check", cpu, images[0]], needle="corrected=0")
-    if a.device or a.spirv:
+    if a.device and a.bin_dir:
+        image = t.quantum_kernel("vqpu")
+    elif a.device or a.spirv:
         image, info = t.kernel(source, a.device or "vulkan")
         assert info["layout"] == 140307
+    if a.peer:
+        peer_args = argparse.Namespace(**vars(a))
+        peer_args.device, peer_args.provider = a.peer, None
+        peer_args.work_dir, peer_args.devicec = t.out / "peer", t.devicec
+        peer = Tools(peer_args)
+        peer_image = peer.quantum_kernel("vqpu")
     for backend in a.backends:
         app = t.out / f"resident-{backend}"
         t.build("tests/regressions/compute/vqpu_resident.aeth", app, backend)
@@ -83,18 +106,26 @@ def main():
         if a.device:
             cmd = [move, t.provider, image, a.device]
             if a.transfer_qubits == 22:
-                from quantum_scale import MIB, allowance, headroom
                 # Two CPU pools of 256 MiB, 64 MiB queue, 256 MiB for
                 # the runtime, driver allocations and host temporaries.
-                required = (2 * 256 + 64 + 256) * MIB
-                total, available = headroom()
-                if allowance(total, available, required) < required:
-                    raise RuntimeError(f"transfer preflight failed: need {required}, available {available}")
-                print("transfer preflight", dict(required=required, available=available))
+                transfer_preflight(2 * 256 + 64 + 256)
                 cmd.append("22")
             output = t.run(cmd, needle="transfer remaining=0")
             assert "logical=31 widest=3 components=2 state_bytes=96" in output
             assert f"grid={a.transfer_qubits} gates=65 amplitudes={1 << a.transfer_qubits}" in output
+            print(backend, output)
+        if a.peer:
+            relocate = t.out / f"relocate-{backend}"
+            t.build("tests/regressions/compute/vq_relocate.aeth", relocate, backend)
+            args = [relocate, t.provider, image, a.device, peer.provider, peer_image, a.peer]
+            if a.transfer_qubits == 22:
+                # Both 192 MiB queues can be live at once, plus staging,
+                # providers and the host runtime.
+                transfer_preflight(2 * 192 + 256 + 1)
+                args.append("22")
+            output = t.run(args, needle="rollback=ok")
+            assert f"relocate q={a.transfer_qubits} groups=2" in output, output
+            assert output.count("checkpoint=ok pending=ok remaining=0") == 2, output
             print(backend, output)
 
     if a.bench:
