@@ -41,16 +41,16 @@ def add_runner(directory):
 
 def features(directory, lines, report, files):
     from quantum_observe import verify as verify_observe
-    from quantum_sample import uniform
+    from quantum_sample import branching_expected, uniform
 
     backend, caps = report["backend"], report["caps"]
     needed = {"two_spin.aqi", "two_spin.json", "bell_service.aqi", "four_banks.aqi",
-              "joint-22.aqi", "noisy_clifford.aqi"}
+              "joint-22.aqi", "noisy_clifford.aqi", "conditional.aqi"}
     needed.update(f"{n}-{backend}" for n in ("observe", "vqobserve", "vqsample", "transfer", "watch"))
-    needed.update(f"runtime/device/{n}-vulkan.adk" for n in ("vqpu", "pauli", "sample", "parity", "born"))
+    needed.update(f"runtime/device/{n}-vulkan.adk" for n in ("vqpu", "pauli", "sample", "parity", "born", "branch"))
     needed.add("runtime/device/vulkan.so")
     assert needed <= files, needed - files
-    names = ("energy", "wide", "bell", "four_ref", "four", "joint", "noisy", "transfer", "watch")
+    names = ("energy", "wide", "bell", "branch", "four_ref", "four", "joint", "noisy", "transfer", "watch")
     rows = {}
     marker = next(lines)
     for name in names:
@@ -78,7 +78,7 @@ def features(directory, lines, report, files):
     for name, mode, shots, size in [
         ("bell", "vulkan", 4096, 4), ("four_ref", "blocks", 1021, 256),
         ("four", "vulkan-shared", 1021, 256), ("joint", "vulkan-shared", 1 << 20, 4),
-        ("noisy", "vulkan-parity", 257, 8),
+        ("branch", "vulkan-branch", 33, 16), ("noisy", "vulkan-parity", 257, 8),
     ]:
         r = rows[name]
         assert r["backend"] == mode and r["device"] == ("CPU" if name == "four_ref" else caps["name"])
@@ -89,6 +89,9 @@ def features(directory, lines, report, files):
     for name, shots in (("bell", 4096), ("joint", 1 << 20)):
         ones = sum(uniform(731+i, 0) >= .5 for i in range(shots))
         assert rows[name]["counts"] == [shots-ones, 0, 0, ones]
+    branch = rows["branch"]
+    assert branch["counts"] == branching_expected(33, 0xfffffff0)
+    assert (branch["forks"], branch["components"], branch["downloaded"]) == (5, 3, 84)
     assert rows["four"]["counts"] == rows["four_ref"]["counts"]
     assert (rows["four"]["widest"], rows["four"]["components"]) == (8, 4)
     assert (rows["joint"]["widest"], rows["joint"]["components"]) == (22, 1)

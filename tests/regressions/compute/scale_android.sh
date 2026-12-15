@@ -74,6 +74,7 @@ if [ "$group" = features ]; then
     feature energy "./vqobserve-$backend" vulkan two_spin.aqi two_spin.json
     feature wide "./observe-$backend" "$vk" "$grid" vulkan "$PWD/runtime/device/pauli-vulkan.adk" wide
     feature bell "$shots" --json vulkan bell_service.aqi 4096 731 6 7 1
+    feature branch "$shots" --json vulkan-branch conditional.aqi 33 4294967280 2147483655
     feature four_ref "$shots" --json blocks four_banks.aqi 1021 4294967280 255
     feature four "$shots" --json vulkan-shared four_banks.aqi 1021 4294967280 255
     feature joint "$shots" --json vulkan-shared joint-22.aqi 1048576 731 2147483649

@@ -117,6 +117,10 @@ def main():
             ref = json.loads(run("vqsample", "--json", "blocks", *banks))
             assert len(ref["counts"]) == 256 and sum(ref["counts"]) == 1021 and ref["retained"] == 0
             if vendor:
+                cond = (root / "conditional.aqi", 33, 4294967280, 2147483655)
+                branch = json.loads(run("vqsample", "--json", "vulkan-branch", *cond))
+                assert branch["counts"] == [5, 0, 0, 3, 3, 0, 0, 5, 7, 3, 0, 0, 3, 4, 0, 0]
+                assert (branch["forks"], branch["components"], branch["retained"]) == (5, 3, 0)
                 shared = json.loads(run("vqsample", "--json", "vulkan-shared", *banks))
                 assert shared["counts"] == ref["counts"] and shared["device"] == name
                 assert (shared["widest"], shared["components"], shared["retained"]) == (8, 4, 0)

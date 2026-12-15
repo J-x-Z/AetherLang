@@ -47,6 +47,71 @@ def uniform(seed, draw):
     return (((w ^ (w >> 16)) >> 9) + 0.5) / 8388608
 
 
+def branching_image(path):
+    # Q0 controls whether a hidden measurement of Q1 breaks the Bell pair.
+    # Q3 must stay independent and keep the per-shot draw offset.
+    words = [(op, q, 0, 0) for q in range(4) for op in (11, 12)]
+    words += [(1, 0, 0, 0), (1, 1, 0, 0), (8, 2, 1, 0), (1, 3, 0, 0), (13, 0, 31, 0),
+              (14, 31, 0, 15), (16, 1, 0, 0), (13, 2, 0, 0), (13, 1, 1, 0), (13, 3, 2, 0)]
+    words += [(op, q, 0, 0) for q in range(4) for op in (16, 17)] + [(20, 0, 0, 0)]
+    return qisa_fixture(path, words, 4, 32)
+
+
+def branching_expected(shots, seed):
+    counts = [0] * 16
+    for i in range(shots):
+        first = int(uniform(seed + i, 0) >= .5)
+        bell = int(uniform(seed + i, 1) >= .5)
+        independent = int(uniform(seed + i, 3 + first) >= .5)
+        counts[8 * first + 4 * independent + (1 if first else 3) * bell] += 1
+    return counts
+
+
+def branch_test(t, jxz, assets, mode, images):
+    bell, feedback, teleport, four, wide = images
+    fork = branching_image(t.out / "conditional.aqi")
+    seed, mask = 0xfffffff0, 0x80000007
+    shots = 33
+    analytic = branching_expected(shots, seed)
+    assert analytic == [5, 0, 0, 3, 3, 0, 0, 5, 7, 3, 0, 0, 3, 4, 0, 0]
+    for image, n, bits, replies in (
+        (fork, shots, mask, ()), (fork, 1, mask, ()), (fork, 8193, mask, ()),
+        (feedback, 257, 3, ()), (teleport, 199, 3, ()),
+        (bell, 4096, 6, (7, 1)), (four, 1021, 255, ()), (wide, 67, 3, ()),
+        (joint_image(t.out / "ten.aqi", 10), 257, 0x80000001, ()),
+    ):
+        reference = json.loads(jxz("sample", "--json", "blocks", image, n, seed, bits, *replies))
+        row = json.loads(jxz("sample", "--json", mode, image, n, seed, bits, *assets, *replies))
+        assert row["backend"] == mode and row["device"] != "CPU" and row["retained"] == 0
+        assert row["counts"] == reference["counts"] and sum(row["counts"]) == n, row
+        assert row["submits"] == row["batches"] == 1
+        assert row["downloaded"] == 4 * (5 + len(row["counts"]))
+        if image == fork:
+            assert row["counts"] == branching_expected(n, seed)
+            if n == shots:
+                assert (row["widest"], row["components"], row["forks"]) == (2, 3, 5)
+                assert row["state_bytes"] < 8 * 16 * n
+            elif n == 1:
+                assert row["forks"] == 0
+        if image == wide:
+            assert row["widest"] == 2 and row["components"] == 21
+    # No CPU fallback for a loop or an oversized component. A WAIT is
+    # checked on the GPU even when other branches complete successfully.
+    for image, bits, extra, error in (
+        (retry_image(t.out / "retry-branch.aqi"), 1, (7, 1), 25),
+        (joint_image(t.out / "eleven.aqi", 11), 1, (), 25),
+        (bell, 6, (8, 1), 22), (bell, 6, (), 22), (bell, 6, (7, 1, 7, 1), 22),
+    ):
+        out = jxz("sample", mode, image, 5, seed, bits, *assets, *extra, status=1)
+        assert f"status={error}\n" in out and "retained=0" in out, out
+        if error == 25:
+            assert "submits=0 " in out
+    # Force recycling of worker slots and a final short cohort.
+    row = json.loads(jxz("sample", "--json", "--budget-mib", 1, mode, fork, 65537, seed, mask, *assets))
+    assert row["batches"] > 1 and row["counts"] == branching_expected(65537, seed)
+    print("PASS", mode, "projection, transcript, slot recycling, rejection", row["forks"])
+
+
 def born_reference(lib):
     # Traverse synthetic, nonuniform complex leaves. A direct enumeration
     # of conditional subspaces supplies the independent expected counts.
@@ -190,6 +255,7 @@ def main():
         vq = t.quantum_kernel("vqpu")
         reduce = t.quantum_kernel("sample")
         born = t.quantum_kernel("born")
+        branch = t.quantum_kernel("branch")
 
     for backend in args.backends[:1] if args.bin_dir else args.backends:
         tools = args.bin_dir or (t.out / ("tools " + backend))
@@ -293,6 +359,8 @@ def main():
         endpoints = collect("blocks", tiny, 1009, 731, 0x80000001)
         assert set(endpoints) == {0, 3}
         if args.device:
+            branch_test(t, jxz, [] if args.bin_dir else [t.provider, branch], args.device + "-branch",
+                        (bell, feedback, teleport, four, wide))
             shared = args.device + "-shared"
             assets = [] if args.bin_dir else [t.provider, vq, born]
 

@@ -11,6 +11,7 @@ use qisa::*;
 use vq_sample::*;
 use vq_device::*;
 use vq_shared::*;
+use vq_branch::*;
 use quantum_frames::*;
 use quantum_frames_device::*;
 use compute::*;
@@ -40,6 +41,8 @@ fn engine(name:*u8)->Result<u32,i32> {
     if strcmp(name,"density")==0 {return Result::Ok(VQ_DENSITY);}
     if strcmp(name,"metal")==0 {return Result::Ok(VQ_METAL);}
     if strcmp(name,"vulkan")==0 {return Result::Ok(VQ_VULKAN);}
+    if strcmp(name,"metal-branch")==0 {return Result::Ok(VQ_BRANCH_METAL);}
+    if strcmp(name,"vulkan-branch")==0 {return Result::Ok(VQ_BRANCH_VULKAN);}
     if strcmp(name,"metal-shared")==0 {return Result::Ok(VQ_SHARED_METAL);}
     if strcmp(name,"vulkan-shared")==0 {return Result::Ok(VQ_SHARED_VULKAN);}
     if strcmp(name,"parity")==0 {return Result::Ok(VQ_PARITY);}
@@ -79,6 +82,18 @@ fn sample_gpu(p:*VQExperiment,backend:i32,paths:VQAssets,group:*u8,budget:u64,
 }
 fn sample_device(p:*VQExperiment,mode:u32,reply_start:i32,argv:**u8,budget:u64,
                  stats:*VQSampleReport)->Result<*VQHistogram,i32> {
+    if mode==VQ_BRANCH_METAL || mode==VQ_BRANCH_VULKAN {
+        let kind:i32=if mode==VQ_BRANCH_METAL {COMPUTE_METAL} else {COMPUTE_VULKAN};
+        let assets:VQAssets=if reply_start==6 {vq_assets(kind,VQA_BRANCH)?}
+            else {VQAssets{provider:argv[6],program:argv[7],aux:0 as *u8}};
+        let opened:Result<*DeviceSession,i32>=open_session(kind,assets.provider,assets.program,budget);
+        if reply_start==6 {vq_assets_free(assets);}
+        let s:*DeviceSession=match opened {Result::Ok(v)=>v,Result::Err(e)=>{return Result::Err(e);},};
+        let before:u64=s.queue.used;
+        let hist:Result<*VQHistogram,i32>=vqd_sample_branches(s,p);
+        finish(s,before,stats);
+        return hist;
+    }
     let backend:i32=if mode==VQ_METAL || mode==VQ_SHARED_METAL {COMPUTE_METAL} else {COMPUTE_VULKAN};
     let terminal:bool=mode==VQ_SHARED_METAL || mode==VQ_SHARED_VULKAN;
     if reply_start==10 || reply_start==9 {
@@ -139,7 +154,11 @@ fn run(argc:i32,argv:**u8,budget:u64,json:bool)->Result<i32,i32> {
     let mask:u32=number(argv[5])?;
     let mut at:i32=6;
     let parity_mode:bool=mode>=VQ_PARITY && mode<=VQ_PARITY_VULKAN;
-    if mode==VQ_SHARED_METAL || mode==VQ_SHARED_VULKAN {
+    if mode==VQ_BRANCH_METAL || mode==VQ_BRANCH_VULKAN {
+        if argc>6 {
+            match number(argv[6]) {Result::Ok(_)=>{},Result::Err(_)=>{at=8;},}
+        }
+    } else if mode==VQ_SHARED_METAL || mode==VQ_SHARED_VULKAN {
         if argc!=6 && argc!=9 {return Result::Err(Q_INVALID);}
         at=argc;
     } else if parity_mode {
@@ -220,6 +239,7 @@ fn usage()->i32 {
     printf("vqsample metal|vulkan image.aqi shots seed bit-mask provider vqpu.adk sample.adk batch|auto [channel bit ...]\n");
     printf("vqsample parity image.aqi shots seed bit-mask flip-x-probability\n");
     printf("vqsample metal-parity|vulkan-parity image.aqi shots seed bit-mask flip-x-probability [provider parity.adk]\n");
+    printf("vqsample metal-branch|vulkan-branch image.aqi shots seed bit-mask [provider branch.adk] [channel bit ...]\n");
     printf("vqsample metal-shared|vulkan-shared image.aqi shots seed bit-mask [provider vqpu.adk born.adk]\n");
     return 2;
 }

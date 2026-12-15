@@ -1,0 +1,213 @@
+// Partition trajectory cohorts by the connected components of a verified
+// forward QISA program. Each class owns one dense vector per component.
+// A conditional gate or a projection splits only the affected class.
+use result::Result;
+use quantum::*;
+use qisa::*;
+use compute::*;
+use device::*;
+use vqpu::{VQ_FUEL,VQ_EVENT};
+use vq_sample::*;
+use vq_device::vqd_batch_quota;
+extern "C" {
+    fn calloc(n:u64,size:u64)->*void;
+    fn free(p:*void);
+}
+pub const VQ_BRANCH_METAL:u32=13;
+pub const VQ_BRANCH_VULKAN:u32=14;
+struct BranchPlan {
+    sets:[u32;31],slots:[u32;31],masks:[u32;31],offset:[u32;31],
+    plan:*u32,matrix:*f32,sizes:[u32;6],keys:[DeviceKey;6],bound:u32,workers:u32
+}
+fn vb_pop(x:u32)->u32 {
+    let mut n:u32=0;let mut rest:u32=x;
+    while rest!=0 {rest=rest&(rest-1);n+=1;}
+    return n;
+}
+fn vb_first(mask:u32)->u32 {
+    let mut i:u32=0;
+    while (mask&qmask(i))==0 {i+=1;}
+    return i;
+}
+fn vb_active(op:u32)->bool {op<=10 || op==QA_MZ || op==QA_RESET}
+fn vb_program(a:*BranchPlan,p:*VQExperiment,h:*VQHistogram)->i32 {
+    let im:*QImage=p.image;let n:u32=im.header.qubits;let count:u32=im.header.count;
+    if n==0 || count>1024 {return Q_UNSUPPORTED;}
+    let mut i:u32=0;
+    while i<n {a.sets[i]=qmask(i);i+=1;}
+    i=0;
+    while i<count {
+        let w:QWord=im.code[i];
+        if (w.op==QA_BRANCH && w.c<=i) || (w.op==QA_JUMP && w.a<=i) {return Q_UNSUPPORTED;}
+        if w.op>=8 && w.op<=10 {qisa_join(&a.sets[0] as *u32,n,w.a,w.b);}
+        i+=1;
+    }
+    a.sizes[0]=144+12*count;a.sizes[1]=8*count;a.sizes[4]=h.length+5;
+    a.plan=calloc(a.sizes[0] as u64,4) as *u32;
+    a.matrix=calloc(a.sizes[1] as u64,4) as *f32;
+    if a.plan==0 as *u32 || a.matrix==0 as *f32 {return Q_ALLOC;}
+    let plan:*u32=a.plan;
+    plan[0]=p.shots;plan[1]=p.seed;plan[2]=p.mask;plan[3]=count;plan[4]=p.count;plan[7]=p.fuel;
+    i=0;while i<p.count {
+        plan[16+2*i]=p.inputs[i].channel;plan[17+2*i]=p.inputs[i].value;i+=1;
+    }
+    // A word can be bypassed only by a forward edge crossing its PC.
+    // Budget two outcomes for MZ/RESET and one extra class for a bypass.
+    // The independent cohort-size bound always holds, including at joins.
+    // Each class initially factors into definite Z eigenstates. A direct
+    // repeat projection of a known axis cannot split that class again.
+    let mut definite:u32=qmask(n)-1;
+    let mut target:u32=0;
+    let cap:u32=if p.shots<32 {p.shots} else {32};
+    i=0;
+    while i<count {
+        let w:QWord=im.code[i];let k:u32=144+12*i;
+        plan[k]=w.op;plan[k+1]=w.a;plan[k+2]=w.b;plan[k+3]=w.c;
+        if w.op==QA_BRANCH && target<w.c {target=w.c;}
+        if w.op==QA_JUMP && target<w.a {target=w.a;}
+        if vb_active(w.op) {
+            let mask:u32=a.sets[w.a];let root:u32=vb_first(mask);let width:u32=vb_pop(mask);
+            if width>10 {return Q_UNSUPPORTED;}
+            if h.widest<width {h.widest=width;}
+            if a.slots[root]==0 {
+                plan[k+10]=1;h.components+=1;a.slots[root]=1;
+            }
+            plan[k+6]=qmask(width);plan[k+7]=qmask(vb_pop(mask&(qmask(w.a)-1)));
+            if w.op>=8 && w.op<=10 {plan[k+8]=qmask(vb_pop(mask&(qmask(w.b)-1)));}
+            plan[k+9]=a.slots[root];
+            let mut split:u32=1;
+            let axis:u32=qmask(w.a);
+            if w.op==QA_MZ || w.op==QA_RESET {
+                if (definite&axis)==0 {split=2;}
+                if i>=target {definite=definite|axis;}
+            } else if w.op==(Q_H as u32) || w.op==(Q_RX as u32) || w.op==(Q_RY as u32) {
+                definite=definite& ~axis;
+            } else if w.op==(Q_CX as u32) {
+                if (definite&qmask(w.b))==0 {definite=definite& ~axis;}
+            } else if w.op==(Q_SWAP as u32) {
+                let affected:u32=axis|qmask(w.b);
+                if (definite&affected)!=affected {definite=definite& ~affected;}
+            }
+            if i<target {split+=1;}
+            a.slots[root]*=split;
+            if a.slots[root]>cap {a.slots[root]=cap;}
+            if w.op<=10 {
+                let m:[Complex64;4]=quantum_gate_matrix(qisa_gate(im,w));
+                let mut j:u32=0;
+                while j<4 {
+                    a.matrix[8*i+2*j]=m[j].re as f32;a.matrix[8*i+2*j+1]=m[j].im as f32;
+                    j+=1;
+                }
+            }
+        }
+        i+=1;
+    }
+    if h.components==0 {return Q_UNSUPPORTED;}
+    plan[5]=192;
+    i=0;
+    while i<n {
+        if a.slots[i]!=0 {
+            a.masks[i]=plan[5];a.offset[i]=plan[6];
+            plan[5]+=1+a.slots[i];
+            plan[6]+=2*qmask(vb_pop(a.sets[i]))*a.slots[i];
+        }
+        i+=1;
+    }
+    i=0;
+    while i<count {
+        let w:QWord=im.code[i];let k:u32=144+12*i;
+        if vb_active(w.op) {
+            let root:u32=vb_first(a.sets[w.a]);
+            plan[k+4]=a.masks[root];plan[k+5]=a.offset[root];plan[k+11]=a.slots[root];
+        }
+        i+=1;
+    }
+    return 0;
+}
+fn vb_fit(a:*BranchPlan,s:*DeviceSession,h:*VQHistogram)->i32 {
+    if s.queue.used>s.queue.limit {return COMPUTE_BUDGET;}
+    let caps:ComputeDeviceCaps=compute_device_caps(s.queue);
+    let quota:u64=vqd_batch_quota(h.length,s.queue.limit-s.queue.used,caps);
+    let fixed:u64=4*((a.sizes[0]+a.sizes[1]) as u64);
+    if fixed>=quota {return COMPUTE_BUDGET;}
+    let stride:u64=4*((a.plan[5]+a.plan[6]+1) as u64);
+    let mut workers:u64=((a.plan[0]+31)/32) as u64;
+    let mut space:u64=(quota-fixed)/stride;
+    if caps.max_buffer_bytes!=0 {
+        let largest:u32=if a.plan[5]>a.plan[6] {a.plan[5]} else {a.plan[6]};
+        let limit:u64=caps.max_buffer_bytes/(4*(largest as u64));
+        if limit<space {space=limit;}
+    }
+    if space<workers {workers=space;}
+    if workers==0 {return COMPUTE_BUDGET;}
+    // The plan caps each factor at 10 wires, and each cohort at 32
+    // shots. Bound all word offsets separately before narrowing.
+    if workers*(a.plan[6] as u64)>4294967295 {return COMPUTE_BOUNDS;}
+    a.workers=workers as u32;
+    a.sizes[2]=a.workers*a.plan[5];a.sizes[3]=a.workers*a.plan[6];
+    a.sizes[5]=(a.workers+63)/64;
+    h.parallel=a.workers*32;
+    if h.parallel>a.plan[0] {h.parallel=a.plan[0];}
+    h.state_bytes=4*(a.sizes[3] as u64);
+    return 0;
+}
+fn vb_execute(a:*BranchPlan,s:*DeviceSession,p:*VQExperiment,h:*VQHistogram)->i32 {
+    let mut rc:i32=vb_program(a,p,h);
+    if rc==0 {rc=vb_fit(a,s,h);}
+    if rc!=0 {return rc;}
+    let kinds:[u32;6]=[DEV_U32,DEV_F32,DEV_U32,DEV_F32,DEV_ATOMIC,DEV_U32];
+    while a.bound<6 {
+        let k:u32=a.bound;
+        a.keys[k]=match device_alloc(s,kinds[k],a.sizes[k]) {
+            Result::Ok(x)=>x,Result::Err(e)=>{return e;},
+        };
+        a.bound+=1;
+    }
+    rc=device_upload(s,a.keys[0],0,a.sizes[0],a.plan as *void);
+    if rc==0 {rc=device_upload(s,a.keys[1],0,a.sizes[1],a.matrix as *void);}
+    let mut offset:u32=0;
+    while rc==0 && offset<p.shots {
+        let n:u32=if p.shots-offset<h.parallel {p.shots-offset} else {h.parallel};
+        let next:[u32;2]=[offset,n];
+        rc=device_upload(s,a.keys[0],8,2,(&next[0] as *u32) as *void);
+        if rc==0 {rc=device_submit(s,&a.keys[0] as *DeviceKey,6,(n+2047)/2048,(a.plan[3]+7)/8);}
+        if rc==0 {rc=device_wait(s);}
+        offset+=n;h.batches+=1;
+    }
+    if rc!=0 {return rc;}
+    let mut status:[u32;5]=[0;5];
+    rc=device_read(s,a.keys[4],h.length,5,(&mut status[0] as *u32) as *void);
+    if rc!=0 {return rc;}
+    if status[0]!=0 {return Q_NUMERIC;}
+    if status[1]!=0 {return VQ_EVENT;}
+    if status[2]!=0 {return QA_UNDEFINED;}
+    if status[4]!=0 {return VQ_FUEL;}
+    rc=device_read(s,a.keys[4],0,h.length,h.counts as *void);
+    if rc!=0 {return rc;}
+    let mut i:u32=0;
+    while i<h.length {
+        if h.counts[i]>p.shots-h.shots {return Q_NUMERIC;}
+        h.shots+=h.counts[i];i+=1;
+    }
+    if h.shots!=p.shots {return Q_NUMERIC;}
+    h.forks=status[3];
+    h.peak=s.queue.peak;
+    h.mode=if s.queue.backend==COMPUTE_METAL {VQ_BRANCH_METAL} else {VQ_BRANCH_VULKAN};
+    return 0;
+}
+// No CPU measurement decisions or per-shot state downloads. The session
+// is opened directly on branch.adk and remains caller-owned on all exits.
+pub fn vqd_sample_branches(s:*DeviceSession,p:*VQExperiment)->Result<*VQHistogram,i32> {
+    if s==0 as *DeviceSession || s.header.layout!=4531219 {return Result::Err(DEV_IMAGE);}
+    if s.lost {return Result::Err(COMPUTE_DEVICE);}
+    if s.command!=0 as *void {return Result::Err(COMPUTE_BUSY);}
+    let n:u32=vq_bin_count(p)?;
+    let h:*VQHistogram=vq_histogram_new(n)?;
+    let a:*BranchPlan=calloc(1,size_of(BranchPlan) as u64) as *BranchPlan;
+    if a==0 as *BranchPlan {vq_histogram_free(h);return Result::Err(Q_ALLOC);}
+    let rc:i32=vb_execute(a,s,p,h);
+    while a.bound>0 {a.bound-=1;device_free(s,a.keys[a.bound]);}
+    free(a.matrix as *void);free(a.plan as *void);free(a as *void);
+    if rc!=0 {vq_histogram_free(h);return Result::Err(rc);}
+    Result::Ok(h)
+}

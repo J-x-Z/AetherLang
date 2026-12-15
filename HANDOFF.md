@@ -6,7 +6,12 @@
 
 ## 2026-12-15 便携运行时与手机日用
 
-从 `0de5724` 继续。`983f67c` 完成任意 6 线矩阵及 14 线相位合成。新增 Android 验收按 [VQPU](docs/VQPU.md#不在目标机安装编译器的验证) 的 `--android --with-observe` 构建。外置证据在下文 `$V3/portable-1215`，其中 `six.log` 为合成测试，`war-first` 为 Android Adreno 830 的 C 和 LLVM 验收。下一步完成两颗 Adreno 的日用包、设备间带状态迁移与反馈共享，再整合推送。
+从 `0de5724` 继续。最近主线提交用 `git rev-parse HEAD` 查看。证据在下文 `$V3/portable-1215`。构建与测试入口见 [Android](docs/VQPU.md#android-arm64-日用工具)、[跨设备](docs/VQPU.md#跨进程与跨物理-gpu-的检查点)。
+
+- `983f67c` 支持任意 6 线矩阵与 14 线相位。上限覆盖 64 列逐列验证。记录在 `six.log`。
+- `bb98528`、`972efad` 扩充 Android 观测验收，修复 Adreno 750 多工作组测量。两套生成代码各通过 40 项正式和 9 项功能测试。核对 `gridfold-audit.log`、`war-grid-run.log`。
+- `2826eaa` 的 AQX1 双轨 22 线检查点已在 M4 ↔ Adreno 830 及 RTX 3060 ↔ Radeon 真实往返。记录在 `vx-war22.log` 和 `cachy-seed.log`。后者使用 LLVM 23.1。旧记录中待验证的跨物理设备项目已完成。
+- `198da6d` 与 `30b3e87` 新增 Android 原生 Core 包和可选 LLVM 23.1 打包。`metal-branch` 和 `vulkan-branch` 各已通过 164 项采样检查。下一步验收整包和各设备日用入口，推送并检查 CI。
 
 ## 2026-12-15 日用 0.3.0
 

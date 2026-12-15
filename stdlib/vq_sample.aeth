@@ -18,7 +18,7 @@ pub struct VQExperiment {
 }
 pub struct VQHistogram {
     counts:*u32,length:u32,shots:u32,peak:u64,mode:u32,reason:u32,batches:u32,storage:*QuantumStorage,parallel:u32,
-    components:u32,widest:u32
+    components:u32,widest:u32,forks:u32,state_bytes:u64
 }
 pub fn vq_histogram_free(h:*VQHistogram) {
     if h!=0 as *VQHistogram {

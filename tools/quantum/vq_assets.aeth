@@ -12,18 +12,21 @@ pub const VQA_PAULI:i32=1;
 pub const VQA_SAMPLE:i32=2;
 pub const VQA_PARITY:i32=3;
 pub const VQA_BORN:i32=4;
+pub const VQA_BRANCH:i32=5;
 pub struct VQAssets {provider:*u8,program:*u8,aux:*u8}
 pub fn vq_assets_free(a:VQAssets) {
     free(a.provider as *void);free(a.program as *void);free(a.aux as *void);
 }
 pub fn vq_assets(backend:i32,kind:i32)->Result<VQAssets,i32> {
-    if (backend!=COMPUTE_METAL && backend!=COMPUTE_VULKAN) || kind<VQA_PAULI || kind>VQA_BORN {
+    if (backend!=COMPUTE_METAL && backend!=COMPUTE_VULKAN) || kind<VQA_PAULI || kind>VQA_BRANCH {
         return Result::Err(DEV_IMAGE);
     }
     let metal:bool=backend==COMPUTE_METAL;
     let provider:*u8=aether_device_provider_asset(backend);
     let mut program:*u8=0 as *u8;let mut aux:*u8=0 as *u8;
-    if kind==VQA_PARITY {
+    if kind==VQA_BRANCH {
+        program=aether_device_asset(if metal {"branch-metal.adk"} else {"branch-vulkan.adk"});
+    } else if kind==VQA_PARITY {
         program=aether_device_asset(if metal {"parity-metal.adk"} else {"parity-vulkan.adk"});
     } else {
         program=aether_device_asset(if metal {"vqpu-metal.adk"} else {"vqpu-vulkan.adk"});
@@ -36,7 +39,7 @@ pub fn vq_assets(backend:i32,kind:i32)->Result<VQAssets,i32> {
         }
     }
     let paths:VQAssets=VQAssets{provider:provider,program:program,aux:aux};
-    if provider==0 as *u8 || program==0 as *u8 || (kind!=VQA_PARITY && aux==0 as *u8) {
+    if provider==0 as *u8 || program==0 as *u8 || (kind!=VQA_PARITY && kind!=VQA_BRANCH && aux==0 as *u8) {
         vq_assets_free(paths);return Result::Err(DEV_IMAGE);
     }
     Result::Ok(paths)

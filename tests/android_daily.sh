@@ -25,6 +25,10 @@ for i in cpu gpu; do
     awk -F, 'NF!=256 {exit 1}' "$i.bin"
 done
 cmp cpu.bin gpu.bin
+jxz qisa build "$src/bell_service.aeth" bell.aqi > bell.qisa
+jxz qisa sample --json vulkan-branch bell.aqi 4096 731 6 7 1 > bell
+grep -F '"counts":[2098,0,0,1998]' bell >/dev/null
+grep -F '"forks":128' bell >/dev/null
 jxz qisa build "$src/two_spin.aeth" spin.aqi 0.1 0.3 > spin.qisa
 jxz qisa observe vulkan spin.aqi "$src/two_spin.json" > energy
 grep -F '"retained":0' energy >/dev/null

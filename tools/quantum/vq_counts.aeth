@@ -37,6 +37,10 @@ fn vqs_document(out:*Vec<u8>,s:*VQSampleReport,name:*u8,h:*VQHistogram,mask:u32,
         field(out,",\"components\":",h.components as u64)?;
         field(out,",\"widest\":",h.widest as u64)?;
     }
+    if h.state_bytes!=0 {
+        field(out,",\"forks\":",h.forks as u64)?;
+        field(out,",\"state_bytes\":",h.state_bytes)?;
+    }
     if h.mode>=VQ_PARITY && h.mode<=VQ_PARITY_VULKAN {
         literal(out,",\"flip_x\":")?;json_write_f64(out,s.flip)?;
         field(out,",\"rank\":",s.rank as u64)?;

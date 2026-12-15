@@ -184,13 +184,16 @@ def portable(a):
         assets.mkdir(parents=True)
         for file in ["vulkan.dll" if a.windows else "vulkan.so", image.name]:
             shutil.copyfile(directory / file, assets / file)
-        for name in ("pauli", "sample", "parity", "born"):
+        for name in ("pauli", "sample", "parity", "born", "branch"):
             built = t.kernel(f"runtime/device/{name}.aeth", "vulkan")[0]
             shutil.copyfile(built, assets / built.name)
         fixtures = [("two_spin", ["0.1", "0.3"]), ("bell_service", []), ("noisy_clifford", []),
                     ("four_banks", ["1.0471975511965976"])]
         for name, params in fixtures:
             t.run([qc, "build", ROOT / f"examples/vqpu/{name}.aeth", directory / f"{name}.aqi", *params])
+        from quantum_sample import branching_image
+
+        branching_image(directory / "conditional.aqi")
         shutil.copyfile(ROOT / "examples/vqpu/two_spin.json", directory / "two_spin.json")
         if a.android:
             from quantum_sample import joint_image

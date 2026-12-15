@@ -1,0 +1,204 @@
+// Each worker owns a cohort of up to 32 trajectories. Within one
+// connected component the nonempty shot masks form a disjoint partition.
+// Slots only split. At most one slot per real shot can ever be needed.
+// The controller advances eight forward-only QISA words per dispatch.
+fn kernel(plan:ReadU32,matrix:ReadF32,ctl:WriteU32,psi:WriteF32,counts:AtomicU32,ticks:WriteU32) {
+    let tick:u32=broadcast(ticks[group_id()]);
+    let batch:u32=global_id();
+    let base:u32=batch*plan[5];
+    let start:u32=batch*32;
+    let bins:u32=len(counts)-5;
+    let first:u32=plan[8]+start;
+    if start<plan[9] {
+        let remaining:u32=min(plan[9]-start,32);
+        let all:u32=4294967295>>(32-remaining);
+        if tick==0 {
+            // Next PC, values, defined bits, RNG cursor, reply cursor, fuel.
+            for k in 0..192 {ctl[base+k]=0;}
+        }
+        let mut forks:u32=0;
+        for step in 0..8 {
+            let pc:u32=8*tick+step;
+            if pc<plan[3] {
+                let ip:u32=144+12*pc;
+                let op:u32=plan[ip];let a:u32=plan[ip+1];
+                let b:u32=plan[ip+2];let c:u32=plan[ip+3];
+                let mut execute:u32=0;
+                for j in 0..32 {
+                    let reg:u32=base+6*j;
+                    if j<remaining && ctl[reg]==pc {
+                        let bits:u32=ctl[reg+1];
+                        let mut next:u32=pc+1;
+                        if ctl[reg+5]>=plan[7] {
+                            atomic_add(counts,bins+4,1);next=plan[3];
+                        } else {
+                            ctl[reg+5]=ctl[reg+5]+1;
+                            execute=execute|(1<<j);
+                            if op==14 {
+                                if ((bits>>a)&1)==b {next=c;}
+                            } else if op==15 {next=a;}
+                            else if op==19 {
+                                let at:u32=ctl[reg+4];
+                                if at>=plan[4] || plan[16+2*at]!=a {
+                                    atomic_add(counts,bins+1,1);next=plan[3];
+                                } else {
+                                    ctl[reg+1]=(bits& ~(1<<b))|(plan[17+2*at]<<b);
+                                    ctl[reg+2]=ctl[reg+2]|(1<<b);
+                                    ctl[reg+4]=at+1;
+                                }
+                            } else if op==20 {
+                                if ctl[reg+4]!=plan[4] {atomic_add(counts,bins+1,1);}
+                                else if (ctl[reg+2]&plan[2])!=plan[2] {atomic_add(counts,bins+2,1);}
+                                else {
+                                    let mut value:u32=0;let mut outbit:u32=0;
+                                    for wire in 0..32 {
+                                        if (plan[2]&(1<<wire))!=0 {
+                                            value=value|(((bits>>wire)&1)<<outbit);
+                                            outbit=outbit+1;
+                                        }
+                                    }
+                                    atomic_add(counts,value,1);
+                                }
+                                next=plan[3];
+                            } else if op==21 {
+                                ctl[reg+1]=(bits& ~(1<<a))|(b<<a);
+                                ctl[reg+2]=ctl[reg+2]|(1<<a);
+                            } else if op==22 {ctl[reg+1]=bits^(((bits>>b)&1)<<a);}
+                        }
+                        ctl[reg]=next;
+                    }
+                }
+                if op<=10 || op==13 || op==16 {
+                    let tab:u32=base+plan[ip+4];
+                    let amp:u32=batch*plan[6]+plan[ip+5];
+                    let n:u32=plan[ip+6];let bit:u32=plan[ip+7];
+                    let other:u32=plan[ip+8];let limit:u32=plan[ip+11];
+                    if plan[ip+10]==1 {
+                        ctl[tab]=1;ctl[tab+1]=all;
+                        for i in 0..min(n,1024) {
+                            psi[amp+2*i]=0.0;psi[amp+2*i+1]=0.0;
+                        }
+                        psi[amp]=1.0;
+                    }
+                    // Freeze the old frontier. A new child must not see
+                    // the same gate a second time in this dispatch.
+                    let prior:u32=ctl[tab];
+                    let mut used:u32=prior;
+                    for slot in 0..min(plan[ip+9],32) {
+                        if slot<prior {
+                            let members:u32=ctl[tab+1+slot];
+                            let run:u32=members&execute;
+                            let bypass:u32=members& ~execute;
+                            let src:u32=amp+2*n*slot;
+                            if run!=0 && op<=10 {
+                                let mut dst:u32=src;
+                                if bypass!=0 {
+                                    if used<limit {
+                                        dst=amp+2*n*used;
+                                        ctl[tab+1+slot]=bypass;
+                                        ctl[tab+1+used]=run;used=used+1;
+                                        for i in 0..min(n,1024) {
+                                            psi[dst+2*i]=psi[src+2*i];
+                                            psi[dst+2*i+1]=psi[src+2*i+1];
+                                        }
+                                    } else {atomic_add(counts,bins,1);}
+                                }
+                                let m:u32=8*pc;
+                                for pair in 0..min(n>>1,512) {
+                                    let i:u32=(pair&(bit-1))|((pair& ~(bit-1))<<1);
+                                    if op<8 || (i&other)!=0 {
+                                        let mut k:u32=i|bit;
+                                        if op==10 {k=k^other;}
+                                        let lo:u32=dst+2*i;let hi:u32=dst+2*k;
+                                        let x:f32=psi[lo];let y:f32=psi[lo+1];
+                                        let z:f32=psi[hi];let w:f32=psi[hi+1];
+                                        psi[lo]=matrix[m]*x-matrix[m+1]*y+matrix[m+2]*z-matrix[m+3]*w;
+                                        psi[lo+1]=matrix[m]*y+matrix[m+1]*x+matrix[m+2]*w+matrix[m+3]*z;
+                                        psi[hi]=matrix[m+4]*x-matrix[m+5]*y+matrix[m+6]*z-matrix[m+7]*w;
+                                        psi[hi+1]=matrix[m+4]*y+matrix[m+5]*x+matrix[m+6]*w+matrix[m+7]*z;
+                                    }
+                                }
+                            } else if run!=0 {
+                                let mut p0:f32=0.0;let mut p1:f32=0.0;
+                                let mut r0:f32=0.0;let mut r1:f32=0.0;
+                                for i in 0..min(n,1024) {
+                                    let x:f32=psi[src+2*i];let y:f32=psi[src+2*i+1];
+                                    if (i&bit)==0 {r0=r0+x*x+y*y;} else {r1=r1+x*x+y*y;}
+                                    if (i&31)==31 {p0=p0+r0;p1=p1+r1;r0=0.0;r1=0.0;}
+                                }
+                                p0=p0+r0;p1=p1+r1;
+                                let total:f32=p0+p1;
+                                if !(total>0.9999 && total<1.0001) {atomic_add(counts,bins,1);}
+                                let mut ones:u32=0;
+                                for j in 0..32 {
+                                    if (run&(1<<j))!=0 {
+                                        let reg:u32=base+6*j;
+                                        let draw:u32=ctl[reg+3]+1;ctl[reg+3]=draw;
+                                        let mut r:u32=plan[1]+first+j+draw*2654435769;
+                                        r=(r^(r>>16))*2146121005;r=(r^(r>>15))*2221713035;
+                                        r=r^(r>>16);
+                                        let sample:f32=((r>>9) as f32+0.5)/8388608.0;
+                                        let mut outcome:u32=0;
+                                        if p0==0.0 || (p1>0.0 && sample*total>=p0) {
+                                            ones=ones|(1<<j);outcome=1;
+                                        }
+                                        if op==13 {
+                                            ctl[reg+1]=(ctl[reg+1]& ~(1<<b))|(outcome<<b);
+                                            ctl[reg+2]=ctl[reg+2]|(1<<b);
+                                        }
+                                    }
+                                }
+                                // Zero and one may both survive a RESET.
+                                // Their unmeasured partners are different.
+                                let zeros:u32=run& ~ones;
+                                let mut left:u32=slot;let mut right:u32=slot;
+                                if bypass!=0 {
+                                    ctl[tab+1+slot]=bypass;
+                                    if zeros!=0 {left=used;used=used+1;}
+                                }
+                                if ones!=0 && (bypass!=0 || zeros!=0) {right=used;used=used+1;}
+                                if used>limit || (zeros!=0 && !(p0>0.0)) || (ones!=0 && !(p1>0.0)) {
+                                    atomic_add(counts,bins,1);used=prior;
+                                } else {
+                                    if zeros!=0 {ctl[tab+1+left]=zeros;}
+                                    if ones!=0 {ctl[tab+1+right]=ones;}
+                                    let l:u32=amp+2*n*left;let h:u32=amp+2*n*right;
+                                    let s0:f32=sqrt(p0);let s1:f32=sqrt(p1);
+                                    for pair in 0..min(n>>1,512) {
+                                        let i:u32=2*((pair&(bit-1))|((pair& ~(bit-1))<<1));
+                                        let k:u32=i+2*bit;
+                                        // Both children read a complete pair before
+                                        // reusing the parent slot for one outcome.
+                                        let x:f32=psi[src+i];let y:f32=psi[src+i+1];
+                                        let z:f32=psi[src+k];let w:f32=psi[src+k+1];
+                                        if zeros!=0 {
+                                            psi[l+i]=x/s0;psi[l+i+1]=y/s0;
+                                            psi[l+k]=0.0;psi[l+k+1]=0.0;
+                                        }
+                                        if ones!=0 {
+                                            if op==13 {
+                                                psi[h+i]=0.0;psi[h+i+1]=0.0;
+                                                psi[h+k]=z/s1;psi[h+k+1]=w/s1;
+                                            } else {
+                                                psi[h+i]=z/s1;psi[h+i+1]=w/s1;
+                                                psi[h+k]=0.0;psi[h+k+1]=0.0;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    ctl[tab]=used;
+                    forks=forks+used-prior;
+                }
+            }
+        }
+        if forks!=0 {atomic_add(counts,bins+3,forks);}
+    }
+    barrier();
+    if lane()==0 {
+        if (tick+1)*8>=plan[3] {ticks[group_id()]=0;}
+        else {ticks[group_id()]=tick+1;}
+    }
+}
