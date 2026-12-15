@@ -1,5 +1,6 @@
 use quantum::*;
 use quantum_pauli::*;
+use quantum_transform::*;
 use qisa::*;
 use qregister::VQ_STALE;
 use vq_device::*;
@@ -16,6 +17,59 @@ extern "C" {
     fn sin(x:f64)->f64;
     fn fabs(x:f64)->f64;
 }
+fn repeat_scan(p:*VQDObserver,c:*Circuit,terms:*PauliTerm)->Result<i32,i32> {
+    let s:*DeviceSession=p.session;
+    let before:u64=s.queue.used;
+    let r:*VQDReplay=vqd_replay_new(s,76,c)?;
+    let n:u32=c.gates.len as u32;
+    let live:u64=s.queue.used;
+    let started:u64=s.queue.submitted;
+    let read:u64=s.downloaded;
+    let original:f64=c.gates.data[0].angle;
+    let unshifted:*VQD=vqd_replay_run(r,c,n,0.0)?;
+    let z:PauliTerm=PauliTerm{x:0,z:1,weight:1.0};
+    let term:*PauliTerm=&z as *PauliTerm;
+    let a:f64=vqd_observe_terms(p,unshifted,0,term,1,0 as *f64,0)?;
+    if !(fabs(a-cos(original))<0.000002) || r.updates!=0 {return Result::Err(74);}
+    let commands:u64=s.queue.submitted;
+    let transfers:u64=s.uploaded;
+    // Bad topology and a shifted non-rotation must preserve the live result.
+    let last:QuantumGate=c.gates.data[n-1];
+    c.gates.data[n-1].target=0;
+    let denied:i32=match vqd_replay_run(r,c,n,0.0) {Result::Ok(_)=>0,Result::Err(e)=>e,};
+    c.gates.data[n-1]=last;
+    let wrong:i32=match vqd_replay_run(r,c,1,0.0) {Result::Ok(_)=>0,Result::Err(e)=>e,};
+    if denied!=Q_INVALID || wrong!=Q_INVALID || s.queue.submitted!=commands || s.uploaded!=transfers {
+        return Result::Err(75);
+    }
+    let rows:[f64;3]=[-0.75,1.0e30,0.0];
+    let mut i:u32=0;
+    while i<3 {
+        let t:f64=rows[i];
+        quantum_set_angle(c,0,t);
+        let v:*VQD=vqd_replay_run(r,c,n,0.0)?;
+        let value:f64=vqd_observe_terms(p,v,0,term,1,0 as *f64,0)?;
+        let plus:*VQD=vqd_replay_run(r,c,0,1.5707963267948966)?;
+        let high:f64=vqd_observe_terms(p,plus,0,term,1,0 as *f64,0)?;
+        let minus:*VQD=vqd_replay_run(r,c,0,-1.5707963267948966)?;
+        let low:f64=vqd_observe_terms(p,minus,0,term,1,0 as *f64,0)?;
+        if !(fabs(value-cos(t))<0.000002 && fabs(0.5*(high-low)+sin(t))<0.000002) ||
+           s.queue.used!=live || r.updates!=3*((i+1) as u64) {return Result::Err(76);}
+        i+=1;
+    }
+    quantum_set_angle(c,0,original);
+    let frame:*VQD=vqd_replay_run(r,c,n,0.0)?;
+    let back:f64=vqd_observe_terms(p,frame,0,terms,6,0 as *f64,0)?;
+    if !quantum_angle_valid(back) || r.updates!=10 || r.runs!=11 || s.downloaded-read!=108 {
+        return Result::Err(77);
+    }
+    printf("replay q=%u runs=%llu submits=%llu read=%llu matrices=%llu\n",
+        c.qubits,r.runs,s.queue.submitted-started,s.downloaded-read,r.updates);
+    vqd_replay_free(r);
+    if s.queue.used!=before {return Result::Err(78);}
+    Result::Ok(0)
+}
+
 fn check(s:*DeviceSession,adk:*Vec<u8>,q:u32,n:u32)->Result<i32,i32> {
     let initial:u64=s.queue.used;
     let plan:*VQDObserver=vqd_observer_new(s,q,n,adk.data,adk.len)?;
@@ -98,6 +152,7 @@ fn check(s:*DeviceSession,adk:*Vec<u8>,q:u32,n:u32)->Result<i32,i32> {
             return Result::Err(57);
         }
     }
+    if q==2 || q>=16 {repeat_scan(plan,c,w)?;}
     if vqd_observer_free(plan)!=0 || s.queue.used!=initial {return Result::Err(58);}
     quantum_free(c);Result::Ok(0)
 }
@@ -148,6 +203,60 @@ fn banks(s:*DeviceSession,adk:*Vec<u8>)->Result<i32,i32> {
     if s.queue.used!=initial {return Result::Err(67);}
     Result::Ok(0)
 }
+fn scan(s:*DeviceSession,adk:*Vec<u8>,q:u32,depth:u32)->Result<i32,i32> {
+    let initial:u64=s.queue.used;
+    let c:*Circuit=quantum_new(q)?;
+    quantum_gate(c,Q_RY,0,0,0.1);
+    quantum_gate(c,Q_CX,q-1,0,0.0);
+    quantum_gate(c,Q_RZ,q-1,0,0.3);
+    quantum_gate(c,Q_RX,0,0,0.8);
+    while c.gates.len<(depth as u64) {quantum_gate(c,Q_X,q-1,0,0.0);}
+    let im:*QImage=qisa_circuit(c)?;
+    im.code[2*q+2].c=QA_NEGATE|1;
+    im.code[2*q+3].c=QA_NEGATE;
+    let mut pc:u32=0;
+    let u:*QUnitary=qu_prefix(im,&mut pc as *u32)?;
+    qisa_free(im);
+    let p:*VQDObserver=vqd_observer_new(s,q,3,adk.data,adk.len)?;
+    let r:*VQDReplay=vqd_replay_new(s,127,c)?;
+    quantum_free(c);
+    let pool:*QuantumPool=quantum_dense_pool(8388608,q,3)?;
+    let pair:u64=((1 as u64)<<((q-1) as u64))|1;
+    let terms:[PauliTerm;3]=[PauliTerm{x:pair,z:1,weight:0.75},PauliTerm{x:0,z:1,weight:1.0},
+                              PauliTerm{x:pair,z:pair,weight:-0.5}];
+    let w:*PauliTerm=&terms[0] as *PauliTerm;
+    let params:[f64;3]=[0.72,1.33,5.0];
+    let x:*f64=&params[0] as *f64;
+    let mut g:[f64;3]=[17.0;3];
+    let grad:*f64=&mut g[0] as *f64;
+    let mut raw:[f64;3]=[0.0;3];
+    let vals:*f64=&mut raw[0] as *f64;
+    let incomplete:i32=match vqd_observe_bound(p,r,u,x,3,w,3,vals,3,grad,2) {
+        Result::Err(e)=>e,Result::Ok(_)=>0,
+    };
+    if incomplete!=Q_INVALID || g[0]!=17.0 || r.runs!=0 {return Result::Err(79);}
+    let refgrad:*QGradient=qu_gradient_hamiltonian(pool,u,x,3,w,3)?;
+    let energy:f64=vqd_observe_bound(p,r,u,x,3,w,3,vals,3,grad,3)?;
+    if !(fabs(energy-refgrad.value)<0.000005 && fabs(g[0]-refgrad.values[0])<0.000005 &&
+         fabs(g[1]-refgrad.values[1])<0.000005) || g[2]!=0.0 || r.runs!=7 {
+        printf("scan q=%u depth=%u cpu=%.9g %.9g %.9g got=%.9g %.9g %.9g\n",
+               q,depth,refgrad.value,refgrad.values[0],refgrad.values[1],energy,g[0],g[1]);
+        return Result::Err(80);
+    }
+    qu_gradient_free(refgrad);quantum_pool_close(pool);
+    let again:f64=vqd_observe_bound(p,r,u,x,3,w,3,0 as *f64,0,0 as *f64,0)?;
+    if again!=energy || r.runs!=8 {return Result::Err(81);}
+    if device_reset(s)!=0 {return Result::Err(82);}
+    let expired:i32=match vqd_observe_bound(p,r,u,x,3,w,3,vals,3,grad,3) {
+        Result::Err(e)=>e,Result::Ok(_)=>0,
+    };
+    if expired!=DEV_STALE {return Result::Err(83);}
+    vqd_replay_free(r);qu_free(u);
+    if vqd_observer_free(p)!=0 || s.queue.used!=initial {return Result::Err(84);}
+    printf("scan q=%u depth=%u shared and negative slots, device epoch passed\n",q,depth);
+    Result::Ok(0)
+}
+
 fn tests(s:*DeviceSession,adk:*Vec<u8>,wide:bool)->Result<i32,i32> {
     let initial:u64=s.queue.used;
     let limit:u64=s.queue.limit;
@@ -163,6 +272,8 @@ fn tests(s:*DeviceSession,adk:*Vec<u8>,wide:bool)->Result<i32,i32> {
     check(s,adk,16,11)?;
     check(s,adk,17,13)?;
     if wide {check(s,adk,22,8)?;}
+    scan(s,adk,2,4)?;
+    scan(s,adk,17,256)?;
     banks(s,adk)?;
     printf("Pauli snapshot restored, cancelled and stale handles rejected, retained=%llu\n",s.queue.used-initial);
     Result::Ok(0)

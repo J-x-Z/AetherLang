@@ -439,6 +439,13 @@ pub fn vqd_evolve_live(s:*DeviceSession,owner:u64,c:*Circuit)->Result<*VQD,i32> 
     return vqd_prepare(s,owner,c,false);
 }
 fn vqd_prepare(s:*DeviceSession,owner:u64,c:*Circuit,snapshots:bool)->Result<*VQD,i32> {
+    let mut tiles:u32=1;
+    let v:*VQD=vqd_stage_prefix(s,owner,c,snapshots,&mut tiles as *u32)?;
+    let code:i32=vqd_launch_prefix(v,tiles,c.gates.len as u32);
+    if code!=0 {vqd_free(v);return Result::Err(code);}
+    Result::Ok(v)
+}
+fn vqd_stage_prefix(s:*DeviceSession,owner:u64,c:*Circuit,snapshots:bool,grid:*u32)->Result<*VQD,i32> {
     let im:*QImage=qisa_circuit(c)?;
     let seed:u32=0;
     // Distribute large vectors over many workgroups until the first
@@ -449,33 +456,137 @@ fn vqd_prepare(s:*DeviceSession,owner:u64,c:*Circuit,snapshots:bool)->Result<*VQ
     let retry:bool=match result {Result::Err(e)=>wide && e==COMPUTE_BUDGET,Result::Ok(a)=>false};
     if retry {result=vqd_create(s,owner,im,&seed as *u32,1,256,1048576,0,snapshots);}
     qisa_free(im);
-    let v:*VQD=result?;
-    if wide && !retry {
+    *grid=if retry {1} else {tiles};
+    result
+}
+fn vqd_launch_prefix(v:*VQD,tiles:u32,count:u32)->i32 {
+    let s:*DeviceSession=v.session;
+    if tiles>1 {
         let mode:u32=7;
         let mut rc:i32=device_upload(s,v.keys[0],6,1,(&mode as *u32) as *void);
-        if rc==0 {rc=device_submit(s,&v.keys[0] as *DeviceKey,5,tiles,(c.gates.len as u32)+2);}
+        if rc==0 {rc=device_submit(s,&v.keys[0] as *DeviceKey,5,tiles,count+2);}
         if rc==0 {rc=device_wait(s);}
-        if rc!=0 {vqd_free(v);return Result::Err(rc);}
+        if rc!=0 {return rc;}
         v.started=true;
-        return Result::Ok(v);
+        return 0;
     }
     v.slices=0;
-    let mut rounds:u32=(2*c.qubits+(c.gates.len as u32)+256)/256;
+    let mut rounds:u32=(2*v.qubits+count+256)/256;
     // This prefix is known straight-line and ends with YIELD. Do not
     // schedule the terminal measurements until the caller resumes.
     let mut cycles:u32=v.cycles;
-    if v.stripes>1 && c.gates.len<256 {
-        let count:u32=c.gates.len as u32;
+    if v.stripes>1 && count<256 {
         cycles=2+count+2*((count+63)/64);
     }
     while rounds>0 {
         let n:u32=if rounds>8 {8} else {rounds};
         let code:i32=vqd_advance(v,n,cycles);
-        if code!=0 {vqd_free(v);return Result::Err(code);}
+        if code!=0 {return code;}
         rounds-=n;
     }
-    Result::Ok(v)
+    return 0;
 }
+// A fixed-topology experiment. It owns the live vector, QISA program and
+// matrix storage for its whole lifetime. Each run starts again at |0>.
+// The borrowed frame is read-only and expires on the next run or free.
+// Interactive continuations, checkpoints and events use vqd_open instead.
+pub struct VQDReplay {
+    frame:*VQD, gates:*QuantumGate, count:u32, tiles:u32, cursors:*u32,
+    shifted:u32, runs:u64, updates:u64, failed:bool
+}
+pub fn vqd_replay_free(r:*VQDReplay) {
+    if r==0 as *VQDReplay {return;}
+    vqd_free(r.frame);free(r.gates as *void);free(r.cursors as *void);free(r as *void);
+}
+pub fn vqd_replay_new(s:*DeviceSession,owner:u64,c:*Circuit)->Result<*VQDReplay,i32> {
+    let mut tiles:u32=1;
+    let v:*VQD=vqd_stage_prefix(s,owner,c,false,&mut tiles as *u32)?;
+    let r:*VQDReplay=calloc(1,size_of(VQDReplay) as u64) as *VQDReplay;
+    if r==0 as *VQDReplay {vqd_free(v);return Result::Err(Q_ALLOC);}
+    r.frame=v;r.tiles=tiles;r.count=c.gates.len as u32;r.shifted=r.count;
+    r.gates=calloc(c.gates.len+1,size_of(QuantumGate) as u64) as *QuantumGate;
+    if tiles>1 {r.cursors=calloc((tiles-1) as u64,128) as *u32;}
+    if r.gates==0 as *QuantumGate || (tiles>1 && r.cursors==0 as *u32) {
+        vqd_replay_free(r);return Result::Err(Q_ALLOC);
+    }
+    let mut i:u32=0;
+    while i<r.count {r.gates[i]=c.gates.data[i];i+=1;}
+    Result::Ok(r)
+}
+
+// Compose in binary64 before rounding the matrix. Adding a small shift
+// directly to a large input angle can silently yield the original angle.
+fn vqd_matrix_shift(data:*f32,g:QuantumGate,delta:f64) {
+    let a:[Complex64;4]=quantum_gate_matrix(g);
+    let mut offset:QuantumGate=g;offset.angle=delta;
+    let b:[Complex64;4]=quantum_gate_matrix(offset);
+    let mut i:u32=0;
+    while i<4 {
+        let row:u32=i&2;let col:u32=i&1;
+        let v:Complex64=q_add(q_mul(b[row],a[col]),q_mul(b[row+1],a[col+2]));
+        data[2*i]=v.re as f32;data[2*i+1]=v.im as f32;
+        i+=1;
+    }
+}
+
+fn vqd_restart(r:*VQDReplay,c:*Circuit,shifted:u32,delta:f64)->i32 {
+    let v:*VQD=r.frame;
+    let s:*DeviceSession=v.session;
+    let mut i:u32=0;
+    let mut values:[f32;8]=[0.0;8];
+    let data:*f32=&mut values[0] as *f32;
+    while i<r.count {
+        let g:QuantumGate=c.gates.data[i];
+        if i==shifted || i==r.shifted || r.gates[i].angle!=g.angle {
+            if i==shifted {vqd_matrix_shift(data,g,delta);} else {vqd_matrix(data,g);}
+            // qisa_circuit puts exactly two setup instructions per wire
+            // before the immutable sequence of gates.
+            let upload:i32=device_upload(s,v.keys[1],8*(2*v.qubits+i),8,data as *void);
+            if upload!=0 {return upload;}
+            r.gates[i]=g;r.updates+=1;
+        }
+        i+=1;
+    }
+    r.shifted=shifted;
+    if r.runs>0 {
+        // Grid workers copy their public row at tick zero. Mode 7 has
+        // compact private cursors which also need to start at zero.
+        let mut ctl:[u32;32]=[0;32];ctl[21]=1;
+        let header:i32=device_upload(s,v.keys[2],0,32,(&ctl[0] as *u32) as *void);
+        if header!=0 {return header;}
+        if r.tiles>1 {
+            let cursors:i32=device_upload(s,v.keys[2],640,32*(r.tiles-1),r.cursors as *void);
+            if cursors!=0 {return cursors;}
+        }
+    }
+    return vqd_launch_prefix(v,r.tiles,r.count);
+}
+
+// shifted == gate count selects the original circuit (delta must be 0).
+// Validate every gate before touching the resident matrix table.
+pub fn vqd_replay_run(r:*VQDReplay,c:*Circuit,shifted:u32,delta:f64)->Result<*VQD,i32> {
+    if r==0 as *VQDReplay || !quantum_validate(c) || c.qubits!=r.frame.qubits ||
+       c.gates.len!=(r.count as u64) || shifted>r.count || !quantum_angle_valid(delta) ||
+       (shifted==r.count && delta!=0.0) ||
+       (shifted<r.count && !quantum_rotation(c.gates.data[shifted].kind)) {
+        return Result::Err(Q_INVALID);
+    }
+    let s:*DeviceSession=r.frame.session;
+    if s.epoch!=r.frame.keys[0].epoch {return Result::Err(DEV_STALE);}
+    if r.failed || s.lost {return Result::Err(COMPUTE_DEVICE);}
+    if s.command!=0 as *void {return Result::Err(COMPUTE_BUSY);}
+    let mut i:u32=0;
+    while i<r.count {
+        let a:QuantumGate=r.gates[i];let b:QuantumGate=c.gates.data[i];
+        if a.kind!=b.kind || a.target!=b.target || a.control!=b.control {return Result::Err(Q_INVALID);}
+        i+=1;
+    }
+    let code:i32=vqd_restart(r,c,shifted,delta);
+    if code!=0 {r.failed=true;return Result::Err(code);}
+    r.runs+=1;
+    Result::Ok(r.frame)
+}
+
 pub fn vqd_expect(v:*VQD,g:u32,qubit:u32,axis:i32)->Result<f64,i32> {
     if axis<0 || axis>2 {return Result::Err(Q_INVALID);}
     let mut out:VQDView=VQDView{bins:[0.0;16],x:0.0,y:0.0,peak_drift:0.0};
