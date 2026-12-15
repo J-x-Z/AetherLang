@@ -4,11 +4,11 @@ use result::Result;
 use quantum::{QuantumPool,quantum_dense_pool,quantum_pool_close,Q_INVALID,Q_ALLOC,Q_LIMIT};
 use qisa::*;
 use qregister::*;
-use quantum::{Q_H,Q_RX,Q_RY,Q_RZ,Q_UNSUPPORTED};
+use quantum::{Q_H,Q_RX,Q_RY,Q_RZ,Q_CX,Q_SWAP,Q_UNSUPPORTED};
 use quantum_sparse::{qs_new,qs_bytes};
 use quantum_density::{qd_new,qd_channel};
 use quantum::Complex64;
-use quantum_mps::qm_new;
+use quantum_mps::{qm_new,qm_bytes};
 use quantum_tableau::{qt_new,qt_bytes};
 extern "C" { fn calloc(n:u64,bytes:u64)->*void; fn free(p:*void); }
 
@@ -100,6 +100,25 @@ pub fn vq_chain(image:*QImage,owner:u64,seed:u32,budget:u64,steps:u32,
     if cap==0 || cap>32 {return Result::Err(Q_LIMIT);}
     return vq_plan(image,owner,seed,budget,steps,VQ_MPS,cap,approximate);
 }
+// A local operation cannot raise the Schmidt rank across a cut. Each
+// crossing CX/CZ can at most double it, and a SWAP can quadruple it.
+// Sum both sides of forward branches. Backedges may repeat the crossings.
+// If the full bound exceeds the budget, exact factorization still refuses
+// any actual rank overflow before committing the new pair of sites.
+fn vq_bond_limit(n:u32,cuts:*u32,backward:bool,budget:u64)->u32 {
+    let mut log:u32=0;let mut left:u32=1;
+    while left<n {
+        let right:u32=n-left;
+        let mut bits:u32=if left<right {left} else {right};
+        if !backward && bits>cuts[left-1] {bits=cuts[left-1];}
+        if bits>log {log=bits;}
+        left+=1;
+    }
+    let mut cap:u32=if log>=5 {32} else {qmask(log)};
+    while cap>1 && qm_bytes(n,cap)>budget {cap-=1;}
+    return cap;
+}
+
 fn vq_plan(image:*QImage,owner:u64,seed:u32,budget:u64,steps:u32,
            mode:u32,bond:u32,approximate:bool)->Result<*VQTask,i32> {
     let t:*VQTask=vq_start(image,owner,seed,budget,steps)?;
@@ -108,11 +127,14 @@ fn vq_plan(image:*QImage,owner:u64,seed:u32,budget:u64,steps:u32,
     let mut clifford:bool=true;
     let mut growth:u32=0;
     let mut backward:bool=false;
+    let mut cuts:[u32;31]=[0;31];
     let mut i:u32=0;
     while i<t.image.header.count {
         let w:QWord=t.image.code[i];
-        if mode==VQ_MPS && w.op>=8 && w.op<=10 && w.a+1!=w.b && w.b+1!=w.a {
-            vq_destroy(t);return Result::Err(Q_UNSUPPORTED);
+        if mode==VQ_MPS && w.op>=(Q_CX as u32) && w.op<=(Q_SWAP as u32) {
+            if w.a+1!=w.b && w.b+1!=w.a {vq_destroy(t);return Result::Err(Q_UNSUPPORTED);}
+            let cut:u32=if w.a<w.b {w.a} else {w.b};
+            if w.op==(Q_SWAP as u32) {cuts[cut]+=2;} else {cuts[cut]+=1;}
         }
         if w.op>=(Q_RX as u32) && w.op<=(Q_RZ as u32) {clifford=false;}
         if w.op==(Q_H as u32) || w.op==(Q_RX as u32) || w.op==(Q_RY as u32) {growth+=1;}
@@ -140,7 +162,7 @@ fn vq_plan(image:*QImage,owner:u64,seed:u32,budget:u64,steps:u32,
             Result::Ok(v)=>v,Result::Err(e)=>{vq_destroy(t);return Result::Err(e);},
         };
     } else if selected==VQ_MPS {
-        let cap:u32=if bond==0 {qmask(n/2)} else {bond};
+        let cap:u32=if bond==0 {vq_bond_limit(n,&cuts[0] as *u32,backward,budget)} else {bond};
         bank.chain=match qm_new(t.account.pool,n,cap,approximate) {
             Result::Ok(v)=>v,Result::Err(e)=>{vq_destroy(t);return Result::Err(e);},
         };

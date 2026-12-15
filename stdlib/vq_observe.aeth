@@ -8,7 +8,8 @@ use device::*;
 use compute::*;
 use result::Result;
 use vq_device::{VQD,VQDReplay,vqd_replay_new,vqd_replay_run,vqd_replay_free};
-use quantum_transform::{QUnitary,QOperation,qu_circuit};
+use quantum_transform::QUnitary;
+use quantum_shift::*;
 extern "C" {
     fn calloc(count:u64,size:u64)->*void;
     fn free(data:*void);
@@ -133,9 +134,9 @@ pub fn vqd_observe_terms(p:*VQDObserver,v:*VQD,g:u32,terms:*PauliTerm,count:u32,
 
 fn vqo_derivative(p:*VQDObserver,r:*VQDReplay,c:*Circuit,index:u32,
                   terms:*PauliTerm,n:u32)->Result<f64,i32> {
-    let plus:*VQD=vqd_replay_run(r,c,index,1.5707963267948966192)?;
+    let plus:*VQD=vqd_replay_run(r,c,index,QU_HALF_PI)?;
     let a:f64=vqd_observe_terms(p,plus,0,terms,n,0 as *f64,0)?;
-    let minus:*VQD=vqd_replay_run(r,c,index,-1.5707963267948966192)?;
+    let minus:*VQD=vqd_replay_run(r,c,index,-QU_HALF_PI)?;
     let b:f64=vqd_observe_terms(p,minus,0,terms,n,0 as *f64,0)?;
     let value:f64=0.5*a-0.5*b;
     if !quantum_angle_valid(value) {return Result::Err(Q_NUMERIC);}
@@ -152,23 +153,19 @@ pub fn vqd_gradient_hamiltonian(p:*VQDObserver,owner:u64,c:*Circuit,index:u64,
     vqd_replay_free(r);return result;
 }
 
-fn vqo_row(p:*VQDObserver,r:*VQDReplay,c:*Circuit,u:*QUnitary,terms:*PauliTerm,n:u32,
-           values:*f64,capacity:u32,grad:*f64,partials:*PauliSum)->Result<f64,i32> {
-    let state:*VQD=vqd_replay_run(r,c,u.count,0.0)?;
-    let energy:f64=vqd_observe_terms(p,state,0,terms,n,values,capacity)?;
-    if grad!=0 as *f64 {
+fn vqo_row(p:*VQDObserver,r:*VQDReplay,plan:*QShiftPlan)->Result<f64,i32> {
+    let state:*VQD=vqd_replay_run(r,plan.c,plan.u.count,0.0)?;
+    let energy:f64=vqd_observe_terms(p,state,0,plan.terms,plan.n,plan.values,plan.capacity)?;
+    if plan.grad!=0 as *f64 {
         let mut i:u32=0;
-        while i<u.count {
-            let op:QOperation=u.ops[i];
-            if op.slot>=0 {
-                let slope:f64=vqo_derivative(p,r,c,i,terms,n)?;
-                let signed:f64=if op.negative {-slope} else {slope};
-                pauli_add(partials+(op.slot as u64),signed);
+        while i<plan.u.count {
+            if plan.u.ops[i].slot>=0 {
+                let slope:f64=vqo_derivative(p,r,plan.c,i,plan.terms,plan.n)?;
+                qu_shift_add(plan,i,slope)?;
             }
             i+=1;
         }
-        i=0;
-        while i<u.slots {grad[i]=pauli_total(partials[i])?;i+=1;}
+        qu_shift_finish(plan)?;
     }
     Result::Ok(energy)
 }
@@ -180,20 +177,10 @@ pub fn vqd_observe_bound(p:*VQDObserver,r:*VQDReplay,u:*QUnitary,x:*f64,count:u3
                          terms:*PauliTerm,n:u32,values:*f64,capacity:u32,
                          grad:*f64,gradient_capacity:u32)->Result<f64,i32> {
     if p==0 as *VQDObserver || r==0 as *VQDReplay || u==0 as *QUnitary ||
-       p.session!=r.frame.session || p.qubits!=u.n || u.slots!=count ||
-       (values==0 as *f64 && capacity!=0) || (values!=0 as *f64 && capacity<n) ||
-       (grad==0 as *f64 && gradient_capacity!=0) ||
-       (grad!=0 as *f64 && (count==0 || gradient_capacity<count)) {return Result::Err(Q_INVALID);}
+       p.session!=r.frame.session || p.qubits!=u.n {return Result::Err(Q_INVALID);}
     if p.kernel.epoch!=p.session.epoch {return Result::Err(DEV_STALE);}
-    let valid:i32=pauli_validate(u.n,terms,n);
-    if valid!=0 {return Result::Err(valid);}
-    let c:*Circuit=qu_circuit(u,x,count)?;
-    let mut partials:*PauliSum=0 as *PauliSum;
-    if grad!=0 as *f64 {
-        partials=calloc(count as u64,size_of(PauliSum) as u64) as *PauliSum;
-        if partials==0 as *PauliSum {quantum_free(c);return Result::Err(Q_ALLOC);}
-    }
-    let result:Result<f64,i32>=vqo_row(p,r,c,u,terms,n,values,capacity,grad,partials);
-    quantum_free(c);free(partials as *void);
+    let mut plan:QShiftPlan=qu_shift_plan(u,x,count,terms,n,values,capacity,grad,gradient_capacity)?;
+    let result:Result<f64,i32>=vqo_row(p,r,&mut plan as *QShiftPlan);
+    qu_shift_free(&mut plan as *QShiftPlan);
     return result;
 }

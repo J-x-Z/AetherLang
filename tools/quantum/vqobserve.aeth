@@ -10,6 +10,8 @@ use quantum::*;
 use quantum_transform::*;
 use vq_device::*;
 use vq_observe::*;
+use vqpu::{VQ_BLOCKS,VQ_SPARSE,VQ_TABLEAU,VQ_MPS,VQ_DENSITY};
+use vq_products::*;
 use device::*;
 use compute::*;
 use binary_io::read_path_bytes;
@@ -58,15 +60,21 @@ fn cpu_scan(job:*VQJob,budget:u64,stats:*VQReport,out:*Vec<u8>,issue:*VQIssue)->
     Result::Ok(())
 }
 
-fn gpu_rows(job:*VQJob,p:*VQDObserver,r:*VQDReplay,out:*Vec<u8>,issue:*VQIssue)->Result<(),i32> {
-    issue.area="GPU row";
+fn shift_rows(job:*VQJob,p:*VQDObserver,r:*VQDReplay,host:*VQProducts,out:*Vec<u8>,issue:*VQIssue)->Result<(),i32> {
+    if host==0 as *VQProducts {issue.area="GPU row";} else {issue.area="compact row";}
     let capacity:u32=if job.gradient {job.width} else {0};
     let mut i:u32=0;
     while i<job.rows {
         issue.at=i as u64;
         let x:*f64=job.bindings+((i*job.width) as u64);
-        let value:f64=vqd_observe_bound(p,r,job.u,x,job.width,job.terms,job.size,
-            job.values,job.size,job.slopes,capacity)?;
+        let result:Result<f64,i32>=if host==0 as *VQProducts {
+            vqd_observe_bound(p,r,job.u,x,job.width,job.terms,job.size,
+                job.values,job.size,job.slopes,capacity)
+        } else {
+            vq_observe_bound(host,job.u,x,job.width,job.terms,job.size,
+                job.values,job.size,job.slopes,capacity)
+        };
+        let value:f64=result?;
         vq_row(out,job,i,value)?;
         i+=1;
     }
@@ -78,7 +86,7 @@ fn gpu_scan(job:*VQJob,p:*VQDObserver,stats:*VQReport,out:*Vec<u8>,issue:*VQIssu
     let open:Result<*VQDReplay,i32>=vqd_replay_new(p.session,1,c);
     quantum_free(c);
     let r:*VQDReplay=open?;
-    let result:Result<(),i32>=gpu_rows(job,p,r,out,issue);
+    let result:Result<(),i32>=shift_rows(job,p,r,0 as *VQProducts,out,issue);
     stats.runs=r.runs;stats.updates=r.updates;
     vqd_replay_free(r);
     result
@@ -114,15 +122,19 @@ fn gpu_run(job:*VQJob,backend:i32,paths:**u8,budget:u64,stats:*VQReport,
     device_close(s);
     result
 }
-fn gpu_start(job:*VQJob,backend:i32,args:VQArgs,stats:*VQReport,out:*Vec<u8>,issue:*VQIssue)->Result<(),i32> {
+fn check_runs(job:*VQJob,issue:*VQIssue)->Result<(),i32> {
     // Limit the total number of complete circuit runs in one command.
     let mut runs:u64=1;
     if job.gradient {
         let mut i:u32=0;
         while i<job.u.count {if job.u.ops[i].slot>=0 {runs+=2;}i+=1;}
     }
-    issue.area="GPU runs (limit 65536)";issue.at=runs*(job.rows as u64);
+    issue.domain=VQI_JOB;issue.area="circuit runs (limit 65536)";issue.at=runs*(job.rows as u64);
     if issue.at>65536 {return Result::Err(Q_LIMIT);}
+    Result::Ok(())
+}
+
+fn gpu_start(job:*VQJob,backend:i32,args:VQArgs,stats:*VQReport,out:*Vec<u8>,issue:*VQIssue)->Result<(),i32> {
     if args.argc==7 {return gpu_run(job,backend,args.argv+4,args.budget,stats,out,issue);}
     let mut paths:[*u8;3]=[0 as *u8;3];
     if backend==COMPUTE_METAL {
@@ -139,13 +151,22 @@ fn gpu_start(job:*VQJob,backend:i32,args:VQArgs,stats:*VQReport,out:*Vec<u8>,iss
     result
 }
 
-fn execute(job:*VQJob,args:VQArgs,backend:i32,out:*Vec<u8>,issue:*VQIssue)->Result<(),i32> {
+// A host layout of zero selects the dense reference. Compact modes are
+// always explicit. No planner can silently change the backend of a request.
+const VQI_COMPACT:i32=6;
+fn execute(job:*VQJob,args:VQArgs,backend:i32,layout:u32,out:*Vec<u8>,issue:*VQIssue)->Result<(),i32> {
     let mut data:VQReport=VQReport{device:[0;256],runs:0,updates:0,peak:0,retained:0,
         submits:0,passes:0,uploaded:0,downloaded:0};
     let stats:*VQReport=&mut data as *VQReport;
     issue.domain=VQI_IO;issue.area="report";issue.at=0;
     vq_begin(out,args.argv[1],job)?;
-    if backend==COMPUTE_CPU {cpu_scan(job,args.budget,stats,out,issue)?;}
+    if backend!=COMPUTE_CPU || layout!=0 {check_runs(job,issue)?;}
+    if layout!=0 {
+        issue.domain=VQI_COMPACT;
+        let mut host:VQProducts=vq_products(layout,args.budget,0)?;
+        shift_rows(job,0 as *VQDObserver,0 as *VQDReplay,&mut host as *VQProducts,out,issue)?;
+        stats.runs=host.runs;stats.peak=host.peak;stats.retained=host.retained;
+    } else if backend==COMPUTE_CPU {cpu_scan(job,args.budget,stats,out,issue)?;}
     else {gpu_start(job,backend,args,stats,out,issue)?;}
     issue.area="retained engine bytes";issue.at=stats.retained;
     if stats.retained!=0 {return Result::Err(Q_CLOSED);}
@@ -154,18 +175,19 @@ fn execute(job:*VQJob,args:VQArgs,backend:i32,out:*Vec<u8>,issue:*VQIssue)->Resu
     issue.area="stdout";
     fd_write_all(1,out.data,out.len)
 }
-fn run(args:VQArgs,backend:i32,issue:*VQIssue)->Result<(),i32> {
+fn run(args:VQArgs,backend:i32,layout:u32,issue:*VQIssue)->Result<(),i32> {
     let job:*VQJob=vq_job_load(args.argv[2],args.argv[3],issue)?;
     let mut out:Vec<u8>=vec_new();
-    let rc:Result<(),i32>=execute(job,args,backend,&mut out as *Vec<u8>,issue);
+    let rc:Result<(),i32>=execute(job,args,backend,layout,&mut out as *Vec<u8>,issue);
     vec_free(&mut out as *Vec<u8>);
     vq_job_free(job);
     rc
 }
 fn usage()->i32 {
-    puts("usage: jxz qisa observe [--budget-mib N] cpu|metal|vulkan PROGRAM.aqi JOB.json [PROVIDER VQPU.adk PAULI.adk]");
+    puts("usage: jxz qisa observe [--budget-mib N] cpu|blocks|tableau|sparse|mps|density|metal|vulkan PROGRAM.aqi JOB.json [PROVIDER VQPU.adk PAULI.adk]");
     puts("job: {\"terms\":[{\"pauli\":\"ZZ\",\"weight\":0.5}],\"slots\":[0],\"bindings\":[[0.0],[1.0]],\"gradient\":true}");
     puts("Only terms are required. Slots index the QISA constant table. Wire 0 is rightmost.");
+    puts("Exact modes: tableau needs Clifford gates, mps needs adjacent pairs and bond <=32, density needs <=8 wires.");
     puts("A GPU requires a matching package or all three trusted paths. CPU never opens a provider.");
     return 2;
 }
@@ -179,6 +201,10 @@ fn diagnostic(domain:i32,e:i32,cpu:bool,bundled:bool)->*u8 {
         if e==JSON_TYPE {return " (wrong field type, label width or row shape)";}
         if e==JSON_RANGE {return " (number or slot out of range)";}
         if e==Q_INVALID {return " (expected I, X, Y, Z and distinct slots)";}
+    }
+    if domain==VQI_COMPACT {
+        if e==Q_UNSUPPORTED {return " (tableau excludes rotations, mps needs adjacent pairs)";}
+        if e==Q_LIMIT {return " (check --budget-mib, density width <=8 and exact MPS bond <=32)";}
     }
     if domain==VQI_ENGINE || domain==VQI_PROVIDER {
         if (cpu && e==Q_LIMIT) || (!cpu && e==COMPUTE_BUDGET) {return " (check --budget-mib)";}
@@ -195,13 +221,19 @@ fn main(argc:i32,argv:**u8)->i32 {
     let args:VQArgs=match vq_args(argc,argv) {Result::Ok(a)=>a,Result::Err(_)=>{return usage();},};
     if args.argc!=4 && args.argc!=7 {return usage();}
     let mode:*u8=args.argv[1];
-    let mut backend:i32=0;
-    if strcmp(mode,"cpu")==0 && args.argc==4 {backend=COMPUTE_CPU;}
+    let mut backend:i32=COMPUTE_CPU;
+    let mut layout:u32=0;
+    if strcmp(mode,"blocks")==0 {layout=VQ_BLOCKS;}
+    else if strcmp(mode,"sparse")==0 {layout=VQ_SPARSE;}
+    else if strcmp(mode,"tableau")==0 {layout=VQ_TABLEAU;}
+    else if strcmp(mode,"density")==0 {layout=VQ_DENSITY;}
+    else if strcmp(mode,"mps")==0 {layout=VQ_MPS;}
     else if strcmp(mode,"metal")==0 {backend=COMPUTE_METAL;}
     else if strcmp(mode,"vulkan")==0 {backend=COMPUTE_VULKAN;}
-    else {return usage();}
+    else if strcmp(mode,"cpu")!=0 {return usage();}
+    if backend==COMPUTE_CPU && args.argc!=4 {return usage();}
     let mut issue:VQIssue=VQIssue{area:"input",at:0,domain:VQI_IO};
-    match run(args,backend,&mut issue as *VQIssue) {
+    match run(args,backend,layout,&mut issue as *VQIssue) {
         Result::Ok(_)=>{return 0;},
         Result::Err(e)=>{
             let mut text:[u8;384]=[0;384];

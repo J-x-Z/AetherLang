@@ -1,0 +1,89 @@
+// Host-side observables for explicitly selected QISA representations.
+// Each replay stops before measurement and cancels the remaining program.
+// No trajectory is replayed across a measurement or host input.
+use result::Result;
+use qregister::{qbank_observe,QBank,VQ_STALE,VQ_OWNER};
+use vqpu::*;
+use qisa::{QImage,qisa_circuit,qisa_free};
+use quantum::*;
+use quantum_pauli::PauliTerm;
+use quantum_transform::QUnitary;
+use quantum_shift::*;
+
+pub struct VQProducts { mode:u32,budget:u64,bond:u32,runs:u64,peak:u64,retained:u64 }
+
+// An observer only borrows a stopped task. It does not advance its PC,
+// consume random bits, modify a snapshot, or silently change representation.
+pub fn vq_observe_terms(task:*VQTask,caller:u64,terms:*PauliTerm,n:u32,
+                        values:*f64,capacity:u32)->Result<f64,i32> {
+    if task==0 as *VQTask || task.frame.bank==0 as *QBank {return Result::Err(VQ_STALE);}
+    if task.frame.bank.owner!=caller {return Result::Err(VQ_OWNER);}
+    if task.frame.state!=VQ_YIELDED && task.frame.state!=VQ_WAITING {return Result::Err(VQ_STALE);}
+    qbank_observe(task.frame.bank,terms,n,values,capacity)
+}
+
+// An exact MPS can use an explicit cap. Zero asks the QISA planner
+// to bound the rank at each cut. Overflow fails without truncating.
+pub fn vq_products(mode:u32,budget:u64,bond:u32)->Result<VQProducts,i32> {
+    if mode<VQ_BLOCKS || mode>VQ_DENSITY || budget==0 || bond>32 ||
+       (mode!=VQ_MPS && bond!=0) {return Result::Err(Q_INVALID);}
+    Result::Ok(VQProducts{mode:mode,budget:budget,bond:bond,runs:0,peak:0,retained:0})
+}
+fn vqp_task(p:*VQProducts,c:*Circuit)->Result<*VQTask,i32> {
+    let image:*QImage=qisa_circuit(c)?;
+    let steps:u32=image.header.count;
+    let started:Result<*VQTask,i32>=if p.mode==VQ_MPS && p.bond!=0 {
+        vq_chain(image,1,1,p.budget,steps,p.bond,false)
+    } else {
+        vq_planned(image,1,1,p.budget,steps,p.mode)
+    };
+    qisa_free(image);
+    started
+}
+fn vqp_sample(p:*VQProducts,c:*Circuit,plan:*QShiftPlan,values:*f64,capacity:u32)->Result<f64,i32> {
+    let t:*VQTask=vqp_task(p,c)?;
+    let state:i32=vq_run(t,t.limit);
+    let result:Result<f64,i32>=if state==VQ_YIELDED {
+        vq_observe_terms(t,1,plan.terms,plan.n,values,capacity)
+    } else if state==VQ_FAILED {Result::Err(t.frame.fault)}
+    else {Result::Err(VQ_STALE)};
+    p.runs+=1;
+    if t.account.pool.peak_bytes>p.peak {p.peak=t.account.pool.peak_bytes;}
+    let rc:i32=vq_cancel(t,1);
+    p.retained=t.account.pool.used_bytes;
+    vq_destroy(t);
+    if rc!=0 || p.retained!=0 {return Result::Err(Q_CLOSED);}
+    result
+}
+fn vqp_shift(p:*VQProducts,plan:*QShiftPlan,i:u32,delta:f64)->Result<f64,i32> {
+    let shifted:*Circuit=quantum_shifted(plan.c,i as u64,delta)?;
+    let result:Result<f64,i32>=vqp_sample(p,shifted,plan,0 as *f64,0);
+    quantum_free(shifted);
+    result
+}
+fn vqp_row(p:*VQProducts,plan:*QShiftPlan)->Result<f64,i32> {
+    let energy:f64=vqp_sample(p,plan.c,plan,plan.values,plan.capacity)?;
+    if plan.grad!=0 as *f64 {
+        let mut i:u32=0;
+        while i<plan.u.count {
+            if plan.u.ops[i].slot>=0 {
+                let high:f64=vqp_shift(p,plan,i,QU_HALF_PI)?;
+                let low:f64=vqp_shift(p,plan,i,-QU_HALF_PI)?;
+                qu_shift_add(plan,i,0.5*high-0.5*low)?;
+            }
+            i+=1;
+        }
+        qu_shift_finish(plan)?;
+    }
+    Result::Ok(energy)
+}
+pub fn vq_observe_bound(p:*VQProducts,u:*QUnitary,x:*f64,count:u32,
+                        terms:*PauliTerm,n:u32,values:*f64,capacity:u32,
+                        grad:*f64,gradient_capacity:u32)->Result<f64,i32> {
+    if p==0 as *VQProducts || p.mode<VQ_BLOCKS || p.mode>VQ_DENSITY || p.budget==0 ||
+       p.bond>32 || (p.mode!=VQ_MPS && p.bond!=0) {return Result::Err(Q_INVALID);}
+    let mut plan:QShiftPlan=qu_shift_plan(u,x,count,terms,n,values,capacity,grad,gradient_capacity)?;
+    let result:Result<f64,i32>=vqp_row(p,&mut plan as *QShiftPlan);
+    qu_shift_free(&mut plan as *QShiftPlan);
+    result
+}

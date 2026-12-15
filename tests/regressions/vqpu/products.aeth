@@ -8,6 +8,7 @@ use quantum_mps::*;
 use qisa::*;
 use qregister::*;
 use vqpu::*;
+use vq_products::*;
 extern "C" {fn printf(fmt:*u8,...)->i32;fn fabs(x:f64)->f64;}
 fn op(kind:i32,q:u32,c:u32)->QuantumGate {QuantumGate{kind:kind,target:q,control:c,angle:0.0}}
 fn close_enough(x:f64,y:f64)->bool {fabs(x-y)<0.000000000002}
@@ -42,11 +43,18 @@ fn words(clifford:bool)->Result<i32,i32> {
     while mode<=VQ_DENSITY {
         if mode!=VQ_TABLEAU || clifford {
             let t:*VQTask=vq_planned(im,3,11,32768,128,mode)?;
+            let before:i32=match vq_observe_terms(t,3,input,1,0 as *f64,0) {
+                Result::Err(e)=>e,Result::Ok(_)=>0,
+            };
+            let foreign:i32=match vq_observe_terms(t,4,input,1,0 as *f64,0) {
+                Result::Err(e)=>e,Result::Ok(_)=>0,
+            };
+            if before!=VQ_STALE || foreign!=VQ_OWNER {return Result::Err(39);}
             if vq_run(t,128)!=VQ_YIELDED {return Result::Err(40);}
             let b:*QBank=t.frame.bank;
             let used:u64=t.account.pool.used_bytes;let peak:u64=t.account.pool.peak_bytes;
             let center:u32=if mode==VQ_MPS {b.chain.center} else {0};
-            let energy:f64=qbank_observe(b,input,256,&mut got[0] as *f64,256)?;
+            let energy:f64=vq_observe_terms(t,3,input,256,&mut got[0] as *f64,256)?;
             if !close_enough(energy,total) {return Result::Err(50+(mode as i32));}
             i=0;
             while i<256 {
@@ -64,6 +72,11 @@ fn words(clifford:bool)->Result<i32,i32> {
                 Result::Ok(_)=>0,Result::Err(e)=>e,
             };
             if rc!=QA_LIFETIME || got[0]!=123.0 {return Result::Err(72);}
+            if vq_cancel(t,3)!=0 {return Result::Err(87);}
+            let stale:i32=match vq_observe_terms(t,3,input,1,0 as *f64,0) {
+                Result::Err(e)=>e,Result::Ok(_)=>0,
+            };
+            if stale!=VQ_STALE || t.account.pool.used_bytes!=0 {return Result::Err(88);}
             vq_destroy(t);
         }
         mode+=1;
@@ -135,8 +148,27 @@ fn support()->Result<i32,i32> {
     if pool.used_bytes!=0 {return Result::Err(86);}
     quantum_pool_close(pool);Result::Ok(0)
 }
+// SWAP across the middle of two Bell pairs raises that cut's rank
+// from one to four. A cap of three must refuse exactly the crossing.
+fn rank_bound()->Result<i32,i32> {
+    let c:*Circuit=quantum_new(4)?;
+    quantum_gate(c,Q_H,0,0,0.0);quantum_gate(c,Q_CX,1,0,0.0);
+    quantum_gate(c,Q_H,3,0,0.0);quantum_gate(c,Q_CX,2,3,0.0);
+    quantum_gate(c,Q_SWAP,1,2,0.0);
+    let im:*QImage=qisa_circuit(c)?;
+    let tight:*VQTask=vq_planned(im,9,22,qm_bytes(4,4)-1,64,VQ_MPS)?;
+    let full:*VQTask=vq_planned(im,9,22,qm_bytes(4,4),64,VQ_MPS)?;
+    if tight.frame.bank.chain.cap!=3 || vq_run(tight,64)!=VQ_FAILED ||
+       tight.frame.fault!=Q_LIMIT || tight.frame.bank.chain.truncations!=0 ||
+       vq_run(full,64)!=VQ_YIELDED || full.frame.bank.chain.peak_bond!=4 {
+        return Result::Err(89);
+    }
+    vq_destroy(tight);vq_destroy(full);qisa_free(im);quantum_free(c);
+    Result::Ok(0)
+}
+
 fn run()->Result<i32,i32> {
-    words(true)?;words(false)?;support()?;wide_mps()?;wide_tableau(1024)?;wide_tableau(4096)?;
+    rank_bound()?;words(true)?;words(false)?;support()?;wide_mps()?;wide_tableau(1024)?;wide_tableau(4096)?;
     printf("products 9x256 compact=62/256/1024/4096 mixed=ok lifetime=ok\n");
     Result::Ok(0)
 }

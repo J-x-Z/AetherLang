@@ -91,7 +91,8 @@ def verify(report, rows, defaults, gradient, device, width):
     assert report["qubits"] == width and report["backend"] == device
     assert report["device"] and report["retained"] == 0 and report["peak_bytes"] > 0
     assert len(report["results"]) == len(rows)
-    limit = 1e-11 if device == "cpu" else 5e-6
+    gpu = device in ("metal", "vulkan")
+    limit = 5e-6 if gpu else 1e-11
     for args, result in zip(rows, report["results"]):
         params = list(defaults)
         assert len(args) == len(report["slots"])
@@ -108,15 +109,16 @@ def verify(report, rows, defaults, gradient, device, width):
             ), result
         else:
             assert "gradient" not in result
-    if device == "cpu":
-        assert report["runs"] == len(rows)
-        assert report["submits"] == report["passes"] == report["downloaded"] == report["uploaded"] == 0
-    else:
-        rotations = sum((2, 1, 1)[i] for i in report["slots"]) if gradient else 0
-        runs = len(rows) * (1 + 2 * rotations)
-        assert report["runs"] == runs and report["submits"] == 1 + 2 * runs
+    rotations = sum((2, 1, 1)[i] for i in report["slots"]) if gradient else 0
+    runs = len(rows) * (1 + 2 * rotations) if device != "cpu" else len(rows)
+    assert report["runs"] == runs
+    if gpu:
+        assert report["submits"] == 1 + 2 * runs
         assert report["downloaded"] == 4 + runs * 24  # one probe and five products plus status
         assert report["passes"] >= report["submits"]
+    else:
+        assert report["device"] == "CPU"
+        assert report["submits"] == report["passes"] == report["downloaded"] == report["uploaded"] == 0
 
 
 def cli(t, backend, paths):
@@ -144,9 +146,9 @@ def cli(t, backend, paths):
     snapshot = image.read_bytes()
     defaults = [0.1, 0.3, 0.125]
 
-    def run(program, job, assets, expected=None, budget=64):
+    def run(program, job, assets, expected=None, budget=64, mode=device):
         out = t.run(
-            [*command, "observe", "--budget-mib", budget, device, program, job, *assets],
+            [*command, "observe", "--budget-mib", budget, mode, program, job, *assets],
             status=1 if expected else 0,
             needle=expected,
             extra_env=env,
@@ -179,6 +181,41 @@ def cli(t, backend, paths):
     ):
         direct = run(image, fixture, [])
         verify(direct, spec["bindings"], defaults, True, device, 2)
+    if device == "cpu":
+        for mode in ("blocks", "sparse", "mps", "density"):
+            verify(run(image, fixture, [], mode=mode), spec["bindings"], defaults, True, mode, 2)
+        run(image, fixture, [], "tableau excludes rotations", mode="tableau")
+
+        # A 31-wire GHZ state would require 32 GiB of dense complex128 storage.
+        # Demand the exact signed correlations with at most one MiB of pool space.
+        src = t.out / "wide.aeth"
+        wide = t.out / "wide.aqi"
+        prefix = "fn kernel(){let q:QReg=qreg(31);init(q);h(q[0]);"
+        tail = "suspend();reset(q);qfree(q);}"
+        src.write_text(prefix + "".join(f"cx(q[{i}],q[{i + 1}]);" for i in range(30)) + tail)
+        t.run([*command, "build", src, wide], extra_env=env)
+        words = ["X" * 31, "Y" + "X" * 29 + "Y", "Z" + "I" * 29 + "Z", "X" * 30 + "I"]
+        task.write_text(json.dumps({"terms": [{"pauli": w} for w in words]}))
+        for mode in ("sparse", "mps", "tableau"):
+            result = run(wide, task, [], budget=1, mode=mode)
+            assert 0 < result["peak_bytes"] <= MIB and result["retained"] == 0
+            if mode == "mps":
+                assert result["peak_bytes"] == (31 + 5) * 2 * 2**2 * 16  # rank two at every cut
+            assert result["runs"] == 1 and result["device"] == "CPU" and result["backend"] == mode
+            got = result["results"][0]
+            assert abs(got["energy"] - 1) < 1e-11 and len(got["terms"]) == 4
+            assert all(abs(x - y) < 1e-11 for x, y in zip(got["terms"], [1, -1, 1, 0]))
+        for mode in ("blocks", "density", "cpu"):
+            run(wide, task, [], "budget", budget=1, mode=mode)
+        src.write_text(prefix + "cx(q[0],q[30]);" + tail)
+        t.run([*command, "build", src, wide], extra_env=env)
+        run(wide, task, [], "adjacent", mode="mps")
+        # The same non-local two-wire operation is tiny in a block bank.
+        small = run(wide, task, [], budget=1, mode="blocks")
+        assert 0 < small["peak_bytes"] < 2048 and small["retained"] == 0
+        assert abs(small["results"][0]["energy"] - 1) < 1e-11
+        print("Exact QISA products: 31 wires under one MiB and signed compact gradients passed")
+
     # Validate all rows first. Invalid input must not invoke even a broken provider.
     # ENOENT shares its number with several VM codes. Missing user input
     # must never be diagnosed as a missing device or a bad kernel.

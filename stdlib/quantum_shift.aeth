@@ -1,0 +1,55 @@
+// A shared parameter-shift plan for backends which consume a gate stream.
+// Controlled rotations with additional predicates cannot use a single pair
+// of shifts. qu_circuit rejects those instead of losing their controls.
+use result::Result;
+use quantum::*;
+use quantum_pauli::*;
+use quantum_transform::{QUnitary,QOperation,qu_circuit};
+extern "C" {fn calloc(n:u64,size:u64)->*void;fn free(p:*void);}
+pub struct QShiftPlan {
+    u:*QUnitary,c:*Circuit,partials:*PauliSum,
+    terms:*PauliTerm,n:u32,values:*f64,capacity:u32,grad:*f64
+}
+pub const QU_HALF_PI:f64=1.5707963267948966192;
+
+// Only c and partials are owned. The unitary and input and output spans
+// are borrowed, immutable or disjoint, and live through qu_shift_free.
+pub fn qu_shift_plan(u:*QUnitary,x:*f64,count:u32,terms:*PauliTerm,n:u32,
+                     values:*f64,capacity:u32,grad:*f64,gradient_capacity:u32)->Result<QShiftPlan,i32> {
+    if u==0 as *QUnitary || u.slots!=count ||
+       (values==0 as *f64 && capacity!=0) || (values!=0 as *f64 && capacity<n) ||
+       (grad==0 as *f64 && gradient_capacity!=0) ||
+       (grad!=0 as *f64 && (count==0 || gradient_capacity<count)) {return Result::Err(Q_INVALID);}
+    let valid:i32=pauli_validate(u.n,terms,n);
+    if valid!=0 {return Result::Err(valid);}
+    let c:*Circuit=qu_circuit(u,x,count)?;
+    let mut partials:*PauliSum=0 as *PauliSum;
+    if grad!=0 as *f64 {
+        partials=calloc(count as u64,size_of(PauliSum) as u64) as *PauliSum;
+        if partials==0 as *PauliSum {quantum_free(c);return Result::Err(Q_ALLOC);}
+    }
+    Result::Ok(QShiftPlan{u:u,c:c,partials:partials,terms:terms,n:n,values:values,capacity:capacity,grad:grad})
+}
+pub fn qu_shift_free(plan:*QShiftPlan) {
+    if plan!=0 as *QShiftPlan {
+        quantum_free(plan.c);free(plan.partials as *void);
+        plan.c=0 as *Circuit;plan.partials=0 as *PauliSum;
+    }
+}
+pub fn qu_shift_add(plan:*QShiftPlan,index:u32,slope:f64)->Result<(),i32> {
+    if plan==0 as *QShiftPlan || plan.partials==0 as *PauliSum || index>=plan.u.count {
+        return Result::Err(Q_INVALID);
+    }
+    let op:QOperation=plan.u.ops[index];
+    if op.slot<0 || (op.slot as u64)>=(plan.u.slots as u64) {return Result::Err(Q_INVALID);}
+    if !quantum_angle_valid(slope) {return Result::Err(Q_NUMERIC);}
+    let signed:f64=if op.negative {-slope} else {slope};
+    pauli_add(plan.partials+(op.slot as u64),signed);
+    Result::Ok(())
+}
+pub fn qu_shift_finish(plan:*QShiftPlan)->Result<(),i32> {
+    if plan==0 as *QShiftPlan || plan.partials==0 as *PauliSum {return Result::Err(Q_INVALID);}
+    let mut i:u32=0;
+    while i<plan.u.slots {plan.grad[i]=pauli_total(plan.partials[i])?;i+=1;}
+    Result::Ok(())
+}
