@@ -1,0 +1,38 @@
+{
+  "abi": 1,
+  "id": 7,
+  "name": "stim",
+  "distribution": "stim",
+  "sdk": "1.16.0",
+  "engine": "Stim tableau",
+  "device": "cpu",
+  "precision": "exact Clifford",
+  "max_qubits": 16,
+  "max_shots": 65536,
+  "gates": [
+    "h",
+    "x",
+    "y",
+    "z",
+    "cx",
+    "cz",
+    "swap",
+    "s",
+    "sdg",
+    "mz",
+    "reset"
+  ],
+  "features": [
+    "shots",
+    "mid_measure",
+    "reset",
+    "detectors",
+    "extension",
+    "noise"
+  ],
+  "extensions": {
+    "stim.detectors.v1": "detectors:u8[shots,checks]",
+    "stim.tableau.v1": "signed stabilizers",
+    "aether.measure.v1": "counts:u64[bits]"
+  }
+}

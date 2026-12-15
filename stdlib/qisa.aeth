@@ -1,7 +1,7 @@
 // Aether QISA v1. PCs count complete instructions. Images contain no pointers.
 // Layout on little-endian hosts: header, words, binary64 constants, source map.
 use result::Result;
-use quantum::{Circuit,QuantumGate,quantum_validate,quantum_rotation,quantum_angle_valid,Q_ALLOC,Q_LIMIT};
+use quantum::{Circuit,QuantumGate,quantum_new,quantum_gate,quantum_free,quantum_validate,quantum_rotation,quantum_angle_valid,Q_ALLOC,Q_LIMIT};
 extern "C" {
     fn calloc(n:u64, bytes:u64)->*void;
     fn memcpy(dest:*void, source:*void, bytes:usize)->*void;
@@ -302,4 +302,29 @@ pub fn qisa_circuit(circuit:*Circuit)->Result<*QImage,i32> {
     }
     image.code[pc]=qword(QA_END,0,0,0);
     Result::Ok(image)
+}
+
+// A named suspension makes the boundary explicit. An adapter that accepts
+// static circuits can inspect this prefix but never execute the continuation.
+// Do not erase measurements, branches, events or resource transfers.
+pub fn qisa_unitary_prefix(image:*QImage,bad:*u32)->Result<*Circuit,i32> {
+    let valid:i32=qisa_verify(image,bad);
+    if valid!=0 {return Result::Err(valid);}
+    let n:u32=image.header.qubits;
+    let c:*Circuit=quantum_new(n)?;
+    let mut pc:u32=0;
+    let mut initialized:u32=0;
+    while pc<image.header.count {
+        *bad=pc;
+        let w:QWord=image.code[pc];
+        if w.op==QA_YIELD && initialized==qmask(n)-1 {return Result::Ok(c);}
+        if w.op==QA_INIT {initialized=initialized | qmask(w.a);}
+        else if w.op>=1 && w.op<=10 {
+            let g:QuantumGate=qisa_gate(image,w);
+            let result:i32=quantum_gate(c,g.kind,g.target,g.control,g.angle);
+            if result!=0 {quantum_free(c);return Result::Err(result);}
+        } else if w.op!=QA_ALLOC {break;}
+        pc+=1;
+    }
+    quantum_free(c);Result::Err(QA_FLOW)
 }

@@ -9,8 +9,13 @@ fn main(argc:i32,argv:**u8)->i32 {
     let i:AqInfo=r.reply.info;
     printf("abi=%u sdk=%s target=%s id=%u loaded=1 executed=%u gates=0x%x max_qubits=%u max_shots=%u\n",
        i.version,&i.sdk[0] as *u8,&i.name[0] as *u8,i.target,r.reply.executed,i.gates,i.max_qubits,i.max_shots);
-    printf("fp64_state=%u quake=%u template=%u sample=%u flip_x=%u gpu_target=%u legacy=%u mid_measure=0 feedback=0 import=0\n",
+    printf("fp64_state=%u quake=%u template=%u sample=%u flip_x=%u gpu_target=%u legacy=%u mid_measure=%u feedback=%u import=%u\n",
         i.features & 1,(i.features>>1) & 1,(i.features>>2) & 1,(i.features>>3) & 1,
-        (i.features>>4) & 1,(i.features>>5) & 1,(i.features>>6) & 1);
+        (i.features>>4) & 1,(i.features>>5) & 1,(i.features>>6) & 1,
+        (i.features>>7) & 1,(i.features>>8) & 1,(i.features>>17) & 1);
+    printf("reset=%u density=%u gradient=%u qasm3=%u qir=%u detectors=%u steps=%u extensions=%u adjoint=%u noise=%u\n",
+        (i.features>>16) & 1,(i.features>>9) & 1,(i.features>>10) & 1,(i.features>>11) & 1,
+        (i.features>>12) & 1,(i.features>>13) & 1,(i.features>>14) & 1,(i.features>>15) & 1,
+        (i.features>>18) & 1,((i.features>>19) & 1) | ((i.features>>4) & 1));
     return 0;
 }

@@ -1,0 +1,18 @@
+// The prefix through suspend() is portable. Measurement and feed-forward
+// belong to the autonomous continuation.
+fn kernel(theta:f64,phi:f64) {
+    let r:QReg=qreg(3);
+    init(r);
+    x(r[0]);
+    ry(r[1],theta);
+    rx(r[2],phi);
+    cx(r[1],r[2]);
+    cz(r[0],r[2]);
+    rz(r[0],theta);
+    suspend();
+    let m:Bit=mz(r[1]);
+    if m {x(r[2]);}
+    let out:Bit=mz(r[2]);
+    reset(r);
+    qfree(r);
+}

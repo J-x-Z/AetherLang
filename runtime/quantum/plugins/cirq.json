@@ -1,0 +1,42 @@
+{
+  "abi": 1,
+  "id": 6,
+  "name": "cirq",
+  "distribution": "cirq-core",
+  "sdk": "1.7.0",
+  "engine": "cirq.Simulator",
+  "device": "cpu",
+  "precision": "fp64",
+  "max_qubits": 16,
+  "max_shots": 65536,
+  "gates": [
+    "h",
+    "x",
+    "y",
+    "z",
+    "rx",
+    "ry",
+    "rz",
+    "cx",
+    "cz",
+    "swap",
+    "s",
+    "sdg",
+    "mz",
+    "reset"
+  ],
+  "features": [
+    "fp64_state",
+    "shots",
+    "mid_measure",
+    "reset",
+    "template",
+    "steps",
+    "extension"
+  ],
+  "extensions": {
+    "cirq.steps.v1": "states:complex128[moment,index]",
+    "cirq.stim.v1": "Clifford roundtrip",
+    "aether.measure.v1": "counts:u64[bits]"
+  }
+}

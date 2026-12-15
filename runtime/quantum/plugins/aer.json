@@ -1,0 +1,44 @@
+{
+  "abi": 1,
+  "id": 5,
+  "name": "aer",
+  "distribution": "qiskit-aer",
+  "sdk": "0.18.4",
+  "engine": "AerSimulator CPU",
+  "device": "cpu",
+  "precision": "fp64",
+  "max_qubits": 16,
+  "max_shots": 65536,
+  "gates": [
+    "h",
+    "x",
+    "y",
+    "z",
+    "rx",
+    "ry",
+    "rz",
+    "cx",
+    "cz",
+    "swap",
+    "s",
+    "sdg",
+    "mz",
+    "reset"
+  ],
+  "features": [
+    "fp64_state",
+    "shots",
+    "mid_measure",
+    "feedback",
+    "reset",
+    "density",
+    "qasm3",
+    "extension",
+    "noise"
+  ],
+  "extensions": {
+    "aer.density.v1": "density:complex128[row,col]",
+    "aer.qasm3.v1": "OpenQASM3+program",
+    "aether.measure.v1": "counts:u64[bits]"
+  }
+}

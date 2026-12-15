@@ -26,6 +26,11 @@ pub const AQ_QPP:u32=1;
 pub const AQ_CUSTATEVEC:u32=2;
 pub const AQ_STIM:u32=3;
 pub const AQ_CUSTABILIZER:u32=4;
+pub const AQ_AER:u32=5;
+pub const AQ_CIRQ:u32=6;
+pub const AQ_STIM_LOCAL:u32=7;
+pub const AQ_QDK:u32=8;
+pub const AQ_PENNYLANE:u32=9;
 pub const AQ_MISSING:i32=40;
 pub const AQ_ABI:i32=41;
 pub const AQ_UNAVAILABLE:i32=42;
@@ -41,6 +46,19 @@ pub const AQ_SHOTS:u32=8;
 pub const AQ_FLIP_X:u32=16;
 pub const AQ_GPU_TARGET:u32=32;
 pub const AQ_LEGACY:u32=64;
+pub const AQ_MID_MEASURE:u32=128;
+pub const AQ_FEEDBACK:u32=256;
+pub const AQ_DENSITY:u32=512;
+pub const AQ_GRADIENT:u32=1024;
+pub const AQ_QASM3:u32=2048;
+pub const AQ_QIR:u32=4096;
+pub const AQ_DETECTORS:u32=8192;
+pub const AQ_STEPS:u32=16384;
+pub const AQ_EXTENSION:u32=32768;
+pub const AQ_RESET:u32=65536;
+pub const AQ_IMPORT_STATE:u32=131072;
+pub const AQ_ADJOINT:u32=262144;
+pub const AQ_NOISE:u32=524288;
 const AQ_MAGIC:u32=0x31505141;
 
 pub struct AqProvider { broker:*u8, plugin:*u8, target:u32, timeout_ms:u32, serial:u64 }
@@ -90,9 +108,13 @@ fn aq_send(p:*AqProvider,input:*void,output:*void)->i32 {
     return status;
 }
 fn aq_transfer(p:*AqProvider,c:*Circuit,request:*AqMessage,reply:*AqReply,
-               payload:*void,input:*void,output:*void)->i32 {
+               payload:*void,input:*void,output:*void,extension:*u8)->i32 {
     if fwrite(request as *void,64,1,input)!=1 {return AQ_TRANSPORT;}
     let mut i:u64=0;
+    if request.op==3 {
+        if fwrite(extension as *void,1,request.count,input)!=request.count {return AQ_TRANSPORT;}
+        i=request.count;
+    }
     while i<request.count {
         let g:QuantumGate=c.gates.data[i];
         let gate:AqGate=AqGate{kind:g.kind,target:g.target,control:g.control,padding:0,angle:g.angle};
@@ -110,25 +132,62 @@ fn aq_transfer(p:*AqProvider,c:*Circuit,request:*AqMessage,reply:*AqReply,
         if reply.entries!=0 || fgetc(output)!= -1 || ferror(output)!=0 {return AQ_PROTOCOL;}
         return reply.status;
     }
-    if reply.info.version!=1 || reply.info.bytes!=96 || reply.entries!=request.capacity ||
-       (request.target!=0 && request.target!=reply.info.target) {return AQ_PROTOCOL;}
-    if request.op!=0 {
-        if reply.executed!=1 || payload==0 as *void {return AQ_PROTOCOL;}
-        let stride:u64=if request.op==1 {16} else {8};
-        if fread(payload,stride,request.capacity,output)!=request.capacity {return AQ_PROTOCOL;}
+    let info:AqInfo=reply.info;
+    if info.version!=1 || info.bytes!=96 || info.reserved!=0 || info.max_qubits>24 ||
+       info.max_qubits==0 || (request.target!=0 && request.target!=info.target) {return AQ_PROTOCOL;}
+    if request.op==0 {
+        if reply.executed!=0 || reply.entries!=0 || reply.placement!=0 {return AQ_PROTOCOL;}
+    } else {
+        if payload==0 as *void || reply.executed!=1 {return AQ_PROTOCOL;}
+        if request.op==3 {
+            if (info.features & AQ_EXTENSION)==0 || reply.entries<16 || reply.entries>request.capacity ||
+               fread(payload,1,reply.entries,output)!=reply.entries {return AQ_PROTOCOL;}
+            let header:*u32=payload as *u32;
+            if header[0]!=0x31585141 || header[1]!=1 ||
+               16+(header[2] as u64)+(header[3] as u64)!=reply.entries {return AQ_PROTOCOL;}
+        } else {
+            if reply.entries!=request.capacity {return AQ_PROTOCOL;}
+            let stride:u64=if request.op==1 {16} else {8};
+            if fread(payload,stride,reply.entries,output)!=reply.entries {return AQ_PROTOCOL;}
+            let mut n:u64=0;
+            if request.op==1 {
+                if (info.features & AQ_FP64_STATE)==0 || reply.placement<1 || reply.placement>2 ||
+                   (info.target!=0 && ((info.features & AQ_GPU_TARGET)!=0)!=(reply.placement==2)) {
+                    return AQ_MISMATCH;
+                }
+                let mut norm:f64=0.0;
+                let a:*Complex64=payload as *Complex64;
+                while n<reply.entries {norm+=a[n].re*a[n].re+a[n].im*a[n].im;n+=1;}
+                if !(norm>=0.999999999 && norm<=1.000000001) {return AQ_INVALID_RESULT;}
+            } else {
+                if (info.features & AQ_SHOTS)==0 {return AQ_PROTOCOL;}
+                let mut left:u64=request.shots as u64;
+                let bins:*u64=payload as *u64;
+                while n<reply.entries {
+                    if bins[n]>left {return AQ_INVALID_RESULT;}
+                    left-=bins[n];n+=1;
+                }
+                if left!=0 {return AQ_INVALID_RESULT;}
+            }
+        }
     }
     if fgetc(output)!= -1 || ferror(output)!=0 {return AQ_PROTOCOL;}
     return 0;
 }
 fn aq_exchange(p:*AqProvider,c:*Circuit,op:u32,shots:u32,noise:f64,payload:*void,r:*AqReport)->i32 {
+    return aq_request(p,c,op,shots,noise,payload,r,0 as *u8,0,0);
+}
+fn aq_request(p:*AqProvider,c:*Circuit,op:u32,shots:u32,noise:f64,payload:*void,r:*AqReport,
+              extension:*u8,input_size:u64,limit:u64)->i32 {
     if p==0 as *AqProvider || p.broker==0 as *u8 || p.plugin==0 as *u8 || p.broker[0]!=47 ||
-       p.plugin[0]!=47 || p.target>4 || p.timeout_ms==0 || p.timeout_ms==4294967295 ||
+       p.plugin[0]!=47 || p.target>65535 || p.timeout_ms==0 || p.timeout_ms==4294967295 ||
        p.serial==18446744073709551615 {return Q_INVALID;}
     if size_of(AqMessage)!=64 || size_of(AqInfo)!=96 || size_of(AqReply)!=392 || size_of(AqGate)!=24 {return AQ_ABI;}
     p.serial+=1;
     let mut request:AqMessage=AqMessage{magic:AQ_MAGIC,version:1,bytes:64,op:op,qubits:0,shots:shots,
         target:p.target,reserved:0,count:0,flip_x:noise,capacity:0,request:p.serial};
-    if op!=0 {
+    if op==3 {request.count=input_size;request.capacity=limit;}
+    else if op!=0 {
         request.qubits=c.qubits; request.count=c.gates.len;
         request.capacity=(1 as u64)<<(c.qubits as u64);
     }
@@ -138,7 +197,7 @@ fn aq_exchange(p:*AqProvider,c:*Circuit,op:u32,shots:u32,noise:f64,payload:*void
     if input==0 as *void {return AQ_TRANSPORT;}
     let output:*void=tmpfile();
     if output==0 as *void {fclose(input);return AQ_TRANSPORT;}
-    let status:i32=aq_transfer(p,c,&mut request as *AqMessage,&mut r.reply as *AqReply,payload,input,output);
+    let status:i32=aq_transfer(p,c,&mut request as *AqMessage,&mut r.reply as *AqReply,payload,input,output,extension);
     let a:i32=fclose(input);let b:i32=fclose(output);
     if a!=0 || b!=0 {return AQ_TRANSPORT;}
     return status;
@@ -215,6 +274,17 @@ pub fn aq_clifford(p:*AqProvider,c:*Circuit,shots:u32,flip_x:f64,limit:u32,r:*Aq
         if quantum_rotation(c.gates.data[i].kind) {return Result::Err(AQ_UNAVAILABLE);}
         i+=1;
     }
+    return aq_samples(p,c,shots,flip_x,limit,r);
+}
+// General terminal histogram. Only CUDA-Q's Clifford targets accept
+// flip_x as defined by their v1 adapter. Worker-specific noise is typed.
+pub fn aq_samples(p:*AqProvider,c:*Circuit,shots:u32,flip_x:f64,limit:u32,r:*AqReport)->Result<Vec<u64>,i32> {
+    if r==0 as *AqReport {return Result::Err(Q_INVALID);}
+    *r=aq_report();
+    if !quantum_validate(c) || shots==0 || shots>1048576 || !(flip_x>=0.0 && flip_x<=1.0) {
+        return Result::Err(Q_INVALID);
+    }
+    if c.qubits>20 || c.qubits>limit || c.gates.len>65536 {return Result::Err(Q_LIMIT);}
     let n:u64=(1 as u64)<<(c.qubits as u64);
     let mut bins:Vec<u64>=vec_new();
     if !vec_reserve(&mut bins as *Vec<u64>,n) {return Result::Err(Q_ALLOC);}
@@ -222,4 +292,18 @@ pub fn aq_clifford(p:*AqProvider,c:*Circuit,shots:u32,flip_x:f64,limit:u32,r:*Aq
     if status!=0 {vec_free(&mut bins as *Vec<u64>);return Result::Err(status);}
     bins.len=n;
     Result::Ok(bins)
+}
+
+
+// AQX1 response. The first 16 bytes are magic/version/JSON length/binary
+// length. The caller owns the complete frame. Unknown extensions must fail.
+pub fn aq_extension(p:*AqProvider,request:*u8,n:u64,limit:u64,r:*AqReport)->Result<Vec<u8>,i32> {
+    if r==0 as *AqReport {return Result::Err(Q_INVALID);}
+    *r=aq_report();
+    if request==0 as *u8 || n<2 || n>1048576 || limit<16 || limit>16777216 {return Result::Err(Q_LIMIT);}
+    let mut data:Vec<u8>=vec_new();
+    if !vec_reserve(&mut data as *Vec<u8>,limit) {return Result::Err(Q_ALLOC);}
+    let status:i32=aq_request(p,0 as *Circuit,3,0,0.0,data.data as *void,r,request,n,limit);
+    if status!=0 {vec_free(&mut data as *Vec<u8>);return Result::Err(status);}
+    data.len=r.reply.entries;Result::Ok(data)
 }

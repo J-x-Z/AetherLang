@@ -1,0 +1,43 @@
+{
+  "abi": 1,
+  "id": 8,
+  "name": "qdk",
+  "distribution": "qdk",
+  "sdk": "1.35.0",
+  "engine": "QDK sparse",
+  "device": "cpu",
+  "precision": "fp64",
+  "max_qubits": 16,
+  "max_shots": 8192,
+  "gates": [
+    "h",
+    "x",
+    "y",
+    "z",
+    "rx",
+    "ry",
+    "rz",
+    "cx",
+    "cz",
+    "swap",
+    "s",
+    "sdg",
+    "mz",
+    "reset"
+  ],
+  "features": [
+    "fp64_state",
+    "shots",
+    "mid_measure",
+    "feedback",
+    "reset",
+    "qir",
+    "adjoint",
+    "extension"
+  ],
+  "extensions": {
+    "qdk.qir.v1": "QIR LLVM IR",
+    "qdk.functor.v1": "state:complex128[index]",
+    "aether.measure.v1": "counts:u64[bits]"
+  }
+}

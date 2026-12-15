@@ -1,0 +1,63 @@
+// Compare a compiled prefix to a named plugin. Independently run the
+// full QISA continuation on the native vQPU, including classical feedback.
+use result::Result;
+use qisa::*;
+use vqpu::*;
+use qregister::qbank_expect;
+use quantum::*;
+use quantum_provider::*;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn fabs(x:f64)->f64;
+    fn strcmp(a:*u8,b:*u8)->i32;
+}
+fn compare(task:*VQTask,p:*AqProvider,c:*Circuit,r:*AqReport)->Result<i32,i32> {
+    if vq_run(task,65536)!=VQ_YIELDED {return Result::Err(65);}
+    let state:*QuantumState=aq_state(p,AQ_COMPARE,c,16,r)?;
+    let mut i:u32=0;
+    let mut error:f64=0.0;
+    while i<c.qubits {
+        let mut axis:i32=0;
+        while axis<3 {
+            let a:f64=quantum_expect(state,i,axis)?;
+            let b:f64=qbank_expect(task.frame.bank,i,axis)?;
+            let diff:f64=fabs(a-b);
+            if diff>error {error=diff;}
+            axis+=1;
+        }
+        i+=1;
+    }
+    quantum_state_free(state);
+    if error>0.000000001 || vq_run(task,65536)!=VQ_COMPLETE {return Result::Err(66);}
+    printf("target=%s sdk=%s difference=%.16g prefix_error=%.16g measured=%u executed=%u\n",
+           &r.reply.info.name[0] as *u8,&r.reply.info.sdk[0] as *u8,r.difference,error,
+           task.frame.bits,r.reply.executed);
+    Result::Ok(0)
+}
+fn run(p:*AqProvider,r:*AqReport,source:*u8)->Result<i32,i32> {
+    let mut input:Vec<u8>=read_path_bytes(source,2097184)?;
+    let mut bad:u32=0;
+    let loaded:Result<*QImage,i32>=qisa_load(input.data,input.len,&mut bad as *u32);
+    vec_free(&mut input as *Vec<u8>);
+    let image:*QImage=loaded?;
+    let task:*VQTask=match vq_start(image,7,137,4194304,65536) {
+        Result::Ok(t)=>t,Result::Err(e)=>{qisa_free(image);return Result::Err(e);},
+    };
+    let prefix:Result<*Circuit,i32>=qisa_unitary_prefix(image,&mut bad as *u32);
+    qisa_free(image);
+    let c:*Circuit=match prefix {
+        Result::Ok(v)=>v,Result::Err(e)=>{vq_destroy(task);printf("unsupported pc=%u\n",bad);return Result::Err(e);},
+    };
+    let result:Result<i32,i32>=compare(task,p,c,r);
+    quantum_free(c);vq_destroy(task);return result;
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=4 {printf("usage: qcross /absolute/broker /absolute/plugin program.aqi\n");return 2;}
+    let mut p:AqProvider=aq_provider(argv[1],argv[2],0);
+    let mut r:AqReport=aq_report();
+    return match run(&mut p as *AqProvider,&mut r as *AqReport,argv[3]){
+        Result::Ok(v)=>v,Result::Err(e)=>{printf("status=%d %s\n",e,&r.reply.diagnostic[0] as *u8);e},
+    };
+}
