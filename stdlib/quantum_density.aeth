@@ -2,6 +2,7 @@
 // little-endian basis order. No hidden random trajectory or purification.
 use result::Result;
 use quantum::*;
+use quantum_pauli::*;
 extern "C" {
     fn malloc(n:u64)->*void;
     fn free(p:*void);
@@ -243,6 +244,22 @@ pub fn qd_copy(a:*QDensity)->Result<*QDensity,i32> {
     memcpy(b.items as *void,a.items as *void,(16*a.width*a.width) as usize);
     Result::Ok(b)
 }
+// Tr(rho P) visits exactly one entry per row, including coherences
+// after a channel. The coefficient is applied by the Hamiltonian caller.
+pub fn qd_pauli(a:*QDensity,t:PauliTerm)->Result<f64,i32> {
+    if a==0 as *QDensity || (t.x|t.z)>=(a.width as u64) {return Result::Err(Q_INVALID);}
+    let ys:u32=pauli_y_count(t);
+    let mut sum:PauliSum=PauliSum{sum:0.0,correction:0.0};
+    let mut i:u32=0;
+    while i<a.width {
+        let v:Complex64=a.items[i*a.width+(i^(t.x as u32))];
+        let w:Complex64=pauli_action(v,ys,pauli_odd((i as u64)&t.z));
+        pauli_add(&mut sum as *PauliSum,w.re);
+        i+=1;
+    }
+    pauli_total(sum)
+}
+
 pub fn qd_expect(a:*QDensity,q:u32,axis:i32)->Result<f64,i32> {
     if a==0 as *QDensity || q>=a.n || axis<0 || axis>2 {return Result::Err(Q_INVALID);}
     let bit:u32=(1 as u32)<<q;

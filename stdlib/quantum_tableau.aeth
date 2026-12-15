@@ -2,6 +2,7 @@
 // mod-four exponent even during row products. The first n rows are duals,
 // the next n generators, and the last row is scratch for deterministic MZ.
 use quantum::*;
+use quantum_pauli::*;
 use result::Result;
 extern "C" {
     fn malloc(n:u64)->*void;
@@ -107,6 +108,54 @@ pub fn qt_apply(t:*QTableau,g:QuantumGate)->i32 {
     else {return Q_UNSUPPORTED;}
     return 0;
 }
+// The symplectic product of two Pauli words determines commutation.
+// The full mod-four exponent distinguishes Y from -Y across word boundaries.
+fn qt_cross(t:*QTableau,r:*u64,x:*u64,z:*u64)->bool {
+    let mut parity:u64=0;let mut j:u32=0;
+    while j<t.words {
+        parity=parity^(r[j]&z[j])^(r[t.words+j]&x[j]);j+=1;
+    }
+    qt_parity(parity)!=0
+}
+fn qt_contract(t:*QTableau,x:*u64,z:*u64,phase:u64)->Result<f64,i32> {
+    let mut tmp:[u64;129]=[0;129];
+    let acc:*u64=&mut tmp[0] as *u64;
+    let mut i:u32=0;
+    while i<t.n {
+        let gen:*u64=qt_row(t,i+t.n);
+        if qt_cross(t,gen,x,z) {return Result::Ok(0.0);}
+        if qt_cross(t,qt_row(t,i),x,z) {qt_mul(t,acc,gen);}
+        i+=1;
+    }
+    let p:u64=acc[2*t.words];
+    if p==(phase&3) {return Result::Ok(1.0);}
+    if p==((phase+2)&3) {return Result::Ok(-1.0);}
+    Result::Err(Q_NUMERIC)
+}
+pub fn qt_pauli(t:*QTableau,term:PauliTerm)->Result<f64,i32> {
+    if t==0 as *QTableau || t.n==0 || t.n>62 || ((term.x|term.z)>>(t.n as u64))!=0 {
+        return Result::Err(Q_INVALID);
+    }
+    return qt_contract(t,&term.x as *u64,&term.z as *u64,pauli_y_count(term) as u64);
+}
+pub fn qt_product(t:*QTableau,label:*u8,width:u32)->Result<f64,i32> {
+    if t==0 as *QTableau || label==0 as *u8 || width==0 || width>4096 || t.n!=width {
+        return Result::Err(Q_INVALID);
+    }
+    let mut x:[u64;64]=[0;64];let mut z:[u64;64]=[0;64];
+    let mut phase:u64=0;let mut q:u32=0;
+    while q<width {
+        let code:u32=pauli_code(label[width-q-1]);
+        if code>3 {return Result::Err(Q_INVALID);}
+        let bit:u64=qt_bit(q);
+        if (code&1)!=0 {x[q/64]=x[q/64]|bit;}
+        if (code&2)!=0 {z[q/64]=z[q/64]|bit;}
+        if code==3 {phase+=1;}
+        q+=1;
+    }
+    qt_contract(t,&x[0] as *u64,&z[0] as *u64,phase)
+}
+
 // A Hermitian Pauli expectation is 0 if a generator anticommutes.
 // Otherwise multiply the generators selected by the symplectic dual.
 fn qt_anti(t:*QTableau,r:*u64,q:u32,axis:i32)->bool {

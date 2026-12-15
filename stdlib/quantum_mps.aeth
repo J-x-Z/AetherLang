@@ -2,6 +2,7 @@
 // A site holds A[left,bit,right]. Work memory depends on the bond limit,
 // never the full Hilbert dimension. Only explicit import/export is dense.
 use quantum::*;
+use quantum_pauli::*;
 use result::Result;
 extern "C" {
     fn calloc(n:u64,bytes:u64)->*void;
@@ -301,6 +302,86 @@ pub fn qm_apply(s:*QMps,g:QuantumGate)->i32 {
         i+=1;
     }
     s.last_loss=0.0;return 0;
+}
+
+// Transfer the left environment through one physical wire. Compute
+// E * A[k] first and then A[k xor X]^dagger * (E * A[k]), keeping cost
+// cubic in the bond dimension. Scratch belongs to this chain. No QR,
+// change of center or truncation is needed for a product measurement.
+fn qm_transfer(s:*QMps,q:u32,code:u32,env:*Complex64,next:*Complex64) {
+    let left:u32=s.bonds[q];let right:u32=s.bonds[q+1];
+    let a:*Complex64=qm_site(s,q);
+    let middle:*Complex64=s.tmp;
+    let mut k:u32=0;
+    while k<2 {
+        let mut i:u32=0;
+        while i<left {
+            let mut j:u32=0;
+            while j<right {
+                let mut sum:Complex64=q_complex(0.0,0.0);
+                let mut h:u32=0;
+                while h<left {
+                    sum=q_add(sum,q_mul(env[i*left+h],a[(2*h+k)*s.cap+j]));h+=1;
+                }
+                middle[i*right+j]=pauli_action(sum,if code==3 {1} else {0},k==1 && (code&2)!=0);
+                j+=1;
+            }
+            i+=1;
+        }
+        let bra:u32=k^(code&1);i=0;
+        while i<right {
+            let mut j:u32=0;
+            while j<right {
+                let mut sum:Complex64=q_complex(0.0,0.0);
+                let mut h:u32=0;
+                while h<left {
+                    let b:Complex64=q_conj(a[(2*h+bra)*s.cap+i]);
+                    sum=q_add(sum,q_mul(b,middle[h*right+j]));h+=1;
+                }
+                let id:u32=i*right+j;
+                if k==0 {next[id]=sum;} else {next[id]=q_add(next[id],sum);}
+                j+=1;
+            }
+            i+=1;
+        }
+        k+=1;
+    }
+}
+fn qm_contract(s:*QMps,codes:*u8)->Result<f64,i32> {
+    let mut env:*Complex64=s.x;let mut next:*Complex64=s.v;
+    env[0]=q_complex(1.0,0.0);
+    let mut q:u32=0;
+    while q<s.n {
+        qm_transfer(s,q,codes[q] as u32,env,next);
+        let old:*Complex64=env;env=next;next=old;
+        q+=1;
+    }
+    if !quantum_angle_valid(env[0].re) || !quantum_angle_valid(env[0].im) {return Result::Err(Q_NUMERIC);}
+    Result::Ok(env[0].re)
+}
+pub fn qm_pauli(s:*QMps,t:PauliTerm)->Result<f64,i32> {
+    if s==0 as *QMps || s.n==0 || s.n>62 || ((t.x|t.z)>>(s.n as u64))!=0 {
+        return Result::Err(Q_INVALID);
+    }
+    let mut codes:[u8;62]=[0;62];let mut q:u32=0;
+    while q<s.n {
+        let bit:u64=q as u64;
+        codes[q]=(((t.x>>bit)&1)|(((t.z>>bit)&1)<<1)) as u8;
+        q+=1;
+    }
+    qm_contract(s,&codes[0] as *u8)
+}
+pub fn qm_product(s:*QMps,label:*u8,width:u32)->Result<f64,i32> {
+    if s==0 as *QMps || width==0 || width>256 || s.n!=width || label==0 as *u8 {
+        return Result::Err(Q_INVALID);
+    }
+    let mut codes:[u8;256]=[0;256];let mut q:u32=0;
+    while q<width {
+        let code:u32=pauli_code(label[width-q-1]);
+        if code>3 {return Result::Err(Q_INVALID);}
+        codes[q]=code as u8;q+=1;
+    }
+    qm_contract(s,&codes[0] as *u8)
 }
 
 // Only the center carries the norm. Outside tensors are isometries.

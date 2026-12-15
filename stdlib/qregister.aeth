@@ -3,6 +3,7 @@
 // Ordinary QISA instructions never receive a lease, pointer or amplitude.
 use result::Result;
 use quantum::*;
+use quantum_pauli::*;
 use quantum_tableau::*;
 use quantum_sparse::*;
 use quantum_mps::*;
@@ -286,6 +287,62 @@ pub fn qbank_expect(bank:*QBank, q:u32, axis:i32)->Result<f64,i32> {
     if bank.sparse!=0 as *QSparse {return qs_expect(bank.sparse,q,axis);}
     let slot:QWire=bank.slots[q];
     quantum_expect(slot.block.state,slot.axis,axis)
+}
+
+// A Pauli string is a tensor product. Different leases are independent,
+// so multiply the block expectations after translating logical wires to
+// physical axes. An entangled block must be contracted as a whole.
+fn qr_product(bank:*QBank,t:PauliTerm)->Result<f64,i32> {
+    if bank.tableau!=0 as *QTableau {return qt_pauli(bank.tableau,t);}
+    if bank.chain!=0 as *QMps {return qm_pauli(bank.chain,t);}
+    if bank.density!=0 as *QDensity {return qd_pauli(bank.density,t);}
+    if bank.sparse!=0 as *QSparse {return qs_pauli(bank.sparse,t);}
+    let mut value:f64=1.0;let mut q:u32=0;
+    while q<bank.limit {
+        let slot:QWire=bank.slots[q];
+        if slot.block!=0 as *QuantumLease && slot.axis==0 {
+            let mut local:PauliTerm=PauliTerm{x:0,z:0,weight:1.0};
+            let mut i:u32=0;
+            while i<bank.limit {
+                let wire:QWire=bank.slots[i];
+                if wire.block==slot.block {
+                    let bit:u64=(1 as u64)<<(wire.axis as u64);
+                    if (t.x&(qmask(i) as u64))!=0 {local.x=local.x|bit;}
+                    if (t.z&(qmask(i) as u64))!=0 {local.z=local.z|bit;}
+                }
+                i+=1;
+            }
+            let block:f64=quantum_observe(slot.block.state,&local as *PauliTerm,1,0 as *f64,0)?;
+            value=value*block;
+        }
+        q+=1;
+    }
+    if !quantum_angle_valid(value) {return Result::Err(Q_NUMERIC);}
+    Result::Ok(value)
+}
+// Read a stopped register bank. Identity on an unallocated wire is legal.
+// Validate the entire request before writing any results. Discard the
+// output span on numeric errors. No collapse, merge or dense conversion.
+pub fn qbank_observe(bank:*QBank,terms:*PauliTerm,count:u32,values:*f64,capacity:u32)->Result<f64,i32> {
+    if bank==0 as *QBank || (values==0 as *f64 && capacity!=0) ||
+       (values!=0 as *f64 && capacity<count) {return Result::Err(Q_INVALID);}
+    let rc:i32=pauli_validate(bank.limit,terms,count);
+    if rc!=0 {return Result::Err(rc);}
+    let mut i:u32=0;
+    while i<count {
+        let bits:u32=(terms[i].x|terms[i].z) as u32;
+        if (bits&bank.ready)!=bits {return Result::Err(QA_LIFETIME);}
+        i+=1;
+    }
+    let mut energy:PauliSum=PauliSum{sum:0.0,correction:0.0};
+    i=0;
+    while i<count {
+        let v:f64=qr_product(bank,terms[i])?;
+        if values!=0 as *f64 {values[i]=v;}
+        pauli_add(&mut energy as *PauliSum,v*terms[i].weight);
+        i+=1;
+    }
+    pauli_total(energy)
 }
 
 // A privileged in-memory checkpoint is charged to the same account. The

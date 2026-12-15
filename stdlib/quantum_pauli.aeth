@@ -7,6 +7,16 @@ use quantum::*;
 pub struct PauliTerm { x:u64,z:u64,weight:f64 }
 pub struct PauliSum { sum:f64,correction:f64 }
 
+// Return the local X and Z bits. Wide tableau and MPS labels reuse this
+// decoder without imposing a machine-word limit on the state.
+pub fn pauli_code(c:u8)->u32 {
+    if c==73 {return 0;}
+    if c==88 {return 1;}
+    if c==90 {return 2;}
+    if c==89 {return 3;}
+    return 4;
+}
+
 // A counted label can contain arbitrary bytes. Only uppercase I, X, Y, Z
 // are valid. The mask constructor is useful for generated Hamiltonians.
 pub fn pauli_label(text:*u8,width:u32,weight:f64)->Result<PauliTerm,i32> {
@@ -15,11 +25,10 @@ pub fn pauli_label(text:*u8,width:u32,weight:f64)->Result<PauliTerm,i32> {
     }
     let mut x:u64=0;let mut z:u64=0;let mut i:u32=0;
     while i<width {
-        let c:u8=text[i];
-        if c!=73 && c!=88 && c!=89 && c!=90 {return Result::Err(Q_INVALID);}
-        x=x<<1;z=z<<1;
-        if c==88 || c==89 {x=x|1;}
-        if c==89 || c==90 {z=z|1;}
+        let code:u32=pauli_code(text[i]);
+        if code>3 {return Result::Err(Q_INVALID);}
+        x=(x<<1)|((code&1) as u64);
+        z=(z<<1)|((code>>1) as u64);
         i+=1;
     }
     Result::Ok(PauliTerm{x:x,z:z,weight:weight})

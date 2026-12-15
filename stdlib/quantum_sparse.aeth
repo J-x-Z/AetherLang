@@ -2,6 +2,7 @@
 // pair is summed once in scratch before testing capacity. Only exact zeros
 // disappear. Commit by swapping banks after the entire operation succeeds.
 use quantum::*;
+use quantum_pauli::*;
 use result::Result;
 extern "C" {
     fn malloc(n:u64)->*void;
@@ -37,7 +38,7 @@ pub fn qs_copy(s:*QSparse)->Result<*QSparse,i32> {
 fn qs_find(s:*QSparse,key:u64)->u32 {
     let mut a:u32=0;let mut b:u32=s.len;
     while a<b {
-        let mid:u32=(a+b)/2;
+        let mid:u32=a+(b-a)/2;
         if s.items[mid].key<key {a=mid+1;} else {b=mid;}
     }
     if a<s.len && s.items[a].key==key {return a;}
@@ -134,6 +135,27 @@ pub fn qs_measure(s:*QSparse,q:u32,u:f64,reset:bool,out:*u32)->i32 {
     if n==0 {return Q_NUMERIC;}
     qs_swap(s,n,false);*out=if one {1} else {0};return 0;
 }
+// Single unweighted product. The missing partner of a support key has
+// zero amplitude. Neither a second sparse state nor a dense view is needed.
+pub fn qs_pauli(s:*QSparse,t:PauliTerm)->Result<f64,i32> {
+    if s==0 as *QSparse || s.n==0 || s.n>62 || s.len>s.capacity ||
+       ((t.x|t.z)>>(s.n as u64))!=0 {return Result::Err(Q_INVALID);}
+    let ys:u32=pauli_y_count(t);
+    let mut sum:PauliSum=PauliSum{sum:0.0,correction:0.0};
+    let mut i:u32=0;
+    while i<s.len {
+        let e:QEntry=s.items[i];
+        let j:u32=if t.x==0 {i} else {qs_find(s,e.key^t.x)};
+        if j<s.len {
+            let v:Complex64=pauli_action(e.value,ys,pauli_odd(e.key&t.z));
+            let a:Complex64=s.items[j].value;
+            pauli_add(&mut sum as *PauliSum,a.re*v.re+a.im*v.im);
+        }
+        i+=1;
+    }
+    pauli_total(sum)
+}
+
 pub fn qs_expect(s:*QSparse,q:u32,axis:i32)->Result<f64,i32> {
     if s==0 as *QSparse || q>=s.n || axis<0 || axis>2 {return Result::Err(Q_INVALID);}
     let bit:u64=(1 as u64)<<(q as u64);

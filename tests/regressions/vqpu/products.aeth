@@ -1,0 +1,145 @@
+use result::Result;
+use quantum::*;
+use quantum_pauli::*;
+use quantum_tableau::*;
+use quantum_sparse::*;
+use quantum_density::*;
+use quantum_mps::*;
+use qisa::*;
+use qregister::*;
+use vqpu::*;
+extern "C" {fn printf(fmt:*u8,...)->i32;fn fabs(x:f64)->f64;}
+fn op(kind:i32,q:u32,c:u32)->QuantumGate {QuantumGate{kind:kind,target:q,control:c,angle:0.0}}
+fn close_enough(x:f64,y:f64)->bool {fabs(x-y)<0.000000000002}
+
+// The dense contraction itself is checked against individual gates in
+// quantum/observables. Use a Clifford and a generic complex circuit here.
+fn words(clifford:bool)->Result<i32,i32> {
+    let c:*Circuit=quantum_new(4)?;
+    let mut i:u32=0;
+    while i<4 {
+        if !clifford {
+            quantum_gate(c,Q_RY,i,0,0.26+0.5*(i as f64));
+            quantum_gate(c,Q_RZ,i,0,0.93-0.32*(i as f64));
+        }
+        i+=1;
+    }
+    quantum_gate(c,Q_H,1,0,0.0);quantum_gate(c,Q_CX,0,1,0.0);
+    quantum_gate(c,Q_H,2,0,0.0);quantum_gate(c,Q_CX,3,2,0.0);
+    quantum_gate(c,Q_Y,3,0,0.0);
+    if !clifford {quantum_gate(c,Q_SWAP,2,1,0.0);}
+    let s:*QuantumState=quantum_simulate(c,4)?;
+    let im:*QImage=qisa_circuit(c)?;
+    let mut terms:[PauliTerm;256]=[PauliTerm{x:0,z:0,weight:0.0};256];
+    let mut oracle:[f64;256]=[0.0;256];let mut got:[f64;256]=[0.0;256];
+    i=0;
+    while i<256 {
+        terms[i]=PauliTerm{x:(i%16) as u64,z:(i/16) as u64,weight:0.012*((i%17) as f64)-0.08};i+=1;
+    }
+    let input:*PauliTerm=&terms[0] as *PauliTerm;
+    let total:f64=quantum_observe(s,input,256,&mut oracle[0] as *f64,256)?;
+    let mut mode:u32=VQ_BLOCKS;
+    while mode<=VQ_DENSITY {
+        if mode!=VQ_TABLEAU || clifford {
+            let t:*VQTask=vq_planned(im,3,11,32768,128,mode)?;
+            if vq_run(t,128)!=VQ_YIELDED {return Result::Err(40);}
+            let b:*QBank=t.frame.bank;
+            let used:u64=t.account.pool.used_bytes;let peak:u64=t.account.pool.peak_bytes;
+            let center:u32=if mode==VQ_MPS {b.chain.center} else {0};
+            let energy:f64=qbank_observe(b,input,256,&mut got[0] as *f64,256)?;
+            if !close_enough(energy,total) {return Result::Err(50+(mode as i32));}
+            i=0;
+            while i<256 {
+                if !close_enough(got[i],oracle[i]) {return Result::Err(60+(mode as i32));}
+                i+=1;
+            }
+            if t.account.pool.used_bytes!=used || t.account.pool.peak_bytes!=peak ||
+               (mode==VQ_MPS && (b.chain.center!=center || b.chain.truncations!=0)) ||
+               (mode==VQ_BLOCKS && clifford && qbank_members(b,1)!=3) || t.frame.draws!=0 {
+                return Result::Err(70);
+            }
+            if vq_run(t,128)!=VQ_COMPLETE {return Result::Err(71);}
+            got[0]=123.0;
+            let rc:i32=match qbank_observe(b,input,2,&mut got[0] as *f64,2) {
+                Result::Ok(_)=>0,Result::Err(e)=>e,
+            };
+            if rc!=QA_LIFETIME || got[0]!=123.0 {return Result::Err(72);}
+            vq_destroy(t);
+        }
+        mode+=1;
+    }
+    quantum_state_free(s);qisa_free(im);quantum_free(c);
+    Result::Ok(0)
+}
+
+fn wide_tableau(n:u32)->Result<i32,i32> {
+    let pool:*QuantumPool=quantum_engine_pool(qt_bytes(n),n,1)?;
+    let t:*QTableau=qt_new(pool,n)?;
+    let mut label:[u8;4096]=[88;4096];
+    let p:*u8=&mut label[0] as *u8;
+    if qt_apply(t,op(Q_H,0,0))!=0 {return Result::Err(73);}
+    let mut i:u32=1;
+    while i<n {if qt_apply(t,op(Q_CX,i,0))!=0 {return Result::Err(74);}i+=1;}
+    let x:f64=qt_product(t,p,n)?;
+    label[n-64]=89;label[n-65]=89;
+    let yy:f64=qt_product(t,p,n)?;
+    label[0]=89;
+    let odd:f64=qt_product(t,p,n)?;
+    if qt_phase(t,n-1,false)!=0 {return Result::Err(75);}
+    let shifted:f64=qt_product(t,p,n)?;
+    label[0]=63;
+    let invalid:i32=match qt_product(t,p,n){Result::Err(e)=>e,Result::Ok(_)=>0,};
+    if x!=1.0 || yy!= -1.0 || odd!=0.0 || shifted!= -1.0 || invalid!=Q_INVALID ||
+       pool.used_bytes!=qt_bytes(n) {return Result::Err(76);}
+    qt_free(t);
+    if pool.used_bytes!=0 {return Result::Err(77);}
+    quantum_pool_close(pool);Result::Ok(0)
+}
+fn wide_mps()->Result<i32,i32> {
+    let pool:*QuantumPool=quantum_engine_pool(qm_bytes(256,2),256,1)?;
+    let m:*QMps=qm_new(pool,256,2,false)?;
+    let mut label:[u8;256]=[88;256];let p:*u8=&mut label[0] as *u8;
+    if qm_apply(m,op(Q_H,0,0))!=0 {return Result::Err(78);}
+    let mut i:u32=1;
+    while i<256 {if qm_apply(m,op(Q_CX,i,i-1))!=0 {return Result::Err(79);}i+=1;}
+    let center:u32=m.center;
+    let x:f64=qm_product(m,p,256)?;
+    label[0]=89;label[255]=89;
+    let yy:f64=qm_product(m,p,256)?;
+    label[127]=73;
+    let broken:f64=qm_product(m,p,256)?;
+    label[9]=0;
+    let invalid:i32=match qm_product(m,p,256){Result::Err(e)=>e,Result::Ok(_)=>0,};
+    if !close_enough(x,1.0) || !close_enough(yy,-1.0) || !close_enough(broken,0.0) ||
+       m.center!=center || m.truncations!=0 || invalid!=Q_INVALID {return Result::Err(80);}
+    qm_free(m);
+    if pool.used_bytes!=0 {return Result::Err(81);}
+    quantum_pool_close(pool);Result::Ok(0)
+}
+fn support()->Result<i32,i32> {
+    let pool:*QuantumPool=quantum_engine_pool(512,62,1)?;
+    let s:*QSparse=qs_new(pool,62,2)?;
+    if qs_apply(s,op(Q_H,61,0))!=0 || qs_apply(s,op(Q_CX,0,61))!=0 {return Result::Err(82);}
+    let high:u64=((1 as u64)<<61)|1;
+    let yy:f64=qs_pauli(s,PauliTerm{x:high,z:high,weight:1.0})?;
+    let low:f64=qs_pauli(s,PauliTerm{x:1,z:0,weight:1.0})?;
+    if !close_enough(yy,-1.0) || low!=0.0 {return Result::Err(83);}
+    qs_free(s);
+    let a:*QDensity=qd_new(pool,2)?;
+    if qd_apply(a,op(Q_H,0,0))!=0 || qd_apply(a,op(Q_CX,1,0))!=0 ||
+       qd_phase_damping(a,1,0.75)!=0 {return Result::Err(84);}
+    let corr:f64=qd_pauli(a,PauliTerm{x:3,z:3,weight:1.0})?;
+    let pop:f64=qd_pauli(a,PauliTerm{x:0,z:3,weight:1.0})?;
+    if !close_enough(corr,-0.5) || !close_enough(pop,1.0) {return Result::Err(85);}
+    qd_free(a);
+    if pool.used_bytes!=0 {return Result::Err(86);}
+    quantum_pool_close(pool);Result::Ok(0)
+}
+fn run()->Result<i32,i32> {
+    words(true)?;words(false)?;support()?;wide_mps()?;wide_tableau(1024)?;wide_tableau(4096)?;
+    printf("products 9x256 compact=62/256/1024/4096 mixed=ok lifetime=ok\n");
+    Result::Ok(0)
+}
+fn main()->i32 {
+    match run(){Result::Ok(v)=>v,Result::Err(e)=>{printf("failure %d\n",e);e},}
+}
