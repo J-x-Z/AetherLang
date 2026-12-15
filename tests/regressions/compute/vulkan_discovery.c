@@ -1,0 +1,68 @@
+// Run select_gpu against deterministic enumerators. Link the real provider
+// and loader, but do not create an instance or change the host device list.
+#include <assert.h>
+#include <stdint.h>
+#include <string.h>
+#include <vulkan/vulkan.h>
+
+static uint32_t total, calls, gpu, no_compute, software;
+static VkResult failure;
+
+static VkResult enumerate(VkInstance instance, uint32_t *count, VkPhysicalDevice *out) {
+    (void)instance;
+    ++calls;
+    if (failure != VK_SUCCESS) return failure;
+    if (!out) {
+        *count = total;
+        return VK_SUCCESS;
+    }
+    uint32_t n = total < *count ? total : *count;
+    for (uint32_t i = 0; i < n; ++i) out[i] = (VkPhysicalDevice)(uintptr_t)(i + 1);
+    *count = n;
+    return n < total ? VK_INCOMPLETE : VK_SUCCESS;
+}
+
+static void properties(VkPhysicalDevice device, VkPhysicalDeviceProperties *p) {
+    memset(p, 0, sizeof(*p));
+    p->vendorID = (uintptr_t)device == gpu ? 0x5143 : 0x1002;
+    p->deviceType = (uintptr_t)device == software ? VK_PHYSICAL_DEVICE_TYPE_CPU
+                                                 : VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+}
+
+static void mock_families(VkPhysicalDevice device, uint32_t *count, VkQueueFamilyProperties *out) {
+    if ((uintptr_t)device == no_compute) { *count = 0; return; }
+    if (!out) { *count = 1; return; }
+    assert(*count >= 1);
+    out->queueFlags = VK_QUEUE_COMPUTE_BIT;
+    out->queueCount = 1;
+    *count = 1;
+}
+
+#define vkEnumeratePhysicalDevices enumerate
+#define vkGetPhysicalDeviceProperties properties
+#define vkGetPhysicalDeviceQueueFamilyProperties mock_families
+#include "../../../runtime/vulkan/provider.c"
+
+int main(void) {
+    Device d = {0};
+    // AETHER_VK_VENDOR is set to 5143. Ignore the first device.
+    total = gpu = 2;
+    assert(select_gpu(&d) == VK_SUCCESS && (uintptr_t)d.gpu == gpu && calls == 1);
+    d.gpu = NULL;
+    calls = 0;
+    total = gpu = 19;
+    assert(select_gpu(&d) == VK_SUCCESS && (uintptr_t)d.gpu == gpu && calls > 1);
+    d.gpu = NULL;
+    no_compute = gpu;
+    assert(select_gpu(&d) == VK_ERROR_FEATURE_NOT_PRESENT && !d.gpu);
+    no_compute = 0;
+    software = gpu;
+    assert(select_gpu(&d) == VK_ERROR_FEATURE_NOT_PRESENT && !d.gpu);
+    total = 1;
+    assert(select_gpu(&d) == VK_ERROR_FEATURE_NOT_PRESENT && !d.gpu);
+    total = 0;
+    assert(select_gpu(&d) == VK_ERROR_FEATURE_NOT_PRESENT && !d.gpu);
+    failure = VK_ERROR_INITIALIZATION_FAILED;
+    assert(select_gpu(&d) == failure && !d.gpu);
+    return 0;
+}

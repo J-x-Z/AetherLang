@@ -86,7 +86,7 @@ static int has_extension(VkPhysicalDevice device, const char *name) {
 static VkResult select_gpu(Device *d) {
     // A multi-GPU host can explicitly select e.g. 10de or 5143. Never select
     // a software CPU device for this provider.
-    uint32_t vendor = 0, count = 0;
+    uint32_t vendor = 0;
     const char *filter = getenv("AETHER_VK_VENDOR");
     if (filter && *filter) {
         char *end;
@@ -94,11 +94,19 @@ static VkResult select_gpu(Device *d) {
         if (*end || !value || value > UINT32_MAX) return VK_ERROR_INITIALIZATION_FAILED;
         vendor = (uint32_t)value;
     }
-    VkResult result = vkEnumeratePhysicalDevices(d->instance, &count, NULL);
-    if (result != VK_SUCCESS || !count) return result != VK_SUCCESS ? result : VK_ERROR_FEATURE_NOT_PRESENT;
-    VkPhysicalDevice *devices = calloc(count, sizeof(*devices));
-    if (!devices) return VK_ERROR_OUT_OF_HOST_MEMORY;
-    result = vkEnumeratePhysicalDevices(d->instance, &count, devices);
+    // Some loaders repeat expensive driver discovery even for a count-only
+    // call. Ask for handles directly. Never choose from a truncated list.
+    VkPhysicalDevice local[8], *devices = local;
+    uint32_t count = sizeof(local) / sizeof(local[0]);
+    VkResult result = vkEnumeratePhysicalDevices(d->instance, &count, devices);
+    if (result == VK_INCOMPLETE) {
+        result = vkEnumeratePhysicalDevices(d->instance, &count, NULL);
+        if (result != VK_SUCCESS) return result;
+        if (!count) return VK_ERROR_FEATURE_NOT_PRESENT;
+        devices = calloc(count, sizeof(*devices));
+        if (!devices) return VK_ERROR_OUT_OF_HOST_MEMORY;
+        result = vkEnumeratePhysicalDevices(d->instance, &count, devices);
+    }
     if (result == VK_SUCCESS) {
         for (uint32_t i = 0; i < count && !d->gpu; ++i) {
             VkPhysicalDeviceProperties props;
@@ -107,6 +115,7 @@ static VkResult select_gpu(Device *d) {
             if (vendor && props.vendorID != vendor) continue;
             uint32_t families = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(devices[i], &families, NULL);
+            if (!families) continue;
             VkQueueFamilyProperties *queues = calloc(families, sizeof(*queues));
             if (!queues) { result = VK_ERROR_OUT_OF_HOST_MEMORY; break; }
             vkGetPhysicalDeviceQueueFamilyProperties(devices[i], &families, queues);
@@ -119,7 +128,7 @@ static VkResult select_gpu(Device *d) {
             free(queues);
         }
     }
-    free(devices);
+    if (devices != local) free(devices);
     if (result == VK_SUCCESS && !d->gpu) return VK_ERROR_FEATURE_NOT_PRESENT;
     return result;
 }

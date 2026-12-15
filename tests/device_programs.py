@@ -11,6 +11,14 @@ options(p)
 p.add_argument("--jxz", type=Path)
 args = p.parse_args()
 t = Tools(args)
+if args.device == "vulkan" and not args.provider:
+    # The native provider build already requires a matching SDK and glslc.
+    probe = t.out / "vulkan-discovery"
+    t.run(["glslc", "--target-env=vulkan1.0", "-O", "-mfmt=c", ROOT / "runtime/vulkan/gemm.comp",
+           "-o", t.out / "gemm_spv.h"])
+    t.run([t.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", t.out,
+           ROOT / "tests/regressions/compute/vulkan_discovery.c", *t.vulkan_link, "-o", probe])
+    t.run([probe], extra_env={"AETHER_VK_VENDOR": "5143"})
 bad = t.out / "bad.aeth"
 for expr, message in [
     ("barrier();", None),

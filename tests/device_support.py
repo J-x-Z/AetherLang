@@ -76,9 +76,12 @@ class Tools(Runner):
             elif self.device == "vulkan":
                 self.provider = self.out / ("vulkan.dylib" if sys.platform=="darwin" else "vulkan.dll" if os.name=="nt" else "vulkan.so")
                 cmd = [sys.executable, "-B", self.sysroot / "scripts/build_vulkan.py", "--output", self.provider]
+                self.vulkan_link = ["-lvulkan-1" if os.name == "nt" else "-lvulkan"]
                 if sys.platform == "darwin":
                     prefix = Path(os.environ.get("HOMEBREW_PREFIX", "/opt/homebrew" if platform.machine()=="arm64" else "/usr/local"))
-                    cmd += ["--include", prefix / "include", "--library", prefix / "lib/libMoltenVK.dylib"]
+                    headers, library = prefix / "include", prefix / "lib/libMoltenVK.dylib"
+                    cmd += ["--include", headers, "--library", library]
+                    self.vulkan_link = ["-I", headers, library]
                 self.run(cmd)
             else:
                 raise RuntimeError(f"{self.device} needs a real provider")
