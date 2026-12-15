@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Test QISA feedback on generated CPU workgroups or a required real GPU."""
+import argparse
+import ctypes as ct
+import json
+import math
+from pathlib import Path
+import struct
+import sys
+
+from device_support import Tools, options, cpu_dispatch
+
+
+def reference(path, source):
+    raw = Path(source).read_bytes()
+    magic, version, total, q, bits, n, constants, flags = struct.unpack_from("<8I", raw)
+    assert (magic, version, total, q, bits, constants, flags) == (0x31495141, 1, len(raw), 2, 2, 0, 0)
+    U, F = ct.c_uint32, ct.c_float
+    words = (U * (16 + 4*n))(1, n, q, 1 << q, 64, 80)
+    words[16:] = struct.unpack_from(f"<{4*n}I", raw, 32)
+    matrix = (F * (n*8))()
+    for i in range(n):
+        op = words[16 + i*4]
+        r = math.sqrt(0.5)
+        if op in (1, 2, 8):
+            matrix[i*8:(i+1)*8] = [r,0,r,0,r,0,-r,0] if op == 1 else [0,0,1,0,1,0,0,0]
+    ctl = (U * 1280)()
+    psi = (F * 32)()
+    view = (F * 64)()
+    for row in (0, 640):
+        ctl[row + 21] = ctl[row + 23] = 1
+        ctl[row + 32] = 0 if not row else 0xffffffff
+    buffers = words, matrix, ctl, psi, view
+    cpu_dispatch(path, 140307, buffers, 2)
+    assert ctl[0] == ctl[640] == 101
+    assert all(abs(abs(psi[j]) - math.sqrt(0.5)) < 1.e-6 for j in (0,6,16,22))
+    cpu_dispatch(path, 140307, buffers, 2)
+    for g in (0, 1):
+        base = g*640
+        assert ctl[base] == 103 and ctl[base+2] == g and ctl[base+5] == 4
+        assert ctl[base+64+8*4+3] == 10-g
+        assert list(psi[g*16:g*16+8]) == [1.]+[0.]*7
+    print("CPU feedback trajectories=2 corrected=0")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    options(p)
+    p.add_argument("--qisac", type=Path)
+    p.add_argument("--bench", action="store_true")
+    a = p.parse_args()
+    if a.bench and not a.device:
+        p.error("--bench requires --device")
+    t = Tools(a)
+    qc = a.qisac.resolve() if a.qisac else t.out / "qisac"
+    if not a.qisac:
+        t.build("src_aether/core/qisac.aeth", qc, a.backends[0], link=False)
+    images = []
+    for name, params in [("feedback", []), ("teleport", ["1.57", "0.42"]), ("bell_service", [])]:
+        images.append(t.out / f"{name}.aqi")
+        t.run([qc, "build", f"examples/vqpu/{name}.aeth", images[-1], *params])
+    source = "runtime/device/vqpu.aeth"
+    cpu, info = t.kernel(source, "cpu")
+    assert info["layout"] == 140307
+    t.run([sys.executable, "-B", __file__, "--cpu-check", cpu, images[0]], needle="corrected=0")
+    if a.device or a.spirv:
+        image, info = t.kernel(source, a.device or "vulkan")
+        assert info["layout"] == 140307
+    for backend in a.backends:
+        app = t.out / f"resident-{backend}"
+        t.build("tests/regressions/compute/vqpu_resident.aeth", app, backend)
+        if a.device:
+            output = t.run([app, t.provider, image, a.device, *images], needle="remaining=0")
+            for needle in ("cpu_matching=256 submissions=1 passes=2 scheduling_read=0",
+                           "teleport outcomes=4 restore=pre+post", "stale_rejected=1 replay_rejected=1",
+                           "historical16 amplitudes=65536", "roundtrip16 amplitudes=65536",
+                           "split amplitudes=256 gates=384", "deep amplitudes=256 gates=384"):
+                assert needle in output, output
+            print(backend, output)
+    if a.bench:
+        from vqpu_bench import bench
+        bench(t, image, a.backends[-1])
+    print(json.dumps(dict(passed=len(t.records), gpu=a.device, results=str(t.out/"results.json"))))
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--cpu-check"]:
+        reference(*sys.argv[2:])
+    else:
+        main()

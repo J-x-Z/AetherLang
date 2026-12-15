@@ -1,0 +1,269 @@
+// Supervisor for runtime/device/vqpu.aeth. One device workgroup owns a
+// trajectory. QISA, not a host command list, selects the next instruction.
+// Borrow the DeviceSession until vqd_free. All calls on it are serialized.
+use device::*;
+use compute::*;
+use result::Result;
+use quantum::*;
+use qisa::*;
+use qregister::{VQ_OWNER,VQ_STALE};
+use vqpu::{VQ_WAITING,VQ_EVENT,VQTrace};
+extern "C" {
+    fn calloc(n:u64,bytes:u64)->*void;
+    fn free(p:*void);
+}
+pub struct VQD {
+    session:*DeviceSession, keys:[DeviceKey;5], bound:u32, owner:u64,
+    count:u32, qubits:u32, groups:u32, size:u32, started:bool,
+    events_read:u64, diagnostics_read:u64, management_read:u64
+}
+pub struct VQDStatus {
+    state:u32,pc:u32,bits:u32,defined:u32,seed:u32,draws:u32,steps:u32,gates:u32,reserved:u32,
+    live:u32,ready:u32,zero:u32,channel:u32,serial:u32,destination:u32,fault:u32,
+    events:u32,pending:u32,reply_serial:u32,reply_epoch:u32,fence:u32,epoch:u32,spent:u32
+}
+pub struct VQDEvent { owner:u64, key:DeviceKey, group:u32, epoch:u32, serial:u32, channel:u32 }
+pub struct VQDView { bins:[f32;16], x:f32, y:f32, peak_drift:f32 }
+
+pub fn vqd_free(v:*VQD) {
+    if v==0 as *VQD {return;}
+    while v.bound>0 {
+        v.bound-=1;device_free(v.session,v.keys[v.bound]);
+    }
+    free(v as *void);
+}
+fn vqd_matrix(data:*f32,g:QuantumGate) {
+    let m:[Complex64;4]=quantum_gate_matrix(g);
+    let mut k:u32=0;
+    while k<4 {data[2*k]=m[k].re as f32;data[2*k+1]=m[k].im as f32;k+=1;}
+}
+fn vqd_init(v:*VQD,im:*QImage,seeds:*u32,slice:u32,fuel:u32)->i32 {
+    let s:*DeviceSession=v.session;
+    // One charged bank for live amplitudes and one for an optional
+    // simulator checkpoint. Reserve up to 256 additional gates at a YIELD.
+    let lens:[u32;5]=[16+4*(v.count+256),8*(v.count+256),640*v.groups,4*v.size*v.groups,32*v.groups];
+    let kinds:[u32;5]=[DEV_U32,DEV_F32,DEV_U32,DEV_F32,DEV_F32];
+    while v.bound<5 {
+        let k:u32=v.bound;
+        v.keys[k]=match device_alloc(s,kinds[k],lens[k]) {
+            Result::Ok(key)=>key,Result::Err(e)=>{return e;},
+        };
+        v.bound+=1;
+    }
+    let h:[u32;16]=[1,v.count,v.qubits,v.size,slice,fuel,0,0,0,0,0,0,0,0,0,0];
+    let mut status:i32=device_upload(s,v.keys[0],0,16,(&h[0] as *u32) as *void);
+    if status!=0 {return status;}
+    status=device_upload(s,v.keys[0],16,4*v.count,im.code as *void);
+    if status!=0 {return status;}
+    let matrix:*f32=calloc(v.count as u64,32) as *f32;
+    if matrix==0 as *f32 {return Q_ALLOC;}
+    let mut i:u32=0;
+    while i<v.count {
+        let w:QWord=im.code[i];
+        if w.op>=1 && w.op<=10 {vqd_matrix(matrix+(8*i) as u64,qisa_gate(im,w));}
+        i+=1;
+    }
+    status=device_upload(s,v.keys[1],0,8*v.count,matrix as *void);
+    free(matrix as *void);
+    if status!=0 {return status;}
+    let mut row:[u32;640]=[0;640];
+    row[21]=1;
+    i=0;
+    while i<v.groups {
+        row[4]=seeds[i];
+        status=device_upload(s,v.keys[2],i*640,640,(&mut row[0] as *u32) as *void);
+        if status!=0 {return status;}
+        i+=1;
+    }
+    return 0;
+}
+// Image, seeds and source map can be released immediately after this call.
+pub fn vqd_open(session:*DeviceSession,owner:u64,im:*QImage,seeds:*u32,groups:u32,
+                slice:u32,fuel:u32)->Result<*VQD,i32> {
+    if session==0 as *DeviceSession || session.header.layout!=140307 || owner==0 ||
+       groups==0 || groups>65535 || seeds==0 as *u32 || slice==0 || slice>256 ||
+       fuel==0 || fuel>2147483647 || size_of(VQDStatus)!=92 || size_of(VQDView)!=76 {return Result::Err(Q_INVALID);}
+    let mut pc:u32=0;
+    let check:i32=qisa_verify(im,&mut pc as *u32);
+    if check!=0 {return Result::Err(check);}
+    let q:u32=im.header.qubits;
+    if q==0 || q>16 {return Result::Err(Q_LIMIT);}
+    let size:u32=qmask(q);
+    if groups>1073741823/size {return Result::Err(Q_LIMIT);}
+    let v:*VQD=calloc(1,size_of(VQD) as u64) as *VQD;
+    if v==0 as *VQD {return Result::Err(Q_ALLOC);}
+    v.session=session;v.owner=owner;v.count=im.header.count;v.groups=groups;v.size=size;v.qubits=q;
+    let status:i32=vqd_init(v,im,seeds,slice,fuel);
+    if status!=0 {vqd_free(v);return Result::Err(status);}
+    Result::Ok(v)
+}
+pub fn vqd_inject(v:*VQD,g:u32,raw:*u32,n:u32)->i32 {
+    if v==0 as *VQD || g>=v.groups || n>32 || n==0 || raw==0 as *u32 || v.started {return Q_INVALID;}
+    let upload:i32=device_upload(v.session,v.keys[2],g*640+32,n,raw as *void);
+    if upload!=0 {return upload;}
+    return device_upload(v.session,v.keys[2],g*640+23,1,(&n as *u32) as *void);
+}
+
+fn vqd_dispatch(v:*VQD,rounds:u32)->i32 {
+    let rc:i32=device_submit(v.session,&v.keys[0] as *DeviceKey,5,v.groups,rounds);
+    if rc!=0 {return rc;}
+    return device_wait(v.session);
+}
+// Does not poll program counters, flags or amplitudes. Completion means
+// the requested quanta ran, not that every trajectory has halted.
+pub fn vqd_run(v:*VQD,rounds:u32)->i32 {
+    if v==0 as *VQD || rounds==0 || rounds>256 {return Q_INVALID;}
+    let zero:[u32;2]=[0,0];
+    let rc:i32=device_upload(v.session,v.keys[0],6,2,(&zero[0] as *u32) as *void);
+    if rc!=0 {return rc;}
+    v.started=true;
+    return vqd_dispatch(v,rounds);
+}
+fn vqd_manage(v:*VQD,g:u32,action:u32,extra:u32,selection:*u32,bits:u32)->i32 {
+    if v==0 as *VQD || g>=v.groups {return Q_INVALID;}
+    let mut message:[u32;8]=[action,extra,bits,0,0,0,0,g];
+    let mut i:u32=0;
+    let mut mask:u32=0;
+    while i<bits {
+        let q:u32=selection[i];
+        if q>=v.qubits || (mask & qmask(q))!=0 {return Q_INVALID;}
+        message[3+i]=q;mask=mask | qmask(q);i+=1;
+    }
+    let mut rc:i32=device_upload(v.session,v.keys[0],6,8,(&mut message[0] as *u32) as *void);
+    if rc!=0 {return rc;}
+    rc=vqd_dispatch(v,1);
+    if rc!=0 {return rc;}
+    let mut code:u32=0;
+    rc=device_read(v.session,v.keys[2],g*640+31,1,(&mut code as *u32) as *void);
+    if rc!=0 {return rc;}
+    v.management_read+=4;
+    return code as i32;
+}
+pub fn vqd_checkpoint(v:*VQD,g:u32)->i32 {vqd_manage(v,g,2,0,0 as *u32,0)}
+pub fn vqd_restore(v:*VQD,g:u32)->i32 {vqd_manage(v,g,3,0,0 as *u32,0)}
+pub fn vqd_forget(v:*VQD,g:u32)->i32 {vqd_manage(v,g,6,0,0 as *u32,0)}
+pub fn vqd_cancel(v:*VQD,g:u32,caller:u64)->i32 {
+    if v==0 as *VQD || v.owner!=caller {return VQ_OWNER;}
+    return vqd_manage(v,g,4,0,0 as *u32,0);
+}
+// At an explicit YIELD with all qubits initialized, append one batch without
+// replacing the QISA image, reading state or advancing its continuation.
+pub fn vqd_append(v:*VQD,g:u32,batch:*Circuit)->i32 {
+    if v==0 as *VQD || g>=v.groups || !quantum_validate(batch) || v.qubits!=batch.qubits ||
+       batch.gates.len==0 || batch.gates.len>256 {return Q_INVALID;}
+    let n:u32=batch.gates.len as u32;
+    let mut matrix:[f32;2048]=[0.0;2048];
+    let mut code:[u32;1024]=[0;1024];
+    let mut i:u32=0;
+    while i<n {
+        let gate:QuantumGate=batch.gates.data[i];
+        vqd_matrix(&mut matrix[8*i] as *f32,gate);
+        code[4*i]=gate.kind as u32;code[4*i+1]=gate.target;
+        if gate.kind>=8 {code[4*i+2]=gate.control;}
+        i+=1;
+    }
+    let result:i32=device_upload(v.session,v.keys[0],16+4*v.count,4*n,(&mut code[0] as *u32) as *void);
+    if result!=0 {return result;}
+    let data:i32=device_upload(v.session,v.keys[1],8*v.count,8*n,(&mut matrix[0] as *f32) as *void);
+    if data!=0 {return data;}
+    return vqd_manage(v,g,5,n,0 as *u32,0);
+}
+fn vqd_status(v:*VQD,g:u32,out:*VQDStatus)->i32 {
+    if v==0 as *VQD || g>=v.groups {return Q_INVALID;}
+    return device_read(v.session,v.keys[2],640*g,23,out as *void);
+}
+pub fn vqd_report(v:*VQD,g:u32,out:*VQDStatus)->i32 {
+    let status:i32=vqd_status(v,g,out);
+    if status==0 {v.diagnostics_read+=92;}
+    return status;
+}
+pub fn vqd_trace(v:*VQD,g:u32,history:*VQTrace,capacity:u32)->i32 {
+    if v==0 as *VQD || g>=v.groups || capacity<63 || size_of(VQTrace)!=16 {return Q_INVALID;}
+    let status:i32=device_read(v.session,v.keys[2],640*g+64,252,history as *void);
+    if status==0 {v.diagnostics_read+=1008;}
+    return status;
+}
+pub fn vqd_ticket(v:*VQD,g:u32)->Result<VQDEvent,i32> {
+    let mut row:[u32;23]=[0;23];
+    let p:*VQDStatus=(&mut row[0] as *u32) as *VQDStatus;
+    let rc:i32=vqd_status(v,g,p);
+    if rc!=0 {return Result::Err(rc);}
+    v.events_read+=92;
+    if p.state!=VQ_WAITING as u32 || p.pending!=0 {return Result::Err(VQ_EVENT);}
+    Result::Ok(VQDEvent{owner:v.owner,key:v.keys[2],group:g,epoch:p.epoch,serial:p.serial,channel:p.channel})
+}
+pub fn vqd_reply(v:*VQD,caller:u64,t:VQDEvent,bit:u32)->i32 {
+    if v==0 as *VQD || caller!=v.owner || t.owner!=caller {return VQ_OWNER;}
+    if bit>1 {return VQ_EVENT;}
+    let key:DeviceKey=v.keys[2];
+    if t.key.context!=key.context || t.key.epoch!=key.epoch || t.key.generation!=key.generation ||
+        t.key.slot!=key.slot {return VQ_STALE;}
+    let expected:VQDEvent=match vqd_ticket(v,t.group) {
+        Result::Ok(x)=>x,Result::Err(e)=>{return e;},
+    };
+    if expected.serial!=t.serial || expected.epoch!=t.epoch || expected.channel!=t.channel {return VQ_STALE;}
+    let reply:[u32;3]=[bit+1,t.serial,t.epoch];
+    return device_upload(v.session,key,640*t.group+17,3,(&reply[0] as *u32) as *void);
+}
+// Ordered bins and X/Y of the first selected qubit. Z is the sum of even
+// bins minus odd bins. All diagnostic calls are privileged simulator APIs.
+pub fn vqd_observe(v:*VQD,g:u32,selection:*u32,bits:u32,out:*VQDView)->i32 {
+    if bits==0 || bits>4 || selection==0 as *u32 || out==0 as *VQDView {return Q_INVALID;}
+    let rc:i32=vqd_manage(v,g,1,0,selection,bits);
+    if rc!=0 {return rc;}
+    let status:i32=device_read(v.session,v.keys[4],32*g,19,out as *void);
+    if status==0 {
+        v.diagnostics_read+=76;
+        let mut i:u32=qmask(bits);
+        while i<16 {out.bins[i]=0.0;i+=1;}
+    }
+    return status;
+}
+pub fn vqd_amplitudes(v:*VQD,g:u32,data:*f32,length:u32)->i32 {
+    if v==0 as *VQD || g>=v.groups || length!=2*v.size || !v.started {return Q_INVALID;}
+    let rc:i32=device_read(v.session,v.keys[3],4*v.size*g,length,data as *void);
+    if rc==0 {v.diagnostics_read+=(length as u64)*4;}
+    return rc;
+}
+
+// One circuit ending at a stable suspension. A batch never crosses that
+// suspension because its exact prefix length follows from qisa_circuit.
+pub fn vqd_evolve(s:*DeviceSession,owner:u64,c:*Circuit)->Result<*VQD,i32> {
+    let im:*QImage=qisa_circuit(c)?;
+    let seed:u32=0;
+    let result:Result<*VQD,i32>=vqd_open(s,owner,im,&seed as *u32,1,256,1048576);
+    qisa_free(im);
+    let v:*VQD=result?;
+    let mut rounds:u32=(2*c.qubits+(c.gates.len as u32)+256)/256;
+    while rounds>0 {
+        let n:u32=if rounds>8 {8} else {rounds};
+        let code:i32=vqd_run(v,n);
+        if code!=0 {vqd_free(v);return Result::Err(code);}
+        rounds-=n;
+    }
+    Result::Ok(v)
+}
+pub fn vqd_expect(v:*VQD,g:u32,qubit:u32,axis:i32)->Result<f64,i32> {
+    if axis<0 || axis>2 {return Result::Err(Q_INVALID);}
+    let mut out:VQDView=VQDView{bins:[0.0;16],x:0.0,y:0.0,peak_drift:0.0};
+    let rc:i32=vqd_observe(v,g,&qubit as *u32,1,&mut out as *VQDView);
+    if rc!=0 {return Result::Err(rc);}
+    if axis==1 {return Result::Ok(out.x as f64);}
+    if axis==2 {return Result::Ok(out.y as f64);}
+    Result::Ok((out.bins[0] as f64)-(out.bins[1] as f64))
+}
+fn vqd_shift(s:*DeviceSession,owner:u64,c:*Circuit,index:u64,shift:f64,qubit:u32,axis:i32)->Result<f64,i32> {
+    let shifted:*Circuit=quantum_shifted(c,index,shift)?;
+    let result:Result<*VQD,i32>=vqd_evolve(s,owner,shifted);
+    quantum_free(shifted);
+    let v:*VQD=result?;
+    let observable:Result<f64,i32>=vqd_expect(v,0,qubit,axis);
+    vqd_free(v);
+    return observable;
+}
+pub fn vqd_gradient(s:*DeviceSession,owner:u64,c:*Circuit,index:u64,qubit:u32,axis:i32)->Result<f64,i32> {
+    if !quantum_validate(c) || qubit>=c.qubits || axis<0 || axis>2 {return Result::Err(Q_INVALID);}
+    let plus:f64=vqd_shift(s,owner,c,index,1.5707963267948966192,qubit,axis)?;
+    let minus:f64=vqd_shift(s,owner,c,index,-1.5707963267948966192,qubit,axis)?;
+    Result::Ok((plus-minus)*0.5)
+}

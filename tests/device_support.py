@@ -82,3 +82,17 @@ class Tools:
         info = json.loads(self.run([sys.executable, "-B", ROOT/"scripts/device.py", source, "--target", target,
                                     "--devicec", self.devicec, "--device-id", device_id, "-o", output, "--emit-source", emitted]))
         return output, info
+
+
+def cpu_dispatch(path, layout, buffers, groups=1, status=0):
+    """One pass of the code emitted by Core for a 64-lane CPU workgroup."""
+    import ctypes as c
+    uint = c.c_uint32
+    func = c.CDLL(str(path)).aether_device_reference_v1
+    func.argtypes = [c.POINTER(c.c_void_p), c.POINTER(uint), uint, uint, uint]
+    n = len(buffers)
+    params = (c.c_void_p * n)(*map(c.addressof, buffers))
+    sizes = (uint * n)(*map(len, buffers))
+    ret = func(params, sizes, n, layout, groups)
+    if ret != status:
+        raise AssertionError(f"{path} CPU dispatch returned {ret}, expected {status}")

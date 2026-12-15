@@ -1,0 +1,289 @@
+use result::Result;
+use compute::*;
+use device::*;
+use quantum::*;
+use qisa::*;
+use qregister::*;
+use vqpu::*;
+use vq_device::*;
+use circuit16::fill_16q;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn cos(x:f64)->f64;
+    fn sin(x:f64)->f64;
+    fn fabs(x:f64)->f64;
+    fn calloc(n:u64,bytes:u64)->*void;
+    fn free(p:*void);
+}
+fn read_image(path:*u8)->Result<*QImage,i32> {
+    let mut input:Vec<u8>=read_path_bytes(path,2097184)?;
+    let mut pc:u32=0;
+    let result:Result<*QImage,i32>=qisa_load(input.data,input.len,&mut pc as *u32);
+    vec_free(&mut input as *Vec<u8>);
+    return result;
+}
+fn feedback(s:*DeviceSession,im:*QImage)->Result<i32,i32> {
+    let mut seeds:[u32;256]=[0;256];
+    let mut i:u32=0;
+    while i<256 {seeds[i]=i;i+=1;}
+    let v:*VQD=vqd_open(s,700,im,&mut seeds[0] as *u32,256,32,80)?;
+    let mut raw:u32=0;
+    if vqd_inject(v,0,&mut raw as *u32,1)!=0 {return Result::Err(50);}
+    raw=4294967295;
+    if vqd_inject(v,1,&mut raw as *u32,1)!=0 {return Result::Err(51);}
+    let down:u64=s.downloaded;
+    let start:u64=s.queue.submitted;
+    let rc:i32=vqd_run(v,2);
+    if rc!=0 {return Result::Err(rc);}
+    if s.queue.submitted!=start+1 || down!=s.downloaded {return Result::Err(52);}
+    let mut row:[u32;23]=[0;23];
+    let p:*VQDStatus=(&mut row[0] as *u32) as *VQDStatus;
+    let mut data:[u32;252]=[0;252];
+    let trace:*VQTrace=(&mut data[0] as *u32) as *VQTrace;
+    i=0;
+    let mut ones:u32=0;
+    while i<256 {
+        let cpu:*VQTask=vq_start(im,700,seeds[i],256,80)?;
+        raw=if i==0 {0} else {4294967295};
+        if i<2 && vq_inject(cpu,&mut raw as *u32,1)!=0 {return Result::Err(53);}
+        if vq_run(cpu,32)!=VQ_YIELDED || vq_run(cpu,32)!=VQ_COMPLETE ||
+           vqd_report(v,i,p)!=0 || vqd_trace(v,i,trace,63)!=0 {return Result::Err(54);}
+        let f:*VQFrame=cpu.frame;
+        if p.state!=103 || p.bits!=f.bits || p.bits>1 || p.live!=0 || p.events!=f.events ||
+           p.pc!=f.pc || p.draws!=4 || p.draws!=f.draws || p.steps!=p.spent || p.defined!=3 {
+            printf("mismatch trajectory=%u pc=%u state=%u bits=%u expected=%u events=%u draws=%u fault=%u\n",
+                   i,p.pc,p.state,p.bits,f.bits,p.events,p.draws,p.fault);
+            return Result::Err(55);
+        }
+        let mut j:u32=0;
+        while j<p.events {
+            let a:VQTrace=f.history[j];
+            let b:VQTrace=trace[j];
+            if a.pc!=b.pc || a.op!=b.op || a.value!=b.value || a.next!=b.next {return Result::Err(56);}
+            j+=1;
+        }
+        if i<2 {printf("feedback forced=%u branch_next=%u corrected=%u\n",p.bits,trace[8].next,p.bits>>1);}
+        ones+=p.bits;
+        vq_destroy(cpu);i+=1;
+    }
+    printf("feedback trajectories=256 ones=%u cpu_matching=256 submissions=1 passes=2 scheduling_read=%llu diagnostics=%llu\n",
+           ones,v.events_read,v.diagnostics_read);
+    vqd_free(v);
+    let low:*VQD=vqd_open(s,701,im,&mut seeds[0] as *u32,1,1,3)?;
+    if vqd_run(low,1)!=0 || vqd_checkpoint(low,0)!=0 || vqd_run(low,1)!=0 ||
+       vqd_restore(low,0)!=0 || vqd_run(low,3)!=0 || vqd_report(low,0,p)!=0 ||
+       p.state!=104 || p.fault!=21 || p.spent!=3 || p.steps!=2 {return Result::Err(57);}
+    if vqd_cancel(low,0,999)!=VQ_OWNER || vqd_cancel(low,0,701)!=0 ||
+       vqd_cancel(low,0,701)!=VQ_STALE || vqd_restore(low,0)!=VQ_SNAPSHOT ||
+       vqd_run(low,1)!=0 || vqd_report(low,0,p)!=0 || p.state!=105 {return Result::Err(58);}
+    vqd_free(low);
+    Result::Ok(0)
+}
+fn teleport(s:*DeviceSession,im:*QImage)->Result<i32,i32> {
+    let seeds:[u32;4]=[1,2,3,4];
+    let v:*VQD=vqd_open(s,702,im,&seeds[0] as *u32,4,32,128)?;
+    let theta:f64=im.angles[0];let phi:f64=im.angles[1];
+    let mut i:u32=0;
+    while i<4 {
+        let draws:[u32;2]=[(i&1)*4294967295,(i>>1)*4294967295];
+        if vqd_inject(v,i,&draws[0] as *u32,2)!=0 {return Result::Err(59);}
+        i+=1;
+    }
+    if vqd_run(v,1)!=0 {return Result::Err(60);}
+    i=0;
+    while i<4 {
+        if vqd_checkpoint(v,i)!=0 || vqd_checkpoint(v,i)!=VQ_SNAPSHOT {return Result::Err(61);}
+        i+=1;
+    }
+    let mut row:[u32;23]=[0;23];
+    let p:*VQDStatus=(&mut row[0] as *u32) as *VQDStatus;
+    let mut buf:[f32;19]=[0.0;19];
+    let view:*VQDView=(&mut buf[0] as *f32) as *VQDView;
+    let q:u32=2;
+    let mut peak:f64=0.0;
+    let mut cycle:u32=0;
+    while cycle<3 {
+        if vqd_run(v,if cycle==0 {2} else {1})!=0 {return Result::Err(62);}
+        i=0;
+        while i<4 {
+            if vqd_report(v,i,p)!=0 || p.state!=101 || p.bits!=i || p.draws!=2 ||
+               vqd_observe(v,i,&q as *u32,1,view)!=0 {return Result::Err(63);}
+            let x:f64=view.x as f64;let y:f64=view.y as f64;let z:f64=(view.bins[0]-view.bins[1]) as f64;
+            let fidelity:f64=0.5*(1.0+sin(theta)*(cos(phi)*x+sin(phi)*y)+cos(theta)*z);
+            let error:f64=fabs(1.0-fidelity);
+            if !(error<0.000002) {return Result::Err(64);}
+            if error>peak {peak=error;}
+            if cycle<2 && vqd_restore(v,i)!=0 {return Result::Err(65);}
+            i+=1;
+        }
+        if cycle==0 {
+            if vqd_run(v,1)!=0 {return Result::Err(66);}
+            i=0;
+            while i<4 {
+                if vqd_report(v,i,p)!=0 || p.bits!=i || p.epoch!=2 || vqd_checkpoint(v,i)!=0 {return Result::Err(67);}
+                i+=1;
+            }
+        }
+        cycle+=1;
+    }
+    if vqd_run(v,1)!=0 || vqd_report(v,3,p)!=0 || p.state!=103 || p.live!=0 {return Result::Err(68);}
+    printf("teleport outcomes=4 restore=pre+post fidelity_error=%.9g events_read=%llu management=%llu\n",
+            peak,v.events_read,v.management_read);
+    vqd_free(v);
+    Result::Ok(0)
+}
+fn bell(s:*DeviceSession,im:*QImage)->Result<i32,i32> {
+    let seeds:[u32;2]=[21,6];
+    let v:*VQD=vqd_open(s,703,im,&seeds[0] as *u32,2,32,80)?;
+    if vqd_run(v,2)!=0 || vqd_checkpoint(v,0)!=0 || vqd_checkpoint(v,1)!=0 {return Result::Err(69);}
+    let old:VQDEvent=vqd_ticket(v,1)?;
+    if vqd_restore(v,1)!=0 || vqd_reply(v,703,old,1)!=VQ_STALE {return Result::Err(70);}
+    let a:VQDEvent=vqd_ticket(v,0)?;
+    let b:VQDEvent=vqd_ticket(v,1)?;
+    if a.channel!=7 || b.channel!=7 || vqd_reply(v,703,b,2)!=VQ_EVENT || vqd_reply(v,704,a,0)!=VQ_OWNER ||
+       vqd_reply(v,703,a,0)!=0 || vqd_reply(v,703,a,0)!=VQ_EVENT || vqd_restore(v,0)==0 ||
+       vqd_reply(v,703,b,1)!=0 || vqd_run(v,1)!=0 || vqd_restore(v,0)!=VQ_REPLAY {return Result::Err(71);}
+    let mut row:[u32;23]=[0;23];
+    let p:*VQDStatus=(&mut row[0] as *u32) as *VQDStatus;
+    let mut i:u32=0;
+    while i<2 {
+        if vqd_report(v,i,p)!=0 || p.state!=103 || p.fence!=2 || (p.bits & 1)!=i ||
+           ((p.bits>>1)&1)!=((p.bits>>2)&1) {return Result::Err(72);}
+        i+=1;
+    }
+    printf("bell bases=ZX stale_rejected=1 replay_rejected=1 event_read=%llu\n",v.events_read);
+    vqd_free(v);
+    Result::Ok(0)
+}
+fn compare(v:*VQD,c:*Circuit,kind:*u8)->Result<i32,i32> {
+    let oracle:*QuantumState=quantum_simulate(c,16)?;
+    let lanes:*f32=calloc(oracle.length,8) as *f32;
+    if lanes==0 as *f32 || vqd_amplitudes(v,0,lanes,2*v.size)!=0 {return Result::Err(74);}
+    let mut i:u64=0;let mut norm:f64=0.0;let mut peak:f64=0.0;
+    while i<oracle.length {
+        let re:f64=lanes[2*i] as f64;let im:f64=lanes[2*i+1] as f64;
+        let error:f64=fabs(re-oracle.amplitudes[i].re)+fabs(im-oracle.amplitudes[i].im);
+        if error>peak {peak=error;}
+        norm+=re*re+im*im;i+=1;
+    }
+    let mut axes:f64=0.0;
+    for axis in 0..3 {
+        let a:f64=vqd_expect(v,0,0,axis as i32)?;
+        let b:f64=quantum_expect(oracle,0,axis as i32)?;
+        axes+=fabs(a-b);
+    }
+    let mut view:VQDView=VQDView{bins:[0.0;16],x:0.0,y:0.0,peak_drift:0.0};
+    let wire:u32=0;
+    if vqd_observe(v,0,&wire as *u32,1,&mut view as *VQDView)!=0 {return Result::Err(73);}
+    free(lanes as *void);quantum_state_free(oracle);
+    printf("compare=%s amplitudes=%u gates=%llu max_l1=%.9g norm_error=%.9g axes=%.9g pre_scale_peak=%.9g\n",
+           kind,v.size,c.gates.len,peak,fabs(norm-1.0),axes,view.peak_drift as f64);
+    if !(peak<0.000002 && fabs(norm-1.0)<0.000002 && axes<0.000004) {return Result::Err(75);}
+    Result::Ok(0)
+}
+fn large(s:*DeviceSession)->Result<i32,i32> {
+    let c:*Circuit=quantum_new(16)?;
+    let theta:f64=0.41;
+    if !fill_16q(c,theta) {return Result::Err(76);}
+    let im:*QImage=qisa_circuit(c)?;
+    let before:u64=s.queue.used;
+    let seed:u32=0;
+    let code:i32=match vqd_open(s,710,im,&seed as *u32,5,64,1000) {
+        Result::Ok(r)=>{vqd_free(r);0},Result::Err(e)=>e,
+    };
+    if code!=COMPUTE_BUDGET || s.queue.used!=before {return Result::Err(77);}
+    qisa_free(im);
+    let v:*VQD=vqd_evolve(s,711,c)?;
+    compare(v,c,"historical16")?;
+    let mut view:VQDView=VQDView{bins:[0.0;16],x:0.0,y:0.0,peak_drift:0.0};
+    let order:[u32;2]=[9,2];let reverse:[u32;2]=[2,9];let alias:[u32;2]=[9,9];
+    let p:f64=sin(theta/2.0)*sin(theta/2.0);
+    if vqd_observe(v,0,&order[0] as *u32,2,&mut view as *VQDView)!=0 ||
+       view.bins[0]!=0.0 || view.bins[1]!=0.0 {return Result::Err(78);}
+    let pe:f64=fabs((view.bins[2] as f64)-(1.0-p))+fabs((view.bins[3] as f64)-p);
+    if !(pe<0.000002) || vqd_observe(v,0,&reverse[0] as *u32,2,&mut view as *VQDView)!=0 ||
+       view.bins[2]!=0.0 || fabs((view.bins[1] as f64)-(1.0-p))>=0.000002 ||
+       vqd_observe(v,0,&alias[0] as *u32,2,&mut view as *VQDView)!=Q_INVALID {return Result::Err(79);}
+    if vqd_checkpoint(v,0)!=0 {return Result::Err(80);}
+    let more:*Circuit=quantum_new(16)?;
+    if quantum_gate(more,Q_X,2,0,0.0)!=0 || quantum_gate(more,Q_RY,9,0,-theta)!=0 ||
+       vqd_append(v,0,more)!=0 {return Result::Err(81);}
+    let z2:f64=vqd_expect(v,0,2,0)?;let z9:f64=vqd_expect(v,0,9,0)?;
+    if !(fabs(z2-1.0)<0.000002 && fabs(z9-1.0)<0.000002) || vqd_restore(v,0)!=0 {return Result::Err(82);}
+    compare(v,c,"roundtrip16")?;
+    quantum_free(more);vqd_free(v);
+    let gradient:f64=vqd_gradient(s,712,c,0,9,0)?;
+    if !(fabs(gradient+sin(theta))<0.000004) {return Result::Err(83);}
+    let next:f64=theta-0.5*gradient;
+    if quantum_set_angle(c,0,next)!=0 {return Result::Err(84);}
+    let opt:*VQD=vqd_evolve(s,713,c)?;
+    let energy:f64=vqd_expect(opt,0,9,0)?;
+    if !(energy<cos(theta) && fabs(energy-cos(next))<0.000004) {return Result::Err(85);}
+    printf("prob_error=%.9g gradient=%.9g grad_error=%.9g energy=%.9g\n",pe,gradient,fabs(gradient+sin(theta)),energy);
+    vqd_free(opt);quantum_free(c);
+    Result::Ok(0)
+}
+fn random_test(s:*DeviceSession)->Result<i32,i32> {
+    let c:*Circuit=quantum_new(8)?;
+    let more:*Circuit=quantum_new(8)?;
+    let mut split:*VQD=0 as *VQD;
+    let mut i:u32=0;
+    while i<384 {
+        let r:u32=vq_random(33988,i);
+        let op:i32=(1+r%10) as i32;
+        let target:u32=(r>>5)%8;
+        let ctrl:u32=(target+1+((r>>9)%7))%8;
+        let angle:f64=6.0*vq_uniform(r)-3.0;
+        if quantum_gate(c,op,target,ctrl,angle)!=0 {return Result::Err(86);}
+        if i==166 {split=vqd_evolve(s,714,c)?;}
+        if i>=167 && quantum_gate(more,op,target,ctrl,angle)!=0 {return Result::Err(87);}
+        i+=1;
+    }
+    if vqd_append(split,0,more)!=0 {return Result::Err(88);}
+    compare(split,c,"split")?;
+    let all:*VQD=vqd_evolve(s,715,c)?;
+    compare(all,c,"deep")?;
+    let mut a:[f32;512]=[0.0;512];let mut b:[f32;512]=[0.0;512];
+    if vqd_amplitudes(split,0,&mut a[0] as *f32,512)!=0 ||
+       vqd_amplitudes(all,0,&mut b[0] as *f32,512)!=0 {return Result::Err(89);}
+    i=0;
+    while i<512 {if a[i]!=b[i] {return Result::Err(90);}i+=1;}
+    vqd_free(split);vqd_free(all);quantum_free(more);quantum_free(c);
+    Result::Ok(0)
+}
+fn execute(s:*DeviceSession,argv:**u8)->Result<i32,i32> {
+    let start:u64=s.queue.used;
+    let f:*QImage=read_image(argv[4])?;
+    feedback(s,f)?;
+    qisa_free(f);
+    let tp:*QImage=read_image(argv[5])?;
+    teleport(s,tp)?;
+    qisa_free(tp);
+    let b:*QImage=read_image(argv[6])?;
+    bell(s,b)?;
+    qisa_free(b);
+    large(s)?;
+    random_test(s)?;
+    if s.queue.used!=start {return Result::Err(99);}
+    let caps:ComputeDeviceCaps=compute_device_caps(s.queue);
+    printf("resident backend=%d gpu=%s submits=%llu passes=%llu uploads=%llu downloads=%llu peak=%llu remaining=%llu\n",
+      s.queue.backend,&caps.name[0] as *u8,s.queue.submitted,s.passes,s.uploaded,s.downloaded,s.queue.peak,s.queue.used-start);
+    Result::Ok(0)
+}
+fn run(argv:**u8)->Result<i32,i32> {
+    let mut bytes:Vec<u8>=read_path_bytes(argv[2],16777296)?;
+    let backend:i32=if strcmp(argv[3],"metal")==0 {COMPUTE_METAL} else {COMPUTE_VULKAN};
+    let opened:Result<*DeviceSession,i32>=device_open(11,backend,argv[1],4194304,bytes.data,bytes.len);
+    vec_free(&mut bytes as *Vec<u8>);
+    let s:*DeviceSession=opened?;
+    let result:Result<i32,i32>=execute(s,argv);
+    device_close(s);
+    return result;
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=7 {return 2;}
+    return match run(argv){Result::Ok(v)=>v,Result::Err(e)=>{printf("resident failure=%d\n",e);e}};
+}

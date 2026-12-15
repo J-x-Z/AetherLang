@@ -1,0 +1,357 @@
+// QISA controller. One workgroup owns one trajectory, including its state,
+// instruction pointer, register file, RNG and circular trace. Every pass is
+// bounded. A barrier separates operations on overlapping amplitude pairs.
+struct Complex { re:f32, im:f32 }
+const READY:u32=100;
+const YIELDED:u32=101;
+const WAITING:u32=102;
+const COMPLETE:u32=103;
+const FAILED:u32=104;
+const CANCELLED:u32=105;
+fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:WriteF32) {
+    let low:SharedF32=shared();
+    let high:SharedF32=shared();
+    let me:u32=lane();
+    let base:u32=group_id()*640;
+    let count:u32=words[1];
+    let size:u32=words[3];
+    let stride:u32=size*2;
+    let origin:u32=group_id()*stride*2;
+    let tiles:u32=(size+63)/64;
+    let pairs:u32=(size+127)/128;
+    let action:u32=words[6];
+    let before:u32=broadcast(ctl[base]);
+    let fence:u32=broadcast(ctl[base+20]);
+    let epoch:u32=broadcast(ctl[base+21]);
+    let used:u32=broadcast(ctl[base+22]);
+    if action!=0 && group_id()!=words[13] {
+        // A supervisor operation targets exactly one trajectory.
+    } else if action==2 || action==3 {
+        // Copy to/from a second charged device bank, never through the host.
+        let saved:u32=broadcast(ctl[base+319+320]);
+        let pending:u32=broadcast(ctl[base+17]);
+        let snapshot_fence:u32=broadcast(ctl[base+20+320]);
+        let valid:bool=action==2 && saved==0 && pending==0 && (before==READY || before==YIELDED || before==WAITING) ||
+                        action==3 && saved==1 && pending==0 && fence==snapshot_fence && before!=CANCELLED && epoch<4294967295;
+        if valid {
+            let mut src:u32=0;
+            let mut dst:u32=1;
+            if action==3 {src=1;dst=0;}
+            for tile in 0..min(tiles,1024) {
+                let at:u32=tile*64+me;
+                if at<size {
+                    let i:u32=origin+at*2;
+                    psi[i+dst*stride]=psi[i+src*stride];
+                    psi[i+dst*stride+1]=psi[i+src*stride+1];
+                }
+            }
+            for part in 0..5 {
+                let index:u32=me+64*part;
+                if index!=30 && index!=319 {ctl[base+dst*320+index]=ctl[base+src*320+index];}
+            }
+            barrier();
+            if me==0 {
+                ctl[base+31]=0;
+                if action==3 {
+                    ctl[base+21]=epoch+1;
+                    ctl[base+22]=used;
+                    ctl[base+639]=0;
+                } else {ctl[base+639]=1;}
+            }
+        } else {
+            if me==0 {
+                ctl[base+31]=24;
+                if action==3 && saved==1 && fence!=snapshot_fence {ctl[base+31]=23;}
+            }
+        }
+    } else if action==4 {
+        if me==0 {
+            ctl[base+31]=16;
+            if before!=CANCELLED {
+                ctl[base]=CANCELLED;ctl[base+639]=0;ctl[base+21]=epoch+1;
+                ctl[base+31]=0;
+            }
+        }
+    } else if action==6 {
+        if me==0 {ctl[base+639]=0;ctl[base+31]=0;}
+    } else if action==1 && (before==0 || before==CANCELLED || before==FAILED) {
+        if me==0 {ctl[base+31]=16;}
+    } else if action==1 {
+        // Diagnostic extension. The controller never needs a host read of
+        // these observables in order to decide its next instruction.
+        let bits:u32=words[8];
+        let selected:u32=words[9];
+        let result:u32=group_id()*32;
+        for bin in 0..min(1<<bits,16) {
+            let mut sum:f32=0.0;
+            for tile in 0..min(tiles,1024) {
+                let k:u32=me+tile*64;
+                if k<size {
+                    let mut label:u32=0;
+                    for bit in 0..min(bits,4) {
+                        label=label|(((k>>words[9+bit])&1)<<bit);
+                    }
+                    if label==bin {
+                        let a:f32=psi[origin+2*k];
+                        let b:f32=psi[origin+2*k+1];
+                        sum=sum+a*a+b*b;
+                    }
+                }
+            }
+            low[me]=sum;barrier();
+            for level in 0..6 {
+                let half:u32=32>>level;
+                if me<half {low[me]=low[me]+low[me+half];}
+                barrier();
+            }
+            if me==0 {readout[result+bin]=low[0];}
+            barrier();
+        }
+        // X and Y of the first selected wire. Z is recovered from bins.
+        let mask:u32=1<<selected;
+        let mut x:f32=0.0;
+        let mut y:f32=0.0;
+        for tile in 0..min(pairs,512) {
+            let k:u32=me+tile*64;
+            if k<size/2 {
+                let i:u32=(k & (mask-1)) | ((k & ~(mask-1))<<1);
+                let p:u32=origin+2*i;
+                let q:u32=p+2*mask;
+                x=x+2.0*(psi[p]*psi[q]+psi[p+1]*psi[q+1]);
+                y=y+2.0*(psi[p]*psi[q+1]-psi[p+1]*psi[q]);
+            }
+        }
+        low[me]=x;high[me]=y;barrier();
+        for level in 0..6 {
+            let half:u32=32>>level;
+            if me<half {low[me]=low[me]+low[me+half];high[me]=high[me]+high[me+half];}
+            barrier();
+        }
+        if me==0 {ctl[base+31]=0;readout[result+16]=low[0];readout[result+17]=high[0];}
+    } else {
+        let mut state:u32=before;
+        let resume:u32=broadcast(ctl[base+1]);
+        let mut pc:u32=resume;
+        let mut bits:u32=ctl[base+2];
+        let mut defined:u32=ctl[base+3];
+        let seed:u32=ctl[base+4];
+        let mut draws:u32=ctl[base+5];
+        let mut steps:u32=ctl[base+6];
+        let mut gates:u32=ctl[base+7];
+        let peak:u32=group_id()*32+18;
+        let mut live:u32=ctl[base+9];
+        let initial_ready:u32=broadcast(ctl[base+10]);
+        let mut ready:u32=initial_ready;
+        let mut zero:u32=ctl[base+11];
+        let mut channel:u32=ctl[base+12];
+        let mut serial:u32=ctl[base+13];
+        let mut dest:u32=ctl[base+14];
+        let mut fault:u32=ctl[base+15];
+        let mut events:u32=ctl[base+16];
+        let mut io:u32=fence;
+        let mut spent:u32=used;
+        // Additional synchronous batches are gates only. They may run at a
+        // public suspension point with every wire live. The original
+        // program and its continuation remain immutable.
+        let extra:u32=words[7];
+        if action==5 && (before!=YIELDED || initial_ready!=(1<<words[2])-1 ||
+                         extra==0 || extra>256 || extra>words[5]-used) {
+            if me==0 {ctl[base+31]=24;}
+        } else {
+            if action==5 {
+                pc=count;
+                if me==0 {ctl[base+31]=0;}
+            }
+            if before==0 {
+                if me==0 {readout[peak]=0.0;}
+                for tile in 0..min(tiles,1024) {
+                    let k:u32=64*tile+me;
+                    if k<size {
+                        psi[origin+2*k]=0.0;
+                        psi[origin+2*k+1]=0.0;
+                        if k==0 {psi[origin]=1.0;}
+                    }
+                }
+                state=READY;
+            }
+            if before==YIELDED {state=READY;}
+            if before==WAITING && ctl[base+17]!=0 {
+                if ctl[base+18]==serial && ctl[base+19]==epoch && ctl[base+17]<=2 {
+                    bits=(bits & ~(1<<dest)) | ((ctl[base+17]-1)<<dest);
+                    defined=defined | (1<<dest);
+                    state=READY;io=io+1;channel=0;dest=0;
+                } else {fault=22;state=FAILED;}
+            }
+            barrier();
+            for step in 0..256 {
+                if action==5 && step>=extra || action!=5 && step>=words[4] {break;}
+                let active:u32=broadcast(state);
+                if active!=READY {break;}
+                let current:u32=broadcast(pc);
+                if (action!=5 && current>=count) || (action==5 && current>=count+extra) {fault=15;state=FAILED;break;}
+                let cost:u32=broadcast(spent);
+                if cost>=words[5] {fault=21;state=FAILED;break;}
+                let ip:u32=16+4*current;
+                let op:u32=words[ip];
+                let a:u32=words[ip+1];
+                let b:u32=words[ip+2];
+                let c:u32=words[ip+3];
+                let bit:u32=1<<(a & 31);
+                let other:u32=1<<(b & 31);
+                let mut value:u32=0;
+                pc=current+1;spent=spent+1;
+                if op>=1 && op<=10 {
+                    let m:u32=8*current;
+                    // Insert a zero into target axis of k. For SWAP only the
+                    // (target=0,other=1) lane owns both members of the pair.
+                    for tile in 0..min(pairs,512) {
+                        let k:u32=64*tile+me;
+                        if k<size/2 {
+                            let i:u32=(k & (bit-1)) | ((k & ~(bit-1))<<1);
+                            if op<8 || (i & other)!=0 {
+                                let mut j:u32=i | bit;
+                                if op==10 {j=j ^ other;}
+                                let p:u32=origin+2*i;
+                                let q:u32=origin+2*j;
+                                let u:Complex=Complex{re:psi[p],im:psi[p+1]};
+                                let v:Complex=Complex{re:psi[q],im:psi[q+1]};
+                                psi[p]=matrix[m]*u.re-matrix[m+1]*u.im+matrix[m+2]*v.re-matrix[m+3]*v.im;
+                                psi[p+1]=matrix[m]*u.im+matrix[m+1]*u.re+matrix[m+2]*v.im+matrix[m+3]*v.re;
+                                psi[q]=matrix[m+4]*u.re-matrix[m+5]*u.im+matrix[m+6]*v.re-matrix[m+7]*v.im;
+                                psi[q+1]=matrix[m+4]*u.im+matrix[m+5]*u.re+matrix[m+6]*v.im+matrix[m+7]*v.re;
+                            }
+                        }
+                    }
+                    zero=zero & ~bit;
+                    if op>=8 {zero=zero & ~other;}
+                    barrier();
+                    // Bound FP32 norm drift independently of the choice of
+                    // host slicing. Reject a large defect before rescaling.
+                    gates=gates+1;
+                    let checkpoint:u32=broadcast(gates);
+                    if checkpoint%64==0 {
+                        let mut subtotal:f32=0.0;
+                        for tile in 0..min(tiles,1024) {
+                            let k:u32=me+64*tile;
+                            if k<size {
+                                let ri:u32=origin+2*k;
+                                let u:f32=psi[ri];let v:f32=psi[ri+1];
+                                subtotal=subtotal+u*u+v*v;
+                            }
+                        }
+                        low[me]=subtotal;barrier();
+                        for level in 0..6 {
+                            let half:u32=32>>level;
+                            if me<half {low[me]=low[me]+low[me+half];}
+                            barrier();
+                        }
+                        let mass:f32=low[0];
+                        if !(mass>0.9999 && mass<1.0001) {state=FAILED;fault=19;}
+                        let valid:u32=broadcast(state);
+                        if valid==FAILED {pc=current;break;}
+                        let drift:f32=abs(mass-1.0);
+                        if me==0 && drift>readout[peak] {readout[peak]=drift;}
+                        let scale:f32=sqrt(mass);
+                        for tile in 0..min(tiles,1024) {
+                            let k:u32=me+64*tile;
+                            if k<size {
+                                let ri:u32=origin+2*k;
+                                psi[ri]=psi[ri]/scale;
+                                psi[ri+1]=psi[ri+1]/scale;
+                            }
+                        }
+                        barrier();
+                    }
+                } else if op==11 {live=live | bit;}
+                else if op==12 {ready=ready | bit;zero=zero | bit;}
+                else if op==13 || op==16 {
+                    let mut p0:f32=0.0;
+                    let mut p1:f32=0.0;
+                    for tile in 0..min(tiles,1024) {
+                        let k:u32=tile*64+me;
+                        if k<size {
+                            let re:f32=psi[origin+2*k];
+                            let im:f32=psi[origin+2*k+1];
+                            let mass:f32=re*re+im*im;
+                            if (k & bit)==0 {p0=p0+mass;} else {p1=p1+mass;}
+                        }
+                    }
+                    low[me]=p0;high[me]=p1;barrier();
+                    for level in 0..6 {
+                        let half:u32=32>>level;
+                        if me<half {
+                            low[me]=low[me]+low[me+half];
+                            high[me]=high[me]+high[me+half];
+                        }
+                        barrier();
+                    }
+                    let total:f32=low[0]+high[0];
+                    let mut random:u32=seed+(draws+1)*2654435769;
+                    random=(random ^ (random>>16))*2146121005;
+                    random=(random ^ (random>>15))*2221713035;
+                    random=random ^ (random>>16);
+                    if draws<ctl[base+23] {random=ctl[base+32+draws];}
+                    let sample:f32=((random>>9) as f32+0.5)/8388608.0;
+                    let mut outcome:u32=0;
+                    let mut probability:f32=low[0];
+                    if low[0]==0.0 || (high[0]>0.0 && sample*total>=low[0]) {
+                        outcome=1;probability=high[0];
+                    }
+                    if !(total>0.999 && total<1.001 && probability>0.0) {state=FAILED;fault=19;}
+                    let valid:u32=broadcast(state);
+                    if valid==FAILED {pc=current;break;}
+                    let norm:f32=sqrt(probability);
+                    if op==13 {
+                        value=outcome;
+                        defined=defined | other; bits=(bits & ~other) | (value<<b);
+                        zero=zero & ~bit;
+                    } else {zero=zero | bit;}
+                    draws=draws+1;
+                    for tile in 0..min(pairs,512) {
+                        let k:u32=tile*64+me;
+                        if k<size/2 {
+                            let i:u32=(k & (bit-1)) | ((k & ~(bit-1))<<1);
+                            let src:u32=origin+2*(i | (outcome<<a));
+                            let dst:u32=origin+2*(i | (value<<a));
+                            let discard:u32=origin+2*(i | ((1-value)<<a));
+                            let re:f32=psi[src]/norm;
+                            let im:f32=psi[src+1]/norm;
+                            psi[dst]=re;psi[dst+1]=im;
+                            psi[discard]=0.0;psi[discard+1]=0.0;
+                        }
+                    }
+                    barrier();
+                } else if op==14 {
+                    if ((bits>>a)&1)==b {pc=c;value=1;}
+                } else if op==15 {pc=a;}
+                else if op==17 {
+                    if (zero & bit)==0 {fault=14;state=FAILED;}
+                    live=live & ~bit; ready=ready & ~bit; zero=zero & ~bit;
+                } else if op==18 {state=YIELDED;}
+                else if op==19 {
+                    serial=serial+1;io=io+1;channel=a;dest=b;state=WAITING;value=serial;
+                } else if op==20 {state=COMPLETE;}
+                else if op==21 {bits=(bits & ~bit) | (b<<a);defined=defined | bit;}
+                else if op==22 {bits=bits ^ (((bits>>b)&1)<<a);}
+                else if op==23 {
+                    // Transfer has no effect on the resident physical axis.
+                    if (ready & bit)==0 {state=FAILED;fault=12;}
+                } else {state=FAILED;fault=11;}
+                if me==0 {
+                    let trace:u32=base+64+4*(events%63);
+                    ctl[trace]=current;ctl[trace+1]=op;ctl[trace+2]=value;ctl[trace+3]=pc;
+                }
+                steps=steps+1;events=events+1;
+            }
+            if action==5 && state==READY {state=YIELDED;pc=resume;}
+            barrier();
+            if me==0 {
+                ctl[base]=state;ctl[base+1]=pc;ctl[base+2]=bits;ctl[base+3]=defined;
+                ctl[base+5]=draws;ctl[base+6]=steps;ctl[base+7]=gates;
+                ctl[base+9]=live;ctl[base+10]=ready;ctl[base+11]=zero;
+                ctl[base+12]=channel;ctl[base+13]=serial;ctl[base+14]=dest;ctl[base+15]=fault;
+                ctl[base+16]=events;ctl[base+17]=0;ctl[base+20]=io;ctl[base+22]=spent;
+            }
+        }
+    }
+}
