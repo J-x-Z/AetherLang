@@ -640,8 +640,45 @@ fn vqd_reduce(v:*VQD,k:DeviceKernel,plan:DeviceKey,counts:DeviceKey,op:u32,a:u32
     if status!=0 {return status;}
     return device_wait(v.session);
 }
+// A backedge can revisit a suspension arbitrarily often. Each live
+// trajectory spends at least one instruction per logical slice. Let its
+// on-device monotone fuel counter decide termination, including the
+// extra attempt needed to observe exhaustion at a slice boundary.
+fn vqd_until_idle(v:*VQD,fuel:u32,k:DeviceKernel,plan:DeviceKey,probe:DeviceKey)->i32 {
+    let mut left:u32=fuel+1;
+    let limit:u32=if v.stripes==1 {64} else {8};
+    let mut chunk:u32=if v.stripes==1 {4} else {1};
+    while left!=0 {
+        if chunk>left {chunk=left;}
+        let mut rc:i32=vqd_run(v,chunk);
+        if rc!=0 {return rc;}
+        let mut progress:[u32;2]=[0;2];
+        rc=device_upload(v.session,probe,0,2,(&progress[0] as *u32) as *void);
+        if rc!=0 {return rc;}
+        rc=vqd_reduce(v,k,plan,probe,3,0,0);
+        if rc!=0 {return rc;}
+        rc=device_read(v.session,probe,0,2,(&mut progress[0] as *u32) as *void);
+        if rc!=0 {return rc;}
+        if progress[1]!=v.groups || progress[0]>v.groups {return DEV_IMAGE;}
+        if progress[0]==0 {return 0;}
+        left-=chunk;
+        if chunk<limit {chunk*=2;}
+    }
+    return VQ_FUEL;
+}
+fn vqd_sample_advance(v:*VQD,fuel:u32,k:DeviceKernel,plan:DeviceKey,probe:DeviceKey,epochs:u32)->i32 {
+    if epochs==0 {return vqd_until_idle(v,fuel,k,plan,probe);}
+    let mut left:u32=epochs;
+    while left>256 {
+        let rc:i32=vqd_run(v,256);
+        if rc!=0 {return rc;}
+        left-=256;
+    }
+    return vqd_run(v,left);
+}
+
 fn vqd_collect(v:*VQD,p:*VQExperiment,k:DeviceKernel,plan:DeviceKey,counts:DeviceKey,
-               h:*VQHistogram,rounds:u32)->i32 {
+               h:*VQHistogram,rounds:u32,probe:DeviceKey)->i32 {
     let total:u32=h.length+4;
     let mut rc:i32=device_upload(v.session,counts,0,total,h.counts as *void);
     if rc!=0 {return rc;}
@@ -655,7 +692,7 @@ fn vqd_collect(v:*VQD,p:*VQExperiment,k:DeviceKernel,plan:DeviceKey,counts:Devic
         if rc!=0 {return rc;}
         let mut j:u32=0;
         loop {
-            rc=vqd_run(v,epochs);
+            rc=vqd_sample_advance(v,p.fuel,k,plan,probe,epochs);
             if rc!=0 {return rc;}
             if j==p.count {break;}
             let input:VQInput=p.inputs[j];
@@ -694,7 +731,15 @@ fn vqd_experiment(s:*DeviceSession,owner:u64,p:*VQExperiment,k:DeviceKernel,grou
     let counts:DeviceKey=match device_alloc(s,DEV_ATOMIC,h.length+4) {
         Result::Ok(x)=>x,Result::Err(e)=>{device_free(s,plan);vqd_free(v);return e;},
     };
-    let rc:i32=vqd_collect(v,p,k,plan,counts,h,rounds);
+    let mut probe:DeviceKey=counts;
+    if rounds==0 {
+        probe=match device_alloc(s,DEV_ATOMIC,4) {
+            Result::Ok(x)=>x,
+            Result::Err(e)=>{device_free(s,counts);device_free(s,plan);vqd_free(v);return e;},
+        };
+    }
+    let rc:i32=vqd_collect(v,p,k,plan,counts,h,rounds,probe);
+    if rounds==0 {device_free(s,probe);}
     device_free(s,counts);device_free(s,plan);vqd_free(v);return rc;
 }
 // Pass the same usable byte count to planning and allocation. Otherwise
@@ -714,13 +759,16 @@ pub fn vqd_batch_quota(bins:u32,spare:u64,caps:ComputeDeviceCaps)->u64 {
 // is still final. Never resize or repeat an experiment after submission.
 pub fn vqd_batch_limit(q:u32,words:u32,shots:u32,bins:u32,spare:u64,
                        caps:ComputeDeviceCaps)->Result<u32,i32> {
+    return vqd_fit_batch(q,words,shots,bins,vqd_batch_quota(bins,spare,caps),caps);
+}
+fn vqd_fit_batch(q:u32,words:u32,shots:u32,bins:u32,available:u64,
+                 caps:ComputeDeviceCaps)->Result<u32,i32> {
     if q==0 || q>QISA_MAX_WIRES || words==0 || words>QISA_MAX_WORDS ||
        shots==0 || shots>1048576 || bins==0 || bins>65536 || (bins&(bins-1))!=0 {
         return Result::Err(Q_INVALID);
     }
     let single:u64=8*((1 as u64)<<(q as u64));
     if q>30 {return Result::Err(Q_LIMIT);}
-    let available:u64=vqd_batch_quota(bins,spare,caps);
     let counters:u64=4*((bins+4) as u64);
     if available<single {return Result::Err(COMPUTE_BUDGET);}
     let mut groups:u32=if shots>4096 {4096} else {shots};
@@ -753,30 +801,83 @@ pub fn vqd_sample(s:*DeviceSession,owner:u64,p:*VQExperiment,aux:*u8,bytes:u64,
 pub fn vqd_sample_auto(s:*DeviceSession,owner:u64,p:*VQExperiment,aux:*u8,bytes:u64)->Result<*VQHistogram,i32> {
     return vqd_sample_impl(s,owner,p,aux,bytes,0);
 }
+// Edges that one trajectory can traverse without a host message.
+fn vqd_edges(w:QWord,pc:u32,out:*u32)->u32 {
+    if w.op==QA_END || w.op==QA_WAIT {return 0;}
+    out[0]=if w.op==QA_JUMP {w.a} else {pc+1};
+    if w.op!=QA_BRANCH {return 1;}
+    out[1]=w.c;
+    return 2;
+}
+// Verified QISA only. Removing outgoing WAIT edges keeps event-driven
+// loops on the fixed schedule. A remaining cycle needs collective probes.
+fn vqd_sample_rounds(im:*QImage)->Result<u32,i32> {
+    let n:u32=im.header.count;
+    let mut rounds:u32=(n+255)/256;
+    let mut back:bool=false;let mut wait:bool=false;
+    let mut i:u32=0;
+    while i<n {
+        let w:QWord=im.code[i];
+        if (w.op==QA_JUMP && w.a<=i) || (w.op==QA_BRANCH && w.c<=i) {back=true;}
+        if w.op==QA_YIELD {rounds+=1;}
+        if w.op==QA_WAIT {wait=true;}
+        i+=1;
+    }
+    if !back {return Result::Ok(rounds);}
+    if !wait {return Result::Ok(0);}
+    let degree:*u32=calloc(n as u64,8) as *u32;
+    if degree==0 as *u32 {return Result::Err(Q_ALLOC);}
+    let pending:*u32=degree+(n as u64);
+    let mut edge:[u32;2]=[0;2];
+    i=0;
+    while i<n {
+        let count:u32=vqd_edges(im.code[i],i,&mut edge[0] as *u32);
+        let mut j:u32=0;
+        while j<count {degree[edge[j]]+=1;j+=1;}
+        i+=1;
+    }
+    i=0;let mut used:u32=0;
+    while i<n {
+        if degree[i]==0 {pending[used]=i;used+=1;}
+        i+=1;
+    }
+    i=0;
+    while i<used {
+        let pc:u32=pending[i];
+        let count:u32=vqd_edges(im.code[pc],pc,&mut edge[0] as *u32);
+        let mut j:u32=0;
+        while j<count {
+            let dest:u32=edge[j];degree[dest]-=1;
+            if degree[dest]==0 {pending[used]=dest;used+=1;}
+            j+=1;
+        }
+        i+=1;
+    }
+    free(degree as *void);
+    if used<n {return Result::Ok(0);}
+    Result::Ok(rounds)
+}
+
 fn vqd_sample_impl(s:*DeviceSession,owner:u64,p:*VQExperiment,aux:*u8,bytes:u64,
                    parallel:u32)->Result<*VQHistogram,i32> {
     if s==0 as *DeviceSession || owner==0 {return Result::Err(Q_INVALID);}
     if s.lost {return Result::Err(COMPUTE_DEVICE);}
     let n:u32=vq_bin_count(p)?;
+    let count:u32=p.image.header.count;
+    let rounds:u32=vqd_sample_rounds(p.image)?;
     let mut groups:u32=if parallel<p.shots {parallel} else {p.shots};
     let mut quota:u64=0;
     if parallel==0 {
         let caps:ComputeDeviceCaps=compute_device_caps(s.queue);
+        if s.queue.used>s.queue.limit {return Result::Err(COMPUTE_BUDGET);}
         let spare:u64=s.queue.limit-s.queue.used;
-        groups=vqd_batch_limit(p.image.header.qubits,p.image.header.count,p.shots,n,spare,caps)?;
         quota=vqd_batch_quota(n,spare,caps);
+        if rounds==0 {
+            if quota<=16400 {return Result::Err(COMPUTE_BUDGET);}
+            quota-=16400;
+        }
+        groups=vqd_fit_batch(p.image.header.qubits,count,p.shots,n,quota,caps)?;
     }
-    let count:u32=p.image.header.count;
-    // Bound the fixed dispatch schedule between successive messages. An
-    // acyclic path consumes at most count instructions plus one pass per
-    // YIELD. Never retry a live path that failed to reach a boundary.
-    let mut rounds:u32=(count+255)/256;
-    let mut i:u32=0;
-    while i<count {
-        if p.image.code[i].op==QA_YIELD {rounds+=1;}
-        i+=1;
-    }
-    if rounds>256 {return Result::Err(Q_LIMIT);}
     let h:*VQHistogram=vq_histogram_new(n)?;
     let k:DeviceKernel=match device_load_kernel(s,aux,bytes) {
         Result::Ok(v)=>v,Result::Err(e)=>{vq_histogram_free(h);return Result::Err(e);},

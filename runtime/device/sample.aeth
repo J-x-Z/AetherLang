@@ -1,6 +1,5 @@
-// Auxiliary QISA pass for repeated shots. Commands are fixed by the host
-// before the first measurement. Group g exclusively owns frame g. Only
-// histogram increments cross groups. The final four counters mark failures.
+// Group g exclusively owns frame g. Only histogram and collective progress
+// counters cross groups. The final four histogram counters mark failures.
 fn kernel(ctl:WriteU32, plan:ReadU32, counts:AtomicU32) {
     let base:u32=640*group_id();
     let action:u32=plan[0];
@@ -42,6 +41,11 @@ fn kernel(ctl:WriteU32, plan:ReadU32, counts:AtomicU32) {
                 }
                 atomic_add(counts,index,1);
             }
+        } else if action==3 {
+            // Report only how many groups can still advance unaided.
+            // The second count detects a sampler predating this protocol.
+            if status==100 || status==101 {atomic_add(counts,0,1);}
+            atomic_add(counts,1,1);
         } else {atomic_add(counts,width+2,1);}
     }
 }

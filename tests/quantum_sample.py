@@ -7,10 +7,29 @@ import math
 from statistics import median
 import os
 import re
+import struct
 from pathlib import Path
 
 from device_support import ROOT, Tools, cpu_dispatch, options
 
+
+def qisa_fixture(path, words):
+    # QISA v1 permits backedges independently of the source front end.
+    n = len(words)
+    header = struct.pack("<8I", 0x31495141, 1, 32 + 24 * n, 1, 2, n, 0, 0)
+    path.write_bytes(header + b"".join(struct.pack("<4I", *w) for w in words) + bytes(8 * n))
+    return path
+
+
+def retry_image(path):
+    # Repeat H, measurement and reset until bit 0 is one. Consume one
+    # message and a fresh draw after convergence, so replay changes bins.
+    return qisa_fixture(path, [
+        (11, 0, 0, 0), (12, 0, 0, 0), (1, 0, 0, 0), (13, 0, 0, 0),
+        (16, 0, 0, 0), (18, 0, 0, 0), (14, 0, 0, 2), (19, 7, 1, 0),
+        (1, 0, 0, 0), (13, 0, 1, 0), (16, 0, 0, 0), (17, 0, 0, 0),
+        (20, 0, 0, 0),
+    ])
 
 def cpu_reduction(lib):
     # Exercise the actual compiled device program on CPU. No precomputed counts.
@@ -44,6 +63,12 @@ def cpu_reduction(lib):
     ctl[643] = 0
     launch()
     assert list(hist[4:]) == [2, 1, 0, 1]
+    params[:] = [3, 0, 0]
+    for a, b, alive in [(100, 101, 2), (102, 101, 1), (103, 104, 0)]:
+        ctl[0], ctl[640] = a, b
+        hist[:] = [0] * 8
+        launch()
+        assert list(hist) == [alive, 2, 0, 0, 0, 0, 0, 0]
 
 
 def parity_reference(lib):
@@ -205,6 +230,29 @@ def main():
         if args.device:
             assert collect(args.device, synthesized, 4096, 731, 7, parallel=256) == expected
         print("Grover", backend, expected)
+
+        retry = retry_image(t.out / "retry.aqi")
+        fuel = qisa_fixture(t.out / "fuel.aqi", [(21, 0, 1, 0), (14, 0, 1, 1), (20, 0, 0, 0)])
+        many = qisa_fixture(t.out / "many.aqi", [
+            (21, 0, 1, 0), *([(18, 0, 0, 0)] * 257), (20, 0, 0, 0),
+        ])
+        expected = collect("blocks", retry, 1024, 731, 3, 7, 1)
+        assert set(expected) == {1, 3}
+        collect("blocks", fuel, 1, 731, 1, error=21)
+        assert collect("blocks", many, 1, 731, 1) == {1: 1}
+        if args.device:
+            for size in ("auto", 113):
+                out = jxz("sample", args.device, retry, 1024, 731, 3, t.provider, vq, reduce, size, 7, 1)
+                assert "retained=0" in out
+                traffic = int(re.search(r"downloaded=(\d+)", out)[1])
+                fixed = 32 + (4 if size == "auto" else 0)  # histogram and grid handshake
+                assert fixed < traffic < 1024 * 4 and (traffic - fixed) % 8 == 0, out
+                assert {int(a): int(b) for a, b in re.findall(r"^bin (\d+) (\d+)$", out, re.M)} == expected, out
+            collect(args.device, fuel, 1, 731, 1, error=21)
+            collect(args.device, retry, 7, 731, 3, error=22)
+            out = jxz("sample", args.device, many, 1, 731, 1, t.provider, vq, reduce, "auto")
+            assert "bin 1 1\n" in out and "retained=0" in out and "downloaded=28 " in out, out
+        print("retry", backend, expected)
 
         # A packed index has one bit per selected classical wire. Empty
         # bins must not disappear or shift the indices of later outcomes.
