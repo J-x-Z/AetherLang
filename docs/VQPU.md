@@ -87,3 +87,30 @@ sh scripts/test.sh quantum --compiler "$SEED" --work-dir "$OUT/full" --mode full
 `diff.json` 给出逐项覆盖、失败、未安装和跳过原因。确定性偏差按相同实现和错误类别删减门、缩小角度、重新编号，再逐前缀定位。随机统计偏差只记录样本，避免重复抽样使显著性失效。`--inject-control` 仅改变测试用的字节码副本，预期以非零状态退出。使用 `failure-llvm-blocks/failure.json` 中的命令，或给原命令追加 `--replay 路径`。重放读取受限数据，不执行文件中的命令。
 
 `qbank_dense` 仅供受信任监督进程导出完整、就绪、同属一个所有者的纯态，返回独立、占用池配额的 lease。逻辑位序不受合并顺序影响。所有采样与测量行为由被测执行器承担，参考程序不替执行器选择分支。
+
+## 从终端批量运行含反馈的电路
+
+~~~sh
+sh scripts/build_device.sh "$OUT/bin"
+sh scripts/build_qisa.sh "$OUT/bin"
+AETHC="$SEED" sh jxz/build.sh "$OUT/bin/jxz"
+export PATH="$OUT/bin:$PATH"
+jxz qisa build examples/vqpu/bell_service.aeth "$OUT/bell.aqi"
+jxz qisa run "$OUT/bell.aqi" 731 1
+jxz qisa sample auto "$OUT/bell.aqi" 4096 731 6 7 1
+~~~
+
+单次 run 原样转交 vqrun，打印指令轨迹。sample 使用独立的 vqsample 命令。参数为执行器、映像、实验次数、初始种子、经典结果掩码，最后可附多组通道号和应答位。第 i 次使用初始种子加 i 对 2³² 取模。每次从初态开始。掩码 6 按低位在先选择经典位 1 和 2，通道 7 的应答 1 选择 X 基。CPU 可选 auto、blocks、tableau、sparse、mps 和 density，分别按 vq_planned 规划。结果包含实际执行器、选择原因和非零计数。最多选择 16 个输出位、1,048,576 个实验、64 个应答。掩码非零，应答的顺序、通道和数量必须与每次执行的 WAIT 匹配。未定义的输出、一次越界或错误均取消整份结果。
+
+~~~sh
+cc -O2 -fobjc-arc -dynamiclib runtime/metal/provider.m runtime/metal/bridge.m \
+  -framework Foundation -framework Metal -o "$OUT/metal.dylib"
+jxz device runtime/device/vqpu.aeth --target metal -o "$OUT/vqpu.adk"
+jxz device runtime/device/sample.aeth --target metal -o "$OUT/sample.adk"
+jxz qisa sample metal "$OUT/bell.aqi" 4096 731 6 \
+  "$OUT/metal.dylib" "$OUT/vqpu.adk" "$OUT/sample.adk" 1023 7 1
+~~~
+
+GPU 命令在掩码后加提供方、同目标的 vQPU 和归约工件、并行批大小。Vulkan 使用对应库及两个 vulkan 目标工件。主机只发送固定的实验参数和消息。设备分配各工作组的随机流，执行 QISA、校验 WAIT、填写回复，再按掩码原子累加。每批对每条消息固定两次提交，另有初始化、最后一次运行、归约共三次。整轮只有末尾读取直方图和四个错误计数，驱动另有每次提交 4 字节的故障检查。无逐条轨迹或振幅读回。任一消息未按预期消费时不交付部分分布。
+
+并行上限为 4096，默认工具的设备队列预算为 64 MiB，16 位电路可从 16 组开始。设备模式 6 和 7 分别对应 Metal 与 Vulkan。以程序长度除以 256 向上取整再加 YIELD 数为两次外部消息间的固定派发轮数，上限 256。无环程序有静态上界，遇到内部循环超过此上界报告 VQ_FUEL。复杂的交互程序使用 vqd_run、vqd_ticket 和 vqd_reply，自行推进预算。编译与执行的自动验证见 tests/quantum_sample.py。

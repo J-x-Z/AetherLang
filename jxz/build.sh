@@ -6,8 +6,8 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 out=${1:-"$root/target/jxz"}
 mkdir -p -- "$(dirname -- "$out")"
 if [ -n "${AETHER_BACKEND:-}" ]; then
-    "$AETHC" build -O2 --backend "$AETHER_BACKEND" -o "$out" "$root/jxz/src/main.aeth"
+    "$AETHC" build --sysroot "$root" -O2 --backend "$AETHER_BACKEND" -o "$out" "$root/jxz/src/main.aeth"
 else
-    "$AETHC" build -O2 -o "$out" "$root/jxz/src/main.aeth"
+    "$AETHC" build --sysroot "$root" -O2 -o "$out" "$root/jxz/src/main.aeth"
 fi
 printf '%s\n' "Built $out"

@@ -7,7 +7,8 @@ use result::Result;
 use quantum::*;
 use qisa::*;
 use qregister::{VQ_OWNER,VQ_STALE};
-use vqpu::{VQ_WAITING,VQ_EVENT,VQTrace};
+use vqpu::{VQ_WAITING,VQ_EVENT,VQ_FUEL,VQTrace};
+use vq_sample::*;
 extern "C" {
     fn calloc(n:u64,bytes:u64)->*void;
     fn free(p:*void);
@@ -66,6 +67,8 @@ fn vqd_init(v:*VQD,im:*QImage,seeds:*u32,slice:u32,fuel:u32,extra:u32)->i32 {
     status=device_upload(s,v.keys[1],0,8*v.count,matrix as *void);
     free(matrix as *void);
     if status!=0 {return status;}
+    // Only the batched path can defer initialization to the sample kernel.
+    if seeds==0 as *u32 {return 0;}
     let mut row:[u32;640]=[0;640];
     row[21]=1;
     i=0;
@@ -80,12 +83,13 @@ fn vqd_init(v:*VQD,im:*QImage,seeds:*u32,slice:u32,fuel:u32,extra:u32)->i32 {
 // Image, seeds and source map can be released immediately after this call.
 pub fn vqd_open(session:*DeviceSession,owner:u64,im:*QImage,seeds:*u32,groups:u32,
                 slice:u32,fuel:u32)->Result<*VQD,i32> {
+    if seeds==0 as *u32 {return Result::Err(Q_INVALID);}
     return vqd_create(session,owner,im,seeds,groups,slice,fuel,0);
 }
 fn vqd_create(session:*DeviceSession,owner:u64,im:*QImage,seeds:*u32,groups:u32,
               slice:u32,fuel:u32,extra:u32)->Result<*VQD,i32> {
     if session==0 as *DeviceSession || session.header.layout!=140307 || owner==0 ||
-       groups==0 || groups>65535 || seeds==0 as *u32 || slice==0 || slice>256 ||
+       groups==0 || groups>65535 || slice==0 || slice>256 ||
        fuel==0 || fuel>2147483647 || size_of(VQDStatus)!=92 || size_of(VQDView)!=76 {return Result::Err(Q_INVALID);}
     let mut pc:u32=0;
     let check:i32=qisa_verify(im,&mut pc as *u32);
@@ -294,4 +298,105 @@ pub fn vqd_gradient(s:*DeviceSession,owner:u64,c:*Circuit,index:u64,qubit:u32,ax
     let plus:f64=vqd_shift(s,owner,c,index,1.5707963267948966192,qubit,axis)?;
     let minus:f64=vqd_shift(s,owner,c,index,-1.5707963267948966192,qubit,axis)?;
     Result::Ok((plus-minus)*0.5)
+}
+
+// The caller supplies the trusted sample kernel for the same device. No
+// branch depends on downloaded bits, and no per-shot amplitude or status
+// crosses the boundary. A malformed transcript invalidates the entire batch.
+fn vqd_reduce(v:*VQD,k:DeviceKernel,plan:DeviceKey,counts:DeviceKey,op:u32,a:u32,b:u32)->i32 {
+    let cmd:[u32;3]=[op,a,b];
+    let keys:[DeviceKey;3]=[v.keys[2],plan,counts];
+    let rc:i32=device_upload(v.session,plan,0,3,(&cmd[0] as *u32) as *void);
+    if rc!=0 {return rc;}
+    let status:i32=device_submit_kernel(v.session,k,&keys[0] as *DeviceKey,3,v.groups,1);
+    if status!=0 {return status;}
+    return device_wait(v.session);
+}
+fn vqd_collect(v:*VQD,p:*VQExperiment,k:DeviceKernel,plan:DeviceKey,counts:DeviceKey,
+               h:*VQHistogram,rounds:u32)->i32 {
+    let total:u32=h.length+4;
+    let mut rc:i32=device_upload(v.session,counts,0,total,h.counts as *void);
+    if rc!=0 {return rc;}
+    let capacity:u32=v.groups;
+    let mut start:u32=0;
+    while start<p.shots {
+        v.groups=if p.shots-start<capacity {p.shots-start} else {capacity};
+        let first:u32=((p.seed as u64)+(start as u64)) as u32;
+        rc=vqd_reduce(v,k,plan,counts,0,first,0);
+        if rc!=0 {return rc;}
+        let mut j:u32=0;
+        loop {
+            rc=vqd_run(v,rounds);
+            if rc!=0 {return rc;}
+            if j==p.count {break;}
+            let input:VQInput=p.inputs[j];
+            rc=vqd_reduce(v,k,plan,counts,1,input.channel,input.value);
+            if rc!=0 {return rc;}
+            j+=1;
+        }
+        rc=vqd_reduce(v,k,plan,counts,2,p.mask,0);
+        if rc!=0 {return rc;}
+        start+=v.groups;h.batches+=1;
+    }
+    rc=device_read(v.session,counts,0,total,h.counts as *void);
+    if rc!=0 {return rc;}
+    if h.counts[h.length+1]!=0 {return VQ_FUEL;}
+    if h.counts[h.length+2]!=0 {return Q_NUMERIC;}
+    if h.counts[h.length]!=0 {return VQ_EVENT;}
+    if h.counts[h.length+3]!=0 {return QA_UNDEFINED;}
+    let mut i:u32=0;
+    while i<h.length {
+        if h.counts[i]>p.shots-h.shots {return Q_NUMERIC;}
+        h.shots+=h.counts[i];i+=1;
+    }
+    if h.shots!=p.shots {return Q_NUMERIC;}
+    h.peak=v.session.queue.peak;
+    h.mode=if v.session.queue.backend==COMPUTE_METAL {VQ_METAL} else {VQ_VULKAN};
+    return 0;
+}
+fn vqd_experiment(s:*DeviceSession,owner:u64,p:*VQExperiment,k:DeviceKernel,groups:u32,
+                  h:*VQHistogram,rounds:u32)->i32 {
+    let v:*VQD=match vqd_create(s,owner,p.image,0 as *u32,groups,256,p.fuel,0) {
+        Result::Ok(x)=>x,Result::Err(e)=>{return e;},
+    };
+    let plan:DeviceKey=match device_alloc(s,DEV_U32,3) {
+        Result::Ok(x)=>x,Result::Err(e)=>{vqd_free(v);return e;},
+    };
+    let counts:DeviceKey=match device_alloc(s,DEV_ATOMIC,h.length+4) {
+        Result::Ok(x)=>x,Result::Err(e)=>{device_free(s,plan);vqd_free(v);return e;},
+    };
+    let rc:i32=vqd_collect(v,p,k,plan,counts,h,rounds);
+    device_free(s,counts);device_free(s,plan);vqd_free(v);return rc;
+}
+pub fn vqd_sample(s:*DeviceSession,owner:u64,p:*VQExperiment,aux:*u8,bytes:u64,
+                  parallel:u32)->Result<*VQHistogram,i32> {
+    if s==0 as *DeviceSession || owner==0 || parallel==0 || parallel>4096 {return Result::Err(Q_INVALID);}
+    let n:u32=vq_bin_count(p)?;
+    let groups:u32=if parallel<p.shots {parallel} else {p.shots};
+    let count:u32=p.image.header.count;
+    // Bound the fixed dispatch schedule between successive messages. An
+    // acyclic path consumes at most count instructions plus one pass per
+    // YIELD. Never retry a live path that failed to reach a boundary.
+    let mut rounds:u32=(count+255)/256;
+    let mut i:u32=0;
+    while i<count {
+        if p.image.code[i].op==QA_YIELD {rounds+=1;}
+        i+=1;
+    }
+    if rounds>256 {return Result::Err(Q_LIMIT);}
+    let h:*VQHistogram=vq_histogram_new(n)?;
+    let k:DeviceKernel=match device_load_kernel(s,aux,bytes) {
+        Result::Ok(v)=>v,Result::Err(e)=>{vq_histogram_free(h);return Result::Err(e);},
+    };
+    if (aux as *DeviceHeader).layout!=1332 {
+        device_unload_kernel(s,k);vq_histogram_free(h);return Result::Err(DEV_IMAGE);
+    }
+    let rc:i32=vqd_experiment(s,owner,p,k,groups,h,rounds);
+    let closed:i32=device_unload_kernel(s,k);
+    if rc!=0 || closed!=0 {
+        vq_histogram_free(h);
+        if rc!=0 {return Result::Err(rc);}
+        return Result::Err(closed);
+    }
+    Result::Ok(h)
 }

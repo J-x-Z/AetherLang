@@ -162,7 +162,8 @@ def main():
     image = path / "tp.aqi"
     listing = run(tools / "jxz", "qisa", "build", "examples/vqpu/teleport.aeth", image, "1.325", "-0.812")
     assert listing == run(tools / "qisac", "dump", image)
-    assert "live=0" in run(tools / "vqrun", image, "731")
+    assert "live=0" in run(tools / "jxz", "qisa", "run", image, "731")
+    assert "shots=64" in run(tools / "jxz", "qisa", "sample", "blocks", image, "64", "731", "3")
     resume = tools / "qresume"
     initial = sha(resume)
     for exe in tools.iterdir():

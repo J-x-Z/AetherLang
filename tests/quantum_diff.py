@@ -478,6 +478,7 @@ def contracts(runner):
     check("workgroups", "device_programs", [*target, *device])
     check("feedback", "vqpu_device", [*target, *device, "--qisac", runner.qc])
     check("scheduler", "device_service", [*target, *device])
+    check("sampling", "quantum_sample", [*target, *device])
     names = sorted({key.split("-")[0] for key in runner.workers})
     if names:
         opts = [

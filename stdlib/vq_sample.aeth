@@ -1,0 +1,107 @@
+// A reproducible shot is a fresh trajectory, including classical feedback.
+// Each declared message is consumed at exactly one matching WAIT per shot.
+// Only explicitly selected, defined classical bits enter the returned bins.
+use result::Result;
+use quantum::{Q_LIMIT,Q_INVALID,Q_ALLOC};
+use qisa::*;
+use vqpu::*;
+use qregister::VQ_STALE;
+extern "C" {
+    fn calloc(count:u64,bytes:u64)->*void;
+    fn free(data:*void);
+}
+pub const VQ_METAL:u32=6;
+pub const VQ_VULKAN:u32=7;
+pub struct VQInput {channel:u32,value:u32}
+pub struct VQExperiment {
+    image:*QImage,shots:u32,seed:u32,mask:u32,inputs:*VQInput,count:u32,fuel:u32
+}
+pub struct VQHistogram {
+    counts:*u32,length:u32,shots:u32,peak:u64,mode:u32,reason:u32,batches:u32
+}
+pub fn vq_histogram_free(h:*VQHistogram) {
+    if h!=0 as *VQHistogram {free(h.counts as *void);free(h as *void);}
+}
+pub fn vq_bin_count(p:*VQExperiment)->Result<u32,i32> {
+    if p==0 as *VQExperiment || p.shots==0 || p.shots>1048576 || p.mask==0 ||
+       p.count>64 || (p.count>0 && p.inputs==0 as *VQInput) || p.fuel==0 || p.fuel>2147483647 {
+        return Result::Err(Q_INVALID);
+    }
+    let mut pos:u32=0;
+    let rc:i32=qisa_verify(p.image,&mut pos as *u32);
+    if rc!=0 {return Result::Err(rc);}
+    pos=0;
+    while pos<p.count {
+        if p.inputs[pos].channel==0 || p.inputs[pos].value>1 {return Result::Err(VQ_EVENT);}
+        pos+=1;
+    }
+    let n:u32=p.image.header.bits;
+    if n<32 && p.mask>=qmask(n) {return Result::Err(QA_OPERAND);}
+    let mut bits:u32=0;
+    let mut rest:u32=p.mask;
+    while rest!=0 {bits+=rest&1;rest=rest>>1;}
+    if bits>16 {return Result::Err(Q_LIMIT);}
+    Result::Ok(qmask(bits))
+}
+pub fn vq_histogram_new(n:u32)->Result<*VQHistogram,i32> {
+    if n==0 || n>65536 {return Result::Err(Q_LIMIT);}
+    let h:*VQHistogram=calloc(1,size_of(VQHistogram) as u64) as *VQHistogram;
+    if h==0 as *VQHistogram {return Result::Err(Q_ALLOC);}
+    // Four trailing words are private to the device reduction protocol.
+    h.counts=calloc((n+4) as u64,4) as *u32;
+    if h.counts==0 as *u32 {vq_histogram_free(h);return Result::Err(Q_ALLOC);}
+    h.length=n;
+    Result::Ok(h)
+}
+fn vq_project_bits(mask:u32,bits:u32)->u32 {
+    let mut k:u32=0;let mut result:u32=0;let mut i:u32=0;
+    while i<32 {
+        if (mask&qmask(i))!=0 {result=result | (((bits>>i)&1)<<k);k+=1;}
+        i+=1;
+    }
+    return result;
+}
+fn vq_record(h:*VQHistogram,t:*VQTask,p:*VQExperiment)->i32 {
+    let mut at:u32=0;
+    loop {
+        let status:i32=vq_run(t,65536);
+        if status==VQ_COMPLETE {
+            if at!=p.count {return VQ_EVENT;}
+            if (t.frame.defined&p.mask)!=p.mask {return QA_UNDEFINED;}
+            let index:u32=vq_project_bits(p.mask,t.frame.bits);
+            h.counts[index]+=1;h.shots+=1;
+            return 0;
+        }
+        if status==VQ_FAILED {return t.frame.fault;}
+        if status==VQ_WAITING {
+            if at>=p.count {return VQ_EVENT;}
+            let ticket:VQTicket=match vq_ticket(t) {
+                Result::Ok(x)=>x,Result::Err(e)=>{return e;},
+            };
+            if ticket.channel!=p.inputs[at].channel {return VQ_EVENT;}
+            let rc:i32=vq_reply(t,1,ticket,p.inputs[at].value);
+            if rc!=0 {return rc;}
+            at+=1;
+        } else if status!=VQ_READY && status!=VQ_YIELDED {return VQ_STALE;}
+    }
+}
+pub fn vq_sample(p:*VQExperiment,mode:u32,budget:u64)->Result<*VQHistogram,i32> {
+    let n:u32=vq_bin_count(p)?;
+    let bytes:u64=((n+4) as u64)*4;
+    if bytes>=budget {return Result::Err(Q_LIMIT);}
+    let h:*VQHistogram=vq_histogram_new(n)?;
+    while h.shots<p.shots {
+        let seed:u32=((p.seed as u64)+(h.shots as u64)) as u32;
+        let t:*VQTask=match vq_planned(p.image,1,seed,budget-bytes,p.fuel,mode) {
+            Result::Ok(v)=>v,Result::Err(e)=>{vq_histogram_free(h);return Result::Err(e);},
+        };
+        let rc:i32=vq_record(h,t,p);
+        h.mode=t.representation;h.reason=t.reason;
+        let live:u64=t.account.pool.peak_bytes+bytes;
+        if h.peak<live {h.peak=live;}
+        vq_destroy(t);
+        if rc!=0 {vq_histogram_free(h);return Result::Err(rc);}
+    }
+    h.batches=h.shots;
+    Result::Ok(h)
+}
