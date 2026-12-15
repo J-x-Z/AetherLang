@@ -172,6 +172,33 @@ python3 -B tests/quantum_scale_cross.py --compiler "$SEED" --work-dir "$OUT/gues
     --linux "$BZIMAGE" --backends llvm c
 python3 -B tests/quantum_scale_cross.py --compiler "$SEED" --work-dir "$OUT/kit" \
     --windows --cc "$MINGW_CC" --include "$VK_HEADERS" --library "$VK_IMPORT_LIB" --backends llvm c
+python3 -B tests/quantum_scale_cross.py --compiler "$SEED" --work-dir "$OUT/phone" \
+    --android --cc "$NDK_BIN/aarch64-linux-android29-clang" --backends llvm c
 ```
 
-第二条命令还需要 glslc、支持 --target 的 MinGW Clang 或 zig cc 包装器、Vulkan 头文件和 x64 导入库。它输出单独的 Windows 测试目录、SHA256SUMS、SPIR-V、预编译 QISA 和 C、LLVM 两组程序。复制这个目录到受信任的 Windows x64 测试机，使用 Python 3 和机器已有的 Vulkan 驱动运行 run.cmd。可附 --backends llvm c。无设备时仅测 CPU 可执行 `py -3 -B quantum_scale.py --prebuilt . --work-dir cpu`。查看 results/scale.json 里的设备、二进制哈希、内存预检与逐项结果。仅交叉链接无法证明 Windows 驱动执行成功。
+第二条命令还需要 glslc、支持 --target 的 MinGW Clang 或 zig cc 包装器、Vulkan 头文件和 x64 导入库。精简的导入库也须包含 vkCmdCopyBuffer。输出目录含 SHA256SUMS、SPIR-V、预编译 QISA 和 C、LLVM 两组程序。复制整个目录到受信任的 Windows x64 测试机，使用 Python 3 和机器已有的 Vulkan 驱动运行 run.cmd。可附 --backends llvm c。无设备时仅测 CPU 可执行 `py -3 -B quantum_scale.py --prebuilt . --work-dir cpu`。查看 results/scale.json 里的设备、二进制哈希、内存预检与逐项结果。仅交叉链接无法证明 Windows 驱动执行成功。
+
+第三条命令需 glslc、SPIR-V 工具和 Android NDK。NDK_BIN 指向宿主的 LLVM 工具目录。把命令输出的整个 android-arm64-* 目录复制到手机上允许执行程序的独立目录，保留可执行位。可通过设备 MCP 或 adb 传输。以 Android shell 身份进入该目录后执行以下命令。手机不需要 Python 或编译器。
+
+```sh
+set -e
+for b in llvm c; do
+    for group in core dense tasks pressure; do
+        sh run.sh "$b" "$group" > "$b-$group.log"
+    done
+done
+```
+
+将日志原样传回宿主的 LOGS 目录，KIT 指向原始构建目录。在仓库根目录运行下面的校验。程序核对清单、每个测试的预算、退出状态、误差和资源回收。正式项阻塞会失败，压力项允许带原因跳过。只执行 `sh run.sh llvm` 会依次执行前三组，可用同一工具核验这一份日志。
+
+```sh
+set -e
+for b in llvm c; do
+    for group in core dense tasks pressure; do
+        python3 -B tests/quantum_scale_android.py --kit "$KIT" \
+            --log "$LOGS/$b-$group.log" --output "$LOGS/$b-$group.json"
+    done
+done
+```
+
+手机每个用例开始前都重读 MemAvailable，预留系统余量，整组最高预算 1 GiB，不计入交换空间。对照驱动的最大缓冲区及堆限额后才启动工作负载。构建时对可执行文件和提供方库都设置了 [16 KiB ELF 对齐](https://developer.android.com/guide/practices/page-sizes)。Fold6 实测为 4 KiB 页，尚无 16 KiB 页设备的运行记录。

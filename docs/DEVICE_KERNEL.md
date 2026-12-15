@@ -26,7 +26,9 @@ python3 -B scripts/device.py runtime/device/scheduler.aeth --target metal \
 
 - 以 ReadF32、ReadU32、WriteF32、WriteU32 或 AtomicU32 声明设备参数。写缓冲允许本程序读回，禁止同次绑定重复句柄。每个单元对齐 4 字节。SharedU32 和 SharedF32 是局部工作组存储，普通变量为线程私有。线程间通信需统一到达的 barrier。原子操作仅保证对应 u32 单元的原子性。编译器检查地址空间、屏障、类型和静态界限，程序作者仍须保证互斥写和初始化。越界记录设备错误并使该会话失效。
 - ADK1 工件包含 48 字节头、有效负载及 SHA-256，摘要只检查破损。仅加载来自可信构建的程序。CPU 参考目标生成 C 动态库。device_open 绑定主程序，device_load_kernel 允许添加同设备管线。DeviceKey 和 DeviceKernel 绑定调用方唯一的 context、epoch、slot 与 generation。不得重复发放 context。宿主上传或读回以元素计，溢出按剩余长度检查。一个上下文同一时刻仅运行一个命令，所有调用方须串行访问。
-- device_submit 或 device_submit_kernel 一次加入 1 至 256 轮，device_poll 不转移所有权，device_wait 后方可重新访问。Metal 使用 shared 内存和命令完成，Vulkan 要求可映射且 coherent 的内存，使用主机与着色器、轮次之间的 pipeline barrier 和 fence。未实现非一致内存暂存。计数为显式复制的逻辑字节，驱动内部流量不可见。设备错误后关闭并重建，正常逻辑 reset 则废弃所有分配和附加管线。顺序为结束在途工作、关闭子服务、释放主 session。
+- device_submit 或 device_submit_kernel 一次加入 1 至 256 轮。device_poll 不转移所有权，device_wait 成功后方可重新访问。越界或终止错误会隔离会话。收割完在途事件后，持有者仍可用 device_free 和 device_unload_kernel 释放有效句柄。重复释放、过期或跨会话句柄会被拒绝。隔离期间不能分配、读写、提交或 reset。先关闭子服务，再关闭主会话。恢复执行需要重新打开设备。
+- Metal 使用 shared 内存和命令完成，Vulkan 要求可映射且 coherent 的内存，使用 pipeline barrier 和 fence。离散显卡上，若映射的本地内存缺少主机缓存，Vulkan 可通过 ABI 尾部的可选 stage_read 在 16 KiB 至 1 MiB 的窗口内复制到有缓存的暂存区。每次只允许一个在途窗口，按驱动要求计费，等待和复制结束即释放。旧提供方、预算不足或无合适内存类型时直接读取原映射。尚不支持非一致内存。
+- queue.submitted 和 syncs 包含暂存复制。transfer_submits 和 transfer_bytes 单列其中的复制，passes 仅统计计算派发。downloaded 为交给主机的逻辑字节，不能与 transfer_bytes 相加估算总线流量。设备级别的驱动内部流量不可见。
 - 使用 dvs_open 借用专用 BusHost，可选绑定同所有者的单轨迹 vQPU。dvs_post 提交 1 至 3 项 DeviceRoot，4 个小端 u32 依次为种子、标志、优先级和文件偏移。标志低位请求读取四字节，第二位向等待通道 31 发信。每批最多各一项。批次号单调递增。dvs_run 推进固定轮数，dvs_step 只转发邮箱，dvs_drain 取出至多 2 条完成，下次派发确认。DeviceDone 依次记录批次号、根下标、状态、值、摘要、路径、子项数、文件值。
 - 每组独占 8 项和 64 条循环轨迹。每轮至多 8 次选择，优先级叠加就绪年龄，等分循环。64 个工作项归约，组内线程零独占队列。等待 I/O 或子项时让出执行权，完成环满时保留待发布项。多个组互不等待。宿主可停止空闲提交，收到事件后以相同程序唤醒。当前 Metal 和 Vulkan 均为有界分批提交，没有永久驻留线程或设备动态创建原生命令图。
 - 文件与模拟态联动的样例固定执行 QISA、设备内边缘分布、三轮调度、一次 ABUS 交接、三轮调度、QISA 续跑。分布由等待序号与世代校验，只有模拟器支持这种无损观测。每次完成另检查 4 字节越界标志。五次提交期间没有状态或任务决策下载。dvs_checkpoint 限已排空且未绑定量子态的可信本地实例，恢复须为同一宿主端口新世代且无后续读写。设备内的量子快照在设备销毁时一并丢失。
@@ -50,9 +52,9 @@ python3 -B scripts/device.py runtime/device/scheduler.aeth --target metal \
 
 | 环境 | 设备所有者 | 独立的启动和故障恢复 |
 | --- | --- | --- |
-| 当前宿主模式 | 现有内核驱动独占硬件，CPU 用户进程管理上下文 | CPU 可在设备服务未启动时提交、诊断或重建。M4 实测 Metal、MoltenVK，Linux 测到代理和虚拟块 |
+| 当前宿主模式 | 现有内核驱动独占硬件，CPU 用户进程管理上下文 | CPU 可在设备服务未启动时提交、诊断或重建。M4 实测 Metal、MoltenVK，CachyOS 实测 NVIDIA、AMD Vulkan 及文件服务，Linux 来宾另测虚拟块 |
 | x86_64 驱动域 | 可先用 [KVM](https://docs.kernel.org/virt/kvm/api.html) 让现有 Linux 侧持有 GPU，共享队列从虚拟块开始 | 需要运行独立 Linux 驱动域时才考虑 VMX root 或 SVM。俗称的 Ring −1 不增加 CPL。移交前需隔离 IOMMU、DMA 及中断，停止队列并复位。宿主失败由独立特权层接管。此次 QEMU 没有实现自有 VMM |
-| 高通 ARM64 | 默认 Android EL0 代理和厂商驱动。自有 EL1 需先验证启动权限 | UID 0 不授予 EL1，EL1 本身无法托管独立的 EL1 客体。须逐机核对 EL2、[pKVM](https://source.android.com/docs/core/virtualization/architecture)、[Gunyah](https://github.com/quic/gunyah-hypervisor) 与授权接口，无接口则保留宿主模式。此次未上机 |
+| 高通 ARM64 | Android EL0 代理和厂商驱动。Fold6 在 shell UID 下实跑 Adreno 750 Vulkan、反馈与授权文件请求 | 自有 EL1 未验证。UID 0 不授予 EL1，EL1 本身无法托管独立的 EL1 客体。须逐机核对 EL2、[pKVM](https://source.android.com/docs/core/virtualization/architecture)、[Gunyah](https://github.com/quic/gunyah-hypervisor) 与授权接口，无接口则保留宿主模式 |
 
 [HongMeng 论文 §5.2](https://www.usenix.org/system/files/osdi24-chen-haibo.pdf) 的 Linux Driver Container 在用户态部署复用 Linux KAPI 的驱动代码，通过虚拟架构接入内存、线程、同步、工作队列及模拟中断。普通进程容器共享原内核，驱动虚拟机则承担完整客体、授权和隔离成本。移植到 LDC 得先按驱动依赖补齐 KAPI，设计设备前端和驱动后端。twin driver 可将只读状态和高频中断路径留在特权侧，更新及错误交回 LDC，需额外处理一致性与故障切换。复杂 GPU 还依赖固件装载、页表与地址空间、上下文调度、栅栏、故障回报、电源和复位接口。当前未复用 Linux 内核驱动源代码。
 

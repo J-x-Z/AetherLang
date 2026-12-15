@@ -1,5 +1,9 @@
 # Quantum and accelerator boundary
 
+For resident QISA execution see the [vQPU guide](VQPU.md) and
+[22-qubit hardware results](VQPU_UPGRADE.md#跨设备验收).
+The 16-qubit checks below cover the earlier compute-queue API.
+
 `stdlib/quantum.aeth` owns circuit construction, gate validation, a complex128
 CPU state-vector simulator, Pauli expectations and parameter-shift derivatives.
 H/X/Y/Z/Rx/Ry/Rz/CX/CZ/SWAP compose normally; qubit q is bit q of the amplitude
@@ -372,6 +376,27 @@ pass custabilizer to the sample, then --custabilizer /absolute/plugin.so to the
 test suite. No remote or billable target is selected. [NVIDIA's simulator
 documentation](https://nvidia.github.io/cuda-quantum/latest/using/backends/sims/noisy.html)
 describes the different paths for batched and single-shot execution.
+
+On CachyOS with the split CUDA-Q 0.17.0 SDK, all four providers can be
+checked together. Set `sdk` to the prefix containing the CUDA-Q headers
+and libraries. Make the corresponding NVIDIA runtime libraries discoverable
+by the dynamic loader. Use a fresh output directory.
+
+~~~sh
+mkdir -p "$out"
+for backend in qpp custatevec-fp64 stim custabilizer; do
+    python3 -B scripts/build_cudaq.py --sdk "$sdk" --backend "$backend" --output "$out/$backend.so"
+done
+python3 -B tests/cudaq_provider.py --compiler "$NATIVE" --work-dir "$out/check" \
+    --bridge "$out/qpp.so" --bridge "$out/custatevec-fp64.so" \
+    --stim "$out/stim.so" --custabilizer "$out/custabilizer.so"
+~~~
+
+The Clifford channel applies an X error after each unconditional X gate.
+At probability one the pair cancels exactly. The bridge leaves controlled
+gates intact and avoids passing the upper endpoint to the Stim sampler.
+Hardware placement can be checked independently by tracing the broker
+process with [CUPTI](https://docs.nvidia.com/cupti/main/main.html).
 
 The quantum_provider module offers aq_probe, aq_state and aq_clifford. The
 state policies are AQ_NATIVE (no broker), AQ_AUTO (FP64, unspecified target,

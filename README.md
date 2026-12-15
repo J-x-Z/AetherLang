@@ -132,9 +132,10 @@ presentation. [Memory and event lifetimes](docs/LANGUAGE.md#43-帧存储和事�
 
 - **Systems.** Fixed-size values, raw pointers, checked references, `own T`
   with typed destructors, packed structs, unions and C linkage are exercised in
-  native programs. The self-hosted LLVM backend can emit x86-64 freestanding
-  objects. An Aether page pool and a periodic interrupt handler that samples
-  ordinary Aether work boot under QEMU at O0 and O2.
+  native programs. The self-hosted LLVM backend can emit x86-64 and AArch64
+  freestanding objects. The [device service agent](docs/DEVICE_KERNEL.md)
+  runs on both architectures under QEMU. The x86-64 timer test samples
+  ordinary Aether work at O0 and O2.
   Structs can pass by value between Aether and independently compiled C in
   either direction on Apple arm64, x86-64 System V and Windows x64.
   The persistent accumulator reads commands, writes a journal and closes its
@@ -154,6 +155,12 @@ presentation. [Memory and event lifetimes](docs/LANGUAGE.md#43-帧存储和事�
   both ran a 16-qubit circuit with GPU gate multiplication and host-side
   readout. Each checked all 65,536 amplitudes, ordered marginal probabilities
   and a parameter-shift gradient. [Quantum API and device results](docs/QUANTUM.md)
+- **Resident simulation from source.** [QISA programs](docs/VQPU.md) keep state,
+  measurement and feedback on the device between submissions. C and LLVM
+  host builds passed the 22-qubit [full-state checks](docs/VQPU_UPGRADE.md#跨设备验收)
+  on Apple M4, NVIDIA RTX 3060 Laptop, AMD Radeon and Adreno 750.
+  The separate CUDA-Q 0.17 adapter ran cuStateVec FP64 and cuStabilizer on
+  NVIDIA Linux. These are classical simulations.
 - **Project tools.** JXZ checks, builds, runs and tests projects with local or
   locked registry dependencies and preserves child failures. The compiler has
   JSON diagnostics, a symbol index and a stdio language server for unsaved

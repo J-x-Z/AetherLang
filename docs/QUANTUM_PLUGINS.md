@@ -28,7 +28,7 @@ CUDA-Q 的库独立构建，见 [构建与验证](QUANTUM.md#isolated-cuda-q-pro
 
 | 引擎和依据 | 本地接口 | 保留在适配器的内容 | 主项目许可 |
 | --- | --- | --- | --- |
-| [CUDA-Q 0.16 与 0.17](https://github.com/NVIDIA/cuda-quantum/releases/tag/0.17.0) | QPP FP64、Quake 模板、[Stim 和 cuStabilizer 目标](https://nvidia.github.io/cuda-quantum/latest/using/backends/sims/noisy.html) | NVQIR、厂商采样和噪声。Mac 验证 QPP 和 Stim，NVIDIA 目标未在本轮运行 | Apache-2.0 |
+| [CUDA-Q 0.16 与 0.17](https://github.com/NVIDIA/cuda-quantum/releases/tag/0.17.0) | QPP FP64、Quake 模板、[Stim 和 cuStabilizer 目标](https://nvidia.github.io/cuda-quantum/latest/using/backends/sims/noisy.html) | Mac 验证 QPP 和 Stim。CachyOS 上的 0.17 另用 CUPTI 确认 RTX 3060 Laptop 执行 cuStateVec FP64 和 cuStabilizer。均为可选本地 SDK | Apache-2.0 |
 | [Qiskit 2.6.3 和 Aer 0.18.4](https://qiskit.github.io/qiskit-aer/stubs/qiskit_aer.AerSimulator.html) | CPU FP64、采样、中测、条件、重置、密度矩阵、OpenQASM 3 | 外部语法转换，信道另用原生矩阵对照 | Apache-2.0 |
 | [Cirq 1.7.0](https://quantumai.google/cirq/simulate/simulation) | 独立 CPU complex128、显式矩、参数解析、按键测量 | Cirq 模拟器分步执行，与 stimcirq 的 Clifford 互转单列 | Apache-2.0 |
 | [Stim 1.16.0](https://github.com/quantumlib/Stim) | 精确 Clifford 约束、记录、重置、直方图、重复码检测 | 批量故障检测，独立 tableau 仅提供稳定子表示。拒绝 T 和所有旋转 | Apache-2.0 |

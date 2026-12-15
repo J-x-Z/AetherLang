@@ -1,6 +1,6 @@
 # AetherLang 量子与内核升级实测
 
-2026-12-15，开发分支 `work/aetherlang-upgrade`。起点 `fb4de42`，本轮运行代码 `fa484de`，沿用版本号 0.2.1。测试主机为 Apple M4、16 GiB 统一内存。Metal 与 MoltenVK 都使用这块 GPU。下文的量子执行都是经典模拟。
+2026-12-15，开发分支 `work/aetherlang-upgrade`。起点 `fb4de42`，首轮 Mac 测量对应 `fa484de`，跨设备修订后的构建对应 `125315e`，沿用版本号 0.2.1。Apple M4 配有 16 GiB 统一内存，Metal 与 MoltenVK 都使用这块 GPU。跨设备组另含 CachyOS 双显卡和 Fold6。下文的量子执行都是经典模拟。
 
 原先可在 CPU 上求完整状态、通过固定计算算子执行 GPU 门、调用 CUDA-Q 0.16 和导出 Quake。基线重跑通过 20 项量子、16 项计算、9 项应用检查及 QEMU 定时器。升级后，`.aeth` 可以直接表示有暂停、测量、条件门和消息的程序。QISA 服务及 GPU 内核由 AetherLang 实现，宿主保留驱动、授权、设备提交和故障恢复。工具、库和测试入口都在本仓库。Aether 与 AetherOS 的仓库没有改动。
 
@@ -10,16 +10,49 @@
 | --- | --- | --- |
 | A 源码和指令 | 通过 | Core 解析及受限检查、带行列的 AQI1、装载器、反汇编、JXZ。两套编译器和 C、LLVM 对照同源映像。参数在建映像时绑定。动态 Bit 索引限两线寄存器 |
 | B 资源语义 | 通过 | CPU 逐块分配、合并、投影分离、代际、唯一移交、快照和取消。GPU 每条轨迹独占一整份稠密态，拒绝拆借其中的振幅。没有通用跨后端带状态迁移 |
-| C 设备内核 | 本机通过 | MSL 和 SPIR-V 实跑。设备完成 Born 归约、抽样、投影、反馈、派生子任务及汇合。CPU 预录和提交有界批次，处理授权请求。无永久占用 GPU 的线程 |
+| C 设备内核 | 四块 GPU 通过 | MSL 和 SPIR-V 实跑。设备完成 Born 归约、抽样、投影、反馈、派生子任务及汇合。CPU 预录和提交有界批次，处理授权请求。无永久占用 GPU 的线程 |
 | D CPU 底座 | 模拟通过 | 相同 ABUS、页池和权限逻辑用于宿主、x86-64 与 AArch64 QEMU。检查无 libc 裸机对象、栈、ABI、中断及计时 |
 | E 启动和驱动 | 部分通过 | Aether UEFI 临时副本调用代理后继续架构初始化。Linux 6.12.117 来宾 UID 65534 跑文件支持的虚拟块设备。尚无 Aether 原生 GPU 驱动、设备直通或 DMA 隔离实现 |
 | F 独立内核 | 通过 | 无量子 SDK 隔离自举、原生运行、依赖检查和测量前后跨进程恢复 |
-| G 厂商扩展 | 替代目标通过 | 真实 CUDA-Q QPP、参数化 Quake 与 Stim 带噪采样。当前 SDK 缺 cuStabilizer 目标，构建器明确拒绝，NVIDIA 设备未验 |
+| G 厂商扩展 | Linux 与 Mac 通过 | QPP、参数化 Quake、Stim 带噪采样。CachyOS 的 CUDA-Q 0.17 另验证 cuStabilizer 和 cuStateVec FP64，Mac 上缺失的目标会明确拒绝 |
 | H 六类插件 | 本机通过 | CUDA-Q、Aer、Cirq、Stim、QDK、PennyLane 各自实际运行。共享引擎分开标记。20 种异常回复、超时和异常终止均有负例 |
 | I 原生执行和变换 | 通过受限子集 | FP64、tableau、稀疏、密度矩阵、MPS，嵌套正负控制、伴随、参数复用和梯度。转换方向、近似与拒绝条件见[执行器表](VQPU.md#原生执行器) |
 | J 独立差分 | 通过 | 小电路解析解、独立数值参考、随机电路、按首个分歧缩减与重放。主动注入错误的两轮命令按预期非零退出 |
 | K 版本隔离 | 通过 | 兼容旧 v1，分别探测及调用 0.16.0 和 0.17.0。移除适配器后同一核心二进制恢复同一 AQS1 |
-| L 规模和压力 | 本机通过，异机待验 | Mac 原生 CPU、两条真实 GPU 路径，Linux x86-64 来宾 CPU。Windows x64 完成交叉编译和链接。未在 Windows、原生 Linux、Android 或独立显卡实跑本轮工件 |
+| L 规模和压力 | 三个系统实跑 | macOS、CachyOS、Android 均通过 22 位。Mac 和 Linux 的压力组通过至 28 位，Fold6 至 24 位。Windows x64 完成交叉编译和链接，尚未运行这版 |
+
+## 跨设备验收
+
+先在 x86-64 CachyOS 从 Rust 种子构建自举编译器，使用 LLVM 23.1.5，C 和 LLVM 两种生成结果均达到固定点。再通过设备 MCP 在 Android 17 的 Galaxy Z Fold6 上以 shell UID 2000 运行交叉编译的 arm64 程序。手机没有执行自举。针对 Adreno 的修订也在两块桌面 GPU 和 M4 上复测。各 Vulkan 设备使用相同的 ADK1 文件，SHA-256 为 `3638cfea0bf2de870ce3ebe0630574e5598033444cc9ce648c52ef5d39ea1b95`。
+
+按平台、设备接口、宿主后端和用例去重，正式矩阵 318/318 通过。三个系统各跑 C、LLVM 两组，每组 18 个 CPU 用例。五条 GPU 路径各跑 C、LLVM 两组，每组 16 个稠密态和 5 个调度用例。另有 18 个压力用例，桌面用 LLVM，手机用 LLVM 和 C。14 个通过，4 个受预算限制跳过。
+
+22 位深电路在 29、63、64、65、128、257、384 门处，各自与独立 CPU FP64 参考逐项比较全部 4,194,304 个复振幅。下表只列 LLVM 宿主。Linux 取两次进程全程的中位数，Mac 和手机各一次。内存取首轮队列计费峰值，误差取所有检查点最大值。全程包括进程启动、建管线、CPU 对照、设备运行和校验。不同宿主的全程数字不能用来排列显卡速度。
+
+| 设备与接口 | 22 位全程 ms | 队列 MiB | 计算提交 + 复制提交 | 最大振幅绝对误差 | 向量 L2 误差 | 24 / 26 / 28 位全程 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| M4 Metal | 1184 | 34.67 | 15 + 0 | 5.58e-9 | 5.13e-7 | 152 / 467 / 1789 |
+| M4 MoltenVK | 1155 | 34.64 | 15 + 0 | 5.30e-9 | 5.19e-7 | 144 / 443 / 1824 |
+| RTX 3060 Laptop Vulkan | 3492 | 35.14 | 15 + 448 | 4.91e-9 | 5.34e-7 | 1102 / 2758 / 11549 |
+| Radeon Renoir RADV | 4028 | 34.64 | 15 + 0 | 5.50e-9 | 5.92e-7 | 874 / 933 / 3658 |
+| Adreno 750 Vulkan | 3163 | 34.64 | 15 + 0 | 5.53e-9 | 5.90e-7 | 714 / 跳过 / 跳过 |
+
+压力组逐个比较解析电路的全部振幅，每个尺寸运行一次，工作量和 22 位七层深电路不同。Fold6 单缓冲上限为 128 MiB，正好容纳 24 位的 FP32 复向量。26 位需要 512 MiB，28 位需要 2 GiB 且整例预估 2,494,693,376 B，超过手机 1 GiB 的保守总预算。两项均在分配前拦下。两种后端各通过 39 个正式项和 1 个压力项，各跳过 2 项。收回设备日志后重算预算和误差，另用 17 份修改过的记录验证截断、缺层、非有限数和计费不一致均被拒绝。
+
+### 实机暴露的问题
+
+- 在 Adreno 上，旧映像在两位用例的振幅差已达 0.929，部分尺寸报告越界，跨工作组测量也可能在投影前失败。现在只读访问始终使用有效物理索引，并保留每个工作项的越界记录。解释循环靠前执行，局部概率写出后整组同步，跨组通过下一次派发取得可见性。没有按厂商、设备或位数分支，也没有更改误差阈值。
+- 越界后旧会话拒绝所有释放，16 位故障样本直到关闭会话才退还 609,856 B。修订后收割事件即可释放，重复释放报过期，读写、提交和重置仍受阻。末线程先越界再合法读取的反例在四块 GPU 上都能检出。未修复时 RTX 复现退出码 79，修复后该项回到初始计费。
+- RTX 的主要瓶颈是主机直接读取未缓存的显存映射。固定同一旧映像和 LLVM 宿主做对照，22 位全程从 14,027 降到 3,589 ms，其中读回从 10,322 降到 684 ms。28 位从 163,344 降到 11,532 ms。代价是多出 4,096 次 512 KiB 复制提交，队列峰值增加一个窗口。旧 ABI、无剩余预算和核显都能直接读取。上述加速只适用于这组带大量读回的校验。
+- 手机另跑 256 条反馈轨迹，全部匹配 CPU。隐形传态覆盖四种结果，保真度误差 3.57e-8。授权文件请求 1 次，16 分片完成 54 个任务。额外采样首次受内存预检中止，单独复验 22 位 5 次采样，预算 1 MiB 拒绝且零提交，40 / 80 / 128 MiB 对应并行度 1 / 2 / 3，提交 16 / 10 / 7 次。每组读回 36 B、计数均为 2 和 3，回收后计费为零。
+
+### 距离成熟通用语言还有多远
+
+现阶段适合范围明确、可在目标平台回归的原生工具、数据处理、数值与设备计算。CachyOS 另通过 JXZ 42 项、终端统计 96 条命令、异步 284 项和 LSP 29 个场景。它们能证明具体工作流可用，单凭这些数字无法推出通用语言的完成百分比。建议按以下顺序补齐。
+
+1. **日常编程与调试。** 两套编译器都拒绝异步函数内的 `number(x)?` 和 `return twice(await delayed(4))`。目前需要手写匹配和局部变量，[协作式帧](BOOTSTRAP.md#cooperative-async-in-both-source-forms)也没有通用 I/O 执行器。先打通错误传播、嵌套挂起与取消时的析构，再接入真实 I/O。对两种后端默认 `-O0` 样本运行 `llvm-dwarfdump --debug-line` 均无源码行表，需让调试器能按原始文件断点、单步和回溯。
+2. **标准库与包生态。** 文件、进程、CSV、张量、统计已有可运行入口。通用 JSON、网络、HTTP/TLS 缺少统一的用户库接口。[JXZ](../jxz/README.md) 有精确版本和校验锁，同名包全图只能选择一个版本。先用一个跨平台长期运行的客户端检验超时、取消、资源上限、三方库绑定和锁文件升级。
+3. **按应用选深度。** 数值栈仍需更广的数据表、求解器、可视化和交互分析生态。系统路线已有 QEMU、ABI 和驱动服务接口，独立硬件驱动、DMA 隔离与复位仍待实现。GPU 自主执行限于受检程序和有界批次。
 
 ## 谁做决策，状态何时有效
 
@@ -32,7 +65,7 @@
 [量子 API 和迁移](VQPU.md) · [设备程序、ABUS、启动与 Linux 驱动边界](DEVICE_KERNEL.md) · [外部插件接口与许可证](QUANTUM_PLUGINS.md)
 
 
-## 规模、精度与拐点
+## 首轮 M4 规模、精度与拐点
 
 `sh scripts/test.sh quantum-scale` 的正式尺寸为 1–8、12、16、17、20、22 位。CPU 另测三种深度及两类资源测试，两种宿主后端共 36 项。Metal 和 Vulkan 各 24 项，包含 3 个高位交换反例、5 个并发组合、3 个压力尺寸。上述 84 项均通过，无跳过。GPU 组采用 LLVM 宿主，每个常规用例独立启动三次，压力组各一次。CPU 所有稠密尺寸和深度每种后端五次，合并和紧凑表示各一次。没有使用交换区作为预算。预检逐次核对物理余量、用户上限、驱动堆信息和最大单缓冲，包含临时区、参考态、队列、快照及运行库预留。早期一次 Vulkan 28 位被余量检查挡住，保留该记录，之后按相同规则通过。
 
@@ -159,14 +192,16 @@
 
 | 实际调用 | 本轮已验证的行为 | 限制 |
 | --- | --- | --- |
-| CUDA-Q 0.16.0 与 0.17.0 | 两版 QPP、参数化 Quake 和回读各 22 项，0.17 另有 32 项边界检查。旧桥、两版新桥及两版 Stim 共 95 项提供方检查 | 两版 QPP 都报告 CPU 放置。无 NVIDIA 实跑 |
+| CUDA-Q 0.16.0 与 0.17.0 | Mac 首轮两版 QPP、参数化 Quake 和回读各 22 项，0.17 另有 32 项边界检查。旧桥、两版新桥及两版 Stim 共 95 项提供方检查 | 两版 QPP 都报告 CPU 放置，另测 NVIDIA 如下 |
 | Qiskit 2.6.3、Aer 0.18.4 | 纯态、采样、密度矩阵、噪声、中测反馈、重置和受限 OpenQASM 3 往返 | 完整语法、噪声模型与任意动态程序无法通过该子集迁移 |
 | Cirq 1.7.0 | 独立 complex128 模拟、分步演化、测量键、参数和受控相位 | 与 stimcirq 的往返单列，不能增加独立引擎数 |
 | Stim 1.16.0 | Clifford、批量采样、测量记录、重复码 detector 事件 | 不支持 T 和一般旋转。CUDA-Q Stim 共用同一算法来源 |
 | QDK 1.35.0 与 PyQIR 0.12.9 | 生成 Q#，本地 sparse 执行和条件反馈，受控及伴随变换，校验 Base QIR | 只对受检子集生成代码 |
 | PennyLane 0.45.1 | default.qubit 上的 QNode、批量参数、参数复用、期望值与两种梯度 | 无 Lightning GPU 证据 |
 
-`cudaq.clifford.v1` 通过隔离的 CUDA-Q Stim 插件运行 X 翻转信道。概率 0 和 1 的端点计数都正确。0.25 时一组各 4,096 次实验，0.16 观测 973 次，0.17 观测 1,030 次。另有[检测器程序](../examples/quantum/detectors.aeth)通过带类型的扩展请求执行。新增插件操作不必修改编译器。当前 Mac SDK 构建 [cuStabilizer 目标](https://nvidia.github.io/cuda-quantum/latest/using/backends/sims/noisy.html)明确报 `NVQIR target custabilizer is unavailable in this SDK`。目标选择和拒绝逻辑已实现，厂商库的实际调用和设备放置仍待 NVIDIA 硬件核实。没有将其他采样结果计入它的覆盖率。
+`cudaq.clifford.v1` 通过隔离的 CUDA-Q Stim 插件运行 X 翻转信道。Mac 首轮在概率 0.25 时各取 4,096 次，0.16 观测 973 次，0.17 观测 1,030 次。另有[检测器程序](../examples/quantum/detectors.aeth)通过带类型的扩展请求执行。Mac SDK 缺少 [cuStabilizer 目标](https://nvidia.github.io/cuda-quantum/latest/using/backends/sims/noisy.html)，构建器明确拒绝。CachyOS 的 Stim 在概率 1 触发底层分布断言。此时无条件 X 与紧随的 X 错误正好抵消，桥接层直接消去这对操作，受控门保持原样。两端概率和含 Y、X、CX 的组合均有回归。
+
+CachyOS 使用 CUDA-Q 0.17.0、cuStabilizer 0.5.0、cuStateVec 1.15.1，[四个目标](QUANTUM.md#isolated-cuda-q-providers)共通过 99 项检查。用 [CUPTI](https://docs.nvidia.com/cupti/main/main.html) 的并发内核活动记录跟踪实际 broker。cuStabilizer 在概率 0、1、0.25 时各采样 4,096 次，第二位为零的计数分别为 0、4,096、1,002。每次记录到两个校验内核和一个 `circuit_kernel_batch_plain_stack`。cuStateVec FP64 得到 Z = −1，报告设备放置、无回退，记录到初始化和两次 `constMatApplKernel`。四次跟踪均无丢失记录。它们与上表 Aether 自有 Vulkan 实现分开计数。
 
 无 SDK 的隔离目录从 Rust 种子构建自举编译器，校验 C 和 LLVM 固定点、动态依赖、两后端的 AQS1 和无插件 Metal 服务。临时加入、移除两个版本的 QPP 桥后，用同一程序在测量前后跨进程恢复。程序 `qresume` 的 SHA-256 均为 `f31a936c7eeeffb37cb101c7aabc285a11b16291b6ac9c844a7658168f8c8571`。外部 SDK 只收到独立请求。协议、每种引擎的许可证、没有执行时的回退规则及大数组边界见[插件表](QUANTUM_PLUGINS.md)。
 
@@ -210,7 +245,7 @@ x86-64 和 AArch64 的裸机聚合传参与返回在种子、自举和 O0/O2 下
 
 在 [Aether 0a659fe](https://github.com/J-x-Z/Aether/tree/0a659fea92c14040f170aa736d27ca131d7c2742) 的临时副本中链接 AetherLang 生成的 Win64 COFF 代理。x86-64 QEMU 固件经过 AGT1 错误版本拒绝、正确版本调用、ABUS 处理和四页归还，继续到 `[BOOT] Initializing Arch`。模拟队列供给请求。Linux x86-64 来宾中无特权的虚拟块设备完成限界读写、短读、取消和重启。另在 512 MiB Linux 来宾复测 C、LLVM 的 22 位 CPU 全态、块合并和紧凑表示，两份 22 位程序的逐项最大实虚差之和均为零。模拟计时不用于评价物理设备。
 
-当前 CPU 代理依赖宿主或固件授权。硬件驱动、真实设备域、IOMMU 和 DMA 隔离、复位及驱动失效接管仍归 Aether 系统侧。没有移植 Linux KAPI 或建立驱动虚拟机。详见[架构取舍](DEVICE_KERNEL.md#linux-驱动的替换边界)。本轮也没有在 NVIDIA CUDA Graph、Android Adreno 或 NPU 上执行调度程序。
+当前 CPU 代理依赖宿主或固件授权。硬件驱动、真实设备域、IOMMU 和 DMA 隔离、复位及驱动失效接管仍归 Aether 系统侧。没有移植 Linux KAPI 或建立驱动虚拟机。详见[架构取舍](DEVICE_KERNEL.md#linux-驱动的替换边界)。CachyOS 另跑过 8 个 x86-64 启动组合、4 个定时器启动和 12 个 ABUS 组合。Fold6 通过 Android 的 Vulkan 驱动执行用户态程序。没有在 NVIDIA CUDA Graph 或 NPU 上执行调度程序。
 
 ### 在干净目录复验
 
@@ -272,15 +307,20 @@ sh scripts/test.sh quantum --compiler "$SEED" --work-dir "$OUT/vk" \
 
 ### 本轮工件与记录
 
-所有下列路径相对 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/vqpu-20261215`。版本仍为 0.2.1。日用工具链、安装指针和远端未改。回退只需去掉上例临时加入的 PATH 目录或退出测试 shell。可在记录根目录执行 `shasum -a 256 -c evidence.sha256` 核对 21 份关键记录及工件。保留原来的 C、LLVM、常规 `Circuit`、CPU 执行器、旧计算队列和可选 CUDA-Q 桥。
+所有下列路径相对 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/vqpu-20261215`。版本仍为 0.2.1。日用工具链与安装指针未改。回退只需去掉临时加入的 PATH 目录或退出测试 shell。可在记录根目录执行 `shasum -a 256 -c evidence.sha256` 和 `shasum -a 256 -c native-acceptance/acceptance.sha256` 核对首轮和跨设备记录。设备只保留测试期间的临时副本，以下工件留在外置卷。
 
 | 记录 | 内容 |
 | --- | --- |
 | `brief/`、`baseline/` | 两份原任务书、规模补充和原始程序输出 |
+| `native-acceptance/device-matrix.csv` | 19 份原始报告整理成 522 行，保留重复测量及每行的来源路径。跨设备清单有 71 项，SHA-256 为 `4e3dc4fd76a5a6ae1f5cbc72dff56a7717f55bffc05be9f65106cdb335e68d93` |
+| `package/aether-local-125315e/manifest.json` | 跨设备修订后 macOS arm64 包约 11 MiB，清单 SHA-256 为 `bec496207e007c1c01fef2d65be60a76283dff9b93129cf7ee788a7691d5f4b2`。C 和 LLVM 各完成四代自举与 144 项检查。独立安装后 Metal 105 项、Vulkan 104 项通过 |
+| `native-acceptance/linux-final/` | CachyOS 自举、语言探针、QEMU、两块 GPU 的 scale.json、CUDA-Q 与 CUPTI。原始归档 evidence.tgz 的 SHA-256 为 `1977971479298c7f08ee8eaec38b1d02762e8083b3da7afd3439672dc97b8586` |
+| `native-acceptance/android/` | ownerkit.tgz、ownership-results 中 C 和 LLVM 八组日志及 JSON、results 中故障复现、附加工作负载与设备信息。测试包清单 SHA-256 为 `d4306df036d3bef75d0ef1c0b2098ce4d0e621bea26bdbef11505ed60e3481b7` |
+| `native-acceptance/aether-quantum-22q-windows-x64-125315e.zip` | 更新后的 C 和 LLVM 双后端 Windows x64 验收包，SHA-256 为 `2ca403e30e75ab87cbd44d002b5da243a00caf41622c1a5235cd0d0dd7d1a80f` |
 | `package/aether-local-fa484de/manifest.json` | 本地 macOS arm64 包约 11 MiB，源码 `fa484deac5c18aab48acc24b5a73bd2943d2cb77`。清单 SHA-256 为 `800a2be1074ef65bbde153370298ef18257d44f70434eac82535ed959fecb294` |
 | `package/build-fa484de.log`、`package/install-fa484de.log` | C 和 LLVM 种子分别完成四代自举，各 144 项检查，另在独立前缀安装并运行 105 项。仓库外的中文目录用 JXZ 和自举 JXZ 运行参数化程序和 22 位反馈，见 `package/量子验收 22位/proof.log` |
 | `seed-tests.log`、`package/project.log`、`install-tests.log` | 开发期间实测 Rust 199 项、旧 JXZ 项目 42 项、安装和回滚 41 项 |
-| `measure/cpu/scale.json`、`grid/final-{metal,vulkan}/scale.json` | 最终 36+24+24 项，含逐次预算、设备、误差和释放。早期 Vulkan 预检未通过记录在 `grid/accepted-vulkan/`，主动压低预算的记录在 `grid/low-budget-{normal,strict}/` |
+| `measure/cpu/scale.json`、`grid/final-{metal,vulkan}/scale.json` | 首轮 36+24+24 项，含逐次预算、设备、误差和释放。早期 Vulkan 预检未通过记录在 `grid/accepted-vulkan/`，主动压低预算的记录在 `grid/low-budget-{normal,strict}/` |
 | `measure/fa484de/compile.json`、`measure/frontend.json`、`measure/ab-final.json`、`measure/device/ab.json` | 交替编译、交叉换库、原生和设备遍历优化对照 |
 | `grid/stable16-{metal,vulkan}/bench.json`、`grid/qrg-compat.json` | 旧队列、常驻设备和两代设备控制器协商 |
 | `diff/stable/diff.json`、`diff/stable-vulkan/diff.json` | 逐后端指标及跳过原因。首个故障样本和命令在 `diff/stable/mutation/failure-llvm-blocks/failure.json` |
@@ -288,4 +328,4 @@ sh scripts/test.sh quantum --compiler "$SEED" --work-dir "$OUT/vk" \
 | `boot/abi.log`、`boot/agent.log`、`boot/uefi/efi-2mx45fxz/serial.log`、`linux/run.log` | 独立启动、代理、Aether 引导与 Linux 虚拟块 |
 | `grid/cross/guest-fa484de/results.json`、`grid/cross/aether-quantum-22q-windows-x64-fa484de.zip` | Linux 来宾与 Windows 测试包，ZIP 的 SHA-256 为 `a40f90764d28450784da3148d6ab73b201c3b282f7ca1d791eba7e37358919c6` |
 
-最短的异机验收是在有 Vulkan 驱动及 Python 3 的 Windows x64 上解压测试包，执行 `run.cmd --backends llvm c`，带回 `results/scale.json` 和 `results/results.json`。NVIDIA Linux 另用实际带目标的 SDK 构建 `--backend custabilizer`，在 `tests/cudaq_provider.py` 显式传入 `--custabilizer`，核验设备放置和噪声。两项均不需要改动日用安装。
+剩余的异机验收是在有 Vulkan 驱动及 Python 3 的 Windows x64 上解压 125315e 测试包，执行 `run.cmd --backends llvm c`，带回 `results/scale.json` 和 `results/results.json`。复验 Android 的命令见[跨平台说明](VQPU.md#不在目标机安装编译器的验证)。

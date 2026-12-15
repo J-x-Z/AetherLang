@@ -4,13 +4,13 @@
 
 本机日常终端可直接运行 `aethc`、`aethc-native`、`jxz` 和 `jxz-native`。工具链安装在外置卷 `/Volumes/WINDOWS/work/aetherlang-toolchain`。
 
-## 2026-12-15 vQPU 与内核（开发分支，未发布）
+## 2026-12-15 vQPU、内核与跨设备验收
 
-本轮从 `fb4de42` 开始，运行代码及包对应 `fa484deac5c18aab48acc24b5a73bd2943d2cb77`。日用安装仍是原 0.2.1。[升级报告、指标及完整复验命令](docs/VQPU_UPGRADE.md) · [量子程序](docs/VQPU.md) · [设备和内核](docs/DEVICE_KERNEL.md) · [插件](docs/QUANTUM_PLUGINS.md)
+起点 `fb4de42`，Mac 首轮 `fa484de`，当前构建与测试源码 `125315ee435758614db419950b9171a6f4728e18`。本轮同步源码，未发新版或替换日用 0.2.1。[结果、语言差距与命令](docs/VQPU_UPGRADE.md#跨设备验收) · [量子程序](docs/VQPU.md) · [设备和内核](docs/DEVICE_KERNEL.md) · [插件](docs/QUANTUM_PLUGINS.md)
 
-- 外置记录根目录 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/vqpu-20261215`。三份任务输入在 `brief/`。独立包 `package/aether-local-fa484de` 已经双种子四代自举及安装验证。构建用 `python3 -B scripts/package.py --output "$OUT/rebuild" --work-dir "$OUT/bootstrap"`，先按报告设置全新输出目录和缓存。
-- 已交付 Core → QISA、设备程序、原生五种表示、受控和伴随变换、六类插件、无 SDK 恢复、ABUS 和 QEMU 代理。Mac M4 的 36 项 CPU 和 48 项 Metal、Vulkan 规模检查全过。22 位正式规格，28 位仅为受预算约束的压力组。Linux x86-64 来宾通过 CPU 测试。
-- 下一步在 Windows x64 实机解压 `grid/cross/aether-quantum-22q-windows-x64-fa484de.zip`，在有 Python 3 和 Vulkan 驱动时运行 `run.cmd --backends llvm c`，保留 `results/`。NVIDIA Linux 另按 [CUDA-Q](docs/QUANTUM.md#isolated-cuda-q-providers) 检查 cuStabilizer，Mac 只验证了缺失目标的明确拒绝。Aether UEFI 已验证代理交接，原生 GPU 驱动和 DMA 隔离尚未实现。
+- 外置记录根目录 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/vqpu-20261215`。三份输入在 `brief/`。在记录根目录用 `shasum -a 256 -c native-acceptance/acceptance.sha256` 验证跨设备证据。构建用 `python3 -B scripts/package.py --output "$OUT/rebuild" --work-dir "$OUT/bootstrap"`，先按[复验说明](docs/VQPU_UPGRADE.md#在干净目录复验)设置新目录和缓存。独立包 `package/aether-local-125315e` 通过四代自举与隔离安装。
+- Core → QISA、设备程序、五种表示、变换、六类插件、无 SDK 恢复、ABUS 与 QEMU 代理已有测试。CachyOS 通过自举、JXZ、双显卡与 CUDA-Q 0.17 的 cuStabilizer、cuStateVec。修复 Stim 概率端点、PCIe 读回、Adreno 测量同步和故障后的资源释放。C、LLVM 均通过 M4、RTX 3060、Radeon、Fold6 的 22 位正式验收，压力组前三者至 28 位，手机至 24 位。原始日志在 `native-acceptance/linux-final` 及 `native-acceptance/android/ownership-results`。临时测试目录已从两台设备清理。
+- 下一项异机任务为 Windows x64 原生验收。在有 Python 3 和 Vulkan 驱动的机器上解压 `native-acceptance/aether-quantum-22q-windows-x64-125315e.zip`，运行 `run.cmd --backends llvm c`，保留 `results/`。语言侧优先补异步错误传播和取消析构，再加源码行表。内核侧仍缺原生 GPU 驱动和 DMA 隔离。
 
 ## 2026-12-13 日用版 0.2.1
 
