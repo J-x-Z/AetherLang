@@ -145,12 +145,11 @@ pub fn quantum_storage_free(buf:*QuantumStorage) {
     free(buf.data);q_release(buf.pool,buf.bytes);free(buf as *void);
 }
 
-// Reference simulation uses the same validated gates and q_apply algorithm.
+// Pool and standalone simulations share one zero-state executor.
 pub fn quantum_simulate_in_pool(circuit:*Circuit,pool:*QuantumPool)->Result<*QuantumLease,i32> {
     if !quantum_validate(circuit) {return Result::Err(Q_INVALID);}
     let lease:*QuantumLease=quantum_pool_state(pool,circuit.qubits)?;
-    let mut i:u64=0;
-    while i<circuit.gates.len {q_apply(lease.state,circuit.gates.data[i]);i=i+1;}
+    q_evolve_zero(lease.state,circuit,circuit.gates.len,0.0);
     Result::Ok(lease)
 }
 
@@ -264,35 +263,54 @@ pub fn quantum_gate_matrix(gate:QuantumGate)->[Complex64;4] {
     }
     return [a,b,c,d];
 }
-fn q_apply(state:*QuantumState,gate:QuantumGate) {
-    q_apply_mask(state,gate,0,0);
-}
+// Enumerate only the lower target of each affected amplitude pair.
+// Setting all fixed bits before incrementing skips the forbidden ranges.
+// Restore the required polarities afterwards. Carry into the length bit
+// ends the loop. Validated vectors use at most 62 index bits.
 fn q_apply_mask(state:*QuantumState,gate:QuantumGate,mask:u64,bits:u64) {
     let target:u64=(1 as u64)<<(gate.target as u64);
-    // A unary gate ignores control. Legacy callers may pass any u32 here.
+    // Unary gates ignore control even if a legacy caller left it unbounded.
     let mut control:u64=0;
-    if gate.kind>=Q_CX { control=(1 as u64)<<(gate.control as u64); }
-    if gate.kind==Q_SWAP {
-        let mut i:u64=0;
-        while i<state.length {
-            if (i&mask)==bits && (i&target)==0 && (i&control)!=0 {
-                let j:u64=i^target^control;
-                let tmp:Complex64=state.amplitudes[i];
-                state.amplitudes[i]=state.amplitudes[j];state.amplitudes[j]=tmp;
-            }
-            i=i+1;
-        }
-        return;
-    }
+    if gate.kind>=Q_CX {control=(1 as u64)<<(gate.control as u64);}
+    let fixed:u64=mask|target|control;
+    let free_bits:u64=18446744073709551615 ^ fixed;
+    let pattern:u64=bits|control;
+    let step:u64=if gate.kind==Q_SWAP {target|control} else {target};
+    let exchange:bool=gate.kind==Q_X || gate.kind==Q_CX || gate.kind==Q_SWAP;
     let matrix:[Complex64;4]=quantum_gate_matrix(gate);
-    let mut i:u64=0;
+    let mut i:u64=pattern;
     while i<state.length {
-        if (i&mask)==bits && (i&target)==0 && (gate.kind<Q_CX || (i&control)!=0) {
-            let j:u64=i|target;let x:Complex64=state.amplitudes[i];let y:Complex64=state.amplitudes[j];
+        let j:u64=i^step;
+        let x:Complex64=state.amplitudes[i];let y:Complex64=state.amplitudes[j];
+        if exchange {
+            state.amplitudes[i]=y;state.amplitudes[j]=x;
+        } else if gate.kind==Q_RZ || gate.kind==Q_Z || gate.kind==Q_CZ {
+            state.amplitudes[i]=q_mul(matrix[0],x);
+            state.amplitudes[j]=q_mul(matrix[3],y);
+        } else if gate.kind==Q_RY || gate.kind==Q_H {
+            state.amplitudes[i]=q_add(q_scale(x,matrix[0].re),q_scale(y,matrix[1].re));
+            state.amplitudes[j]=q_add(q_scale(x,matrix[2].re),q_scale(y,matrix[3].re));
+        } else {
             state.amplitudes[i]=q_add(q_mul(matrix[0],x),q_mul(matrix[1],y));
             state.amplitudes[j]=q_add(q_mul(matrix[2],x),q_mul(matrix[3],y));
         }
-        i=i+1;
+        i=(((i|fixed)+1)&free_bits)|pattern;
+    }
+}
+// A wire untouched since |0> is provably zero. Keep this exact fact only
+// for this call. Incremental operations and imported states have no such
+// guarantee. SWAP can populate either axis, including an untouched one.
+fn q_evolve_zero(state:*QuantumState,circuit:*Circuit,index:u64,shift:f64) {
+    let mut unused:u64=state.length-1;
+    let mut i:u64=0;
+    while i<circuit.gates.len {
+        let mut g:QuantumGate=circuit.gates.data[i];
+        let mut axes:u64=(1 as u64)<<(g.target as u64);
+        if g.kind>=Q_CX {axes=axes|((1 as u64)<<(g.control as u64));}
+        unused=unused^(unused&axes);
+        q_apply_mask(state,g,unused,0);
+        if i==index {g.angle=shift;q_apply_mask(state,g,unused,0);}
+        i+=1;
     }
 }
 // Apply one validated instruction to an existing state without rebuilding or
@@ -300,7 +318,7 @@ fn q_apply_mask(state:*QuantumState,gate:QuantumGate,mask:u64,bits:u64) {
 pub fn quantum_apply(state:*QuantumState, gate:QuantumGate)->i32 {
     if state==0 as *QuantumState || !quantum_gate_valid(state.qubits,gate) ||
        state.amplitudes==0 as *Complex64 || state.length!=((1 as u64)<<(state.qubits as u64)) { return Q_INVALID; }
-    q_apply(state,gate);
+    q_apply_mask(state,gate,0,0);
     return 0;
 }
 // Coherent outer controls may require either zero or one. They must
@@ -319,12 +337,7 @@ pub fn quantum_apply_if(state:*QuantumState,g:QuantumGate,mask:u64,bits:u64)->i3
 fn q_simulate_shift(circuit:*Circuit,max_qubits:u32,index:u64,shift:f64)->Result<*QuantumState,i32> {
     if !quantum_validate(circuit) {return Result::Err(Q_INVALID);}
     let state:*QuantumState=quantum_state_new(circuit.qubits,max_qubits)?;
-    let mut i:u64=0;
-    while i<circuit.gates.len {
-        let mut gate:QuantumGate=circuit.gates.data[i];q_apply(state,gate);
-        if i==index {gate.angle=shift;q_apply(state,gate);}
-        i=i+1;
-    }
+    q_evolve_zero(state,circuit,index,shift);
     Result::Ok(state)
 }
 pub fn quantum_simulate(circuit:*Circuit,max_qubits:u32)->Result<*QuantumState,i32> {

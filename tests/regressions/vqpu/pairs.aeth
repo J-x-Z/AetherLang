@@ -1,0 +1,130 @@
+// Independent gather from a frozen input, including both values of each
+// external control. A swap permutes full indices, never two single bits
+// taken from different copies of an evolving vector.
+use quantum::*;
+use result::Result;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn fabs(x:f64)->f64;
+    fn sqrt(x:f64)->f64;
+    fn sin(x:f64)->f64;
+    fn cos(x:f64)->f64;
+}
+fn close_pair(a:Complex64,b:Complex64)->bool {
+    return fabs(a.re-b.re)+fabs(a.im-b.im)<1.0e-14;
+}
+fn gather(s:*QuantumState,src:*Complex64,g:QuantumGate,mask:u64,bits:u64)->i32 {
+    let target:u64=(1 as u64)<<(g.target as u64);
+    let ctrl:u64=if g.kind>=Q_CX {(1 as u64)<<(g.control as u64)} else {0};
+    let m:[Complex64;4]=quantum_gate_matrix(g);
+    let mut i:u64=0;
+    while i<64 {s.amplitudes[i]=src[i];i+=1;}
+    if quantum_apply_if(s,g,mask,bits)!=0 {return 1;}
+    i=0;
+    while i<64 {
+        let mut want:Complex64=src[i];
+        if (i&mask)==bits {
+            if g.kind==Q_SWAP {
+                if ((i&target)==0)!=((i&ctrl)==0) {want=src[i^target^ctrl];}
+            } else if ctrl==0 || (i&ctrl)!=0 {
+                let lo:u64=i^(i&target);
+                let row:u32=if lo==i {0} else {2};
+                want=q_add(q_mul(m[row],src[lo]),q_mul(m[row+1],src[lo+target]));
+            }
+        }
+        if !close_pair(want,s.amplitudes[i]) {
+            printf("kind=%d target=%u control=%u mask=%llu bits=%llu index=%llu\n",
+                   g.kind,g.target,g.control,mask,bits,i);
+            return 2;
+        }
+        i+=1;
+    }
+    return 0;
+}
+fn masks()->Result<i32,i32> {
+    let mut initial:[Complex64;64]=[Complex64{re:0.0,im:0.0};64];
+    let mut norm:f64=0.0;
+    let mut i:u32=0;
+    while i<64 {
+        let v:Complex64=q_complex((i as f64)-21.0,31.0-((i*13%61) as f64));
+        norm+=q_abs2(v);initial[i]=v;i+=1;
+    }
+    i=0;
+    while i<64 {initial[i]=q_scale(initial[i],1.0/sqrt(norm));i+=1;}
+    let s:*QuantumState=quantum_state_new(6,6)?;
+    let mut kind:i32=1;
+    let mut cases:u32=0;
+    while kind<=10 {
+        let mut target:u32=0;
+        while target<6 {
+            let mut k:u32=0;
+            while k<6 {
+                if (kind<Q_CX && k==0) || (kind>=Q_CX && k!=target) {
+                    let ctrl:u32=if kind<Q_CX {4294967295} else {k};
+                    let g:QuantumGate=QuantumGate{kind:kind,target:target,control:ctrl,angle:1.432};
+                    let mut mask:u64=0;
+                    while mask<64 {
+                        if ((mask>>(target as u64))&1)==0 && (kind<Q_CX || ((mask>>(k as u64))&1)==0) {
+                            let mut bits:u64=0;
+                            while bits<=mask {
+                                if (bits&mask)==bits {
+                                    let rc:i32=gather(s,&initial[0] as *Complex64,g,mask,bits);
+                                    if rc!=0 {return Result::Err(rc);}
+                                    cases+=1;
+                                }
+                                bits+=1;
+                            }
+                        }
+                        mask+=1;
+                    }
+                }
+                k+=1;
+            }
+            target+=1;
+        }
+        kind+=1;
+    }
+    quantum_state_free(s);
+    // Seven unary gates times 6*3^5 choices plus three binary gates
+    // times 6*5*3^4 choices. Free, zero and one are independent.
+    if cases!=17496 {return Result::Err(3);}
+    Result::Ok(0)
+}
+fn fresh()->Result<i32,i32> {
+    let c:*Circuit=quantum_new(16)?;
+    if quantum_gate(c,Q_X,0,4294967295,0.0)!=0 || quantum_gate(c,Q_CX,4,0,0.0)!=0 ||
+       quantum_gate(c,Q_SWAP,0,15,0.0)!=0 || quantum_gate(c,Q_H,1,0,0.0)!=0 ||
+       quantum_gate(c,Q_RY,9,0,0.64)!=0 || quantum_gate(c,Q_SWAP,14,1,0.0)!=0 ||
+       quantum_gate(c,Q_CZ,9,14,0.0)!=0 || quantum_gate(c,Q_CX,3,15,0.0)!=0 {
+        return Result::Err(4);
+    }
+    let p:*QuantumPool=quantum_pool_new(1048576,16,1)?;
+    let lease:*QuantumLease=quantum_simulate_in_pool(c,p)?;
+    let state:*QuantumState=quantum_simulate(c,16)?;
+    let mut i:u64=0;
+    while i<65536 {
+        let mut re:f64=0.0;
+        // Occupied wires 15, 4 and 3. Only 14 and 9 can vary.
+        if (i&48639)==32792 {
+            re=if (i&512)!=0 {sin(0.32)} else {cos(0.32)};
+            re=re/sqrt(2.0);
+            if (i&16896)==16896 {re= -re;}
+        }
+        let v:Complex64=q_complex(re,0.0);
+        if !close_pair(v,state.amplitudes[i]) || !close_pair(v,lease.state.amplitudes[i]) {
+            return Result::Err(5);
+        }
+        i+=1;
+    }
+    quantum_lease_free(lease);quantum_pool_close(p);quantum_state_free(state);
+    let gradient:f64=quantum_gradient(c,4,9,0,16)?;
+    if !(fabs(gradient+sin(0.64))<1.0e-12) {return Result::Err(6);}
+    quantum_free(c);
+    Result::Ok(0)
+}
+fn main()->i32 {
+    match masks(){Result::Err(e)=>{return e;},Result::Ok(_)=>{},}
+    match fresh(){Result::Err(e)=>{return e;},Result::Ok(_)=>{},}
+    printf("17496 predicates, 16-wire swaps, pool, shift passed\n");
+    return 0;
+}

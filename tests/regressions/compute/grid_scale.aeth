@@ -211,17 +211,33 @@ fn run(argv:**u8)->Result<i32,i32> {
 }
 // Independent FP64 CPU differential, including the analytic stress oracle
 // on overlapping sizes. No GPU or Python quantum module is needed here.
-fn cpu(q:u32)->Result<i32,i32> {
+fn cpu(q:u32,depth:u32)->Result<i32,i32> {
     if q==0 || q>22 {return Result::Err(Q_INVALID);}
     let c:*Circuit=grid_circuit(q)?;
+    // A second workload continues after every wire has already been used.
+    // It must agree with the independent reference even without zero-axis skips.
+    if depth>0 {
+        let extra:*Circuit=match grid_layer(q,c.gates.len as u32,depth) {
+            Result::Ok(v)=>v,Result::Err(e)=>{quantum_free(c);return Result::Err(e);},
+        };
+        let mut j:u64=0;
+        while j<extra.gates.len {
+            let g:QuantumGate=extra.gates.data[j];
+            let code:i32=quantum_gate(c,g.kind,g.target,g.control,g.angle);
+            if code!=0 {quantum_free(extra);quantum_free(c);return Result::Err(code);}
+            j+=1;
+        }
+        quantum_free(extra);
+    }
+    let gates:u32=c.gates.len as u32;
     let begin:u64=vqb_time();
     let oracle:*GridOracle=grid_oracle(c,false)?;
     let mid:u64=vqb_time();
     let actual:*QuantumState=quantum_simulate(c,22)?;
     let end:u64=vqb_time();
-    let calc:*GridOracle=if q>=3 {grid_oracle(c,true)?} else {0 as *GridOracle};
+    let calc:*GridOracle=if q>=3 && depth==0 {grid_oracle(c,true)?} else {0 as *GridOracle};
     let mut k:u32=0;
-    let mut error:f64=0.0;let mut analytic:f64=0.0;
+    let mut error:f64=0.0;let mut analytic:f64=if calc==0 as *GridOracle { -1.0 } else {0.0};
     while (k as u64)<actual.length {
         let a:Complex64=actual.amplitudes[k];
         let b:Complex64=grid_value(oracle,k);
@@ -238,14 +254,19 @@ fn cpu(q:u32)->Result<i32,i32> {
     }
     if calc!=0 as *GridOracle {grid_release(calc);}
     quantum_free(c);quantum_state_free(actual);grid_release(oracle);
-    printf("cpu q=%u amplitudes=%u max_l1=%.12g analytic_l1=%.12g reference_ns=%llu native_ns=%llu rss=%llu\n",
-           q,k,error,analytic,mid-begin,end-mid,vqb_peak_rss());
+    printf("cpu q=%u amplitudes=%u gates=%u max_l1=%.12g analytic_l1=%.12g reference_ns=%llu native_ns=%llu rss=%llu\n",
+           q,k,gates,error,analytic,mid-begin,end-mid,vqb_peak_rss());
     Result::Ok(0)
 }
 fn main(argc:i32,argv:**u8)->i32 {
-    if argc==3 && strcmp(argv[1],"cpu")==0 {
+    if (argc==3 || argc==4) && strcmp(argv[1],"cpu")==0 {
         let n:u64=match number(argv[2],22){Result::Ok(v)=>v,Result::Err(e)=>{return e;},};
-        return match cpu(n as u32){Result::Ok(v)=>v,Result::Err(e)=>e,};
+        let mut depth:u64=0;
+        if argc==4 {
+            depth=match number(argv[3],4096){Result::Ok(v)=>v,Result::Err(e)=>{return e;},};
+            if depth==0 {return Q_INVALID;}
+        }
+        return match cpu(n as u32,depth as u32){Result::Ok(v)=>v,Result::Err(e)=>e,};
     }
     if argc==2 && strcmp(argv[1],"limits")==0 {
         return match grid_limits(){Result::Ok(v)=>v,Result::Err(e)=>e,};

@@ -19,6 +19,7 @@ from device_support import ROOT, Runner, Tools, options
 MIB = 1 << 20
 REQUIRED = (*range(1, 9), 12, 16, 17, 20, 22)
 PRESSURE = (24, 26, 28)
+CPU_DEPTH = {16: 384, 20: 160, 22: 128}
 EQUAL = ((22, 1), (16, 64), (14, 256), (12, 1024))
 
 
@@ -104,7 +105,7 @@ def estimate(kind, q, count):
         "deep": states * 16,
         "analytic": (1 << ((q + 1) // 2)) * 32,
         "tasks": 0,
-    }[kind]
+    }["cpu" if kind == "cpu-depth" else kind]
     # Charges deliberately overlap. The image loader, 1 MiB read windows,
     # host executable, compiled pipeline and provider can coexist. Do not
     # double-count mapped storage on UMA or infer a dedicated VRAM heap.
@@ -154,6 +155,8 @@ def cases(a):
         yield "compact", 0, 1
         for q in REQUIRED:
             yield "cpu", q, 1
+        for q in CPU_DEPTH:
+            yield "cpu-depth", q, 1
     if not a.device:
         return
     if not a.only or "dense" in a.only:
@@ -183,8 +186,12 @@ def verify(rows, kind, q, count, caps, plan):
         assert "remaining=0" in rows[0]["raw"]
     elif kind == "compact":
         assert [r["q"] for r in rows] == [1024, 2048, 62, 256, 256]
-    elif kind == "cpu":
-        assert rows[0]["amplitudes"] == 1 << q
+    elif kind in ("cpu", "cpu-depth"):
+        assert rows[0]["amplitudes"] == 1 << q and rows[0]["max_l1"] < 1e-12
+        if kind == "cpu-depth":
+            assert rows[0]["gates"] == CPU_DEPTH[q] and rows[0]["analytic_l1"] == -1
+        elif q >= 3:
+            assert 0 <= rows[0]["analytic_l1"] < 1e-12
     else:
         usage = rows[-1]
         assert rows[0]["id"] == caps["id"] and usage["type"] == "usage" and usage["retained"] == 0
@@ -317,8 +324,10 @@ def main():
                     t.build(f"tests/regressions/vqpu/{unit}.aeth", exe, backend, link=False)
                 identify(exe)
                 cmd = [exe]
-            elif kind == "cpu":
+            elif kind in ("cpu", "cpu-depth"):
                 cmd = [app, "cpu", q]
+                if kind == "cpu-depth":
+                    cmd.append(CPU_DEPTH[q])
             else:
                 cmd = [*base, q, plan["queue"], kind]
                 if kind == "tasks":
