@@ -29,6 +29,7 @@ const Q_CLOSED:i32=4;
 pub const Q_NUMERIC:i32=19;
 pub const Q_UNSUPPORTED:i32=25;
 pub const Q_APPROXIMATE:i32=26;
+pub const Q_IMPOSSIBLE:i32=27;
 pub const Q_STORAGE_MAX:u64=1073741824;
 
 // Plain C layout is also the version-1 CUDA-Q bridge gate record.

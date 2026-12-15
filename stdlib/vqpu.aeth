@@ -6,7 +6,7 @@ use qisa::*;
 use qregister::*;
 use quantum::{Q_H,Q_RX,Q_RY,Q_RZ,Q_CX,Q_SWAP,Q_UNSUPPORTED};
 use quantum_sparse::{qs_new,qs_bytes};
-use quantum_density::{qd_new,qd_channel};
+use quantum_density::{qd_new,qd_channel,QDInstrument,QDOutcome,qd_instrument};
 use quantum::Complex64;
 use quantum_mps::{qm_new,qm_bytes};
 use quantum_tableau::{qt_new,qt_bytes};
@@ -249,6 +249,22 @@ pub fn vq_random(seed:u32, counter:u32)->u32 {
 pub fn vq_uniform(word:u32)->f64 {
     return ((word>>9) as f64 + 0.5)/8388608.0;
 }
+// A successful simulator observation consumes exactly one Born draw.
+// CPU checkpoints retain both the conditional state and stream position.
+pub fn vq_instrument(t:*VQTask,owner:u64,q:u32,ins:*QDInstrument)->Result<QDOutcome,i32> {
+    if t==0 as *VQTask || t.frame.state!=VQ_YIELDED {return Result::Err(VQ_STALE);}
+    let f:*VQFrame=t.frame;let b:*QBank=f.bank;
+    if b.owner!=owner {return Result::Err(VQ_OWNER);}
+    if t.representation!=VQ_DENSITY {return Result::Err(Q_UNSUPPORTED);}
+    if q>=b.limit || (b.ready&qmask(q))==0 {return Result::Err(QA_LIFETIME);}
+    if f.draws>=4294967295-(t.limit-t.spent) {return Result::Err(Q_LIMIT);}
+    let mut random:u32=vq_random(f.seed,f.draws);
+    if f.draws<t.samples {random=t.injected[f.draws];}
+    let result:QDOutcome=qd_instrument(b.density,q,ins,vq_uniform(random))?;
+    f.draws+=1;b.zero=b.zero^(b.zero&qmask(q));
+    Result::Ok(result)
+}
+
 // Test supervisor only. No instruction can supply or inspect its own draws.
 pub fn vq_inject(task:*VQTask, values:*u32, count:u32)->i32 {
     if task==0 as *VQTask || count>32 || values==0 as *u32 || task.spent!=0 ||

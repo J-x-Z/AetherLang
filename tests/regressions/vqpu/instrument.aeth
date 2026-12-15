@@ -1,0 +1,98 @@
+use quantum::*;
+use quantum_density::*;
+use qisa::*;
+use qregister::*;
+use vqpu::*;
+use result::Result;
+extern "C" {fn printf(fmt:*u8,...)->i32;fn fabs(x:f64)->f64;fn sqrt(x:f64)->f64;}
+fn detector()->QDInstrument {
+    let mut z:QDInstrument=QDInstrument{count:2,outcomes:2,labels:[0;16],kraus:[q_complex(0.0,0.0);64]};
+    z.kraus[0].re=1.0;z.kraus[7].re=1.0;z.labels[1]=1;return z;
+}
+fn near(a:f64,b:f64)->bool {fabs(a-b)<1e-12}
+fn refused(a:*QDensity,m:*QDInstrument,label:u32)->i32 {
+    match qd_postselect(a,0,m,label){Result::Ok(v)=>0,Result::Err(e)=>e,}
+}
+fn joint(p:*QuantumPool)->Result<i32,i32> {
+    let a:*QDensity=qd_new(p,2)?;
+    if qd_apply(a,QuantumGate{kind:Q_H,target:0,control:0,angle:0.0})!=0 ||
+       qd_apply(a,QuantumGate{kind:Q_CX,target:1,control:0,angle:0.0})!=0 {return Result::Err(41);}
+    let b:*QDensity=qd_copy(a)?;let avg:*QDensity=qd_copy(a)?;
+    // Outcome 0 forgets which projector fired. Outcome 1 is identity.
+    // The two hidden projector labels are intentionally noncontiguous.
+    let mut model:QDInstrument=detector();let x:f64=sqrt(0.5);
+    model.count=3;model.kraus[0].re=x;model.kraus[4].re=x;model.kraus[7].re=x;model.kraus[11].re=x;
+    let m:*QDInstrument=&mut model as *QDInstrument;
+    let w:QDWeights=qd_distribution(a,0,m)?;
+    if !near(w.prob[0],0.5) || !near(w.prob[1],0.5) || !near(a.items[3].re,0.5) {return Result::Err(42);}
+    let left:QDOutcome=qd_instrument(a,0,m,0.25)?;
+    let right:QDOutcome=qd_postselect(b,0,m,1)?;
+    if left.label!=0 || !near(left.probability,0.5) || !near(right.probability,0.5) ||
+       !qd_valid(a) || !qd_valid(b) || !near(a.items[3].re,0.0) || !near(b.items[3].re,0.5) ||
+       !near(a.items[0].re,0.5) || !near(a.items[15].re,0.5) ||
+       qd_channel(avg,0,&m.kraus[0] as *Complex64,m.count)!=0 {return Result::Err(43);}
+    let mut i:u32=0;
+    while i<16 {
+        let mean:Complex64=q_scale(q_add(a.items[i],b.items[i]),0.5);
+        if !(q_abs2(q_sub(mean,avg.items[i]))<1e-24) {return Result::Err(44);}
+        i+=1;
+    }
+    m.labels[1]=3;if refused(b,m,0)!=Q_INVALID {return Result::Err(45);}
+    m.labels[1]=0;if refused(b,m,0)!=Q_INVALID {return Result::Err(46);}
+    m.labels[1]=1;m.kraus[11].re=0.0;
+    if refused(b,m,0)!=Q_INVALID || !near(b.items[3].re,0.5) {return Result::Err(47);}
+    let z:QDInstrument=detector();
+    let event:QDOutcome=qd_postselect(b,1,&z as *QDInstrument,1)?;
+    if !near(event.probability,0.5) || refused(b,&z as *QDInstrument,0)!=Q_IMPOSSIBLE ||
+       !near(b.items[15].re,1.0) {return Result::Err(48);}
+    qd_free(a);qd_free(b);qd_free(avg);Result::Ok(0)
+}
+fn conditional(p:*QuantumPool)->Result<i32,i32> {
+    let a:*QDensity=qd_new(p,1)?;
+    a.items[0].re=0.5;a.items[3].re=0.5;
+    let b:*QDensity=qd_copy(a)?;
+    let project:QDInstrument=detector();
+    let mut coin:QDInstrument=detector();
+    coin.kraus[0].re=sqrt(0.5);coin.kraus[3].re=sqrt(0.5);
+    coin.kraus[4].re=sqrt(0.5);coin.kraus[7].re=sqrt(0.5);
+    let first:QDOutcome=qd_instrument(a,0,&project as *QDInstrument,0.5)?;
+    let next:QDOutcome=qd_instrument(a,0,&project as *QDInstrument,0.0)?;
+    let random:QDOutcome=qd_instrument(b,0,&coin as *QDInstrument,0.5)?;
+    let again:QDOutcome=qd_instrument(b,0,&coin as *QDInstrument,0.0)?;
+    if first.label!=1 || random.label!=1 || !near(first.probability,random.probability) ||
+       next.label!=1 || !near(next.probability,1.0) || again.label!=0 ||
+       !near(again.probability,0.5) {return Result::Err(51);}
+    // An imaginary coherence is observable through a Y-basis measurement.
+    let mut y:QDInstrument=detector();
+    y.kraus[0].re=0.5;y.kraus[3].re=0.5;y.kraus[4].re=0.5;y.kraus[7].re=0.5;
+    y.kraus[1].im= -0.5;y.kraus[2].im=0.5;y.kraus[5].im=0.5;y.kraus[6].im= -0.5;
+    b.items[1].im= -0.375;b.items[2].im=0.375;
+    let out:QDOutcome=qd_postselect(b,0,&y as *QDInstrument,0)?;
+    if !near(out.probability,0.875) || !near(b.items[1].im,-0.5) || !qd_valid(b) {return Result::Err(52);}
+    qd_free(a);qd_free(b);Result::Ok(0)
+}
+fn checkpoint()->Result<i32,i32> {
+    let c:*Circuit=quantum_new(1)?;
+    quantum_gate(c,Q_H,0,0,0.0);
+    let im:*QImage=qisa_circuit(c)?;
+    let t:*VQTask=vq_planned(im,70,3,256,32,VQ_DENSITY)?;
+    let z:QDInstrument=detector();let m:*QDInstrument=&z as *QDInstrument;
+    if vq_run(t,32)!=VQ_YIELDED || vq_checkpoint(t)!=0 {return Result::Err(53);}
+    let owner:i32=match vq_instrument(t,7,0,m){Result::Err(e)=>e,Result::Ok(x)=>0,};
+    let bad:i32=match vq_instrument(t,70,0,0 as *QDInstrument){Result::Err(e)=>e,Result::Ok(x)=>0,};
+    if bad!=Q_INVALID || owner!=VQ_OWNER || t.frame.draws!=0 {return Result::Err(54);}
+    let a:QDOutcome=vq_instrument(t,70,0,m)?;
+    if t.frame.draws!=1 || vq_restore(t)!=0 || t.frame.draws!=0 {return Result::Err(55);}
+    let b:QDOutcome=vq_instrument(t,70,0,m)?;
+    if b.label!=a.label || vq_run(t,32)!=VQ_COMPLETE || t.frame.bits!=b.label ||
+       t.frame.draws!=3 {return Result::Err(56);}
+    vq_destroy(t);qisa_free(im);quantum_free(c);Result::Ok(0)
+}
+fn run()->Result<i32,i32> {
+    let p:*QuantumPool=quantum_pool_new(1536,2,3)?;
+    joint(p)?;conditional(p)?;checkpoint()?;
+    if p.used_bytes!=0 || p.peak_bytes!=1536 {return Result::Err(57);}
+    quantum_pool_close(p);printf("instrument grouped=ok p11=0.5 independent=0.25 replay=ok\n");
+    Result::Ok(0)
+}
+fn main()->i32 {match run(){Result::Ok(v)=>v,Result::Err(e)=>e,}}
