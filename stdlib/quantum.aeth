@@ -313,19 +313,27 @@ fn q_evolve_zero(state:*QuantumState,circuit:*Circuit,index:u64,shift:f64) {
         i+=1;
     }
 }
+// Structural checks for borrowed dense views. Buffer ownership and the
+// actual allocation remain the caller's responsibility. Reject a malformed
+// shape before shifting, indexing pairs or clearing any output.
+pub fn quantum_state_valid(state:*QuantumState)->bool {
+    if state==0 as *QuantumState || state.amplitudes==0 as *Complex64 ||
+       state.qubits==0 || state.qubits>62 {return false;}
+    let room:u64=(((-1 as isize) as usize)>>1) as u64;
+    return state.length==((1 as u64)<<(state.qubits as u64)) &&
+           state.length<=room/(size_of(Complex64) as u64);
+}
 // Apply one validated instruction to an existing state without rebuilding or
 // replaying the circuit. Failed validation leaves all amplitudes untouched.
 pub fn quantum_apply(state:*QuantumState, gate:QuantumGate)->i32 {
-    if state==0 as *QuantumState || !quantum_gate_valid(state.qubits,gate) ||
-       state.amplitudes==0 as *Complex64 || state.length!=((1 as u64)<<(state.qubits as u64)) { return Q_INVALID; }
+    if !quantum_state_valid(state) || !quantum_gate_valid(state.qubits,gate) {return Q_INVALID;}
     q_apply_mask(state,gate,0,0);
     return 0;
 }
 // Coherent outer controls may require either zero or one. They must
 // remain invariant within each amplitude pair, including controlled SWAP.
 pub fn quantum_apply_if(state:*QuantumState,g:QuantumGate,mask:u64,bits:u64)->i32 {
-    if state==0 as *QuantumState || !quantum_gate_valid(state.qubits,g) ||
-       state.amplitudes==0 as *Complex64 || state.length!=((1 as u64)<<(state.qubits as u64)) ||
+    if !quantum_state_valid(state) || !quantum_gate_valid(state.qubits,g) ||
        mask>=state.length || (bits&mask)!=bits || (mask&((1 as u64)<<(g.target as u64)))!=0 ||
        (g.kind>=Q_CX && (mask&((1 as u64)<<(g.control as u64)))!=0) {return Q_INVALID;}
     q_apply_mask(state,g,mask,bits);
@@ -345,13 +353,13 @@ pub fn quantum_simulate(circuit:*Circuit,max_qubits:u32)->Result<*QuantumState,i
     q_simulate_shift(circuit,max_qubits,circuit.gates.len,0.0)
 }
 pub fn quantum_probability(state:*QuantumState,index:u64)->Result<f64,i32> {
-    if state==0 as *QuantumState || index>=state.length {return Result::Err(Q_INVALID);}
+    if !quantum_state_valid(state) || index>=state.length {return Result::Err(Q_INVALID);}
     let a:Complex64=state.amplitudes[index];Result::Ok(a.re*a.re+a.im*a.im)
 }
 // axis 0 = Z, 1 = X, 2 = Y; no backend-dependent bitstring convention.
 // Exact computational-basis marginal. The caller owns a disjoint output array.
 pub fn quantum_marginal(state:*QuantumState,selected:*u32,count:u32,output:*f64,length:u64)->Result<(),i32>{
-    if state==0 as *QuantumState || state.amplitudes==0 as *Complex64{return Result::Err(Q_INVALID);}
+    if !quantum_state_valid(state) {return Result::Err(Q_INVALID);}
     let mut plan:ReadoutPlan=readout_plan(state.qubits,selected,count,output,length)?;
     let mut i:u64=0;
     while i<state.length{
@@ -361,7 +369,7 @@ pub fn quantum_marginal(state:*QuantumState,selected:*u32,count:u32,output:*f64,
     return Result::Ok(());
 }
 pub fn quantum_expect(state:*QuantumState,qubit:u32,axis:i32)->Result<f64,i32> {
-    if state==0 as *QuantumState || qubit>=state.qubits || axis<0 || axis>2 {return Result::Err(Q_INVALID);}
+    if !quantum_state_valid(state) || qubit>=state.qubits || axis<0 || axis>2 {return Result::Err(Q_INVALID);}
     let mask:u64=(1 as u64)<<(qubit as u64);let mut value:f64=0.0;let mut i:u64=0;
     while i<state.length {
         if (i&mask)==0 {

@@ -1,0 +1,27 @@
+// A malformed borrowed view must be rejected before dereferencing a pair
+// or clearing the caller's output buffer.
+use quantum::*;
+use result::Result;
+fn invalid(s:*QuantumState)->bool {
+    let bit:u32=0;
+    let mut out:[f64;2]=[9.0,11.0];
+    let p:i32=match quantum_probability(s,0) { Result::Err(e)=>e,Result::Ok(_)=>0, };
+    let x:i32=match quantum_expect(s,0,1) { Result::Err(e)=>e,Result::Ok(_)=>0, };
+    let m:i32=match quantum_marginal(s,&bit as *u32,1,&mut out[0] as *f64,2) {
+        Result::Err(e)=>e,Result::Ok(_)=>0,
+    };
+    let h:QuantumGate=QuantumGate{kind:Q_H,target:0,control:0,angle:0.0};
+    return p==Q_INVALID && x==Q_INVALID && m==Q_INVALID && out[0]==9.0 && out[1]==11.0 &&
+           quantum_apply(s,h)==Q_INVALID && quantum_apply_if(s,h,0,0)==Q_INVALID;
+}
+fn main()->i32 {
+    let mut values:[Complex64;2]=[Complex64{re:1.0,im:0.0};2];
+    let mut view:QuantumState=QuantumState{qubits:2,length:2,amplitudes:&mut values[0] as *Complex64};
+    let s:*QuantumState=&mut view as *QuantumState;
+    if !invalid(s) {return 41;}
+    s.length=0;if !invalid(s) {return 42;}
+    s.qubits=64;s.length=1;if !invalid(s) {return 43;}
+    s.qubits=1;s.length=2;s.amplitudes=0 as *Complex64;
+    if !invalid(s) || !invalid(0 as *QuantumState) {return 44;}
+    return 0;
+}

@@ -4,6 +4,10 @@
 
 本机日常终端可直接运行 `aethc`、`aethc-native`、`jxz` 和 `jxz-native`。工具链安装在外置卷 `/Volumes/WINDOWS/work/aetherlang-toolchain`。
 
+## 2026-12-15 日用 0.3.0（进行中）
+
+起点 `7de3b7c`，本次记录在 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/v030-stable-20261215`。0.2.1 原安装清单在 `installed-021.json`，原链接在 `before.link`。沿用 LLVM 21。下一项为统一量子态形状验证和批量 Pauli 期望，再接常驻设备归约、任务输入、隔离打包与日用切换。
+
 ## 2026-12-15 vQPU、内核与跨设备验收
 
 起点 `fb4de42`，Mac 首轮 `fa484de`，当前构建与测试源码 `125315ee435758614db419950b9171a6f4728e18`。本轮同步源码，未发新版或替换日用 0.2.1。[结果、语言差距与命令](docs/VQPU_UPGRADE.md#跨设备验收) · [量子程序](docs/VQPU.md) · [设备和内核](docs/DEVICE_KERNEL.md) · [插件](docs/QUANTUM_PLUGINS.md)
