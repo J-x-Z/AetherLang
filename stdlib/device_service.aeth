@@ -20,7 +20,7 @@ pub struct DeviceDone {
 }
 pub struct DeviceService {
     s:*DeviceSession,host:*BusHost,kernel:DeviceKernel,keys:[DeviceKey;5],owned:u32,
-    epoch:u32,loaded:bool,signals:bool,posted:u32,remaining:u32,ack:u32,cancel:u32,
+    epoch:u32,loaded:bool,signals:bool,posted:u32,remaining:u32,active_roots:u32,ack:u32,cancel:u32,
     last:[u32;17],requests:u64,retries:u64,dispatches:u64
 }
 // Private to the supervisor. Contains no handles to native allocations.
@@ -100,19 +100,20 @@ pub fn dvs_post(d:*DeviceService,tag:u32,roots:*DeviceRoot,n:u32)->i32 {
     if rc!=0 {return rc;}
     let header:[u32;2]=[tag,n];
     let result:i32=device_upload(d.s,d.keys[0],16,2,(&header[0] as *u32) as *void);
-    if result==0 {d.posted=tag;d.remaining=n;}
+    if result==0 {d.posted=tag;d.remaining=n;d.active_roots=((1 as u32)<<n)-1;d.cancel=0;}
     return result;
 }
 pub fn dvs_cancel(d:*DeviceService,tag:u32,root:u32)->i32 {
     if !dvs_current(d) || tag!=d.posted || d.remaining==0 {return DEV_STALE;}
-    if d.cancel!=0 || root>=3 {return COMPUTE_ARGUMENT;}
+    if d.cancel!=0 || root>=3 || (d.active_roots&((1 as u32)<<root))==0 {return COMPUTE_ARGUMENT;}
     d.cancel=root+1;return 0;
 }
 pub fn dvs_run(d:*DeviceService,rounds:u32)->i32 {
     if !dvs_current(d) {return DEV_STALE;}
     if d.cancel!=0 || d.ack!=0 {
-        let cmd:[u32;2]=[d.cancel,d.ack];
-        let rc:i32=device_upload(d.s,d.keys[0],20,2,(&cmd[0] as *u32) as *void);
+        // Carry the batch identity across a delayed submission.
+        let cmd:[u32;4]=[d.posted,0,d.cancel,d.ack];
+        let rc:i32=device_upload(d.s,d.keys[0],18,4,(&cmd[0] as *u32) as *void);
         if rc!=0 {return rc;}
     }
     let submit:i32=device_submit_kernel(d.s,d.kernel,&d.keys[0] as *DeviceKey,5,1,rounds);
@@ -171,14 +172,22 @@ pub fn dvs_drain(d:*DeviceService,out:*DeviceDone,capacity:u32)->Result<u32,i32>
     let mut n:u32=a[12];
     if n>2 || n>d.remaining || a[11]>1 {return Result::Err(DEV_IMAGE);}
     if n>capacity {n=capacity;}
+    let mut active:u32=d.active_roots;
     let mut i:u32=0;
     while i<n {
         let pos:u32=32+8*((a[11]+i)%2);
         let read:i32=device_read(d.s,d.keys[0],pos,8,(&mut out[i] as *DeviceDone) as *void);
         if read!=0 {return Result::Err(read);}
         if out[i].tag!=d.posted || out[i].root>=3 {return Result::Err(DEV_STALE);}
+        let bit:u32=(1 as u32)<<out[i].root;
+        if (active&bit)==0 {return Result::Err(DEV_STALE);}
+        active=active^bit;
         i+=1;
     }
+    // A completion can win the race with a queued cancellation. Never
+    // apply that request to a later root reusing the same slot.
+    d.active_roots=active;
+    if d.cancel!=0 && (active&((1 as u32)<<(d.cancel-1)))==0 {d.cancel=0;}
     d.ack=n;d.remaining-=n;Result::Ok(n)
 }
 pub fn dvs_checkpoint(d:*DeviceService,m:*DeviceMark)->i32 {

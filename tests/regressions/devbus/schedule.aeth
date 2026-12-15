@@ -120,6 +120,17 @@ fn stress(s:*DeviceSession,h:*BusHost,data:*u8,n:u64)->Result<i32,i32> {
     if bus_host_reset(h)!=0 {return Result::Err(60);}
     d=dvs_open(s,h,data,n,0 as *VQD)?;
     if dvs_restore(d,m)!=DEV_STALE {return Result::Err(61);}
+    // Cancellation after completion, before the host has drained it.
+    // Exercise both possible orderings of drain and subsequent dispatch.
+    roots[1]=0;
+    if dvs_post(d,1,r,1)!=0 || dvs_cancel(d,1,1)!=COMPUTE_ARGUMENT ||
+       dvs_run(d,4)!=0 || dvs_cancel(d,1,0)!=0 || dvs_drain(d,out,1)?!=1 ||
+       out[0].status!=0 || d.cancel!=0 || dvs_post(d,2,r,1)!=0 || dvs_run(d,4)!=0 ||
+       dvs_cancel(d,2,0)!=0 || dvs_run(d,1)!=0 || dvs_drain(d,out,1)?!=1 ||
+       out[0].tag!=2 || out[0].status!=0 || dvs_run(d,1)!=0 {return Result::Err(62);}
+    if dvs_post(d,3,r,1)!=0 || dvs_cancel(d,3,0)!=0 || dvs_run(d,1)!=0 ||
+       dvs_drain(d,out,1)?!=1 || out[0].status!=BUS_CANCELLED {return Result::Err(62);}
+    printf("cancel race=2 active=1 reused=ok\n");
     free(m as *void);dvs_close(d);Result::Ok(0)
 }
 // Independent workgroups concurrently publish into disjoint completion

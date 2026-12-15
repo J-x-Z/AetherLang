@@ -100,6 +100,7 @@ def main():
             assert rows(s,"trace") == traces[seed]
             if not seed:
                 assert "completed=54 retries=1 stale=4 reads=2" in s
+                assert "cancel race=2 active=1 reused=ok" in s
                 assert rows(s,"shard") == [[i, expected(0,i*13331+883,0)[3] ^
                                              expected(1,i*379+173,0)[3]] for i in range(16)]
             assert " used=0" in s

@@ -88,14 +88,16 @@ fn kernel(board:WriteU32,mail:WriteU32,trace:WriteU32,quantum:WriteU32,sense:Rea
             if cancel<=3 {
                 let slot:u32=cancel-1;
                 let dst:u32=tasks+slot*16;
-                if board[dst]>=READY && board[dst]<=JOIN {
+                // Already-published work wins the race with cancellation.
+                // A request belongs only to the generation that posted it.
+                if board[dst+2]==board[base+18] && board[dst]>=READY && board[dst]<=JOIN {
                     if board[base+9]==cancel {board[base+9]=0;mail[port]=0;}
                     for n in 0..5 {
                         let sub:u32=tasks+48+16*n;
                         if board[sub+3]==slot {board[sub]=FREE;}
                     }
                     board[dst]=PUBLISH;board[dst+14]=9;
-                } else {board[base+13]=14;}
+                } else if board[dst]==FREE {board[base+13]=14;}
             } else {board[base+13]=5;}
             board[base+20]=0;
         }
