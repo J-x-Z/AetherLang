@@ -6,7 +6,7 @@
 
 ## 2026-12-15 日用 0.3.0（进行中）
 
-起点 `7de3b7c`，本次记录在 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/v030-stable-20261215`。0.2.1 原安装清单在 `installed-021.json`，原链接在 `before.link`。沿用 LLVM 21。`ee402c5` 修复借用态边界，`143ff95` 新增 Pauli 乘积期望和整组伴随梯度。M4 上常驻归约已通过 C 和 LLVM 的 Metal、Vulkan 22 位差分。用 `sh scripts/test.sh quantum-observe --compiler "$compiler" --work-dir "$dir" --device metal --wide` 复验。`b236060` 起支持固定电路重放与共享参数，`389d37d` 修复显式外部声明被覆盖。`jxz qisa observe` 的 JSON 批量任务已通过分析解对照，两套前端和两种后端都能执行。下一项为紧凑态观测、隔离打包与日用切换。
+起点 `7de3b7c`，功能源码 `77fe9f5`。记录在 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/v030-stable-20261215`，原日用 0.2.1 的安装清单和链接为 `installed-021.json`、`before.link`。已完成 CPU/GPU 和五种表示的多项观测、参数扫描与梯度，修复资源和边界检查，补全 [脚本和 JSON 管道](docs/LANGUAGE.md) 与 [JXZ 命令](docs/VQPU.md)。`sh scripts/test.sh llvm` 首轮通过，最终脚本与 JSON 分别通过两套编译器的 65 和 166 项。下一项为双种子打包、[隔离安装验收](docs/VQPU_UPGRADE.md#复验安装包) 和切换日用工具链。
 
 ## 2026-12-15 vQPU、内核与跨设备验收
 

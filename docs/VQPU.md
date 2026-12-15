@@ -53,6 +53,42 @@ qu_gradient_adjoint 用两份状态反向传播 Pauli 观测量，累加同槽�
 
 更多细节见 [设备内核和代理](DEVICE_KERNEL.md) 与 [可选 SDK](QUANTUM_PLUGINS.md)。
 
+## 0.3 参数扫描与可观测量
+
+将 0.3.0 安装目录加入 `PATH`，在源码根目录或已安装的包目录执行以下命令。默认 CPU 执行不依赖 GPU。GPU 命令需要对应提供方和驱动。
+
+~~~sh
+work=$(mktemp -d)
+jxz qisa build examples/vqpu/two_spin.aeth "$work/two.aqi" 0.1 0.3
+jxz qisa dump "$work/two.aqi"
+jxz qisa observe cpu "$work/two.aqi" examples/vqpu/two_spin.json
+jxz qisa observe metal "$work/two.aqi" examples/vqpu/two_spin.json
+jxz qisa observe --budget-mib 96 vulkan "$work/two.aqi" examples/vqpu/two_spin.json
+~~~
+
+[双自旋电路](../examples/vqpu/two_spin.aeth) 在纠缠和旋转后通过 `suspend()` 标记观测点。[任务文件](../examples/vqpu/two_spin.json) 指定 5 个 Pauli 乘积、2 个活动参数和 4 组取值。第一行制备零态，依次得到 `[0,0,0,1,1]`，加权能量为 `-0.25`。命令返回一个 JSON 文档，按输入行顺序输出 `results`，每行的 `terms` 未乘权重，`energy` 为加权和，`gradient` 为该和对各活动参数的导数。
+
+| 任务字段 | 约定 |
+| --- | --- |
+| `terms` | 必填非空数组。每项的 `pauli` 由 I、X、Y、Z 组成，最右字符表示 0 号线，长度必须与电路线数一致。`weight` 为有限实数，默认 1。 |
+| `slots` | 顺序指定互异的常量表下标。参数在前，旋转字面量也可占槽。省略时选择整个表。未选槽固定为映像原值。 |
+| `bindings` | 每行按 `slots` 顺序提供弧度值。省略时按映像原值执行一次。 |
+| `gradient` | 默认 false。为 true 时须至少选择一槽。共享参数每次出现均贡献梯度，负角度按链式法则取符号。 |
+
+命令在执行前检查全部输入。只计算首个暂停之前、所有线均已初始化的幺正前缀。该前缀若含测量、分支、重置或等待会报错。映像和暂停后的逻辑保持原样。任务最多 4096 行、65,536 项，并受 [JSON 输入及输出规模](LANGUAGE.md#44-json-文件管道与所有权030) 约束。GPU 和紧凑表示每条命令最多运行 65,536 次电路，梯度每个活动旋转位置额外运行两次。错误诊断写到标准错误，计算失败时不输出部分行。
+
+| 执行器 | 数值与资源行为 |
+| --- | --- |
+| `cpu` | 稠密复数 FP64。期望值需一份状态，整组梯度通过伴随法共用两份状态，另需每槽 8 字节。22 位单状态 64 MiB，求两个导数至少需 128 MiB 加 16 字节，命令可用 `--budget-mib 129`。 |
+| `metal`、`vulkan` | 复数 FP32 常驻设备。重放时复用门拓扑，更新变化的矩阵。按块计算配对振幅并归约，仅回读各项及状态信息。梯度复用电路和观测计划。 |
+| `blocks`、`sparse`、`mps`、`density`、`tableau` | 在对应表示内直接计算。MPS 双线门需要相邻线和不超过 32 的保守键维上界，超限报错。密度矩阵上限 8 线。稳定子路径不接受旋转门。 |
+
+预算默认为 64 MiB，约束状态池或设备队列。进程、驱动、JSON 和文件缓冲另占内存。报告中 `runs` 是电路运行次数，`matrix_updates` 为重放时更新的矩阵数，`submits` 和 `passes` 分别计主机提交和设备派发。`uploaded`、`downloaded` 是运行时计数的传输字节，`peak_bytes` 是池或队列计费峰值，`retained` 是任务结束后超出初始占用的计费字节。
+
+源码构建可在任务文件之后显式传入 `PROVIDER VQPU.adk PAULI.adk`，用 `jxz device runtime/device/pauli.aeth --target metal -o "$work/pauli.adk"` 生成 Metal 的观测内核。已安装的命令从可执行文件所在的包中查找默认提供方和内核。指定设备不可用时返回错误。
+
+库调用见 [FP64 观测和梯度](../tests/regressions/quantum/observables.aeth)、[多种状态表示](../tests/regressions/vqpu/products.aeth) 和 [设备重放](../tests/regressions/compute/observe.aeth)。`quantum_observe` 可借用调用方的输出区。`vqd_observer_new` 所用会话须活到观察器释放完毕。提交中的命令须先结束，再释放观察器和设备会话。
+
 ## 跨进程恢复
 
 `vq_checkpoint` 用于进程内回滚。单独的 `vq_snapshot` 模块让可信监督进程在 `suspend()` 处保存精确联合态。调用方保管原始 QISA 和私有快照，并在恢复时按所有者单调分配新 epoch。旧句柄不能使用，恢复不退还已消耗的指令额度。磁盘格式 AQS1 只接收不含 WAIT、没有外部副作用且没有未决检查点的 CPU blocks 任务。设备会话、第三方句柄及任意设备内存不进入文件。
@@ -116,6 +152,18 @@ GPU 命令在掩码后加提供方、同目标的 vQPU 和归约工件、并行�
 批大小可填 1 到 4096 的整数或 auto。整数指定并发上限，按这一次实验的总 shots 截断。超出预算时报错。auto 调用 vqd_sample_auto，按队列余量、字索引、单缓冲限制、直方图和控制行的成本选择只保留活跃态的批大小。对已报告的显存堆和余量至多取一半，另外预留 128 KiB 对齐及元数据空间。默认队列预算为 64 MiB。设备没有报告的物理内存不能靠队列上限推断。parallel 为所选容量，末批可更小。采样种子跟随实验编号，批大小不改变随机流。任何设备或分配错误均直接返回。
 
 支持 QRG2 的设备可在没有 WAIT、回边、可绕过的暂停点且总长不超过 256 条的完整采样中自动恢复 YIELD。每次暂停仍结束当前派发。没有读回分支或暂停原因。交互接口保留每次暂停。QRG1 工件和旧调用方可继续按原时序执行。设备模式 6 和 7 分别对应 Metal 与 Vulkan。一般调度以程序长度除以 256 向上取整再加 YIELD 数为两次外部消息间的固定派发轮数，上限 256。无环程序有静态上界，遇到内部循环超过此上界报告 VQ_FUEL。复杂的交互程序使用 vqd_run、vqd_ticket 和 vqd_reply，自行推进预算。编译与执行的自动验证见 tests/quantum_sample.py。
+
+### 从采样结果到 Script
+
+~~~sh
+work=$(mktemp -d)
+jxz qisa build examples/vqpu/bell_service.aeth "$work/bell.aqi"
+aethc build examples/vqpu/shot_parity.ath -O2 -o "$work/parity"
+jxz qisa sample --json blocks "$work/bell.aqi" 4096 731 6 7 1 | "$work/parity"
+jxz qisa sample --json metal "$work/bell.aqi" 4096 731 6 --batch auto 7 1 | "$work/parity"
+~~~
+
+两次应输出 1。JSON 的 `counts` 按选中的经典位压紧索引，从低位到高位排列，零计数也保留。脚本拒绝非法掩码、缺失槽、负数和总和错误，再以偶数个 1 的计数减去奇数个 1 的计数，最后除以总实验次数。GPU 包可直接按目标名运行，`--batch` 可选。旧版显式库与工件路径仍有效。
 
 ## 批量稳定子与奇偶观测
 

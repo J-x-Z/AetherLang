@@ -1,6 +1,6 @@
 # JXZ local project driver
 
-Local development version: `0.3.0-dev.3` (project-aware LSP and exact-version registry).
+JXZ 0.3.0 supports project-aware LSP, exact-version registry locks and QISA tools.
 
 JXZ's active implementation is `src/main.aeth` and its imported Aether modules.
 Build it with the upgraded Rust compiler (historical checked-in `.c` files are
@@ -23,6 +23,17 @@ compiler's default backend (LLVM in a build with LLVM enabled). `AETHER_BACKEND`
 can select `llvm` or `c` explicitly. `AETHC` selects the compiler executable and
 `CC` selects its linker/C compiler; neither accepts shell text or flag strings.
 Compiler diagnostics and nonzero exit codes are preserved. `run` returns the program's exit status (or 128 + terminating signal).
+
+### Quantum programs
+
+With the 0.3.0 package directory on `PATH`, `jxz qisa build` and `dump` use
+`qisac`. The `run`, `sample` and `observe` subcommands use `vqrun`, `vqsample`
+and `vqobserve`. Override these executables with `AETHER_QISAC`,
+`AETHER_VQRUN`, `AETHER_VQSAMPLE` and `AETHER_VQOBSERVE`. Use
+`jxz qisa observe --help` or `jxz qisa sample --help` for arguments.
+The [worked examples](../docs/VQPU.md) cover state budgets, observation
+before measurement, JSON counts and device requirements. When building from
+source, install the tools together using `sh scripts/build_qisa.sh "$OUT/bin"`.
 
 ### Hosted cross builds
 

@@ -4,6 +4,35 @@
 
 原先可在 CPU 上求完整状态、通过固定计算算子执行 GPU 门、调用 CUDA-Q 0.16 和导出 Quake。基线重跑通过 20 项量子、16 项计算、9 项应用检查及 QEMU 定时器。升级后，`.aeth` 可以直接表示有暂停、测量、条件门和消息的程序。QISA 服务及 GPU 内核由 AetherLang 实现，宿主保留驱动、授权、设备提交和故障恢复。工具、库和测试入口都在本仓库。Aether 与 AetherOS 的仓库没有改动。
 
+## 0.3.0 日用升级
+
+本节从 `7de3b7c` 继续。下文的跨设备验收、CUDA-Q、压力极限和系统内核记录均保留原修订号。新版使用同一块 M4 分别运行 Metal 和 MoltenVK。新观测内核的实测范围单独列出。
+
+- 从只读取单线统计扩展到 [多项观测、梯度和批量绑定](VQPU.md#03-参数扫描与可观测量)。任务分离电路、观测量与参数行，借鉴 [Qiskit Estimator 的输入组织方式](https://quantum.cloud.ibm.com/docs/en/qiskit/primitive-input-output)。接口采用固定列数的二维表，列顺序由 `slots` 决定。
+- 借鉴 [Julia 的输出预分配](https://docs.julialang.org/en/v1.13/manual/performance-tips/)，调用方可提供结果区。GPU 复用电路、观察器和归约缓冲区。按内容比较设备计划，权重变更只需重算主机上的加权和。按共轭关系配对振幅，减少重复读。对任意 X、Y、Z 组合验证复相位和线序。
+- 原生库 [quantum_pauli](../stdlib/quantum_pauli.aeth) 和 [quantum_transform](../stdlib/quantum_transform.aeth) 在 CPU FP64 上直接求期望和伴随梯度。设备和紧凑态共享参数位移规则。用额外旋转组合保留大角度（例如 1e30）上的小位移。无噪声稳定子、稀疏表示、独立态块、密度矩阵和 MPS 可直接求乘积期望。31 位 GHZ 在 MPS 的状态池峰值为 4608 字节，此数字只适用于该低键维电路。
+- 修复借用稠密态的形状检查、释放时仍有挂起命令、求导额外占用快照空间及导入覆盖本地 C 函数声明。验证含分配失败、取消、恢复、代际失效和预算不足的路径。非法任务、设备故障和文件错误分别诊断。
+- [Script 和 JSON](LANGUAGE.md#15-数值与脚本互操作030) 补齐了带符号边界、泛型导入、读写文件描述符和数值往返。参考 [Python 的非有限数处理选项](https://docs.python.org/3/library/json.html)，任务交换固定使用有限数，重复键报错。采样报告能直接交给 `.ath` 脚本继续分析。
+
+### 复验安装包
+
+下列命令只从安装包读取编译器、标准库、设备提供方和 GPU 内核。测试程序来自同一修订的源码。执行前设置 `BIN` 指向安装目录下的 `bin`，设 `OUT` 为可写目录。Metal 和 Vulkan 依次运行，对应包须包含该目标。
+
+~~~sh
+for d in metal vulkan; do
+  sh scripts/test.sh quantum-observe --compiler "$BIN/aethc-native" --bin-dir "$BIN" \
+    --work-dir "$OUT/observe-$d" --device "$d" --wide --backends llvm c
+  python3 -B tests/quantum_sample.py --compiler "$BIN/aethc-native" --bin-dir "$BIN" \
+    --work-dir "$OUT/sample-$d" --device "$d" --backends llvm
+  sh scripts/test.sh quantum-scale --bin-dir "$BIN" --device "$d" \
+    --work-dir "$OUT/scale-$d" --backends llvm c
+done
+~~~
+
+## 0.2.1 开发版与跨设备基线
+
+以下结果用于区分已上机验证的旧路径和 0.3.0 新增的执行路径。迁移到其他设备后需用新版安装包重新验证。
+
 ## 验收与责任边界
 
 | 项 | 本轮判定 | 证据和限制 |
@@ -51,7 +80,7 @@
 现阶段适合范围明确、可在目标平台回归的原生工具、数据处理、数值与设备计算。CachyOS 另通过 JXZ 42 项、终端统计 96 条命令、异步 284 项和 LSP 29 个场景。它们能证明具体工作流可用，单凭这些数字无法推出通用语言的完成百分比。建议按以下顺序补齐。
 
 1. **日常编程与调试。** 两套编译器都拒绝异步函数内的 `number(x)?` 和 `return twice(await delayed(4))`。目前需要手写匹配和局部变量，[协作式帧](BOOTSTRAP.md#cooperative-async-in-both-source-forms)也没有通用 I/O 执行器。先打通错误传播、嵌套挂起与取消时的析构，再接入真实 I/O。对两种后端默认 `-O0` 样本运行 `llvm-dwarfdump --debug-line` 均无源码行表，需让调试器能按原始文件断点、单步和回溯。
-2. **标准库与包生态。** 文件、进程、CSV、张量、统计已有可运行入口。通用 JSON、网络、HTTP/TLS 缺少统一的用户库接口。[JXZ](../jxz/README.md) 有精确版本和校验锁，同名包全图只能选择一个版本。先用一个跨平台长期运行的客户端检验超时、取消、资源上限、三方库绑定和锁文件升级。
+2. **标准库与包生态。** 文件、进程、CSV、张量、统计已有可运行入口。0.3.0 已补齐通用 JSON。网络、HTTP/TLS 还缺少统一的用户库接口。[JXZ](../jxz/README.md) 有精确版本和校验锁，同名包全图只能选择一个版本。先用一个跨平台长期运行的客户端检验超时、取消、资源上限、三方库绑定和锁文件升级。
 3. **按应用选深度。** 数值栈仍需更广的数据表、求解器、可视化和交互分析生态。系统路线已有 QEMU、ABI 和驱动服务接口，独立硬件驱动、DMA 隔离与复位仍待实现。GPU 自主执行限于受检程序和有界批次。
 
 ## 谁做决策，状态何时有效
@@ -307,7 +336,7 @@ sh scripts/test.sh quantum --compiler "$SEED" --work-dir "$OUT/vk" \
 
 ### 本轮工件与记录
 
-所有下列路径相对 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/vqpu-20261215`。版本仍为 0.2.1。日用工具链与安装指针未改。回退只需去掉临时加入的 PATH 目录或退出测试 shell。可在记录根目录执行 `shasum -a 256 -c evidence.sha256` 和 `shasum -a 256 -c native-acceptance/acceptance.sha256` 核对首轮和跨设备记录。设备只保留测试期间的临时副本，以下工件留在外置卷。
+所有下列路径相对 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/vqpu-20261215`。该次基线仍为 0.2.1，记录截止时未切换日用安装。回退只需去掉临时加入的 PATH 目录或退出测试 shell。可在记录根目录执行 `shasum -a 256 -c evidence.sha256` 和 `shasum -a 256 -c native-acceptance/acceptance.sha256` 核对首轮和跨设备记录。设备只保留测试期间的临时副本，以下工件留在外置卷。
 
 | 记录 | 内容 |
 | --- | --- |

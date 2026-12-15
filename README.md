@@ -5,10 +5,10 @@ Use `.ath` for indentation-based Script and `.aeth` for explicit Core. Core
 provides control over memory layout, ownership and C interfaces. JXZ builds
 multi-package projects, runs programs and discovers tests.
 
-AetherLang 0.2.1 adds synchronous `?` for `Option`, owned fallible
-resources, tensor broadcasting with gradient reduction and target-specific
-JXZ builds. Build from source for these changes. The published 0.2.0 archives
-predate them. [Upgrade notes and measurements](docs/UPGRADE.md)
+The 0.3.0 source tree adds [quantum parameter scans](docs/VQPU.md#03-参数扫描与可观测量),
+energy gradients, GPU readout and bounded JSON input for Script and Core.
+The published 0.2.0 archives predate these changes. Build from source or use a
+verified 0.3.0 package. [Upgrade notes and measurements](docs/UPGRADE.md)
 
 ## Install a release
 
@@ -127,6 +127,26 @@ The [fixed-step loop](examples/upgrade/fixed_step.aeth) and
 [host frame API](examples/upgrade/viewport_frame.h) separate simulation time,
 input mapping and redraw regions. The host supplies clocks, rendering and
 presentation. [Memory and event lifetimes](docs/LANGUAGE.md#43-帧存储和事件路由)
+
+## From a circuit to a measurement
+
+With a 0.3.0 package on `PATH`, run these commands from the repository root
+or the installed package directory. The CPU example works without a GPU SDK.
+
+```sh
+work=$(mktemp -d)
+jxz qisa build examples/vqpu/two_spin.aeth "$work/two.aqi" 0.1 0.3
+jxz qisa observe cpu "$work/two.aqi" examples/vqpu/two_spin.json
+jxz qisa build examples/vqpu/bell_service.aeth "$work/bell.aqi"
+aethc build examples/vqpu/shot_parity.ath -O2 -o "$work/parity"
+jxz qisa sample --json blocks "$work/bell.aqi" 4096 731 6 7 1 | "$work/parity"
+```
+
+The scan returns one weighted energy, five term values and two derivatives per
+row. The final command estimates parity from a histogram and prints `1`.
+Use `metal` or `vulkan` in place of `cpu` and `blocks` with a matching provider
+and device kernels. An unavailable device returns an error. See the
+[execution contract](docs/VQPU.md) for budgets and explicit library paths.
 
 ## Systems, quantum simulation and project tools
 

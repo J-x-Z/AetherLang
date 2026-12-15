@@ -83,6 +83,14 @@
 
 ---
 
+### 1.5 数值与脚本互操作（0.3.0）
+
+Core 和 Script 共用十进制、十六进制和科学计数法规则。分隔符 `_` 只能在同组数字之间，例如 `0xAB_CD`、`1_2.5e-0_1`。小数点后需有数字，旧脚本的 `1.` 请写成 `1.0`。范围 `1..4` 和元组投影 `t.0.1` 各自分词。语法错误、非法后缀和非有限浮点字面量会产生诊断。
+
+Script 的 `int(x)` 和 `float(x)` 接受一个整数或浮点数，分别使用 Core 的 `as i64` 和 `as f64`，参数只求值一次。整数截取低位，有限浮点数转整数向零截断并在越界时饱和。布尔值、字符串和记录不能隐式作为数值。用户定义或导入的同名函数优先。标量 `print` 保留整数的有符号性，布尔输出 0 或 1，浮点用 `%g` 便于阅读。保存精确结果时使用 JSON 数值写出接口。
+
+脚本可从 Core 显式导入泛型函数、记录及枚举。按实参推导类型，对冲突或未确定的类型参数报错。声明中只用于内部存储的字段类型无需一并导入。示例见 [JSON 读取](../tests/regressions/script/json_input.ath)、[泛型导入](../tests/regressions/script/import_types.ath) 和 [数值转换](../tests/regressions/script/scalars.ath)。
+
 ## 2. 语法规范 (AI-Native)
 
 ### 2.1 程序结构
@@ -250,6 +258,18 @@ fn next(value: Option<i32>) -> Option<i64> {
 - `owned_arena_new(bytes)?` 创建固定容量的 `own FrameArena`，退出作用域自动释放。用 `let items: Result<*Event, i32> = owned_arena_array(&mut arena, n);` 取得对齐的未初始化空间。只存放无需析构的普通数据，写入后才能读取。`owned_arena_reset` 使所有旧指针失效，编译器无法检查裸指针跨帧使用。不要单独释放其中的地址。
 - `slot_pool_new(namespace, capacity)?` 创建 `own SlotPool`。由调用方为仍可能收到旧事件的池选择不重复的非零命名空间。保存 `slot_acquire` 返回的 `SlotKey`，派发时用 `slot_index(&pool, key)?` 重新查验。释放后旧键永久失效，代号用尽的槽停止复用。池只管理身份，数据及线程同步由宿主管理。
 - [面板回放](../examples/upgrade/panel_events.aeth) 通过 [spatial](../stdlib/spatial.aeth) 把射线变换到面板局部空间，再用 viewport 换算为像素。点受平移影响，方向不受影响。`Rigid3` 使用右手系、弧度和 f64，只表示旋转和平移。缩放、剪切需要其他变换。
+
+### 4.4 JSON 文件、管道与所有权（0.3.0）
+
+[json](../stdlib/json.aeth) 接受一个完整的 [RFC 8259](https://www.rfc-editor.org/info/rfc8259/) UTF-8 文档。要求解码后的键唯一，拒绝无配对的代理码、非法 UTF-8、尾随内容、NaN 和无穷大。单文档上限为 8 MiB、131,072 个值、64 层容器，每个对象最多 4096 个键。数组按输入顺序保存。缺少字段是 `JSON_MISSING`，文档中的空值是 `JSON_NULL`。
+
+- 内存输入可用 `json_decode_bytes(data,n)`，仅当输入保证由零结尾时用 `json_decode(text)`。若需直接传播错误，用 `json_parse_at(data,n,&mut offset as *u64)` 返回的 `Result`。
+- [json_io](../stdlib/json_io.aeth) 的 `json_read_fd(fd)` 从当前位置读至 EOF，借用描述符。`json_read_file(path)` 自行打开并关闭。检查 `JsonInput.code`，非零表示失败。`JSON_IO` 的具体错误见 `io_code`，语法错误可读从零开始的字节偏移 `offset`。
+- 成功后文档拥有节点和字符串。用 `json_get`、`json_at`、`json_text` 或 `json_field` 借用文档内容，带内嵌零字节的键和值使用长度明确的 `Bytes`。对大数组顺着 `first` 和 `next` 遍历。最后对文档调用一次 `json_free`，随后所有借用失效。
+- 数字保留原始十进制文本。`json_i64`、`json_u64` 对整数直接检查范围。`json_f64` 拒绝非有限结果和非零值下溢为零。`json_compact` 返回独立的字节向量，调用方用 `vec_free` 释放。
+- `json_emit_fd(fd,node)` 和 `json_emit_f64_fd(fd,x)` 借用描述符，先编码完整的值，再写出一行。检查返回的 `JsonOutput.code` 和 `io_code`。浮点数可按二进制双精度往返。若发生底层 I/O 错误，已写出的字节无法收回。
+
+[采样脚本](../examples/vqpu/shot_parity.ath) 从标准输入读一份报告，校验计数总和和位掩码，输出奇偶期望。每次读取都等待 EOF，持续连接需由上层先划分消息边界。
 
 ## C ABI 声明与定义（2026-11-15实现）
 
