@@ -1,7 +1,7 @@
 // Aether QISA reference controller. One host supervisor serializes access
 // to each task. A quantum instruction commits as a unit before preemption.
 use result::Result;
-use quantum::{QuantumPool,quantum_dense_pool,quantum_pool_close,Q_INVALID,Q_ALLOC,Q_LIMIT};
+use quantum::{QuantumPool,quantum_dense_pool,quantum_pool_close,Q_INVALID,Q_ALLOC,Q_LIMIT,Q_STORAGE_MAX};
 use qisa::*;
 use qregister::*;
 use quantum::{Q_H,Q_RX,Q_RY,Q_RZ,Q_CX,Q_SWAP,Q_UNSUPPORTED};
@@ -86,6 +86,7 @@ pub const VQ_EXPLICIT:u32=0;
 pub const VQ_CLIFFORD:u32=1;
 pub const VQ_LOW_SUPPORT:u32=2;
 pub const VQ_GENERAL:u32=3;
+pub const VQ_LOCAL_CHAIN:u32=4;
 // Plan once over every instruction, including both sides of branches.
 // Only H/Rx/Ry can double support. Backedges use the full support bound.
 // Never migrate a trajectory by replaying its measurements.
@@ -105,7 +106,7 @@ pub fn vq_chain(image:*QImage,owner:u64,seed:u32,budget:u64,steps:u32,
 // Sum both sides of forward branches. Backedges may repeat the crossings.
 // If the full bound exceeds the budget, exact factorization still refuses
 // any actual rank overflow before committing the new pair of sites.
-fn vq_bond_limit(n:u32,cuts:*u32,backward:bool,budget:u64)->u32 {
+fn vq_bond_bits(n:u32,cuts:*u32,backward:bool)->u32 {
     let mut log:u32=0;let mut left:u32=1;
     while left<n {
         let right:u32=n-left;
@@ -114,9 +115,30 @@ fn vq_bond_limit(n:u32,cuts:*u32,backward:bool,budget:u64)->u32 {
         if bits>log {log=bits;}
         left+=1;
     }
+    return log;
+}
+fn vq_bond_limit(n:u32,log:u32,budget:u64)->u32 {
     let mut cap:u32=if log>=5 {32} else {qmask(log)};
     while cap>1 && qm_bytes(n,cap)>budget {cap-=1;}
     return cap;
+}
+
+// Connectivity over all control-flow paths is an upper bound. Components
+// are disjoint. The largest component also pays for the simultaneous
+// inputs of one merge (or the two outputs of a projection).
+fn vq_component_peak(n:u32,groups:*u32)->u64 {
+    let mut sum:u64=0;let mut extra:u64=0;let mut i:u32=0;
+    while i<n {
+        let mut mask:u32=groups[i];
+        if (mask&(qmask(i)-1))==0 {
+            let mut bytes:u64=16;
+            while mask!=0 {bytes=bytes*2;mask=mask&(mask-1);}
+            sum+=bytes;
+            if bytes>32 && extra<bytes/2+32 {extra=bytes/2+32;}
+        }
+        i+=1;
+    }
+    return sum+extra;
 }
 
 fn vq_plan(image:*QImage,owner:u64,seed:u32,budget:u64,steps:u32,
@@ -127,14 +149,30 @@ fn vq_plan(image:*QImage,owner:u64,seed:u32,budget:u64,steps:u32,
     let mut clifford:bool=true;
     let mut growth:u32=0;
     let mut backward:bool=false;
+    let mut local_pairs:bool=true;
     let mut cuts:[u32;31]=[0;31];
+    let mut groups:[u32;31]=[0;31];
     let mut i:u32=0;
+    while i<n {groups[i]=qmask(i);i+=1;}
+    i=0;
     while i<t.image.header.count {
         let w:QWord=t.image.code[i];
-        if mode==VQ_MPS && w.op>=(Q_CX as u32) && w.op<=(Q_SWAP as u32) {
-            if w.a+1!=w.b && w.b+1!=w.a {vq_destroy(t);return Result::Err(Q_UNSUPPORTED);}
-            let cut:u32=if w.a<w.b {w.a} else {w.b};
-            if w.op==(Q_SWAP as u32) {cuts[cut]+=2;} else {cuts[cut]+=1;}
+        if w.op>=(Q_CX as u32) && w.op<=(Q_SWAP as u32) {
+            if w.a+1!=w.b && w.b+1!=w.a {
+                local_pairs=false;
+                if mode==VQ_MPS {vq_destroy(t);return Result::Err(Q_UNSUPPORTED);}
+            } else {
+                let cut:u32=if w.a<w.b {w.a} else {w.b};
+                if w.op==(Q_SWAP as u32) {cuts[cut]+=2;} else {cuts[cut]+=1;}
+            }
+            if mode==VQ_AUTO && groups[w.a]!=groups[w.b] {
+                let both:u32=groups[w.a]|groups[w.b];
+                let mut j:u32=0;
+                while j<n {
+                    if (both&qmask(j))!=0 {groups[j]=both;}
+                    j+=1;
+                }
+            }
         }
         if w.op>=(Q_RX as u32) && w.op<=(Q_RZ as u32) {clifford=false;}
         if w.op==(Q_H as u32) || w.op==(Q_RX as u32) || w.op==(Q_RY as u32) {growth+=1;}
@@ -143,13 +181,25 @@ fn vq_plan(image:*QImage,owner:u64,seed:u32,budget:u64,steps:u32,
     }
     if growth>n || (growth!=0 && backward) {growth=n;}
     let capacity:u32=qmask(growth);
+    let bits:u32=vq_bond_bits(n,&cuts[0] as *u32,backward);
     let mut selected:u32=mode;
     if mode==VQ_AUTO {
-        if n>=5 && clifford && qt_bytes(n)<=budget {
+        let mut bound:u64=vq_component_peak(n,&groups[0] as *u32);
+        selected=VQ_BLOCKS;t.reason=VQ_GENERAL;
+        let sparse:u64=qs_bytes(capacity);
+        if n>0 && clifford && qt_bytes(n)<=budget && qt_bytes(n)<bound && (n>=5 || bound>budget) {
             selected=VQ_TABLEAU;t.reason=VQ_CLIFFORD;
-        } else if n>=growth+3 && qs_bytes(capacity)<=budget {
-            selected=VQ_SPARSE;t.reason=VQ_LOW_SUPPORT;
-        } else {selected=VQ_BLOCKS;t.reason=VQ_GENERAL;}
+        } else {
+            if sparse<=Q_STORAGE_MAX && sparse<=budget && sparse<bound && (n>=growth+3 || bound>budget) {
+                selected=VQ_SPARSE;t.reason=VQ_LOW_SUPPORT;bound=sparse;
+            }
+            if n>0 && local_pairs && bits<=5 {
+                let chain:u64=qm_bytes(n,qmask(bits));
+                if chain<=budget && chain<bound {
+                    selected=VQ_MPS;t.reason=VQ_LOCAL_CHAIN;
+                }
+            }
+        }
     }
     let bank:*QBank=t.frame.bank;
     if selected==VQ_TABLEAU {
@@ -162,7 +212,7 @@ fn vq_plan(image:*QImage,owner:u64,seed:u32,budget:u64,steps:u32,
             Result::Ok(v)=>v,Result::Err(e)=>{vq_destroy(t);return Result::Err(e);},
         };
     } else if selected==VQ_MPS {
-        let cap:u32=if bond==0 {vq_bond_limit(n,&cuts[0] as *u32,backward,budget)} else {bond};
+        let cap:u32=if bond==0 {vq_bond_limit(n,bits,budget)} else {bond};
         bank.chain=match qm_new(t.account.pool,n,cap,approximate) {
             Result::Ok(v)=>v,Result::Err(e)=>{vq_destroy(t);return Result::Err(e);},
         };

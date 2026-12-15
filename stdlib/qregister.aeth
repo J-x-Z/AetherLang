@@ -186,10 +186,29 @@ pub fn qbank_apply(bank:*QBank, logical:QuantumGate)->i32 {
     let mut touched:u32=qmask(logical.target);
     if logical.kind>=Q_CX {
         if !qr_ready(bank,logical.control) { return QA_LIFETIME; }
+        touched=touched | qmask(logical.control);
+        // A SWAP relabels tensor axes. Generations belong to the public
+        // slots, not to the physical axes. Even two large blocks can swap
+        // without first asking for their tensor product.
+        if logical.kind==Q_SWAP {
+            let old:QWire=bank.slots[logical.target];
+            bank.slots[logical.target].block=bank.slots[logical.control].block;
+            bank.slots[logical.target].axis=bank.slots[logical.control].axis;
+            bank.slots[logical.control].block=old.block;
+            bank.slots[logical.control].axis=old.axis;
+            bank.zero=bank.zero ^ (bank.zero & touched);
+            return 0;
+        }
+        // A verified zero control makes CX/CZ an identity. CZ is symmetric.
+        // Still consume the static zero proofs just as the verifier does.
+        if (bank.zero&qmask(logical.control))!=0 ||
+           (logical.kind==Q_CZ && (bank.zero&qmask(logical.target))!=0) {
+            bank.zero=bank.zero ^ (bank.zero & touched);
+            return 0;
+        }
         let status:i32=qr_merge(bank,bank.slots[logical.target].block,bank.slots[logical.control].block);
         if status!=0 { return status; }
         physical.control=bank.slots[logical.control].axis;
-        touched=touched | qmask(logical.control);
     }
     physical.target=bank.slots[logical.target].axis;
     let applied:i32=quantum_apply(bank.slots[logical.target].block.state,physical);

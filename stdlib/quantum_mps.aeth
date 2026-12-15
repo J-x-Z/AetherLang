@@ -38,6 +38,40 @@ pub fn qm_new(p:*QuantumPool,n:u32,cap:u32,approximate:bool)->Result<*QMps,i32> 
 pub fn qm_free(s:*QMps) {
     if s!=0 as *QMps {quantum_storage_free(s.storage);free(s as *void);}
 }
+// Zero requests the tightest live capacity. The bond dimensions already
+// include exact zero tests from the factorization. Never discard a column
+// here, even when the chain permits approximate gates.
+pub fn qm_resize(s:*QMps,requested:u32)->i32 {
+    if s==0 as *QMps {return Q_INVALID;}
+    let mut live:u32=1;let mut i:u32=0;
+    while i<=s.n {
+        if s.bonds[i]==0 || s.bonds[i]>s.cap {return Q_INVALID;}
+        if s.bonds[i]>live {live=s.bonds[i];}
+        i+=1;
+    }
+    let cap:u32=if requested==0 {live} else {requested};
+    if cap<live || cap>32 {return Q_LIMIT;}
+    if cap==s.cap {return 0;}
+    let next:*QMps=match qm_new(s.storage.pool,s.n,cap,s.approximate) {
+        Result::Ok(v)=>v,Result::Err(e)=>{return e;},
+    };
+    i=0;
+    while i<s.n {
+        let src:*Complex64=qm_site(s,i);let dst:*Complex64=qm_site(next,i);
+        let mut row:u32=0;
+        while row<2*s.bonds[i] {
+            memcpy((dst+((row*cap) as u64)) as *void,(src+((row*s.cap) as u64)) as *void,
+                   (16*s.bonds[i+1]) as usize);
+            row+=1;
+        }
+        i+=1;
+    }
+    let old:*QuantumStorage=s.storage;
+    s.storage=next.storage;s.cap=next.cap;s.stride=next.stride;
+    s.sites=next.sites;s.x=next.x;s.v=next.v;s.tmp=next.tmp;
+    next.storage=old;qm_free(next);
+    return 0;
+}
 pub fn qm_copy(s:*QMps)->Result<*QMps,i32> {
     if s==0 as *QMps {return Result::Err(Q_INVALID);}
     let d:*QMps=qm_new(s.storage.pool,s.n,s.cap,s.approximate)?;
@@ -216,6 +250,9 @@ fn qm_factor(s:*QMps,q:u32,rows:u32,cols:u32,flip:bool)->i32 {
         k+=1;
     }
     if active>s.cap && !s.approximate {return Q_LIMIT;}
+    // A nonzero column whose squared norm underflowed is not an exact
+    // zero. Refuse a truncation that would claim a zero error bound.
+    if active>s.cap && weights[order[active-1]]==0.0 {return Q_NUMERIC;}
     let dim:u32=if active>s.cap {s.cap} else {active};
     let mut kept:f64=0.0;let mut lost:f64=0.0;
     k=0;

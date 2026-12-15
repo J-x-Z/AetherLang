@@ -29,6 +29,7 @@ const Q_CLOSED:i32=4;
 pub const Q_NUMERIC:i32=19;
 pub const Q_UNSUPPORTED:i32=25;
 pub const Q_APPROXIMATE:i32=26;
+pub const Q_STORAGE_MAX:u64=1073741824;
 
 // Plain C layout is also the version-1 CUDA-Q bridge gate record.
 pub struct QuantumGate { kind:i32, target:u32, control:u32, angle:f64 }
@@ -132,7 +133,7 @@ pub fn quantum_storage(pool:*QuantumPool,qubits:u32,bytes:u64)->Result<*QuantumS
     if pool==0 as *QuantumPool || qubits==0 || bytes==0 {return Result::Err(Q_INVALID);}
     if pool.closed {return Result::Err(Q_CLOSED);}
     if qubits>pool.max_qubits || pool.live_states>=pool.max_live_states ||
-       bytes>pool.byte_limit-pool.used_bytes || bytes>1073741824 {return Result::Err(Q_LIMIT);}
+       bytes>pool.byte_limit-pool.used_bytes || bytes>Q_STORAGE_MAX {return Result::Err(Q_LIMIT);}
     let buf:*QuantumStorage=malloc(size_of(QuantumStorage) as u64) as *QuantumStorage;
     if buf==0 as *QuantumStorage {return Result::Err(Q_ALLOC);}
     buf.data=calloc(1,bytes);

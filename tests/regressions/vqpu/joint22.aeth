@@ -33,6 +33,12 @@ fn blocks(b:*QBank,limit:u64)->Result<i32,i32> {
        qbank_transferable(b,b.owner,half)!=0 || p.live_states!=2 || p.used_bytes!=65536 {
         return Result::Err(104);
     }
+    let peak:u64=p.peak_bytes;
+    if gate(b,Q_SWAP,0,21)!=0 || qbank_members(b,21)!=((half^1)|qmask(21)) ||
+       qbank_members(b,0)!=(((half<<11)^qmask(21))|1) || qbank_authorize(b,b.owner,key)!=0 ||
+       gate(b,Q_SWAP,21,0)!=0 || b.slots[0].block!=first || b.slots[21].block!=last ||
+       p.live_states!=2 || p.used_bytes!=65536 || p.peak_bytes!=peak {return Result::Err(149);}
+
     let zero:u32=b.zero;
     let status:i32=gate(b,Q_CZ,21,0);
     if limit<JOIN {

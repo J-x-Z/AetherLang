@@ -1,0 +1,48 @@
+use qisa::*;
+use vqpu::*;
+use qregister::*;
+use quantum::*;
+use result::Result;
+extern "C" {fn printf(fmt:*u8,...)->i32;fn fabs(x:f64)->f64;}
+
+fn plan(c:*Circuit,bytes:u64,mode:u32,peak:u64)->Result<i32,i32> {
+    let im:*QImage=qisa_circuit(c)?;
+    let t:*VQTask=vq_planned(im,11,173,bytes,1024,VQ_AUTO)?;
+    if t.representation!=mode || vq_run(t,512)!=VQ_YIELDED {return Result::Err(41);}
+    if mode==VQ_MPS && (t.reason!=VQ_LOCAL_CHAIN || t.frame.bank.chain.cap!=2 ||
+       t.frame.bank.chain.truncations!=0 || t.frame.bank.chain.approximate) {return Result::Err(42);}
+    if vq_run(t,512)!=VQ_COMPLETE || t.account.pool.peak_bytes!=peak {return Result::Err(43);}
+    vq_destroy(t);qisa_free(im);Result::Ok(0)
+}
+fn run()->Result<i32,i32> {
+    let independent:*Circuit=quantum_new(28)?;
+    let mut i:u32=0;
+    while i<25 {quantum_gate(independent,Q_RY,i,0,0.7);i+=1;}
+    plan(independent,896,VQ_BLOCKS,896)?;
+    plan(independent,2147483648,VQ_BLOCKS,896)?;
+    quantum_free(independent);
+    let crossing:*Circuit=quantum_new(4)?;
+    quantum_gate(crossing,Q_H,0,0,0.0);quantum_gate(crossing,Q_H,1,0,0.0);
+    quantum_gate(crossing,Q_CX,2,0,0.0);quantum_gate(crossing,Q_CX,3,2,0.0);
+    plan(crossing,192,VQ_SPARSE,192)?;
+    quantum_free(crossing);
+    let chain:*Circuit=quantum_new(22)?;
+    i=0;while i<22 {quantum_gate(chain,Q_RY,i,0,0.4);i+=1;}
+    i=1;while i<22 {quantum_gate(chain,Q_CX,i,i-1,0.0);i+=1;}
+    plan(chain,3456,VQ_MPS,3456)?;
+    quantum_free(chain);
+    let c:*Circuit=quantum_new(3)?;
+    quantum_gate(c,Q_X,0,0,0.0);
+    quantum_gate(c,Q_CX,0,2,0.0);
+    quantum_gate(c,Q_CZ,1,0,0.0);
+    quantum_gate(c,Q_SWAP,0,2,0.0);
+    let image:*QImage=qisa_circuit(c)?;
+    let t:*VQTask=vq_start(image,11,0,96,128)?;
+    if vq_run(t,128)!=VQ_YIELDED || t.account.pool.peak_bytes!=96 {return Result::Err(44);}
+    let z:f64=qbank_expect(t.frame.bank,2,0)?;
+    if fabs(z+1.0)>0.000000000001 || vq_run(t,128)!=VQ_COMPLETE || t.frame.bits!=4 {return Result::Err(45);}
+    vq_destroy(t);qisa_free(image);quantum_free(c);
+    printf("independent=896 sparse=192 exact-chain=3456 relabel=96\n");
+    Result::Ok(0)
+}
+fn main()->i32 {match run(){Result::Ok(x)=>x,Result::Err(e)=>e,}}
