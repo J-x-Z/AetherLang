@@ -1,0 +1,85 @@
+use result::Result;
+use quantum::*;
+use qregister::*;
+use qisa::*;
+use vqpu::*;
+use vq_snapshot::*;
+use sha256::{Sha256,sha256_new,sha256_update,sha256_digest};
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+fn hash(bytes:*u8,n:u64) {
+    let mut state:Sha256=sha256_new();
+    sha256_update(&mut state as *Sha256,bytes,n-32);
+    let digest:[u8;32]=sha256_digest(state);
+    let mut i:u64=0;
+    while i<32 {bytes[n-32+i]=digest[i];i+=1;}
+}
+fn reject(im:*QImage,b:*QuantumStorage,owner:u64,epoch:u64,budget:u64,fuel:u32)->i32 {
+    return match vqs_resume(im,owner,epoch,budget,fuel,b.data as *u8,b.bytes){
+        Result::Ok(t)=>{vq_destroy(t);0},Result::Err(e)=>e,
+    };
+}
+fn run()->Result<i32,i32> {
+    let c:*Circuit=quantum_new(3)?;
+    quantum_gate(c,Q_H,1,0,0.0);quantum_gate(c,Q_CX,2,1,0.0);quantum_gate(c,Q_X,0,0,0.0);
+    let im:*QImage=qisa_circuit(c)?;
+    quantum_free(c);
+    let caller:u64=4294967301;
+    let t:*VQTask=vq_start(im,caller,75,8192,128)?;
+    let draws:[u32;4]=[0,0,4294967295,0];
+    if vq_inject(t,&draws[0] as *u32,4)!=0 || vq_run(t,64)!=VQ_YIELDED {return Result::Err(51);}
+    let old:QHandle=qbank_handle(t.frame.bank,2)?;
+    let denied:i32=match vqs_save(t,5){
+        Result::Ok(v)=>{quantum_storage_free(v);0},Result::Err(e)=>e,
+    };
+    if denied!=VQ_OWNER {return Result::Err(52);}
+    let b:*QuantumStorage=vqs_save(t,caller)?;
+    if reject(im,b,5,2,8192,128)!=VQ_OWNER || reject(im,b,caller,1,8192,128)!=VQ_STALE ||
+       reject(im,b,caller,2,95,128)!=Q_LIMIT || reject(im,b,caller,2,8192,127)!=VQ_FUEL {
+        return Result::Err(53);
+    }
+    let resumed:*VQTask=vqs_resume(im,caller,2,8192,128,b.data as *u8,b.bytes)?;
+    if resumed.samples!=4 || resumed.frame.seed!=75 || resumed.spent!=t.spent ||
+       qbank_members(resumed.frame.bank,2)!=6 || qbank_members(resumed.frame.bank,0)!=1 ||
+       qbank_authorize(resumed.frame.bank,caller,old)!=VQ_STALE ||
+       vq_run(t,64)!=VQ_COMPLETE || vq_run(resumed,64)!=VQ_COMPLETE ||
+       t.frame.bits!=7 || resumed.frame.bits!=7 || resumed.frame.draws!=6 || resumed.spent!=t.spent {
+        return Result::Err(54);
+    }
+    let mut i:u32=0;
+    while i<t.frame.events {
+        let x:VQTrace=t.frame.history[i];let y:VQTrace=resumed.frame.history[i];
+        if x.pc!=y.pc || x.op!=y.op || x.next!=y.next || x.value!=y.value {return Result::Err(55);}
+        i+=1;
+    }
+    let almost:*VQTask=vqs_resume(im,caller,18446744073709551614,8192,128,b.data as *u8,b.bytes)?;
+    if vq_checkpoint(almost)!=0 || vq_restore(almost)!=0 ||
+       vq_checkpoint(almost)!=0 || vq_restore(almost)!=VQ_STALE ||
+       almost.frame.bank.epoch!=18446744073709551615 || almost.saved==0 as *VQFrame {
+        return Result::Err(61);
+    }
+    vq_destroy(almost);vq_destroy(resumed);vq_destroy(t);
+    // One outstanding serialized lease keeps its backing pool alive.
+    let raw:*u8=b.data as *u8;
+    let header:*u32=b.data as *u32;
+    let before:u32=header[330];
+    header[330]=25;
+    if reject(im,b,caller,2,8192,128)!=VQ_SNAPSHOT {return Result::Err(56);}
+    hash(raw,b.bytes);
+    if reject(im,b,caller,2,8192,128)!=VQ_SNAPSHOT {return Result::Err(57);}
+    header[330]=before;
+    let values:*f64=(raw+1600) as *f64;
+    values[0]=1.0;
+    hash(raw,b.bytes);
+    if reject(im,b,caller,2,8192,128)!=Q_NUMERIC {return Result::Err(58);}
+    quantum_storage_free(b);
+    let small:*VQTask=vq_start(im,1,0,256,128)?;
+    if vq_run(small,64)!=VQ_YIELDED {return Result::Err(59);}
+    let err:i32=match vqs_save(small,1){
+        Result::Ok(v)=>{quantum_storage_free(v);0},Result::Err(e)=>e,
+    };
+    if err!=Q_LIMIT || vq_run(small,64)!=VQ_COMPLETE {return Result::Err(60);}
+    vq_destroy(small);qisa_free(im);
+    printf("AQS1 owner, epoch, budget, fuel, integrity, layout, Born stream, joint axes and replay passed\n");
+    Result::Ok(0)
+}
+fn main()->i32 {return match run(){Result::Ok(v)=>v,Result::Err(e)=>{printf("failure %d\n",e);e},};}

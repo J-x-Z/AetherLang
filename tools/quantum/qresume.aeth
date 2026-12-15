@@ -1,0 +1,91 @@
+// Save only at a real simulator suspension. An optional comparison before
+// saving runs in a separate process and leaves the native task untouched.
+use result::Result;
+use quantum::*;
+use quantum_provider::*;
+use vqpu::*;
+use qisa::*;
+use qregister::*;
+use vq_snapshot::*;
+use binary_io::{read_path_bytes,write_path_bytes};
+use vec::{Vec,vec_free};
+use parse_int::parse_bounded_i64;
+extern "C" {
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn printf(fmt:*u8,...)->i32;
+}
+fn read_image(path:*u8)->Result<*QImage,i32> {
+    let mut bytes:Vec<u8>=read_path_bytes(path,2097184)?;
+    let mut bad:u32=0;
+    let im:Result<*QImage,i32>=qisa_load(bytes.data,bytes.len,&mut bad as *u32);
+    vec_free(&mut bytes as *Vec<u8>);return im;
+}
+fn sdk(image:*QImage,broker:*u8,plugin:*u8)->Result<i32,i32> {
+    let mut bad:u32=0;
+    let c:*Circuit=qisa_unitary_prefix(image,&mut bad as *u32)?;
+    let mut p:AqProvider=aq_provider(broker,plugin,0);
+    let mut r:AqReport=aq_report();
+    let result:Result<*QuantumState,i32>=aq_state(&mut p as *AqProvider,AQ_COMPARE,c,16,&mut r as *AqReport);
+    quantum_free(c);
+    let state:*QuantumState=result?;
+    quantum_state_free(state);
+    printf("compared=%d sdk=%s error=%.17g\n",r.compared as i32,&r.reply.info.sdk[0] as *u8,r.difference);
+    Result::Ok(0)
+}
+fn start(image:*QImage,argv:**u8)->Result<*VQTask,i32> {
+    if strcmp(argv[1],"save")==0 {
+        let mut turn:i64=0;
+        if !parse_bounded_i64(argv[4],65536,&mut turn as *i64) || turn<=0 {return Result::Err(Q_INVALID);}
+        let t:*VQTask=vq_start(image,77,731,67108864,65536)?;
+        while turn>0 {
+            if vq_run(t,65536)!=VQ_YIELDED {vq_destroy(t);return Result::Err(VQ_SNAPSHOT);}
+            turn-=1;
+        }
+        return Result::Ok(t);
+    }
+    let mut input:Vec<u8>=read_path_bytes(argv[3],VQS_MAX)?;
+    let t:Result<*VQTask,i32>=vqs_resume(image,77,2,67108864,65536,input.data,input.len);
+    vec_free(&mut input as *Vec<u8>);
+    return t;
+}
+fn exercise(t:*VQTask,argc:i32,argv:**u8)->Result<i32,i32> {
+    if argc==7 {sdk(t.image,argv[5],argv[6])?;}
+    if argc>=5 {
+        let data:*QuantumStorage=vqs_save(t,77)?;
+        let wrote:Result<(),i32>=write_path_bytes(argv[3],data.data as *u8,data.bytes);
+        quantum_storage_free(data);wrote?;
+    }
+    let f:*VQFrame=t.frame;
+    printf("boundary pc=%u bits=%u defined=%u seed=%u draws=%u live=%u epoch=%llu\n",
+           f.pc,f.bits,f.defined,f.seed,f.draws,f.bank.live,f.bank.epoch);
+    let mut done:i32=vq_run(t,65536);
+    while done==VQ_YIELDED {
+        let last:u32=t.image.header.qubits-1;
+        if (f.bank.ready&qmask(last))!=0 {
+            let z:f64=qbank_expect(f.bank,last,0)?;
+            let x:f64=qbank_expect(f.bank,last,1)?;
+            let y:f64=qbank_expect(f.bank,last,2)?;
+            printf("output pc=%u xyz=%.14g,%.14g,%.14g\n",f.pc,x,y,z);
+        }
+        done=vq_run(t,65536);
+    }
+    if done!=VQ_COMPLETE || f.bank.live!=0 {return Result::Err(VQ_SNAPSHOT);}
+    printf("done pc=%u bits=%u defined=%u draws=%u fuel=%u live=%llu\n",f.pc,f.bits,f.defined,f.draws,t.spent,t.account.pool.used_bytes);
+    Result::Ok(0)
+}
+fn run(argc:i32,argv:**u8)->Result<i32,i32> {
+    let image:*QImage=read_image(argv[2])?;
+    let opened:Result<*VQTask,i32>=start(image,argv);
+    qisa_free(image);
+    let task:*VQTask=opened?;
+    let rc:Result<i32,i32>=exercise(task,argc,argv);
+    vq_destroy(task);return rc;
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if !((argc==4 && strcmp(argv[1],"resume")==0) ||
+         ((argc==5 || argc==7) && strcmp(argv[1],"save")==0)) {
+        printf("qresume save image.aqi file.aqs suspension-index [broker plugin]\nqresume resume image.aqi file.aqs\n");
+        return 2;
+    }
+    return match run(argc,argv){Result::Ok(v)=>v,Result::Err(e)=>{printf("status=%d\n",e);e},};
+}

@@ -1,0 +1,185 @@
+// AQS1 is a supervisor-only simulator checkpoint for the exact block CPU
+// executor. No external event may occur anywhere in a disk-resumable image.
+// The integrity digest detects corruption, not an untrusted producer.
+// Keep the snapshot private. The supervisor issues a fresh epoch on resume.
+use quantum::*;
+use qregister::*;
+use vqpu::*;
+use qisa::*;
+use result::Result;
+use sha256::{Sha256,sha256_new,sha256_update,sha256_digest};
+extern "C" {
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+    fn memcmp(a:*void,b:*void,n:usize)->i32;
+}
+const VQS_MAGIC:u32=0x31535141;
+const VQS_PAYLOAD:u64=1600;
+pub const VQS_MAX:u64=268437088;
+
+fn vqs_hash(data:*u8,len:u64,dest:*u8,compare:bool)->bool {
+    let mut h:Sha256=sha256_new();
+    if !sha256_update(&mut h as *Sha256,data,len) {return false;}
+    let digest:[u8;32]=sha256_digest(h);
+    if compare {return memcmp(dest as *void,(&digest[0] as *u8) as *void,32)==0;}
+    memcpy(dest as *void,(&digest[0] as *u8) as *void,32);return true;
+}
+fn vqs_effect_free(image:*QImage)->bool {
+    let mut i:u32=0;
+    while i<image.header.count {if image.code[i].op==QA_WAIT {return false;}i+=1;}
+    return image.header.qubits!=0;
+}
+fn vqs_owner(b:*QBank,key:*QuantumLease)->u32 {
+    let mut i:u32=0;
+    while i<b.limit {
+        if b.slots[i].block==key && b.slots[i].axis==0 {return i;}
+        i+=1;
+    }
+    return 24;
+}
+pub fn vqs_save(t:*VQTask,caller:u64)->Result<*QuantumStorage,i32> {
+    if t==0 as *VQTask || t.version!=1 || t.frame.state!=VQ_YIELDED ||
+       t.representation!=VQ_BLOCKS || t.saved!=0 as *VQFrame || t.fence!=0 ||
+       !vqs_effect_free(t.image) || size_of(VQTrace)!=16 {return Result::Err(VQ_SNAPSHOT);}
+    let f:*VQFrame=t.frame;
+    let b:*QBank=f.bank;
+    if caller!=b.owner {return Result::Err(VQ_OWNER);}
+    let mut bytes:u64=VQS_PAYLOAD+32;
+    let mut i:u32=0;
+    let mut blocks:u32=0;
+    while i<b.limit {
+        let w:QWire=b.slots[i];
+        if w.block!=0 as *QuantumLease && w.axis==0 {bytes+=w.block.charged_bytes;blocks+=1;}
+        i+=1;
+    }
+    if bytes>VQS_MAX {return Result::Err(Q_LIMIT);}
+    let buf:*QuantumStorage=quantum_storage(t.account.pool,b.limit,bytes)?;
+    t.account.peak=t.account.pool.peak_bytes;
+    let raw:*u8=buf.data as *u8;
+    let h:*u32=buf.data as *u32;
+    h[0]=VQS_MAGIC;h[1]=1;h[2]=bytes as u32;h[3]=VQ_BLOCKS;
+    h[4]=caller as u32;h[5]=(caller>>32) as u32;
+    h[6]=b.epoch as u32;h[7]=(b.epoch>>32) as u32;
+    h[8]=t.image.size;h[9]=f.pc;h[10]=f.bits;h[11]=f.defined;
+    h[12]=f.seed;h[13]=f.draws;h[14]=f.steps;h[15]=f.events;
+    h[16]=b.live;h[17]=b.ready;h[18]=b.zero;
+    h[19]=t.limit;h[20]=t.spent;h[21]=t.samples;h[22]=b.limit;h[23]=blocks;h[24]=t.reason;
+    vqs_hash(t.image.header as *u8,t.image.size as u64,raw+128,false);
+    memcpy((raw+160) as *void,(&t.injected[0] as *u32) as *void,128);
+    memcpy((raw+288) as *void,(&f.history[0] as *VQTrace) as *void,1024);
+    let mut at:u64=VQS_PAYLOAD;
+    i=0;
+    while i<b.limit {
+        let slot:QWire=b.slots[i];
+        h[328+3*i]=slot.generation;
+        if slot.block!=0 as *QuantumLease {
+            h[329+3*i]=vqs_owner(b,slot.block)+1;
+            h[330+3*i]=slot.axis;
+            if slot.axis==0 {
+                memcpy((raw+at) as *void,slot.block.state.amplitudes as *void,slot.block.charged_bytes as usize);
+                at+=slot.block.charged_bytes;
+            }
+        }
+        i+=1;
+    }
+    vqs_hash(raw,at,raw+at,false);
+    Result::Ok(buf)
+}
+fn vqs_u64(h:*u32,i:u32)->u64 {return (h[i] as u64)|((h[i+1] as u64)<<32);}
+// Validate the complete logical-to-physical permutation before publishing
+// ownership of a single lease. Each block must have exactly one zero axis.
+fn vqs_blocks(t:*VQTask,h:*u32)->i32 {
+    let b:*QBank=t.frame.bank;
+    let n:u32=b.limit;
+    let mut widths:[u32;24]=[0;24];
+    let mut axes:[u32;24]=[0;24];
+    let mut i:u32=0;
+    while i<24 {
+        let gen:u32=h[328+3*i];let id:u32=h[329+3*i];let axis:u32=h[330+3*i];
+        if i>=n && gen!=0 {return VQ_SNAPSHOT;}
+        if (h[16]&qmask(i))!=0 && gen==0 {return VQ_SNAPSHOT;}
+        if (h[17]&qmask(i))==0 {
+            if id!=0 || axis!=0 {return VQ_SNAPSHOT;}
+        } else {
+            if id==0 || id>n || axis>=n || h[329+3*(id-1)]!=id || h[330+3*(id-1)]!=0 {
+                return VQ_SNAPSHOT;
+            }
+            if (axes[id-1]&qmask(axis))!=0 {return VQ_SNAPSHOT;}
+            axes[id-1]=axes[id-1]|qmask(axis);widths[id-1]+=1;
+        }
+        i+=1;
+    }
+    let mut blocks:u32=0;
+    let mut size:u64=VQS_PAYLOAD+32;
+    i=0;
+    while i<n {
+        if widths[i]>0 {
+            if axes[i]!=qmask(widths[i])-1 {return VQ_SNAPSHOT;}
+            size+=16*(qmask(widths[i]) as u64);blocks+=1;
+        }
+        i+=1;
+    }
+    if size!=(h[2] as u64) || blocks!=h[23] {return VQ_SNAPSHOT;}
+    let mut at:u64=VQS_PAYLOAD;i=0;
+    while i<n {
+        b.slots[i].generation=h[328+3*i];
+        if widths[i]>0 {
+            let l:*QuantumLease=match quantum_pool_state(b.account.pool,widths[i]) {
+                Result::Ok(v)=>v,Result::Err(e)=>{return e;},
+            };
+            b.slots[i].block=l;
+            memcpy(l.state.amplitudes as *void,((h as *u8)+at) as *void,l.charged_bytes as usize);
+            at+=l.charged_bytes;
+            let mut norm:f64=0.0;let mut j:u64=0;
+            while j<l.state.length {norm+=q_abs2(l.state.amplitudes[j]);j+=1;}
+            if !(norm>=0.999999 && norm<=1.000001) {return Q_NUMERIC;}
+        }
+        i+=1;
+    }
+    i=0;
+    while i<n {
+        let id:u32=h[329+3*i];
+        if id!=0 {
+            let lease:*QuantumLease=b.slots[id-1].block;
+            b.slots[i].block=lease;b.slots[i].axis=h[330+3*i];
+            if (h[18]&qmask(i))!=0 && (lease.state.qubits!=1 ||
+               lease.state.amplitudes[1].re!=0.0 || lease.state.amplitudes[1].im!=0.0) {
+                return VQ_SNAPSHOT;
+            }
+        }
+        i+=1;
+    }
+    return 0;
+}
+pub fn vqs_resume(image:*QImage,caller:u64,epoch:u64,budget:u64,steps:u32,
+                  raw:*u8,len:u64)->Result<*VQTask,i32> {
+    if raw==0 as *u8 || ((raw as u64)&7)!=0 || len<VQS_PAYLOAD+32 || len>VQS_MAX ||
+       size_of(VQTrace)!=16 {return Result::Err(VQ_SNAPSHOT);}
+    let h:*u32=raw as *u32;
+    if h[0]!=VQS_MAGIC || h[1]!=1 || (h[2] as u64)!=len || h[3]!=VQ_BLOCKS ||
+       !vqs_hash(raw,len-32,raw+(len-32),true) {return Result::Err(VQ_SNAPSHOT);}
+    if caller!=vqs_u64(h,4) {return Result::Err(VQ_OWNER);}
+    if epoch<=vqs_u64(h,6) || epoch==18446744073709551615 {return Result::Err(VQ_STALE);}
+    let mut bad:u32=0;
+    if qisa_verify(image,&mut bad as *u32)!=0 || !vqs_effect_free(image) || h[8]!=image.size ||
+       h[22]!=image.header.qubits || !vqs_hash(image.header as *u8,image.size as u64,raw+128,true) {
+        return Result::Err(VQ_SNAPSHOT);
+    }
+    let mut i:u32=25;
+    while i<32 {if h[i]!=0 {return Result::Err(VQ_SNAPSHOT);}i+=1;}
+    if h[9]==0 || h[9]>=image.header.count || image.code[h[9]-1].op!=QA_YIELD ||
+       (h[10]&h[11])!=h[10] || (image.header.bits<32 && h[11]>=qmask(image.header.bits)) ||
+       h[13]>h[14] || h[14]==0 || h[14]!=h[15] || h[14]>h[20] || h[20]>h[19] || h[21]>32 ||
+       h[16]>=qmask(h[22]) || (h[16]&h[17])!=h[17] || (h[17]&h[18])!=h[18] ||
+       (h[24]!=VQ_GENERAL && h[24]!=VQ_EXPLICIT) {return Result::Err(VQ_SNAPSHOT);}
+    if h[19]>steps {return Result::Err(VQ_FUEL);}
+    let t:*VQTask=vq_start(image,caller,h[12],budget,h[19])?;
+    let status:i32=vqs_blocks(t,h);
+    if status!=0 {vq_destroy(t);return Result::Err(status);}
+    let f:*VQFrame=t.frame;
+    f.bank.epoch=epoch;f.bank.live=h[16];f.bank.ready=h[17];f.bank.zero=h[18];
+    f.pc=h[9];f.state=VQ_YIELDED;f.bits=h[10];f.defined=h[11];f.draws=h[13];f.steps=h[14];f.events=h[15];
+    t.spent=h[20];t.samples=h[21];t.reason=h[24];t.account.peak=t.account.pool.peak_bytes;
+    memcpy((&mut t.injected[0] as *u32) as *void,(raw+160) as *void,128);
+    memcpy((&mut f.history[0] as *VQTrace) as *void,(raw+288) as *void,1024);
+    Result::Ok(t)
+}

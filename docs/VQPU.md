@@ -52,3 +52,19 @@ vq_chain 的最后一个布尔参数显式启用截断。精确模式不主动�
 qu_gradient_adjoint 用两份状态反向传播 Pauli 观测量，累加同槽各次出现的贡献。qu_gradient_shift 按出现位置另加旋转，大角度也保留位移。带外层控制时除 ±π/2 外还需要 ±π，覆盖生成元差谱中的半频项。两者只对显式幺正子程序定义。结果用 qu_gradient_free 释放。见 [梯度及受控相位用例](../tests/regressions/vqpu/transform.aeth)。
 
 更多细节见 [设备内核和代理](DEVICE_KERNEL.md) 与 [可选 SDK](QUANTUM_PLUGINS.md)。
+
+## 跨进程恢复
+
+`vq_checkpoint` 用于进程内回滚。单独的 `vq_snapshot` 模块让可信监督进程在 `suspend()` 处保存精确联合态。调用方保管原始 QISA 和私有快照，并在恢复时按所有者单调分配新 epoch。旧句柄不能使用，恢复不退还已消耗的指令额度。磁盘格式 AQS1 只接收不含 WAIT、没有外部副作用且没有未决检查点的 CPU blocks 任务。设备会话、第三方句柄及任意设备内存不进入文件。
+
+```sh
+sh scripts/build_qisa.sh "$out/bin"
+"$out/bin/qisac" build examples/vqpu/teleport.aeth "$out/t.aqi" 1.325 -0.812
+"$out/bin/qresume" save "$out/t.aqi" "$out/s.aqs" 2
+"$out/bin/qresume" resume "$out/t.aqi" "$out/s.aqs"
+python3 -B tests/quantum_isolation.py --seed "$(command -v aethc)" --work-dir "$out/iso"
+```
+
+示例程序使用固定所有者及恢复代次来比较独立实验。服务端应将代次和已消费记录持久化，防止重复提交。存储按小端编码，包含 1600 字节定长头、按零轴代表排序的 FP64 联合态以及 32 字节摘要。头记录映像 SHA-256、轴置换与代数、活跃位、随机流、轨迹环及预算。恢复时先检查映像与摘要、所有权、额度、轴和归一化，再返回新任务。摘要能发现损坏，无法证明来源。禁止加载不可信快照。
+
+隔离测试用新的临时目录、精简源码、独立 HOME 与 PATH 自举，对照两级生成结果、可执行文件链接表及 C/LLVM 在测量两侧的跨进程结果。可重复加 `--cudaq /path/to/bridge`，通过临时入口逐个挂接真实提供者，移除后验证显式调用失败、核心哈希和快照不变、原生任务仍能继续。`--device metal` 或 `--device vulkan` 强制再跑无量子 SDK 的设备服务。
