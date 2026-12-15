@@ -10,6 +10,8 @@ extern "C" {
     fn hypot(x:f64,y:f64)->f64;
     fn fabs(x:f64)->f64;
     fn atan2(y:f64,x:f64)->f64;
+    fn sin(x:f64)->f64;
+    fn cos(x:f64)->f64;
     fn memcpy(dst:*void,src:*void,size:usize)->*void;
 }
 
@@ -64,7 +66,8 @@ fn qsy_first(word:u32)->u32 {
 fn qsy_gray(i:u32)->u32 {i^(i>>1)}
 
 // Fast Walsh-Hadamard transform of phases. The constant coefficient is
-// global. Gather each remaining parity into its low bit, rotate and undo.
+// global. Keep Boolean entries dyadic until after the transform so that
+// a vanishing coefficient costs no gates, even at an exact budget.
 fn qsy_walsh(phases:*f64,dim:u32) {
 
     let mut span:u32=1;
@@ -82,30 +85,40 @@ fn qsy_walsh(phases:*f64,dim:u32) {
     }
 }
 
-fn qsy_diagonal(b:*QSBuilder,phases:*f64)->i32 {
+fn qsy_toggle(b:*QSBuilder,target:u32,delta:u32)->i32 {
+    let mut mask:u32=delta;
+    while mask!=0 {
+        let rc:i32=qsy_put(b,Q_CX,target,target+1+qsy_first(mask),0.0);
+        if rc!=0 {return rc;}
+        mask=mask&(mask-1);
+    }
+    return 0;
+}
+// Group parities by their lowest set bit. The higher bits follow a
+// closed Gray walk. Skipping a zero term shortcuts the walk without
+// changing the parity used for any rotation or the final basis.
+fn qsy_diagonal(b:*QSBuilder,phases:*f64,unit:f64)->i32 {
     let n:u32=b.c.qubits;let dim:u32=qsy_bit(n);
     qsy_walsh(phases,dim);
-    let mut mask:u32=1;
-    while mask<dim {
-        if phases[mask]!=0.0 {
-            let target:u32=qsy_first(mask);
-            let mut i:u32=target+1;
-            while i<n {
-                if (mask&qsy_bit(i))!=0 {
-                    let rc:i32=qsy_put(b,Q_CX,target,i,0.0);if rc!=0 {return rc;}
-                }
-                i+=1;
+    phases[0]*=unit;
+    let mut target:u32=0;
+    while target<n {
+        let mut prev:u32=0;let mut pos:u32=0;
+        while pos<qsy_bit(n-target-1) {
+            let gray:u32=qsy_gray(pos);
+            let mask:u32=(gray<<(target+1))|qsy_bit(target);
+            if phases[mask]!=0.0 {
+                let rc:i32=qsy_toggle(b,target,prev^gray);
+                if rc!=0 {return rc;}
+                let status:i32=qsy_put(b,Q_RZ,target,0,-2.0*unit*phases[mask]);
+                if status!=0 {return status;}
+                prev=gray;
             }
-            let status:i32=qsy_put(b,Q_RZ,target,0,-2.0*phases[mask]);
-            if status!=0 {return status;}
-            while i>target+1 {
-                i-=1;
-                if (mask&qsy_bit(i))!=0 {
-                    let rc:i32=qsy_put(b,Q_CX,target,i,0.0);if rc!=0 {return rc;}
-                }
-            }
+            pos+=1;
         }
-        mask+=1;
+        let undo:i32=qsy_toggle(b,target,prev);
+        if undo!=0 {return undo;}
+        target+=1;
     }
     return 0;
 }
@@ -113,19 +126,37 @@ fn qsy_diagonal(b:*QSBuilder,phases:*f64)->i32 {
 // A Boolean truth table implements |x> -> (-1)^table[x] |x>. The caller
 // supplies the oracle. The table is read once, never accessed by a kernel.
 pub fn quantum_phase_oracle(n:u32,table:*u8,length:u64,limit:u32)->Result<QSynthesis,i32> {
-    if n==0 || table==0 as *u8 {return Result::Err(Q_INVALID);}
-    if n>12 || limit>65536 {return Result::Err(Q_LIMIT);}
+    if table==0 as *u8 {return Result::Err(Q_INVALID);}
+    return qsy_table(n,table,0 as *f64,length,limit);
+}
+// Diagonal entries exp(i * angle[x]), in logical basis order. A full
+// table needs at most 2*2^n - 3 gates. Reserve room for QISA framing.
+pub fn quantum_diagonal(n:u32,angle:*f64,length:u64,limit:u32)->Result<QSynthesis,i32> {
+    if angle==0 as *f64 {return Result::Err(Q_INVALID);}
+    return qsy_table(n,0 as *u8,angle,length,limit);
+}
+fn qsy_table(n:u32,table:*u8,angle:*f64,length:u64,limit:u32)->Result<QSynthesis,i32> {
+    if n==0 {return Result::Err(Q_INVALID);}
+    if n>14 || limit>65536 {return Result::Err(Q_LIMIT);}
     if length!=(qsy_bit(n) as u64) {return Result::Err(Q_INVALID);}
     let c:*Circuit=quantum_new(n)?;
     let phases:*f64=calloc(length,8) as *f64;
     if phases==0 as *f64 {quantum_free(c);return Result::Err(Q_ALLOC);}
     let mut i:u64=0;
     while i<length {
-        if table[i]>1 {free(phases as *void);quantum_free(c);return Result::Err(Q_INVALID);}
-        phases[i]=(table[i] as f64)*3.141592653589793;i+=1;
+        if table!=0 as *u8 {
+            if table[i]>1 {free(phases as *void);quantum_free(c);return Result::Err(Q_INVALID);}
+            phases[i]=table[i] as f64;
+        } else {
+            let t:f64=angle[i];
+            if !quantum_angle_valid(t) {free(phases as *void);quantum_free(c);return Result::Err(Q_INVALID);}
+            phases[i]=if fabs(t)>3.141592653589793 {atan2(sin(t),cos(t))} else {t};
+        }
+        i+=1;
     }
     let mut b:QSBuilder=QSBuilder{c:c,limit:limit};
-    let rc:i32=qsy_diagonal(&mut b as *QSBuilder,phases);
+    let unit:f64=if table!=0 as *u8 {3.141592653589793} else {1.0};
+    let rc:i32=qsy_diagonal(&mut b as *QSBuilder,phases,unit);
     let mean:f64=phases[0];free(phases as *void);
     qsy_finish(&mut b as *QSBuilder,rc,mean,0)
 }
@@ -225,7 +256,7 @@ fn qsy_factor(m:*Complex64,d:u32,steps:*QPairRotation)->u32 {
     return count;
 }
 fn qsy_emit(b:*QSBuilder,steps:*QPairRotation,count:u32,phases:*f64)->i32 {
-    let rc:i32=qsy_diagonal(b,phases);if rc!=0 {return rc;}
+    let rc:i32=qsy_diagonal(b,phases,1.0);if rc!=0 {return rc;}
     // Rotate an entire wavefront per wire. Rows differing by at least
     // two are disjoint. Overlapping adjacent pairs in a later column get
     // a strictly greater layer, so no dependency is inverted.
@@ -234,8 +265,8 @@ fn qsy_emit(b:*QSBuilder,steps:*QPairRotation,count:u32,phases:*f64)->i32 {
         layers-=1;
         let mut wire:u32=0;
         while wire<b.c.qubits {
-            let mut beta:[f64;16]=[0.0;16];let mut theta:[f64;16]=[0.0;16];
-            let mut alpha:[f64;16]=[0.0;16];
+            let mut beta:[f64;32]=[0.0;32];let mut theta:[f64;32]=[0.0;32];
+            let mut alpha:[f64;32]=[0.0;32];
             let mut used:bool=false;let mut i:u32=0;
             while i<count {
                 let p:QPairRotation=steps[i];
@@ -255,11 +286,13 @@ fn qsy_emit(b:*QSBuilder,steps:*QPairRotation,count:u32,phases:*f64)->i32 {
     return 0;
 }
 // Row-major complex FP64 matrix. Explicitly exponential, with bounded
-// scratch (32x32 entries and up to 496 pairs) and a pre-optimization gate
-// limit. The returned circuit has a single owner and uses quantum_free.
+// scratch (64x64 entries and up to 2016 pairs). Gray row r targets
+// ctz(r). For each wire w its layer sets nest inside the d-2^w layers
+// of the first such row. At d=64 there are <=321 groups of 3*d gates
+// plus <=125 diagonal gates. The caller owns and frees the circuit.
 pub fn quantum_synthesize(n:u32,matrix:*Complex64,length:u64,limit:u32)->Result<QSynthesis,i32> {
     if n==0 || matrix==0 as *Complex64 {return Result::Err(Q_INVALID);}
-    if n>5 || limit>65536 {return Result::Err(Q_LIMIT);}
+    if n>6 || limit>65536 {return Result::Err(Q_LIMIT);}
     let d:u32=qsy_bit(n);
     if length!=((d*d) as u64) || !qsy_unitary(matrix,d) {return Result::Err(Q_INVALID);}
     let c:*Circuit=quantum_new(n)?;
@@ -270,7 +303,7 @@ pub fn quantum_synthesize(n:u32,matrix:*Complex64,length:u64,limit:u32)->Result<
     }
     memcpy(m as *void,matrix as *void,(length*16) as usize);
     let count:u32=qsy_factor(m,d,pairs);
-    let mut phases:[f64;32]=[0.0;32];
+    let mut phases:[f64;64]=[0.0;64];
     let mut i:u32=0;
     while i<d {phases[i]=qsy_arg(m[i*d+i]);i+=1;}
     free(m as *void);

@@ -15,7 +15,7 @@ fn check(s:QSynthesis,m:*Complex64,d:u32)->Result<f64,i32> {
     let c:*Circuit=s.circuit;
     if !quantum_validate(c) || c.gates.len>(s.raw_gates as u64) {return Result::Err(51);}
     let f:Complex64=phase(s.global_phase);
-    let state:*QuantumState=quantum_state_new(c.qubits,5)?;
+    let state:*QuantumState=quantum_state_new(c.qubits,6)?;
     let mut worst:f64=0.0;let mut j:u32=0;
     while j<d {
         let mut i:u32=0;
@@ -62,8 +62,11 @@ fn fourier(n:u32)->Result<i32,i32> {
     if m[0].re!=first.re || m[0].im!=first.im || s.eliminations==0 {return Result::Err(54);}
     let max:f64=check(s,m,d)?;
     if n==5 && (s.raw_gates>13500 || s.circuit.gates.len>13000) {return Result::Err(62);}
-    if n<=3 {
+    if n==6 && (s.raw_gates>61757 || reject(n,m,size,s.raw_gates-1)!=Q_LIMIT) {return Result::Err(69);}
+    if n<=3 || n==6 {
         let im:*QImage=qisa_circuit(s.circuit)?;
+        let mut bad:u32=0;
+        if qisa_verify(im,&mut bad as *u32)!=0 {return Result::Err(70);}
         let t:*VQTask=vq_start(im,96,17,32768,65536)?;
         if vq_run(t,65536)!=VQ_YIELDED {return Result::Err(55);}
         let got:*QuantumLease=qbank_dense(t.frame.bank,96)?;
@@ -101,15 +104,69 @@ fn oracle()->Result<i32,i32> {
 fn reject(n:u32,a:*Complex64,size:u64,fuel:u32)->i32 {
     match quantum_synthesize(n,a,size,fuel){Result::Ok(v)=>{quantum_free(v.circuit);0},Result::Err(e)=>e,}
 }
+// Simulate a computational basis vector using only the two emitted
+// primitives, independently of the state-vector implementation.
+fn column(s:QSynthesis,key:u32,want:Complex64)->bool {
+    let mut state:u32=key;let mut value:Complex64=phase(s.global_phase);
+    let mut i:u64=0;
+    while i<s.circuit.gates.len {
+        let g:QuantumGate=s.circuit.gates.data[i];
+        if g.kind==Q_CX {
+            if (state&qmask(g.control))!=0 {state=state^qmask(g.target);}
+        } else if g.kind==Q_RZ {
+            let sign:f64=if (state&qmask(g.target))!=0 {0.5} else {-0.5};
+            value=q_mul(value,phase(sign*g.angle));
+        } else {return false;}
+        i+=1;
+    }
+    state==key && q_abs2(q_sub(value,want))<1e-20
+}
+fn diagonal()->Result<i32,i32> {
+    let mut tab:[u8;64]=[0;64];let lens:[u32;4]=[1,7,9,15];
+    let mut radians:[f64;64]=[0.0;64];let mut i:u32=0;
+    while i<64 {
+        if (i%16)<lens[i/16] {tab[i]=1;}
+        radians[i]=0.2*((i*i) as f64)-0.4;i+=1;
+    }
+    radians[53]=1e200;
+    // The integer Walsh coefficient at 48 is 1-7-9+15=0. Multiplying
+    // by pi before taking differences would create a spurious rotation.
+    let binary:QSynthesis=quantum_phase_oracle(6,&tab[0] as *u8,64,54)?;
+    if binary.raw_gates!=54 {return Result::Err(71);}
+    let a:QSynthesis=quantum_diagonal(6,&radians[0] as *f64,64,125)?;
+    i=0;
+    while i<64 {
+        let v:f64=if tab[i]==0 {1.0} else {-1.0};
+        if !column(binary,i,q_complex(v,0.0)) || !column(a,i,phase(radians[i])) {return Result::Err(72);}
+        i+=1;
+    }
+    quantum_free(binary.circuit);quantum_free(a.circuit);
+    let zero:f64=0.0;radians[0]=zero/zero;
+    let invalid:i32=match quantum_diagonal(6,&radians[0] as *f64,64,125){Result::Err(e)=>e,Result::Ok(v)=>0,};
+    if invalid!=Q_INVALID {return Result::Err(73);}
+    let marked:*u8=calloc(16384,1) as *u8;if marked==0 as *u8 {return Result::Err(Q_ALLOC);}
+    marked[8307]=1;
+    let full:QSynthesis=quantum_phase_oracle(14,marked,16384,32765)?;
+    let short:i32=match quantum_phase_oracle(14,marked,16384,32764){Result::Err(e)=>e,Result::Ok(v)=>0,};
+    free(marked as *void);
+    let image:*QImage=qisa_circuit(full.circuit)?;
+    let mut bad:u32=0;
+    if full.raw_gates!=32765 || short!=Q_LIMIT || qisa_verify(image,&mut bad as *u32)!=0 ||
+       !column(full,8307,q_complex(-1.0,0.0)) || !column(full,8306,q_complex(1.0,0.0)) ||
+       !column(full,16383,q_complex(1.0,0.0)) {return Result::Err(74);}
+    qisa_free(image);quantum_free(full.circuit);
+    printf("diagonal exact=54 arbitrary=64 oracle14=32765 qisa=ok\n");Result::Ok(0)
+}
 fn run()->Result<i32,i32> {
-    let mut n:u32=1;while n<=5 {fourier(n)?;n+=1;}
+    let mut n:u32=1;while n<=6 {fourier(n)?;n+=1;}
+    diagonal()?;
     oracle()?;
     let mut x:[Complex64;4]=[q_complex(0.0,0.0);4];
     x[1]=q_complex(0.0,-1.0);x[2]=q_complex(0.0,1.0);
     let a:*Complex64=&mut x[0] as *Complex64;
     let y:QSynthesis=quantum_synthesize(1,a,4,32)?;
     let worst:f64=check(y,a,2)?;
-    if reject(6,a,4,32)!=Q_LIMIT || reject(1,a,3,32)!=Q_INVALID ||
+    if reject(7,a,4,32)!=Q_LIMIT || reject(6,a,4,32)!=Q_INVALID || reject(1,a,3,32)!=Q_INVALID ||
        reject(1,a,4,y.raw_gates-1)!=Q_LIMIT {return Result::Err(59);}
     quantum_free(y.circuit);
     x[2]=x[0];
