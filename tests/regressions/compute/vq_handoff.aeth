@@ -1,0 +1,171 @@
+// Run each phase in a fresh private directory. A supervisor passes the
+// binary stream and its trusted control receipt to the next process.
+use result::Result;
+use compute::*;
+use device::*;
+use quantum::*;
+use qisa::*;
+use qregister::*;
+use vqpu::*;
+use vq_device::*;
+use vq_exchange::*;
+use vq_exchange_program::transfer_program;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn fopen(path:*u8,mode:*u8)->*void;
+    fn fclose(f:*void)->i32;
+    fn fread(dst:*void,size:usize,n:usize,f:*void)->usize;
+    fn fwrite(src:*void,size:usize,n:usize,f:*void)->usize;
+}
+const OWNER:u64=18446744073709551601;
+const FIRST:u64=4294967311;
+fn send(v:*VQD,seq:u64)->Result<i32,i32> {
+    let f:*void=fopen("out.aqx","wb");
+    if f==0 as *void {return Result::Err(50);}
+    let packet:Result<VQDReceipt,i32>=vqd_export(v,OWNER,seq,f,1048576);
+    if fclose(f)!=0 {return Result::Err(51);}
+    let item:VQDReceipt=match packet {Result::Ok(r)=>r,Result::Err(e)=>{return Result::Err(e);},};
+    let control:*void=fopen("out.receipt","wb");
+    if control==0 as *void {return Result::Err(52);}
+    let n:usize=fwrite((&item as *VQDReceipt) as *void,1,56,control);
+    if fclose(control)!=0 || n!=56 {return Result::Err(53);}
+    printf("export seq=%llu groups=%u stripes=%u bytes=%llu\n",seq,v.groups,v.stripes,item.bytes);
+    Result::Ok(0)
+}
+fn load_receipt()->Result<VQDReceipt,i32> {
+    let control:*void=fopen("in.receipt","rb");
+    if control==0 as *void {return Result::Err(54);}
+    let mut item:VQDReceipt=VQDReceipt{owner:0,sequence:0,bytes:0,digest:[0;32]};
+    let n:usize=fread((&mut item as *VQDReceipt) as *void,1,56,control);
+    if fclose(control)!=0 || n!=56 {return Result::Err(55);}
+    Result::Ok(item)
+}
+fn receive(s:*DeviceSession,im:*QImage,seq:u64,r:*VQDReceipt)->Result<*VQD,i32> {
+    let f:*void=fopen("in.aqx","rb");
+    if f==0 as *void {return Result::Err(56);}
+    let incoming:Result<*VQD,i32>=vqd_import(s,OWNER,seq,im,f,r,if im.header.qubits==2 {4096} else {1048576});
+    fclose(f);
+    return incoming;
+}
+fn rejected(s:*DeviceSession,im:*QImage,seq:u64,r:*VQDReceipt)->i32 {
+    let base:u64=s.queue.used;
+    let code:i32=match receive(s,im,seq,r) {Result::Err(e)=>e,Result::Ok(v)=>{vqd_free(v);0},};
+    if s.queue.used!=base || s.lost {return 99;}
+    return code;
+}
+fn invalid(s:*DeviceSession,im:*QImage)->Result<i32,i32> {
+    let mut item:VQDReceipt=load_receipt()?;
+    let r:*VQDReceipt=&mut item as *VQDReceipt;
+    r.owner-=1;
+    if rejected(s,im,FIRST,r)!=VQ_OWNER {return Result::Err(57);}
+    r.owner+=1;
+    if rejected(s,im,FIRST+1,r)!=VQ_REPLAY {return Result::Err(58);}
+    let pc:u32=2*im.header.qubits;
+    im.locations[pc].line+=1;
+    if rejected(s,im,FIRST,r)!=VQX_DIGEST {return Result::Err(59);}
+    im.locations[pc].line-=1;
+    let limit:u64=s.queue.limit;
+    s.queue.limit=s.queue.used+1024;
+    let budget:i32=rejected(s,im,FIRST,r);
+    s.queue.limit=limit;
+    if budget!=COMPUTE_BUDGET {return Result::Err(60);}
+    r.digest[31]=r.digest[31]^1;
+    if rejected(s,im,FIRST,r)!=VQX_DIGEST {return Result::Err(61);}
+    printf("rollback owner=1 sequence=1 image=1 budget=1 digest=1\n");
+    Result::Ok(0)
+}
+fn prepare(s:*DeviceSession,im:*QImage)->Result<*VQD,i32> {
+    let seeds:[u32;2]=[31,73];
+    let v:*VQD=vqd_open(s,OWNER,im,&seeds[0] as *u32,2,128,1024)?;
+    let mut raw:u32=0;
+    if vqd_inject(v,0,&mut raw as *u32,1)!=0 {return Result::Err(62);}
+    raw=4294967295;
+    if vqd_inject(v,1,&mut raw as *u32,1)!=0 || vqd_run(v,1)!=0 ||
+       vqd_checkpoint(v,0)!=0 || vqd_checkpoint(v,1)!=0 {return Result::Err(63);}
+    let c:*Circuit=quantum_new(v.qubits)?;
+    quantum_gate(c,Q_X,v.qubits-1,0,0.0);
+    let ok:bool=vqd_append(v,0,c)==0 && vqd_append(v,1,c)==0;
+    quantum_free(c);
+    if !ok {return Result::Err(64);}
+    send(v,FIRST)?;
+    Result::Ok(v)
+}
+fn hop(s:*DeviceSession,im:*QImage)->Result<*VQD,i32> {
+    let receipt:VQDReceipt=load_receipt()?;
+    let v:*VQD=receive(s,im,FIRST,&receipt as *VQDReceipt)?;
+    // No run between import and restore. Every stripe needs its saved frame.
+    if vqd_restore(v,0)!=0 || vqd_restore(v,1)!=0 || vqd_run(v,1)!=0 {return Result::Err(65);}
+    let t0:VQDEvent=vqd_ticket(v,0)?;let t1:VQDEvent=vqd_ticket(v,1)?;
+    if t0.channel!=7 || t1.channel!=7 || t0.epoch!=3 || t1.epoch!=3 ||
+       vqd_reply(v,OWNER,t0,1)!=0 || vqd_reply(v,OWNER,t0,1)!=VQ_EVENT {return Result::Err(66);}
+    send(v,FIRST+1)?;
+    Result::Ok(v)
+}
+fn finish(s:*DeviceSession,im:*QImage)->Result<*VQD,i32> {
+    let receipt:VQDReceipt=load_receipt()?;
+    let v:*VQD=receive(s,im,FIRST+1,&receipt as *VQDReceipt)?;
+    let n:u32=v.qubits;
+    let mut raw:[u32;23]=[0;23];let r:*VQDStatus=(&mut raw[0] as *u32) as *VQDStatus;
+    if vqd_report(v,0,r)!=0 || r.state!=102 || r.pending!=2 || r.reply_epoch!=4 ||
+       r.reply_serial!=r.serial || r.fence!=1 {return Result::Err(67);}
+    let fresh:VQDEvent=vqd_ticket(v,1)?;
+    let mut stale:VQDEvent=fresh;stale.epoch-=1;
+    if fresh.epoch!=4 || vqd_reply(v,OWNER,stale,1)!=VQ_STALE ||
+       vqd_reply(v,OWNER,fresh,1)!=0 || vqd_reply(v,OWNER,fresh,1)!=VQ_EVENT ||
+       vqd_run(v,1)!=0 {return Result::Err(68);}
+    let mut g:u32=0;
+    while g<2 {
+        if vqd_report(v,g,r)!=0 || r.state!=101 || r.seed!=(31+42*g) || r.bits!=g+2 ||
+           r.fault!=0 || r.epoch!=4 || r.fence!=2 || r.pending!=0 || r.draws!=1 ||
+           r.spent!=r.steps+1 || r.steps!=2*n+8 || r.events!=r.steps {return Result::Err(69);}
+        let mut trace:[u32;252]=[0;252];
+        if vqd_trace(v,g,(&mut trace[0] as *u32) as *VQTrace,63)!=0 ||
+           trace[(2*n+3)*4+2]!=g || trace[(2*n+4)*4+1]!=QA_WAIT {return Result::Err(70);}
+        g+=1;
+    }
+    if vqd_run(v,1)!=0 {return Result::Err(74);}
+    g=0;while g<2 {
+        if vqd_report(v,g,r)!=0 || r.state!=103 || r.bits!=6-3*g || r.live!=0 ||
+           r.draws!=n+2 || r.spent!=4*n+11 || r.fault!=0 {return Result::Err(75);}
+        g+=1;
+    }
+    printf("complete bits=6,3 epoch=4 fence=2 spent=%u stale=1 replay=1\n",4*n+11);
+    Result::Ok(v)
+}
+fn run(s:*DeviceSession,im:*QImage,op:*u8)->Result<i32,i32> {
+    let base:u64=s.queue.used;
+    let mut v:*VQD=0 as *VQD;
+    if strcmp(op,"send")==0 {v=prepare(s,im)?;}
+    else if strcmp(op,"relay")==0 {v=hop(s,im)?;}
+    else if strcmp(op,"finish")==0 {v=finish(s,im)?;}
+    else if strcmp(op,"invalid")==0 {invalid(s,im)?;}
+    else {return Result::Err(77);}
+    vqd_free(v);
+    if s.queue.used!=base || s.lost {return Result::Err(76);}
+    let caps:ComputeDeviceCaps=compute_device_caps(s.queue);
+    printf("phase=%s device=%s q=%u peak=%llu retained=0\n",op,&caps.name[0] as *u8,im.header.qubits,s.queue.peak);
+    Result::Ok(0)
+}
+fn execute(argv:**u8,n:u32)->Result<i32,i32> {
+    if size_of(VQDReceipt)!=56 {return Result::Err(78);}
+    let mut bytes:Vec<u8>=read_path_bytes(argv[2],16777296)?;
+    let kind:i32=if strcmp(argv[3],"metal")==0 {COMPUTE_METAL} else {COMPUTE_VULKAN};
+    let opened:Result<*DeviceSession,i32>=device_open(111,kind,argv[1],201326592,bytes.data,bytes.len);
+    vec_free(&mut bytes as *Vec<u8>);
+    let s:*DeviceSession=match opened {Result::Ok(x)=>x,Result::Err(e)=>{return Result::Err(e);},};
+    let im:*QImage=transfer_program(n)?;
+    let status:Result<i32,i32>=run(s,im,argv[5]);
+    qisa_free(im);device_close(s);
+    return status;
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=6 {return 2;}
+    let mut n:u32=2;
+    if strcmp(argv[4],"17")==0 {n=17;}
+    else if strcmp(argv[4],"22")==0 {n=22;}
+    else if strcmp(argv[4],"2")!=0 {return 2;}
+    return match execute(argv,n){Result::Ok(x)=>x,Result::Err(e)=>{printf("handoff failure=%d\n",e);e}};
+}

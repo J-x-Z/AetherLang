@@ -1,0 +1,231 @@
+// A portable, explicit transfer boundary for an interactive QRG2 batch.
+// Use two independent identities: the trusted receipt supplied by the owner,
+// and the verified local QImage. The stream supplies neither executable code
+// nor binding handles. The owner serializes transfers and commits a sequence
+// only after acknowledging a successful import. Export leaves the source live.
+use result::Result;
+use sha256::{Sha256,sha256_new,sha256_update,sha256_digest};
+use compute::*;
+use device::*;
+use quantum::*;
+use qisa::*;
+use qregister::{VQ_OWNER,VQ_STALE};
+use vqpu::VQ_REPLAY;
+use vq_device::*;
+extern "C" {
+    fn calloc(n:u64,size:u64)->*void;
+    fn free(p:*void);
+    fn memcmp(a:*void,b:*void,n:usize)->i32;
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+    fn fread(dst:*void,size:usize,n:usize,file:*void)->usize;
+    fn fwrite(src:*void,size:usize,n:usize,file:*void)->usize;
+    fn fflush(file:*void)->i32;
+    fn fgetc(file:*void)->i32;
+    fn ferror(file:*void)->i32;
+}
+pub const VQX_STREAM:i32=71;
+pub const VQX_FORMAT:i32=72;
+pub const VQX_DIGEST:i32=73;
+pub struct VQDReceipt {owner:u64,sequence:u64,bytes:u64,digest:[u8;32]}
+struct VQPipe {stream:*void,reading:bool,hash:Sha256,bytes:u64,limit:u64}
+fn vqx_io(p:*VQPipe,data:*void,words:u32)->i32 {
+    let n:u64=4*(words as u64);
+    if p.bytes>p.limit || n>p.limit-p.bytes {return VQX_FORMAT;}
+    if p.reading {
+        if (fread(data,1,n as usize,p.stream) as u64)!=n {return VQX_STREAM;}
+    } else if (fwrite(data,1,n as usize,p.stream) as u64)!=n {return VQX_STREAM;}
+    if !sha256_update(&mut p.hash as *Sha256,data as *u8,n) {return Q_LIMIT;}
+    p.bytes+=n;
+    return 0;
+}
+fn vqx_window(bytes:u64)->u32 {
+    if bytes<4096 {return 0;}
+    if bytes>=1048576 {return 262144;}
+    (bytes/4) as u32
+}
+fn vqx_pair(h:*u32,i:u32)->u64 {(h[i] as u64)|((h[i+1] as u64)<<32)}
+fn vqx_header(v:*VQD,sequence:u64,h:*u32) {
+    // AQX1, version, grid protocol, row stride including peak, shape,
+    // interpreter limits, owner and transfer sequence. Words 16..23 bind AQI.
+    h[0]=0x31585141;h[1]=1;h[2]=v.protocol;h[3]=641;
+    h[4]=v.qubits;h[5]=v.count;h[6]=v.groups;h[7]=if v.snapshots {2} else {1};
+    h[8]=v.slice;h[9]=v.fuel;h[10]=v.owner as u32;h[11]=(v.owner>>32) as u32;
+    h[12]=sequence as u32;h[13]=(sequence>>32) as u32;
+    memcpy((h+16) as *void,(&v.image_hash[0] as *u8) as *void,32);
+}
+fn vqx_row(row:*u32,v:*VQD,im:*QImage,saved:bool)->bool {
+    let state:u32=row[0];let pc:u32=row[1];let pending:u32=row[17];
+    if state<100 || state>103 || pc>v.count || (state!=103 && pc==v.count) ||
+       row[15]!=0 || row[21]==0 || row[21]==4294967295 || row[22]>v.fuel ||
+       row[6]>row[22] || row[7]>row[6] || row[5]>row[6] || row[23]>32 ||
+       row[28]!=0 || row[30]!=0 || (row[2]& ~row[3])!=0 || row[9]>=v.size ||
+       (row[10]& ~row[9])!=0 || (row[11]& ~row[10])!=0 {return false;}
+    if pending>2 || (pending!=0 && (state!=102 || saved || row[18]!=row[13] || row[19]!=row[21])) ||
+       row[13]>row[6] || row[13]>2147483647 {return false;}
+    let mut fence:u32=row[13]*2;
+    if state==102 {
+        if pc==0 || row[13]==0 || row[14]>=32 {return false;}
+        fence-=1;
+    }
+    if row[20]!=fence {return false;}
+    if im!=0 as *QImage {
+        if im.header.bits<32 && row[3]>=qmask(im.header.bits) {return false;}
+        if state==102 {
+            let w:QWord=im.code[pc-1];
+            if w.op!=QA_WAIT || w.a!=row[12] || w.b!=row[14] {return false;}
+        }
+        if state==101 && (pc==0 || im.code[pc-1].op!=QA_YIELD) {return false;}
+        if state==103 && (pc==0 || im.code[pc-1].op!=QA_END || row[9]!=0) {return false;}
+    }
+    return true;
+}
+fn vqx_bank(p:*VQPipe,v:*VQD,start:u32,window:*void,capacity:u32)->i32 {
+    let n:u32=2*v.size;let mut off:u32=0;
+    while off<n {
+        let part:u32=if n-off<capacity {n-off} else {capacity};
+        if !p.reading {
+            let code:i32=device_read(v.session,v.keys[3],start+off,part,window);
+            if code!=0 {return code;}
+        }
+        let code:i32=vqx_io(p,window,part);
+        if code!=0 {return code;}
+        if p.reading {
+            let sent:i32=device_upload(v.session,v.keys[3],start+off,part,window);
+            if sent!=0 {return sent;}
+        }
+        off+=part;
+    }
+    return 0;
+}
+// The active row is canonical. A restore may be the first command on the
+// new device, so recreate the private control replicas for every stripe.
+// Never send a discarded snapshot, a residual dispatch or a driver address.
+fn vqx_frame(p:*VQPipe,v:*VQD,g:u32,im:*QImage,buf:*void,capacity:u32)->i32 {
+    let mut control:[u32;641]=[0;641];
+    let row:*u32=&mut control[0] as *u32;let s:*DeviceSession=v.session;
+    let mut rc:i32=0;
+    if p.reading {
+        rc=vqx_io(p,row as *void,641);
+    } else {
+        rc=device_read(s,v.keys[2],g*640,640,row as *void);
+        if rc==0 {rc=device_read(s,v.keys[4],g*32+18,1,(row+640) as *void);}
+    }
+    if rc!=0 {return rc;}
+    if row[639]>1 || (row[639]==1 && !v.snapshots) || !vqx_row(row,v,im,false) {return VQX_FORMAT;}
+    if row[639]==1 {
+        if !vqx_row(row+320,v,im,true) || row[324]!=row[4] || row[342]>row[22] {return VQX_FORMAT;}
+    } else {
+        let mut i:u32=320;
+        while i<640 {row[i]=0;i+=1;}
+    }
+    let mut bank:u32=0;
+    while bank<=row[639] {
+        let at:u32=320*bank;
+        row[at+24]=0;row[at+25]=0;row[at+26]=0;row[at+27]=0;
+        row[at+29]=0;row[at+31]=0;
+        if row[at+17]==0 {row[at+18]=0;row[at+19]=0;}
+        bank+=1;
+    }
+    if p.reading {
+        row[21]+=1;
+        if row[17]!=0 {row[19]=row[21];}
+        let mut stripe:u32=0;
+        while stripe<v.stripes {
+            let index:u32=g+v.groups*stripe;
+            rc=device_upload(s,v.keys[2],index*640,640,row as *void);
+            if rc!=0 {return rc;}
+            stripe+=1;
+        }
+        rc=device_upload(s,v.keys[4],g*32+18,1,(row+640) as *void);
+    } else {rc=vqx_io(p,row as *void,641);}
+    if rc!=0 {return rc;}
+    let stride:u32=if v.snapshots {4} else {2};
+    let start:u32=g*stride*v.size;
+    rc=vqx_bank(p,v,start,buf,capacity);
+    if rc==0 && row[639]!=0 {rc=vqx_bank(p,v,start+2*v.size,buf,capacity);}
+    return rc;
+}
+fn vqx_batch(p:*VQPipe,v:*VQD,im:*QImage,capacity:u32)->i32 {
+    let window:*void=calloc(capacity as u64,4);
+    if window==0 as *void {return Q_ALLOC;}
+    let mut g:u32=0;let mut code:i32=0;
+    while g<v.groups && code==0 {
+        code=vqx_frame(p,v,g,im,window,capacity);g+=1;
+    }
+    free(window);
+    return code;
+}
+
+// One binary stream per receipt. Caller owns and closes the stream and
+// discards any partial output on failure. Send the receipt independently.
+pub fn vqd_export(v:*VQD,owner:u64,sequence:u64,stream:*void,
+                  staging_bytes:u64)->Result<VQDReceipt,i32> {
+    let cap:u32=vqx_window(staging_bytes);
+    if stream==0 as *void || sequence==0 || cap==0 {return Result::Err(Q_INVALID);}
+    let ok:i32=vqd_handoff_ready(v,owner);
+    if ok!=0 {return Result::Err(ok);}
+    if !v.started {return Result::Err(VQ_STALE);}
+    let mut p:VQPipe=VQPipe{stream:stream,reading:false,hash:sha256_new(),bytes:0,limit:18446744073709551615};
+    let mut header:[u32;24]=[0;24];let h:*u32=&mut header[0] as *u32;
+    vqx_header(v,sequence,h);
+    let mut rc:i32=vqx_io(&mut p as *VQPipe,h as *void,24);
+    if rc==0 {rc=vqx_batch(&mut p as *VQPipe,v,0 as *QImage,cap);}
+    if rc!=0 {return Result::Err(rc);}
+    if fflush(stream)!=0 || ferror(stream)!=0 {return Result::Err(VQX_STREAM);}
+    Result::Ok(VQDReceipt{owner:owner,sequence:sequence,bytes:p.bytes,digest:sha256_digest(p.hash)})
+}
+// The receipt and expected sequence come from the owning supervisor.
+// The new queue may choose a different stripe count within its quota.
+// Imported rows are never dispatched before the final digest comparison.
+pub fn vqd_import(s:*DeviceSession,owner:u64,sequence:u64,im:*QImage,stream:*void,
+                  receipt:*VQDReceipt,staging_bytes:u64)->Result<*VQD,i32> {
+    let cap:u32=vqx_window(staging_bytes);
+    if s==0 as *DeviceSession || stream==0 as *void || receipt==0 as *VQDReceipt ||
+       cap==0 || owner==0 || sequence==0 {return Result::Err(Q_INVALID);}
+    if receipt.owner!=owner {return Result::Err(VQ_OWNER);}
+    if receipt.sequence!=sequence {return Result::Err(VQ_REPLAY);}
+    if s.command!=0 as *void {return Result::Err(COMPUTE_BUSY);}
+    if s.lost {return Result::Err(COMPUTE_DEVICE);}
+    let mut p:VQPipe=VQPipe{stream:stream,reading:true,hash:sha256_new(),bytes:0,limit:receipt.bytes};
+    let mut header:[u32;24]=[0;24];let h:*u32=&mut header[0] as *u32;
+    let mut rc:i32=vqx_io(&mut p as *VQPipe,h as *void,24);
+    if rc!=0 {return Result::Err(rc);}
+    if h[0]!=0x31585141 || h[1]!=1 || h[2]!=0x32475251 || h[3]!=641 ||
+       h[14]!=0 || h[15]!=0 || h[6]==0 || h[6]>65535 ||
+       h[7]<1 || h[7]>2 || h[8]==0 || h[8]>256 || h[9]==0 || h[9]>2147483647 {
+        return Result::Err(VQX_FORMAT);
+    }
+    if vqx_pair(h,10)!=owner {return Result::Err(VQ_OWNER);}
+    if vqx_pair(h,12)!=sequence {return Result::Err(VQ_REPLAY);}
+    let mut bad:u32=0;
+    rc=qisa_verify(im,&mut bad as *u32);
+    if rc!=0 {return Result::Err(rc);}
+    if im.header.qubits!=h[4] || im.header.count!=h[5] {return Result::Err(VQX_FORMAT);}
+    let mut hash:Sha256=sha256_new();
+    sha256_update(&mut hash as *Sha256,im.header as *u8,im.size as u64);
+    let id:[u8;32]=sha256_digest(hash);
+    if memcmp((&id[0] as *u8) as *void,(h+16) as *void,32)!=0 {return Result::Err(VQX_DIGEST);}
+    let groups:u32=h[6];
+    if groups>cap {return Result::Err(COMPUTE_BUDGET);}
+    let rows:u64=96+2564*(groups as u64);
+    let live:u64=8*(qmask(h[4]) as u64)*(groups as u64);
+    if p.limit<rows+live || p.limit>rows+live*(h[7] as u64) {return Result::Err(VQX_FORMAT);}
+    let seeds:*u32=calloc(groups as u64,4) as *u32;
+    if seeds==0 as *u32 {return Result::Err(Q_ALLOC);}
+    let result:Result<*VQD,i32>=if h[7]==2 {vqd_open(s,owner,im,seeds,groups,h[8],h[9])}
+                                else {vqd_open_live(s,owner,im,seeds,groups,h[8],h[9])};
+    free(seeds as *void);
+    let v:*VQD=match result {Result::Ok(value)=>value,Result::Err(code)=>{return Result::Err(code);},};
+    rc=vqd_handoff_ready(v,owner);
+    if rc==0 {rc=vqx_batch(&mut p as *VQPipe,v,im,cap);}
+    if rc==0 && (p.bytes!=receipt.bytes || fgetc(stream)!=-1 || ferror(stream)!=0) {rc=VQX_STREAM;}
+    if rc==0 {
+        let digest:[u8;32]=sha256_digest(p.hash);
+        if memcmp((&digest[0] as *u8) as *void,(&receipt.digest[0] as *u8) as *void,32)!=0 {rc=VQX_DIGEST;}
+    }
+    if rc!=0 {vqd_free(v);return Result::Err(rc);}
+    // Drop the initial static timetable. It may not describe any of the
+    // incoming PCs. The generic controller still enforces the original fuel.
+    v.slices=0;v.cursor=0;v.started=true;
+    Result::Ok(v)
+}

@@ -2,11 +2,13 @@
 """Test QISA feedback on generated CPU workgroups or a required real GPU."""
 import argparse
 import ctypes as ct
+import hashlib
 import json
 import math
 from pathlib import Path
 import struct
 import sys
+import tempfile
 
 from device_support import Tools, options, cpu_dispatch
 
@@ -51,6 +53,46 @@ def transfer_preflight(required_mib):
         raise RuntimeError(f"transfer preflight failed: need {required}, available {available}")
     print("transfer preflight", dict(required=required, available=available))
 
+
+def handoff(t, backend, sender, relay, width):
+    exe = t.out / f"handoff-{backend}"
+    t.build("tests/regressions/compute/vq_handoff.aeth", exe, backend)
+
+    def deliver(directory, sequence, size):
+        packet = directory / "out.aqx"
+        receipt = directory / "out.receipt"
+        meta = struct.unpack("<QQQ32s", receipt.read_bytes())
+        assert meta[:3] == (2**64 - 15, sequence, size)
+        digest = hashlib.sha256()
+        with packet.open("rb") as stream:
+            for block in iter(lambda: stream.read(1 << 20), b""):
+                digest.update(block)
+        assert packet.stat().st_size == size and digest.digest() == meta[3]
+        packet.replace(directory / "in.aqx")
+        receipt.replace(directory / "in.receipt")
+
+    for n in (2, width):
+        with tempfile.TemporaryDirectory(dir=t.out) as name:
+            work = Path(name)
+            first = 4294967311
+            size = 96 + 2 * 641 * 4
+            t.run([exe, *sender, n, "send"], needle="retained=0", cwd=work)
+            deliver(work, first, size + (32 << n))
+            if n == 2:
+                t.run([exe, *relay, n, "invalid"], needle="digest=1", cwd=work)
+                path = work / "in.aqx"
+                data = path.read_bytes()
+                for bad, code in ((data[:-1], 71), (data + b"x", 71),
+                                  (data[:2] + b"\0" + data[3:], 72),
+                                  (data[:-1] + bytes([data[-1] ^ 1]), 73)):
+                    path.write_bytes(bad)
+                    t.run([exe, *relay, n, "relay"], status=code, needle=f"failure={code}", cwd=work)
+                path.write_bytes(data)
+            t.run([exe, *relay, n, "relay"], needle="retained=0", cwd=work)
+            deliver(work, first + 1, size + (16 << n))
+            done = t.run([exe, *sender, n, "finish"], needle="retained=0", cwd=work)
+            assert f"bits=6,3 epoch=4 fence=2 spent={4*n+11} stale=1 replay=1" in done
+            print(f"PASS AQX1 {backend} {sender[2]} → {relay[2]} → {sender[2]} 2x{n}")
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
@@ -126,6 +168,8 @@ def main():
             output = t.run(args, needle="rollback=ok")
             assert f"relocate q={a.transfer_qubits} groups=2" in output, output
             assert output.count("checkpoint=ok pending=ok remaining=0") == 2, output
+            handoff(t, backend, [t.provider, image, a.device], [peer.provider, peer_image, a.peer],
+                    a.transfer_qubits)
             print(backend, output)
 
     if a.bench:

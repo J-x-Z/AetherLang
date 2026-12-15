@@ -9,6 +9,7 @@ use qisa::*;
 use qregister::{VQ_OWNER,VQ_STALE};
 use vqpu::{VQ_WAITING,VQ_EVENT,VQ_FUEL,VQTrace};
 use vq_sample::*;
+use sha256::{sha256_new,sha256_update,sha256_digest,Sha256};
 extern "C" {
     fn calloc(n:u64,bytes:u64)->*void;
     fn free(p:*void);
@@ -19,7 +20,7 @@ pub struct VQD {
     stripes:u32,cycles:u32,work:u32,snapshots:bool,closed_shot:bool,
     slices:u32,cursor:u32,costs:[u32;256],
     events_read:u64, diagnostics_read:u64, management_read:u64,
-    interactive:bool,protocol:u32
+    interactive:bool,protocol:u32,image_hash:[u8;32],slice:u32,fuel:u32
 }
 pub struct VQDStatus {
     state:u32,pc:u32,bits:u32,defined:u32,seed:u32,draws:u32,steps:u32,gates:u32,reserved:u32,
@@ -274,6 +275,13 @@ fn vqd_create(session:*DeviceSession,owner:u64,im:*QImage,seeds:*u32,groups:u32,
     if v==0 as *VQD {return Result::Err(Q_ALLOC);}
     v.session=session;v.owner=owner;v.count=im.header.count;v.groups=groups;v.size=size;v.qubits=q;
     v.stripes=layout.stripes;v.snapshots=snapshots;
+    if seeds!=0 as *u32 {
+        // Interactive images can be freed immediately. Preserve their exact
+        // identity, including the source map, for cross-machine handoff.
+        let mut hash:Sha256=sha256_new();
+        sha256_update(&mut hash as *Sha256,im.header as *u8,im.size as u64);
+        v.image_hash=sha256_digest(hash);v.slice=slice;v.fuel=fuel;
+    }
     let cost:u32=vqd_cycles(im,slice);
     v.cycles=if v.stripes==1 {1} else {cost};
     v.work=if v.stripes==1 {cost} else {1};
@@ -298,6 +306,18 @@ fn vqd_portable(v:*VQD)->i32 {
     if v.protocol!=0x32475251 {return DEV_IMAGE;}
     return 0;
 }
+// Only an idle, interactive QRG2 grid is a portable boundary. The
+// negotiation probe always uses disjoint, empty bindings.
+pub fn vqd_handoff_ready(v:*VQD,caller:u64)->i32 {
+    if v==0 as *VQD {return Q_INVALID;}
+    if caller!=v.owner {return VQ_OWNER;}
+    if !v.interactive || v.bound!=5 {return Q_UNSUPPORTED;}
+    if v.session.epoch!=v.keys[0].epoch {return DEV_STALE;}
+    if v.session.lost {return COMPUTE_DEVICE;}
+    if v.session.command!=0 as *void {return COMPUTE_BUSY;}
+    return vqd_portable(v);
+}
+
 fn vqd_copy_grid(src:*VQD,dst:*VQD,window:*void,capacity:u32)->i32 {
     let reserved:i32=vqd_reserve(dst,0);
     if reserved!=0 {return reserved;}

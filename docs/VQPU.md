@@ -61,6 +61,16 @@ vq_chain 的最后一个布尔参数显式启用截断。精确模式不主动�
 
 [`QDInstrument`](../stdlib/quantum_density.aeth) 在一条线上接受最多 16 个二阶复 Kraus 算子。等标签合并为可见结果，先将同标签的条件密度贡献相加，再按该结果的总概率归一化。用 `qd_distribution` 查看分布，`qd_instrument` 按给定随机数采样，`qd_postselect` 指定结果。零概率事件和非法完备关系不改变状态。暂停的 VQ_DENSITY 任务可以调用 `vq_instrument`，成功消耗一次随机数，快照连同条件状态和流位置一起恢复。
 
+### 跨进程与跨物理 GPU 的检查点
+
+[`vq_exchange`](../stdlib/vq_exchange.aeth) 针对交互式 QRG2 稠密轨迹。发送端在空闲边界向二进制流调用 `vqd_export`，传入所有者、非零序列号与暂存窗口，成功后得到 `VQDReceipt`。接收端向 `vqd_import` 传入自己的设备会话、同一 AQI、流、独立可信的回执及预期序列。两端工作组数量可以不同。窗口至少 4 KiB 且能容纳每条轨迹 4 字节的种子，最大使用 1 MiB。控制行和哈希状态另占固定空间。
+
+AQX1 采用小端序。每条轨迹传输一行控制寄存器、历史环、注入的随机字、峰值误差、FP32 振幅与有效快照。载入时重建各工作组副本，重绑定待处理回复并加一代号。载入失败回收暂存绑定。AQI、回执与摘要校验通过前不会派发收到的数据。发送方确认接收成功后再销毁源会话。
+
+回执须由调度者通过可信通道交付。摘要只做完整性比对。调用方负责二进制流的开闭、保密、持久化已接受的序列号与保证同一时刻仅有一个执行者。重复提交同一个可信回执和预期号可以克隆检查点，运行库没有全局重放数据库。
+
+运行 `tests/vqpu_device.py --device metal --peer vulkan --transfer-qubits 22` 时加上编译器和工作目录参数即可复验。同一台机器的两个后端只能证明跨会话能力。实际跨机测试由 [vq_handoff.aeth](../tests/regressions/compute/vq_handoff.aeth) 分别执行 `send`、`relay`、`finish`，依次传递 `out.aqx` 和 `out.receipt` 为下一端的 `in.aqx` 和 `in.receipt`。
+
 ### 从矩阵或真值表生成电路
 
 [`quantum_synthesize(n, matrix, length, limit)`](../stdlib/quantum_synthesis.aeth) 接受 1–6 线的行优先 Complex64 数组，逻辑线 0 为最低位。`length` 按复数个数计。`quantum_diagonal` 接受 1–14 线的实数相位表（弧度），`quantum_phase_oracle` 接受 1–14 线的 0/1 真值表，置位的基态乘以 −1。三者都在优化前执行门数上限检查，最多 65536 门。

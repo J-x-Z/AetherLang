@@ -1,0 +1,26 @@
+use qisa::*;
+use result::Result;
+// Same verified instruction stream for process-local and cross-device migration.
+pub fn transfer_program(n:u32)->Result<*QImage,i32> {
+    let im:*QImage=qisa_new(n,3,4*n+10,0)?;
+    let mut k:u32=0;
+    while k<n {
+        im.code[2*k]=qword(QA_ALLOC,k,0,0);
+        im.code[2*k+1]=qword(QA_INIT,k,0,0);
+        im.code[2*n+9+2*k]=qword(QA_RESET,k,0,0);
+        im.code[2*n+10+2*k]=qword(QA_FREE,k,0,0);
+        k+=1;
+    }
+    let p:u32=2*n;
+    im.code[p]=qword(1,0,0,0);
+    im.code[p+1]=qword(8,n-1,0,0);
+    im.code[p+2]=qword(QA_YIELD,0,0,0);
+    im.code[p+3]=qword(QA_MZ,0,0,0);
+    im.code[p+4]=qword(QA_WAIT,7,1,0);
+    im.code[p+5]=qword(QA_BRANCH,1,0,p+7);
+    im.code[p+6]=qword(2,n-1,0,0);
+    im.code[p+7]=qword(QA_YIELD,0,0,0);
+    im.code[p+8]=qword(QA_MZ,n-1,2,0);
+    im.code[4*n+9]=qword(QA_END,0,0,0);
+    Result::Ok(im)
+}

@@ -30,10 +30,10 @@ class Runner:
         self.out.mkdir(parents=True, exist_ok=True)
         self.env = {**os.environ, "TMPDIR": str(self.out)}
 
-    def run(self, command, status=0, needle=None, extra_env=None, *, stdin=None, timeout=180):
+    def run(self, command, status=0, needle=None, extra_env=None, *, stdin=None, timeout=180, cwd=ROOT):
         command = list(map(str, command))
         start = time.monotonic()
-        r = subprocess.run(command, cwd=ROOT, input=stdin, capture_output=True, text=True, timeout=timeout,
+        r = subprocess.run(command, cwd=cwd, input=stdin, capture_output=True, text=True, timeout=timeout,
                            env={**self.env, **(extra_env or {})})
         self.records.append(dict(command=command, status=r.returncode, stdout=r.stdout,
                                  stderr=r.stderr, seconds=time.monotonic()-start))
