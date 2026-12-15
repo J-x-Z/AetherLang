@@ -1,0 +1,58 @@
+// One upload and one bounded dispatch. Only the histogram returns to the CPU.
+// The DeviceSession owns the pipeline. The QuantumPool owns host allocations.
+use quantum::*;
+use qisa::qmask;
+use quantum_frames::*;
+use vq_sample::*;
+use compute::*;
+use device::*;
+use result::Result;
+
+fn qfd_dispatch(s:*DeviceSession,p:*QFramePlan,h:*VQHistogram,keys:*DeviceKey,seed:u32,shots:u32,n:u32)->i32 {
+    let stride:u32=if h.length<=8 && shots>=4096 {15} else {1};
+    let config:[u32;6]=[shots,seed,p.rank,p.offset,p.events,stride];
+    let mut rc:i32=device_upload(s,keys[0],0,6,(&config[0] as *u32) as *void);
+    if rc!=0 {return rc;}
+    rc=device_upload(s,keys[1],0,n,p.words as *void);
+    if rc!=0 {return rc;}
+    rc=device_upload(s,keys[2],0,h.length,h.counts as *void);
+    if rc!=0 {return rc;}
+    let lanes:u32=stride*64;
+    rc=device_submit(s,keys,3,(shots+lanes-1)/lanes,1);
+    if rc!=0 {return rc;}
+    rc=device_wait(s);
+    if rc!=0 {return rc;}
+    rc=device_read(s,keys[2],0,h.length,h.counts as *void);
+    if rc!=0 {return rc;}
+    let mut i:u32=0;
+    while i<h.length {
+        if h.counts[i]>shots-h.shots {return Q_NUMERIC;}
+        h.shots+=h.counts[i];i+=1;
+    }
+    if h.shots!=shots {return Q_NUMERIC;}
+    h.mode=if s.queue.backend==COMPUTE_METAL {VQ_PARITY_METAL} else {VQ_PARITY_VULKAN};
+    h.batches=1;h.peak=s.queue.peak;
+    return 0;
+}
+pub fn qfd_counts(s:*DeviceSession,p:*QFramePlan,seed:u32,shots:u32)->Result<*VQHistogram,i32> {
+    if s==0 as *DeviceSession || s.header.layout!=1331 || p==0 as *QFramePlan ||
+       shots==0 || shots>1048576 {return Result::Err(Q_INVALID);}
+    let h:*VQHistogram=vq_histogram_pooled(p.storage.pool,qmask(p.bits))?;
+    let mut words:u32=p.rank+2*p.events;
+    if words==0 {words=1;}
+    let len:[u32;3]=[6,words,h.length];
+    let kind:[u32;3]=[DEV_U32,DEV_U32,DEV_ATOMIC];
+    let mut keys:[DeviceKey;3]=[DeviceKey{context:0,epoch:0,slot:0,generation:0};3];
+    let mut allocated:u32=0;
+    let mut rc:i32=0;
+    while allocated<3 {
+        let key:DeviceKey=match device_alloc(s,kind[allocated],len[allocated]) {
+            Result::Ok(v)=>v,Result::Err(e)=>{rc=e;break;},
+        };
+        keys[allocated]=key;allocated+=1;
+    }
+    if rc==0 {rc=qfd_dispatch(s,p,h,&mut keys[0] as *DeviceKey,seed,shots,words);}
+    while allocated>0 {allocated-=1;device_free(s,keys[allocated]);}
+    if rc!=0 {vq_histogram_free(h);return Result::Err(rc);}
+    Result::Ok(h)
+}

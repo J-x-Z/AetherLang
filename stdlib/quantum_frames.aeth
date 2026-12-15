@@ -1,0 +1,194 @@
+// Terminal Z parities of a stabilizer state are a uniform affine subspace
+// over GF(2). Project the generators instead of enumerating basis states.
+// A Pauli fault can toggle several output parities in a single event.
+use quantum::*;
+use quantum_tableau::*;
+use qisa::*;
+use vqpu::{vq_random,VQ_FUEL};
+use vq_sample::{VQExperiment,VQHistogram,vq_bin_count,vq_histogram_pooled};
+use result::Result;
+extern "C" {
+    fn calloc(n:u64,bytes:u64)->*void;
+    fn free(p:*void);
+}
+
+pub const VQ_PARITY:u32=8;
+pub const VQ_PARITY_METAL:u32=9;
+pub const VQ_PARITY_VULKAN:u32=10;
+pub struct QFramePlan {
+    storage:*QuantumStorage,words:*u32,bits:u32,offset:u32,rank:u32,events:u32,capacity:u32
+}
+pub fn qf_free(p:*QFramePlan) {
+    if p!=0 as *QFramePlan {quantum_storage_free(p.storage);free(p as *void);}
+}
+fn qf_insert(rows:*u32,value:u32) {
+    let mut bits:u32=value;
+    let mut k:u32=0;
+    while bits!=0 {
+        if (bits&qmask(k))!=0 {
+            if rows[k]==0 {rows[k]=bits;return;}
+            bits=bits^rows[k];
+        }
+        k+=1;
+    }
+}
+// masks[i] has one bit per requested parity which includes physical wire i.
+// The original tableau and the caller's masks are only borrowed during setup.
+pub fn qf_project(t:*QTableau,masks:*u32,n:u32,bits:u32,capacity:u32)->Result<*QFramePlan,i32> {
+    if t==0 as *QTableau || masks==0 as *u32 || n!=t.n || bits==0 || bits>16 || capacity>256 {
+        return Result::Err(Q_INVALID);
+    }
+    let mut q:u32=0;
+    while q<n {if masks[q]>=qmask(bits) {return Result::Err(Q_INVALID);}q+=1;}
+    let mut rows:[u32;16]=[0;16];
+    let mut i:u32=0;
+    // X supports translate computational basis strings. Diagonal stabilizers
+    // constrain a single coset. Their signs matter when choosing its origin.
+    while i<n {
+        let r:*u64=t.data+(((n+i)*t.stride) as u64);
+        let mut pattern:u32=0;
+        q=0;
+        while q<n {
+            if masks[q]!=0 && ((r[q/64]>>((q&63) as u64))&1)!=0 {pattern=pattern^masks[q];}
+            q+=1;
+        }
+        qf_insert(&mut rows[0] as *u32,pattern);
+        i+=1;
+    }
+    let mut origin:u32=0;
+    let copy:*QTableau=qt_copy(t)?;
+    q=0;
+    while q<n {
+        if masks[q]!=0 {
+            let mut value:u32=0;
+            let rc:i32=qt_measure(copy,q,0.0,false,&mut value as *u32);
+            if rc!=0 {qt_free(copy);return Result::Err(rc);}
+            if value!=0 {origin=origin^masks[q];}
+        }
+        q+=1;
+    }
+    qt_free(copy);
+    let mem:*QuantumStorage=quantum_storage(t.storage.pool,n,4*((16+2*capacity) as u64))?;
+    let plan:*QFramePlan=calloc(1,size_of(QFramePlan) as u64) as *QFramePlan;
+    if plan==0 as *QFramePlan {quantum_storage_free(mem);return Result::Err(Q_ALLOC);}
+    plan.storage=mem;plan.words=mem.data as *u32;plan.bits=bits;plan.offset=origin;
+    plan.capacity=capacity;i=0;
+    while i<bits {
+        if rows[i]!=0 {plan.words[plan.rank]=rows[i];plan.rank+=1;}
+        i+=1;
+    }
+    Result::Ok(plan)
+}
+// Independent Bernoulli events, with a mask per event (correlated outputs).
+// Thresholds are rounded to the nearest multiple of 2^-32. Reject nonzero
+// uncertainty that would silently become impossible or certain.
+pub fn qf_flip(p:*QFramePlan,mask:u32,probability:f64)->i32 {
+    if p==0 as *QFramePlan || mask>=qmask(p.bits) || !(probability>=0.0 && probability<=1.0) {
+        return Q_INVALID;
+    }
+    if mask==0 || probability==0.0 {return 0;}
+    if probability==1.0 {p.offset=p.offset^mask;return 0;}
+    let threshold:u64=(probability*4294967296.0+0.5) as u64;
+    if threshold==0 || threshold>=4294967296 {return Q_NUMERIC;}
+    if p.events>=p.capacity {return Q_LIMIT;}
+    let k:u32=p.rank+2*p.events;
+    p.words[k]=mask;p.words[k+1]=threshold as u32;p.events+=1;
+    return 0;
+}
+fn qf_draw(p:*QFramePlan,seed:u32,shot:u32)->u32 {
+    let word:u32=vq_random(seed,shot);
+    let mut result:u32=p.offset;
+    let mut i:u32=0;
+    while i<p.rank {
+        let keep:u32=((word>>i)&1)*4294967295;
+        result=result^(p.words[i]&keep);
+        i+=1;
+    }
+    i=0;
+    while i<p.events {
+        let k:u32=p.rank+2*i;
+        if vq_random(seed,shot+(i+1)*1048576)<p.words[k+1] {result=result^p.words[k];}
+        i+=1;
+    }
+    return result;
+}
+pub fn qf_counts(p:*QFramePlan,seed:u32,shots:u32)->Result<*VQHistogram,i32> {
+    if p==0 as *QFramePlan || shots==0 || shots>1048576 {return Result::Err(Q_INVALID);}
+    let h:*VQHistogram=vq_histogram_pooled(p.storage.pool,qmask(p.bits))?;
+    h.mode=VQ_PARITY;h.batches=1;h.peak=p.storage.pool.peak_bytes;
+    while h.shots<shots {let i:u32=qf_draw(p,seed,h.shots);h.counts[i]+=1;h.shots+=1;}
+    Result::Ok(h)
+}
+
+// Trace the effect of each candidate X fault backwards through the suffix.
+// x[q] and z[q] are the output masks toggled by X_q and Z_q at this cut.
+fn qf_propagate(p:*QFramePlan,image:*QImage,stop:u32,x:*u32,flip:f64)->i32 {
+    let mut z:[u32;24]=[0;24];
+    let mut i:u32=stop;
+    while i>0 {
+        i-=1;
+        let w:QWord=image.code[i];
+        let a:u32=w.a;let b:u32=w.b;
+        if w.op==1 {
+            let temp:u32=x[a];x[a]=z[a];z[a]=temp;
+        } else if w.op==2 {
+            let rc:i32=qf_flip(p,x[a],flip);
+            if rc!=0 {return rc;}
+        } else if w.op==8 {
+            x[b]=x[b]^x[a];z[a]=z[a]^z[b];
+        } else if w.op==9 {
+            x[a]=x[a]^z[b];x[b]=x[b]^z[a];
+        } else if w.op==10 {
+            let u:u32=x[a];x[a]=x[b];x[b]=u;
+            let v:u32=z[a];z[a]=z[b];z[b]=v;
+        }
+    }
+    return 0;
+}
+fn qf_lower(p:*VQExperiment,t:*QTableau,flip:f64)->Result<*QFramePlan,i32> {
+    let mut source:[u32;32]=[0;32];
+    let mut seen:u32=0;let mut readout:bool=false;let mut closed:u32=0;
+    let mut i:u32=0;let mut events:u32=0;
+    let image:*QImage=p.image;
+    while i<image.header.count {
+        let w:QWord=image.code[i];
+        if w.op==QA_END {break;}
+        if w.op==QA_YIELD {i+=1;continue;}
+        if w.op==QA_RESET || w.op==QA_FREE {
+            closed=closed | qmask(w.a);readout=true;
+        }
+        else if w.op==QA_MZ && (closed&qmask(w.a))==0 {
+            readout=true;seen=seen | qmask(w.b);source[w.b]=w.a;
+        } else if !readout && w.op>=1 && w.op<=10 {
+            let status:i32=qt_apply(t,qisa_gate(image,w));
+            if status!=0 {return Result::Err(status);}
+            if w.op==2 && flip>0.0 && flip<1.0 && events<256 {events+=1;}
+        } else if readout || (w.op!=QA_ALLOC && w.op!=QA_INIT) {
+            return Result::Err(Q_UNSUPPORTED);
+        }
+        i+=1;
+    }
+    let stop:u32=i;
+    if i>=p.fuel {return Result::Err(VQ_FUEL);}
+    if (seen&p.mask)!=p.mask {return Result::Err(QA_UNDEFINED);}
+    let mut x:[u32;24]=[0;24];let mut bits:u32=0;
+    i=0;
+    while i<32 {
+        if (p.mask&qmask(i))!=0 {x[source[i]]=x[source[i]] | qmask(bits);bits+=1;}
+        i+=1;
+    }
+    let plan:*QFramePlan=qf_project(t,&mut x[0] as *u32,t.n,bits,events)?;
+    if flip!=0.0 {
+        let rc:i32=qf_propagate(plan,image,stop,&mut x[0] as *u32,flip);
+        if rc!=0 {qf_free(plan);return Result::Err(rc);}
+    }
+    Result::Ok(plan)
+}
+pub fn qf_compile(pool:*QuantumPool,p:*VQExperiment,flip:f64)->Result<*QFramePlan,i32> {
+    vq_bin_count(p)?;
+    if !(flip>=0.0 && flip<=1.0) {return Result::Err(Q_INVALID);}
+    if p.count!=0 {return Result::Err(Q_UNSUPPORTED);}
+    let t:*QTableau=qt_new(pool,p.image.header.qubits)?;
+    let built:Result<*QFramePlan,i32>=qf_lower(p,t,flip);
+    qt_free(t);return built;
+}

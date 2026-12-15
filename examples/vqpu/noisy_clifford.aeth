@@ -1,0 +1,16 @@
+// The same state preparation and readout as cudaq.clifford.v1.
+// A local parity sampler can attach a Pauli X fault after each X gate.
+fn kernel() {
+    let q:QReg=qreg(3);
+    init(q);
+    h(q[0]);
+    cx(q[0],q[2]);
+    cz(q[0],q[2]);
+    x(q[1]);
+    suspend();
+    let a:Bit=mz(q[0]);
+    let b:Bit=mz(q[1]);
+    let c:Bit=mz(q[2]);
+    reset(q);
+    qfree(q);
+}

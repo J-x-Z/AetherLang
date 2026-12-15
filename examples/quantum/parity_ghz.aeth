@@ -1,0 +1,133 @@
+// CPU prepares the tableau and projects three commuting observables. The
+// accelerator samples that exact marginal, without a 2^1024 vector or a
+// per-shot tableau. The reference and device use the same counter stream.
+use quantum::*;
+use quantum_tableau::*;
+use quantum_frames::*;
+use quantum_frames_device::*;
+use vq_sample::*;
+use posix_clock::*;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+use result::Result;
+use device::*;
+use compute::*;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn strcmp(a:*u8,b:*u8)->i32;
+}
+fn apply(t:*QTableau,op:i32,q:u32)->i32 {
+    return qt_apply(t,QuantumGate{kind:op,target:q,control:0,angle:0.0});
+}
+
+fn check(h:*VQHistogram,k:u32)->i32 {
+    if h.shots!=1048576 || h.length!=8 {return Q_NUMERIC;}
+    let mut odd:u32=0;let mut j:u32=0;
+    while j<8 {
+        let n:u32=h.counts[j];
+        if k==0 && j!=0 && j!=3 && n!=0 {return Q_NUMERIC;}
+        if k==1 && j<4 && (n<255000 || n>270000) {return Q_NUMERIC;}
+        if j>=4 {odd+=n;}
+        j+=1;
+    }
+    if k==0 && (h.counts[0]<515000 || h.counts[0]>534000) {return Q_NUMERIC;}
+    if (k<2 && odd!=0) || (k==2 && (odd<255000 || odd>270000)) {return Q_NUMERIC;}
+    return 0;
+}
+fn sample(p:*QFramePlan,s:*DeviceSession,k:u32,clock:i32,iteration:u32)->Result<i32,i32> {
+    let start:u64=posix_monotonic_ns(clock)?;
+    let seed:u32=3097+iteration;
+    let cpu:*VQHistogram=qf_counts(p,seed,1048576)?;
+    let end:u64=posix_monotonic_ns(clock)?;
+    let mut rc:i32=check(cpu,k);
+    let mut elapsed:u64=0;
+    if s!=0 as *DeviceSession {
+        let used:u64=s.queue.used;
+        let begin:u64=posix_monotonic_ns(clock)?;
+        let gpu:*VQHistogram=match qfd_counts(s,p,seed,1048576) {
+            Result::Ok(v)=>v,Result::Err(e)=>{vq_histogram_free(cpu);return Result::Err(e);},
+        };
+        let done:u64=posix_monotonic_ns(clock)?;
+        elapsed=done-begin;
+        let mut i:u32=0;
+        while i<8 {if cpu.counts[i]!=gpu.counts[i] {rc=Q_NUMERIC;}i+=1;}
+        if s.queue.used!=used {rc=Q_ALLOC;}
+        vq_histogram_free(gpu);
+    }
+    let bins:*u32=cpu.counts;
+    printf("batch %u %u %llu %llu %u %u %u %u %u %u %u %u\n",
+           k,iteration,end-start,elapsed,bins[0],bins[1],bins[2],bins[3],bins[4],bins[5],bins[6],bins[7]);
+    vq_histogram_free(cpu);
+    if rc!=0 {return Result::Err(rc);}
+    Result::Ok(0)
+}
+fn series(plan:*QFramePlan,s:*DeviceSession,basis:u32,clock:i32)->Result<i32,i32> {
+    if (basis==0 && plan.rank!=1) || (basis==1 && plan.rank!=2) {return Result::Err(Q_NUMERIC);}
+    let mut mode:u32=basis;
+    loop {
+        let mut iteration:u32=0;
+        while iteration<8 {sample(plan,s,mode,clock,iteration)?;iteration+=1;}
+        if mode!=1 {break;}
+        // One physical X readout fault on wire 0 toggles its own outcome
+        // and the global parity together, independently of the last bit.
+        let rc:i32=qf_flip(plan,5,0.25);
+        if rc!=0 {return Result::Err(rc);}
+        mode=2;
+    }
+    Result::Ok(0)
+}
+fn run(t:*QTableau,s:*DeviceSession)->Result<i32,i32> {
+    let clock:i32=posix_monotonic_clock()?;
+    let mut masks:[u32;1024]=[4;1024];
+    masks[0]=5;masks[1023]=6;
+    let mut basis:u32=0;
+    while basis<=1 {
+        let start:u64=posix_monotonic_ns(clock)?;
+        if basis==0 && apply(t,Q_H,0)!=0 {return Result::Err(51);}
+        let mut i:u32=if basis==0 {1} else {0};
+        while i<1024 {
+            let op:i32=if basis==0 {Q_CX} else {Q_H};
+            if apply(t,op,i)!=0 {return Result::Err(52);}
+            i+=1;
+        }
+        let evolved:u64=posix_monotonic_ns(clock)?;
+        let plan:*QFramePlan=qf_project(t,&mut masks[0] as *u32,1024,3,1)?;
+        let ready:u64=posix_monotonic_ns(clock)?;
+        printf("plan %u rank=%u evolve_ns=%llu project_ns=%llu bytes=%llu\n",
+               basis,plan.rank,evolved-start,ready-evolved,plan.storage.bytes);
+        let result:Result<i32,i32>=series(plan,s,basis,clock);
+        qf_free(plan);result?;
+        basis+=1;
+    }
+    if s!=0 as *DeviceSession {
+        let caps:ComputeDeviceCaps=compute_device_caps(s.queue);
+        printf("backend=%d submits=%llu syncs=%llu upload=%llu download=%llu peak=%llu device=%s\n",
+              s.queue.backend,s.queue.submitted,s.syncs,s.uploaded,s.downloaded,s.queue.peak,&caps.name[0] as *u8);
+    }
+    Result::Ok(0)
+}
+fn experiment(s:*DeviceSession)->Result<i32,i32> {
+    let pool:*QuantumPool=quantum_engine_pool(1200000,1024,4)?;
+    let t:*QTableau=match qt_new(pool,1024) {
+        Result::Ok(x)=>x,Result::Err(e)=>{quantum_pool_close(pool);return Result::Err(e);},
+    };
+    let result:Result<i32,i32>=run(t,s);
+    qt_free(t);
+    printf("n=1024 shots=1048576 host_peak=%llu remaining=%llu\n",pool.peak_bytes,pool.used_bytes);
+    let left:u64=pool.used_bytes;quantum_pool_close(pool);
+    if left!=0 {return Result::Err(54);}
+    return result;
+}
+fn driver(argc:i32,argv:**u8)->Result<i32,i32> {
+    if argc==1 {return experiment(0 as *DeviceSession);}
+    if argc!=4 || (strcmp(argv[1],"metal")!=0 && strcmp(argv[1],"vulkan")!=0) {return Result::Err(1);}
+    let backend:i32=if strcmp(argv[1],"metal")==0 {COMPUTE_METAL} else {COMPUTE_VULKAN};
+    let mut raw:Vec<u8>=read_path_bytes(argv[3],16777296)?;
+    let opened:Result<*DeviceSession,i32>=device_open(1,backend,argv[2],1048576,raw.data,raw.len);
+    vec_free(&mut raw as *Vec<u8>);let s:*DeviceSession=opened?;
+    let rc:Result<i32,i32>=experiment(s);
+    device_close(s);return rc;
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    return match driver(argc,argv) {Result::Ok(n)=>n,Result::Err(e)=>{printf("failure=%d\n",e);e},};
+}

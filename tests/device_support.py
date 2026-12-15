@@ -23,6 +23,8 @@ def options(p):
 class Tools:
     def __init__(self, args):
         self.args = args
+        self.sysroot = getattr(args, "bin_dir", None) or ROOT
+        self.driver = self.sysroot / "aether-device" if self.sysroot != ROOT else ROOT / "scripts/device.py"
         self.out = args.work_dir.resolve()
         self.out.mkdir(parents=True, exist_ok=True)
         self.env = {**os.environ, "TMPDIR": str(self.out)}
@@ -32,7 +34,7 @@ class Tools:
         self.records = []
         self.loader = self.out / "loader.o"
         self.link = ["--link-object", self.loader] + ([] if sys.platform == "darwin" else ["-l", "dl"])
-        self.run([self.cc, "-std=c11", "-O2", "-c", ROOT / "runtime/compute/loader.c", "-o", self.loader])
+        self.run([self.cc, "-std=c11", "-O2", "-c", self.sysroot / "runtime/compute/loader.c", "-o", self.loader])
         if args.devicec:
             self.devicec = args.devicec.resolve()
         else:
@@ -43,12 +45,12 @@ class Tools:
                 self.provider = args.provider.resolve()
             elif self.device == "metal" and sys.platform == "darwin":
                 self.provider = self.out / "metal.dylib"
-                self.run([self.cc, "-O2", "-fobjc-arc", "-dynamiclib", ROOT / "runtime/metal/provider.m",
-                          ROOT / "runtime/metal/bridge.m", "-framework", "Foundation", "-framework",
+                self.run([self.cc, "-O2", "-fobjc-arc", "-dynamiclib", self.sysroot / "runtime/metal/provider.m",
+                          self.sysroot / "runtime/metal/bridge.m", "-framework", "Foundation", "-framework",
                           "Metal", "-o", self.provider])
             elif self.device == "vulkan":
                 self.provider = self.out / ("vulkan.dylib" if sys.platform=="darwin" else "vulkan.so")
-                cmd = [sys.executable, "-B", ROOT / "scripts/build_vulkan.py", "--output", self.provider]
+                cmd = [sys.executable, "-B", self.sysroot / "scripts/build_vulkan.py", "--output", self.provider]
                 if sys.platform == "darwin":
                     prefix = Path(os.environ.get("HOMEBREW_PREFIX", "/opt/homebrew" if platform.machine()=="arm64" else "/usr/local"))
                     cmd += ["--include", prefix / "include", "--library", prefix / "lib/libMoltenVK.dylib"]
@@ -70,7 +72,7 @@ class Tools:
         return r.stdout
 
     def build(self, source, target, backend, link=True):
-        self.run([self.compiler, "build", ROOT/source, "--sysroot", ROOT, "--backend", backend, "-O2",
+        self.run([self.compiler, "build", ROOT/source, "--sysroot", self.sysroot, "--backend", backend, "-O2",
                   *(self.link if link else []), "-o", target])
 
     def kernel(self, source, target=None, suffix="", device_id=0):
@@ -79,7 +81,7 @@ class Tools:
         source = ROOT / source
         output = self.out / (source.stem + "-" + target + suffix + suffixes[target])
         emitted = output.with_suffix({"cpu":".c", "metal":".metal", "vulkan":".comp"}[target])
-        info = json.loads(self.run([sys.executable, "-B", ROOT/"scripts/device.py", source, "--target", target,
+        info = json.loads(self.run([sys.executable, "-B", self.driver, source, "--target", target,
                                     "--devicec", self.devicec, "--device-id", device_id, "-o", output, "--emit-source", emitted]))
         return output, info
 

@@ -1,0 +1,126 @@
+// Enumerate all four combinations of two independent X faults. Compare
+// every output probability against full state-vector evolution, not samples.
+use result::Result;
+use quantum::*;
+use quantum_tableau::*;
+use quantum_frames::*;
+use qisa::*;
+use vqpu::*;
+use vq_sample::*;
+extern "C" {fn printf(fmt:*u8,...)->i32;fn fabs(x:f64)->f64;}
+
+fn reference(pool:*QuantumPool,c:*Circuit,dist:*f64)->Result<i32,i32> {
+    let mut faults:u32=0;
+    while faults<4 {
+        let state:*QuantumLease=quantum_pool_state(pool,c.qubits)?;
+        let mut i:u64=0;
+        let mut index:u32=0;
+        let mut weight:f64=1.0;
+        while i<c.gates.len {
+            let g:QuantumGate=c.gates.data[i];
+            if quantum_apply(state.state,g)!=0 {return Result::Err(31);}
+            if g.kind==Q_X {
+                if (faults&qmask(index))!=0 {
+                    if quantum_apply(state.state,g)!=0 {return Result::Err(32);}
+                    weight=weight*0.25;
+                } else {weight=weight*0.75;}
+                index+=1;
+            }
+            i+=1;
+        }
+        if index!=2 {return Result::Err(33);}
+        i=0;
+        while i<state.state.length {
+            dist[i]+=weight*q_abs2(state.state.amplitudes[i]);i+=1;
+        }
+        quantum_lease_free(state);faults+=1;
+    }
+    Result::Ok(0)
+}
+
+fn compare(pool:*QuantumPool,c:*Circuit)->Result<i32,i32> {
+    let im:*QImage=qisa_circuit(c)?;
+    let exp:VQExperiment=VQExperiment{image:im,shots:1,seed:1,mask:31,inputs:0 as *VQInput,count:0,fuel:1000};
+    let p:*QFramePlan=qf_compile(pool,&exp as *VQExperiment,0.25)?;
+    qisa_free(im);
+    let mut expected:[f64;32]=[0.0;32];
+    reference(pool,c,&mut expected[0] as *f64)?;
+    let mut actual:[f64;32]=[0.0;32];
+    let mut j:u32=0;
+    while j<qmask(p.rank+p.events) {
+        let mut i:u32=0;
+        let mut out:u32=p.offset;
+        let mut mass:f64=1.0;
+        while i<p.rank {
+            if (j&qmask(i))!=0 {out=out^p.words[i];}
+            mass=mass*0.5;i+=1;
+        }
+        i=0;
+        while i<p.events {
+            let at:u32=p.rank+2*i;
+            if p.words[at+1]!=1073741824 {return Result::Err(34);}
+            if (j&qmask(p.rank+i))!=0 {out=out^p.words[at];mass=mass*0.25;}
+            else {mass=mass*0.75;}
+            i+=1;
+        }
+        actual[out]+=mass;j+=1;
+    }
+    qf_free(p);
+    j=0;
+    while j<32 {
+        if fabs(expected[j]-actual[j])>0.000000000001 {
+            printf("bin %u expected %.15g actual %.15g\n",j,expected[j],actual[j]);
+            return Result::Err(35);
+        }
+        j+=1;
+    }
+    Result::Ok(0)
+}
+
+fn exercise(pool:*QuantumPool)->Result<i32,i32> {
+    let ops:[i32;6]=[Q_H,Q_Z,Q_Y,Q_CX,Q_CZ,Q_SWAP];
+    let mut trial:u32=0;
+    while trial<128 {
+        let c:*Circuit=quantum_new(5)?;
+        let mut i:u32=0;
+        while i<30 {
+            let word:u32=vq_random(trial,i);
+            let q:u32=word%5;
+            let op:i32=if i==3 || i==17 {Q_X} else {ops[(word>>8)%6]};
+            if quantum_gate(c,op,q,(q+1+((word>>14)%4))%5,0.0)!=0 {return Result::Err(36);}
+            i+=1;
+        }
+        compare(pool,c)?;
+        quantum_free(c);trial+=1;
+        if pool.used_bytes!=0 || pool.live_states!=0 {return Result::Err(37);}
+    }
+    let t:*QTableau=qt_new(pool,3)?;
+    let h:QuantumGate=QuantumGate{kind:Q_H,target:1,control:0,angle:0.0};
+    qt_apply(t,h);qt_phase(t,1,false);qt_phase(t,1,false);qt_apply(t,h);
+    let mut masks:[u32;3]=[1,3,2];
+    let p:*QFramePlan=qf_project(t,&mut masks[0] as *u32,3,2,1)?;
+    if p.rank!=0 || p.offset!=3 || qt_expect(t,1,0)?!= -1.0 {return Result::Err(38);}
+    if qf_flip(p,4,0.5)!=Q_INVALID || qf_flip(p,2,-1.0)!=Q_INVALID ||
+       qf_flip(p,3,1.0)!=0 || p.offset!=0 || qf_flip(p,3,0.0000000000001)!=Q_NUMERIC ||
+       qf_flip(p,3,0.5)!=0 || qf_flip(p,1,0.25)!=Q_LIMIT || p.events!=1 {return Result::Err(39);}
+    let hist:*VQHistogram=qf_counts(p,13,8192)?;
+    if hist.counts[0]+hist.counts[3]!=8192 || hist.counts[0]<3700 || hist.counts[0]>4500 {return Result::Err(40);}
+    vq_histogram_free(hist);qf_free(p);qt_free(t);
+    let budget:*QuantumPool=quantum_engine_pool(200,3,1)?;
+    let denied:*QTableau=qt_new(budget,3)?;
+    let fault:i32=match qf_project(denied,&mut masks[0] as *u32,3,2,0){
+        Result::Ok(v)=>{qf_free(v);0},Result::Err(e)=>e,
+    };
+    if fault!=Q_LIMIT || budget.live_states!=1 || qt_expect(denied,1,0)?!=1.0 {return Result::Err(41);}
+    qt_free(denied);quantum_pool_close(budget);
+    printf("parity 128 Clifford circuits x 32 bins x 4 error patterns, phase, projections, quotas passed\n");
+    Result::Ok(0)
+}
+fn main()->i32 {
+    let pool:*QuantumPool=match quantum_engine_pool(1048576,5,8) {
+        Result::Ok(v)=>v,Result::Err(e)=>{return e;},
+    };
+    let rc:i32=match exercise(pool){Result::Ok(v)=>v,Result::Err(e)=>{printf("fault=%d\n",e);e},};
+    if pool.used_bytes!=0 || pool.live_states!=0 {return 42;}
+    quantum_pool_close(pool);return rc;
+}

@@ -2,7 +2,7 @@
 // Each declared message is consumed at exactly one matching WAIT per shot.
 // Only explicitly selected, defined classical bits enter the returned bins.
 use result::Result;
-use quantum::{Q_LIMIT,Q_INVALID,Q_ALLOC};
+use quantum::{Q_LIMIT,Q_INVALID,Q_ALLOC,QuantumPool,QuantumStorage,quantum_storage,quantum_storage_free};
 use qisa::*;
 use vqpu::*;
 use qregister::VQ_STALE;
@@ -17,10 +17,14 @@ pub struct VQExperiment {
     image:*QImage,shots:u32,seed:u32,mask:u32,inputs:*VQInput,count:u32,fuel:u32
 }
 pub struct VQHistogram {
-    counts:*u32,length:u32,shots:u32,peak:u64,mode:u32,reason:u32,batches:u32
+    counts:*u32,length:u32,shots:u32,peak:u64,mode:u32,reason:u32,batches:u32,storage:*QuantumStorage
 }
 pub fn vq_histogram_free(h:*VQHistogram) {
-    if h!=0 as *VQHistogram {free(h.counts as *void);free(h as *void);}
+    if h!=0 as *VQHistogram {
+        if h.storage!=0 as *QuantumStorage {quantum_storage_free(h.storage);}
+        else {free(h.counts as *void);}
+        free(h as *void);
+    }
 }
 pub fn vq_bin_count(p:*VQExperiment)->Result<u32,i32> {
     if p==0 as *VQExperiment || p.shots==0 || p.shots>1048576 || p.mask==0 ||
@@ -44,11 +48,19 @@ pub fn vq_bin_count(p:*VQExperiment)->Result<u32,i32> {
     Result::Ok(qmask(bits))
 }
 pub fn vq_histogram_new(n:u32)->Result<*VQHistogram,i32> {
+    return vq_histogram_pooled(0 as *QuantumPool,n);
+}
+pub fn vq_histogram_pooled(pool:*QuantumPool,n:u32)->Result<*VQHistogram,i32> {
     if n==0 || n>65536 {return Result::Err(Q_LIMIT);}
     let h:*VQHistogram=calloc(1,size_of(VQHistogram) as u64) as *VQHistogram;
     if h==0 as *VQHistogram {return Result::Err(Q_ALLOC);}
     // Four trailing words are private to the device reduction protocol.
-    h.counts=calloc((n+4) as u64,4) as *u32;
+    if pool!=0 as *QuantumPool {
+        h.storage=match quantum_storage(pool,1,4*((n+4) as u64)) {
+            Result::Ok(v)=>v,Result::Err(e)=>{free(h as *void);return Result::Err(e);},
+        };
+        h.counts=h.storage.data as *u32;
+    } else {h.counts=calloc((n+4) as u64,4) as *u32;}
     if h.counts==0 as *u32 {vq_histogram_free(h);return Result::Err(Q_ALLOC);}
     h.length=n;
     Result::Ok(h)

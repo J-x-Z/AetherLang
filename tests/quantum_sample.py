@@ -2,7 +2,9 @@
 
 import argparse
 import ctypes as ct
+import json
 import math
+from statistics import median
 import os
 import re
 from pathlib import Path
@@ -44,6 +46,54 @@ def cpu_reduction(lib):
     assert list(hist[4:]) == [2, 1, 0, 1]
 
 
+def parity_reference(lib):
+    U = ct.c_uint32
+    for bins, rank, stride in [(8, 2, 15), (8, 0, 15), (32, 2, 1)]:
+        shots = 997
+        plan = (U * 6)(shots, 731, rank, 7, 0, stride)
+        words = (U * 2)(3, 5)
+        hist = (U * bins)()
+        cpu_dispatch(lib, 1331, [plan, words, hist], math.ceil(shots / (stride * 64)))
+        expected = [0] * bins
+        for i in range(shots):
+            x = (731 + (i + 1) * 2654435769) & 0xFFFFFFFF
+            x = ((x ^ (x >> 16)) * 2146121005) & 0xFFFFFFFF
+            x = ((x ^ (x >> 15)) * 2221713035) & 0xFFFFFFFF
+            x ^= x >> 16
+            v = 7
+            for k in range(rank):
+                if x >> k & 1:
+                    v ^= words[k]
+            expected[v] += 1
+        assert list(hist) == expected, (list(hist), expected)
+
+
+def parity_bench(t, exe, backend, kernel):
+    t.build("examples/quantum/parity_ghz.aeth", exe, backend)
+    output = t.run([exe, *([t.device, t.provider, kernel] if t.device else [])], needle="remaining=0")
+    assert "n=1024 shots=1048576" in output
+    assert "plan 0 rank=1" in output and "plan 1 rank=2" in output
+    if t.device:
+        assert "submits=24 syncs=24" in output and "download=768" in output
+    stats = {}
+    for i, mode in enumerate(("Z", "X", "X_noise")):
+        values = [
+            [int(n) for n in row.split()[2:]] for row in output.splitlines() if row.startswith(f"batch {i} ")
+        ]
+        assert len(values) == 8
+        assert all(sum(row[3:]) == 1048576 for row in values)
+        odd = sum(sum(row[-4:]) for row in values)
+        assert abs(odd / (8 * 1048576) - (0.25 if i == 2 else 0)) < 0.002
+        stats[mode] = dict(
+            cpu_ns=median(r[1] for r in values[1:]),
+            gpu_ns=median(r[2] for r in values[1:]) if t.device else None,
+            first_ns=values[0][1:3],
+            odd=odd,
+        )
+    (t.out / f"parity-{backend}.json").write_text(json.dumps(stats, indent=2) + "\n")
+    print("GHZ 1024", backend, stats)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     options(parser)
@@ -56,7 +106,11 @@ def main():
     root = args.bin_dir or ROOT
     sample = root / "runtime/device/sample.aeth"
     cpu_reduction(t.kernel(sample, "cpu")[0])
+    parity = root / "runtime/device/parity.aeth"
+    parity_reference(t.kernel(parity, "cpu")[0])
+    kernel = None
     if args.device:
+        kernel = t.kernel(parity)[0]
         vq = t.kernel(root / "runtime/device/vqpu.aeth")[0]
         reduce = t.kernel(sample)[0]
 
@@ -103,6 +157,7 @@ def main():
         feedback = build("feedback")
         teleport = build("teleport", 0.73, -0.52)
         router = build("router")
+        noisy = build("noisy_clifford")
         jxz("run", feedback, 31, needle="live=0")
         if args.bin_dir:
             checkpoint = t.out / "reloaded.aqs"
@@ -159,6 +214,37 @@ def main():
             collect(mode, feedback, 0, 7, 1, error=1)
             collect(mode, feedback, 1, 7, 0, error=1)
         collect("tableau", teleport, 2, 0, 3, error=25)
+        for bad, why in [
+            ("0.25junk", 1),
+            ("NaN", 1),
+            ("0xFp-9000", 1),
+            ("-1", 1),
+            ("1.2", 1),
+            ("1e-400", 19),
+            ("1e-12", 19),
+        ]:
+            jxz("sample", "parity", noisy, 1, 7, 7, bad, status=1, needle=f"status={why}\n")
+        for bad in (feedback, teleport, bell):
+            jxz("sample", "parity", bad, 1, 7, 3, 0, status=1, needle="status=25")
+        for p in (0, 0.25, 1):
+            for n in (129, 4097):
+
+                def parity_counts(mode, *files):
+                    out = jxz("sample", mode, noisy, n, 731, 7, p, *files)
+                    if files:
+                        assert "submits=1 passes=1 syncs=1" in out and "downloaded=32 retained=0" in out
+                    hist = {int(a): int(b) for a, b in re.findall(r"^bin (\d+) (\d+)$", out, re.M)}
+                    assert set(hist) <= {0, 2, 5, 7} and sum(hist.values()) == n
+                    flips = hist.get(0, 0) + hist.get(5, 0)
+                    assert abs(flips / n - p) < math.sqrt(math.log(48e6) / (2 * n))
+                    if p in (0, 1):
+                        assert flips == p * n
+                    return hist
+
+                expected = parity_counts("parity")
+                if args.device:
+                    assert parity_counts(args.device + "-parity", t.provider, kernel) == expected
+        parity_bench(t, t.out / f"parity-ghz-{backend}", backend, kernel)
         if args.device:
             collect(args.device, feedback, 1, 7, 1, parallel=4097, error=1)
             jxz("sample", args.device, feedback, 1, 0, 1, t.provider, vq, vq, 1, status=1, needle="status=30")

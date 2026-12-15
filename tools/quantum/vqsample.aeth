@@ -6,12 +6,15 @@ use vqpu::*;
 use qisa::*;
 use vq_sample::*;
 use vq_device::*;
+use quantum_frames::*;
+use quantum_frames_device::*;
 use compute::*;
 use device::*;
 use binary_io::read_path_bytes;
 use vec::{Vec,vec_free};
 use parse_int::parse_bounded_i64;
 extern "C" {
+    fn strtod(text:*u8,end:**u8)->f64;
     fn strcmp(a:*u8,b:*u8)->i32;
     fn printf(fmt:*u8,...)->i32;
 }
@@ -31,25 +34,67 @@ fn engine(name:*u8)->Result<u32,i32> {
     if strcmp(name,"density")==0 {return Result::Ok(VQ_DENSITY);}
     if strcmp(name,"metal")==0 {return Result::Ok(VQ_METAL);}
     if strcmp(name,"vulkan")==0 {return Result::Ok(VQ_VULKAN);}
+    if strcmp(name,"parity")==0 {return Result::Ok(VQ_PARITY);}
+    if strcmp(name,"metal-parity")==0 {return Result::Ok(VQ_PARITY_METAL);}
+    if strcmp(name,"vulkan-parity")==0 {return Result::Ok(VQ_PARITY_VULKAN);}
     Result::Err(Q_UNSUPPORTED)
+}
+fn open_session(backend:i32,provider:*u8,path:*u8)->Result<*DeviceSession,i32> {
+    let mut data:Vec<u8>=read_path_bytes(path,16777296)?;
+    let opened:Result<*DeviceSession,i32>=device_open(1,backend,provider,67108864,data.data,data.len);
+    vec_free(&mut data as *Vec<u8>);
+    return opened;
+}
+fn finish(s:*DeviceSession,before:u64) {
+    let caps:ComputeDeviceCaps=compute_device_caps(s.queue);
+    printf("backend=%d submits=%llu passes=%llu syncs=%llu uploaded=%llu downloaded=%llu retained=%llu device=%s\n",
+           s.queue.backend,s.queue.submitted,s.passes,s.syncs,s.uploaded,s.downloaded,
+           s.queue.used-before,&caps.name[0] as *u8);
+    device_close(s);
 }
 fn sample_gpu(p:*VQExperiment,backend:i32,argv:**u8)->Result<*VQHistogram,i32> {
     let batch:u32=number(argv[9])?;
-    let mut data:Vec<u8>=read_path_bytes(argv[7],16777296)?;
-    let opened:Result<*DeviceSession,i32>=device_open(1,backend,argv[6],67108864,data.data,data.len);
-    vec_free(&mut data as *Vec<u8>);
-    let s:*DeviceSession=opened?;
+    let s:*DeviceSession=open_session(backend,argv[6],argv[7])?;
     let mut aux:Vec<u8>=match read_path_bytes(argv[8],16777296) {
         Result::Ok(v)=>v,Result::Err(e)=>{device_close(s);return Result::Err(e);},
     };
     let before:u64=s.queue.used;
     let result:Result<*VQHistogram,i32>=vqd_sample(s,1,p,aux.data,aux.len,batch);
     vec_free(&mut aux as *Vec<u8>);
-    let caps:ComputeDeviceCaps=compute_device_caps(s.queue);
-    printf("backend=%d submits=%llu passes=%llu syncs=%llu uploaded=%llu downloaded=%llu retained=%llu device=%s\n",
-           s.queue.backend,s.queue.submitted,s.passes,s.syncs,s.uploaded,s.downloaded,
-           s.queue.used-before,&caps.name[0] as *u8);
-    device_close(s);
+    finish(s,before);return result;
+}
+fn device_parity(plan:*QFramePlan,p:*VQExperiment,mode:u32,argv:**u8)->Result<*VQHistogram,i32> {
+    let backend:i32=if mode==VQ_PARITY_METAL {COMPUTE_METAL} else {COMPUTE_VULKAN};
+    let s:*DeviceSession=open_session(backend,argv[7],argv[8])?;
+    let before:u64=s.queue.used;
+    let result:Result<*VQHistogram,i32>=qfd_counts(s,plan,p.seed,p.shots);
+    finish(s,before);return result;
+}
+fn parity(p:*VQExperiment,mode:u32,argv:**u8)->Result<*VQHistogram,i32> {
+    let mut end:*u8=0 as *u8;
+    let flip:f64=strtod(argv[6],&mut end as **u8);
+    if end==argv[6] || *end!=0 || !(flip>=0.0 && flip<=1.0) {return Result::Err(Q_INVALID);}
+    // Reject a nonzero decimal that underflowed in strtod. Do not
+    // silently turn a requested noise model into an ideal circuit.
+    let mut i:u32=0;let a:*u8=argv[6];
+    let mut exponent:bool=false;
+    while a[i]!=0 {
+        let c:u8=a[i];
+        if c==69 || c==101 {exponent=true;}
+        else if c>=48 && c<=57 {
+            if !exponent && c!=48 && flip==0.0 {return Result::Err(Q_NUMERIC);}
+        } else if c!=43 && c!=45 && c!=46 {return Result::Err(Q_INVALID);}
+        i+=1;
+    }
+    let pool:*QuantumPool=quantum_engine_pool(67108864,24,4)?;
+    let plan:*QFramePlan=match qf_compile(pool,p,flip) {
+        Result::Ok(x)=>x,Result::Err(e)=>{quantum_pool_close(pool);return Result::Err(e);},
+    };
+    let result:Result<*VQHistogram,i32>=if mode==VQ_PARITY {
+        qf_counts(plan,p.seed,p.shots)
+    } else {device_parity(plan,p,mode,argv)};
+    printf("rank=%u offset=%u events=%u flip_x=%.17g host_peak=%llu\n",plan.rank,plan.offset,plan.events,flip,pool.peak_bytes);
+    qf_free(plan);quantum_pool_close(pool);
     return result;
 }
 fn run(argc:i32,argv:**u8)->Result<i32,i32> {
@@ -58,6 +103,10 @@ fn run(argc:i32,argv:**u8)->Result<i32,i32> {
     let seed:u32=number(argv[4])?;
     let mask:u32=number(argv[5])?;
     let mut at:i32=if mode>=VQ_METAL {10} else {6};
+    if mode>=VQ_PARITY {
+        at=if mode==VQ_PARITY {7} else {9};
+        if argc!=at {return Result::Err(Q_INVALID);}
+    }
     if argc<at || (argc-at)%2!=0 || argc-at>128 {return Result::Err(Q_INVALID);}
     let mut replies:[u32;128]=[0;128];
     let inputs:*VQInput=(&mut replies[0] as *u32) as *VQInput;
@@ -76,7 +125,9 @@ fn run(argc:i32,argv:**u8)->Result<i32,i32> {
     let mut plan:VQExperiment=VQExperiment{image:image,shots:shots,seed:seed,mask:mask,
                                         inputs:inputs,count:cnt,fuel:100000};
     let p:*VQExperiment=&mut plan as *VQExperiment;
-    let result:Result<*VQHistogram,i32>=if mode>=VQ_METAL {
+    let result:Result<*VQHistogram,i32>=if mode>=VQ_PARITY {
+        parity(p,mode,argv)
+    } else if mode>=VQ_METAL {
         let backend:i32=if mode==VQ_METAL {COMPUTE_METAL} else {COMPUTE_VULKAN};
         sample_gpu(p,backend,argv)
     } else {vq_sample(p,mode,67108864)};
@@ -93,6 +144,8 @@ fn main(argc:i32,argv:**u8)->i32 {
     if argc<6 {
         printf("vqsample auto|blocks|tableau|sparse|mps|density image.aqi shots seed bit-mask [channel bit ...]\n");
         printf("vqsample metal|vulkan image.aqi shots seed bit-mask provider vqpu.adk sample.adk batch [channel bit ...]\n");
+        printf("vqsample parity image.aqi shots seed bit-mask flip-x-probability\n");
+        printf("vqsample metal-parity|vulkan-parity image.aqi shots seed bit-mask flip-x-probability provider parity.adk\n");
         return 2;
     }
     return match run(argc,argv){Result::Ok(v)=>v,Result::Err(e)=>{printf("status=%d\n",e);1},};

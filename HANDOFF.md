@@ -21,6 +21,9 @@
 - [x] J　带缩减与故障注入的[差分工具](docs/VQPU.md)、同负载计时。5 位 8 门的错误已缩至 2 位 2 门，重放定位在源文件第 5 行。
 - [x] K　[无 SDK 自举和移除验证](docs/VQPU.md)，双版本临时入口、测量前后跨进程快照、原生 Metal 服务。
 
+- [x] 稳定子仿射采样。128 组精确分布及 1024 位 GHZ 联合奇偶采样，实测见 frames/。CPU、M4 Metal、MoltenVK 逐箱相同。
+- [ ] L　追加规格见输出目录 brief/scale-22q.md 。下一步把稠密态的 16 位回归与 22 位正式验收分开，按内存探测分级到 28 位，覆盖 11＋11 位合并、四种等内存调度及逐幅误差。
+
 ## 2026-12-13 日用版 0.2.1
 
 使用 `scripts/package.py` 构建带版本的 macOS 包，安装到上述外置工具链目录。`bin/manifest.json` 的 `version` 和 `source_commit` 标识实际版本，`bin` 为原子切换的版本链接。检查 `aethc --version`、`aethc-native --version` 和 MCP、LSP 初始化响应。JXZ 版本独立。以下开发包记录为切换前的验证基线。

@@ -1,0 +1,41 @@
+// Each invocation produces up to 15 complete parity records. The first rank
+// independent bits select a point in the projected affine space. Each
+// further Bernoulli event toggles its entire output mask as a unit.
+fn kernel(plan:ReadU32, words:ReadU32, counts:AtomicU32) {
+    // For at most eight bins keep one four-bit counter per bin in a
+    // register. No carry is possible across bins with at most 15 shots.
+    let mut local_bins:u32=0;
+    let stride:u32=plan[5];
+    for sub in 0..min(stride,15) {
+        let shot:u32=global_id()*stride+sub;
+        if shot<plan[0] {
+            let seed:u32=plan[1];
+            let rank:u32=plan[2];
+            let mut result:u32=plan[3];
+            let mut r:u32=seed+(shot+1)*2654435769;
+            r=(r^(r>>16))*2146121005;
+            r=(r^(r>>15))*2221713035;
+            r=r^(r>>16);
+            for j in 0..min(rank,16) {
+                if ((r>>j)&1)!=0 {result=result ^ words[j];}
+            }
+            for j in 0..min(plan[4],256) {
+                let k:u32=rank+2*j;
+                let counter:u32=shot+(j+1)*1048576;
+                let mut x:u32=seed+(counter+1)*2654435769;
+                x=(x^(x>>16))*2146121005;
+                x=(x^(x>>15))*2221713035;
+                x=x^(x>>16);
+                if x<words[k+1] {result=result ^ words[k];}
+            }
+            if stride==1 {atomic_add(counts,result,1);}
+            else {local_bins=local_bins+(1<<(4*result));}
+        }
+    }
+    if stride>1 {
+        for i in 0..min(len(counts),8) {
+            let n:u32=(local_bins>>(4*i))&15;
+            if n>0 {atomic_add(counts,i,n);}
+        }
+    }
+}

@@ -114,3 +114,18 @@ jxz qisa sample metal "$OUT/bell.aqi" 4096 731 6 \
 GPU 命令在掩码后加提供方、同目标的 vQPU 和归约工件、并行批大小。Vulkan 使用对应库及两个 vulkan 目标工件。主机只发送固定的实验参数和消息。设备分配各工作组的随机流，执行 QISA、校验 WAIT、填写回复，再按掩码原子累加。每批对每条消息固定两次提交，另有初始化、最后一次运行、归约共三次。整轮只有末尾读取直方图和四个错误计数，驱动另有每次提交 4 字节的故障检查。无逐条轨迹或振幅读回。任一消息未按预期消费时不交付部分分布。
 
 并行上限为 4096，默认工具的设备队列预算为 64 MiB，16 位电路可从 16 组开始。设备模式 6 和 7 分别对应 Metal 与 Vulkan。以程序长度除以 256 向上取整再加 YIELD 数为两次外部消息间的固定派发轮数，上限 256。无环程序有静态上界，遇到内部循环超过此上界报告 VQ_FUEL。复杂的交互程序使用 vqd_run、vqd_ticket 和 vqd_reply，自行推进预算。编译与执行的自动验证见 tests/quantum_sample.py。
+
+## 批量稳定子与奇偶观测
+
+对于末端测量的 Clifford 子集，可显式选择 parity。它借用量子表，把每个生成元的 X 支持投影到至多 16 个输出位，在 GF(2) 上消元。再对副本顺序测量，取一个合法的起点以保留符号。每次采样从这个仿射空间均匀取一点。这个性质来自[稳定子态的二进制表示](https://arxiv.org/abs/quant-ph/0304125)。输出分布等价，随机序列与逐门模拟各自独立。
+
+```sh
+jxz qisa build examples/vqpu/noisy_clifford.aeth "$OUT/n.aqi"
+jxz qisa sample parity "$OUT/n.aqi" 4096 731 7 0.25
+jxz device runtime/device/parity.aeth --target metal -o "$OUT/parity.adk"
+jxz qisa sample metal-parity "$OUT/n.aqi" 4096 731 7 0.25 "$OUT/metal.dylib" "$OUT/parity.adk"
+```
+
+最后一个数字给出每个 X 门后独立翻转的概率。经典位按掩码由低到高压紧。编译时逆序传播 Pauli 影响，一个事件可同时改变多个输出位。0 和 1 精确处理，其余概率按 2⁻³² 量化，若舍入后变成确定事件则拒绝。最多 256 个影响结果的随机故障。拒绝旋转、反馈、外部消息和对已重置位的再次测量。需要这些操作时选通用执行器。Vulkan 可换用 vulkan-parity 和对应工件。
+
+从 Aether 调用 qf_project 可直接传入各物理位对多个奇偶量的贡献掩码，qf_flip 可附加相关输出翻转。examples/quantum/parity_ghz.aeth 在 1024 位 GHZ 上联合观察两端和全局奇偶。CPU 生成稳定子与采样方案，GPU 只接收方案和计数参数。至多八箱时，大批次每线程先在寄存器打包至多 15 个结果再合并。每批一次提交，回读直方图和驱动错误标志。qf_counts 和 qfd_counts 共享计数器规则与内存配额，调用方分别用 vq_histogram_free、qf_free 释放结果和方案。没有稠密展开、振幅读回或任意测量后的状态恢复。
