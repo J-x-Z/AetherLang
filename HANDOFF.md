@@ -6,12 +6,13 @@
 
 ## 2026-12-15 便携运行时与手机日用
 
-从 `0de5724` 继续，多机日用包对应 `5e79839`。当前工作提交用 `git rev-parse HEAD` 查看。以下文 `V3` 设 `MO="$V3/portable-1215"`，`export MO` 后用 `python3 -B "$MO/readback.py"` 复核 Mac 归档、安装和两个回退点。[结果](docs/VQPU_UPGRADE.md#030-多机验收) · [构建](docs/VQPU_UPGRADE.md#构建-macos-日用工具链) · [测试](docs/VQPU_UPGRADE.md#复验安装包)
+从 `0de5724` 继续。多机日用包对应 `5e79839`，Mac 另含 `f99a867` 的 Metal 属性查询修复。当前工作提交用 `git rev-parse HEAD` 查看。按下文的 `V3` 设置 `export MO="$V3/portable-1215"`。用 `python3 -B "$MO/receipt.py"` 复核多机数据，用 `python3 -B "$MO/metal-fix/readback.py"` 核对 Mac 的归档、安装与回退点。[结果](docs/VQPU_UPGRADE.md#030-多机验收) · [构建](docs/VQPU_UPGRADE.md#构建-macos-日用工具链) · [测试](docs/VQPU_UPGRADE.md#复验安装包)
 
-- `983f67c` 的 6 线任意酉矩阵与 14 线真值表见 `six.log`。`bb98528`、`972efad` 修复 Adreno 多工作组投影，见 `gridfold-audit.log` 和 `war-grid-run.log`。
+- `983f67c` 的 6 线任意酉矩阵与 14 线真值表见 `six.log`。`bb98528`、`972efad` 修复 Adreno 多工作组投影，最终记录在 `fold-final/` 与 `war-final/`，两台手机各通过 100 项。
 - `2826eaa` 的 AQX1 双轨 22 线检查点已在 M4 ↔ Adreno 830 及 RTX 3060 ↔ Radeon 真实往返。见 `vx-war22.log` 和 `cachy-seed.log`。`915fc92` 的反馈分量共享和 `5e79839` 的显卡筛选在安装包复验。
-- Mac、CachyOS 已安装，见 `mac-exact.log`、`linux-daily-test.log` 和 `cachy-login.log`。Fold6 Termux 和小米 Android shell 见 `fold-frompath.log` 与 `war-frompath.log`。小米通过 ADB 运行，工具在 `/data/local/tmp/aetherlang/bin`。
-- 下次小米可用 Termux 和 Clang 时，再用[原生安装流程](docs/VQPU.md#android-arm64-日用工具)复验本机链接。Windows 和 ARM64 Linux 需要用相同修订重跑新增路径。早期包与下面的测试数据保留作基线。
+- Mac、CachyOS 已安装，见 `mac-exact.log`、`metal-postfix.log`、`linux-daily-test.log` 和 `cachy-login.log`。Fold6 Termux 和小米 Android shell 见 `fold-frompath.log` 与 `war-frompath.log`。小米通过 ADB 运行，工具在 `/data/local/tmp/aetherlang/bin`。
+- 外置包在 `$MO/metal-fix/release`、`$MO/cachy` 和 `$MO/aetherlang-v0.3.0-android-arm64.tgz`。用 `(cd "$MO" && shasum -a 256 -c daily-SHA256SUMS)` 核对 3 份日用包和 2 份测试包。Linux 归档绑定本机 LLVM 23.1。当前仓库公开发行包仍为 0.2.0。
+- 下次小米可用 Termux 和 Clang 时，再用[原生安装流程](docs/VQPU.md#android-arm64-日用工具)复验本机链接。Windows 和 ARM64 Linux 新增路径已交叉构建。下次用 `$MO/win64-030-test.zip` 和 `$MO/arm64-linux-030-test.tgz` 复验实机，摘要在 `$MO/cross-SHA256SUMS`。早期包与下面的测试数据保留作基线。
 
 ## 2026-12-15 日用 0.3.0 首版记录
 
