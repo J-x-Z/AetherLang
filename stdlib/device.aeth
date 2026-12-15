@@ -1,0 +1,207 @@
+// Host supervisor for a trusted, compiled workgroup. Buffers are owned by
+// this context and use the same allocation budget and events as compute.
+// Exactly one command may own a context at a time. No host access during it.
+use compute::*;
+use result::Result;
+use sha256::{Sha256,sha256_new,sha256_update,sha256_digest};
+extern "C" {
+    fn calloc(n:u64,bytes:u64)->*void;
+    fn free(p:*void);
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+    fn aether_device_compile(ctx:*void,data:*void,bytes:u64,bindings:u32,code:*i32,native:*i64)->*void;
+    fn aether_device_release(ctx:*void,program:*void);
+    fn aether_device_dispatch(ctx:*void,program:*void,buffers:**void,bindings:u32,
+                              groups:u32,rounds:u32,code:*i32,native:*i64)->*void;
+    fn aether_gpu_event_status(ctx:*void,event:*void,native:*i64)->i32;
+    fn aether_gpu_event_wait(ctx:*void,event:*void,native:*i64)->i32;
+    fn aether_gpu_event_free(ctx:*void,event:*void);
+}
+pub const DEV_IMAGE:i32=30;
+pub const DEV_STALE:i32=31;
+pub const DEV_PLACEMENT:i32=32;
+pub const DEV_F32:u32=1;
+pub const DEV_U32:u32=2;
+pub const DEV_ATOMIC:u32=3;
+
+pub struct DeviceHeader {
+    magic:u32,version:u32,backend:u32,lanes:u32,count:u32,layout:u32,
+    bytes:u32,shared_count:u32,device_id:u64,reserved:u64
+}
+pub struct DeviceKey { context:u64, epoch:u32, slot:u32, generation:u64 }
+struct DeviceSlot { buffer:*ComputeBuffer, generation:u64, kind:u32, length:u32 }
+pub struct DeviceSession {
+    context:u64,epoch:u32,header:DeviceHeader,queue:*ComputeQueue,program:*void,
+    meta:*ComputeBuffer,slots:[DeviceSlot;16],command:*void,
+    native_error:i64,lost:bool,passes:u64,uploaded:u64,downloaded:u64,syncs:u64
+}
+
+fn dev_kind(binding:u32)->u32 {
+    if binding==1 || binding==2 {return DEV_F32;}
+    if binding==3 || binding==4 {return DEV_U32;}
+    if binding==5 {return DEV_ATOMIC;}
+    return 0;
+}
+// A digest detects accidental mismatches and corruption. Only load images
+// from a trusted compiler. This is not authentication of native shader code.
+pub fn device_validate(data:*u8,length:u64,backend:i32)->i32 {
+    if data==0 as *u8 || length<81 || length>16777296 || (data as u64)%8!=0 ||
+       size_of(DeviceHeader)!=48 {return DEV_IMAGE;}
+    let h:*DeviceHeader=data as *DeviceHeader;
+    if h.magic!=0x314b4441 || h.version!=1 || h.reserved!=0 || h.count<1 || h.count>7 ||
+       h.lanes!=64 || h.shared_count>8 || (h.bytes as u64)+80!=length {return DEV_IMAGE;}
+    if (backend!=COMPUTE_METAL && backend!=COMPUTE_VULKAN) || h.backend!=backend as u32 {return DEV_PLACEMENT;}
+    let mut layout:u32=h.layout;
+    let mut i:u32=0;
+    while i<h.count {
+        if dev_kind(layout & 15)==0 {return DEV_IMAGE;}
+        layout=layout>>4;i+=1;
+    }
+    if layout!=0 {return DEV_IMAGE;}
+    let mut hash:Sha256=sha256_new();
+    if !sha256_update(&mut hash as *Sha256,data,length-32) {return DEV_IMAGE;}
+    let actual:[u8;32]=sha256_digest(hash);
+    i=0;
+    while i<32 {if data[length-32+(i as u64)]!=actual[i] {return DEV_IMAGE;}i+=1;}
+    return 0;
+}
+
+fn dev_allocate(s:*DeviceSession,n:u32)->Result<*ComputeBuffer,i32> {
+    let count:u64=n as u64;
+    match compute_buffer_new(s.queue,COMPUTE_F32,1,&count as *u64) {
+        Result::Ok(v)=>Result::Ok(v),
+        Result::Err(e)=>{s.native_error=e.native;Result::Err(e.code)},
+    }
+}
+pub fn device_open(context:u64,backend:i32,path:*u8,budget:u64,data:*u8,length:u64)->Result<*DeviceSession,i32> {
+    if context==0 {return Result::Err(COMPUTE_ARGUMENT);}
+    let valid:i32=device_validate(data,length,backend);
+    if valid!=0 {return Result::Err(valid);}
+    let mut queue:*ComputeQueue=match compute_queue_with_provider(backend,budget,path) {
+        Result::Ok(q)=>q,Result::Err(e)=>{return Result::Err(e.code);},
+    };
+    let h:*DeviceHeader=data as *DeviceHeader;
+    if h.device_id!=0 && compute_device_id(queue)!=h.device_id {
+        compute_queue_close(&mut queue as **ComputeQueue);return Result::Err(DEV_PLACEMENT);
+    }
+    let s:*DeviceSession=calloc(1,size_of(DeviceSession) as u64) as *DeviceSession;
+    if s==0 as *DeviceSession {compute_queue_close(&mut queue as **ComputeQueue);return Result::Err(COMPUTE_ALLOCATION);}
+    s.queue=queue;s.context=context;s.epoch=1;s.header=*h;
+    s.meta=match dev_allocate(s,8) {
+        Result::Ok(v)=>v,Result::Err(e)=>{device_close(s);return Result::Err(e);},
+    };
+    let mut code:i32=0;
+    s.program=aether_device_compile(queue.provider,(data+48) as *void,h.bytes as u64,h.count+1,
+                                    &mut code as *i32,&mut s.native_error as *i64);
+    if s.program==0 as *void {
+        device_close(s);
+        if code==0 {return Result::Err(COMPUTE_DEVICE);}
+        return Result::Err(code);
+    }
+    Result::Ok(s)
+}
+pub fn device_alloc(s:*DeviceSession,kind:u32,n:u32)->Result<DeviceKey,i32> {
+    if s==0 as *DeviceSession || kind<1 || kind>3 || n==0 {return Result::Err(COMPUTE_ARGUMENT);}
+    if s.lost {return Result::Err(COMPUTE_DEVICE);}
+    if s.command!=0 as *void {return Result::Err(COMPUTE_BUSY);}
+    let mut i:u32=0;
+    while i<16 && (s.slots[i].buffer!=0 as *ComputeBuffer || s.slots[i].generation==18446744073709551615) {i+=1;}
+    if i==16 {return Result::Err(COMPUTE_BUDGET);}
+    let buffer:*ComputeBuffer=dev_allocate(s,n)?;
+    s.slots[i].buffer=buffer;s.slots[i].kind=kind;s.slots[i].length=n;s.slots[i].generation+=1;
+    Result::Ok(DeviceKey{context:s.context,epoch:s.epoch,slot:i,generation:s.slots[i].generation})
+}
+fn dev_validate_key(s:*DeviceSession,key:DeviceKey)->i32 {
+    if s==0 as *DeviceSession || key.slot>=16 || s.context!=key.context || s.epoch!=key.epoch ||
+       key.generation!=s.slots[key.slot].generation || s.slots[key.slot].buffer==0 as *ComputeBuffer {return DEV_STALE;}
+    if s.command!=0 as *void {return COMPUTE_BUSY;}
+    if s.lost {return COMPUTE_DEVICE;}
+    return 0;
+}
+pub fn device_free(s:*DeviceSession,key:DeviceKey)->i32 {
+    let status:i32=dev_validate_key(s,key);
+    if status!=0 {return status;}
+    compute_buffer_free(&mut s.slots[key.slot].buffer as **ComputeBuffer);
+    return 0;
+}
+fn dev_copy(s:*DeviceSession,key:DeviceKey,offset:u32,count:u32,host:*void,upload:bool)->i32 {
+    let status:i32=dev_validate_key(s,key);
+    if status!=0 {return status;}
+    let slot:DeviceSlot=s.slots[key.slot];
+    if host==0 as *void || offset>slot.length || count>slot.length-offset {return COMPUTE_BOUNDS;}
+    let device:*void=(slot.buffer.storage.data+(offset as u64)) as *void;
+    let bytes:u64=(count as u64)*4;
+    if upload {memcpy(device,host,bytes as usize);s.uploaded+=bytes;}
+    else {memcpy(host,device,bytes as usize);s.downloaded+=bytes;}
+    return 0;
+}
+pub fn device_upload(s:*DeviceSession,key:DeviceKey,offset:u32,n:u32,data:*void)->i32 {
+    return dev_copy(s,key,offset,n,data,true);
+}
+pub fn device_read(s:*DeviceSession,key:DeviceKey,offset:u32,n:u32,data:*void)->i32 {
+    return dev_copy(s,key,offset,n,data,false);
+}
+pub fn device_submit(s:*DeviceSession,bindings:*DeviceKey,count:u32,groups:u32,rounds:u32)->i32 {
+    if s==0 as *DeviceSession || bindings==0 as *DeviceKey || count!=s.header.count ||
+       groups==0 || groups>65535 || rounds==0 || rounds>256 {return COMPUTE_ARGUMENT;}
+    if s.lost {return COMPUTE_DEVICE;}
+    if s.command!=0 as *void {return COMPUTE_BUSY;}
+    let mut handles:[*void;8]=[0 as *void;8];
+    let mut i:u32=0;
+    while i<count {
+        let key:DeviceKey=bindings[i];
+        let valid:i32=dev_validate_key(s,key);
+        if valid!=0 {return valid;}
+        let slot:DeviceSlot=s.slots[key.slot];
+        if slot.kind!=dev_kind((s.header.layout>>(4*i)) & 15) {return COMPUTE_DTYPE;}
+        let mut j:u32=0;
+        while j<i {
+            if bindings[j].slot==key.slot {return COMPUTE_ALIAS;}
+            j+=1;
+        }
+        handles[i]=slot.buffer.storage.native;
+        i+=1;
+    }
+    handles[count]=s.meta.storage.native;
+    let mut code:i32=0;
+    s.command=aether_device_dispatch(s.queue.provider,s.program,&mut handles[0] as **void,count+1,
+                                    groups,rounds,&mut code as *i32,&mut s.native_error as *i64);
+    if s.command==0 as *void {
+        if code==0 {return COMPUTE_EXECUTION;}
+        return code;
+    }
+    s.queue.submitted+=1;s.passes+=rounds as u64;
+    return 0;
+}
+// Polling never transfers ownership. Wait exactly once even when poll reports
+// a terminal status. Only then are mapped writes visible to the caller.
+pub fn device_poll(s:*DeviceSession)->i32 {
+    if s==0 as *DeviceSession || s.command==0 as *void {return 0;}
+    return aether_gpu_event_status(s.queue.provider,s.command,&mut s.native_error as *i64);
+}
+pub fn device_wait(s:*DeviceSession)->i32 {
+    if s==0 as *DeviceSession || s.command==0 as *void {return COMPUTE_ARGUMENT;}
+    let result:i32=aether_gpu_event_wait(s.queue.provider,s.command,&mut s.native_error as *i64);
+    aether_gpu_event_free(s.queue.provider,s.command);s.command=0 as *void;s.syncs+=1;
+    if result!=COMPUTE_COMPLETE {s.lost=true;s.queue.failed+=1;return COMPUTE_EXECUTION;}
+    if *(s.meta.storage.data as *u32)!=0 {s.queue.failed+=1;s.lost=true;return COMPUTE_BOUNDS;}
+    s.queue.completed+=1;return 0;
+}
+fn dev_drop_slots(s:*DeviceSession) {
+    let mut i:u32=0;
+    while i<16 {compute_buffer_free(&mut s.slots[i].buffer as **ComputeBuffer);i+=1;}
+}
+// Context reset invalidates every key. A terminal device error requires a
+// fresh device_open with a fresh namespace rather than reusing the driver.
+pub fn device_reset(s:*DeviceSession)->i32 {
+    if s==0 as *DeviceSession || s.epoch==4294967295 {return COMPUTE_ARGUMENT;}
+    if s.command!=0 as *void {return COMPUTE_BUSY;}
+    if s.lost {return COMPUTE_DEVICE;}
+    dev_drop_slots(s);s.epoch+=1;return 0;
+}
+pub fn device_close(s:*DeviceSession) {
+    if s==0 as *DeviceSession {return;}
+    if s.command!=0 as *void {device_wait(s);}
+    dev_drop_slots(s);compute_buffer_free(&mut s.meta as **ComputeBuffer);
+    if s.program!=0 as *void {aether_device_release(s.queue.provider,s.program);}
+    compute_queue_close(&mut s.queue as **ComputeQueue);free(s as *void);
+}

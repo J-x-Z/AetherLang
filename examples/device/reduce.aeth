@@ -1,0 +1,15 @@
+// Count inputs in each group and accumulate into a device-wide counter.
+fn kernel(input: ReadU32, counts: AtomicU32) {
+    let parts: SharedU32 = shared();
+    let i: u32 = global_id();
+    let me: u32 = lane();
+    parts[me] = 0;
+    if i < len(input) && input[i] > 0 { parts[me] = 1; }
+    barrier();
+    for level in 0..6 {
+        let half: u32 = 32 >> level;
+        if me < half { parts[me] = parts[me] + parts[me + half]; }
+        barrier();
+    }
+    if me == 0 { atomic_add(counts, 0, parts[0]); }
+}

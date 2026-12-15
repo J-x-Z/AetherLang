@@ -12,6 +12,13 @@ static const uint32_t gemm_spv[] =
 ;
 
 typedef struct {
+    VkDescriptorSetLayout bindings;
+    VkPipelineLayout layout;
+    VkPipeline pipeline;
+    uint32_t count;
+} Pipeline;
+
+typedef struct {
     VkInstance instance;
     VkPhysicalDevice gpu;
     VkPhysicalDeviceProperties props;
@@ -21,12 +28,11 @@ typedef struct {
     uint32_t family;
     VkQueue queue;
     VkCommandPool commands;
-    VkDescriptorSetLayout bindings;
-    VkPipelineLayout layout;
-    VkPipeline pipeline;
+    Pipeline gemm;
 } Device;
 
 typedef struct {
+    Device *owner;
     VkBuffer buffer;
     VkDeviceMemory memory;
     VkDeviceSize bytes;
@@ -41,12 +47,16 @@ typedef struct {
 
 #define CHECK(call) do { result = (call); if (result != VK_SUCCESS) goto fail; } while (0)
 
+static void destroy_pipeline(Device *d, Pipeline *p) {
+    vkDestroyPipeline(d->device, p->pipeline, NULL);
+    vkDestroyPipelineLayout(d->device, p->layout, NULL);
+    vkDestroyDescriptorSetLayout(d->device, p->bindings, NULL);
+}
+
 static void close_device(void *ctx) {
     Device *d = ctx;
     if (d->device) {
-        vkDestroyPipeline(d->device, d->pipeline, NULL);
-        vkDestroyPipelineLayout(d->device, d->layout, NULL);
-        vkDestroyDescriptorSetLayout(d->device, d->bindings, NULL);
+        destroy_pipeline(d,&d->gemm);
         vkDestroyCommandPool(d->device, d->commands, NULL);
         vkDestroyDevice(d->device, NULL);
     }
@@ -112,13 +122,45 @@ static VkResult select_gpu(Device *d) {
     return result;
 }
 
+static VkResult make_pipeline(Device *d, Pipeline *p, const uint32_t *data,
+                              size_t bytes, uint32_t count, int is_gemm) {
+    if (!count || count > 8 || count > d->props.limits.maxPerStageDescriptorStorageBuffers ||
+        count > d->props.limits.maxDescriptorSetStorageBuffers) return VK_ERROR_FEATURE_NOT_PRESENT;
+    p->count=count;
+    VkResult result;
+    VkShaderModule shader = VK_NULL_HANDLE;
+    VkDescriptorSetLayoutBinding slots[8] = {0};
+    for (uint32_t i = 0; i < count; ++i) {
+        slots[i].binding = i; slots[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        slots[i].descriptorCount = 1; slots[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    }
+    VkDescriptorSetLayoutCreateInfo bindings = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .bindingCount = count, .pBindings = slots};
+    CHECK(vkCreateDescriptorSetLayout(d->device, &bindings, NULL, &p->bindings));
+    VkPushConstantRange push = {.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT, .size = 12 * sizeof(uint32_t)};
+    VkPipelineLayoutCreateInfo layout = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .setLayoutCount = 1, .pSetLayouts = &p->bindings, .pushConstantRangeCount = is_gemm ? 1 : 0, .pPushConstantRanges = &push};
+    CHECK(vkCreatePipelineLayout(d->device, &layout, NULL, &p->layout));
+    VkShaderModuleCreateInfo module = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .codeSize = bytes, .pCode = data};
+    CHECK(vkCreateShaderModule(d->device, &module, NULL, &shader));
+    VkComputePipelineCreateInfo pipeline = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = shader, .pName = "main"}, .layout = p->layout};
+    CHECK(vkCreateComputePipelines(d->device, VK_NULL_HANDLE, 1, &pipeline, NULL, &p->pipeline));
+    vkDestroyShaderModule(d->device, shader, NULL);
+    return VK_SUCCESS;
+fail:
+    if (shader) vkDestroyShaderModule(d->device,shader,NULL);
+    return result;
+}
+
 static void *open_device(int32_t *code, int64_t *native) {
     *code = AETHER_GPU_ALLOCATION; *native = 0;
     Device *d = calloc(1, sizeof(*d));
     if (!d) return NULL;
     *code = AETHER_GPU_DEVICE;
     VkResult result;
-    VkShaderModule shader = VK_NULL_HANDLE;
     VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
         .pApplicationName = "Aether Compute", .apiVersion = VK_API_VERSION_1_0};
     VkInstanceCreateInfo instance = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app};
@@ -151,29 +193,9 @@ static void *open_device(int32_t *code, int64_t *native) {
     VkCommandPoolCreateInfo pool = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
         .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT, .queueFamilyIndex = d->family};
     CHECK(vkCreateCommandPool(d->device, &pool, NULL, &d->commands));
-    VkDescriptorSetLayoutBinding slots[3] = {0};
-    for (uint32_t i = 0; i < 3; ++i) {
-        slots[i].binding = i; slots[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        slots[i].descriptorCount = 1; slots[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-    }
-    VkDescriptorSetLayoutCreateInfo bindings = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-        .bindingCount = 3, .pBindings = slots};
-    CHECK(vkCreateDescriptorSetLayout(d->device, &bindings, NULL, &d->bindings));
-    VkPushConstantRange push = {.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT, .size = 12 * sizeof(uint32_t)};
-    VkPipelineLayoutCreateInfo layout = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-        .setLayoutCount = 1, .pSetLayouts = &d->bindings, .pushConstantRangeCount = 1, .pPushConstantRanges = &push};
-    CHECK(vkCreatePipelineLayout(d->device, &layout, NULL, &d->layout));
-    VkShaderModuleCreateInfo module = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-        .codeSize = sizeof(gemm_spv), .pCode = gemm_spv};
-    CHECK(vkCreateShaderModule(d->device, &module, NULL, &shader));
-    VkComputePipelineCreateInfo pipeline = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-        .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-            .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = shader, .pName = "main"}, .layout = d->layout};
-    CHECK(vkCreateComputePipelines(d->device, VK_NULL_HANDLE, 1, &pipeline, NULL, &d->pipeline));
-    vkDestroyShaderModule(d->device, shader, NULL);
+    CHECK(make_pipeline(d,&d->gemm,gemm_spv,sizeof(gemm_spv),3,1));
     *code = 0; return d;
 fail:
-    if (shader) vkDestroyShaderModule(d->device, shader, NULL);
     *native = result;
     close_device(d);
     return NULL;
@@ -245,7 +267,7 @@ static void *buffer_new(void *ctx, uint64_t bytes, uint64_t remaining, uint64_t 
     CHECK(vkAllocateMemory(d->device, &allocation, NULL, &b->memory));
     CHECK(vkBindBufferMemory(d->device, b->buffer, b->memory, 0));
     CHECK(vkMapMemory(d->device, b->memory, 0, requirements.size, 0, &b->mapped));
-    b->bytes = bytes; *charge = requirements.size; *code = 0;
+    b->owner = d; b->bytes = bytes; *charge = requirements.size; *code = 0;
     return b;
 fail:
     *native = result; free_buffer(d,b); return NULL;
@@ -274,6 +296,68 @@ static int covers(const Buffer *b, uint64_t rows, uint64_t cols, uint64_t offset
     return cols == 1 || cs <= room / (cols - 1);
 }
 
+static void *dispatch(Device *d, Pipeline *pipeline, Buffer **buffers, const uint32_t *words,
+                      uint32_t groups_x, uint32_t groups_y, uint32_t rounds, int32_t *code, int64_t *native) {
+    *code = AETHER_GPU_ALLOCATION;
+    Event *e = calloc(1, sizeof(*e));
+    if (!e) return NULL;
+    VkResult result;
+    VkDescriptorPoolSize size = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, pipeline->count};
+    VkDescriptorPoolCreateInfo pool = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+        .maxSets = 1, .poolSizeCount = 1, .pPoolSizes = &size};
+    CHECK(vkCreateDescriptorPool(d->device, &pool, NULL, &e->descriptors));
+    VkDescriptorSetAllocateInfo set_info = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .descriptorPool = e->descriptors, .descriptorSetCount = 1, .pSetLayouts = &pipeline->bindings};
+    VkDescriptorSet set;
+    CHECK(vkAllocateDescriptorSets(d->device, &set_info, &set));
+    VkDescriptorBufferInfo info[8];
+    VkWriteDescriptorSet writes[8];
+    for (uint32_t i = 0; i < pipeline->count; ++i) {
+        info[i] = (VkDescriptorBufferInfo){buffers[i]->buffer, 0, buffers[i]->bytes};
+        writes[i] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = set, .dstBinding = i, .descriptorCount = 1,
+            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &info[i]};
+    }
+    vkUpdateDescriptorSets(d->device, pipeline->count, writes, 0, NULL);
+    VkFenceCreateInfo fence = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    CHECK(vkCreateFence(d->device, &fence, NULL, &e->fence));
+    VkCommandBufferAllocateInfo allocate = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .commandPool = d->commands, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
+    CHECK(vkAllocateCommandBuffers(d->device, &allocate, &e->command));
+    VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    *code = AETHER_GPU_EXECUTION;
+    CHECK(vkBeginCommandBuffer(e->command, &begin));
+    VkMemoryBarrier input = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_HOST_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT};
+    vkCmdPipelineBarrier(e->command, VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &input, 0, NULL, 0, NULL);
+    vkCmdBindPipeline(e->command, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->pipeline);
+    vkCmdBindDescriptorSets(e->command, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->layout, 0, 1, &set, 0, NULL);
+    if (words) vkCmdPushConstants(e->command, pipeline->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 48, words);
+    VkMemoryBarrier between = {.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT,
+        .dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT};
+    for (uint32_t r=0; r<rounds; ++r) {
+        if (r) vkCmdPipelineBarrier(e->command,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&between,0,NULL,0,NULL);
+        vkCmdDispatch(e->command,groups_x,groups_y,1);
+    }
+    VkMemoryBarrier output = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
+    vkCmdPipelineBarrier(e->command, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                         0, 1, &output, 0, NULL, 0, NULL);
+    CHECK(vkEndCommandBuffer(e->command));
+    VkSubmitInfo submit_info = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .commandBufferCount = 1, .pCommandBuffers = &e->command};
+    CHECK(vkQueueSubmit(d->queue, 1, &submit_info, e->fence));
+    *code = 0;
+    return e;
+fail:
+    *native = result; free_event(d,e); return NULL;
+}
+
 static void *submit(void *ctx, void *a, void *b, void *c, const AetherGemm *p,
                     uint64_t remaining, uint64_t *charge, int32_t *code, int64_t *native) {
     Device *d = ctx;
@@ -290,58 +374,8 @@ static void *submit(void *ctx, void *a, void *b, void *c, const AetherGemm *p,
         groups_y > d->props.limits.maxComputeWorkGroupCount[1] || c == a || c == b ||
         !covers(a,p->m,p->k,p->ao,p->ar,p->ac) || !covers(b,p->k,p->n,p->bo,p->br,p->bc) ||
         !covers(c,p->m,p->n,p->co,p->cr,p->cc)) { *code = AETHER_GPU_BOUNDS; return NULL; }
-    *code = AETHER_GPU_ALLOCATION;
-    Event *e = calloc(1, sizeof(*e));
-    if (!e) return NULL;
-    VkResult result;
-    VkDescriptorPoolSize size = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3};
-    VkDescriptorPoolCreateInfo pool = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-        .maxSets = 1, .poolSizeCount = 1, .pPoolSizes = &size};
-    CHECK(vkCreateDescriptorPool(d->device, &pool, NULL, &e->descriptors));
-    VkDescriptorSetAllocateInfo set_info = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-        .descriptorPool = e->descriptors, .descriptorSetCount = 1, .pSetLayouts = &d->bindings};
-    VkDescriptorSet set;
-    CHECK(vkAllocateDescriptorSets(d->device, &set_info, &set));
-    Buffer *buffers[] = {a,b,c};
-    VkDescriptorBufferInfo info[3];
-    VkWriteDescriptorSet writes[3];
-    for (uint32_t i = 0; i < 3; ++i) {
-        info[i] = (VkDescriptorBufferInfo){buffers[i]->buffer, 0, buffers[i]->bytes};
-        writes[i] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-            .dstSet = set, .dstBinding = i, .descriptorCount = 1,
-            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &info[i]};
-    }
-    vkUpdateDescriptorSets(d->device, 3, writes, 0, NULL);
-    VkFenceCreateInfo fence = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-    CHECK(vkCreateFence(d->device, &fence, NULL, &e->fence));
-    VkCommandBufferAllocateInfo allocate = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-        .commandPool = d->commands, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
-    CHECK(vkAllocateCommandBuffers(d->device, &allocate, &e->command));
-    VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    *code = AETHER_GPU_EXECUTION;
-    CHECK(vkBeginCommandBuffer(e->command, &begin));
-    VkMemoryBarrier input = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-        .srcAccessMask = VK_ACCESS_HOST_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT};
-    vkCmdPipelineBarrier(e->command, VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &input, 0, NULL, 0, NULL);
-    vkCmdBindPipeline(e->command, VK_PIPELINE_BIND_POINT_COMPUTE, d->pipeline);
-    vkCmdBindDescriptorSets(e->command, VK_PIPELINE_BIND_POINT_COMPUTE, d->layout, 0, 1, &set, 0, NULL);
-    vkCmdPushConstants(e->command, d->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(words), words);
-    vkCmdDispatch(e->command, (uint32_t)groups_x, (uint32_t)groups_y, 1);
-    VkMemoryBarrier output = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-        .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
-    vkCmdPipelineBarrier(e->command, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
-                         0, 1, &output, 0, NULL, 0, NULL);
-    CHECK(vkEndCommandBuffer(e->command));
-    VkSubmitInfo submit_info = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-        .commandBufferCount = 1, .pCommandBuffers = &e->command};
-    CHECK(vkQueueSubmit(d->queue, 1, &submit_info, e->fence));
-    *code = 0;
-    return e;
-fail:
-    *native = result; free_event(d,e); return NULL;
+    Buffer *buffers[]={a,b,c};
+    return dispatch(d,&d->gemm,buffers,words,(uint32_t)groups_x,(uint32_t)groups_y,1,code,native);
 }
 
 static int32_t event_state(VkResult result, int64_t *native) {
@@ -371,4 +405,50 @@ const AetherGpuProviderV1 *aether_gpu_provider_v1(void) {
         .event_status=status, .event_wait=wait_event, .event_free=free_event,
     };
     return &provider;
+}
+
+static void *compile_program(void *ctx,const void *data,uint64_t bytes,uint32_t count,
+                             int32_t *code,int64_t *native) {
+    Device *d=ctx;
+    *code=AETHER_GPU_ARGUMENT; *native=0;
+    if (bytes<20 || bytes%4 || (uintptr_t)data%4 || *(const uint32_t *)data!=0x07230203) return NULL;
+    if (d->props.limits.maxComputeWorkGroupSize[0]<64 || d->props.limits.maxComputeWorkGroupInvocations<64)
+        return NULL;
+    Pipeline *p=calloc(1,sizeof(*p));
+    if (!p) { *code=AETHER_GPU_ALLOCATION; return NULL; }
+    VkResult result=make_pipeline(d,p,data,(size_t)bytes,count,0);
+    if (result!=VK_SUCCESS) {
+        *code=AETHER_GPU_DEVICE; *native=result;
+        destroy_pipeline(d,p); free(p); return NULL;
+    }
+    *code=0;
+    return p;
+}
+static void release_program(void *ctx,void *program) {
+    destroy_pipeline(ctx,program);
+    free(program);
+}
+static void *dispatch_program(void *ctx,void *program,void *const *args,uint32_t count,
+                              uint32_t groups,uint32_t rounds,int32_t *code,int64_t *native) {
+    Device *d=ctx;
+    Pipeline *p=program;
+    *code=AETHER_GPU_ARGUMENT; *native=0;
+    if (count!=p->count || groups>d->props.limits.maxComputeWorkGroupCount[0]) return NULL;
+    Buffer *buffers[8];
+    for (uint32_t i=0;i<count;i++) {
+        buffers[i]=args[i];
+        if (buffers[i]->owner!=d || buffers[i]->bytes%4) return NULL;
+    }
+    if (buffers[count-1]->bytes!=32) return NULL;
+    uint32_t *meta=buffers[count-1]->mapped;
+    memset(meta,0,32);
+    for (uint32_t i=0;i<count-1;i++) meta[i+1]=(uint32_t)(buffers[i]->bytes/4);
+    return dispatch(d,p,buffers,NULL,groups,1,rounds,code,native);
+}
+const AetherDeviceV1 *aether_device_v1(void) {
+    static const AetherDeviceV1 api={
+        .version=1,.struct_bytes=sizeof(AetherDeviceV1),
+        .compile=compile_program,.release=release_program,.dispatch=dispatch_program
+    };
+    return &api;
 }

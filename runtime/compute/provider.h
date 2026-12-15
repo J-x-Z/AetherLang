@@ -45,7 +45,7 @@ typedef struct {
     void (*event_free)(void *ctx, void *event);
 } AetherGpuProviderV1;
 
-// The only symbol that a provider shared library needs to export.
+// The only required symbol. The device-program extension below is optional.
 #if defined(_WIN32) && defined(AETHER_GPU_BUILD_PROVIDER)
 __declspec(dllexport)
 #endif
@@ -65,6 +65,27 @@ void *aether_gpu_submit_gemm(void *ctx, void *a, void *b, void *c, const AetherG
 int32_t aether_gpu_event_status(void *ctx, void *event, int64_t *native);
 int32_t aether_gpu_event_wait(void *ctx, void *event, int64_t *native);
 void aether_gpu_event_free(void *ctx, void *event);
+
+// Optional program ABI. A program is a trusted compiler artifact. All buffers
+// including the last 32-byte bounds/fault record are retained by the submitting
+// session until the ordinary provider event becomes terminal.
+typedef struct {
+    uint32_t version, struct_bytes;
+    void *(*compile)(void *ctx, const void *source, uint64_t bytes, uint32_t bindings,
+                     int32_t *code, int64_t *native);
+    void (*release)(void *ctx, void *program);
+    void *(*dispatch)(void *ctx, void *program, void *const *buffers, uint32_t bindings,
+                      uint32_t groups, uint32_t rounds, int32_t *code, int64_t *native);
+} AetherDeviceV1;
+#if defined(_WIN32) && defined(AETHER_GPU_BUILD_PROVIDER)
+__declspec(dllexport)
+#endif
+const AetherDeviceV1 *aether_device_v1(void);
+void *aether_device_compile(void *ctx, const void *data, uint64_t bytes, uint32_t bindings,
+                            int32_t *code, int64_t *native);
+void aether_device_release(void *ctx, void *program);
+void *aether_device_dispatch(void *ctx, void *program, void *const *buffers, uint32_t bindings,
+                             uint32_t groups, uint32_t rounds, int32_t *code, int64_t *native);
 
 #ifdef __cplusplus
 }

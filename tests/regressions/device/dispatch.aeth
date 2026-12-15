@@ -1,0 +1,91 @@
+use device::*;
+use compute::*;
+use result::Result;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+extern "C" {fn printf(fmt:*u8,...)->i32;fn strcmp(a:*u8,b:*u8)->i32;}
+fn exercise(s:*DeviceSession)->Result<i32,i32> {
+    let a:DeviceKey=device_alloc(s,DEV_F32,129)?;
+    let b:DeviceKey=device_alloc(s,DEV_F32,129)?;
+    let out:DeviceKey=device_alloc(s,DEV_F32,129)?;
+    let mut input:[f32;129]=[0.0;129];
+    let mut i:u32=0;
+    while i<129 {input[i]=i as f32;i+=1;}
+    let data:*void=(&mut input[0] as *f32) as *void;
+    if device_upload(s,a,0,129,data)!=0 || device_upload(s,b,0,129,data)!=0 {return Result::Err(51);}
+    let mut args:[DeviceKey;3]=[a,b,out];
+    if device_submit(s,&mut args[0] as *DeviceKey,3,3,1)!=0 {return Result::Err(52);}
+    if device_free(s,a)!=COMPUTE_BUSY || device_read(s,out,0,129,data)!=COMPUTE_BUSY || device_reset(s)!=COMPUTE_BUSY {return Result::Err(53);}
+    let waited:i32=device_wait(s);
+    if waited!=0 {return Result::Err(waited);}
+    if device_read(s,out,0,129,data)!=0 {return Result::Err(54);}
+    i=0;
+    while i<129 {if input[i]!=(2*i) as f32 {return Result::Err(55);}i+=1;}
+    if device_read(s,out,128,2,data)!=COMPUTE_BOUNDS || device_wait(s)!=COMPUTE_ARGUMENT {return Result::Err(56);}
+    args[0]=out;
+    if device_submit(s,&mut args[0] as *DeviceKey,3,3,1)!=COMPUTE_ALIAS {return Result::Err(57);}
+    let other:DeviceKey=device_alloc(s,DEV_U32,129)?;
+    args[0]=other;
+    if device_submit(s,&mut args[0] as *DeviceKey,3,3,1)!=COMPUTE_DTYPE {return Result::Err(58);}
+    if device_free(s,a)!=0 || device_free(s,a)!=DEV_STALE {return Result::Err(59);}
+    let fresh:DeviceKey=device_alloc(s,DEV_F32,129)?;
+    if fresh.slot!=a.slot || device_read(s,a,0,1,data)!=DEV_STALE {return Result::Err(60);}
+    let mut forged:DeviceKey=fresh;
+    forged.context+=1;
+    if device_free(s,forged)!=DEV_STALE || device_reset(s)!=0 || device_free(s,fresh)!=DEV_STALE {return Result::Err(61);}
+    let capped:i32=match device_alloc(s,DEV_F32,1048576){Result::Ok(k)=>0,Result::Err(e)=>e};
+    if capped!=COMPUTE_BUDGET {return Result::Err(62);}
+    let caps:ComputeDeviceCaps=compute_device_caps(s.queue);
+    printf("provider=%d name=%s id=%llu submitted=%llu passes=%llu syncs=%llu sum128=%.0f\n",
+           s.queue.backend,&caps.name[0] as *u8,caps.device_id,s.queue.submitted,s.passes,s.syncs,input[128] as f64);
+    Result::Ok(0)
+}
+fn reduce(s:*DeviceSession)->Result<i32,i32> {
+    let a:DeviceKey=device_alloc(s,DEV_U32,129)?;
+    let b:DeviceKey=device_alloc(s,DEV_ATOMIC,1)?;
+    let mut values:[u32;129]=[1;129]; values[0]=0;
+    if device_upload(s,a,0,129,(&mut values[0] as *u32) as *void)!=0 {return Result::Err(63);}
+    let args:[DeviceKey;2]=[a,b];
+    if device_submit(s,&args[0] as *DeviceKey,2,3,4)!=0 || device_wait(s)!=0 {return Result::Err(64);}
+    let mut count:u32=0;
+    if device_read(s,b,0,1,(&mut count as *u32) as *void)!=0 || count!=512 {return Result::Err(65);}
+    printf("atomic count=%u passes=%llu syncs=%llu\n",count,s.passes,s.syncs);
+    Result::Ok(0)
+}
+fn pair(s:*DeviceSession,small:bool)->Result<i32,i32> {
+    let a:DeviceKey=device_alloc(s,DEV_F32,4)?;
+    let b:DeviceKey=device_alloc(s,DEV_F32,if small {7} else {8})?;
+    let mut state:[f32;4]=[1.0,0.0,0.0,0.0];
+    let gate:[f32;8]=[0.0,0.0,0.0,-1.0,0.0,1.0,0.0,0.0];
+    if device_upload(s,a,0,4,(&mut state[0] as *f32) as *void)!=0 ||
+       device_upload(s,b,0,if small {7} else {8},(&gate[0] as *f32) as *void)!=0 {return Result::Err(66);}
+    let args:[DeviceKey;2]=[a,b];
+    if device_submit(s,&args[0] as *DeviceKey,2,1,1)!=0 {return Result::Err(67);}
+    let w:i32=device_wait(s);
+    if small {
+        if w!=COMPUTE_BOUNDS || !s.lost || device_read(s,a,0,1,(&mut state[0] as *f32) as *void)!=COMPUTE_DEVICE {return Result::Err(68);}
+        printf("device bounds fault quarantined\n");return Result::Ok(0);
+    }
+    if w!=0 || device_read(s,a,0,4,(&mut state[0] as *f32) as *void)!=0 || state[3]!=1.0 || state[0]!=0.0 {return Result::Err(69);}
+    printf("Y|0> = i|1>\n");
+    Result::Ok(0)
+}
+fn operation(s:*DeviceSession,name:*u8)->Result<i32,i32> {
+    if strcmp(name,"reduce")==0 {return reduce(s);}
+    if strcmp(name,"pair")==0 || strcmp(name,"bounds")==0 {return pair(s,strcmp(name,"bounds")==0);}
+    return exercise(s);
+}
+fn run(argv:**u8)->Result<i32,i32> {
+    let mut bytes:Vec<u8>=read_path_bytes(argv[2],16777296)?;
+    let backend:i32=if strcmp(argv[3],"metal")==0 {COMPUTE_METAL} else {COMPUTE_VULKAN};
+    let opened:Result<*DeviceSession,i32>=device_open(1,backend,argv[1],1048576,bytes.data,bytes.len);
+    vec_free(&mut bytes as *Vec<u8>);
+    let s:*DeviceSession=opened?;
+    let result:Result<i32,i32>=operation(s,argv[4]);
+    device_close(s);
+    return result;
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=5 {return 2;}
+    return match run(argv){Result::Ok(v)=>v,Result::Err(e)=>{printf("device failure=%d\n",e);e}};
+}

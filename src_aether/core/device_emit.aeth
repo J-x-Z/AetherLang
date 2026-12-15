@@ -1,0 +1,308 @@
+// The three targets consume the very same checked lexical bindings. Emit
+// helpers per address space so an index expression is evaluated only once.
+use model::*;
+use runtime::*;
+use device_check::*;
+use async_model::AsyncText;
+use async_text::{at_new,at_text,at_number};
+
+pub const DC_CPU:i32=1;
+pub const DC_METAL:i32=2;
+pub const DC_VULKAN:i32=3;
+struct De { ir:*DcIR, text:*AsyncText, target:i32 }
+
+fn put(d:*De,s:*u8) {at_text(d.text,s);}
+fn num(d:*De,n:i32) {at_number(d.text,n);}
+fn ident(d:*De,prefix:*u8,id:i32) {put(d,prefix);num(d,id);}
+fn scalar(d:*De,ty:i32) {
+    if ty==BY_F32 {put(d,"float");}
+    else if ty==BY_BOOL {put(d,"bool");}
+    else {put(d,"uint");}
+}
+fn typed(d:*De,ty:*BootType) {
+    if ty.kind==BY_STRUCT {ident(d,"AdS",ty.id);} else {scalar(d,ty.kind);}
+}
+fn workgroup(d:*De) {
+    if d.target==DC_METAL {put(d,"threadgroup ");}
+    else if d.target==DC_VULKAN {put(d,"shared ");}
+    else {put(d,"static ");}
+}
+fn space_type(d:*De,s:i32) {
+    if d.target==DC_METAL {
+        if s>=DC_LOCAL_F {put(d,"threadgroup ");} else {put(d,"device ");}
+    }
+    if s==DC_READ_F || s==DC_READ_U {put(d,"const ");}
+    if s==DC_ATOMIC {put(d,"atomic_uint");} else {scalar(d,dc_element(s));}
+}
+fn sync_group(d:*De) {
+    if d.target==DC_VULKAN {put(d,"memoryBarrierBuffer(); barrier();\n");}
+    else if d.target==DC_METAL {put(d,"threadgroup_barrier(mem_flags::mem_threadgroup | mem_flags::mem_device);\n");}
+    else {put(d,"ad_sync();\n");}
+}
+fn access_name(d:*De,op:i32,slot:i32) {
+    if op==0 {ident(d,"ad_get",slot);}
+    else if op==1 {ident(d,"ad_put",slot);}
+    else if op==2 {ident(d,"ad_add",slot);}
+    else if op==3 {ident(d,"ad_set",slot);}
+    else {ident(d,"ad_load",slot);}
+}
+fn meta_n(d:*De,slot:i32) {
+    if d.target==DC_VULKAN {put(d,"ad_n[");} else {put(d,"ad_m->n[");}
+    num(d,slot);put(d,"]");
+}
+fn access_helper(d:*De,n:*BootNode,op:i32) {
+    let f:DcFact=d.ir.facts[n.id];
+    let ty:i32=dc_element(f.space);
+    let gl:bool=d.target==DC_VULKAN;
+    if !gl {put(d,"static inline ");}
+    if op==1 {put(d,"void");} else {scalar(d,ty);}
+    put(d," ");access_name(d,op,f.slot);put(d,"(");
+    if !gl {
+        space_type(d,f.space);put(d," *");ident(d,"b",f.slot);put(d,", ");
+        if d.target==DC_METAL {put(d,"device ");}
+        put(d,"AdMeta *ad_m, ");
+    }
+    put(d,"uint i");
+    if op!=0 && op!=4 {put(d,", ");scalar(d,ty);put(d," v");}
+    put(d,"){ if (i >= ");
+    if f.space>=DC_LOCAL_F {put(d,"64u");} else {meta_n(d,f.slot);}
+    put(d,") { ");
+    if gl {put(d,"atomicOr(ad_fault,1u);");}
+    else {put(d,"atomic_store_explicit(&ad_m->fault,1u,memory_order_relaxed);");}
+    if op==1 {put(d,"return;");}
+    else if ty==BY_F32 {put(d,"return 0.0f;");}
+    else {put(d,"return 0u;");}
+    put(d," } ");
+    if op!=1 {put(d,"return ");}
+    if op<=1 {
+        ident(d,"b",f.slot);put(d,"[i]");if op==1 {put(d," = v");}
+    } else if gl {
+        if op==3 {put(d,"atomicExchange(");} else {put(d,"atomicAdd(");}
+        ident(d,"b",f.slot);put(d,"[i],");if op==4 {put(d,"0u");} else {put(d,"v");}put(d,")");
+    } else {
+        if op==2 {put(d,"atomic_fetch_add_explicit(");}
+        else if op==3 {put(d,"atomic_exchange_explicit(");}
+        else {put(d,"atomic_load_explicit(");}
+        ident(d,"b",f.slot);put(d,"+i,");
+        if op!=4 {put(d,"v,");}put(d,"memory_order_relaxed)");
+    }
+    put(d,"; }\n");
+}
+fn buffer_helpers(d:*De,n:*BootNode) {
+    let s:i32=d.ir.facts[n.id].space;
+    if s==DC_ATOMIC {
+        access_helper(d,n,2);access_helper(d,n,3);access_helper(d,n,4);
+    } else {
+        access_helper(d,n,0);
+        if s!=DC_READ_F && s!=DC_READ_U {access_helper(d,n,1);}
+    }
+}
+fn access(d:*De,b:*BootNode,idx:*BootNode,val:*BootNode,op:i32) {
+    let slot:i32=d.ir.facts[b.id].slot;
+    access_name(d,op,slot);put(d,"(");
+    if d.target!=DC_VULKAN {ident(d,"b",slot);put(d,",ad_m,");}
+    expr(d,idx);
+    if val!=0 as *BootNode {put(d,",");expr(d,val);}
+    put(d,")");
+}
+fn call(d:*De,n:*BootNode) {
+    let name:*u8=n.name;
+    if dc_eq(name,"width") {put(d,"64u");return;}
+    if dc_eq(name,"lane") {put(d,"ad_lane");return;}
+    if dc_eq(name,"group_id") {put(d,"ad_group");return;}
+    if dc_eq(name,"global_id") {put(d,"ad_global");return;}
+    if dc_eq(name,"len") {
+        if d.ir.facts[n.params.id].space>=DC_LOCAL_F {put(d,"64u");}
+        else {meta_n(d,d.ir.facts[n.params.id].slot);}
+        return;
+    }
+    if dc_eq(name,"atomic_add") || dc_eq(name,"atomic_load") || dc_eq(name,"atomic_exchange") {
+        let mut op:i32=2;
+        if dc_eq(name,"atomic_exchange") {op=3;}
+        if dc_eq(name,"atomic_load") {op=4;}
+        access(d,n.params,n.params.next,n.params.next.next,op);return;
+    }
+    if d.target==DC_CPU && dc_eq(name,"sqrt") {put(d,"sqrtf");}
+    else if d.target==DC_CPU && dc_eq(name,"abs") {put(d,"fabsf");}
+    else {put(d,name);}
+    put(d,"(");expr(d,n.params);
+    if n.params.next!=0 as *BootNode {put(d,",");expr(d,n.params.next);}
+    put(d,")");
+}
+fn expr(d:*De,n:*BootNode) {
+    if d.ir.ctx.failed {return;}
+    if n.kind==BN_INT {
+        let mut buf:[u8;32]=[0;32];
+        snprintf(&mut buf[0] as *u8,32,"%uu",n.value as u32);put(d,&buf[0] as *u8);
+    } else if n.kind==BN_FLOAT {put(d,n.name);put(d,"f");}
+    else if n.kind==BN_BOOL {if n.value==1 {put(d,"true");} else {put(d,"false");}}
+    else if n.kind==BN_IDENT {ident(d,"v",n.decl.id);}
+    else if n.kind==BN_CALL {call(d,n);}
+    else if n.kind==BN_INDEX {access(d,n.left,n.right,0 as *BootNode,0);}
+    else if n.kind==BN_BINARY {
+        put(d,"(");expr(d,n.left);put(d," ");put(d,n.token.text);put(d," ");
+        if n.op==BT_SHL || n.op==BT_SHR {put(d,"(");expr(d,n.right);put(d," & 31u)");}
+        else {expr(d,n.right);}
+        put(d,")");
+    } else if n.kind==BN_UNARY {put(d,"(");put(d,n.token.text);expr(d,n.left);put(d,")");}
+    else if n.kind==BN_CAST {
+        if d.target==DC_CPU {put(d,"(float)(");} else {put(d,"float(");}
+        expr(d,n.left);put(d,")");
+    } else if n.kind==BN_STRUCT_VALUE {
+        if d.target==DC_CPU {put(d,"(");}
+        typed(d,n.ty);
+        if d.target==DC_CPU {put(d,")");}
+        if d.target==DC_VULKAN {put(d,"(");} else {put(d,"{");}
+        let mut field:*BootNode=n.params;
+        while field!=0 as *BootNode {
+            if field!=n.params {put(d,",");}
+            expr(d,field.left);field=field.next;
+        }
+        if d.target==DC_VULKAN {put(d,")");} else {put(d,"}");}
+    } else if n.kind==BN_MEMBER {expr(d,n.left);ident(d,".f",n.decl.id);}
+    else {boot_error(d.ir.ctx,n.token,"unhandled typed device expression");}
+}
+fn block(d:*De,b:*BootNode) {
+    put(d,"{\n");
+    let mut item:*BootNode=b.body;
+    while item!=0 as *BootNode && !d.ir.ctx.failed {
+        statement(d,item);item=item.next;
+    }
+    put(d,"}\n");
+}
+fn statement(d:*De,n:*BootNode) {
+    if n.kind==BN_LET && d.ir.facts[n.id].space>=DC_LOCAL_F {return;}
+    put(d,"// line ");num(d,n.token.line);put(d,"\n");
+    if n.kind==BN_IF {
+        put(d,"if (");expr(d,n.left);put(d,") ");block(d,n.body);
+        if n.third!=0 as *BootNode {
+            put(d,"else ");
+            if n.third.kind==BN_IF {statement(d,n.third);} else {block(d,n.third);}
+        }
+        return;
+    }
+    if n.kind==BN_RANGE_FOR {
+        put(d,"for (uint ");ident(d,"v",n.id);put(d,"=0u; ");ident(d,"v",n.id);put(d,"<");
+        expr(d,n.right);put(d,"; ++");ident(d,"v",n.id);put(d,") ");block(d,n.body);return;
+    }
+    if n.kind==BN_BREAK {put(d,"break;\n");return;}
+    if n.kind==BN_LET || n.kind==BN_CONST {
+        if n.left.kind==BN_CALL && dc_eq(n.left.name,"broadcast") {
+            put(d,"if(ad_lane==0u){ ad_wave=");expr(d,n.left.params);put(d,"; }\n");sync_group(d);
+            ident(d,"uint v",n.id);put(d,"=ad_wave;\n");sync_group(d);return;
+        }
+        if n.kind==BN_CONST {
+            if d.target==DC_METAL {put(d,"constant ");} else {put(d,"const ");}
+        }
+        typed(d,n.ty);ident(d," v",n.id);put(d," = ");expr(d,n.left);
+    } else if n.kind==BN_ASSIGN {
+        if n.left.kind==BN_INDEX {access(d,n.left.left,n.left.right,n.right,1);}
+        else {expr(d,n.left);put(d," = ");expr(d,n.right);}
+    } else if n.kind==BN_EXPR {
+        if dc_eq(n.left.name,"barrier") {sync_group(d);return;}
+        call(d,n.left);
+    } else {boot_error(d.ir.ctx,n.token,"unhandled typed device statement");return;}
+    put(d,";\n");
+}
+
+fn local_storage(d:*De) {
+    workgroup(d);put(d,"uint ad_wave;\n");
+    let mut n:*BootNode=d.ir.entry.body.body;
+    while n!=0 as *BootNode {
+        let f:DcFact=d.ir.facts[n.id];
+        if n.kind==BN_LET && f.space>=DC_LOCAL_F {
+            workgroup(d);scalar(d,dc_element(f.space));ident(d," b",f.slot);put(d,"[64];\n");
+        }
+        n=n.next;
+    }
+}
+fn header(d:*De) {
+    let mut n:*BootNode=d.ir.entry.params;
+    if d.target==DC_METAL {
+        put(d,"#include <metal_stdlib>\nusing namespace metal;\nstruct AdMeta { atomic_uint fault; uint n[7]; };\n");
+    } else if d.target==DC_VULKAN {
+        put(d,"#version 450\nlayout(local_size_x=64,local_size_y=1,local_size_z=1) in;\n");
+        while n!=0 as *BootNode {
+            let f:DcFact=d.ir.facts[n.id];
+            put(d,"layout(std430,set=0,binding=");num(d,f.slot);put(d,") ");
+            if f.space==DC_READ_F || f.space==DC_READ_U {put(d,"readonly ");}
+            ident(d,"buffer Block",f.slot);put(d," { ");scalar(d,dc_element(f.space));
+            ident(d," b",f.slot);put(d,"[]; };\n");
+            n=n.next;
+        }
+        put(d,"layout(std430,set=0,binding=");num(d,d.ir.buffers);
+        put(d,") buffer AdMeta { uint ad_fault; uint ad_n[7]; };\n");
+        local_storage(d);
+    } else {
+        put(d,"#define AD_COUNT ");num(d,d.ir.buffers);
+        put(d,"\n#define AD_LAYOUT ");num(d,d.ir.layout as i32);
+        put(d,"\n#include \"device_cpu.h\"\n");
+    }
+    n=d.ir.ctx.program.body;
+    while n!=d.ir.entry {
+        if n.kind==BN_STRUCT {
+            if d.target==DC_CPU {put(d,"typedef ");}
+            put(d,"struct ");typed(d,n.ty);put(d," { ");
+            let mut field:*BootNode=n.body;
+            while field!=0 as *BootNode {
+                typed(d,field.ty);ident(d," f",field.id);put(d,"; ");field=field.next;
+            }
+            put(d,"}");if d.target==DC_CPU {put(d," ");typed(d,n.ty);}put(d,";\n");
+        } else {statement(d,n);}
+        n=n.next;
+    }
+    n=d.ir.entry.params;
+    while n!=0 as *BootNode {buffer_helpers(d,n);n=n.next;}
+    n=d.ir.entry.body.body;
+    while n!=0 as *BootNode {
+        if n.kind==BN_LET && d.ir.facts[n.id].space>=DC_LOCAL_F {buffer_helpers(d,n);}
+        n=n.next;
+    }
+}
+fn entry(d:*De) {
+    let mut n:*BootNode=d.ir.entry.params;
+    if d.target==DC_VULKAN {
+        put(d,"void main(){\nuint ad_lane=gl_LocalInvocationIndex,ad_group=gl_WorkGroupID.x,ad_global=gl_GlobalInvocationID.x;\n");
+    } else if d.target==DC_METAL {
+        put(d,"kernel void aether_main(\n");
+        while n!=0 as *BootNode {
+            let f:DcFact=d.ir.facts[n.id];
+            space_type(d,f.space);ident(d," *b",f.slot);put(d," [[buffer(");num(d,f.slot);put(d,")]],\n");
+            n=n.next;
+        }
+        put(d,"device AdMeta *ad_m [[buffer(");num(d,d.ir.buffers);
+        put(d,")]], uint ad_lane [[thread_index_in_threadgroup]], uint ad_group [[threadgroup_position_in_grid]], uint ad_global [[thread_position_in_grid]]) {\n");
+        local_storage(d);
+    } else {
+        put(d,"static void ad_body(uint ad_lane,uint ad_group,uint ad_global,void **args,AdMeta *ad_m){\n");
+        while n!=0 as *BootNode {
+            let f:DcFact=d.ir.facts[n.id];
+            space_type(d,f.space);ident(d," *b",f.slot);put(d,"=args[");num(d,f.slot);put(d,"];\n");
+            n=n.next;
+        }
+        local_storage(d);
+    }
+    if d.ir.shared_count>0 {
+        let mut storage:*BootNode=d.ir.entry.body.body;
+        while storage!=0 as *BootNode {
+            let fact:DcFact=d.ir.facts[storage.id];
+            if storage.kind==BN_LET && fact.space>=DC_LOCAL_F {
+                ident(d,"b",fact.slot);
+                if fact.space==DC_LOCAL_F {put(d,"[ad_lane]=0.0f;\n");}
+                else {put(d,"[ad_lane]=0u;\n");}
+            }
+            storage=storage.next;
+        }
+        sync_group(d);
+    }
+    let mut item:*BootNode=d.ir.entry.body.body;
+    while item!=0 as *BootNode && !d.ir.ctx.failed {statement(d,item);item=item.next;}
+    put(d,"}\n");
+}
+pub fn device_emit(ir:*DcIR,target:i32)->*AsyncText {
+    let text:*AsyncText=at_new(ir.ctx);
+    if ir.ctx.failed {return text;}
+    let mut d:De=De{ir:ir,text:text,target:target};
+    header(&mut d as *De);entry(&mut d as *De);
+    return text;
+}

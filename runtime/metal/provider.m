@@ -27,6 +27,15 @@ static void fail(int32_t *code, int64_t *native, int32_t value, int64_t detail) 
     if (code) *code=value;
     if (native) *native=detail;
 }
+static void strict_math(MTLCompileOptions *options) {
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 150000
+    if (@available(macOS 15.0,*)) { options.mathMode=MTLMathModeSafe; return; }
+#endif
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    options.fastMathEnabled=NO;
+#pragma clang diagnostic pop
+}
 static void close_context(void *raw) {
     MetalContext *ctx=raw;
     if (!ctx) return;
@@ -46,7 +55,7 @@ static void *open_context(int32_t *code, int64_t *native) {
         NSString *source=@"#include <metal_stdlib>\nusing namespace metal;\nstruct P { ulong m,n,k,ao,ar,ac,bo,br,bc,co,cr,cc; };\nkernel void gemm(device const float *a [[buffer(0)]], device const float *b [[buffer(1)]], device float *c [[buffer(2)]], constant P &p [[buffer(3)]], uint id [[thread_position_in_grid]]) { ulong row=ulong(id)/p.n,col=ulong(id)%p.n; if(row>=p.m) return; float sum=0.0f; for(ulong k=0;k<p.k;k++) sum+=a[p.ao+row*p.ar+k*p.ac]*b[p.bo+k*p.br+col*p.bc]; c[p.co+row*p.cr+col*p.cc]=sum; }\n";
         NSError *error=nil;
         MTLCompileOptions *options=[MTLCompileOptions new];
-        options.fastMathEnabled=NO;
+        strict_math(options);
         id<MTLLibrary> library=[(__bridge id<MTLDevice>)ctx->device newLibraryWithSource:source options:options error:&error];
         if (!library) { fail(code,native,AETHER_GPU_DEVICE,error.code); close_context(ctx); return NULL; }
         id<MTLFunction> function=[library newFunctionWithName:@"gemm"];
@@ -170,3 +179,75 @@ static const AetherGpuProviderV1 provider={
     .submit_gemm=submit,.event_status=event_status,.event_wait=event_wait,.event_free=event_free,
 };
 const AetherGpuProviderV1 *aether_gpu_provider_v1(void) { return &provider; }
+
+// One pipeline per compiled device program. The same command buffer may
+// contain multiple serial compute passes with no intermediate host readback.
+static void *compile_program(void *raw,const void *data,uint64_t bytes,uint32_t bindings,
+                             int32_t *code,int64_t *native) {
+    (void)bindings;
+    MetalContext *ctx=raw;
+    fail(code,native,AETHER_GPU_DEVICE,0);
+    @autoreleasepool {
+        NSString *source=[[NSString alloc] initWithBytes:data length:(NSUInteger)bytes encoding:NSUTF8StringEncoding];
+        if (!source) return NULL;
+        NSError *error=nil;
+        MTLCompileOptions *options=[MTLCompileOptions new];
+        strict_math(options);
+        id<MTLDevice> device=(__bridge id<MTLDevice>)ctx->device;
+        id<MTLLibrary> library=[device newLibraryWithSource:source options:options error:&error];
+        id<MTLFunction> function=[library newFunctionWithName:@"aether_main"];
+        id<MTLComputePipelineState> pipeline=function?[device newComputePipelineStateWithFunction:function error:&error]:nil;
+        if (!pipeline || pipeline.maxTotalThreadsPerThreadgroup<64) {
+            if (error) fprintf(stderr,"Metal device program: %s\n",error.localizedDescription.UTF8String);
+            *native=error.code;return NULL;
+        }
+        *code=0;return (__bridge_retained void *)pipeline;
+    }
+}
+static void release_program(void *raw,void *program) {
+    (void)raw;
+    aether_mtl_release(program);
+}
+static void *dispatch_program(void *raw,void *program,void *const *buffers,uint32_t count,
+                              uint32_t groups,uint32_t rounds,int32_t *code,int64_t *native) {
+    MetalContext *ctx=raw;
+    fail(code,native,AETHER_GPU_ARGUMENT,0);
+    MetalBuffer *info=buffers[count-1];
+    if (info->owner!=ctx || info->bytes!=32) return NULL;
+    uint32_t *meta=info->memory;
+    memset(meta,0,32);
+    for (uint32_t i=0;i<count-1;i++) {
+        MetalBuffer *b=buffers[i];
+        if (b->owner!=ctx || b->bytes%4 || b->bytes/4>UINT32_MAX) return NULL;
+        meta[i+1]=(uint32_t)(b->bytes/4);
+    }
+    *code=AETHER_GPU_ALLOCATION;
+    MetalEvent *event=calloc(1,sizeof(*event));
+    if (!event) return NULL;
+    @autoreleasepool {
+        id<MTLCommandBuffer> cmd=[(__bridge id<MTLCommandQueue>)ctx->queue commandBuffer];
+        if (!cmd) {free(event);return NULL;}
+        for (uint32_t r=0;r<rounds;r++) {
+            id<MTLComputeCommandEncoder> enc=[cmd computeCommandEncoder];
+            if (!enc) {free(event);return NULL;}
+            [enc setComputePipelineState:(__bridge id<MTLComputePipelineState>)program];
+            for (uint32_t i=0;i<count;i++) {
+                MetalBuffer *b=buffers[i];
+                [enc setBuffer:(__bridge id<MTLBuffer>)b->handle offset:0 atIndex:i];
+            }
+            [enc dispatchThreadgroups:MTLSizeMake(groups,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];
+            [enc endEncoding];
+        }
+        event->owner=ctx;event->command=(__bridge_retained void *)cmd;
+        [cmd commit];
+    }
+    *code=0;
+    return event;
+}
+const AetherDeviceV1 *aether_device_v1(void) {
+    static const AetherDeviceV1 api={
+        .version=1,.struct_bytes=sizeof(AetherDeviceV1),
+        .compile=compile_program,.release=release_program,.dispatch=dispatch_program
+    };
+    return &api;
+}

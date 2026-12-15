@@ -1,0 +1,371 @@
+// Device Core v1. The existing parser supplies an AST. Resolve lexical names,
+// annotate every operand with a concrete type/address space and prove that
+// workgroup collectives cannot be reached by just part of a group.
+use model::*;
+use runtime::*;
+extern "C" {fn strtod(text:*u8,end:**u8)->f64;}
+
+pub const DC_READ_F:i32=1;
+pub const DC_WRITE_F:i32=2;
+pub const DC_READ_U:i32=3;
+pub const DC_WRITE_U:i32=4;
+pub const DC_ATOMIC:i32=5;
+pub const DC_LOCAL_F:i32=6;
+pub const DC_LOCAL_U:i32=7;
+pub const DC_LANES:i32=64;
+pub const DC_ARGS:i32=7;
+pub struct DcFact { uniform:bool, space:i32, slot:i32 }
+pub struct DcIR {
+    ctx:*BootContext, entry:*BootNode, facts:*DcFact, bindings:*BootBinding,
+    buffers:i32, shared_count:i32, layout:u32, loops:i32, depth:i32, iterations:u64
+}
+pub fn dc_eq(a:*u8,b:*u8)->bool {return a!=0 as *u8 && strcmp(a,b)==0;}
+pub fn dc_space(ty:*BootType)->i32 {
+    if ty.kind!=BY_STRUCT {return 0;}
+    if dc_eq(ty.name,"ReadF32") {return DC_READ_F;}
+    if dc_eq(ty.name,"WriteF32") {return DC_WRITE_F;}
+    if dc_eq(ty.name,"ReadU32") {return DC_READ_U;}
+    if dc_eq(ty.name,"WriteU32") {return DC_WRITE_U;}
+    if dc_eq(ty.name,"AtomicU32") {return DC_ATOMIC;}
+    if dc_eq(ty.name,"SharedF32") {return DC_LOCAL_F;}
+    if dc_eq(ty.name,"SharedU32") {return DC_LOCAL_U;}
+    return 0;
+}
+pub fn dc_element(space:i32)->i32 {
+    if space==DC_READ_F || space==DC_WRITE_F || space==DC_LOCAL_F {return BY_F32;}
+    return BY_U32;
+}
+fn dc_scalar(ty:*BootType)->bool {
+    return ty.kind==BY_U32 || ty.kind==BY_F32 || ty.kind==BY_BOOL;
+}
+fn dc_bad(ir:*DcIR,n:*BootNode,msg:*u8)->bool {
+    boot_error(ir.ctx,n.token,msg);return false;
+}
+fn dc_find(ir:*DcIR,name:*u8)->*BootNode {
+    let mut item:*BootBinding=ir.bindings;
+    while item!=0 as *BootBinding {
+        if dc_eq(item.name,name) {return item.node;}
+        item=item.next;
+    }
+    return 0 as *BootNode;
+}
+fn dc_bind(ir:*DcIR,n:*BootNode,uniform:bool)->bool {
+    if dc_find(ir,n.name)!=0 as *BootNode {return dc_bad(ir,n,"device bindings must have distinct names");}
+    let item:*BootBinding=boot_alloc(ir.ctx,size_of(BootBinding) as u64) as *BootBinding;
+    if ir.ctx.failed {return false;}
+    item.node=n;item.name=n.name;item.next=ir.bindings;ir.bindings=item;
+    ir.facts[n.id].uniform=uniform;
+    return true;
+}
+fn dc_resolve(ir:*DcIR,n:*BootNode)->bool {
+    if n.kind!=BN_IDENT || n.lookup!=0 as *BootModule {return dc_bad(ir,n,"expected a local device binding");}
+    n.decl=dc_find(ir,n.name);
+    if n.decl==0 as *BootNode {return dc_bad(ir,n,"unresolved device binding");}
+    n.ty=n.decl.ty;ir.facts[n.id]=ir.facts[n.decl.id];
+    return true;
+}
+fn dc_type(ir:*DcIR,n:*BootNode,kind:i32,uniform:bool)->bool {
+    n.ty=boot_type(ir.ctx,kind);
+    ir.facts[n.id].uniform=uniform;
+    return !ir.ctx.failed;
+}
+fn dc_same(ir:*DcIR,n:*BootNode,ty:*BootType)->bool {
+    if n.ty!=ty {return dc_bad(ir,n,"device operand type mismatch");}
+    return true;
+}
+fn dc_argc(ir:*DcIR,n:*BootNode,expected:i32)->bool {
+    let mut a:*BootNode=n.params;
+    let mut count:i32=0;
+    while a!=0 as *BootNode {count+=1;a=a.next;}
+    if count!=expected {return dc_bad(ir,n,"invalid number of device intrinsic operands");}
+    return true;
+}
+fn dc_index(ir:*DcIR,n:*BootNode,write:bool)->bool {
+    if !dc_resolve(ir,n.left) || !dc_expr(ir,n.right) {return false;}
+    let space:i32=ir.facts[n.left.id].space;
+    if space==0 || space==DC_ATOMIC {return dc_bad(ir,n,"expected indexed data buffer, use atomics for AtomicU32");}
+    if write && (space==DC_READ_F || space==DC_READ_U) {return dc_bad(ir,n,"write to read-only device buffer");}
+    if n.right.ty.kind!=BY_U32 {return dc_bad(ir,n.right,"device index requires u32");}
+    if space>=DC_LOCAL_F && n.right.kind==BN_INT && n.right.value>=64 {
+        return dc_bad(ir,n.right,"workgroup index outside 64 lanes");
+    }
+    let uniform:bool=(space==DC_READ_F || space==DC_READ_U) && ir.facts[n.right.id].uniform;
+    return dc_type(ir,n,dc_element(space),uniform);
+}
+fn dc_atomic(ir:*DcIR,n:*BootNode)->bool {
+    let load:bool=dc_eq(n.name,"atomic_load");
+    if !load && !dc_eq(n.name,"atomic_add") && !dc_eq(n.name,"atomic_exchange") {
+        return dc_bad(ir,n,"unsupported device atomic operation");
+    }
+    if !dc_argc(ir,n,if load {2} else {3}) || !dc_resolve(ir,n.params) {return false;}
+    if ir.facts[n.params.id].space!=DC_ATOMIC {return dc_bad(ir,n,"atomics require AtomicU32 storage");}
+    let mut arg:*BootNode=n.params.next;
+    while arg!=0 as *BootNode {
+        if !dc_expr(ir,arg) {return false;}
+        if arg.ty.kind!=BY_U32 {return dc_bad(ir,arg,"atomic operand requires u32");}
+        arg=arg.next;
+    }
+    return dc_type(ir,n,BY_U32,false);
+}
+fn dc_call(ir:*DcIR,n:*BootNode)->bool {
+    if n.left==0 as *BootNode || n.left.kind!=BN_IDENT || n.lookup!=0 as *BootModule {
+        return dc_bad(ir,n,"indirect calls are forbidden on devices");
+    }
+    if dc_eq(n.name,"lane") || dc_eq(n.name,"global_id") || dc_eq(n.name,"group_id") || dc_eq(n.name,"width") {
+        return dc_argc(ir,n,0) && dc_type(ir,n,BY_U32,dc_eq(n.name,"group_id") || dc_eq(n.name,"width"));
+    }
+    if dc_eq(n.name,"len") {
+        if !dc_argc(ir,n,1) || !dc_resolve(ir,n.params) {return false;}
+        if ir.facts[n.params.id].space==0 {return dc_bad(ir,n,"len requires storage");}
+        return dc_type(ir,n,BY_U32,true);
+    }
+    if dc_eq(n.name,"sqrt") || dc_eq(n.name,"abs") {
+        if !dc_argc(ir,n,1) || !dc_expr(ir,n.params) {return false;}
+        if n.params.ty.kind!=BY_F32 {return dc_bad(ir,n,"floating intrinsic requires f32");}
+        return dc_type(ir,n,BY_F32,ir.facts[n.params.id].uniform);
+    }
+    if dc_eq(n.name,"min") || dc_eq(n.name,"max") {
+        if !dc_argc(ir,n,2) || !dc_expr(ir,n.params) || !dc_expr(ir,n.params.next) {return false;}
+        let kind:i32=n.params.ty.kind;
+        if (kind!=BY_U32 && kind!=BY_F32) || kind!=n.params.next.ty.kind {return dc_bad(ir,n,"min/max require matching numeric operands");}
+        return dc_type(ir,n,kind,ir.facts[n.params.id].uniform && ir.facts[n.params.next.id].uniform);
+    }
+    return dc_bad(ir,n,"unsupported device call, allocation or recursion");
+}
+fn dc_binary(ir:*DcIR,n:*BootNode)->bool {
+    if !dc_expr(ir,n.left) || !dc_expr(ir,n.right) || !dc_same(ir,n.right,n.left.ty) {return false;}
+    let k:i32=n.left.ty.kind;
+    if !dc_scalar(n.left.ty) {return dc_bad(ir,n,"binary operators require scalars");}
+    let op:i32=n.op;
+    let uniform:bool=ir.facts[n.left.id].uniform && ir.facts[n.right.id].uniform;
+    if op==BT_EQ || op==BT_NE {return dc_type(ir,n,BY_BOOL,uniform);}
+    if op==BT_AND || op==BT_OR {
+        if k!=BY_BOOL {return dc_bad(ir,n,"logical operators require bool");}
+        return dc_type(ir,n,BY_BOOL,uniform);
+    }
+    if k==BY_BOOL {return dc_bad(ir,n,"expected numeric operands");}
+    if op==60 || op==62 || op==BT_LE || op==BT_GE {return dc_type(ir,n,BY_BOOL,uniform);}
+    if op==43 || op==45 || op==42 || op==47 {
+        if op==47 && k==BY_U32 && (n.right.kind!=BN_INT || n.right.value==0) {
+            return dc_bad(ir,n,"device integer divisor must be a nonzero literal");
+        }
+        return dc_type(ir,n,k,uniform);
+    }
+    if k!=BY_U32 {return dc_bad(ir,n,"bitwise operators require u32");}
+    if op==37 && (n.right.kind!=BN_INT || n.right.value==0) {return dc_bad(ir,n,"remainder requires a nonzero literal divisor");}
+    if op==BT_SHL || op==BT_SHR {
+        if n.right.kind==BN_INT && n.right.value>=32 {return dc_bad(ir,n,"shift exceeds u32 width");}
+    } else if op!=38 && op!=124 && op!=94 && op!=37 {return dc_bad(ir,n,"unsupported device binary operator");}
+    return dc_type(ir,n,k,uniform);
+}
+fn dc_struct(ir:*DcIR,n:*BootNode)->bool {
+    if n.ty==0 as *BootType || n.ty.kind!=BY_STRUCT || !n.ty.complete || dc_space(n.ty)!=0 {
+        return dc_bad(ir,n,"unknown private struct");
+    }
+    let mut field:*BootNode=n.ty.fields;
+    let mut item:*BootNode=n.params;
+    let mut uniform:bool=true;
+    while item!=0 as *BootNode {
+        if field==0 as *BootNode || !dc_eq(field.name,item.name) {return dc_bad(ir,item,"initialize private fields in declaration order");}
+        if !dc_expr(ir,item.left) || !dc_same(ir,item.left,field.ty) {return false;}
+        uniform=uniform && ir.facts[item.left.id].uniform;
+        item=item.next;field=field.next;
+    }
+    if field!=0 as *BootNode {return dc_bad(ir,n,"missing private field");}
+    ir.facts[n.id].uniform=uniform;return true;
+}
+fn dc_expr(ir:*DcIR,n:*BootNode)->bool {
+    if ir.ctx.failed {return false;}
+    if n.kind==BN_IDENT {
+        if !dc_resolve(ir,n) {return false;}
+        if ir.facts[n.id].space!=0 {return dc_bad(ir,n,"device buffers cannot be copied or escape their address space");}
+        return true;
+    }
+    if n.kind==BN_INT {
+        let mut value:u64=0;
+        if !boot_integer_value(ir.ctx,n.token,4294967295,&mut value as *u64) {return false;}
+        n.value=value as i64;
+        return dc_type(ir,n,BY_U32,true);
+    }
+    if n.kind==BN_FLOAT {
+        let value:f64=strtod(n.name,0 as **u8);
+        if !(value>=0.0 && value<=3.4028234663852886e38) {return dc_bad(ir,n,"device literal outside f32 range");}
+        return dc_type(ir,n,BY_F32,true);
+    }
+    if n.kind==BN_BOOL {return dc_type(ir,n,BY_BOOL,true);}
+    if n.kind==BN_BINARY {return dc_binary(ir,n);}
+    if n.kind==BN_INDEX {return dc_index(ir,n,false);}
+    if n.kind==BN_CALL {return dc_call(ir,n);}
+    if n.kind==BN_STRUCT_VALUE {return dc_struct(ir,n);}
+    if n.kind==BN_MEMBER {
+        if !dc_expr(ir,n.left) {return false;}
+        let mut field:*BootNode=n.left.ty.fields;
+        while field!=0 as *BootNode {
+            if dc_eq(field.name,n.name) {
+                n.ty=field.ty;n.decl=field;ir.facts[n.id].uniform=ir.facts[n.left.id].uniform;return true;
+            }
+            field=field.next;
+        }
+        return dc_bad(ir,n,"unknown private struct field");
+    }
+    if n.kind==BN_CAST {
+        if !dc_expr(ir,n.left) {return false;}
+        if n.left.ty.kind!=BY_U32 || n.ty.kind!=BY_F32 {return dc_bad(ir,n,"only u32 as f32 is a portable device cast");}
+        ir.facts[n.id].uniform=ir.facts[n.left.id].uniform;return true;
+    }
+    if n.kind==BN_UNARY {
+        if !dc_expr(ir,n.left) {return false;}
+        let k:i32=n.left.ty.kind;
+        if (n.op==33 && k==BY_BOOL) || (n.op==45 && k==BY_F32) || (n.op==126 && k==BY_U32) {
+            return dc_type(ir,n,k,ir.facts[n.left.id].uniform);
+        }
+    }
+    return dc_bad(ir,n,"invalid device expression or host pointer");
+}
+
+fn dc_let(ir:*DcIR,n:*BootNode,uniform:bool)->bool {
+    let value:*BootNode=n.left;
+    let space:i32=dc_space(n.ty);
+    if space>=DC_LOCAL_F {
+        if ir.depth!=1 || ir.shared_count>=8 || n.flags!=0 || value.kind!=BN_CALL ||
+           !dc_eq(value.name,"shared") || !dc_argc(ir,value,0) {
+            return dc_bad(ir,n,"shared storage requires a top-level immutable shared() binding (max 8)");
+        }
+        ir.facts[n.id].space=space;ir.facts[n.id].slot=ir.buffers+ir.shared_count;ir.shared_count+=1;
+        return dc_bind(ir,n,false);
+    }
+    if space!=0 || (!dc_scalar(n.ty) && (n.ty.kind!=BY_STRUCT || !n.ty.complete)) {
+        return dc_bad(ir,n,"unsupported device local or address-space conversion");
+    }
+    if value.kind==BN_CALL && dc_eq(value.name,"broadcast") {
+        if !uniform {return dc_bad(ir,value,"broadcast requires workgroup-uniform control flow");}
+        if !dc_argc(ir,value,1) || !dc_expr(ir,value.params) {return false;}
+        if value.params.ty.kind!=BY_U32 || n.ty.kind!=BY_U32 || n.flags!=0 {return dc_bad(ir,n,"broadcast requires an immutable u32");}
+        return dc_bind(ir,n,true);
+    }
+    if value.kind==BN_CALL && (dc_eq(value.name,"atomic_add") || dc_eq(value.name,"atomic_exchange") || dc_eq(value.name,"atomic_load")) {
+        if !dc_atomic(ir,value) {return false;}
+    } else if !dc_expr(ir,value) {return false;}
+    if !dc_same(ir,value,n.ty) {return false;}
+    return dc_bind(ir,n,n.flags==0 && ir.facts[value.id].uniform);
+}
+fn dc_loop(ir:*DcIR,n:*BootNode,uniform:bool)->bool {
+    if n.left.kind!=BN_INT || !dc_expr(ir,n.left) || n.left.value!=0 {
+        return dc_bad(ir,n,"device loops must start at zero");
+    }
+    let mut bound:*BootNode=n.right;
+    if bound.kind==BN_CALL && dc_eq(bound.name,"min") {
+        if !dc_expr(ir,bound) {return false;}
+        if !ir.facts[bound.id].uniform {return dc_bad(ir,bound,"loop bound must be workgroup-uniform");}
+        bound=bound.params.next;
+    } else if !dc_expr(ir,bound) {return false;}
+    if bound.kind!=BN_INT || bound.value<1 || bound.value>65536 ||
+       (bound.value as u64)*ir.iterations>1048576 {
+        return dc_bad(ir,n,"expected a positive bounded range (max 65536, nested product 1048576)");
+    }
+    let saved:*BootBinding=ir.bindings;
+    n.ty=boot_type(ir.ctx,BY_U32);
+    if !dc_bind(ir,n,true) {return false;}
+    let old:u64=ir.iterations;ir.iterations=old*(bound.value as u64);
+    ir.loops+=1;
+    let ok:bool=dc_block(ir,n.body,uniform);
+    ir.loops-=1;ir.iterations=old;ir.bindings=saved;
+    return ok;
+}
+fn dc_condition(ir:*DcIR,n:*BootNode,uniform:bool)->bool {
+    if !dc_expr(ir,n.left) {return false;}
+    if n.left.ty.kind!=BY_BOOL {return dc_bad(ir,n.left,"device condition must be bool");}
+    let all:bool=uniform && ir.facts[n.left.id].uniform;
+    if !dc_block(ir,n.body,all) {return false;}
+    if n.third==0 as *BootNode {return true;}
+    if n.third.kind==BN_IF {return dc_condition(ir,n.third,all);}
+    return dc_block(ir,n.third,all);
+}
+fn dc_statement(ir:*DcIR,n:*BootNode,uniform:bool)->bool {
+    if n.kind==BN_LET {return dc_let(ir,n,uniform);}
+    if n.kind==BN_IF {return dc_condition(ir,n,uniform);}
+    if n.kind==BN_RANGE_FOR {return dc_loop(ir,n,uniform);}
+    if n.kind==BN_BREAK {
+        if !uniform || ir.loops==0 {return dc_bad(ir,n,"break requires a uniform enclosing loop");}
+        return true;
+    }
+    if n.kind==BN_EXPR && n.left.kind==BN_CALL {
+        let call:*BootNode=n.left;
+        if dc_eq(call.name,"barrier") {
+            if !uniform {return dc_bad(ir,call,"barrier requires workgroup-uniform control flow");}
+            return dc_argc(ir,call,0);
+        }
+        if dc_eq(call.name,"atomic_add") || dc_eq(call.name,"atomic_exchange") {return dc_atomic(ir,call);}
+        return dc_bad(ir,n,"unsupported device call, allocation or recursion");
+    }
+    if n.kind==BN_ASSIGN {
+        if n.op!=0 {return dc_bad(ir,n,"use an explicit device assignment");}
+        if n.left.kind==BN_INDEX {
+            if !dc_index(ir,n.left,true) {return false;}
+        } else {
+            if !dc_resolve(ir,n.left) {return false;}
+            if n.left.decl.kind!=BN_LET || (n.left.decl.flags & 1)==0 {return dc_bad(ir,n,"assignment requires a mutable private value");}
+        }
+        return dc_expr(ir,n.right) && dc_same(ir,n.right,n.left.ty);
+    }
+    return dc_bad(ir,n,"device control flow requires bounded for ranges; no early return or host operation");
+}
+fn dc_block(ir:*DcIR,block:*BootNode,uniform:bool)->bool {
+    let saved:*BootBinding=ir.bindings;
+    ir.depth+=1;
+    let mut node:*BootNode=block.body;
+    while node!=0 as *BootNode && !ir.ctx.failed {
+        if !dc_statement(ir,node,uniform) {return false;}
+        node=node.next;
+    }
+    ir.depth-=1;ir.bindings=saved;return !ir.ctx.failed;
+}
+fn dc_program(ir:*DcIR)->bool {
+    let mut n:*BootNode=ir.ctx.program.body;
+    while n!=0 as *BootNode && n.kind!=BN_FN {
+        if n.kind==BN_STRUCT && dc_space(n.ty)==0 && n.generics==0 as *BootNode &&
+           !n.ty.packed && !n.ty.union_layout && n.body!=0 as *BootNode {
+            let mut field:*BootNode=n.body;
+            while field!=0 as *BootNode {
+                if !dc_scalar(field.ty) {return dc_bad(ir,field,"private struct fields must be u32, bool or f32");}
+                let mut prior:*BootNode=n.body;
+                while prior!=field {
+                    if dc_eq(prior.name,field.name) {return dc_bad(ir,field,"duplicate private struct field");}
+                    prior=prior.next;
+                }
+                field=field.next;
+            }
+        } else if n.kind==BN_CONST && dc_scalar(n.ty) {
+            if !dc_expr(ir,n.left) || !dc_same(ir,n.left,n.ty) || !dc_bind(ir,n,true) {return false;}
+            if n.left.kind!=BN_INT && n.left.kind!=BN_FLOAT && n.left.kind!=BN_BOOL {return dc_bad(ir,n,"device constants require literals");}
+        } else {return dc_bad(ir,n,"expected a private scalar struct or constant");}
+        n=n.next;
+    }
+    if n==0 as *BootNode || n.next!=0 as *BootNode || !dc_eq(n.name,"kernel") ||
+       n.body==0 as *BootNode || n.flags!=0 || n.ty.kind!=BY_VOID || n.params==0 as *BootNode ||
+       n.generics!=0 as *BootNode || n.effect_explicit {
+        boot_error(ir.ctx,ir.ctx.tokens,"expected one fn kernel with typed device buffers");return false;
+    }
+    ir.entry=n;
+    let mut param:*BootNode=n.params;
+    while param!=0 as *BootNode {
+        let space:i32=dc_space(param.ty);
+        if space==0 || space>DC_ATOMIC || param.flags!=0 || ir.buffers>=DC_ARGS {
+            return dc_bad(ir,param,"expected up to seven ReadF32, WriteF32, ReadU32, WriteU32 or AtomicU32 arguments");
+        }
+        if !dc_bind(ir,param,false) {return false;}
+        ir.facts[param.id].slot=ir.buffers;ir.facts[param.id].space=space;
+        ir.layout=ir.layout | ((space as u32) << ((ir.buffers*4) as u32));
+        ir.buffers+=1;param=param.next;
+    }
+    ir.iterations=1;
+    return dc_block(ir,n.body,true);
+}
+pub fn device_check(ctx:*BootContext)->*DcIR {
+    let ir:*DcIR=boot_alloc(ctx,size_of(DcIR) as u64) as *DcIR;
+    if ctx.failed {return 0 as *DcIR;}
+    ir.ctx=ctx;
+    ir.facts=boot_alloc(ctx,((ctx.next_id as u64)+1)*(size_of(DcFact) as u64)) as *DcFact;
+    if ctx.failed || !dc_program(ir) {return 0 as *DcIR;}
+    return ir;
+}

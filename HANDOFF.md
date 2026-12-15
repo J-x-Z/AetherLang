@@ -6,7 +6,19 @@
 
 ## 2026-12-15 vQPU 与内核（开发分支，未发布）
 
-自 `fb4de42` 开始，日用安装保持 0.2.1。输出目录 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/vqpu-20261215`。起点实测见 `baseline/`，包括 CPU FP64、16 位 Metal、QEMU 定时器和 CUDA-Q 0.16 QPP/Quake。复验使用 `python3 -B tests/quantum_values.py --compiler aethc --backends llvm --work-dir <out>`，编译器参数可传绝对路径。接续顺序为独立 SDK 兼容层、QISA 校验和解释执行、可选采样、设备反馈与内核代理。0.16、0.17 实测各 22 项 SDK 检查，0.17 两后端 32 项 ABI 边界通过。用 `python3 -B scripts/build_cudaq.py --sdk <site-packages> --output <bridge>` 构建 0.17。构建适配见 `567a59a`。QISA v1、按需联合态、单次轨迹反馈、配额与检查点已在两编译器两后端 O0/O2 和 ASan/UBSan 复验。运行 `python3 -B tests/vqpu.py --compiler "$(command -v aethc)" --selfhost "$(command -v aethc-native)" --work-dir <out>`。参考机提交为 `11a1bb0`。Core AST 编译、读回、双编译器两后端逐字节对照和 5 组隐形传态共 177 项通过，结果在 `kernels-check/results.json`。用 `sh scripts/build_qisa.sh <out>`、`<out>/qisac build examples/vqpu/feedback.aeth <out>/f.aqi`、`<out>/vqrun <out>/f.aqi 1` 直接运行。Core 编译与任务服务见 `9154eed`。可选 SDK 进程加载、纯态对照和稳定子带噪声采样实测在 providers/results.json，0.16 和 0.17 的 QPP、Stim 均通过。cuStabilizer 在本机只有拒绝错误目标的证据。复验见 docs/QUANTUM.md。下一步用同一 Core 前端编译 Metal 和 SPIR-V，复用现有设备队列。
+自 `fb4de42` 开始，日用安装保持 0.2.1。输出目录 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/vqpu-20261215`。起点实测见 `baseline/`，包括 CPU FP64、16 位 Metal、QEMU 定时器和 CUDA-Q 0.16 QPP/Quake。复验使用 `python3 -B tests/quantum_values.py --compiler aethc --backends llvm --work-dir <out>`，编译器参数可传绝对路径。接续顺序为独立 SDK 兼容层、QISA 校验和解释执行、可选采样、设备反馈与内核代理。0.16、0.17 实测各 22 项 SDK 检查，0.17 两后端 32 项 ABI 边界通过。用 `python3 -B scripts/build_cudaq.py --sdk <site-packages> --output <bridge>` 构建 0.17。构建适配见 `567a59a`。QISA v1、按需联合态、单次轨迹反馈、配额与检查点已在两编译器两后端 O0/O2 和 ASan/UBSan 复验。运行 `python3 -B tests/vqpu.py --compiler "$(command -v aethc)" --selfhost "$(command -v aethc-native)" --work-dir <out>`。参考机提交为 `11a1bb0`。Core AST 编译、读回、双编译器两后端逐字节对照和 5 组隐形传态共 177 项通过，结果在 `kernels-check/results.json`。用 `sh scripts/build_qisa.sh <out>`、`<out>/qisac build examples/vqpu/feedback.aeth <out>/f.aqi`、`<out>/vqrun <out>/f.aqi 1` 直接运行。Core 编译与任务服务见 `9154eed`。可选 SDK 进程加载、纯态对照和稳定子带噪声采样实测在 providers/results.json，0.16 和 0.17 的 QPP、Stim 均通过。cuStabilizer 在本机只有拒绝错误目标的证据。复验见 docs/QUANTUM.md。已接入 Core 设备目标，M4 Metal 与 MoltenVK 各 46 项通过。复验用 `python3 -B tests/device_programs.py --compiler "$(command -v aethc)" --work-dir <out> --device metal`，CPU 省略 --device。下一步部署 QISA 控制器、设备纠正门和任务队列。
+
+### 同轮验收清单
+
+两份输入已原样保留在输出目录 `brief/`。只在本分支开发，不更新日用安装或发布。每个勾选项对应实际运行，硬件范围单列。
+
+- [x] A/B　`9154eed` Core 到 QISA，联合态、测量、生命周期、事件隔离和恢复。
+- [ ] C　Core 设备编译器、JXZ 缓存、Metal 与 Vulkan、GPU 量子反馈和调度、CPU 代理 I/O、16 位与误差和性能。
+- [ ] D/E　CPU 与裸机共用消息、权限、页池、虚拟块设备、QEMU，核对 Aether UEFI 及 Linux 驱动复用边界。
+- [x] F/G　`d066b13` 原生无 SDK 运行、CUDA-Q 0.16/0.17、Stim 带噪声扩展，cuStabilizer 仅可用性拒绝。
+- [ ] H　六条隔离适配路径。另接 Aer/QASM3、Cirq、独立 Stim、QDK/Q#/QIR、PennyLane。逐一保留锁文件、实测和负例。
+- [ ] I　原生 tableau 1024 GHZ、精确稀疏态、密度矩阵/Kraus、MPS、自动受控和伴随、共享参数梯度、转换与资源边界。
+- [ ] J/K　带缩减与故障注入的差分工具、无 SDK 自举和移除验证、同负载计时、中文结论与复测矩阵。
 
 ## 2026-12-13 日用版 0.2.1
 

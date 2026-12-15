@@ -1,0 +1,6 @@
+fn kernel(a: ReadF32, b: ReadF32, out: WriteF32) {
+    let i: u32 = global_id();
+    if i < len(out) {
+        out[i] = a[i] + b[i];
+    }
+}

@@ -1,0 +1,14 @@
+// Apply a complex two-by-two gate to disjoint adjacent pairs.
+struct Complex { re:f32, im:f32 }
+fn kernel(state: WriteF32, matrix: ReadF32) {
+    let i: u32 = global_id() * 4;
+    if i + 3 < len(state) {
+        let a: Complex = Complex { re:state[i], im:state[i+1] };
+        let b: Complex = Complex { re:state[i+2], im:state[i+3] };
+        for row in 0..2 {
+            let j: u32 = row*4;
+            state[i+2*row] = matrix[j]*a.re-matrix[j+1]*a.im+matrix[j+2]*b.re-matrix[j+3]*b.im;
+            state[i+2*row+1] = matrix[j]*a.im+matrix[j+1]*a.re+matrix[j+2]*b.im+matrix[j+3]*b.re;
+        }
+    }
+}

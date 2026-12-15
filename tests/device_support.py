@@ -1,0 +1,84 @@
+"""Out-of-tree builders for the typed workgroup tests."""
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def options(p):
+    p.add_argument("--compiler", type=Path, required=True)
+    p.add_argument("--work-dir", type=Path, required=True)
+    p.add_argument("--backends", nargs="+", choices=["c", "llvm"], default=["c", "llvm"])
+    p.add_argument("--devicec", type=Path)
+    p.add_argument("--device", choices=["metal", "vulkan"])
+    p.add_argument("--provider", type=Path)
+    p.add_argument("--spirv", action="store_true", help="require glslc even for the CPU suite")
+
+
+class Tools:
+    def __init__(self, args):
+        self.args = args
+        self.out = args.work_dir.resolve()
+        self.out.mkdir(parents=True, exist_ok=True)
+        self.env = {**os.environ, "TMPDIR": str(self.out)}
+        self.cc = self.env.get("CC", "clang")
+        self.compiler = args.compiler.resolve()
+        self.device = args.device
+        self.records = []
+        self.loader = self.out / "loader.o"
+        self.link = ["--link-object", self.loader] + ([] if sys.platform == "darwin" else ["-l", "dl"])
+        self.run([self.cc, "-std=c11", "-O2", "-c", ROOT / "runtime/compute/loader.c", "-o", self.loader])
+        if args.devicec:
+            self.devicec = args.devicec.resolve()
+        else:
+            self.devicec = self.out / "devicec"
+            self.build("src_aether/core/devicec.aeth", self.devicec, args.backends[0], link=False)
+        if self.device:
+            if args.provider:
+                self.provider = args.provider.resolve()
+            elif self.device == "metal" and sys.platform == "darwin":
+                self.provider = self.out / "metal.dylib"
+                self.run([self.cc, "-O2", "-fobjc-arc", "-dynamiclib", ROOT / "runtime/metal/provider.m",
+                          ROOT / "runtime/metal/bridge.m", "-framework", "Foundation", "-framework",
+                          "Metal", "-o", self.provider])
+            elif self.device == "vulkan":
+                self.provider = self.out / ("vulkan.dylib" if sys.platform=="darwin" else "vulkan.so")
+                cmd = [sys.executable, "-B", ROOT / "scripts/build_vulkan.py", "--output", self.provider]
+                if sys.platform == "darwin":
+                    prefix = Path(os.environ.get("HOMEBREW_PREFIX", "/opt/homebrew" if platform.machine()=="arm64" else "/usr/local"))
+                    cmd += ["--include", prefix / "include", "--library", prefix / "lib/libMoltenVK.dylib"]
+                self.run(cmd)
+            else:
+                raise RuntimeError(f"{self.device} needs a real provider")
+
+    def run(self, command, status=0, needle=None, extra_env=None):
+        command = list(map(str, command))
+        start = time.monotonic()
+        r = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=180,
+                           env={**self.env, **(extra_env or {})})
+        self.records.append(dict(command=command, status=r.returncode, stdout=r.stdout,
+                                 stderr=r.stderr, seconds=time.monotonic()-start))
+        (self.out / "results.json").write_text(json.dumps(self.records, indent=2))
+        if status!=r.returncode or (needle and needle not in r.stdout+r.stderr):
+            raise AssertionError(f"{command} returned {r.returncode}, expected {status} {needle}\n"
+                                 f"{r.stdout[-650:]}\n{r.stderr[-1600:]}")
+        return r.stdout
+
+    def build(self, source, target, backend, link=True):
+        self.run([self.compiler, "build", ROOT/source, "--sysroot", ROOT, "--backend", backend, "-O2",
+                  *(self.link if link else []), "-o", target])
+
+    def kernel(self, source, target=None, suffix="", device_id=0):
+        target = target or self.device
+        suffixes = {"cpu": ".dylib" if sys.platform=="darwin" else ".so", "metal": ".adk", "vulkan": ".adk"}
+        source = ROOT / source
+        output = self.out / (source.stem + "-" + target + suffix + suffixes[target])
+        emitted = output.with_suffix({"cpu":".c", "metal":".metal", "vulkan":".comp"}[target])
+        info = json.loads(self.run([sys.executable, "-B", ROOT/"scripts/device.py", source, "--target", target,
+                                    "--devicec", self.devicec, "--device-id", device_id, "-o", output, "--emit-source", emitted]))
+        return output, info

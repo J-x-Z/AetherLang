@@ -160,3 +160,52 @@ void aether_gpu_event_free(void *ctx, void *event) {
     Provider *p = ctx;
     if (p && event) p->api->event_free(p->device, event);
 }
+
+typedef struct {
+    Provider *owner;
+    const AetherDeviceV1 *api;
+    void *handle;
+    uint32_t bindings;
+} DeviceProgram;
+
+void *aether_device_compile(void *ctx, const void *data, uint64_t bytes, uint32_t bindings,
+                            int32_t *code, int64_t *native) {
+    Provider *p=ctx;
+    *code=AETHER_GPU_ARGUMENT; *native=0;
+    if (!p || !data || !bytes || bytes>16777216 || bindings<2 || bindings>8) return NULL;
+#ifdef _WIN32
+    Symbol symbol=GetProcAddress(p->library,"aether_device_v1");
+#else
+    Symbol symbol=dlsym(p->library,"aether_device_v1");
+#endif
+    const AetherDeviceV1 *(*entry)(void)=NULL;
+    memcpy(&entry,&symbol,sizeof(entry));
+    const AetherDeviceV1 *api=entry ? entry() : NULL;
+    *code=AETHER_GPU_DEVICE;
+    if (!api || api->version!=1 || api->struct_bytes<sizeof(*api) ||
+        !api->compile || !api->release || !api->dispatch) return NULL;
+    DeviceProgram *obj=calloc(1,sizeof(*obj));
+    if (!obj) { *code=AETHER_GPU_ALLOCATION; return NULL; }
+    obj->handle=api->compile(p->device,data,bytes,bindings,code,native);
+    if (!obj->handle) { free(obj); return NULL; }
+    obj->owner=p; obj->api=api; obj->bindings=bindings;
+    *code=0; return obj;
+}
+void aether_device_release(void *ctx, void *program) {
+    DeviceProgram *obj=program;
+    if (!obj || obj->owner!=ctx) return;
+    obj->api->release(obj->owner->device,obj->handle);
+    free(obj);
+}
+void *aether_device_dispatch(void *ctx, void *program, void *const *buffers, uint32_t bindings,
+                             uint32_t groups, uint32_t rounds, int32_t *code, int64_t *native) {
+    DeviceProgram *obj=program;
+    *code=AETHER_GPU_ARGUMENT; *native=0;
+    if (!ctx || !obj || obj->owner!=ctx || !buffers || bindings!=obj->bindings ||
+        !groups || groups>65535 || !rounds || rounds>256) return NULL;
+    for (uint32_t i=0;i<bindings;i++) {
+        if (!buffers[i]) return NULL;
+        for (uint32_t j=0;j<i;j++) if (buffers[i]==buffers[j]) return NULL;
+    }
+    return obj->api->dispatch(obj->owner->device,obj->handle,buffers,bindings,groups,rounds,code,native);
+}
