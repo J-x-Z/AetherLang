@@ -12,7 +12,11 @@
 #include <sys/resource.h>
 #endif
 #define aether_gpu_event_wait provider_wait
+#ifdef AETHER_INSTALLED_LOADER
+#include <runtime/compute/loader.c>
+#else
 #include "../../../runtime/compute/loader.c"
+#endif
 #undef aether_gpu_event_wait
 
 static uint64_t waiting;

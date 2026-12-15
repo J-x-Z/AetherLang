@@ -99,9 +99,6 @@ def main():
     options(parser)
     parser.add_argument("--bin-dir", type=Path, help="use packaged tools directly")
     args = parser.parse_args()
-    if args.bin_dir:
-        args.bin_dir = args.bin_dir.resolve()
-        args.devicec = args.bin_dir / "devicec"
     t = Tools(args)
     root = args.bin_dir or ROOT
     sample = root / "runtime/device/sample.aeth"
@@ -110,9 +107,9 @@ def main():
     parity_reference(t.kernel(parity, "cpu")[0])
     kernel = None
     if args.device:
-        kernel = t.kernel(parity)[0]
-        vq = t.kernel(root / "runtime/device/vqpu.aeth")[0]
-        reduce = t.kernel(sample)[0]
+        kernel = t.quantum_kernel("parity")
+        vq = t.quantum_kernel("vqpu")
+        reduce = t.quantum_kernel("sample")
 
     for backend in args.backends[:1] if args.bin_dir else args.backends:
         tools = args.bin_dir or (t.out / ("tools " + backend))

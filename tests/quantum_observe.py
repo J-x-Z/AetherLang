@@ -320,12 +320,6 @@ def main():
         parser.error("--wide requires --device")
     if args.compare_kernel and not args.wide:
         parser.error("--compare-kernel requires --wide")
-    if args.bin_dir:
-        args.bin_dir = args.bin_dir.resolve()
-        args.devicec = args.bin_dir / "devicec"
-        if args.device and not args.provider:
-            name = "metal.dylib" if args.device == "metal" else "vulkan.so"
-            args.provider = args.bin_dir / "runtime/device" / name
     t = Tools(args)
     source = t.sysroot / "runtime/device"
     paths = []
@@ -335,8 +329,8 @@ def main():
             t.kernel(source / "pauli.aeth", "vulkan")
         print("Pauli workgroups: CPU oracle, live bank, reduction passes, bounds and lifecycle passed")
     else:
-        main_adk = t.kernel(source / "vqpu.aeth")[0]
-        readout = t.kernel(source / "pauli.aeth")[0]
+        main_adk = t.quantum_kernel("vqpu")
+        readout = t.quantum_kernel("pauli")
         paths = [t.provider, main_adk, readout]
         for backend in args.backends:
             exe = t.out / ("observe-" + backend)

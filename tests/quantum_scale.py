@@ -175,7 +175,7 @@ def cases(a):
 
 def feedback(t, qc, q):
     # Compile the same Aether program with the declared top wire adjusted.
-    src = (ROOT / "examples/vqpu/scale_feedback.aeth").read_text()
+    src = (t.sysroot / "examples/vqpu/scale_feedback.aeth").read_text()
     assert "qreg(22)" in src and src.count("[21]") >= 3
     source = t.out / f"feedback-{q}.aeth"
     source.write_text(src.replace("qreg(22)", f"qreg({q})").replace("[21]", f"[{q - 1}]"))
@@ -256,6 +256,9 @@ def main():
         "--prebuilt", type=Path, help="trusted test programs and images, no compiler required"
     )
     parser.set_defaults(backends=["llvm"])
+    parser.add_argument(
+        "--bin-dir", type=Path, help="use installed compiler, libraries, provider and GPU images"
+    )
     parser.add_argument("--qisac", type=Path)
     parser.add_argument("--mode", choices=["acceptance", "stress"], default="acceptance")
     parser.add_argument("--only", nargs="+", choices=["core", "dense", "tasks", "pressure"])
@@ -271,6 +274,12 @@ def main():
     parser.add_argument("--cap-mib", type=int, default=16384, help="extra ceiling, never overrides headroom")
     parser.add_argument("--strict-stress", action="store_true")
     a = parser.parse_args()
+    if a.bin_dir:
+        if a.prebuilt:
+            parser.error("--bin-dir builds test programs and cannot be used with --prebuilt")
+        a.bin_dir = a.bin_dir.resolve(strict=True)
+        a.compiler = a.compiler or a.bin_dir / "aethc-native"
+        a.qisac = a.qisac or a.bin_dir / "qisac"
     if bool(a.prebuilt) == bool(a.compiler):
         parser.error("choose exactly one of --compiler and --prebuilt")
     if a.prebuilt and (a.qisac or a.devicec or a.spirv or (a.device and not a.provider)):
@@ -322,9 +331,24 @@ def main():
         if t.device:
             t.provider = a.provider.resolve(strict=True)
     else:
+        include = []
+        if a.bin_dir:
+            identify(a.bin_dir / "manifest.json")
+            identify(t.compiler)
+            identify(a.qisac)
+            include = ["-DAETHER_INSTALLED_LOADER", "-I", a.bin_dir]
         timing = t.out / "timing.o"
         t.run(
-            [t.cc, "-std=c11", "-O2", "-c", ROOT / "tests/regressions/compute/device_timing.c", "-o", timing]
+            [
+                t.cc,
+                "-std=c11",
+                "-O2",
+                *include,
+                "-c",
+                ROOT / "tests/regressions/compute/device_timing.c",
+                "-o",
+                timing,
+            ]
         )
         t.link = ["--link-object", timing] + (
             [] if sys.platform == "darwin" else ["-l", "psapi" if os.name == "nt" else "dl"]
@@ -334,7 +358,7 @@ def main():
             t.build("src_aether/core/qisac.aeth", qc, a.backends[0], link=False)
     if t.device:
         identify(t.provider)
-        image = programs / f"vqpu-{t.device}.adk" if a.prebuilt else t.kernel("runtime/device/vqpu.aeth")[0]
+        image = programs / f"vqpu-{t.device}.adk" if a.prebuilt else t.quantum_kernel("vqpu")
         report["kernel"] = hashlib.sha256(image.read_bytes()).hexdigest()
     for backend in a.backends:
         app = programs / (f"scale-{backend}" + suffix)

@@ -47,6 +47,12 @@ class Runner:
 class Tools(Runner):
     def __init__(self, args):
         super().__init__(args)
+        if getattr(args, "bin_dir", None):
+            args.bin_dir = args.bin_dir.resolve(strict=True)
+            args.devicec = args.bin_dir / "devicec"
+            if self.device and not args.provider:
+                name = "metal.dylib" if self.device == "metal" else "vulkan.so"
+                args.provider = (args.bin_dir / "runtime/device" / name).resolve(strict=True)
         self.sysroot = getattr(args, "bin_dir", None) or ROOT
         self.driver = self.sysroot / "aether-device" if self.sysroot != ROOT else ROOT / "scripts/device.py"
         self.cc = self.env.get("CC", "clang")
@@ -80,6 +86,13 @@ class Tools(Runner):
     def build(self, source, target, backend, link=True):
         self.run([self.compiler, "build", ROOT/source, "--sysroot", self.sysroot, "--backend", backend, "-O2",
                   *(self.link if link else []), "-o", target])
+
+    def quantum_kernel(self, name):
+        """Installed runs must exercise the shipped ADK, even on a development host."""
+        source = self.sysroot / "runtime/device"
+        if getattr(self.args, "bin_dir", None):
+            return (source / f"{name}-{self.device}.adk").resolve(strict=True)
+        return self.kernel(source / (name + ".aeth"))[0]
 
     def kernel(self, source, target=None, suffix="", device_id=0):
         target = target or self.device
