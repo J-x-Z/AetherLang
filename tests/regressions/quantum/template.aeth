@@ -1,5 +1,5 @@
 use result::Result;
-use quantum::{Circuit,QuantumState,Q_X,Q_CX,Q_RY,Q_RZ,Q_INVALID,
+use quantum::{Circuit,QuantumState,QuantumGate,Q_X,Q_CX,Q_RY,Q_RZ,Q_INVALID,
               quantum_new,quantum_gate,quantum_set_angle,quantum_free,quantum_state_free};
 use quantum_template::*;
 use template_eval::{evaluate,component_tolerance};
@@ -48,6 +48,29 @@ fn work()->Result<i32,i32> {
        quantum_template_parameter(t,4,1)!=0 {return Result::Err(31);}
     let mut values:[f64;2]=[0.37,0.93];
     let first:*Circuit=quantum_template_bind(t,&values[0] as *f64,2)?;
+    t.gates.data[0].slot=4294967296;
+    if !bind_error(t,&values[0] as *f64,2,QT_SLOT_INDEX) {return Result::Err(51);}
+    t.gates.data[0].slot= -2;
+    if !bind_error(t,&values[0] as *f64,2,QT_SLOT_INDEX) {return Result::Err(52);}
+    t.gates.data[0].slot=0;t.gates.data[3].slot=0;
+    if !bind_error(t,&values[0] as *f64,2,QT_NOT_ROTATION) {return Result::Err(53);}
+    t.gates.data[3].slot= -1;
+    let target:u32=t.gates.data[3].gate.target;t.gates.data[3].gate.target=t.qubits;
+    if !bind_error(t,&values[0] as *f64,2,Q_INVALID) {return Result::Err(54);}
+    t.gates.data[3].gate.target=target;
+    let len:u64=t.gates.len;t.gates.len=t.gates.capacity+1;
+    if !bind_error(t,&values[0] as *f64,2,Q_INVALID) || quantum_template_parameter(t,0,0)!=Q_INVALID {
+        return Result::Err(55);
+    }
+    t.gates.len=len;
+    let data:*TemplateGate=t.gates.data;t.gates.data=0 as *TemplateGate;
+    if !bind_error(t,&values[0] as *f64,2,Q_INVALID) {return Result::Err(56);}
+    t.gates.data=data;
+    let stored:*QuantumGate=source.gates.data;source.gates.data=0 as *QuantumGate;
+    if quantum_set_angle(source,0,1.0)!=Q_INVALID || quantum_gate(source,Q_X,0,0,0.0)!=Q_INVALID {
+        return Result::Err(57);
+    }
+    source.gates.data=stored;
     if !correct(source,0.3,0.6) {return Result::Err(32);}
     quantum_set_angle(source,0,10.0);quantum_free(source);
 

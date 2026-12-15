@@ -4,7 +4,7 @@
 use result::Result;
 use quantum::*;
 use quantum_pauli::{PauliTerm,pauli_validate,pauli_apply,quantum_observe};
-use quantum_template::{CircuitTemplate,TemplateGate};
+use quantum_template::{CircuitTemplate,quantum_template_check};
 use qisa::*;
 extern "C" {
     fn calloc(n:u64,bytes:u64)->*void;
@@ -48,7 +48,7 @@ fn qu_valid(u:*QUnitary)->bool {
 }
 pub fn qu_template(t:*CircuitTemplate)->Result<*QUnitary,i32> {
     if t==0 as *CircuitTemplate || t.gates.len>65536 || t.gates.len>t.gates.capacity ||
-       (t.gates.len!=0 && t.gates.data==0 as *TemplateGate) {return Result::Err(Q_INVALID);}
+       quantum_template_check(t)!=0 {return Result::Err(Q_INVALID);}
     let u:*QUnitary=qu_new(t.qubits,t.slots,t.gates.len as u32)?;
     let mut i:u32=0;
     while i<u.count {
@@ -57,6 +57,62 @@ pub fn qu_template(t:*CircuitTemplate)->Result<*QUnitary,i32> {
     if !qu_valid(u) {qu_free(u);return Result::Err(Q_INVALID);}
     Result::Ok(u)
 }
+// Literal circuits have no differentiable slots. Keep their angles
+// separate from the QISA adapter, which preserves parameter identity.
+pub fn qu_literal(c:*Circuit)->Result<*QUnitary,i32> {
+    if !quantum_validate(c) {return Result::Err(Q_INVALID);}
+    if c.gates.len>65536 {return Result::Err(Q_LIMIT);}
+    let u:*QUnitary=qu_new(c.qubits,0,c.gates.len as u32)?;
+    let mut i:u32=0;
+    while i<u.count {u.ops[i].gate=c.gates.data[i];u.ops[i].slot= -1;i+=1;}
+    Result::Ok(u)
+}
+fn qu_inverse_pair(a:QOperation,b:QOperation)->bool {
+    let x:QuantumGate=a.gate;let y:QuantumGate=b.gate;
+    if a.mask!=b.mask || a.bits!=b.bits || x.kind!=y.kind || a.slot!=b.slot {return false;}
+    if x.kind==Q_SWAP || x.kind==Q_CZ {return qu_targets(x)==qu_targets(y);}
+    if x.target!=y.target {return false;}
+    if x.kind==Q_CX {return x.control==y.control;}
+    if !quantum_rotation(x.kind) {return true;}
+    if a.slot>=0 {return a.negative!=b.negative;}
+    if a.negative!=b.negative {return x.angle==y.angle;}
+    return x.angle== -y.angle;
+}
+// Only commute across disjoint operations. Control polarities and parameter
+// slots are part of the key. No near-zero thresholds, angle rounding, or
+// discarding a 2*pi rotation (its sign matters under a coherent control).
+pub fn qu_optimize(u:*QUnitary)->Result<*QUnitary,i32> {
+    if !qu_valid(u) {return Result::Err(Q_INVALID);}
+    let out:*QUnitary=qu_new(u.n,u.slots,u.count)?;
+    out.count=0;let mut i:u32=0;
+    while i<u.count {
+        let current:QOperation=u.ops[i];i+=1;
+        if current.slot<0 && quantum_rotation(current.gate.kind) && current.gate.angle==0.0 {continue;}
+        let mask:u64=current.mask|qu_targets(current.gate);
+        let mut cursor:u32=out.count;let mut found:bool=false;
+        // Bound work even for adversarial, widely interleaved traces.
+        while cursor>0 && out.count-cursor<64 {
+            cursor-=1;
+            let prev:QOperation=out.ops[cursor];
+            if (mask&(prev.mask|qu_targets(prev.gate)))!=0 {
+                found=qu_inverse_pair(prev,current);break;
+            }
+        }
+        if found {
+            out.count-=1;
+            while cursor<out.count {out.ops[cursor]=out.ops[cursor+1];cursor+=1;}
+        } else {out.ops[out.count]=current;out.count+=1;}
+    }
+    Result::Ok(out)
+}
+pub fn quantum_optimize(c:*Circuit)->Result<*Circuit,i32> {
+    let src:*QUnitary=qu_literal(c)?;
+    let simplified:Result<*QUnitary,i32>=qu_optimize(src);
+    qu_free(src);let out:*QUnitary=simplified?;
+    let materialized:Result<*Circuit,i32>=qu_circuit(out,0 as *f64,0);
+    qu_free(out);return materialized;
+}
+
 // Select [start,end) in a verified image. Every opcode in the interval
 // must be a gate. Argument slots keep the QISA constant-table indices.
 pub fn qu_region(image:*QImage,start:u32,end:u32,bad:*u32)->Result<*QUnitary,i32> {
@@ -200,7 +256,7 @@ fn qu_apply_at(u:*QUnitary,x:*f64,state:*QuantumState,shift_at:u32,delta:f64)->i
     return 0;
 }
 pub fn qu_apply(u:*QUnitary,x:*f64,count:u32,state:*QuantumState)->i32 {
-    if !qu_arguments(u,x,count) || state==0 as *QuantumState || state.qubits!=u.n {return Q_INVALID;}
+    if !qu_arguments(u,x,count) || !quantum_state_valid(state) || state.qubits!=u.n {return Q_INVALID;}
     return qu_apply_at(u,x,state,u.count,0.0);
 }
 pub fn qu_value(p:*QuantumPool,u:*QUnitary,x:*f64,count:u32,q:u32,axis:i32)->Result<f64,i32> {

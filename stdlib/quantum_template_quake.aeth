@@ -2,7 +2,7 @@
 use result::Result;
 use quantum::{Q_INVALID};
 use quantum_quake::QuakeText;
-use quantum_template::{CircuitTemplate,TemplateGate};
+use quantum_template::{CircuitTemplate,TemplateGate,quantum_template_check};
 extern "C" {
     fn aether_cudaq_abi_version()->u32;
     fn aether_cudaq_template_quake(qubits:u32,gates:*TemplateGate,count:u64,slots:u32,max_bytes:u64,
@@ -12,7 +12,7 @@ extern "C" {
 
 pub fn quantum_template_export_quake(owner:*CircuitTemplate,max_bytes:u64,error:*u8,
                                       error_capacity:u64)->Result<QuakeText,i32> {
-    if owner==0 as *CircuitTemplate || owner.qubits==0 || owner.gates.len>owner.gates.capacity ||
+    if quantum_template_check(owner)!=0 ||
        aether_cudaq_abi_version()!=1 {
         if error!=0 as *u8 && error_capacity>0 {snprintf(error,error_capacity as usize,"invalid CUDA-Q template or bridge");}
         return Result::Err(Q_INVALID);

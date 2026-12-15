@@ -2,7 +2,7 @@
 use result::Result;
 use vec::{Vec,vec_new,vec_reserve,vec_free};
 use quantum::{Circuit,QuantumGate,quantum_validate,quantum_rotation,quantum_angle_valid,
-              quantum_new,quantum_free,Q_INVALID,Q_ALLOC};
+              quantum_new,quantum_free,quantum_gate_valid,Q_INVALID,Q_ALLOC};
 
 pub const QT_GATE_INDEX:i32=10;
 pub const QT_SLOT_INDEX:i32=11;
@@ -37,9 +37,29 @@ pub fn quantum_template_free(owner:*CircuitTemplate) {
     }
 }
 
+fn qt_shape(t:*CircuitTemplate)->bool {
+    let room:u64=(((-1 as isize) as usize)>>1) as u64;
+    return t!=0 as *CircuitTemplate && t.qubits!=0 && t.qubits<=62 &&
+           t.gates.len<=t.gates.capacity && t.gates.capacity<=room/(size_of(TemplateGate) as u64) &&
+           (t.gates.capacity==0 || t.gates.data!=0 as *TemplateGate);
+}
+// Validate public storage before any parameter read or provider hand-off.
+pub fn quantum_template_check(t:*CircuitTemplate)->i32 {
+    if !qt_shape(t) {return Q_INVALID;}
+    let mut i:u64=0;
+    while i<t.gates.len {
+        let entry:TemplateGate=t.gates.data[i];
+        if !quantum_gate_valid(t.qubits,entry.gate) {return Q_INVALID;}
+        if entry.slot< -1 || entry.slot>=(t.slots as i64) {return QT_SLOT_INDEX;}
+        if entry.slot>=0 && !quantum_rotation(entry.gate.kind) {return QT_NOT_ROTATION;}
+        i+=1;
+    }
+    return 0;
+}
+
 // Assign (or reassign) an angle to a zero-based slot. Multiple gates may share it.
 pub fn quantum_template_parameter(owner:*CircuitTemplate,index:u64,slot:u32)->i32 {
-    if owner==0 as *CircuitTemplate || owner.qubits==0 {return Q_INVALID;}
+    if !qt_shape(owner) {return Q_INVALID;}
     if index>=owner.gates.len {return QT_GATE_INDEX;}
     if slot>=owner.slots {return QT_SLOT_INDEX;}
     if !quantum_rotation(owner.gates.data[index].gate.kind) {return QT_NOT_ROTATION;}
@@ -50,7 +70,8 @@ pub fn quantum_template_parameter(owner:*CircuitTemplate,index:u64,slot:u32)->i3
 // Return a new ordinary Circuit. Neither the template nor the parameter array
 // must remain live after a successful bind. Failed binds publish no circuit.
 pub fn quantum_template_bind(owner:*CircuitTemplate,values:*f64,count:u32)->Result<*Circuit,i32> {
-    if owner==0 as *CircuitTemplate || owner.qubits==0 {return Result::Err(Q_INVALID);}
+    let check:i32=quantum_template_check(owner);
+    if check!=0 {return Result::Err(check);}
     if count!=owner.slots {return Result::Err(QT_ARITY);}
     if count>0 && values==0 as *f64 {return Result::Err(Q_INVALID);}
     let mut n:u32=0;

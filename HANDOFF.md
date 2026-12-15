@@ -9,7 +9,7 @@
 起点 `7de3b7c`，Mac 过渡包 `2ff3a64` 已切换日用并保留旧 0.2.1。外置记录 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/v030-stable-20261215`，安装记录 `before.link`、`after.link`，实测记录 `{arch-arm,win-final,cachyos}/verified`。三台异机测试临时空间均已清理。`a6ddc73` 使自举编译器识别 CUDA 库中的记录布局，Mac 和 CachyOS 各通过 136 项布局测试。Linux 双卡通过 120 项正式测试及 24/26/28 位压力，CUDA-Q 0.17 四目标 99 项，CUPTI 实测 cuStabilizer、cuStateVec FP64，另测 cuBLAS 双后端 -O0/-O2。
 
 - 本地开发使用 `sh scripts/build.sh llvm`、`python3 -B tests/vqpu.py --compiler "$CARGO_TARGET_DIR/release/aethc" --selfhost "$V3/layout-030/aethc-native" --work-dir "$V3/vqpu"`，`V3` 为上述外置记录目录，`CARGO_TARGET_DIR` 指向同级 `vqpu-20261215/target`。
-- `adapt2.log` 已验证 133 项自动规划、状态块重标记、MPS 调容、投影及回滚。下一项具体任务是暂停点带状态迁移、酉合成优化和 GPU 长稳测试。测量研究采用独立的通用接口，未公开研究材料留在仓库外。最后按 [实测与复验](docs/VQPU_UPGRADE.md#复验安装包) 同步日用包。
+- `04346e9` 自动规划与调容，`f94b270` 带状态迁移，`e3b91e2` 分量级 GPU 往返，`580a646` 取消竞态，`7882247` 设备预算与故障隔离。`adapt2.log` 133 项，`migrate1.log` 57 项，`transfer2.log` 与 `gpu-guard2.log` 记录 M4 Metal 和 Vulkan。`soak1-{metal,vulkan}/long.log` 各 600 秒的长稳验收已启动，结束后核对统计。下一项是小规模酉合成与受控门优化。测量研究采用独立的通用接口，未公开研究材料留在仓库外。最后按 [实测与复验](docs/VQPU_UPGRADE.md#复验安装包) 同步日用包。
 
 ## 2026-12-15 vQPU、内核与跨设备验收
 

@@ -1,0 +1,78 @@
+use result::Result;
+use quantum::*;
+use quantum_transform::*;
+use quantum_template::*;
+extern "C" {fn printf(fmt:*u8,...)->i32;fn fabs(x:f64)->f64;}
+
+fn equivalent(x:*QUnitary,y:*QUnitary,params:*f64)->Result<i32,i32> {
+    if x.slots!=y.slots || x.n!=y.n {return Result::Err(41);}
+    let a:*QuantumState=quantum_state_new(x.n,6)?;let b:*QuantumState=quantum_state_new(y.n,6)?;
+    let mut col:u64=0;
+    while col<a.length {
+        let mut i:u64=0;
+        while i<a.length {
+            let re:f64=if i==col {1.0} else {0.0};
+            a.amplitudes[i]=q_complex(re,0.0);b.amplitudes[i]=a.amplitudes[i];i+=1;
+        }
+        if qu_apply(x,params,x.slots,a)!=0 || qu_apply(y,params,y.slots,b)!=0 {return Result::Err(42);}
+        i=0;
+        while i<a.length {
+            if !(q_abs2(q_sub(a.amplitudes[i],b.amplitudes[i]))<1e-26) {return Result::Err(43);}
+            i+=1;
+        }
+        col+=1;
+    }
+    quantum_state_free(a);quantum_state_free(b);Result::Ok(0)
+}
+fn literal()->Result<i32,i32> {
+    let c:*Circuit=quantum_new(4)?;
+    quantum_gate(c,Q_CX,1,0,0.0);quantum_gate(c,Q_Y,3,0,0.0);quantum_gate(c,Q_CX,1,0,0.0);
+    quantum_gate(c,Q_RZ,2,0,0.0);quantum_gate(c,Q_RY,0,0,0.127);
+    quantum_gate(c,Q_CZ,2,1,0.0);quantum_gate(c,Q_RY,0,0,-0.127);
+    quantum_gate(c,Q_CZ,1,2,0.0);
+    quantum_gate(c,Q_SWAP,2,1,0.0);quantum_gate(c,Q_SWAP,1,2,0.0);
+    // Neither reversed CNOTs nor X across a CNOT control may cancel.
+    quantum_gate(c,Q_X,0,0,0.0);quantum_gate(c,Q_CX,1,0,0.0);
+    quantum_gate(c,Q_X,0,0,0.0);quantum_gate(c,Q_CX,0,1,0.0);
+    let d:*Circuit=quantum_optimize(c)?;
+    if c.gates.len!=14 || d.gates.len!=5 {return Result::Err(44);}
+    let x:*QUnitary=qu_literal(c)?;let y:*QUnitary=qu_literal(d)?;
+    equivalent(x,y,0 as *f64)?;
+    qu_free(x);qu_free(y);quantum_free(c);quantum_free(d);Result::Ok(0)
+}
+fn coherent()->Result<i32,i32> {
+    let c:*Circuit=quantum_new(1)?;quantum_gate(c,Q_RX,0,0,0.0);
+    let mut tpl:CircuitTemplate=quantum_template_new(c,2)?;
+    quantum_template_parameter(&mut tpl as *CircuitTemplate,0,0);
+    let x:*QUnitary=qu_template(&tpl as *CircuitTemplate)?;
+    let ctrl:*QUnitary=qu_controlled(x,1,0)?;
+    let inverse:*QUnitary=qu_adjoint(ctrl)?;
+    let pair:*QUnitary=qu_then(ctrl,inverse)?;
+    let id:*QUnitary=qu_optimize(pair)?;
+    let values:[f64;2]=[0.345,0.875];
+    if id.count!=0 || id.slots!=2 {return Result::Err(45);}
+    equivalent(pair,id,&values[0] as *f64)?;
+    let mut malformed:QuantumState=QuantumState{qubits:2,length:3,amplitudes:0 as *Complex64};
+    if qu_apply(id,&values[0] as *f64,2,&mut malformed as *QuantumState)!=Q_INVALID {return Result::Err(46);}
+    pair.ops[1].slot=1;
+    let separate:*QUnitary=qu_optimize(pair)?;
+    if separate.count!=2 {return Result::Err(47);}
+    equivalent(pair,separate,&values[0] as *f64)?;
+    pair.ops[1].slot=0;pair.ops[1].bits=2;
+    let polar:*QUnitary=qu_optimize(pair)?;
+    if polar.count!=2 {return Result::Err(48);}
+    equivalent(pair,polar,&values[0] as *f64)?;
+    pair.ops[0].slot= -1;pair.ops[0].gate.angle=6.283185307179586;
+    pair.ops[1].slot= -1;pair.ops[1].gate.angle=1e-18;
+    let phase:*QUnitary=qu_optimize(pair)?;
+    if phase.count!=2 {return Result::Err(49);}
+    equivalent(pair,phase,&values[0] as *f64)?;
+    qu_free(x);qu_free(ctrl);qu_free(inverse);qu_free(pair);qu_free(id);qu_free(phase);
+    qu_free(separate);qu_free(polar);quantum_free(c);quantum_template_free(&mut tpl as *CircuitTemplate);
+    Result::Ok(0)
+}
+fn run()->Result<i32,i32> {
+    literal()?;coherent()?;
+    printf("optimize literal=14->5 controlled_adjoint=2->0 polarities=ok slots=ok\n");Result::Ok(0)
+}
+fn main()->i32 {match run(){Result::Ok(x)=>x,Result::Err(e)=>e,}}

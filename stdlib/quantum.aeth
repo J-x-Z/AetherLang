@@ -174,15 +174,22 @@ pub fn quantum_gate_valid(qubits:u32,gate:QuantumGate)->bool {
     if gate.kind>=Q_CX {return gate.control<qubits && gate.control!=gate.target;}
     true
 }
+fn q_shape(circuit:*Circuit)->bool {
+    let room:u64=(((-1 as isize) as usize)>>1) as u64;
+    return circuit!=0 as *Circuit && circuit.qubits!=0 && circuit.qubits<=62 &&
+           circuit.gates.len<=circuit.gates.capacity &&
+           circuit.gates.capacity<=room/(size_of(QuantumGate) as u64) &&
+           (circuit.gates.capacity==0 || circuit.gates.data!=0 as *QuantumGate);
+}
 pub fn quantum_gate(circuit:*Circuit,kind:i32,target:u32,control:u32,angle:f64)->i32 {
-    if circuit==0 as *Circuit {return Q_INVALID;}
+    if !q_shape(circuit) {return Q_INVALID;}
     let gate:QuantumGate=QuantumGate{kind:kind,target:target,control:control,angle:angle};
     if !quantum_gate_valid(circuit.qubits,gate) {return Q_INVALID;}
     if !vec_push(&mut circuit.gates as *Vec<QuantumGate>,gate) {return Q_ALLOC;}
     0
 }
 pub fn quantum_set_angle(circuit:*Circuit,index:u64,angle:f64)->i32 {
-    if circuit==0 as *Circuit || index>=circuit.gates.len {return Q_INVALID;}
+    if !q_shape(circuit) || index>=circuit.gates.len {return Q_INVALID;}
     let mut gate:QuantumGate=circuit.gates.data[index];
     if !quantum_rotation(gate.kind) {return Q_INVALID;}
     gate.angle=angle;
@@ -190,9 +197,7 @@ pub fn quantum_set_angle(circuit:*Circuit,index:u64,angle:f64)->i32 {
     circuit.gates.data[index]=gate; 0
 }
 pub fn quantum_validate(circuit:*Circuit)->bool {
-    if circuit==0 as *Circuit {return false;}
-    if circuit.qubits==0 || circuit.qubits>62 || circuit.gates.len>circuit.gates.capacity {return false;}
-    if circuit.gates.len>0 && circuit.gates.data==0 as *QuantumGate {return false;}
+    if !q_shape(circuit) {return false;}
     let mut i:u64=0;
     while i<circuit.gates.len {
         if !quantum_gate_valid(circuit.qubits,circuit.gates.data[i]) {return false;}
