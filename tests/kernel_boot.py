@@ -62,7 +62,7 @@ def inspect_size(path):
 def build(compiler, lane, backend, level, clang, resource, boot, memory, scalar):
     stem = f'{lane}-{backend}-O{level}'
     obj, elf, image = [work/(stem+suffix) for suffix in ('.o','.elf','.bin')]
-    flags = [compiler, example/'pages.aeth', '--backend', backend, f'-O{level}']
+    flags = [compiler, example/'pages.aeth', '--sysroot', repo, '--backend', backend, f'-O{level}']
     if not scalar:
         flags += ['--target', target]
     if lane == 'selfhost' and backend == 'llvm':

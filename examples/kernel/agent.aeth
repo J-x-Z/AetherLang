@@ -1,0 +1,150 @@
+#![no_std]
+#![no_main]
+// Shared contract workload for native processes, QEMU and the Aether UEFI harness.
+// No SDK, host filesystem, allocator or GPU is needed to recover this port.
+use devbus::*;
+extern "C" {fn guest_putc(c:u8);}
+fn text(p:*u8) {
+    let mut i:u32=0;
+    while p[i]!=0 {guest_putc(p[i]);i+=1;}
+}
+fn number(n:u32) {
+    if n>=10 {number(n/10);}
+    guest_putc((48+n%10) as u8);
+}
+fn emit(name:*u8,n:u32) {text(name);number(n);}
+fn send(b:*Bus,m:*BusMessage,deadline:u64)->u32 {bus_submit(b,m as *u8,64,deadline)}
+fn wire_test(b:*Bus,file:BusKey,page:BusKey)->i32 {
+    let mut req:BusMessage=bus_request(file,1,BUS_READ);
+    let m:*BusMessage=&mut req as *BusMessage;
+    if bus_attach(m,page,3,12,4)!=0 {return 11;}
+    // Same canonical bytes on both CPUs and device. The input is unaligned.
+    let mut wire:[u8;65]=[0;65];
+    let v:*u8=(&mut wire[1] as *u8);
+    v[0]=65;v[1]=66;v[2]=85;v[3]=83;v[4]=1;v[8]=64;v[12]=2;
+    v[16]=7;v[20]=9;v[24]=1;v[28]=1;v[32]=1;v[36]=12;v[40]=4;v[44]=2;v[48]=1;v[52]=3;
+    let mut i:u32=0;
+    while i<64 {if (m as *u8)[i]!=v[i] {return 12;}i+=1;}
+    if bus_submit(b,v,63,0)!=BUS_FORMAT {return 13;}
+    v[4]=2;
+    if bus_submit(b,v,64,0)!=BUS_UNSUPPORTED {return 14;}
+    v[4]=1;v[12]=250;
+    if bus_submit(b,v,64,0)!=BUS_UNSUPPORTED {return 15;}
+    v[12]=2;v[16]=8;
+    let denied:u32=bus_submit(b,v,64,0);
+    if denied!=BUS_DENIED {return 16;}
+    v[16]=7;v[39]=255;
+    if bus_submit(b,v,64,0)!=BUS_RANGE {return 17;}
+    v[39]=0;v[55]=255;
+    if bus_submit(b,v,64,0)!=BUS_RANGE {return 18;}
+    v[55]=0;v[12]=8;
+    if bus_submit(b,v,64,0)!=BUS_DENIED {return 19;}
+    v[12]=2;v[60]=1;
+    if bus_submit(b,v,64,0)!=BUS_FORMAT {return 20;}
+    v[60]=0;
+    if bus_submit(b,v,64,0)!=0 || send(b,m,0)!=BUS_DUPLICATE {return 21;}
+    v[28]=0;
+    m.id=2;
+    if send(b,m,0)!=BUS_BUSY || bus_revoke(b,file)!=BUS_BUSY ||
+       bus_page(b,page)!=0 as *u8 || bus_close(b)!=BUS_BUSY {return 22;}
+    if bus_claim(b,4,m)!=0 || m.id!=1 || m.resource!=1 || m.offset!=12 {return 23;}
+    let data:*u8=bus_transfer(b,m);
+    if data==0 as *u8 {return 24;}
+    data[0]=11;data[1]=22;data[2]=33;data[3]=44;
+    m.at=8;
+    if bus_transfer(b,m)!=0 as *u8 || bus_finish(b,m,0,4)!=BUS_DUPLICATE {return 25;}
+    m.at=3;
+    if bus_cancel(b,7,9,1)!=BUS_LATE || bus_reset(b,false)!=BUS_BUSY ||
+       bus_finish(b,m,0,5)!=BUS_FORMAT || bus_finish(b,m,0,4)!=0 ||
+       bus_finish(b,m,0,4)!=BUS_DUPLICATE || bus_page(b,page)!=0 as *u8 {return 26;}
+    if bus_poll(b,m)!=0 || m.status!=0 || m.value!=4 || m.id!=1 {return 27;}
+    let d:*u8=bus_page(b,page);
+    if d==0 as *u8 || d[2]!=0 || d[3]!=11 || d[6]!=44 || d[7]!=0 {return 28;}
+    emit("ABUS v=",m.version);emit(" bytes=",m.bytes);emit(" read=",m.value);emit(" denied=",denied);
+    return 0;
+}
+fn queue_test(b:*Bus,clock:BusKey)->i32 {
+    let mut msg:BusMessage=bus_request(clock,2,BUS_CLOCK);
+    let a:*BusMessage=&mut msg as *BusMessage;
+    let mut other:BusMessage=msg;
+    let z:*BusMessage=&mut other as *BusMessage;
+    let mut turn:u32=0;
+    while turn<128 {
+        let id:u32=2+turn*3;
+        *a=bus_request(clock,id,BUS_CLOCK);
+        if send(b,a,8)!=0 {return 31;}
+        a.id+=1;
+        if send(b,a,0)!=0 {return 32;}
+        a.id+=1;
+        if send(b,a,0)!=0 {return 33;}
+        a.id+=1;
+        if send(b,a,0)!=BUS_FULL || b.high!=id+2 {return 34;}
+        if (turn&1)==0 {
+            if bus_cancel(b,7,9,id+1)!=0 || bus_claim(b,8,a)!=0 || a.id!=id+2 ||
+               bus_finish(b,a,0,turn)!=0 {return 35;}
+            if bus_poll(b,z)!=0 || z.id!=id+1 || z.status!=BUS_CANCELLED ||
+               bus_poll(b,z)!=0 || z.id!=id || z.status!=BUS_TIMEOUT ||
+               bus_poll(b,z)!=0 || z.id!=id+2 || z.value!=turn {return 36;}
+        } else {
+            if bus_claim(b,1,a)!=0 || bus_claim(b,1,z)!=0 || a.id!=id || z.id!=id+1 {return 37;}
+            if bus_finish(b,z,0,42)!=0 || bus_claim(b,2,z)!=0 || bus_finish(b,z,BUS_IO,0)!=0 ||
+               bus_finish(b,a,0,41)!=0 {return 38;}
+            if bus_poll(b,z)!=0 || z.id!=id+1 || z.value!=42 || bus_poll(b,z)!=0 ||
+               z.id!=id+2 || z.status!=BUS_IO || bus_poll(b,z)!=0 || z.id!=id || z.value!=41 {return 39;}
+        }
+        if b.active!=0 || bus_poll(b,a)!=BUS_EMPTY || bus_claim(b,4,z)!=BUS_EMPTY {return 40;}
+        turn+=1;
+    }
+    emit(" completed=",b.notifications as u32);
+    return 0;
+}
+fn roundtrip(b:*Bus)->i32 {
+    let mut file:BusKey=BusKey{owner:0,epoch:0,slot:0,generation:0};
+    let mut page:BusKey=file;
+    let mut clock:BusKey=file;
+    if bus_grant(b,bus_right(BUS_READ),16,&mut file as *BusKey)!=0 ||
+       bus_grant(b,BUS_PAGE_DEST,32,&mut page as *BusKey)!=0 ||
+       bus_grant(b,bus_right(BUS_CLOCK),0,&mut clock as *BusKey)!=0 {return 5;}
+    let first:i32=wire_test(b,file,page);
+    if first!=0 {return first;}
+    let next:i32=queue_test(b,clock);
+    if next!=0 {return next;}
+    let stale:BusKey=page;
+    if bus_revoke(b,page)!=0 || bus_revoke(b,page)!=BUS_STALE ||
+       bus_grant(b,BUS_PAGE_DEST,32,&mut page as *BusKey)!=0 || page.generation==stale.generation ||
+       bus_page(b,stale)!=0 as *u8 {return 41;}
+    let ptr:*u8=bus_page(b,page);
+    if ptr==0 as *u8 || ptr[3]!=0 {return 42;}
+    let mut old:BusMessage=bus_request(clock,500,BUS_CLOCK);
+    let m:*BusMessage=&mut old as *BusMessage;
+    if send(b,m,0)!=0 || bus_claim(b,0,m)!=0 {return 43;}
+    bus_device_lost(b);
+    if bus_finish(b,m,0,1)!=BUS_LOST || bus_reset(b,false)!=BUS_BUSY ||
+       bus_reset(b,true)!=0 || b.epoch!=10 || b.pool.allocated!=0 || bus_page(b,page)!=0 as *u8 {return 44;}
+    let code:u32=bus_finish(b,m,0,0);
+    if code!=BUS_STALE || send(b,m,0)!=BUS_STALE || bus_revoke(b,clock)!=BUS_STALE {return 45;}
+    emit(" stale=",code);emit(" epoch=",b.epoch);guest_putc(10);
+    if bus_close(b)!=0 || bus_close(b)!=BUS_CLOSED || bus_poll(b,m)!=BUS_CLOSED {return 46;}
+    return 0;
+}
+#[no_mangle]
+pub fn kernel_main(base:*u8,pages:u32)->i32 {
+    if base==0 as *u8 || pages!=4 || (base as u64)%4096!=0 || bus_size()>4096 {return 1;}
+    let b:*Bus=base as *Bus;
+    if bus_open(b,7,9,3,base,3)!=BUS_RANGE {return 2;}
+    if bus_open(b,7,9,3,base+4096,3)!=0 {return 3;}
+    return roundtrip(b);
+}
+
+// CPU-only boot handoff. This pointer never appears in an ABUS message.
+@repr(C)
+pub struct AgentBoot {
+    magic:u32,version:u32,bytes:u32,flags:u32,
+    page_size:u32,page_count:u32,frames:*u8
+}
+#[no_mangle]
+pub fn aether_agent_boot_v1(info:*AgentBoot)->i32 {
+    if info==0 as *AgentBoot || size_of(AgentBoot)!=32 || info.magic!=0x31544741 ||
+       info.version!=1 || info.bytes!=32 || info.flags!=0 || info.page_size!=4096 {return 47;}
+    kernel_main(info.frames,info.page_count)
+}

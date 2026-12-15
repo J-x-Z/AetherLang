@@ -1,0 +1,301 @@
+// ABUS v1. One supervisor serializes this port. Transfer fixed-size
+// messages at explicit handoffs only. Never share Bus or its pointers.
+// All resources, including in-flight transfers, belong to one owner/epoch.
+use page_pool::*;
+pub const BUS_MAGIC:u32=0x53554241;
+pub const BUS_VERSION:u32=1;
+pub const BUS_CLOCK:u32=1;
+pub const BUS_READ:u32=2;
+pub const BUS_LOG:u32=3;
+pub const BUS_DELIVER:u32=4;
+pub const BUS_RESTART:u32=5;
+pub const BUS_WAKE:u32=6;
+pub const BUS_BLOCK_READ:u32=7;
+pub const BUS_BLOCK_WRITE:u32=8;
+pub const BUS_FORMAT:u32=1;
+pub const BUS_UNSUPPORTED:u32=2;
+pub const BUS_DENIED:u32=3;
+pub const BUS_STALE:u32=4;
+pub const BUS_RANGE:u32=5;
+pub const BUS_BUSY:u32=6;
+pub const BUS_EMPTY:u32=7;
+pub const BUS_DUPLICATE:u32=8;
+pub const BUS_CANCELLED:u32=9;
+pub const BUS_TIMEOUT:u32=10;
+pub const BUS_LOST:u32=11;
+pub const BUS_IO:u32=12;
+pub const BUS_CLOSED:u32=13;
+pub const BUS_LATE:u32=14;
+pub const BUS_FULL:u32=15;
+pub const BUS_PAGE_SOURCE:u32=0x10000;
+pub const BUS_PAGE_DEST:u32=0x20000;
+
+@repr(C)
+pub struct BusMessage {
+    magic:u32,version:u32,bytes:u32,op:u32,
+    owner:u32,epoch:u32,id:u32,resource:u32,
+    generation:u32,offset:u32,length:u32,page:u32,
+    page_generation:u32,at:u32,status:u32,value:u32
+}
+@repr(C)
+pub struct BusKey {owner:u32,epoch:u32,slot:u32,generation:u32}
+struct BusCap {generation:u32,rights:u32,limit:u32,pins:u32,data:*u8}
+struct BusTransfer {state:u32,deadline:u64,msg:BusMessage}
+pub struct Bus {
+    owner:u32,epoch:u32,capacity:u32,high:u32,live:bool,lost:bool,
+    pool:PagePool,caps:[BusCap;16],jobs:[BusTransfer;8],
+    ready:[u32;8],head:u32,count:u32,
+    done:[u32;8],front:u32,available:u32,
+    active:u32,claimed:u32,notifications:u64
+}
+pub fn bus_right(op:u32)->u32 {
+    if op<1 || op>8 {return 0;}
+    return (1 as u32)<<(op-1);
+}
+pub fn bus_size()->u64 {return size_of(Bus) as u64;}
+pub fn bus_compatible()->bool {
+    let one:u32=1;
+    return size_of(BusMessage)==64 && size_of(BusKey)==16 &&
+           *((&one as *u32) as *u8)==1;
+}
+// The wire can be unaligned. Decode into aligned local storage before use.
+pub fn bus_decode(bytes:*u8,n:u32,out:*BusMessage)->u32 {
+    if n!=64 || !bus_compatible() || bytes==0 as *u8 || out==0 as *BusMessage {return BUS_FORMAT;}
+    let dest:*u8=out as *u8;
+    let mut i:u32=0;
+    while i<64 {dest[i]=bytes[i];i+=1;}
+    if out.magic!=BUS_MAGIC || out.bytes!=64 || out.id==0 {return BUS_FORMAT;}
+    if out.version!=BUS_VERSION || bus_right(out.op)==0 {return BUS_UNSUPPORTED;}
+    return 0;
+}
+pub fn bus_request(resource:BusKey,id:u32,op:u32)->BusMessage {
+    BusMessage{magic:BUS_MAGIC,version:1,bytes:64,op:op,owner:resource.owner,epoch:resource.epoch,
+      id:id,resource:resource.slot,generation:resource.generation,offset:0,length:0,page:0,
+      page_generation:0,at:0,status:0,value:0}
+}
+pub fn bus_attach(m:*BusMessage,page:BusKey,at:u32,offset:u32,n:u32)->u32 {
+    if m==0 as *BusMessage || page.owner!=m.owner || page.epoch!=m.epoch {return BUS_STALE;}
+    m.page=page.slot;m.page_generation=page.generation;m.at=at;m.offset=offset;m.length=n;
+    return 0;
+}
+fn bus_clear(b:*Bus) {
+    b.high=0;b.head=0;b.count=0;b.front=0;b.available=0;
+    b.active=0;b.claimed=0;b.notifications=0;b.live=true;b.lost=false;
+    let mut i:u32=0;
+    while i<16 {
+        b.caps[i].generation=0;b.caps[i].rights=0;b.caps[i].pins=0;b.caps[i].data=0 as *u8;
+        if i<8 {b.jobs[i].state=0;}
+        i+=1;
+    }
+}
+// Fresh or closed memory only. Epochs must be nonzero and unique for the
+// owner across service starts. Keep the disjoint page frames until close.
+pub fn bus_open(b:*Bus,owner:u32,epoch:u32,capacity:u32,base:*u8,pages:u32)->u32 {
+    if b==0 as *Bus || (b as u64)%8!=0 || !bus_compatible() || owner==0 || epoch==0 ||
+       capacity==0 || capacity>8 || pages>16 {return BUS_FORMAT;}
+    let addr:u64=base as u64;let table:u64=b as u64;
+    if (table>=addr && table-addr<(pages as u64)*4096) ||
+       (addr>table && addr-table<bus_size()) {return BUS_RANGE;}
+    if !page_pool_init(&mut b.pool as *PagePool,base,pages) {return BUS_FORMAT;}
+    b.owner=owner;b.epoch=epoch;b.capacity=capacity;bus_clear(b);
+    return 0;
+}
+fn bus_running(b:*Bus)->u32 {
+    if b==0 as *Bus || !b.live {return BUS_CLOSED;}
+    if b.lost {return BUS_LOST;}
+    return 0;
+}
+fn bus_wipe(data:*u8) {
+    let mut i:u32=0;
+    while i<4096 {data[i]=0;i+=1;}
+}
+pub fn bus_grant(b:*Bus,rights:u32,limit:u32,out:*BusKey)->u32 {
+    let state:u32=bus_running(b);if state!=0 {return state;}
+    let page:bool=(rights & 0x30000)!=0;
+    if out==0 as *BusKey || rights==0 || (rights & 0xfffcff00)!=0 ||
+       (page && ((rights & 255)!=0 || limit==0 || limit>4096)) {return BUS_FORMAT;}
+    let mut i:u32=0;
+    while i<16 && (b.caps[i].rights!=0 || b.caps[i].generation==4294967295) {i+=1;}
+    if i==16 {return BUS_FULL;}
+    let c:*BusCap=&mut b.caps[i] as *BusCap;
+    if page {
+        c.data=page_alloc(&mut b.pool as *PagePool);
+        if c.data==0 as *u8 {return BUS_FULL;}
+        bus_wipe(c.data);
+    }
+    c.generation+=1;c.rights=rights;c.limit=limit;c.pins=0;
+    *out=BusKey{owner:b.owner,epoch:b.epoch,slot:i+1,generation:c.generation};
+    return 0;
+}
+fn bus_check(b:*Bus,owner:u32,epoch:u32,slot:u32,generation:u32)->u32 {
+    if owner!=b.owner {return BUS_DENIED;}
+    if epoch!=b.epoch || slot==0 || slot>16 {return BUS_STALE;}
+    let c:*BusCap=&mut b.caps[slot-1] as *BusCap;
+    if c.rights==0 || c.generation!=generation {return BUS_STALE;}
+    return 0;
+}
+pub fn bus_page(b:*Bus,key:BusKey)->*u8 {
+    if bus_running(b)!=0 || bus_check(b,key.owner,key.epoch,key.slot,key.generation)!=0 ||
+       b.caps[key.slot-1].pins!=0 {return 0 as *u8;}
+    return b.caps[key.slot-1].data;
+}
+fn bus_drop(b:*Bus,c:*BusCap) {
+    if c.data!=0 as *u8 {
+        bus_wipe(c.data);page_release(&mut b.pool as *PagePool,c.data);c.data=0 as *u8;
+    }
+    c.rights=0;c.pins=0;
+}
+pub fn bus_revoke(b:*Bus,key:BusKey)->u32 {
+    let state:u32=bus_running(b);if state!=0 {return state;}
+    let check:u32=bus_check(b,key.owner,key.epoch,key.slot,key.generation);
+    if check!=0 {return check;}
+    let c:*BusCap=&mut b.caps[key.slot-1] as *BusCap;
+    if c.pins!=0 {return BUS_BUSY;}
+    bus_drop(b,c);return 0;
+}
+fn bus_range(at:u32,n:u32,bound:u32)->bool {at<=bound && n<=bound-at}
+fn bus_validate(b:*Bus,m:*BusMessage)->u32 {
+    if m.status!=0 || m.value!=0 {return BUS_FORMAT;}
+    let check:u32=bus_check(b,m.owner,m.epoch,m.resource,m.generation);
+    if check!=0 {return check;}
+    let c:*BusCap=&mut b.caps[m.resource-1] as *BusCap;
+    if (c.rights & bus_right(m.op))==0 {return BUS_DENIED;}
+    if m.id<=b.high {return BUS_DUPLICATE;}
+    if m.op==BUS_CLOCK || m.op==BUS_RESTART || m.op==BUS_WAKE {
+        if m.page!=0 || m.at!=0 || m.page_generation!=0 || m.offset!=0 || m.length!=0 {return BUS_FORMAT;}
+        return 0;
+    }
+    if m.length==0 || !bus_range(m.offset,m.length,c.limit) {return BUS_RANGE;}
+    let page:u32=bus_check(b,m.owner,m.epoch,m.page,m.page_generation);
+    if page!=0 {return page;}
+    let p:*BusCap=&mut b.caps[m.page-1] as *BusCap;
+    let right:u32=if m.op==BUS_BLOCK_WRITE || m.op==BUS_LOG {BUS_PAGE_SOURCE} else {BUS_PAGE_DEST};
+    if (p.rights & right)==0 || p.data==0 as *u8 {return BUS_DENIED;}
+    if !bus_range(m.at,m.length,p.limit) {return BUS_RANGE;}
+    if p.pins!=0 {return BUS_BUSY;}
+    return 0;
+}
+// Reserve a completion credit at admission. Even when the port is full,
+// every outstanding transfer can finish and be polled in arbitrary order.
+pub fn bus_submit(b:*Bus,data:*u8,bytes:u32,deadline:u64)->u32 {
+    let state:u32=bus_running(b);if state!=0 {return state;}
+    let mut row:[u32;16]=[0;16];
+    let m:*BusMessage=(&mut row[0] as *u32) as *BusMessage;
+    let decoded:u32=bus_decode(data,bytes,m);if decoded!=0 {return decoded;}
+    let checked:u32=bus_validate(b,m);if checked!=0 {return checked;}
+    if b.active>=b.capacity {return BUS_FULL;}
+    let mut i:u32=0;
+    while i<b.capacity && b.jobs[i].state!=0 {i+=1;}
+    if i==b.capacity {return BUS_FULL;}
+    let j:*BusTransfer=&mut b.jobs[i] as *BusTransfer;
+    j.msg=*m;j.state=1;j.deadline=deadline;b.high=m.id;
+    b.caps[m.resource-1].pins+=1;
+    if m.page!=0 {b.caps[m.page-1].pins=1;}
+    b.ready[(b.head+b.count)%b.capacity]=i;
+    b.count+=1;b.active+=1;
+    return 0;
+}
+fn bus_complete(b:*Bus,index:u32,status:u32,value:u32) {
+    let j:*BusTransfer=&mut b.jobs[index] as *BusTransfer;
+    if j.state==2 {b.claimed-=1;}
+    j.msg.status=status;j.msg.value=value;j.state=3;
+    b.done[(b.front+b.available)%b.capacity]=index;
+    b.available+=1;b.notifications+=1;
+}
+pub fn bus_claim(b:*Bus,now:u64,out:*BusMessage)->u32 {
+    let state:u32=bus_running(b);if state!=0 {return state;}
+    if out==0 as *BusMessage {return BUS_FORMAT;}
+    while b.count!=0 {
+        let i:u32=b.ready[b.head];
+        b.head=(b.head+1)%b.capacity;b.count-=1;
+        let j:*BusTransfer=&mut b.jobs[i] as *BusTransfer;
+        if j.deadline!=0 && now>=j.deadline {
+            bus_complete(b,i,BUS_TIMEOUT,0);
+        } else {
+            j.state=2;b.claimed+=1;*out=j.msg;return 0;
+        }
+    }
+    return BUS_EMPTY;
+}
+// A claim is the cancellation boundary. A side effect is never retried
+// automatically when the provider cannot tell whether it was committed.
+pub fn bus_cancel(b:*Bus,owner:u32,epoch:u32,id:u32)->u32 {
+    let state:u32=bus_running(b);if state!=0 {return state;}
+    if owner!=b.owner {return BUS_DENIED;}
+    if epoch!=b.epoch || id==0 || id>b.high {return BUS_STALE;}
+    let mut k:u32=0;
+    while k<b.count {
+        let i:u32=b.ready[(b.head+k)%b.capacity];
+        if b.jobs[i].msg.id==id {
+            while k+1<b.count {
+                b.ready[(b.head+k)%b.capacity]=b.ready[(b.head+k+1)%b.capacity];
+                k+=1;
+            }
+            b.count-=1;bus_complete(b,i,BUS_CANCELLED,0);return 0;
+        }
+        k+=1;
+    }
+    return BUS_LATE;
+}
+fn bus_claimed(b:*Bus,m:*BusMessage)->u32 {
+    if m==0 as *BusMessage || m.epoch!=b.epoch || m.owner!=b.owner {return 8;}
+    let mut i:u32=0;
+    while i<b.capacity {
+        let j:*BusTransfer=&mut b.jobs[i] as *BusTransfer;
+        if j.state==2 && j.msg.id==m.id {
+            let expected:*u8=(&j.msg as *BusMessage) as *u8;
+            let bytes:*u8=m as *u8;
+            let mut n:u32=0;
+            while n<64 {if expected[n]!=bytes[n] {return 8;}n+=1;}
+            return i;
+        }
+        i+=1;
+    }
+    return 8;
+}
+// Borrowed by the trusted driver until finish. No address is sent over ABUS.
+pub fn bus_transfer(b:*Bus,m:*BusMessage)->*u8 {
+    if bus_running(b)!=0 || bus_claimed(b,m)==8 || m.page==0 {return 0 as *u8;}
+    return b.caps[m.page-1].data+(m.at as usize);
+}
+pub fn bus_finish(b:*Bus,m:*BusMessage,status:u32,value:u32)->u32 {
+    let state:u32=bus_running(b);if state!=0 {return state;}
+    if m==0 as *BusMessage || m.epoch!=b.epoch {return BUS_STALE;}
+    if m.owner!=b.owner {return BUS_DENIED;}
+    let i:u32=bus_claimed(b,m);
+    if i==8 {return BUS_DUPLICATE;}
+    if status>BUS_FULL || (status!=0 && value!=0) || (m.page!=0 && value>m.length) {return BUS_FORMAT;}
+    bus_complete(b,i,status,value);return 0;
+}
+pub fn bus_poll(b:*Bus,out:*BusMessage)->u32 {
+    let state:u32=bus_running(b);if state!=0 {return state;}
+    if out==0 as *BusMessage {return BUS_FORMAT;}
+    if b.available==0 {return BUS_EMPTY;}
+    let i:u32=b.done[b.front];
+    b.front=(b.front+1)%b.capacity;b.available-=1;b.active-=1;
+    let j:*BusTransfer=&mut b.jobs[i] as *BusTransfer;
+    *out=j.msg;j.state=0;
+    b.caps[out.resource-1].pins-=1;
+    if out.page!=0 {b.caps[out.page-1].pins=0;}
+    return 0;
+}
+pub fn bus_device_lost(b:*Bus) {
+    if b!=0 as *Bus && b.live {b.lost=true;}
+}
+fn bus_release(b:*Bus) {
+    let mut i:u32=0;
+    while i<16 {bus_drop(b,&mut b.caps[i] as *BusCap);i+=1;}
+}
+// The caller must first stop and join the failed provider. A normal
+// restart must wait until the last claimed request has finished.
+pub fn bus_reset(b:*Bus,joined:bool)->u32 {
+    if b==0 as *Bus || !b.live {return BUS_CLOSED;}
+    if b.epoch==4294967295 {return BUS_STALE;}
+    if b.claimed>0 && !(b.lost && joined) {return BUS_BUSY;}
+    bus_release(b);b.epoch+=1;bus_clear(b);return 0;
+}
+pub fn bus_close(b:*Bus)->u32 {
+    if b==0 as *Bus || !b.live {return BUS_CLOSED;}
+    if b.active!=0 {return BUS_BUSY;}
+    bus_release(b);b.live=false;return 0;
+}
