@@ -1,0 +1,259 @@
+// Exact CPU state transfer at a supervisor-owned suspension. None of the
+// conversion paths replays the prefix, resamples a bit, or rewrites history.
+use result::Result;
+use quantum::*;
+use quantum_sparse::*;
+use quantum_density::*;
+use quantum_mps::*;
+use vqpu::*;
+use qisa::*;
+use qregister::*;
+
+pub fn vqm_check(t:*VQTask,owner:u64)->i32 {
+    if t==0 as *VQTask || t.frame.state!=VQ_YIELDED {return VQ_STALE;}
+    let b:*QBank=t.frame.bank;
+    if b.owner!=owner {return VQ_OWNER;}
+    if t.saved!=0 as *VQFrame {return VQ_SNAPSHOT;}
+    if b.epoch==18446744073709551615 {return VQ_STALE;}
+    if b.limit==0 || b.ready!=qmask(b.limit)-1 || b.live!=b.ready {return QA_LIFETIME;}
+    if t.representation==VQ_DENSITY {return Q_UNSUPPORTED;}
+    if b.chain!=0 as *QMps && b.chain.truncations!=0 {return Q_APPROXIMATE;}
+    return 0;
+}
+
+// Fixed computational bits are proved separable by the full support, even
+// when a prior measurement left them without a static RESET proof. Extract
+// them first. Preserve the incoming global phase on one remaining factor.
+struct VQSource { dense:*QuantumState, sparse:*QSparse, length:u64 }
+fn vqm_key(src:*VQSource,i:u64)->u32 {
+    if src.sparse!=0 as *QSparse {return src.sparse.items[i].key as u32;}
+    return i as u32;
+}
+fn vqm_value(src:*VQSource,i:u64)->Complex64 {
+    if src.sparse!=0 as *QSparse {return src.sparse.items[i].value;}
+    return src.dense.amplitudes[i];
+}
+fn vqm_fill_blocks(b:*QBank,src:*VQSource)->i32 {
+    let mut common:u32=b.ready;let mut any:u32=0;let mut norm:f64=0.0;
+    let mut i:u64=0;
+    while i<src.length {
+        let a:Complex64=vqm_value(src,i);
+        if a.re!=0.0 || a.im!=0.0 {
+            let key:u32=vqm_key(src,i);
+            common=common&key;any=any|key;norm+=q_abs2(a);
+        }
+        i+=1;
+    }
+    if !(norm>0.999999999 && norm<1.000000001) || (any&b.zero)!=0 {return Q_NUMERIC;}
+    let mut joint:u32=any^common;
+    if joint==0 {joint=1;}
+    let mut width:u32=0;let mut q:u32=0;
+    let mut logical:[u32;31]=[0;31];
+    while q<b.limit {
+        let bit:u32=qmask(q);
+        if (joint&bit)!=0 {logical[width]=q;width+=1;}
+        else {
+            let one:*QuantumLease=match quantum_pool_state(b.account.pool,1) {
+                Result::Ok(x)=>x,Result::Err(e)=>{return e;},
+            };
+            b.slots[q].block=one;
+            if (common&bit)!=0 {
+                one.state.amplitudes[0].re=0.0;one.state.amplitudes[1].re=1.0;
+            }
+        }
+        q+=1;
+    }
+    let group:*QuantumLease=match quantum_pool_state(b.account.pool,width) {
+        Result::Ok(x)=>x,Result::Err(e)=>{return e;},
+    };
+    q=0;
+    while q<width {
+        b.slots[logical[q]].block=group;b.slots[logical[q]].axis=q;q+=1;
+    }
+    group.state.amplitudes[0].re=0.0;
+    i=0;
+    while i<src.length {
+        let a:Complex64=vqm_value(src,i);
+        if a.re!=0.0 || a.im!=0.0 {
+            let key:u32=vqm_key(src,i);
+            let mut at:u32=0;q=0;
+            while q<width {at=at | (((key>>logical[q])&1)<<q);q+=1;}
+            group.state.amplitudes[at]=a;
+        }
+        i+=1;
+    }
+    return 0;
+}
+
+fn vqm_support(b:*QBank)->u32 {
+    if b.sparse!=0 as *QSparse {return b.sparse.len;}
+    let mut product:u32=1;let mut q:u32=0;
+    while q<b.limit {
+        if b.slots[q].axis==0 {
+            let s:*QuantumState=b.slots[q].block.state;
+            let mut count:u32=0;let mut i:u64=0;
+            while i<s.length {
+                let v:Complex64=s.amplitudes[i];
+                if v.re!=0.0 || v.im!=0.0 {count+=1;}
+                i+=1;
+            }
+            product=product*count;
+        }
+        q+=1;
+    }
+    return product;
+}
+fn vqm_factors(old:*QBank,b:*QBank,cap:u32)->i32 {
+    b.sparse=match qs_new(b.account.pool,b.limit,cap) {
+        Result::Ok(v)=>v,Result::Err(e)=>{return e;},
+    };
+    let mut axes:[u32;31]=[0;31];
+    let mut q:u32=0;
+    while q<b.limit {
+        if old.slots[q].axis==0 {
+            let l:*QuantumLease=old.slots[q].block;
+            let mut j:u32=0;
+            while j<b.limit {
+                if old.slots[j].block==l {axes[old.slots[j].axis]=j;}
+                j+=1;
+            }
+            let status:i32=qs_tensor(b.sparse,l.state,&axes[0] as *u32);
+            if status!=0 {return status;}
+        }
+        q+=1;
+    }
+    return 0;
+}
+
+// Only H, Rx and Ry can double support. A reachable
+// backedge conservatively forces full capacity and a whole-image scan.
+fn vqm_remaining(t:*VQTask,count:u32,local:*bool)->u32 {
+    let mut start:u32=t.frame.pc;let mut i:u32=start;
+    let mut support:u32=count;let full:u32=qmask(t.frame.bank.limit);
+    *local=true;
+    while i<t.image.header.count {
+        let w:QWord=t.image.code[i];
+        if (w.op==QA_JUMP && w.a<=i) || (w.op==QA_BRANCH && w.c<=i) {
+            support=full;
+            if start!=0 {start=0;i=0;continue;}
+        }
+        if w.op==(Q_H as u32) || w.op==(Q_RX as u32) || w.op==(Q_RY as u32) {
+            if support>=full/2 {support=full;} else {support=support*2;}
+        }
+        if w.op>=(Q_CX as u32) && w.op<=(Q_SWAP as u32) && w.a+1!=w.b && w.b+1!=w.a {
+            *local=false;
+        }
+        i+=1;
+    }
+    return support;
+}
+
+// The caller owns this temporary. A failed conversion always leaves it
+// available for cleanup, just like the old representation.
+fn vqm_import(t:*VQTask,b:*QBank,v:*QuantumState,mode:u32,requested:u32)->i32 {
+    if mode==VQ_BLOCKS {
+        let mut src:VQSource=VQSource{dense:v,sparse:0 as *QSparse,length:v.length};
+        return vqm_fill_blocks(b,&mut src as *VQSource);
+    }
+    if mode==VQ_SPARSE {
+        let mut capacity:u32=requested;
+        if capacity==0 {
+            let mut i:u64=0;
+            while i<v.length {
+                let a:Complex64=v.amplitudes[i];if a.re!=0.0 || a.im!=0.0 {capacity+=1;}
+                i+=1;
+            }
+            let mut local:bool=false;
+            capacity=vqm_remaining(t,capacity,&mut local as *bool);
+        }
+        b.sparse=match qs_from_dense(b.account.pool,v,capacity) {
+            Result::Ok(x)=>x,Result::Err(e)=>{return e;},
+        };
+    } else if mode==VQ_MPS {
+        let cap:u32=if requested==0 {qmask(b.limit/2)} else {requested};
+        b.chain=match qm_from_dense(b.account.pool,v,cap) {
+            Result::Ok(x)=>x,Result::Err(e)=>{return e;},
+        };
+    } else if mode==VQ_DENSITY {
+        b.density=match qd_from_dense(b.account.pool,v) {
+            Result::Ok(x)=>x,Result::Err(e)=>{return e;},
+        };
+    } else {return Q_UNSUPPORTED;}
+    return 0;
+}
+fn vqm_convert(t:*VQTask,b:*QBank,mode:u32,capacity:u32)->i32 {
+    let old:*QBank=t.frame.bank;
+    if mode==VQ_SPARSE && t.representation==VQ_BLOCKS {return vqm_factors(old,b,capacity);}
+    if mode==VQ_BLOCKS && t.representation==VQ_SPARSE {
+        let mut src:VQSource=VQSource{dense:0 as *QuantumState,sparse:old.sparse,length:old.sparse.len as u64};
+        return vqm_fill_blocks(b,&mut src as *VQSource);
+    }
+    if mode==VQ_SPARSE && t.representation==VQ_SPARSE {
+        if capacity<old.sparse.len {return Q_LIMIT;}
+        b.sparse=match qs_new(b.account.pool,b.limit,capacity) {
+            Result::Ok(x)=>x,Result::Err(e)=>{return e;},
+        };
+        let mut i:u32=0;
+        while i<old.sparse.len {b.sparse.items[i]=old.sparse.items[i];i+=1;}
+        b.sparse.len=i;
+        return 0;
+    }
+    let tmp:*QuantumLease=match qbank_dense(old,b.owner) {
+        Result::Ok(x)=>x,Result::Err(e)=>{return e;},
+    };
+    let status:i32=vqm_import(t,b,tmp.state,mode,capacity);
+    quantum_lease_free(tmp);return status;
+}
+
+// VQ_AUTO only switches when the support bound of the remaining program
+// proves a smaller sparse allocation. Nonzero capacity overrides the
+// conservative bound for sparse, or supplies an exact MPS bond ceiling.
+pub fn vq_migrate(t:*VQTask,owner:u64,target:u32,capacity:u32)->i32 {
+    let rc:i32=vqm_check(t,owner);if rc!=0 {return rc;}
+    let old:*QBank=t.frame.bank;
+    if target>VQ_DENSITY || (capacity!=0 && target!=VQ_SPARSE && target!=VQ_MPS) {return Q_INVALID;}
+    if target==VQ_TABLEAU {return Q_UNSUPPORTED;}
+    if target==VQ_DENSITY && old.limit>8 {return Q_LIMIT;}
+    if target==VQ_MPS && (old.limit>11 || capacity>32) {return Q_LIMIT;}
+    if target==t.representation && target!=VQ_SPARSE {return Q_INVALID;}
+    let mut mode:u32=target;let mut cap:u32=capacity;
+    let mut local:bool=false;
+    if target==VQ_MPS {
+        vqm_remaining(t,1,&mut local as *bool);
+        if !local {return Q_UNSUPPORTED;}
+        if cap!=0 && cap<qmask(old.limit/2) {return Q_LIMIT;}
+    }
+    if target==VQ_AUTO || (target==VQ_SPARSE && cap==0) {
+        if t.representation==VQ_BLOCKS || t.representation==VQ_SPARSE {
+            cap=vqm_remaining(t,vqm_support(old),&mut local as *bool);
+            if target==VQ_AUTO {
+                let bytes:u64=qs_bytes(cap);
+                let mut owned:u64=0;
+                if t.representation==VQ_SPARSE {owned=old.sparse.storage.bytes;}
+                else {
+                    let mut q:u32=0;
+                    while q<old.limit {
+                        if old.slots[q].axis==0 {owned+=old.slots[q].block.charged_bytes;}
+                        q+=1;
+                    }
+                }
+                if bytes>=owned || bytes>Q_STORAGE_MAX ||
+                   bytes>t.account.pool.byte_limit-t.account.pool.used_bytes {return 0;}
+                mode=VQ_SPARSE;
+            }
+        } else if target==VQ_AUTO {return 0;}
+    }
+    let b:*QBank=match qbank_new(old.account,owner,old.epoch+1,old.limit) {
+        Result::Ok(x)=>x,Result::Err(e)=>{return e;},
+    };
+    b.ready=old.ready;b.zero=old.zero;b.live=old.live;
+    let mut i:u32=0;
+    while i<b.limit {b.slots[i].generation=old.slots[i].generation;i+=1;}
+    let status:i32=vqm_convert(t,b,mode,cap);
+    t.account.peak=t.account.pool.peak_bytes;
+    if status!=0 {qbank_destroy(b);return status;}
+    t.frame.bank=b;t.representation=mode;
+    t.reason=if target==VQ_AUTO {VQ_LOW_SUPPORT} else {VQ_EXPLICIT};
+    qbank_destroy(old);
+    return 0;
+}

@@ -72,6 +72,47 @@ fn qs_put(s:*QSparse,n:*u32,key:u64,v:Complex64)->i32 {
     if *n>=s.capacity {return Q_LIMIT;}
     s.work[*n]=QEntry{key:key,value:v};*n=*n+1;return 0;
 }
+// Tensor a normalized factor into fresh |0> axes. Public positions can be
+// arbitrarily permuted, including after a block SWAP. No dense joint vector.
+pub fn qs_tensor(s:*QSparse,v:*QuantumState,axes:*u32)->i32 {
+    if s==0 as *QSparse || !quantum_state_valid(v) || axes==0 as *u32 ||
+       v.qubits>s.n {return Q_INVALID;}
+    let mut mask:u64=0;let mut i:u32=0;
+    while i<v.qubits {
+        if axes[i]>=s.n {return Q_INVALID;}
+        let bit:u64=(1 as u64)<<(axes[i] as u64);
+        if (mask&bit)!=0 {return Q_INVALID;}
+        mask=mask|bit;i+=1;
+    }
+    i=0;
+    while i<s.len {
+        if (s.items[i].key&mask)!=0 {return Q_INVALID;}
+        i+=1;
+    }
+    let mut size:u32=0;let mut basis:u64=0;let mut norm:f64=0.0;
+    while basis<v.length {
+        let a:Complex64=v.amplitudes[basis];
+        if a.re!=0.0 || a.im!=0.0 {
+            norm+=q_abs2(a);
+            let mut key:u64=0;i=0;
+            while i<v.qubits {
+                key=key | (((basis>>(i as u64))&1)<<(axes[i] as u64));i+=1;
+            }
+            i=0;
+            while i<s.len {
+                let x:Complex64=q_mul(a,s.items[i].value);
+                if x.re==0.0 && x.im==0.0 {return Q_NUMERIC;}
+                let rc:i32=qs_put(s,&mut size as *u32,key|s.items[i].key,x);
+                if rc!=0 {return rc;}
+                i+=1;
+            }
+        }
+        basis+=1;
+    }
+    if !(norm>0.999999999 && norm<1.000000001) {return Q_NUMERIC;}
+    qs_swap(s,size,true);return 0;
+}
+
 pub fn qs_apply(s:*QSparse,g:QuantumGate)->i32 {
     if s==0 as *QSparse || !quantum_gate_valid(s.n,g) {return Q_INVALID;}
     let bit:u64=(1 as u64)<<(g.target as u64);
@@ -186,8 +227,8 @@ pub fn qs_dense(s:*QSparse)->Result<*QuantumLease,i32> {
     Result::Ok(v)
 }
 pub fn qs_from_dense(p:*QuantumPool,v:*QuantumState,cap:u32)->Result<*QSparse,i32> {
-    if v==0 as *QuantumState || v.qubits==0 || v.qubits>24 || v.amplitudes==0 as *Complex64 ||
-       v.length!=((1 as u64)<<(v.qubits as u64)) {return Result::Err(Q_INVALID);}
+    if !quantum_state_valid(v) || v.qubits>31 {return Result::Err(Q_INVALID);}
+
     let s:*QSparse=qs_new(p,v.qubits,cap)?;
     let mut count:u32=0;let mut norm:f64=0.0;let mut i:u64=0;
     while i<v.length {

@@ -1,0 +1,148 @@
+use quantum::*;
+use quantum_sparse::*;
+use qregister::*;
+use qisa::*;
+use vqpu::*;
+use vq_migrate::*;
+use vq_snapshot::*;
+use result::Result;
+extern "C" {fn printf(fmt:*u8,...)->i32;fn fabs(x:f64)->f64;}
+
+fn wide()->Result<i32,i32> {
+    let c:*Circuit=quantum_new(31)?;
+    quantum_gate(c,Q_H,0,0,0.0);quantum_gate(c,Q_CX,2,0,0.0);
+    quantum_gate(c,Q_SWAP,30,2,0.0);quantum_gate(c,Q_X,29,0,0.0);
+    let im:*QImage=qisa_circuit(c)?;
+    // 31 singletons + two-site merge and a 2-entry sparse state. A full
+    // dense bridge would need 32 GiB. The last byte must matter on rollback.
+    let mut size:u64=1087;
+    while size<=1088 {
+        let t:*VQTask=vq_start(im,31,7,size,512)?;
+        if vq_run(t,512)!=VQ_YIELDED || t.account.pool.used_bytes!=992 {return Result::Err(41);}
+        let old:*QBank=t.frame.bank;
+        let key:QHandle=qbank_handle(old,30)?;
+        if vq_migrate(t,32,VQ_AUTO,0)!=VQ_OWNER || vq_migrate(t,31,VQ_SPARSE,1)!=Q_LIMIT ||
+           t.frame.bank!=old || t.account.pool.used_bytes!=992 {return Result::Err(42);}
+        if size==1087 {
+            if vq_migrate(t,31,VQ_SPARSE,0)!=Q_LIMIT || vq_migrate(t,31,VQ_AUTO,0)!=0 ||
+               t.frame.bank!=old || qbank_authorize(old,31,key)!=0 || t.account.pool.used_bytes!=992 {
+                return Result::Err(43);
+            }
+        } else {
+            if vq_migrate(t,31,VQ_AUTO,0)!=0 || t.representation!=VQ_SPARSE ||
+               qbank_authorize(t.frame.bank,31,key)!=VQ_STALE || t.account.pool.used_bytes!=96 ||
+               t.frame.bank.sparse.items[0].key!=536870912 ||
+               t.frame.bank.sparse.items[1].key!=1610612737 {return Result::Err(44);}
+            if vq_migrate(t,31,VQ_BLOCKS,0)!=0 || qbank_members(t.frame.bank,30)!=1073741825 ||
+               qbank_members(t.frame.bank,29)!=536870912 || t.account.pool.peak_bytes!=1088 {return Result::Err(45);}
+        }
+        if vq_run(t,512)!=VQ_COMPLETE || (t.frame.bits!=536870912 && t.frame.bits!=1610612737) ||
+           t.account.pool.used_bytes!=0 {return Result::Err(46);}
+        vq_destroy(t);size+=1;
+    }
+    qisa_free(im);quantum_free(c);Result::Ok(0)
+}
+fn live()->Result<i32,i32> {
+    let c:*Circuit=quantum_new(4)?;
+    quantum_gate(c,Q_RY,0,0,0.73);quantum_gate(c,Q_CX,1,0,0.0);
+    quantum_gate(c,Q_RZ,1,0,-0.47);quantum_gate(c,Q_H,3,0,0.0);
+    let im:*QImage=qisa_circuit(c)?;
+    let t:*VQTask=vq_start(im,71,1001,32768,256)?;
+    if vq_migrate(t,71,VQ_AUTO,0)!=VQ_STALE || vq_run(t,128)!=VQ_YIELDED {return Result::Err(51);}
+    let origin:*QuantumLease=qbank_dense(t.frame.bank,71)?;
+    let key:QHandle=qbank_handle(t.frame.bank,2)?;
+    let spent:u32=t.spent;let pc:u32=t.frame.pc;
+    if vq_checkpoint(t)!=0 || vq_migrate(t,71,VQ_MPS,0)!=VQ_SNAPSHOT {return Result::Err(52);}
+    vq_forget(t);
+    if vq_migrate(t,71,VQ_MPS,2)!=Q_LIMIT || vq_migrate(t,71,VQ_TABLEAU,0)!=Q_UNSUPPORTED ||
+       qbank_authorize(t.frame.bank,71,key)!=0 {return Result::Err(53);}
+    let path:[u32;4]=[VQ_MPS,VQ_SPARSE,VQ_SPARSE,VQ_BLOCKS];
+    let mut j:u32=0;
+    while j<4 {
+        let cap:u32=if j==2 {8} else {0};
+        if vq_migrate(t,71,path[j],cap)!=0 || t.frame.bank.epoch!=(j as u64)+2 ||
+           t.frame.bank.slots[2].generation!=key.generation || t.frame.bank.zero!=4 ||
+           t.frame.events!=spent || t.spent!=spent || t.frame.pc!=pc ||
+           qbank_authorize(t.frame.bank,71,key)!=VQ_STALE {return Result::Err(54);}
+        let now:*QuantumLease=qbank_dense(t.frame.bank,71)?;
+        let mut i:u32=0;
+        while i<16 {
+            let a:Complex64=now.state.amplitudes[i];let b:Complex64=origin.state.amplitudes[i];
+            if fabs(a.re-b.re)>0.000000000001 || fabs(a.im-b.im)>0.000000000001 {return Result::Err(55);}
+            i+=1;
+        }
+        quantum_lease_free(now);j+=1;
+    }
+    quantum_lease_free(origin);
+    let snap:*QuantumStorage=vqs_save(t,71)?;
+    let copy:*VQTask=vqs_resume(im,71,7,32768,256,snap.data as *u8,snap.bytes)?;
+    quantum_storage_free(snap);
+    if vq_migrate(t,71,VQ_DENSITY,0)!=0 || vq_migrate(t,71,VQ_BLOCKS,0)!=Q_UNSUPPORTED ||
+       vq_run(t,256)!=VQ_COMPLETE || vq_run(copy,256)!=VQ_COMPLETE ||
+       t.frame.bits!=copy.frame.bits || t.frame.draws!=copy.frame.draws {return Result::Err(56);}
+    vq_destroy(t);vq_destroy(copy);qisa_free(im);quantum_free(c);Result::Ok(0)
+}
+fn history()->Result<i32,i32> {
+    let im:*QImage=qisa_new(2,2,15,0)?;
+    im.code[0]=qword(QA_ALLOC,0,0,0);im.code[1]=qword(QA_INIT,0,0,0);
+    im.code[2]=qword(QA_ALLOC,1,0,0);im.code[3]=qword(QA_INIT,1,0,0);
+    im.code[4]=qword(1,0,0,0);im.code[5]=qword(8,1,0,0);
+    im.code[6]=qword(QA_MZ,0,0,0);im.code[7]=qword(QA_YIELD,0,0,0);
+    im.code[8]=qword(1,1,0,0);im.code[9]=qword(QA_MZ,1,1,0);
+    im.code[10]=qword(QA_RESET,0,0,0);im.code[11]=qword(QA_RESET,1,0,0);
+    im.code[12]=qword(QA_FREE,0,0,0);im.code[13]=qword(QA_FREE,1,0,0);
+    im.code[14]=qword(QA_END,0,0,0);
+    let mut seed:u32=0;
+    while seed<32 {
+        let a:*VQTask=vq_planned(im,7,seed,8192,15,VQ_TABLEAU)?;
+        let b:*VQTask=vq_start(im,8,seed,8192,15)?;
+        if vq_run(a,15)!=VQ_YIELDED || vq_run(b,15)!=VQ_YIELDED ||
+           vq_migrate(a,7,VQ_SPARSE,0)!=0 || a.frame.bank.sparse.capacity!=2 ||
+           a.frame.bits!=b.frame.bits || a.frame.draws!=1 || a.frame.events!=8 ||
+           a.frame.history[6].value!=b.frame.history[6].value || a.frame.defined!=1 ||
+           vq_run(a,15)!=VQ_COMPLETE || vq_run(b,15)!=VQ_COMPLETE ||
+           a.frame.bits!=b.frame.bits || a.frame.draws!=4 || a.spent!=15 {return Result::Err(61);}
+        vq_destroy(a);vq_destroy(b);seed+=1;
+    }
+    qisa_free(im);Result::Ok(0)
+}
+fn boundary()->Result<i32,i32> {
+    let c:*Circuit=quantum_new(17)?;
+    quantum_gate(c,Q_H,16,0,0.0);
+    let im:*QImage=qisa_circuit(c)?;
+    let mut mode:u32=VQ_TABLEAU;
+    while mode<=VQ_MPS {
+        let t:*VQTask=vq_planned(im,6,71,2200000,200,mode)?;
+        if vq_run(t,200)!=VQ_YIELDED || vq_migrate(t,6,VQ_BLOCKS,0)!=0 ||
+           t.account.pool.used_bytes!=544 || t.frame.bank.zero!=65535 {return Result::Err(62);}
+        let x:f64=qbank_expect(t.frame.bank,16,1)?;
+        if fabs(x-1.0)>0.000000000001 || vq_run(t,200)!=VQ_COMPLETE {return Result::Err(63);}
+        vq_destroy(t);mode+=2;
+    }
+    qisa_free(im);quantum_free(c);Result::Ok(0)
+}
+fn rollback()->Result<i32,i32> {
+    let c:*Circuit=quantum_new(4)?;
+    quantum_gate(c,Q_H,1,0,0.0);quantum_gate(c,Q_CX,2,1,0.0);
+    let im:*QImage=qisa_circuit(c)?;
+    let t:*VQTask=vq_planned(im,3,2,223,200,VQ_SPARSE)?;
+    if vq_run(t,200)!=VQ_YIELDED {return Result::Err(65);}
+    let old:*QBank=t.frame.bank;
+    if vq_migrate(t,3,VQ_BLOCKS,0)!=Q_LIMIT || t.frame.bank!=old ||
+       t.account.pool.live_states!=1 || t.account.pool.used_bytes!=96 || t.account.peak!=160 ||
+       t.frame.bank.sparse.len!=2 {return Result::Err(66);}
+    old.epoch=18446744073709551615;
+    if vq_migrate(t,3,VQ_BLOCKS,0)!=VQ_STALE || vq_run(t,100)!=VQ_COMPLETE {return Result::Err(67);}
+    vq_destroy(t);
+    let lossy:*VQTask=vq_chain(im,4,2,4096,200,1,true)?;
+    if vq_run(lossy,200)!=VQ_YIELDED || vq_migrate(lossy,4,VQ_BLOCKS,0)!=Q_APPROXIMATE ||
+       vq_cancel(lossy,4)!=0 || vq_migrate(lossy,4,VQ_BLOCKS,0)!=VQ_STALE {return Result::Err(68);}
+    vq_destroy(lossy);qisa_free(im);quantum_free(c);Result::Ok(0)
+}
+
+fn run()->Result<i32,i32> {
+    wide()?;live()?;history()?;boundary()?;rollback()?;
+    printf("migration 31q=1088B sparse, block, MPS, tableau, density, AQS1, 32 Born streams\n");
+    Result::Ok(0)
+}
+fn main()->i32 {match run(){Result::Ok(v)=>v,Result::Err(e)=>e,}}

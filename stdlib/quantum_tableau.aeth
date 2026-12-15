@@ -214,7 +214,8 @@ pub fn qt_measure(t:*QTableau,q:u32,u:f64,reset:bool,out:*u32)->i32 {
 // group specifies a ray, so the lowest nonzero amplitude is chosen positive.
 pub fn qt_dense(t:*QTableau)->Result<*QuantumLease,i32> {
     if t==0 as *QTableau {return Result::Err(Q_INVALID);}
-    if t.n>16 {return Result::Err(Q_LIMIT);}
+    // The one-word projector below is safe for every dense pool width.
+    if t.n>t.storage.pool.dense_limit || t.words!=1 {return Result::Err(Q_LIMIT);}
     let tmp:*QTableau=qt_copy(t)?;
     let mut basis:u64=0;
     let mut i:u32=t.n;

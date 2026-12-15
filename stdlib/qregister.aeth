@@ -425,13 +425,28 @@ pub fn qbank_dense(bank:*QBank,caller:u64)->Result<*QuantumLease,i32> {
     if bank.tableau!=0 as *QTableau {return qt_dense(bank.tableau);}
     if bank.sparse!=0 as *QSparse {return qs_dense(bank.sparse);}
     if bank.chain!=0 as *QMps {return qm_dense(bank.chain);}
-    let out:*QuantumLease=qr_lease(bank,bank.limit)?;
+    return qbank_pack(bank,caller,bank.ready);
+}
+
+// Pack complete pure-state components in ascending logical order. This
+// privileged, charged copy leaves each source lease in its original bank.
+pub fn qbank_pack(bank:*QBank,caller:u64,mask:u32)->Result<*QuantumLease,i32> {
+    let check:i32=qbank_transferable(bank,caller,mask);
+    if check!=0 {return Result::Err(check);}
+    if qr_compact(bank) {return Result::Err(Q_UNSUPPORTED);}
+    let mut selected:[u32;31]=[0;31];
+    let mut width:u32=0;let mut k:u32=0;
+    while k<bank.limit {
+        if (mask&qmask(k))!=0 {selected[width]=k;width+=1;}
+        k+=1;
+    }
+    let out:*QuantumLease=qr_lease(bank,width)?;
     let mut representative:[u32;31]=[0;31];
     let mut heads:[u32;31]=[0;31];
     let mut count:u32=0;
     let mut q:u32=0;
     while q<bank.limit {
-        if bank.slots[q].axis==0 {
+        if (mask&qmask(q))!=0 && bank.slots[q].axis==0 {
             heads[count]=q;
             let mut j:u32=0;
             while j<bank.limit {
@@ -443,12 +458,13 @@ pub fn qbank_dense(bank:*QBank,caller:u64)->Result<*QuantumLease,i32> {
         q+=1;
     }
     let mut basis:u32=0;
-    while basis<qmask(bank.limit) {
+    while basis<qmask(width) {
         let mut indices:[u32;31]=[0;31];
         q=0;
-        while q<bank.limit {
-            let r:u32=representative[q];
-            indices[r]=indices[r] | (((basis>>q)&1)<<bank.slots[q].axis);
+        while q<width {
+            let which:u32=selected[q];
+            let r:u32=representative[which];
+            indices[r]=indices[r] | (((basis>>q)&1)<<bank.slots[which].axis);
             q+=1;
         }
         let mut amplitude:Complex64=q_complex(1.0,0.0);

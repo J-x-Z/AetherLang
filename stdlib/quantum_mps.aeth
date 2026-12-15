@@ -481,7 +481,7 @@ pub fn qm_measure(s:*QMps,q:u32,u:f64,reset:bool,out:*u32)->i32 {
 }
 pub fn qm_dense(s:*QMps)->Result<*QuantumLease,i32> {
     if s==0 as *QMps {return Result::Err(Q_INVALID);}
-    if s.n>16 {return Result::Err(Q_LIMIT);}
+    if s.n>s.storage.pool.dense_limit {return Result::Err(Q_LIMIT);}
     let d:*QuantumLease=quantum_pool_state(s.storage.pool,s.n)?;
     let mut n:u64=0;
     let mut norm:f64=0.0;
