@@ -228,6 +228,10 @@ def main():
             assert document(args.device, feedback, 3, t.provider, vq, reduce, 64)["counts"] == counts
             if args.bin_dir and (tools / "runtime/device" / ("sample-" + args.device + ".adk")).exists():
                 assert document(args.device, feedback, 3)["counts"] == counts
+                assert document(args.device, bell, 6, 7, 1)["counts"] == pair
+                assert not jxz(
+                    "sample", "--json", args.device, bell, 3, 7, 6, 7, 1, 7, 1, status=1, needle="status=22"
+                )
                 assert document(args.device, bell, 6, "--batch", 64, 7, 1)["counts"] == pair
                 gpu = document(args.device + "-parity", noisy, 7, 0.25)
                 assert gpu["counts"] == parity_json["counts"]

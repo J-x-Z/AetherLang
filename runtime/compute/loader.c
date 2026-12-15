@@ -66,6 +66,16 @@ char *aether_device_asset(const char *name) {
     return out;
 }
 
+char *aether_device_provider_asset(int32_t backend) {
+    if (backend == AETHER_GPU_METAL) return aether_device_asset("metal.dylib");
+    if (backend != AETHER_GPU_VULKAN) return NULL;
+#ifdef _WIN32
+    return aether_device_asset("vulkan.dll");
+#else
+    return aether_device_asset("vulkan.so");
+#endif
+}
+
 #ifdef _WIN32
 typedef HMODULE Library;
 typedef FARPROC Symbol;

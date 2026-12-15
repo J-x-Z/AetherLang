@@ -51,7 +51,7 @@ class Tools(Runner):
             args.bin_dir = args.bin_dir.resolve(strict=True)
             args.devicec = args.bin_dir / "devicec"
             if self.device and not args.provider:
-                name = "metal.dylib" if self.device == "metal" else "vulkan.so"
+                name = "metal.dylib" if self.device == "metal" else ("vulkan.dll" if os.name == "nt" else "vulkan.so")
                 args.provider = (args.bin_dir / "runtime/device" / name).resolve(strict=True)
         self.sysroot = getattr(args, "bin_dir", None) or ROOT
         self.driver = self.sysroot / "aether-device" if self.sysroot != ROOT else ROOT / "scripts/device.py"

@@ -72,14 +72,14 @@ fn sample_gpu(p:*VQExperiment,backend:i32,paths:VQAssets,group:*u8,budget:u64,
     vec_free(&mut aux as *Vec<u8>);
     finish(s,before,stats);return result;
 }
-fn sample_device(p:*VQExperiment,mode:u32,argc:i32,argv:**u8,budget:u64,
+fn sample_device(p:*VQExperiment,mode:u32,reply_start:i32,argv:**u8,budget:u64,
                  stats:*VQSampleReport)->Result<*VQHistogram,i32> {
     let backend:i32=if mode==VQ_METAL {COMPUTE_METAL} else {COMPUTE_VULKAN};
-    if argc>=10 && strcmp(argv[6],"--batch")!=0 {
+    if reply_start==10 {
         let paths:VQAssets=VQAssets{provider:argv[6],program:argv[7],aux:argv[8]};
         return sample_gpu(p,backend,paths,argv[9],budget,stats);
     }
-    let group:*u8=if argc==6 {"auto"} else {argv[7]};
+    let group:*u8=if reply_start==6 {"auto"} else {argv[7]};
     let paths:VQAssets=vq_assets(backend,VQA_SAMPLE)?;
     let result:Result<*VQHistogram,i32>=sample_gpu(p,backend,paths,group,budget,stats);
     vq_assets_free(paths);result
@@ -135,9 +135,18 @@ fn run(argc:i32,argv:**u8,budget:u64,json:bool)->Result<i32,i32> {
         at=if mode==VQ_PARITY || argc==7 {7} else {9};
         if argc!=at {return Result::Err(Q_INVALID);}
     } else if mode>=VQ_METAL && argc>6 {
-        at=if strcmp(argv[6],"--batch")==0 {8} else {10};
+        // The bundled kernels accept the same transcript as CPU engines.
+        // Only a non-numeric first argument selects the explicit provider form.
+        if strcmp(argv[6],"--batch")==0 {at=8;}
+        else {
+            match number(argv[6]) {
+                Result::Ok(_)=>{},
+                Result::Err(_)=>{at=10;},
+            }
+        }
     }
     if argc<at || (argc-at)%2!=0 || argc-at>128 {return Result::Err(Q_INVALID);}
+    let reply_start:i32=at;
     let mut replies:[u32;128]=[0;128];
     let inputs:*VQInput=(&mut replies[0] as *u32) as *VQInput;
     let mut cnt:u32=0;
@@ -160,7 +169,7 @@ fn run(argc:i32,argv:**u8,budget:u64,json:bool)->Result<i32,i32> {
     let result:Result<*VQHistogram,i32>=if mode>=VQ_PARITY {
         parity(p,mode,argc,argv,budget,stats)
     } else if mode>=VQ_METAL {
-        sample_device(p,mode,argc,argv,budget,stats)
+        sample_device(p,mode,reply_start,argv,budget,stats)
     } else {vq_sample(p,mode,budget)};
     qisa_free(image);
     if !json && stats.backend!=0 {vqs_status(stats);}
@@ -195,7 +204,7 @@ fn failure(code:i32,usage_error:bool)->i32 {
 fn usage()->i32 {
     printf("optional prefix: vqsample [--json] [--budget-mib N] ... (default 64)\n");
     printf("vqsample auto|blocks|tableau|sparse|mps|density image.aqi shots seed bit-mask [channel bit ...]\n");
-    printf("vqsample metal|vulkan image.aqi shots seed bit-mask [--batch auto|N [channel bit ...]]\n");
+    printf("vqsample metal|vulkan image.aqi shots seed bit-mask [--batch auto|N] [channel bit ...]\n");
     printf("vqsample metal|vulkan image.aqi shots seed bit-mask provider vqpu.adk sample.adk batch|auto [channel bit ...]\n");
     printf("vqsample parity image.aqi shots seed bit-mask flip-x-probability\n");
     printf("vqsample metal-parity|vulkan-parity image.aqi shots seed bit-mask flip-x-probability [provider parity.adk]\n");

@@ -1,6 +1,11 @@
 // Test-only timing around the real event wait. No simulated or substituted work.
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE
+#elif defined(__linux__)
+// loader.c uses realpath. Feature macros must precede even <time.h> on glibc.
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700
+#endif
 #else
 #define _POSIX_C_SOURCE 200809L
 #endif

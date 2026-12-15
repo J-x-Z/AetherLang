@@ -160,10 +160,10 @@ work=$(mktemp -d)
 jxz qisa build examples/vqpu/bell_service.aeth "$work/bell.aqi"
 aethc build examples/vqpu/shot_parity.ath -O2 -o "$work/parity"
 jxz qisa sample --json blocks "$work/bell.aqi" 4096 731 6 7 1 | "$work/parity"
-jxz qisa sample --json metal "$work/bell.aqi" 4096 731 6 --batch auto 7 1 | "$work/parity"
+jxz qisa sample --json metal "$work/bell.aqi" 4096 731 6 7 1 | "$work/parity"
 ~~~
 
-两次应输出 1。JSON 的 `counts` 按选中的经典位压紧索引，从低位到高位排列，零计数也保留。脚本拒绝非法掩码、缺失槽、负数和总和错误，再以偶数个 1 的计数减去奇数个 1 的计数，最后除以总实验次数。GPU 包可直接按目标名运行，`--batch` 可选。旧版显式库与工件路径仍有效。
+两次应输出 1。JSON 的 `counts` 按选中的经典位压紧索引，从低位到高位排列，零计数也保留。脚本拒绝非法掩码、缺失槽、负数和总和错误，再以偶数个 1 的计数减去奇数个 1 的计数，最后除以总实验次数。GPU 包可直接按目标名运行，通道与回复值的写法和 CPU 相同。省略 `--batch` 时自动选择批量，也可以在通道前指定 `--batch 64`。旧版显式库与工件路径仍有效。
 
 ## 批量稳定子与奇偶观测
 
@@ -219,10 +219,23 @@ scale.json 记录每个进程的内存预估、余量、运行结果和耗时，
 python3 -B tests/quantum_scale_cross.py --compiler "$SEED" --work-dir "$OUT/guest" \
     --linux "$BZIMAGE" --backends llvm c
 python3 -B tests/quantum_scale_cross.py --compiler "$SEED" --work-dir "$OUT/kit" \
-    --windows --cc "$MINGW_CC" --include "$VK_HEADERS" --library "$VK_IMPORT_LIB" --backends llvm c
+    --windows --cc "$MINGW_CC" --include "$VK_HEADERS" --library "$VK_IMPORT_LIB" --backends llvm c --with-observe
 python3 -B tests/quantum_scale_cross.py --compiler "$SEED" --work-dir "$OUT/phone" \
     --android --cc "$NDK_BIN/aarch64-linux-android29-clang" --backends llvm c
+python3 -B tests/quantum_scale_cross.py --compiler "$SEED" --work-dir "$OUT/arm" \
+    --linux-arm64 --cc "$ARM_CC" --include "$VK_HEADERS" --library "$ARM_LIBVULKAN" --backends llvm c --with-observe
 ```
+
+第四条命令的编译驱动须接受 `--target=aarch64-linux-gnu`，例如配置好目标库的 Clang 或调用 `zig cc "$@"` 的脚本。`ARM_LIBVULKAN` 指向目标的 `libvulkan.so.1`。复制生成的 `linux-arm64-*` 目录并保留执行位，进入目标机目录按下列顺序验收。示例指定高通，换卡时同时替换两处厂商号。
+
+```sh
+python3 -B portable_quantum.py
+python3 -B portable_quantum.py --vendor 5143
+AETHER_VK_VENDOR=5143 python3 -B quantum_scale.py --prebuilt . --work-dir results \
+    --device vulkan --provider ./vulkan.so --backends llvm c
+```
+
+Windows 和 GNU/Linux 的 `--with-observe` 测试包需要 Python 3.10 或更高版本。先运行 `portable_quantum.py` 校验清单和 CPU 管道，再用 `--vendor` 指定显卡验证观测、梯度、采样和 22 位读取。Windows 可用 `py -3 -B portable_quantum.py --vendor 10de` 或换成 AMD 的 `1002`。执行结果保存在 `results-*.json`。多个厂商分开运行规模测试时，请分别设置环境变量 `AETHER_VK_VENDOR` 和独立的输出目录。
 
 第二条命令还需要 glslc、支持 --target 的 MinGW Clang 或 zig cc 包装器、Vulkan 头文件和 x64 导入库。精简的导入库也须包含 vkCmdCopyBuffer。输出目录含 SHA256SUMS、SPIR-V、预编译 QISA 和 C、LLVM 两组程序。复制整个目录到受信任的 Windows x64 测试机，使用 Python 3 和机器已有的 Vulkan 驱动运行 run.cmd。可附 --backends llvm c。无设备时仅测 CPU 可执行 `py -3 -B quantum_scale.py --prebuilt . --work-dir cpu`。查看 results/scale.json 里的设备、二进制哈希、内存预检与逐项结果。仅交叉链接无法证明 Windows 驱动执行成功。
 

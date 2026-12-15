@@ -5,6 +5,7 @@ use compute::{COMPUTE_METAL,COMPUTE_VULKAN};
 use device::DEV_IMAGE;
 extern "C" {
     fn aether_device_asset(name:*u8)->*u8;
+    fn aether_device_provider_asset(backend:i32)->*u8;
     fn free(p:*void);
 }
 pub const VQA_PAULI:i32=1;
@@ -19,7 +20,7 @@ pub fn vq_assets(backend:i32,kind:i32)->Result<VQAssets,i32> {
         return Result::Err(DEV_IMAGE);
     }
     let metal:bool=backend==COMPUTE_METAL;
-    let provider:*u8=aether_device_asset(if metal {"metal.dylib"} else {"vulkan.so"});
+    let provider:*u8=aether_device_provider_asset(backend);
     let mut program:*u8=0 as *u8;let mut aux:*u8=0 as *u8;
     if kind==VQA_PARITY {
         program=aether_device_asset(if metal {"parity-metal.adk"} else {"parity-vulkan.adk"});

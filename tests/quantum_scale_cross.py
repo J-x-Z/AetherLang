@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run an x86-64 Linux VM or build a Windows x64 or Android arm64 Vulkan test kit."""
+"""Run an x86-64 Linux VM or build a Windows x64, Linux or Android arm64 Vulkan test kit."""
 
 import argparse
 import hashlib
@@ -24,6 +24,9 @@ def compile_suite(a, t, directory, backend):
     if a.android:
         triple = "aarch64-linux-android"
         cc = [a.cc, "-fPIE", "-pie", "-Wl,-z,max-page-size=16384", "-Wl,-z,common-page-size=16384"]
+    elif a.linux_arm64:
+        triple = "aarch64-unknown-linux-gnu"
+        cc = [a.cc, "--target=aarch64-linux-gnu", "-fPIE", "-pie"]
     elif a.windows:
         triple = "x86_64-pc-windows-gnu"
         cc = ["zig", "cc", "-target", "x86_64-windows-gnu"]
@@ -32,6 +35,18 @@ def compile_suite(a, t, directory, backend):
         cc = ["zig", "cc", "-target", "x86_64-linux-musl", "-static"]
     cc.extend(["-O2", "-s"])
     sources = dict(SOURCES)
+    if a.with_observe:
+        sources.update(
+            observe=FIX / "compute/observe.aeth",
+            vqobserve=ROOT / "tools/quantum/vqobserve.aeth",
+            vqsample=ROOT / "tools/quantum/vqsample.aeth",
+            shot_parity=ROOT / "examples/vqpu/shot_parity.ath",
+            json_roundtrip=FIX / "text_map/json_roundtrip.aeth",
+        )
+        if a.windows:
+            from windows_support import inspect_pe
+
+            sources["win_fd"] = FIX / "platform/windows_fd.aeth"
     if a.android:
         sources["dispatch"] = FIX / "device/dispatch.aeth"
     for unit, source in sources.items():
@@ -58,13 +73,20 @@ def compile_suite(a, t, directory, backend):
             objects.append(FIX / "compute/device_timing.c")
             if a.windows:
                 objects.append("-lpsapi")
-            if a.android:
-                objects.append("-ldl")
-        if unit == "dispatch":
-            objects.extend([ROOT / "runtime/compute/loader.c", "-ldl"])
+        if unit in ("dispatch", "observe", "vqobserve", "vqsample"):
+            objects.append(ROOT / "runtime/compute/loader.c")
+        if (a.android or a.linux_arm64) and unit in ("scale", "dispatch", "observe", "vqobserve", "vqsample"):
+            objects.append("-ldl")
         name = unit if a.linux else f"{unit}-{backend}"
         exe = directory / (name + ".exe" if a.windows else name)
         t.run([*cc, *objects, "-lm", "-o", exe])
+        if a.linux_arm64:
+            check_aarch64(exe)
+        if a.windows and a.with_observe:
+            # Catch POSIX declarations that leak in via transitive stdlib imports.
+            required = ["_wopen", "_read"] if unit in ("vqsample", "vqobserve", "win_fd") else []
+            pe = inspect_pe(exe, required)
+            assert not any("fcntl" in lib["symbols"] for lib in pe["imports"])
     if a.linux:
         t.run([*cc, FIX / "compute/grid_init.c", "-o", directory / "init"])
 
@@ -100,9 +122,16 @@ def linux(a):
         print(serial[-980:], flush=True)
 
 
+def check_aarch64(path):
+    with path.open("rb") as f:
+        header = f.read(20)
+    if header[:6] != b"\x7fELF\x02\x01" or header[16:20] != b"\x03\x00\xb7\x00":
+        raise RuntimeError(f"expected an AArch64 little-endian ELF64 shared object or PIE, got {path}")
+
+
 def portable(a):
     t = Tools(a)
-    label = "android-arm64" if a.android else "windows-x64"
+    label = "android-arm64" if a.android else "windows-x64" if a.windows else "linux-arm64"
     directory = Path(tempfile.mkdtemp(prefix=label + "-", dir=t.out))
     for backend in a.backends:
         compile_suite(a, t, directory, backend)
@@ -124,30 +153,50 @@ def portable(a):
             shutil.copyfile(probe, directory / probe.name)
         add_runner(directory)
     else:
+        provider = "vulkan.dll" if a.windows else "vulkan.so"
         t.run(
             [
                 *driver,
                 "--target",
-                "x86_64-windows-gnu",
+                "x86_64-windows-gnu" if a.windows else "aarch64-linux-gnu",
                 "--include",
                 a.include.resolve(),
                 "--library",
                 a.library.resolve(),
                 "--output",
-                directory / "vulkan.dll",
+                directory / provider,
             ]
         )
-        windows_runner(a, directory)
-    files = sorted(directory.iterdir())
+        if a.linux_arm64:
+            check_aarch64(directory / provider)
+        for script in ("quantum_scale.py", "device_support.py"):
+            shutil.copyfile(ROOT / "tests" / script, directory / script)
+        if a.windows:
+            windows_runner(a, directory)
+        if a.with_observe:
+            assets = directory / "runtime/device"
+            assets.mkdir(parents=True)
+            for file in [provider, image.name]:
+                shutil.copyfile(directory / file, assets / file)
+            for name in ("pauli", "sample", "parity"):
+                built = t.kernel(f"runtime/device/{name}.aeth", "vulkan")[0]
+                shutil.copyfile(built, assets / built.name)
+            for name, params in [("two_spin", ["0.1", "0.3"]), ("bell_service", []), ("noisy_clifford", [])]:
+                t.run([qc, "build", ROOT / f"examples/vqpu/{name}.aeth", directory / f"{name}.aqi", *params])
+            shutil.copyfile(ROOT / "examples/vqpu/two_spin.json", directory / "two_spin.json")
+            for script in ("quantum_observe.py", "portable_quantum.py"):
+                shutil.copyfile(ROOT / "tests" / script, directory / script)
+    files = sorted(p for p in directory.rglob("*") if p.is_file())
     (directory / "SHA256SUMS").write_text(
-        "".join(f"{hashlib.sha256(file.read_bytes()).hexdigest()}  {file.name}\n" for file in files)
+        "".join(
+            f"{hashlib.sha256(file.read_bytes()).hexdigest()}  {file.relative_to(directory).as_posix()}\n"
+            for file in files
+        )
     )
     print(label, "compiled and linked, execution pending", directory)
 
 
 def windows_runner(a, directory):
-    for script in ["quantum_scale.py", "device_support.py"]:
-        shutil.copyfile(ROOT / "tests" / script, directory / script)
     default = "llvm" if "llvm" in a.backends else "c"
     (directory / "run.cmd").write_bytes(
         (
@@ -163,18 +212,26 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--linux", type=Path, help="trusted x86-64 Linux bzImage with initramfs and serial")
     mode.add_argument("--windows", action="store_true")
+    mode.add_argument("--linux-arm64", action="store_true", help="build a standalone GNU/Linux AArch64 kit")
     mode.add_argument("--android", action="store_true", help="build a standalone arm64 Android kit")
     parser.add_argument("--compiler", type=Path, required=True)
     parser.add_argument("--work-dir", type=Path, required=True)
     parser.add_argument("--backends", nargs="+", choices=["c", "llvm"], default=["llvm"])
-    parser.add_argument("--cc", help="MinGW or NDK aarch64-linux-android<API>-clang driver")
+    parser.add_argument("--cc", help="Clang-compatible cross linker driver or NDK compiler")
     parser.add_argument("--include", type=Path, help="Vulkan headers")
-    parser.add_argument("--library", type=Path, help="Windows Vulkan import library")
+    parser.add_argument("--library", type=Path, help="target Vulkan loader or Windows import library")
     parser.add_argument("--devicec", type=Path)
+    parser.add_argument(
+        "--with-observe", action="store_true", help="include stream, observation and sampling tests"
+    )
     parser.set_defaults(device=None)
     args = parser.parse_args()
-    if args.windows and not (args.cc and args.include and args.library):
-        parser.error("Windows requires --cc, --include and --library")
+    if args.with_observe and not (args.windows or args.linux_arm64):
+        parser.error("--with-observe requires --windows or --linux-arm64")
+    if args.with_observe and args.windows:
+        sys.path.insert(0, str(ROOT / "scripts"))
+    if (args.windows or args.linux_arm64) and not (args.cc and args.include and args.library):
+        parser.error("Windows and Linux arm64 require --cc, --include and --library")
     if args.android and not args.cc:
         parser.error("Android requires --cc with an arm64 NDK compiler")
     if args.linux:
