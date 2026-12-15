@@ -190,7 +190,7 @@ impl Lexer {
                 self.make_token(TokenKind::Newline)
             }
             Some(c) if c.is_alphabetic() || c == '_' || c == '@' => self.identifier_or_keyword(),
-            Some(c) if c.is_digit(10) => self.number(),
+            Some(c) if c.is_ascii_digit() => self.number(),
             Some('"') => self.string(),
             Some('+') => { self.advance(); self.update_or_operator(CompoundOp::Add, TokenKind::Plus) }
             Some('-') => {
@@ -303,33 +303,23 @@ impl Lexer {
     }
 
     fn number(&mut self) -> Token {
+        use crate::frontend::number::{scan, Number};
         let start = self.pos;
-        let mut text = String::new();
-        let mut is_float = false;
-
-        while let Some(c) = self.peek() {
-            if c.is_digit(10) {
-                text.push(c);
-                self.advance();
-            } else if c == '.' && !is_float {
-                is_float = true;
-                text.push(c);
-                self.advance();
-            } else {
-                break;
-            }
-        }
-
-        let kind = if is_float {
-            match text.parse::<f64>() { Ok(value) if value.is_finite() => TokenKind::Float(value), _ => TokenKind::Invalid("invalid floating-point literal".into()) }
-        } else {
-            match text.parse::<i64>() { Ok(value) => TokenKind::Integer(value), _ => TokenKind::Invalid("integer literal is out of range".into()) }
+        let col = self.col;
+        let (size, number) = scan(&self.input[start..], false);
+        self.pos += size;
+        self.col += size;
+        let kind = match number {
+            Ok(Number::Integer(n)) => match i64::try_from(n) {
+                Ok(n) => TokenKind::Integer(n),
+                Err(_) => TokenKind::Invalid("integer literal is out of range".into()),
+            },
+            Ok(Number::Float(x)) => TokenKind::Float(x),
+            Err(message) => TokenKind::Invalid(message.into()),
         };
-
-        let span = Span::new(start, self.pos, self.line, self.col - (self.pos - start));
+        let span = Span::new(start, self.pos, self.line, col);
         Token { kind, span }
     }
-
     fn string(&mut self) -> Token {
         let start = self.pos;
         let line = self.line;

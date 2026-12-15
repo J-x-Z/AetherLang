@@ -21,12 +21,12 @@ use dynamic::*;
 // retain separate types and are validated by the independent borrow pass.
 extern "C" { fn strtod(text:*u8,end:**u8)->f64; }
 struct BootTypeTrail { ty:*BootType, parent:*BootTypeTrail }
-fn boot_integer(ty:*BootType)->bool {
+pub fn boot_integer(ty:*BootType)->bool {
  return ty!=(0 as *BootType) && ty.kind>=BY_I8 && ty.kind<=BY_U64;
 }
 fn boot_float(ty:*BootType)->bool { return ty!=(0 as *BootType) && (ty.kind==BY_F32 || ty.kind==BY_F64); }
-fn boot_numeric(ty:*BootType)->bool { return boot_integer(ty) || boot_float(ty); }
-fn boot_signed(ty:*BootType)->bool {
+pub fn boot_numeric(ty:*BootType)->bool { return boot_integer(ty) || boot_float(ty); }
+pub fn boot_signed(ty:*BootType)->bool {
  return ty.kind==BY_I8 || ty.kind==BY_I16 || ty.kind==BY_I32 || ty.kind==BY_I64;
 }
 fn boot_find_binding(ctx:*BootContext,name:*u8,token:*BootToken)->*BootNode {

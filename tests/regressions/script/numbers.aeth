@@ -1,0 +1,8 @@
+static mut SEEN:i64=0;
+pub fn next_value()->i32 {SEEN+=1; -144}
+pub fn calls()->i64 {SEEN}
+pub fn huge()->u64 {18446744073709551615}
+pub fn narrow()->u32 {4294967295}
+pub fn tiny()->i8 {-128}
+pub fn small()->u16 {65535}
+pub fn ratio()->f32 {3.25}

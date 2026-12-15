@@ -1,0 +1,23 @@
+from numbers import next_value, calls, huge, narrow, tiny, small, ratio
+
+def main():
+    print(huge())
+    print(narrow())
+    print(tiny())
+    print(small())
+    print(ratio())
+    print(next_value())
+    print(calls() == 1)
+    print(False)
+    t = int(float(next_value()) / 10.0)
+    if t != -14 or calls() != 2:
+        return 1
+    if int(3.75) != 3 or float(11) / 4.0 != 2.75:
+        return 2
+    if int(huge()) != -1 or float(narrow()) != 4294967295.0:
+        return 3
+    if 1_2.5e-0_1 != 1.25 or 5E+2 != 500.0 or 0xAB_CD != 43_981:
+        return 4
+    print(int(1.0e40))
+    print(int(-1.0e40))
+    return 0

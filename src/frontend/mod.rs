@@ -2,6 +2,7 @@
 
 pub mod token;
 pub(crate) mod escape;
+pub(crate) mod number;
 pub mod lexer;
 pub mod ast;
 pub mod parser;

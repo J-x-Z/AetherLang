@@ -3,7 +3,7 @@
 use model::*;
 use runtime::*;
 use type_model::*;
-use semantic::boot_check_expr;
+use semantic::{boot_check_expr,boot_integer,boot_numeric,boot_signed};
 use script_model::*;
 use dynamic::boot_dynamic_check;
 use methods::boot_methods_check;
@@ -91,11 +91,30 @@ fn bs_prepare_expr(state:*BootScriptState,node:*BootNode)->bool{
    let mut extent:u64=0;if !boot_integer_value(ctx,value.next.token,18446744073709551615,&mut extent as *u64){return false;}
    value.next=0 as *BootNode;node.kind=BN_REPEAT;node.left=value;node.params=0 as *BootNode;node.value=extent as i64;return true;
   }
-  if node.lookup==0 as *BootModule&&declared==0 as *BootNode&&bs_local(state,node.name)==0 as *BootScriptLocal&&strcmp(node.name,"print")==0{
+  let builtin:bool=node.lookup==0 as *BootModule&&declared==0 as *BootNode&&bs_local(state,node.name)==0 as *BootScriptLocal;
+  if builtin&&(strcmp(node.name,"int")==0||strcmp(node.name,"float")==0){
+   if node.params==0 as *BootNode||node.params.next!=0 as *BootNode{boot_error(ctx,node.token,"Script conversion requires one value");return false;}
+   let actual:*BootType=boot_check_expr(ctx,node.params,0 as *BootType);if ctx.failed{return false;}
+   if !boot_numeric(actual){boot_error(ctx,node.token,"Script conversion requires a numeric value");return false;}
+   let target:i32=if strcmp(node.name,"int")==0{BY_I64}else{BY_F64};
+   node.kind=BN_CAST;node.ty=boot_type(ctx,target);node.left=node.params;node.params=0 as *BootNode;
+   return !ctx.failed;
+  }
+  if builtin&&strcmp(node.name,"print")==0{
    if node.params==0 as *BootNode||node.params.next!=0 as *BootNode{boot_error(ctx,node.token,"Script print takes one argument");return false;}
    let actual:*BootType=boot_check_expr(ctx,node.params,0 as *BootType);if ctx.failed{return false;}
    let mut format:*u8=0 as *u8;
-   if actual.kind==BY_I64{format="%lld\n";}else if actual.kind==BY_F64||actual.kind==BY_F32{format="%g\n";}else if actual.kind==BY_BOOL{format="%d\n";}else if actual.kind==BY_PTR&&actual.inner.kind==BY_U8{format="%s\n";}
+   let mut promote:i32=BY_VOID;
+   if boot_integer(actual){
+    if boot_signed(actual){format="%lld\n";promote=BY_I64;}
+    else{format="%llu\n";promote=BY_U64;}
+   }else if actual.kind==BY_F64||actual.kind==BY_F32{format="%g\n";promote=BY_F64;}
+   else if actual.kind==BY_BOOL{format="%d\n";promote=BY_I32;}
+   else if actual.kind==BY_PTR&&actual.inner.kind==BY_U8{format="%s\n";}
+   if promote!=BY_VOID&&promote!=actual.kind{
+    let cast:*BootNode=boot_node(ctx,BN_CAST,node.token);if ctx.failed{return false;}
+    cast.ty=boot_type(ctx,promote);cast.left=node.params;node.params=cast;
+   }
    if format==0 as *u8{boot_error(ctx,node.token,"Script print supports int, float, bool or str");return false;}
    let text:*BootNode=bs_literal(ctx,BN_STRING,format,node.token);if ctx.failed{return false;}text.next=node.params;node.params=text;node.name="printf";node.lookup=bs_foreign_printf(ctx,node.token);return !ctx.failed;
   }

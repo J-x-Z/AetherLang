@@ -1,0 +1,11 @@
+def int(x: float) -> int:
+    return 41
+
+def float(x: int) -> float:
+    return 3.5
+
+def main():
+    if int(12.0) != 41 or float(7) != 3.5:
+        return 1
+    print("named functions win")
+    return 0

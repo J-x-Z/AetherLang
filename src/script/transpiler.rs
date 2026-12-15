@@ -396,7 +396,7 @@ impl Transpiler {
             Expr::Binary { op: BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::And | BinOp::Or, .. } => "bool".into(),
             Expr::Binary { left, .. } => self.infer_type(left)?,
             Expr::Call { func, args, .. } => {
-                if let Some((ty,_))=self.reference_builtin(func,args)? {return Ok(ty);}
+                if let Some((ty,_))=self.unary_builtin(func,args)? {return Ok(ty);}
                 if let Expr::FieldAccess{target,field,..}=func.as_ref() {
                     if let Some((params,ret))=self.imported_method(target,field)? {
                         if params.len()!=args.len(){return Err("dynamic method argument count mismatch".into());}
@@ -446,7 +446,9 @@ impl Transpiler {
                 format!("({} {} {})", self.expression(left)?, operator, self.expression(right)?)
             }
             Expr::Call { func, args, .. } => {
-                if let Some((_,code))=self.reference_builtin(func,args)? {return Ok(code);}
+                if let Some((_, builtin)) = self.unary_builtin(func, args)? {
+                    return Ok(builtin.render(self.expression(&args[0])?));
+                }
                 if let Expr::FieldAccess{target,field,..}=func.as_ref() {
                     if let Some((params,_))=self.imported_method(target,field)? {
                         if params.len()!=args.len(){return Err("dynamic method argument count mismatch".into());}
@@ -468,8 +470,9 @@ impl Transpiler {
                     match ty.as_str() {
                         "*u8" => format!("puts({})", values[0]),
                         "f32" | "f64" => format!("printf(\"%g\\n\", ({}) as f64)", values[0]),
-                        "bool" => return Err("Script print currently accepts strings, integers, and floats".into()),
-                        "i8"|"u8"|"i16"|"u16"|"i32"|"u32"|"i64"|"u64"|"isize"|"usize" => format!("printf(\"%lld\\n\", ({}) as i64)", values[0]),
+                        "bool" => format!("printf(\"%d\\n\", ({}) as i32)", values[0]),
+                        "u8"|"u16"|"u32"|"u64"|"usize" => format!("printf(\"%llu\\n\", ({}) as u64)", values[0]),
+                        "i8"|"i16"|"i32"|"i64"|"isize" => format!("printf(\"%lld\\n\", ({}) as i64)", values[0]),
                         _ => return Err("Script print requires a scalar value".into()),
                     }
                 } else {
@@ -508,6 +511,16 @@ mod tests {
     fn lower(source: &str) -> Result<String> {
         let module = Parser::new(source).parse()?;
         Transpiler::new().transpile(&module)
+    }
+
+    #[test]
+    fn nested_reference_inference_does_not_render_the_operand() {
+        // Exercise lowering independently of the Core parser's depth guard.
+        let depth = 12;
+        let inner = format!("{}x{}", "deref(ref(".repeat(depth), "))".repeat(depth));
+        let core = lower(&format!("def main():\n    x = 21\n    y = {inner}\n    return y - 21\n")).unwrap();
+        assert_eq!(core.matches("(*").count(), depth);
+        assert_eq!(core.matches("(&").count(), depth);
     }
 
     #[test]

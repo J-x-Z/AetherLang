@@ -9,7 +9,9 @@ pub(super) struct ImportedApi {
     pub functions: HashMap<String, (Vec<ScriptType>, ScriptType)>,
     pub async_functions: HashSet<String>,
     pub values: HashMap<String, ScriptType>,
-    pub fields: HashMap<(String, String), ScriptType>,
+    // Core records may contain storage types that Script never names.
+    // Keep the conversion error local to the field that requires that import.
+    pub fields: HashMap<(String, String), Result<ScriptType>>,
     pub methods: HashMap<(String, String), (Vec<ScriptType>, ScriptType)>,
 }
 struct Reader<'a> {
@@ -159,7 +161,7 @@ impl ImportedApi {
                             for field in &s.fields {
                                 result.fields.insert(
                                     (name.clone(), field.name.name.clone()),
-                                    reader.ty(&field.ty, 0)?,
+                                    reader.ty(&field.ty, 0),
                                 );
                             }
                         }
@@ -321,22 +323,26 @@ impl Transpiler {
         let ty = self.imported
             .fields
             .get(&(name.clone(), field.into()))
-            .ok_or_else(|| format!("unknown imported record field '{field}'"))?;
+            .ok_or_else(|| format!("unknown imported record field '{field}'"))?
+            .as_ref()
+            .map_err(|message| format!("field '{field}' requires its Core type to be imported: {message}"))?;
         let Some(params) = self.imported.parameters.get(&name) else {return Ok(ty.clone());};
         if params.len() != args.len() {return Err(format!("missing type arguments for '{name}'"));}
         ty.bind_types(&params.iter().cloned().zip(args).collect())
     }
-    pub(super) fn reference_builtin(
+    // Inference must never render the operand. Calling expression() here
+    // used to re-walk nested deref(ref(...)) trees exponentially.
+    pub(super) fn unary_builtin(
         &self,
         func: &Expr,
         args: &[Expr],
-    ) -> Result<Option<(ScriptType, String)>> {
+    ) -> Result<Option<(ScriptType, UnaryBuiltin)>> {
         let Expr::Identifier { name, .. } = func else {
             return Ok(None);
         };
-        if self.functions.contains_key(name)
-            || self.locals.contains_key(name)
-            || !matches!(name.as_str(), "ref" | "ref_mut" | "deref")
+        if self.functions.contains_key(name) || self.locals.contains_key(name)
+            || self.imported.values.contains_key(name)
+            || !matches!(name.as_str(), "ref" | "ref_mut" | "deref" | "float" | "int")
         {
             return Ok(None);
         }
@@ -344,21 +350,41 @@ impl Transpiler {
             return Err(format!("{name} requires one value"));
         };
         let ty = self.infer_type(value)?;
-        let value = self.expression(value)?;
+        if name == "int" || name == "float" {
+            if !matches!(ty.as_str(), "i8" | "i16" | "i32" | "i64" | "isize" |
+                        "u8" | "u16" | "u32" | "u64" | "usize" | "f32" | "f64") {
+                return Err(format!("{name} requires a numeric value"));
+            }
+            let target = if name == "int" { "i64" } else { "f64" };
+            return Ok(Some((target.into(), UnaryBuiltin::Cast(target))));
+        }
         if name == "deref" {
             let ScriptType::Reference { inner, .. } = ty else {
                 return Err("deref requires a safe reference".into());
             };
-            Ok(Some((*inner, format!("(*({value}))"))))
+            Ok(Some((*inner, UnaryBuiltin::Deref)))
         } else {
             let mutable = name == "ref_mut";
             Ok(Some((
-                ScriptType::Reference {
-                    inner: Box::new(ty),
-                    mutable,
-                },
-                format!("(&{}({value}))", if mutable { "mut " } else { "" }),
+                ScriptType::Reference { inner: Box::new(ty), mutable },
+                UnaryBuiltin::Borrow(mutable),
             )))
+        }
+    }
+}
+
+pub(super) enum UnaryBuiltin {
+    Borrow(bool),
+    Deref,
+    Cast(&'static str),
+}
+
+impl UnaryBuiltin {
+    pub(super) fn render(self, value: String) -> String {
+        match self {
+            Self::Borrow(mutable) => format!("(&{}{value})", if mutable { "mut " } else { "" }),
+            Self::Deref => format!("(*{value})"),
+            Self::Cast(target) => format!("({value} as {target})"),
         }
     }
 }

@@ -145,93 +145,16 @@ impl Lexer {
         self.make_token(kind)
     }
     
-    /// Read a number literal (integer or float)
     fn read_number(&mut self) -> Token {
-        // Check for hex literal
-        if self.peek() == Some('0') && matches!(self.peek_next(), Some('x') | Some('X')) {
-            self.advance(); // 0
-            self.advance(); // x
-            
-            while let Some(c) = self.peek() {
-                if c.is_ascii_hexdigit() || c == '_' {
-                    self.advance();
-                } else {
-                    break;
-                }
-            }
-            
-            let text: String = self.source[self.start..self.pos]
-                .iter()
-                .filter(|&&c| c != '_')
-                .collect();
-            
-            return self.make_token(match u64::from_str_radix(&text[2..], 16) {
-                Ok(value) => TokenKind::IntLit(value as i128),
-                Err(_) => TokenKind::Invalid("invalid or out-of-range hexadecimal integer".into()),
-            });
-        }
-        
-        // Regular decimal number
-        let mut is_float = false;
-        
-        while let Some(c) = self.peek() {
-            if c.is_ascii_digit() || c == '_' {
-                self.advance();
-            } else {
-                break;
-            }
-        }
-        
-        // Check for decimal point
-        if !self.after_dot && self.peek() == Some('.') && self.peek_next().map_or(false, |c| c.is_ascii_digit()) {
-            is_float = true;
-            self.advance(); // consume '.'
-            
-            while let Some(c) = self.peek() {
-                if c.is_ascii_digit() || c == '_' {
-                    self.advance();
-                } else {
-                    break;
-                }
-            }
-        }
-        
-        // Check for exponent
-        if !self.after_dot && matches!(self.peek(), Some('e') | Some('E')) {
-            is_float = true;
-            self.advance();
-            
-            if matches!(self.peek(), Some('+') | Some('-')) {
-                self.advance();
-            }
-            
-            while let Some(c) = self.peek() {
-                if c.is_ascii_digit() {
-                    self.advance();
-                } else {
-                    break;
-                }
-            }
-        }
-        
-        let text: String = self.source[self.start..self.pos]
-            .iter()
-            .filter(|&&c| c != '_')
-            .collect();
-        
-        if is_float {
-            self.make_token(match text.parse::<f64>() {
-                Ok(value) if value.is_finite() => TokenKind::FloatLit(value),
-                _ => TokenKind::Invalid("invalid or out-of-range floating-point literal".into()),
-            })
-        } else {
-            self.make_token(match text.parse::<u64>() {
-                Ok(value) => TokenKind::IntLit(value as i128),
-                Err(_) => TokenKind::Invalid("invalid or out-of-range integer literal".into()),
-            })
-        }
+        use crate::frontend::number::{scan, Number};
+        let (size, number) = scan(&self.source[self.pos..], self.after_dot);
+        self.pos += size;
+        self.make_token(match number {
+            Ok(Number::Integer(n)) => TokenKind::IntLit(n as i128),
+            Ok(Number::Float(x)) => TokenKind::FloatLit(x),
+            Err(message) => TokenKind::Invalid(message.into()),
+        })
     }
-    
     /// Keep one bad literal from turning its closing quote into a new string.
     fn recover_literal(&mut self, quote: char) {
         while let Some(c) = self.peek() {
