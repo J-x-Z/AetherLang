@@ -71,6 +71,11 @@ if args.reference_compiler:
 for i, (code, message) in enumerate([
     ('@repr(bad) struct R{x:u8}', 'unknown record representation'),
     ('@repr(C) fn f(){}', 'repr requires a struct or union'),
+    ('#[repr(bad)] struct R{x:u8}', 'unknown record representation'),
+    ('#[repr(C)] fn f(){}', 'repr requires a struct or union'),
+    ('#[repr(C)] @repr(packed) struct R{x:u8}', 'duplicate record representation'),
+    ('@repr(C) #[repr(C)] union U{x:u8}', 'duplicate record representation'),
+    ('#[repr(C) struct R{x:u8}', "expected ']'"),
     ('union U{}', 'union requires at least one field'),
     ('union U{a:u8,b:u16}fn f(){let u:U=U{};}', 'exactly one field'),
     ('union U{a:u8,b:u16}fn f(){let u:U=U{a:3,b:4};}', 'exactly one field'),
@@ -81,4 +86,6 @@ for i, (code, message) in enumerate([
     source = work/f'invalid-{i}.aeth'
     source.write_text(code+'\n')
     run([tool, 'check', source], 1, message)
+    if args.reference_compiler and 'repr(' in code:
+        run([args.reference_compiler.resolve(), 'check', source], 1)
 print(f'{len(records)} layout checks passed on {platform.system()} {platform.machine()}')

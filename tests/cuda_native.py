@@ -18,7 +18,8 @@ args = parser.parse_args()
 work = args.work_dir.resolve()
 work.mkdir(parents=True, exist_ok=True)
 compiler = args.compiler.resolve()
-source = Path(__file__).resolve().parent / 'regressions/cuda/gpu_matrix.aeth'
+root = Path(__file__).resolve().parents[1]
+source = root / 'tests/regressions/cuda/gpu_matrix.aeth'
 env = {**os.environ, 'TMPDIR': str(work)}
 link = ['--link-library', 'cublas', '--link-library', 'cudart']
 if args.cuda_lib_dir:
@@ -86,7 +87,7 @@ def run(backend, level, phase, command):
 for backend in args.backends:
     for level in [0, 2]:
         binary = work / f'cuda-gemm-{backend}-O{level}'
-        status = run(backend, level, 'build', [compiler, 'build', source, '--backend', backend,
+        status = run(backend, level, 'build', [compiler, 'build', source, '--sysroot', root, '--backend', backend,
                                              f'-O{level}', *link, '-o', binary])
         if status == 'passed':
             run(backend, level, 'run', [binary])

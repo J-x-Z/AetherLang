@@ -4,6 +4,9 @@
 @repr(packed) struct Wire { tag:u8, point:Coordinates, tail:u8 }
 @repr(C) union Address { address:*i32, bits:u64 }
 @repr(packed) struct Slot { tag:u8, payload:Address }
+#[repr(C)] pub struct PublicPoint { index:i32, value:f64 }
+#[repr(packed)] struct Packet { tag:u8, point:PublicPoint, tail:u8 }
+#[repr(C)] union Payload { bytes:[u8;16], point:PublicPoint }
 static mut DATA:[i32;3]=[4,17,29];
 #[no_mangle] static POINTERS:[Slot;2]=[Slot{tag:6,payload:Address{address:&mut DATA[1] as *i32}},Slot{tag:7,payload:Address{address:&mut DATA[2] as *i32}}];
 extern "C"{fn apply(v:Wire)->Wire;fn flip(v:Scalar)->Scalar;fn inspect()->i32;}
@@ -18,6 +21,8 @@ fn main()->i32 {
     let value:Wire=apply(Wire{tag:3,point:Coordinates{index:40,value:3.5},tail:7});
     if value.tag!=(3 as u8) || value.point.index!=42 || value.point.value!=4.0 || value.tail!=(9 as u8){return 1;}
     if size_of(Wire)!=(18 as usize) || offset_of(Wire,point)!=(1 as usize){return 2;}
+    if size_of(Packet)!=size_of(Wire) || offset_of(Packet,point)!=(1 as usize){return 7;}
+    if size_of(Payload)!=size_of(PublicPoint) || offset_of(PublicPoint,value)!=(8 as usize){return 8;}
     let image:Image=make(211);
     unsafe {
         if flip(Scalar{a:1.5}).b!=(2.5 as f32){return 3;}

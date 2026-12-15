@@ -18,5 +18,5 @@ run('fault-shim-build',[os.environ.get('CC','clang'),'-c',source/'faults.c','-o'
 for backend in a.backends:
  for level in ['0','2']:
   binary=work/f'ownership-{backend}-O{level}'
-  run(f'build-{backend}-O{level}',[a.compiler.resolve(),'build',source/'ownership.aeth','--backend',backend,f'-O{level}','--link-object',work/'faults.o','-o',binary])
+  run(f'build-{backend}-O{level}',[a.compiler.resolve(),'build',source/'ownership.aeth','--sysroot',root,'--backend',backend,f'-O{level}','--link-object',work/'faults.o','-o',binary])
   run(f'ownership-{backend}-O{level}',[binary])

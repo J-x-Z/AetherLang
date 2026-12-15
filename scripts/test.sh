@@ -106,7 +106,7 @@ if clang --version >/dev/null 2>&1; then
     native_compiler="$CARGO_TARGET_DIR/bootstrap-core/aethc-native"
     CC=clang python3 scripts/build_selfhost.py --seed "$CARGO_TARGET_DIR/bootstrap-core/stage4" \
         --work-dir "$CARGO_TARGET_DIR/regular-bootstrap" --output "$native_compiler"
-    for suite in arena spatial script_imports; do
+    for suite in arena spatial script_imports cuda_bindings; do
         python3 "tests/$suite.py" --compiler "$native_compiler" --work-dir "$CARGO_TARGET_DIR/native-$suite"
     done
     python3 tests/array_indices.py --compiler "$native_compiler" --work-dir "$CARGO_TARGET_DIR/native-array-indices"

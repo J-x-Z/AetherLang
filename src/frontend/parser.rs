@@ -250,6 +250,7 @@ impl Parser {
         while self.check(&TokenKind::Hash) || self.check(&TokenKind::At) {
             attributes.push(if self.check(&TokenKind::Hash) { self.parse_attribute()? } else { self.parse_annotation()? });
         }
+        let repr = self.record_repr(&attributes)?;
         
         // Async remains an ordinary function until the state-machine lowering.
         let pub_async = self.check(&TokenKind::Pub) && self.peek().is_some_and(|t| matches!(&t.kind,TokenKind::Ident(n) if n=="async"));
@@ -311,7 +312,7 @@ impl Parser {
                             Ok(Item::Use(item))
                         },
                         TokenKind::Static => Ok(Item::Static(self.parse_static_item(attributes)?)),
-                        TokenKind::Union => Ok(Item::Union(self.parse_union_with_attrs(attributes)?)),
+                        TokenKind::Union => Ok(Item::Union(self.parse_union_def(repr)?)),
                         _ => Err(Error::UnexpectedToken {
                             expected: "fn, struct, enum, impl, interface or type after pub".to_string(),
                             got: format!("{:?}", next.kind),
@@ -339,7 +340,7 @@ impl Parser {
             // Phase 8: System features
             TokenKind::Extern => Ok(Item::Extern(self.parse_extern_block()?)),
             TokenKind::Static => Ok(Item::Static(self.parse_static_item(attributes)?)),
-            TokenKind::Union => Ok(Item::Union(self.parse_union_with_attrs(attributes)?)),
+            TokenKind::Union => Ok(Item::Union(self.parse_union_def(repr)?)),
             // P1 Phase B: Trait and Type alias
             TokenKind::Trait => Ok(Item::Trait(self.parse_trait_def()?)),
             TokenKind::Type => Ok(Item::TypeAlias(self.parse_type_alias()?)),
@@ -364,19 +365,27 @@ impl Parser {
         } else { self.parse_ident() }
     }
 
-    fn parse_union_with_attrs(&mut self, attributes: Vec<Annotation>) -> Result<UnionDef> {
-        let mut definition = self.parse_union_def()?;
-        for annotation in attributes {
-            if annotation.name.name == "repr" {
-                let repr = match annotation.args.as_slice() {
-                    [Expr::Ident(name)] if name.name == "C" => Repr::C,
-                    [Expr::Ident(name)] if name.name == "packed" => Repr::Packed,
-                    _ => return Err(Error::Expected("union repr(C) or repr(packed)".into(), annotation.span)),
-                };
-                definition.repr = Some(repr);
-            }
+    // Reject ambiguous ABI declarations before an item can discard annotations.
+    fn record_repr(&self, attributes: &[Annotation]) -> Result<Option<Repr>> {
+        let mut representations = attributes.iter().filter(|a| a.name.name == "repr");
+        let Some(first) = representations.next() else { return Ok(None) };
+        if let Some(other) = representations.next() {
+            return Err(Error::Expected("duplicate record representation".into(), other.span));
         }
-        Ok(definition)
+        let kind = if self.check(&TokenKind::Pub) {
+            self.peek().map(|t| &t.kind)
+        } else {
+            Some(self.current_kind())
+        };
+        if !matches!(kind, Some(TokenKind::Struct | TokenKind::Union)) {
+            return Err(Error::Expected("repr requires a struct or union".into(), first.span));
+        }
+        match first.args.as_slice() {
+            [Expr::Ident(name)] if name.name == "C" => Ok(Some(Repr::C)),
+            [Expr::Ident(name)] if name.name == "packed" => Ok(Some(Repr::Packed)),
+            [Expr::Ident(name)] if name.name == "transparent" && matches!(kind, Some(TokenKind::Struct)) => Ok(Some(Repr::Transparent)),
+            _ => Err(Error::Expected("unknown record representation".into(), first.span)),
+        }
     }
 
     /// Parse an attribute: #[name] or #[name(args)]
@@ -1697,16 +1706,8 @@ impl Parser {
 
     // ==================== Struct, Enum, Impl, Interface, Const ====================
 
-    fn parse_struct(&mut self) -> Result<StructDef> {
-        self.parse_struct_with_attrs(Vec::new())
-    }
-    
-    fn parse_struct_with_attrs(&mut self, mut annotations: Vec<Annotation>) -> Result<StructDef> {
+    fn parse_struct_with_attrs(&mut self, annotations: Vec<Annotation>) -> Result<StructDef> {
         let start = self.current().span;
-        // Also collect @-style annotations for backward compatibility
-        while self.consume(&TokenKind::At) {
-            annotations.push(self.parse_annotation()?);
-        }
 
         let is_pub = self.consume(&TokenKind::Pub);
         self.expect(TokenKind::Struct)?;
@@ -2234,7 +2235,7 @@ impl Parser {
     }
 
     /// Parse union definition: union Name { fields... }
-    fn parse_union_def(&mut self) -> Result<UnionDef> {
+    fn parse_union_def(&mut self, repr: Option<Repr>) -> Result<UnionDef> {
         let start = self.current().span;
         let is_pub = self.consume(&TokenKind::Pub);
         self.expect(TokenKind::Union)?;
@@ -2264,7 +2265,7 @@ impl Parser {
             fields,
             span: start.merge(&self.tokens[self.pos.saturating_sub(1)].span),
             is_pub,
-            repr: None, // TODO: Parse #[repr(...)] attribute
+            repr,
         })
     }
 
@@ -2515,6 +2516,23 @@ mod tests {
         assert!(!private.is_pub);
         assert_eq!(public.name.name, "Number");
         assert!(matches!(&public.ty, Type::Named(name, _) if name == "i32"));
+    }
+
+    #[test]
+    fn record_attributes_require_one_representation_on_a_record() {
+        for name in ["C", "packed"] {
+            assert!(parse(&format!("#[repr({name})] pub struct S {{ x:u8 }}")).is_ok());
+            assert!(parse(&format!("@repr({name}) pub union U {{ x:u8 }}")).is_ok());
+        }
+        for invalid in [
+            "#[repr(C)] @repr(packed) struct S { x:u8 }",
+            "@repr(C) #[repr(C)] pub union U { x:u8 }",
+            "#[repr(other)] struct S { x:u8 }",
+            "#[repr(C,packed)] struct S { x:u8 }",
+            "@repr(C) pub fn f() {}",
+        ] {
+            assert!(parse(invalid).is_err(), "{invalid}");
+        }
     }
 
     #[test]
