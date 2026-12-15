@@ -144,7 +144,6 @@ impl Specializer {
                     }
                     None
                 }
-                Item::Union(d) => Some(&d.name),
                 Item::Const(d) => { this.constant_defs.insert(d.name.name.clone(), d.clone()); Some(&d.name) },
                 Item::Static(d) => Some(&d.name),
                 _ => None,

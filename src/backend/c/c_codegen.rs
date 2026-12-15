@@ -669,7 +669,6 @@ impl CCodeGen {
             Value::Constant(Constant::String(_)) => Some(IRType::Ptr(Box::new(IRType::U8))),
             Value::Constant(Constant::Null) => Some(IRType::Ptr(Box::new(IRType::Void))),
             Value::Unit => Some(IRType::Unit),
-            _ => None,
         }
     }
 

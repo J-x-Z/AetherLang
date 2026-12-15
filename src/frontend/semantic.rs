@@ -43,7 +43,7 @@ mod memory;
 mod simd;
 pub use places::{ResolvedPlace, PlaceOrigin};
 pub use methods::{ResolvedMethodSignature, ResolvedMethodCall, ReceiverAdjustment};
-pub use constants::{ScalarConstant, SemanticFacts, TypedConstant, TypedInitializer, InitializerValue};
+pub use constants::{ScalarConstant, SemanticFacts, TypedInitializer, InitializerValue};
 
 // ==================== Symbol Table ====================
 
@@ -1284,7 +1284,7 @@ impl SemanticAnalyzer {
                 Ok(if types.contains(&ResolvedType::NEVER) { ResolvedType::NEVER } else if types.is_empty() { ResolvedType::UNIT } else { ResolvedType::Tuple(types) })
             }
 
-            Expr::Ref { mutable, expr, span } => {
+            Expr::Ref { mutable, expr, .. } => {
                 let inner_ty = self.check_place_type(expr)?;
                 if inner_ty==ResolvedType::NEVER {return Ok(inner_ty);}
                 

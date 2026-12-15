@@ -15,7 +15,6 @@ c-only = []  # C backend fallback for environments without LLVM
 
 [dependencies]
 # Error handling
-anyhow = "1.0"
 thiserror = "1.0"
 
 # Select one LLVM C API. LLVM 21 is the default for existing builds.

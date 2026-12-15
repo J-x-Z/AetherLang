@@ -6,7 +6,6 @@ version = 4
 name = "aether-lang"
 version = "0.3.0"
 dependencies = [
- "anyhow",
  "clap",
  "env_logger",
  "llvm-sys 211.1.1",
