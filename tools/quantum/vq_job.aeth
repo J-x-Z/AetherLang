@@ -5,6 +5,7 @@ use vec::{Vec,vec_free};
 use binary_io::read_path_bytes;
 use bytes::Bytes;
 use json::*;
+use json_io::json_read_file;
 use quantum::*;
 use quantum_pauli::*;
 use quantum_transform::*;
@@ -43,12 +44,17 @@ fn vq_image(path:*u8,issue:*VQIssue)->Result<*QImage,i32> {
     loaded
 }
 fn vq_document(path:*u8,issue:*VQIssue)->Result<*JsonDoc,i32> {
-    issue.domain=VQI_IO;issue.area="task file";issue.at=0;
-    let mut raw:Vec<u8>=read_path_bytes(path,JSON_MAX_BYTES)?;
-    issue.domain=VQI_JOB;issue.area="JSON byte";
-    let loaded:Result<*JsonDoc,i32>=json_parse_at(raw.data,raw.len,&mut issue.at as *u64);
-    vec_free(&mut raw as *Vec<u8>);
-    loaded
+    let input:JsonInput=json_read_file(path);
+    if input.code==JSON_IO {
+        issue.domain=VQI_IO;issue.area="task file";issue.at=0;
+        return Result::Err(input.io_code);
+    }
+    if input.code!=0 {
+        issue.domain=VQI_JOB;issue.area="JSON byte";issue.at=input.offset;
+        return Result::Err(input.code);
+    }
+    issue.domain=VQI_JOB;
+    Result::Ok(input.doc)
 }
 fn vq_terms(job:*VQJob,node:*JsonValue,q:u32,issue:*VQIssue)->Result<(),i32> {
     issue.area="terms";issue.at=0;

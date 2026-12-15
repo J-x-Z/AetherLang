@@ -76,6 +76,9 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
     shutil.copy2(root/'install.sh', stage/'install.sh')
     shutil.copy2(root/'tools/mcp/aether-mcp', stage/'aether-mcp')
     for path in ('examples/vqpu/two_spin.aeth', 'examples/vqpu/two_spin.json',
+                 'examples/vqpu/shot_parity.ath', 'examples/vqpu/bell_service.aeth',
+                 'examples/vqpu/feedback.aeth', 'examples/vqpu/noisy_clifford.aeth',
+                 'examples/vqpu/teleport.aeth', 'examples/vqpu/router.aeth', 'examples/vqpu/scale_feedback.aeth',
                  'runtime/llvm/target_init.c', 'runtime/metal/bridge.m', 'runtime/metal/bridge.h',
                  'runtime/metal/provider.m', 'runtime/compute/provider.h', 'runtime/compute/loader.c',
                  'runtime/vulkan/provider.c', 'runtime/vulkan/gemm.comp', 'scripts/build_vulkan.py',

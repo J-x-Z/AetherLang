@@ -85,6 +85,30 @@ def samples():
     yield b" " * (8388608 + 1), 21, None
 
 
+def shot_reports():
+    def report(mask, counts, shots=4):
+        return json.dumps(dict(shots=shots, mask=mask, counts=counts)).encode()
+
+    yield report(5, [1, 0, 1, 2]), 0, b"0.5\n"
+    yield report(1 << 31, [0, 4]), 0, b"-1\n"
+    yield report(65535, [0] * 65535 + [4]), 0, b"1\n"
+    yield report(1, [2, 2]) + b"\x00", 1, b""
+    yield b'{"shots":1,"shots":4,"mask":1,"counts":[1,3]}', 1, b""
+    yield b" " * 8388609, 1, b""
+    for mask, counts in [
+        (0, [4]),
+        (1 << 32, [1, 3]),
+        (131071, [4]),
+        (1, [1, -1]),
+        (3, [2, 2]),
+        (1, [1, 1, 2]),
+        (3, [1, 1, 1, 0]),
+        (1, [2.1, 1.9]),
+        (1, "4"),
+    ]:
+        yield report(mask, counts), 2, b""
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--compiler", type=Path, required=True)
@@ -98,13 +122,22 @@ def main():
     compiler = [args.compiler.resolve(), "--sysroot", ROOT]
     log = []
 
-    def run(cmd, rc=0):
-        r = subprocess.run(list(map(str, cmd)), env=env, capture_output=True, timeout=90, cwd=ROOT)
+    def run(cmd, rc=0, data=None):
+        r = subprocess.run(
+            list(map(str, cmd)), input=data, env=env, capture_output=True, timeout=90, cwd=ROOT
+        )
         if r.returncode != rc:
             raise AssertionError((cmd, r.returncode, rc, r.stdout[:120], r.stderr[-1600:]))
         return r.stdout
 
     for backend in args.backends:
+        script = work / ("shot-parity-" + backend)
+        run([*compiler, ROOT / "examples/vqpu/shot_parity.ath", "--backend", backend, "-O2", "-o", script])
+        for i, (raw, rc, expected) in enumerate(shot_reports()):
+            out = run([script], rc, raw)
+            assert out == expected, (i, out[:60])
+            log.append({"backend": backend, "case": f"shot-{i}", "bytes": len(raw), "expected_status": rc})
+
         binary = work / ("roundtrip-" + backend)
         run([*compiler, CASE / "json_roundtrip.aeth", "--backend", backend, "-O2", "-o", binary])
         run([binary])

@@ -1,0 +1,48 @@
+# Read one jxz qisa sample --json report. Estimate Z parity across
+# every selected classical bit, including masks with gaps.
+from json_io import json_read_fd
+from json import JsonInput, JsonDoc, JsonValue, json_free, json_get, json_kind, json_i64, JSON_ARRAY, JSON_MISSING
+from result import Result, result_or
+
+def summarize(data: JsonInput) -> int:
+    root = data.doc.root
+    shots = result_or(json_i64(json_get(root, "shots")), -1)
+    mask = result_or(json_i64(json_get(root, "mask")), -1)
+    counts = json_get(root, "counts")
+    if shots < 1 or shots > 1048576 or mask < 1 or mask > 4294967295 or json_kind(counts) != JSON_ARRAY:
+        return 2
+    bins = 1
+    while mask != 0:
+        bins = bins * 2
+        mask = mask & (mask - 1)
+    if bins > 65536:
+        return 2
+    total = 0
+    signed = 0
+    i = 0
+    node = counts.first
+    while json_kind(node) != JSON_MISSING:
+        n = result_or(json_i64(node), -1)
+        if n < 0 or n > shots or i >= bins:
+            return 2
+        remaining = i
+        sign = 1
+        while remaining != 0:
+            sign = -sign
+            remaining = remaining & (remaining - 1)
+        signed = signed + sign * n
+        total = total + n
+        i = i + 1
+        node = node.next
+    if total != shots or i != bins:
+        return 2
+    print(float(signed) / float(shots))
+    return 0
+
+def main():
+    data = json_read_fd(0)
+    if data.code != 0:
+        return 1
+    status = summarize(data)
+    json_free(data.doc)
+    return status

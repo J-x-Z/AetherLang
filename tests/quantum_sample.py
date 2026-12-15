@@ -148,7 +148,7 @@ def main():
             return t.run([tools / "jxz", "qisa", *argv], status, needle, env)
 
         def build(name, *params):
-            source = ROOT / f"examples/vqpu/{name}.aeth"
+            source = root / f"examples/vqpu/{name}.aeth"
             image = t.out / f"{name} image.aqi"
             jxz("build", source, image, *params)
             return image
@@ -199,9 +199,15 @@ def main():
 
         # A packed index has one bit per selected classical wire. Empty
         # bins must not disappear or shift the indices of later outcomes.
+        script = t.out / ("shot-parity-" + backend)
+        t.build(root / "examples/vqpu/shot_parity.ath", script, backend, link=False)
+
         def document(mode, image, mask, *extra, reverse=False):
             opts = ("--budget-mib", 64, "--json") if reverse else ("--json", "--budget-mib", 64)
-            result = json.loads(jxz("sample", *opts, mode, image, 257, 4294967295, mask, *extra))
+            raw = jxz("sample", *opts, mode, image, 257, 4294967295, mask, *extra)
+            result = json.loads(raw)
+            signed = sum((-1) ** i.bit_count() * n for i, n in enumerate(result["counts"]))
+            assert math.isclose(float(t.run([script], stdin=raw)), signed / 257, rel_tol=5e-6)
             assert result["shots"] == sum(result["counts"]) == 257
             assert result["mask"] == mask and len(result["counts"]) == 1 << mask.bit_count()
             assert result["seed"] == 4294967295 and result["backend"] == mode

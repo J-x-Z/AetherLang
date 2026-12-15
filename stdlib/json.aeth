@@ -30,6 +30,7 @@ pub const JSON_LIMIT: i32 = 21;
 pub const JSON_DUPLICATE: i32 = 22;
 pub const JSON_TYPE: i32 = 23;
 pub const JSON_RANGE: i32 = 24;
+pub const JSON_IO: i32 = 27;
 pub const JSON_MAX_BYTES: u64 = 8388608;
 pub const JSON_MAX_NODES: u64 = 131072;
 pub const JSON_MAX_DEPTH: u32 = 64;
@@ -259,17 +260,21 @@ pub fn json_parse(data: *u8, n: u64) -> Result<*JsonDoc, i32> {
     json_parse_at(data, n, 0 as *u64)
 }
 
-// Script interop for a NUL-terminated str. Use json_parse_at for files
-// and protocols where an embedded raw NUL must be detected.
-pub struct JsonInput { doc: *JsonDoc, code: i32, offset: u64 }
+// io_code is populated only for JSON_IO. Native errno values can overlap
+// parser statuses, so file errors never masquerade as malformed input.
+pub struct JsonInput { doc: *JsonDoc, code: i32, offset: u64, io_code: i32 }
+pub fn json_decode_bytes(text: *u8, n: u64) -> JsonInput {
+    let mut bad: u64 = 0;
+    match json_parse_at(text, n, &mut bad as *u64) {
+        Result::Ok(d) => JsonInput { doc: d, code: 0, offset: 0, io_code: 0 },
+        Result::Err(e) => JsonInput { doc: 0 as *JsonDoc, code: e, offset: bad, io_code: 0 },
+    }
+}
+// Script interop for a NUL-terminated str. Use counted bytes for protocols.
 pub fn json_decode(text: *u8) -> JsonInput {
     let mut n: u64 = 0;
     if text != 0 as *u8 { n = strlen(text) as u64; }
-    let mut bad: u64 = 0;
-    match json_parse_at(text, n, &mut bad as *u64) {
-        Result::Ok(d) => JsonInput { doc: d, code: 0, offset: 0 },
-        Result::Err(e) => JsonInput { doc: 0 as *JsonDoc, code: e, offset: bad },
-    }
+    json_decode_bytes(text, n)
 }
 
 pub fn json_kind(v: *JsonValue) -> i32 {

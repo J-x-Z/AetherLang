@@ -1,0 +1,27 @@
+// Hosted JSON input. Read exactly one document through EOF. The raw input
+// buffer is released after parsing, including failures. No strlen on files.
+use binary_io::{fd_read_bytes, read_path_bytes};
+use json::{JsonDoc, JsonInput, JSON_MAX_BYTES, JSON_IO, json_decode_bytes};
+use vec::{Vec, vec_free};
+use result::Result;
+
+fn json_consume(raw: Result<Vec<u8>, i32>) -> JsonInput {
+    let mut bytes: Vec<u8> = match raw {
+        Result::Ok(v) => v,
+        Result::Err(e) => {
+            return JsonInput { doc: 0 as *JsonDoc, code: JSON_IO, offset: 0, io_code: e };
+        },
+    };
+    let input: JsonInput = json_decode_bytes(bytes.data, bytes.len);
+    vec_free(&mut bytes as *Vec<u8>);
+    input
+}
+
+// Borrow a descriptor. The caller keeps ownership, including on error.
+pub fn json_read_fd(fd: i32) -> JsonInput {
+    json_consume(fd_read_bytes(fd, JSON_MAX_BYTES))
+}
+// Own the opened descriptor only until this function returns.
+pub fn json_read_file(path: *u8) -> JsonInput {
+    json_consume(read_path_bytes(path, JSON_MAX_BYTES))
+}
