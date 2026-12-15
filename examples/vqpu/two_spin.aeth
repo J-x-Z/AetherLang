@@ -1,0 +1,16 @@
+// Prepare cos(theta/2)|00> + exp(i*(phi-theta+0.125))*sin(theta/2)|11>
+// up to global phase. The third angle is a fixed calibration offset.
+// The measurement belongs to the continuation after the observation.
+fn kernel(theta:f64,phi:f64) {
+    let q:QReg=qreg(2);
+    init(q);
+    ry(q[0],theta);
+    cx(q[0],q[1]);
+    rz(q[1],phi);
+    rz(q[0],-theta);
+    rz(q[1],0.125);
+    suspend();
+    let bit:Bit=mz(q[0]);
+    reset(q);
+    qfree(q);
+}

@@ -1,11 +1,72 @@
 // Native provider loading. Scheduling, tensor layouts and ownership live in Aether.
+#if defined(__linux__) && !defined(_XOPEN_SOURCE)
+#define _XOPEN_SOURCE 700
+#endif
 #include "provider.h"
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef _WIN32
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#elif defined(_WIN32)
 #include <windows.h>
+#endif
+
+// Resolve trusted package files next to the actual executable, including
+// symlinked CLI installations. Never search the process working directory.
+static char *tool_path(void) {
+#if defined(__APPLE__)
+    uint32_t length = 0;
+    if (_NSGetExecutablePath(NULL, &length) != -1 || !length) return NULL;
+    char *link = malloc(length);
+    if (!link) return NULL;
+    char *path = _NSGetExecutablePath(link, &length) ? NULL : realpath(link, NULL);
+    free(link);
+    return path;
+#elif defined(__linux__)
+    return realpath("/proc/self/exe", NULL);
+#elif defined(_WIN32)
+    wchar_t *wide = calloc(32768, sizeof(*wide));
+    if (!wide) return NULL;
+    DWORD n = GetModuleFileNameW(NULL, wide, 32768);
+    int size = n && n < 32768 ? WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1,
+                                                    NULL, 0, NULL, NULL) : 0;
+    char *path = size ? malloc((size_t)size) : NULL;
+    if (path && !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, path, size, NULL, NULL)) {
+        free(path);
+        path = NULL;
+    }
+    free(wide);
+    return path;
+#else
+    return NULL;
+#endif
+}
+
+char *aether_device_asset(const char *name) {
+    static const char dir[] = "runtime/device/";
+    if (!name || !*name || strpbrk(name, "/\\:") || name[0] == '.') return NULL;
+    char *path = tool_path();
+    if (!path) return NULL;
+    size_t n = strlen(path), bytes = strlen(name);
+    while (n && path[n-1] != '/'
+#if defined(_WIN32)
+           && path[n-1] != '\\'
+#endif
+    ) --n;
+    if (!n || n > SIZE_MAX - sizeof(dir) || bytes > SIZE_MAX - n - sizeof(dir)) {
+        free(path);
+        return NULL;
+    }
+    char *out = realloc(path, n + sizeof(dir) + bytes);
+    if (!out) { free(path); return NULL; }
+    memcpy(out + n, dir, sizeof(dir) - 1);
+    memcpy(out + n + sizeof(dir) - 1, name, bytes + 1);
+    return out;
+}
+
+#ifdef _WIN32
 typedef HMODULE Library;
 typedef FARPROC Symbol;
 

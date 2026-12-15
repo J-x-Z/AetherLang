@@ -17,11 +17,17 @@ from linux_runtime import bundle_linux_llvm
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--output', type=Path, required=True, help='new local release directory')
 p.add_argument('--work-dir', type=Path, required=True, help='persistent bootstrap evidence')
+p.add_argument('--bundle-vulkan', action='store_true',
+               help='include a native Vulkan provider and observation kernels (requires Vulkan headers and glslc)')
+p.add_argument('--vulkan-include', type=Path, help='optional Vulkan include directory')
+p.add_argument('--vulkan-library', type=Path, help='optional path to a host Vulkan library, e.g. MoltenVK')
 p.add_argument('--bundle-linux-llvm', action='store_true',
                help='include the Linux seed’s LLVM runtime dependencies with private relative search paths')
 p.add_argument('--debian-runtime-notices', action='store_true',
                help='stage Debian package notices for the bundled Linux runtime')
 args = p.parse_args()
+if (args.vulkan_include or args.vulkan_library) and not args.bundle_vulkan:
+    p.error('--vulkan-include and --vulkan-library require --bundle-vulkan')
 if args.bundle_linux_llvm and sys.platform != 'linux':
     p.error('--bundle-linux-llvm requires a native Linux host')
 if args.debian_runtime_notices and not args.bundle_linux_llvm:
@@ -48,7 +54,7 @@ def digest(path):
 
 def source_commit():
     changes = output('git', 'status', '--porcelain', '--', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml',
-                     'src', 'stdlib', 'runtime', 'jxz', 'tests', 'scripts', 'install.sh', 'src_aether', 'tools/mcp', 'tools/quantum')
+                     'src', 'stdlib', 'runtime', 'jxz', 'tests', 'scripts', 'install.sh', 'src_aether', 'tools/mcp', 'tools/quantum', 'examples/vqpu')
     if changes:
         sys.exit('Commit release inputs before packaging:\n' + changes)
     return output('git', 'rev-parse', 'HEAD')
@@ -69,7 +75,8 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
         shutil.copy2(path, stage/'stdlib/windows'/path.name)
     shutil.copy2(root/'install.sh', stage/'install.sh')
     shutil.copy2(root/'tools/mcp/aether-mcp', stage/'aether-mcp')
-    for path in ('runtime/llvm/target_init.c', 'runtime/metal/bridge.m', 'runtime/metal/bridge.h',
+    for path in ('examples/vqpu/two_spin.aeth', 'examples/vqpu/two_spin.json',
+                 'runtime/llvm/target_init.c', 'runtime/metal/bridge.m', 'runtime/metal/bridge.h',
                  'runtime/metal/provider.m', 'runtime/compute/provider.h', 'runtime/compute/loader.c',
                  'runtime/vulkan/provider.c', 'runtime/vulkan/gemm.comp', 'scripts/build_vulkan.py',
                  'runtime/cudaq/bridge.cpp', 'runtime/cudaq/quake.py', 'runtime/cudaq/provider.h',
@@ -137,6 +144,29 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
     for tool in ('qisa', 'device', 'qhost'):
         command('sh', f'scripts/build_{tool}.sh', stage,
                 env={**env, 'AETHC': str(native), 'AETHER_BACKEND': 'llvm'})
+    # Build relocatable, digest-covered observation assets. Compilation
+    # doesn't need to enumerate devices. Keep build caches out of the package.
+    assets = stage/'runtime/device'
+    devices = []
+    if sys.platform == 'darwin':
+        command(env.get('CC', 'clang'), '-O2', '-fobjc-arc', '-dynamiclib',
+                stage/'runtime/metal/provider.m', stage/'runtime/metal/bridge.m',
+                '-framework', 'Foundation', '-framework', 'Metal', '-Wl,-install_name,@rpath/metal.dylib',
+                '-o', assets/'metal.dylib')
+        devices.append('metal')
+    if args.bundle_vulkan:
+        options = []
+        if args.vulkan_include:
+            options += ['--include', args.vulkan_include.resolve()]
+        if args.vulkan_library:
+            options += ['--library', args.vulkan_library.resolve()]
+        command(sys.executable, '-B', stage/'scripts/build_vulkan.py', '--output', assets/'vulkan.so', *options)
+        devices.append('vulkan')
+    for device in devices:
+        for kernel in ('vqpu', 'pauli'):
+            command(sys.executable, '-B', stage/'aether-device', assets/f'{kernel}.aeth',
+                    '--devicec', stage/'devicec', '--target', device, '--cache', work/'device-cache',
+                    '-o', assets/f'{kernel}-{device}.adk')
     if source_commit() != commit:
         sys.exit('source identity changed during the regular compiler build')
     (work/'regular-bootstrap.json').write_text(json.dumps(regular, indent=2)+'\n')
@@ -146,7 +176,8 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
     deps = ['otool', '-L'] if sys.platform == 'darwin' else ['ldd']
     deps = relocated_deps or output(*deps, stage/'aethc').splitlines()
     manifest = dict(release_id=out.name, version=version, source_commit=commit, platform=dict(system=platform.system(), machine=platform.machine()),
-                    compiler_features=['llvm', 'c'], artifacts=files, stdlib=dict(files=libs),
+                    compiler_features=['llvm', 'c'], observation_devices=['cpu', *devices],
+                    artifacts=files, stdlib=dict(files=libs),
                     bootstrap=checks, regular_compiler={key: value for key, value in regular.items() if key != 'commands'}, core_generated_c_sha256=generated[0], rust=rust_version,
                     clang=output('clang', '--version').splitlines()[0], dynamic_dependencies=deps[1:] if sys.platform == 'darwin' else deps)
     receipt = stage/'manifest.json'

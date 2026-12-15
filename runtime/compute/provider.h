@@ -51,6 +51,9 @@ __declspec(dllexport)
 #endif
 const AetherGpuProviderV1 *aether_gpu_provider_v1(void);
 
+// Caller owns the returned UTF-8 path. Release it with free().
+char *aether_device_asset(const char *name);
+
 // Plain C ABI used by stdlib/compute. Explicit path selects the installed
 // provider. The loader verifies its ABI and backend before calling any hook.
 void *aether_gpu_open(int32_t backend, const char *path, int32_t *code, int64_t *native);

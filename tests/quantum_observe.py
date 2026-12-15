@@ -3,10 +3,13 @@
 
 import argparse
 import ctypes as ct
+import json
 import math
+import os
+from pathlib import Path
 import random
 
-from device_support import Tools, cpu_dispatch, options
+from device_support import ROOT, Tools, cpu_dispatch, options
 from quantum_scale import MIB, allowance, headroom
 
 
@@ -73,22 +76,199 @@ def workgroups(lib):
         cpu_dispatch(lib, 270643, [plan, ctl, short, work, ticks], groups, status=5)
 
 
+def analytic(theta, phi, offset=0.125):
+    # The prepared state has support only on |00> and |11>. Differentiate
+    # the closed form with both contributions of the shared parameter.
+    s, z = math.sin(theta), math.cos(theta)
+    phase = phi - theta + offset
+    c, y = math.cos(phase), math.sin(phase)
+    f = -1.25 * c + 0.375 * y
+    slope = s * (1.25 * y + 0.375 * c)
+    return [s * c, -s * c, s * y, z, 1], s * f + 0.5 * z - 0.75, [z * f - slope - 0.5 * s, slope, slope]
+
+
+def verify(report, rows, defaults, gradient, device, width):
+    assert report["qubits"] == width and report["backend"] == device
+    assert report["device"] and report["retained"] == 0 and report["peak_bytes"] > 0
+    assert len(report["results"]) == len(rows)
+    limit = 1e-11 if device == "cpu" else 5e-6
+    for args, result in zip(rows, report["results"]):
+        params = list(defaults)
+        assert len(args) == len(report["slots"])
+        for slot, value in zip(report["slots"], args):
+            params[slot] = value
+        terms, energy, grad = analytic(*params)
+        assert len(result["terms"]) == len(terms)
+        assert all(abs(a - b) < limit for a, b in zip(result["terms"], terms)), result
+        assert abs(result["energy"] - energy) < limit
+        if gradient:
+            assert len(result["gradient"]) == len(args)
+            assert all(
+                abs(grad[i] - value) < limit for i, value in zip(report["slots"], result["gradient"])
+            ), result
+        else:
+            assert "gradient" not in result
+    if device == "cpu":
+        assert report["runs"] == len(rows)
+        assert report["submits"] == report["passes"] == report["downloaded"] == report["uploaded"] == 0
+    else:
+        rotations = sum((2, 1, 1)[i] for i in report["slots"]) if gradient else 0
+        runs = len(rows) * (1 + 2 * rotations)
+        assert report["runs"] == runs and report["submits"] == 1 + 2 * runs
+        assert report["downloaded"] == 4 + runs * 24  # one probe and five products plus status
+        assert report["passes"] >= report["submits"]
+
+
+def cli(t, backend, paths):
+    tools = t.args.bin_dir or (t.out / ("tools " + backend))
+    if not t.args.bin_dir:
+        tools.mkdir(exist_ok=True)
+        t.run(
+            ["sh", ROOT / "jxz/build.sh", tools / "jxz"],
+            extra_env={"AETHC": str(t.compiler), "AETHER_BACKEND": backend},
+        )
+        t.build("src_aether/core/qisac.aeth", tools / "qisac", backend, link=False)
+        t.build("tools/quantum/vqobserve.aeth", tools / "vqobserve", backend)
+    for key in ("AETHER_QISAC", "AETHER_VQOBSERVE"):
+        t.env.pop(key, None)
+    env = {"PATH": str(tools) + os.pathsep + os.environ["PATH"]}
+    command = [tools / "jxz", "qisa"]
+    root = t.sysroot / "examples/vqpu"
+    circuit = root / "two_spin.aeth"
+    fixture = root / "two_spin.json"
+    spec = json.loads(fixture.read_text())
+    image = t.out / "two spin 量子.aqi"
+    task = t.out / "task 扫描.json"
+    device = t.device or "cpu"
+    t.run([*command, "build", circuit, image, "0.1", "0.3"], extra_env=env)
+    snapshot = image.read_bytes()
+    defaults = [0.1, 0.3, 0.125]
+
+    def run(program, job, assets, expected=None, budget=64):
+        out = t.run(
+            [*command, "observe", "--budget-mib", budget, device, program, job, *assets],
+            status=1 if expected else 0,
+            needle=expected,
+            extra_env=env,
+        )
+        if expected:
+            assert out == "", out[:200]
+            return None
+        return json.loads(out, parse_constant=lambda x: (_ for _ in ()).throw(ValueError(x)))
+
+    for slots, rows, gradient in [
+        ([0, 1], spec["bindings"], True),
+        ([1, 0], [[0.32, -2.4]], True),
+        (None, None, True),
+        ([0], [[0.25], [0.75]], False),
+        ([], None, False),
+    ]:
+        current = {"terms": spec["terms"], "gradient": gradient}
+        if slots is not None:
+            current["slots"] = slots
+        if rows is not None:
+            current["bindings"] = rows
+        task.write_text(json.dumps(current))
+        stats = run(image, task, paths)
+        assert stats["slots"] == (slots if slots is not None else [0, 1, 2])
+        verify(stats, rows or [[defaults[i] for i in stats["slots"]]], defaults, gradient, device, 2)
+    if (
+        t.args.bin_dir
+        and paths
+        and (t.args.bin_dir / "runtime/device" / ("pauli-" + device + ".adk")).exists()
+    ):
+        direct = run(image, fixture, [])
+        verify(direct, spec["bindings"], defaults, True, device, 2)
+    # Validate all rows first. Invalid input must not invoke even a broken provider.
+    # ENOENT shares its number with several VM codes. Missing user input
+    # must never be diagnosed as a missing device or a bad kernel.
+    run(image, t.out / "missing input.json", [], "file or stream error")
+    run(t.out / "missing image.aqi", fixture, [], "file or stream error")
+    invalid_paths = [t.out / "missing"] * 3 if paths else []
+    for changes, reason in [
+        ({"slots": [0, 0]}, "slot selection"),
+        ({"slots": [-1]}, "slots"),
+        ({"slots": [3]}, "slots"),
+        ({"bindings": [[0, 0], [1, False]]}, "bindings at 1"),
+        ({"bindings": [[0], [1]]}, "bindings"),
+        ({"gradient": 1}, "task fields"),
+        ({"gradent": True}, "task fields"),
+        ({"terms": []}, "terms"),
+        ({"terms": [{"pauli": "IQ"}]}, "terms"),
+        ({"terms": [{"pauli": "ZZ", "weight": None}]}, "terms"),
+        ({"terms": [{"pauli": "ZZ", "w": 5}]}, "terms"),
+        ({"terms": [{"pauli": "Z\0"}]}, "terms"),
+        ({"bindings": [[0.0, 0.5]] * 4097}, "bindings"),
+    ]:
+        task.write_text(json.dumps({**spec, **changes}))
+        run(image, task, invalid_paths, reason)
+    for raw, reason in [
+        (b'{"terms":[],"\\u0074erms":[]}', "duplicate JSON key"),
+        (b'{"terms":[\xff]}', "JSON byte"),
+        (b'{"terms":[{"pauli":"ZZ","weight":1e400}]}', "out of range"),
+    ]:
+        task.write_bytes(raw)
+        run(image, task, invalid_paths, reason)
+    interrupted = t.out / "mid.aeth"
+    interrupted.write_text(
+        "fn kernel(){let q:QReg=qreg(2);init(q);let b:Bit=mz(q[0]);suspend();reset(q);qfree(q);}"
+    )
+    early = t.out / "mid.aqi"
+    t.run([*command, "build", interrupted, early], extra_env=env)
+    task.write_text(json.dumps({"terms": spec["terms"]}))
+    run(early, task, invalid_paths, "unitary prefix")
+    early.write_bytes(snapshot[:-1])
+    run(early, fixture, invalid_paths, "QISA pc")
+    if paths:
+        run(image, fixture, [paths[0], paths[1], paths[1]], "Pauli kernel")
+        run(image, fixture, [t.out / "missing", *paths[1:]], "provider")
+    if t.args.wide or not paths:
+        width = 22
+        expanded = t.out / "two_spin_high.aeth"
+        expanded.write_text(circuit.read_text().replace("qreg(2)", "qreg(22)").replace("q[1]", "q[21]"))
+        big = t.out / "high.aqi"
+        t.run([*command, "build", expanded, big, "0.1", "0.3"], extra_env=env)
+        terms = [{**term, "pauli": term["pauli"][0] + "I" * 20 + term["pauli"][1]} for term in spec["terms"]]
+        task.write_text(json.dumps({**spec, "bindings": [[0.45, -0.3]], "terms": terms}))
+        run(big, task, paths, "budget" if not paths else "status=6", budget=128 if not paths else 31)
+        if t.args.wide:
+            if allowance(*headroom(), 512 * MIB) < 512 * MIB:
+                raise RuntimeError("insufficient host headroom for 22q CLI check")
+            stats = run(big, task, paths)
+            verify(stats, [[0.45, -0.3]], defaults, True, device, width)
+            print(device, "22q JXZ", stats)
+    assert image.read_bytes() == snapshot
+    print("JXZ observe", device, backend, "parameter rows, signed gradients, validation and cleanup passed")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     options(parser)
+    parser.add_argument(
+        "--bin-dir", type=Path, help="exercise packaged JXZ, runtime and observation commands"
+    )
     parser.add_argument("--wide", action="store_true", help="require real 22q FP64/FP32 comparison")
     args = parser.parse_args()
     if args.wide and not args.device:
         parser.error("--wide requires --device")
+    if args.bin_dir:
+        args.bin_dir = args.bin_dir.resolve()
+        args.devicec = args.bin_dir / "devicec"
+        if args.device and not args.provider:
+            name = "metal.dylib" if args.device == "metal" else "vulkan.so"
+            args.provider = args.bin_dir / "runtime/device" / name
     t = Tools(args)
+    source = t.sysroot / "runtime/device"
+    paths = []
     if not args.device:
-        workgroups(t.kernel("runtime/device/pauli.aeth", "cpu")[0])
+        workgroups(t.kernel(source / "pauli.aeth", "cpu")[0])
         if args.spirv:
-            t.kernel("runtime/device/pauli.aeth", "vulkan")
+            t.kernel(source / "pauli.aeth", "vulkan")
         print("Pauli workgroups: CPU oracle, live bank, reduction passes, bounds and lifecycle passed")
     else:
-        main_adk = t.kernel("runtime/device/vqpu.aeth")[0]
-        readout = t.kernel("runtime/device/pauli.aeth")[0]
+        main_adk = t.kernel(source / "vqpu.aeth")[0]
+        readout = t.kernel(source / "pauli.aeth")[0]
+        paths = [t.provider, main_adk, readout]
         for backend in args.backends:
             exe = t.out / ("observe-" + backend)
             t.build("tests/regressions/compute/observe.aeth", exe, backend)
@@ -102,7 +282,10 @@ def main():
             output = t.run(args_run, needle="retained=0")
             if args.wide:
                 assert "q=22 terms=8 submits=1 passes=2 read=36" in output
+                assert "replay q=22 runs=11 submits=22 read=108 matrices=10" in output
             print(args.device, backend, output, end="")
+    for backend in args.backends[:1] if args.bin_dir else args.backends:
+        cli(t, backend, paths)
 
 
 if __name__ == "__main__":

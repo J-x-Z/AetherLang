@@ -4,6 +4,7 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -30,6 +31,9 @@ with tempfile.TemporaryDirectory(prefix='.vulkan-', dir=out.parent) as tmp:
         flags.extend(['-Wl,-z,max-page-size=16384', '-Wl,-z,common-page-size=16384'])
     if not windows:
         flags.append('-fPIC')
+    if sys.platform == 'darwin' and not args.target and not windows and not args.android:
+        link = '-dynamiclib'
+        flags.append('-Wl,-install_name,@rpath/' + out.name)
     includes = [flag for path in [work,*args.include] for flag in ['-I', str(path)]]
     subprocess.run([args.cc,'-std=c11','-O2',*flags,'-Wall','-Wextra','-Werror',*includes,
                     link,source/'provider.c',library,'-o',work/out.name], check=True)

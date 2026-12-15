@@ -1,0 +1,187 @@
+// Parse and validate the entire job before loading a provider. File names,
+// program images, JSON data and parameter defaults are all independent owners.
+use result::Result;
+use vec::{Vec,vec_free};
+use binary_io::read_path_bytes;
+use bytes::Bytes;
+use json::*;
+use quantum::*;
+use quantum_pauli::*;
+use quantum_transform::*;
+use qisa::*;
+extern "C" {
+    fn calloc(count:usize,width:usize)->*void;
+    fn free(p:*void);
+}
+// File operations return platform errno. Never decode those as a VM,
+// schema or compute status, even when they have the same number.
+pub const VQI_IO:i32=0;
+pub const VQI_QISA:i32=1;
+pub const VQI_JOB:i32=2;
+pub const VQI_ENGINE:i32=3;
+pub const VQI_PROVIDER:i32=4;
+pub const VQI_KERNEL_FILE:i32=5;
+pub struct VQIssue { area:*u8, at:u64, domain:i32 }
+pub struct VQJob {
+    u:*QUnitary, terms:*PauliTerm, size:u32, slots:*u32, width:u32, rows:u32, gradient:bool,
+    bindings:*f64, values:*f64, slopes:*f64
+}
+pub fn vq_job_free(job:*VQJob) {
+    if job==0 as *VQJob {return;}
+    qu_free(job.u);
+    free(job.terms as *void);free(job.slots as *void);free(job.bindings as *void);
+    free(job.values as *void);free(job.slopes as *void);free(job as *void);
+}
+
+fn vq_image(path:*u8,issue:*VQIssue)->Result<*QImage,i32> {
+    issue.domain=VQI_IO;issue.area="image file";
+    let mut raw:Vec<u8>=read_path_bytes(path,2097184)?;
+    let mut pc:u32=0;
+    let loaded:Result<*QImage,i32>=qisa_load(raw.data,raw.len,&mut pc as *u32);
+    vec_free(&mut raw as *Vec<u8>);
+    issue.domain=VQI_QISA;issue.area="QISA pc";issue.at=pc as u64;
+    loaded
+}
+fn vq_document(path:*u8,issue:*VQIssue)->Result<*JsonDoc,i32> {
+    issue.domain=VQI_IO;issue.area="task file";issue.at=0;
+    let mut raw:Vec<u8>=read_path_bytes(path,JSON_MAX_BYTES)?;
+    issue.domain=VQI_JOB;issue.area="JSON byte";
+    let loaded:Result<*JsonDoc,i32>=json_parse_at(raw.data,raw.len,&mut issue.at as *u64);
+    vec_free(&mut raw as *Vec<u8>);
+    loaded
+}
+fn vq_terms(job:*VQJob,node:*JsonValue,q:u32,issue:*VQIssue)->Result<(),i32> {
+    issue.area="terms";issue.at=0;
+    if json_kind(node)!=JSON_ARRAY || node.count==0 {return Result::Err(JSON_TYPE);}
+    if node.count>65536 {return Result::Err(JSON_LIMIT);}
+    job.size=node.count;
+    job.terms=calloc(node.count as usize,size_of(PauliTerm) as usize) as *PauliTerm;
+    job.values=calloc(node.count as usize,8) as *f64;
+    if job.terms==0 as *PauliTerm || job.values==0 as *f64 {return Result::Err(Q_ALLOC);}
+    let mut item:*JsonValue=node.first;
+    let mut i:u32=0;
+    while i<node.count {
+        issue.at=i as u64;
+        let label:Bytes=json_text(json_get(item,"pauli"))?;
+        let weight:*JsonValue=json_get(item,"weight");
+        let mut coeff:f64=1.0;
+        let mut fields:u32=1;
+        if weight!=0 as *JsonValue {fields+=1;coeff=json_f64(weight)?;}
+        if item.count!=fields || label.len!=(q as u64) {return Result::Err(JSON_TYPE);}
+        job.terms[i]=pauli_label(label.data,q,coeff)?;
+        item=item.next;i+=1;
+    }
+    Result::Ok(())
+}
+fn vq_variables(job:*VQJob,im:*QImage,node:*JsonValue,issue:*VQIssue)->Result<(),i32> {
+    issue.area="slots";issue.at=0;
+    let constants:u32=im.header.constants;
+    job.width=constants;
+    let mut field:*JsonValue=0 as *JsonValue;
+    if node!=0 as *JsonValue {
+        if node.kind!=JSON_ARRAY || node.count>constants {return Result::Err(JSON_TYPE);}
+        job.width=node.count;
+        field=node.first;
+    }
+    if job.gradient && job.width==0 {return Result::Err(JSON_TYPE);}
+    job.slots=calloc((job.width+1) as usize,4) as *u32;
+    if job.slots==0 as *u32 {return Result::Err(Q_ALLOC);}
+    let mut i:u32=0;
+    while i<job.width {
+        issue.at=i as u64;
+        if field==0 as *JsonValue {job.slots[i]=i;}
+        else {
+            let slot:u64=json_u64(field)?;
+            if slot>=(constants as u64) {return Result::Err(JSON_RANGE);}
+            job.slots[i]=slot as u32;
+            field=field.next;
+        }
+        i+=1;
+    }
+    let mut pc:u32=0;
+    let extracted:Result<*QUnitary,i32>=qu_prefix(im,&mut pc as *u32);
+    let original:*QUnitary=match extracted {
+        Result::Ok(u)=>u,
+        Result::Err(e)=>{issue.domain=VQI_QISA;issue.area="unitary prefix pc";issue.at=pc as u64;return Result::Err(e);},
+    };
+    if node==0 as *JsonValue {job.u=original;}
+    else {
+        let chosen:Result<*QUnitary,i32>=qu_select(original,im.angles,constants,job.slots,job.width);
+        qu_free(original);
+        issue.area="slot selection";issue.at=0;
+        job.u=chosen?;
+    }
+    Result::Ok(())
+}
+fn vq_rows(job:*VQJob,im:*QImage,node:*JsonValue,issue:*VQIssue)->Result<(),i32> {
+    issue.area="bindings";issue.at=0;
+    let mut row:*JsonValue=0 as *JsonValue;
+    job.rows=1;
+    if node!=0 as *JsonValue {
+        if node.kind!=JSON_ARRAY || node.count==0 {return Result::Err(JSON_TYPE);}
+        job.rows=node.count;row=node.first;
+    }
+    // Bound the report as well as its input. Every accepted result can
+    // be parsed by the same JSON reader, including the individual terms.
+    let grad:u64=if job.gradient {job.width as u64} else {0};
+    let per:u64=(job.size as u64)+grad+4;
+    if job.rows>4096 || (job.rows as u64)*per+(job.width as u64)+32>JSON_MAX_NODES {
+        return Result::Err(JSON_LIMIT);
+    }
+    let cells:u64=(job.width as u64)*(job.rows as u64);
+    if cells>JSON_MAX_NODES {return Result::Err(JSON_LIMIT);}
+    job.bindings=calloc((cells+1) as usize,8) as *f64;
+    if job.bindings==0 as *f64 {return Result::Err(Q_ALLOC);}
+    if job.gradient {
+        job.slopes=calloc(job.width as usize,8) as *f64;
+        if job.slopes==0 as *f64 {return Result::Err(Q_ALLOC);}
+    }
+    let mut i:u32=0;
+    while i<job.rows {
+        issue.at=i as u64;
+        let mut col:*JsonValue=0 as *JsonValue;
+        if row!=0 as *JsonValue {
+            if row.kind!=JSON_ARRAY || row.count!=job.width {return Result::Err(JSON_TYPE);}
+            col=row.first;
+        }
+        let mut j:u32=0;
+        while j<job.width {
+            let mut x:f64=im.angles[job.slots[j]];
+            if col!=0 as *JsonValue {x=json_f64(col)?;col=col.next;}
+            job.bindings[i*job.width+j]=x;
+            j+=1;
+        }
+        if row!=0 as *JsonValue {row=row.next;}
+        i+=1;
+    }
+    Result::Ok(())
+}
+fn vq_parse_job(job:*VQJob,im:*QImage,root:*JsonValue,issue:*VQIssue)->Result<(),i32> {
+    issue.area="task fields";issue.at=0;
+    if json_kind(root)!=JSON_OBJECT {return Result::Err(JSON_TYPE);}
+    let vars:*JsonValue=json_get(root,"slots");
+    let bindings:*JsonValue=json_get(root,"bindings");
+    let gradient:*JsonValue=json_get(root,"gradient");
+    let mut required:u32=1;
+    if vars!=0 as *JsonValue {required+=1;}
+    if bindings!=0 as *JsonValue {required+=1;}
+    if gradient!=0 as *JsonValue {required+=1;job.gradient=json_bool(gradient)?;}
+    if root.count!=required {return Result::Err(JSON_TYPE);}
+    vq_terms(job,json_get(root,"terms"),im.header.qubits,issue)?;
+    vq_variables(job,im,vars,issue)?;
+    vq_rows(job,im,bindings,issue)
+}
+pub fn vq_job_load(image:*u8,path:*u8,issue:*VQIssue)->Result<*VQJob,i32> {
+    let im:*QImage=vq_image(image,issue)?;
+    let doc:*JsonDoc=match vq_document(path,issue) {
+        Result::Ok(d)=>d,Result::Err(e)=>{qisa_free(im);return Result::Err(e);},
+    };
+    let job:*VQJob=calloc(1,size_of(VQJob) as usize) as *VQJob;
+    if job==0 as *VQJob {qisa_free(im);json_free(doc);return Result::Err(Q_ALLOC);}
+    let rc:Result<(),i32>=vq_parse_job(job,im,doc.root,issue);
+    json_free(doc);qisa_free(im);
+    match rc {
+        Result::Ok(_)=>Result::Ok(job),
+        Result::Err(e)=>{vq_job_free(job);Result::Err(e)},
+    }
+}
