@@ -21,10 +21,13 @@ pub const VQ_JOINT:i32=18;
 pub const VQ_NUMERIC:i32=19;
 pub struct QAccount { pool:*QuantumPool, peak:u64 }
 pub struct QWire { block:*QuantumLease, axis:u32, generation:u32 }
+pub struct QChainStats {
+    peak_bond:u32,truncations:u32,last_loss:f64,sum_loss:f64,distance_bound:f64
+}
 pub struct QBank {
     account:*QAccount, owner:u64, epoch:u64, slots:[QWire;31],
     limit:u32, live:u32, ready:u32, zero:u32, tableau:*QTableau, sparse:*QSparse,
-    chain:*QMps, density:*QDensity
+    chain:*QMps, density:*QDensity, final_chain:QChainStats
 }
 pub struct QHandle { owner:u64, epoch:u64, slot:u32, generation:u32 }
 
@@ -37,9 +40,27 @@ pub fn qbank_new(account:*QAccount, owner:u64, epoch:u64, limit:u32)->Result<*QB
     bank.account=account; bank.owner=owner; bank.epoch=epoch; bank.limit=limit;
     Result::Ok(bank)
 }
+fn qr_drop_compact(bank:*QBank) {
+    qt_free(bank.tableau);bank.tableau=0 as *QTableau;
+    qs_free(bank.sparse);bank.sparse=0 as *QSparse;
+    qm_free(bank.chain);bank.chain=0 as *QMps;
+    qd_free(bank.density);bank.density=0 as *QDensity;
+}
+// END is terminal. A transiently empty bank in a loop can still reuse
+// the representation, and a separate checkpoint owns its own buffers.
+pub fn qbank_finish(bank:*QBank)->i32 {
+    if bank==0 as *QBank || bank.live!=0 || bank.ready!=0 {return QA_LIFETIME;}
+    let s:*QMps=bank.chain;
+    if s!=0 as *QMps {
+        bank.final_chain=QChainStats{peak_bond:s.peak_bond,truncations:s.truncations,
+            last_loss:s.last_loss,sum_loss:s.sum_loss,distance_bound:s.distance_bound};
+    }
+    qr_drop_compact(bank);
+    return 0;
+}
 pub fn qbank_destroy(bank:*QBank) {
     if bank==0 as *QBank { return; }
-    qt_free(bank.tableau);qs_free(bank.sparse);qm_free(bank.chain);qd_free(bank.density);
+    qr_drop_compact(bank);
     let mut i:u32=0;
     while i<bank.limit {
         if bank.slots[i].axis==0 { quantum_lease_free(bank.slots[i].block); }

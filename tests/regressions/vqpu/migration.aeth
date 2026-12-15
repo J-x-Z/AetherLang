@@ -140,9 +140,55 @@ fn rollback()->Result<i32,i32> {
     vq_destroy(lossy);qisa_free(im);quantum_free(c);Result::Ok(0)
 }
 
+fn affine()->Result<i32,i32> {
+    let c:*Circuit=quantum_new(31)?;
+    quantum_gate(c,Q_H,0,0,0.0);quantum_gate(c,Q_CX,30,0,0.0);
+    let im:*QImage=qisa_circuit(c)?;quantum_free(c);
+    let mut budget:u64=1607;
+    while budget<=1608 {
+        let t:*VQTask=vq_planned(im,9,132,budget,256,VQ_TABLEAU)?;
+        if vq_run(t,256)!=VQ_YIELDED || vq_migrate(t,9,VQ_SPARSE,1)!=Q_LIMIT ||
+           vq_migrate(t,9,VQ_AUTO,0)!=0 {return Result::Err(70);}
+        if budget==1607 {
+            if t.representation!=VQ_TABLEAU || t.frame.bank.epoch!=1 ||
+               t.account.pool.used_bytes!=1512 {return Result::Err(71);}
+        } else if t.representation!=VQ_SPARSE || t.account.peak!=1608 ||
+                  t.frame.bank.sparse.len!=2 || t.frame.bank.sparse.items[1].key!=1073741825 ||
+                  t.account.pool.used_bytes!=96 {return Result::Err(72);}
+        if vq_run(t,256)!=VQ_COMPLETE || (t.frame.bits!=0 && t.frame.bits!=1073741825) ||
+           t.account.pool.used_bytes!=0 {return Result::Err(73);}
+        vq_destroy(t);budget+=1;
+    }
+    let b:*VQTask=vq_planned(im,19,132,2600,256,VQ_TABLEAU)?;
+    if vq_run(b,256)!=VQ_YIELDED || vq_migrate(b,19,VQ_BLOCKS,0)!=0 ||
+       b.account.peak!=2600 || qbank_members(b.frame.bank,30)!=1073741825 ||
+       vq_run(b,256)!=VQ_COMPLETE {return Result::Err(74);}
+    vq_destroy(b);qisa_free(im);Result::Ok(0)
+}
+fn future()->Result<i32,i32> {
+    // Two adjacent Bell pairs. Their current maximum bond is two, but
+    // swapping the inner qubits creates two pairs spanning the same cut.
+    let c:*Circuit=quantum_new(8)?;
+    quantum_gate(c,Q_H,0,0,0.0);quantum_gate(c,Q_CX,1,0,0.0);
+    quantum_gate(c,Q_H,2,0,0.0);quantum_gate(c,Q_CX,3,2,0.0);
+    quantum_gate(c,Q_X,7,0,0.0);quantum_gate(c,Q_SWAP,1,2,0.0);
+    let im:*QImage=qisa_circuit(c)?;quantum_free(c);im.code[20]=qword(QA_YIELD,0,0,0);
+    let t:*VQTask=vq_chain(im,32,37,500000,128,32,false)?;
+    let baseline:*VQTask=vq_start(im,33,37,500000,128)?;
+    if vq_run(t,128)!=VQ_YIELDED || vq_run(baseline,128)!=VQ_YIELDED ||
+       t.frame.bank.chain.peak_bond!=2 || vq_migrate(t,32,VQ_AUTO,0)!=0 ||
+       t.frame.bank.chain.cap!=4 || t.frame.bank.epoch!=2 || t.account.pool.used_bytes!=6656 ||
+       vq_run(t,128)!=VQ_YIELDED || vq_run(baseline,128)!=VQ_YIELDED ||
+       t.frame.bank.chain.bonds[2]!=4 || t.frame.bank.chain.truncations!=0 ||
+       vq_migrate(t,32,VQ_AUTO,0)!=0 || t.frame.bank.epoch!=2 ||
+       vq_run(t,128)!=VQ_COMPLETE || vq_run(baseline,128)!=VQ_COMPLETE ||
+       t.frame.bits!=baseline.frame.bits || t.account.pool.used_bytes!=0 {return Result::Err(75);}
+    vq_destroy(t);vq_destroy(baseline);qisa_free(im);Result::Ok(0)
+}
+
 fn run()->Result<i32,i32> {
-    wide()?;live()?;history()?;boundary()?;rollback()?;
-    printf("migration 31q=1088B sparse, block, MPS, tableau, density, AQS1, 32 Born streams\n");
+    wide()?;live()?;history()?;boundary()?;rollback()?;affine()?;future()?;
+    printf("migration 31q=1088B affine=1608B bond=32->4 sparse, block, MPS, tableau, density, AQS1, 32 Born streams\n");
     Result::Ok(0)
 }
 fn main()->i32 {match run(){Result::Ok(v)=>v,Result::Err(e)=>e,}}

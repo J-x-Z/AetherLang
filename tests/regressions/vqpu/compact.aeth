@@ -28,6 +28,25 @@ fn differential(pool:*QuantumPool)->Result<i32,i32> {
         } else if qt_apply(t,g)!=0 {return Result::Err(52);}
         if qs_apply(s,g)!=0 || quantum_apply(d.state,g)!=0 {return Result::Err(53);}
         let a:*QuantumLease=qt_dense(t)?;
+        // Compare the signed affine orbit with the independent sequence
+        // of stabilizer projectors, including its global-phase convention.
+        let orbit:*QSparse=qt_sparse(t,0)?;
+        let support:u64=qt_support_size(t)?;
+        if (orbit.len as u64)!=support || orbit.capacity!=orbit.len {return Result::Err(41);}
+        let mut index:u32=0;let mut key:u64=0;
+        while key<32 {
+            let z:Complex64=a.state.amplitudes[key];
+            if z.re!=0.0 || z.im!=0.0 {
+                if index>=orbit.len || orbit.items[index].key!=key ||
+                   fabs(orbit.items[index].value.re-z.re)>0.000000000001 ||
+                   fabs(orbit.items[index].value.im-z.im)>0.000000000001 {return Result::Err(42);}
+                index+=1;
+            }
+            key+=1;
+        }
+        if index!=orbit.len {return Result::Err(43);}
+        qs_free(orbit);
+
         let b:*QuantumLease=qs_dense(s)?;
         if aq_difference(a.state,d.state)>0.000000000001 || aq_difference(b.state,d.state)>0.000000000001 {
             printf("step=%u op=%d qt=%g qs=%g\n",i,op,aq_difference(a.state,d.state),aq_difference(b.state,d.state));
@@ -134,9 +153,50 @@ fn trajectory()->Result<i32,i32> {
        (b.frame.bits!=0 && b.frame.bits!=524287) {return Result::Err(73);}
     vq_destroy(b);qisa_free(low);quantum_free(c);Result::Ok(0)
 }
+fn high(pool:*QuantumPool)->Result<i32,i32> {
+    let t:*QTableau=qt_new(pool,62)?;
+    if qt_apply(t,gate(Q_X,61,0,0.0))!=0 || qt_apply(t,gate(Q_H,3,0,0.0))!=0 ||
+       qt_phase(t,3,false)!=0 || qt_apply(t,gate(Q_CX,61,3,0.0))!=0 {return Result::Err(44);}
+    let s:*QSparse=qt_sparse(t,2)?;
+    let r:f64=0.7071067811865476;
+    if s.len!=2 || s.items[0].key!=8 || s.items[1].key!=((1 as u64)<<61) ||
+       fabs(s.items[0].value.re-r)>0.000000000001 || fabs(s.items[1].value.im+r)>0.000000000001 {
+        return Result::Err(45);
+    }
+    qs_free(s);
+    let mut i:u32=0;
+    while i<62 {
+        if i!=3 && qt_apply(t,gate(Q_H,i,0,0.0))!=0 {return Result::Err(46);}
+        i+=1;
+    }
+    let before:u64=pool.used_bytes;
+    let total:u64=qt_support_size(t)?;
+    let code:i32=match qt_sparse(t,0) {Result::Err(e)=>e,Result::Ok(_)=>0,};
+    if total!=((1 as u64)<<62) || code!=Q_LIMIT || before!=pool.used_bytes {return Result::Err(47);}
+    qt_free(t);Result::Ok(0)
+}
+
+fn retire()->Result<i32,i32> {
+    let c:*Circuit=quantum_new(2)?;
+    quantum_gate(c,Q_H,0,0,0.0);quantum_gate(c,Q_CX,1,0,0.0);
+    let im:*QImage=qisa_circuit(c)?;quantum_free(c);
+    let mut mode:u32=VQ_TABLEAU;
+    while mode<=VQ_DENSITY {
+        let t:*VQTask=vq_planned(im,27,71,16384,128,mode)?;
+        if vq_run(t,128)!=VQ_YIELDED || qbank_finish(t.frame.bank)!=QA_LIFETIME ||
+           vq_checkpoint(t)!=0 || t.account.pool.live_states!=2 {return Result::Err(48);}
+        if vq_run(t,128)!=VQ_COMPLETE || t.account.pool.live_states!=1 {return Result::Err(49);}
+        let first:u32=t.frame.bits;
+        if vq_restore(t)!=0 || vq_run(t,128)!=VQ_COMPLETE || t.frame.bits!=first ||
+           t.account.pool.used_bytes!=0 || t.account.pool.live_states!=0 {return Result::Err(50);}
+        vq_destroy(t);mode+=1;
+    }
+    qisa_free(im);Result::Ok(0)
+}
+
 fn run()->Result<i32,i32> {
     let p:*QuantumPool=quantum_engine_pool(1048576,64,16)?;
-    differential(p)?;sparse(p)?;trajectory()?;
+    differential(p)?;high(p)?;sparse(p)?;trajectory()?;retire()?;
     if p.live_states!=0 || p.used_bytes!=0 {return Result::Err(80);}
     let one:*QTableau=qt_new(p,1)?;
     quantum_pool_close(p);

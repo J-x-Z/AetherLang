@@ -3,6 +3,7 @@
 use result::Result;
 use quantum::*;
 use quantum_sparse::*;
+use quantum_tableau::{qt_support_size,qt_sparse};
 use quantum_density::*;
 use quantum_mps::*;
 use vqpu::*;
@@ -183,6 +184,27 @@ fn vqm_import(t:*VQTask,b:*QBank,v:*QuantumState,mode:u32,requested:u32)->i32 {
 }
 fn vqm_convert(t:*VQTask,b:*QBank,mode:u32,capacity:u32)->i32 {
     let old:*QBank=t.frame.bank;
+    if t.representation==VQ_TABLEAU {
+        if mode==VQ_SPARSE {
+            b.sparse=match qt_sparse(old.tableau,capacity) {
+                Result::Ok(x)=>x,Result::Err(e)=>{return e;},
+            };
+            return 0;
+        }
+        if mode==VQ_BLOCKS {
+            let support:u64=match qt_support_size(old.tableau) {
+                Result::Ok(x)=>x,Result::Err(e)=>{return e;},
+            };
+            if qs_bytes(support as u32)<16*(qmask(b.limit) as u64) {
+                let s:*QSparse=match qt_sparse(old.tableau,0) {
+                    Result::Ok(x)=>x,Result::Err(e)=>{return e;},
+                };
+                let mut src:VQSource=VQSource{dense:0 as *QuantumState,sparse:s,length:support};
+                let status:i32=vqm_fill_blocks(b,&mut src as *VQSource);
+                qs_free(s);return status;
+            }
+        }
+    }
     if mode==VQ_SPARSE && t.representation==VQ_BLOCKS {return vqm_factors(old,b,capacity);}
     if mode==VQ_BLOCKS && t.representation==VQ_SPARSE {
         let mut src:VQSource=VQSource{dense:0 as *QuantumState,sparse:old.sparse,length:old.sparse.len as u64};
@@ -205,7 +227,39 @@ fn vqm_convert(t:*VQTask,b:*QBank,mode:u32,capacity:u32)->i32 {
     quantum_lease_free(tmp);return status;
 }
 
-// VQ_AUTO only switches when the support bound of the remaining program
+// A future two-site factorization can keep at most the smaller of the
+// two outer dimensions times two, including floating-point residuals.
+// Retain the larger of the old and new bounds at each branch join. QR
+// moves, local gates and projections never increase the stored ranks.
+fn vqm_resize_chain(t:*VQTask)->i32 {
+    let b:*QBank=t.frame.bank;let s:*QMps=b.chain;
+    let mut ranks:[u32;32]=[0;32];
+    let mut cap:u32=1;let mut i:u32=0;
+    while i<=s.n {
+        ranks[i]=s.bonds[i];
+        if ranks[i]>cap {cap=ranks[i];}
+        i+=1;
+    }
+    i=t.frame.pc;
+    while i<t.image.header.count && cap<s.cap {
+        let w:QWord=t.image.code[i];
+        if (w.op==QA_JUMP && w.a<=i) || (w.op==QA_BRANCH && w.c<=i) {return 0;}
+        if w.op>=(Q_CX as u32) && w.op<=(Q_SWAP as u32) {
+            let k:u32=if w.a>w.b {w.a} else {w.b};
+            let side:u32=if ranks[k-1]<ranks[k+1] {ranks[k-1]} else {ranks[k+1]};
+            if 2*side>ranks[k] {ranks[k]=2*side;}
+            if ranks[k]>cap {cap=ranks[k];}
+        }
+        i+=1;
+    }
+    if cap>=s.cap || qm_bytes(s.n,cap)>t.account.pool.byte_limit-t.account.pool.used_bytes {return 0;}
+    let status:i32=qm_resize(s,cap);
+    t.account.peak=t.account.pool.peak_bytes;
+    if status==0 {b.epoch+=1;t.reason=VQ_LOCAL_CHAIN;}
+    return status;
+}
+
+// VQ_AUTO shrinks a chain in place or switches when the support bound
 // proves a smaller sparse allocation. Nonzero capacity overrides the
 // conservative bound for sparse, or supplies an exact MPS bond ceiling.
 pub fn vq_migrate(t:*VQTask,owner:u64,target:u32,capacity:u32)->i32 {
@@ -213,6 +267,7 @@ pub fn vq_migrate(t:*VQTask,owner:u64,target:u32,capacity:u32)->i32 {
     let old:*QBank=t.frame.bank;
     if target>VQ_DENSITY || (capacity!=0 && target!=VQ_SPARSE && target!=VQ_MPS) {return Q_INVALID;}
     if target==VQ_TABLEAU {return Q_UNSUPPORTED;}
+    if target==VQ_AUTO && t.representation==VQ_MPS {return vqm_resize_chain(t);}
     if target==VQ_DENSITY && old.limit>8 {return Q_LIMIT;}
     if target==VQ_MPS && (old.limit>11 || capacity>32) {return Q_LIMIT;}
     if target==t.representation && target!=VQ_SPARSE {return Q_INVALID;}
@@ -224,12 +279,19 @@ pub fn vq_migrate(t:*VQTask,owner:u64,target:u32,capacity:u32)->i32 {
         if cap!=0 && cap<qmask(old.limit/2) {return Q_LIMIT;}
     }
     if target==VQ_AUTO || (target==VQ_SPARSE && cap==0) {
-        if t.representation==VQ_BLOCKS || t.representation==VQ_SPARSE {
-            cap=vqm_remaining(t,vqm_support(old),&mut local as *bool);
+        if t.representation==VQ_BLOCKS || t.representation==VQ_SPARSE || t.representation==VQ_TABLEAU {
+            let mut current:u32=0;
+            if t.representation==VQ_TABLEAU {
+                current=match qt_support_size(old.tableau) {
+                    Result::Ok(x)=>x as u32,Result::Err(e)=>{return e;},
+                };
+            } else {current=vqm_support(old);}
+            cap=vqm_remaining(t,current,&mut local as *bool);
             if target==VQ_AUTO {
                 let bytes:u64=qs_bytes(cap);
                 let mut owned:u64=0;
                 if t.representation==VQ_SPARSE {owned=old.sparse.storage.bytes;}
+                else if t.representation==VQ_TABLEAU {owned=old.tableau.storage.bytes;}
                 else {
                     let mut q:u32=0;
                     while q<old.limit {

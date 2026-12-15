@@ -3,6 +3,7 @@
 // the next n generators, and the last row is scratch for deterministic MZ.
 use quantum::*;
 use quantum_pauli::*;
+use quantum_sparse::{QEntry,QSparse,qs_new};
 use result::Result;
 extern "C" {
     fn malloc(n:u64)->*void;
@@ -207,6 +208,94 @@ pub fn qt_measure(t:*QTableau,q:u32,u:f64,reset:bool,out:*u32)->i32 {
     }
     if reset && value!=0 {qt_single(t,Q_X,q);}
     *out=value;return 0;
+}
+
+// For up to 62 wires the sparse key fits in a single word. Eliminate
+// X pivots from high to low. The remaining signed Z rows are equations
+// for the bit string. Their low pivots leave the smallest supported key
+// when all free bits are zero. No clone or dense projector is needed.
+fn qt_affine(t:*QTableau,rows:*u64,origin:*u64)->Result<u64,i32> {
+    if t==0 as *QTableau {return Result::Err(Q_INVALID);}
+    if t.n>62 || t.words!=1 {return Result::Err(Q_LIMIT);}
+    let mut z:[u64;62]=[0;62];let mut signs:[u64;62]=[0;62];
+    let mut rank:u32=0;let mut i:u32=0;
+    while i<t.n {
+        let r:*u64=qt_row(t,t.n+i);
+        let mut row:[u64;3]=[r[0],r[1],r[2]];
+        let mut j:u32=t.n;
+        while j>0 && row[0]!=0 {
+            j-=1;
+            if (row[0]&qt_bit(j))!=0 {
+                let dst:*u64=rows+((3*j) as u64);
+                if dst[0]==0 {
+                    dst[0]=row[0];dst[1]=row[1];dst[2]=row[2];rank+=1;
+                    break;
+                }
+                qt_mul(t,&mut row[0] as *u64,dst);
+            }
+        }
+        if row[0]==0 {
+            if (row[2]&1)!=0 {return Result::Err(Q_NUMERIC);}
+            let mut mask:u64=row[1];let mut b:u64=(row[2]>>1)&1;
+            j=0;
+            while j<t.n {
+                if (mask&qt_bit(j))!=0 {
+                    if z[j]==0 {z[j]=mask;signs[j]=b;break;}
+                    mask=mask^z[j];b=b^signs[j];
+                }
+                j+=1;
+            }
+            if j==t.n {return Result::Err(Q_NUMERIC);}
+        }
+        i+=1;
+    }
+    let mut key:u64=0;i=t.n;
+    while i>0 {
+        i-=1;
+        if z[i]!=0 {
+            if rows[3*i]!=0 {return Result::Err(Q_NUMERIC);}
+            if qt_parity(z[i]&key)!=signs[i] {key=key|qt_bit(i);}
+        }
+    }
+    *origin=key;
+    return Result::Ok((1 as u64)<<(rank as u64));
+}
+pub fn qt_support_size(t:*QTableau)->Result<u64,i32> {
+    let mut rows:[u64;186]=[0;186];let mut start:u64=0;
+    return qt_affine(t,&mut rows[0] as *u64,&mut start as *u64);
+}
+pub fn qt_sparse(t:*QTableau,requested:u32)->Result<*QSparse,i32> {
+    let mut rows:[u64;186]=[0;186];let mut start:u64=0;
+    let count:u64=qt_affine(t,&mut rows[0] as *u64,&mut start as *u64)?;
+    if count>4294967295 || (requested!=0 && (requested as u64)<count) {return Result::Err(Q_LIMIT);}
+    let capacity:u32=if requested==0 {count as u32} else {requested};
+    let out:*QSparse=qs_new(t.storage.pool,t.n,capacity)?;
+    out.items[0]=QEntry{key:start,value:q_complex(1.0/sqrt(count as f64),0.0)};
+    let mut i:u32=0;
+    while i<t.n {
+        let row:*u64=(&mut rows[0] as *u64)+((3*i) as u64);
+        if row[0]!=0 {
+            // Clear lower pivots as well. XOR with this generator then
+            // preserves the ordering of every earlier key in the new half.
+            let mut j:u32=0;
+            while j<i {
+                if rows[3*j]!=0 && (row[0]&qt_bit(j))!=0 {
+                    qt_mul(t,row,&mut rows[3*j] as *u64);
+                }
+                j+=1;
+            }
+            j=0;
+            while j<out.len {
+                let a:QEntry=out.items[j];
+                let phase:Complex64=q_pow_i((row[2]+2*qt_parity(row[1]&a.key)) as u32);
+                out.items[j+out.len]=QEntry{key:a.key^row[0],value:q_mul(phase,a.value)};
+                j+=1;
+            }
+            out.len*=2;
+        }
+        i+=1;
+    }
+    Result::Ok(out)
 }
 
 // Diagnostic export of a small tableau. Pick a supported basis vector by

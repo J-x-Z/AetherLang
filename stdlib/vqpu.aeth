@@ -325,7 +325,8 @@ fn vq_step(task:*VQTask)->i32 {
         f.channel=w.a; f.destination=w.b; f.state=VQ_WAITING;
         task.serial+=1; task.fence+=1; value=task.serial;
     } else if w.op==QA_END {
-        if f.bank.live!=0 { return QA_LIFETIME; }
+        status=qbank_finish(f.bank);
+        if status!=0 {return status;}
         f.state=VQ_COMPLETE;
     } else { return QA_OPERAND; }
     if status!=0 { return status; }
