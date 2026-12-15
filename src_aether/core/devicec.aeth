@@ -6,6 +6,7 @@ use device_emit::*;
 use async_model::AsyncText;
 
 fn translate(ctx:*BootContext,target:i32,out:*u8)->i32 {
+    ctx.device_intrinsics=true;
     if !device_parse(ctx) {return 1;}
     let ir:*DcIR=device_check(ctx);
     if ir==0 as *DcIR {return 1;}

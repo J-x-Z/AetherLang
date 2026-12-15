@@ -90,7 +90,7 @@ pub const EM_X86_64:u8=62;
 pub const EM_AARCH64:u8=183;
 pub struct BootTarget { machine:u8, argument:*u8, triple_line:*u8, layout_line:*u8 }
 pub struct BootContext {
- index_patterns:bool,pattern_uses:*BootPatternUse,
+ index_patterns:bool,device_intrinsics:bool,pattern_uses:*BootPatternUse,
  dynamic_impls:*BootDynImplementation,
  no_std:bool,hosted_module:*BootModule,overlays:*BootOverlay,quiet:bool,diagnostic_token:*BootToken,diagnostic_message:*u8,
  arena:*BootArena,allocated:u64,source:*u8,length:u64,path:*u8,

@@ -223,7 +223,12 @@ fn boot_p_primary(ctx:*BootContext)->*BootNode {
   ctx.parse_condition=saved_condition;if !boot_p_expect(ctx,41,"expected ')' after tuple value"){return 0 as *BootNode;}return tuple;
  }
  if kind==BT_IDENT {
-  let name:*BootToken=boot_p_name(ctx);
+  // The device dialect uses shared() as an allocation intrinsic.
+  // Keep the keyword reserved for declarations and in ordinary Core.
+  let mut name:*BootToken=token;
+  if ctx.device_intrinsics&&boot_p_word(ctx,"shared")&&token.next!=0 as *BootToken&&token.next.kind==40{
+   boot_p_advance(ctx);
+  }else{name=boot_p_name(ctx);}
   if name==0 as *BootToken {return 0 as *BootNode;}
   let node:*BootNode=boot_node(ctx,BN_IDENT,token);
   if node!=0 as *BootNode {

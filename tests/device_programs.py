@@ -34,6 +34,8 @@ for expr, message in [
     ("a[0]=a[0]/0;", "divisor"),
     ("atomic_add(a,0,1);", "AtomicU32"),
     ("let p:SharedU32=shared(); p[64]=1;", "outside"),
+    ("let p:SharedU32=shared(); p[lane()]=1;", None),
+    ("let shared:u32=1;", "keyword"),
     ("kernel(a,b);", "recursion"),
     ("malloc(4);", "allocation"),
     ("let p:u32=a;", "cannot be copied"),
