@@ -101,6 +101,10 @@ for opt in ('-O0','-O2'):
     assert '+strict-align' in text
     assert 'byval(' not in next(line for line in text.splitlines() if line.startswith('declare') and '@spill(' in line)
     run([*options, '--emit-obj', '-o', obj])
+    # The staging name is deliberately random, but must never enter STT_FILE.
+    other = work/('different-output'+opt+'.o')
+    run([*options, '--emit-obj', '-o', other])
+    assert obj.read_bytes() == other.read_bytes(), 'non-reproducible AArch64 ELF object'
     header = obj.read_bytes()[:64]
     assert header[:7] == b'\x7fELF\x02\x01\x01' and header[16:20] == b'\x01\x00\xb7\x00'
     if args.arm_qemu:

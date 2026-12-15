@@ -138,6 +138,9 @@ pub fn boot_emit_llvm(ctx:*BootContext)->bool{
   ll_text(ctx,ctx.bare.triple_line);ll_text(ctx,"\n");
   ll_text(ctx,ctx.bare.layout_line);ll_text(ctx,"\n");
  }else{ll_text(ctx,"; Aether Core direct LLVM IR (64-bit host ABI)\n");}
+ // LLVM otherwise derives STT_FILE from the random staging path used by
+ // the native driver. Match the seed's name for a whole-program module.
+ ll_text(ctx,"source_filename = \"aether_module\"\n");
  ll_intrinsics(ctx);
  if ctx.uses_errno && !ctx.errno_declared {fprintf(ctx.output,"declare ptr @%s()\n",ctx.errno_name);}
  let mut ty:*BootType=ctx.types;

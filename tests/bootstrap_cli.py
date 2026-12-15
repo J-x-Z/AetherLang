@@ -29,4 +29,7 @@ run('argument-missing-source',['build'],1,'expected input')
 for option in ['--help','--version']:
  q=run(option,[option]);check(option+'-data-stdout',bool(q.stdout) and q.stderr=='')
 good=w/'valid.aeth';good.write_text('fn main()->i32{0}');q=run('symbols-success',['symbols',good]);data=json.loads(q.stdout);check('symbols-data-only',q.stderr=='' and [x['name'] for x in data['symbols']]==['main'])
+ir=w/'hosted.ll'
+run('hosted-ir',[good,'--emit-llvm','-O0','-o',ir])
+check('stable-module-name','source_filename = "aether_module"' in ir.read_text().splitlines())
 print(f'{len(rows)} CLI checks passed')
