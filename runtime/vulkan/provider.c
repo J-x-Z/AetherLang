@@ -83,16 +83,35 @@ static int has_extension(VkPhysicalDevice device, const char *name) {
     return found;
 }
 
+// Parse PCI identifiers and ordinals without strtoul's signed input or
+// platform-dependent unsigned-long overflow. Empty values mean no filter.
+static int parse_selector(const char *s, uint32_t base, uint32_t *out) {
+    *out = 0;
+    if (!s || !*s) return 1;
+    if (base == 16 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
+    if (!*s) return 0;
+    for (; *s; ++s) {
+        uint32_t digit;
+        if (*s >= '0' && *s <= '9') digit = *s - '0';
+        else if (*s >= 'a' && *s <= 'f') digit = *s - 'a' + 10;
+        else if (*s >= 'A' && *s <= 'F') digit = *s - 'A' + 10;
+        else return 0;
+        if (digit >= base || *out > (UINT32_MAX - digit) / base) return 0;
+        *out = *out * base + digit;
+    }
+    return 1;
+}
+
 static VkResult select_gpu(Device *d) {
     // A multi-GPU host can explicitly select e.g. 10de or 5143. Never select
     // a software CPU device for this provider.
-    uint32_t vendor = 0;
+    uint32_t vendor, model, ordinal;
     const char *filter = getenv("AETHER_VK_VENDOR");
-    if (filter && *filter) {
-        char *end;
-        unsigned long value = strtoul(filter, &end, 16);
-        if (*end || !value || value > UINT32_MAX) return VK_ERROR_INITIALIZATION_FAILED;
-        vendor = (uint32_t)value;
+    const char *device_id = getenv("AETHER_VK_DEVICE");
+    if (!parse_selector(filter, 16, &vendor) || (filter && *filter && !vendor) ||
+        !parse_selector(device_id, 16, &model) ||
+        !parse_selector(getenv("AETHER_VK_INDEX"), 10, &ordinal)) {
+        return VK_ERROR_INITIALIZATION_FAILED;
     }
     // Some loaders repeat expensive driver discovery even for a count-only
     // call. Ask for handles directly. Never choose from a truncated list.
@@ -113,6 +132,7 @@ static VkResult select_gpu(Device *d) {
             vkGetPhysicalDeviceProperties(devices[i], &props);
             if (props.deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU && props.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) continue;
             if (vendor && props.vendorID != vendor) continue;
+            if (device_id && *device_id && props.deviceID != model) continue;
             uint32_t families = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(devices[i], &families, NULL);
             if (!families) continue;
@@ -121,6 +141,8 @@ static VkResult select_gpu(Device *d) {
             vkGetPhysicalDeviceQueueFamilyProperties(devices[i], &families, queues);
             for (uint32_t q = 0; q < families; ++q) {
                 if (queues[q].queueCount && (queues[q].queueFlags & VK_QUEUE_COMPUTE_BIT)) {
+                    // Count physical devices after filtering, never queues.
+                    if (ordinal) { --ordinal; break; }
                     d->gpu = devices[i]; d->family = q; d->props = props;
                     break;
                 }

@@ -2,6 +2,7 @@
 // and loader, but do not create an instance or change the host device list.
 #include <assert.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <vulkan/vulkan.h>
 
@@ -25,6 +26,7 @@ static VkResult enumerate(VkInstance instance, uint32_t *count, VkPhysicalDevice
 static void properties(VkPhysicalDevice device, VkPhysicalDeviceProperties *p) {
     memset(p, 0, sizeof(*p));
     p->vendorID = (uintptr_t)device == gpu ? 0x5143 : 0x1002;
+    p->deviceID = (uintptr_t)device % 3;
     p->deviceType = (uintptr_t)device == software ? VK_PHYSICAL_DEVICE_TYPE_CPU
                                                  : VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
 }
@@ -49,6 +51,14 @@ static VKAPI_ATTR void VKAPI_CALL memory(VkPhysicalDevice handle, VkPhysicalDevi
     b->heapBudget[0] = 1024;
     b->heapUsage[0] = used;
 }
+static const char *test_vendor = "5143", *test_device, *test_index;
+static const char *mock_env(const char *name) {
+    if (!strcmp(name, "AETHER_VK_VENDOR")) return test_vendor;
+    if (!strcmp(name, "AETHER_VK_DEVICE")) return test_device;
+    if (!strcmp(name, "AETHER_VK_INDEX")) return test_index;
+    return NULL;
+}
+#define getenv mock_env
 #define vkGetPhysicalDeviceFeatures mock_features
 #define vkEnumeratePhysicalDevices enumerate
 #define vkGetPhysicalDeviceProperties properties
@@ -67,7 +77,7 @@ int main(void) {
     used = 512; caps(&d, &info); assert(info.available_bytes == 512);
     used = 1024; caps(&d, &info); assert(info.available_bytes == 1);
     used = 2048; caps(&d, &info); assert(info.available_bytes == 1);
-    // AETHER_VK_VENDOR is set to 5143. Ignore the first device.
+    // The default filter selects the second device. No card is hard-coded.
     total = gpu = 2;
     assert(select_gpu(&d) == VK_SUCCESS && (uintptr_t)d.gpu == gpu && calls == 1);
     d.gpu = NULL;
@@ -84,6 +94,32 @@ int main(void) {
     assert(select_gpu(&d) == VK_ERROR_FEATURE_NOT_PRESENT && !d.gpu);
     total = 0;
     assert(select_gpu(&d) == VK_ERROR_FEATURE_NOT_PRESENT && !d.gpu);
+    // Match an ordinal among multiple compute devices of the same model.
+    // Handles 1 and 4 are excluded before counting. 7 and 10 remain.
+    total = 12; gpu = 12; no_compute = 1; software = 4;
+    test_vendor = "0X1002"; test_device = "0001"; test_index = "1";
+    assert(select_gpu(&d) == VK_SUCCESS && (uintptr_t)d.gpu == 10);
+    d.gpu = NULL;
+    test_index = "2";
+    assert(select_gpu(&d) == VK_ERROR_FEATURE_NOT_PRESENT && !d.gpu);
+    test_index = "0";
+    assert(select_gpu(&d) == VK_SUCCESS && (uintptr_t)d.gpu == 7);
+    d.gpu = NULL;
+    test_index = NULL; test_device = "0";
+    assert(select_gpu(&d) == VK_SUCCESS && (uintptr_t)d.gpu == 3);
+    d.gpu = NULL;
+    test_device = "fffffffe";
+    assert(select_gpu(&d) == VK_ERROR_FEATURE_NOT_PRESENT && !d.gpu);
+    const char *invalid[] = {"-1", " 1", "100000000", "0x", "++2", "n/a"};
+    for (size_t i = 0; i < sizeof invalid / sizeof invalid[0]; ++i) {
+        test_device = invalid[i];
+        assert(select_gpu(&d) == VK_ERROR_INITIALIZATION_FAILED && !d.gpu);
+    }
+    test_device = NULL; test_index = "4294967296";
+    assert(select_gpu(&d) == VK_ERROR_INITIALIZATION_FAILED && !d.gpu);
+    test_index = "0x1";
+    assert(select_gpu(&d) == VK_ERROR_INITIALIZATION_FAILED && !d.gpu);
+    test_index = NULL;
     failure = VK_ERROR_INITIALIZATION_FAILED;
     assert(select_gpu(&d) == failure && !d.gpu);
     return 0;
