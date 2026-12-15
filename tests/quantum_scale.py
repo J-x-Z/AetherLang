@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from device_support import ROOT, Tools, options
+from device_support import ROOT, Runner, Tools, options
 
 MIB = 1 << 20
 REQUIRED = (*range(1, 9), 12, 16, 17, 20, 22)
@@ -207,7 +207,10 @@ def verify(rows, kind, q, count, caps, plan):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    options(parser)
+    options(parser, compiler_required=False)
+    parser.add_argument(
+        "--prebuilt", type=Path, help="trusted test programs and images, no compiler required"
+    )
     parser.set_defaults(backends=["llvm"])
     parser.add_argument("--qisac", type=Path)
     parser.add_argument("--mode", choices=["acceptance", "stress"], default="acceptance")
@@ -224,6 +227,10 @@ def main():
     parser.add_argument("--cap-mib", type=int, default=16384, help="extra ceiling, never overrides headroom")
     parser.add_argument("--strict-stress", action="store_true")
     a = parser.parse_args()
+    if bool(a.prebuilt) == bool(a.compiler):
+        parser.error("choose exactly one of --compiler and --prebuilt")
+    if a.prebuilt and (a.qisac or a.devicec or a.spirv or (a.device and not a.provider)):
+        parser.error("prebuilt runs use existing images and require --provider for a GPU")
     if a.cap_mib < 1 or (not a.device and (a.mode == "stress" or a.only and a.only != ["core"])):
         parser.error("GPU cases require --device and a positive cap")
     if a.mode != "stress" and (
@@ -235,13 +242,16 @@ def main():
     assert allowance(16 << 30, 500 * MIB, 8 << 30) == 0
     assert estimate("tasks", 12, 1024)["state"] == estimate("tasks", 22, 1)["state"] == 32 * MIB
     assert denial(estimate("analytic", 28, 1), 1 << 30, {})
-    t = Tools(a)
+    t = Runner(a) if a.prebuilt else Tools(a)
+    programs = a.prebuilt.resolve(strict=True) if a.prebuilt else t.out
     suffix = ".exe" if os.name == "nt" else ""
     report = dict(
         host=platform.platform(),
         device=t.device,
         mode=a.mode,
         required=list(REQUIRED),
+        prebuilt=bool(a.prebuilt),
+        binaries={},
         cases=[],
         passed=0,
         skipped=0,
@@ -258,22 +268,35 @@ def main():
         budget = allowance(total, available, a.cap_mib * MIB)
         return dict(total=total, available=available, budget=budget, reason=denial(plan, budget, caps))
 
+    def identify(file):
+        report["binaries"][file.name] = hashlib.sha256(file.read_bytes()).hexdigest()
+        return file
+
     # A single process owns one workload. Build sequentially and re-probe
     # before every launch. Unknown memory or failed probes stop allocation.
-    timing = t.out / "timing.o"
-    t.run([t.cc, "-std=c11", "-O2", "-c", ROOT / "tests/regressions/compute/device_timing.c", "-o", timing])
-    t.link = ["--link-object", timing] + (
-        [] if sys.platform == "darwin" else ["-l", "psapi" if os.name == "nt" else "dl"]
-    )
-    qc = a.qisac.resolve() if a.qisac else t.out / ("qisac" + suffix)
-    if t.device and (not a.only or "tasks" in a.only) and not a.qisac:
-        t.build("src_aether/core/qisac.aeth", qc, a.backends[0], link=False)
+    if a.prebuilt:
+        if t.device:
+            t.provider = a.provider.resolve(strict=True)
+    else:
+        timing = t.out / "timing.o"
+        t.run(
+            [t.cc, "-std=c11", "-O2", "-c", ROOT / "tests/regressions/compute/device_timing.c", "-o", timing]
+        )
+        t.link = ["--link-object", timing] + (
+            [] if sys.platform == "darwin" else ["-l", "psapi" if os.name == "nt" else "dl"]
+        )
+        qc = a.qisac.resolve() if a.qisac else t.out / ("qisac" + suffix)
+        if t.device and (not a.only or "tasks" in a.only) and not a.qisac:
+            t.build("src_aether/core/qisac.aeth", qc, a.backends[0], link=False)
     if t.device:
-        image = t.kernel("runtime/device/vqpu.aeth")[0]
+        identify(t.provider)
+        image = programs / f"vqpu-{t.device}.adk" if a.prebuilt else t.kernel("runtime/device/vqpu.aeth")[0]
         report["kernel"] = hashlib.sha256(image.read_bytes()).hexdigest()
     for backend in a.backends:
-        app = t.out / (f"scale-{backend}" + suffix)
-        t.build("tests/regressions/compute/grid_scale.aeth", app, backend)
+        app = programs / (f"scale-{backend}" + suffix)
+        if not a.prebuilt:
+            t.build("tests/regressions/compute/grid_scale.aeth", app, backend)
+        identify(app)
         assert "words32=ok" in t.run([app, "limits"])
         caps = {}
         if t.device:
@@ -289,15 +312,18 @@ def main():
             report["cases"].append(record)
             if kind in ("joint", "compact"):
                 unit = "joint22" if kind == "joint" else "scale_compact"
-                exe = t.out / (f"{unit}-{backend}" + suffix)
-                t.build(f"tests/regressions/vqpu/{unit}.aeth", exe, backend, link=False)
+                exe = programs / (f"{unit}-{backend}" + suffix)
+                if not a.prebuilt:
+                    t.build(f"tests/regressions/vqpu/{unit}.aeth", exe, backend, link=False)
+                identify(exe)
                 cmd = [exe]
             elif kind == "cpu":
                 cmd = [app, "cpu", q]
             else:
                 cmd = [*base, q, plan["queue"], kind]
                 if kind == "tasks":
-                    cmd.extend([count, feedback(t, qc, q)])
+                    source = programs / f"feedback-{q}.aqi" if a.prebuilt else feedback(t, qc, q)
+                    cmd.extend([count, identify(source)])
             record["cmd"] = list(map(str, cmd))
             runs = 1 if kind in ("joint", "compact", "analytic") else a.repeat
             for _ in range(runs):

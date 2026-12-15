@@ -10,8 +10,8 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def options(p):
-    p.add_argument("--compiler", type=Path, required=True)
+def options(p, *, compiler_required=True):
+    p.add_argument("--compiler", type=Path, required=compiler_required)
     p.add_argument("--work-dir", type=Path, required=True)
     p.add_argument("--backends", nargs="+", choices=["c", "llvm"], default=["c", "llvm"])
     p.add_argument("--devicec", type=Path)
@@ -20,18 +20,37 @@ def options(p):
     p.add_argument("--spirv", action="store_true", help="require glslc even for the CPU suite")
 
 
-class Tools:
+class Runner:
+    """Record all commands, including runs on machines with no development tools."""
     def __init__(self, args):
         self.args = args
-        self.sysroot = getattr(args, "bin_dir", None) or ROOT
-        self.driver = self.sysroot / "aether-device" if self.sysroot != ROOT else ROOT / "scripts/device.py"
+        self.device = args.device
+        self.records = []
         self.out = args.work_dir.resolve()
         self.out.mkdir(parents=True, exist_ok=True)
         self.env = {**os.environ, "TMPDIR": str(self.out)}
+
+    def run(self, command, status=0, needle=None, extra_env=None):
+        command = list(map(str, command))
+        start = time.monotonic()
+        r = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=180,
+                           env={**self.env, **(extra_env or {})})
+        self.records.append(dict(command=command, status=r.returncode, stdout=r.stdout,
+                                 stderr=r.stderr, seconds=time.monotonic()-start))
+        (self.out / "results.json").write_text(json.dumps(self.records, indent=2))
+        if status!=r.returncode or (needle and needle not in r.stdout+r.stderr):
+            raise AssertionError(f"{command} returned {r.returncode}, expected {status} {needle}\n"
+                                 f"{r.stdout[-650:]}\n{r.stderr[-1600:]}")
+        return r.stdout
+
+
+class Tools(Runner):
+    def __init__(self, args):
+        super().__init__(args)
+        self.sysroot = getattr(args, "bin_dir", None) or ROOT
+        self.driver = self.sysroot / "aether-device" if self.sysroot != ROOT else ROOT / "scripts/device.py"
         self.cc = self.env.get("CC", "clang")
         self.compiler = args.compiler.resolve()
-        self.device = args.device
-        self.records = []
         self.loader = self.out / "loader.o"
         self.link = ["--link-object", self.loader] + ([] if sys.platform in ("darwin","win32") else ["-l", "dl"])
         self.run([self.cc, "-std=c11", "-O2", "-c", self.sysroot / "runtime/compute/loader.c", "-o", self.loader])
@@ -57,19 +76,6 @@ class Tools:
                 self.run(cmd)
             else:
                 raise RuntimeError(f"{self.device} needs a real provider")
-
-    def run(self, command, status=0, needle=None, extra_env=None):
-        command = list(map(str, command))
-        start = time.monotonic()
-        r = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=180,
-                           env={**self.env, **(extra_env or {})})
-        self.records.append(dict(command=command, status=r.returncode, stdout=r.stdout,
-                                 stderr=r.stderr, seconds=time.monotonic()-start))
-        (self.out / "results.json").write_text(json.dumps(self.records, indent=2))
-        if status!=r.returncode or (needle and needle not in r.stdout+r.stderr):
-            raise AssertionError(f"{command} returned {r.returncode}, expected {status} {needle}\n"
-                                 f"{r.stdout[-650:]}\n{r.stderr[-1600:]}")
-        return r.stdout
 
     def build(self, source, target, backend, link=True):
         self.run([self.compiler, "build", ROOT/source, "--sysroot", self.sysroot, "--backend", backend, "-O2",

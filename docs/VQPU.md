@@ -158,3 +158,16 @@ sh scripts/test.sh quantum-scale --compiler "$NATIVE" --work-dir "$OUT/pressure"
 stress 追加 24、26、28 位单份向量。使用同一非均匀复数制备、长跨度控制和置换电路。高位分块读取每个复数，与独立的解析乘积和逆置换比对。解析方法先在 3–22 位的验收尺寸与完整向量交叉验证。压力组不运行深层参考或全态快照。29 和 30 位仅可按 --pressure-qubits 明确请求，是否能运行取决于设备。
 
 scale.json 记录每个进程的内存预估、余量、运行结果和耗时，results.json 保留命令及输出。预检计算两份状态、执行器控制行、队列余量、工作窗口、参考态和运行库预留，按实际用到的项收费。每次执行前重新探测宿主物理内存，排除交换区，并核对 GPU 的最大缓冲和可用堆信息。--cap-mib 只能进一步压低预算。正式用例因预算不足会非零退出，压力组记录跳过原因，--strict-stress 要求每项都运行。
+
+### 不在目标机安装编译器的验证
+
+用启用 LLVM 的种子、Zig、可信的 x86-64 Linux 内核与 QEMU 可在宿主运行 Linux 检查。来宾只有 512 MiB 内存，无网络、宿主挂载或交换设备，工作进程切换为 UID 65534，地址空间限制为 256 MiB。验收涵盖索引、16 和 22 位全态、块合并、稳定子、稀疏态与 MPS。模拟 CPU 的计时不能代表物理机器。
+
+```sh
+python3 -B tests/quantum_scale_cross.py --compiler "$SEED" --work-dir "$OUT/guest" \
+    --linux "$BZIMAGE" --backends llvm c
+python3 -B tests/quantum_scale_cross.py --compiler "$SEED" --work-dir "$OUT/kit" \
+    --windows --cc "$MINGW_CC" --include "$VK_HEADERS" --library "$VK_IMPORT_LIB" --backends llvm c
+```
+
+第二条命令还需要 glslc、支持 --target 的 MinGW Clang 或 zig cc 包装器、Vulkan 头文件和 x64 导入库。它输出单独的 Windows 测试目录、SHA256SUMS、SPIR-V、预编译 QISA 和 C、LLVM 两组程序。复制这个目录到受信任的 Windows x64 测试机，使用 Python 3 和机器已有的 Vulkan 驱动运行 run.cmd。可附 --backends llvm c。无设备时仅测 CPU 可执行 `py -3 -B quantum_scale.py --prebuilt . --work-dir cpu`。查看 results/scale.json 里的设备、二进制哈希、内存预检与逐项结果。仅交叉链接无法证明 Windows 驱动执行成功。
