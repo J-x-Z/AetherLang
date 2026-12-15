@@ -1,0 +1,456 @@
+// RFC 8259 values with a strict UTF-8, unique-key profile. The document
+// owns its bytes and a stable array of nodes. All queries borrow the
+// document. Number tokens stay exact until a typed conversion is requested.
+use bytes::{Bytes, bytes_equal, bytes_append, BYTES_MEMORY};
+use text::{utf8_valid, utf8_prefix, utf8_encode, TEXT_UTF8};
+use map::{ByteMap, map_new, map_put, map_free};
+use vec::{Vec, vec_new, vec_free, vec_push};
+use option::Option;
+use result::Result;
+extern "C" {
+    fn calloc(count: usize, width: usize) -> *void;
+    fn free(p: *void);
+    fn memcpy(dest: *void, src: *void, count: usize) -> *void;
+    fn strlen(s: *u8) -> usize;
+    fn strtod(s: *u8, end: **u8) -> f64;
+    fn snprintf(dest: *u8, n: usize, fmt: *u8, ...) -> i32;
+}
+
+pub const JSON_MISSING: i32 = 0;
+pub const JSON_NULL: i32 = 1;
+pub const JSON_FALSE: i32 = 2;
+pub const JSON_TRUE: i32 = 3;
+pub const JSON_NUMBER: i32 = 4;
+pub const JSON_STRING: i32 = 5;
+pub const JSON_ARRAY: i32 = 6;
+pub const JSON_OBJECT: i32 = 7;
+
+pub const JSON_SYNTAX: i32 = 20;
+pub const JSON_LIMIT: i32 = 21;
+pub const JSON_DUPLICATE: i32 = 22;
+pub const JSON_TYPE: i32 = 23;
+pub const JSON_RANGE: i32 = 24;
+pub const JSON_MAX_BYTES: u64 = 8388608;
+pub const JSON_MAX_NODES: u64 = 131072;
+pub const JSON_MAX_DEPTH: u32 = 64;
+pub const JSON_MAX_KEYS: u32 = 4096;
+
+pub struct JsonValue {
+    kind: i32, count: u32, key: Bytes, text: Bytes, first: *JsonValue, next: *JsonValue
+}
+pub struct JsonDoc {
+    root: *JsonValue, data: *u8, len: u64, at: u64, capacity: u64, used: u64
+}
+
+pub fn json_free(doc: *JsonDoc) {
+    if doc == 0 as *JsonDoc { return; }
+    free(doc.root as *void);
+    free(doc.data as *void);
+    free(doc as *void);
+}
+
+fn js_space(d: *JsonDoc) {
+    while d.at < d.len {
+        let c: u8 = d.data[d.at];
+        if c != 32 && c != 9 && c != 10 && c != 13 { break; }
+        d.at += 1;
+    }
+}
+fn js_take(d: *JsonDoc, c: u8) -> bool {
+    if d.at >= d.len || d.data[d.at] != c { return false; }
+    d.at += 1;
+    true
+}
+fn js_hex(d: *JsonDoc) -> Result<u32, i32> {
+    let mut n: u32 = 0;
+    let mut i: u32 = 0;
+    while i < 4 {
+        if d.at == d.len { return Result::Err(JSON_SYNTAX); }
+        let c: u32 = d.data[d.at] as u32;
+        n = n << 4;
+        if c >= 48 && c <= 57 { n += c - 48; }
+        else if c >= 65 && c <= 70 { n += c - 55; }
+        else if c >= 97 && c <= 102 { n += c - 87; }
+        else { return Result::Err(JSON_SYNTAX); }
+        d.at += 1;
+        i += 1;
+    }
+    Result::Ok(n)
+}
+fn js_scalar(d: *JsonDoc) -> Result<u32, i32> {
+    let a: u32 = js_hex(d)?;
+    if a < 55296 || a > 57343 { return Result::Ok(a); }
+    if a >= 56320 || !js_take(d, 92) || !js_take(d, 117) { return Result::Err(JSON_SYNTAX); }
+    let b: u32 = js_hex(d)?;
+    if b < 56320 || b > 57343 { return Result::Err(JSON_SYNTAX); }
+    Result::Ok(65536 + ((a - 55296) << 10) + (b - 56320))
+}
+// Decode in place. An escape always occupies at least as many bytes as
+// its UTF-8 representation, so unread bytes and offsets remain intact.
+fn js_string(d: *JsonDoc) -> Result<Bytes, i32> {
+    if !js_take(d, 34) { return Result::Err(JSON_SYNTAX); }
+    let start: u64 = d.at;
+    let mut out: u64 = start;
+    while d.at < d.len {
+        if js_take(d, 34) {
+            d.data[out] = 0;
+            return Result::Ok(Bytes { data: d.data + start, len: out - start });
+        }
+        let mut c: u8 = d.data[d.at];
+        if c < 32 { return Result::Err(JSON_SYNTAX); }
+        d.at += 1;
+        if c == 92 {
+            if d.at == d.len { return Result::Err(JSON_SYNTAX); }
+            c = d.data[d.at];
+            d.at += 1;
+            if c == 117 {
+                let value: u32 = js_scalar(d)?;
+                let width: u64 = utf8_encode(value, d.data + out, d.at - out)?;
+                out += width;
+                continue;
+            }
+            if c == 98 { c = 8; }
+            else if c == 102 { c = 12; }
+            else if c == 110 { c = 10; }
+            else if c == 114 { c = 13; }
+            else if c == 116 { c = 9; }
+            else if c != 34 && c != 47 && c != 92 { return Result::Err(JSON_SYNTAX); }
+        }
+        d.data[out] = c;
+        out += 1;
+    }
+    Result::Err(JSON_SYNTAX)
+}
+
+fn js_digits(d: *JsonDoc) -> bool {
+    let start: u64 = d.at;
+    while d.at < d.len && d.data[d.at] >= 48 && d.data[d.at] <= 57 { d.at += 1; }
+    d.at != start
+}
+fn js_number(d: *JsonDoc) -> bool {
+    js_take(d, 45);
+    if !js_take(d, 48) && !js_digits(d) { return false; }
+    if js_take(d, 46) && !js_digits(d) { return false; }
+    if js_take(d, 69) || js_take(d, 101) {
+        if !js_take(d, 43) { js_take(d, 45); }
+        if !js_digits(d) { return false; }
+    }
+    true
+}
+fn js_literal(d: *JsonDoc, word: *u8) -> bool {
+    let mut i: u64 = 0;
+    while word[i] != 0 {
+        if !js_take(d, word[i]) { return false; }
+        i += 1;
+    }
+    true
+}
+fn js_children(d: *JsonDoc, node: *JsonValue, depth: u32, keys: *ByteMap) -> Result<(), i32> {
+    let object: bool = node.kind == JSON_OBJECT;
+    let end: u8 = if object { 125 } else { 93 };
+    let mut tail: *JsonValue = 0 as *JsonValue;
+    js_space(d);
+    if js_take(d, end) { return Result::Ok(()); }
+    loop {
+        let mut key: Bytes = Bytes { data: 0 as *u8, len: 0 };
+        if object {
+            if node.count >= JSON_MAX_KEYS { return Result::Err(JSON_LIMIT); }
+            let pos: u64 = d.at;
+            key = js_string(d)?;
+            let old: Option<i64> = map_put(keys, key, 1)?;
+            match old {
+                Option::Some(_) => { d.at = pos; return Result::Err(JSON_DUPLICATE); },
+                Option::None => {},
+            }
+            js_space(d);
+            if !js_take(d, 58) { return Result::Err(JSON_SYNTAX); }
+        }
+        let child: *JsonValue = js_value(d, depth)?;
+        child.key = key;
+        if tail == 0 as *JsonValue { node.first = child; }
+        else { tail.next = child; }
+        tail = child;
+        node.count += 1;
+        js_space(d);
+        if js_take(d, end) { break; }
+        if !js_take(d, 44) { return Result::Err(JSON_SYNTAX); }
+        js_space(d);
+    }
+    Result::Ok(())
+}
+fn js_value(d: *JsonDoc, depth: u32) -> Result<*JsonValue, i32> {
+    js_space(d);
+    if d.at == d.len { return Result::Err(JSON_SYNTAX); }
+    if d.used >= d.capacity { return Result::Err(JSON_LIMIT); }
+    let node: *JsonValue = d.root + d.used;
+    d.used += 1;
+    let start: u64 = d.at;
+    let first: u8 = d.data[start];
+    if first == 34 {
+        node.kind = JSON_STRING;
+        node.text = js_string(d)?;
+    } else if first == 91 || first == 123 {
+        if depth >= JSON_MAX_DEPTH { return Result::Err(JSON_LIMIT); }
+        d.at += 1;
+        node.kind = if first == 91 { JSON_ARRAY } else { JSON_OBJECT };
+        let mut seen: ByteMap = map_new();
+        let children: Result<(), i32> = js_children(d, node, depth + 1, &mut seen as *ByteMap);
+        map_free(&mut seen as *ByteMap);
+        children?;
+    } else {
+        if first == 110 && js_literal(d, "null") { node.kind = JSON_NULL; }
+        else if first == 116 && js_literal(d, "true") { node.kind = JSON_TRUE; }
+        else if first == 102 && js_literal(d, "false") { node.kind = JSON_FALSE; }
+        else if (first == 45 || (first >= 48 && first <= 57)) && js_number(d) { node.kind = JSON_NUMBER; }
+        else { return Result::Err(JSON_SYNTAX); }
+        node.text = Bytes { data: d.data + start, len: d.at - start };
+    }
+    Result::Ok(node)
+}
+
+// One root plus one first child per container and one child per comma
+// bounds node count. Skip quoted contents to keep large strings cheap.
+fn js_capacity(data: *u8, n: u64) -> u64 {
+    let mut total: u64 = 1;
+    let mut inside: bool = false;
+    let mut i: u64 = 0;
+    while i < n && total < JSON_MAX_NODES {
+        let c: u8 = data[i];
+        if inside && c == 92 { i += 1; }
+        else if c == 34 { inside = !inside; }
+        else if !inside && (c == 44 || c == 91 || c == 123) { total += 1; }
+        i += 1;
+    }
+    total
+}
+pub fn json_parse_at(data: *u8, n: u64, bad: *u64) -> Result<*JsonDoc, i32> {
+    if bad != 0 as *u64 { *bad = 0; }
+    if n > JSON_MAX_BYTES { return Result::Err(JSON_LIMIT); }
+    if n == 0 || data == 0 as *u8 { return Result::Err(JSON_SYNTAX); }
+    let prefix: u64 = utf8_prefix(Bytes { data: data, len: n });
+    if prefix != n {
+        if bad != 0 as *u64 { *bad = prefix; }
+        return Result::Err(TEXT_UTF8);
+    }
+    let d: *JsonDoc = calloc(1, size_of(JsonDoc) as usize) as *JsonDoc;
+    if d == 0 as *JsonDoc { return Result::Err(BYTES_MEMORY); }
+    d.capacity = js_capacity(data, n);
+    d.root = calloc(d.capacity as usize, size_of(JsonValue) as usize) as *JsonValue;
+    d.data = calloc((n + 1) as usize, 1) as *u8;
+    if d.root == 0 as *JsonValue || d.data == 0 as *u8 {
+        json_free(d);
+        return Result::Err(BYTES_MEMORY);
+    }
+    memcpy(d.data as *void, data as *void, n as usize);
+    d.len = n;
+    let mut code: i32 = match js_value(d, 0) {
+        Result::Ok(_) => 0, Result::Err(e) => e,
+    };
+    if code == 0 {
+        js_space(d);
+        if d.at == n { return Result::Ok(d); }
+        code = JSON_SYNTAX;
+    }
+    if bad != 0 as *u64 { *bad = d.at; }
+    json_free(d);
+    Result::Err(code)
+}
+pub fn json_parse(data: *u8, n: u64) -> Result<*JsonDoc, i32> {
+    json_parse_at(data, n, 0 as *u64)
+}
+
+// Script interop for a NUL-terminated str. Use json_parse_at for files
+// and protocols where an embedded raw NUL must be detected.
+pub struct JsonInput { doc: *JsonDoc, code: i32, offset: u64 }
+pub fn json_decode(text: *u8) -> JsonInput {
+    let mut n: u64 = 0;
+    if text != 0 as *u8 { n = strlen(text) as u64; }
+    let mut bad: u64 = 0;
+    match json_parse_at(text, n, &mut bad as *u64) {
+        Result::Ok(d) => JsonInput { doc: d, code: 0, offset: 0 },
+        Result::Err(e) => JsonInput { doc: 0 as *JsonDoc, code: e, offset: bad },
+    }
+}
+
+pub fn json_kind(v: *JsonValue) -> i32 {
+    if v == 0 as *JsonValue { return JSON_MISSING; }
+    v.kind
+}
+pub fn json_field(v: *JsonValue, key: Bytes) -> *JsonValue {
+    if json_kind(v) != JSON_OBJECT || (key.data == 0 as *u8 && key.len != 0) {
+        return 0 as *JsonValue;
+    }
+    let mut child: *JsonValue = v.first;
+    while child != 0 as *JsonValue {
+        if bytes_equal(child.key, key) { return child; }
+        child = child.next;
+    }
+    0 as *JsonValue
+}
+// Convenience for NUL-terminated literal keys. json_field accepts any UTF-8 key.
+pub fn json_get(v: *JsonValue, key: *u8) -> *JsonValue {
+    if key == 0 as *u8 { return 0 as *JsonValue; }
+    json_field(v, Bytes { data: key, len: strlen(key) as u64 })
+}
+pub fn json_at(v: *JsonValue, index: u32) -> *JsonValue {
+    if json_kind(v) != JSON_ARRAY || index >= v.count { return 0 as *JsonValue; }
+    let mut child: *JsonValue = v.first;
+    let mut i: u32 = 0;
+    while i < index { child = child.next; i += 1; }
+    child
+}
+pub fn json_bool(v: *JsonValue) -> Result<bool, i32> {
+    if json_kind(v) == JSON_TRUE { return Result::Ok(true); }
+    if json_kind(v) == JSON_FALSE { return Result::Ok(false); }
+    Result::Err(JSON_TYPE)
+}
+pub fn json_text(v: *JsonValue) -> Result<Bytes, i32> {
+    if json_kind(v) != JSON_STRING { return Result::Err(JSON_TYPE); }
+    Result::Ok(v.text)
+}
+fn js_magnitude(b: Bytes, offset: u64, limit: u64) -> Result<u64, i32> {
+    let mut i: u64 = offset;
+    let mut n: u64 = 0;
+    while i < b.len {
+        let c: u8 = b.data[i];
+        if c < 48 || c > 57 { return Result::Err(JSON_TYPE); }
+        let digit: u64 = (c - 48) as u64;
+        if n > (limit - digit) / 10 { return Result::Err(JSON_RANGE); }
+        n = n * 10 + digit;
+        i += 1;
+    }
+    Result::Ok(n)
+}
+pub fn json_u64(v: *JsonValue) -> Result<u64, i32> {
+    if json_kind(v) != JSON_NUMBER { return Result::Err(JSON_TYPE); }
+    if v.text.data[0] == 45 { return Result::Err(JSON_RANGE); }
+    js_magnitude(v.text, 0, 18446744073709551615)
+}
+pub fn json_i64(v: *JsonValue) -> Result<i64, i32> {
+    if json_kind(v) != JSON_NUMBER { return Result::Err(JSON_TYPE); }
+    if v.text.data[0] == 45 {
+        let n: u64 = js_magnitude(v.text, 1, 9223372036854775808)?;
+        if n == 9223372036854775808 { return Result::Ok((-9223372036854775807 as i64) - 1); }
+        return Result::Ok(-(n as i64));
+    }
+    let n: u64 = js_magnitude(v.text, 0, 9223372036854775807)?;
+    Result::Ok(n as i64)
+}
+fn js_finite(x: f64) -> bool { x >= -1.7976931348623157e308 && x <= 1.7976931348623157e308 }
+// The runtime uses the C numeric locale. Require exact consumption even
+// when an embedding application changes that locale.
+pub fn json_f64(v: *JsonValue) -> Result<f64, i32> {
+    if json_kind(v) != JSON_NUMBER { return Result::Err(JSON_TYPE); }
+    let mut end: *u8 = 0 as *u8;
+    let x: f64 = strtod(v.text.data, &mut end as **u8);
+    if end != v.text.data + v.text.len || !js_finite(x) { return Result::Err(JSON_RANGE); }
+    if x == 0.0 {
+        let mut i: u64 = 0;
+        while i < v.text.len {
+            let c: u8 = v.text.data[i];
+            if c == 69 || c == 101 { break; }
+            if c >= 49 && c <= 57 { return Result::Err(JSON_RANGE); }
+            i += 1;
+        }
+    }
+    Result::Ok(x)
+}
+
+fn js_byte(out: *Vec<u8>, c: u8) -> Result<(), i32> {
+    if !vec_push(out, c) { return Result::Err(BYTES_MEMORY); }
+    Result::Ok(())
+}
+fn js_quote(out: *Vec<u8>, b: Bytes) -> Result<(), i32> {
+    let hex: *u8 = "0123456789abcdef";
+    js_byte(out, 34)?;
+    let mut i: u64 = 0;
+    let mut start: u64 = 0;
+    while i < b.len {
+        let c: u8 = b.data[i];
+        if c < 32 || c == 34 || c == 92 {
+            bytes_append(out, Bytes { data: b.data + start, len: i - start })?;
+            js_byte(out, 92)?;
+            if c < 32 {
+                bytes_append(out, Bytes { data: "u00", len: 3 })?;
+                js_byte(out, hex[c >> 4])?;
+                js_byte(out, hex[c & 15])?;
+            } else { js_byte(out, c)?; }
+            start = i + 1;
+        }
+        i += 1;
+    }
+    if start < i { bytes_append(out, Bytes { data: b.data + start, len: i - start })?; }
+    js_byte(out, 34)
+}
+// Append a quoted UTF-8 string, rolling back the logical length on error.
+// The source cannot alias the growable destination.
+pub fn json_quote(out: *Vec<u8>, b: Bytes) -> Result<(), i32> {
+    if out == 0 as *Vec<u8> || (b.len != 0 && (b.data as u64) >= (out.data as u64) &&
+        (b.data as u64) - (out.data as u64) < out.capacity) { return Result::Err(JSON_TYPE); }
+    if !utf8_valid(b.data, b.len) { return Result::Err(TEXT_UTF8); }
+    let saved: u64 = out.len;
+    match js_quote(out, b) {
+        Result::Err(e) => { out.len = saved; Result::Err(e) },
+        Result::Ok(_) => Result::Ok(()),
+    }
+}
+pub fn json_write_f64(out: *Vec<u8>, x: f64) -> Result<(), i32> {
+    if out == 0 as *Vec<u8> { return Result::Err(JSON_TYPE); }
+    if !js_finite(x) { return Result::Err(JSON_RANGE); }
+    let mut buf: [u8; 48] = [0; 48];
+    let p: *u8 = &mut buf[0] as *u8;
+    let n: i32 = snprintf(p, 48, "%.17g", x);
+    if n <= 0 || n >= 48 { return Result::Err(JSON_RANGE); }
+    let mut i: u64 = 0;
+    while i < n as u64 {
+        let c: u8 = p[i];
+        if (c < 48 || c > 57) && c != 46 && c != 45 && c != 43 && c != 101 && c != 69 {
+            return Result::Err(JSON_RANGE);
+        }
+        i += 1;
+    }
+    bytes_append(out, Bytes { data: p, len: n as u64 })
+}
+pub fn json_write_u64(out: *Vec<u8>, n: u64) -> Result<(), i32> {
+    if out == 0 as *Vec<u8> { return Result::Err(JSON_TYPE); }
+    let mut buf: [u8; 20] = [0; 20];
+    let mut left: u64 = n;
+    let mut i: u64 = 20;
+    loop {
+        i -= 1;
+        buf[i] = (48 + left % 10) as u8;
+        left = left / 10;
+        if left == 0 { break; }
+    }
+    bytes_append(out, Bytes { data: &buf[i] as *u8, len: 20 - i })
+}
+fn js_emit(out: *Vec<u8>, v: *JsonValue, depth: u32) -> Result<(), i32> {
+    let k: i32 = json_kind(v);
+    if k == JSON_STRING { return js_quote(out, v.text); }
+    if k >= JSON_NULL && k <= JSON_NUMBER { return bytes_append(out, v.text); }
+    if k != JSON_ARRAY && k != JSON_OBJECT { return Result::Err(JSON_TYPE); }
+    if depth >= JSON_MAX_DEPTH { return Result::Err(JSON_LIMIT); }
+    let object: bool = k == JSON_OBJECT;
+    let open: u8 = if object { 123 } else { 91 };
+    let end: u8 = if object { 125 } else { 93 };
+    js_byte(out, open)?;
+    let mut child: *JsonValue = v.first;
+    let mut i: u32 = 0;
+    while child != 0 as *JsonValue {
+        if i >= v.count { return Result::Err(JSON_TYPE); }
+        if i != 0 { js_byte(out, 44)?; }
+        if object { js_quote(out, child.key)?; js_byte(out, 58)?; }
+        js_emit(out, child, depth + 1)?;
+        child = child.next;
+        i += 1;
+    }
+    if i != v.count { return Result::Err(JSON_TYPE); }
+    js_byte(out, end)
+}
+pub fn json_compact(v: *JsonValue) -> Result<Vec<u8>, i32> {
+    let mut out: Vec<u8> = vec_new();
+    match js_emit(&mut out as *Vec<u8>, v, 0) {
+        Result::Err(e) => { vec_free(&mut out as *Vec<u8>); Result::Err(e) },
+        Result::Ok(_) => Result::Ok(out),
+    }
+}

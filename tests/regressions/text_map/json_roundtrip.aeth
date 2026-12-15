@@ -1,0 +1,97 @@
+use bytes::*;
+use json::*;
+use text::{utf8_encode, TEXT_UTF8};
+use vec::{Vec, vec_free, vec_new};
+use binary_io::read_path_bytes;
+use fd::fd_write_all;
+use result::Result;
+extern "C" {
+    fn strlen(src: *u8) -> usize;
+    fn printf(format: *u8, ...) -> i32;
+}
+
+fn fixture(v: *JsonValue) -> Result<(), i32> {
+    if json_kind(v)!=JSON_OBJECT || v.count!=6 || json_kind(json_get(v,"z"))!=JSON_NULL ||
+       json_kind(json_get(v,"absent"))!=JSON_MISSING { return Result::Err(41); }
+    let nums: *JsonValue = json_get(v,"n");
+    let lo: i64 = json_i64(json_at(nums,0))?;
+    let hi: i64 = json_i64(json_at(nums,1))?;
+    let big: u64 = json_u64(json_at(nums,2))?;
+    if lo!=(-9223372036854775807 as i64)-1 || hi!=9223372036854775807 ||
+       big!=18446744073709551615 || json_at(nums,9)!=0 as *JsonValue {return Result::Err(42);}
+    let mut i: u32 = 2;
+    while i<8 {
+        let got: i32 = match json_i64(json_at(nums,i)) {
+            Result::Err(e)=>e, Result::Ok(_)=>0,
+        };
+        let expected: i32 = if i==5 || i==6 || i==7 { JSON_TYPE } else { JSON_RANGE };
+        if got!=expected {return Result::Err(43);}
+        i+=1;
+    }
+    let over: i32 = match json_u64(json_at(nums,4)) {Result::Err(e)=>e,Result::Ok(_)=>0,};
+    let overflow: i32 = match json_f64(json_at(nums,6)) {Result::Err(e)=>e,Result::Ok(_)=>0,};
+    let underflow: i32 = match json_f64(json_at(nums,7)) {Result::Err(e)=>e,Result::Ok(_)=>0,};
+    let neg: i32 = match json_u64(json_at(nums,0)) {Result::Err(e)=>e,Result::Ok(_)=>0,};
+    if over!=JSON_RANGE || overflow!=JSON_RANGE || underflow!=JSON_RANGE || neg!=JSON_RANGE {
+        return Result::Err(44);
+    }
+    let pi: f64 = json_f64(json_at(nums,8))?;
+    let ok: bool = json_bool(json_get(v,"ok"))?;
+    let nope: bool = json_bool(json_get(v,""))?;
+    let raw: [u8;3] = [65,0,66];
+    let key: Bytes = Bytes{data:&raw[0] as *u8,len:3};
+    let t: Bytes = json_text(json_field(v,key))?;
+    if pi!=3.141592653589793 || !ok || nope || !bytes_equal(t,key) ||
+       json_kind(json_get(v,"A"))!=JSON_MISSING {return Result::Err(45);}
+    let scalar: Bytes = json_text(json_get(v,"unicode"))?;
+    if !bytes_equal(scalar,Bytes{data:"中🚀",len:7}) {return Result::Err(46);}
+    Result::Ok(())
+}
+fn output(out: *Vec<u8>) -> Result<(),i32> {
+    let mut buf: [u8;4] = [78;4];
+    let p: *u8 = &mut buf[0] as *u8;
+    let short: i32 = match utf8_encode(128640,p,3) {Result::Err(e)=>e,Result::Ok(_)=>0,};
+    let invalid: i32 = match utf8_encode(55296,p,4) {Result::Err(e)=>e,Result::Ok(_)=>0,};
+    let large: i32 = match utf8_encode(1114112,p,4) {Result::Err(e)=>e,Result::Ok(_)=>0,};
+    if short!=BYTES_BOUNDS || invalid!=TEXT_UTF8 || large!=TEXT_UTF8 || p[0]!=78 {return Result::Err(47);}
+    let n: u64 = utf8_encode(128640,p,4)?;
+    json_quote(out,Bytes{data:p,len:n})?;
+    json_write_u64(out,18446744073709551615)?;
+    json_write_f64(out,-1.25)?;
+    let want: *u8 = "\"🚀\"18446744073709551615-1.25";
+    let bad: i32 = match json_quote(out,bytes_from_vec(out)) {Result::Err(e)=>e,Result::Ok(_)=>0,};
+    if bad!=JSON_TYPE || !bytes_equal(bytes_from_vec(out),Bytes{data:want,len:strlen(want) as u64}) {
+        return Result::Err(48);
+    }
+    Result::Ok(())
+}
+fn check() -> Result<(),i32> {
+    let s: *u8 = "{\"z\":null,\"ok\":true,\"\":false,\"A\\u0000B\":\"A\\u0000B\",\"n\":[-9223372036854775808,9223372036854775807,18446744073709551615,-9223372036854775809,18446744073709551616,1.0,1e400,1e-400,3.141592653589793],\"unicode\":\"\\u4e2d\\ud83d\\ude80\"}";
+    let doc: *JsonDoc = json_parse(s,strlen(s) as u64)?;
+    let rc: Result<(),i32> = fixture(doc.root);
+    json_free(doc);
+    rc?;
+    let mut out: Vec<u8> = vec_new();
+    let emitted: Result<(),i32> = output(&mut out as *Vec<u8>);
+    vec_free(&mut out as *Vec<u8>);
+    emitted
+}
+fn compact(path: *u8) -> Result<(),i32> {
+    let mut data: Vec<u8> = read_path_bytes(path,JSON_MAX_BYTES+1)?;
+    let mut bad: u64 = 0;
+    let parsed: Result<*JsonDoc,i32> = json_parse_at(data.data,data.len,&mut bad as *u64);
+    vec_free(&mut data as *Vec<u8>);
+    let doc: *JsonDoc = match parsed {
+        Result::Ok(d)=>d,Result::Err(e)=>{printf("offset=%llu\n",bad);return Result::Err(e);},
+    };
+    let encoded: Result<Vec<u8>,i32> = json_compact(doc.root);
+    json_free(doc);
+    let mut out: Vec<u8> = encoded?;
+    let rc: Result<(),i32> = fd_write_all(1,out.data,out.len);
+    vec_free(&mut out as *Vec<u8>);
+    rc
+}
+fn main(argc:i32, argv:**u8)->i32 {
+    let rc: Result<(),i32> = if argc==2 {compact(argv[1])} else {check()};
+    return match rc {Result::Ok(_)=>0, Result::Err(e)=>e,};
+}

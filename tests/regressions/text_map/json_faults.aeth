@@ -1,0 +1,41 @@
+use json::*;
+use bytes::BYTES_MEMORY;
+use vec::{Vec,vec_free};
+use result::Result;
+extern "C" {
+    fn test_fail_after(count:i64);
+    fn test_live()->i64;
+}
+fn trial(src:*u8)->i32 {
+    let input:JsonInput=json_decode(src);
+    if input.code!=0 {return input.code;}
+    let result:Result<Vec<u8>,i32>=json_compact(input.doc.root);
+    json_free(input.doc);
+    match result {
+        Result::Err(e)=>e,
+        Result::Ok(bytes)=>{
+            let mut out:Vec<u8>=bytes;
+            vec_free(&mut out as *Vec<u8>);
+            0
+        },
+    }
+}
+fn main()->i32 {
+    let mut budget:i64=0;
+    while budget<128 {
+        test_fail_after(budget);
+        let code:i32=trial("{\"a\":[1,null,\"a\\n\\u0000b\",{\"nested\":4}],\"b\":{},\"c\":true,\"d\":5,\"e\":6}");
+        test_fail_after(-1);
+        if test_live()!=0 {return 81;}
+        if code==0 {
+            if budget<10 {return 82;}
+            test_fail_after(-1);
+            if trial("{\"ok\":{\"\\u006b\":\"1\",\"k\":}")!=JSON_DUPLICATE || test_live()!=0 {return 83;}
+            if trial("[{\"k\":{\"deep\": [1,2,3,]}}]")!=JSON_SYNTAX || test_live()!=0 {return 84;}
+            return 0;
+        }
+        if code!=BYTES_MEMORY {return 85;}
+        budget+=1;
+    }
+    return 86;
+}

@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Strict JSON input, exact integers, Unicode, round trips and allocation faults."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import random
+import re
+import subprocess
+
+from device_support import ROOT
+from ir_toolchain import emitted_source_compiler
+
+CASE = ROOT / "tests/regressions/text_map"
+
+
+def samples():
+    # Compare encoding and decoding to Python without using its permissive
+    # options for NaN, duplicates, unpaired surrogates or raw control bytes.
+    rng = random.Random(8259)
+    table = [None, True, False, "", 0, -0.0, 1.125e38, 2**64 + 123, -(2**63)]
+    text = "".join(map(chr, range(128))) + "\u07ff\u0800\uffff\u1000\U00010000\U0010ffff🦀"
+    table += [text, {"a": [text, "\0", "\\u1234", {}], "a\0": [[[], {}]]}]
+    table += [[i, rng.random(), {str(i): rng.choice(table)}] for i in range(150)]
+    for ascii_only in [False, True]:
+        document = json.dumps(table, ensure_ascii=ascii_only, indent=1).encode()
+        yield document, 0, table
+    for item in ([], {}, "\U0001f682\n", None, 17, False):
+        yield json.dumps(item).encode(), 0, item
+    for token in [b"-0", b"1.2500E+12", b"9999999999999999999999", b"1e-400", b"1e+400"]:
+        yield b"\r\n " + token + b"\t", 0, token
+    yield b"[" * 64 + b"0" + b"]" * 64, 0, b"[" * 64 + b"0" + b"]" * 64
+    for raw in (
+        b"",
+        b" \t\r\n",
+        b"00",
+        b"-01",
+        b"+1",
+        b"1.",
+        b".1",
+        b"-",
+        b"1e",
+        b"1e-",
+        b"1+2",
+        b"nan",
+        b"NaN",
+        b"Infinity",
+        b"-Infinity",
+        b"true false",
+        b"{}[]",
+        b"n",
+        b"nul",
+        b"fals",
+        b'["abc\\',
+        b'"x',
+        b'"\\q"',
+        b'"\\u12g4"',
+        b'"\\udfff"',
+        b'"\\ud800"',
+        b'"\\uD800\\u1234"',
+        b'"\x00"',
+        b'"\n"',
+        b"[1,]",
+        b"[,1]",
+        b"[1 2]",
+        b'{"x" 1}',
+        b'{1:"x"}',
+        b'{"k":false,}',
+        b"{} \x00",
+        b"\xef\xbb\xbf{}",
+        b'["\\u123"]',
+        b'{"key":',
+        b"/*foo*/{}",
+        b'["a",,2]',
+    ):
+        yield raw, 20, None
+    for raw in (b'{"x":1,"\\u0078":3}', b'{"a\\u0000":1,"a\\u0000":5}', b'{"":[{"":1,"":2}]}'):
+        yield raw, 22, None
+    for malformed in (b"\xc0\x80", b"\xed\xa0\x80", b"\xf5\x80\x80\x80", b"\x80", b"\xf0\x9f\x8d"):
+        yield b'["a' + malformed + b'"]', 4, b"offset=3\n"
+    yield b"[" * 65 + b"]" * 65, 21, None
+    yield b"[" + b"0," * 131071 + b"0]", 21, None
+    yield json.dumps(dict.fromkeys(map(str, range(4097)))).encode(), 21, None
+    yield b" " * (8388608 + 1), 21, None
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--compiler", type=Path, required=True)
+    p.add_argument("--work-dir", type=Path, required=True)
+    p.add_argument("--backends", nargs="+", choices=["c", "llvm"], default=["c", "llvm"])
+    args = p.parse_args()
+    work = args.work_dir.resolve()
+    work.mkdir(parents=True, exist_ok=True)
+    cc = os.environ.get("CC", "clang")
+    env = dict(os.environ, TMPDIR=str(work), UBSAN_OPTIONS="halt_on_error=1")
+    compiler = [args.compiler.resolve(), "--sysroot", ROOT]
+    log = []
+
+    def run(cmd, rc=0):
+        r = subprocess.run(list(map(str, cmd)), env=env, capture_output=True, timeout=90, cwd=ROOT)
+        if r.returncode != rc:
+            raise AssertionError((cmd, r.returncode, rc, r.stdout[:120], r.stderr[-1600:]))
+        return r.stdout
+
+    for backend in args.backends:
+        binary = work / ("roundtrip-" + backend)
+        run([*compiler, CASE / "json_roundtrip.aeth", "--backend", backend, "-O2", "-o", binary])
+        run([binary])
+        file = work / "JSON 输入.json"
+        for i, (raw, rc, expected) in enumerate(samples()):
+            file.write_bytes(raw)
+            out = run([binary, file], rc)
+            if isinstance(expected, bytes):
+                assert out == expected, (i, out[:60], expected[:60])
+            elif not rc:
+                assert json.loads(out) == expected, i
+            else:
+                assert re.fullmatch(rb"offset=[0-9]+\n", out), (i, out[:60])
+            log.append({"backend": backend, "case": i, "bytes": len(raw), "expected_status": rc})
+
+        ext, flag = ("c", "--emit-c") if backend == "c" else ("ll", "--emit-llvm")
+        source = work / ("json-fault." + ext)
+        run([*compiler, CASE / "json_faults.aeth", flag, "-O0", "-o", source])
+        code = source.read_text()
+        prefix = "" if backend == "c" else "@"
+        for call in ("malloc", "calloc", "realloc", "free"):
+            pattern = rf"\b{call}\b" if not prefix else rf"@{call}\b"
+            code = re.sub(pattern, prefix + "test_" + call, code)
+        if backend == "c":
+            code = (
+                "#include <stdint.h>\nvoid *test_malloc(uint64_t); void *test_calloc(uint64_t,uint64_t); "
+                "void *test_realloc(void*,uint64_t); void test_free(void*);\n" + code
+            )
+        source.write_text(code)
+        faults = work / ("faults-" + backend)
+        run(
+            [
+                *emitted_source_compiler(backend, cc),
+                "-O1",
+                "-g",
+                "-fsanitize=address,undefined",
+                source,
+                ROOT / "tests/regressions/math/allocation_shim.c",
+                "-lm",
+                "-o",
+                faults,
+            ]
+        )
+        run([faults])
+    (work / "results.json").write_text(json.dumps(log, indent=2) + "\n")
+    print(f"JSON: {len(log)} documents, exact getters, UTF-8, emitters and allocation failure paths passed")
+
+
+if __name__ == "__main__":
+    main()

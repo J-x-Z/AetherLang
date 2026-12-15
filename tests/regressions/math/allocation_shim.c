@@ -16,6 +16,12 @@ void *test_malloc(uint64_t size) {
     if (p) ++live;
     return p;
 }
+void *test_calloc(uint64_t count, uint64_t size) {
+    if (fail()) return NULL;
+    void *p = calloc((size_t)count, (size_t)size);
+    if (p) ++live;
+    return p;
+}
 void *test_realloc(void *old, uint64_t size) {
     if (fail()) return NULL;
     void *p = realloc(old, (size_t)size);
