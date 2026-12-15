@@ -1,0 +1,122 @@
+use result::Result;
+use compute::*;
+use device::*;
+use quantum::*;
+use qisa::*;
+use qregister::*;
+use vqpu::*;
+use vq_transfer::*;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+extern "C" {fn printf(fmt:*u8,...)->i32;fn strcmp(x:*u8,y:*u8)->i32;fn fabs(x:f64)->f64;}
+
+fn same(a:*VQTask,b:*VQTask,mask:u32)->Result<f64,i32> {
+    let x:*QuantumLease=qbank_pack(a.frame.bank,101,mask)?;
+    let y:*QuantumLease=qbank_pack(b.frame.bank,102,mask)?;
+    let mut i:u64=0;let mut error:f64=0.0;
+    while i<x.state.length {
+        let p:Complex64=x.state.amplitudes[i];let q:Complex64=y.state.amplitudes[i];
+        let d:f64=fabs(p.re-q.re)+fabs(p.im-q.im);
+        if !(d<0.000002) {return Result::Err(43);}
+        if d>error {error=d;}
+        i+=1;
+    }
+    quantum_lease_free(x);quantum_lease_free(y);
+    Result::Ok(error)
+}
+fn rejected(t:*VQTask,s:*DeviceSession,owner:u64)->i32 {
+    return match vq_offload(t,owner,s) {Result::Ok(v)=>0,Result::Err(e)=>e,};
+}
+fn disjoint(s:*DeviceSession)->Result<i32,i32> {
+    let c:*Circuit=quantum_new(31)?;
+    quantum_gate(c,Q_H,30,0,0.0);quantum_gate(c,Q_CX,1,30,0.0);
+    quantum_gate(c,Q_X,6,0,0.0);quantum_gate(c,Q_H,7,0,0.0);
+    quantum_gate(c,Q_X,7,0,0.0);quantum_gate(c,Q_X,7,0,0.0);
+    quantum_gate(c,Q_RY,30,0,0.84);quantum_gate(c,Q_CX,0,30,0.0);
+    quantum_gate(c,Q_RZ,6,0,-0.36);quantum_gate(c,Q_SWAP,28,6,0.0);
+    quantum_gate(c,Q_CZ,1,0,0.0);
+    let im:*QImage=qisa_circuit(c)?;quantum_free(c);
+    im.code[66]=qword(QA_MZ,7,7,0);im.code[67]=qword(QA_YIELD,0,0,0);
+    let a:*VQTask=vq_start(im,101,1276,65536,512)?;
+    let b:*VQTask=vq_start(im,102,1276,65536,512)?;
+    if vq_run(a,512)!=VQ_YIELDED || vq_run(b,512)!=VQ_YIELDED {return Result::Err(44);}
+    let key:QHandle=qbank_handle(a.frame.bank,1)?;
+    let idle:*QuantumLease=a.frame.bank.slots[7].block;
+    if rejected(a,s,5)!=VQ_OWNER || vq_checkpoint(a)!=0 || rejected(a,s,101)!=VQ_SNAPSHOT {return Result::Err(45);}
+    vq_forget(a);
+    let issued:u64=s.queue.submitted;
+    let fuel:*VQTask=vq_start(im,101,1276,65536,73)?;
+    if vq_run(fuel,512)!=VQ_YIELDED || rejected(fuel,s,101)!=VQ_FUEL ||
+       s.queue.submitted!=issued || fuel.spent!=68 {return Result::Err(46);}
+    vq_destroy(fuel);
+    let tight:*VQTask=vq_start(im,101,1276,1184,512)?;
+    if vq_run(tight,512)!=VQ_YIELDED {return Result::Err(47);}
+    let bytes:u64=s.queue.used;
+    if rejected(tight,s,101)!=Q_LIMIT || tight.frame.bank.epoch!=1 ||
+       tight.account.pool.used_bytes!=992 || tight.frame.pc!=68 || tight.frame.draws!=1 ||
+       s.queue.used!=bytes || s.queue.submitted==issued || vq_run(tight,512)!=VQ_YIELDED {return Result::Err(48);}
+    vq_destroy(tight);
+    let log:VQTransfer=vq_offload(a,101,s)?;
+    if vq_run(b,512)!=VQ_YIELDED || a.frame.bank.slots[7].block!=idle ||
+       qbank_authorize(a.frame.bank,101,key)!=VQ_STALE || log.gates!=5 ||
+       log.widest!=3 || log.components!=2 || log.state_bytes!=96 || log.submitted<2 ||
+       log.downloaded<96 || log.uploaded<96 || a.frame.pc!=b.frame.pc ||
+       a.spent!=b.spent || a.frame.bits!=b.frame.bits || a.frame.draws!=1 ||
+       a.frame.bank.zero!=b.frame.bank.zero || a.frame.events!=b.frame.events ||
+       rejected(a,s,101)!=Q_UNSUPPORTED {return Result::Err(49);}
+    let mut i:u32=0;
+    while i<64 {
+        let x:VQTrace=a.frame.history[i];let y:VQTrace=b.frame.history[i];
+        if x.pc!=y.pc || x.op!=y.op || x.value!=y.value || x.next!=y.next {return Result::Err(50);}
+        i+=1;
+    }
+    let mask:u32=qmask(30)|qmask(28)|qmask(6)|3;
+    let err:f64=same(a,b,mask)?;
+    if vq_run(a,512)!=VQ_COMPLETE || vq_run(b,512)!=VQ_COMPLETE ||
+       a.frame.bits!=b.frame.bits || a.account.pool.used_bytes!=0 {return Result::Err(51);}
+    printf("transfer logical=31 widest=%u components=%u state_bytes=%llu submits=%llu upload=%llu download=%llu err=%.9g rollback=ok\n",
+           log.widest,log.components,log.state_bytes,log.submitted,log.uploaded,log.downloaded,err);
+    vq_destroy(a);vq_destroy(b);qisa_free(im);Result::Ok(0)
+}
+fn grid(s:*DeviceSession)->Result<i32,i32> {
+    let c:*Circuit=quantum_new(17)?;
+    quantum_gate(c,Q_H,16,0,0.0);quantum_gate(c,Q_CX,0,16,0.0);
+    quantum_gate(c,Q_X,0,0,0.0);
+    let mut i:u32=1;
+    while i<16 {quantum_gate(c,Q_CX,i,i-1,0.0);i+=1;}
+    while i<=65 {quantum_gate(c,Q_RY,(i*5)%17,0,(i as f64)*0.018);i+=1;}
+    let im:*QImage=qisa_circuit(c)?;quantum_free(c);im.code[36]=qword(QA_YIELD,0,0,0);
+    let a:*VQTask=vq_start(im,101,132,8388608,512)?;
+    let b:*VQTask=vq_start(im,102,132,8388608,512)?;
+    if vq_run(a,512)!=VQ_YIELDED || vq_run(b,512)!=VQ_YIELDED ||
+       vq_run(b,512)!=VQ_YIELDED {return Result::Err(52);}
+    let log:VQTransfer=vq_offload(a,101,s)?;
+    if log.gates!=65 || log.components!=1 || log.widest!=17 || log.state_bytes!=1048576 ||
+       a.frame.pc!=b.frame.pc || a.frame.events!=b.frame.events {return Result::Err(53);}
+    let err:f64=same(a,b,131071)?;
+    if vq_run(a,512)!=VQ_COMPLETE || vq_run(b,512)!=VQ_COMPLETE || a.frame.bits!=b.frame.bits ||
+       a.account.pool.used_bytes!=0 {return Result::Err(54);}
+    printf("transfer grid=17 gates=65 amplitudes=131072 err=%.9g input_l2=%.9g norm_drift=%.9g\n",
+           err,log.rounding_l2,log.peak_drift);
+    vq_destroy(a);vq_destroy(b);qisa_free(im);Result::Ok(0)
+}
+fn execute(s:*DeviceSession)->Result<i32,i32> {
+    let base:u64=s.queue.used;
+    disjoint(s)?;grid(s)?;
+    if s.queue.used!=base || s.lost {return Result::Err(55);}
+    printf("transfer remaining=0\n");Result::Ok(0)
+}
+fn run(argv:**u8)->Result<i32,i32> {
+    let mut bytes:Vec<u8>=read_path_bytes(argv[2],16777296)?;
+    let backend:i32=if strcmp(argv[3],"metal")==0 {COMPUTE_METAL} else {COMPUTE_VULKAN};
+    let opened:Result<*DeviceSession,i32>=device_open(12,backend,argv[1],8388608,bytes.data,bytes.len);
+    vec_free(&mut bytes as *Vec<u8>);
+    let s:*DeviceSession=opened?;
+    let result:Result<i32,i32>=execute(s);
+    device_close(s);
+    return result;
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=4 {return 2;}
+    return match run(argv){Result::Ok(v)=>v,Result::Err(e)=>{printf("transfer failure=%d\n",e);e}};
+}

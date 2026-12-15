@@ -77,6 +77,13 @@ def main():
                            "split amplitudes=256 gates=384", "deep amplitudes=256 gates=384"):
                 assert needle in output, output
             print(backend, output)
+        move = t.out / f"transfer-{backend}"
+        t.build("tests/regressions/compute/vq_roundtrip.aeth", move, backend)
+        if a.device:
+            output = t.run([move, t.provider, image, a.device], needle="transfer remaining=0")
+            assert "logical=31 widest=3 components=2 state_bytes=96" in output and "grid=17 gates=65" in output
+            print(backend, output)
+
     if a.bench:
         from vqpu_bench import bench
         bench(t, image, a.backends[-1])

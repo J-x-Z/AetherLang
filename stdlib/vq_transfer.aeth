@@ -1,0 +1,186 @@
+// Explicit FP64 -> FP32 -> FP64 transfer of a straight-line QISA region.
+// Both boundaries are YIELD. Only complete factors are sent, one connected
+// component at a time. Old CPU leases remain authoritative until commit.
+use result::Result;
+use compute::*;
+use device::*;
+use qisa::*;
+use quantum::*;
+use qregister::*;
+use vqpu::*;
+use vq_device::*;
+use vq_migrate::vqm_check;
+extern "C" {fn sqrt(x:f64)->f64;fn fabs(x:f64)->f64;}
+
+pub struct VQTransfer {
+    gates:u32,components:u32,widest:u32,submitted:u64,uploaded:u64,downloaded:u64,
+    state_bytes:u64,peak_drift:f64,rounding_l2:f64
+}
+
+// A fresh live frame always has zero scratch and a single leader row. The
+// wide-grid protocol copies that row to its peers on the first dispatch.
+fn vqt_exchange(d:*VQD,state:*QuantumState,window:*QuantumStorage,count:u32,log:*VQTransfer)->i32 {
+    let scratch:*f32=window.data as *f32;
+    let cap:u32=(window.bytes/8) as u32;
+    let mut norm:f64=0.0;let mut loss:f64=0.0;
+    let mut pos:u32=0;
+    while pos<d.size {
+        let span:u32=if d.size-pos>cap {cap} else {d.size-pos};
+        let mut i:u32=0;
+        while i<span {
+            let a:Complex64=state.amplitudes[pos+i];
+            norm+=q_abs2(a);
+            scratch[2*i]=a.re as f32;scratch[2*i+1]=a.im as f32;
+            let x:f64=(scratch[2*i] as f64)-a.re;let y:f64=(scratch[2*i+1] as f64)-a.im;
+            loss+=x*x+y*y;i+=1;
+        }
+        let rc:i32=device_upload(d.session,d.keys[3],2*pos,2*span,scratch as *void);
+        if rc!=0 {return rc;}
+        pos+=span;
+    }
+    if !(fabs(norm-1.0)<0.000000001 && loss<0.00000000000001) {return Q_NUMERIC;}
+    log.rounding_l2+=sqrt(loss);
+    let mut row:[u32;12]=[0;12];
+    row[0]=VQ_READY as u32;row[1]=2*d.qubits;row[9]=d.size-1;row[10]=d.size-1;
+    let rc:i32=device_upload(d.session,d.keys[2],0,12,(&row[0] as *u32) as *void);
+    if rc!=0 {return rc;}
+    // Start after the verified ALLOC,INIT pairs. Never run the terminal
+    // measurements. A single slice covers at most 255 gates plus YIELD.
+    d.slices=0;
+    if d.stripes>1 {d.cycles=2+count+2*((count+63)/64);}
+    let status:i32=vqd_run(d,1);
+    if status!=0 {return status;}
+    let mut data:[u32;23]=[0;23];
+    let report:*VQDStatus=(&mut data[0] as *u32) as *VQDStatus;
+    let read:i32=vqd_report(d,0,report);
+    if read!=0 {return read;}
+    if report.fault!=0 {return report.fault as i32;}
+    if report.state!=(VQ_YIELDED as u32) || report.pc!=2*d.qubits+count+1 ||
+       report.gates!=count || report.steps!=count+1 || report.spent!=count+1 ||
+       report.live!=d.size-1 || report.ready!=d.size-1 || report.draws!=0 ||
+       report.events!=count+1 || report.zero!=0 {return VQ_SNAPSHOT;}
+    norm=0.0;pos=0;
+    while pos<d.size {
+        let span:u32=if d.size-pos>cap {cap} else {d.size-pos};
+        let code:i32=vqd_read_amplitudes(d,0,pos,span,scratch,2*cap);
+        if code!=0 {return code;}
+        let mut i:u32=0;
+        while i<span {
+            let a:Complex64=q_complex(scratch[2*i] as f64,scratch[2*i+1] as f64);
+            state.amplitudes[pos+i]=a;norm+=q_abs2(a);i+=1;
+        }
+        pos+=span;
+    }
+    let drift:f64=fabs(norm-1.0);
+    if !(drift<=0.00001) {return Q_NUMERIC;}
+    if drift>log.peak_drift {log.peak_drift=drift;}
+    let scale:f64=1.0/sqrt(norm);
+    pos=0;
+    while pos<d.size {state.amplitudes[pos]=q_scale(state.amplitudes[pos],scale);pos+=1;}
+    log.state_bytes+=8*(d.size as u64);
+    if d.qubits>log.widest {log.widest=d.qubits;}
+    log.components+=1;
+    return 0;
+}
+fn vqt_send(s:*DeviceSession,t:*VQTask,c:*Circuit,v:*QuantumState,log:*VQTransfer)->i32 {
+    let im:*QImage=match qisa_circuit(c) {Result::Ok(x)=>x,Result::Err(e)=>{return e;},};
+    let len:u32=c.gates.len as u32;
+    let seed:u32=t.frame.seed;
+    let opened:Result<*VQD,i32>=vqd_open_live(s,t.frame.bank.owner,im,&seed as *u32,1,len+1,len+1);
+    qisa_free(im);
+    let d:*VQD=match opened {Result::Ok(x)=>x,Result::Err(e)=>{return e;},};
+    let entries:u64=if v.length>131072 {131072} else {v.length};
+    let window:*QuantumStorage=match quantum_storage(t.account.pool,v.qubits,8*entries) {
+        Result::Ok(x)=>x,Result::Err(e)=>{vqd_free(d);return e;},
+    };
+    let rc:i32=vqt_exchange(d,v,window,len,log);
+    quantum_storage_free(window);vqd_free(d);
+    return rc;
+}
+fn vqt_stage(s:*DeviceSession,t:*VQTask,next:*QBank,mask:u32,end:u32,log:*VQTransfer)->i32 {
+    let state:*QuantumLease=match qbank_pack(t.frame.bank,next.owner,mask) {
+        Result::Ok(x)=>x,Result::Err(e)=>{return e;},
+    };
+    let mut q:u32=0;let mut axis:u32=0;
+    while q<next.limit {
+        if (mask&qmask(q))!=0 {
+            next.slots[q].block=state;next.slots[q].axis=axis;axis+=1;
+        }
+        q+=1;
+    }
+    let c:*Circuit=match quantum_new(axis) {Result::Ok(x)=>x,Result::Err(e)=>{return e;},};
+    let mut i:u32=t.frame.pc;
+    while i<end {
+        let op:QWord=t.image.code[i];
+        if (mask&qmask(op.a))!=0 {
+            let g:QuantumGate=qisa_gate(t.image,op);
+            let ctrl:u32=if g.kind>=Q_CX {next.slots[g.control].axis} else {0};
+            let code:i32=quantum_gate(c,g.kind,next.slots[g.target].axis,ctrl,g.angle);
+            if code!=0 {quantum_free(c);return code;}
+        }
+        i+=1;
+    }
+    let rc:i32=vqt_send(s,t,c,state.state,log);
+    quantum_free(c);return rc;
+}
+
+// Explicit mixed-precision operation. On failure the old bank, handles,
+// continuation and hard fuel still belong to the CPU. The session can be
+// lost independently. Only the final phase mutates the suspended frame.
+pub fn vq_offload(t:*VQTask,owner:u64,s:*DeviceSession)->Result<VQTransfer,i32> {
+    let check:i32=vqm_check(t,owner);
+    if check!=0 {return Result::Err(check);}
+    if t.representation!=VQ_BLOCKS {return Result::Err(Q_UNSUPPORTED);}
+    if s==0 as *DeviceSession || s.command!=0 as *void {return Result::Err(Q_INVALID);}
+    let f:*VQFrame=t.frame;let b:*QBank=f.bank;
+    let mut sets:[u32;31]=[0;31];
+    let mut q:u32=0;
+    while q<b.limit {sets[q]=qbank_members(b,q);q+=1;}
+    let mut touched:u32=0;let mut end:u32=f.pc;
+    while end<t.image.header.count {
+        let w:QWord=t.image.code[end];
+        if w.op==QA_YIELD {break;}
+        if w.op<1 || w.op>10 {return Result::Err(Q_UNSUPPORTED);}
+        if end-f.pc>=255 {return Result::Err(Q_LIMIT);}
+        touched=touched|qmask(w.a);
+        if w.op>=(Q_CX as u32) {
+            touched=touched|qmask(w.b);
+            let both:u32=sets[w.a]|sets[w.b];q=0;
+            while q<b.limit {if (both&qmask(q))!=0 {sets[q]=both;}q+=1;}
+        }
+        end+=1;
+    }
+    if end>=t.image.header.count || touched==0 {return Result::Err(Q_UNSUPPORTED);}
+    if end-f.pc+1>t.limit-t.spent {return Result::Err(VQ_FUEL);}
+    let next:*QBank=qbank_new(b.account,owner,b.epoch+1,b.limit)?;
+    let mut log:VQTransfer=VQTransfer{gates:end-f.pc,components:0,widest:0,
+        submitted:0,uploaded:0,downloaded:0,state_bytes:0,peak_drift:0.0,rounding_l2:0.0};
+    let submissions:u64=s.queue.submitted;let sent:u64=s.uploaded;let received:u64=s.downloaded;
+    q=0;
+    while q<b.limit {
+        if (sets[q]&touched)!=0 && (sets[q]&(qmask(q)-1))==0 {
+            let rc:i32=vqt_stage(s,t,next,sets[q],end,&mut log as *VQTransfer);
+            t.account.peak=t.account.pool.peak_bytes;
+            if rc!=0 {qbank_destroy(next);return Result::Err(rc);}
+        }
+        q+=1;
+    }
+    log.submitted=s.queue.submitted-submissions;log.uploaded=s.uploaded-sent;
+    log.downloaded=s.downloaded-received;
+    q=0;
+    while q<b.limit {
+        if next.slots[q].block!=0 as *QuantumLease {
+            if b.slots[q].axis==0 {quantum_lease_free(b.slots[q].block);}
+            b.slots[q].block=next.slots[q].block;b.slots[q].axis=next.slots[q].axis;
+            next.slots[q].block=0 as *QuantumLease;
+        }
+        q+=1;
+    }
+    b.zero=b.zero^(b.zero&touched);b.epoch=next.epoch;
+    qbank_destroy(next);
+    while f.pc<=end {
+        let pc:u32=f.pc;f.pc+=1;f.steps+=1;t.spent+=1;
+        vq_trace(f,pc,t.image.code[pc].op,0);
+    }
+    Result::Ok(log)
+}

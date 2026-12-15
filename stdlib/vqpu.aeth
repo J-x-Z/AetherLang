@@ -263,7 +263,7 @@ fn vq_write(frame:*VQFrame, reg:u32, value:u32) {
     frame.defined=frame.defined | bit;
     frame.bits=(frame.bits ^ (frame.bits & bit)) | (value<<reg);
 }
-fn vq_trace(frame:*VQFrame, pc:u32, op:u32, value:u32) {
+pub fn vq_trace(frame:*VQFrame, pc:u32, op:u32, value:u32) {
     frame.history[frame.events & 63]=VQTrace{pc:pc,op:op,value:value,next:frame.pc};
     frame.events+=1;
 }
