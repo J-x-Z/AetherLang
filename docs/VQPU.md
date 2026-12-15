@@ -68,3 +68,22 @@ python3 -B tests/quantum_isolation.py --seed "$(command -v aethc)" --work-dir "$
 示例程序使用固定所有者及恢复代次来比较独立实验。服务端应将代次和已消费记录持久化，防止重复提交。存储按小端编码，包含 1600 字节定长头、按零轴代表排序的 FP64 联合态以及 32 字节摘要。头记录映像 SHA-256、轴置换与代数、活跃位、随机流、轨迹环及预算。恢复时先检查映像与摘要、所有权、额度、轴和归一化，再返回新任务。摘要能发现损坏，无法证明来源。禁止加载不可信快照。
 
 隔离测试用新的临时目录、精简源码、独立 HOME 与 PATH 自举，对照两级生成结果、可执行文件链接表及 C/LLVM 在测量两侧的跨进程结果。可重复加 `--cudaq /path/to/bridge`，通过临时入口逐个挂接真实提供者，移除后验证显式调用失败、核心哈希和快照不变、原生任务仍能继续。`--device metal` 或 `--device vulkan` 强制再跑无量子 SDK 的设备服务。
+
+## 独立差分与缩减
+
+~~~sh
+sh scripts/test.sh quantum --compiler "$SEED" --work-dir "$OUT/quick"
+sh scripts/test.sh quantum --compiler "$SEED" --work-dir "$OUT/subset" --env "$QENV" --plugins aer stim
+sh scripts/test.sh quantum --compiler "$SEED" --work-dir "$OUT/local" --all-installed --env "$QENV"
+sh scripts/test.sh quantum --compiler "$SEED" --work-dir "$OUT/full" --mode full --backends llvm c \
+  --device metal --env "$QENV" --strict --cudaq "$QPP16" --cudaq "$QPP17" \
+  --cases 44 --width 8 --depth 60 --seed 308119 --plugin-cases 3 --shots 4096 --bench 15
+~~~
+
+默认只使用 CPU。指定设备后，必须加载真实设备并确认放置。`--mode full` 还运行轨迹与恢复、控制流、设备编译与调度、已选插件传输和故障注入。可加 `--selfhost /path/to/aethc-native` 复核同一批轨迹。安装目录仅从 `--env` 或 AETHER_QENV 读取，原生库始终显式列出。指定插件缺失即失败，严格模式要求六类都在。所有命令都不安装 SDK。
+
+生成器按种子构造合法及故意非法输入。从源码编译和执行，参考程序则按每列非零项独立演化，并以六个解析案例校验。不同前端或封装共享的引擎不计为独立投票。纯态按内积对齐一个整体相位，检查每项、二范数和归一化。全幺正密度矩阵按纯态迹距离和逐元素误差对照，并检查迹、厄米性及纯度。两种带噪单线密度矩阵另求差矩阵特征值的绝对值之和的一半。采样采用双侧 Hoeffding 界，按预先确定的总箱数上界作 Bonferroni 校正，整轮错误概率上界为 10⁻⁶。仅要求分布一致。梯度每个参数分别记录绝对与相对误差，精确零点的相对误差记为空。
+
+`diff.json` 给出逐项覆盖、失败、未安装和跳过原因。确定性偏差按相同实现和错误类别删减门、缩小角度、重新编号，再逐前缀定位。随机统计偏差只记录样本，避免重复抽样使显著性失效。`--inject-control` 仅改变测试用的字节码副本，预期以非零状态退出。使用 `failure-llvm-blocks/failure.json` 中的命令，或给原命令追加 `--replay 路径`。重放读取受限数据，不执行文件中的命令。
+
+`qbank_dense` 仅供受信任监督进程导出完整、就绪、同属一个所有者的纯态，返回独立、占用池配额的 lease。逻辑位序不受合并顺序影响。所有采样与测量行为由被测执行器承担，参考程序不替执行器选择分支。

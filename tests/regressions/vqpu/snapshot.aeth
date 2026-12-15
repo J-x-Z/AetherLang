@@ -32,6 +32,16 @@ fn run()->Result<i32,i32> {
         Result::Ok(v)=>{quantum_storage_free(v);0},Result::Err(e)=>e,
     };
     if denied!=VQ_OWNER {return Result::Err(52);}
+    let refused:i32=match qbank_dense(t.frame.bank,5){
+        Result::Ok(v)=>{quantum_lease_free(v);0},Result::Err(e)=>e,
+    };
+    if refused!=VQ_OWNER {return Result::Err(62);}
+    let full:*QuantumLease=qbank_dense(t.frame.bank,caller)?;
+    if q_abs2(full.state.amplitudes[1])<0.499999999999 ||
+       q_abs2(full.state.amplitudes[7])<0.499999999999 ||
+       qbank_members(t.frame.bank,0)!=1 || qbank_members(t.frame.bank,1)!=6 ||
+       qbank_authorize(t.frame.bank,caller,old)!=0 {return Result::Err(63);}
+    quantum_lease_free(full);
     let b:*QuantumStorage=vqs_save(t,caller)?;
     if reject(im,b,5,2,8192,128)!=VQ_OWNER || reject(im,b,caller,1,8192,128)!=VQ_STALE ||
        reject(im,b,caller,2,95,128)!=Q_LIMIT || reject(im,b,caller,2,8192,127)!=VQ_FUEL {

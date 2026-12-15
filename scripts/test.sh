@@ -2,6 +2,10 @@
 # Reproducible semantic, CLI and real-program validation of one build.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+if [ "${1:-}" = quantum ]; then
+    shift
+    exec python3 -B "$root/tests/quantum_diff.py" "$@"
+fi
 cd "$root"
 . "$root/scripts/toolchain.sh"
 : "${CARGO_BUILD_JOBS:=3}"

@@ -1,0 +1,134 @@
+// Host diagnostic for tests/quantum_diff.py. Each backend runs the actual
+// QISA prefix to its first suspension, then exports in logical wire order.
+use result::Result;
+use compute::*;
+use device::*;
+use quantum::*;
+use qisa::*;
+use qregister::*;
+use vqpu::*;
+use vq_device::*;
+use binary_io::{read_path_bytes,write_path_bytes};
+use vec::{Vec,vec_free};
+use parse_int::parse_bounded_i64;
+extern "C" {
+    fn vqb_time()->u64;
+    fn vqb_peak_rss()->u64;
+    fn vqb_waited()->u64;
+    fn printf(fmt:*u8,...)->i32;
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn calloc(n:u64,size:u64)->*void;
+    fn free(p:*void);
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+}
+
+fn inspect_cpu(im:*QImage,c:*Circuit,mode:u32,data:*u8,len:u64)->Result<u64,i32> {
+    if mode==0 {
+        let state:*QuantumState=quantum_simulate(c,16)?;
+        memcpy(data as *void,state.amplitudes as *void,len as usize);
+        quantum_state_free(state);
+        return Result::Ok(len);
+    }
+    let t:*VQTask=vq_planned(im,17,7,67108864,65536,mode)?;
+    if vq_run(t,65536)!=VQ_YIELDED {
+        let rc:i32=t.frame.fault;vq_destroy(t);
+        return Result::Err(if rc==0 {Q_INVALID} else {rc});
+    }
+    let b:*QBank=t.frame.bank;
+    if mode==VQ_DENSITY {
+        memcpy(data as *void,b.density.items as *void,len as usize);
+    } else {
+        let lease:*QuantumLease=match qbank_dense(b,17) {
+            Result::Ok(v)=>v,Result::Err(e)=>{vq_destroy(t);return Result::Err(e);},
+        };
+        memcpy(data as *void,lease.state.amplitudes as *void,len as usize);
+        quantum_lease_free(lease);
+    }
+    let peak:u64=t.account.pool.peak_bytes;
+    vq_destroy(t);
+    Result::Ok(peak)
+}
+
+fn inspect_gpu(im:*QImage,s:*DeviceSession,steps:u32,data:*u8)->Result<u64,i32> {
+    let seed:u32=7;
+    let v:*VQD=vqd_open(s,17,im,&seed as *u32,1,256,65536)?;
+    let mut row:[u32;23]=[0;23];
+    let r:*VQDStatus=(&mut row[0] as *u32) as *VQDStatus;
+    let mut rc:i32=vqd_run(v,(steps+255)/256);
+    if rc==0 {rc=vqd_report(v,0,r);}
+    if rc==0 && (r.state!=101 || r.pc!=steps || r.fault!=0) {rc=Q_NUMERIC;}
+    if rc==0 {rc=vqd_amplitudes(v,0,data as *f32,2*v.size);}
+    vqd_free(v);
+    if rc!=0 {return Result::Err(rc);}
+    Result::Ok(s.queue.peak)
+}
+
+fn measure(im:*QImage,c:*Circuit,pc:u32,s:*DeviceSession,mode:u32,reps:u32,
+           data:*u8,len:u64,out:*u8)->Result<i32,i32> {
+    let mut i:u32=0;
+    while i<=reps {
+        let start:u64=vqb_time();
+        let mut peak:u64=0;
+        if mode==6 {peak=inspect_gpu(im,s,pc,data)?;}
+        else {peak=inspect_cpu(im,c,mode,data,len)?;}
+        let end:u64=vqb_time();
+        printf("run %llu %llu\n",end-start,peak);
+        i+=1;
+    }
+    if mode==6 {
+        let caps:ComputeDeviceCaps=compute_device_caps(s.queue);
+        printf("device %d %llu %llu %llu %llu %llu %s\n",s.queue.backend,s.queue.submitted,
+               s.passes,s.syncs,s.uploaded,s.downloaded,&caps.name[0] as *u8);
+    }
+    let write:u64=vqb_time();
+    write_path_bytes(out,data,len)?;
+    let after:u64=vqb_time();
+    printf("write %llu %llu\n",after-write,len);
+    Result::Ok(0)
+}
+fn open_device(argv:**u8)->Result<*DeviceSession,i32> {
+    let mut bytes:Vec<u8>=read_path_bytes(argv[7],16777296)?;
+    let backend:i32=if strcmp(argv[5],"metal")==0 {COMPUTE_METAL} else {COMPUTE_VULKAN};
+    let opened:Result<*DeviceSession,i32>=device_open(11,backend,argv[6],67108864,bytes.data,bytes.len);
+    vec_free(&mut bytes as *Vec<u8>);
+    return opened;
+}
+fn execute(im:*QImage,mode:u32,reps:u32,argv:**u8)->Result<i32,i32> {
+    let start:u64=vqb_time();
+    let n:u32=im.header.qubits;
+    if n==0 || n>16 || (mode==5 && n>8) {return Result::Err(Q_LIMIT);}
+    let mut pc:u32=0;
+    let c:*Circuit=qisa_unitary_prefix(im,&mut pc as *u32)?;
+    let mut len:u64=16*(qmask(n) as u64);
+    let mut s:*DeviceSession=0 as *DeviceSession;
+    if mode==6 {
+        s=match open_device(argv) {
+            Result::Ok(v)=>v,Result::Err(e)=>{quantum_free(c);return Result::Err(e);},
+        };
+        len=len/2;
+    } else if mode==5 {len=len*(qmask(n) as u64);}
+    let data:*u8=calloc(len,1) as *u8;
+    if data==0 as *u8 {device_close(s);quantum_free(c);return Result::Err(Q_ALLOC);}
+    printf("prepare %llu\n",vqb_time()-start);
+    let rc:Result<i32,i32>=measure(im,c,pc+1,s,mode,reps,data,len,argv[2]);
+    printf("rss %llu %llu\n",vqb_peak_rss(),vqb_waited());
+    free(data as *void);device_close(s);quantum_free(c);return rc;
+}
+fn run(argv:**u8,mode:u32,reps:u32)->Result<i32,i32> {
+    let mut raw:Vec<u8>=read_path_bytes(argv[1],2097184)?;
+    let mut pc:u32=0;
+    let loaded:Result<*QImage,i32>=qisa_load(raw.data,raw.len,&mut pc as *u32);
+    vec_free(&mut raw as *Vec<u8>);
+    let im:*QImage=loaded?;
+    let r:Result<i32,i32>=execute(im,mode,reps,argv);
+    qisa_free(im);return r;
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    let mut mode:i64=0;let mut reps:i64=0;
+    if argc<5 || !parse_bounded_i64(argv[3],6,&mut mode as *i64) ||
+       !parse_bounded_i64(argv[4],100,&mut reps as *i64) ||
+       (mode==6 && argc!=8) || (mode!=6 && argc!=5) {return 2;}
+    return match run(argv,mode as u32,reps as u32) {
+        Result::Ok(v)=>v,Result::Err(e)=>{printf("fault=%d\n",e);e},
+    };
+}

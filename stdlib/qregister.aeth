@@ -338,3 +338,51 @@ pub fn qbank_checkpoint(bank:*QBank)->Result<*QBank,i32> {
     }
     Result::Ok(copy)
 }
+
+// Privileged diagnostic export. A complete logical register is required.
+// Reconstruct the tensor product in logical little-endian order without
+// joining independent leases or changing the state seen by the program.
+pub fn qbank_dense(bank:*QBank,caller:u64)->Result<*QuantumLease,i32> {
+    if bank==0 as *QBank || caller!=bank.owner {return Result::Err(VQ_OWNER);}
+    if bank.limit==0 || bank.ready!=qmask(bank.limit)-1 {return Result::Err(QA_LIFETIME);}
+    if bank.density!=0 as *QDensity {return Result::Err(Q_UNSUPPORTED);}
+    if bank.tableau!=0 as *QTableau {return qt_dense(bank.tableau);}
+    if bank.sparse!=0 as *QSparse {return qs_dense(bank.sparse);}
+    if bank.chain!=0 as *QMps {return qm_dense(bank.chain);}
+    let out:*QuantumLease=qr_lease(bank,bank.limit)?;
+    let mut representative:[u32;24]=[0;24];
+    let mut heads:[u32;24]=[0;24];
+    let mut count:u32=0;
+    let mut q:u32=0;
+    while q<bank.limit {
+        if bank.slots[q].axis==0 {
+            heads[count]=q;
+            let mut j:u32=0;
+            while j<bank.limit {
+                if bank.slots[j].block==bank.slots[q].block {representative[j]=count;}
+                j+=1;
+            }
+            count+=1;
+        }
+        q+=1;
+    }
+    let mut basis:u32=0;
+    while basis<qmask(bank.limit) {
+        let mut indices:[u32;24]=[0;24];
+        q=0;
+        while q<bank.limit {
+            let r:u32=representative[q];
+            indices[r]=indices[r] | (((basis>>q)&1)<<bank.slots[q].axis);
+            q+=1;
+        }
+        let mut amplitude:Complex64=q_complex(1.0,0.0);
+        q=0;
+        while q<count {
+            amplitude=q_mul(amplitude,bank.slots[heads[q]].block.state.amplitudes[indices[q]]);
+            q+=1;
+        }
+        out.state.amplitudes[basis]=amplitude;
+        basis+=1;
+    }
+    Result::Ok(out)
+}
