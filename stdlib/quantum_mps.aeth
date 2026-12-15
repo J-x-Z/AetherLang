@@ -1,0 +1,433 @@
+// Open-boundary matrix product states with one orthogonality center.
+// A site holds A[left,bit,right]. Work memory depends on the bond limit,
+// never the full Hilbert dimension. Only explicit import/export is dense.
+use quantum::*;
+use result::Result;
+extern "C" {
+    fn calloc(n:u64,bytes:u64)->*void;
+    fn free(p:*void);
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+    fn sqrt(x:f64)->f64;
+    fn fabs(x:f64)->f64;
+}
+pub struct QMps {
+    storage:*QuantumStorage,n:u32,cap:u32,stride:u32,center:u32,bonds:[u32;257],
+    sites:*Complex64,x:*Complex64,v:*Complex64,tmp:*Complex64,
+    approximate:bool,peak_bond:u32,truncations:u32,last_loss:f64,sum_loss:f64,distance_bound:f64
+}
+pub fn qm_bytes(n:u32,cap:u32)->u64 {
+    if n==0 || n>256 || cap==0 || cap>32 {return 0;}
+    return ((n+5)*2*cap*cap*16) as u64;
+}
+fn qm_site(s:*QMps,q:u32)->*Complex64 {s.sites+((s.stride*q) as u64)}
+pub fn qm_new(p:*QuantumPool,n:u32,cap:u32,approximate:bool)->Result<*QMps,i32> {
+    let bytes:u64=qm_bytes(n,cap);
+    if bytes==0 {return Result::Err(Q_LIMIT);}
+    let storage:*QuantumStorage=quantum_storage(p,n,bytes)?;
+    let s:*QMps=calloc(1,size_of(QMps) as u64) as *QMps;
+    if s==0 as *QMps {quantum_storage_free(storage);return Result::Err(Q_ALLOC);}
+    s.storage=storage;s.n=n;s.cap=cap;s.stride=2*cap*cap;s.approximate=approximate;
+    s.sites=storage.data as *Complex64;s.x=qm_site(s,n);
+    s.v=s.x+((2*s.stride) as u64);s.tmp=s.v+((2*s.stride) as u64);
+    s.peak_bond=1;s.bonds[n]=1;
+    let mut i:u32=0;
+    while i<n {s.bonds[i]=1;s.sites[i*s.stride].re=1.0;i+=1;}
+    Result::Ok(s)
+}
+pub fn qm_free(s:*QMps) {
+    if s!=0 as *QMps {quantum_storage_free(s.storage);free(s as *void);}
+}
+pub fn qm_copy(s:*QMps)->Result<*QMps,i32> {
+    if s==0 as *QMps {return Result::Err(Q_INVALID);}
+    let d:*QMps=qm_new(s.storage.pool,s.n,s.cap,s.approximate)?;
+    d.center=s.center;d.peak_bond=s.peak_bond;d.truncations=s.truncations;
+    d.last_loss=s.last_loss;d.sum_loss=s.sum_loss;d.distance_bound=s.distance_bound;
+    let mut i:u32=0;
+    while i<=s.n {d.bonds[i]=s.bonds[i];i+=1;}
+    memcpy(d.sites as *void,s.sites as *void,(s.n*s.stride*16) as usize);
+    Result::Ok(d)
+}
+fn qm_identity(q:*Complex64,n:u32) {
+    let mut i:u32=0;
+    while i<n*n {
+        q[i]=q_complex(0.0,0.0);
+        if (i%n)==(i/n) {q[i].re=1.0;}
+        i+=1;
+    }
+}
+// Complex Givens QR for gauge moves. Keep min(rows,cols) full columns,
+// including exact zero pivots. Gauge movement never uses a rank threshold.
+fn qm_qr(x:*Complex64,v:*Complex64,rows:u32,cols:u32) {
+    qm_identity(v,rows);
+    let mut j:u32=0;
+    while j<cols && j<rows {
+        let mut i:u32=j+1;
+        while i<rows {
+            let a:Complex64=x[j*cols+j];let b:Complex64=x[i*cols+j];
+            if b.re!=0.0 || b.im!=0.0 {
+                let sum:f64=fabs(a.re)+fabs(a.im)+fabs(b.re)+fabs(b.im);
+                let mut c:Complex64=q_complex(a.re/sum,a.im/sum);
+                let mut d:Complex64=q_complex(b.re/sum,b.im/sum);
+                let k:f64=1.0/sqrt(q_abs2(c)+q_abs2(d));
+                c=q_scale(c,k);d=q_scale(d,k);
+                let mut t:u32=j;
+                while t<cols {
+                    let u:Complex64=x[j*cols+t];let w:Complex64=x[i*cols+t];
+                    x[j*cols+t]=q_add(q_mul(q_conj(c),u),q_mul(q_conj(d),w));
+                    x[i*cols+t]=q_sub(q_mul(c,w),q_mul(d,u));
+                    t+=1;
+                }
+                x[i*cols+j]=q_complex(0.0,0.0);
+                t=0;
+                while t<rows {
+                    let u:Complex64=v[t*rows+j];let w:Complex64=v[t*rows+i];
+                    v[t*rows+j]=q_add(q_mul(u,c),q_mul(w,d));
+                    v[t*rows+i]=q_sub(q_mul(w,q_conj(c)),q_mul(u,q_conj(d)));
+                    t+=1;
+                }
+            }
+            i+=1;
+        }
+        j+=1;
+    }
+}
+// A left move performs QR on the conjugate transpose. Absorb R into the
+// neighbor only after the full factorization has completed.
+fn qm_move(s:*QMps,right:bool) {
+    let q:u32=s.center;let cap:u32=s.cap;
+    let dst:u32=if right {q+1} else {q-1};
+    let index:u32=if right {q+1} else {q};
+    let m:u32=s.bonds[index];
+    let rows:u32=if right {2*s.bonds[q]} else {2*s.bonds[q+1]};
+    let dim:u32=if rows<m {rows} else {m};
+    let a:*Complex64=qm_site(s,q);let b:*Complex64=qm_site(s,dst);
+    let mut i:u32=0;
+    while i<rows {
+        let mut j:u32=0;
+        while j<m {
+            if right {s.x[i*m+j]=a[i*cap+j];}
+            else {s.x[i*m+j]=q_conj(a[(2*j+i%2)*cap+i/2]);}
+            j+=1;
+        }
+        i+=1;
+    }
+    qm_qr(s.x,s.v,rows,m);
+    i=0;
+    while i<rows {
+        let mut j:u32=0;
+        while j<dim {
+            if right {a[i*cap+j]=s.v[i*rows+j];}
+            else {a[(2*j+i%2)*cap+i/2]=q_conj(s.v[i*rows+j]);}
+            j+=1;
+        }
+        i+=1;
+    }
+    let outer:u32=if right {2*s.bonds[dst+1]} else {2*s.bonds[dst]};
+    i=0;
+    while i<outer {
+        let mut j:u32=0;
+        while j<dim {
+            let mut sum:Complex64=q_complex(0.0,0.0);
+            let mut k:u32=0;
+            while k<m {
+                let coeff:Complex64=s.x[j*m+k];
+                if right {sum=q_add(sum,q_mul(coeff,b[(2*k+i%2)*cap+i/2]));}
+                else {sum=q_add(sum,q_mul(q_conj(coeff),b[i*cap+k]));}
+                k+=1;
+            }
+            if right {s.tmp[(2*j+i%2)*cap+i/2]=sum;} else {s.tmp[i*cap+j]=sum;}
+            j+=1;
+        }
+        i+=1;
+    }
+    memcpy(b as *void,s.tmp as *void,(s.stride*16) as usize);
+    s.bonds[index]=dim;s.center=dst;
+}
+fn qm_seek(s:*QMps,q:u32) {
+    while s.center<q {qm_move(s,true);}
+    while s.center>q {qm_move(s,false);}
+}
+fn qm_rotate(x:*Complex64,rows:u32,cols:u32,p:u32,q:u32,c:f64,d:Complex64) {
+    let mut i:u32=0;
+    while i<rows {
+        let a:Complex64=x[i*cols+p];let b:Complex64=x[i*cols+q];
+        x[i*cols+p]=q_sub(q_scale(a,c),q_mul(q_conj(d),b));
+        x[i*cols+q]=q_add(q_mul(d,a),q_scale(b,c));i+=1;
+    }
+}
+// One-sided complex Jacobi SVD on the taller orientation. On return
+// X contains orthogonal columns U sigma, and the original matrix is X V*.
+// The residual test terminates rotations, it does not truncate any column.
+fn qm_jacobi(x:*Complex64,v:*Complex64,rows:u32,cols:u32)->bool {
+    qm_identity(v,cols);
+    let mut sweep:u32=0;
+    while sweep<64 {
+        let mut changed:bool=false;
+        let mut p:u32=0;
+        while p<cols {
+            let mut q:u32=p+1;
+            while q<cols {
+                let mut a:f64=0.0;let mut b:f64=0.0;let mut gamma:Complex64=q_complex(0.0,0.0);
+                let mut i:u32=0;
+                while i<rows {
+                    let u:Complex64=x[i*cols+p];let w:Complex64=x[i*cols+q];
+                    a+=q_abs2(u);b+=q_abs2(w);gamma=q_add(gamma,q_mul(q_conj(u),w));i+=1;
+                }
+                let g:f64=sqrt(q_abs2(gamma));
+                if g>0.000000000000004*sqrt(a)*sqrt(b) {
+                    let diff:f64=b-a;
+                    let mut t:f64=2.0*g/(fabs(diff)+sqrt(diff*diff+4.0*g*g));
+                    if diff<0.0 {t= -t;}
+                    let c:f64=1.0/sqrt(1.0+t*t);
+                    let d:Complex64=q_scale(gamma,c*t/g);
+                    qm_rotate(x,rows,cols,p,q,c,d);qm_rotate(v,cols,cols,p,q,c,d);
+                    changed=true;
+                }
+                q+=1;
+            }
+            p+=1;
+        }
+        if !changed {return true;}
+        sweep+=1;
+    }
+    return false;
+}
+fn qm_factor(s:*QMps,q:u32,rows:u32,cols:u32,flip:bool)->i32 {
+    if !qm_jacobi(s.x,s.v,rows,cols) {return Q_NUMERIC;}
+    let mut weights:[f64;64]=[0.0;64];
+    let mut order:[u32;64]=[0;64];
+    let mut k:u32=0;
+    let mut active:u32=0;
+    while k<cols {
+        let mut j:u32=0;let mut nonzero:bool=false;
+        while j<rows {
+            let z:Complex64=s.x[j*cols+k];
+            if z.re!=0.0 || z.im!=0.0 {nonzero=true;}
+            weights[k]+=q_abs2(z);j+=1;
+        }
+        if nonzero {
+            let mut at:u32=active;
+            while at>0 && weights[order[at-1]]<weights[k] {
+                order[at]=order[at-1];at-=1;
+            }
+            order[at]=k;active+=1;
+        }
+        k+=1;
+    }
+    if active>s.cap && !s.approximate {return Q_LIMIT;}
+    let dim:u32=if active>s.cap {s.cap} else {active};
+    let mut kept:f64=0.0;let mut lost:f64=0.0;
+    k=0;
+    while k<active {
+        if k<dim {kept+=weights[order[k]];} else {lost+=weights[order[k]];}
+        k+=1;
+    }
+    if !(kept>0.0 && fabs(kept+lost-1.0)<0.000000001) {return Q_NUMERIC;}
+    let scale:f64=1.0/sqrt(kept);
+    let left:*Complex64=qm_site(s,q);let right:*Complex64=qm_site(s,q+1);
+    k=0;
+    while k<dim {
+        let col:u32=order[k];
+        let mut i:u32=0;
+        while i<2*s.bonds[q] {
+            if flip {left[i*s.cap+k]=s.v[i*cols+col];}
+            else {left[i*s.cap+k]=q_scale(s.x[i*cols+col],scale);}
+            i+=1;
+        }
+        i=0;
+        while i<2*s.bonds[q+2] {
+            let dst:u32=(2*k+i%2)*s.cap+i/2;
+            if flip {right[dst]=q_scale(q_conj(s.x[i*cols+col]),scale);}
+            else {right[dst]=q_conj(s.v[i*cols+col]);}
+            i+=1;
+        }
+        k+=1;
+    }
+    s.bonds[q+1]=dim;s.center=if flip {q+1} else {q};
+    if s.peak_bond<dim {s.peak_bond=dim;}
+    s.last_loss=lost/(kept+lost);s.sum_loss+=s.last_loss;
+    if active>dim {s.truncations+=1;}
+    s.distance_bound+=sqrt(s.last_loss);
+    if s.distance_bound>1.0 {s.distance_bound=1.0;}
+    return 0;
+}
+fn qm_pair(s:*QMps,g:QuantumGate)->i32 {
+    let q:u32=if g.target<g.control {g.target} else {g.control};
+    if g.control+g.target!=2*q+1 {return Q_UNSUPPORTED;}
+    qm_seek(s,q);
+    let a:*Complex64=qm_site(s,q);let b:*Complex64=qm_site(s,q+1);
+    let rows:u32=2*s.bonds[q];let cols:u32=2*s.bonds[q+2];
+    let flip:bool=rows<cols;
+    let mut i:u32=0;
+    while i<rows {
+        let mut j:u32=0;
+        while j<cols {
+            let mut x:u32=i%2;let mut y:u32=j%2;
+            let mut sign:f64=1.0;
+            if g.kind==Q_SWAP {x=j%2;y=i%2;}
+            else if g.kind==Q_CZ {if x==1 && y==1 {sign= -1.0;}}
+            else if g.control==q {y=y^x;} else {x=x^y;}
+            let mut v:Complex64=q_complex(0.0,0.0);
+            let mut k:u32=0;
+            while k<s.bonds[q+1] {
+                v=q_add(v,q_mul(a[(2*(i/2)+x)*s.cap+k],b[(2*k+y)*s.cap+j/2]));k+=1;
+            }
+            if flip {s.x[j*rows+i]=q_scale(q_conj(v),sign);} else {s.x[i*cols+j]=q_scale(v,sign);}
+            j+=1;
+        }
+        i+=1;
+    }
+    if flip {return qm_factor(s,q,cols,rows,true);}
+    return qm_factor(s,q,rows,cols,false);
+}
+pub fn qm_apply(s:*QMps,g:QuantumGate)->i32 {
+    if s==0 as *QMps || g.target>=s.n || g.kind<Q_H || g.kind>Q_SWAP ||
+       !quantum_angle_valid(g.angle) {return Q_INVALID;}
+    if g.kind>=Q_CX {
+        if g.control==g.target || g.control>=s.n {return Q_INVALID;}
+        return qm_pair(s,g);
+    }
+    let m:[Complex64;4]=quantum_gate_matrix(g);
+    let q:u32=g.target;let a:*Complex64=qm_site(s,q);
+    let mut i:u32=0;
+    while i<s.bonds[q] {
+        let mut j:u32=0;
+        while j<s.bonds[q+1] {
+            let at:u32=2*i*s.cap+j;
+            let u:Complex64=a[at];let v:Complex64=a[at+s.cap];
+            a[at]=q_add(q_mul(m[0],u),q_mul(m[1],v));
+            a[at+s.cap]=q_add(q_mul(m[2],u),q_mul(m[3],v));j+=1;
+        }
+        i+=1;
+    }
+    s.last_loss=0.0;return 0;
+}
+
+// Only the center carries the norm. Outside tensors are isometries.
+pub fn qm_expect(s:*QMps,q:u32,axis:i32)->Result<f64,i32> {
+    if s==0 as *QMps || q>=s.n || axis<0 || axis>2 {return Result::Err(Q_INVALID);}
+    qm_seek(s,q);
+    let a:*Complex64=qm_site(s,q);
+    let mut value:f64=0.0;let mut i:u32=0;
+    while i<s.bonds[q] {
+        let mut j:u32=0;
+        while j<s.bonds[q+1] {
+            let k:u32=2*i*s.cap+j;
+            let u:Complex64=a[k];let v:Complex64=a[k+s.cap];
+            if axis==0 {value+=q_abs2(u)-q_abs2(v);}
+            else {
+                let z:Complex64=q_mul(q_conj(u),v);
+                if axis==1 {value+=2.0*z.re;} else {value+=2.0*z.im;}
+            }
+            j+=1;
+        }
+        i+=1;
+    }
+    Result::Ok(value)
+}
+pub fn qm_measure(s:*QMps,q:u32,u:f64,reset:bool,out:*u32)->i32 {
+    if s==0 as *QMps || q>=s.n || !(u>=0.0 && u<1.0) || out==0 as *u32 {return Q_INVALID;}
+    qm_seek(s,q);
+    let a:*Complex64=qm_site(s,q);
+    let mut p0:f64=0.0;let mut p1:f64=0.0;
+    let mut i:u32=0;
+    while i<s.bonds[q] {
+        let mut j:u32=0;
+        while j<s.bonds[q+1] {
+            let k:u32=2*i*s.cap+j;
+            p0+=q_abs2(a[k]);p1+=q_abs2(a[k+s.cap]);j+=1;
+        }
+        i+=1;
+    }
+    let total:f64=p0+p1;
+    if !(fabs(total-1.0)<0.000000001) {return Q_NUMERIC;}
+    let one:bool=p0==0.0 || (p1>0.0 && u*total>=p0);
+    let mass:f64=if one {p1} else {p0};
+    if !(mass>0.0) {return Q_NUMERIC;}
+    let scale:f64=1.0/sqrt(mass);
+    i=0;
+    while i<s.bonds[q] {
+        let mut j:u32=0;
+        while j<s.bonds[q+1] {
+            let k:u32=2*i*s.cap+j;
+            let v:Complex64=if one {a[k+s.cap]} else {a[k]};
+            a[k]=q_complex(0.0,0.0);a[k+s.cap]=q_complex(0.0,0.0);
+            if one && !reset {a[k+s.cap]=q_scale(v,scale);} else {a[k]=q_scale(v,scale);}
+            j+=1;
+        }
+        i+=1;
+    }
+    // A conditional projection can amplify earlier approximation errors.
+    if s.truncations>0 {s.distance_bound=1.0;}
+    *out=if one {1} else {0};return 0;
+}
+pub fn qm_dense(s:*QMps)->Result<*QuantumLease,i32> {
+    if s==0 as *QMps {return Result::Err(Q_INVALID);}
+    if s.n>16 {return Result::Err(Q_LIMIT);}
+    let d:*QuantumLease=quantum_pool_state(s.storage.pool,s.n)?;
+    let mut n:u64=0;
+    let mut norm:f64=0.0;
+    while n<d.state.length {
+        let mut left:*Complex64=s.tmp;let mut right:*Complex64=s.tmp+(s.cap as u64);
+        left[0]=q_complex(1.0,0.0);
+        let mut q:u32=0;
+        while q<s.n {
+            let bit:u32=((n>>(q as u64))&1) as u32;
+            let a:*Complex64=qm_site(s,q);
+            let mut j:u32=0;
+            while j<s.bonds[q+1] {
+                let mut sum:Complex64=q_complex(0.0,0.0);
+                let mut i:u32=0;
+                while i<s.bonds[q] {
+                    sum=q_add(sum,q_mul(left[i],a[(2*i+bit)*s.cap+j]));i+=1;
+                }
+                right[j]=sum;j+=1;
+            }
+            let old:*Complex64=left;left=right;right=old;q+=1;
+        }
+        d.state.amplitudes[n]=left[0];norm+=q_abs2(left[0]);n+=1;
+    }
+    if !(fabs(norm-1.0)<0.000000001) {quantum_lease_free(d);return Result::Err(Q_NUMERIC);}
+    Result::Ok(d)
+}
+// Exact import using identity maps on the two halves. All amplitudes
+// initially reside at the central site. No SVD or lossy compression is
+// needed, but this conservative import requires room for the full bond.
+pub fn qm_from_dense(p:*QuantumPool,v:*QuantumState,cap:u32)->Result<*QMps,i32> {
+    if v==0 as *QuantumState || v.qubits==0 || v.amplitudes==0 as *Complex64 {return Result::Err(Q_INVALID);}
+    if v.qubits>11 || cap<((1 as u32)<<(v.qubits/2)) {return Result::Err(Q_LIMIT);}
+    if v.length!=((1 as u64)<<(v.qubits as u64)) {return Result::Err(Q_INVALID);}
+    let s:*QMps=qm_new(p,v.qubits,cap,false)?;
+    let mid:u32=s.n/2;
+    s.center=mid;s.peak_bond=(1 as u32)<<mid;
+    let mut i:u32=0;
+    while i<=s.n {
+        let depth:u32=if i<=mid {i} else {s.n-i};
+        s.bonds[i]=(1 as u32)<<depth;i+=1;
+    }
+    let mut norm:f64=0.0;i=0;
+    while i<s.n {
+        let a:*Complex64=qm_site(s,i);
+        let mut l:u32=0;
+        while l<s.bonds[i] {
+            let mut b:u32=0;
+            while b<2 {
+                let mut r:u32=0;
+                while r<s.bonds[i+1] {
+                    let at:u32=(2*l+b)*cap+r;
+                    if i==mid {
+                        a[at]=v.amplitudes[l+((b+2*r)<<mid)];norm+=q_abs2(a[at]);
+                    } else if (i<mid && r==l+(b<<i)) || (i>mid && l==b+2*r) {
+                        a[at]=q_complex(1.0,0.0);
+                    } else {a[at]=q_complex(0.0,0.0);}
+                    r+=1;
+                }
+                b+=1;
+            }
+            l+=1;
+        }
+        i+=1;
+    }
+    if !(fabs(norm-1.0)<0.000000001) {qm_free(s);return Result::Err(Q_NUMERIC);}
+    Result::Ok(s)
+}

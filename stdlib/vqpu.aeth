@@ -6,6 +6,9 @@ use qisa::*;
 use qregister::*;
 use quantum::{Q_H,Q_RX,Q_RY,Q_RZ,Q_UNSUPPORTED};
 use quantum_sparse::{qs_new,qs_bytes};
+use quantum_density::{qd_new,qd_channel};
+use quantum::Complex64;
+use quantum_mps::qm_new;
 use quantum_tableau::{qt_new,qt_bytes};
 extern "C" { fn calloc(n:u64,bytes:u64)->*void; fn free(p:*void); }
 
@@ -77,6 +80,8 @@ pub const VQ_AUTO:u32=0;
 pub const VQ_BLOCKS:u32=1;
 pub const VQ_TABLEAU:u32=2;
 pub const VQ_SPARSE:u32=3;
+pub const VQ_MPS:u32=4;
+pub const VQ_DENSITY:u32=5;
 pub const VQ_EXPLICIT:u32=0;
 pub const VQ_CLIFFORD:u32=1;
 pub const VQ_LOW_SUPPORT:u32=2;
@@ -85,7 +90,18 @@ pub const VQ_GENERAL:u32=3;
 // Only H/Rx/Ry can double support. Backedges use the full support bound.
 // Never migrate a trajectory by replaying its measurements.
 pub fn vq_planned(image:*QImage,owner:u64,seed:u32,budget:u64,steps:u32,mode:u32)->Result<*VQTask,i32> {
-    if mode>VQ_SPARSE {return Result::Err(Q_INVALID);}
+    if mode>VQ_DENSITY {return Result::Err(Q_INVALID);}
+    return vq_plan(image,owner,seed,budget,steps,mode,0,false);
+}
+// A finite bond cap is explicit. Exact mode reports Q_LIMIT on overflow.
+// Approximation is never selected by VQ_AUTO.
+pub fn vq_chain(image:*QImage,owner:u64,seed:u32,budget:u64,steps:u32,
+                cap:u32,approximate:bool)->Result<*VQTask,i32> {
+    if cap==0 || cap>32 {return Result::Err(Q_LIMIT);}
+    return vq_plan(image,owner,seed,budget,steps,VQ_MPS,cap,approximate);
+}
+fn vq_plan(image:*QImage,owner:u64,seed:u32,budget:u64,steps:u32,
+           mode:u32,bond:u32,approximate:bool)->Result<*VQTask,i32> {
     let t:*VQTask=vq_start(image,owner,seed,budget,steps)?;
     let n:u32=t.image.header.qubits;
     if mode==VQ_BLOCKS {return Result::Ok(t);}
@@ -95,6 +111,9 @@ pub fn vq_planned(image:*QImage,owner:u64,seed:u32,budget:u64,steps:u32,mode:u32
     let mut i:u32=0;
     while i<t.image.header.count {
         let w:QWord=t.image.code[i];
+        if mode==VQ_MPS && w.op>=8 && w.op<=10 && w.a+1!=w.b && w.b+1!=w.a {
+            vq_destroy(t);return Result::Err(Q_UNSUPPORTED);
+        }
         if w.op>=(Q_RX as u32) && w.op<=(Q_RZ as u32) {clifford=false;}
         if w.op==(Q_H as u32) || w.op==(Q_RX as u32) || w.op==(Q_RY as u32) {growth+=1;}
         if (w.op==QA_JUMP && w.a<=i) || (w.op==QA_BRANCH && w.c<=i) {backward=true;}
@@ -116,6 +135,15 @@ pub fn vq_planned(image:*QImage,owner:u64,seed:u32,budget:u64,steps:u32,mode:u32
         bank.tableau=match qt_new(t.account.pool,n) {
             Result::Ok(v)=>v,Result::Err(e)=>{vq_destroy(t);return Result::Err(e);},
         };
+    } else if selected==VQ_DENSITY {
+        bank.density=match qd_new(t.account.pool,n) {
+            Result::Ok(v)=>v,Result::Err(e)=>{vq_destroy(t);return Result::Err(e);},
+        };
+    } else if selected==VQ_MPS {
+        let cap:u32=if bond==0 {qmask(n/2)} else {bond};
+        bank.chain=match qm_new(t.account.pool,n,cap,approximate) {
+            Result::Ok(v)=>v,Result::Err(e)=>{vq_destroy(t);return Result::Err(e);},
+        };
     } else if selected==VQ_SPARSE {
         bank.sparse=match qs_new(t.account.pool,n,capacity) {
             Result::Ok(v)=>v,Result::Err(e)=>{vq_destroy(t);return Result::Err(e);},
@@ -123,6 +151,19 @@ pub fn vq_planned(image:*QImage,owner:u64,seed:u32,budget:u64,steps:u32,mode:u32
     }
     t.representation=selected;t.account.peak=t.account.pool.peak_bytes;
     Result::Ok(t)
+}
+
+// Explicit simulator operation at a suspension. A successful channel
+// invalidates the static zero proof, even for probability zero.
+pub fn vq_channel(t:*VQTask,owner:u64,q:u32,k:*Complex64,count:u32)->i32 {
+    if t==0 as *VQTask || t.frame.state!=VQ_YIELDED {return VQ_STALE;}
+    let b:*QBank=t.frame.bank;
+    if b.owner!=owner {return VQ_OWNER;}
+    if t.representation!=VQ_DENSITY {return Q_UNSUPPORTED;}
+    if q>=b.limit || (b.ready&qmask(q))==0 {return QA_LIFETIME;}
+    let rc:i32=qd_channel(b.density,q,k,count);
+    if rc==0 {b.zero=b.zero ^ (b.zero & qmask(q));}
+    return rc;
 }
 
 // Counter-based deterministic stream. Use exactly representable midpoints

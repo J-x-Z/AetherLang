@@ -1,0 +1,121 @@
+use quantum::*;
+use quantum_mps::*;
+use quantum_provider::aq_difference;
+use vqpu::*;
+use qisa::*;
+use result::Result;
+extern "C" {fn printf(fmt:*u8,...)->i32;fn fabs(x:f64)->f64;fn sqrt(x:f64)->f64;}
+fn gate(kind:i32,target:u32,control:u32,angle:f64)->QuantumGate {
+    QuantumGate{kind:kind,target:target,control:control,angle:angle}
+}
+fn check(s:*QMps,want:*QuantumState,step:u32)->Result<i32,i32> {
+    let got:*QuantumLease=qm_dense(s)?;
+    let diff:f64=aq_difference(want,got.state);
+    if diff>0.00000000001 {printf("step=%u error=%g\n",step,diff);return Result::Err(31);}
+    let mut k:u64=0;
+    while k<want.length {
+        if q_abs2(q_sub(want.amplitudes[k],got.state.amplitudes[k]))>0.0000000000000000000001 {
+            return Result::Err(32);
+        }
+        k+=1;
+    }
+    quantum_lease_free(got);
+    let q:u32=(step*3+1)%s.n;
+    let a:i32=(step%3) as i32;
+    let z:f64=quantum_expect(want,q,a)?;
+    let v:f64=qm_expect(s,q,a)?;
+    if fabs(z-v)>0.00000000001 {return Result::Err(33);}
+    Result::Ok(0)
+}
+fn complex_chain(p:*QuantumPool)->Result<i32,i32> {
+    let s:*QMps=qm_new(p,6,8,false)?;
+    let v:*QuantumLease=quantum_pool_state(p,6)?;
+    let mut i:u32=0;
+    while i<192 {
+        let r:u32=vq_random(212,i);
+        let mut g:QuantumGate=gate(Q_RX+(r%3) as i32,(r/8)%6,0,((r/128)%1003) as f64/319.0-1.5);
+        if i%2==1 {
+            let q:u32=(i/2)%5;
+            let kind:i32=Q_CX+((r/16)%3) as i32;
+            if (r&1)==0 {g=gate(kind,q+1,q,0.0);} else {g=gate(kind,q,q+1,0.0);}
+        }
+        let result:i32=qm_apply(s,g);
+        if result!=0 {printf("op=%d step=%u status=%d\n",g.kind,i,result);return Result::Err(34);}
+        if quantum_apply(v.state,g)!=0 {return Result::Err(35);}
+        check(s,v.state,i)?;i+=1;
+    }
+    if s.sum_loss!=0.0 || s.truncations!=0 || s.peak_bond!=8 {return Result::Err(36);}
+    if qm_apply(s,gate(Q_CX,0,2,0.0))!=Q_UNSUPPORTED {return Result::Err(37);}
+    check(s,v.state,192)?;
+    let converted:*QMps=qm_from_dense(p,v.state,8)?;
+    check(converted,v.state,193)?;
+    let move:QuantumGate=gate(Q_SWAP,1,2,0.0);
+    if qm_apply(converted,move)!=0 || quantum_apply(v.state,move)!=0 {return Result::Err(38);}
+    check(converted,v.state,194)?;
+    qm_free(converted);qm_free(s);quantum_lease_free(v);
+    Result::Ok(0)
+}
+fn truncation(p:*QuantumPool)->Result<i32,i32> {
+    let full:*QMps=qm_new(p,2,1,false)?;
+    let approx:*QMps=qm_new(p,2,1,true)?;
+    let rot:QuantumGate=gate(Q_RY,0,0,1.0471975511965976);
+    let cx:QuantumGate=gate(Q_CX,1,0,0.0);
+    if qm_apply(full,rot)!=0 || qm_apply(approx,rot)!=0 || qm_apply(full,cx)!=Q_LIMIT ||
+       qm_apply(approx,cx)!=0 {return Result::Err(41);}
+    let z:f64=qm_expect(full,0,0)?;
+    let v:f64=qm_expect(approx,0,0)?;
+    if fabs(z-0.5)>0.000000000001 || fabs(v-1.0)>0.000000000001 ||
+       full.sum_loss!=0.0 || approx.truncations!=1 || approx.peak_bond!=1 ||
+       fabs(approx.last_loss-0.25)>0.000000000001 || fabs(approx.distance_bound-0.5)>0.000000000001 {
+        return Result::Err(42);
+    }
+    let d:*QuantumLease=qm_dense(approx)?;
+    if fabs(q_abs2(d.state.amplitudes[0])-1.0)>0.000000000001 {return Result::Err(43);}
+    printf("MPS exact_prefixes=192 max_bond=8 approximate_bond=%u loss=%.12g distance_bound=%.12g Z_bias=%.12g\n",
+           approx.peak_bond,approx.sum_loss,approx.distance_bound,v-z);
+    quantum_lease_free(d);qm_free(full);qm_free(approx);Result::Ok(0)
+}
+fn long_chain(p:*QuantumPool)->Result<i32,i32> {
+    let s:*QMps=qm_new(p,96,2,false)?;
+    if qm_apply(s,gate(Q_H,0,0,0.0))!=0 {return Result::Err(44);}
+    let mut i:u32=1;
+    while i<96 {if qm_apply(s,gate(Q_CX,i,i-1,0.0))!=0 {return Result::Err(45);}i+=1;}
+    let copy:*QMps=qm_copy(s)?;
+    let mut bit:u32=0;
+    if qm_measure(s,95,0.75,true,&mut bit as *u32)!=0 || bit!=1 {return Result::Err(46);}
+    let a:f64=qm_expect(s,0,0)?;let b:f64=qm_expect(s,95,0)?;
+    if fabs(a+1.0)>0.000000000001 || fabs(b-1.0)>0.000000000001 {return Result::Err(47);}
+    if qm_measure(copy,31,0.25,true,&mut bit as *u32)!=0 || bit!=0 {return Result::Err(48);}
+    let c:f64=qm_expect(copy,0,0)?;
+    if fabs(c-1.0)>0.000000000001 {return Result::Err(49);}
+    qm_free(s);qm_free(copy);Result::Ok(0)
+}
+fn planned()->Result<i32,i32> {
+    let c:*Circuit=quantum_new(3)?;
+    quantum_gate(c,Q_H,0,0,0.0);quantum_gate(c,Q_CX,1,0,0.0);
+    let image:*QImage=qisa_circuit(c)?;
+    let a:*VQTask=vq_chain(image,9,13,4096,128,1,true)?;
+    let exact:*VQTask=vq_chain(image,9,13,4096,128,1,false)?;
+    if vq_run(a,16)!=VQ_YIELDED || a.frame.bank.chain.truncations!=1 ||
+       vq_run(exact,16)!=VQ_FAILED || exact.frame.fault!=Q_LIMIT || exact.frame.draws!=0 {
+        return Result::Err(51);
+    }
+    vq_destroy(a);vq_destroy(exact);qisa_free(image);
+    quantum_gate(c,Q_CX,2,0,0.0);
+    let far:*QImage=qisa_circuit(c)?;
+    let error:i32=match vq_planned(far,9,13,4096,128,VQ_MPS){
+        Result::Ok(t)=>{vq_destroy(t);return Result::Err(52);},Result::Err(e)=>e,
+    };
+    if error!=Q_UNSUPPORTED {return Result::Err(53);}
+    qisa_free(far);quantum_free(c);Result::Ok(0)
+}
+fn run()->Result<i32,i32> {
+    planned()?;
+    let p:*QuantumPool=quantum_engine_pool(1000000,96,16)?;
+    complex_chain(p)?;truncation(p)?;long_chain(p)?;
+    if p.live_states!=0 || p.used_bytes!=0 {return Result::Err(50);}
+    quantum_pool_close(p);Result::Ok(0)
+}
+fn main()->i32 {
+    return match run(){Result::Ok(v)=>v,Result::Err(e)=>{printf("failure %d\n",e);e},};
+}

@@ -90,7 +90,7 @@ fn trajectory()->Result<i32,i32> {
     image.code[13]=qword(QA_FREE,0,0,0);image.code[14]=qword(QA_FREE,1,0,0);
     image.code[15]=qword(QA_END,0,0,0);
     let mut mode:u32=VQ_BLOCKS;
-    while mode<=VQ_SPARSE {
+    while mode<=VQ_DENSITY {
         let mut seed:u32=0;
         while seed<64 {
             let t:*VQTask=vq_planned(image,9,seed,4096,64,mode)?;
@@ -143,7 +143,7 @@ fn run()->Result<i32,i32> {
     let status:i32=match qt_copy(one){Result::Err(e)=>e,Result::Ok(t)=>{qt_free(t);return Result::Err(81);},};
     qt_free(one);
     if status!=Q_CLOSED {return Result::Err(82);}
-    printf("compact prefixes=192 trajectories=192 sparse=48 planner=19 checkpoint=ok\n");
+    printf("compact prefixes=192 trajectories=320 sparse=48 planner=19 checkpoint=ok\n");
     Result::Ok(0)
 }
 fn main()->i32 {

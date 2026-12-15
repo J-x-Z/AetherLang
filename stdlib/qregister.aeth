@@ -5,6 +5,8 @@ use result::Result;
 use quantum::*;
 use quantum_tableau::*;
 use quantum_sparse::*;
+use quantum_mps::*;
+use quantum_density::*;
 use qisa::{qmask,QA_LIFETIME,QA_DIRTY,QA_OPERAND};
 extern "C" {
     fn calloc(n:u64,bytes:u64)->*void;
@@ -20,7 +22,8 @@ pub struct QAccount { pool:*QuantumPool, peak:u64 }
 pub struct QWire { block:*QuantumLease, axis:u32, generation:u32 }
 pub struct QBank {
     account:*QAccount, owner:u64, epoch:u64, slots:[QWire;24],
-    limit:u32, live:u32, ready:u32, zero:u32, tableau:*QTableau, sparse:*QSparse
+    limit:u32, live:u32, ready:u32, zero:u32, tableau:*QTableau, sparse:*QSparse,
+    chain:*QMps, density:*QDensity
 }
 pub struct QHandle { owner:u64, epoch:u64, slot:u32, generation:u32 }
 
@@ -35,7 +38,7 @@ pub fn qbank_new(account:*QAccount, owner:u64, epoch:u64, limit:u32)->Result<*QB
 }
 pub fn qbank_destroy(bank:*QBank) {
     if bank==0 as *QBank { return; }
-    qt_free(bank.tableau);qs_free(bank.sparse);
+    qt_free(bank.tableau);qs_free(bank.sparse);qm_free(bank.chain);qd_free(bank.density);
     let mut i:u32=0;
     while i<bank.limit {
         if bank.slots[i].axis==0 { quantum_lease_free(bank.slots[i].block); }
@@ -50,7 +53,8 @@ fn qr_lease(bank:*QBank, n:u32)->Result<*QuantumLease,i32> {
     Result::Ok(lease)
 }
 fn qr_compact(bank:*QBank)->bool {
-    return bank.tableau!=0 as *QTableau || bank.sparse!=0 as *QSparse;
+    return bank.tableau!=0 as *QTableau || bank.sparse!=0 as *QSparse ||
+           bank.chain!=0 as *QMps || bank.density!=0 as *QDensity;
 }
 fn qr_ready(bank:*QBank, q:u32)->bool {
     return bank!=0 as *QBank && q<bank.limit && (bank.ready & qmask(q))!=0;
@@ -171,6 +175,8 @@ pub fn qbank_apply(bank:*QBank, logical:QuantumGate)->i32 {
             changed=changed | qmask(logical.control);
         }
         let result:i32=if bank.tableau!=0 as *QTableau {qt_apply(bank.tableau,logical)}
+                       else if bank.chain!=0 as *QMps {qm_apply(bank.chain,logical)}
+                       else if bank.density!=0 as *QDensity {qd_apply(bank.density,logical)}
                        else {qs_apply(bank.sparse,logical)};
         if result==0 {bank.zero=bank.zero ^ (bank.zero & changed);}
         return result;
@@ -203,6 +209,8 @@ pub fn qbank_measure(bank:*QBank, q:u32, uniform:f64, reset:bool, out:*u32)->i32
     if !(uniform>=0.0 && uniform<1.0) || out==0 as *u32 { return QA_OPERAND; }
     if qr_compact(bank) {
         let rc:i32=if bank.tableau!=0 as *QTableau {qt_measure(bank.tableau,q,uniform,reset,out)}
+                   else if bank.chain!=0 as *QMps {qm_measure(bank.chain,q,uniform,reset,out)}
+                   else if bank.density!=0 as *QDensity {qd_measure(bank.density,q,uniform,reset,out)}
                    else {qs_measure(bank.sparse,q,uniform,reset,out)};
         if rc==0 {
             bank.zero=bank.zero ^ (bank.zero & qmask(q));
@@ -273,6 +281,8 @@ pub fn qbank_measure(bank:*QBank, q:u32, uniform:f64, reset:bool, out:*u32)->i32
 pub fn qbank_expect(bank:*QBank, q:u32, axis:i32)->Result<f64,i32> {
     if !qr_ready(bank,q) { return Result::Err(QA_LIFETIME); }
     if bank.tableau!=0 as *QTableau {return qt_expect(bank.tableau,q,axis);}
+    if bank.chain!=0 as *QMps {return qm_expect(bank.chain,q,axis);}
+    if bank.density!=0 as *QDensity {return qd_expect(bank.density,q,axis);}
     if bank.sparse!=0 as *QSparse {return qs_expect(bank.sparse,q,axis);}
     let slot:QWire=bank.slots[q];
     quantum_expect(slot.block.state,slot.axis,axis)
@@ -290,6 +300,16 @@ pub fn qbank_checkpoint(bank:*QBank)->Result<*QBank,i32> {
     }
     if bank.sparse!=0 as *QSparse {
         copy.sparse=match qs_copy(bank.sparse){
+            Result::Ok(v)=>v,Result::Err(e)=>{qbank_destroy(copy);return Result::Err(e);},
+        };
+    }
+    if bank.chain!=0 as *QMps {
+        copy.chain=match qm_copy(bank.chain){
+            Result::Ok(v)=>v,Result::Err(e)=>{qbank_destroy(copy);return Result::Err(e);},
+        };
+    }
+    if bank.density!=0 as *QDensity {
+        copy.density=match qd_copy(bank.density){
             Result::Ok(v)=>v,Result::Err(e)=>{qbank_destroy(copy);return Result::Err(e);},
         };
     }

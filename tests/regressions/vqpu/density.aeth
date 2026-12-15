@@ -1,0 +1,96 @@
+use quantum::*;
+use quantum_density::*;
+use qisa::*;
+use vqpu::*;
+use qregister::{VQ_OWNER,VQ_STALE};
+use result::Result;
+extern "C" {fn printf(fmt:*u8,...)->i32;fn fabs(x:f64)->f64;fn sqrt(x:f64)->f64;}
+fn near(x:Complex64,r:f64,i:f64)->bool {
+    return fabs(x.re-r)<0.000000000001 && fabs(x.im-i)<0.000000000001;
+}
+fn g(kind:i32,q:u32,c:u32)->QuantumGate {QuantumGate{kind:kind,target:q,control:c,angle:0.71}}
+fn feedback()->Result<i32,i32> {
+    let c:*Circuit=quantum_new(1)?;
+    quantum_gate(c,Q_X,0,0,0.0);
+    let image:*QImage=qisa_circuit(c)?;
+    let t:*VQTask=vq_planned(image,1,123,1024,64,VQ_DENSITY)?;
+    let k:[f64;16]=[1.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,
+                    0.0,0.0,1.0,0.0,0.0,0.0,0.0,0.0];
+    let reset:*Complex64=(&k[0] as *f64) as *Complex64;
+    if vq_channel(t,1,0,reset,2)!=VQ_STALE || vq_run(t,16)!=VQ_YIELDED ||
+       vq_channel(t,2,0,reset,2)!=VQ_OWNER || vq_checkpoint(t)!=0 ||
+       vq_channel(t,1,0,reset,2)!=0 || vq_run(t,16)!=VQ_COMPLETE || t.frame.bits!=0 ||
+       vq_restore(t)!=0 || vq_run(t,16)!=VQ_COMPLETE || t.frame.bits!=1 {return Result::Err(48);}
+    vq_destroy(t);qisa_free(image);quantum_free(c);Result::Ok(0)
+}
+fn run()->Result<i32,i32> {
+    feedback()?;
+    let p:*QuantumPool=quantum_pool_new(65536,12,8)?;
+    let bell:*QDensity=qd_new(p,2)?;
+    if qd_apply(bell,g(Q_H,0,0))!=0 || qd_apply(bell,g(Q_CX,1,0))!=0 ||
+       !qd_valid(bell) || !near(bell.items[3],0.5,0.0) || !near(bell.items[12],0.5,0.0) {
+        return Result::Err(31);
+    }
+    let axes:[u32;2]=[1,0];
+    let b:*QDensity=qd_partial(bell,&axes[0] as *u32,1)?;
+    if !near(b.items[0],0.5,0.0) || !near(b.items[3],0.5,0.0) || !near(b.items[1],0.0,0.0) ||
+       !near(b.items[2],0.0,0.0) || !qd_valid(b) {return Result::Err(32);}
+    // Both trace and Hermiticity are insufficient for physicality.
+    b.items[1]=q_complex(0.6,0.0);b.items[2]=b.items[1];
+    if qd_valid(b) {return Result::Err(33);}
+    b.items[1]=q_complex(0.0,0.0);
+    if qd_valid(b) {return Result::Err(34);}
+    qd_free(b);
+    if qd_amplitude_damping(bell,0,0.5)!=0 || !qd_valid(bell) ||
+       !near(bell.items[10],0.25,0.0) || !near(bell.items[15],0.25,0.0) ||
+       !near(bell.items[3],sqrt(0.5)*0.5,0.0) {return Result::Err(35);}
+    let flipped:*QDensity=qd_partial(bell,&axes[0] as *u32,2)?;
+    if !near(flipped.items[5],0.25,0.0) || !near(flipped.items[10],0.0,0.0) {return Result::Err(36);}
+    qd_free(flipped);qd_free(bell);
+    let a:*QDensity=qd_new(p,1)?;
+    let invalid:[f64;8]=[1.0,0.0,0.0,0.0,0.0,0.0,2.0,0.0];
+    if qd_channel(a,0,(&invalid[0] as *f64) as *Complex64,1)!=Q_INVALID ||
+       qd_phase_damping(a,0,1.2)!=Q_INVALID || qd_amplitude_damping(a,0,-1.0)!=Q_INVALID ||
+       !near(a.items[0],1.0,0.0) {return Result::Err(37);}
+    if qd_apply(a,g(Q_H,0,0))!=0 || qd_phase_damping(a,0,0.25)!=0 || !qd_valid(a) ||
+       !near(a.items[0],0.5,0.0) || !near(a.items[1],sqrt(0.75)/2.0,0.0) {return Result::Err(38);}
+    printf("phase %.15g %.15g %.15g %.15g\n",a.items[0].re,a.items[1].re,a.items[2].re,a.items[3].re);
+    if qd_phase_damping(a,0,1.0)!=0 || !near(a.items[1],0.0,0.0) || !qd_valid(a) {return Result::Err(39);}
+    qd_free(a);
+    let amp:*QDensity=qd_new(p,1)?;
+    if qd_apply(amp,g(Q_H,0,0))!=0 || qd_amplitude_damping(amp,0,0.25)!=0 ||
+       !qd_valid(amp) || !near(amp.items[0],0.625,0.0) ||
+       !near(amp.items[1],sqrt(0.75)/2.0,0.0) {return Result::Err(40);}
+    printf("amplitude %.15g %.15g %.15g %.15g\n",amp.items[0].re,amp.items[1].re,amp.items[2].re,amp.items[3].re);
+    if qd_amplitude_damping(amp,0,1.0)!=0 || !near(amp.items[0],1.0,0.0) ||
+       !near(amp.items[3],0.0,0.0) || !qd_valid(amp) {return Result::Err(41);}
+    qd_free(amp);
+    let refstate:*QuantumLease=quantum_pool_state(p,3)?;
+    let matrix:*QDensity=qd_new(p,3)?;
+    let ops:[i32;13]=[Q_H,Q_RY,Q_Y,Q_CX,Q_RZ,Q_CZ,Q_RX,Q_SWAP,Q_X,Q_Z,Q_CX,Q_H,Q_CZ];
+    let mut i:u32=0;
+    while i<13 {
+        let gate:QuantumGate=g(ops[i],i%3,(i+1)%3);
+        if qd_apply(matrix,gate)!=0 || quantum_apply(refstate.state,gate)!=0 || !qd_valid(matrix) {
+            return Result::Err(42);
+        }
+        let want:*QDensity=qd_from_dense(p,refstate.state)?;
+        let mut j:u32=0;
+        while j<64 {
+            if !near(matrix.items[j],want.items[j].re,want.items[j].im) {return Result::Err(43);}
+            j+=1;
+        }
+        let expected:f64=quantum_expect(refstate.state,i%3,(i%3) as i32)?;
+        if fabs(qd_expect(matrix,i%3,(i%3) as i32)?-expected)>0.000000000001 {return Result::Err(49);}
+        qd_free(want);i+=1;
+    }
+    qd_free(matrix);quantum_lease_free(refstate);
+    let limited:i32=match qd_new(p,9){Result::Err(e)=>e,Result::Ok(v)=>{qd_free(v);return Result::Err(44);},};
+    if limited!=Q_LIMIT || p.used_bytes!=0 || p.live_states!=0 {return Result::Err(45);}
+    quantum_pool_close(p);
+    printf("density Bell, partial trace, PSD, channels, controlled phase passed\n");
+    Result::Ok(0)
+}
+fn main()->i32 {
+    return match run(){Result::Ok(v)=>v,Result::Err(e)=>{printf("failure %d\n",e);e},};
+}

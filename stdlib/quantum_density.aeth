@@ -1,0 +1,289 @@
+// Small mixed-state reference. Matrix indices are [row, column] in
+// little-endian basis order. No hidden random trajectory or purification.
+use result::Result;
+use quantum::*;
+extern "C" {
+    fn malloc(n:u64)->*void;
+    fn free(p:*void);
+    fn sqrt(x:f64)->f64;
+    fn fabs(x:f64)->f64;
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+}
+pub struct QDensity {
+    n:u32,width:u32,storage:*QuantumStorage,items:*Complex64,work:*Complex64
+}
+pub fn qd_new(p:*QuantumPool,n:u32)->Result<*QDensity,i32> {
+    if n==0 || n>8 {return Result::Err(Q_LIMIT);}
+    let width:u32=(1 as u32)<<n;
+    let mem:*QuantumStorage=quantum_storage(p,n,(width as u64)*(width as u64)*32)?;
+    let a:*QDensity=malloc(size_of(QDensity) as u64) as *QDensity;
+    if a==0 as *QDensity {quantum_storage_free(mem);return Result::Err(Q_ALLOC);}
+    a.n=n;a.width=width;a.storage=mem;
+    a.items=mem.data as *Complex64;a.work=a.items+((width*width) as u64);
+    a.items[0]=q_complex(1.0,0.0);Result::Ok(a)
+}
+pub fn qd_free(a:*QDensity) {
+    if a!=0 as *QDensity {quantum_storage_free(a.storage);free(a as *void);}
+}
+pub fn qd_from_dense(p:*QuantumPool,s:*QuantumState)->Result<*QDensity,i32> {
+    if s==0 as *QuantumState || s.qubits==0 || s.qubits>8 ||
+       s.amplitudes==0 as *Complex64 || s.length!=((1 as u64)<<(s.qubits as u64)) {return Result::Err(Q_INVALID);}
+    let a:*QDensity=qd_new(p,s.qubits)?;
+    let mut i:u32=0;let mut norm:f64=0.0;
+    while i<a.width {
+        let mut j:u32=0;
+        while j<a.width {
+            a.items[i*a.width+j]=q_mul(s.amplitudes[i],q_conj(s.amplitudes[j]));
+            j+=1;
+        }
+        norm+=a.items[i*a.width+i].re;i+=1;
+    }
+    if !(fabs(norm-1.0)<0.000000001) {qd_free(a);return Result::Err(Q_NUMERIC);}
+    Result::Ok(a)
+}
+fn qd_commit(a:*QDensity) {
+    let old:*Complex64=a.items;a.items=a.work;a.work=old;
+}
+// For each output matrix element sum K[r,i] * rho[i,j] * conj(K[c,j]).
+// In a controlled gate, row and column controls must be tested separately
+// or the relative phase across the two subspaces is lost.
+fn qd_update(a:*QDensity,bit:u32,control:u32,k:*Complex64,count:u32) {
+    let n:u32=a.width;
+    let mut r:u32=0;
+    while r<n {
+        let row:u32=r & bit;
+        let mut c:u32=0;
+        while c<n {
+            let col:u32=c & bit;
+            let mut sum:Complex64=q_complex(0.0,0.0);
+            let mut op:u32=0;
+            while op<count {
+                let mut i:u32=0;
+                while i<2 {
+                    let mut x:Complex64=k[4*op+2*(row/bit)+i];
+                    if control!=0 && (r&control)==0 {
+                        x=q_complex(0.0,0.0);
+                        if i*bit==row {x.re=1.0;}
+                    }
+                    let mut j:u32=0;
+                    while j<2 {
+                        let mut y:Complex64=k[4*op+2*(col/bit)+j];
+                        if control!=0 && (c&control)==0 {
+                            y=q_complex(0.0,0.0);
+                            if j*bit==col {y.re=1.0;}
+                        }
+                        let z:Complex64=a.items[(r-row+i*bit)*n+c-col+j*bit];
+                        sum=q_add(sum,q_mul(q_mul(x,z),q_conj(y)));
+                        j+=1;
+                    }
+                    i+=1;
+                }
+                op+=1;
+            }
+            a.work[r*n+c]=sum;c+=1;
+        }
+        r+=1;
+    }
+    qd_commit(a);
+}
+fn qd_permute(i:u32,x:u32,y:u32)->u32 {
+    if ((i&x)!=0)!=((i&y)!=0) {return i^x^y;}
+    return i;
+}
+pub fn qd_apply(a:*QDensity,g:QuantumGate)->i32 {
+    if a==0 as *QDensity || !quantum_gate_valid(a.n,g) {return Q_INVALID;}
+    let bit:u32=(1 as u32)<<g.target;
+    let ctrl:u32=if g.kind>=Q_CX {(1 as u32)<<g.control} else {0};
+    if g.kind==Q_SWAP {
+        let mut i:u32=0;
+        while i<a.width*a.width {
+            let r:u32=qd_permute(i/a.width,bit,ctrl);
+            let c:u32=qd_permute(i%a.width,bit,ctrl);
+            a.work[i]=a.items[r*a.width+c];i+=1;
+        }
+        qd_commit(a);
+    } else {
+        let k:[Complex64;4]=quantum_gate_matrix(g);
+        qd_update(a,bit,ctrl,&k[0] as *Complex64,1);
+    }
+    return 0;
+}
+// A list of 2-by-2 row-major Kraus operators on one wire. Validate the
+// entire trace-preservation equation before touching the output bank.
+pub fn qd_channel(a:*QDensity,q:u32,k:*Complex64,count:u32)->i32 {
+    if a==0 as *QDensity || q>=a.n || k==0 as *Complex64 || count==0 || count>16 {return Q_INVALID;}
+    let mut i:u32=0;
+    while i<2 {
+        let mut j:u32=0;
+        while j<2 {
+            let mut diff:Complex64=q_complex(0.0,0.0);
+            if i==j {diff.re= -1.0;}
+            let mut row:u32=0;
+            while row<2*count {
+                diff=q_add(diff,q_mul(q_conj(k[2*row+i]),k[2*row+j]));row+=1;
+            }
+            if !(q_abs2(diff)<=0.000000000000000000000001) {return Q_INVALID;}
+            j+=1;
+        }
+        i+=1;
+    }
+    let mut data:[f64;128]=[0.0;128];
+    let stable:*Complex64=(&mut data[0] as *f64) as *Complex64;
+    memcpy(stable as *void,k as *void,(64*count) as usize);
+    qd_update(a,(1 as u32)<<q,0,stable,count);
+    return 0;
+}
+fn qd_damp(a:*QDensity,q:u32,p:f64,phase:bool)->i32 {
+    if !(p>=0.0 && p<=1.0) {return Q_INVALID;}
+    let mut data:[f64;16]=[0.0;16];
+    data[0]=1.0;data[6]=sqrt(1.0-p);
+    if phase {data[14]=sqrt(p);} else {data[10]=sqrt(p);}
+    return qd_channel(a,q,(&mut data[0] as *f64) as *Complex64,2);
+}
+pub fn qd_amplitude_damping(a:*QDensity,q:u32,p:f64)->i32 {qd_damp(a,q,p,false)}
+// Phase damping multiplies off-diagonals by sqrt(1-p).
+pub fn qd_phase_damping(a:*QDensity,q:u32,p:f64)->i32 {qd_damp(a,q,p,true)}
+fn qd_index(key:u32,axes:*u32,count:u32)->u32 {
+    let mut i:u32=0;let mut result:u32=0;
+    while i<count {result=result | (((key>>axes[i])&1)<<i);i+=1;}
+    return result;
+}
+// The i-th selected wire becomes bit i. Sum only matrix elements whose
+// discarded row and column indices match.
+pub fn qd_partial(a:*QDensity,axes:*u32,count:u32)->Result<*QDensity,i32> {
+    if a==0 as *QDensity || axes==0 as *u32 || count==0 || count>a.n {return Result::Err(Q_INVALID);}
+    let mut discarded:u32=a.width-1;let mut i:u32=0;
+    while i<count {
+        if axes[i]>=a.n {return Result::Err(Q_INVALID);}
+        let bit:u32=(1 as u32)<<axes[i];
+        if (discarded&bit)==0 {return Result::Err(Q_INVALID);}
+        discarded=discarded^bit;i+=1;
+    }
+    let b:*QDensity=qd_new(a.storage.pool,count)?;
+    b.items[0]=q_complex(0.0,0.0);
+    i=0;
+    while i<a.width {
+        let row:u32=qd_index(i,axes,count);
+        let mut j:u32=0;
+        while j<a.width {
+            if ((i^j)&discarded)==0 {
+                let dst:u32=row*b.width+qd_index(j,axes,count);
+                b.items[dst]=q_add(b.items[dst],a.items[i*a.width+j]);
+            }
+            j+=1;
+        }
+        i+=1;
+    }
+    Result::Ok(b)
+}
+// Diagnostic pivoted LDL elimination, including semidefinite zero pivots.
+// All work is done on the precharged inactive bank.
+pub fn qd_valid(a:*QDensity)->bool {
+    if a==0 as *QDensity {return false;}
+    let n:u32=a.width;
+    let b:*Complex64=a.work;
+    let mut trace:f64=0.0;
+    let mut i:u32=0;
+    while i<n {
+        trace+=a.items[i*n+i].re;
+        let mut j:u32=0;
+        while j<=i {
+            let d:Complex64=q_sub(a.items[i*n+j],q_conj(a.items[j*n+i]));
+            if !(q_abs2(d)<0.00000000000000000001) {return false;}
+            j+=1;
+        }
+        i+=1;
+    }
+    if !(fabs(trace-1.0)<0.0000000001) {return false;}
+    memcpy(b as *void,a.items as *void,((n*n*16) as u64) as usize);
+    let mut k:u32=0;
+    while k<n {
+        let mut pivot:u32=k;
+        i=k;
+        while i<n {
+            if !(b[i*n+i].re>= -0.0000000001) {return false;}
+            if b[i*n+i].re>b[pivot*n+pivot].re {pivot=i;}
+            i+=1;
+        }
+        let d:f64=b[pivot*n+pivot].re;
+        if d<0.0000000001 {
+            i=k;
+            while i<n {
+                let mut j:u32=k;
+                while j<n {
+                    if !(q_abs2(b[i*n+j])<0.00000000000000000001) {return false;}
+                    j+=1;
+                }
+                i+=1;
+            }
+            return true;
+        }
+        if pivot!=k {
+            i=0;
+            while i<n {let r:Complex64=b[k*n+i];b[k*n+i]=b[pivot*n+i];b[pivot*n+i]=r;i+=1;}
+            i=0;
+            while i<n {let c:Complex64=b[i*n+k];b[i*n+k]=b[i*n+pivot];b[i*n+pivot]=c;i+=1;}
+        }
+        i=k+1;
+        while i<n {
+            let mut j:u32=k+1;
+            while j<n {
+                b[i*n+j]=q_sub(b[i*n+j],q_scale(q_mul(b[i*n+k],b[k*n+j]),1.0/d));j+=1;
+            }
+            i+=1;
+        }
+        k+=1;
+    }
+    return true;
+}
+
+pub fn qd_copy(a:*QDensity)->Result<*QDensity,i32> {
+    if a==0 as *QDensity {return Result::Err(Q_INVALID);}
+    let b:*QDensity=qd_new(a.storage.pool,a.n)?;
+    memcpy(b.items as *void,a.items as *void,(16*a.width*a.width) as usize);
+    Result::Ok(b)
+}
+pub fn qd_expect(a:*QDensity,q:u32,axis:i32)->Result<f64,i32> {
+    if a==0 as *QDensity || q>=a.n || axis<0 || axis>2 {return Result::Err(Q_INVALID);}
+    let bit:u32=(1 as u32)<<q;
+    let mut value:f64=0.0;let mut i:u32=0;
+    while i<a.width {
+        if (i&bit)==0 {
+            let j:u32=i+bit;
+            if axis==0 {value+=a.items[i*a.width+i].re-a.items[j*a.width+j].re;}
+            else if axis==1 {value+=2.0*a.items[j*a.width+i].re;}
+            else {value+=2.0*a.items[j*a.width+i].im;}
+        }
+        i+=1;
+    }
+    Result::Ok(value)
+}
+// A selective measurement of a mixed state conditions the entire matrix.
+// This is distinct from applying the nonselective damping channel at p=1.
+pub fn qd_measure(a:*QDensity,q:u32,u:f64,reset:bool,out:*u32)->i32 {
+    if a==0 as *QDensity || q>=a.n || !(u>=0.0 && u<1.0) || out==0 as *u32 {return Q_INVALID;}
+    let bit:u32=(1 as u32)<<q;
+    let n:u32=a.width;
+    let mut i:u32=0;let mut p0:f64=0.0;let mut p1:f64=0.0;
+    while i<n {
+        let p:f64=a.items[i*n+i].re;
+        if (i&bit)==0 {p0+=p;} else {p1+=p;}
+        i+=1;
+    }
+    let total:f64=p0+p1;
+    if !(fabs(total-1.0)<0.000000001 && p0>= -0.000000000001 && p1>= -0.000000000001) {return Q_NUMERIC;}
+    let one:bool=p0<=0.0 || (p1>0.0 && u*total>=p0);
+    let mass:f64=if one {p1} else {p0};
+    if !(mass>0.0) {return Q_NUMERIC;}
+    let dest:u32=if one && !reset {bit} else {0};
+    let flip:u32=if one && reset {bit} else {0};
+    i=0;
+    while i<n*n {
+        let r:u32=i/n;let c:u32=i%n;
+        if (r&bit)==dest && (c&bit)==dest {
+            a.work[i]=q_scale(a.items[(r^flip)*n+(c^flip)],1.0/mass);
+        } else {a.work[i]=q_complex(0.0,0.0);}
+        i+=1;
+    }
+    qd_commit(a);*out=if one {1} else {0};return 0;
+}
