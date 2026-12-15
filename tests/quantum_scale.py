@@ -185,13 +185,23 @@ def feedback(t, qc, q):
 
 
 def verify(rows, kind, q, count, caps, plan):
+    types = [r["type"] for r in rows]
     if kind == "joint":
+        assert types == ["joint"]
         assert "11+11 CZ" in rows[0]["raw"] and "rollback=2 remaining=0" in rows[0]["raw"]
     elif kind == "compact":
         assert [r["q"] for r in rows] == [1024, 2048, 62, 256, 256]
-        assert [r["type"] for r in rows] == ["tableau", "tableau", "sparse", "mps", "mps"]
+        assert types == ["tableau", "tableau", "sparse", "mps", "mps"]
+        for row in rows[:2]:
+            assert (row["z_mismatch"], row["x_plus"], row["x_minus"]) == (0, 0, 1)
         assert rows[2]["support"] == 4096 and rows[2]["rollback"] == 1
+        assert 0 <= rows[2]["max_l1"] < 1e-14 and 0 <= rows[2]["norm"] < 1e-12
+        for approx, row in enumerate(rows[3:]):
+            assert row["bond"] == 2 - approx and row["truncated"] == approx
+            assert abs(row["loss"] - 0.25 * approx) < 1e-11 and 0 <= row["z_error"] < 1e-11
+            assert abs(row["z_bias"] - 0.5 * approx) < 1e-11
     elif kind in ("cpu", "cpu-depth"):
+        assert types == ["cpu"]
         assert rows[0]["q"] == q and rows[0]["amplitudes"] == 1 << q and 0 <= rows[0]["max_l1"] < 1e-12
         if kind == "cpu-depth":
             assert rows[0]["gates"] == CPU_DEPTH[q] and rows[0]["analytic_l1"] == -1
@@ -201,7 +211,7 @@ def verify(rows, kind, q, count, caps, plan):
         usage = rows[-1]
         assert rows[0]["id"] == caps["id"] and usage["type"] == "usage" and usage["retained"] == 0
         assert usage["q"] == q and rows[0]["backend"] == caps["backend"]
-        assert usage["submits"] == usage["syncs"] and usage["peak"] <= plan["queue"]
+        assert usage["submits"] == usage["syncs"] and plan["state"] <= usage["peak"] <= plan["queue"]
         # Old prebuilt kits did only direct mapped reads.
         assert ("transfer_submits" in usage) == ("transfer_bytes" in usage)
         transfers = usage.get("transfer_submits", 0)
@@ -209,16 +219,22 @@ def verify(rows, kind, q, count, caps, plan):
         assert 0 <= transfers < usage["submits"] and volume <= usage["downloaded"]
         assert transfers * 16384 <= volume <= transfers * MIB
         if kind == "tasks":
+            assert types == ["device", "tasks", "usage"]
             task = rows[1]
             assert task["q"] == q and task["groups"] == count == task["served"]
+            assert 0 <= task["ones"] == task["branch1"] <= count and task["branch0"] + task["ones"] == count
             assert task["state_bytes"] == plan["state"] == task["snapshot_bytes"]
             assert task["scheduling_read"] == 0 and task["feedback_submits"] == 1
-            assert task["max_steps"] - task["min_steps"] <= 2
+            assert task["min_steps"] > 0 and 0 <= task["max_steps"] - task["min_steps"] <= 2
             assert task["cancelled"] == task["recovered"] == 1
         else:
+            extra = 6 if kind == "deep" else 0
+            assert types == ["device", "evolve", "layer"] + ["append", "layer"] * extra + ["usage"]
+            assert rows[1]["stream"] == int(kind == "analytic") and rows[1]["state_bytes"] == plan["state"]
             layers = [r for r in rows if r["type"] == "layer"]
             # Recheck transported logs too, including nonfinite or missing metrics.
-            for row in layers:
+            for segment, row in zip(rows[1:-1:2], layers):
+                assert segment["q"] == q and 0 < segment["gates"] == row["gates"]
                 assert row["q"] == q and row["amplitudes"] == 1 << q
                 for key in ("norm", "l2", "tv", "bins", "x", "y", "z", "pre_scale"):
                     assert 0 <= row[key] < 5e-6, (key, row)
@@ -226,7 +242,6 @@ def verify(rows, kind, q, count, caps, plan):
                     assert 0 <= row[key] < 2e-6, (key, row)
                 assert 0 <= row["reduction"] < 1e-6
                 assert 0 <= row["infidelity"] < 1e-10 and 0 <= row["ref_norm"] < 1e-10
-            assert len(layers) == (7 if kind == "deep" else 1)
             assert usage["downloaded"] >= len(layers) * plan["state"]
             if kind == "swap":
                 assert layers[0]["gates"] == 7

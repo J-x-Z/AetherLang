@@ -10,6 +10,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--output', type=Path, required=True)
 parser.add_argument('--cc', default=os.environ.get('CC', 'clang'))
 parser.add_argument('--target', help='optional Clang target triple for cross-compilation')
+parser.add_argument('--android', action='store_true', help='align NDK library segments for 4 and 16 KiB pages')
 parser.add_argument('--glslc', default='glslc')
 parser.add_argument('--include', type=Path, action='append', default=[])
 parser.add_argument('--library', help='Vulkan linker flag or absolute import library file')
@@ -25,6 +26,8 @@ with tempfile.TemporaryDirectory(prefix='.vulkan-', dir=out.parent) as tmp:
     windows = out.suffix.lower() == '.dll'
     library = args.library or ('-lvulkan-1' if windows else '-lvulkan')
     flags = ['--target=' + args.target] if args.target else []
+    if args.android:
+        flags.extend(['-Wl,-z,max-page-size=16384', '-Wl,-z,common-page-size=16384'])
     if not windows:
         flags.append('-fPIC')
     includes = [flag for path in [work,*args.include] for flag in ['-I', str(path)]]
