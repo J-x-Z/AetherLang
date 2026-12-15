@@ -3,7 +3,7 @@
 // composition, including negative controls and inversion.
 use result::Result;
 use quantum::*;
-use quantum_pauli::{PauliTerm,pauli_validate,pauli_apply};
+use quantum_pauli::{PauliTerm,pauli_validate,pauli_apply,quantum_observe};
 use quantum_template::{CircuitTemplate,TemplateGate};
 use qisa::*;
 extern "C" {
@@ -14,7 +14,7 @@ pub struct QOperation {gate:QuantumGate,slot:i64,negative:bool,mask:u64,bits:u64
 pub struct QUnitary {n:u32,slots:u32,count:u32,ops:*QOperation}
 pub struct QGradient {storage:*QuantumStorage,values:*f64,count:u32,value:f64}
 fn qu_new(n:u32,slots:u32,count:u32)->Result<*QUnitary,i32> {
-    if n==0 || n>24 || slots>65536 || count>65536 {return Result::Err(Q_LIMIT);}
+    if n==0 || n>QISA_MAX_WIRES || slots>65536 || count>65536 {return Result::Err(Q_LIMIT);}
     let u:*QUnitary=calloc(1,size_of(QUnitary) as u64) as *QUnitary;
     if u==0 as *QUnitary {return Result::Err(Q_ALLOC);}
     if count!=0 {
@@ -32,7 +32,7 @@ fn qu_targets(g:QuantumGate)->u64 {
     return qu_bit(g.target);
 }
 fn qu_valid(u:*QUnitary)->bool {
-    if u==0 as *QUnitary || u.n==0 || u.n>24 || u.slots>65536 || u.count>65536 ||
+    if u==0 as *QUnitary || u.n==0 || u.n>QISA_MAX_WIRES || u.slots>65536 || u.count>65536 ||
        (u.count!=0 && u.ops==0 as *QOperation) {return false;}
     let mut i:u32=0;
     while i<u.count {
@@ -63,17 +63,29 @@ pub fn qu_region(image:*QImage,start:u32,end:u32,bad:*u32)->Result<*QUnitary,i32
     let status:i32=qisa_verify(image,bad);
     if status!=0 {return Result::Err(status);}
     if start>=end || end>image.header.count {return Result::Err(Q_INVALID);}
+    qu_decode(image,start,end,false,bad)
+}
+// Preserve slot identity even when allocation and initialization are
+// interleaved with gates. The prefix and the concrete circuit adapter
+// share the same verifier and explicit suspension boundary.
+pub fn qu_prefix(image:*QImage,bad:*u32)->Result<*QUnitary,i32> {
+    let end:u32=qisa_prefix_end(image,bad)?;
+    qu_decode(image,0,end,true,bad)
+}
+fn qu_decode(image:*QImage,start:u32,end:u32,prefix:bool,bad:*u32)->Result<*QUnitary,i32> {
     let u:*QUnitary=qu_new(image.header.qubits,image.header.constants,end-start)?;
-    let mut i:u32=start;
+    let mut i:u32=start;let mut at:u32=0;
     while i<end {
         let w:QWord=image.code[i];
+        if prefix && (w.op==QA_ALLOC || w.op==QA_INIT) {i+=1;continue;}
         if w.op<1 || w.op>10 {*bad=i;qu_free(u);return Result::Err(Q_UNSUPPORTED);}
         let g:QuantumGate=qisa_gate(image,w);
-        u.ops[i-start].gate=g;
-        u.ops[i-start].slot=if quantum_rotation(g.kind) {(w.c&QA_SLOT) as i64} else {-1};
-        u.ops[i-start].negative=quantum_rotation(g.kind) && (w.c&QA_NEGATE)!=0;
-        i+=1;
+        u.ops[at].gate=g;
+        u.ops[at].slot=if quantum_rotation(g.kind) {(w.c&QA_SLOT) as i64} else {-1};
+        u.ops[at].negative=quantum_rotation(g.kind) && (w.c&QA_NEGATE)!=0;
+        i+=1;at+=1;
     }
+    u.count=at;
     Result::Ok(u)
 }
 pub fn qu_adjoint(u:*QUnitary)->Result<*QUnitary,i32> {
@@ -125,6 +137,50 @@ fn qu_bound(op:QOperation,x:*f64,inverse:bool)->QuantumGate {
     if op.slot>=0 {g.angle=x[op.slot as u32];}
     if quantum_rotation(g.kind) && op.negative!=inverse {g.angle= -g.angle;}
     return g;
+}
+// Keep only the listed slots, in the caller's order. All other angles
+// become constants. In particular, freezing a negative slot applies its
+// sign exactly once. Neither the source unitary nor its defaults change.
+pub fn qu_select(u:*QUnitary,x:*f64,count:u32,slots:*u32,n:u32)->Result<*QUnitary,i32> {
+    if !qu_arguments(u,x,count) || n>count || (n!=0 && slots==0 as *u32) {return Result::Err(Q_INVALID);}
+    let v:*QUnitary=qu_new(u.n,n,u.count)?;
+    let map:*u32=calloc((count as u64)+1,4) as *u32;
+    if map==0 as *u32 {qu_free(v);return Result::Err(Q_ALLOC);}
+    let mut i:u32=0;
+    while i<n {
+        if slots[i]>=count || map[slots[i]]!=0 {
+            free(map as *void);qu_free(v);return Result::Err(Q_INVALID);
+        }
+        map[slots[i]]=i+1;i+=1;
+    }
+    i=0;
+    while i<u.count {
+        let mut op:QOperation=u.ops[i];
+        if op.slot>=0 {
+            let dest:u32=map[op.slot as u32];
+            if dest==0 {
+                op.gate=qu_bound(op,x,false);op.negative=false;op.slot= -1;
+            } else {op.slot=(dest-1) as i64;}
+        }
+        v.ops[i]=op;i+=1;
+    }
+    free(map as *void);
+    Result::Ok(v)
+}
+// Materialize a provider-compatible circuit. Logical control masks
+// cannot be flattened into unconditional gates.
+pub fn qu_circuit(u:*QUnitary,x:*f64,count:u32)->Result<*Circuit,i32> {
+    if !qu_arguments(u,x,count) {return Result::Err(Q_INVALID);}
+    let c:*Circuit=quantum_new(u.n)?;
+    let mut i:u32=0;
+    while i<u.count {
+        if u.ops[i].mask!=0 {quantum_free(c);return Result::Err(Q_UNSUPPORTED);}
+        let g:QuantumGate=qu_bound(u.ops[i],x,false);
+        let rc:i32=quantum_gate(c,g.kind,g.target,g.control,g.angle);
+        if rc!=0 {quantum_free(c);return Result::Err(rc);}
+        i+=1;
+    }
+    Result::Ok(c)
 }
 fn qu_apply_at(u:*QUnitary,x:*f64,state:*QuantumState,shift_at:u32,delta:f64)->i32 {
     let mut i:u32=0;
@@ -221,11 +277,23 @@ fn qu_contribution(op:QOperation,psi:*QuantumState,dual:*QuantumState)->f64 {
     if op.negative {return -sum;}
     return sum;
 }
+pub fn qu_observe(p:*QuantumPool,u:*QUnitary,x:*f64,count:u32,terms:*PauliTerm,n:u32,
+                  values:*f64,capacity:u32)->Result<f64,i32> {
+    if !qu_arguments(u,x,count) {return Result::Err(Q_INVALID);}
+    let valid:i32=pauli_validate(u.n,terms,n);
+    if valid!=0 {return Result::Err(valid);}
+    let lease:*QuantumLease=quantum_pool_state(p,u.n)?;
+    let rc:i32=qu_apply_at(u,x,lease.state,u.count,0.0);
+    if rc!=0 {quantum_lease_free(lease);return Result::Err(rc);}
+    let result:Result<f64,i32>=quantum_observe(lease.state,terms,n,values,capacity);
+    quantum_lease_free(lease);return result;
+}
 fn qu_reverse(u:*QUnitary,x:*f64,terms:*PauliTerm,n:u32,out:*QGradient,
-              psi:*QuantumState,dual:*QuantumState)->Result<i32,i32> {
+              psi:*QuantumState,dual:*QuantumState,values:*f64,capacity:u32)->Result<i32,i32> {
     let rc:i32=qu_apply_at(u,x,psi,u.count,0.0);
     if rc!=0 {return Result::Err(rc);}
     out.value=pauli_apply(psi,terms,n,dual)?;
+    if values!=0 as *f64 {out.value=quantum_observe(psi,terms,n,values,capacity)?;}
     let mut i:u32=u.count;
     while i>0 {
         i-=1;
@@ -243,7 +311,12 @@ fn qu_reverse(u:*QUnitary,x:*f64,terms:*PauliTerm,n:u32,out:*QGradient,
 // Two live state vectors, independent of depth and parameter count.
 pub fn qu_gradient_hamiltonian(p:*QuantumPool,u:*QUnitary,x:*f64,count:u32,
                                terms:*PauliTerm,n:u32)->Result<*QGradient,i32> {
-    if u==0 as *QUnitary {return Result::Err(Q_INVALID);}
+    qu_observe_gradient(p,u,x,count,terms,n,0 as *f64,0)
+}
+pub fn qu_observe_gradient(p:*QuantumPool,u:*QUnitary,x:*f64,count:u32,
+                           terms:*PauliTerm,n:u32,values:*f64,capacity:u32)->Result<*QGradient,i32> {
+    if u==0 as *QUnitary || (values==0 as *f64 && capacity!=0) ||
+       (values!=0 as *f64 && capacity<n) {return Result::Err(Q_INVALID);}
     let valid:i32=pauli_validate(u.n,terms,n);
     if valid!=0 {return Result::Err(valid);}
     let out:*QGradient=qu_output(p,u,x,count)?;
@@ -253,7 +326,7 @@ pub fn qu_gradient_hamiltonian(p:*QuantumPool,u:*QUnitary,x:*f64,count:u32,
     let b:*QuantumLease=match quantum_pool_state(p,u.n) {
         Result::Ok(v)=>v,Result::Err(e)=>{quantum_lease_free(a);qu_gradient_free(out);return Result::Err(e);},
     };
-    let result:Result<i32,i32>=qu_reverse(u,x,terms,n,out,a.state,b.state);
+    let result:Result<i32,i32>=qu_reverse(u,x,terms,n,out,a.state,b.state,values,capacity);
     quantum_lease_free(b);quantum_lease_free(a);
     match result {
         Result::Err(e)=>{qu_gradient_free(out);return Result::Err(e);},Result::Ok(v)=>{},

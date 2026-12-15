@@ -317,24 +317,34 @@ pub fn qisa_circuit(circuit:*Circuit)->Result<*QImage,i32> {
 // A named suspension makes the boundary explicit. An adapter that accepts
 // static circuits can inspect this prefix but never execute the continuation.
 // Do not erase measurements, branches, events or resource transfers.
-pub fn qisa_unitary_prefix(image:*QImage,bad:*u32)->Result<*Circuit,i32> {
+pub fn qisa_prefix_end(image:*QImage,bad:*u32)->Result<u32,i32> {
     let valid:i32=qisa_verify(image,bad);
     if valid!=0 {return Result::Err(valid);}
     let n:u32=image.header.qubits;
-    let c:*Circuit=quantum_new(n)?;
     let mut pc:u32=0;
     let mut initialized:u32=0;
     while pc<image.header.count {
         *bad=pc;
         let w:QWord=image.code[pc];
-        if w.op==QA_YIELD && initialized==qmask(n)-1 {return Result::Ok(c);}
+        if w.op==QA_YIELD && initialized==qmask(n)-1 {return Result::Ok(pc);}
         if w.op==QA_INIT {initialized=initialized | qmask(w.a);}
-        else if w.op>=1 && w.op<=10 {
-            let g:QuantumGate=qisa_gate(image,w);
-            let result:i32=quantum_gate(c,g.kind,g.target,g.control,g.angle);
-            if result!=0 {quantum_free(c);return Result::Err(result);}
-        } else if w.op!=QA_ALLOC {break;}
+        else if w.op!=QA_ALLOC && (w.op<1 || w.op>10) {break;}
         pc+=1;
     }
-    quantum_free(c);Result::Err(QA_FLOW)
+    Result::Err(QA_FLOW)
+}
+pub fn qisa_unitary_prefix(image:*QImage,bad:*u32)->Result<*Circuit,i32> {
+    let end:u32=qisa_prefix_end(image,bad)?;
+    let c:*Circuit=quantum_new(image.header.qubits)?;
+    let mut pc:u32=0;
+    while pc<end {
+        let w:QWord=image.code[pc];
+        if w.op>=1 && w.op<=10 {
+            let g:QuantumGate=qisa_gate(image,w);
+            let result:i32=quantum_gate(c,g.kind,g.target,g.control,g.angle);
+            if result!=0 {*bad=pc;quantum_free(c);return Result::Err(result);}
+        }
+        pc+=1;
+    }
+    Result::Ok(c)
 }

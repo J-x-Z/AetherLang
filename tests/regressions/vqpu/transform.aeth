@@ -2,6 +2,7 @@ use result::Result;
 use quantum::*;
 use quantum_template::*;
 use quantum_transform::*;
+use quantum_pauli::PauliTerm;
 use qisa::*;
 extern "C" {
     fn printf(fmt:*u8,...)->i32;
@@ -139,9 +140,63 @@ fn controls(p:*QuantumPool)->Result<i32,i32> {
     quantum_free(prep);qu_free(twice);qu_free(ccu);qu_free(cu);qu_free(u);
     Result::Ok(0)
 }
+// Interleave initialization with a gate. Bind slots 2 and 0 in reverse
+// order. Slot 1 is frozen, including its negative sign.
+fn prefix(p:*QuantumPool)->Result<i32,i32> {
+    let c:*Circuit=quantum_new(2)?;
+    quantum_gate(c,Q_RY,0,0,0.2);quantum_gate(c,Q_RY,1,0,0.7);
+    quantum_gate(c,Q_RY,0,0,0.4);quantum_gate(c,Q_RY,1,0,0.6);
+    let im:*QImage=qisa_circuit(c)?;
+    let first:QWord=im.code[4];
+    im.code[4]=im.code[3];im.code[3]=im.code[2];im.code[2]=first;
+    im.code[5].c=QA_NEGATE|1;im.code[7].c=QA_NEGATE|2;
+    let mut bad:u32=0;
+    let u:*QUnitary=qu_prefix(im,&mut bad as *u32)?;
+    let concrete:*Circuit=qisa_unitary_prefix(im,&mut bad as *u32)?;
+    if bad!=8 || u.slots!=4 || u.count!=4 || concrete.gates.data[3].angle!= -0.4 {return Result::Err(81);}
+    let duplicate:[u32;2]=[1,1];
+    let denied:i32=match qu_select(u,im.angles,4,&duplicate[0] as *u32,2) {
+        Result::Ok(_)=>0,Result::Err(e)=>e,
+    };
+    if denied!=Q_INVALID {return Result::Err(82);}
+    let select:[u32;2]=[2,0];
+    let b:*QUnitary=qu_select(u,im.angles,4,&select[0] as *u32,2)?;
+    let x:[f64;2]=[0.1,-1.0];
+    let args:*f64=&x[0] as *f64;
+    let bound:*Circuit=qu_circuit(b,args,2)?;
+    if bound.gates.data[0].angle!= -1.0 || bound.gates.data[1].angle!= -0.7 ||
+       bound.gates.data[2].angle!=0.1 || bound.gates.data[3].angle!= -0.1 ||
+       im.angles[0]!=0.2 || u.ops[1].slot!=1 || !u.ops[1].negative {return Result::Err(83);}
+    let w:[PauliTerm;2]=[PauliTerm{x:0,z:1,weight:1.0},PauliTerm{x:0,z:2,weight:0.5}];
+    let mut values:[f64;2]=[0.0;2];
+    let energy:f64=qu_observe(p,b,args,2,&w[0] as *PauliTerm,2,0 as *f64,0)?;
+    let grad:*QGradient=qu_observe_gradient(p,b,args,2,&w[0] as *PauliTerm,2,&mut values[0] as *f64,2)?;
+    if !(fabs(values[0]-cos(0.9))<1e-12 && fabs(values[1]-cos(0.8))<1e-12 &&
+         fabs(grad.values[0]-(sin(0.9)-0.5*sin(0.8)))<1e-12 && fabs(grad.values[1]-sin(0.9))<1e-12 &&
+         energy==grad.value) {return Result::Err(84);}
+    qu_gradient_free(grad);quantum_free(bound);qu_free(b);
+    let frozen:*QUnitary=qu_select(u,im.angles,4,0 as *u32,0)?;
+    let x0:f64=qu_observe(p,frozen,0 as *f64,0,&w[0] as *PauliTerm,2,0 as *f64,0)?;
+    if !(fabs(x0-cos(0.6)-0.5*cos(1.1))<1e-12) {return Result::Err(85);}
+    qu_free(frozen);qu_free(u);quantum_free(concrete);
+    im.code[2]=qword(QA_MZ,0,0,0);
+    let flow:i32=match qu_prefix(im,&mut bad as *u32) {Result::Ok(_)=>0,Result::Err(e)=>e,};
+    if flow!=QA_FLOW || bad!=2 {return Result::Err(86);}
+    qisa_free(im);quantum_free(c);
+    let large:*Circuit=quantum_new(28)?;
+    quantum_gate(large,Q_X,27,0,0.0);
+    let big:*QImage=qisa_circuit(large)?;
+    let wide:*QUnitary=qu_prefix(big,&mut bad as *u32)?;
+    let budget:i32=match qu_observe(p,wide,0 as *f64,0,&w[0] as *PauliTerm,2,0 as *f64,0) {
+        Result::Ok(_)=>0,Result::Err(e)=>e,
+    };
+    if budget!=Q_LIMIT || p.used_bytes!=0 {return Result::Err(87);}
+    qu_free(wide);qisa_free(big);quantum_free(large);Result::Ok(0)
+}
+
 fn run()->Result<i32,i32> {
     let p:*QuantumPool=quantum_pool_new(8192,8,16)?;
-    test_shared(p)?;controls(p)?;
+    test_shared(p)?;controls(p)?;prefix(p)?;
     if p.used_bytes!=0 || p.live_states!=0 {return Result::Err(80);}
     quantum_pool_close(p);
     printf("transform nested controls, phase, adjoint and shared parameters passed\n");
