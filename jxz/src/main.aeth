@@ -57,7 +57,7 @@ fn jxz_main(argc: i32, argv: **u8) -> i32 {
         print_help(); return 0;
     }
     if strcmp(command, "version\0" as *u8) == 0 || strcmp(command, "--version\0" as *u8) == 0 {
-        puts("jxz 0.3.0-dev.3\0" as *u8); return 0;
+        puts("jxz 0.3.0\0" as *u8); return 0;
     }
     // Optional standalone backends. Preserve every argv boundary and the
     // compiler status. Normal project commands never look for either tool.

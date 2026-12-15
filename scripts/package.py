@@ -141,6 +141,9 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
         command('sh', 'jxz/build.sh', jxz_native,
                 env={**env, 'AETHC': str(native), 'AETHER_BACKEND': backend})
         command(jxz_native, '--version')
+    for tool in ('jxz', 'jxz-c', 'jxz-native', 'jxz-native-c'):
+        if output(stage/tool, '--version') != f'jxz {version}':
+            sys.exit(f'{tool} and compiler versions disagree')
     for tool in ('qisa', 'device', 'qhost'):
         command('sh', f'scripts/build_{tool}.sh', stage,
                 env={**env, 'AETHC': str(native), 'AETHER_BACKEND': 'llvm'})
