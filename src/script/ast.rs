@@ -96,7 +96,9 @@ pub struct AssignStmt {
 pub enum Expr {
     Lambda {params:Vec<Param>,ret_type:Option<TypeHint>,body:Box<Expr>,span:Span},
     Identifier { name: String, span: Span },
-    Integer { value: i64, span: Span },
+    // Preserve the unsigned magnitude through lowering. Core checks the
+    // sign and context, including i64::MIN and explicit u64 parameters.
+    Integer { value: u64, span: Span },
     Boolean { value: bool, span: Span },
     Unary { op: UnaryOp, expr: Box<Expr>, span: Span },
     Float { value: f64, span: Span },

@@ -260,7 +260,13 @@ impl Parser {
         let t = self.peek().clone();
         let (name,const_value) = match t.kind {
             TokenKind::Identifier(s) => { self.advance(); (s,None) },
-            TokenKind::Integer(value) => { self.advance(); (String::new(),Some(value)) },
+            TokenKind::Integer(value) => {
+                self.advance();
+                let size = i64::try_from(value).map_err(|_| format!(
+                    "line {}:{}: array dimension exceeds the signed range", t.span.line, t.span.column
+                ))?;
+                (String::new(), Some(size))
+            },
             _ => return Err("Expected type name or array dimension".to_string()),
         };
         

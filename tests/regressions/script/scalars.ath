@@ -1,4 +1,4 @@
-from numbers import next_value, calls, huge, narrow, tiny, small, ratio
+from numbers import next_value, calls, huge, narrow, tiny, small, ratio, accept_u64, accept_i64
 
 def main():
     print(huge())
@@ -20,4 +20,9 @@ def main():
         return 4
     print(int(1.0e40))
     print(int(-1.0e40))
+    lowest = -(9_223_372_036_854_775_808)
+    if lowest != accept_i64(-0x8000_0000_0000_0000):
+        return 5
+    print(lowest)
+    print(accept_u64(18446744073709551615))
     return 0

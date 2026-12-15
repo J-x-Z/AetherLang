@@ -189,7 +189,7 @@ impl Transpiler {
             return Err("repeat(value, count) requires two arguments".into());
         }
         let dimension = match &args[1] {
-            Expr::Integer { value, .. } if *value >= 0 => Dimension::Value(*value as u64),
+            Expr::Integer { value, .. } if *value <= i64::MAX as u64 => Dimension::Value(*value),
             Expr::Identifier { name, .. } if self.const_parameters.contains_key(name) => {
                 Dimension::Parameter(name.clone())
             }

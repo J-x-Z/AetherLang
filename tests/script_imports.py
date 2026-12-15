@@ -23,7 +23,8 @@ def main():
         ("import_types", "typed imports ok\n"),
         (
             "scalars",
-            "18446744073709551615\n4294967295\n-128\n65535\n3.25\n-144\n1\n0\n9223372036854775807\n-9223372036854775808\n",
+            "18446744073709551615\n4294967295\n-128\n65535\n3.25\n-144\n1\n0\n"
+            "9223372036854775807\n-9223372036854775808\n-9223372036854775808\n18446744073709551615\n",
         ),
         ("scalar_shadow", "named functions win\n"),
     ):
@@ -63,6 +64,21 @@ def main():
             assert "panic" not in message and any(
                 word in message for word in ("number", "digit", "literal", "suffix", "separator", "float")
             ), message
+    # The magnitude 2**63 is representable only with the appropriate sign
+    # or target type. A subtraction is not a unary negative literal.
+    for expr in (
+        "9223372036854775808",
+        "-9223372036854775809",
+        "0 - 9223372036854775808",
+        "0x8000000000000000",
+        "int(9223372036854775808)",
+        "18446744073709551616",
+    ):
+        source = t.out / "magnitude.ath"
+        source.write_text(f"def main():\n    print({expr})\n    return 0\n")
+        t.run([compiler, "check", source, *common], status=1)
+        failure = t.records[-1]["stderr"].lower()
+        assert "panic" not in failure and ("integer" in failure or "literal" in failure), failure
     shutil.copyfile(cases / "boxes.aeth", t.out / "boxes.aeth")
     (t.out / "duplicate.aeth").write_text("pub fn foo<T>(x:T)->T {x}\npub fn foo<T>(y:T)->T {y}\n")
     rejected = {

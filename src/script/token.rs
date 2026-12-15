@@ -32,7 +32,7 @@ pub enum TokenKind {
 
     // Literals
     Identifier(String),
-    Integer(i64),
+    Integer(u64),
     Float(f64),
     String(String),
 

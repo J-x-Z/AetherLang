@@ -310,10 +310,7 @@ impl Lexer {
         self.pos += size;
         self.col += size;
         let kind = match number {
-            Ok(Number::Integer(n)) => match i64::try_from(n) {
-                Ok(n) => TokenKind::Integer(n),
-                Err(_) => TokenKind::Invalid("integer literal is out of range".into()),
-            },
+            Ok(Number::Integer(n)) => TokenKind::Integer(n),
             Ok(Number::Float(x)) => TokenKind::Float(x),
             Err(message) => TokenKind::Invalid(message.into()),
         };
