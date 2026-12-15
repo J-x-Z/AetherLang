@@ -1,0 +1,92 @@
+// A/B the dispatch and readback of the same eight products on one live
+// state. The two ADKs have the same ABI. Setup and JIT stay outside timing.
+use quantum::*;
+use quantum_pauli::*;
+use vq_device::*;
+use vq_observe::*;
+use compute::*;
+use device::*;
+use result::Result;
+use posix_clock::*;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn fabs(x:f64)->f64;
+}
+fn measure(p:*VQDObserver,v:*VQD,w:*PauliTerm,expected:*f64,clock:i32)->Result<u64,i32> {
+    let mut values:[f64;8]=[0.0;8];
+    let start:u64=posix_monotonic_ns(clock)?;
+    let energy:f64=vqd_observe_terms(p,v,0,w,8,&mut values[0] as *f64,8)?;
+    let elapsed:u64=posix_monotonic_ns(clock)?-start;
+    if !quantum_angle_valid(energy) {return Result::Err(Q_NUMERIC);}
+    let mut j:u32=0;
+    while j<8 {
+        if !(fabs(values[j]-expected[j])<0.000002) {return Result::Err(Q_NUMERIC);}
+        j+=1;
+    }
+    Result::Ok(elapsed)
+}
+fn trial(a:*VQDObserver,b:*VQDObserver,v:*VQD,state:*QuantumState,kind:u32)->Result<(),i32> {
+    let clock:i32=posix_monotonic_clock()?;
+    let top:u64=(1 as u64)<<((state.qubits-1) as u64);
+    let mut terms:[PauliTerm;8]=[PauliTerm{x:0,z:0,weight:1.0};8];
+    let w:*PauliTerm=&mut terms[0] as *PauliTerm;
+    let mut i:u32=0;
+    while i<8 {
+        let selected:u64=(1 as u64)<<(i as u64);
+        let mut x:u64=if i%2==0 {selected} else {top|selected};
+        if kind==0 || (kind==1 && i<4) {x=0;}
+        w[i]=PauliTerm{x:x,z:if (i&2)!=0 {selected|top} else {selected},weight:0.125};
+        i+=1;
+    }
+    let mut full:[f64;8]=[0.0;8];let want:*f64=&mut full[0] as *f64;
+    quantum_observe(state,w,8,want,8)?;
+    i=0;
+    while i<26 {
+        let mut first:u64=0;let mut second:u64=0;
+        if (i&1)==0 {first=measure(a,v,w,want,clock)?;second=measure(b,v,w,want,clock)?;}
+        else {second=measure(b,v,w,want,clock)?;first=measure(a,v,w,want,clock)?;}
+        if i>=2 {printf("%u %u %llu %llu\n",state.qubits,kind,first,second);}
+        i+=1;
+    }
+    Result::Ok(())
+}
+fn setup(s:*DeviceSession,q:u32,left:*Vec<u8>,right:*Vec<u8>)->Result<i32,i32> {
+    let used:u64=s.queue.used;
+    let a:*VQDObserver=vqd_observer_new(s,q,8,left.data,left.len)?;
+    let b:*VQDObserver=vqd_observer_new(s,q,8,right.data,right.len)?;
+    let c:*Circuit=quantum_new(q)?;
+    let mut i:u32=0;
+    while i<q {
+        quantum_gate(c,Q_RY,i,0,0.67+0.02*(i as f64));
+        quantum_gate(c,Q_RZ,i,0,0.92-0.03*(i as f64));i+=1;
+    }
+    let state:*QuantumState=quantum_simulate(c,22)?;
+    let v:*VQD=vqd_evolve_live(s,731,c)?;
+    i=0;
+    while i<3 {trial(a,b,v,state,i)?;i+=1;}
+    quantum_state_free(state);quantum_free(c);
+    vqd_free(v);
+    if vqd_observer_free(a)!=0 || vqd_observer_free(b)!=0 || s.queue.used!=used {
+        return Result::Err(Q_CLOSED);
+    }
+    Result::Ok(0)
+}
+fn run(argv:**u8)->Result<i32,i32> {
+    let mut image:Vec<u8>=read_path_bytes(argv[2],16777296)?;
+    let backend:i32=if strcmp(argv[3],"metal")==0 {COMPUTE_METAL} else {COMPUTE_VULKAN};
+    let s:*DeviceSession=device_open(125,backend,argv[1],67108864,image.data,image.len)?;
+    vec_free(&mut image as *Vec<u8>);
+    let mut a:Vec<u8>=read_path_bytes(argv[4],16777296)?;
+    let mut b:Vec<u8>=read_path_bytes(argv[5],16777296)?;
+    setup(s,16,&mut a as *Vec<u8>,&mut b as *Vec<u8>)?;
+    setup(s,22,&mut a as *Vec<u8>,&mut b as *Vec<u8>)?;
+    vec_free(&mut a as *Vec<u8>);vec_free(&mut b as *Vec<u8>);
+    device_close(s);Result::Ok(0)
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=6 {return 2;}
+    return match run(argv){Result::Ok(v)=>v,Result::Err(e)=>{printf("failure %d\n",e);e},};
+}

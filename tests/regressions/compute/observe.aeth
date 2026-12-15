@@ -136,8 +136,20 @@ fn check(s:*DeviceSession,adk:*Vec<u8>,q:u32,n:u32)->Result<i32,i32> {
     if !(fabs(expected-got)<0.000005) {return Result::Err(54);}
     printf("observe q=%u terms=%u submits=%llu passes=%llu read=%llu scratch=%llu max_abs=%.12g energy_err=%.12g\n",
         q,n,tiles,s.passes-passes,s.downloaded-before,reserved-initial,worst,fabs(expected-got));
+    let uploaded:u64=s.uploaded;
     let again:f64=vqd_observe_terms(plan,v,0,w,n,0 as *f64,0)?;
     if again!=got || s.queue.used!=used {return Result::Err(55);}
+    if tiles==1 {
+        if s.uploaded!=uploaded {return Result::Err(85);}
+        w[0].weight+=1.0;
+        let heavier:f64=vqd_observe_terms(plan,v,0,w,n,0 as *f64,0)?;
+        if s.uploaded!=uploaded || !(fabs(heavier-got-device[0])<1.0e-10) {return Result::Err(86);}
+        w[0].weight-=1.0;w[0].z=1;
+        let changed:f64=vqd_observe_terms(plan,v,0,w,n,values,n)?;
+        if s.uploaded!=uploaded+4*((5+3*n) as u64) || device[0]!=device[4] ||
+           !(fabs(changed-got-0.125*(cpu[4]-cpu[0]))<0.000002) {return Result::Err(87);}
+        w[0].z=0;
+    }
     vqd_free(v);
     if s.queue.used!=reserved {return Result::Err(56);}
     if q<=17 {

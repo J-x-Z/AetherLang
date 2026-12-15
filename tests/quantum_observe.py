@@ -4,10 +4,12 @@
 import argparse
 import ctypes as ct
 import json
+from itertools import product
 import math
 import os
 from pathlib import Path
 import random
+from statistics import median
 
 from device_support import ROOT, Tools, cpu_dispatch, options
 from quantum_scale import MIB, allowance, headroom
@@ -35,10 +37,12 @@ def reference(psi, label):
 def workgroups(lib):
     U, F = ct.c_uint32, ct.c_float
     rng = random.Random(132199)
-    for width, shift in ((1, 0), (5, 0), (9, 1)):
+    for width, shift in ((1, 0), (4, 0), (5, 0), (9, 1)):
         n = 1 << width
         labels = ["I" * width, "Y" * width, "Z" * width, "X" * width]
-        if width > 1:
+        if width == 4:
+            labels = ["".join(axes) for axes in product("IXYZ", repeat=width)]
+        elif width > 1:
             labels += ["Y" + "I" * (width - 2) + "X", "XYZY" + "Z" * (width - 4)]
         count = len(labels)
         groups = count << shift
@@ -278,6 +282,27 @@ def cli(t, backend, paths):
     print("JXZ observe", device, backend, "parameter rows, signed gradients, validation and cleanup passed")
 
 
+def compare(t, backend, main_adk, readout, baseline):
+    exe = t.out / ("observe-latency-" + backend)
+    t.build("tests/regressions/compute/observe_latency.aeth", exe, backend)
+    output = t.run([exe, t.provider, main_adk, t.device, baseline.resolve(), readout])
+    records = {}
+    for line in output.splitlines():
+        width, group, old, new = map(int, line.split())
+        records.setdefault((width, group), []).append([old, new])
+    summary = {}
+    for width in (16, 22):
+        for group, name in enumerate(("diagonal", "mixed", "off_diagonal")):
+            pairs = records[width, group]
+            assert len(pairs) == 24 and all(a > 0 and b > 0 for a, b in pairs)
+            old, new = map(median, zip(*pairs))
+            summary[f"{width}/{name}"] = dict(
+                old_ns=old, new_ns=new, faster=sum(a > b for a, b in pairs), pairs_ns=pairs
+            )
+            print(t.device, backend, width, name, "ns", old, new)
+    (t.out / ("observe-timing-" + backend + ".json")).write_text(json.dumps(summary, indent=2) + "\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     options(parser)
@@ -285,9 +310,16 @@ def main():
         "--bin-dir", type=Path, help="exercise packaged JXZ, runtime and observation commands"
     )
     parser.add_argument("--wide", action="store_true", help="require real 22q FP64/FP32 comparison")
+    parser.add_argument(
+        "--compare-kernel",
+        type=Path,
+        help="time a trusted baseline Pauli ADK against this build on the same device",
+    )
     args = parser.parse_args()
     if args.wide and not args.device:
         parser.error("--wide requires --device")
+    if args.compare_kernel and not args.wide:
+        parser.error("--compare-kernel requires --wide")
     if args.bin_dir:
         args.bin_dir = args.bin_dir.resolve()
         args.devicec = args.bin_dir / "devicec"
@@ -321,6 +353,8 @@ def main():
                 assert "q=22 terms=8 submits=1 passes=2 read=36" in output
                 assert "replay q=22 runs=11 submits=22 read=108 matrices=10" in output
             print(args.device, backend, output, end="")
+            if args.compare_kernel:
+                compare(t, backend, main_adk, readout, args.compare_kernel)
     for backend in args.backends[:1] if args.bin_dir else args.backends:
         cli(t, backend, paths)
 

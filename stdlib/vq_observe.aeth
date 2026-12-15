@@ -16,7 +16,8 @@ extern "C" {
 }
 pub struct VQDObserver {
     session:*DeviceSession,kernel:DeviceKernel,slots:[DeviceKey;3],bound:u32,
-    qubits:u32,shift:u32,batch:u32
+    qubits:u32,shift:u32,batch:u32,
+    cached:u32,last:[u32;197]
 }
 
 // The same key must never free storage belonging to a new session epoch.
@@ -84,8 +85,19 @@ fn vqo_tile(p:*VQDObserver,v:*VQD,g:u32,terms:*PauliTerm,n:u32,lanes:*f32)->i32 
         plan[5+3*i]=t.x as u32;plan[6+3*i]=t.z as u32;plan[7+3*i]=pauli_y_count(t);
         i+=1;
     }
-    let upload:i32=device_upload(s,p.slots[0],0,5+3*n,(&plan[0] as *u32) as *void);
-    if upload!=0 {return upload;}
+    // Each plan owns its device buffer. Compare words, never the caller's
+    // pointer. Weights stay on the host. A change of bank, offsets or masks
+    // invalidates the cached tile even when the caller reuses its array.
+    let words:u32=5+3*n;
+    i=0;
+    if p.cached==words {
+        while i<words && p.last[i]==plan[i] {i+=1;}
+    }
+    if i<words {
+        let upload:i32=device_upload(s,p.slots[0],0,words,(&plan[0] as *u32) as *void);
+        if upload!=0 {p.cached=0;return upload;}
+        p.last=plan;p.cached=words;
+    }
     let keys:[DeviceKey;5]=[p.slots[0],v.keys[2],v.keys[3],p.slots[1],p.slots[2]];
     let rounds:u32=if p.shift==0 {1} else {2};
     let submit:i32=device_submit_kernel(s,p.kernel,&keys[0] as *DeviceKey,5,n<<p.shift,rounds);

@@ -23,16 +23,41 @@ fn kernel(plan:ReadU32, ctl:ReadU32, psi:ReadF32, work:WriteF32, ticks:WriteU32)
         let x:u32=plan[at];
         let z:u32=plan[at+1];
         let ys:u32=plan[at+2];
-        let tiles:u32=(size+64*stripes-1)>>(6+shift);
+        // For x != 0, i and i xor x contribute conjugates. Visit just
+        // the member with the highest set bit of x clear, then double
+        // its real contribution. Keeping lower bits consecutive lets
+        // adjacent lanes read contiguous pairs for high-stride gates.
+        // For diagonal products use the same traversal over the two
+        // halves of the vector. The high Z bit alone determines whether
+        // the probability of the partner is added or subtracted.
+        let mut flip:u32=x;
+        if x==0 {flip=size>>1;}
+        let mut span:u32=flip;
+        span=span|(span>>1);span=span|(span>>2);span=span|(span>>4);
+        span=span|(span>>8);span=span|(span>>16);
+        let below:u32=span>>1;
+        let items:u32=size>>1;
+        let tiles:u32=(items+64*stripes-1)>>(6+shift);
         let mut error:f32=0.0;
         for tile in 0..min(tiles,4096) {
-            let i:u32=(tile*stripes+stripe)*64+me;
-            if i<size {
+            let linear:u32=(tile*stripes+stripe)*64+me;
+            if linear<items {
+                let i:u32=linear+(linear-(linear&below));
                 let a:u32=origin+i*2;
-                let b:u32=origin+(i^x)*2;
+                let b:u32=origin+(i^flip)*2;
                 let re:f32=psi[a];let im:f32=psi[a+1];
-                let mut val:f32=re*psi[b]+im*psi[b+1];
-                if (ys&1)!=0 {val=re*psi[b+1]-im*psi[b];}
+                let br:f32=psi[b];let bi:f32=psi[b+1];
+                let mut val:f32=0.0;
+                if x==0 {
+                    let left:f32=re*re+im*im;
+                    let right:f32=br*br+bi*bi;
+                    val=left+right;
+                    if (z&flip)!=0 {val=left-right;}
+                } else {
+                    val=re*br+im*bi;
+                    if (ys&1)!=0 {val=re*bi-im*br;}
+                    val=val+val;
+                }
                 let mut bits:u32=i&z;
                 bits=bits^(bits>>16);bits=bits^(bits>>8);bits=bits^(bits>>4);
                 if (((27030>>(bits&15))^(ys>>1))&1)!=0 {val=0.0-val;}
@@ -47,13 +72,15 @@ fn kernel(plan:ReadU32, ctl:ReadU32, psi:ReadF32, work:WriteF32, ticks:WriteU32)
             if n<stripes {sum=sum+work[1+count+column*stripes+n];}
         }
     }
-    // Every lane reaches the same barriers. Each group owns its tick and
-    // the second pass writes into a region disjoint from all partial sums.
-    block[me]=sum;barrier();
-    for level in 0..6 {
-        let half:u32=32>>level;
-        if me<half {block[me]=block[me]+block[me+half];}
-        barrier();
+    // The branch is uniform across a group. Only stripe zero reduces
+    // partial sums in pass two. Other stripes still reset their ticks.
+    if pass==0 || stripe==0 {
+        block[me]=sum;barrier();
+        for level in 0..6 {
+            let half:u32=32>>level;
+            if me<half {block[me]=block[me]+block[me+half];}
+            barrier();
+        }
     }
     if me==0 {
         if stripes>1 && pass==0 {
