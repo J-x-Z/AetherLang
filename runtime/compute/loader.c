@@ -1,5 +1,6 @@
 // Native provider loading. Scheduling, tensor layouts and ownership live in Aether.
 #include "provider.h"
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -182,7 +183,7 @@ void *aether_device_compile(void *ctx, const void *data, uint64_t bytes, uint32_
     memcpy(&entry,&symbol,sizeof(entry));
     const AetherDeviceV1 *api=entry ? entry() : NULL;
     *code=AETHER_GPU_DEVICE;
-    if (!api || api->version!=1 || api->struct_bytes<sizeof(*api) ||
+    if (!api || api->version!=1 || api->struct_bytes<offsetof(AetherDeviceV1,stage_read) ||
         !api->compile || !api->release || !api->dispatch) return NULL;
     DeviceProgram *obj=calloc(1,sizeof(*obj));
     if (!obj) { *code=AETHER_GPU_ALLOCATION; return NULL; }
@@ -208,4 +209,18 @@ void *aether_device_dispatch(void *ctx, void *program, void *const *buffers, uin
         for (uint32_t j=0;j<i;j++) if (buffers[i]==buffers[j]) return NULL;
     }
     return obj->api->dispatch(obj->owner->device,obj->handle,buffers,bindings,groups,rounds,code,native);
+}
+
+void *aether_device_stage_read(void *ctx, void *program, void *buffer, uint64_t offset,
+                               uint64_t bytes, uint64_t remaining, void **mapped,
+                               uint64_t *charge, int32_t *code, int64_t *native) {
+    DeviceProgram *obj = program;
+    *mapped = NULL; *charge = 0; *native = 0; *code = AETHER_GPU_ARGUMENT;
+    if (!ctx || !obj || obj->owner != ctx || !buffer || !bytes ||
+        (offset | bytes) % 4 || offset > UINT64_MAX - bytes) return NULL;
+    *code = 0;
+    if (obj->api->struct_bytes < sizeof(AetherDeviceV1) || !obj->api->stage_read ||
+        bytes > remaining) return NULL;
+    return obj->api->stage_read(obj->owner->device, buffer, offset, bytes,
+                                remaining, mapped, charge, code, native);
 }

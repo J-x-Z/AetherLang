@@ -12,6 +12,8 @@ extern "C" {
     fn aether_device_release(ctx:*void,program:*void);
     fn aether_device_dispatch(ctx:*void,program:*void,buffers:**void,bindings:u32,
                               groups:u32,rounds:u32,code:*i32,native:*i64)->*void;
+    fn aether_device_stage_read(ctx:*void,program:*void,buffer:*void,offset:u64,bytes:u64,
+                              remaining:u64,mapped:**void,charge:*u64,code:*i32,native:*i64)->*void;
     fn aether_gpu_event_status(ctx:*void,event:*void,native:*i64)->i32;
     fn aether_gpu_event_wait(ctx:*void,event:*void,native:*i64)->i32;
     fn aether_gpu_event_free(ctx:*void,event:*void);
@@ -34,7 +36,8 @@ struct DeviceSlot { buffer:*ComputeBuffer, generation:u64, kind:u32, length:u32 
 pub struct DeviceSession {
     context:u64,epoch:u32,header:DeviceHeader,queue:*ComputeQueue,program:*void,
     meta:*ComputeBuffer,slots:[DeviceSlot;16],pipelines:[DevicePipeline;4],command:*void,
-    native_error:i64,lost:bool,passes:u64,uploaded:u64,downloaded:u64,syncs:u64
+    native_error:i64,lost:bool,passes:u64,uploaded:u64,downloaded:u64,syncs:u64,
+    transfer_submits:u64,transfer_bytes:u64
 }
 
 fn dev_kind(binding:u32)->u32 {
@@ -161,15 +164,57 @@ pub fn device_free(s:*DeviceSession,key:DeviceKey)->i32 {
     compute_buffer_free(&mut s.slots[key.slot].buffer as **ComputeBuffer);
     return 0;
 }
+// A staged transfer counts as a queue submission, never as a compute pass.
+// The event owns one bounded allocation until the host finishes copying.
+fn dev_download(s:*DeviceSession,slot:DeviceSlot,offset:u64,bytes:u64,host:*u8)->i32 {
+    let q:*ComputeQueue=s.queue;
+    let mut done:u64=0;
+    while q.backend==COMPUTE_VULKAN && bytes-done>=16384 {
+        let mut n:u64=bytes-done;
+        if n>1048576 {n=1048576;}
+        let mut mapped:*void=0 as *void;
+        let mut charge:u64=0;
+        let mut code:i32=0;
+        let event:*void=aether_device_stage_read(q.provider,s.program,slot.buffer.storage.native,
+            offset+done,n,q.limit-q.used,&mut mapped as **void,&mut charge as *u64,
+            &mut code as *i32,&mut s.native_error as *i64);
+        if event==0 as *void {
+            if code==0 {break;}
+            if code==COMPUTE_EXECUTION || code==COMPUTE_DEVICE {s.lost=true;}
+            return code;
+        }
+        q.submitted+=1;s.transfer_submits+=1;
+        let valid:bool=code==0 && mapped!=0 as *void && charge>=n && charge<=q.limit-q.used;
+        if valid {
+            q.used+=charge;
+            if q.used>q.peak {q.peak=q.used;}
+        }
+        let result:i32=aether_gpu_event_wait(q.provider,event,&mut s.native_error as *i64);
+        s.syncs+=1;
+        if valid && result==COMPUTE_COMPLETE {
+            memcpy((host+done) as *void,mapped,n as usize);
+        }
+        aether_gpu_event_free(q.provider,event);
+        if valid {q.used-=charge;}
+        if !valid || result!=COMPUTE_COMPLETE {s.lost=true;q.failed+=1;return COMPUTE_EXECUTION;}
+        q.completed+=1;s.transfer_bytes+=n;s.downloaded+=n;done+=n;
+    }
+    if done<bytes {
+        let src:*u8=slot.buffer.storage.data as *u8;
+        memcpy((host+done) as *void,(src+offset+done) as *void,(bytes-done) as usize);
+        s.downloaded+=bytes-done;
+    }
+    return 0;
+}
 fn dev_copy(s:*DeviceSession,key:DeviceKey,offset:u32,count:u32,host:*void,upload:bool)->i32 {
     let status:i32=dev_validate_key(s,key);
     if status!=0 {return status;}
     let slot:DeviceSlot=s.slots[key.slot];
     if host==0 as *void || offset>slot.length || count>slot.length-offset {return COMPUTE_BOUNDS;}
-    let device:*void=(slot.buffer.storage.data+(offset as u64)) as *void;
     let bytes:u64=(count as u64)*4;
-    if upload {memcpy(device,host,bytes as usize);s.uploaded+=bytes;}
-    else {memcpy(host,device,bytes as usize);s.downloaded+=bytes;}
+    if !upload {return dev_download(s,slot,(offset as u64)*4,bytes,host as *u8);}
+    let device:*void=(slot.buffer.storage.data+(offset as u64)) as *void;
+    memcpy(device,host,bytes as usize);s.uploaded+=bytes;
     return 0;
 }
 pub fn device_upload(s:*DeviceSession,key:DeviceKey,offset:u32,n:u32,data:*void)->i32 {

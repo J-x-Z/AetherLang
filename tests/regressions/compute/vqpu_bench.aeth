@@ -52,6 +52,7 @@ fn samples(c:*Circuit,mode:*u8,argv:**u8)->Result<i32,i32> {
         let mut norm:f64=0.0;
         let mut used:u64=0;let mut peak:u64=1048576;
         let mut up:u64=0;let mut down:u64=0;let mut submits:u64=0;
+        let mut transfers:u64=0;let mut transfer_bytes:u64=0;
         if fp64 {
             let oracle:*QuantumState=quantum_simulate(c,16)?;
             j=0;
@@ -64,9 +65,11 @@ fn samples(c:*Circuit,mode:*u8,argv:**u8)->Result<i32,i32> {
             let prev:u64=q.submitted;
             if gpu {
                 let u:u64=s.uploaded;let d:u64=s.downloaded;
+                let t:u64=s.transfer_submits;let b:u64=s.transfer_bytes;
                 let v:*VQD=vqd_evolve(s,12,c)?;
                 if vqd_amplitudes(v,0,data,131072)!=0 {return Result::Err(56);}
                 up=s.uploaded-u;down=s.downloaded-d;
+                transfers=s.transfer_submits-t;transfer_bytes=s.transfer_bytes-b;
                 vqd_free(v);
                 used=q.used-idle;
             } else {
@@ -90,8 +93,8 @@ fn samples(c:*Circuit,mode:*u8,argv:**u8)->Result<i32,i32> {
         let elapsed:u64=vqb_time()-start;
         if used!=0 {return Result::Err(58);}
         if !(fabs(norm-1.0)<0.000002) {return Result::Err(57);}
-        printf("%s %u %llu %llu %llu %llu %llu %llu %llu %llu %.12f\n",
-          mode,i,cold,elapsed,vqb_waited()-wait,submits,up,down,peak,used,norm);
+        printf("%s %u %llu %llu %llu %llu %llu %llu %llu %llu %.12f %llu %llu\n",
+          mode,i,cold,elapsed,vqb_waited()-wait,submits,up,down,peak,used,norm,transfers,transfer_bytes);
         i+=1;
     }
     if gpu {device_close(s);} else if !fp64 {compute_queue_close(&mut q as **ComputeQueue);}

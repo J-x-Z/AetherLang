@@ -76,6 +76,13 @@ typedef struct {
     void (*release)(void *ctx, void *program);
     void *(*dispatch)(void *ctx, void *program, void *const *buffers, uint32_t bindings,
                       uint32_t groups, uint32_t rounds, int32_t *code, int64_t *native);
+    // Optional tail, gated by struct_bytes. A successful copy returns an ordinary
+    // event owning the scratch allocation. Its mapping is readable after wait,
+    // until event_free. NULL with code zero requests the original mapped read
+    // without any queue submission. All offsets, sizes and charges are bytes.
+    void *(*stage_read)(void *ctx, void *buffer, uint64_t offset, uint64_t bytes,
+                        uint64_t remaining, void **mapped, uint64_t *charge,
+                        int32_t *code, int64_t *native);
 } AetherDeviceV1;
 #if defined(_WIN32) && defined(AETHER_GPU_BUILD_PROVIDER)
 __declspec(dllexport)
@@ -86,6 +93,9 @@ void *aether_device_compile(void *ctx, const void *data, uint64_t bytes, uint32_
 void aether_device_release(void *ctx, void *program);
 void *aether_device_dispatch(void *ctx, void *program, void *const *buffers, uint32_t bindings,
                              uint32_t groups, uint32_t rounds, int32_t *code, int64_t *native);
+void *aether_device_stage_read(void *ctx, void *program, void *buffer, uint64_t offset,
+                               uint64_t bytes, uint64_t remaining, void **mapped,
+                               uint64_t *charge, int32_t *code, int64_t *native);
 
 #ifdef __cplusplus
 }

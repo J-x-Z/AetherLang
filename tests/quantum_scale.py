@@ -199,6 +199,12 @@ def verify(rows, kind, q, count, caps, plan):
         usage = rows[-1]
         assert rows[0]["id"] == caps["id"] and usage["type"] == "usage" and usage["retained"] == 0
         assert usage["submits"] == usage["syncs"] and usage["peak"] <= plan["queue"]
+        # Old prebuilt kits did only direct mapped reads.
+        assert ("transfer_submits" in usage) == ("transfer_bytes" in usage)
+        transfers = usage.get("transfer_submits", 0)
+        volume = usage.get("transfer_bytes", 0)
+        assert 0 <= transfers < usage["submits"] and volume <= usage["downloaded"]
+        assert transfers * 16384 <= volume <= transfers * MIB
         if kind == "tasks":
             task = rows[1]
             assert task["groups"] == count == task["served"]

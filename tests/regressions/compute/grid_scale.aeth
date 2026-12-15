@@ -202,8 +202,9 @@ fn run(argv:**u8)->Result<i32,i32> {
         else if strcmp(argv[6],"tasks")==0 {joint(s,q,argv,buf)}
         else {compare_dense(s,q,strcmp(argv[6],"deep")==0,strcmp(argv[6],"analytic")==0,strcmp(argv[6],"swap")==0,buf)};
     free(buf as *void);
-    printf("usage q=%u peak=%llu rss=%llu submits=%llu passes=%llu syncs=%llu uploaded=%llu downloaded=%llu waited_ns=%llu retained=%llu wall_ns=%llu\n",
-        q,s.queue.peak,vqb_peak_rss(),s.queue.submitted,s.passes,s.syncs,s.uploaded,s.downloaded,vqb_waited(),s.queue.used-retained,vqb_time()-start);
+    printf("usage q=%u peak=%llu rss=%llu submits=%llu passes=%llu syncs=%llu uploaded=%llu downloaded=%llu transfer_submits=%llu transfer_bytes=%llu waited_ns=%llu retained=%llu wall_ns=%llu\n",
+        q,s.queue.peak,vqb_peak_rss(),s.queue.submitted,s.passes,s.syncs,s.uploaded,s.downloaded,
+        s.transfer_submits,s.transfer_bytes,vqb_waited(),s.queue.used-retained,vqb_time()-start);
     let leak:bool=s.queue.used!=retained;
     device_close(s);
     result?;

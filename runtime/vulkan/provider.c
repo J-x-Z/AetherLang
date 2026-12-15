@@ -36,6 +36,7 @@ typedef struct {
     VkBuffer buffer;
     VkDeviceMemory memory;
     VkDeviceSize bytes;
+    VkMemoryPropertyFlags flags;
     void *mapped;
 } Buffer;
 
@@ -43,6 +44,7 @@ typedef struct {
     VkDescriptorPool descriptors;
     VkCommandBuffer command;
     VkFence fence;
+    Buffer *readback;
 } Event;
 
 #define CHECK(call) do { result = (call); if (result != VK_SUCCESS) goto fail; } while (0)
@@ -240,15 +242,18 @@ static void free_buffer(void *ctx, void *handle) {
     free(b);
 }
 
-static void *buffer_new(void *ctx, uint64_t bytes, uint64_t remaining, uint64_t *charge, int32_t *code, int64_t *native) {
-    Device *d = ctx; *charge = 0; *native = 0;
+static Buffer *allocate_buffer(Device *d, uint64_t bytes, uint64_t remaining, int readback,
+                               uint64_t *charge, int32_t *code, int64_t *native) {
+    *charge = 0; *native = 0;
     if (!bytes || bytes > d->props.limits.maxStorageBufferRange) { *code = AETHER_GPU_BOUNDS; return NULL; }
     *code = AETHER_GPU_ALLOCATION;
     Buffer *b = calloc(1, sizeof(*b));
     if (!b) return NULL;
     VkResult result;
     VkBufferCreateInfo create = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = bytes,
-        .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
+        .usage = readback ? VK_BUFFER_USAGE_TRANSFER_DST_BIT :
+            (VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT),
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
     CHECK(vkCreateBuffer(d->device, &create, NULL, &b->buffer));
     VkMemoryRequirements requirements;
     vkGetBufferMemoryRequirements(d->device, b->buffer, &requirements);
@@ -256,10 +261,13 @@ static void *buffer_new(void *ctx, uint64_t bytes, uint64_t remaining, uint64_t 
     uint32_t type = UINT32_MAX;
     for (uint32_t i = 0; i < d->memory.memoryTypeCount; ++i) {
         VkMemoryPropertyFlags flags = d->memory.memoryTypes[i].propertyFlags;
-        if ((requirements.memoryTypeBits & (1u << i)) && (flags & mapped_flags) == mapped_flags) {
-            if (type == UINT32_MAX) type = i;
-            if (flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) { type = i; break; }
-        }
+        if (!(requirements.memoryTypeBits & (1u << i)) || (flags & mapped_flags) != mapped_flags)
+            continue;
+        if (readback && !(flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) continue;
+        if (type == UINT32_MAX) type = i;
+        // Prefer local memory for compute and cached system memory for CPU reads.
+        int local = (flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
+        if (local != readback) { type = i; break; }
     }
     if (type == UINT32_MAX) { result = VK_ERROR_FEATURE_NOT_PRESENT; goto fail; }
     VkMemoryAllocateInfo allocation = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
@@ -267,10 +275,16 @@ static void *buffer_new(void *ctx, uint64_t bytes, uint64_t remaining, uint64_t 
     CHECK(vkAllocateMemory(d->device, &allocation, NULL, &b->memory));
     CHECK(vkBindBufferMemory(d->device, b->buffer, b->memory, 0));
     CHECK(vkMapMemory(d->device, b->memory, 0, requirements.size, 0, &b->mapped));
+    b->flags = d->memory.memoryTypes[type].propertyFlags;
     b->owner = d; b->bytes = bytes; *charge = requirements.size; *code = 0;
     return b;
 fail:
     *native = result; free_buffer(d,b); return NULL;
+}
+
+static void *buffer_new(void *ctx, uint64_t bytes, uint64_t remaining,
+                        uint64_t *charge, int32_t *code, int64_t *native) {
+    return allocate_buffer(ctx, bytes, remaining, 0, charge, code, native);
 }
 
 static void *buffer_contents(void *ctx, void *buffer) {
@@ -283,7 +297,87 @@ static void free_event(void *ctx, void *handle) {
     vkDestroyFence(d->device, e->fence, NULL);
     if (e->command) vkFreeCommandBuffers(d->device, d->commands, 1, &e->command);
     vkDestroyDescriptorPool(d->device, e->descriptors, NULL);
+    free_buffer(d, e->readback);
     free(e);
+}
+
+static VkResult begin_event(Device *d, Event *e) {
+    VkResult result;
+    VkFenceCreateInfo fence = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    CHECK(vkCreateFence(d->device, &fence, NULL, &e->fence));
+    VkCommandBufferAllocateInfo allocate = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .commandPool = d->commands, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
+    CHECK(vkAllocateCommandBuffers(d->device, &allocate, &e->command));
+    VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    CHECK(vkBeginCommandBuffer(e->command, &begin));
+    return VK_SUCCESS;
+fail:
+    return result;
+}
+
+static VkResult submit_event(Device *d, Event *e) {
+    VkResult result;
+    CHECK(vkEndCommandBuffer(e->command));
+    VkSubmitInfo submit_info = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .commandBufferCount = 1, .pCommandBuffers = &e->command};
+    CHECK(vkQueueSubmit(d->queue, 1, &submit_info, e->fence));
+    return VK_SUCCESS;
+fail:
+    return result;
+}
+
+// Reading a mapped PCIe BAR directly can cost more than all the gates combined.
+// Never redirect a compute allocation to system RAM. Instead, a single bounded
+// copy has its own event, dependent memory barriers and budgeted destination.
+static void *stage_read(void *ctx, void *buffer, uint64_t offset, uint64_t bytes,
+                        uint64_t remaining, void **mapped, uint64_t *charge,
+                        int32_t *code, int64_t *native) {
+    Device *d = ctx;
+    Buffer *src = buffer;
+    *mapped = NULL; *charge = 0; *native = 0; *code = 0;
+    if (!d || !src || src->owner != d || !bytes || (offset | bytes) % 4 ||
+        offset > src->bytes || bytes > src->bytes - offset) {
+        *code = AETHER_GPU_BOUNDS;
+        return NULL;
+    }
+    if (d->props.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
+        !(src->flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) ||
+        (src->flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) || bytes > remaining)
+        return NULL;
+
+    Event *e = calloc(1, sizeof(*e));
+    if (!e) { *code = AETHER_GPU_ALLOCATION; return NULL; }
+    e->readback = allocate_buffer(d, bytes, remaining, 1, charge, code, native);
+    if (!e->readback) {
+        free(e);
+        // Alignment can push the copy above the remaining budget. The original
+        // coherent mapping is still valid, and nothing has been submitted.
+        if (*code == AETHER_GPU_BUDGET || *native == VK_ERROR_FEATURE_NOT_PRESENT) {
+            *code = 0; *native = 0;
+        }
+        return NULL;
+    }
+    VkResult result;
+    CHECK(begin_event(d,e));
+    VkMemoryBarrier before = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_HOST_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT};
+    vkCmdPipelineBarrier(e->command, VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &before, 0, NULL, 0, NULL);
+    VkBufferCopy region = {.srcOffset = offset, .dstOffset = 0, .size = bytes};
+    vkCmdCopyBuffer(e->command,src->buffer,e->readback->buffer,1,&region);
+    VkMemoryBarrier after = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
+    vkCmdPipelineBarrier(e->command, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &after, 0, NULL, 0, NULL);
+    CHECK(submit_event(d,e));
+    *mapped = e->readback->mapped;
+    return e;
+fail:
+    free_event(d,e);
+    *charge = 0; *native = result; *code = AETHER_GPU_EXECUTION;
+    return NULL;
 }
 
 static int covers(const Buffer *b, uint64_t rows, uint64_t cols, uint64_t offset, uint64_t rs, uint64_t cs) {
@@ -319,15 +413,8 @@ static void *dispatch(Device *d, Pipeline *pipeline, Buffer **buffers, const uin
             .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &info[i]};
     }
     vkUpdateDescriptorSets(d->device, pipeline->count, writes, 0, NULL);
-    VkFenceCreateInfo fence = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-    CHECK(vkCreateFence(d->device, &fence, NULL, &e->fence));
-    VkCommandBufferAllocateInfo allocate = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-        .commandPool = d->commands, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
-    CHECK(vkAllocateCommandBuffers(d->device, &allocate, &e->command));
-    VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     *code = AETHER_GPU_EXECUTION;
-    CHECK(vkBeginCommandBuffer(e->command, &begin));
+    CHECK(begin_event(d,e));
     VkMemoryBarrier input = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
         .srcAccessMask = VK_ACCESS_HOST_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT,
         .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT};
@@ -348,10 +435,7 @@ static void *dispatch(Device *d, Pipeline *pipeline, Buffer **buffers, const uin
         .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
     vkCmdPipelineBarrier(e->command, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                          0, 1, &output, 0, NULL, 0, NULL);
-    CHECK(vkEndCommandBuffer(e->command));
-    VkSubmitInfo submit_info = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-        .commandBufferCount = 1, .pCommandBuffers = &e->command};
-    CHECK(vkQueueSubmit(d->queue, 1, &submit_info, e->fence));
+    CHECK(submit_event(d,e));
     *code = 0;
     return e;
 fail:
@@ -448,7 +532,7 @@ static void *dispatch_program(void *ctx,void *program,void *const *args,uint32_t
 const AetherDeviceV1 *aether_device_v1(void) {
     static const AetherDeviceV1 api={
         .version=1,.struct_bytes=sizeof(AetherDeviceV1),
-        .compile=compile_program,.release=release_program,.dispatch=dispatch_program
+        .compile=compile_program,.release=release_program,.dispatch=dispatch_program,.stage_read=stage_read
     };
     return &api;
 }

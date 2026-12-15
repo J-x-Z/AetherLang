@@ -3,7 +3,48 @@ use compute::*;
 use result::Result;
 use binary_io::read_path_bytes;
 use vec::{Vec,vec_free};
-extern "C" {fn printf(fmt:*u8,...)->i32;fn strcmp(a:*u8,b:*u8)->i32;}
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;fn strcmp(a:*u8,b:*u8)->i32;
+    fn calloc(n:u64,size:u64)->*void;fn free(p:*void);
+}
+// Cross a 1 MiB window at a nonzero offset. Include a tail that must use the
+// mapped path, and repeat with exactly zero scratch capacity.
+fn readback(s:*DeviceSession,data:*u32)->Result<i32,i32> {
+    let n:u32=262163;
+    let initial:u64=s.queue.used;
+    let key:DeviceKey=device_alloc(s,DEV_U32,n+3)?;
+    let held:u64=s.queue.used;
+    let mut i:u32=0;
+    while i<n+3 {data[i]=i*13+41;i+=1;}
+    if device_upload(s,key,0,n+3,data as *void)!=0 {return Result::Err(71);}
+    let dest:*void=(data+1) as *void;
+    if device_read(s,key,4,n,dest)!=COMPUTE_BOUNDS || device_read(s,key,n+3,0,dest)!=0 ||
+       s.downloaded!=0 || s.queue.submitted!=0 {return Result::Err(72);}
+    let mut pass:u32=0;
+    let limit:u64=s.queue.limit;
+    while pass<2 {
+        if pass==1 {s.queue.limit=held;}
+        let prev:u64=s.transfer_submits;
+        i=0;
+        while i<n+2 {data[i]=4294967295;i+=1;}
+        let result:i32=device_read(s,key,3,n,dest);
+        s.queue.limit=limit;
+        if result!=0 || s.queue.used!=held || s.queue.peak>limit {return Result::Err(73);}
+        if pass==1 && s.transfer_submits!=prev {return Result::Err(74);}
+        if data[0]!=4294967295 || data[n+1]!=4294967295 {return Result::Err(75);}
+        i=0;
+        while i<n {if data[i+1]!=(i+3)*13+41 {return Result::Err(76);}i+=1;}
+        pass+=1;
+    }
+    if s.downloaded!=(n as u64)*8 || s.transfer_submits>1 ||
+       s.transfer_bytes!=s.transfer_submits*1048576 || s.queue.submitted!=s.transfer_submits ||
+       s.queue.completed!=s.syncs || s.syncs!=s.queue.submitted || s.passes!=0 ||
+       s.queue.peak<held+s.transfer_bytes || device_free(s,key)!=0 ||
+       s.queue.used!=initial {return Result::Err(77);}
+    printf("readback transfers=%llu staged=%llu downloaded=%llu retained=0\n",
+           s.transfer_submits,s.transfer_bytes,s.downloaded);
+    Result::Ok(0)
+}
 fn exercise(s:*DeviceSession)->Result<i32,i32> {
     let a:DeviceKey=device_alloc(s,DEV_F32,129)?;
     let b:DeviceKey=device_alloc(s,DEV_F32,129)?;
@@ -71,6 +112,12 @@ fn pair(s:*DeviceSession,small:bool)->Result<i32,i32> {
     Result::Ok(0)
 }
 fn operation(s:*DeviceSession,name:*u8)->Result<i32,i32> {
+    if strcmp(name,"readback")==0 {
+        let data:*u32=calloc(262166,4) as *u32;
+        if data==0 as *u32 {return Result::Err(70);}
+        let result:Result<i32,i32>=readback(s,data);
+        free(data as *void);return result;
+    }
     if strcmp(name,"reduce")==0 {return reduce(s);}
     if strcmp(name,"pair")==0 || strcmp(name,"bounds")==0 {return pair(s,strcmp(name,"bounds")==0);}
     return exercise(s);
@@ -78,7 +125,8 @@ fn operation(s:*DeviceSession,name:*u8)->Result<i32,i32> {
 fn run(argv:**u8)->Result<i32,i32> {
     let mut bytes:Vec<u8>=read_path_bytes(argv[2],16777296)?;
     let backend:i32=if strcmp(argv[3],"metal")==0 {COMPUTE_METAL} else {COMPUTE_VULKAN};
-    let opened:Result<*DeviceSession,i32>=device_open(1,backend,argv[1],1048576,bytes.data,bytes.len);
+    let limit:u64=if strcmp(argv[4],"readback")==0 {4194304} else {1048576};
+    let opened:Result<*DeviceSession,i32>=device_open(1,backend,argv[1],limit,bytes.data,bytes.len);
     vec_free(&mut bytes as *Vec<u8>);
     let s:*DeviceSession=opened?;
     let result:Result<i32,i32>=operation(s,argv[4]);

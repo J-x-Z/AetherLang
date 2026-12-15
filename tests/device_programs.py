@@ -67,6 +67,7 @@ for name, ty, buffers, groups, expected in [
             if name == "pair":
                 t.run([exe,t.provider,binary,args.device,"bounds"],needle="fault quarantined")
             if name == "add":
+                print(t.run([exe,t.provider,binary,args.device,"readback"],needle="retained=0").strip())
                 broken = t.out/"broken.adk"
                 data = bytearray(binary.read_bytes())
                 data[-1] ^= 1
