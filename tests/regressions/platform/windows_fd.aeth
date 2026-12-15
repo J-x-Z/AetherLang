@@ -1,0 +1,65 @@
+// Run in a disposable directory. Exercise indirect and direct fd imports.
+use binary_io::{read_path_bytes, write_path_bytes};
+use fd::*;
+use vec::{Vec,vec_free};
+use result::Result;
+use posix::{EBADF, EFBIG};
+extern "C" {
+    fn _setmode(fd:i32,mode:i32)->i32;
+    fn _get_osfhandle(fd:i32)->i64;
+    fn GetHandleInformation(handle:*void,flags:*u32)->i32;
+}
+
+fn inherited(fd:i32)->bool {
+    let mut flags:u32=0;
+    if GetHandleInformation(_get_osfhandle(fd) as *void,&mut flags as *u32)==0 {return true;}
+    (flags&1)!=0
+}
+
+fn check()->Result<(),i32> {
+    let path:*u8="量子 结果.bin";
+    let bytes:[u8;6]=[0,13,10,26,255,10];
+    let raw:*u8=&bytes[0] as *u8;
+    write_path_bytes(path,raw,5)?;
+    let mut opened:Descriptor=fd_open_write(path,true)?;
+    if opened.value<3 || inherited(opened.value) {return Result::Err(61);}
+    let mut d:Descriptor=fd_duplicate(opened.value)?;
+    if d.value<3 || inherited(d.value) {return Result::Err(62);}
+    fd_close(&mut opened as *Descriptor)?;
+    fd_close(&mut opened as *Descriptor)?;
+    fd_cloexec(d.value,false)?;
+    if !inherited(d.value) {return Result::Err(63);}
+    fd_cloexec(d.value,true)?;
+    fd_write_all(d.value,raw+5,1)?;
+    fd_close(&mut d as *Descriptor)?;
+    let mut out:Vec<u8>=read_path_bytes(path,6)?;
+    if out.len!=6 {return Result::Err(64);}
+    let mut i:u64=0;
+    while i<6 {if out.data[i]!=bytes[i] {return Result::Err(65);}i+=1;}
+    vec_free(&mut out as *Vec<u8>);
+    let limit:i32=match read_path_bytes(path,5) {Result::Err(e)=>e,Result::Ok(_)=>0,};
+    if limit!=EFBIG {return Result::Err(66);}
+    let invalid:i32=match fd_read(-1,raw,1) {Result::Err(e)=>e,Result::Ok(_)=>0,};
+    if invalid!=EBADF {return Result::Err(67);}
+
+    // Borrowed text mode is restored on both pipe ends. Control-Z and
+    // CR/LF remain data.
+    let mut p:Pipe=fd_pipe()?;
+    if p.reader.value<3 || p.writer.value<3 || inherited(p.reader.value) || inherited(p.writer.value) {
+        return Result::Err(68);
+    }
+    if _setmode(p.reader.value,0x4000)<0 || _setmode(p.writer.value,0x4000)<0 {return Result::Err(69);}
+    fd_write_all(p.writer.value,raw,6)?;
+    if _setmode(p.writer.value,0x8000)!=0x4000 {return Result::Err(70);}
+    fd_close(&mut p.writer as *Descriptor)?;
+    let mut buf:[u8;16]=[0;16];
+    let n:u64=fd_read(p.reader.value,&mut buf[0] as *u8,16)?;
+    if n!=6 || _setmode(p.reader.value,0x8000)!=0x4000 {return Result::Err(71);}
+    i=0;
+    while i<6 {if buf[i]!=bytes[i] {return Result::Err(72);}i+=1;}
+    fd_close(&mut p.reader as *Descriptor)?;
+    Result::Ok(())
+}
+fn main()->i32 {
+    return match check() {Result::Ok(_)=>0,Result::Err(e)=>e,};
+}

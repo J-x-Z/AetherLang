@@ -1,0 +1,23 @@
+// UTF-8 to a terminated Windows argument or path. The caller owns the
+// successful allocation. Errors use the Win32 domain.
+use result::Result;
+extern "C" {
+    fn malloc(size: u64) -> *void;
+    fn free(p: *void);
+    fn MultiByteToWideChar(page: u32, flags: u32, data: *u8, count: i32, output: *u16, capacity: i32) -> i32;
+    fn GetLastError() -> u32;
+}
+pub fn win_utf16(text: *u8) -> Result<*u16, i32> {
+    if text == 0 as *u8 { return Result::Err(87); }
+    let count: i32 = MultiByteToWideChar(65001, 8, text, -1, 0 as *u16, 0);
+    if count <= 0 { return Result::Err(GetLastError() as i32); }
+    if count > 32767 { return Result::Err(206); }
+    let out: *u16 = malloc((count as u64) * 2) as *u16;
+    if out == 0 as *u16 { return Result::Err(8); }
+    if MultiByteToWideChar(65001, 8, text, -1, out, count) != count {
+        let code: i32 = GetLastError() as i32;
+        free(out as *void);
+        return Result::Err(code);
+    }
+    Result::Ok(out)
+}

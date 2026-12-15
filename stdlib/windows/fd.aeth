@@ -1,0 +1,145 @@
+// Win64 CRT descriptors. Descriptors own their numeric slot and are closed
+// exactly once. Serialize access while borrowing a text descriptor for binary
+// I/O, and flush any FILE stream before mixing it with descriptor operations.
+use result::Result;
+use posix::{EBADF, EINVAL, ENOMEM, EIO};
+use win_utf16::win_utf16;
+extern "C" {
+    fn _wopen(path:*u16, flags:i32, ...) -> i32;
+    fn _close(fd:i32) -> i32;
+    fn _dup(fd:i32) -> i32;
+    fn _dup2(fd:i32, target:i32) -> i32;
+    fn _pipe(pair:*i32, capacity:u32, flags:i32) -> i32;
+    fn _read(fd:i32, data:*void, size:u32) -> i32;
+    fn _write(fd:i32, data:*void, size:u32) -> i32;
+    fn _setmode(fd:i32, mode:i32) -> i32;
+    fn _get_osfhandle(fd:i32) -> i64;
+    fn SetHandleInformation(handle:*void, mask:u32, flags:u32) -> i32;
+    fn free(p:*void);
+}
+const BINARY:i32 = 0x8000;
+const NOINHERIT:i32 = 0x0080;
+const CREATE_WRITE:i32 = 0x0101;
+const APPEND:i32 = 0x0008;
+const TRUNCATE:i32 = 0x0200;
+
+pub struct Descriptor { value:i32 }
+pub struct Pipe { reader:Descriptor, writer:Descriptor }
+
+pub fn fd_close(descriptor:*Descriptor) -> Result<(),i32> {
+    if descriptor.value < 0 {return Result::Ok(());}
+    let raw:i32 = descriptor.value;
+    descriptor.value = -1;
+    if _close(raw) != 0 {return Result::Err(__errno_get());}
+    Result::Ok(())
+}
+
+// Win32 process inheritance is a property of the underlying HANDLE.
+pub fn fd_cloexec(descriptor:i32, enabled:bool) -> Result<(),i32> {
+    if descriptor < 0 {return Result::Err(EBADF);}
+    let h:i64 = _get_osfhandle(descriptor);
+    if h == -1 || h == -2 {return Result::Err(EBADF);}
+    let flags:u32 = if enabled {0} else {1};
+    if SetHandleInformation(h as *void, 1, flags) == 0 {return Result::Err(EIO);}
+    Result::Ok(())
+}
+
+pub fn fd_duplicate(descriptor:i32) -> Result<Descriptor,i32> {
+    if descriptor < 0 {return Result::Err(EBADF);}
+    // _dup has no lower-bound argument. Temporarily occupy empty stdio slots
+    // until the result is outside 0..2, then restore those slots on all exits.
+    let mut held:[i32;3] = [-1;3];
+    let mut n:u32 = 0;
+    let mut copy:i32 = -1;
+    let mut error:i32 = 0;
+    loop {
+        copy = _dup(descriptor);
+        if copy < 0 {error = __errno_get();break;}
+        if copy >= 3 {break;}
+        held[n] = copy;
+        n += 1;
+    }
+    while n != 0 {n -= 1;_close(held[n]);}
+    if copy < 0 {return Result::Err(error);}
+    match fd_cloexec(copy,true) {
+        Result::Ok(_) => Result::Ok(Descriptor {value:copy}),
+        Result::Err(e) => {_close(copy);Result::Err(e)},
+    }
+}
+
+pub fn fd_duplicate_to(source:i32, destination:i32) -> Result<(),i32> {
+    if source < 0 || destination < 0 {return Result::Err(EBADF);}
+    if _dup2(source,destination) != 0 {return Result::Err(__errno_get());}
+    Result::Ok(())
+}
+
+fn take_binary(raw:i32) -> Result<Descriptor,i32> {
+    if raw >= 3 {return Result::Ok(Descriptor {value:raw});}
+    let copy:Result<Descriptor,i32> = fd_duplicate(raw);
+    _close(raw);
+    copy
+}
+
+pub fn fd_pipe() -> Result<Pipe,i32> {
+    let mut pair:[i32;2] = [-1,-1];
+    if _pipe(&mut pair[0] as *i32,4096,BINARY|NOINHERIT) != 0 {return Result::Err(__errno_get());}
+    let mut reader:Descriptor = match take_binary(pair[0]) {
+        Result::Ok(d) => d,
+        Result::Err(e) => {_close(pair[1]);return Result::Err(e);},
+    };
+    let writer:Descriptor = match take_binary(pair[1]) {
+        Result::Ok(d) => d,
+        Result::Err(e) => {fd_close(&mut reader as *Descriptor);return Result::Err(e);},
+    };
+    Result::Ok(Pipe {reader:reader,writer:writer})
+}
+
+fn open_binary(path:*u8, flags:i32) -> Result<Descriptor,i32> {
+    let p:*u16 = match win_utf16(path) {
+        Result::Ok(s) => s,
+        Result::Err(code) => {if code == 8 {return Result::Err(ENOMEM);}return Result::Err(EINVAL);},
+    };
+    let raw:i32 = _wopen(p,flags|BINARY|NOINHERIT,0x0180 as i32);
+    let error:i32 = __errno_get();
+    free(p as *void);
+    if raw < 0 {return Result::Err(error);}
+    take_binary(raw)
+}
+pub fn fd_open_read(path:*u8) -> Result<Descriptor,i32> {open_binary(path,0)}
+pub fn fd_open_write(path:*u8, append:bool) -> Result<Descriptor,i32> {
+    let how:i32 = if append {APPEND} else {TRUNCATE};
+    open_binary(path,CREATE_WRITE|how)
+}
+
+// A Win64 byte count is unsigned int and the return type is signed int.
+// Preserve the first failure even when restoring the original CRT mode.
+fn chunk(size:u64) -> u32 {if size > 2147483647 {2147483647} else {size as u32}}
+pub fn fd_read(descriptor:i32, buffer:*u8, size:u64) -> Result<u64,i32> {
+    if descriptor < 0 {return Result::Err(EBADF);}
+    if size == 0 {return Result::Ok(0);}
+    if buffer == 0 as *u8 {return Result::Err(EINVAL);}
+    let mode:i32 = _setmode(descriptor,BINARY);
+    if mode < 0 {return Result::Err(__errno_get());}
+    let n:i32 = _read(descriptor,buffer as *void,chunk(size));
+    let error:i32 = __errno_get();
+    if mode != BINARY && _setmode(descriptor,mode) < 0 && n >= 0 {return Result::Err(__errno_get());}
+    if n < 0 {return Result::Err(error);}
+    Result::Ok(n as u64)
+}
+pub fn fd_write_all(descriptor:i32, buffer:*u8, size:u64) -> Result<(),i32> {
+    if descriptor < 0 {return Result::Err(EBADF);}
+    if size == 0 {return Result::Ok(());}
+    if buffer == 0 as *u8 {return Result::Err(EINVAL);}
+    let mode:i32 = _setmode(descriptor,BINARY);
+    if mode < 0 {return Result::Err(__errno_get());}
+    let mut sent:u64 = 0;
+    let mut error:i32 = 0;
+    while sent < size {
+        let n:i32 = _write(descriptor,(buffer+sent) as *void,chunk(size-sent));
+        if n <= 0 {error = if n == 0 {EIO} else {__errno_get()};break;}
+        sent += n as u64;
+    }
+    if mode != BINARY && _setmode(descriptor,mode) < 0 && error == 0 {error = __errno_get();}
+    if error != 0 {return Result::Err(error);}
+    Result::Ok(())
+}

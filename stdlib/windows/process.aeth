@@ -6,6 +6,7 @@
 use result::Result;
 use option::Option;
 use host_command::boot_windows_command;
+use win_utf16::win_utf16;
 
 pub const PROCESS_ARGUMENT: i32 = 1;
 pub const PROCESS_EXEC: i32 = 6;
@@ -30,9 +31,7 @@ pub struct Child { handle: *void, reaped: bool, status: i32, cancelling: bool }
 }
 @repr(C) struct ProcessInfo { process: *void, thread: *void, pid: u32, tid: u32 }
 extern "C" {
-    fn malloc(size: u64) -> *void;
     fn free(data: *void);
-    fn MultiByteToWideChar(page: u32, flags: u32, data: *u8, count: i32, output: *u16, capacity: i32) -> i32;
     fn CreateProcessW(application: *u16, command: *u16, process_security: *void, thread_security: *void,
                       inherit: i32, flags: u32, environment: *void, directory: *u16,
                       startup: *Startup, info: *ProcessInfo) -> i32;
@@ -47,19 +46,14 @@ fn failure(stage: i32, code: i32) -> ProcessError {
     ProcessError { stage: stage, code: code }
 }
 fn wide(text: *u8) -> Result<*u16, ProcessError> {
-    let count: i32 = MultiByteToWideChar(65001, 8, text, -1, 0 as *u16, 0);
-    if count <= 0 { return Result::Err(failure(PROCESS_ARGUMENT, GetLastError() as i32)); }
-    if count > 32767 { return Result::Err(failure(PROCESS_ARGUMENT, 206)); }
-    let out: *u16 = malloc((count as u64) * 2) as *u16;
-    if out == (0 as *u16) { return Result::Err(failure(PROCESS_MEMORY, 8)); }
-    if MultiByteToWideChar(65001, 8, text, -1, out, count) != count {
-        let code: i32 = GetLastError() as i32;
-        free(out as *void);
-        return Result::Err(failure(PROCESS_ARGUMENT, code));
+    match win_utf16(text) {
+        Result::Ok(out) => Result::Ok(out),
+        Result::Err(code) => {
+            let stage: i32 = if code == 8 { PROCESS_MEMORY } else { PROCESS_ARGUMENT };
+            Result::Err(failure(stage, code))
+        },
     }
-    Result::Ok(out)
 }
-
 pub fn command_new(argv: **u8) -> Command {
     Command { argv: argv, cwd: 0 as *u8 }
 }

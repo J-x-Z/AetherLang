@@ -31,11 +31,23 @@ struct Exports {
 #[derive(Clone, Default)]
 pub struct ModuleSearch {
     pub paths: Vec<PathBuf>,
+    // An import in stdlib itself must see the same target adapter as an
+    // application importing that module. Keys are real parent directories.
+    target_dirs: HashMap<PathBuf, PathBuf>,
     exact_modules: HashMap<String, PathBuf>,
 }
 
 impl ModuleSearch {
-    pub fn new(paths: Vec<PathBuf>) -> Self { Self { paths, exact_modules: HashMap::new() } }
+    pub fn add_root(&mut self, root: PathBuf, windows: bool) {
+        if windows && root.ends_with("stdlib") {
+            let adapter = root.join("windows");
+            if adapter.is_dir() {
+                self.target_dirs.insert(Resolver::source_path(&root), adapter.clone());
+                self.paths.push(adapter);
+            }
+        }
+        self.paths.push(root);
+    }
 
     pub fn add_module(&mut self, specification: &str) -> std::result::Result<(), String> {
         let (name, filename) = specification.split_once('=')
@@ -200,7 +212,9 @@ impl Resolver {
             }
             return Ok(mapped.clone());
         }
-        for base in std::iter::once(dir).chain(self.search.paths.iter().map(PathBuf::as_path)) {
+        let adapter = self.search.target_dirs.get(dir).map(PathBuf::as_path);
+        let local = adapter.into_iter().chain(std::iter::once(dir));
+        for base in local.chain(self.search.paths.iter().map(PathBuf::as_path)) {
             for candidate in [base.join(format!("{name}.aeth")), base.join(name).join("mod.aeth")] {
                 if candidate.is_file() || self.overlays.contains_key(&Self::source_path(&candidate)) { return Ok(candidate); }
             }

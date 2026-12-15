@@ -33,7 +33,7 @@ fn boot_source_realpath(ctx:*BootContext,path:*u8)->*u8{
  let n:u64=strlen(path);let copy:*u8=malloc(n+1) as *u8;
  if copy!=0 as *u8{memcpy(copy as *void,path as *void,n+1);}return copy;
 }
-fn boot_project_candidate(ctx:*BootContext,directory:*u8,name:*u8)->*u8 {
+fn boot_project_candidate_at(ctx:*BootContext,directory:*u8,name:*u8)->*u8 {
  let path:*u8=boot_project_join(ctx,directory,name,".aeth");if path==(0 as *u8) {return path;}
  let mut resolved:*u8=boot_source_realpath(ctx,path);
  if resolved==(0 as *u8) {
@@ -45,6 +45,24 @@ fn boot_project_candidate(ctx:*BootContext,directory:*u8,name:*u8)->*u8 {
  }
  if resolved==(0 as *u8) {return resolved;}
  let result:*u8=boot_copy(ctx,resolved,strlen(resolved));free(resolved as *void);return result;
+}
+// The Windows sysroot can be an ordinary source checkout. Select its adapters
+// for transitive imports too, without changing application-local lookup.
+fn boot_project_candidate(ctx:*BootContext,directory:*u8,name:*u8)->*u8 {
+ if platform_windows() {
+  let len:u64=strlen(directory);
+  if len>=7 && strcmp(directory+(len-7),"/stdlib")==0 {
+   let mut root:*BootRoot=ctx.roots;
+   while root!=0 as *BootRoot && strcmp(root.path,directory)!=0 {root=root.next;}
+   if root!=0 as *BootRoot {
+    let adapter:*u8=boot_project_join(ctx,directory,"windows","");
+    if ctx.failed {return 0 as *u8;}
+    let local:*u8=boot_project_candidate_at(ctx,adapter,name);
+    if local!=0 as *u8 || ctx.failed {return local;}
+   }
+  }
+ }
+ boot_project_candidate_at(ctx,directory,name)
 }
 fn boot_project_find(ctx:*BootContext,module:*BootModule,name:*u8,token:*BootToken)->*u8 {
  let mut binding:*BootMappedModule=ctx.mapped;

@@ -50,6 +50,28 @@ def execute(name, library, objects=(), output=None):
             if output:
                 assert re.fullmatch(output, stdout), stdout
 
+# Use a source checkout layout. Direct and transitive imports must agree on
+# the target, while an application's own windows/ is never an overlay.
+def check_target_imports():
+    sdk = work / 'test-sdk'
+    std = sdk / 'stdlib'
+    app = work / 'test-app'
+    for base in (std, app):
+        (base / 'windows').mkdir(parents=True, exist_ok=True)
+    (std / 'platform_choice.aeth').write_text('pub fn unix_value()->i32 {1}\n')
+    (std / 'windows/platform_choice.aeth').write_text('pub fn windows_value()->i32 {2}\n')
+    (app / 'local_choice.aeth').write_text('pub fn app_value()->i32 {3}\n')
+    (app / 'windows/local_choice.aeth').write_text('pub fn wrong_value()->i32 {4}\n')
+    entry = app / 'main.aeth'
+    for target, name in [('x86_64-pc-windows-gnu', 'windows_value'), ('x86_64-unknown-linux-gnu', 'unix_value')]:
+        (std / 'wrapper.aeth').write_text(f'use platform_choice::{name}; pub fn read_value()->i32 {{{name}()}}\n')
+        entry.write_text(f'use wrapper::read_value; use platform_choice::{name}; use local_choice::app_value; '
+                         f'fn main()->i32 {{read_value()-{name}()+app_value()-3}}\n')
+        for option in (['--sysroot', sdk], ['-I', std]):
+            run([compiler, 'check', entry, '--target', target, '-I', app, *option])
+
+check_target_imports()
+
 for name in ['llvm_targets', 'jni_consumer', 'openblas', 'metal_compute']:
     run([compiler, 'check', fixture(name)])
 

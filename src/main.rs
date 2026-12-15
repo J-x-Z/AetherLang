@@ -199,22 +199,19 @@ fn run(cli: &Cli) -> Result<(), Diagnostic> {
 }
 
 fn module_search(cli: &Cli) -> Result<ModuleSearch, String> {
-    let mut search = ModuleSearch::new(search_paths(cli)?);
+    let mut search = search_paths(cli)?;
     for specification in &cli.modules { search.add_module(specification)?; }
     Ok(search)
 }
 
-fn search_paths(cli: &Cli) -> Result<Vec<PathBuf>, String> {
-    let mut paths = Vec::new();
+fn search_paths(cli: &Cli) -> Result<ModuleSearch, String> {
+    let mut paths = ModuleSearch::default();
     let windows = cli.target.split('-').any(|part| part == "windows")
         || (cli.target == "native" && cfg!(windows));
     // An explicit stdlib path must select the same adapters as --sysroot.
     // Do not search arbitrary application subdirectories named windows.
     let mut add_library = |library: PathBuf| {
-        if windows && library.ends_with("stdlib") && library.join("windows").is_dir() {
-            paths.push(library.join("windows"));
-        }
-        paths.push(library);
+        paths.add_root(library, windows);
     };
     cli.module_paths.iter().cloned().for_each(&mut add_library);
     if let Some(env) = std::env::var_os("AETHER_PATH") {
