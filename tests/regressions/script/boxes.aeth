@@ -1,0 +1,9 @@
+pub struct Boxed<T> { value: T }
+pub fn wrap<T>(value:T)->Boxed<T> { Boxed {value:value} }
+pub fn unwrap<T>(value:Boxed<T>)->T {value.value}
+pub fn first<T>(a:T,b:T)->T {a}
+pub fn borrowed<T>(x:&Boxed<T>)->T {x.value}
+pub fn translate<T>(x:Boxed<T>)->Boxed<Boxed<T>> {wrap(x)}
+pub fn pointer<T>(x:*T)->*T {x}
+pub fn ok<T>(x:T)->Result<T,i32> {Result::Ok(x)}
+use result::Result;

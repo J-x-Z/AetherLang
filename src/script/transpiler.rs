@@ -15,6 +15,8 @@ mod closures;
 #[path="transpiler_imports.rs"]
 mod imports;
 use imports::ImportedApi;
+#[path = "transpiler_generics.rs"]
+mod generics;
 #[path="transpiler_async.rs"]
 mod async_tasks;
 use types::{ScriptType, Dimension};

@@ -5,7 +5,6 @@ use runtime::*;
 use type_model::*;
 use semantic::boot_check_expr;
 use script_model::*;
-use borrow_model::br_contains;
 use dynamic::boot_dynamic_check;
 use methods::boot_methods_check;
 extern "C" {fn snprintf(buffer:*u8,size:u64,format:*u8,...)->i32;}
@@ -19,17 +18,6 @@ fn bs_literal(ctx:*BootContext,kind:i32,text:*u8,origin:*BootToken)->*BootNode{
  let node:*BootNode=boot_node(ctx,kind,token);if !ctx.failed{node.name=text;}return node;
 }
 fn bs_identifier(ctx:*BootContext,name:*u8,token:*BootToken)->*BootNode{let node:*BootNode=boot_node(ctx,BN_IDENT,token);if !ctx.failed{node.name=name;}return node;}
-fn bs_zero(ctx:*BootContext,ty:*BootType,token:*BootToken)->*BootNode{
- if ty.kind==BY_STRUCT{
-  let node:*BootNode=boot_node(ctx,BN_STRUCT_VALUE,token);if ctx.failed{return node;}node.ty=ty;let mut field:*BootNode=ty.fields;let mut tail:*BootNode=0 as *BootNode;
-  while field!=0 as *BootNode&&!ctx.failed{let value:*BootNode=boot_node(ctx,BN_FIELD,token);if ctx.failed{return 0 as *BootNode;}value.name=field.name;value.left=bs_zero(ctx,field.ty,token);if tail==0 as *BootNode{node.params=value;}else{tail.next=value;}tail=value;field=field.next;}return node;
- }
- if ty.kind==BY_ARRAY{let node:*BootNode=boot_node(ctx,BN_REPEAT,token);if ctx.failed{return node;}node.value=ty.extent as i64;node.left=bs_zero(ctx,ty.inner,token);return node;}
- if ty.kind==BY_PTR{let node:*BootNode=boot_node(ctx,BN_CAST,token);if ctx.failed{return node;}node.ty=ty;node.left=bs_literal(ctx,BN_INT,"0",token);return node;}
- if ty.kind==BY_BOOL{return bs_literal(ctx,BN_BOOL,"false",token);}
- if ty.kind==BY_F32||ty.kind==BY_F64{return bs_literal(ctx,BN_FLOAT,"0.0",token);}
- return bs_literal(ctx,BN_INT,"0",token);
-}
 fn bs_bind(state:*BootScriptState,name:*u8,ty:*BootType,token:*BootToken,param:*BootNode)->*BootScriptLocal{
  let ctx:*BootContext=state.context;let old:*BootScriptLocal=bs_local(state,name);
  if old!=0 as *BootScriptLocal{if old.ty!=ty{boot_error(ctx,token,"Script local keeps its first inferred type");}return old;}
@@ -200,7 +188,14 @@ pub fn boot_script_lower(ctx:*BootContext)->bool{
    }
    let mut local:*BootScriptLocal=state.locals;
    while local!=0 as *BootScriptLocal&&!ctx.failed{
-    if local.parameter.kind==BN_LET{let decl:*BootNode=local.parameter;if br_contains(local.ty,0){decl.flags=decl.flags|BF_SCRIPT_UNINIT;}else{decl.left=bs_zero(ctx,local.ty,local.token);}decl.next=function.body.body;function.body.body=decl;}
+    // Only hoist storage. bs_statement checked every incoming assignment
+    // path. Inventing a zero value is invalid for enums and aggregates
+    // containing them, and needlessly initializes large arrays twice.
+    if local.parameter.kind==BN_LET{
+     let decl:*BootNode=local.parameter;
+     decl.flags=decl.flags|BF_SCRIPT_UNINIT;
+     decl.next=function.body.body;function.body.body=decl;
+    }
     local=local.next;
    }
    if !bs_async_calls(ctx,function.body,false){return false;}

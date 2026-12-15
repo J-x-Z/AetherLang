@@ -18,6 +18,9 @@ impl fmt::Display for Dimension {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ScriptType {
+    Parameter(String),
+    Applied(String, Vec<ScriptType>),
+    Pointer(Box<ScriptType>),
     Reference{mutable:bool,inner:Box<ScriptType>},
     BorrowedInterface{name:String,mutable:bool},
     Callable {params:Vec<ScriptType>,result:Box<ScriptType>,identity:String,core:Option<String>},
@@ -46,6 +49,16 @@ impl fmt::Display for ScriptType {
             Self::BorrowedInterface{name,mutable}=>write!(f,"&{}dyn {}",if *mutable {"mut "}else{""},name),
             Self::Callable {core,..} => write!(f,"{}",core.as_deref().unwrap_or("_")),
             Self::Scalar(n) => write!(f, "{n}"),
+            Self::Parameter(name) => write!(f, "{name}"),
+            Self::Applied(name, args) => {
+                write!(f, "{name}<")?;
+                for (i, arg) in args.iter().enumerate() {
+                    if i != 0 { write!(f, ", ")?; }
+                    write!(f, "{arg}")?;
+                }
+                write!(f, ">")
+            }
+            Self::Pointer(inner) => write!(f, "*{inner}"),
             Self::Array(element, length) => write!(f, "[{element}; {length}]"),
         }
     }
@@ -57,6 +70,8 @@ impl ScriptType {
             Self::BorrowedInterface{..}=>"Dyn",
             Self::Callable {..} => "Callable",
             Self::Scalar(name) => name,
+            Self::Applied(name, _) | Self::Parameter(name) => name,
+            Self::Pointer(_) => "Pointer",
             Self::Array(..) => "Array",
         }
     }
@@ -84,7 +99,8 @@ impl ScriptType {
     fn substitute(&self, bindings: &HashMap<String, Dimension>) -> Result<Self> {
         Ok(match self {
             Self::Reference{mutable,inner}=>Self::Reference{mutable:*mutable,inner:Box::new(inner.substitute(bindings)?)},
-            Self::BorrowedInterface{..}|Self::Scalar(_) | Self::Callable {..} => self.clone(),
+            Self::BorrowedInterface{..}|Self::Scalar(_) | Self::Callable {..} |
+            Self::Applied(..) | Self::Parameter(_) | Self::Pointer(_) => self.clone(),
             Self::Array(element, length) => Self::Array(
                 Box::new(element.substitute(bindings)?),
                 match length {
@@ -189,7 +205,9 @@ impl Transpiler {
         ))
     }
     pub(super) fn call_result_type(&self, name: &str, args: &[Expr]) -> Result<ScriptType> {
-        if let Some((_,ret))=self.imported.functions.get(name) {return Ok(ret.clone());}
+        if let Some((params,ret))=self.imported.functions.get(name) {
+            return self.imported_result(name, params, ret, args);
+        }
         let function = self
             .definitions
             .get(name)

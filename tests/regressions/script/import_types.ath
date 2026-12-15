@@ -1,0 +1,23 @@
+from boxes import Boxed as Cell, wrap, unwrap, first, borrowed, translate, pointer, ok
+from result import Result as Outcome, result_or, result_is_ok, result_ok
+from option import Option, option_or
+
+def main():
+    num = wrap(17)
+    ratio = wrap(0.625)
+    inner = translate(num)
+    if inner.value.value != 17 or unwrap(ratio) != 0.625:
+        return 1
+    copy = first(wrap(23), num)
+    if borrowed(ref(copy)) != 23:
+        return 2
+    both = ok(inner)
+    if not result_is_ok(both):
+        return 3
+    value = result_or(both, translate(copy))
+    if value.value.value != 17:
+        return 4
+    if option_or(result_ok(ok(True)), False) != True:
+        return 5
+    print(pointer("typed imports ok"))
+    return 0

@@ -697,7 +697,10 @@ pub fn boot_check(ctx:*BootContext)->bool {
   if imported!=(0 as *BootNode) && !boot_foreign_same(imported,item) {boot_error(ctx,item.token,"local declaration conflicts with imported symbol");return false;}
   let mut prior:*BootNode=ctx.program.body;
   while prior!=item {
-   if strcmp(prior.name,item.name)==0 {
+   // Script inference may already have instantiated a Core template.
+   // Instances share the template name and are never source declarations.
+   // They still need the ordinary signature and body checks below.
+   if item.origin==0 as *BootNode && prior.origin==0 as *BootNode && strcmp(prior.name,item.name)==0 {
     if boot_c_symbol(prior) && boot_c_symbol(item) {
      if !boot_foreign_same(prior,item){boot_error(ctx,item.token,"incompatible cross-module foreign declarations");return false;}
      if (prior.flags&BF_EXPORT)!=0 && (item.flags&BF_EXPORT)!=0{boot_error(ctx,item.token,"duplicate exported definition");return false;}

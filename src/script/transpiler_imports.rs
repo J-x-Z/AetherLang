@@ -5,6 +5,7 @@ use crate::frontend::ast as core;
 
 #[derive(Clone, Default)]
 pub(super) struct ImportedApi {
+    pub parameters: HashMap<String, Vec<String>>,
     pub functions: HashMap<String, (Vec<ScriptType>, ScriptType)>,
     pub async_functions: HashSet<String>,
     pub values: HashMap<String, ScriptType>,
@@ -12,24 +13,45 @@ pub(super) struct ImportedApi {
     pub methods: HashMap<(String, String), (Vec<ScriptType>, ScriptType)>,
 }
 struct Reader<'a> {
+    parameters: Vec<String>,
     names: HashMap<String, String>,
     aliases: HashMap<String, &'a core::Type>,
     constants: HashMap<String, core::ConstDef>,
     width: crate::types::PointerWidth,
 }
 impl Reader<'_> {
+    fn template(&mut self, params: &[core::GenericParam], legacy: &[core::Ident]) -> Result<()> {
+        if params.iter().any(|p| matches!(p, core::GenericParam::Const{..})) {
+            return Err("imported templates with const parameters require a concrete Core adapter".into());
+        }
+        self.parameters = legacy.iter().map(|p| p.name.clone()).collect();
+        Ok(())
+    }
+    fn public_name(&self, name: &str) -> Result<String> {
+        self.names.get(name).cloned().ok_or_else(|| format!("imported API exposes private or unsupported type '{name}'"))
+    }
     fn ty(&self, ty: &core::Type, depth: usize) -> Result<ScriptType> {
         if depth > 64 {
             return Err("finite imported type alias expansion".into());
         }
         Ok(match ty {
             core::Type::Named(name,_)=>{
+                if self.parameters.contains(name) {return Ok(ScriptType::Parameter(name.clone()));}
                 if let Some(alias)=self.aliases.get(name) {return self.ty(alias,depth+1);}
                 match name.as_str() {
                     "void"|"bool"|"char"|"i8"|"u8"|"i16"|"u16"|"i32"|"u32"|"i64"|"u64"|"isize"|"usize"|"f32"|"f64"=>name.clone().into(),
-                    _=>self.names.get(name).ok_or_else(||format!("imported API exposes private or unsupported type '{name}'"))?.clone().into(),
+                    _=>self.public_name(name)?.into(),
                 }
             }
+            core::Type::Generic(name, args, _) => ScriptType::Applied(
+                self.public_name(name)?, args.iter().map(|a|self.ty(a,depth+1)).collect::<Result<_>>()?,
+            ),
+            core::Type::GenericWithArgs {name,args,..} => ScriptType::Applied(
+                self.public_name(name)?, args.iter().map(|a|match a {
+                    core::GenericArg::Type(t)=>self.ty(t,depth+1),
+                    core::GenericArg::Const(_)=>Err("imported constant type arguments require a concrete Core adapter".into()),
+                }).collect::<Result<_>>()?,
+            ),
             core::Type::Ref{mutable,inner,..}=>match inner.as_ref() {
                 core::Type::Dyn(name,_)=>ScriptType::BorrowedInterface {name:self.names.get(name).ok_or("dynamic interface must be publicly reachable")?.clone(),mutable:*mutable},
                 _=>ScriptType::Reference{mutable:*mutable,inner:Box::new(self.ty(inner,depth+1)?)},
@@ -44,12 +66,14 @@ impl Reader<'_> {
             },
             core::Type::Pointer(inner,_)=>{
                 let inner=self.ty(inner,depth+1)?;
-                if !matches!(inner,ScriptType::Scalar(_)) {return Err("imported raw pointers currently require a named scalar or record pointee".into());}
-                format!("*{inner}").into()
+                if !matches!(inner,ScriptType::Scalar(_)|ScriptType::Parameter(_)|ScriptType::Applied(..)) {
+                    return Err("imported raw pointers require a named scalar or record pointee".into());
+                }
+                ScriptType::pointer(inner)
             }
             core::Type::Unit(_)=>"void".into(),
             core::Type::Never(_)=>"!".into(),
-            _=>return Err("typed Script imports currently support non-generic scalar/record values, fixed arrays, references and borrowed dynamic interfaces".into()),
+            _=>return Err("typed Script imports support named values, type templates, fixed arrays, references and borrowed dynamic interfaces".into()),
         })
     }
 }
@@ -61,6 +85,7 @@ impl ImportedApi {
         width: crate::types::PointerWidth,
     ) -> Result<Self> {
         let mut reader = Reader {
+            parameters: Vec::new(),
             names: HashMap::new(),
             aliases: HashMap::new(),
             constants: program
@@ -93,14 +118,19 @@ impl ImportedApi {
         }
         let mut result = Self::default();
         for (name, target) in bindings {
+            reader.parameters.clear();
             let mut found = false;
             let inspected = (|| -> Result<()> {
                 for item in &program.items {
                     match item {
                         core::Item::Function(f) if f.name.name == *target => {
                             found = true;
-                            if !f.type_params.is_empty() || !f.generic_params.is_empty() {
-                                return Err("generic Core function imports are not yet exposed in Script; use a concrete public adapter".into());
+                            reader.template(&f.generic_params, &f.type_params)?;
+                            if !reader.parameters.is_empty() {
+                                if f.annotations.iter().any(|a| a.name.name == "async") {
+                                    return Err("imported async templates require a concrete Core adapter".into());
+                                }
+                                result.parameters.insert(name.clone(),reader.parameters.clone());
                             }
                             let params = f
                                 .params
@@ -122,8 +152,9 @@ impl ImportedApi {
                         }
                         core::Item::Struct(s) if s.name.name == *target => {
                             found = true;
-                            if !s.type_params.is_empty() || !s.generic_params.is_empty() {
-                                return Err("import a concrete Core record or alias instead of a generic record template".into());
+                            reader.template(&s.generic_params, &s.type_params)?;
+                            if !reader.parameters.is_empty() {
+                                result.parameters.insert(name.clone(),reader.parameters.clone());
                             }
                             for field in &s.fields {
                                 result.fields.insert(
@@ -131,6 +162,11 @@ impl ImportedApi {
                                     reader.ty(&field.ty, 0)?,
                                 );
                             }
+                        }
+                        core::Item::Enum(e) if e.name.name == *target => {
+                            found = true;
+                            // The original Core enum owns the payload and layout.
+                            reader.template(&e.generic_params, &e.type_params)?;
                         }
                         core::Item::Trait(t) | core::Item::Interface(t)
                             if t.name.name == *target =>
@@ -273,14 +309,22 @@ impl Transpiler {
         while let ScriptType::Reference { inner, .. } = ty {
             ty = *inner;
         }
-        let ScriptType::Scalar(name) = ty else {
-            return Err("field access requires an imported Core record".into());
+        let (name,args) = match ty {
+            ScriptType::Scalar(name) => (name.strip_prefix('*').unwrap_or(&name).to_owned(), vec![]),
+            ScriptType::Applied(name, args) => (name, args),
+            ScriptType::Pointer(inner) => match *inner {
+                ScriptType::Applied(name,args) => (name,args),
+                _ => return Err("field access requires an imported Core record".into()),
+            },
+            _ => return Err("field access requires an imported Core record".into()),
         };
-        self.imported
+        let ty = self.imported
             .fields
-            .get(&(name, field.into()))
-            .cloned()
-            .ok_or_else(|| format!("unknown imported record field '{field}'"))
+            .get(&(name.clone(), field.into()))
+            .ok_or_else(|| format!("unknown imported record field '{field}'"))?;
+        let Some(params) = self.imported.parameters.get(&name) else {return Ok(ty.clone());};
+        if params.len() != args.len() {return Err(format!("missing type arguments for '{name}'"));}
+        ty.bind_types(&params.iter().cloned().zip(args).collect())
     }
     pub(super) fn reference_builtin(
         &self,
