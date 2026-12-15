@@ -134,9 +134,9 @@ pub fn boot_emit_llvm(ctx:*BootContext)->bool{
  if ctx.failed||ctx.program==(0 as *BootNode)||ctx.output==(0 as *void){return false;}
  if !boot_choose_namespace(ctx){return false;}
  let mut item:*BootNode=ctx.program.body;
- if ctx.bare_x86_64{
-  ll_text(ctx,BARE_TRIPLE_LINE);ll_text(ctx,"\n");
-  ll_text(ctx,BARE_LAYOUT_LINE);ll_text(ctx,"\n");
+ if ctx.bare.machine!=0{
+  ll_text(ctx,ctx.bare.triple_line);ll_text(ctx,"\n");
+  ll_text(ctx,ctx.bare.layout_line);ll_text(ctx,"\n");
  }else{ll_text(ctx,"; Aether Core direct LLVM IR (64-bit host ABI)\n");}
  ll_intrinsics(ctx);
  if ctx.uses_errno && !ctx.errno_declared {fprintf(ctx.output,"declare ptr @%s()\n",ctx.errno_name);}

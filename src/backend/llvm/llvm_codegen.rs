@@ -171,7 +171,7 @@ impl LLVMCodeGen {
     }
 
     /// Generate LLVM IR for a function
-    fn generate_function(&mut self, func: &IRFunction, no_red_zone: bool) -> Result<()> {
+    fn generate_function(&mut self, func: &IRFunction, no_red_zone: bool, strict_align: bool) -> Result<()> {
         unsafe {
             let abi = self.abi.get(&func.name).cloned().ok_or_else(|| Error::CodeGen("function ABI missing".into()))?;
             let name = CString::new(func.name.as_str()).unwrap();
@@ -226,6 +226,15 @@ impl LLVMCodeGen {
                 let kind = LLVMGetEnumAttributeKindForName(name.as_ptr().cast(), name.len());
                 if kind != 0 { LLVMAddAttributeAtIndex(llvm_func, u32::MAX, LLVMCreateEnumAttribute(self.context, kind, 0)); }
             };
+            if strict_align {
+                // Keep the policy in exported IR as well as the object writer.
+                let name = b"target-features";
+                let features = b"+strict-align";
+                LLVMAddAttributeAtIndex(llvm_func, u32::MAX, LLVMCreateStringAttribute(
+                    self.context, name.as_ptr().cast(), name.len() as u32,
+                    features.as_ptr().cast(), features.len() as u32,
+                ));
+            }
             if no_red_zone || func.interrupt {
                 attribute("noredzone");
             }
@@ -989,7 +998,11 @@ impl LLVMCodeGen {
             }
             
             let cpu = CString::new("generic").unwrap();
-            let features = CString::new("").unwrap();
+            let features = CString::new(if crate::backend::system_attributes::bare_aarch64(&self.target_triple) {
+                "+strict-align"
+            } else {
+                ""
+            }).unwrap();
             // Hosted Linux linkers commonly produce PIE executables by
             // default. Static text relocations (notably R_X86_64_32 for a
             // string address) cannot participate in that link. Keep the
@@ -1195,9 +1208,10 @@ impl LLVMCodeGen {
                 unsafe { LLVMSetLinkage(declared, llvm_sys::LLVMLinkage::LLVMInternalLinkage); }
             }
         }
-        let no_red_zone = crate::backend::system_attributes::bare_x86_64(&self.target_triple);
+        let strict_align = crate::backend::system_attributes::bare_aarch64(&self.target_triple);
+        let no_red_zone = strict_align || crate::backend::system_attributes::bare_x86_64(&self.target_triple);
         for func in &module.functions {
-            self.generate_function(func, no_red_zone)?;
+            self.generate_function(func, no_red_zone, strict_align)?;
         }
         
         // Verify

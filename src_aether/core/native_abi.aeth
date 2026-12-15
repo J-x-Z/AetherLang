@@ -20,7 +20,8 @@ pub fn boot_abi_needed(fn_node:*BootNode)->bool{
 }
 pub fn boot_abi_target(ctx:*BootContext,node:*BootNode)->bool{
  if ctx.native_abi!=0{return true;}
- if ctx.bare_x86_64{ctx.native_abi=2;return true;}
+ if ctx.bare.machine==EM_AARCH64{ctx.native_abi=1;return true;}
+ if ctx.bare.machine==EM_X86_64{ctx.native_abi=2;return true;}
  if platform_windows(){ctx.native_abi=ABI_WIN64;return true;}
  let info:*u8=boot_host_info(ctx);if ctx.failed{return false;}
  if strcmp(info,"Darwin")==0{
@@ -41,7 +42,7 @@ fn boot_win64_fields(ctx:*BootContext,ty:*BootType,token:*BootToken)->bool{
  return true;
 }
 pub fn boot_win64_check(ctx:*BootContext,ty:*BootType,token:*BootToken)->bool{
- if ty.kind!=BY_STRUCT || !platform_windows() || ctx.bare_x86_64{return true;}
+ if ty.kind!=BY_STRUCT || !platform_windows() || ctx.bare.machine!=0{return true;}
  return boot_layout(ctx,ty,0,token) && boot_win64_fields(ctx,ty,token);
 }
 fn boot_hfa(ty:*BootType)->i32{

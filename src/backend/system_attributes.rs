@@ -13,9 +13,21 @@ pub(crate) fn bare_x86_64(target: &str) -> bool {
             && t.operating_system == OperatingSystem::None_)
 }
 
+/// Before translation is enabled, unaligned accesses to memory on AArch64
+/// can fault, even for ordinary aggregate copies. Keep hosted code unchanged.
+pub(crate) fn bare_aarch64(target: &str) -> bool {
+    use target_lexicon::{Architecture, OperatingSystem, Triple};
+    target.parse::<Triple>().is_ok_and(|t|
+        matches!(t.architecture, Architecture::Aarch64(_))
+            && t.operating_system == OperatingSystem::None_)
+}
+
 pub(crate) fn c_machine_flags(command: &mut std::process::Command, target: &str, module: &IRModule) {
     if module.no_std {
         command.arg("-ffreestanding");
+    }
+    if bare_aarch64(target) {
+        command.arg("-mstrict-align");
     }
     if bare_x86_64(target) || module.functions.iter().any(|f| f.interrupt) {
         command.arg("-mno-red-zone");
@@ -113,7 +125,15 @@ pub fn validate(module: &IRModule, target: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::bare_x86_64;
+    use super::{bare_x86_64, bare_aarch64};
+
+    #[test]
+    fn strict_alignment_is_specific_to_bare_arm64() {
+        assert!(bare_aarch64("aarch64-unknown-none"));
+        for target in ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-none"] {
+            assert!(!bare_aarch64(target), "{target}");
+        }
+    }
 
     #[test]
     fn bare_x86_64_stack_convention_follows_the_os_and_architecture() {

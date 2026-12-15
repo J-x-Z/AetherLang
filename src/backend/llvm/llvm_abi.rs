@@ -135,7 +135,7 @@ impl LLVMCodeGen {
                 _ => AbiValue::Indirect,
             });
         }
-        if target != ForeignAbiTarget::DarwinAarch64 { return Err(Error::CodeGen(format!("{}: '{}'", AGGREGATE_ABI_ERROR, self.target_triple))); }
+        if !matches!(target, ForeignAbiTarget::DarwinAarch64 | ForeignAbiTarget::Aapcs64) { return Err(Error::CodeGen(format!("{}: '{}'", AGGREGATE_ABI_ERROR, self.target_triple))); }
         let size = LLVMABISizeOfType(self.target_data, native);
         if size == 0 { return Ok(AbiValue::Ignore); }
         if let Some((float, count)) = self.homogeneous_float(ty) {
@@ -162,14 +162,11 @@ impl LLVMCodeGen {
 
     fn declare_abi(&mut self, name: &str, params: &[(String, IRType)], ret: &IRType, variadic: bool, c_abi: bool) -> Result<LLVMValueRef> {
         unsafe {
-            let arch = self.target_triple.split('-').next().unwrap_or("");
-            let extend_narrow_integers = c_abi && match arch {
-                "aarch64" | "arm64" => self.target_triple.contains("-apple-"),
-                "x86_64" => self.target_triple.contains("-apple-") || self.target_triple.contains("-linux-"),
-                _ => false,
-            };
+            let target = ForeignAbiTarget::for_triple(&self.target_triple);
+            let extend_narrow_integers = c_abi && matches!(target,
+                ForeignAbiTarget::DarwinAarch64 | ForeignAbiTarget::SysvX86_64);
             let result = (ret.clone(), self.classify_abi(ret, true, c_abi)?);
-            let sysv = c_abi && ForeignAbiTarget::for_triple(&self.target_triple) == ForeignAbiTarget::SysvX86_64;
+            let sysv = c_abi && target == ForeignAbiTarget::SysvX86_64;
             let mut gp = if matches!(result.1, AbiValue::Indirect) { 5usize } else { 6usize };
             let mut sse = 8usize;
             let mut lowered_params = Vec::new();
@@ -192,7 +189,7 @@ impl LLVMCodeGen {
                 lowered_params.push((ty.clone(), lowering));
             }
             let extend_bool = extend_narrow_integers ||
-                (c_abi && ForeignAbiTarget::for_triple(&self.target_triple) == ForeignAbiTarget::WindowsX86_64);
+                (c_abi && target == ForeignAbiTarget::WindowsX86_64);
             let abi = FunctionAbi { extend_narrow_integers, extend_bool, params: lowered_params, result, variadic };
             let mut parameter_types = Vec::new();
             if matches!(abi.result.1, AbiValue::Indirect) { parameter_types.push(LLVMPointerTypeInContext(self.context, 0)); }

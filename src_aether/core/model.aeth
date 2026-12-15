@@ -84,6 +84,11 @@ pub struct BootBinding { name:*u8,node:*BootNode,depth:i32,next:*BootBinding }
 pub struct BootOverlay {path:*u8,text:*u8,length:u64,version:i64,next:*BootOverlay}
 pub struct BootDynImplementation{contract:*BootType,target:*BootType,methods:*BootNode,token:*BootToken,next:*BootDynImplementation}
 pub struct BootPatternUse {pattern:*BootNode,next:*BootPatternUse}
+// One descriptor selects the target at semantic check, IR emission,
+// assembler invocation and publication. Machine zero selects the host.
+pub const EM_X86_64:u8=62;
+pub const EM_AARCH64:u8=183;
+pub struct BootTarget { machine:u8, argument:*u8, triple_line:*u8, layout_line:*u8 }
 pub struct BootContext {
  index_patterns:bool,pattern_uses:*BootPatternUse,
  dynamic_impls:*BootDynImplementation,
@@ -93,7 +98,7 @@ pub struct BootContext {
  failed:bool,next_id:i32,depth:i32,bindings:*BootBinding,
  function:*BootNode,loop_depth:i32,output:*void,c_namespace:i32,
  module:*BootModule,root_module:*BootModule,modules:*BootModule,modules_tail:*BootModule,
- unsafe_depth:i32,packed_relocation:bool,host_info:*u8,bare_x86_64:bool,native_abi:i32,no_main:bool,export_namespace:*u8,uses_errno:bool,errno_name:*u8,errno_declared:bool,
+ unsafe_depth:i32,packed_relocation:bool,host_info:*u8,bare:BootTarget,native_abi:i32,no_main:bool,export_namespace:*u8,uses_errno:bool,errno_name:*u8,errno_declared:bool,
  module_count:i32,source_total:u64,roots:*BootRoot,mapped:*BootMappedModule,
  llvm_serial:i32,llvm_block:i32,llvm_break:i32,llvm_continue:i32,llvm_terminated:bool,parse_condition:bool,
  value_type:*BootType,value_target:*BootNode,llvm_yield:i32,

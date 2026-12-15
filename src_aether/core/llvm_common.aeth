@@ -4,13 +4,11 @@ use host_platform::platform_windows;
 use runtime::*;
 use memory_volatile::{vm_function,vm_access};
 extern "C" {fn strtod(text:*u8,end:**u8)->f64;}
-// Clang's canonical target lines for the implemented freestanding SysV ABI.
-pub const BARE_TRIPLE_LINE:*u8="target triple = \"x86_64-unknown-none\"";
-pub const BARE_LAYOUT_LINE:*u8="target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"";
 // Direct opaque-pointer LLVM IR utilities. No LLVM/Rust emitter is invoked.
 pub fn ll_text(ctx:*BootContext,text:*u8){fputs(text,ctx.output);}
 pub fn ll_definition_attrs(ctx:*BootContext){
- if ctx.bare_x86_64{ll_text(ctx," noredzone");}
+ if ctx.bare.machine!=0{ll_text(ctx," noredzone");}
+ if ctx.bare.machine==EM_AARCH64{ll_text(ctx," \"target-features\"=\"+strict-align\"");}
 }
 pub fn ll_return_void(ctx:*BootContext){
  if (ctx.function.flags&BF_INTERRUPT)!=0 {
@@ -44,9 +42,11 @@ pub fn ll_function(ctx:*BootContext,node:*BootNode){
  if boot_c_symbol(node) && ((node.flags&BF_EXPORT)==0 || !boot_abi_needed(node)){fprintf(ctx.output,"@%s",node.name);}else{fprintf(ctx.output,"@a%d_f%d",ctx.c_namespace,node.id);}
 }
 pub fn ll_attr(ctx:*BootContext,ty:*BootType){
+ // Generic AAPCS64 leaves upper bits unspecified, including i1.
+ if ctx.bare.machine==EM_AARCH64{return;}
  if ty.kind==BY_BOOL{ll_text(ctx,"zeroext ");return;}
  // Win64 leaves integer bits above a narrow parameter or result unspecified.
- if platform_windows() && !ctx.bare_x86_64{return;}
+ if platform_windows() && ctx.bare.machine==0{return;}
  if ty.kind==BY_U8||ty.kind==BY_U16{ll_text(ctx,"zeroext ");}
  if ty.kind==BY_I8||ty.kind==BY_I16{ll_text(ctx,"signext ");}
 }

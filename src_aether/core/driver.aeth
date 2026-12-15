@@ -96,9 +96,9 @@ fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regul
      if i>=argc {return boot_arguments_error(ctx,"--target requires a target triple");}
      target=argv[i];i=i+1;
     }
-    if ctx.bare_x86_64 {return boot_arguments_error(ctx,"duplicate --target");}
-    if strcmp(target,"x86_64-unknown-none")!=0{return boot_arguments_error(ctx,"supported cross target: x86_64-unknown-none");}
-    ctx.bare_x86_64=true;continue;
+    if ctx.bare.machine!=0 {return boot_arguments_error(ctx,"duplicate --target");}
+    if !boot_target(ctx,target) {return boot_arguments_error(ctx,"supported cross targets are x86_64-unknown-none and aarch64-unknown-none");}
+    continue;
    }
    if strcmp(arg,"-q")==0 || strcmp(arg,"--quiet")==0 {continue;}
    if strcmp(arg,"--check")==0 {
@@ -158,7 +158,7 @@ fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regul
    cmd.input=arg;
   }
  }
- if ctx.bare_x86_64 && (cmd.lsp || cmd.symbols || backend==1 || format==1 || (!cmd.check && format!=2 && format!=3)) {
+ if ctx.bare.machine!=0 && (cmd.lsp || cmd.symbols || backend==1 || format==1 || (!cmd.check && format!=2 && format!=3)) {
   return boot_arguments_error(ctx,"bare-metal target supports LLVM check, --emit-llvm or --emit-obj");
  }
  if cmd.lsp{
@@ -173,7 +173,7 @@ fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regul
   if regular{cmd.output=boot_default_output(ctx,cmd.input,format);if ctx.failed{return false;}}else if native && format==0 {cmd.output="a.out";if platform_windows(){cmd.output="a.exe";}}else{return boot_arguments_error(ctx,"generation requires -o output");}
  }
  if format==1 && backend==2 || format==2 && backend==1 {return boot_arguments_error(ctx,"output format conflicts with selected backend");}
- cmd.llvm=ctx.bare_x86_64 || format==2 || (cmd.native && backend!=1) || (cmd.check && (backend==2 || (check_command && backend==0)));
+ cmd.llvm=ctx.bare.machine!=0 || format==2 || (cmd.native && backend!=1) || (cmd.check && (backend==2 || (check_command && backend==0)));
  }
  let paths:*u8=platform_env(ctx,"AETHER_PATH");
  if paths!=0 as *u8 {
@@ -231,7 +231,7 @@ fn boot_compiler_entry(argc:i32,argv:**u8,regular:bool)->i32 {
  if argc==2 && (strcmp(argv[1],"--version")==0 || strcmp(argv[1],"-V")==0){printf("aethc %s (self-hosted)\n",boot_version());return 0;}
  if argc==2 && (strcmp(argv[1],"--help")==0 || strcmp(argv[1],"-h")==0){
   printf("Usage: aethc [build|check] SOURCE [-I DIR] [--backend llvm|c] [-O0..3] [-o FILE]\n");
-  printf("       [--emit-c|--emit-llvm|--emit-obj] [--target x86_64-unknown-none] [--link-object FILE] [-l LIB] [--cc CC]\n");return 0;
+  printf("       [--emit-c|--emit-llvm|--emit-obj] [--target x86_64-unknown-none|aarch64-unknown-none] [--link-object FILE] [-l LIB] [--cc CC]\n");return 0;
  }
  let ctx:*BootContext=boot_context_new(0 as *u8,0,"aether-core");
  if ctx==0 as *BootContext {return 1;}
@@ -242,7 +242,7 @@ fn boot_compiler_entry(argc:i32,argv:**u8,regular:bool)->i32 {
  let mut ok:bool=cmd!=0 as *BootCommand && boot_parse_command(ctx,cmd,argc,argv,regular);
  if ok&&cmd.lsp{let status:i32=boot_lsp(ctx);boot_context_free(ctx);return status;}
  if ok {ok=boot_project(ctx,cmd.input);}
- if ok && ctx.bare_x86_64 && !ctx.no_std {ok=boot_arguments_error(ctx,"bare-metal target requires a root #![no_std]");}
+ if ok && ctx.bare.machine!=0 && !ctx.no_std {ok=boot_arguments_error(ctx,"bare-metal target requires a root #![no_std]");}
  if ok {ctx.index_patterns=cmd.symbols;ok=boot_check(ctx);}
  if ok && ctx.uses_errno {ok=boot_errno_target(ctx);}
  if ok && cmd.llvm {ok=boot_llvm_supported(ctx);}

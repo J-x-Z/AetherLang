@@ -643,7 +643,7 @@ fn boot_in_interrupt(ctx:*BootContext)->bool {
 }
 
 fn boot_interrupt_signature(ctx:*BootContext,item:*BootNode)->bool {
- if !ctx.bare_x86_64 || !ctx.no_std {
+ if ctx.bare.machine!=EM_X86_64 || !ctx.no_std {
   boot_error(ctx,item.token,"interrupt entry requires the x86_64-unknown-none no_std target");return false;
  }
  if item.generics!=0 as *BootNode || item.ty.kind!=BY_VOID || (item.flags&(4|BF_DROP|BF_ASYNC))!=0 {

@@ -1,6 +1,6 @@
 //! Target families with verified LLVM lowering for by-value foreign types.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ForeignAbiTarget { DarwinAarch64, SysvX86_64, WindowsX86_64, Other }
+pub enum ForeignAbiTarget { DarwinAarch64, Aapcs64, SysvX86_64, WindowsX86_64, Other }
 
 impl ForeignAbiTarget {
     pub fn for_triple(target: &str) -> Self {
@@ -12,6 +12,10 @@ impl ForeignAbiTarget {
         let arch = triple.split('-').next().unwrap_or("");
         if matches!(arch, "aarch64" | "arm64") && triple.contains("-apple-") {
             Self::DarwinAarch64
+        } else if matches!(triple, "aarch64-unknown-none" | "aarch64-unknown-none-elf") {
+            Self::Aapcs64
+        } else if matches!(triple, "x86_64-unknown-none" | "x86_64-unknown-none-elf") {
+            Self::SysvX86_64
         } else if arch == "x86_64" && triple.split('-').any(|part| part == "windows") {
             Self::WindowsX86_64
         } else if arch == "x86_64" && (triple.contains("-linux-") || triple.contains("-apple-")) &&
@@ -27,5 +31,5 @@ impl ForeignAbiTarget {
 }
 
 pub const VECTOR_ABI_ERROR: &str = "foreign vector ABI requires a direct supported 128-bit vector on Apple arm64; use a scalar-pointer interface for nested or unsupported vectors";
-pub const AGGREGATE_ABI_ERROR: &str = "aggregate C ABI lowering is currently implemented for Apple arm64, x86_64 SysV and Windows x64; use a pointer interface or the C backend on this target";
+pub const AGGREGATE_ABI_ERROR: &str = "aggregate C ABI lowering is currently implemented for Apple arm64, bare AAPCS64, x86_64 SysV and Windows x64, use a pointer interface or the C backend on this target";
 pub const WIN64_LAYOUT_ERROR: &str = "Windows x64 by-value C interfaces require a structure or union with nonzero-size fields; use a pointer for bare arrays or empty layouts";
