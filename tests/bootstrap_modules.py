@@ -114,7 +114,7 @@ positive('local-before-roots', {
 positive('diamond', {
  'main.aeth':'use a;use b;fn main()->i32{return a::value()+b::value()-42;}',
  'a.aeth':'use common::*;pub fn value()->i32{return number;}',
- 'b.aeth':'use common as shared;pub fn value()->i32{return shared::number;}',
+ 'b.aeth':'use common as via_b;pub fn value()->i32{return via_b::number;}',
  'common.aeth':'pub const number:i32=21;'})
 # Both aliases resolve to the same canonical file; its nominal type must be shared.
 folder = files('canonical', {
@@ -155,6 +155,8 @@ positive('generic-module-identity', {
  'b.aeth':'fn private(x:i32)->i32{x+10}pub struct Box<T>{value:T}pub fn make<T>(value:T)->Box<T>{Box{value:value}}'},levels=('0','2'))
 
 bad = {
+ 'reserved-import-alias': ({'main.aeth':'use common as shared;fn main(){}',
+                            'common.aeth':'pub const number:i32=21;'}, 'expected an import identifier'),
  'generic-inference-missing': ({'main.aeth':'fn null<T>()->*T{0 as *T}fn main(){null();}'}, 'cannot infer all'),
  'generic-inference-conflict': ({'main.aeth':'fn same<T>(a:T,b:T)->T{a}fn main(){let a:i32=1;let b:u8=2;same(a,b);}'}, 'conflicting generic'),
  'generic-body-type': ({'main.aeth':'fn wrong<T>(value:T)->i32{value}fn main(){let x:i32=wrong(true);}'}, 'type mismatch'),
