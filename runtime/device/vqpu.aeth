@@ -365,9 +365,17 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
                     let m:u32=8*current;
                     // Insert a zero into target axis of k. For SWAP only the
                     // (target=0,other=1) lane owns both members of the pair.
-                    for tile in 0..min(batches,4096) {
+                    // A known-zero axis excludes all amplitudes with that
+                    // bit set. Remove the pair's target from the greatest
+                    // possible input index. SWAP also needs the partner with
+                    // other=1 even when only its other=0 input is occupied.
+                    let mut top:u32=(size-1) & ~zero;
+                    if op==10 {top=top | other;}
+                    let bound:u32=broadcast((top & (bit-1)) | ((top>>1) & ~(bit-1)));
+                    let limit:u32=(bound+64*width)>>(6+shift);
+                    for tile in 0..min(min(batches,limit),4096) {
                         let k:u32=64*(tile*width+stripe+prefix_mode*group_id())+me;
-                        if k<size/2 {
+                        if k<=bound {
                             let i:u32=(k & (bit-1)) | ((k & ~(bit-1))<<1);
                             if op<8 || (i & other)!=0 {
                                 let mut j:u32=i | bit;

@@ -17,6 +17,21 @@ fn add(c:*Circuit,k:i32,a:u32,b:u32,r:f64)->Result<i32,i32> {
     if status!=0 {return Result::Err(status);}
     Result::Ok(0)
 }
+// X on wire zero has no amplitude at any high address. SWAP must
+// nevertheless visit the pair whose canonical lower-target index has
+// its high bit set. Exercise both operand orders before interference.
+pub fn grid_swap(n:u32)->Result<*Circuit,i32> {
+    if n<4 {return Result::Err(Q_INVALID);}
+    let c:*Circuit=quantum_new(n)?;
+    add(c,Q_X,0,0,0.0)?;
+    add(c,Q_SWAP,0,n-1,0.0)?;
+    add(c,Q_CX,1,n-1,0.0)?;
+    add(c,Q_SWAP,n-2,1,0.0)?;
+    add(c,Q_H,n-1,0,0.0)?;
+    add(c,Q_CZ,n-1,n-2,0.0)?;
+    add(c,Q_RZ,n-1,0,0.917)?;
+    Result::Ok(c)
+}
 // Every basis state is occupied with a nonuniform magnitude and phase.
 // The highest and lowest bit supply both targets and controls.
 pub fn grid_circuit(n:u32)->Result<*Circuit,i32> {

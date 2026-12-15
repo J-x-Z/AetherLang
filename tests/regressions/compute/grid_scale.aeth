@@ -142,8 +142,9 @@ fn compare(v:*VQD,f:*GridOracle,buf:*f32,depth:u32)->i32 {
          ex<0.000005 && ey<0.000005 && ez<0.000005 && view.peak_drift<0.000005) {return 74;}
     return 0;
 }
-fn compare_dense(s:*DeviceSession,q:u32,deep:bool,stream:bool,buf:*f32)->Result<i32,i32> {
-    let c:*Circuit=grid_circuit(q)?;
+fn compare_dense(s:*DeviceSession,q:u32,deep:bool,stream:bool,swap:bool,buf:*f32)->Result<i32,i32> {
+    let selected:Result<*Circuit,i32>=if swap {grid_swap(q)} else {grid_circuit(q)};
+    let c:*Circuit=selected?;
     let mut depth:u32=c.gates.len as u32;
     let start:u64=vqb_time();
     let f:*GridOracle=grid_oracle(c,stream)?;
@@ -199,7 +200,7 @@ fn run(argv:**u8)->Result<i32,i32> {
     if buf==0 as *f32 {device_close(s);return Result::Err(Q_ALLOC);}
     let result:Result<i32,i32>=if strcmp(argv[6],"caps")==0 {Result::Ok(0)}
         else if strcmp(argv[6],"tasks")==0 {joint(s,q,argv,buf)}
-        else {compare_dense(s,q,strcmp(argv[6],"deep")==0,strcmp(argv[6],"analytic")==0,buf)};
+        else {compare_dense(s,q,strcmp(argv[6],"deep")==0,strcmp(argv[6],"analytic")==0,strcmp(argv[6],"swap")==0,buf)};
     free(buf as *void);
     printf("usage q=%u peak=%llu rss=%llu submits=%llu passes=%llu syncs=%llu uploaded=%llu downloaded=%llu waited_ns=%llu retained=%llu wall_ns=%llu\n",
         q,s.queue.peak,vqb_peak_rss(),s.queue.submitted,s.passes,s.syncs,s.uploaded,s.downloaded,vqb_waited(),s.queue.used-retained,vqb_time()-start);

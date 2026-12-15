@@ -88,7 +88,7 @@ def estimate(kind, q, count):
     """Conservative simultaneous byte estimates. Each case runs in a fresh process."""
     states = (1 << q) * count if q else 0
     live = states * 8
-    gpu = kind in ("full", "deep", "analytic", "tasks")
+    gpu = kind in ("full", "deep", "analytic", "tasks", "swap")
     snapshot = live if kind == "tasks" else 0
     if not gpu:
         live = 0
@@ -103,6 +103,7 @@ def estimate(kind, q, count):
         "cpu": states * 32 + (1 << ((q + 1) // 2)) * 32,
         "full": states * 16,
         "deep": states * 16,
+        "swap": states * 16,
         "analytic": (1 << ((q + 1) // 2)) * 32,
         "tasks": 0,
     }["cpu" if kind == "cpu-depth" else kind]
@@ -162,6 +163,8 @@ def cases(a):
     if not a.only or "dense" in a.only:
         for q in REQUIRED:
             yield "deep" if q == 22 else "full", q, 1
+        for q in (8, 16, 22):
+            yield "swap", q, 1
     if not a.only or "tasks" in a.only:
         for q, g in (*EQUAL, (17, 4)):
             yield "tasks", q, g
@@ -208,6 +211,8 @@ def verify(rows, kind, q, count, caps, plan):
             assert all(r["amplitudes"] == 1 << q for r in layers)
             assert len(layers) == (7 if kind == "deep" else 1)
             assert usage["downloaded"] >= len(layers) * plan["state"]
+            if kind == "swap":
+                assert layers[0]["gates"] == 7
             if kind == "deep":
                 assert [r["gates"] for r in layers] == [29, 63, 64, 65, 128, 257, 384]
 
