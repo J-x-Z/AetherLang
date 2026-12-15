@@ -1,0 +1,137 @@
+# AetherLang
+
+[English](README.md) · [下载 0.3.0](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.0) · [示例](examples) · [语言特性](docs/FEATURES.md) · [JXZ](jxz/README.md)
+
+AetherLang 通过 LLVM 或 C 把有类型的程序编译为原生可执行文件。
+可以用 **Script**（`.ath`）写命令行工具，用 **Core**（`.aeth`）控制内存布局和 C 接口，也可以把量子电路编译给内置的 CPU 或 GPU 模拟器运行。两种语法编写的原生程序共用类型检查器。
+
+## 运行第一个程序
+
+把下面的代码保存为 `squares.ath`。Script 用缩进表示代码块，编译器会推断局部变量的类型。
+
+```text
+def square(x: int) -> int:
+    return x * x
+
+def main():
+    total = 0
+    for i in range(1, 101):
+        total = total + square(i)
+    print(total)
+    return 0
+```
+
+```sh
+aethc check squares.ath
+aethc build squares.ath -O2 -o squares
+./squares
+# 338350
+```
+
+添加 `--backend c` 可以改用 C 后端。用 `--emit-llvm` 或 `--emit-c` 查看生成代码。在 Windows 上将输出文件命名为 `squares.exe`。
+
+## 安装 0.3.0
+
+下载对应的压缩包，解压前对照 [SHA256SUMS](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.0/SHA256SUMS) 核对 SHA-256。[发行说明](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.0) 列出了运行库版本要求和包内清单的哈希值。生成原生程序需要 Clang、链接器和 C 运行库。
+
+| 平台 | 下载 | 工具链和可选的 GPU 支持 |
+| --- | --- | --- |
+| macOS 27 及以上，Apple 芯片 | [arm64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.0/aetherlang-v0.3.0-macos-arm64.tar.gz) | `aethc` 需要 Homebrew 的 `llvm@21`。自带 Metal 支持。使用 Vulkan 时还需安装 `molten-vk`。 |
+| GNU/Linux | [x86-64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.0/aetherlang-v0.3.0-linux-x86_64.tgz) · [arm64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.0/aetherlang-v0.3.0-linux-aarch64.tgz) | 包内带有独立的 LLVM 21 动态库。系统需要兼容的 glibc 和 libstdc++。Vulkan 需要加载器和设备驱动。 |
+| Windows x64 | [ZIP](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.0/aetherlang-v0.3.0-windows-x86_64.zip) | 自举编译器和 JXZ。配合 llvm-mingw UCRT 使用。可选 Vulkan。 |
+| Android arm64 | [Termux / shell](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.0/aetherlang-v0.3.0-android-arm64.tgz) | 自举工具和 Vulkan。要在手机上链接程序，请在 Termux 安装 Clang。 |
+
+**macOS 和 Linux** 请在解压目录中运行以下命令。安装器需要 Python 3，会校验文件，再把 `bin` 切换到配套的新工具链和标准库。
+
+```sh
+sh install.sh --package . --prefix "$HOME/.aetherlang"
+export PATH="$HOME/.aetherlang/bin:$PATH"
+aethc --version
+jxz --version
+```
+
+这两个平台还提供用 Aether 编写的编译器 `aethc-native`。执行 `export AETHC=aethc-native` 即可让 JXZ 使用它。
+
+**Windows** 请保留完整的解压目录。将 `aethc.exe` 所在的目录和 llvm-mingw 的 `bin` 目录加入 `PATH`。包内的 `README-WINDOWS.md` 介绍了如何用 PowerShell 验证安装。
+
+**Android** 请用 Termux 用户身份在解压目录中执行以下命令。第二个参数是压缩包内部文件清单的摘要。[Android 安装与验证](docs/VQPU.md#android-arm64-日用工具)
+
+```sh
+sh install_android.sh "$HOME/.local" "$(sha256sum SHA256SUMS | cut -d' ' -f1)"
+export PATH="$HOME/.local/bin:$PATH"
+aethc --version
+```
+
+## 创建项目
+
+`jxz init` 会在**当前目录**写入 `Jxz.toml` 和一个 Core 入口文件。
+
+```sh
+mkdir hello && cd hello
+jxz init hello
+jxz check
+jxz run
+# Hello, AetherLang!
+```
+
+把测试程序放在 `tests/test_*.aeth`，执行 `jxz test`。测试进程以非零状态退出时，JXZ 会报告失败。[项目布局、依赖与交叉编译](jxz/README.md)
+
+## 运行量子电路，再用脚本处理测量结果
+
+[Bell 电路](examples/vqpu/bell_service.aeth) 制备一对纠缠的量子比特，再读取通道 7 的消息选择测量基。单个比特的测量结果有随机性，两个比特的结果应始终一致。
+
+```text
+fn kernel() {
+    let pair: QReg = qreg(2);
+    init(pair);
+    h(pair[0]);
+    cx(pair[0], pair[1]);
+    let basis: Bit = wait(7);
+    if basis { h(pair); }
+    let left: Bit = mz(pair[0]);
+    let right: Bit = mz(pair[1]);
+    reset(pair);
+    qfree(pair);
+}
+```
+
+在 macOS 或 Linux 的可写目录中执行以下命令。CPU 模拟无需安装 GPU SDK。
+
+```sh
+src="$HOME/.aetherlang/bin/examples/vqpu"
+jxz qisa build "$src/bell_service.aeth" bell.aqi
+jxz qisa sample --json blocks bell.aqi 4096 731 6 7 1 > shots.json
+aethc-native build "$src/shot_parity.ath" -O2 -o parity
+./parity < shots.json
+# 1
+```
+
+用种子 731 采样 4096 次，直方图为 `[2098, 0, 0, 1998]`。掩码 `6` 选取经典位 1 和 2，最后的 `7 1` 表示给通道 7 回复 1。[Script 程序](examples/vqpu/shot_parity.ath) 校验计数并计算奇偶期望值。
+
+在支持的 GPU 上，把 `blocks` 换成 `metal-branch` 或 `vulkan-branch` 即可。这两种模式在多次采样间共享状态，适用于只向前跳转、每个连通分量不超过 10 个量子比特、总指令不超过 1024 条的电路。其他模拟器的限制各不相同。所选 GPU 不可用时，运行时会报错。[模拟器选择与资源预算](docs/VQPU.md)
+
+## 库与工具
+
+| 任务 | 入口 |
+| --- | --- |
+| 管理内存与调用 C | [所有权、布局和 FFI](docs/FEATURES.md) · [带日志的常驻服务](examples/upgrade/accumulator.aeth) · [裸机内核](docs/DEVICE_KERNEL.md) |
+| 处理数据 | [流式 CSV 回归](examples/analysis/regress.aeth) · [张量与自动微分](docs/MATH.md) |
+| 运行事件循环 | [固定时间步](examples/upgrade/fixed_step.aeth) · [输入回放与逐帧内存管理](examples/upgrade/panel_events.aeth) |
+| 模拟量子程序 | [参数扫描与梯度](docs/VQPU.md#03-参数扫描与可观测量) · [可选引擎](docs/QUANTUM_PLUGINS.md) · [设备实测](docs/VQPU_UPGRADE.md) |
+| 连接编辑器或 AI 客户端 | [语言服务器与 JSON 诊断](docs/FEATURES.md) · [MCP 只读项目查询](docs/MCP.md) |
+
+## 从源码构建
+
+在 macOS 或 Linux 上准备[指定版本的 Rust](rust-toolchain.toml)、Python 3、Clang 和 LLVM 21.1。如果 LLVM 不在自动搜索路径中，请设置 `LLVM_SYS_211_PREFIX`。
+
+```sh
+sh scripts/build.sh llvm
+build="${CARGO_TARGET_DIR:-target}"
+python3 scripts/build_selfhost.py --seed "$build/release/aethc" \
+  --work-dir "$build/selfhost" --output "$build/aethc-native"
+sh scripts/test.sh llvm
+```
+
+[自举流程](docs/BOOTSTRAP.md) 会逐字节比较连续两代编译器生成的 C 和 LLVM IR。只需要 C 后端的 Rust 种子时，可以运行 `sh scripts/build.sh c`。[升级记录](docs/UPGRADE.md)
+
+[Apache License 2.0](LICENSE)

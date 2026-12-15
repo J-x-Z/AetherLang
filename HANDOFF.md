@@ -4,6 +4,13 @@
 
 本机日常终端可直接运行 `aethc`、`aethc-native`、`jxz` 和 `jxz-native`。工具链安装在外置卷 `/Volumes/WINDOWS/work/aetherlang-toolchain`。
 
+## 0.3.0 正式分发
+
+源码以 `git rev-parse 'v0.3.0^{commit}'` 为准。[发行页](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.0) 的五个压缩包共用该提交。外置工作目录为 `$V3/release-030-public`。用户安装命令见[中文首页](README.zh-CN.md)。下文的早期日用包和硬件实测保留各自的源码版本。
+
+- Linux 原生双架构使用 `sh scripts/release_linux.sh NEW_WORK_DIR`。macOS 用 `scripts/package.py --bundle-vulkan` 指定 MoltenVK。Windows 在 `scripts/package_windows.py` 原参数上加 `--quantum-seed RUST_AETHC --vulkan-include SDK_INCLUDE --vulkan-library WIN64_IMPORT_LIB`。桌面包用 `scripts/package_notices.py` 加入许可并封包。Android 见[构建方法](docs/VQPU.md#android-arm64-日用工具)。
+- 桌面安装后运行 `python3 tests/package_quantum.py BIN --require-assets vulkan`，在支持的机器上加 `--device metal` 或 `--device vulkan`。Windows 的 BIN 是含 aethc.exe 的目录，另有 Test-Native.ps1。下一项平台工作是验证 Windows 的进程重定向与 qresume。
+
 ## 2026-12-15 便携运行时与手机日用
 
 从 `0de5724` 继续。多机日用包对应 `5e79839`，Mac 另含 `f99a867` 的 Metal 属性查询修复。当前工作提交用 `git rev-parse HEAD` 查看。按下文的 `V3` 设置 `export MO="$V3/portable-1215"`。用 `python3 -B "$MO/receipt.py"` 复核多机数据，用 `python3 -B "$MO/metal-fix/readback.py"` 核对 Mac 的归档、安装与回退点。[结果](docs/VQPU_UPGRADE.md#030-多机验收) · [构建](docs/VQPU_UPGRADE.md#构建-macos-日用工具链) · [测试](docs/VQPU_UPGRADE.md#复验安装包)
@@ -11,7 +18,7 @@
 - `983f67c` 的 6 线任意酉矩阵与 14 线真值表见 `six.log`。`bb98528`、`972efad` 修复 Adreno 多工作组投影，最终记录在 `fold-final/` 与 `war-final/`，两台手机各通过 100 项。
 - `2826eaa` 的 AQX1 双轨 22 线检查点已在 M4 ↔ Adreno 830 及 RTX 3060 ↔ Radeon 真实往返。见 `vx-war22.log` 和 `cachy-seed.log`。`915fc92` 的反馈分量共享和 `5e79839` 的显卡筛选在安装包复验。
 - Mac、CachyOS 已安装，见 `mac-exact.log`、`metal-postfix.log`、`linux-daily-test.log` 和 `cachy-login.log`。Fold6 Termux 和小米 Android shell 见 `fold-frompath.log` 与 `war-frompath.log`。小米通过 ADB 运行，工具在 `/data/local/tmp/aetherlang/bin`。
-- 外置包在 `$MO/metal-fix/release`、`$MO/cachy` 和 `$MO/aetherlang-v0.3.0-android-arm64.tgz`。用 `(cd "$MO" && shasum -a 256 -c daily-SHA256SUMS)` 核对 3 份日用包和 2 份测试包。Linux 归档绑定本机 LLVM 23.1。当前仓库公开发行包仍为 0.2.0。
+- 外置包在 `$MO/metal-fix/release`、`$MO/cachy` 和 `$MO/aetherlang-v0.3.0-android-arm64.tgz`。用 `(cd "$MO" && shasum -a 256 -c daily-SHA256SUMS)` 核对 3 份日用包和 2 份测试包。当时的 Linux 日用归档绑定本机 LLVM 23.1。
 - 下次小米可用 Termux 和 Clang 时，再用[原生安装流程](docs/VQPU.md#android-arm64-日用工具)复验本机链接。Windows 和 ARM64 Linux 新增路径已交叉构建。下次用 `$MO/win64-030-test.zip` 和 `$MO/arm64-linux-030-test.tgz` 复验实机，摘要在 `$MO/cross-SHA256SUMS`。早期包与下面的测试数据保留作基线。
 
 ## 2026-12-15 日用 0.3.0 首版记录
