@@ -44,7 +44,7 @@ extern "C" std::uint32_t aether_cudaq_abi_version() noexcept { return 1; }
 template <typename Record, typename Consumer>
 static int with_kernel(std::uint32_t qubits, const Record *gates,
                        std::uint64_t count, std::uint32_t slots, char *error, std::uint64_t error_capacity,
-                       Consumer &&consume) noexcept {
+                       Consumer &&consume, bool cancel_single_x=false) noexcept {
   if (!qubits || qubits > 62 || (count && !gates))
     return failure(1, "invalid circuit", error, error_capacity);
   for(std::uint64_t i=0;i<count;++i) {
@@ -67,7 +67,8 @@ static int with_kernel(std::uint32_t qubits, const Record *gates,
     for(std::uint64_t i=0;i<count;++i) {
       const auto &g=gate_of(gates[i]);auto target=q[g.target];
       switch(g.kind) {
-        case 1:kernel.h(target);break;case 2:kernel.x(target);break;
+        case 1:kernel.h(target);break;
+        case 2:if (!cancel_single_x) kernel.x(target);break;
         case 3:kernel.y(target);break;case 4:kernel.z(target);break;
         case 5:case 6:case 7: {
           auto rotate=[&](auto &angle) {
@@ -149,7 +150,9 @@ extern "C" std::int32_t aether_cudaq_clifford_v1(std::uint32_t qubits,
   return with_kernel(qubits, gates, count, 0, error, error_capacity, [&](auto &kernel) {
     cudaq::sample_options options;
     options.shots = shots;
-    if (flip_x > 0)
+    // At p=1 an unconditional X followed by its bit flip is exactly I.
+    // Keep controlled gates intact and avoid Stim's open-interval sampler.
+    if (flip_x > 0 && flip_x < 1)
       options.noise.add_all_qubit_channel("x", cudaq::bit_flip_channel(flip_x));
     const auto counts = cudaq::sample(options, kernel);
     std::vector<std::uint64_t> scratch(capacity);
@@ -170,7 +173,7 @@ extern "C" std::int32_t aether_cudaq_clifford_v1(std::uint32_t qubits,
       return failure(AQ_INVALID_RESULT, "incomplete SDK histogram", error, error_capacity);
     std::copy(scratch.begin(), scratch.end(), bins);
     return 0;
-  });
+  }, flip_x == 1.0);
 }
 #else
 extern "C" std::int32_t aether_cudaq_state(std::uint32_t qubits,

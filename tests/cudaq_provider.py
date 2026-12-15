@@ -100,6 +100,16 @@ for backend in args.backends:
             run([client, broker, plugin, "require"], 42, "executed=0")
             samples = run([sampler, broker, plugin, target], contains="flip_x=0.25")
             assert samples.count(b"shots=4096") == 3
+            # Y0 X1 CX(0->1) X0. At p=1 both bare X gates cancel,
+            # leaving Y0 CX(0->1). The controlled X must still execute.
+            gates = b"".join(struct.pack("<iIIId", op, wire, 0, 0, 0.0)
+                             for op, wire in ((3, 0), (2, 1), (8, 1), (2, 0)))
+            for flip, expected in ((0, (256, 0, 0, 0)), (1, (0, 0, 0, 256))):
+                request = struct.pack("<8IQdQQ", 0x31505141, 1, 64, 2, 2, 256,
+                                      3 if target == "stim" else 4, 0, 4, flip, 4, 42)
+                reply = run([broker, plugin], data=request + gates)
+                assert struct.unpack_from("<iI", reply, 12) == (0, 1)
+                assert struct.unpack("<4Q", reply[392:]) == expected
     run([client, broker, missing, "auto"], contains="fallback=40")
     assert hashlib.sha256(client.read_bytes()).hexdigest() == digest
 print(f"{len(results)} provider checks, real state={len(args.bridge)} stim={len(args.stim)} custabilizer={len(args.custabilizer)}")
