@@ -63,7 +63,7 @@ vq_chain 的最后一个布尔参数显式启用截断。精确模式不主动�
 
 ### 从矩阵或真值表生成电路
 
-[`quantum_synthesize(n, matrix, length, limit)`](../stdlib/quantum_synthesis.aeth) 接受 1–5 线的行优先 Complex64 数组，逻辑线 0 为最低位。`length` 按复数个数计。`quantum_phase_oracle` 接受 1–12 线的 0/1 真值表，置位的基态乘以 −1。两者都在优化前执行门数上限检查，最多 65536 门。
+[`quantum_synthesize(n, matrix, length, limit)`](../stdlib/quantum_synthesis.aeth) 接受 1–6 线的行优先 Complex64 数组，逻辑线 0 为最低位。`length` 按复数个数计。`quantum_diagonal` 接受 1–14 线的实数相位表（弧度），`quantum_phase_oracle` 接受 1–14 线的 0/1 真值表，置位的基态乘以 −1。三者都在优化前执行门数上限检查，最多 65536 门。
 
 结果满足 `U = exp(i * global_phase) C`。需要与其他分支相干叠加时，使用 `quantum_synthesis_control(result, when)` 保留相对相位。由调用方分别用 `quantum_free` 和 `qu_free` 释放电路与受控模板。`quantum_optimize` 和 `qu_optimize` 只在有限窗口内穿越作用域不交的门消去可证的逆门。见 [Grover 示例](../examples/vqpu/grover.aeth)。
 
@@ -258,7 +258,7 @@ python3 -B tests/quantum_scale_cross.py --compiler "$SEED" --work-dir "$OUT/gues
 python3 -B tests/quantum_scale_cross.py --compiler "$SEED" --work-dir "$OUT/kit" \
     --windows --cc "$MINGW_CC" --include "$VK_HEADERS" --library "$VK_IMPORT_LIB" --backends llvm c --with-observe
 python3 -B tests/quantum_scale_cross.py --compiler "$SEED" --work-dir "$OUT/phone" \
-    --android --cc "$NDK_BIN/aarch64-linux-android29-clang" --backends llvm c
+    --android --cc "$NDK_BIN/aarch64-linux-android29-clang" --backends llvm c --with-observe
 python3 -B tests/quantum_scale_cross.py --compiler "$SEED" --work-dir "$OUT/arm" \
     --linux-arm64 --cc "$ARM_CC" --include "$VK_HEADERS" --library "$ARM_LIBVULKAN" --backends llvm c --with-observe
 ```
@@ -276,12 +276,12 @@ Windows 和 GNU/Linux 的 `--with-observe` 测试包需要 Python 3.10 或更高
 
 第二条命令还需要 glslc、支持 --target 的 MinGW Clang 或 zig cc 包装器、Vulkan 头文件和 x64 导入库。精简的导入库也须包含 vkCmdCopyBuffer。输出目录含 SHA256SUMS、SPIR-V、预编译 QISA 和 C、LLVM 两组程序。复制整个目录到受信任的 Windows x64 测试机，使用 Python 3 和机器已有的 Vulkan 驱动运行 run.cmd。可附 --backends llvm c。无设备时仅测 CPU 可执行 `py -3 -B quantum_scale.py --prebuilt . --work-dir cpu`。查看 results/scale.json 里的设备、二进制哈希、内存预检与逐项结果。仅交叉链接无法证明 Windows 驱动执行成功。
 
-第三条命令需 glslc、SPIR-V 工具和 Android NDK。NDK_BIN 指向宿主的 LLVM 工具目录。把命令输出的整个 android-arm64-* 目录复制到手机上允许执行程序的独立目录，保留可执行位。可通过设备 MCP 或 adb 传输。以 Android shell 身份进入该目录后执行以下命令。手机不需要 Python 或编译器。
+第三条命令需 glslc、SPIR-V 工具和 Android NDK。NDK_BIN 指向宿主的 LLVM 工具目录。把命令输出的整个 android-arm64-* 目录复制到手机上允许执行程序的独立目录，保留可执行位。可通过设备 MCP 或 adb 传输。以 Android shell 身份进入该目录后执行以下命令。手机不需要 Python 或编译器。`--with-observe` 增加 `features` 组，检查观测与梯度、分块采样、随机噪声、迁移回滚和反馈调度。传回的每份日志都要用同一构建目录验证。
 
 ```sh
 set -e
 for b in llvm c; do
-    for group in core dense tasks pressure; do
+    for group in core dense tasks pressure features; do
         sh run.sh "$b" "$group" > "$b-$group.log"
     done
 done
@@ -292,7 +292,7 @@ done
 ```sh
 set -e
 for b in llvm c; do
-    for group in core dense tasks pressure; do
+    for group in core dense tasks pressure features; do
         python3 -B tests/quantum_scale_android.py --kit "$KIT" \
             --log "$LOGS/$b-$group.log" --output "$LOGS/$b-$group.json"
     done

@@ -4,6 +4,10 @@
 
 本机日常终端可直接运行 `aethc`、`aethc-native`、`jxz` 和 `jxz-native`。工具链安装在外置卷 `/Volumes/WINDOWS/work/aetherlang-toolchain`。
 
+## 2026-12-15 便携运行时与手机日用
+
+从 `0de5724` 继续。`983f67c` 完成任意 6 线矩阵及 14 线相位合成。新增 Android 验收按 [VQPU](docs/VQPU.md#不在目标机安装编译器的验证) 的 `--android --with-observe` 构建。外置证据在下文 `$V3/portable-1215`，其中 `six.log` 为合成测试，`war-first` 为 Android Adreno 830 的 C 和 LLVM 验收。下一步完成两颗 Adreno 的日用包、设备间带状态迁移与反馈共享，再整合推送。
+
 ## 2026-12-15 日用 0.3.0
 
 日用包对应 `0bf05ad6edd57b72820283800ed82a7a9ef527f1`，从 `7de3b7c` 继续。Mac 已切换到该包，保留 `fb4de42` 的 0.2.1 和 `2ff3a64` 过渡包。本轮增量未推送或打发行标签。[构建、测试与实测](docs/VQPU_UPGRADE.md#030-日用升级) · [执行契约](docs/VQPU.md#在运行中换表示和设备)

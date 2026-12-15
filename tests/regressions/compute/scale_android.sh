@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 backend=${1:-llvm}
 group=${2:-acceptance}
 case "$backend" in llvm|c) ;; *) exit 2;; esac
-case "$group" in core|dense|tasks|pressure|acceptance|stress) ;; *) exit 2;; esac
+case "$group" in core|dense|tasks|pressure|acceptance|stress|features) ;; *) exit 2;; esac
 sha256sum -c SHA256SUMS >/dev/null
 echo "@start $backend $group $(sha256sum SHA256SUMS | cut -d' ' -f1)"
 app=./scale-$backend
@@ -53,6 +53,35 @@ if [ "$group" != core ]; then
             timeout 30 "./dispatch-$backend" "$PWD/vulkan.so" "$PWD/$probe-vulkan.adk" vulkan bounds
         done
     fi
+fi
+
+if [ "$group" = features ]; then
+    # Run the installed command paths and the mixed precision watchdog
+    # sequentially. The largest test keeps two 256 MiB CPU pools, a 64
+    # MiB device queue and a 256 MiB driver / process reserve.
+    feature() {
+        label=$1
+        shift
+        space=$(memory 872415232 67108864 33554432)
+        echo "@feature $label $space"
+        case "$space" in *" 1") ;; *) exit 3;; esac
+        timeout 180 "$@" </dev/null
+        echo
+    }
+    vk="$PWD/vulkan.so"
+    grid="$PWD/vqpu-vulkan.adk"
+    shots="./vqsample-$backend"
+    feature energy "./vqobserve-$backend" vulkan two_spin.aqi two_spin.json
+    feature wide "./observe-$backend" "$vk" "$grid" vulkan "$PWD/runtime/device/pauli-vulkan.adk" wide
+    feature bell "$shots" --json vulkan bell_service.aqi 4096 731 6 7 1
+    feature four_ref "$shots" --json blocks four_banks.aqi 1021 4294967280 255
+    feature four "$shots" --json vulkan-shared four_banks.aqi 1021 4294967280 255
+    feature joint "$shots" --json vulkan-shared joint-22.aqi 1048576 731 2147483649
+    feature noisy "$shots" --json vulkan-parity noisy_clifford.aqi 257 4294967295 7 0.25
+    feature transfer "./transfer-$backend" "$vk" "$grid" vulkan 22
+    feature watch "./watch-$backend" "$vk" "$grid" vulkan 32 0
+    echo "@end 0"
+    exit 0
 fi
 
 run_case() {

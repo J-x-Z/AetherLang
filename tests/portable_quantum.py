@@ -47,12 +47,12 @@ def main():
     with tempfile.TemporaryDirectory(dir=root) as scratch:
         for backend in args.backends:
 
-            def run(name, *argv, data=None, rc=0):
+            def run(name, *argv, data=None, rc=0, backend=backend):
                 if vendor and allowance(*headroom(), 512 * MIB) < 512 * MIB:
                     raise RuntimeError("insufficient physical memory for 22q checks")
                 exe = root / f"{name}-{backend}{suffix}"
                 result = subprocess.run(
-                    [exe, *map(str, argv)], cwd=scratch, input=data, env=env, capture_output=True, timeout=180
+                    [exe, *map(str, argv)], cwd=scratch, input=data, env=env, check=False, capture_output=True, timeout=180
                 )
                 report.append(
                     dict(
@@ -113,6 +113,14 @@ def main():
             if vendor:
                 ref = run("vqsample", "--json", "blocks", root / "bell_service.aqi", 4096, 731, 6, 7, 1)
                 assert counts == json.loads(ref)["counts"]
+            banks = (root / "four_banks.aqi", 1021, 4294967280, 255)
+            ref = json.loads(run("vqsample", "--json", "blocks", *banks))
+            assert len(ref["counts"]) == 256 and sum(ref["counts"]) == 1021 and ref["retained"] == 0
+            if vendor:
+                shared = json.loads(run("vqsample", "--json", "vulkan-shared", *banks))
+                assert shared["counts"] == ref["counts"] and shared["device"] == name
+                assert (shared["widest"], shared["components"], shared["retained"]) == (8, 4, 0)
+
             assert json.loads(run("shot_parity", data=shots)) == 1
             noise = json.loads(
                 run(

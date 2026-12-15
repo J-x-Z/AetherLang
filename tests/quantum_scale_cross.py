@@ -49,6 +49,9 @@ def compile_suite(a, t, directory, backend):
             sources["win_fd"] = FIX / "platform/windows_fd.aeth"
     if a.android:
         sources["dispatch"] = FIX / "device/dispatch.aeth"
+        if a.with_observe:
+            sources["transfer"] = FIX / "compute/vq_roundtrip.aeth"
+            sources["watch"] = FIX / "compute/vq_watch.aeth"
     for unit, source in sources.items():
         emit, suffix = ("--emit-obj", ".o") if backend == "llvm" else ("--emit-c", ".c")
         obj = t.out / (unit + "-" + backend + suffix)
@@ -69,18 +72,20 @@ def compile_suite(a, t, directory, backend):
             ]
         )
         objects = [obj]
-        if unit == "scale":
+        if unit in ("scale", "watch"):
             objects.append(FIX / "compute/device_timing.c")
+            if unit == "watch":
+                objects.append("-DVQB_FAULT_TEST")
             if a.windows:
                 objects.append("-lpsapi")
-        if unit in ("dispatch", "observe", "vqobserve", "vqsample"):
+        if unit in ("dispatch", "observe", "vqobserve", "vqsample", "transfer"):
             objects.append(ROOT / "runtime/compute/loader.c")
-        if (a.android or a.linux_arm64) and unit in ("scale", "dispatch", "observe", "vqobserve", "vqsample"):
+        if (a.android or a.linux_arm64) and unit in ("scale", "dispatch", "observe", "vqobserve", "vqsample", "transfer", "watch"):
             objects.append("-ldl")
         name = unit if a.linux else f"{unit}-{backend}"
         exe = directory / (name + ".exe" if a.windows else name)
         t.run([*cc, *objects, "-lm", "-o", exe])
-        if a.linux_arm64:
+        if a.linux_arm64 or a.android:
             check_aarch64(exe)
         if a.windows and a.with_observe:
             # Catch POSIX declarations that leak in via transitive stdlib imports.
@@ -148,6 +153,7 @@ def portable(a):
         from quantum_scale_android import add_runner
 
         t.run([*driver, "--android", "--output", directory / "vulkan.so"])
+        check_aarch64(directory / "vulkan.so")
         for source in ["examples/device/pair.aeth", "tests/regressions/device/last_lane.aeth"]:
             probe = t.kernel(source, "vulkan")[0]
             shutil.copyfile(probe, directory / probe.name)
@@ -173,17 +179,24 @@ def portable(a):
             shutil.copyfile(ROOT / "tests" / script, directory / script)
         if a.windows:
             windows_runner(a, directory)
-        if a.with_observe:
-            assets = directory / "runtime/device"
-            assets.mkdir(parents=True)
-            for file in [provider, image.name]:
-                shutil.copyfile(directory / file, assets / file)
-            for name in ("pauli", "sample", "parity", "born"):
-                built = t.kernel(f"runtime/device/{name}.aeth", "vulkan")[0]
-                shutil.copyfile(built, assets / built.name)
-            for name, params in [("two_spin", ["0.1", "0.3"]), ("bell_service", []), ("noisy_clifford", [])]:
-                t.run([qc, "build", ROOT / f"examples/vqpu/{name}.aeth", directory / f"{name}.aqi", *params])
-            shutil.copyfile(ROOT / "examples/vqpu/two_spin.json", directory / "two_spin.json")
+    if a.with_observe:
+        assets = directory / "runtime/device"
+        assets.mkdir(parents=True)
+        for file in ["vulkan.dll" if a.windows else "vulkan.so", image.name]:
+            shutil.copyfile(directory / file, assets / file)
+        for name in ("pauli", "sample", "parity", "born"):
+            built = t.kernel(f"runtime/device/{name}.aeth", "vulkan")[0]
+            shutil.copyfile(built, assets / built.name)
+        fixtures = [("two_spin", ["0.1", "0.3"]), ("bell_service", []), ("noisy_clifford", []),
+                    ("four_banks", ["1.0471975511965976"])]
+        for name, params in fixtures:
+            t.run([qc, "build", ROOT / f"examples/vqpu/{name}.aeth", directory / f"{name}.aqi", *params])
+        shutil.copyfile(ROOT / "examples/vqpu/two_spin.json", directory / "two_spin.json")
+        if a.android:
+            from quantum_sample import joint_image
+
+            joint_image(directory / "joint-22.aqi", 22)
+        else:
             for script in ("quantum_observe.py", "portable_quantum.py"):
                 shutil.copyfile(ROOT / "tests" / script, directory / script)
     files = sorted(p for p in directory.rglob("*") if p.is_file())
@@ -226,8 +239,8 @@ if __name__ == "__main__":
     )
     parser.set_defaults(device=None)
     args = parser.parse_args()
-    if args.with_observe and not (args.windows or args.linux_arm64):
-        parser.error("--with-observe requires --windows or --linux-arm64")
+    if args.with_observe and args.linux:
+        parser.error("--with-observe requires --windows, --android or --linux-arm64")
     if args.with_observe and args.windows:
         sys.path.insert(0, str(ROOT / "scripts"))
     if (args.windows or args.linux_arm64) and not (args.cc and args.include and args.library):
