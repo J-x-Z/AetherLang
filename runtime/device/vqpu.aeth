@@ -47,185 +47,10 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
     let fence:u32=broadcast(ctl[base+20]);
     let epoch:u32=broadcast(ctl[base+21]);
     let used:u32=broadcast(ctl[base+22]);
-    if action==7 && before==0 {
-        // qisa_circuit has exactly ALLOC,INIT for each axis before any
-        // gate. Each worker initializes two disjoint amplitudes.
-        let a:u32=4*global_id();
-        psi[a]=0.0;psi[a+1]=0.0;psi[a+2]=0.0;psi[a+3]=0.0;
-        if a==0 {psi[0]=1.0;readout[18]=0.0;}
-        if me==0 {
-            let prefix:u32=2*words[2];
-            ctl[base]=READY;ctl[base+1]=prefix;ctl[base+6]=prefix;
-            ctl[base+9]=size-1;ctl[base+10]=size-1;ctl[base+11]=size-1;
-            ctl[base+16]=prefix;ctl[base+22]=prefix;
-            if group_id()==0 {
-                for index in 0..min(prefix,62) {
-                    let tr:u32=64+4*index;
-                    ctl[tr]=index;ctl[tr+1]=words[16+4*index];ctl[tr+2]=0;ctl[tr+3]=index+1;
-                }
-            }
-        }
-    } else if action!=0 && action!=7 && task!=words[13] {
-        // A supervisor operation targets exactly one trajectory.
-    } else if grid && (action==0 || action==5) && tick==0 {
-        // No peer writes to the leader except its private tick. In a new
-        // experiment the sample kernel only needs to clear the public row.
-        let initial:u32=broadcast(ctl[leader]);
-        if stripe!=0 {
-            for part in 0..5 {
-                let index:u32=me+64*part;
-                if index!=30 {ctl[base+index]=ctl[leader+index];}
-            }
-        }
-        if initial==0 && action==0 {
-            for tile in 0..min(tiles,4096) {
-                let k:u32=(tile*width+stripe)*64+me;
-                if k<size {psi[origin+2*k]=0.0;psi[origin+2*k+1]=0.0;}
-            }
-            if me==0 && stripe==0 {psi[origin]=1.0;}
-        }
-        barrier();
-        if me==0 {ctl[base+30]=1;}
-    } else if action==2 || action==3 {
-        // Copy to/from a second charged device bank, never through the host.
-        let saved:u32=broadcast(ctl[base+319+320]);
-        let pending:u32=broadcast(ctl[leader+17]);
-        let snapshot_fence:u32=broadcast(ctl[base+20+320]);
-        let valid:bool=action==2 && saved==0 && pending==0 && (before==READY || before==YIELDED || before==WAITING) ||
-                        action==3 && saved==1 && pending==0 && fence==snapshot_fence && before!=CANCELLED && epoch<4294967295;
-        if valid {
-            let mut src:u32=0;
-            let mut dst:u32=1;
-            if action==3 {src=1;dst=0;}
-            for tile in 0..min(tiles,4096) {
-                let at:u32=(tile*width+stripe)*64+me;
-                if at<size {
-                    let i:u32=origin+at*2;
-                    psi[i+dst*stride]=psi[i+src*stride];
-                    psi[i+dst*stride+1]=psi[i+src*stride+1];
-                }
-            }
-            for part in 0..5 {
-                let index:u32=me+64*part;
-                if index!=17 && index!=30 && index!=319 {ctl[base+dst*320+index]=ctl[base+src*320+index];}
-            }
-            barrier();
-            if me==0 {
-                ctl[base+31]=0;
-                if action==3 {
-                    ctl[base+21]=epoch+1;
-                    ctl[base+22]=used;
-                    ctl[base+639]=0;
-                } else {ctl[base+639]=1;}
-            }
-        } else {
-            if me==0 {
-                ctl[base+31]=24;
-                if action==3 && saved==1 && fence!=snapshot_fence {ctl[base+31]=23;}
-            }
-        }
-    } else if action==4 {
-        if me==0 {
-            ctl[base+31]=16;
-            if before!=CANCELLED {
-                ctl[base]=CANCELLED;ctl[base+639]=0;ctl[base+21]=epoch+1;
-                ctl[base+31]=0;
-            }
-        }
-    } else if action==6 {
-        if me==0 {
-            ctl[base+639]=0;ctl[base+31]=0;
-            if extra==0x31475251 {
-                ctl[base+31]=0x31475251;
-                if words[8]==0x32475251 {ctl[base+31]=0x32475251;}
-            }
-        }
-    } else if action==1 && (before==0 || before==CANCELLED || before==FAILED) {
-        if me==0 {ctl[base+31]=16;}
-    } else if action==1 && grid && tick==1 {
-        // Second reduction on the leading group. Each column is consumed
-        // before its lane-zero entry can be overwritten with the result.
-        if stripe==0 {
-            for column in 0..18 {
-                let mut subtotal:f32=0.0;
-                for j in 0..min((width+63)/64,64) {
-                    let u:u32=me+64*j;
-                    if u<width {subtotal=subtotal+readout[(task+u*capacity)*32+column];}
-                }
-                low[me]=subtotal;barrier();
-                for level in 0..6 {
-                    let half:u32=32>>level;
-                    if me<half {low[me]=low[me]+low[me+half];}
-                    barrier();
-                }
-                if me==0 {readout[scratch+column]=low[0];}
-                barrier();
-            }
-        }
-        if me==0 {ctl[base+30]=0;}
-    } else if action==1 {
-        // Diagnostic extension. The controller never needs a host read of
-        // these observables in order to decide its next instruction.
-        let bits:u32=words[8];
-        let selected:u32=words[9];
-        let result:u32=scratch;
-        for bin in 0..min(1<<bits,16) {
-            let mut sum:f32=0.0;let mut block:f32=0.0;
-            for tile in 0..min(tiles,4096) {
-                let k:u32=me+(tile*width+stripe)*64;
-                if k<size {
-                    let mut label:u32=0;
-                    for bit in 0..min(bits,4) {
-                        label=label|(((k>>words[9+bit])&1)<<bit);
-                    }
-                    if label==bin {
-                        let a:f32=psi[origin+2*k];
-                        let b:f32=psi[origin+2*k+1];
-                        block=block+a*a+b*b;
-                    }
-                }
-                if (tile&31)==31 {sum=sum+block;block=0.0;}
-            }
-            low[me]=sum+block;barrier();
-            for level in 0..6 {
-                let half:u32=32>>level;
-                if me<half {low[me]=low[me]+low[me+half];}
-                barrier();
-            }
-            if me==0 {readout[result+bin]=low[0];}
-            barrier();
-        }
-        // X and Y of the first selected wire. Z is recovered from bins.
-        let mask:u32=1<<selected;
-        let mut x:f32=0.0;
-        let mut y:f32=0.0;let mut bx:f32=0.0;let mut by:f32=0.0;
-        for tile in 0..min(pairs,4096) {
-            let k:u32=me+(tile*width+stripe)*64;
-            if k<size/2 {
-                let i:u32=(k & (mask-1)) | ((k & ~(mask-1))<<1);
-                let p:u32=origin+2*i;
-                let q:u32=p+2*mask;
-                bx=bx+2.0*(psi[p]*psi[q]+psi[p+1]*psi[q+1]);
-                by=by+2.0*(psi[p]*psi[q+1]-psi[p+1]*psi[q]);
-            }
-            if (tile&31)==31 {x=x+bx;y=y+by;bx=0.0;by=0.0;}
-        }
-        low[me]=x+bx;high[me]=y+by;barrier();
-        for level in 0..6 {
-            let half:u32=32>>level;
-            if me<half {low[me]=low[me]+low[me+half];high[me]=high[me]+high[me+half];}
-            barrier();
-        }
-        if me==0 {
-            if grid {ctl[base+30]=1;}
-            ctl[base+31]=0;readout[result+16]=low[0];readout[result+17]=high[0];
-            // Stamp the sole observable authorized for the service channel.
-            ctl[base+24]=0;
-            if before==WAITING && bits==1 && selected==0 {
-                ctl[base+24]=ctl[base+13];ctl[base+25]=epoch;
-            }
-        }
-    } else {
+    // Enter the interpreter at shallow control-flow depth. Its uniform
+    // loop and barriers must reconverge all lanes before the next opcode.
+    if (action==0 || action==5 || action==7) && !(action==7 && before==0) &&
+       !(grid && (action==0 || action==5) && tick==0) && (action!=5 || task==words[13]) {
         let mut state:u32=before;
         let resume:u32=broadcast(ctl[base+1]);
         let mut pc:u32=resume;
@@ -468,8 +293,14 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
                         }
                         barrier();
                     }
+                    // Publish both partial sums, then reconverge the whole
+                    // group before ending the pass. No lane may project from
+                    // just its stripe. A dispatch dependency joins the grid.
+                    if grid && phase==0 && me==0 {
+                        readout[scratch+20]=low[0];readout[scratch+21]=high[0];
+                    }
+                    barrier();
                     if grid && phase==0 {
-                        if me==0 {readout[scratch+20]=low[0];readout[scratch+21]=high[0];}
                         next_phase=1;pc=current;spent=cost;break;
                     }
                     next_phase=0;
@@ -545,6 +376,184 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
                 ctl[base+9]=live;ctl[base+10]=ready;ctl[base+11]=zero;
                 ctl[base+12]=channel;ctl[base+13]=serial;ctl[base+14]=dest;ctl[base+15]=fault;
                 ctl[base+16]=events;ctl[base+17]=0;ctl[base+20]=io;ctl[base+22]=spent;
+            }
+        }
+    } else if action==7 && before==0 {
+        // qisa_circuit has exactly ALLOC,INIT for each axis before any
+        // gate. Each worker initializes two disjoint amplitudes.
+        let a:u32=4*global_id();
+        psi[a]=0.0;psi[a+1]=0.0;psi[a+2]=0.0;psi[a+3]=0.0;
+        if a==0 {psi[0]=1.0;readout[18]=0.0;}
+        if me==0 {
+            let prefix:u32=2*words[2];
+            ctl[base]=READY;ctl[base+1]=prefix;ctl[base+6]=prefix;
+            ctl[base+9]=size-1;ctl[base+10]=size-1;ctl[base+11]=size-1;
+            ctl[base+16]=prefix;ctl[base+22]=prefix;
+            if group_id()==0 {
+                for index in 0..min(prefix,62) {
+                    let tr:u32=64+4*index;
+                    ctl[tr]=index;ctl[tr+1]=words[16+4*index];ctl[tr+2]=0;ctl[tr+3]=index+1;
+                }
+            }
+        }
+    } else if action!=0 && action!=7 && task!=words[13] {
+        // A supervisor operation targets exactly one trajectory.
+    } else if grid && (action==0 || action==5) && tick==0 {
+        // No peer writes to the leader except its private tick. In a new
+        // experiment the sample kernel only needs to clear the public row.
+        let initial:u32=broadcast(ctl[leader]);
+        if stripe!=0 {
+            for part in 0..5 {
+                let index:u32=me+64*part;
+                if index!=30 {ctl[base+index]=ctl[leader+index];}
+            }
+        }
+        if initial==0 && action==0 {
+            for tile in 0..min(tiles,4096) {
+                let k:u32=(tile*width+stripe)*64+me;
+                if k<size {psi[origin+2*k]=0.0;psi[origin+2*k+1]=0.0;}
+            }
+            if me==0 && stripe==0 {psi[origin]=1.0;}
+        }
+        barrier();
+        if me==0 {ctl[base+30]=1;}
+    } else if action==2 || action==3 {
+        // Copy to/from a second charged device bank, never through the host.
+        let saved:u32=broadcast(ctl[base+319+320]);
+        let pending:u32=broadcast(ctl[leader+17]);
+        let snapshot_fence:u32=broadcast(ctl[base+20+320]);
+        let valid:bool=action==2 && saved==0 && pending==0 && (before==READY || before==YIELDED || before==WAITING) ||
+                        action==3 && saved==1 && pending==0 && fence==snapshot_fence && before!=CANCELLED && epoch<4294967295;
+        if valid {
+            let mut src:u32=0;
+            let mut dst:u32=1;
+            if action==3 {src=1;dst=0;}
+            for tile in 0..min(tiles,4096) {
+                let at:u32=(tile*width+stripe)*64+me;
+                if at<size {
+                    let i:u32=origin+at*2;
+                    psi[i+dst*stride]=psi[i+src*stride];
+                    psi[i+dst*stride+1]=psi[i+src*stride+1];
+                }
+            }
+            for part in 0..5 {
+                let index:u32=me+64*part;
+                if index!=17 && index!=30 && index!=319 {ctl[base+dst*320+index]=ctl[base+src*320+index];}
+            }
+            barrier();
+            if me==0 {
+                ctl[base+31]=0;
+                if action==3 {
+                    ctl[base+21]=epoch+1;
+                    ctl[base+22]=used;
+                    ctl[base+639]=0;
+                } else {ctl[base+639]=1;}
+            }
+        } else {
+            if me==0 {
+                ctl[base+31]=24;
+                if action==3 && saved==1 && fence!=snapshot_fence {ctl[base+31]=23;}
+            }
+        }
+    } else if action==4 {
+        if me==0 {
+            ctl[base+31]=16;
+            if before!=CANCELLED {
+                ctl[base]=CANCELLED;ctl[base+639]=0;ctl[base+21]=epoch+1;
+                ctl[base+31]=0;
+            }
+        }
+    } else if action==6 {
+        if me==0 {
+            ctl[base+639]=0;ctl[base+31]=0;
+            if extra==0x31475251 {
+                ctl[base+31]=0x31475251;
+                if words[8]==0x32475251 {ctl[base+31]=0x32475251;}
+            }
+        }
+    } else if action==1 && (before==0 || before==CANCELLED || before==FAILED) {
+        if me==0 {ctl[base+31]=16;}
+    } else if action==1 && grid && tick==1 {
+        // Second reduction on the leading group. Each column is consumed
+        // before its lane-zero entry can be overwritten with the result.
+        if stripe==0 {
+            for column in 0..18 {
+                let mut subtotal:f32=0.0;
+                for j in 0..min((width+63)/64,64) {
+                    let u:u32=me+64*j;
+                    if u<width {subtotal=subtotal+readout[(task+u*capacity)*32+column];}
+                }
+                low[me]=subtotal;barrier();
+                for level in 0..6 {
+                    let half:u32=32>>level;
+                    if me<half {low[me]=low[me]+low[me+half];}
+                    barrier();
+                }
+                if me==0 {readout[scratch+column]=low[0];}
+                barrier();
+            }
+        }
+        if me==0 {ctl[base+30]=0;}
+    } else if action==1 {
+        // Diagnostic extension. The controller never needs a host read of
+        // these observables in order to decide its next instruction.
+        let bits:u32=words[8];
+        let selected:u32=words[9];
+        let result:u32=scratch;
+        for bin in 0..min(1<<bits,16) {
+            let mut sum:f32=0.0;let mut block:f32=0.0;
+            for tile in 0..min(tiles,4096) {
+                let k:u32=me+(tile*width+stripe)*64;
+                if k<size {
+                    let mut label:u32=0;
+                    for bit in 0..min(bits,4) {
+                        label=label|(((k>>words[9+bit])&1)<<bit);
+                    }
+                    if label==bin {
+                        let a:f32=psi[origin+2*k];
+                        let b:f32=psi[origin+2*k+1];
+                        block=block+a*a+b*b;
+                    }
+                }
+                if (tile&31)==31 {sum=sum+block;block=0.0;}
+            }
+            low[me]=sum+block;barrier();
+            for level in 0..6 {
+                let half:u32=32>>level;
+                if me<half {low[me]=low[me]+low[me+half];}
+                barrier();
+            }
+            if me==0 {readout[result+bin]=low[0];}
+            barrier();
+        }
+        // X and Y of the first selected wire. Z is recovered from bins.
+        let mask:u32=1<<selected;
+        let mut x:f32=0.0;
+        let mut y:f32=0.0;let mut bx:f32=0.0;let mut by:f32=0.0;
+        for tile in 0..min(pairs,4096) {
+            let k:u32=me+(tile*width+stripe)*64;
+            if k<size/2 {
+                let i:u32=(k & (mask-1)) | ((k & ~(mask-1))<<1);
+                let p:u32=origin+2*i;
+                let q:u32=p+2*mask;
+                bx=bx+2.0*(psi[p]*psi[q]+psi[p+1]*psi[q+1]);
+                by=by+2.0*(psi[p]*psi[q+1]-psi[p+1]*psi[q]);
+            }
+            if (tile&31)==31 {x=x+bx;y=y+by;bx=0.0;by=0.0;}
+        }
+        low[me]=x+bx;high[me]=y+by;barrier();
+        for level in 0..6 {
+            let half:u32=32>>level;
+            if me<half {low[me]=low[me]+low[me+half];high[me]=high[me]+high[me+half];}
+            barrier();
+        }
+        if me==0 {
+            if grid {ctl[base+30]=1;}
+            ctl[base+31]=0;readout[result+16]=low[0];readout[result+17]=high[0];
+            // Stamp the sole observable authorized for the service channel.
+            ctl[base+24]=0;
+            if before==WAITING && bits==1 && selected==0 {
+                ctl[base+24]=ctl[base+13];ctl[base+25]=epoch;
             }
         }
     }

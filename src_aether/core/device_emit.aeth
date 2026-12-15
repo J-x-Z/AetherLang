@@ -64,10 +64,20 @@ fn access_helper(d:*De,n:*BootNode,op:i32) {
     }
     put(d,"uint i");
     if op!=0 && op!=4 {put(d,", ");scalar(d,ty);put(d," v");}
+    // A bound read-only descriptor is nonempty and cannot alias a writer.
+    // Keep the physical address valid even for a speculative load. Accumulate
+    // failures privately, avoiding a divergent atomic branch on every read.
+    // Mutable and shared storage must never read another lane's fallback slot.
+    if gl && op==0 && (f.space==DC_READ_F || f.space==DC_READ_U) {
+        put(d,"){ uint n=");meta_n(d,f.slot);put(d,"; ad_invalid |= uint(i>=n); ");
+        scalar(d,ty);ident(d," value=b",f.slot);put(d,"[min(i,n-1u)]; return i<n ? value : ");
+        if ty==BY_F32 {put(d,"0.0f");} else {put(d,"0u");}
+        put(d,"; }\n");return;
+    }
     put(d,"){ if (i >= ");
     if f.space>=DC_LOCAL_F {put(d,"64u");} else {meta_n(d,f.slot);}
     put(d,") { ");
-    if gl {put(d,"atomicOr(ad_fault,1u);");}
+    if gl {put(d,"ad_invalid=1u;");}
     else {put(d,"atomic_store_explicit(&ad_m->fault,1u,memory_order_relaxed);");}
     if op==1 {put(d,"return;");}
     else if ty==BY_F32 {put(d,"return 0.0f;");}
@@ -232,6 +242,7 @@ fn header(d:*De) {
         }
         put(d,"layout(std430,set=0,binding=");num(d,d.ir.buffers);
         put(d,") buffer AdMeta { uint ad_fault; uint ad_n[7]; };\n");
+        put(d,"uint ad_invalid=0u;\n");
         local_storage(d);
     } else {
         put(d,"#define AD_COUNT ");num(d,d.ir.buffers);
@@ -297,6 +308,7 @@ fn entry(d:*De) {
     }
     let mut item:*BootNode=d.ir.entry.body.body;
     while item!=0 as *BootNode && !d.ir.ctx.failed {statement(d,item);item=item.next;}
+    if d.target==DC_VULKAN {put(d,"if(ad_invalid!=0u){atomicOr(ad_fault,1u);}\n");}
     put(d,"}\n");
 }
 pub fn device_emit(ir:*DcIR,target:i32)->*AsyncText {

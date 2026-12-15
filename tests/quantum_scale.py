@@ -186,11 +186,13 @@ def feedback(t, qc, q):
 
 def verify(rows, kind, q, count, caps, plan):
     if kind == "joint":
-        assert "remaining=0" in rows[0]["raw"]
+        assert "11+11 CZ" in rows[0]["raw"] and "rollback=2 remaining=0" in rows[0]["raw"]
     elif kind == "compact":
         assert [r["q"] for r in rows] == [1024, 2048, 62, 256, 256]
+        assert [r["type"] for r in rows] == ["tableau", "tableau", "sparse", "mps", "mps"]
+        assert rows[2]["support"] == 4096 and rows[2]["rollback"] == 1
     elif kind in ("cpu", "cpu-depth"):
-        assert rows[0]["amplitudes"] == 1 << q and rows[0]["max_l1"] < 1e-12
+        assert rows[0]["q"] == q and rows[0]["amplitudes"] == 1 << q and 0 <= rows[0]["max_l1"] < 1e-12
         if kind == "cpu-depth":
             assert rows[0]["gates"] == CPU_DEPTH[q] and rows[0]["analytic_l1"] == -1
         elif q >= 3:
@@ -198,6 +200,7 @@ def verify(rows, kind, q, count, caps, plan):
     else:
         usage = rows[-1]
         assert rows[0]["id"] == caps["id"] and usage["type"] == "usage" and usage["retained"] == 0
+        assert usage["q"] == q and rows[0]["backend"] == caps["backend"]
         assert usage["submits"] == usage["syncs"] and usage["peak"] <= plan["queue"]
         # Old prebuilt kits did only direct mapped reads.
         assert ("transfer_submits" in usage) == ("transfer_bytes" in usage)
@@ -207,14 +210,22 @@ def verify(rows, kind, q, count, caps, plan):
         assert transfers * 16384 <= volume <= transfers * MIB
         if kind == "tasks":
             task = rows[1]
-            assert task["groups"] == count == task["served"]
+            assert task["q"] == q and task["groups"] == count == task["served"]
             assert task["state_bytes"] == plan["state"] == task["snapshot_bytes"]
             assert task["scheduling_read"] == 0 and task["feedback_submits"] == 1
             assert task["max_steps"] - task["min_steps"] <= 2
             assert task["cancelled"] == task["recovered"] == 1
         else:
             layers = [r for r in rows if r["type"] == "layer"]
-            assert all(r["amplitudes"] == 1 << q for r in layers)
+            # Recheck transported logs too, including nonfinite or missing metrics.
+            for row in layers:
+                assert row["q"] == q and row["amplitudes"] == 1 << q
+                for key in ("norm", "l2", "tv", "bins", "x", "y", "z", "pre_scale"):
+                    assert 0 <= row[key] < 5e-6, (key, row)
+                for key in ("max_abs", "max_prob"):
+                    assert 0 <= row[key] < 2e-6, (key, row)
+                assert 0 <= row["reduction"] < 1e-6
+                assert 0 <= row["infidelity"] < 1e-10 and 0 <= row["ref_norm"] < 1e-10
             assert len(layers) == (7 if kind == "deep" else 1)
             assert usage["downloaded"] >= len(layers) * plan["state"]
             if kind == "swap":
