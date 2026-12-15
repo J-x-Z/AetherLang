@@ -48,6 +48,7 @@ def main():
     options(p)
     p.add_argument("--qisac", type=Path)
     p.add_argument("--bench", action="store_true")
+    p.add_argument("--transfer-qubits", type=int, choices=[17, 22], default=17)
     a = p.parse_args()
     if a.bench and not a.device:
         p.error("--bench requires --device")
@@ -80,8 +81,20 @@ def main():
         move = t.out / f"transfer-{backend}"
         t.build("tests/regressions/compute/vq_roundtrip.aeth", move, backend)
         if a.device:
-            output = t.run([move, t.provider, image, a.device], needle="transfer remaining=0")
-            assert "logical=31 widest=3 components=2 state_bytes=96" in output and "grid=17 gates=65" in output
+            cmd = [move, t.provider, image, a.device]
+            if a.transfer_qubits == 22:
+                from quantum_scale import MIB, allowance, headroom
+                # Two CPU pools of 256 MiB, 64 MiB queue, 256 MiB for
+                # the runtime, driver allocations and host temporaries.
+                required = (2 * 256 + 64 + 256) * MIB
+                total, available = headroom()
+                if allowance(total, available, required) < required:
+                    raise RuntimeError(f"transfer preflight failed: need {required}, available {available}")
+                print("transfer preflight", dict(required=required, available=available))
+                cmd.append("22")
+            output = t.run(cmd, needle="transfer remaining=0")
+            assert "logical=31 widest=3 components=2 state_bytes=96" in output
+            assert f"grid={a.transfer_qubits} gates=65 amplitudes={1 << a.transfer_qubits}" in output
             print(backend, output)
 
     if a.bench:

@@ -79,26 +79,29 @@ fn disjoint(s:*DeviceSession)->Result<i32,i32> {
            log.widest,log.components,log.state_bytes,log.submitted,log.uploaded,log.downloaded,err);
     vq_destroy(a);vq_destroy(b);qisa_free(im);Result::Ok(0)
 }
-fn grid(s:*DeviceSession)->Result<i32,i32> {
-    let c:*Circuit=quantum_new(17)?;
-    quantum_gate(c,Q_H,16,0,0.0);quantum_gate(c,Q_CX,0,16,0.0);
+fn grid(s:*DeviceSession,n:u32)->Result<i32,i32> {
+    let c:*Circuit=quantum_new(n)?;
+    quantum_gate(c,Q_H,n-1,0,0.0);quantum_gate(c,Q_CX,0,n-1,0.0);
     quantum_gate(c,Q_X,0,0,0.0);
     let mut i:u32=1;
-    while i<16 {quantum_gate(c,Q_CX,i,i-1,0.0);i+=1;}
-    while i<=65 {quantum_gate(c,Q_RY,(i*5)%17,0,(i as f64)*0.018);i+=1;}
-    let im:*QImage=qisa_circuit(c)?;quantum_free(c);im.code[36]=qword(QA_YIELD,0,0,0);
-    let a:*VQTask=vq_start(im,101,132,8388608,512)?;
-    let b:*VQTask=vq_start(im,102,132,8388608,512)?;
+    while i<n-1 {quantum_gate(c,Q_CX,i,i-1,0.0);i+=1;}
+    while i<=65 {quantum_gate(c,Q_RY,(i*5)%n,0,(i as f64)*0.018);i+=1;}
+    let im:*QImage=qisa_circuit(c)?;quantum_free(c);im.code[2*n+2]=qword(QA_YIELD,0,0,0);
+    let budget:u64=64*(qmask(n) as u64);
+    let a:*VQTask=vq_start(im,101,132,budget,512)?;
+    let b:*VQTask=vq_start(im,102,132,budget,512)?;
     if vq_run(a,512)!=VQ_YIELDED || vq_run(b,512)!=VQ_YIELDED ||
        vq_run(b,512)!=VQ_YIELDED {return Result::Err(52);}
     let log:VQTransfer=vq_offload(a,101,s)?;
-    if log.gates!=65 || log.components!=1 || log.widest!=17 || log.state_bytes!=1048576 ||
+    if log.gates!=65 || log.components!=1 || log.widest!=n || log.state_bytes!=8*(qmask(n) as u64) ||
        a.frame.pc!=b.frame.pc || a.frame.events!=b.frame.events {return Result::Err(53);}
-    let err:f64=same(a,b,131071)?;
+    let err:f64=same(a,b,qmask(n)-1)?;
     if vq_run(a,512)!=VQ_COMPLETE || vq_run(b,512)!=VQ_COMPLETE || a.frame.bits!=b.frame.bits ||
        a.account.pool.used_bytes!=0 {return Result::Err(54);}
-    printf("transfer grid=17 gates=65 amplitudes=131072 err=%.9g input_l2=%.9g norm_drift=%.9g\n",
-           err,log.rounding_l2,log.peak_drift);
+    printf("transfer grid=%u gates=65 amplitudes=%u err=%.9g input_l2=%.9g norm_drift=%.9g\n",
+           n,qmask(n),err,log.rounding_l2,log.peak_drift);
+    printf("transfer peak_a=%llu peak_b=%llu queue_peak=%llu submits=%llu upload=%llu download=%llu\n",
+           a.account.pool.peak_bytes,b.account.pool.peak_bytes,s.queue.peak,log.submitted,log.uploaded,log.downloaded);
     vq_destroy(a);vq_destroy(b);qisa_free(im);Result::Ok(0)
 }
 // The verified image frees clean wires. A privileged append at the
@@ -130,23 +133,25 @@ fn faults(s:*DeviceSession,n:u32)->Result<i32,i32> {
     printf("faults q=%u dirty=14 corrupt=19\n",n);Result::Ok(0)
 }
 
-fn execute(s:*DeviceSession)->Result<i32,i32> {
+fn execute(s:*DeviceSession,n:u32)->Result<i32,i32> {
     let base:u64=s.queue.used;
-    disjoint(s)?;grid(s)?;faults(s,1)?;faults(s,17)?;
+    disjoint(s)?;grid(s,n)?;faults(s,1)?;faults(s,17)?;
     if s.queue.used!=base || s.lost {return Result::Err(55);}
     printf("transfer remaining=0\n");Result::Ok(0)
 }
-fn run(argv:**u8)->Result<i32,i32> {
+fn run(argv:**u8,n:u32)->Result<i32,i32> {
     let mut bytes:Vec<u8>=read_path_bytes(argv[2],16777296)?;
     let backend:i32=if strcmp(argv[3],"metal")==0 {COMPUTE_METAL} else {COMPUTE_VULKAN};
-    let opened:Result<*DeviceSession,i32>=device_open(12,backend,argv[1],8388608,bytes.data,bytes.len);
+    let opened:Result<*DeviceSession,i32>=device_open(12,backend,argv[1],if n==22 {67108864} else {8388608},bytes.data,bytes.len);
     vec_free(&mut bytes as *Vec<u8>);
     let s:*DeviceSession=opened?;
-    let result:Result<i32,i32>=execute(s);
+    let result:Result<i32,i32>=execute(s,n);
     device_close(s);
     return result;
 }
 fn main(argc:i32,argv:**u8)->i32 {
-    if argc!=4 {return 2;}
-    return match run(argv){Result::Ok(v)=>v,Result::Err(e)=>{printf("transfer failure=%d\n",e);e}};
+    let mut n:u32=17;
+    if argc==5 && strcmp(argv[4],"22")==0 {n=22;}
+    else if argc!=4 {return 2;}
+    return match run(argv,n){Result::Ok(v)=>v,Result::Err(e)=>{printf("transfer failure=%d\n",e);e}};
 }
