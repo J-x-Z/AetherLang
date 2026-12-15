@@ -111,9 +111,11 @@ jxz qisa sample metal "$OUT/bell.aqi" 4096 731 6 \
   "$OUT/metal.dylib" "$OUT/vqpu.adk" "$OUT/sample.adk" 1023 7 1
 ~~~
 
-GPU 命令在掩码后加提供方、同目标的 vQPU 和归约工件、并行批大小。Vulkan 使用对应库及两个 vulkan 目标工件。主机只发送固定的实验参数和消息。设备分配各工作组的随机流，执行 QISA、校验 WAIT、填写回复，再按掩码原子累加。每批对每条消息先执行再回复，另有初始化、最后一次运行和归约。宽网格的大工作量可拆为多条命令。除宽网格能力探针外，整轮只有末尾读取直方图和四个错误计数，驱动另有每次提交 4 字节的故障检查。无逐条轨迹或振幅读回。任一消息未按预期消费时不交付部分分布。
+GPU 命令在掩码后加提供方、同目标的 vQPU 和归约工件、并行批大小。Vulkan 使用对应库及两个 vulkan 目标工件。主机只发送固定的实验参数和消息。设备分配各工作组的随机流，执行 QISA、校验 WAIT、填写回复，再按掩码原子累加。每批对每条消息先执行再回复，另有初始化、最后一次运行和归约。宽网格的大工作量可拆为多条命令。除网格或单缓冲能力探针外，整轮只有末尾读取直方图和四个错误计数，驱动另有每次提交 4 字节的故障检查。无逐条轨迹或振幅读回。任一消息未按预期消费时不交付部分分布。
 
-并行上限为 4096，默认工具的设备队列预算为 64 MiB，16 位电路可从 16 组开始。设备模式 6 和 7 分别对应 Metal 与 Vulkan。以程序长度除以 256 向上取整再加 YIELD 数为两次外部消息间的固定派发轮数，上限 256。无环程序有静态上界，遇到内部循环超过此上界报告 VQ_FUEL。复杂的交互程序使用 vqd_run、vqd_ticket 和 vqd_reply，自行推进预算。编译与执行的自动验证见 tests/quantum_sample.py。
+批大小可填 1 到 4096 的整数或 auto。整数指定并发上限，按这一次实验的总 shots 截断。超出预算时报错。auto 调用 vqd_sample_auto，按队列余量、字索引、单缓冲限制、直方图和控制行的成本选择只保留活跃态的批大小。对已报告的显存堆和余量至多取一半，另外预留 128 KiB 对齐及元数据空间。默认队列预算为 64 MiB。设备没有报告的物理内存不能靠队列上限推断。parallel 为所选容量，末批可更小。采样种子跟随实验编号，批大小不改变随机流。任何设备或分配错误均直接返回。
+
+支持 QRG2 的设备可在没有 WAIT、回边、可绕过的暂停点且总长不超过 256 条的完整采样中自动恢复 YIELD。每次暂停仍结束当前派发。没有读回分支或暂停原因。交互接口保留每次暂停。QRG1 工件和旧调用方可继续按原时序执行。设备模式 6 和 7 分别对应 Metal 与 Vulkan。一般调度以程序长度除以 256 向上取整再加 YIELD 数为两次外部消息间的固定派发轮数，上限 256。无环程序有静态上界，遇到内部循环超过此上界报告 VQ_FUEL。复杂的交互程序使用 vqd_run、vqd_ticket 和 vqd_reply，自行推进预算。编译与执行的自动验证见 tests/quantum_sample.py。
 
 ## 批量稳定子与奇偶观测
 
@@ -144,7 +146,7 @@ QISA v1 的逻辑线数现可达 31，受活跃掩码限制。线数与联合块
 jxz qisa build examples/vqpu/scale_feedback.aeth "$OUT/grid.aqi"
 jxz qisa run --budget-mib 128 "$OUT/grid.aqi" 731
 jxz qisa sample --budget-mib 80 metal "$OUT/grid.aqi" 5 731 3 \
-  "$OUT/metal.dylib" "$OUT/vqpu.adk" "$OUT/sample.adk" 2
+  "$OUT/metal.dylib" "$OUT/vqpu.adk" "$OUT/sample.adk" auto
 
 sh scripts/test.sh quantum-scale --compiler "$NATIVE" --work-dir "$OUT/core"
 sh scripts/test.sh quantum-scale --compiler "$NATIVE" --work-dir "$OUT/metal" --device metal --repeat 3

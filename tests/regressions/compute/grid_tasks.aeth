@@ -17,6 +17,24 @@ fn denied(q:u32,g:u32,c:u32,snapshot:bool,budget:u64)->i32 {
     return match vqd_layout(q,g,c,snapshot,budget){Result::Err(e)=>e,Result::Ok(v)=>0,};
 }
 pub fn grid_limits()->Result<i32,i32> {
+    // No device is required to check per-buffer limits, optional heap
+    // hints, the histogram size or the 32-bit word-index boundary.
+    let mut caps:ComputeDeviceCaps=ComputeDeviceCaps{device_id:0,heap_bytes:0,max_buffer_bytes:0,
+        available_bytes:0,vendor_id:0,fp64:0,unified_memory:0,queue_family:0,name:[0;256]};
+    let auto:u32=vqd_batch_limit(22,100,50,4,83886080,caps)?;
+    caps.max_buffer_bytes=33554432;
+    let constrained:u32=vqd_batch_limit(22,100,50,4,83886080,caps)?;
+    caps.max_buffer_bytes=33554431;
+    let refused:i32=match vqd_batch_limit(22,100,50,4,83886080,caps){Result::Ok(_)=>0,Result::Err(e)=>e,};
+    caps.max_buffer_bytes=0;caps.available_bytes=83886080;
+    let half:u32=vqd_batch_limit(22,100,50,4,83886080,caps)?;
+    caps.available_bytes=0;caps.heap_bytes=83886080;
+    let heap:u32=vqd_batch_limit(22,100,50,4,83886080,caps)?;
+    caps.heap_bytes=0;
+    let limit:i32=match vqd_batch_limit(31,100,1,4,MANY,caps){Result::Ok(_)=>0,Result::Err(e)=>e,};
+    let hist:i32=match vqd_batch_limit(8,100,1,65536,262144,caps){Result::Ok(_)=>0,Result::Err(e)=>e,};
+    if auto!=2 || constrained!=1 || refused!=COMPUTE_BOUNDS || half!=1 || heap!=1 ||
+       limit!=Q_LIMIT || hist!=COMPUTE_BUDGET {return Result::Err(89);}
     let live:VQDLayout=vqd_layout(28,1,100,false,MANY)?;
     let full:VQDLayout=vqd_layout(22,1,100,true,MANY)?;
     let edge:VQDLayout=vqd_layout(30,1,1,false,MANY)?;

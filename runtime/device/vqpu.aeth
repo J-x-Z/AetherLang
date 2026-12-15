@@ -135,7 +135,10 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
     } else if action==6 {
         if me==0 {
             ctl[base+639]=0;ctl[base+31]=0;
-            if extra==0x31475251 {ctl[base+31]=0x31475251;}
+            if extra==0x31475251 {
+                ctl[base+31]=0x31475251;
+                if words[8]==0x32475251 {ctl[base+31]=0x32475251;}
+            }
         }
     } else if action==1 && (before==0 || before==CANCELLED || before==FAILED) {
         if me==0 {ctl[base+31]=16;}
@@ -278,7 +281,10 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
                 }
                 state=READY;
             }
-            if before==YIELDED && first {state=READY;}
+            // Only the negotiated closed-shot protocol may wake a YIELD
+            // in the next dispatch of this slice. Interactive programs and
+            // external replies keep the original suspension boundaries.
+            if before==YIELDED && (first || (grid && action==0 && words[0]==2)) {state=READY;}
             if before==WAITING && ctl[base+17]!=0 {
                 if ctl[base+18]==serial && ctl[base+19]==epoch && ctl[base+17]<=2 {
                     bits=(bits & ~(1<<dest)) | ((ctl[base+17]-1)<<dest);

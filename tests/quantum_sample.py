@@ -212,6 +212,41 @@ def main():
             assert {
                 int(a): int(b) for a, b in re.findall(r"^bin (\d+) (\d+)$", wide_output, re.M)
             } == expected
+            # Adaptive batch size controls storage only. A closed experiment
+            # may resume a YIELD on the next dispatch, never by reading a bit.
+            fixed = cmd[:-1]
+            for budget, capacity in [(40, 1), (80, 2), (128, 3)]:
+                result = jxz("sample", "--budget-mib", budget, *fixed, "auto")
+                hist = {int(a): int(b) for a, b in re.findall(r"^bin (\d+) (\d+)$", result, re.M)}
+                batches = math.ceil(5 / capacity)
+                assert f"parallel={capacity}\n" in result and f"batches={batches} " in result, result
+                assert f"submits={1 + 3 * batches} " in result and "downloaded=36 retained=0" in result
+                assert int(re.search(r"passes=(\d+)", result)[1]) <= 1 + 64 * batches, result
+                assert hist == expected, result
+            for budget, batch in [(32, "auto"), (40, 2), (80, 0)]:
+                result = jxz("sample", "--budget-mib", budget, *fixed, batch, status=1)
+                assert f"status={6 if batch else 1}\n" in result
+                assert "submits=0" in result and "retained=0" in result and "bin " not in result
+            tiny = jxz(
+                "sample",
+                "--budget-mib",
+                1,
+                args.device,
+                bell,
+                4096,
+                731,
+                6,
+                t.provider,
+                vq,
+                reduce,
+                "auto",
+                7,
+                0,
+            )
+            assert 1 < int(re.search(r"parallel=(\d+)", tiny)[1]) < 4096
+            assert {int(a): int(b) for a, b in re.findall(r"^bin (\d+) (\d+)$", tiny, re.M)} == collect(
+                "blocks", bell, 4096, 731, 6, 7, 0
+            )
             # Multiple cooperating workgroups, waiting for external events.
             waiting = t.out / "wide-wait.aeth"
             waiting.write_text(

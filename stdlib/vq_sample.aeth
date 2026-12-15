@@ -17,7 +17,7 @@ pub struct VQExperiment {
     image:*QImage,shots:u32,seed:u32,mask:u32,inputs:*VQInput,count:u32,fuel:u32
 }
 pub struct VQHistogram {
-    counts:*u32,length:u32,shots:u32,peak:u64,mode:u32,reason:u32,batches:u32,storage:*QuantumStorage
+    counts:*u32,length:u32,shots:u32,peak:u64,mode:u32,reason:u32,batches:u32,storage:*QuantumStorage,parallel:u32
 }
 pub fn vq_histogram_free(h:*VQHistogram) {
     if h!=0 as *VQHistogram {
@@ -114,6 +114,6 @@ pub fn vq_sample(p:*VQExperiment,mode:u32,budget:u64)->Result<*VQHistogram,i32> 
         vq_destroy(t);
         if rc!=0 {vq_histogram_free(h);return Result::Err(rc);}
     }
-    h.batches=h.shots;
+    h.batches=h.shots;h.parallel=1;
     Result::Ok(h)
 }
