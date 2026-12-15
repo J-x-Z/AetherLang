@@ -30,7 +30,15 @@ pub fn grid_limits()->Result<i32,i32> {
     let half:u32=vqd_batch_limit(22,100,50,4,83886080,caps)?;
     caps.available_bytes=0;caps.heap_bytes=83886080;
     let heap:u32=vqd_batch_limit(22,100,50,4,83886080,caps)?;
-    caps.heap_bytes=0;
+    caps.heap_bytes=0;caps.available_bytes=71303168;
+    let narrow:u32=vqd_batch_limit(22,64,1,2,67108864,caps)?;
+    let budget:u64=vqd_batch_quota(2,67108864,caps);
+    let shape:VQDLayout=vqd_layout(22,narrow,64,false,budget)?;
+    caps.available_bytes=1;
+    let exhausted:i32=match vqd_batch_limit(1,64,1,2,MANY,caps){Result::Ok(_)=>0,Result::Err(e)=>e,};
+    if narrow!=1 || budget!=35520476 || shape.stripes!=512 || shape.requested_bytes>budget ||
+       exhausted!=COMPUTE_BUDGET {return Result::Err(88);}
+    caps.available_bytes=0;
     let limit:i32=match vqd_batch_limit(31,100,1,4,MANY,caps){Result::Ok(_)=>0,Result::Err(e)=>e,};
     let hist:i32=match vqd_batch_limit(8,100,1,65536,262144,caps){Result::Ok(_)=>0,Result::Err(e)=>e,};
     if auto!=2 || constrained!=1 || refused!=COMPUTE_BOUNDS || half!=1 || heap!=1 ||

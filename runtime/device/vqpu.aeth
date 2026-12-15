@@ -85,7 +85,8 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
         }
         if action==5 && ((first && (before!=YIELDED || initial_ready!=(1<<words[2])-1 ||
                          extra==0 || extra>256 || extra>words[5]-used)) || (!first && previous!=0)) {
-            if me==0 {ctl[base+31]=24;}
+            // Preserve the first failure across the rest of a grid batch.
+            if first && me==0 {ctl[base+31]=24;}
         } else {
             if first && me==0 {ctl[base+27]=used;ctl[base+29]=resume;}
             if action==5 && first {
@@ -344,7 +345,10 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
                     if ((bits>>a)&1)==b {pc=c;value=1;}
                 } else if op==15 {pc=a;}
                 else if op==17 {
-                    if (zero & bit)==0 {fault=14;state=FAILED;}
+                    // Charge the failed attempt without committing the FREE,
+                    // advancing its PC or publishing a successful trace.
+                    let clean:u32=broadcast(zero);
+                    if (clean & bit)==0 {fault=14;state=FAILED;pc=current;break;}
                     live=live & ~bit; ready=ready & ~bit; zero=zero & ~bit;
                 } else if op==18 {state=YIELDED;}
                 else if op==19 {
@@ -370,6 +374,7 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
             if grid && last && next_phase!=0 {state=FAILED;fault=21;}
             barrier();
             if me==0 {
+                if action==5 && state==FAILED {ctl[base+31]=fault;}
                 ctl[base+28]=next_phase;
                 ctl[base]=state;ctl[base+1]=pc;ctl[base+2]=bits;ctl[base+3]=defined;
                 ctl[base+5]=draws;ctl[base+6]=steps;ctl[base+7]=gates;

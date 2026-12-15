@@ -397,7 +397,16 @@ def main():
             record["cmd"] = list(map(str, cmd))
             runs = 1 if kind in ("joint", "compact", "analytic") else a.repeat
             for _ in range(runs):
-                mem = check(plan, caps)
+                mem = check(dict(combined=plan["combined"], queue=0), {}) if kind == "analytic" else check(plan, caps)
+                if kind == "analytic" and not mem["reason"]:
+                    # Refresh changing heap usage after the preceding run.
+                    # Keep the initial probe as a separate device identity.
+                    fresh = parse(t.run([*base, 1, 8 * MIB, "caps"]))[0]
+                    if any(fresh[k] != caps[k] for k in ("backend", "id", "max_buffer")):
+                        raise RuntimeError("device changed between pressure cases")
+                    caps = fresh
+                    record["caps"] = fresh
+                    mem = check(plan, caps)
                 trial = dict(memory=mem)
                 record["trials"].append(trial)
                 save()

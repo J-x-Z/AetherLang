@@ -6,6 +6,7 @@ use qisa::*;
 use qregister::*;
 use vqpu::*;
 use vq_transfer::*;
+use vq_device::*;
 use binary_io::read_path_bytes;
 use vec::{Vec,vec_free};
 extern "C" {fn printf(fmt:*u8,...)->i32;fn strcmp(x:*u8,y:*u8)->i32;fn fabs(x:f64)->f64;}
@@ -100,9 +101,38 @@ fn grid(s:*DeviceSession)->Result<i32,i32> {
            err,log.rounding_l2,log.peak_drift);
     vq_destroy(a);vq_destroy(b);qisa_free(im);Result::Ok(0)
 }
+// The verified image frees clean wires. A privileged append at the
+// suspension consumes the proof, so FREE must now fail atomically.
+fn faults(s:*DeviceSession,n:u32)->Result<i32,i32> {
+    let im:*QImage=qisa_new(n,1,3*n+2,0)?;
+    let seed:u32=5;
+    let mut i:u32=0;
+    while i<n {
+        im.code[2*i]=qword(QA_ALLOC,i,0,0);im.code[2*i+1]=qword(QA_INIT,i,0,0);
+        im.code[2*n+1+i]=qword(QA_FREE,i,0,0);i+=1;
+    }
+    im.code[2*n]=qword(QA_YIELD,0,0,0);im.code[3*n+1]=qword(QA_END,0,0,0);
+    let c:*Circuit=quantum_new(n)?;quantum_gate(c,Q_X,0,0,0.0);
+    let v:*VQD=vqd_open_live(s,41,im,&seed as *u32,1,256,512)?;
+    let mut row:[u32;23]=[0;23];let p:*VQDStatus=(&mut row[0] as *u32) as *VQDStatus;
+    if vqd_run(v,1)!=0 || vqd_append(v,0,c)!=0 || vqd_run(v,1)!=0 ||
+       vqd_report(v,0,p)!=0 || p.state!=104 || p.fault!=14 || p.pc!=2*n+1 ||
+       p.steps!=2*n+2 || p.events!=p.steps || p.spent!=p.steps+1 ||
+       p.live!=qmask(n)-1 || p.ready!=p.live || p.zero!=p.live-1 {return Result::Err(71);}
+    vqd_free(v);
+    let bad:*VQD=vqd_open_live(s,42,im,&seed as *u32,1,256,512)?;
+    i=1;while i<64 {quantum_gate(c,Q_X,0,0,0.0);i+=1;}
+    let corrupt:f32=2.0;
+    if vqd_run(bad,1)!=0 || device_upload(s,bad.keys[3],0,1,(&corrupt as *f32) as *void)!=0 ||
+       vqd_append(bad,0,c)!=Q_NUMERIC || vqd_report(bad,0,p)!=0 || p.state!=104 ||
+       p.fault!=19 {return Result::Err(72);}
+    vqd_free(bad);qisa_free(im);quantum_free(c);
+    printf("faults q=%u dirty=14 corrupt=19\n",n);Result::Ok(0)
+}
+
 fn execute(s:*DeviceSession)->Result<i32,i32> {
     let base:u64=s.queue.used;
-    disjoint(s)?;grid(s)?;
+    disjoint(s)?;grid(s)?;faults(s,1)?;faults(s,17)?;
     if s.queue.used!=base || s.lost {return Result::Err(55);}
     printf("transfer remaining=0\n");Result::Ok(0)
 }

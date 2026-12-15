@@ -16,7 +16,7 @@ extern "C" {
 pub struct VQD {
     session:*DeviceSession, keys:[DeviceKey;5], bound:u32, owner:u64,
     count:u32, qubits:u32, groups:u32, size:u32, started:bool,
-    stripes:u32,cycles:u32,snapshots:bool,closed_shot:bool,
+    stripes:u32,cycles:u32,work:u32,snapshots:bool,closed_shot:bool,
     slices:u32,cursor:u32,costs:[u32;256],
     events_read:u64, diagnostics_read:u64, management_read:u64
 }
@@ -219,17 +219,17 @@ fn vqd_init(v:*VQD,im:*QImage,seeds:*u32,slice:u32,fuel:u32,extra:u32)->i32 {
 pub fn vqd_open(session:*DeviceSession,owner:u64,im:*QImage,seeds:*u32,groups:u32,
                 slice:u32,fuel:u32)->Result<*VQD,i32> {
     if seeds==0 as *u32 {return Result::Err(Q_INVALID);}
-    return vqd_create(session,owner,im,seeds,groups,slice,fuel,0,true);
+    return vqd_create(session,owner,im,seeds,groups,slice,fuel,0,true,0);
 }
 // Explicit live-only mode for a large vector or a one-shot experiment.
 // A later checkpoint request fails without touching the live amplitudes.
 pub fn vqd_open_live(session:*DeviceSession,owner:u64,im:*QImage,seeds:*u32,groups:u32,
                      slice:u32,fuel:u32)->Result<*VQD,i32> {
     if seeds==0 as *u32 {return Result::Err(Q_INVALID);}
-    return vqd_create(session,owner,im,seeds,groups,slice,fuel,0,false);
+    return vqd_create(session,owner,im,seeds,groups,slice,fuel,0,false,0);
 }
 fn vqd_create(session:*DeviceSession,owner:u64,im:*QImage,seeds:*u32,groups:u32,
-              slice:u32,fuel:u32,extra:u32,snapshots:bool)->Result<*VQD,i32> {
+              slice:u32,fuel:u32,extra:u32,snapshots:bool,quota:u64)->Result<*VQD,i32> {
     if session==0 as *DeviceSession || session.header.layout!=140307 || owner==0 ||
        groups==0 || groups>65535 || slice==0 || slice>256 ||
        fuel==0 || fuel>2147483647 || size_of(VQDStatus)!=92 || size_of(VQDView)!=76 {return Result::Err(Q_INVALID);}
@@ -238,7 +238,8 @@ fn vqd_create(session:*DeviceSession,owner:u64,im:*QImage,seeds:*u32,groups:u32,
     if check!=0 {return Result::Err(check);}
     let q:u32=im.header.qubits;
     if session.queue.used>session.queue.limit {return Result::Err(COMPUTE_BUDGET);}
-    let spare:u64=session.queue.limit-session.queue.used;
+    let mut spare:u64=session.queue.limit-session.queue.used;
+    if quota!=0 && quota<spare {spare=quota;}
     if (extra as u64)*4>spare {return Result::Err(COMPUTE_BUDGET);}
     let layout:VQDLayout=vqd_layout(q,groups,im.header.count,snapshots,spare-4*(extra as u64))?;
     let caps:ComputeDeviceCaps=compute_device_caps(session.queue);
@@ -248,7 +249,9 @@ fn vqd_create(session:*DeviceSession,owner:u64,im:*QImage,seeds:*u32,groups:u32,
     if v==0 as *VQD {return Result::Err(Q_ALLOC);}
     v.session=session;v.owner=owner;v.count=im.header.count;v.groups=groups;v.size=size;v.qubits=q;
     v.stripes=layout.stripes;v.snapshots=snapshots;
-    v.cycles=if v.stripes==1 {1} else {vqd_cycles(im,slice)};
+    let cost:u32=vqd_cycles(im,slice);
+    v.cycles=if v.stripes==1 {1} else {cost};
+    v.work=if v.stripes==1 {cost} else {1};
     vqd_timetable(v,im,slice);
     let status:i32=vqd_init(v,im,seeds,slice,fuel,extra);
     if status!=0 {vqd_free(v);return Result::Err(status);}
@@ -261,16 +264,22 @@ pub fn vqd_inject(v:*VQD,g:u32,raw:*u32,n:u32)->i32 {
     return device_upload(v.session,v.keys[2],g*640+23,1,(&n as *u32) as *void);
 }
 
-fn vqd_dispatch(v:*VQD,rounds:u32)->i32 {
+fn vqd_dispatch(v:*VQD,rounds:u32,work:u32)->i32 {
     let mut left:u32=rounds;
     while left!=0 {
-        // Cap each command at 16 GiB of live-state passes in addition
-        // to the driver pass bound. No host feedback between chunks.
-        let live:u64=8*((v.size*v.groups) as u64);
-        let max_passes:u32=if live>67108864 {(17179869184/live) as u32} else {256};
+        // Aim for at most 16 GiB of live-state passes per command in addition
+        // to the driver pass bound. A single slice is indivisible. Small
+        // vectors can process many gates in one workgroup dispatch.
+        let live:u64=8*((v.size*v.groups) as u64)*(work as u64);
+        let max_passes:u32=if live>=17179869184 {1} else if live>67108864 {(17179869184/live) as u32} else {256};
         let chunk:u32=if left>max_passes {max_passes} else {left};
         let rc:i32=device_submit(v.session,&v.keys[0] as *DeviceKey,5,v.groups*v.stripes,chunk);
-        if rc!=0 {return rc;}
+        if rc!=0 {
+            // Earlier chunks may already have advanced the private grid
+            // tick. Reusing it as a fresh timeslice would replay work.
+            if left!=rounds {v.session.lost=true;}
+            return rc;
+        }
         let status:i32=device_wait(v.session);
         if status!=0 {return status;}
         left-=chunk;
@@ -294,7 +303,7 @@ fn vqd_advance(v:*VQD,rounds:u32,cycles:u32)->i32 {
     let rc:i32=device_upload(v.session,v.keys[0],6,2,(&schedule[0] as *u32) as *void);
     if rc!=0 {return rc;}
     v.started=true;
-    return vqd_dispatch(v,rounds*cycles);
+    return vqd_dispatch(v,rounds*cycles,v.work);
 }
 fn vqd_command(v:*VQD,g:u32,action:u32,extra:u32,selection:*u32,bits:u32)->i32 {
     if v==0 as *VQD || g>=v.groups {return Q_INVALID;}
@@ -310,10 +319,10 @@ fn vqd_command(v:*VQD,g:u32,action:u32,extra:u32,selection:*u32,bits:u32)->i32 {
     let mut rc:i32=device_upload(v.session,v.keys[0],6,8,(&mut message[0] as *u32) as *void);
     if rc!=0 {return rc;}
     if v.stripes>1 {
-        if action==1 {return vqd_dispatch(v,2);}
-        if action==5 {return vqd_dispatch(v,2+extra+2*((extra+63)/64));}
+        if action==1 {return vqd_dispatch(v,2,1);}
+        if action==5 {return vqd_dispatch(v,2+extra+2*((extra+63)/64),1);}
     }
-    return vqd_dispatch(v,1);
+    return vqd_dispatch(v,1,if action==5 {extra+2*((extra+63)/64)} else {1});
 }
 // Leave the diagnostic bins on the device for another trusted pipeline.
 // It must check the per-trajectory status at word 31 before consuming them.
@@ -452,9 +461,9 @@ fn vqd_stage_prefix(s:*DeviceSession,owner:u64,c:*Circuit,snapshots:bool,grid:*u
     // collective normalization. Dynamic programs always own one group.
     let wide:bool=c.qubits>=12 && c.qubits<=16 && c.gates.len>0 && c.gates.len<64;
     let tiles:u32=if wide {qmask(c.qubits)/128} else {1};
-    let mut result:Result<*VQD,i32>=vqd_create(s,owner,im,&seed as *u32,1,256,1048576,32*(tiles-1),snapshots);
+    let mut result:Result<*VQD,i32>=vqd_create(s,owner,im,&seed as *u32,1,256,1048576,32*(tiles-1),snapshots,0);
     let retry:bool=match result {Result::Err(e)=>wide && e==COMPUTE_BUDGET,Result::Ok(a)=>false};
-    if retry {result=vqd_create(s,owner,im,&seed as *u32,1,256,1048576,0,snapshots);}
+    if retry {result=vqd_create(s,owner,im,&seed as *u32,1,256,1048576,0,snapshots,0);}
     qisa_free(im);
     *grid=if retry {1} else {tiles};
     result
@@ -675,8 +684,8 @@ fn vqd_collect(v:*VQD,p:*VQExperiment,k:DeviceKernel,plan:DeviceKey,counts:Devic
     return 0;
 }
 fn vqd_experiment(s:*DeviceSession,owner:u64,p:*VQExperiment,k:DeviceKernel,groups:u32,
-                  h:*VQHistogram,rounds:u32,compat:bool)->i32 {
-    let v:*VQD=match vqd_create(s,owner,p.image,0 as *u32,groups,256,p.fuel,0,compat) {
+                  h:*VQHistogram,rounds:u32,compat:bool,quota:u64)->i32 {
+    let v:*VQD=match vqd_create(s,owner,p.image,0 as *u32,groups,256,p.fuel,0,compat,quota) {
         Result::Ok(x)=>x,Result::Err(e)=>{return e;},
     };
     let plan:DeviceKey=match device_alloc(s,DEV_U32,3) {
@@ -688,6 +697,17 @@ fn vqd_experiment(s:*DeviceSession,owner:u64,p:*VQExperiment,k:DeviceKernel,grou
     let rc:i32=vqd_collect(v,p,k,plan,counts,h,rounds);
     device_free(s,counts);device_free(s,plan);vqd_free(v);return rc;
 }
+// Pass the same usable byte count to planning and allocation. Otherwise
+// the allocator can silently choose a wider grid than the planner priced.
+pub fn vqd_batch_quota(bins:u32,spare:u64,caps:ComputeDeviceCaps)->u64 {
+    let mut budget:u64=spare;
+    if caps.heap_bytes!=0 && caps.heap_bytes/2<budget {budget=caps.heap_bytes/2;}
+    if caps.available_bytes!=0 && caps.available_bytes/2<budget {budget=caps.available_bytes/2;}
+    let fixed:u64=8*16384+12+4*((bins as u64)+4);
+    if fixed>=budget {return 0;}
+    return budget-fixed;
+}
+
 // Choose a live-only batch before executing anything. Keep a page per
 // binding plus one for dispatch metadata. Device heap hints are optional
 // and can only shrink the queue owner's budget. A later allocation failure
@@ -700,14 +720,11 @@ pub fn vqd_batch_limit(q:u32,words:u32,shots:u32,bins:u32,spare:u64,
     }
     let single:u64=8*((1 as u64)<<(q as u64));
     if q>30 {return Result::Err(Q_LIMIT);}
-    let mut limit:u64=spare;
-    if caps.heap_bytes!=0 && caps.heap_bytes/2<limit {limit=caps.heap_bytes/2;}
-    if caps.available_bytes!=0 && caps.available_bytes/2<limit {limit=caps.available_bytes/2;}
+    let available:u64=vqd_batch_quota(bins,spare,caps);
     let counters:u64=4*((bins+4) as u64);
-    let fixed:u64=8*16384+12+counters;
-    if fixed>limit || limit-fixed<single {return Result::Err(COMPUTE_BUDGET);}
+    if available<single {return Result::Err(COMPUTE_BUDGET);}
     let mut groups:u32=if shots>4096 {4096} else {shots};
-    if (groups as u64)>(limit-fixed)/single {groups=((limit-fixed)/single) as u32;}
+    if (groups as u64)>available/single {groups=(available/single) as u32;}
     if caps.max_buffer_bytes!=0 {
         if caps.max_buffer_bytes<single || caps.max_buffer_bytes<counters {return Result::Err(COMPUTE_BOUNDS);}
         if (groups as u64)>caps.max_buffer_bytes/single {groups=(caps.max_buffer_bytes/single) as u32;}
@@ -716,11 +733,11 @@ pub fn vqd_batch_limit(q:u32,words:u32,shots:u32,bins:u32,spare:u64,
     // transition, so a monotone binary search would miss legal batches.
     let mut reason:i32=COMPUTE_BUDGET;
     while groups!=0 {
-        match vqd_layout(q,groups,words,false,spare) {
+        match vqd_layout(q,groups,words,false,available) {
             Result::Ok(plan)=>{
                 if caps.max_buffer_bytes!=0 && plan.largest_buffer>caps.max_buffer_bytes {
                     reason=COMPUTE_BOUNDS;
-                } else if plan.requested_bytes<=limit-fixed {return Result::Ok(groups);}
+                } else {return Result::Ok(groups);}
             },
             Result::Err(e)=>{reason=e;},
         }
@@ -742,9 +759,12 @@ fn vqd_sample_impl(s:*DeviceSession,owner:u64,p:*VQExperiment,aux:*u8,bytes:u64,
     if s.lost {return Result::Err(COMPUTE_DEVICE);}
     let n:u32=vq_bin_count(p)?;
     let mut groups:u32=if parallel<p.shots {parallel} else {p.shots};
+    let mut quota:u64=0;
     if parallel==0 {
-        groups=vqd_batch_limit(p.image.header.qubits,p.image.header.count,p.shots,n,
-                               s.queue.limit-s.queue.used,compute_device_caps(s.queue))?;
+        let caps:ComputeDeviceCaps=compute_device_caps(s.queue);
+        let spare:u64=s.queue.limit-s.queue.used;
+        groups=vqd_batch_limit(p.image.header.qubits,p.image.header.count,p.shots,n,spare,caps)?;
+        quota=vqd_batch_quota(n,spare,caps);
     }
     let count:u32=p.image.header.count;
     // Bound the fixed dispatch schedule between successive messages. An
@@ -767,7 +787,7 @@ fn vqd_sample_impl(s:*DeviceSession,owner:u64,p:*VQExperiment,aux:*u8,bytes:u64,
     // Numeric requests preserve the older two-bank ABI on small images.
     // Auto batches never need a second bank or a trajectory checkpoint.
     h.parallel=groups;
-    let rc:i32=vqd_experiment(s,owner,p,k,groups,h,rounds,parallel!=0 && p.image.header.qubits<=16);
+    let rc:i32=vqd_experiment(s,owner,p,k,groups,h,rounds,parallel!=0 && p.image.header.qubits<=16,quota);
     let closed:i32=device_unload_kernel(s,k);
     if rc!=0 || closed!=0 {
         vq_histogram_free(h);

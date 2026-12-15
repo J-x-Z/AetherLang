@@ -1,4 +1,5 @@
-// Test-only timing around the real event wait. No simulated or substituted work.
+// Test-only timing around the real event wait. Only the separate recovery
+// harness can inject a failed submission. Successful work always uses the driver.
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE
 #elif defined(__linux__)
@@ -16,6 +17,9 @@
 #else
 #include <sys/resource.h>
 #endif
+#ifdef VQB_FAULT_TEST
+#define aether_device_dispatch real_dispatch
+#endif
 #define aether_gpu_event_wait provider_wait
 #ifdef AETHER_INSTALLED_LOADER
 #include <runtime/compute/loader.c>
@@ -23,6 +27,24 @@
 #include "../../../runtime/compute/loader.c"
 #endif
 #undef aether_gpu_event_wait
+#ifdef VQB_FAULT_TEST
+#undef aether_device_dispatch
+static uint32_t countdown;
+static int32_t injected;
+void vqb_fail_after(uint32_t nth, int32_t code) {
+    countdown = nth;
+    injected = code;
+}
+void *aether_device_dispatch(void *ctx, void *program, void *const *buffers, uint32_t bindings,
+                             uint32_t groups, uint32_t rounds, int32_t *code, int64_t *native) {
+    if (countdown && !--countdown) {
+        *native = -811;
+        *code = injected;
+        return NULL;
+    }
+    return real_dispatch(ctx, program, buffers, bindings, groups, rounds, code, native);
+}
+#endif
 
 static uint64_t waiting;
 uint64_t vqb_time(void) {

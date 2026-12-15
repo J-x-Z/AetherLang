@@ -1,0 +1,126 @@
+// One physical session with repeated, independently seeded allocations.
+// A Bell pair spanning q0 and the top axis must agree on every iteration.
+// Any disagreement leaves the loop, so a successful poll checks the entire
+// interval, including rounds whose outcomes were never sent to the host.
+use result::Result;
+use compute::*;
+use device::*;
+use quantum::*;
+use qisa::*;
+use vqpu::*;
+use vq_device::*;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+use parse_int::parse_bounded_i64;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;fn strcmp(x:*u8,y:*u8)->i32;
+    fn vqb_time()->u64;fn vqb_peak_rss()->u64;fn vqb_waited()->u64;
+    fn vqb_fail_after(n:u32,code:i32);
+}
+fn feedback(n:u32)->Result<*QImage,i32> {
+    let pc:u32=2*n;let im:*QImage=qisa_new(n,2,pc+10+n,0)?;
+    let mut i:u32=0;
+    while i<n {
+        im.code[2*i]=qword(QA_ALLOC,i,0,0);im.code[2*i+1]=qword(QA_INIT,i,0,0);
+        im.code[pc+9+i]=qword(QA_FREE,i,0,0);i+=1;
+    }
+    im.code[pc]=qword(1,0,0,0);im.code[pc+1]=qword(8,n-1,0,0);
+    im.code[pc+2]=qword(QA_YIELD,0,0,0);
+    im.code[pc+3]=qword(QA_MZ,0,0,0);im.code[pc+4]=qword(QA_MZ,n-1,1,0);
+    im.code[pc+5]=qword(QA_XOR,1,0,0);
+    im.code[pc+6]=qword(QA_RESET,0,0,0);im.code[pc+7]=qword(QA_RESET,n-1,0,0);
+    im.code[pc+8]=qword(QA_BRANCH,1,0,pc);
+    im.code[pc+9+n]=qword(QA_END,0,0,0);
+    Result::Ok(im)
+}
+fn verify(v:*VQD,seed:u32,second:bool)->i32 {
+    let mut i:u32=0;let mut row:[u32;23]=[0;23];let p:*VQDStatus=(&mut row[0] as *u32) as *VQDStatus;
+    while i<8 {
+        if vqd_report(v,i,p)!=0 || p.seed!=seed+i || p.fault!=0 {return 51;}
+        if i==7 {
+            if p.state!=105 || p.draws!=0 || p.spent!=27 {return 52;}
+        } else {
+            let runs:u32=if second && i!=0 {64} else {32};
+            let spent:u32=if second {27+64*9} else {27+32*9};
+            let epoch:u32=if second && i==0 {2} else {1};
+            if p.state!=101 || p.epoch!=epoch || p.pc!=27 || p.draws!=4*runs ||
+               p.steps!=27+9*runs || p.events!=p.steps || p.spent!=spent ||
+               p.live!=4095 || p.ready!=4095 || p.defined!=3 ||
+               p.bits!=(vq_random(seed+i,4*(runs-1))>>31) {return 53;}
+        }
+        i+=1;
+    }
+    return 0;
+}
+fn cycle(v:*VQD,seed:u32)->i32 {
+    if vqd_run(v,1)!=0 || vqd_checkpoint(v,0)!=0 || vqd_cancel(v,7,v.owner)!=0 {return 54;}
+    let before:u64=v.session.downloaded;let sent:u64=v.session.queue.submitted;
+    if vqd_run(v,32)!=0 || v.session.downloaded!=before || v.session.queue.submitted!=sent+1 {return 55;}
+    let rc:i32=verify(v,seed,false);if rc!=0 {return rc;}
+    if vqd_restore(v,0)!=0 || vqd_run(v,32)!=0 {return 56;}
+    return verify(v,seed,true);
+}
+fn exercise(s:*DeviceSession,im:*QImage,minimum:u64,duration:u64)->Result<i32,i32> {
+    let base:u64=s.queue.used;let start:u64=vqb_time();let waiting:u64=vqb_waited();
+    let mut warm:u64=0;let mut high:u64=0;
+    let mut round:u64=0;
+    while round<minimum || vqb_time()-start<duration {
+        let seed:u32=(round*8+131) as u32;
+        let mut seeds:[u32;8]=[0;8];let mut i:u32=0;
+        while i<8 {seeds[i]=seed+i;i+=1;}
+        let v:*VQD=vqd_open(s,round+91,im,&mut seeds[0] as *u32,8,32,1024)?;
+        let usage:u64=s.queue.used;
+        if round==0 {high=usage;}
+        let rc:i32=cycle(v,seed);
+        vqd_free(v);
+        if rc!=0 {printf("round=%llu failure=%d\n",round,rc);return Result::Err(rc);}
+        if s.queue.used!=base || s.lost || s.command!=0 as *void || usage!=high ||
+           s.queue.submitted!=s.queue.completed || s.queue.failed!=0 {return Result::Err(57);}
+        round+=1;
+        if round==8 {warm=vqb_peak_rss();}
+        if round%1024==0 {printf("progress cycles=%llu rss=%llu elapsed_ns=%llu\n",round,vqb_peak_rss(),vqb_time()-start);}
+    }
+    let elapsed:u64=vqb_time()-start;
+    printf("soak cycles=%llu trajectories=%llu feedback=%llu restores=%llu cancels=%llu submits=%llu passes=%llu uploads=%llu downloads=%llu peak=%llu retained=%llu rss_warm=%llu rss_peak=%llu elapsed_ns=%llu wait_ns=%llu\n",
+        round,round*8,round*448,round,round,s.queue.submitted,s.passes,s.uploaded,s.downloaded,
+        s.queue.peak,s.queue.used-base,warm,vqb_peak_rss(),elapsed,vqb_waited()-waiting);
+    Result::Ok(0)
+}
+// The first error is synthetic, occurring at the real dispatch boundary.
+// If it occurs after one successful chunk, the session must be isolated.
+fn inject(s:*DeviceSession,im:*QImage,nth:u32,code:i32)->Result<i32,i32> {
+    let seed:u32=42;let base:u64=s.queue.used;
+    let v:*VQD=vqd_open_live(s,101,im,&seed as *u32,1,256,2048)?;
+    let before:u64=s.queue.submitted;
+    vqb_fail_after(nth,code);
+    let result:i32=vqd_run(v,1);
+    let expected:i32=if code==0 {COMPUTE_EXECUTION} else {code};
+    let ok:bool=result==expected && s.lost && s.queue.submitted-before==(nth-1) as u64 &&
+                  s.native_error== -811 && vqd_run(v,1)==COMPUTE_DEVICE;
+    vqd_free(v);
+    if !ok || s.queue.used!=base {return Result::Err(59);}
+    printf("isolation nth=%u code=%d retained=0\n",nth,code);
+    Result::Ok(0)
+}
+fn run(argv:**u8)->Result<i32,i32> {
+    let mut minimum:i64=0;let mut seconds:i64=0;
+    if !parse_bounded_i64(argv[4],1000000,&mut minimum as *i64) || minimum<8 ||
+       !parse_bounded_i64(argv[5],3600,&mut seconds as *i64) || seconds<0 {return Result::Err(Q_INVALID);}
+    let mut bytes:Vec<u8>=read_path_bytes(argv[2],16777296)?;
+    let backend:i32=if strcmp(argv[3],"metal")==0 {COMPUTE_METAL} else {COMPUTE_VULKAN};
+    let mut test:u32=0;
+    while test<5 {
+        let s:*DeviceSession=device_open(42,backend,argv[1],16777216,bytes.data,bytes.len)?;
+        let im:*QImage=feedback(if test==0 {12} else {17})?;
+        let codes:[i32;5]=[0,0,COMPUTE_DEVICE,COMPUTE_EXECUTION,COMPUTE_ALLOCATION];
+        let r:Result<i32,i32>=if test==0 {exercise(s,im,minimum as u64,(seconds as u64)*1000000000)}
+                              else {inject(s,im,if test==4 {2} else {1},codes[test])};
+        qisa_free(im);device_close(s);let ok:i32=r?;
+        test+=1;
+    }
+    vec_free(&mut bytes as *Vec<u8>);Result::Ok(0)
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=6 {return 2;}
+    return match run(argv){Result::Ok(v)=>v,Result::Err(e)=>{printf("soak failure=%d\n",e);e}};
+}

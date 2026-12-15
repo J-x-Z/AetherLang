@@ -262,7 +262,8 @@ fn dev_dispatch(s:*DeviceSession,program:*void,h:*DeviceHeader,bindings:*DeviceK
     s.command=aether_device_dispatch(s.queue.provider,program,&mut handles[0] as **void,count+1,
                                     groups,rounds,&mut code as *i32,&mut s.native_error as *i64);
     if s.command==0 as *void {
-        if code==0 {return COMPUTE_EXECUTION;}
+        if code==0 {code=COMPUTE_EXECUTION;}
+        if code==COMPUTE_DEVICE || code==COMPUTE_EXECUTION {s.lost=true;}
         return code;
     }
     s.queue.submitted+=1;s.passes+=rounds as u64;

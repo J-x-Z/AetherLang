@@ -238,7 +238,9 @@ static void caps(void *ctx, AetherGpuCaps *caps) {
         preferred = local;
         uint32_t h = t.heapIndex;
         caps->heap_bytes = d->memory.memoryHeaps[h].size;
-        caps->available_bytes = budget.heapBudget[h] > budget.heapUsage[h] ? budget.heapBudget[h]-budget.heapUsage[h] : 0;
+        // ABI zero means unknown. A known exhausted heap must stop allocation.
+        if (d->get_memory) caps->available_bytes = budget.heapBudget[h] > budget.heapUsage[h]
+            ? budget.heapBudget[h]-budget.heapUsage[h] : 1;
     }
 }
 

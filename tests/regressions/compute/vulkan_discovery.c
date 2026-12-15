@@ -38,6 +38,18 @@ static void mock_families(VkPhysicalDevice device, uint32_t *count, VkQueueFamil
     *count = 1;
 }
 
+static void mock_features(VkPhysicalDevice gpu_handle, VkPhysicalDeviceFeatures *features) {
+    (void)gpu_handle;
+    memset(features, 0, sizeof(*features));
+}
+static uint64_t used;
+static VKAPI_ATTR void VKAPI_CALL memory(VkPhysicalDevice handle, VkPhysicalDeviceMemoryProperties2 *p) {
+    (void)handle;
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT *b = p->pNext;
+    b->heapBudget[0] = 1024;
+    b->heapUsage[0] = used;
+}
+#define vkGetPhysicalDeviceFeatures mock_features
 #define vkEnumeratePhysicalDevices enumerate
 #define vkGetPhysicalDeviceProperties properties
 #define vkGetPhysicalDeviceQueueFamilyProperties mock_families
@@ -45,6 +57,16 @@ static void mock_families(VkPhysicalDevice device, uint32_t *count, VkQueueFamil
 
 int main(void) {
     Device d = {0};
+    AetherGpuCaps info;
+    d.memory.memoryTypeCount = 1;
+    d.memory.memoryTypes[0].propertyFlags = mapped_flags;
+    d.memory.memoryHeaps[0].size = 2048;
+    caps(&d, &info);
+    assert(info.available_bytes == 0 && info.heap_bytes == 2048);
+    d.get_memory = memory;
+    used = 512; caps(&d, &info); assert(info.available_bytes == 512);
+    used = 1024; caps(&d, &info); assert(info.available_bytes == 1);
+    used = 2048; caps(&d, &info); assert(info.available_bytes == 1);
     // AETHER_VK_VENDOR is set to 5143. Ignore the first device.
     total = gpu = 2;
     assert(select_gpu(&d) == VK_SUCCESS && (uintptr_t)d.gpu == gpu && calls == 1);

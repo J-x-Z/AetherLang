@@ -6,6 +6,11 @@ if [ "${1:-}" = quantum-observe ]; then
     shift
     exec python3 -B "$root/tests/quantum_observe.py" "$@"
 fi
+if [ "${1:-}" = quantum-soak ]; then
+    shift
+    exec python3 -B "$root/tests/quantum_soak.py" "$@"
+fi
+
 if [ "${1:-}" = quantum-scale ]; then
     shift
     exec python3 -B "$root/tests/quantum_scale.py" "$@"
