@@ -1,0 +1,24 @@
+use result::Result;
+use posix::EINVAL;
+extern "C" {
+    fn uname(buffer: *void) -> i32;
+    fn strcmp(a: *u8, b: *u8) -> i32;
+    fn clock_gettime(clock: i32, stamp: *void) -> i32;
+}
+// Darwin and Linux have different CLOCK_MONOTONIC ids. Both supported 64-bit
+// ABIs represent timespec as two signed 64-bit fields.
+pub fn posix_monotonic_clock() -> Result<i32, i32> {
+    let mut host: [u8; 2048] = [0; 2048];
+    let name: *u8 = &mut host[0] as *u8;
+    if uname(name as *void) != 0 { return Result::Err(__errno_get()); }
+    if strcmp(name, "Darwin") == 0 { return Result::Ok(6); }
+    if strcmp(name, "Linux") == 0 { return Result::Ok(1); }
+    Result::Err(EINVAL)
+}
+pub fn posix_monotonic_ns(clock: i32) -> Result<u64, i32> {
+    let mut stamp: [i64; 2] = [0, 0];
+    if clock_gettime(clock, &mut stamp[0] as *i64 as *void) != 0 {
+        return Result::Err(__errno_get());
+    }
+    Result::Ok((stamp[0] as u64) * 1000000000 + (stamp[1] as u64))
+}

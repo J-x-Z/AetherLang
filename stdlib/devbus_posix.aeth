@@ -1,0 +1,138 @@
+// POSIX supervisor. A trusted caller preopens one seekable object, grants
+// a prefix of it and explicitly chooses the rights. No pathname, raw fd,
+// function pointer or native address is accepted in a device request.
+use devbus::*;
+use fd::{Descriptor,fd_close,fd_duplicate};
+use posix::{EINTR,EIO};
+use posix_clock::{posix_monotonic_clock,posix_monotonic_ns};
+use result::Result;
+extern "C" {
+    fn calloc(n:u64,bytes:u64)->*void;
+    fn free(p:*void);
+    fn posix_memalign(p:**void,alignment:usize,n:usize)->i32;
+    fn pread(fd:i32,data:*void,n:u64,offset:i64)->i64;
+    fn pwrite(fd:i32,data:*void,n:u64,offset:i64)->i64;
+    fn fcntl(fd:i32,command:i32,...)->i32;
+}
+pub struct BusHost {
+    port:Bus,frames:*void,file:Descriptor,clock:i32,rights:u32,extent:u32,
+    resource:BusKey,page:BusKey,last_error:i32,partial:u32,reads:u64,writes:u64,
+    restart:bool,wakes:u64,log_size:u32,log:[u8;256],offered:u32,delivery:[u8;256]
+}
+fn bus_host_bind(h:*BusHost)->u32 {
+    let b:*Bus=&mut h.port as *Bus;
+    let a:u32=bus_grant(b,h.rights,h.extent,&mut h.resource as *BusKey);
+    if a!=0 {return a;}
+    h.restart=false;h.offered=0;h.log_size=0;
+    return bus_grant(b,BUS_PAGE_SOURCE|BUS_PAGE_DEST,4096,&mut h.page as *BusKey);
+}
+// The descriptor is duplicated with close-on-exec. Keep other aliases from
+// changing the mode during a transfer. Never grant append-only handles.
+fn bus_host_writeable(h:*BusHost)->bool {
+    let flags:i32=fcntl(h.file.value,3);
+    let append:i32=if h.clock==6 {8} else {1024};
+    return flags>=0 && (flags & append)==0 && (flags & 3)!=0;
+}
+pub fn bus_host_open(fd:i32,extent:u32,rights:u32,owner:u32,epoch:u32)->Result<*BusHost,i32> {
+    if extent==0 || rights==0 || rights>255 {return Result::Err(BUS_FORMAT as i32);}
+    let clock:i32=posix_monotonic_clock()?;
+    let mut copy:Descriptor=fd_duplicate(fd)?;
+    let h:*BusHost=calloc(1,size_of(BusHost) as u64) as *BusHost;
+    if h==0 as *BusHost {fd_close(&mut copy as *Descriptor);return Result::Err(BUS_FULL as i32);}
+    h.file=copy;h.clock=clock;h.rights=rights;h.extent=extent;
+    let mut rc:u32=0;
+    if (rights & bus_right(BUS_BLOCK_WRITE))!=0 && !bus_host_writeable(h) {rc=BUS_DENIED;}
+    if rc==0 && posix_memalign(&mut h.frames as **void,4096,4*4096)!=0 {rc=BUS_FULL;}
+    if rc==0 {rc=bus_open(&mut h.port as *Bus,owner,epoch,4,h.frames as *u8,4);}
+    if rc==0 {rc=bus_host_bind(h);}
+    if rc!=0 {
+        fd_close(&mut h.file as *Descriptor);free(h.frames);free(h as *void);
+        return Result::Err(rc as i32);
+    }
+    Result::Ok(h)
+}
+pub fn bus_host_reset(h:*BusHost)->u32 {
+    if h==0 as *BusHost {return BUS_CLOSED;}
+    // No worker threads in this driver. All native I/O finishes inside step.
+    let rc:u32=bus_reset(&mut h.port as *Bus,true);
+    if rc!=0 {return rc;}
+    return bus_host_bind(h);
+}
+pub fn bus_host_close(owner:**BusHost)->u32 {
+    if owner==0 as **BusHost || *owner==0 as *BusHost {return BUS_CLOSED;}
+    let h:*BusHost=*owner;
+    let rc:u32=bus_close(&mut h.port as *Bus);
+    if rc!=0 {return rc;}
+    *owner=0 as *BusHost;
+    let code:u32=match fd_close(&mut h.file as *Descriptor){Result::Ok(v)=>0,Result::Err(e)=>BUS_IO};
+    free(h.frames);free(h as *void);
+    return code;
+}
+pub fn bus_host_offer(h:*BusHost,p:*u8,n:u32)->u32 {
+    if h==0 as *BusHost || n>256 || p==0 as *u8 {return BUS_RANGE;}
+    let mut i:u32=0;
+    while i<n {h.delivery[i]=p[i];i+=1;}
+    h.offered=n;return 0;
+}
+fn bus_host_io(h:*BusHost,m:*BusMessage,p:*u8)->u32 {
+    let write:bool=m.op==BUS_BLOCK_WRITE;
+    if write {
+        if !bus_host_writeable(h) {return BUS_DENIED;}
+        h.writes+=1;
+    } else {h.reads+=1;}
+    // Preserve partial progress on a short operation. Errors after a partial
+    // write are visible and cannot be retried under the same request ID.
+    while h.partial<m.length {
+        let at:i64=(m.offset as i64)+(h.partial as i64);
+        let ptr:*void=(p+(h.partial as usize)) as *void;
+        let left:u64=(m.length-h.partial) as u64;
+        let n:i64=if write {pwrite(h.file.value,ptr,left,at)} else {pread(h.file.value,ptr,left,at)};
+        if n<0 {
+            let e:i32=__errno_get();
+            if e!=EINTR {h.last_error=e;return BUS_IO;}
+        } else if n==0 {h.last_error=EIO;return BUS_IO;}
+        else {h.partial+=n as u32;}
+    }
+    return 0;
+}
+// One bounded request per step. Poll returns a completion for an expired
+// request even if claim found no other ready job. Restart is a request to
+// the supervisor, acknowledged before it may reset the device context.
+pub fn bus_host_step(h:*BusHost,now:u64)->u32 {
+    if h==0 as *BusHost {return BUS_CLOSED;}
+    let b:*Bus=&mut h.port as *Bus;
+    let mut request:BusMessage=bus_request(h.resource,0,0);
+    let m:*BusMessage=&mut request as *BusMessage;
+    let rc:u32=bus_claim(b,now,m);
+    if rc!=0 {return rc;}
+    let mut status:u32=0;let mut value:u32=0;
+    h.last_error=0;h.partial=0;
+    if m.resource!=h.resource.slot || m.generation!=h.resource.generation ||
+       (h.rights & bus_right(m.op))==0 || (m.page!=0 &&
+       (m.page!=h.page.slot || m.page_generation!=h.page.generation)) {status=BUS_DENIED;}
+    else if m.op==BUS_CLOCK {
+        match posix_monotonic_ns(h.clock) {
+            Result::Ok(t)=>{value=(t/1000000) as u32;},
+            Result::Err(e)=>{h.last_error=e;status=BUS_IO;},
+        }
+    } else if m.op==BUS_RESTART {h.restart=true;}
+    else if m.op==BUS_WAKE {h.wakes+=1;}
+    else {
+        let ptr:*u8=bus_transfer(b,m);
+        if ptr==0 as *u8 {status=BUS_STALE;}
+        else if m.op==BUS_LOG {
+            if m.offset!=0 || m.length>256 {status=BUS_RANGE;}
+            else {
+                h.log_size=m.length;
+                while value<m.length {h.log[value]=ptr[value];value+=1;}
+            }
+        } else if m.op==BUS_DELIVER {
+            if m.offset>h.offered || m.length>h.offered-m.offset {status=BUS_RANGE;}
+            else {while value<m.length {ptr[value]=h.delivery[m.offset+value];value+=1;}}
+        } else if m.op==BUS_READ || m.op==BUS_BLOCK_READ || m.op==BUS_BLOCK_WRITE {
+            status=bus_host_io(h,m,ptr);
+            if status==0 {value=m.length;}
+        } else {status=BUS_UNSUPPORTED;}
+    }
+    return bus_finish(b,m,status,value);
+}

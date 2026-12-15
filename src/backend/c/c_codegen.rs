@@ -1270,7 +1270,7 @@ impl CCodeGen {
             "getchar_unlocked", "putchar_unlocked", "ctermid",
             // Scalar conversion/allocation/environment APIs declared by stdlib.
             "strtod", "strtof", "strtold", "strtoll", "strtoull", "atoll", "div", "ldiv", "lldiv",
-            "atexit", "at_quick_exit", "quick_exit", "_Exit", "aligned_alloc", "mblen", "mbtowc", "wctomb", "mbstowcs", "wcstombs",
+            "atexit", "at_quick_exit", "quick_exit", "_Exit", "aligned_alloc", "posix_memalign", "mblen", "mbtowc", "wctomb", "mbstowcs", "wcstombs",
             // Remaining byte-string APIs from string.h.
             "strcoll", "strxfrm", "strspn", "strcspn", "strpbrk", "strtok", "strtok_r", "strndup", "strnlen",
 

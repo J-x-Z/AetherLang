@@ -4,6 +4,7 @@
 // envp=null inherits the environment; a non-null array is the complete child
 // environment. PATH lookup uses that array (default /usr/bin:/bin if absent).
 use result::Result;
+use posix_clock::{posix_monotonic_clock,posix_monotonic_ns};
 use option::Option;
 use vec::{Vec, vec_new, vec_reserve, vec_push, vec_free};
 use fd::{Descriptor, Pipe, fd_pipe, fd_duplicate, fd_duplicate_to, fd_close, fd_read, fd_write_all, fd_open_write};
@@ -12,9 +13,6 @@ extern "C" {
     fn fork() -> i32;
     fn execve(file: *u8, argv: **u8, envp: **u8) -> i32;
     fn waitpid(pid: i32, status: *i32, options: i32) -> i32;
-    fn uname(buffer: *void) -> i32;
-    fn strcmp(a: *u8, b: *u8) -> i32;
-    fn clock_gettime(clock: i32, stamp: *void) -> i32;
     fn nanosleep(request: *void, remaining: *void) -> i32;
     fn kill(pid: i32, signal: i32) -> i32;
     fn chdir(path: *u8) -> i32;
@@ -175,22 +173,15 @@ pub fn child_wait(child: *Child) -> Result<ExitStatus, ProcessError> {
 }
 pub fn child_poll(child: *Child) -> Result<Option<ExitStatus>, ProcessError> { wait_raw(child, WNOHANG) }
 
-// Darwin and Linux have different CLOCK_MONOTONIC ids. Both supported 64-bit
-// ABIs represent timespec as two signed 64-bit fields.
 fn monotonic_clock() -> Result<i32, ProcessError> {
-    let mut host: [u8; 2048] = [0; 2048];
-    let name: *u8 = &mut host[0] as *u8;
-    if uname(name as *void) != 0 { return Result::Err(error(PROCESS_WAIT, __errno_get())); }
-    if strcmp(name, "Darwin") == 0 { return Result::Ok(6); }
-    if strcmp(name, "Linux") == 0 { return Result::Ok(1); }
-    Result::Err(error(PROCESS_WAIT, EINVAL))
-}
-fn monotonic_ns(clock: i32) -> Result<u64, ProcessError> {
-    let mut stamp: [i64; 2] = [0, 0];
-    if clock_gettime(clock, &mut stamp[0] as *i64 as *void) != 0 {
-        return Result::Err(error(PROCESS_WAIT, __errno_get()));
+    match posix_monotonic_clock() {
+        Result::Ok(v)=>Result::Ok(v),Result::Err(e)=>Result::Err(error(PROCESS_WAIT,e)),
     }
-    Result::Ok((stamp[0] as u64) * 1000000000 + (stamp[1] as u64))
+}
+fn monotonic_ns(clock:i32) -> Result<u64, ProcessError> {
+    match posix_monotonic_ns(clock) {
+        Result::Ok(v)=>Result::Ok(v),Result::Err(e)=>Result::Err(error(PROCESS_WAIT,e)),
+    }
 }
 
 // A finite timeout is in milliseconds. Zero polls once. The all-ones value
