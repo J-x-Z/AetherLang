@@ -53,6 +53,11 @@ def execute(name, library, objects=(), output=None):
 for name in ['llvm_targets', 'jni_consumer', 'openblas', 'metal_compute']:
     run([compiler, 'check', fixture(name)])
 
+for backend in args.backends:
+    binary = work / f'local-width-{backend}'
+    run([compiler, 'build', fixture('local_width'), '--backend', backend, '-O2', '-o', binary])
+    run([binary])
+
 prefix = os.getenv('AETHER_LLVM_PREFIX') or os.getenv('LLVM_SYS_211_PREFIX')
 config = args.llvm_config or (Path(prefix) / 'bin/llvm-config' if prefix else shutil.which('llvm-config-21'))
 if config:

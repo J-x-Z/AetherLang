@@ -1,0 +1,8 @@
+// The ABI matches size_t on our 64-bit test hosts, but the source type
+// selected by this module remains u64.
+extern "C" {
+    fn strlen(s:*u8)->u64;
+    fn calloc(n:u64, width:u64)->*void;
+    fn free(p:*void);
+}
+pub fn fixed_length(s:*u8)->u64 {strlen(s)}

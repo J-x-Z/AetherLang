@@ -1,0 +1,18 @@
+use fixed_width::*;
+use fixed_width::strlen as fixed_strlen;
+extern "C" {
+    fn strlen(text:*u8)->usize;
+    fn calloc(count:usize, size:usize)->*void;
+    fn free(p:*void);
+}
+fn id<T>(value:T)->T {value}
+fn main()->i32 {
+    let n:usize=strlen("aeth");
+    let bytes:u64=fixed_strlen("aether");
+    let data:*void=calloc(n,1 as usize);
+    if data==0 as *void {return 1;}
+    free(data);
+    let through_generic:usize=id(strlen("xx"));
+    if bytes!=6 || n!=4 || through_generic!=2 || fixed_length("x")!=1 {return 2;}
+    return 0;
+}

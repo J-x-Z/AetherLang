@@ -321,14 +321,17 @@ fn import(decl: &UseDecl, prefix: &[String], modules: &HashMap<String, Exports>,
     let mut scope = modules.get(path.first().ok_or_else(fail)?).ok_or_else(fail)?;
     if matches!(decl.kind, UseKind::Glob) {
         for part in &path[1..] { scope = scope.modules.get(part).ok_or_else(fail)?; }
-        for (name, value) in &scope.symbols { bind(names, name, value)?; if decl.is_pub { exported.symbols.insert(name.clone(), value.clone()); } }
+        for (name, value) in &scope.symbols {
+            bind(names, name, value)?;
+            if decl.is_pub { bind(&mut exported.symbols, name, value)?; }
+        }
     } else if path.len() > 1 {
         for part in &path[1..path.len()-1] { scope = scope.modules.get(part).ok_or_else(fail)?; }
         let name = path.last().unwrap();
         let value = scope.symbols.get(name).ok_or_else(fail)?;
         let alias = match &decl.kind { UseKind::Alias(a) => &a.name, _ => name };
         bind(names, alias, value)?;
-        if decl.is_pub { exported.symbols.insert(alias.clone(), value.clone()); }
+        if decl.is_pub { bind(&mut exported.symbols, alias, value)?; }
     } else if let UseKind::Alias(alias) = &decl.kind {
         qualified_names(&alias.name, scope, names);
     }
@@ -338,6 +341,11 @@ fn import(decl: &UseDecl, prefix: &[String], modules: &HashMap<String, Exports>,
 fn bind(names: &mut HashMap<String, ResolvedName>, name: &str, value: &ResolvedName) -> Result<()> {
     if let Some(old) = names.get(name) {
         if old.emitted != value.emitted { return Err(Error::ModuleError(format!("ambiguous import '{name}'; use an alias"))); }
+        // Identical linker names may have distinct source types (e.g. C
+        // size_t vs u64). Local declarations were installed before imports.
+        // Keep the original use-site binding, including through pub use.
+        // ABI compatibility is still checked across all declarations.
+        return Ok(());
     }
     names.insert(name.into(), value.clone());
     Ok(())
