@@ -1,8 +1,8 @@
 """Read actual PE headers/imports; does not execute the image."""
 import hashlib,struct
 
-def inspect_pe(path, required=()):
- data=path.read_bytes();assert data[:2]==b'MZ';offset=struct.unpack_from('<I',data,60)[0];assert data[offset:offset+4]==b'PE\0\0';machine,sections,_,_,_,opt,flags=struct.unpack_from('<HHIIIHH',data,offset+4);assert machine==0x8664 and flags&2 and not flags&0x2000;assert struct.unpack_from('<H',data,offset+24)[0]==0x20b
+def inspect_pe(path, required=(), *, library=False):
+ data=path.read_bytes();assert data[:2]==b'MZ';offset=struct.unpack_from('<I',data,60)[0];assert data[offset:offset+4]==b'PE\0\0';machine,sections,_,_,_,opt,flags=struct.unpack_from('<HHIIIHH',data,offset+4);assert machine==0x8664 and flags&2 and bool(flags&0x2000)==library;assert struct.unpack_from('<H',data,offset+24)[0]==0x20b
  table=offset+24+opt
  def rva(value):
   for i in range(sections):

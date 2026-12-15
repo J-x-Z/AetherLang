@@ -26,7 +26,13 @@ p.add_argument('--work-dir', required=True, type=Path, help='cross-build logs an
 p.add_argument('--revision', default='HEAD', help='committed source revision, resolved once')
 p.add_argument('--zig', default='zig')
 p.add_argument('--zig-cache', type=Path, help='reuse an existing Zig global cache')
+p.add_argument('--quantum-seed', type=Path, help='Rust LLVM seed for the optional QISA and Vulkan tools')
+p.add_argument('--vulkan-include', type=Path, help='directory containing vulkan/vulkan.h')
+p.add_argument('--vulkan-library', type=Path, help='Windows x64 Vulkan import library')
 a = p.parse_args()
+quantum = (a.quantum_seed, a.vulkan_include, a.vulkan_library)
+if any(quantum) and not all(quantum):
+    p.error('supply --quantum-seed, --vulkan-include and --vulkan-library together')
 repo = Path(__file__).resolve().parents[1]
 out, base, seed = a.output.resolve(), a.work_dir.resolve(), a.compiler.resolve(strict=True)
 if out.exists():
@@ -78,6 +84,10 @@ suite_files.extend(subprocess.check_output(
     ['git', 'ls-tree', '--name-only', commit, '--', abi_fixture+'.aeth', abi_fixture+'.c'],
     cwd=repo, text=True).splitlines())
 paths = ['src_aether/core', 'jxz/src', 'stdlib', *suite_files, *frozen_mcp]
+if a.quantum_seed:
+    paths.extend(['tools/quantum', 'runtime/compute', 'runtime/vulkan', 'runtime/device',
+                  'examples/vqpu', 'scripts/device.py', 'scripts/build_vulkan.py', 'tests/package_quantum.py'])
+    suite_files.append('tests/package_quantum.py')
 if has_launcher:
     paths.append(launcher)
 archive = subprocess.check_output(['git', 'archive', '--format=tar', commit, *paths], cwd=repo)
@@ -109,6 +119,7 @@ if not zig:
 report['zig'] = subprocess.check_output([zig, 'version'], text=True).strip()
 cache = (a.zig_cache or base/'zig-cache').resolve()
 cache.mkdir(parents=True, exist_ok=True)
+env.update(ZIG_GLOBAL_CACHE_DIR=str(cache), ZIG_LOCAL_CACHE_DIR=str(work/'zig-local'))
 
 def run(name, command):
     start = time.monotonic()
@@ -121,6 +132,37 @@ def run(name, command):
         report['status']='failed: '+name
         save()
         raise SystemExit(f'{name} failed; see {work}/{name}.stderr.log and .stdout.log')
+
+def build_quantum(stage):
+    """Compile the frozen sources. Only the separately loaded provider imports Vulkan."""
+    compiler = a.quantum_seed.resolve(strict=True)
+    # The host compiler builds SPIR-V via devicec. The QISA compiler itself
+    # uses the same Win32 host modules as the selected self-hosted compiler.
+    devicec = work/'devicec'
+    run('devicec', [seed, 'build', 'src_aether/core/devicec.aeth', '--sysroot', source,
+                    '--backend', 'llvm', '-O2', '-o', devicec])
+    products = []
+    for name in ('qisac', 'vqrun', 'vqsample', 'vqobserve'):
+        entry = stage/'source/core/qisac.aeth' if name == 'qisac' else source/f'tools/quantum/{name}.aeth'
+        obj, exe = work/(name+'.o'), stage/(name+'.exe')
+        run(name+'-emit', [compiler, entry, '--sysroot', source, '--target', 'x86_64-pc-windows-gnu',
+                           '--backend', 'llvm', '-O2', '--emit-obj', '-o', obj])
+        loader = ['runtime/compute/loader.c'] if name in ('vqsample', 'vqobserve') else []
+        run(name+'-link', [zig, 'cc', '-target', 'x86_64-windows-gnu', '-O2', '-s', obj,
+                           *loader, '-lshell32', '-lbcrypt', '-lm', '-o', exe])
+        products.append(inspect_pe(exe, {'_wopen', '_read'} if loader else ()))
+    assets = stage/'runtime/device'
+    assets.mkdir(parents=True)
+    run('provider', [sys.executable, '-B', 'scripts/build_vulkan.py', '--zig', zig,
+                     '--target', 'x86_64-windows-gnu', '--include', a.vulkan_include.resolve(strict=True),
+                     '--library', a.vulkan_library.resolve(strict=True), '--output', assets/'vulkan.dll'])
+    products.append(inspect_pe(assets/'vulkan.dll', {'vkCmdCopyBuffer'}, library=True))
+    for kernel in ('vqpu', 'pauli', 'sample', 'parity', 'born', 'branch'):
+        run(kernel+'-vulkan', [sys.executable, '-B', 'scripts/device.py', f'runtime/device/{kernel}.aeth',
+                              '--devicec', devicec, '--target', 'vulkan', '--cache', work/'adk',
+                              '-o', assets/f'{kernel}-vulkan.adk'])
+    shutil.copytree(source/'examples/vqpu', stage/'examples/vqpu')
+    return products
 
 cross = {}
 for name, script in [('compiler','bootstrap_windows.py'),('jxz','bootstrap_jxz_windows.py')]:
@@ -170,12 +212,15 @@ try:
         (stage/'evidence'/f'{name}-cross.json').write_text(json.dumps(portable,indent=2)+'\n')
     products=[inspect_pe(stage/'aethc.exe',{'CreateProcessW','GetCommandLineW','_errno'}),
               inspect_pe(stage/'jxz.exe',{'CreateProcessW','FindFirstFileW','CreateHardLinkW','_errno'})]
+    if a.quantum_seed:
+        products.extend(build_quantum(stage))
     for product in products:
-        product['file']=Path(product['file']).name
+        product['file']=Path(product['file']).relative_to(stage).as_posix()
     # Only Windows-provided DLLs are allowed; reject unbundled support runtimes.
     allowed={'kernel32.dll','advapi32.dll','bcrypt.dll','shell32.dll','msvcrt.dll','ucrtbase.dll','ntdll.dll','user32.dll'}
     for product in products:
-        unexpected=[x['dll'] for x in product['imports'] if x['dll'].lower() not in allowed and not x['dll'].lower().startswith(('api-ms-win-','ext-ms-win-'))]
+        permitted = allowed | {'vulkan-1.dll'} if product['file'] == 'runtime/device/vulkan.dll' else allowed
+        unexpected=[x['dll'] for x in product['imports'] if x['dll'].lower() not in permitted and not x['dll'].lower().startswith(('api-ms-win-','ext-ms-win-'))]
         if unexpected:
             raise RuntimeError('unbundled runtime DLL dependencies: '+repr(unexpected))
     (stage/'README-WINDOWS.md').write_text('''# Windows x64 native acceptance bundle
@@ -237,6 +282,22 @@ For clients that launch executables directly, choose that python.exe as the
 command and pass `-B`, the absolute path to `tools\mcp\aether_mcp.py`,
 `--root`, and the project path as separate arguments. The server uses stdio.
 ''')
+    if a.quantum_seed:
+        with (stage/'README-WINDOWS.md').open('a', encoding='utf-8') as readme:
+            readme.write(r'''
+## Quantum simulation
+
+In PowerShell, add the extracted directory to PATH for this session.
+
+```powershell
+$env:PATH = "$PWD;$env:PATH"
+jxz qisa build .\examples\vqpu\bell_service.aeth bell.aqi
+jxz qisa sample --json blocks bell.aqi 4096 731 6 7 1
+```
+
+The CPU path needs no GPU driver. On compatible hardware with a Vulkan driver,
+run `python tests/package_quantum.py . --device vulkan` for the GPU comparison.
+''')
     files=[dict(name=f.relative_to(stage).as_posix(), bytes=f.stat().st_size, sha256=sha(f))
            for f in sorted(stage.rglob('*')) if f.is_file()]
     manifest=dict(format='aether-windows-native-bundle-1', version=version, source_commit=commit,
@@ -246,6 +307,8 @@ command and pass `-B`, the absolute path to `tools\mcp\aether_mcp.py`,
                                       'source/jxz/host.aeth':'host_windows.aeth'},
                   products=products, files=files)
     manifest['platform_selection'].update(platform_modules)
+    if a.quantum_seed:
+        manifest.update(quantum_seed_sha256=sha(a.quantum_seed), observation_devices=['cpu', 'vulkan'])
     (stage/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n')
     checksums=[f"{x['sha256']}  {x['name']}" for x in files]
     checksums.append(sha(stage/'manifest.json')+'  manifest.json')

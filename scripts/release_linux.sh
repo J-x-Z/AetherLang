@@ -24,7 +24,8 @@ mkdir "$TMPDIR"
 unset LD_LIBRARY_PATH AETHER_PATH AETHC
 python3 -B tests/linux_runtime_bundle.py
 python3 -B tests/linux_runtime_notices.py
-python3 scripts/package.py --bundle-linux-llvm --debian-runtime-notices --work-dir "$work/bootstrap" --output "$work/$package"
+python3 scripts/package.py --bundle-linux-llvm --debian-runtime-notices --bundle-vulkan \
+    --work-dir "$work/bootstrap" --output "$work/$package"
 cargo vendor --locked --versioned-dirs "$work/vendor" > "$work/vendor-config.toml"
 python3 scripts/package_notices.py --package "$work/$package" --output "$archive" \
     --vendor "$work/vendor" --rust-docs "$(rustc --print sysroot)/share/doc/rust" \
@@ -40,6 +41,7 @@ sh "$extracted/install.sh" --package "$extracted" --prefix "$work/installed" --m
 mv "$work/installed" "$work/relocated install"
 bin="$work/relocated install/bin"
 python3 scripts/linux_abi.py --package "$bin" --output "$proof/elf-abi.json"
+python3 tests/package_quantum.py "$bin" --require-assets vulkan > "$proof/qisa.log"
 python3 tests/mcp_protocol.py > "$proof/mcp-protocol.log" 2>&1
 for compiler in aethc aethc-native; do
     case "$compiler" in

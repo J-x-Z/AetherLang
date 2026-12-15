@@ -78,6 +78,9 @@ try:
     report['toolchain_pe']=inspect_pe(exe)
     run('clang-run',[exe],expected_stdout=b'windows-x64-toolchain-ok\r\n')
     report.update(native_windows_executed=True,status='native suites in progress');save()
+    if 'tests/package_quantum.py' in names:
+        run('qisa-native', [sys.executable, '-B', package/'tests/package_quantum.py',
+                            package, '--require-assets', 'vulkan'])
     run('compiler-native',[sys.executable,package/'tests/bootstrap_windows_native.py','--compiler',package/'aethc.exe',
         '--core-source',package/'source/core','--cc',cc,'--work-dir',w/'compiler','--lsp-runner',package/'tests/bootstrap_lsp.py'],timeout=1800)
     run('jxz-native',[sys.executable,package/'jxz/tests/windows_native.py','--jxz',package/'jxz.exe',

@@ -9,7 +9,9 @@ import tempfile
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--output', type=Path, required=True)
-parser.add_argument('--cc', default=os.environ.get('CC', 'clang'))
+driver = parser.add_mutually_exclusive_group()
+driver.add_argument('--cc', default=os.environ.get('CC', 'clang'))
+driver.add_argument('--zig', help='use this Zig executable as the C driver')
 parser.add_argument('--target', help='optional Clang target triple for cross-compilation')
 parser.add_argument('--android', action='store_true', help='align NDK library segments for 4 and 16 KiB pages')
 parser.add_argument('--glslc', default='glslc')
@@ -35,6 +37,7 @@ with tempfile.TemporaryDirectory(prefix='.vulkan-', dir=out.parent) as tmp:
         link = '-dynamiclib'
         flags.append('-Wl,-install_name,@rpath/' + out.name)
     includes = [flag for path in [work,*args.include] for flag in ['-I', str(path)]]
-    subprocess.run([args.cc,'-std=c11','-O2',*flags,'-Wall','-Wextra','-Werror',*includes,
+    cc = [args.zig, 'cc', '-s'] if args.zig else [args.cc]
+    subprocess.run([*cc,'-std=c11','-O2',*flags,'-Wall','-Wextra','-Werror',*includes,
                     link,source/'provider.c',library,'-o',work/out.name], check=True)
     os.replace(work/out.name, out)
