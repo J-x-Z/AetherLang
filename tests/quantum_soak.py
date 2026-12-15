@@ -20,6 +20,13 @@ def main():
         parser.error("require --device, assertions, 8..1000000 cycles and 0..3600 seconds")
     t = Tools(a)
     image = t.quantum_kernel("vqpu")
+    if a.device == "metal" and sys.platform == "darwin":
+        # Poll the provider from a plain C process with no ambient autorelease pool.
+        probe = t.out / "metal-caps"
+        t.run([t.cc, "-O2", "-std=c11", "-I", t.sysroot,
+               ROOT / "tests/regressions/compute/metal_caps.c", t.loader, "-o", probe])
+        print(t.run([probe, t.provider]).strip(), flush=True)
+
     obj = t.out / "timing.o"
     flags = ["-DAETHER_INSTALLED_LOADER", "-I", t.sysroot] if a.bin_dir else []
     t.run([t.cc, "-O2", "-std=c11", "-DVQB_FAULT_TEST", *flags, "-c",

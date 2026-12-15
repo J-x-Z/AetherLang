@@ -12,7 +12,10 @@
 #include <errno.h>
 #include <unistd.h>
 
-typedef struct { void *device, *queue, *pipeline; } MetalContext;
+typedef struct {
+    void *device, *queue, *pipeline;
+    AetherGpuCaps properties;
+} MetalContext;
 typedef struct {
     MetalContext *owner;
     void *handle, *memory;
@@ -60,21 +63,23 @@ static void *open_context(int32_t *code, int64_t *native) {
         if (!library) { fail(code,native,AETHER_GPU_DEVICE,error.code); close_context(ctx); return NULL; }
         id<MTLFunction> function=[library newFunctionWithName:@"gemm"];
         ctx->pipeline=aether_mtl_create_pipeline(ctx->device,(__bridge void *)function);
+        // Query only immutable device properties here. In particular, name
+        // and its UTF8String may produce autoreleased objects on each read.
+        // CLI callers of caps() have no surrounding Cocoa event loop.
+        id<MTLDevice> device=(__bridge id<MTLDevice>)ctx->device;
+        ctx->properties.device_id=aether_mtl_registry_id(ctx->device);
+        ctx->properties.max_buffer_bytes=device.maxBufferLength;
+        ctx->properties.unified_memory=device.hasUnifiedMemory;
+        const char *name=device.name.UTF8String;
+        if (name) strncpy(ctx->properties.name,name,sizeof(ctx->properties.name)-1);
+        // Leave heap and availability unknown. A working set recommendation
+        // is not a measurement of physical capacity or available memory.
     }
     if (!ctx->pipeline) { close_context(ctx); fail(code,native,AETHER_GPU_DEVICE,0); return NULL; }
     return ctx;
 }
 static void caps(void *raw,AetherGpuCaps *out) {
-    memset(out,0,sizeof(*out));
-    MetalContext *ctx=raw;
-    id<MTLDevice> device=(__bridge id<MTLDevice>)ctx->device;
-    out->device_id=aether_mtl_registry_id(ctx->device);
-    out->max_buffer_bytes=device.maxBufferLength;
-    out->unified_memory=device.hasUnifiedMemory;
-    // Metal does not expose a portable physical heap or free-byte quantity.
-    // recommendedMaxWorkingSetSize is a recommendation, not a memory guarantee.
-    const char *name=device.name.UTF8String;
-    if (name) { strncpy(out->name,name,sizeof(out->name)-1); }
+    *out=((MetalContext *)raw)->properties;
 }
 static void *buffer_new(void *raw,uint64_t bytes,uint64_t remaining,uint64_t *charge,int32_t *code,int64_t *native) {
     MetalContext *ctx=raw;
