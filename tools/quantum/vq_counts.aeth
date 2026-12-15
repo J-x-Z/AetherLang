@@ -1,0 +1,63 @@
+// The mask's selected bits are packed low to high. An indexed counts
+// array preserves empty bins and is bounded to 65536 integers by vq_bin_count.
+use result::Result;
+use vec::{Vec,vec_new,vec_free};
+use fd::fd_write_all;
+use json::{json_write_u64,json_write_f64};
+use vq_format::*;
+use vq_sample::VQHistogram;
+use quantum_frames::VQ_PARITY;
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+pub struct VQSampleReport {
+    backend:i32,device:[u8;256],submits:u64,passes:u64,syncs:u64,uploaded:u64,downloaded:u64,retained:u64,
+    rank:u32,offset:u32,events:u32,host_peak:u64,flip:f64
+}
+pub fn vqs_report()->VQSampleReport {
+    VQSampleReport{backend:0,device:[0;256],submits:0,passes:0,syncs:0,uploaded:0,downloaded:0,
+        retained:0,rank:0,offset:0,events:0,host_peak:0,flip:0.0}
+}
+fn vqs_document(out:*Vec<u8>,s:*VQSampleReport,name:*u8,h:*VQHistogram,mask:u32,seed:u32)->Result<(),i32> {
+    literal(out,"{\"backend\":")?;vq_string(out,name)?;
+    vq_device_name(out,&s.device[0] as *u8,s.backend==0)?;
+    field(out,",\"mode\":",h.mode as u64)?;
+    field(out,",\"reason\":",h.reason as u64)?;
+    field(out,",\"shots\":",h.shots as u64)?;
+    field(out,",\"seed\":",seed as u64)?;
+    field(out,",\"mask\":",mask as u64)?;
+    field(out,",\"parallel\":",h.parallel as u64)?;
+    field(out,",\"batches\":",h.batches as u64)?;
+    field(out,",\"submits\":",s.submits)?;
+    field(out,",\"passes\":",s.passes)?;
+    field(out,",\"syncs\":",s.syncs)?;
+    field(out,",\"uploaded\":",s.uploaded)?;
+    field(out,",\"downloaded\":",s.downloaded)?;
+    field(out,",\"peak_bytes\":",h.peak)?;
+    field(out,",\"retained\":",s.retained)?;
+    if h.mode>=VQ_PARITY {
+        literal(out,",\"flip_x\":")?;json_write_f64(out,s.flip)?;
+        field(out,",\"rank\":",s.rank as u64)?;
+        field(out,",\"offset\":",s.offset as u64)?;
+        field(out,",\"events\":",s.events as u64)?;
+        field(out,",\"host_peak\":",s.host_peak)?;
+    }
+    literal(out,",\"counts\":[")?;
+    let mut i:u32=0;
+    while i<h.length {
+        if i!=0 {literal(out,",")?;}
+        json_write_u64(out,h.counts[i] as u64)?;i+=1;
+    }
+    literal(out,"]}\n")
+}
+pub fn vqs_json(s:*VQSampleReport,name:*u8,h:*VQHistogram,mask:u32,seed:u32)->Result<(),i32> {
+    let mut out:Vec<u8>=vec_new();
+    let rendered:Result<(),i32>=vqs_document(&mut out as *Vec<u8>,s,name,h,mask,seed);
+    let result:Result<(),i32>=match rendered {
+        Result::Ok(_)=>fd_write_all(1,out.data,out.len),Result::Err(e)=>Result::Err(e),
+    };
+    vec_free(&mut out as *Vec<u8>);
+    result
+}
+pub fn vqs_status(s:*VQSampleReport) {
+    printf("backend=%d submits=%llu passes=%llu syncs=%llu uploaded=%llu downloaded=%llu retained=%llu device=%.256s\n",
+           s.backend,s.submits,s.passes,s.syncs,s.uploaded,s.downloaded,s.retained,&s.device[0] as *u8);
+}

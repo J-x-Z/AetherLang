@@ -1,20 +1,13 @@
 // Buffered output keeps stdout a single machine-readable document. No
 // partial results are published on parse, allocation or device errors.
 use vq_job::VQJob;
-use json::{json_quote,json_write_f64,json_write_u64};
-use bytes::{Bytes,bytes_append};
+use json::{json_write_f64,json_write_u64};
 use vec::Vec;
 use result::Result;
-extern "C" {fn strlen(text:*u8)->usize;}
+use vq_format::*;
 pub struct VQReport {
     device:[u8;256],runs:u64,updates:u64,peak:u64,retained:u64,
     submits:u64,passes:u64,uploaded:u64,downloaded:u64
-}
-fn literal(out:*Vec<u8>,s:*u8)->Result<(),i32> {
-    bytes_append(out,Bytes{data:s,len:strlen(s) as u64})
-}
-fn field(out:*Vec<u8>,key:*u8,n:u64)->Result<(),i32> {
-    literal(out,key)?;json_write_u64(out,n)
 }
 fn series(out:*Vec<u8>,values:*f64,n:u32)->Result<(),i32> {
     literal(out,"[")?;
@@ -28,7 +21,7 @@ fn series(out:*Vec<u8>,values:*f64,n:u32)->Result<(),i32> {
 }
 pub fn vq_begin(out:*Vec<u8>,backend:*u8,job:*VQJob)->Result<(),i32> {
     literal(out,"{\"backend\":")?;
-    json_quote(out,Bytes{data:backend,len:strlen(backend) as u64})?;
+    vq_string(out,backend)?;
     field(out,",\"qubits\":",job.u.n as u64)?;
     literal(out,",\"slots\":[")?;
     let mut i:u32=0;
@@ -52,12 +45,8 @@ pub fn vq_row(out:*Vec<u8>,job:*VQJob,row:u32,energy:f64)->Result<(),i32> {
     literal(out,"}")
 }
 pub fn vq_finish(out:*Vec<u8>,stats:*VQReport,cpu:bool)->Result<(),i32> {
-    literal(out,"],\"device\":")?;
-    let mut n:u64=0;
-    while n<256 && stats.device[n]!=0 {n+=1;}
-    if cpu {literal(out,"\"CPU\"")?;}
-    else if n==0 {literal(out,"\"unknown\"")?;}
-    else {json_quote(out,Bytes{data:&stats.device[0] as *u8,len:n})?;}
+    literal(out,"]")?;
+    vq_device_name(out,&stats.device[0] as *u8,cpu)?;
     field(out,",\"runs\":",stats.runs)?;
     field(out,",\"matrix_updates\":",stats.updates)?;
     field(out,",\"submits\":",stats.submits)?;

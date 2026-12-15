@@ -18,7 +18,7 @@ p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--output', type=Path, required=True, help='new local release directory')
 p.add_argument('--work-dir', type=Path, required=True, help='persistent bootstrap evidence')
 p.add_argument('--bundle-vulkan', action='store_true',
-               help='include a native Vulkan provider and observation kernels (requires Vulkan headers and glslc)')
+               help='include a native Vulkan provider and quantum kernels (requires Vulkan headers and glslc)')
 p.add_argument('--vulkan-include', type=Path, help='optional Vulkan include directory')
 p.add_argument('--vulkan-library', type=Path, help='optional path to a host Vulkan library, e.g. MoltenVK')
 p.add_argument('--bundle-linux-llvm', action='store_true',
@@ -166,7 +166,7 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
         command(sys.executable, '-B', stage/'scripts/build_vulkan.py', '--output', assets/'vulkan.so', *options)
         devices.append('vulkan')
     for device in devices:
-        for kernel in ('vqpu', 'pauli'):
+        for kernel in ('vqpu', 'pauli', 'sample', 'parity'):
             command(sys.executable, '-B', stage/'aether-device', assets/f'{kernel}.aeth',
                     '--devicec', stage/'devicec', '--target', device, '--cache', work/'device-cache',
                     '-o', assets/f'{kernel}-{device}.adk')

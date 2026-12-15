@@ -1,0 +1,39 @@
+// Only explicitly chosen device modes open a local provider. Resolve the
+// packaged assets from the real executable, never from cwd or the input.
+use result::Result;
+use compute::{COMPUTE_METAL,COMPUTE_VULKAN};
+use device::DEV_IMAGE;
+extern "C" {
+    fn aether_device_asset(name:*u8)->*u8;
+    fn free(p:*void);
+}
+pub const VQA_PAULI:i32=1;
+pub const VQA_SAMPLE:i32=2;
+pub const VQA_PARITY:i32=3;
+pub struct VQAssets {provider:*u8,program:*u8,aux:*u8}
+pub fn vq_assets_free(a:VQAssets) {
+    free(a.provider as *void);free(a.program as *void);free(a.aux as *void);
+}
+pub fn vq_assets(backend:i32,kind:i32)->Result<VQAssets,i32> {
+    if (backend!=COMPUTE_METAL && backend!=COMPUTE_VULKAN) || kind<VQA_PAULI || kind>VQA_PARITY {
+        return Result::Err(DEV_IMAGE);
+    }
+    let metal:bool=backend==COMPUTE_METAL;
+    let provider:*u8=aether_device_asset(if metal {"metal.dylib"} else {"vulkan.so"});
+    let mut program:*u8=0 as *u8;let mut aux:*u8=0 as *u8;
+    if kind==VQA_PARITY {
+        program=aether_device_asset(if metal {"parity-metal.adk"} else {"parity-vulkan.adk"});
+    } else {
+        program=aether_device_asset(if metal {"vqpu-metal.adk"} else {"vqpu-vulkan.adk"});
+        if kind==VQA_SAMPLE {
+            aux=aether_device_asset(if metal {"sample-metal.adk"} else {"sample-vulkan.adk"});
+        } else {
+            aux=aether_device_asset(if metal {"pauli-metal.adk"} else {"pauli-vulkan.adk"});
+        }
+    }
+    let paths:VQAssets=VQAssets{provider:provider,program:program,aux:aux};
+    if provider==0 as *u8 || program==0 as *u8 || (kind!=VQA_PARITY && aux==0 as *u8) {
+        vq_assets_free(paths);return Result::Err(DEV_IMAGE);
+    }
+    Result::Ok(paths)
+}

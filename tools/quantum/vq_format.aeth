@@ -1,0 +1,23 @@
+// Output is assembled in a bounded command-owned buffer before stdout.
+use vec::Vec;
+use bytes::{Bytes,bytes_append};
+use json::{json_quote,json_write_u64};
+use result::Result;
+extern "C" {fn strlen(text:*u8)->usize;}
+pub fn literal(out:*Vec<u8>,s:*u8)->Result<(),i32> {
+    bytes_append(out,Bytes{data:s,len:strlen(s) as u64})
+}
+pub fn field(out:*Vec<u8>,key:*u8,n:u64)->Result<(),i32> {
+    literal(out,key)?;json_write_u64(out,n)
+}
+pub fn vq_string(out:*Vec<u8>,text:*u8)->Result<(),i32> {
+    json_quote(out,Bytes{data:text,len:strlen(text) as u64})
+}
+pub fn vq_device_name(out:*Vec<u8>,device:*u8,cpu:bool)->Result<(),i32> {
+    literal(out,",\"device\":")?;
+    let mut n:u64=0;
+    while n<256 && device[n]!=0 {n+=1;}
+    if cpu {literal(out,"\"CPU\"")}
+    else if n==0 {literal(out,"\"unknown\"")}
+    else {json_quote(out,Bytes{data:device,len:n})}
+}

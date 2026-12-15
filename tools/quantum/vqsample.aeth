@@ -2,6 +2,9 @@
 // by every trajectory. A bad message or incomplete trajectory fails the run.
 use result::Result;
 use vq_budget::{VQArgs,vq_args};
+use vq_assets::*;
+use vq_counts::*;
+use fd::fd_write_all;
 use quantum::*;
 use vqpu::*;
 use qisa::*;
@@ -18,6 +21,7 @@ extern "C" {
     fn strtod(text:*u8,end:**u8)->f64;
     fn strcmp(a:*u8,b:*u8)->i32;
     fn printf(fmt:*u8,...)->i32;
+    fn snprintf(buf:*u8,n:usize,fmt:*u8,...)->i32;
 }
 fn number(text:*u8)->Result<u32,i32> {
     let mut result:i64=0;
@@ -46,35 +50,54 @@ fn open_session(backend:i32,provider:*u8,path:*u8,budget:u64)->Result<*DeviceSes
     vec_free(&mut data as *Vec<u8>);
     return opened;
 }
-fn finish(s:*DeviceSession,before:u64) {
+fn finish(s:*DeviceSession,before:u64,stats:*VQSampleReport) {
     let caps:ComputeDeviceCaps=compute_device_caps(s.queue);
-    printf("backend=%d submits=%llu passes=%llu syncs=%llu uploaded=%llu downloaded=%llu retained=%llu device=%s\n",
-           s.queue.backend,s.queue.submitted,s.passes,s.syncs,s.uploaded,s.downloaded,
-           s.queue.used-before,&caps.name[0] as *u8);
+    stats.backend=s.queue.backend;stats.device=caps.name;
+    stats.submits=s.queue.submitted;stats.passes=s.passes;stats.syncs=s.syncs;
+    stats.uploaded=s.uploaded;stats.downloaded=s.downloaded;stats.retained=s.queue.used-before;
     device_close(s);
 }
-fn sample_gpu(p:*VQExperiment,backend:i32,argv:**u8,budget:u64)->Result<*VQHistogram,i32> {
-    let adaptive:bool=strcmp(argv[9],"auto")==0;
+fn sample_gpu(p:*VQExperiment,backend:i32,paths:VQAssets,group:*u8,budget:u64,
+              stats:*VQSampleReport)->Result<*VQHistogram,i32> {
+    let adaptive:bool=strcmp(group,"auto")==0;
     let mut batch:u32=0;
-    if !adaptive {batch=number(argv[9])?;}
-    let s:*DeviceSession=open_session(backend,argv[6],argv[7],budget)?;
-    let mut aux:Vec<u8>=match read_path_bytes(argv[8],16777296) {
+    if !adaptive {batch=number(group)?;}
+    let s:*DeviceSession=open_session(backend,paths.provider,paths.program,budget)?;
+    let mut aux:Vec<u8>=match read_path_bytes(paths.aux,16777296) {
         Result::Ok(v)=>v,Result::Err(e)=>{device_close(s);return Result::Err(e);},
     };
     let before:u64=s.queue.used;
     let result:Result<*VQHistogram,i32>=if adaptive {vqd_sample_auto(s,1,p,aux.data,aux.len)}
         else {vqd_sample(s,1,p,aux.data,aux.len,batch)};
     vec_free(&mut aux as *Vec<u8>);
-    finish(s,before);return result;
+    finish(s,before,stats);return result;
 }
-fn device_parity(plan:*QFramePlan,p:*VQExperiment,mode:u32,argv:**u8,budget:u64)->Result<*VQHistogram,i32> {
+fn sample_device(p:*VQExperiment,mode:u32,argc:i32,argv:**u8,budget:u64,
+                 stats:*VQSampleReport)->Result<*VQHistogram,i32> {
+    let backend:i32=if mode==VQ_METAL {COMPUTE_METAL} else {COMPUTE_VULKAN};
+    if argc>=10 && strcmp(argv[6],"--batch")!=0 {
+        let paths:VQAssets=VQAssets{provider:argv[6],program:argv[7],aux:argv[8]};
+        return sample_gpu(p,backend,paths,argv[9],budget,stats);
+    }
+    let group:*u8=if argc==6 {"auto"} else {argv[7]};
+    let paths:VQAssets=vq_assets(backend,VQA_SAMPLE)?;
+    let result:Result<*VQHistogram,i32>=sample_gpu(p,backend,paths,group,budget,stats);
+    vq_assets_free(paths);result
+}
+fn device_parity(plan:*QFramePlan,p:*VQExperiment,mode:u32,argc:i32,argv:**u8,budget:u64,
+                 stats:*VQSampleReport)->Result<*VQHistogram,i32> {
     let backend:i32=if mode==VQ_PARITY_METAL {COMPUTE_METAL} else {COMPUTE_VULKAN};
-    let s:*DeviceSession=open_session(backend,argv[7],argv[8],budget)?;
+    let paths:VQAssets=if argc==7 {vq_assets(backend,VQA_PARITY)?}
+        else {VQAssets{provider:argv[7],program:argv[8],aux:0 as *u8}};
+    let opened:Result<*DeviceSession,i32>=open_session(backend,paths.provider,paths.program,budget);
+    if argc==7 {vq_assets_free(paths);}
+    let s:*DeviceSession=opened?;
     let before:u64=s.queue.used;
     let result:Result<*VQHistogram,i32>=qfd_counts(s,plan,p.seed,p.shots);
-    finish(s,before);return result;
+    finish(s,before,stats);return result;
 }
-fn parity(p:*VQExperiment,mode:u32,argv:**u8,budget:u64)->Result<*VQHistogram,i32> {
+fn parity(p:*VQExperiment,mode:u32,argc:i32,argv:**u8,budget:u64,
+          stats:*VQSampleReport)->Result<*VQHistogram,i32> {
     let mut end:*u8=0 as *u8;
     let flip:f64=strtod(argv[6],&mut end as **u8);
     if end==argv[6] || *end!=0 || !(flip>=0.0 && flip<=1.0) {return Result::Err(Q_INVALID);}
@@ -96,20 +119,23 @@ fn parity(p:*VQExperiment,mode:u32,argv:**u8,budget:u64)->Result<*VQHistogram,i3
     };
     let result:Result<*VQHistogram,i32>=if mode==VQ_PARITY {
         qf_counts(plan,p.seed,p.shots)
-    } else {device_parity(plan,p,mode,argv,budget)};
-    printf("rank=%u offset=%u events=%u flip_x=%.17g host_peak=%llu\n",plan.rank,plan.offset,plan.events,flip,pool.peak_bytes);
+    } else {device_parity(plan,p,mode,argc,argv,budget,stats)};
+    stats.rank=plan.rank;stats.offset=plan.offset;stats.events=plan.events;
+    stats.flip=flip;stats.host_peak=pool.peak_bytes;
     qf_free(plan);quantum_pool_close(pool);
     return result;
 }
-fn run(argc:i32,argv:**u8,budget:u64)->Result<i32,i32> {
+fn run(argc:i32,argv:**u8,budget:u64,json:bool)->Result<i32,i32> {
     let mode:u32=engine(argv[1])?;
     let shots:u32=number(argv[3])?;
     let seed:u32=number(argv[4])?;
     let mask:u32=number(argv[5])?;
-    let mut at:i32=if mode>=VQ_METAL {10} else {6};
+    let mut at:i32=6;
     if mode>=VQ_PARITY {
-        at=if mode==VQ_PARITY {7} else {9};
+        at=if mode==VQ_PARITY || argc==7 {7} else {9};
         if argc!=at {return Result::Err(Q_INVALID);}
+    } else if mode>=VQ_METAL && argc>6 {
+        at=if strcmp(argv[6],"--batch")==0 {8} else {10};
     }
     if argc<at || (argc-at)%2!=0 || argc-at>128 {return Result::Err(Q_INVALID);}
     let mut replies:[u32;128]=[0;128];
@@ -129,14 +155,27 @@ fn run(argc:i32,argv:**u8,budget:u64)->Result<i32,i32> {
     let mut plan:VQExperiment=VQExperiment{image:image,shots:shots,seed:seed,mask:mask,
                                         inputs:inputs,count:cnt,fuel:100000};
     let p:*VQExperiment=&mut plan as *VQExperiment;
+    let mut data:VQSampleReport=vqs_report();
+    let stats:*VQSampleReport=&mut data as *VQSampleReport;
     let result:Result<*VQHistogram,i32>=if mode>=VQ_PARITY {
-        parity(p,mode,argv,budget)
+        parity(p,mode,argc,argv,budget,stats)
     } else if mode>=VQ_METAL {
-        let backend:i32=if mode==VQ_METAL {COMPUTE_METAL} else {COMPUTE_VULKAN};
-        sample_gpu(p,backend,argv,budget)
+        sample_device(p,mode,argc,argv,budget,stats)
     } else {vq_sample(p,mode,budget)};
     qisa_free(image);
+    if !json && stats.backend!=0 {vqs_status(stats);}
+    if !json && stats.host_peak!=0 {
+        printf("rank=%u offset=%u events=%u flip_x=%.17g host_peak=%llu\n",
+               stats.rank,stats.offset,stats.events,stats.flip,stats.host_peak);
+    }
     let h:*VQHistogram=result?;
+    if stats.retained!=0 {vq_histogram_free(h);return Result::Err(Q_CLOSED);}
+    if json {
+        let written:Result<(),i32>=vqs_json(stats,argv[1],h,mask,seed);
+        vq_histogram_free(h);
+        written?;
+        return Result::Ok(0);
+    }
     printf("shots=%u mask=%u seed=%u mode=%u reason=%u batches=%u peak=%llu\n",
            h.shots,mask,seed,h.mode,h.reason,h.batches,h.peak);
     if mode==VQ_METAL || mode==VQ_VULKAN {printf("parallel=%u\n",h.parallel);}
@@ -145,18 +184,41 @@ fn run(argc:i32,argv:**u8,budget:u64)->Result<i32,i32> {
     vq_histogram_free(h);
     Result::Ok(0)
 }
+fn failure(code:i32,usage_error:bool)->i32 {
+    let mut buf:[u8;160]=[0;160];
+    let p:*u8=&mut buf[0] as *u8;
+    let hint:*u8=if usage_error {" (expected --budget-mib followed by a positive integer and a command)"} else {""};
+    let n:i32=snprintf(p,160,"sample: status=%d%s\n",code,hint);
+    if n>0 && n<160 {match fd_write_all(2,p,n as u64){Result::Ok(_)=>{},Result::Err(_)=>{},}}
+    if usage_error {2} else {1}
+}
+fn usage()->i32 {
+    printf("optional prefix: vqsample [--json] [--budget-mib N] ... (default 64)\n");
+    printf("vqsample auto|blocks|tableau|sparse|mps|density image.aqi shots seed bit-mask [channel bit ...]\n");
+    printf("vqsample metal|vulkan image.aqi shots seed bit-mask [--batch auto|N [channel bit ...]]\n");
+    printf("vqsample metal|vulkan image.aqi shots seed bit-mask provider vqpu.adk sample.adk batch|auto [channel bit ...]\n");
+    printf("vqsample parity image.aqi shots seed bit-mask flip-x-probability\n");
+    printf("vqsample metal-parity|vulkan-parity image.aqi shots seed bit-mask flip-x-probability [provider parity.adk]\n");
+    return 2;
+}
 fn main(rawc:i32,rawv:**u8)->i32 {
-    let args:VQArgs=match vq_args(rawc,rawv) {
-        Result::Ok(v)=>v,Result::Err(e)=>{printf("expected --budget-mib followed by a positive integer and a command\n");return e;},
+    if rawc==2 && (strcmp(rawv[1],"--help")==0 || strcmp(rawv[1],"-h")==0) {usage();return 0;}
+    let mut json:bool=rawc>=2 && strcmp(rawv[1],"--json")==0;
+    let skip:i32=if json {1} else {0};
+    let args:VQArgs=match vq_args(rawc-skip,rawv+skip) {
+        Result::Ok(v)=>v,Result::Err(e)=>{return failure(e,true);},
     };
-    let argc:i32=args.argc;let argv:**u8=args.argv;let budget:u64=args.budget;
+    let mut argc:i32=args.argc;let mut argv:**u8=args.argv;
+    if !json && argc>=2 && strcmp(argv[1],"--json")==0 {json=true;argc-=1;argv=argv+1;}
     if argc<6 {
-        printf("optional prefix: vqsample --budget-mib N ... (default 64)\n");
-        printf("vqsample auto|blocks|tableau|sparse|mps|density image.aqi shots seed bit-mask [channel bit ...]\n");
-        printf("vqsample metal|vulkan image.aqi shots seed bit-mask provider vqpu.adk sample.adk batch|auto [channel bit ...]\n");
-        printf("vqsample parity image.aqi shots seed bit-mask flip-x-probability\n");
-        printf("vqsample metal-parity|vulkan-parity image.aqi shots seed bit-mask flip-x-probability provider parity.adk\n");
-        return 2;
+        if json {return failure(Q_INVALID,false);}
+        return usage();
     }
-    return match run(argc,argv,budget){Result::Ok(v)=>v,Result::Err(e)=>{printf("status=%d\n",e);1},};
+    return match run(argc,argv,args.budget,json) {
+        Result::Ok(v)=>v,
+        Result::Err(e)=>{
+            if json {return failure(e,false);}
+            printf("status=%d\n",e);1
+        },
+    };
 }

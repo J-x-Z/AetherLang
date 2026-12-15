@@ -197,6 +197,55 @@ def main():
                 assert re.search(r" device=\S", out), out
             return counts
 
+        # A packed index has one bit per selected classical wire. Empty
+        # bins must not disappear or shift the indices of later outcomes.
+        def document(mode, image, mask, *extra, reverse=False):
+            opts = ("--budget-mib", 64, "--json") if reverse else ("--json", "--budget-mib", 64)
+            result = json.loads(jxz("sample", *opts, mode, image, 257, 4294967295, mask, *extra))
+            assert result["shots"] == sum(result["counts"]) == 257
+            assert result["mask"] == mask and len(result["counts"]) == 1 << mask.bit_count()
+            assert result["seed"] == 4294967295 and result["backend"] == mode
+            assert result["retained"] == 0 and result["peak_bytes"] > 0
+            assert result["device"] and result["device"] != "unknown"
+            if mode in ("blocks", "parity"):
+                assert result["device"] == "CPU" and result["submits"] == 0
+            else:
+                assert result["device"] != "CPU" and result["submits"] > 0
+            return result
+
+        result = document("blocks", feedback, 3)
+        counts = result["counts"]
+        assert counts[2:] == [0, 0]
+        assert {i: n for i, n in enumerate(counts) if n} == collect("blocks", feedback, 257, 4294967295, 3)
+        pair = document("blocks", bell, 6, 7, 1, reverse=True)["counts"]
+        parity_json = document("parity", noisy, 7, 0.25)
+        assert parity_json["flip_x"] == 0.25 and parity_json["events"] > 0
+        assert not jxz("sample", "--json", "blocks", bell, 257, 0, 6, status=1, needle="status=22")
+        if args.device:
+            assert document(args.device, feedback, 3, t.provider, vq, reduce, 64)["counts"] == counts
+            if args.bin_dir and (tools / "runtime/device" / ("sample-" + args.device + ".adk")).exists():
+                assert document(args.device, feedback, 3)["counts"] == counts
+                assert document(args.device, bell, 6, "--batch", 64, 7, 1)["counts"] == pair
+                gpu = document(args.device + "-parity", noisy, 7, 0.25)
+                assert gpu["counts"] == parity_json["counts"]
+                assert not jxz(
+                    "sample",
+                    "--json",
+                    args.device,
+                    bell,
+                    3,
+                    7,
+                    6,
+                    "--batch",
+                    64,
+                    status=1,
+                    needle="status=22",
+                )
+                assert not jxz(
+                    "sample", "--json", args.device, bell, 3, 7, 6, "--batch", status=1, needle="status=1"
+                )
+                print("Installed GPU sampling, fixed and adaptive batches, parity and JSON passed")
+
         # 22-wire grid with final partial batch. Only the portable kernel
         # handshake and the final histogram are downloaded here.
         expected = collect("blocks", wide, 5, 731, 3)

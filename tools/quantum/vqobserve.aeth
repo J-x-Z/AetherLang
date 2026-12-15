@@ -3,6 +3,7 @@
 use result::Result;
 use vq_budget::{VQArgs,vq_args};
 use vq_job::*;
+use vq_assets::*;
 use json::{JSON_SYNTAX,JSON_LIMIT,JSON_DUPLICATE,JSON_TYPE,JSON_RANGE};
 use qisa::QA_FLOW;
 use vq_report::*;
@@ -18,8 +19,6 @@ use binary_io::read_path_bytes;
 use fd::fd_write_all;
 use vec::{Vec,vec_new,vec_free};
 extern "C" {
-    fn aether_device_asset(name:*u8)->*u8;
-    fn free(p:*void);
     fn strcmp(a:*u8,b:*u8)->i32;
     fn snprintf(buf:*u8,n:usize,fmt:*u8,...)->i32;
     fn puts(text:*u8)->i32;
@@ -103,17 +102,17 @@ fn gpu_observer(job:*VQJob,s:*DeviceSession,path:*u8,stats:*VQReport,out:*Vec<u8
     if released!=0 {return Result::Err(released);}
     result
 }
-fn gpu_run(job:*VQJob,backend:i32,paths:**u8,budget:u64,stats:*VQReport,
+fn gpu_run(job:*VQJob,backend:i32,paths:VQAssets,budget:u64,stats:*VQReport,
            out:*Vec<u8>,issue:*VQIssue)->Result<(),i32> {
     issue.at=0;issue.domain=VQI_KERNEL_FILE;issue.area="vQPU kernel";
-    if paths[0]==0 as *u8 || paths[1]==0 as *u8 || paths[2]==0 as *u8 {return Result::Err(DEV_IMAGE);}
-    let mut adk:Vec<u8>=read_path_bytes(paths[1],16777296)?;
+    if paths.provider==0 as *u8 || paths.program==0 as *u8 || paths.aux==0 as *u8 {return Result::Err(DEV_IMAGE);}
+    let mut adk:Vec<u8>=read_path_bytes(paths.program,16777296)?;
     issue.domain=VQI_PROVIDER;issue.area="GPU provider or vQPU kernel";
-    let opened:Result<*DeviceSession,i32>=device_open(991,backend,paths[0],budget,adk.data,adk.len);
+    let opened:Result<*DeviceSession,i32>=device_open(991,backend,paths.provider,budget,adk.data,adk.len);
     vec_free(&mut adk as *Vec<u8>);
     let s:*DeviceSession=opened?;
     let base:u64=s.queue.used;
-    let result:Result<(),i32>=gpu_observer(job,s,paths[2],stats,out,issue);
+    let result:Result<(),i32>=gpu_observer(job,s,paths.aux,stats,out,issue);
     stats.peak=s.queue.peak;stats.retained=s.queue.used-base;
     stats.submits=s.queue.submitted;stats.passes=s.passes;
     stats.uploaded=s.uploaded;stats.downloaded=s.downloaded;
@@ -135,22 +134,16 @@ fn check_runs(job:*VQJob,issue:*VQIssue)->Result<(),i32> {
 }
 
 fn gpu_start(job:*VQJob,backend:i32,args:VQArgs,stats:*VQReport,out:*Vec<u8>,issue:*VQIssue)->Result<(),i32> {
-    if args.argc==7 {return gpu_run(job,backend,args.argv+4,args.budget,stats,out,issue);}
-    let mut paths:[*u8;3]=[0 as *u8;3];
-    if backend==COMPUTE_METAL {
-        paths[0]=aether_device_asset("metal.dylib");
-        paths[1]=aether_device_asset("vqpu-metal.adk");
-        paths[2]=aether_device_asset("pauli-metal.adk");
-    } else {
-        paths[0]=aether_device_asset("vulkan.so");
-        paths[1]=aether_device_asset("vqpu-vulkan.adk");
-        paths[2]=aether_device_asset("pauli-vulkan.adk");
+    if args.argc==7 {
+        let given:VQAssets=VQAssets{provider:args.argv[4],program:args.argv[5],aux:args.argv[6]};
+        return gpu_run(job,backend,given,args.budget,stats,out,issue);
     }
-    let result:Result<(),i32>=gpu_run(job,backend,&paths[0] as **u8,args.budget,stats,out,issue);
-    free(paths[0] as *void);free(paths[1] as *void);free(paths[2] as *void);
+    issue.domain=VQI_KERNEL_FILE;issue.area="package assets";issue.at=0;
+    let paths:VQAssets=vq_assets(backend,VQA_PAULI)?;
+    let result:Result<(),i32>=gpu_run(job,backend,paths,args.budget,stats,out,issue);
+    vq_assets_free(paths);
     result
 }
-
 // A host layout of zero selects the dense reference. Compact modes are
 // always explicit. No planner can silently change the backend of a request.
 const VQI_COMPACT:i32=6;
