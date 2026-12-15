@@ -1,0 +1,258 @@
+// Boundaries of a unitary subprogram are explicit. This representation
+// keeps parameter identities and coherent control predicates through
+// composition, including negative controls and inversion.
+use result::Result;
+use quantum::*;
+use quantum_template::{CircuitTemplate,TemplateGate};
+use qisa::*;
+extern "C" {
+    fn calloc(n:u64,bytes:u64)->*void;
+    fn free(p:*void);
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+}
+pub struct QOperation {gate:QuantumGate,slot:i64,negative:bool,mask:u64,bits:u64}
+pub struct QUnitary {n:u32,slots:u32,count:u32,ops:*QOperation}
+pub struct QGradient {storage:*QuantumStorage,values:*f64,count:u32,value:f64}
+fn qu_new(n:u32,slots:u32,count:u32)->Result<*QUnitary,i32> {
+    if n==0 || n>24 || slots>65536 || count>65536 {return Result::Err(Q_LIMIT);}
+    let u:*QUnitary=calloc(1,size_of(QUnitary) as u64) as *QUnitary;
+    if u==0 as *QUnitary {return Result::Err(Q_ALLOC);}
+    if count!=0 {
+        u.ops=calloc(count as u64,size_of(QOperation) as u64) as *QOperation;
+        if u.ops==0 as *QOperation {free(u as *void);return Result::Err(Q_ALLOC);}
+    }
+    u.n=n;u.slots=slots;u.count=count;Result::Ok(u)
+}
+pub fn qu_free(u:*QUnitary) {
+    if u!=0 as *QUnitary {free(u.ops as *void);free(u as *void);}
+}
+fn qu_bit(q:u32)->u64 {(1 as u64)<<(q as u64)}
+fn qu_targets(g:QuantumGate)->u64 {
+    if g.kind>=Q_CX {return qu_bit(g.target)|qu_bit(g.control);}
+    return qu_bit(g.target);
+}
+fn qu_valid(u:*QUnitary)->bool {
+    if u==0 as *QUnitary || u.n==0 || u.n>24 || u.slots>65536 || u.count>65536 ||
+       (u.count!=0 && u.ops==0 as *QOperation) {return false;}
+    let mut i:u32=0;
+    while i<u.count {
+        let op:QOperation=u.ops[i];
+        if !quantum_gate_valid(u.n,op.gate) || op.mask>=qu_bit(u.n) || (op.mask&op.bits)!=op.bits ||
+           (qu_targets(op.gate)&op.mask)!=0 || op.slot< -1 ||
+           (op.slot>=0 && ((op.slot as u64)>=(u.slots as u64) || !quantum_rotation(op.gate.kind))) {
+            return false;
+        }
+        i+=1;
+    }
+    return true;
+}
+pub fn qu_template(t:*CircuitTemplate)->Result<*QUnitary,i32> {
+    if t==0 as *CircuitTemplate || t.gates.len>65536 || t.gates.len>t.gates.capacity ||
+       (t.gates.len!=0 && t.gates.data==0 as *TemplateGate) {return Result::Err(Q_INVALID);}
+    let u:*QUnitary=qu_new(t.qubits,t.slots,t.gates.len as u32)?;
+    let mut i:u32=0;
+    while i<u.count {
+        u.ops[i].gate=t.gates.data[i].gate;u.ops[i].slot=t.gates.data[i].slot;i+=1;
+    }
+    if !qu_valid(u) {qu_free(u);return Result::Err(Q_INVALID);}
+    Result::Ok(u)
+}
+// Select [start,end) in a verified image. Every opcode in the interval
+// must be a gate. Argument slots keep the QISA constant-table indices.
+pub fn qu_region(image:*QImage,start:u32,end:u32,bad:*u32)->Result<*QUnitary,i32> {
+    let status:i32=qisa_verify(image,bad);
+    if status!=0 {return Result::Err(status);}
+    if start>=end || end>image.header.count {return Result::Err(Q_INVALID);}
+    let u:*QUnitary=qu_new(image.header.qubits,image.header.constants,end-start)?;
+    let mut i:u32=start;
+    while i<end {
+        let w:QWord=image.code[i];
+        if w.op<1 || w.op>10 {*bad=i;qu_free(u);return Result::Err(Q_UNSUPPORTED);}
+        let g:QuantumGate=qisa_gate(image,w);
+        u.ops[i-start].gate=g;
+        u.ops[i-start].slot=if quantum_rotation(g.kind) {(w.c&QA_SLOT) as i64} else {-1};
+        u.ops[i-start].negative=quantum_rotation(g.kind) && (w.c&QA_NEGATE)!=0;
+        i+=1;
+    }
+    Result::Ok(u)
+}
+pub fn qu_adjoint(u:*QUnitary)->Result<*QUnitary,i32> {
+    if !qu_valid(u) {return Result::Err(Q_INVALID);}
+    let v:*QUnitary=qu_new(u.n,u.slots,u.count)?;
+    let mut i:u32=0;
+    while i<u.count {
+        let mut op:QOperation=u.ops[u.count-1-i];
+        if quantum_rotation(op.gate.kind) {op.negative=!op.negative;}
+        v.ops[i]=op;i+=1;
+    }
+    Result::Ok(v)
+}
+// Pass n to append a new control, or use a disjoint idle wire in [0,n).
+pub fn qu_controlled(u:*QUnitary,q:u32,when:u32)->Result<*QUnitary,i32> {
+    if !qu_valid(u) || q>u.n || when>1 {return Result::Err(Q_INVALID);}
+    let n:u32=if q==u.n {u.n+1} else {u.n};
+    let v:*QUnitary=qu_new(n,u.slots,u.count)?;
+    let bit:u64=qu_bit(q);
+    let mut i:u32=0;
+    while i<u.count {
+        let mut op:QOperation=u.ops[i];
+        if (bit&(op.mask|qu_targets(op.gate)))!=0 {qu_free(v);return Result::Err(Q_INVALID);}
+        op.mask=op.mask|bit;
+        if when!=0 {op.bits=op.bits|bit;}
+        v.ops[i]=op;i+=1;
+    }
+    Result::Ok(v)
+}
+// left executes first. Both programs refer to the same parameter space.
+pub fn qu_then(left:*QUnitary,right:*QUnitary)->Result<*QUnitary,i32> {
+    if !qu_valid(left) || !qu_valid(right) || left.n!=right.n || left.slots!=right.slots {
+        return Result::Err(Q_INVALID);
+    }
+    let u:*QUnitary=qu_new(left.n,left.slots,left.count+right.count)?;
+    let mut i:u32=0;
+    while i<left.count {u.ops[i]=left.ops[i];i+=1;}
+    while i<u.count {u.ops[i]=right.ops[i-left.count];i+=1;}
+    Result::Ok(u)
+}
+fn qu_arguments(u:*QUnitary,params:*f64,count:u32)->bool {
+    if !qu_valid(u) || count!=u.slots || (count>0 && params==0 as *f64) {return false;}
+    let mut i:u32=0;
+    while i<count {if !quantum_angle_valid(params[i]) {return false;}i+=1;}
+    return true;
+}
+fn qu_bound(op:QOperation,x:*f64,inverse:bool)->QuantumGate {
+    let mut g:QuantumGate=op.gate;
+    if op.slot>=0 {g.angle=x[op.slot as u32];}
+    if quantum_rotation(g.kind) && op.negative!=inverse {g.angle= -g.angle;}
+    return g;
+}
+fn qu_apply_at(u:*QUnitary,x:*f64,state:*QuantumState,shift_at:u32,delta:f64)->i32 {
+    let mut i:u32=0;
+    while i<u.count {
+        let op:QOperation=u.ops[i];
+        let mut g:QuantumGate=qu_bound(op,x,false);
+        let rc:i32=quantum_apply_if(state,g,op.mask,op.bits);
+        if rc!=0 {return rc;}
+        if i==shift_at {
+            // A separate gate avoids losing pi/2 to a large input angle.
+            g.angle=delta;
+            let shifted:i32=quantum_apply_if(state,g,op.mask,op.bits);
+            if shifted!=0 {return shifted;}
+        }
+        i+=1;
+    }
+    return 0;
+}
+pub fn qu_apply(u:*QUnitary,x:*f64,count:u32,state:*QuantumState)->i32 {
+    if !qu_arguments(u,x,count) || state==0 as *QuantumState || state.qubits!=u.n {return Q_INVALID;}
+    return qu_apply_at(u,x,state,u.count,0.0);
+}
+pub fn qu_value(p:*QuantumPool,u:*QUnitary,x:*f64,count:u32,q:u32,axis:i32)->Result<f64,i32> {
+    if !qu_arguments(u,x,count) || q>=u.n || axis<0 || axis>2 {return Result::Err(Q_INVALID);}
+    return qu_evaluate(p,u,x,q,axis,u.count,0.0);
+}
+fn qu_evaluate(p:*QuantumPool,u:*QUnitary,x:*f64,q:u32,axis:i32,i:u32,delta:f64)->Result<f64,i32> {
+    let lease:*QuantumLease=quantum_pool_state(p,u.n)?;
+    let result:i32=qu_apply_at(u,x,lease.state,i,delta);
+    if result!=0 {quantum_lease_free(lease);return Result::Err(result);}
+    let value:Result<f64,i32>=quantum_expect(lease.state,q,axis);
+    quantum_lease_free(lease);return value;
+}
+pub fn qu_gradient_free(g:*QGradient) {
+    if g!=0 as *QGradient {quantum_storage_free(g.storage);free(g as *void);}
+}
+fn qu_output(p:*QuantumPool,u:*QUnitary,x:*f64,count:u32,q:u32,axis:i32)->Result<*QGradient,i32> {
+    if !qu_arguments(u,x,count) || count==0 || q>=u.n || axis<0 || axis>2 {return Result::Err(Q_INVALID);}
+    let mem:*QuantumStorage=quantum_storage(p,u.n,8*(count as u64))?;
+    let out:*QGradient=calloc(1,size_of(QGradient) as u64) as *QGradient;
+    if out==0 as *QGradient {quantum_storage_free(mem);return Result::Err(Q_ALLOC);}
+    out.storage=mem;out.count=count;out.values=mem.data as *f64;Result::Ok(out)
+}
+fn qu_shifts(p:*QuantumPool,u:*QUnitary,x:*f64,q:u32,axis:i32,out:*QGradient)->Result<i32,i32> {
+    out.value=qu_value(p,u,x,u.slots,q,axis)?;
+    let half:f64=1.5707963267948966192;
+    let mut i:u32=0;
+    while i<u.count {
+        let op:QOperation=u.ops[i];
+        if op.slot>=0 {
+            let hi:f64=qu_evaluate(p,u,x,q,axis,i,half)?;
+            let lo:f64=qu_evaluate(p,u,x,q,axis,i,-half)?;
+            let mut derivative:f64=(hi-lo)*0.5;
+            // Controlled rotation generators have eigenvalues 0,+/-1/2.
+            // A second pair is needed for the half-frequency component.
+            if op.mask!=0 {
+                let a:f64=qu_evaluate(p,u,x,q,axis,i,2.0*half)?;
+                let b:f64=qu_evaluate(p,u,x,q,axis,i,-2.0*half)?;
+                derivative+=(a-b)*(-0.1035533905932737622);
+            }
+            if op.negative {derivative= -derivative;}
+            out.values[op.slot as u32]+=derivative;
+        }
+        i+=1;
+    }
+    Result::Ok(0)
+}
+pub fn qu_gradient_shift(p:*QuantumPool,u:*QUnitary,x:*f64,count:u32,q:u32,axis:i32)->Result<*QGradient,i32> {
+    let out:*QGradient=qu_output(p,u,x,count,q,axis)?;
+    match qu_shifts(p,u,x,q,axis,out) {
+        Result::Err(e)=>{qu_gradient_free(out);return Result::Err(e);},Result::Ok(v)=>{},
+    }
+    Result::Ok(out)
+}
+// Im <lambda | projector * Pauli | psi> is the derivative with respect
+// to this gate's physical angle. Controls never include the target.
+fn qu_contribution(op:QOperation,psi:*QuantumState,dual:*QuantumState)->f64 {
+    let bit:u64=qu_bit(op.gate.target);
+    let mut sum:f64=0.0;let mut i:u64=0;
+    while i<psi.length {
+        if (i&bit)==0 && (i&op.mask)==op.bits {
+            let j:u64=i|bit;
+            let a:Complex64=psi.amplitudes[i];let b:Complex64=psi.amplitudes[j];
+            let mut x:Complex64=a;let mut y:Complex64=q_scale(b,-1.0);
+            if op.gate.kind==Q_RX {x=b;y=a;}
+            else if op.gate.kind==Q_RY {x=q_complex(b.im,-b.re);y=q_complex(-a.im,a.re);}
+            let r:Complex64=q_mul(q_conj(dual.amplitudes[i]),x);
+            let s:Complex64=q_mul(q_conj(dual.amplitudes[j]),y);
+            sum+=r.im+s.im;
+        }
+        i+=1;
+    }
+    if op.negative {return -sum;}
+    return sum;
+}
+fn qu_reverse(u:*QUnitary,x:*f64,q:u32,axis:i32,out:*QGradient,
+              psi:*QuantumState,dual:*QuantumState)->Result<i32,i32> {
+    let rc:i32=qu_apply_at(u,x,psi,u.count,0.0);
+    if rc!=0 {return Result::Err(rc);}
+    out.value=quantum_expect(psi,q,axis)?;
+    memcpy(dual.amplitudes as *void,psi.amplitudes as *void,(16*psi.length) as usize);
+    let kind:i32=if axis==0 {Q_Z} else if axis==1 {Q_X} else {Q_Y};
+    let observable:QuantumGate=QuantumGate{kind:kind,target:q,control:0,angle:0.0};
+    if quantum_apply(dual,observable)!=0 {return Result::Err(Q_INVALID);}
+    let mut i:u32=u.count;
+    while i>0 {
+        i-=1;
+        let op:QOperation=u.ops[i];
+        if op.slot>=0 {out.values[op.slot as u32]+=qu_contribution(op,psi,dual);}
+        let inverse:QuantumGate=qu_bound(op,x,true);
+        if quantum_apply_if(psi,inverse,op.mask,op.bits)!=0 ||
+           quantum_apply_if(dual,inverse,op.mask,op.bits)!=0 {return Result::Err(Q_INVALID);}
+    }
+    Result::Ok(0)
+}
+// Two live state vectors, independent of depth and parameter count.
+pub fn qu_gradient_adjoint(p:*QuantumPool,u:*QUnitary,x:*f64,count:u32,q:u32,axis:i32)->Result<*QGradient,i32> {
+    let out:*QGradient=qu_output(p,u,x,count,q,axis)?;
+    let a:*QuantumLease=match quantum_pool_state(p,u.n) {
+        Result::Ok(v)=>v,Result::Err(e)=>{qu_gradient_free(out);return Result::Err(e);},
+    };
+    let b:*QuantumLease=match quantum_pool_state(p,u.n) {
+        Result::Ok(v)=>v,Result::Err(e)=>{quantum_lease_free(a);qu_gradient_free(out);return Result::Err(e);},
+    };
+    let result:Result<i32,i32>=qu_reverse(u,x,q,axis,out,a.state,b.state);
+    quantum_lease_free(b);quantum_lease_free(a);
+    match result {
+        Result::Err(e)=>{qu_gradient_free(out);return Result::Err(e);},Result::Ok(v)=>{},
+    }
+    Result::Ok(out)
+}

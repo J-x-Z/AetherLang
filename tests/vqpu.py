@@ -101,6 +101,10 @@ def rejected_sources(qc):
         ("free(a);", "unknown effect"),
         ("let b: Bit = mz(a); if b { let t: Bit = false; } if t { h(a); }", "out-of-scope"),
     ]
+    signed = work / "signed.aeth"
+    signed.write_text("fn kernel(theta:f64) { let q:Qubit=qalloc(); init(q); ry(q,theta); ry(q,-theta); reset(q); qfree(q); }\n")
+    listing = run([qc, "build", signed, work / "signed.aqi", "0.123"])
+    assert "constants=1" in listing and "-k0" in listing
     for body, reason in cases:
         src.write_text("fn kernel() {\n let a: Qubit = qalloc(); init(a);\n " + body + "\n}\n")
         output = run([qc, "build", src, dst], status=1)
@@ -110,7 +114,7 @@ def rejected_sources(qc):
         assert not dst.exists()
 
 
-suites = ["verify", "machine", "kernels", "compact", "density", "mps"]
+suites = ["verify", "machine", "kernels", "compact", "density", "mps", "transform"]
 if args.only and not set(args.only) <= set(suites):
     parser.error(f"--only requires names from {suites}")
 for name in args.only or suites:

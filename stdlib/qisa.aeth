@@ -11,6 +11,10 @@ extern "C" {
 pub const QISA_VERSION:u32 = 1;
 pub const QISA_MAGIC:u32 = 0x31495141;
 pub const QISA_MAX_WORDS:u32 = 65536;
+// Rotation operand c is a constant index. Its high bit requests negation,
+// so occurrences of theta and -theta refer to the same differentiable slot.
+pub const QA_NEGATE:u32=0x80000000;
+pub const QA_SLOT:u32=0x7fffffff;
 // Opcodes 1..10 are the stable QuantumGate kinds. a is target, b is
 // control/other, c indexes radians for RX..RZ. Unused operands MUST be 0.
 pub const QA_ALLOC:u32 = 11;
@@ -83,7 +87,7 @@ fn qa_shape(h:*QHeader, w:QWord)->bool {
         if w.a>=h.qubits { return false; }
         if w.op>=8 { return w.b<h.qubits && w.a!=w.b && w.c==0; }
         if w.b!=0 { return false; }
-        if w.op>=5 { return w.c<h.constants; }
+        if w.op>=5 { return (w.c&QA_SLOT)<h.constants; }
         return w.c==0;
     }
     if w.op==QA_ALLOC || w.op==QA_INIT || w.op==QA_RESET || w.op==QA_FREE || w.op==QA_TAKE {
@@ -258,7 +262,10 @@ pub fn qisa_load(data:*u8, bytes:u64, bad:*u32)->Result<*QImage,i32> {
 
 pub fn qisa_gate(image:*QImage, w:QWord)->QuantumGate {
     let mut angle:f64=0.0;
-    if w.op>=5 && w.op<=7 { angle=image.angles[w.c]; }
+    if w.op>=5 && w.op<=7 {
+        angle=image.angles[w.c&QA_SLOT];
+        if (w.c&QA_NEGATE)!=0 {angle= -angle;}
+    }
     QuantumGate {kind:w.op as i32,target:w.a,control:w.b,angle:angle}
 }
 

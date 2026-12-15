@@ -252,6 +252,9 @@ pub fn quantum_gate_matrix(gate:QuantumGate)->[Complex64;4] {
     return [a,b,c,d];
 }
 fn q_apply(state:*QuantumState,gate:QuantumGate) {
+    q_apply_mask(state,gate,0,0);
+}
+fn q_apply_mask(state:*QuantumState,gate:QuantumGate,mask:u64,bits:u64) {
     let target:u64=(1 as u64)<<(gate.target as u64);
     // A unary gate ignores control. Legacy callers may pass any u32 here.
     let mut control:u64=0;
@@ -259,7 +262,7 @@ fn q_apply(state:*QuantumState,gate:QuantumGate) {
     if gate.kind==Q_SWAP {
         let mut i:u64=0;
         while i<state.length {
-            if (i&target)==0 && (i&control)!=0 {
+            if (i&mask)==bits && (i&target)==0 && (i&control)!=0 {
                 let j:u64=i^target^control;
                 let tmp:Complex64=state.amplitudes[i];
                 state.amplitudes[i]=state.amplitudes[j];state.amplitudes[j]=tmp;
@@ -271,7 +274,7 @@ fn q_apply(state:*QuantumState,gate:QuantumGate) {
     let matrix:[Complex64;4]=quantum_gate_matrix(gate);
     let mut i:u64=0;
     while i<state.length {
-        if (i&target)==0 && (gate.kind<Q_CX || (i&control)!=0) {
+        if (i&mask)==bits && (i&target)==0 && (gate.kind<Q_CX || (i&control)!=0) {
             let j:u64=i|target;let x:Complex64=state.amplitudes[i];let y:Complex64=state.amplitudes[j];
             state.amplitudes[i]=q_add(q_mul(matrix[0],x),q_mul(matrix[1],y));
             state.amplitudes[j]=q_add(q_mul(matrix[2],x),q_mul(matrix[3],y));
@@ -285,6 +288,16 @@ pub fn quantum_apply(state:*QuantumState, gate:QuantumGate)->i32 {
     if state==0 as *QuantumState || !quantum_gate_valid(state.qubits,gate) ||
        state.amplitudes==0 as *Complex64 || state.length!=((1 as u64)<<(state.qubits as u64)) { return Q_INVALID; }
     q_apply(state,gate);
+    return 0;
+}
+// Coherent outer controls may require either zero or one. They must
+// remain invariant within each amplitude pair, including controlled SWAP.
+pub fn quantum_apply_if(state:*QuantumState,g:QuantumGate,mask:u64,bits:u64)->i32 {
+    if state==0 as *QuantumState || !quantum_gate_valid(state.qubits,g) ||
+       state.amplitudes==0 as *Complex64 || state.length!=((1 as u64)<<(state.qubits as u64)) ||
+       mask>=state.length || (bits&mask)!=bits || (mask&((1 as u64)<<(g.target as u64)))!=0 ||
+       (g.kind>=Q_CX && (mask&((1 as u64)<<(g.control as u64)))!=0) {return Q_INVALID;}
+    q_apply_mask(state,g,mask,bits);
     return 0;
 }
 

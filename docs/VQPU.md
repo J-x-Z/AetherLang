@@ -1,0 +1,54 @@
+# Aether vQPU 编程与执行契约
+
+这是在经典机器上执行的模拟器。Core 的常规 C、LLVM、旧 Circuit、QuantumPool、compute 和 CUDA-Q API 继续可用。只有显式调用目标编译器才启用设备或量子子集。
+
+~~~sh
+AETHC="$SEED" sh scripts/build_qisa.sh "$OUT/qisa"
+"$OUT/qisa/qisac" build examples/vqpu/parameterized.aeth "$OUT/program.aqi" 0.43 -0.85
+"$OUT/qisa/qisac" dump "$OUT/program.aqi"
+"$OUT/qisa/vqrun" "$OUT/program.aqi" 137
+python3 -B tests/vqpu.py --compiler "$SEED" --selfhost "$NATIVE" --work-dir "$OUT/cpu"
+~~~
+
+## 源码和映像
+
+入口为 kernel，f64 参数在生成映像时绑定。qalloc 或 qreg 分配唯一逻辑身份，init 恰好一次，take 更新代际。控制门用控制线在前的顺序。mz 产生经典 Bit，if 仅读已定义的 Bit，wait 在指定通道挂起，suspend 在下一条指令前让出。分支汇合必须保持相同生命周期。量子位经 reset 恢复零态后才能 qfree。测量、复位、外部请求及经典条件是可观察边界。例子见 [含相位的隐形传态](../examples/vqpu/teleport.aeth) 和 [按消息选择测量基](../examples/vqpu/bell_service.aeth)。
+
+内部 QISA v1 和标准 QIR 独立。AQI1 为小端，头部 8 个 u32 依次是魔数、版本、总字节、线数、经典位数、指令数、常量数、保留零。随后是每条 16 字节的 op、a、b、c，f64 弧度常量表，再接每条的行列号各 u32。PC 从 0 按指令编号，最多 65,536 条、24 线、32 经典位。装载校验长度和所有操作数，拒绝未知版本、非有限参数、不可达代码及未定义数据流。
+
+| op | 指令 | 含义 |
+| --- | --- | --- |
+| 1–4 | H X Y Z | a 为目标 |
+| 5–7 | RX RY RZ | a 为目标，c 低 31 位引用常量，最高位表示取负。theta 与 -theta 共用一槽 |
+| 8–10 | CX CZ SWAP | a 为目标，b 为相异的控制线或交换线 |
+| 11–13 | ALLOC INIT MZ | 操作线 a，MZ 结果写 b |
+| 14–15 | BRANCH JUMP | 位 a 等于 b 时到 c，无条件跳转到 a |
+| 16–18 | RESET FREE YIELD | 重置或释放 a，或挂起 |
+| 19–20 | WAIT END | 通道 a 回复写 b，或在线全部释放后完成 |
+| 21–23 | SET XOR TAKE | 位 a 赋 b、异或位 b、线 a 更换句柄代际 |
+
+振幅和概率下标的第 i 位对应逻辑线 i，门使用列向量，旋转为 exp(−i θ P / 2)。期望轴 0、1、2 分别为 Z、X、Y。每次 MZ 或 RESET 消耗一个计数器随机数，按归一化后的 P(0) 选择，边界相等时选 1，确定态不选零质量分支。测量投影整个联合块后分离被测线。保留相对相位，独立任务不共享振幅。CPU 的 VQFrame 保存 PC、经典寄存器、定义掩码、等待状态、种子和抽样次数。状态值 100 至 105 为就绪、让出、等待、完成、失败、取消。步数配额跨回滚单调消耗。
+
+## 原生执行器
+
+vq_start 使用原 FP64 块策略。vq_planned 在运行前扫描所有分支，显式模式不静默切换。VQ_AUTO 对至少五线且可容纳的 Clifford 程序优先使用 tableau，再对最大支持集比全空间小至少八倍的程序尝试稀疏表示，其余走联合块。H、RX、RY 各最多翻倍，含回边时保守计入全空间。VQTask.reason 记录显式选择、Clifford、低支持集或一般程序。上限是实现约束，实际可运行规模取决于预算。
+
+| 表示 | 执行和限制 | 转换或观测 |
+| --- | --- | --- |
+| VQ_BLOCKS | FP64。相关门前按需合并，两旧块与新块共存时仍受同一池限制 | 测量后分离。合并失败不改句柄、状态或所有权 |
+| VQ_TABLEAU | 位打包的双基与稳定子，行表示 i^p X^x Z^z。独立 qt_new 最多 4096 线，qt_phase 另有 S 和 S†。拒绝一般旋转 | 约束和 Pauli 期望。qt_dense 只对至多 16 线导出，最低非零项取正，未保存不可观察的整体相位 |
+| VQ_SPARSE | 排序的基态键和 complex128 振幅。独立 qs_new 至多 62 线。成对合并后只消去精确零。工作区满时旧表仍可用 | qs_dense 和 qs_from_dense 双向，必须满足稠密态和容量限制 |
+| VQ_DENSITY | 至多 8 线，行优先 complex128，单线 Kraus 集先验证迹保持性。qd_valid 检查归一化、厄米性和正半定性 | qd_from_dense 构造外积，qd_partial 按给定线序保留子系统。混态无通用纯态逆转换 |
+| VQ_MPS | 独立接口至多 256 线，键维 1–32。单线门与相邻 CX、CZ、SWAP。QR 移动正交中心，局部复 Jacobi SVD 分解两线张量 | qm_dense 至多 16 线，qm_from_dense 至多 11 线且需容纳中间完整键。非相邻操作提前拒绝 |
+
+通过 quantum_engine_pool 给独立紧凑引擎授权，普通 quantum_pool_new 的 24 线限制不变。所有状态、工作区和副本占用同一策略下的字节和对象额度，peak_bytes 不包括小型句柄、堆管理和进程 RSS。释放池所有者后禁止新分配，已有对象仍可读和释放。任务内的紧凑表示把所有已初始化线视作一个保守联合块。部分移交会失败。禁止根据幅度大小猜测可分性，不提供任意纯态到 tableau 的自动识别。显式转换生成独立的模拟器副本，不改变原任务、逻辑线序、事件或随机流。
+
+vq_chain 的最后一个布尔参数显式启用截断。精确模式不主动丢弃非零奇异值，舍入残余也可能导致保守的 Q_LIMIT。近似模式按平方奇异值保留最大项，报告 peak_bond、truncations、last_loss、sum_loss 和 distance_bound。每次损失是丢弃权重除以操作前总权重。纯态迹距离上界累加各次损失平方根，最多 1，条件投影后保守放宽到 1。近似值不能用作精确导出或自动回退的依据。qd_phase_damping 将相干项乘以 sqrt(1-p)，完全振幅阻尼和按一次随机结果投影具有不同的混态语义。
+
+## 受控、伴随和梯度
+
+[quantum_transform](../stdlib/quantum_transform.aeth) 提供 qu_template 和 qu_region。后者只接受已验证映像中明确的半开门区间，按常量表索引绑定参数。不可将 MZ、RESET、I/O、等待、跳转或信道纳入求逆区间。qu_then 串接相同参数空间，qu_controlled 检查外层正或负控制不与任何操作线别名，qu_adjoint 逆序并翻转旋转符号。受控 RZ(2π) 在命中子空间乘以 −1，该符号不能化成整个电路的整体相位。
+
+qu_gradient_adjoint 用两份状态反向传播 Pauli 观测量，累加同槽各次出现的贡献。qu_gradient_shift 按出现位置另加旋转，大角度也保留位移。带外层控制时除 ±π/2 外还需要 ±π，覆盖生成元差谱中的半频项。两者只对显式幺正子程序定义。结果用 qu_gradient_free 释放。见 [梯度及受控相位用例](../tests/regressions/vqpu/transform.aeth)。
+
+更多细节见 [设备内核和代理](DEVICE_KERNEL.md) 与 [可选 SDK](QUANTUM_PLUGINS.md)。

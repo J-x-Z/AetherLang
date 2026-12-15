@@ -107,7 +107,7 @@ fn qc_angle(c:*QCLower, expr:*BootNode)->u32 {
         if c.ctx.failed {return 0;}
         if param.kind!=QC_ANGLE {boot_error(c.ctx,term.token,"expected f64 angle parameter");return 0;}
         if term==expr {return param.start;}
-        angle=c.angles[param.start];
+        return param.start | QA_NEGATE;
     } else if term.kind==BN_FLOAT || term.kind==BN_INT {
         angle=qc_value(c,term.token,term.name);
     } else {boot_error(c.ctx,term.token,"expected literal or parameter angle");return 0;}

@@ -26,7 +26,9 @@ fn qc_listing(image:*QImage) {
     while i<h.count {
         let w:QWord=image.code[i];
         let loc:QSource=image.locations[i];
-        printf("%05u  %-7s %u %u %u  @%u:%u\n",i,qc_label(w.op),w.a,w.b,w.c,loc.line,loc.column);
+        if w.op>=5 && w.op<=7 && (w.c&QA_NEGATE)!=0 {
+            printf("%05u  %-7s %u %u -k%u  @%u:%u\n",i,qc_label(w.op),w.a,w.b,w.c&QA_SLOT,loc.line,loc.column);
+        } else {printf("%05u  %-7s %u %u %u  @%u:%u\n",i,qc_label(w.op),w.a,w.b,w.c,loc.line,loc.column);}
         i+=1;
     }
 }

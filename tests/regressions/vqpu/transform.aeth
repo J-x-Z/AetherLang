@@ -1,0 +1,150 @@
+use result::Result;
+use quantum::*;
+use quantum_template::*;
+use quantum_transform::*;
+use qisa::*;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn fabs(x:f64)->f64;
+    fn sin(x:f64)->f64;
+    fn cos(x:f64)->f64;
+}
+fn compare(p:*QuantumPool,u:*QUnitary,x:*f64,q:u32,axis:i32,show:bool)->Result<i32,i32> {
+    let a:*QGradient=qu_gradient_adjoint(p,u,x,u.slots,q,axis)?;
+    let s:*QGradient=qu_gradient_shift(p,u,x,u.slots,q,axis)?;
+    let mut i:u32=0;
+    if fabs(a.value-s.value)>0.000000000001 {return Result::Err(60);}
+    let h:f64=0.00001;
+    while i<u.slots {
+        let saved:f64=x[i];
+        x[i]=saved+h;
+        let y:f64=qu_value(p,u,x,u.slots,q,axis)?;
+        x[i]=saved-h;
+        let z:f64=qu_value(p,u,x,u.slots,q,axis)?;
+        x[i]=saved;
+        let finite:f64=(y-z)/(h*2.0);
+        if fabs(a.values[i]-s.values[i])>0.000000000001 || fabs(a.values[i]-finite)>0.000000001 {
+            printf("axis=%d q=%u slot=%u adj=%g shift=%g central=%g\n",axis,q,i,a.values[i],s.values[i],finite);
+            return Result::Err(61);
+        }
+        if show {
+            printf("gradient %u %.14g %.14g %.14g %.9g\n",i,a.value,a.values[i],s.values[i],finite);
+        }
+        i+=1;
+    }
+    qu_gradient_free(a);qu_gradient_free(s);Result::Ok(0)
+}
+fn test_shared(p:*QuantumPool)->Result<i32,i32> {
+    let c:*Circuit=quantum_new(2)?;
+    quantum_gate(c,Q_RY,0,0,0.0);quantum_gate(c,Q_RX,1,0,0.0);
+    quantum_gate(c,Q_CX,1,0,0.0);quantum_gate(c,Q_RY,0,0,0.0);
+    let mut t:CircuitTemplate=quantum_template_new(c,2)?;
+    let ptr:*CircuitTemplate=&mut t as *CircuitTemplate;
+    if quantum_template_parameter(ptr,0,0)!=0 || quantum_template_parameter(ptr,1,1)!=0 ||
+       quantum_template_parameter(ptr,3,0)!=0 {return Result::Err(62);}
+    let u:*QUnitary=qu_template(ptr)?;
+    quantum_template_free(ptr);quantum_free(c);
+    let mut sets:[f64;6]=[0.43,-0.85,-0.32,1.22,0.0,0.1];
+    let mut j:u32=0;
+    while j<3 {
+        let x:*f64=&mut sets[2*j] as *f64;
+        let d:*QGradient=qu_gradient_adjoint(p,u,x,2,0,0)?;
+        if fabs(d.values[0]+sin(2.0*x[0]))>0.000000000001 ||
+           fabs(d.values[1])>0.000000000001 || fabs(d.value-cos(x[0])*cos(x[0]))>0.000000000001 {
+            return Result::Err(63);
+        }
+        qu_gradient_free(d);compare(p,u,x,0,0,true)?;j+=1;
+    }
+    let inverse:*QUnitary=qu_adjoint(u)?;
+    let both:*QUnitary=qu_then(u,inverse)?;
+    let mut x:[f64;2]=[0.871,1.23];
+    let args:*f64=&mut x[0] as *f64;
+    let state:*QuantumLease=quantum_pool_state(p,2)?;
+    if qu_apply(both,args,2,state.state)!=0 || q_abs2(q_sub(state.state.amplitudes[0],q_complex(1.0,0.0)))>0.000000000000000000000001 {
+        return Result::Err(64);
+    }
+    quantum_lease_free(state);
+    j=0;
+    while j<6 {
+        compare(p,u,args,j/3,(j%3) as i32,false)?;
+        compare(p,inverse,args,j/3,(j%3) as i32,false)?;
+        compare(p,both,args,j/3,(j%3) as i32,false)?;j+=1;
+    }
+    let small:*QuantumPool=quantum_pool_new(143,2,4)?;
+    let status:i32=match qu_gradient_adjoint(small,u,args,2,0,0){
+        Result::Ok(g)=>{qu_gradient_free(g);return Result::Err(65);},Result::Err(e)=>e,
+    };
+    if status!=Q_LIMIT || small.used_bytes!=0 || small.live_states!=0 {return Result::Err(66);}
+    quantum_pool_close(small);
+    qu_free(inverse);qu_free(both);qu_free(u);Result::Ok(0)
+}
+fn controls(p:*QuantumPool)->Result<i32,i32> {
+    let c:*Circuit=quantum_new(1)?;
+    quantum_gate(c,Q_RZ,0,0,0.3);
+    let image:*QImage=qisa_circuit(c)?;
+    let mut bad:u32=0;
+    image.code[2].c=QA_NEGATE|1;
+    if qisa_verify(image,&mut bad as *u32)!=QA_OPERAND {return Result::Err(81);}
+    image.code[2].c=QA_NEGATE;
+    let neg:*QUnitary=qu_region(image,2,3,&mut bad as *u32)?;
+    let negstate:*QuantumLease=quantum_pool_state(p,1)?;
+    let alpha:f64=0.9;
+    if qu_apply(neg,&alpha as *f64,1,negstate.state)!=0 ||
+       fabs(negstate.state.amplitudes[0].im-sin(0.45))>0.000000000001 ||
+       qisa_gate(image,image.code[2]).angle!= -0.3 {return Result::Err(82);}
+    qu_free(neg);quantum_lease_free(negstate);
+    image.code[2].c=0;
+    let u:*QUnitary=qu_region(image,2,3,&mut bad as *u32)?;
+    let mut i:u32=3;
+    while i<7 {
+        let rc:i32=match qu_region(image,i,i+1,&mut bad as *u32) {
+            Result::Err(e)=>e,Result::Ok(v)=>{qu_free(v);return Result::Err(68);},
+        };
+        if bad!=i || rc!=Q_UNSUPPORTED {return Result::Err(69);}
+        i+=1;
+    }
+    qisa_free(image);quantum_free(c);
+    let cu:*QUnitary=qu_controlled(u,1,1)?;
+    let ccu:*QUnitary=qu_controlled(cu,2,0)?;
+    let twice:*QUnitary=qu_adjoint(ccu)?;
+    let reject:i32=match qu_controlled(cu,0,1){
+        Result::Err(e)=>e,Result::Ok(v)=>{qu_free(v);return Result::Err(70);},
+    };
+    if reject!=Q_INVALID {return Result::Err(71);}
+    let s:*QuantumLease=quantum_pool_state(p,3)?;
+    quantum_apply(s.state,QuantumGate{kind:Q_H,target:1,control:0,angle:0.0});
+    quantum_apply(s.state,QuantumGate{kind:Q_H,target:2,control:0,angle:0.0});
+    // Rz(2pi) is -I. Only the selected component must change sign.
+    let mut theta:f64=6.283185307179586;
+    if qu_apply(ccu,&theta as *f64,1,s.state)!=0 {return Result::Err(72);}
+    i=0;
+    while i<8 {
+        let expect:f64=if (i&1)==1 {0.0} else if i==2 {-0.5} else {0.5};
+        if fabs(s.state.amplitudes[i].re-expect)>0.000000000001 {return Result::Err(73);}
+        i+=1;
+    }
+    if qu_apply(twice,&theta as *f64,1,s.state)!=0 ||
+       fabs(s.state.amplitudes[2].re-0.5)>0.000000000001 {return Result::Err(74);}
+    quantum_lease_free(s);
+    let prep:*Circuit=quantum_new(2)?;
+    quantum_gate(prep,Q_H,1,0,0.0);
+    let mut temp:CircuitTemplate=quantum_template_new(prep,1)?;
+    let h:*QUnitary=qu_template(&temp as *CircuitTemplate)?;
+    let combo:*QUnitary=qu_then(h,cu)?;
+    theta=1.13;
+    compare(p,combo,&mut theta as *f64,1,1,false)?;
+    let grad:*QGradient=qu_gradient_adjoint(p,combo,&theta as *f64,1,1,1)?;
+    if fabs(grad.values[0]+0.5*sin(0.5*theta))>0.000000000001 {return Result::Err(75);}
+    qu_gradient_free(grad);qu_free(combo);qu_free(h);quantum_template_free(&mut temp as *CircuitTemplate);
+    quantum_free(prep);qu_free(twice);qu_free(ccu);qu_free(cu);qu_free(u);
+    Result::Ok(0)
+}
+fn run()->Result<i32,i32> {
+    let p:*QuantumPool=quantum_pool_new(8192,8,16)?;
+    test_shared(p)?;controls(p)?;
+    if p.used_bytes!=0 || p.live_states!=0 {return Result::Err(80);}
+    quantum_pool_close(p);
+    printf("transform nested controls, phase, adjoint and shared parameters passed\n");
+    Result::Ok(0)
+}
+fn main()->i32 {return match run(){Result::Ok(v)=>v,Result::Err(e)=>{printf("failure %d\n",e);e},};}
