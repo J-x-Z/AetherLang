@@ -7,7 +7,7 @@ multi-package projects, runs programs and discovers tests.
 
 The 0.3.0 source tree adds [quantum parameter scans](docs/VQPU.md#03-参数扫描与可观测量),
 energy gradients, [state migration](docs/VQPU.md#在运行中换表示和设备),
-[terminal measurement sampling](docs/VQPU.md#只在末尾测量的批量实验) on GPU
+[shared GPU sampling with measurement feedback](docs/VQPU.md#两种共享策略)
 and bounded JSON input for Script and Core.
 The published 0.2.0 archives predate these changes. Build from source or use a
 verified 0.3.0 package. [Upgrade notes and measurements](docs/UPGRADE.md)
@@ -147,7 +147,11 @@ jxz qisa sample --json blocks "$work/bell.aqi" 4096 731 6 7 1 | "$work/parity"
 The scan returns one weighted energy, five term values and two derivatives per
 row. The final command estimates parity from a histogram and prints `1`.
 Use `metal` or `vulkan` in place of `cpu` and `blocks` with a matching provider
-and device kernels. An unavailable device returns an error. See the
+and device kernels. To share unaffected parts of a state across shots, run
+`jxz qisa sample --json vulkan-branch "$work/bell.aqi" 4096 731 6 7 1`
+or select `metal-branch`. This mode accepts forward-only programs with at
+most 10 qubits per connected component and up to 1,024 instructions.
+An unavailable device returns an error. See the
 [execution contract](docs/VQPU.md) for budgets and explicit library paths.
 
 ## Systems, quantum simulation and project tools
@@ -180,11 +184,15 @@ and device kernels. An unavailable device returns an error. See the
 - **Resident simulation from source.** [QISA programs](docs/VQPU.md) keep state,
   measurement and feedback on the device between submissions. C and LLVM
   host builds passed the 22-qubit [full-state checks](docs/VQPU_UPGRADE.md#跨设备验收)
-  on Apple M4, NVIDIA RTX 3060 Laptop, AMD Radeon and Adreno 750.
+  on Apple M4, NVIDIA RTX 3060 Laptop, AMD Radeon, and Qualcomm Adreno 750 and 830.
   The separate CUDA-Q 0.17 adapter ran cuStateVec FP64 and cuStabilizer on
-  NVIDIA Linux. These are classical simulations. On Apple M4, the 0.3.0
-  tools can move a paused batch between compatible Metal and Vulkan sessions.
-  [Measurements and limits](docs/VQPU_UPGRADE.md#日用包的验收与代价)
+  NVIDIA Linux. These are classical simulations. The 0.3.0
+  tools can [transfer paused FP32 batches](docs/VQPU.md#跨进程与跨物理-gpu-的检查点)
+  between compatible devices. Vulkan [device selection](docs/VQPU.md#选择-vulkan-物理设备)
+  uses capabilities and optional vendor, device and index filters. Results are
+  specific to the tested hardware and drivers.
+  [Android arm64 Core and JXZ](docs/VQPU.md#android-arm64-日用工具) ·
+  [Measurements and limits](docs/VQPU_UPGRADE.md#030-多机验收)
 - **Project tools.** JXZ checks, builds, runs and tests projects with local or
   locked registry dependencies and preserves child failures. The compiler has
   JSON diagnostics, a symbol index and a stdio language server for unsaved

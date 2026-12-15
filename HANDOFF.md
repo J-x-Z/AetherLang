@@ -6,21 +6,21 @@
 
 ## 2026-12-15 便携运行时与手机日用
 
-从 `0de5724` 继续。最近主线提交用 `git rev-parse HEAD` 查看。证据在下文 `$V3/portable-1215`。构建与测试入口见 [Android](docs/VQPU.md#android-arm64-日用工具)、[跨设备](docs/VQPU.md#跨进程与跨物理-gpu-的检查点)。
+从 `0de5724` 继续，多机日用包对应 `5e79839`。当前工作提交用 `git rev-parse HEAD` 查看。以下文 `V3` 设 `MO="$V3/portable-1215"`，`export MO` 后用 `python3 -B "$MO/readback.py"` 复核 Mac 归档、安装和两个回退点。[结果](docs/VQPU_UPGRADE.md#030-多机验收) · [构建](docs/VQPU_UPGRADE.md#构建-macos-日用工具链) · [测试](docs/VQPU_UPGRADE.md#复验安装包)
 
-- `983f67c` 支持任意 6 线矩阵与 14 线相位。上限覆盖 64 列逐列验证。记录在 `six.log`。
-- `bb98528`、`972efad` 扩充 Android 观测验收，修复 Adreno 750 多工作组测量。两套生成代码各通过 40 项正式和 9 项功能测试。核对 `gridfold-audit.log`、`war-grid-run.log`。
-- `2826eaa` 的 AQX1 双轨 22 线检查点已在 M4 ↔ Adreno 830 及 RTX 3060 ↔ Radeon 真实往返。记录在 `vx-war22.log` 和 `cachy-seed.log`。后者使用 LLVM 23.1。旧记录中待验证的跨物理设备项目已完成。
-- `198da6d` 与 `30b3e87` 新增 Android 原生 Core 包和可选 LLVM 23.1 打包。`metal-branch` 和 `vulkan-branch` 各已通过 164 项采样检查。下一步验收整包和各设备日用入口，推送并检查 CI。
+- `983f67c` 的 6 线任意酉矩阵与 14 线真值表见 `six.log`。`bb98528`、`972efad` 修复 Adreno 多工作组投影，见 `gridfold-audit.log` 和 `war-grid-run.log`。
+- `2826eaa` 的 AQX1 双轨 22 线检查点已在 M4 ↔ Adreno 830 及 RTX 3060 ↔ Radeon 真实往返。见 `vx-war22.log` 和 `cachy-seed.log`。`915fc92` 的反馈分量共享和 `5e79839` 的显卡筛选在安装包复验。
+- Mac、CachyOS 已安装，见 `mac-exact.log`、`linux-daily-test.log` 和 `cachy-login.log`。Fold6 Termux 和小米 Android shell 见 `fold-frompath.log` 与 `war-frompath.log`。小米通过 ADB 运行，工具在 `/data/local/tmp/aetherlang/bin`。
+- 下次小米可用 Termux 和 Clang 时，再用[原生安装流程](docs/VQPU.md#android-arm64-日用工具)复验本机链接。Windows 和 ARM64 Linux 需要用相同修订重跑新增路径。早期包与下面的测试数据保留作基线。
 
-## 2026-12-15 日用 0.3.0
+## 2026-12-15 日用 0.3.0 首版记录
 
 日用包对应 `0bf05ad6edd57b72820283800ed82a7a9ef527f1`，从 `7de3b7c` 继续。Mac 已切换到该包，保留 `fb4de42` 的 0.2.1 和 `2ff3a64` 过渡包。本轮增量未推送或打发行标签。[构建、测试与实测](docs/VQPU_UPGRADE.md#030-日用升级) · [执行契约](docs/VQPU.md#在运行中换表示和设备)
 
 - `V3=/Volumes/WINDOWS/work/aetherlang-upgrade-work/v030-stable-20261215`。运行 `python3 -B "$V3/receipt-030.py"` 复核 83 份记录和三组异机清单。归档、清单在 `$V3/release`，当前及旧入口记录在 `release.link`、`after.link`、`before.link`。
 - 快速开发用 `CARGO_TARGET_DIR="$V3/../vqpu-20261215/target" sh scripts/build.sh llvm`。安装包验收用 `BIN=/Volumes/WINDOWS/work/aetherlang-toolchain/bin` 和可写的 `OUT`，见[命令](docs/VQPU_UPGRADE.md#复验安装包)。
 - 已完成精确表示选择和迁移、分量卸载与整批会话搬迁、小型酉矩阵合成、带标签测量、共享末端采样、循环调度与回滚。C 与 LLVM 自举各 144 项，vQPU 478 项，M4 正式矩阵 120 项，24、26 线压力通过，28 线按预算跳过。两条设备路径各持续 600 秒。
-- 下一项是在两块物理显卡上用同一修订复验迁移，尤其是带待处理回复、快照及失败回滚的 2×22 线批次。当前跨会话实测是同一 M4 上 Metal 与 MoltenVK 双向。异机旧记录在 `$V3/{arch-arm,win-final,cachyos}/verified`，不覆盖最新增量。
+- 当时的下一项是在两块物理显卡上用同一修订复验迁移，尤其是带待处理回复、快照及失败回滚的 2×22 线批次。当前跨会话实测是同一 M4 上 Metal 与 MoltenVK 双向。异机旧记录在 `$V3/{arch-arm,win-final,cachyos}/verified`，不覆盖最新增量。
 
 ## 2026-12-15 vQPU、内核与跨设备验收（0.2.1 历史基线）
 
