@@ -120,7 +120,7 @@ def rejected_sources(qc):
         assert not dst.exists()
 
 
-suites = ["verify", "machine", "kernels", "compact", "adaptive", "migration", "products", "density", "mps", "transform", "optimizer", "snapshot", "frames", "pairs"]
+suites = ["verify", "machine", "kernels", "compact", "adaptive", "migration", "products", "density", "mps", "transform", "optimizer", "synthesis", "snapshot", "frames", "pairs"]
 # The 96 MiB projection transaction belongs to the scale suite. Keep
 # default embedded/CI checks small while allowing the full toolchain matrix.
 if args.only:

@@ -194,6 +194,18 @@ def main():
                 assert re.search(r" device=\S", out), out
             return counts
 
+        # Synthesize phase oracles as actual Aether code, lower the result
+        # through the public QISA API and exercise the same packaged CLI.
+        grover = t.out / f"grover-{backend}"
+        synthesized = t.out / f"search-{backend}.aqi"
+        t.build(root / "examples/vqpu/grover.aeth", grover, backend, link=False)
+        t.run([grover, synthesized], needle="marked=5 probability=0.94531250")
+        expected = collect("blocks", synthesized, 4096, 731, 7)
+        assert abs(expected[5] / 4096 - 121 / 128) < 0.015
+        if args.device:
+            assert collect(args.device, synthesized, 4096, 731, 7, parallel=256) == expected
+        print("Grover", backend, expected)
+
         # A packed index has one bit per selected classical wire. Empty
         # bins must not disappear or shift the indices of later outcomes.
         script = t.out / ("shot-parity-" + backend)

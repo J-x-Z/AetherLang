@@ -1,0 +1,281 @@
+// Synthesize in logical little-endian order. With chronological gates C,
+// the requested operator is exp(i * global_phase) C. Do not discard the
+// phase when using the result as part of a coherently controlled operator.
+use quantum::*;
+use quantum_transform::{quantum_optimize,qu_literal,qu_free,qu_controlled,qu_then,QUnitary};
+use result::Result;
+extern "C" {
+    fn calloc(n:u64,bytes:u64)->*void;
+    fn free(p:*void);
+    fn hypot(x:f64,y:f64)->f64;
+    fn fabs(x:f64)->f64;
+    fn atan2(y:f64,x:f64)->f64;
+    fn memcpy(dst:*void,src:*void,size:usize)->*void;
+}
+
+pub struct QSynthesis {circuit:*Circuit,global_phase:f64,raw_gates:u32,eliminations:u32}
+pub struct QSControlled {unitary:*QUnitary,global_phase:f64}
+
+// Add a high-order control without losing a phase relative to the idle
+// branch. The Rz on the new wire contributes opposite half angles. The
+// remaining common phase belongs to the entire controlled operator.
+pub fn quantum_synthesis_control(s:QSynthesis,when:u32)->Result<QSControlled,i32> {
+    if when>1 || !quantum_angle_valid(s.global_phase) {return Result::Err(Q_INVALID);}
+    let base:*QUnitary=qu_literal(s.circuit)?;
+    let masked:Result<*QUnitary,i32>=qu_controlled(base,base.n,when);
+    qu_free(base);
+    let u:*QUnitary=masked?;
+    if s.global_phase==0.0 {return Result::Ok(QSControlled{unitary:u,global_phase:0.0});}
+    let correction:*Circuit=match quantum_new(u.n) {
+        Result::Ok(x)=>x,Result::Err(e)=>{qu_free(u);return Result::Err(e);},
+    };
+    let angle:f64=if when==1 {s.global_phase} else {-s.global_phase};
+    let rc:i32=quantum_gate(correction,Q_RZ,u.n-1,0,angle);
+    if rc!=0 {quantum_free(correction);qu_free(u);return Result::Err(rc);}
+    let extra:Result<*QUnitary,i32>=qu_literal(correction);
+    quantum_free(correction);
+    let v:*QUnitary=match extra {Result::Ok(x)=>x,Result::Err(e)=>{qu_free(u);return Result::Err(e);},};
+    let combined:Result<*QUnitary,i32>=qu_then(u,v);
+    qu_free(u);qu_free(v);
+    let out:*QUnitary=combined?;
+    Result::Ok(QSControlled{unitary:out,global_phase:s.global_phase*0.5})
+}
+
+struct QPairRotation {layer:u32,wire:u32,pattern:u32,beta:f64,theta:f64,alpha:f64}
+struct QSBuilder {c:*Circuit,limit:u32}
+fn qsy_put(b:*QSBuilder,k:i32,q:u32,other:u32,angle:f64)->i32 {
+    if b.c.gates.len>=(b.limit as u64) {return Q_LIMIT;}
+    return quantum_gate(b.c,k,q,other,angle);
+}
+fn qsy_finish(b:*QSBuilder,status:i32,phase:f64,steps:u32)->Result<QSynthesis,i32> {
+    let count:u32=b.c.gates.len as u32;
+    if status!=0 {quantum_free(b.c);return Result::Err(status);}
+    let result:Result<*Circuit,i32>=quantum_optimize(b.c);
+    quantum_free(b.c);
+    let c:*Circuit=result?;
+    Result::Ok(QSynthesis{circuit:c,global_phase:phase,raw_gates:count,eliminations:steps})
+}
+fn qsy_bit(i:u32)->u32 {(1 as u32)<<i}
+fn qsy_first(word:u32)->u32 {
+    let mut q:u32=0;
+    while (word&qsy_bit(q))==0 {q+=1;}
+    return q;
+}
+fn qsy_gray(i:u32)->u32 {i^(i>>1)}
+
+// Fast Walsh-Hadamard transform of phases. The constant coefficient is
+// global. Gather each remaining parity into its low bit, rotate and undo.
+fn qsy_walsh(phases:*f64,dim:u32) {
+
+    let mut span:u32=1;
+    while span<dim {
+        let mut base:u32=0;
+        while base<dim {
+            let mut i:u32=base;
+            while i<base+span {
+                let x:f64=phases[i];let y:f64=phases[i+span];
+                phases[i]=(x+y)*0.5;phases[i+span]=(x-y)*0.5;i+=1;
+            }
+            base+=2*span;
+        }
+        span*=2;
+    }
+}
+
+fn qsy_diagonal(b:*QSBuilder,phases:*f64)->i32 {
+    let n:u32=b.c.qubits;let dim:u32=qsy_bit(n);
+    qsy_walsh(phases,dim);
+    let mut mask:u32=1;
+    while mask<dim {
+        if phases[mask]!=0.0 {
+            let target:u32=qsy_first(mask);
+            let mut i:u32=target+1;
+            while i<n {
+                if (mask&qsy_bit(i))!=0 {
+                    let rc:i32=qsy_put(b,Q_CX,target,i,0.0);if rc!=0 {return rc;}
+                }
+                i+=1;
+            }
+            let status:i32=qsy_put(b,Q_RZ,target,0,-2.0*phases[mask]);
+            if status!=0 {return status;}
+            while i>target+1 {
+                i-=1;
+                if (mask&qsy_bit(i))!=0 {
+                    let rc:i32=qsy_put(b,Q_CX,target,i,0.0);if rc!=0 {return rc;}
+                }
+            }
+        }
+        mask+=1;
+    }
+    return 0;
+}
+
+// A Boolean truth table implements |x> -> (-1)^table[x] |x>. The caller
+// supplies the oracle. The table is read once, never accessed by a kernel.
+pub fn quantum_phase_oracle(n:u32,table:*u8,length:u64,limit:u32)->Result<QSynthesis,i32> {
+    if n==0 || table==0 as *u8 {return Result::Err(Q_INVALID);}
+    if n>12 || limit>65536 {return Result::Err(Q_LIMIT);}
+    if length!=(qsy_bit(n) as u64) {return Result::Err(Q_INVALID);}
+    let c:*Circuit=quantum_new(n)?;
+    let phases:*f64=calloc(length,8) as *f64;
+    if phases==0 as *f64 {quantum_free(c);return Result::Err(Q_ALLOC);}
+    let mut i:u64=0;
+    while i<length {
+        if table[i]>1 {free(phases as *void);quantum_free(c);return Result::Err(Q_INVALID);}
+        phases[i]=(table[i] as f64)*3.141592653589793;i+=1;
+    }
+    let mut b:QSBuilder=QSBuilder{c:c,limit:limit};
+    let rc:i32=qsy_diagonal(&mut b as *QSBuilder,phases);
+    let mean:f64=phases[0];free(phases as *void);
+    qsy_finish(&mut b as *QSBuilder,rc,mean,0)
+}
+
+// A cyclic Gray walk visits all control parities once. X conjugation
+// reverses Ry and Rz. Reverse the Ry walk so its bounding CNOTs cancel
+// with the surrounding Rz walks. No parity is left on the target wire.
+fn qsy_uniform(b:*QSBuilder,wire:u32,k:i32,angles:*f64)->i32 {
+    let n:u32=qsy_bit(b.c.qubits-1);
+    qsy_walsh(angles,n);
+    let mut active:bool=false;let mut i:u32=0;
+    while i<n {if angles[i]!=0.0 {active=true;}i+=1;}
+    if !active {return 0;}
+    i=0;
+    while i<n {
+        let j:u32=if k==Q_RY {n-1-i} else {i};
+        let gray:u32=qsy_gray(j);
+        let angle:f64=angles[gray];
+        if angle!=0.0 && k!=Q_RY {
+            let rc:i32=qsy_put(b,k,wire,0,angle);if rc!=0 {return rc;}
+        }
+        if n>1 {
+            let other:u32=qsy_gray((j+1)%n);
+            let mut control:u32=qsy_first(gray^other);
+            if control>=wire {control+=1;}
+            let flip:i32=qsy_put(b,Q_CX,wire,control,0.0);if flip!=0 {return flip;}
+        }
+        if angle!=0.0 && k==Q_RY {
+            let rc:i32=qsy_put(b,k,wire,0,angle);if rc!=0 {return rc;}
+        }
+        i+=1;
+    }
+    return 0;
+}
+fn qsy_unitary(a:*Complex64,d:u32)->bool {
+    let mut i:u32=0;
+    while i<d {
+        let mut j:u32=i;
+        while j<d {
+            let mut dot:Complex64=q_complex(0.0,0.0);
+            let mut k:u32=0;
+            while k<d {
+                dot=q_add(dot,q_mul(q_conj(a[k*d+i]),a[k*d+j]));k+=1;
+            }
+            if i==j {dot.re-=1.0;}
+            // Reject NaN, infinity and non-isometries before elimination.
+            if !(q_abs2(dot)<=1e-24) {return false;}
+            j+=1;
+        }
+        i+=1;
+    }
+    return true;
+}
+fn qsy_arg(z:Complex64)->f64 {
+    if z.re==0.0 && z.im==0.0 {return 0.0;}
+    return atan2(z.im,z.re);
+}
+// QR in Gray-ordered rows and columns. Left multiply adjacent rows by
+// [[conj(a),conj(b)],[-b,a]]. Record the inverse two-level SU(2) in
+// chronological Rz, Ry, Rz order. Conjugate by X for a descending bit.
+fn qsy_factor(m:*Complex64,d:u32,steps:*QPairRotation)->u32 {
+    let mut count:u32=0;let mut col:u32=0;
+    while col+1<d {
+        let pivot:u32=qsy_gray(col);let mut row:u32=d-1;
+        while row>col {
+            let i:u32=qsy_gray(row-1);let j:u32=qsy_gray(row);
+            let x:Complex64=m[i*d+pivot];let y:Complex64=m[j*d+pivot];
+            if y.re!=0.0 || y.im!=0.0 {
+                // Scale before computing the radius. Even a pair of
+                // subnormal entries must yield a normalized rotation.
+                let scale:f64=fabs(x.re)+fabs(x.im)+fabs(y.re)+fabs(y.im);
+                let xx:Complex64=q_complex(x.re/scale,x.im/scale);
+                let yy:Complex64=q_complex(y.re/scale,y.im/scale);
+                let ax:f64=hypot(xx.re,xx.im);let ay:f64=hypot(yy.re,yy.im);
+                let unit:f64=hypot(ax,ay);let radius:f64=scale*unit;
+                let a:Complex64=q_complex(xx.re/unit,xx.im/unit);
+                let b:Complex64=q_complex(yy.re/unit,yy.im/unit);
+                let mut k:u32=col+1;
+                while k<d {
+                    let l:u32=qsy_gray(k);
+                    let upper:Complex64=m[i*d+l];let lower:Complex64=m[j*d+l];
+                    m[i*d+l]=q_add(q_mul(q_conj(a),upper),q_mul(q_conj(b),lower));
+                    m[j*d+l]=q_sub(q_mul(a,lower),q_mul(b,upper));k+=1;
+                }
+                m[i*d+pivot]=q_complex(radius,0.0);m[j*d+pivot]=q_complex(0.0,0.0);
+                let wire:u32=qsy_first(i^j);let bit:u32=qsy_bit(wire);
+                let mut first:f64=qsy_arg(x);let mut last:f64=qsy_arg(y);
+                if (i&bit)!=0 {first= -first;last=qsy_arg(q_complex(-y.re,y.im));}
+                steps[count]=QPairRotation{layer:d-1-row+2*col,wire:wire,pattern:i%bit+(i>>(wire+1))*bit,
+                    beta: -first-last,theta:2.0*atan2(ay,ax),alpha:last-first};
+                count+=1;
+            }
+            row-=1;
+        }
+        col+=1;
+    }
+    return count;
+}
+fn qsy_emit(b:*QSBuilder,steps:*QPairRotation,count:u32,phases:*f64)->i32 {
+    let rc:i32=qsy_diagonal(b,phases);if rc!=0 {return rc;}
+    // Rotate an entire wavefront per wire. Rows differing by at least
+    // two are disjoint. Overlapping adjacent pairs in a later column get
+    // a strictly greater layer, so no dependency is inverted.
+    let mut layers:u32=2*qsy_bit(b.c.qubits)-3;
+    while layers>0 {
+        layers-=1;
+        let mut wire:u32=0;
+        while wire<b.c.qubits {
+            let mut beta:[f64;16]=[0.0;16];let mut theta:[f64;16]=[0.0;16];
+            let mut alpha:[f64;16]=[0.0;16];
+            let mut used:bool=false;let mut i:u32=0;
+            while i<count {
+                let p:QPairRotation=steps[i];
+                if p.layer==layers && p.wire==wire {
+                    used=true;beta[p.pattern]=p.beta;theta[p.pattern]=p.theta;alpha[p.pattern]=p.alpha;
+                }
+                i+=1;
+            }
+            if used {
+                let z0:i32=qsy_uniform(b,wire,Q_RZ,&mut beta[0] as *f64);if z0!=0 {return z0;}
+                let y:i32=qsy_uniform(b,wire,Q_RY,&mut theta[0] as *f64);if y!=0 {return y;}
+                let z1:i32=qsy_uniform(b,wire,Q_RZ,&mut alpha[0] as *f64);if z1!=0 {return z1;}
+            }
+            wire+=1;
+        }
+    }
+    return 0;
+}
+// Row-major complex FP64 matrix. Explicitly exponential, with bounded
+// scratch (32x32 entries and up to 496 pairs) and a pre-optimization gate
+// limit. The returned circuit has a single owner and uses quantum_free.
+pub fn quantum_synthesize(n:u32,matrix:*Complex64,length:u64,limit:u32)->Result<QSynthesis,i32> {
+    if n==0 || matrix==0 as *Complex64 {return Result::Err(Q_INVALID);}
+    if n>5 || limit>65536 {return Result::Err(Q_LIMIT);}
+    let d:u32=qsy_bit(n);
+    if length!=((d*d) as u64) || !qsy_unitary(matrix,d) {return Result::Err(Q_INVALID);}
+    let c:*Circuit=quantum_new(n)?;
+    let m:*Complex64=calloc(length,16) as *Complex64;
+    let pairs:*QPairRotation=calloc((d*(d-1)/2) as u64,size_of(QPairRotation) as u64) as *QPairRotation;
+    if m==0 as *Complex64 || pairs==0 as *QPairRotation {
+        free(m as *void);free(pairs as *void);quantum_free(c);return Result::Err(Q_ALLOC);
+    }
+    memcpy(m as *void,matrix as *void,(length*16) as usize);
+    let count:u32=qsy_factor(m,d,pairs);
+    let mut phases:[f64;32]=[0.0;32];
+    let mut i:u32=0;
+    while i<d {phases[i]=qsy_arg(m[i*d+i]);i+=1;}
+    free(m as *void);
+    let mut b:QSBuilder=QSBuilder{c:c,limit:limit};
+    let rc:i32=qsy_emit(&mut b as *QSBuilder,pairs,count,&mut phases[0] as *f64);
+    free(pairs as *void);
+    qsy_finish(&mut b as *QSBuilder,rc,phases[0],count)
+}

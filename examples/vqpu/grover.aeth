@@ -1,0 +1,67 @@
+// Build two Grover iterations from Boolean phase tables. The phase of
+// each complete oracle is global here. A controlled invocation must use
+// quantum_synthesis_control instead. Optionally save an executable QISA image.
+use quantum::*;
+use quantum_synthesis::*;
+use quantum_transform::quantum_optimize;
+use qisa::*;
+use binary_io::write_path_bytes;
+use result::Result;
+extern "C" {fn printf(fmt:*u8,...)->i32;fn fabs(x:f64)->f64;}
+fn hadamards(c:*Circuit)->i32 {
+    let mut q:u32=0;
+    while q<c.qubits {
+        let rc:i32=quantum_gate(c,Q_H,q,0,0.0);if rc!=0 {return rc;}
+        q+=1;
+    }
+    return 0;
+}
+fn append_table(c:*Circuit,table:*u8)->i32 {
+    let s:QSynthesis=match quantum_phase_oracle(3,table,8,64) {
+        Result::Ok(v)=>v,Result::Err(e)=>{return e;},
+    };
+    let mut i:u64=0;let mut status:i32=0;
+    while i<s.circuit.gates.len && status==0 {
+        let g:QuantumGate=s.circuit.gates.data[i];
+        status=quantum_gate(c,g.kind,g.target,g.control,g.angle);i+=1;
+    }
+    quantum_free(s.circuit);return status;
+}
+fn search(c:*Circuit,path:*u8)->Result<i32,i32> {
+    let marked:[u8;8]=[0,0,0,0,0,1,0,0];
+    let zero:[u8;8]=[1,0,0,0,0,0,0,0];
+    let mut rc:i32=hadamards(c);let mut i:u32=0;
+    while i<2 && rc==0 {
+        rc=append_table(c,&marked[0] as *u8);
+        if rc==0 {rc=hadamards(c);}
+        if rc==0 {rc=append_table(c,&zero[0] as *u8);}
+        if rc==0 {rc=hadamards(c);}
+        i+=1;
+    }
+    if rc!=0 {return Result::Err(rc);}
+    let program:*Circuit=quantum_optimize(c)?;
+    let s:*QuantumState=match quantum_simulate(program,3) {
+        Result::Ok(v)=>v,Result::Err(e)=>{quantum_free(program);return Result::Err(e);},
+    };
+    let p:f64=q_abs2(s.amplitudes[5]);quantum_state_free(s);
+    let output:Result<*QImage,i32>=qisa_circuit(program);
+    quantum_free(program);
+    let image:*QImage=output?;
+    let mut bad:u32=0;rc=qisa_verify(image,&mut bad as *u32);
+    if !(fabs(p-121.0/128.0)<1e-12) {rc=Q_NUMERIC;}
+    if rc==0 && path!=0 as *u8 {
+        match write_path_bytes(path,image.header as *u8,image.size as u64) {
+            Result::Ok(done)=>{},Result::Err(e)=>{rc=e;},
+        };
+    }
+    if rc==0 {printf("marked=5 probability=%.8f instructions=%u\n",p,image.header.count);}
+    qisa_free(image);Result::Ok(rc)
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc>2 {return Q_INVALID;}
+    let c:*Circuit=match quantum_new(3) {Result::Ok(v)=>v,Result::Err(e)=>{return e;},};
+    let rc:i32=match search(c,if argc==2 {argv[1]} else {0 as *u8}) {
+        Result::Ok(v)=>v,Result::Err(e)=>e,
+    };
+    quantum_free(c);return rc;
+}

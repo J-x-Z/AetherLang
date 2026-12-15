@@ -1,0 +1,150 @@
+use result::Result;
+use quantum::*;
+use quantum_synthesis::*;
+use quantum_transform::{qu_apply,qu_free};
+use qisa::*;
+use vqpu::*;
+use qregister::*;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn sin(x:f64)->f64;fn cos(x:f64)->f64;fn sqrt(x:f64)->f64;
+    fn calloc(n:u64,b:u64)->*void;fn free(p:*void);
+}
+fn phase(t:f64)->Complex64 {q_complex(cos(t),sin(t))}
+fn check(s:QSynthesis,m:*Complex64,d:u32)->Result<f64,i32> {
+    let c:*Circuit=s.circuit;
+    if !quantum_validate(c) || c.gates.len>(s.raw_gates as u64) {return Result::Err(51);}
+    let f:Complex64=phase(s.global_phase);
+    let state:*QuantumState=quantum_state_new(c.qubits,5)?;
+    let mut worst:f64=0.0;let mut j:u32=0;
+    while j<d {
+        let mut i:u32=0;
+        while i<d {state.amplitudes[i]=q_complex(0.0,0.0);i+=1;}
+        state.amplitudes[j].re=1.0;
+        let mut k:u64=0;
+        while k<c.gates.len {
+            if quantum_apply(state,c.gates.data[k])!=0 {return Result::Err(52);}
+            k+=1;
+        }
+        i=0;
+        while i<d {
+            let a:Complex64=q_mul(f,state.amplitudes[i]);
+            let err:f64=sqrt(q_abs2(q_sub(a,m[i*d+j])));
+            if !(err<0.00000000001) {
+                printf("dim=%u row=%u col=%u got=%.16g,%.16g want=%.16g,%.16g error=%.16g\n",d,i,j,
+                       a.re,a.im,m[i*d+j].re,m[i*d+j].im,err);return Result::Err(53);
+            }
+            if err>worst {worst=err;}
+            i+=1;
+        }
+        j+=1;
+    }
+    quantum_state_free(state);Result::Ok(worst)
+}
+fn fourier(n:u32)->Result<i32,i32> {
+    let d:u32=qmask(n);let size:u64=(d*d) as u64;
+    let m:*Complex64=calloc(size,16) as *Complex64;
+    if m==0 as *Complex64 {return Result::Err(Q_ALLOC);}
+    let mut i:u32=0;
+    while i<d {
+        let mut j:u32=0;
+        while j<d {
+            // Analytic, complex, non-symmetric Fourier family. The row
+            // and column phases also test relative and absolute phase.
+            let theta:f64=6.283185307179586*((i*j) as f64)/(d as f64) +
+                0.031*((i*i+2*j) as f64) - 0.017*((j*j+i+7) as f64);
+            m[i*d+j]=q_scale(phase(theta),1.0/sqrt(d as f64));j+=1;
+        }
+        i+=1;
+    }
+    let first:Complex64=m[0];
+    let s:QSynthesis=quantum_synthesize(n,m,size,65536)?;
+    if m[0].re!=first.re || m[0].im!=first.im || s.eliminations==0 {return Result::Err(54);}
+    let max:f64=check(s,m,d)?;
+    if n==5 && (s.raw_gates>13500 || s.circuit.gates.len>13000) {return Result::Err(62);}
+    if n<=3 {
+        let im:*QImage=qisa_circuit(s.circuit)?;
+        let t:*VQTask=vq_start(im,96,17,32768,65536)?;
+        if vq_run(t,65536)!=VQ_YIELDED {return Result::Err(55);}
+        let got:*QuantumLease=qbank_dense(t.frame.bank,96)?;
+        i=0;
+        while i<d {
+            let a:Complex64=q_mul(phase(s.global_phase),got.state.amplitudes[i]);
+            if !(q_abs2(q_sub(a,m[i*d]))<1e-22) {return Result::Err(56);}
+            i+=1;
+        }
+        quantum_lease_free(got);vq_destroy(t);qisa_free(im);
+    }
+    printf("fourier n=%u raw=%u final=%llu columns=%u\n",n,s.raw_gates,s.circuit.gates.len,d);
+    quantum_free(s.circuit);free(m as *void);Result::Ok(0)
+}
+fn oracle()->Result<i32,i32> {
+    let mut bits:[u8;16]=[0;16];
+    let m:*Complex64=calloc(256,16) as *Complex64;if m==0 as *Complex64 {return Result::Err(Q_ALLOC);}
+    let mut i:u32=0;
+    while i<16 {
+        bits[i]=(((i&1)&(i>>3))^((i>>2)&1)) as u8;
+        m[17*i].re=if bits[i]==1 {-1.0} else {1.0};i+=1;
+    }
+    let s:QSynthesis=quantum_phase_oracle(4,&bits[0] as *u8,16,256)?;
+    let worst:f64=check(s,m,16)?;
+    let direct:QSynthesis=quantum_synthesize(4,m,256,256)?;
+    let error:f64=check(direct,m,16)?;
+    if direct.eliminations!=0 {return Result::Err(57);}
+    quantum_free(direct.circuit);quantum_free(s.circuit);
+    bits[6]=2;
+    let invalid:i32=match quantum_phase_oracle(4,&bits[0] as *u8,16,256){Result::Err(e)=>e,Result::Ok(v)=>0,};
+    free(m as *void);
+    if invalid!=Q_INVALID {return Result::Err(58);}
+    Result::Ok(0)
+}
+fn reject(n:u32,a:*Complex64,size:u64,fuel:u32)->i32 {
+    match quantum_synthesize(n,a,size,fuel){Result::Ok(v)=>{quantum_free(v.circuit);0},Result::Err(e)=>e,}
+}
+fn run()->Result<i32,i32> {
+    let mut n:u32=1;while n<=5 {fourier(n)?;n+=1;}
+    oracle()?;
+    let mut x:[Complex64;4]=[q_complex(0.0,0.0);4];
+    x[1]=q_complex(0.0,-1.0);x[2]=q_complex(0.0,1.0);
+    let a:*Complex64=&mut x[0] as *Complex64;
+    let y:QSynthesis=quantum_synthesize(1,a,4,32)?;
+    let worst:f64=check(y,a,2)?;
+    if reject(6,a,4,32)!=Q_LIMIT || reject(1,a,3,32)!=Q_INVALID ||
+       reject(1,a,4,y.raw_gates-1)!=Q_LIMIT {return Result::Err(59);}
+    quantum_free(y.circuit);
+    x[2]=x[0];
+    if reject(1,a,4,32)!=Q_INVALID {return Result::Err(60);}
+    let zero:f64=0.0;
+    x[2].im=zero/zero;
+    if reject(1,a,4,32)!=Q_INVALID {return Result::Err(61);}
+    // Uniform -I requires no gates until a control turns the global
+    // phase into a relative sign. Test both control polarities on |++>.
+    let table:[u8;2]=[1,1];
+    let sign:QSynthesis=quantum_phase_oracle(1,&table[0] as *u8,2,0)?;
+    if sign.circuit.gates.len!=0 {return Result::Err(63);}
+    let mut active:u32=0;
+    while active<2 {
+        let ctrl:QSControlled=quantum_synthesis_control(sign,active)?;
+        let st:*QuantumState=quantum_state_new(2,2)?;
+        let mut i:u32=0;
+        while i<4 {st.amplitudes[i]=q_complex(0.5,0.0);i+=1;}
+        if qu_apply(ctrl.unitary,0 as *f64,0,st)!=0 {return Result::Err(64);}
+        i=0;
+        while i<4 {
+            let want:f64=if (i>>1)==active {-0.5} else {0.5};
+            let got:Complex64=q_mul(phase(ctrl.global_phase),st.amplitudes[i]);
+            if !(q_abs2(q_sub(got,q_complex(want,0.0)))<1e-28) {return Result::Err(65);}
+            i+=1;
+        }
+        quantum_state_free(st);qu_free(ctrl.unitary);active+=1;
+    }
+    quantum_free(sign.circuit);
+    let mut tiny:[Complex64;16]=[q_complex(0.0,0.0);16];
+    tiny[0].re=1.0;tiny[5].re=1.0;tiny[10].re=1.0;tiny[15].re=1.0;
+    tiny[12].re=1e-200;tiny[8].im=2e-200;
+    let small:QSynthesis=quantum_synthesize(2,&tiny[0] as *Complex64,16,128)?;
+    let residual:f64=check(small,&tiny[0] as *Complex64,4)?;
+    quantum_free(small.circuit);
+    printf("phase table=16 controls=2 finite=ok budget=ok\n");Result::Ok(0)
+}
+fn main()->i32 {match run(){Result::Ok(x)=>x,Result::Err(e)=>e,}}
