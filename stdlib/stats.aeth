@@ -4,6 +4,51 @@ extern "C"{@pure fn sqrt(v:f64)->f64;}
 pub const STATS_NONFINITE:i32=1;
 pub const STATS_COUNT:i32=2;
 pub const STATS_CONSTANT_X:i32=3;
+// Compare a weighted histogram mean with a threshold in the same fixed
+// units. Return -1, 0 or 1. No conversion to f64 and no signed overflow.
+// With a u64 total, each side is bounded by (2^64-1)^2. Four base-2^32
+// limbs suffice even when the signed weights span their entire range.
+fn stats_product(sum:*u64,x:u64,y:u64) {
+    let mask:u64=4294967295;
+    let a:[u64;2]=[x&mask,x>>32];let b:[u64;2]=[y&mask,y>>32];
+    let mut i:u32=0;
+    while i<2 {
+        let mut j:u32=0;let mut carry:u64=0;
+        while j<2 {
+            let p:u64=a[i]*b[j]+sum[i+j]+carry;
+            sum[i+j]=p&mask;carry=p>>32;j+=1;
+        }
+        let k:u32=i+2;let part:u64=sum[k]+carry;
+        sum[k]=part&mask;
+        if i==0 {sum[3]+=part>>32;}
+        i+=1;
+    }
+}
+pub fn weighted_count_compare(counts:*u64,weights:*i64,n:u32,threshold:i64)->Result<i32,i32> {
+    if counts==0 as *u64 || weights==0 as *i64 || n==0 {return Result::Err(STATS_COUNT);}
+    let mut greater:[u64;4]=[0;4];let mut less:[u64;4]=[0;4];
+    let sign:u64=9223372036854775808;
+    let cut:u64=(threshold as u64)^sign;
+    let mut total:u64=0;let mut i:u32=0;
+    while i<n {
+        let count:u64=counts[i];
+        if count>18446744073709551615-total {return Result::Err(STATS_COUNT);}
+        total+=count;
+        let weight:u64=(weights[i] as u64)^sign;
+        if weight>cut {stats_product(&mut greater[0] as *u64,count,weight-cut);}
+        else if weight<cut {stats_product(&mut less[0] as *u64,count,cut-weight);}
+        i+=1;
+    }
+    if total==0 {return Result::Err(STATS_COUNT);}
+    i=4;
+    while i>0 {
+        i-=1;
+        if greater[i]>less[i] {return Result::Ok(1);}
+        if greater[i]<less[i] {return Result::Ok(-1);}
+    }
+    Result::Ok(0)
+}
+
 pub struct PairedMoments {
     pub n:u64, pub mean_x:f64, pub mean_y:f64, m2_x:f64, m2_y:f64, cross:f64
 }

@@ -1,0 +1,23 @@
+use stats::*;
+use result::Result;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+@repr(C) struct Case {counts:[u64;4],weights:[i64;4],cut:i64}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=2 || size_of(Case)!=72 {return 1;}
+    let mut raw:Vec<u8>=match read_path_bytes(argv[1],1048576){
+        Result::Ok(v)=>v,Result::Err(e)=>{return e;},
+    };
+    if raw.len%72!=0 {return 3;}
+    let cases:*Case=raw.data as *Case;
+    let mut i:u64=0;
+    while i<raw.len/72 {
+        let x:Case=cases[i];
+        let score:i32=match weighted_count_compare(&x.counts[0] as *u64,&x.weights[0] as *i64,4,x.cut) {
+            Result::Ok(v)=>v,Result::Err(e)=>e,
+        };
+        printf("%d\n",score);i+=1;
+    }
+    vec_free(&mut raw as *Vec<u8>);return 0;
+}

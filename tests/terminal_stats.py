@@ -6,6 +6,8 @@ import hashlib
 import json
 import math
 import os
+import random
+import struct
 from fractions import Fraction
 from pathlib import Path
 import subprocess
@@ -89,11 +91,40 @@ def verify(exe):
     run([exe],2)
 
 
+# Exact fixed-unit histograms, including a one-unit margin beyond f64.
+limit = (1 << 64) - 1
+hi, lo = limit >> 1, -(1 << 63)
+cases = [
+    ([hi, hi, 1, 0], [hi, -hi, 1, 0], 0),
+    ([hi, hi, 1, 0], [hi, -hi, -1, 0], 0),
+    ([hi, hi, 1, 0], [hi, -hi, 0, 0], 0),
+    ([limit, 0, 0, 0], [hi, lo, 0, 0], lo),
+    ([limit, 0, 0, 0], [lo, 0, 0, 0], hi),
+    ([limit, 1, 0, 0], [0]*4, 0),
+    ([0]*4, [1]*4, 3),
+]
+rng = random.Random(731)
+for _ in range(512):
+    edges = [0, *sorted(rng.getrandbits(64) for _ in range(3)), limit]
+    counts = [b-a for a,b in zip(edges, edges[1:])]
+    weights = [rng.randint(lo, hi) for _ in counts]
+    cut = sum(a*b for a,b in zip(counts, weights)) // limit
+    cases.extend((counts, weights, q) for q in (cut,cut+1,rng.randint(lo,hi)) if lo<=q<=hi)
+samples = work/'counts.bin'
+samples.write_bytes(b''.join(struct.pack('<4Q5q', *a, *b, d) for a,b,d in cases))
+oracle = []
+for a,b,d in cases:
+    score = sum(x*(y-d) for x,y in zip(a,b))
+    oracle.append((score>0)-(score<0) if 0<sum(a)<=limit else 2)
 for backend in args.backends:
     for opt in (0,2):
         exe=work/f'regress-{backend}-{opt}'
         run([c,'build',source,'--sysroot',root,'--backend',backend,f'-O{opt}','-o',exe])
         verify(exe)
+        sign=work/f'counts-{backend}-{opt}'
+        run([c,'build',root/'tests/regressions/weighted_counts.aeth','--sysroot',root,
+             '--backend',backend,f'-O{opt}','-o',sign])
+        assert list(map(int,run([sign,samples]).split())) == oracle
 generated=work/'regress-san.c'
 run([c,'build',source,'--sysroot',root,'--emit-c','-o',generated])
 exe=work/'regress-san'
