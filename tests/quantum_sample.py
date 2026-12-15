@@ -78,6 +78,18 @@ def main():
         for variable in ("AETHER_QISAC", "AETHER_VQSAMPLE", "AETHER_VQRUN"):
             t.env.pop(variable, None)
 
+        if args.bin_dir:
+            for variable in ("AETHER_DEVICE_BUILD", "AETHER_DEVICEC"):
+                t.env.pop(variable, None)
+            cli = [tools / "jxz", "device", sample, "--target", "cpu", "-o", t.out / "packaged.dylib"]
+            t.run(cli, extra_env=env)
+            cpu_reduction(t.out / "packaged.dylib")
+            t.run([tools / "aqprobe", tools / "aq-broker", t.out / "absent.so"], 1, "status=40", env)
+            t.run(
+                [tools / "aether-qplugins", "--env", t.out / "empty", "query", "stim"], 1, '"status": 40', env
+            )
+            assert not (tools / "runtime/quantum/__pycache__").exists()
+
         def jxz(*argv, status=0, needle=None):
             return t.run([tools / "jxz", "qisa", *argv], status, needle, env)
 
@@ -92,6 +104,10 @@ def main():
         teleport = build("teleport", 0.73, -0.52)
         router = build("router")
         jxz("run", feedback, 31, needle="live=0")
+        if args.bin_dir:
+            checkpoint = t.out / "reloaded.aqs"
+            t.run([tools / "qresume", "save", teleport, checkpoint, 2], needle="live=0")
+            t.run([tools / "qresume", "resume", teleport, checkpoint], needle="epoch=2")
 
         def collect(mode, image, shots, seed, mask, *messages, parallel=1023, error=None):
             extra = [t.provider, vq, reduce, parallel] if mode in ("metal", "vulkan") else []

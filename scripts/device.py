@@ -68,9 +68,8 @@ def main():
     output.parent.mkdir(parents=True, exist_ok=True)
     cache = (a.cache or output.parent / ".aether-device").resolve()
     cache.mkdir(parents=True, exist_ok=True)
-    api = ROOT / "runtime/compute"
-    if not (api / "device_cpu.h").exists():
-        api = Path(__file__).resolve().parent
+    here = Path(__file__).resolve().parent
+    api = here if (here / "device_cpu.h").is_file() else ROOT / "runtime/compute"
     flags = []
     linker = None
     if a.target == "vulkan":

@@ -48,7 +48,7 @@ def digest(path):
 
 def source_commit():
     changes = output('git', 'status', '--porcelain', '--', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml',
-                     'src', 'stdlib', 'runtime', 'jxz', 'tests', 'scripts', 'install.sh', 'src_aether', 'tools/mcp')
+                     'src', 'stdlib', 'runtime', 'jxz', 'tests', 'scripts', 'install.sh', 'src_aether', 'tools/mcp', 'tools/quantum')
     if changes:
         sys.exit('Commit release inputs before packaging:\n' + changes)
     return output('git', 'rev-parse', 'HEAD')
@@ -78,6 +78,17 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
         dest = stage / path
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(root/path, dest)
+    # Optional local workers are source and lock files only. Never discover,
+    # import or install a vendor SDK when building a default package.
+    plugins = output('git', 'ls-files', '--', 'runtime/quantum', 'runtime/device').splitlines()
+    for name in plugins:
+        path = Path(name)
+        if path.suffix in {'.py', '.aeth', '.lock', '.json'}:
+            dest = stage / path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(root/path, dest)
+    shutil.copy2(root/'scripts/qplugins.py', stage/'aether-qplugins')
+    (stage/'aether-qplugins').chmod(0o755)
     checks, generated = {}, []
     relocated_deps = None
     for backend in ('c', 'llvm'):
@@ -123,6 +134,9 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
         command('sh', 'jxz/build.sh', jxz_native,
                 env={**env, 'AETHC': str(native), 'AETHER_BACKEND': backend})
         command(jxz_native, '--version')
+    for tool in ('qisa', 'device', 'qhost'):
+        command('sh', f'scripts/build_{tool}.sh', stage,
+                env={**env, 'AETHC': str(native), 'AETHER_BACKEND': 'llvm'})
     if source_commit() != commit:
         sys.exit('source identity changed during the regular compiler build')
     (work/'regular-bootstrap.json').write_text(json.dumps(regular, indent=2)+'\n')

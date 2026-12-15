@@ -20,7 +20,9 @@ args.work_dir.mkdir(parents=True, exist_ok=True)
 work = Path(tempfile.mkdtemp(dir=args.work_dir.resolve()))
 prefix = work / 'prefix Ω'
 records = []
-optional_tools = ('aethc-c', 'aethc-core', 'aethc-native', 'jxz-c', 'jxz-native', 'jxz-native-c')
+optional_tools = ('aethc-c', 'aethc-core', 'aethc-native', 'jxz-c', 'jxz-native', 'jxz-native-c',
+                  'devicec', 'aether-device', 'qisac', 'vqrun', 'vqsample', 'qresume',
+                  'aq-broker', 'aqprobe', 'aether-qplugins')
 
 def package(version, tools=None):
     base = work / version

@@ -8,7 +8,9 @@ import shlex
 import subprocess
 import sys
 
-Q = Path(__file__).resolve().parents[1] / "runtime" / "quantum"
+HERE = Path(__file__).resolve()
+Q = (HERE.parent if HERE.name == "aether-qplugins" else HERE.parents[1]) / "runtime" / "quantum"
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(Q))
 from client import NAMES, installed, manifest
 from portable import Failure, MAX_INPUT, strict_json, require, read_frame
@@ -55,6 +57,8 @@ def main():
             sub.add_argument("--existing", action="store_true")
             sub.add_argument("--python", default="3.13")
     args = p.parse_args()
+    if args.action != "run" and any(name not in NAMES for name in args.names):
+        p.error(f"known workers: {', '.join(NAMES)}")
     env = args.env.resolve()
     if args.action == "run":
         with args.request.open("rb") as f:
