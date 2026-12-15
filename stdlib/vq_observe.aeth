@@ -1,0 +1,154 @@
+// A reusable reduction pipeline on the same queue as the resident QISA
+// state. It borrows the session. Close it before closing the session.
+// The auxiliary ADK reads the live bank but never mutates the controller.
+use quantum::*;
+use quantum_pauli::*;
+use qregister::VQ_STALE;
+use device::*;
+use compute::*;
+use result::Result;
+use vq_device::{VQD,vqd_evolve_live,vqd_free};
+extern "C" {
+    fn calloc(count:u64,size:u64)->*void;
+    fn free(data:*void);
+}
+pub struct VQDObserver {
+    session:*DeviceSession,kernel:DeviceKernel,slots:[DeviceKey;3],bound:u32,
+    qubits:u32,shift:u32,batch:u32
+}
+
+// The same key must never free storage belonging to a new session epoch.
+// An in-flight command still owns its buffers. The caller can wait and retry.
+pub fn vqd_observer_free(p:*VQDObserver)->i32 {
+    if p==0 as *VQDObserver {return 0;}
+    let s:*DeviceSession=p.session;
+    if s.command!=0 as *void {return COMPUTE_BUSY;}
+    if s.epoch==p.kernel.epoch {
+        while p.bound>0 {p.bound-=1;device_free(s,p.slots[p.bound]);}
+        device_unload_kernel(s,p.kernel);
+    }
+    free(p as *void);
+    return 0;
+}
+
+// Use power-of-two stripes so the checked kernel needs no per-index
+// division. At most 4096 inputs per lane and 65535 groups per dispatch.
+// Split long lists and bound live reads to 2 GiB per dispatch (or one
+// term when the state alone needs more). No temporary state-vector copy.
+pub fn vqd_observer_new(s:*DeviceSession,qubits:u32,count:u32,image:*u8,length:u64)->Result<*VQDObserver,i32> {
+    if s==0 as *DeviceSession || s.header.layout!=140307 || qubits==0 || count==0 {return Result::Err(Q_INVALID);}
+    if qubits>30 || count>65536 {return Result::Err(Q_LIMIT);}
+    let check:i32=device_validate(image,length,s.queue.backend);
+    if check!=0 {return Result::Err(check);}
+    let header:*DeviceHeader=image as *DeviceHeader;
+    if header.layout!=270643 {return Result::Err(DEV_IMAGE);}
+    let mut shift:u32=0;
+    if qubits>8 {shift=qubits-8;}
+    if shift>10 {shift=10;}
+    if qubits>shift+18 {shift=qubits-18;}
+    let stripes:u32=1<<shift;
+    let mut batch:u32=if count>64 {64} else {count};
+    if batch>65535/stripes {batch=65535/stripes;}
+    let traffic:u32=if qubits>=27 {1} else {1<<(27-qubits)};
+    if batch>traffic {batch=traffic;}
+    let groups:u32=batch*stripes;
+    let sizes:[u32;3]=[5+3*batch,1+batch+groups,groups];
+    let kinds:[u32;3]=[DEV_U32,DEV_F32,DEV_U32];
+    let needed:u64=4*((sizes[0]+sizes[1]+sizes[2]) as u64);
+    if s.queue.used>s.queue.limit || needed>s.queue.limit-s.queue.used {return Result::Err(COMPUTE_BUDGET);}
+    let k:DeviceKernel=device_load_kernel(s,image,length)?;
+    let p:*VQDObserver=calloc(1,size_of(VQDObserver) as u64) as *VQDObserver;
+    if p==0 as *VQDObserver {device_unload_kernel(s,k);return Result::Err(Q_ALLOC);}
+    p.session=s;p.kernel=k;p.qubits=qubits;p.shift=shift;p.batch=batch;
+    while p.bound<3 {
+        let i:u32=p.bound;
+        p.slots[i]=match device_alloc(s,kinds[i],sizes[i]) {
+            Result::Ok(key)=>key,
+            Result::Err(e)=>{vqd_observer_free(p);return Result::Err(e);},
+        };
+        p.bound+=1;
+    }
+    Result::Ok(p)
+}
+
+fn vqo_tile(p:*VQDObserver,v:*VQD,g:u32,terms:*PauliTerm,n:u32,lanes:*f32)->i32 {
+    let s:*DeviceSession=p.session;
+    let banks:u32=if v.snapshots {2} else {1};
+    let mut plan:[u32;197]=[0;197];
+    plan[0]=v.size;plan[1]=2*(g*v.size*banks);plan[2]=g*640;plan[3]=p.shift;plan[4]=n;
+    let mut i:u32=0;
+    while i<n {
+        let t:PauliTerm=terms[i];
+        plan[5+3*i]=t.x as u32;plan[6+3*i]=t.z as u32;plan[7+3*i]=pauli_y_count(t);
+        i+=1;
+    }
+    let upload:i32=device_upload(s,p.slots[0],0,5+3*n,(&plan[0] as *u32) as *void);
+    if upload!=0 {return upload;}
+    let keys:[DeviceKey;5]=[p.slots[0],v.keys[2],v.keys[3],p.slots[1],p.slots[2]];
+    let rounds:u32=if p.shift==0 {1} else {2};
+    let submit:i32=device_submit_kernel(s,p.kernel,&keys[0] as *DeviceKey,5,n<<p.shift,rounds);
+    if submit!=0 {return submit;}
+    let rc:i32=device_wait(s);
+    if rc!=0 {return rc;}
+    let read:i32=device_read(s,p.slots[1],0,n+1,lanes as *void);
+    if read!=0 {return read;}
+    v.diagnostics_read+=4*((n+1) as u64);
+    if lanes[0]!=1.0 {return VQ_STALE;}
+    return 0;
+}
+
+// The list is validated in full before submission. The live frame must be
+// suspended or waiting with every wire initialized. There is no fallback.
+// Only a status word and one f32 per product are downloaded per tile.
+// Weights and the final compensated contraction stay in host f64.
+pub fn vqd_observe_terms(p:*VQDObserver,v:*VQD,g:u32,terms:*PauliTerm,count:u32,
+                         values:*f64,capacity:u32)->Result<f64,i32> {
+    if p==0 as *VQDObserver || v==0 as *VQD || p.session!=v.session || v.qubits!=p.qubits ||
+       g>=v.groups || !v.started || p.batch==0 || p.batch>64 || p.shift>12 ||
+       (values==0 as *f64 && capacity!=0) || (values!=0 as *f64 && capacity<count) {
+        return Result::Err(Q_INVALID);
+    }
+    let valid:i32=pauli_validate(v.qubits,terms,count);
+    if valid!=0 {return Result::Err(valid);}
+    let mut energy:PauliSum=PauliSum{sum:0.0,correction:0.0};
+    let mut raw:[f32;65]=[0.0;65];
+    let mut start:u32=0;
+    while start<count {
+        let n:u32=if count-start>p.batch {p.batch} else {count-start};
+        let rc:i32=vqo_tile(p,v,g,terms+(start as u64),n,&mut raw[0] as *f32);
+        if rc!=0 {return Result::Err(rc);}
+        let mut i:u32=0;
+        while i<n {
+            let value:f64=raw[1+i] as f64;
+            if !quantum_angle_valid(value) {return Result::Err(Q_NUMERIC);}
+            if values!=0 as *f64 {values[start+i]=value;}
+            pauli_add(&mut energy as *PauliSum,terms[start+i].weight*value);
+            i+=1;
+        }
+        start+=n;
+    }
+    pauli_total(energy)
+}
+
+fn vqo_shift(p:*VQDObserver,owner:u64,c:*Circuit,index:u64,delta:f64,
+             terms:*PauliTerm,count:u32)->Result<f64,i32> {
+    let shifted:*Circuit=quantum_shifted(c,index,delta)?;
+    let created:Result<*VQD,i32>=vqd_evolve_live(p.session,owner,shifted);
+    quantum_free(shifted);
+    let v:*VQD=created?;
+    let answer:Result<f64,i32>=vqd_observe_terms(p,v,0,terms,count,0 as *f64,0);
+    vqd_free(v);return answer;
+}
+pub fn vqd_gradient_hamiltonian(p:*VQDObserver,owner:u64,c:*Circuit,index:u64,
+                                terms:*PauliTerm,count:u32)->Result<f64,i32> {
+    if p==0 as *VQDObserver || owner==0 || !quantum_validate(c) || p.qubits!=c.qubits {
+        return Result::Err(Q_INVALID);
+    }
+    let valid:i32=pauli_validate(c.qubits,terms,count);
+    if valid!=0 {return Result::Err(valid);}
+    let plus:f64=vqo_shift(p,owner,c,index,1.5707963267948966192,terms,count)?;
+    let minus:f64=vqo_shift(p,owner,c,index,-1.5707963267948966192,terms,count)?;
+    let value:f64=0.5*plus-0.5*minus;
+    if !quantum_angle_valid(value) {return Result::Err(Q_NUMERIC);}
+    Result::Ok(value)
+}

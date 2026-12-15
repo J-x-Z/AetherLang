@@ -1,0 +1,186 @@
+use quantum::*;
+use quantum_pauli::*;
+use qisa::*;
+use qregister::VQ_STALE;
+use vq_device::*;
+use vq_observe::*;
+use compute::*;
+use device::*;
+use result::Result;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn cos(x:f64)->f64;
+    fn sin(x:f64)->f64;
+    fn fabs(x:f64)->f64;
+}
+fn check(s:*DeviceSession,adk:*Vec<u8>,q:u32,n:u32)->Result<i32,i32> {
+    let initial:u64=s.queue.used;
+    let plan:*VQDObserver=vqd_observer_new(s,q,n,adk.data,adk.len)?;
+    let reserved:u64=s.queue.used;
+    let c:*Circuit=quantum_new(q)?;
+    let theta:f64=1.13;let phi:f64=0.81;
+    quantum_gate(c,Q_RY,0,0,theta);quantum_gate(c,Q_CX,q-1,0,0.0);quantum_gate(c,Q_RZ,q-1,0,phi);
+    let mut i:u32=1;
+    while i<q-1 {
+        quantum_gate(c,Q_RY,i,0,1.11+(i as f64)*0.03);
+        quantum_gate(c,Q_RZ,i,0,0.2-(i as f64)*0.05);i+=1;
+    }
+    let top:u64=(1 as u64)<<((q-1) as u64);
+    let pair:u64=top|1;
+    let mut terms:[PauliTerm;129]=[PauliTerm{x:0,z:0,weight:0.0};129];
+    let w:*PauliTerm=&mut terms[0] as *PauliTerm;
+    w[0]=PauliTerm{x:0,z:0,weight:0.125};
+    w[1]=PauliTerm{x:pair,z:0,weight:0.75};
+    w[2]=PauliTerm{x:pair,z:pair,weight:-0.25};
+    w[3]=PauliTerm{x:pair,z:top,weight:-1.5};
+    w[4]=PauliTerm{x:0,z:1,weight:2.0};
+    w[5]=PauliTerm{x:0,z:pair,weight:-0.2};
+    i=6;
+    while i<n {
+        let x:u64=((i as u64)*437469+1375)&(top*2-1);
+        let z:u64=((i as u64)*778249+621)&(top*2-1);
+        w[i]=PauliTerm{x:x,z:z,weight:0.005};
+        i+=1;
+    }
+    let mut cpu:[f64;129]=[0.0;129];
+    let state:*QuantumState=quantum_simulate(c,22)?;
+    let expected:f64=quantum_observe(state,w,n,&mut cpu[0] as *f64,n)?;
+    quantum_state_free(state);
+    if !(fabs(cpu[1]-sin(theta)*cos(phi))<1.0e-12 && fabs(cpu[2]+cpu[1])<1.0e-12 &&
+         fabs(cpu[3]-sin(theta)*sin(phi))<1.0e-12 && fabs(cpu[4]-cos(theta))<1.0e-12) {
+        return Result::Err(50);
+    }
+    let v:*VQD=vqd_evolve_live(s,731,c)?;
+    let used:u64=s.queue.used;
+    let before:u64=s.downloaded;
+    let commands:u64=s.queue.submitted;
+    let passes:u64=s.passes;
+    let mut device:[f64;129]=[77.0;129];
+    let values:*f64=&mut device[0] as *f64;
+    w[n-1].z=top*2;
+    let bad:i32=match vqd_observe_terms(plan,v,0,w,n,values,n) {
+        Result::Err(e)=>e,Result::Ok(_)=>0,
+    };
+    if bad!=Q_INVALID || device[0]!=77.0 || s.queue.submitted!=commands {return Result::Err(51);}
+    w[n-1].z=((((n-1) as u64)*778249+621)&(top*2-1));
+    let got:f64=vqd_observe_terms(plan,v,0,w,n,values,n)?;
+    let tiles:u64=((n+plan.batch-1)/plan.batch) as u64;
+    let rounds:u64=if plan.shift==0 {1} else {2};
+    if s.downloaded-before!=((n as u64)+tiles)*4 || s.queue.submitted-commands!=tiles ||
+       s.passes-passes!=rounds*tiles || s.queue.used!=used {return Result::Err(52);}
+    let mut worst:f64=0.0;
+    i=0;
+    while i<n {
+        let e:f64=fabs(device[i]-cpu[i]);
+        if e>worst {worst=e;}
+        if !(e<0.000002) {printf("lane=%u fp64=%.13g got=%.13g\n",i,cpu[i],device[i]);return Result::Err(53);}
+        i+=1;
+    }
+    if !(fabs(expected-got)<0.000005) {return Result::Err(54);}
+    printf("observe q=%u terms=%u submits=%llu passes=%llu read=%llu scratch=%llu max_abs=%.12g energy_err=%.12g\n",
+        q,n,tiles,s.passes-passes,s.downloaded-before,reserved-initial,worst,fabs(expected-got));
+    let again:f64=vqd_observe_terms(plan,v,0,w,n,0 as *f64,0)?;
+    if again!=got || s.queue.used!=used {return Result::Err(55);}
+    vqd_free(v);
+    if s.queue.used!=reserved {return Result::Err(56);}
+    if q<=17 {
+        let budget:u64=s.queue.limit;
+        if q==17 {s.queue.limit=reserved+2000000;}
+        let dz:f64=vqd_gradient(s,930,c,0,q-1,0)?;
+        if !(fabs(dz+sin(theta))<0.000005) || s.queue.used!=reserved {return Result::Err(59);}
+        let slope:f64=vqd_gradient_hamiltonian(plan,932,c,0,w,6)?;
+        s.queue.limit=budget;
+        let exact:f64=cos(theta)*(cos(phi)-1.5*sin(phi))-2.0*sin(theta);
+        if !(fabs(slope-exact)<0.000005) || s.queue.used!=reserved || c.gates.data[0].angle!=theta {
+            return Result::Err(57);
+        }
+    }
+    if vqd_observer_free(plan)!=0 || s.queue.used!=initial {return Result::Err(58);}
+    quantum_free(c);Result::Ok(0)
+}
+
+fn banks(s:*DeviceSession,adk:*Vec<u8>)->Result<i32,i32> {
+    let initial:u64=s.queue.used;
+    let c:*Circuit=quantum_new(3)?;
+    let im:*QImage=qisa_circuit(c)?;
+    let seeds:[u32;2]=[3,7];
+    let v:*VQD=vqd_open(s,97,im,&seeds[0] as *u32,2,256,8192)?;
+    let plan:*VQDObserver=vqd_observer_new(s,3,1,adk.data,adk.len)?;
+    let term:PauliTerm=pauli_label("ZII",3,1.0)?;
+    let z:*PauliTerm=&term as *PauliTerm;
+    let pending:i32=match vqd_observe_terms(plan,v,0,z,1,0 as *f64,0) {
+        Result::Err(e)=>e,Result::Ok(_)=>0,
+    };
+    if pending!=Q_INVALID {return Result::Err(68);}
+    if vqd_run(v,1)!=0 || vqd_checkpoint(v,1)!=0 {return Result::Err(60);}
+    quantum_gate(c,Q_X,2,0,0.0);
+    if vqd_append(v,1,c)!=0 {return Result::Err(61);}
+    let a:f64=vqd_observe_terms(plan,v,0,z,1,0 as *f64,0)?;
+    let b:f64=vqd_observe_terms(plan,v,1,z,1,0 as *f64,0)?;
+    if a!=1.0 || b!= -1.0 || vqd_restore(v,1)!=0 {return Result::Err(62);}
+    let r:f64=vqd_observe_terms(plan,v,1,z,1,0 as *f64,0)?;
+    if r!=1.0 || vqd_cancel(v,0,97)!=0 {return Result::Err(63);}
+    let stale:i32=match vqd_observe_terms(plan,v,0,z,1,0 as *f64,0) {
+        Result::Err(e)=>e,Result::Ok(_)=>0,
+    };
+    if stale!=VQ_STALE || s.lost {return Result::Err(64);}
+    let unaffected:f64=vqd_observe_terms(plan,v,1,z,1,0 as *f64,0)?;
+    if unaffected!=1.0 || vqd_run(v,1)!=0 {return Result::Err(65);}
+    let closed:i32=match vqd_observe_terms(plan,v,1,z,1,0 as *f64,0) {
+        Result::Err(e)=>e,Result::Ok(_)=>0,
+    };
+    if closed!=VQ_STALE {return Result::Err(69);}
+    let reserved:u64=s.queue.used;
+    let temp:*VQD=vqd_open_live(s,98,im,&seeds[0] as *u32,1,256,8192)?;
+    if device_submit(s,&temp.keys[0] as *DeviceKey,5,1,1)!=0 ||
+       vqd_observer_free(plan)!=COMPUTE_BUSY {return Result::Err(71);}
+    vqd_free(temp);
+    if s.command!=0 as *void || s.queue.used!=reserved || s.lost {return Result::Err(72);}
+    if device_reset(s)!=0 {return Result::Err(73);}
+    let old:i32=match vqd_observe_terms(plan,v,1,z,1,0 as *f64,0) {
+        Result::Err(e)=>e,Result::Ok(_)=>0,
+    };
+    if old!=DEV_STALE || vqd_observer_free(plan)!=0 {return Result::Err(66);}
+    vqd_free(v);qisa_free(im);quantum_free(c);
+    if s.queue.used!=initial {return Result::Err(67);}
+    Result::Ok(0)
+}
+fn tests(s:*DeviceSession,adk:*Vec<u8>,wide:bool)->Result<i32,i32> {
+    let initial:u64=s.queue.used;
+    let limit:u64=s.queue.limit;
+    s.queue.limit=initial+31;
+    let small:i32=match vqd_observer_new(s,2,1,adk.data,adk.len) {
+        Result::Err(e)=>e,Result::Ok(_)=>0,
+    };
+    s.queue.limit=limit;
+    if small!=COMPUTE_BUDGET || s.queue.used!=initial {return Result::Err(70);}
+    check(s,adk,2,8)?;
+    check(s,adk,4,129)?;
+    check(s,adk,9,65)?;
+    check(s,adk,16,11)?;
+    check(s,adk,17,13)?;
+    if wide {check(s,adk,22,8)?;}
+    banks(s,adk)?;
+    printf("Pauli snapshot restored, cancelled and stale handles rejected, retained=%llu\n",s.queue.used-initial);
+    Result::Ok(0)
+}
+fn run(argv:**u8,wide:bool)->Result<i32,i32> {
+    let mut image:Vec<u8>=read_path_bytes(argv[2],16777296)?;
+    let backend:i32=if strcmp(argv[3],"metal")==0 {COMPUTE_METAL} else {COMPUTE_VULKAN};
+    let session:Result<*DeviceSession,i32>=device_open(719,backend,argv[1],67108864,image.data,image.len);
+    vec_free(&mut image as *Vec<u8>);
+    let s:*DeviceSession=session?;
+    let mut obs:Vec<u8>=match read_path_bytes(argv[4],16777296) {
+        Result::Ok(data)=>data,Result::Err(e)=>{device_close(s);return Result::Err(e);},
+    };
+    let result:Result<i32,i32>=tests(s,&mut obs as *Vec<u8>,wide);
+    vec_free(&mut obs as *Vec<u8>);
+    device_close(s);return result;
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=5 && argc!=6 {return 2;}
+    return match run(argv,argc==6){Result::Ok(v)=>v,Result::Err(e)=>{printf("failure %d\n",e);e},};
+}

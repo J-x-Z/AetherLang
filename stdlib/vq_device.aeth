@@ -125,6 +125,11 @@ fn vqd_timetable(v:*VQD,im:*QImage,slice:u32) {
 
 pub fn vqd_free(v:*VQD) {
     if v==0 as *VQD {return;}
+    // The serialized session can have a pending command borrowing these
+    // bindings. Dropping busy keys would strand the buffers until reset.
+    if v.bound>0 && v.keys[0].epoch==v.session.epoch && v.session.command!=0 as *void {
+        device_wait(v.session);
+    }
     while v.bound>0 {
         v.bound-=1;device_free(v.session,v.keys[v.bound]);
     }
@@ -232,6 +237,7 @@ fn vqd_create(session:*DeviceSession,owner:u64,im:*QImage,seeds:*u32,groups:u32,
     let check:i32=qisa_verify(im,&mut pc as *u32);
     if check!=0 {return Result::Err(check);}
     let q:u32=im.header.qubits;
+    if session.queue.used>session.queue.limit {return Result::Err(COMPUTE_BUDGET);}
     let spare:u64=session.queue.limit-session.queue.used;
     if (extra as u64)*4>spare {return Result::Err(COMPUTE_BUDGET);}
     let layout:VQDLayout=vqd_layout(q,groups,im.header.count,snapshots,spare-4*(extra as u64))?;
@@ -481,7 +487,14 @@ pub fn vqd_expect(v:*VQD,g:u32,qubit:u32,axis:i32)->Result<f64,i32> {
 }
 fn vqd_shift(s:*DeviceSession,owner:u64,c:*Circuit,index:u64,shift:f64,qubit:u32,axis:i32)->Result<f64,i32> {
     let shifted:*Circuit=quantum_shifted(c,index,shift)?;
-    let result:Result<*VQD,i32>=vqd_evolve(s,owner,shifted);
+    // Both shifts are independent. Reserving a second bank can reject a
+    // gradient even when the full live experiment fits. The original
+    // controller predates single-bank images and fails the empty probe.
+    let mut result:Result<*VQD,i32>=vqd_evolve_live(s,owner,shifted);
+    let legacy:bool=match result {
+        Result::Err(e)=>e==DEV_IMAGE && c.qubits<=16,Result::Ok(_)=>false,
+    };
+    if legacy {result=vqd_evolve(s,owner,shifted);}
     quantum_free(shifted);
     let v:*VQD=result?;
     let observable:Result<f64,i32>=vqd_expect(v,0,qubit,axis);
