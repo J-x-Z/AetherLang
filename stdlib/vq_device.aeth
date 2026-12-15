@@ -37,11 +37,11 @@ fn vqd_matrix(data:*f32,g:QuantumGate) {
     let mut k:u32=0;
     while k<4 {data[2*k]=m[k].re as f32;data[2*k+1]=m[k].im as f32;k+=1;}
 }
-fn vqd_init(v:*VQD,im:*QImage,seeds:*u32,slice:u32,fuel:u32)->i32 {
+fn vqd_init(v:*VQD,im:*QImage,seeds:*u32,slice:u32,fuel:u32,extra:u32)->i32 {
     let s:*DeviceSession=v.session;
     // One charged bank for live amplitudes and one for an optional
     // simulator checkpoint. Reserve up to 256 additional gates at a YIELD.
-    let lens:[u32;5]=[16+4*(v.count+256),8*(v.count+256),640*v.groups,4*v.size*v.groups,32*v.groups];
+    let lens:[u32;5]=[16+4*(v.count+256),8*(v.count+256),640*v.groups+extra,4*v.size*v.groups,32*v.groups];
     let kinds:[u32;5]=[DEV_U32,DEV_F32,DEV_U32,DEV_F32,DEV_F32];
     while v.bound<5 {
         let k:u32=v.bound;
@@ -80,6 +80,10 @@ fn vqd_init(v:*VQD,im:*QImage,seeds:*u32,slice:u32,fuel:u32)->i32 {
 // Image, seeds and source map can be released immediately after this call.
 pub fn vqd_open(session:*DeviceSession,owner:u64,im:*QImage,seeds:*u32,groups:u32,
                 slice:u32,fuel:u32)->Result<*VQD,i32> {
+    return vqd_create(session,owner,im,seeds,groups,slice,fuel,0);
+}
+fn vqd_create(session:*DeviceSession,owner:u64,im:*QImage,seeds:*u32,groups:u32,
+              slice:u32,fuel:u32,extra:u32)->Result<*VQD,i32> {
     if session==0 as *DeviceSession || session.header.layout!=140307 || owner==0 ||
        groups==0 || groups>65535 || seeds==0 as *u32 || slice==0 || slice>256 ||
        fuel==0 || fuel>2147483647 || size_of(VQDStatus)!=92 || size_of(VQDView)!=76 {return Result::Err(Q_INVALID);}
@@ -93,7 +97,7 @@ pub fn vqd_open(session:*DeviceSession,owner:u64,im:*QImage,seeds:*u32,groups:u3
     let v:*VQD=calloc(1,size_of(VQD) as u64) as *VQD;
     if v==0 as *VQD {return Result::Err(Q_ALLOC);}
     v.session=session;v.owner=owner;v.count=im.header.count;v.groups=groups;v.size=size;v.qubits=q;
-    let status:i32=vqd_init(v,im,seeds,slice,fuel);
+    let status:i32=vqd_init(v,im,seeds,slice,fuel,extra);
     if status!=0 {vqd_free(v);return Result::Err(status);}
     Result::Ok(v)
 }
@@ -231,9 +235,24 @@ pub fn vqd_amplitudes(v:*VQD,g:u32,data:*f32,length:u32)->i32 {
 pub fn vqd_evolve(s:*DeviceSession,owner:u64,c:*Circuit)->Result<*VQD,i32> {
     let im:*QImage=qisa_circuit(c)?;
     let seed:u32=0;
-    let result:Result<*VQD,i32>=vqd_open(s,owner,im,&seed as *u32,1,256,1048576);
+    // Distribute large vectors over many workgroups until the first
+    // collective normalization. Dynamic programs always own one group.
+    let wide:bool=c.qubits>=12 && c.qubits<=16 && c.gates.len>0 && c.gates.len<64;
+    let tiles:u32=if wide {qmask(c.qubits)/128} else {1};
+    let mut result:Result<*VQD,i32>=vqd_create(s,owner,im,&seed as *u32,1,256,1048576,32*(tiles-1));
+    let retry:bool=match result {Result::Err(e)=>wide && e==COMPUTE_BUDGET,Result::Ok(a)=>false};
+    if retry {result=vqd_open(s,owner,im,&seed as *u32,1,256,1048576);}
     qisa_free(im);
     let v:*VQD=result?;
+    if wide && !retry {
+        let mode:u32=7;
+        let mut rc:i32=device_upload(s,v.keys[0],6,1,(&mode as *u32) as *void);
+        if rc==0 {rc=device_submit(s,&v.keys[0] as *DeviceKey,5,tiles,(c.gates.len as u32)+2);}
+        if rc==0 {rc=device_wait(s);}
+        if rc!=0 {vqd_free(v);return Result::Err(rc);}
+        v.started=true;
+        return Result::Ok(v);
+    }
     let mut rounds:u32=(2*c.qubits+(c.gates.len as u32)+256)/256;
     while rounds>0 {
         let n:u32=if rounds>8 {8} else {rounds};

@@ -12,19 +12,42 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
     let low:SharedF32=shared();
     let high:SharedF32=shared();
     let me:u32=lane();
-    let base:u32=group_id()*640;
+    // Mode 7: a verified, straight-line prefix. All groups share the same
+    // amplitude bank. Group 0 owns the real frame, other groups keep only
+    // private 32-word cursors. Inter-pass visibility is a driver dependency.
+    let action:u32=words[6];
+    let stripe:u32=action/7;
+    let base:u32=group_id()*(640-608*stripe)+min(group_id(),1)*608*stripe;
     let count:u32=words[1];
     let size:u32=words[3];
     let stride:u32=size*2;
-    let origin:u32=group_id()*stride*2;
+    let origin:u32=(1-stripe)*group_id()*stride*2;
     let tiles:u32=(size+63)/64;
     let pairs:u32=(size+127)/128;
-    let action:u32=words[6];
+    let batches:u32=(1-stripe)*pairs+stripe;
     let before:u32=broadcast(ctl[base]);
     let fence:u32=broadcast(ctl[base+20]);
     let epoch:u32=broadcast(ctl[base+21]);
     let used:u32=broadcast(ctl[base+22]);
-    if action!=0 && group_id()!=words[13] {
+    if action==7 && before==0 {
+        // qisa_circuit has exactly ALLOC,INIT for each axis before any
+        // gate. Each worker initializes two disjoint amplitudes.
+        let a:u32=4*global_id();
+        psi[a]=0.0;psi[a+1]=0.0;psi[a+2]=0.0;psi[a+3]=0.0;
+        if a==0 {psi[0]=1.0;readout[18]=0.0;}
+        if me==0 {
+            let prefix:u32=2*words[2];
+            ctl[base]=READY;ctl[base+1]=prefix;ctl[base+6]=prefix;
+            ctl[base+9]=size-1;ctl[base+10]=size-1;ctl[base+11]=size-1;
+            ctl[base+16]=prefix;ctl[base+22]=prefix;
+            if group_id()==0 {
+                for index in 0..min(prefix,32) {
+                    let tr:u32=64+4*index;
+                    ctl[tr]=index;ctl[tr+1]=words[16+4*index];ctl[tr+2]=0;ctl[tr+3]=index+1;
+                }
+            }
+        }
+    } else if action!=0 && action!=7 && group_id()!=words[13] {
         // A supervisor operation targets exactly one trajectory.
     } else if action==2 || action==3 {
         // Copy to/from a second charged device bank, never through the host.
@@ -184,7 +207,7 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
             }
             barrier();
             for step in 0..256 {
-                if action==5 && step>=extra || action!=5 && step>=words[4] {break;}
+                if action==7 && step>=1 || action==5 && step>=extra || action!=5 && step>=words[4] {break;}
                 let active:u32=broadcast(state);
                 if active!=READY {break;}
                 let current:u32=broadcast(pc);
@@ -193,6 +216,7 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
                 if cost>=words[5] {fault=21;state=FAILED;break;}
                 let ip:u32=16+4*current;
                 let op:u32=words[ip];
+                if action==7 && !(op>=1 && op<=10 || op==18) {state=FAILED;fault=11;break;}
                 let a:u32=words[ip+1];
                 let b:u32=words[ip+2];
                 let c:u32=words[ip+3];
@@ -204,8 +228,8 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
                     let m:u32=8*current;
                     // Insert a zero into target axis of k. For SWAP only the
                     // (target=0,other=1) lane owns both members of the pair.
-                    for tile in 0..min(pairs,512) {
-                        let k:u32=64*tile+me;
+                    for tile in 0..min(batches,512) {
+                        let k:u32=64*(tile+stripe*group_id())+me;
                         if k<size/2 {
                             let i:u32=(k & (bit-1)) | ((k & ~(bit-1))<<1);
                             if op<8 || (i & other)!=0 {
@@ -337,7 +361,7 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
                     // Transfer has no effect on the resident physical axis.
                     if (ready & bit)==0 {state=FAILED;fault=12;}
                 } else {state=FAILED;fault=11;}
-                if me==0 {
+                if me==0 && (action!=7 || group_id()==0) {
                     let trace:u32=base+64+4*(events%63);
                     ctl[trace]=current;ctl[trace+1]=op;ctl[trace+2]=value;ctl[trace+3]=pc;
                 }

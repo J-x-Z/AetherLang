@@ -196,7 +196,12 @@ fn large(s:*DeviceSession)->Result<i32,i32> {
     };
     if code!=COMPUTE_BUDGET || s.queue.used!=before {return Result::Err(77);}
     qisa_free(im);
+    let passes:u64=s.passes;
     let v:*VQD=vqd_evolve(s,711,c)?;
+    let mut record:[u32;23]=[0;23];
+    let frame:*VQDStatus=(&mut record[0] as *u32) as *VQDStatus;
+    if vqd_report(v,0,frame)!=0 || frame.pc!=43 || frame.events!=43 || frame.gates!=10 ||
+       frame.live!=65535 || frame.state!=101 || s.passes!=passes+12 {return Result::Err(91);}
     compare(v,c,"historical16")?;
     let mut view:VQDView=VQDView{bins:[0.0;16],x:0.0,y:0.0,peak_drift:0.0};
     let order:[u32;2]=[9,2];let reverse:[u32;2]=[2,9];let alias:[u32;2]=[9,9];
@@ -214,6 +219,8 @@ fn large(s:*DeviceSession)->Result<i32,i32> {
     let z2:f64=vqd_expect(v,0,2,0)?;let z9:f64=vqd_expect(v,0,9,0)?;
     if !(fabs(z2-1.0)<0.000002 && fabs(z9-1.0)<0.000002) || vqd_restore(v,0)!=0 {return Result::Err(82);}
     compare(v,c,"roundtrip16")?;
+    if vqd_run(v,1)!=0 || vqd_report(v,0,frame)!=0 || frame.live!=0 || frame.state!=103 ||
+       frame.draws!=32 || frame.defined!=65535 || (frame.bits & 4)==0 {return Result::Err(92);}
     quantum_free(more);vqd_free(v);
     let gradient:f64=vqd_gradient(s,712,c,0,9,0)?;
     if !(fabs(gradient+sin(theta))<0.000004) {return Result::Err(83);}
