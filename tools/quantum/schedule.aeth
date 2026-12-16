@@ -1,0 +1,212 @@
+// Native, explicit FP32 execution of a bound QISA unitary prefix.
+// Bench mode reports independent warm repetitions after a single cold call.
+use result::Result;
+use vec::Vec;
+use bytes::Bytes;
+use artifact_io::artifact_publish;
+use qisa::{QImage,qisa_free,qisa_unitary_prefix};
+use quantum::*;
+use statevector::*;
+use statevector_device::sv_read;
+use compute_placement::*;
+use device::DeviceSession;
+use schedule_session::*;
+use schedule_report::schedule_report;
+use schedule_cost::{schedule_costs,schedule_shape};
+use eq_inputs::{eq_image,eq_count_arg};
+extern "C" {
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn puts(s:*u8)->i32;
+    fn calloc(n:u64,m:u64)->*void;
+    fn free(x:*void);
+    fn fabs(x:f64)->f64;
+    fn realpath(path:*u8,resolved:*u8)->*u8;
+}
+fn same(a:*u8,b:*u8)->bool {strcmp(a,b)==0}
+fn engine(name:*u8)->Result<u32,i32> {
+    let mut id:u32=0;
+    while id<=4 {if same(name,engine_name(id)) {return Result::Ok(id);}id+=1;}
+    Result::Err(Q_INVALID)
+}
+fn options(o:*RunOptions,n:i32,v:**u8)->Result<(),i32> {
+    if n<5 || !same(v[4],"fp32") {return Result::Err(Q_INVALID);}
+    o.bench=same(v[1],"bench");
+    o.fixed=engine(v[2])?;
+    o.repeats=if o.bench {11} else {1};
+    o.seed=731;o.batch=1;o.goal=PLACE_LATENCY;o.budget=536870912;o.axis=4294967295;
+    let mut i:i32=5;
+    if !o.bench {
+        if !same(v[1],"run") || n<6 {return Result::Err(Q_INVALID);}
+        o.output=v[5];i+=1;
+    }
+    let start:i32=i;
+    while i<n {
+        let key:*u8=v[i];
+        let mut j:i32=start;
+        while j<i {if same(key,v[j]) {return Result::Err(Q_INVALID);}j+=2;}
+        if i+1>=n {return Result::Err(Q_INVALID);}
+        let x:*u8=v[i+1];i+=2;
+        if same(key,"--cache") {o.cache=x;}
+        else if same(key,"--previous") {o.previous=engine(x)?;}
+        else if same(key,"--prefer") {
+            if same(x,"throughput") {o.goal=PLACE_THROUGHPUT;}
+            else if !same(x,"latency") {return Result::Err(Q_INVALID);}
+        } else if same(key,"--work") {
+            if same(x,"resident") {o.resident=true;}
+            else if !same(x,"fresh") {return Result::Err(Q_INVALID);}
+        } else if same(key,"--scope") {
+            if same(x,"warm") && o.bench {o.warm=true;}
+            else if !same(x,"cold") {return Result::Err(Q_INVALID);}
+        } else {
+            let value:u32=eq_count_arg(x)?;
+            if same(key,"--batch") {o.batch=value;}
+            else if same(key,"--axis") && value<22 {o.axis=value;}
+            else if same(key,"--shots") {o.shots=value;}
+            else if same(key,"--seed") {o.seed=value;}
+            else if same(key,"--repeat") && o.bench && value>=3 && value<=101 {o.repeats=value;}
+            else if same(key,"--budget-mib") && value>0 && value<=4096 {o.budget=(value as u64)*1048576;}
+            else if value<=100 && same(key,"--cpu-load") {o.load[0]=value;}
+            else if value<=100 && same(key,"--metal-load") {o.load[1]=value;}
+            else if value<=100 && same(key,"--vulkan-load") {o.load[2]=value;}
+            else {return Result::Err(Q_INVALID);}
+        }
+    }
+    if o.shots==0 && o.axis!=4294967295 {return Result::Err(Q_INVALID);}
+    Result::Ok(())
+}
+fn plan(s:*RunSession,path:*u8)->Result<*SVPlan,i32> {
+    let im:*QImage=eq_image(path,&mut s.program[0] as *u8)?;
+    let mut bad:u32=0;
+    let got:Result<*Circuit,i32>=qisa_unitary_prefix(im,&mut bad as *u32);
+    qisa_free(im);
+    let c:*Circuit=got?;
+    if s.opts.axis==4294967295 {s.opts.axis=c.qubits-1;}
+    let result:Result<*SVPlan,i32>=sv_compile_f32(c,s.opts.batch,s.opts.axis,s.opts.shots,s.opts.seed);
+    quantum_free(c);result
+}
+fn benchmark_check(s:*RunSession,cpu:*SVHost)->Result<(),i32> {
+    let p:*SVPlan=s.p;
+    let actual:*SVHost=s.host;
+    if cpu!=0 as *SVHost {
+        let computed:i32=sv_cpu(p,cpu);
+        if computed!=0 {return Result::Err(computed);}
+        if p.output==SV_SAMPLE {
+            if sv_sample(p,cpu)!=0 {return Result::Err(Q_NUMERIC);}
+            let mut j:u32=0;
+            while j<2*p.batch {
+                if actual.hist[j]!=cpu.hist[j] {return Result::Err(Q_NUMERIC);}
+                j+=1;
+            }
+            // Validation-only download is outside all performance counters.
+            let status:i32=sv_read(s.binding,actual,true);
+            if status!=0 {return Result::Err(status);}
+        }
+    }
+    let mut item:u32=0;
+    while item<p.batch {
+        let mut mass:f64=0.0;
+        let mut i:u32=item*4*p.plan[0];
+        let end:u32=i+4*p.plan[0];
+        while i<end {
+            let x:f64=actual.psi[i] as f64;
+            mass+=x*x;
+            if cpu!=0 as *SVHost {
+                let delta:f64=fabs(x-(cpu.psi[i] as f64));
+                if !(delta>=0.0) {return Result::Err(Q_NUMERIC);}
+                if delta>s.check_error {s.check_error=delta;s.bad=i as u64;}
+            }
+            i+=1;
+        }
+        let gap:f64=fabs(mass-1.0);
+        if !(gap>=0.0) {return Result::Err(Q_NUMERIC);}
+        if gap>s.norm_error {s.norm_error=gap;}
+        item+=1;
+    }
+    if s.norm_error>1e-5 || s.check_error>2e-6 {return Result::Err(Q_NUMERIC);}
+    Result::Ok(())
+}
+fn stats(s:*RunSession) {
+    let mut sort:[u64;101]=[0;101];
+    let n:u32=s.measured-1;
+    let mut i:u32=0;
+    while i<n {
+        let v:u64=s.samples[i+1].total;
+        let mut j:u32=i;
+        while j!=0 && sort[j-1]>v {sort[j]=sort[j-1];j-=1;}
+        sort[j]=v;i+=1;
+    }
+    let id:u32=s.pick.engine;
+    s.profile=CostPoint{shape:s.shape,engine:id,signature:s.capacity[id-1].signature,
+        first:s.samples[0].total,setup:s.engines[id-1].init+s.pipeline_ns,
+        p50:if n==0 {0} else {sort[(n-1)/2]},p95:if n==0 {0} else {sort[(95*n-1)/100]}};
+}
+fn aliasing(src:*u8,out:*u8)->bool {
+    if src==0 as *u8 {return false;}
+    let a:*u8=realpath(src,0 as *u8);
+    let b:*u8=realpath(out,0 as *u8);
+    let equal:bool=a!=0 as *u8 && b!=0 as *u8 && same(a,b);
+    free(a as *void);free(b as *void);equal
+}
+fn perform(s:*RunSession,n:i32,v:**u8)->Result<(),i32> {
+    s.stage="usage";options(&mut s.opts as *RunOptions,n,v)?;
+    if !s.opts.bench && (aliasing(v[3],s.opts.output) || aliasing(s.opts.cache,s.opts.output)) {
+        return Result::Err(Q_INVALID);
+    }
+    let begin:u64=now();
+    if begin==0 {return Result::Err(Q_NUMERIC);}
+    s.stage="verified_unitary_prefix";
+    s.p=plan(s,v[3])?;
+    s.shape=schedule_shape(s.p,s.opts.resident);
+    s.compile_ns=now()-begin;
+    s.stage="cache";
+    let parse:u64=now();
+    s.points=schedule_costs(s.opts.cache)?;
+    s.cache_ns=now()-parse;
+    s.stage="admission";decide(s)?;
+    let accelerator:bool=s.pick.engine!=1;
+    let mut cpu:*SVHost=0 as *SVHost;
+    if s.opts.bench && accelerator {
+        s.stage="validation_budget";
+        let need:u64=s.capacity[s.pick.engine-1].required+s.p.host_bytes;
+        if need>s.opts.budget || (s.spare!=0 && need>s.spare/2) {return Result::Err(Q_LIMIT);}
+    }
+    let count:u32=if s.opts.bench {s.opts.repeats+1} else {1};
+    while s.measured<count {
+        execute_once(s,&mut s.samples[s.measured] as *Timings,s.measured+1==count)?;
+        s.measured+=1;
+    }
+    stats(s);
+    if s.opts.bench {
+        s.stage="differential";
+        if accelerator {cpu=sv_host(s.p,s.opts.budget)?;}
+        let compared:Result<(),i32>=benchmark_check(s,cpu);
+        sv_host_free(cpu);compared?;
+    } else {
+        s.stage="publish";
+        if s.p.output==SV_STATE {
+            benchmark_check(s,0 as *SVHost)?;
+            artifact_publish(s.opts.output,Bytes{data:s.host.psi as *u8,len:(s.p.elements as u64)*4})?;
+        } else {
+            artifact_publish(s.opts.output,Bytes{data:s.host.hist as *u8,len:(s.p.batch as u64)*16})?;
+        }
+    }
+    s.stage="release";let at:u64=now();
+    clear_bindings(s)?;s.cleanup_ns=now()-at;
+    s.stage="complete";Result::Ok(())
+}
+fn main(n:i32,v:**u8)->i32 {
+    if n<2 || same(v[1],"--help") {
+        puts("jxz qisa schedule run auto|cpu|metal|vulkan FILE.aqi fp32 OUTPUT [OPTIONS]");
+        puts("jxz qisa schedule bench auto|cpu|metal|vulkan FILE.aqi fp32 [--repeat N] [--scope cold|warm]");
+        puts("--cache TABLE --work fresh|resident --prefer latency|throughput --previous NAME");
+        puts("--batch N --shots N --axis Q --seed N --budget-mib N --cpu-load PCT --metal-load PCT --vulkan-load PCT");
+        puts("The verified unitary prefix stops at the first suspension. Default output is a state, --shots selects single-bit counts.");
+        if n<2 {return 2;}return 0;
+    }
+    let s:*RunSession=calloc(1,size_of(RunSession) as u64) as *RunSession;
+    if s==0 as *RunSession {return 2;}
+    match perform(s,n,v) {Result::Ok(_)=>{},Result::Err(e)=>{s.status=e;}}
+    let rc:i32=schedule_report(s);
+    let status:i32=if rc!=0 || s.status!=0 {2} else {0};
+    end_session(s);free(s as *void);status
+}

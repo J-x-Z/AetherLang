@@ -15,7 +15,7 @@
 
 // Resolve trusted package files next to the actual executable, including
 // symlinked CLI installations. Never search the process working directory.
-static char *tool_path(void) {
+char *aether_executable_path(void) {
 #if defined(__APPLE__)
     uint32_t length = 0;
     if (_NSGetExecutablePath(NULL, &length) != -1 || !length) return NULL;
@@ -46,7 +46,7 @@ static char *tool_path(void) {
 
 static char *tool_relative(const char *dir, const char *name) {
     if (!name || !*name || strpbrk(name, "/\\:") || name[0] == '.') return NULL;
-    char *path = tool_path();
+    char *path = aether_executable_path();
     if (!path) return NULL;
     size_t n = strlen(path), bytes = strlen(name);
     while (n && path[n-1] != '/'

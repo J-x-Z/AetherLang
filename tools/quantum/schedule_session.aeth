@@ -1,0 +1,259 @@
+use result::Result;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+use sha256::{Sha256,sha256_new,sha256_update,sha256_digest,sha256_hex};
+use artifact_io::artifact_hash_file;
+use compute::*;
+use compute_placement::*;
+use device::*;
+use statevector::*;
+use statevector_device::*;
+use quantum::{Q_INVALID,Q_LIMIT,Q_ALLOC,Q_NUMERIC};
+
+extern "C" {
+    fn free(p:*void);
+    fn strlen(s:*u8)->usize;
+    fn aether_executable_path()->*u8;
+    fn aether_device_asset(name:*u8)->*u8;
+    fn aether_device_provider_asset(backend:i32)->*u8;
+    fn aether_gpu_profile(ctx:*void)->u64;
+    fn aether_gpu_elapsed(ctx:*void,queue:*u64)->u64;
+    fn aether_clock_ns()->u64;
+    fn aether_host_spare()->u64;
+    fn aether_host_label(buf:*u8,n:u32)->i32;
+}
+pub fn now()->u64 {aether_clock_ns()}
+pub fn engine_name(id:u32)->*u8 {
+    if id==1 {return "cpu";}if id==2 {return "metal";}if id==3 {return "vulkan";}
+    if id==4 {return "cuda";}"auto"
+}
+pub struct RunOptions {
+    cache:*u8,output:*u8,budget:u64,batch:u32,axis:u32,shots:u32,seed:u32,
+    repeats:u32,resident:bool,warm:bool,goal:u32,previous:u32,fixed:u32,load:[u32;4],bench:bool
+}
+pub struct Timings {
+    total:u64,allocate:u64,upload:u64,submit:u64,queue:u64,kernel:u64,wait:u64,
+    read:u64,sample:u64,release:u64,up_bytes:u64,down_bytes:u64,submits:u64,passes:u64
+}
+pub struct Engine {
+    queue:*ComputeQueue,image:Vec<u8>,driver:u64,device:u64,available:u64,
+    name:[u8;256],init:u64,status:i32,digest:[u8;65]
+}
+pub struct RunSession {
+    p:*SVPlan,host:*SVHost,opts:RunOptions,capacity:[Capacity;4],estimate:[Estimate;4],engines:[Engine;4],
+    shape:WorkShape,points:Vec<CostPoint>,pick:Placement,program:[u8;65],runtime:[u8;65],host_name:[u8;512],
+    spare:u64,cache_ns:u64,identity_ns:u64,decision_ns:u64,probe_ns:u64,compile_ns:u64,
+    pipeline_ns:u64,cleanup_ns:u64,gpu:*DeviceSession,binding:*SVBinding,peak:u64,baseline:u64,
+    samples:[Timings;102],measured:u32,profile:CostPoint,check_error:f64,norm_error:f64,bad:u64,
+    status:i32,stage:*u8
+}
+pub fn end_session(s:*RunSession) {
+    if s.gpu!=0 as *DeviceSession {
+        if s.binding!=0 as *SVBinding {
+            if s.binding.pending {sv_wait(s.binding);}
+            sv_release(s.binding);
+        }
+        device_close(s.gpu);
+    }
+    let mut i:u32=0;
+    while i<4 {
+        let dev:*Engine=&mut s.engines[i] as *Engine;
+        compute_queue_close(&mut dev.queue as **ComputeQueue);
+        vec_free(&mut dev.image as *Vec<u8>);
+        i+=1;
+    }
+    vec_free(&mut s.points as *Vec<CostPoint>);
+    sv_host_free(s.host);sv_free(s.p);
+}
+fn host_id(s:*RunSession)->Result<(),i32> {
+    let title:*u8=&mut s.host_name[0] as *u8;
+    let n:i32=aether_host_label(title,512);
+    if n<0 || n>=512 {return Result::Err(Q_INVALID);}
+    s.spare=aether_host_spare();
+    if !s.opts.bench && s.points.len==0 {return Result::Ok(());}
+    let path:*u8=aether_executable_path();
+    if path==0 as *u8 {return Result::Err(Q_INVALID);}
+    let hash:Result<[u8;65],i32>=artifact_hash_file(path,67108864);
+    free(path as *void);s.runtime=hash?;
+    Result::Ok(())
+}
+fn signature(s:*RunSession,e:*Engine,id:u32)->u64 {
+    // A 48 bit cache discriminator stays exact across JSON consumers.
+    // No trust or authenticity decisions are based on it.
+    let mut h:Sha256=sha256_new();
+    let b:*Sha256=&mut h as *Sha256;
+    let title:*u8=&s.host_name[0] as *u8;
+    let name:*u8=&e.name[0] as *u8;
+    if !sha256_update(b,title,strlen(title) as u64) || !sha256_update(b,&s.runtime[0] as *u8,64) ||
+       !sha256_update(b,(&id as *u32) as *u8,4) ||
+       !sha256_update(b,(&e.device as *u64) as *u8,8) ||
+       !sha256_update(b,(&e.driver as *u64) as *u8,8) ||
+       !sha256_update(b,name,strlen(name) as u64) ||
+       !sha256_update(b,&e.digest[0] as *u8,64) ||
+       !sha256_update(b,e.image.data,e.image.len) {return 0;}
+    let digest:[u8;32]=sha256_digest(h);
+    let mut i:u32=0;let mut tag:u64=0;
+    while i<6 {tag=(tag<<8)|(digest[i] as u64);i+=1;}
+    tag
+}
+fn inspect(e:*Engine,id:u32,path:*u8,asset:*u8,budget:u64)->Result<(),i32> {
+    if path==0 as *u8 || asset==0 as *u8 {return Result::Err(COMPUTE_DEVICE);}
+    e.image=read_path_bytes(asset,1048576)?;
+    e.digest=artifact_hash_file(path,67108864)?;
+    e.queue=match compute_queue_with_provider(id as i32,budget,path) {
+        Result::Ok(q)=>q,Result::Err(err)=>{return Result::Err(err.code);}
+    };
+    let caps:ComputeDeviceCaps=compute_device_caps(e.queue);
+    e.driver=aether_gpu_profile(e.queue.provider);
+    e.name=caps.name;e.name[255]=0;
+    e.device=caps.device_id;e.available=caps.available_bytes;
+    Result::Ok(())
+}
+fn capacity(s:*RunSession,id:u32)->Capacity {
+    let e:*Engine=&mut s.engines[id-1] as *Engine;
+    let p:*SVPlan=s.p;
+    let mut c:Capacity=Capacity{engine:id,signature:0,precision:32,state:PLACE_READY,load:s.opts.load[id-1],
+        required:p.host_bytes,limit:s.opts.budget,available:s.spare};
+    if id!=1 {c.required+=p.device_bytes;}
+    if s.opts.fixed!=0 && s.opts.fixed!=id {c.state=PLACE_PIN;return c;}
+    if c.required>c.limit || (s.spare!=0 && c.required>s.spare/2) {c.state=PLACE_MEMORY;return c;}
+    if id==4 {c.state=PLACE_ABSENT;return c;}
+    if id==1 && s.runtime[0]!=0 {c.signature=signature(s,e,id);}
+    return c;
+}
+fn probe(s:*RunSession,requested:Capacity)->Capacity {
+    let mut c:Capacity=requested;
+    let id:u32=c.engine;
+    let e:*Engine=&mut s.engines[id-1] as *Engine;
+    let p:*SVPlan=s.p;
+    if id!=1 {
+        let start:u64=now();
+        let path:*u8=aether_device_provider_asset(id as i32);
+        let asset:*u8=aether_device_asset(if id==2 {"statevector-metal.adk"} else {"statevector-vulkan.adk"});
+        let opened:Result<(),i32>=inspect(e,id,path,asset,s.opts.budget-p.host_bytes);
+        free(path as *void);free(asset as *void);
+        e.init=now()-start;
+        match opened {
+            Result::Ok(_)=>{},
+            Result::Err(code)=>{e.status=code;c.state=PLACE_ABSENT;return c;}
+        }
+        if e.available==1 || (e.available!=0 && p.device_bytes>e.available) {c.state=PLACE_MEMORY;return c;}
+    }
+    if s.runtime[0]!=0 {c.signature=signature(s,e,id);}
+    c
+}
+pub fn decide(s:*RunSession)->Result<(),i32> {
+    let begin:u64=now();
+    host_id(s)?;
+    s.identity_ns=now()-begin;
+    let pref:Preference=Preference{fixed:s.opts.fixed,previous:s.opts.previous,goal:s.opts.goal,
+        repeats:if s.opts.warm {s.opts.repeats} else {1},warm:s.opts.warm};
+    let start:u64=now();
+    s.capacity[0]=capacity(s,1);
+    let t:*CostPoint=s.points.data;
+    let n:u32=s.points.len as u32;
+    let cpu:Estimate=place_estimate(s.shape,s.capacity[0],pref,t,n);
+    let mut fastest:f64=cpu.cost;
+    let mut pending:u32=0;
+    let mut i:u32=1;
+    while i<4 {
+        s.capacity[i]=capacity(s,i+1);
+        let hint:Estimate=place_hint(s.shape,s.capacity[i],pref,t,n,cpu);
+        s.estimate[i]=hint;s.capacity[i].state=hint.reason;
+        if hint.reason==PLACE_READY {pending=pending|(1<<i);}
+        i+=1;
+    }
+    while pending!=0 {
+        let mut index:u32=0;
+        i=1;
+        while i<4 {
+            if (pending&(1<<i))!=0 && (index==0 || s.estimate[i].cost<s.estimate[index].cost) {index=i;}
+            i+=1;
+        }
+        pending=pending^(1<<index);
+        let factor:f64=if pref.previous==index+1 {1.10} else {1.0};
+        if fastest>0.0 && s.estimate[index].cost>fastest*factor {
+            s.capacity[index].state=PLACE_SLOWER;
+            continue;
+        }
+        s.capacity[index]=probe(s,s.capacity[index]);
+        let verified:Estimate=place_estimate(s.shape,s.capacity[index],pref,t,n);
+        if verified.measured && (fastest==0.0 || verified.cost<fastest) {fastest=verified.cost;}
+    }
+    s.probe_ns=now()-start;
+    let at:u64=now();
+    s.pick=place_select(s.shape,&s.capacity[0] as *Capacity,4,pref,s.points.data,
+        s.points.len as u32,&mut s.estimate[0] as *Estimate);
+    s.decision_ns=now()-at;
+    if s.pick.engine==0 {return Result::Err(COMPUTE_DEVICE);}
+    if s.pick.engine!=1 {
+        let e:*Engine=&mut s.engines[s.pick.engine-1] as *Engine;
+        let compile:u64=now();
+        s.stage="pipeline";
+        s.gpu=device_adopt(932,&mut e.queue as **ComputeQueue,e.image.data,e.image.len)?;
+        s.pipeline_ns=now()-compile;s.baseline=s.gpu.queue.used;
+    }
+    Result::Ok(())
+}
+fn result(rc:i32)->Result<(),i32> {
+    if rc!=0 {return Result::Err(rc);}
+    Result::Ok(())
+}
+pub fn clear_bindings(s:*RunSession)->Result<(),i32> {
+    if s.binding!=0 as *SVBinding {
+        let rc:i32=sv_release(s.binding);
+        if rc!=COMPUTE_BUSY {s.binding=0 as *SVBinding;}
+        result(rc)?;
+        if s.gpu.queue.used!=s.baseline {return Result::Err(COMPUTE_BUDGET);}
+    }
+    sv_host_free(s.host);s.host=0 as *SVHost;Result::Ok(())
+}
+pub fn execute_once(s:*RunSession,t:*Timings,last:bool)->Result<(),i32> {
+    let g:*DeviceSession=s.gpu;
+    let p:*SVPlan=s.p;
+    let begin:u64=now();
+    let provision:bool=s.host==0 as *SVHost;
+    if provision {
+        s.stage="allocation";
+        s.host=sv_host(p,s.opts.budget)?;
+        if g!=0 as *DeviceSession {s.binding=sv_bind(g,p)?;}
+        t.allocate=now()-begin;
+    }
+    let mut at:u64=now();
+    if g==0 as *DeviceSession {
+        s.stage="cpu";
+        result(sv_cpu(p,s.host))?;
+        t.kernel=now()-at;
+    } else {
+        let mut up:u64=g.uploaded;let mut down:u64=g.downloaded;
+        let mut passes:u64=g.passes;let mut submits:u64=g.queue.submitted;
+        if provision {
+            s.stage="upload";
+            result(sv_upload(s.binding,s.host))?;
+            t.upload=now()-at;
+        }
+        s.stage="submit";at=now();
+        result(sv_submit(s.binding))?;
+        t.submit=now()-at;
+        s.stage="wait";at=now();
+        result(sv_wait(s.binding))?;
+        t.wait=now()-at;
+        t.kernel=aether_gpu_elapsed(g.queue.provider,&mut t.queue as *u64);
+        s.stage="readback";at=now();
+        result(sv_read(s.binding,s.host,false))?;
+        t.read=now()-at;
+        t.up_bytes=g.uploaded-up;t.down_bytes=g.downloaded-down;
+        t.passes=g.passes-passes;t.submits=g.queue.submitted-submits;s.peak=g.queue.peak;
+    }
+    if p.output==SV_SAMPLE {
+        s.stage="sample";at=now();result(sv_sample(p,s.host))?;t.sample=now()-at;
+    }
+    // Keep the last result alive for independent validation and publishing.
+    // Release after the timing boundary to give every sample the same scope.
+    t.total=now()-begin;
+    if t.total==0 {return Result::Err(Q_NUMERIC);}
+    if !last && !s.opts.resident {
+        s.stage="release";at=now();clear_bindings(s)?;t.release=now()-at;
+    }
+    Result::Ok(())
+}

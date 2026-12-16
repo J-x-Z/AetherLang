@@ -22,7 +22,8 @@ prefix = work / 'prefix Ω'
 records = []
 optional_tools = ('aethc-c', 'aethc-core', 'aethc-native', 'jxz-c', 'jxz-native', 'jxz-native-c',
                   'devicec', 'aether-device', 'qisac', 'vqrun', 'vqsample', 'vqobserve', 'qresume',
-                  'aq-broker', 'aqprobe', 'aether-qplugins', 'aether-qplugins-sdk', 'aether-equiv')
+                  'aq-broker', 'aqprobe', 'aether-qplugins', 'aether-qplugins-sdk', 'aether-equiv',
+                  'aether-schedule')
 
 def package(version, tools=None):
     base = work / version

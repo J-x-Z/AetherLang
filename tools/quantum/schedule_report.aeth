@@ -1,0 +1,108 @@
+use vec::{Vec,vec_new,vec_free};
+use fd::fd_write_all;
+use vq_format::{field,literal,vq_string};
+use json::json_write_f64;
+use result::Result;
+use schedule_session::*;
+use schedule_cost::emit_cost;
+use compute_placement::*;
+use statevector::{SVPlan,SV_STATE};
+extern "C" {fn aether_peak_rss()->u64;}
+fn strfield(o:*Vec<u8>,k:*u8,s:*u8)->Result<(),i32> {literal(o,k)?;vq_string(o,s)}
+fn duration(o:*Vec<u8>,name:*u8,n:u64)->Result<(),i32> {
+    if n>0 {return field(o,name,n);}
+    literal(o,name)?;literal(o,"null")
+}
+fn flt(o:*Vec<u8>,k:*u8,x:f64)->Result<(),i32> {literal(o,k)?;json_write_f64(o,x)}
+fn row(o:*Vec<u8>,t:*Timings)->Result<(),i32> {
+    field(o,"{\"total_ns\":",t.total)?;field(o,",\"allocation_ns\":",t.allocate)?;
+    field(o,",\"upload_ns\":",t.upload)?;field(o,",\"submit_ns\":",t.submit)?;
+    duration(o,",\"queue_ns\":",t.queue)?;duration(o,",\"kernel_ns\":",t.kernel)?;
+    field(o,",\"wait_ns\":",t.wait)?;field(o,",\"read_ns\":",t.read)?;
+    field(o,",\"sample_ns\":",t.sample)?;field(o,",\"release_ns\":",t.release)?;
+    field(o,",\"bytes_up\":",t.up_bytes)?;field(o,",\"bytes_down\":",t.down_bytes)?;
+    field(o,",\"submits\":",t.submits)?;field(o,",\"passes\":",t.passes)?;
+    literal(o,"}")
+}
+fn devices(o:*Vec<u8>,s:*RunSession)->Result<(),i32> {
+    literal(o,",\"candidates\":[")?;
+    let mut i:u32=0;
+    while i<4 {
+        let c:Capacity=s.capacity[i];
+        let dev:*Engine=&s.engines[i] as *Engine;
+        let est:Estimate=s.estimate[i];
+        if i!=0 {literal(o,",")?;}
+        strfield(o,"{\"engine\":",engine_name(i+1))?;
+        strfield(o,",\"reason\":",place_reason(est.reason))?;
+        strfield(o,",\"device\":",if i==0 {&s.host_name[0] as *u8} else {&dev.name[0] as *u8})?;
+        field(o,",\"driver\":",dev.driver)?;field(o,",\"device_id\":",dev.device)?;
+        field(o,",\"signature\":",c.signature)?;field(o,",\"load_pct\":",c.load as u64)?;
+        field(o,",\"required_bytes\":",c.required)?;
+        duration(o,",\"device_available_bytes\":",dev.available)?;
+        field(o,",\"init_ns\":",dev.init)?;field(o,",\"provider_status\":",dev.status as u64)?;
+        if est.measured {
+            flt(o,",\"estimate_ns\":",est.cost)?;
+            field(o,",\"anchors\":[",est.lo as u64)?;field(o,",",est.hi as u64)?;literal(o,"]")?;
+        } else {literal(o,",\"estimate_ns\":null")?;}
+        literal(o,"}")?;i+=1;
+    }
+    literal(o,"]")
+}
+fn report(o:*Vec<u8>,s:*RunSession)->Result<(),i32> {
+    literal(o,"{\"schema\":\"aether.schedule/1\",\"fallback\":false,\"energy_j\":null")?;
+    strfield(o,",\"status\":",if s.status==0 {"ok"} else {"error"})?;
+    strfield(o,",\"stage\":",s.stage)?;field(o,",\"error\":",s.status as u64)?;
+    strfield(o,",\"requested\":",engine_name(s.opts.fixed))?;
+    strfield(o,",\"scope\":",if s.opts.warm {"warm"} else {"with_setup"})?;
+    strfield(o,",\"preference\":",if s.opts.goal==PLACE_LATENCY {"latency"} else {"throughput"})?;
+    if s.pick.engine!=0 {strfield(o,",\"selected\":",engine_name(s.pick.engine))?;}
+    if s.pick.reason!=0 as *u8 {strfield(o,",\"reason\":",s.pick.reason)?;}
+    strfield(o,",\"machine\":",&s.host_name[0] as *u8)?;
+    strfield(o,",\"program_sha256\":",&s.program[0] as *u8)?;
+    strfield(o,",\"runtime_sha256\":",&s.runtime[0] as *u8)?;
+    field(o,",\"budget_bytes\":",s.opts.budget)?;
+    duration(o,",\"host_available_bytes\":",s.spare)?;
+    field(o,",\"plan_ns\":",s.compile_ns)?;field(o,",\"cache_ns\":",s.cache_ns)?;
+    field(o,",\"identity_ns\":",s.identity_ns)?;field(o,",\"probe_ns\":",s.probe_ns)?;
+    field(o,",\"decision_ns\":",s.decision_ns)?;field(o,",\"pipeline_ns\":",s.pipeline_ns)?;
+    field(o,",\"cleanup_ns\":",s.cleanup_ns)?;
+    duration(o,",\"rss_peak_bytes\":",aether_peak_rss())?;
+    field(o,",\"queue_peak_bytes\":",s.peak)?;
+    if s.p!=0 as *SVPlan {
+        field(o,",\"host_plan_bytes\":",s.p.host_bytes)?;
+        field(o,",\"seed\":",s.opts.seed as u64)?;
+        strfield(o,",\"output\":",if s.p.output==SV_STATE {"state"} else {"one_bit_counts"})?;
+    }
+    if s.pick.reason!=0 as *u8 {devices(o,s)?;}
+    if s.measured>0 {
+        literal(o,",\"samples\":[")?;
+        let mut i:u32=0;
+        while i<s.measured {
+            if i!=0 {literal(o,",")?;}
+            row(o,&s.samples[i] as *Timings)?;i+=1;
+        }
+        literal(o,"]")?;
+    }
+    if s.status==0 {
+        literal(o,",\"profile\":")?;emit_cost(o,s.profile)?;
+        field(o,",\"warm_repetitions\":",(s.measured-1) as u64)?;
+        field(o,",\"cold_ns\":",s.profile.first+s.profile.setup)?;
+        field(o,",\"cold_including_selection_ns\":",s.profile.first+s.compile_ns+s.cache_ns+
+            s.identity_ns+s.decision_ns+s.probe_ns+s.pipeline_ns)?;
+        flt(o,",\"norm_error\":",s.norm_error)?;
+        if s.opts.bench && s.pick.engine!=1 {
+            flt(o,",\"max_cpu_delta\":",s.check_error)?;
+            field(o,",\"max_cpu_at\":",s.bad)?;
+        }
+        if s.measured>1 {
+            flt(o,",\"states_per_second\":",1000000000.0*(s.opts.batch as f64)/(s.profile.p50 as f64))?;
+        }
+    }
+    literal(o,"}\n")?;fd_write_all(1,o.data,o.len)
+}
+pub fn schedule_report(s:*RunSession)->i32 {
+    let mut out:Vec<u8>=vec_new();
+    let rc:Result<(),i32>=report(&mut out as *Vec<u8>,s);
+    vec_free(&mut out as *Vec<u8>);
+    match rc {Result::Ok(_)=>0,Result::Err(_)=>1}
+}

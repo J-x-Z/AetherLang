@@ -53,6 +53,7 @@ __declspec(dllexport)
 const AetherGpuProviderV1 *aether_gpu_provider_v1(void);
 
 // Caller owns the returned UTF-8 path. Release it with free().
+char *aether_executable_path(void);
 char *aether_device_asset(const char *name);
 char *aether_tool_sibling(const char *name);
 char *aether_device_provider_asset(int32_t backend);

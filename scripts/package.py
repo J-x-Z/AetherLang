@@ -174,7 +174,7 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
         command(sys.executable, '-B', stage/'scripts/build_vulkan.py', '--output', assets/'vulkan.so', *options)
         devices.append('vulkan')
     for device in devices:
-        for kernel in ('vqpu', 'pauli', 'sample', 'parity', 'born', 'branch'):
+        for kernel in ('vqpu', 'pauli', 'sample', 'parity', 'born', 'branch', 'statevector'):
             command(stage/'aether-device', assets/f'{kernel}.aeth',
                     '--devicec', stage/'devicec', '--target', device, '--cache', work/'device-cache',
                     '-o', assets/f'{kernel}-{device}.adk')

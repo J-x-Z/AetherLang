@@ -1,0 +1,151 @@
+// Deterministic, bounded cost model for measured work. All time values
+// are nanoseconds per request. Never compare profiles across precision,
+// algorithm, batch, residency, readout contract or engine fingerprint.
+pub const PLACE_READY:u32=0;
+pub const PLACE_ABSENT:u32=1;
+pub const PLACE_LOST:u32=2;
+pub const PLACE_BUSY:u32=3;
+pub const PLACE_PRECISION:u32=4;
+pub const PLACE_MEMORY:u32=5;
+pub const PLACE_UNKNOWN:u32=6;
+pub const PLACE_PIN:u32=7;
+pub const PLACE_INPUT:u32=8;
+pub const PLACE_STALE:u32=9;
+pub const PLACE_SLOWER:u32=10;
+pub const PLACE_CPU:u32=1;
+pub const PLACE_LATENCY:u32=1;
+pub const PLACE_THROUGHPUT:u32=2;
+
+pub struct WorkShape {
+    algorithm:u32,precision:u32,scale:u32,batch:u32,layers:u32,rotations:u32,
+    controlled:u32,readout:u32,shots:u32,resident:u32
+}
+pub struct CostPoint {
+    shape:WorkShape,engine:u32,signature:u64,setup:u64,first:u64,p50:u64,p95:u64
+}
+pub struct Capacity {
+    engine:u32,signature:u64,precision:u32,state:u32,load:u32,required:u64,limit:u64,available:u64
+}
+pub struct Preference {
+    fixed:u32,previous:u32,goal:u32,repeats:u32,warm:bool
+}
+pub struct Estimate {
+    engine:u32,reason:u32,cost:f64,lo:u32,hi:u32,measured:bool
+}
+pub struct Placement {engine:u32,cost:f64,reason:*u8}
+pub fn place_reason(code:u32)->*u8 {
+    if code==PLACE_READY {return "eligible";}
+    if code==PLACE_ABSENT {return "unavailable";}
+    if code==PLACE_LOST {return "device_lost";}
+    if code==PLACE_BUSY {return "busy";}
+    if code==PLACE_PRECISION {return "precision";}
+    if code==PLACE_MEMORY {return "budget";}
+    if code==PLACE_UNKNOWN {return "uncalibrated_workload";}
+    if code==PLACE_PIN {return "not_requested";}
+    if code==PLACE_STALE {return "stale_fingerprint";}
+    if code==PLACE_SLOWER {return "no_faster_cached_point";}
+    "invalid"
+}
+fn same(a:WorkShape,b:WorkShape)->bool {
+    a.algorithm==b.algorithm && a.precision==b.precision && a.batch==b.batch && a.layers==b.layers &&
+    a.rotations==b.rotations && a.controlled==b.controlled && a.readout==b.readout &&
+    a.shots==b.shots && a.resident==b.resident
+}
+fn admit(shape:WorkShape,d:Capacity,p:Preference)->u32 {
+    if p.fixed!=0 && d.engine!=p.fixed {return PLACE_PIN;}
+    if d.state!=PLACE_READY {return d.state;}
+    if d.precision!=shape.precision {return PLACE_PRECISION;}
+    if d.load>=100 {return PLACE_BUSY;}
+    // available=0 means telemetry unavailable, 1 means exhausted.
+    if d.required>d.limit || d.available==1 || (d.available!=0 && d.required>d.available) {return PLACE_MEMORY;}
+    PLACE_READY
+}
+fn cost(c:CostPoint,p:Preference)->f64 {
+    let warm:f64=if p.goal==PLACE_LATENCY {c.p95 as f64} else {c.p50 as f64};
+    if p.warm {return warm;}
+    ((c.setup as f64)+(c.first as f64)+warm*((p.repeats-1) as f64))/(p.repeats as f64)
+}
+// Lower bound across previously measured devices. This is used ONLY
+// to order probes and skip dominated candidates. Actual placement always
+// verifies the driver, executable and program family on the live device.
+pub fn place_hint(s:WorkShape,d:Capacity,p:Preference,t:*CostPoint,n:u32,cpu:Estimate)->Estimate {
+    let mut r:Estimate=Estimate{engine:d.engine,reason:admit(s,d,p),cost:0.0,lo:0,hi:0,measured:false};
+    if r.reason!=PLACE_READY || p.fixed!=0 {return r;}
+    if n>4096 || (n!=0 && t==0 as *CostPoint) || p.repeats==0 {r.reason=PLACE_INPUT;return r;}
+    if cpu.reason==PLACE_READY && !cpu.measured {r.reason=PLACE_UNKNOWN;return r;}
+    let mut seen:[u64;8]=[0;8];
+    let mut length:u32=0;let mut i:u32=0;
+    while i<n {
+        let c:CostPoint=t[i];i+=1;
+        let k:u32=c.shape.scale;
+        if c.engine!=d.engine || !same(s,c.shape) || k==0 || k>31 || k+2<s.scale || k>s.scale+2 {continue;}
+        let mut j:u32=0;
+        while j<length && seen[j]!=c.signature {j+=1;}
+        if j<length {continue;}
+        // Bound the work even for a table containing thousands of
+        // different hosts. A full probe remains safe in this case.
+        if length==8 {r.cost=0.0;r.measured=false;return r;}
+        seen[length]=c.signature;length+=1;
+        let mut candidate:Capacity=d;
+        candidate.signature=c.signature;
+        let trial:Estimate=place_estimate(s,candidate,p,t,n);
+        if trial.measured && (!r.measured || trial.cost<r.cost) {r=trial;}
+    }
+    if !r.measured {r.reason=PLACE_UNKNOWN;}
+    else if cpu.measured && r.cost>cpu.cost*(if p.previous==d.engine {1.10} else {1.0}) {r.reason=PLACE_SLOWER;}
+    r
+}
+pub fn place_estimate(s:WorkShape,d:Capacity,p:Preference,t:*CostPoint,n:u32)->Estimate {
+    let mut r:Estimate=Estimate{engine:d.engine,reason:PLACE_INPUT,cost:0.0,lo:0,hi:0,measured:false};
+    if d.engine==0 || s.scale==0 || s.scale>31 || p.repeats==0 || n>4096 || (n!=0 && t==0 as *CostPoint) ||
+       (p.goal!=PLACE_LATENCY && p.goal!=PLACE_THROUGHPUT) {return r;}
+    r.reason=admit(s,d,p);
+    if r.reason!=PLACE_READY {return r;}
+    let mut before:f64=0.0;let mut after:f64=0.0;
+    let mut stale:bool=false;
+    let mut i:u32=0;
+    while i<n {
+        let c:CostPoint=t[i];i+=1;
+        if c.engine!=d.engine || !same(s,c.shape) {continue;}
+        if d.signature==0 || c.signature!=d.signature {stale=true;continue;}
+        if c.p50==0 || c.first==0 || c.p95<c.p50 {continue;}
+        let k:u32=c.shape.scale;
+        if k==0 || k>31 || k+2<s.scale || k>s.scale+2 {continue;}
+        if k<=s.scale && k>=r.lo {r.lo=k;before=cost(c,p);}
+        if k>=s.scale && (r.hi==0 || k<=r.hi) {r.hi=k;after=cost(c,p);}
+    }
+    if r.lo==0 || r.hi==0 {
+        if p.fixed==0 && d.engine!=PLACE_CPU {r.reason=if stale {PLACE_STALE} else {PLACE_UNKNOWN};}
+        return r;
+    }
+    let mut value:f64=before;
+    if r.lo!=r.hi {
+        // Interpolate linear work (amplitudes), not the qubit exponent.
+        let at:u32=(1 as u32)<<(s.scale-r.lo);
+        let end:u32=(1 as u32)<<(r.hi-r.lo);
+        value+=((at-1) as f64)/((end-1) as f64)*(after-before);
+    }
+    r.cost=value*100.0/((100-d.load) as f64);r.measured=true;r
+}
+pub fn place_select(s:WorkShape,d:*Capacity,count:u32,p:Preference,t:*CostPoint,n:u32,out:*Estimate)->Placement {
+    let mut choice:Placement=Placement{engine:0,cost:0.0,reason:"no_eligible_engine"};
+    if d==0 as *Capacity || out==0 as *Estimate || count>32 {return choice;}
+    let mut i:u32=0;let mut prev:f64=0.0;let mut cpu:bool=false;
+    while i<count {
+        let item:Estimate=place_estimate(s,d[i],p,t,n);
+        out[i]=item;i+=1;
+        if item.reason!=PLACE_READY {continue;}
+        if p.fixed!=0 {choice=Placement{engine:item.engine,cost:item.cost,reason:"pinned"};continue;}
+        if item.engine==PLACE_CPU && !item.measured {cpu=true;continue;}
+        if item.engine==p.previous {prev=item.cost;}
+        if choice.engine==0 || item.cost<choice.cost {
+            choice=Placement{engine:item.engine,cost:item.cost,reason:if p.warm {"measured_warm"} else {"measured_with_setup"}};
+        }
+    }
+    // A missing CPU baseline cannot justify offloading a small cold job.
+    if cpu {return Placement{engine:PLACE_CPU,cost:0.0,reason:"uncalibrated_cpu"};}
+    if p.fixed==0 && prev>0.0 && choice.engine!=p.previous && prev<=choice.cost*1.10 {
+        return Placement{engine:p.previous,cost:prev,reason:"hysteresis"};
+    }
+    choice
+}

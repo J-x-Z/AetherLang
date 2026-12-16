@@ -1,0 +1,63 @@
+// Generate calibration and unseen circuits in Aether, using the same
+// QISA serializer and verifier as user programs. Variant changes topology
+// and bound angles, never the number of operations or the cost cache.
+use result::Result;
+use quantum::*;
+use qisa::*;
+use bytes::Bytes;
+use artifact_io::artifact_publish;
+use parse_int::parse_bounded_i64;
+extern "C" {fn printf(s:*u8,...)->i32;}
+fn integer(a:*u8,limit:i64)->Result<u32,i32> {
+    let mut v:i64=0;
+    if !parse_bounded_i64(a,limit,&mut v as *i64) || v<0 {return Result::Err(2);}
+    Result::Ok(v as u32)
+}
+fn build(c:*Circuit,gates:u32,mixed:u32,variant:u32,path:*u8)->Result<(),i32> {
+    let n:u32=c.qubits;
+    let mut i:u32=0;
+    while i<gates {
+        let round:u32=i/6;
+        let pos:u32=i%6;
+        let low:u32=(round+variant)%(n/2);
+        let high:u32=n-1-((round*3)%(n/2));
+        let mut q:u32=high;
+        let mut ctrl:u32=0;
+        let mut kind:i32=Q_H;
+        let mut angle:f64=0.0;
+        if pos==0 {q=low;}
+        else if pos==1 {kind=Q_CX;ctrl=low;}
+        else if pos==2 {
+            if mixed!=0 {kind=Q_RY;angle=0.29+((i+variant) as f64)*0.007;}
+        } else if pos==3 {
+            q=(round+variant+1)%(n/2);
+            if mixed!=0 {kind=Q_RX;angle= -0.37-((i+variant) as f64)*0.003;}
+        } else if pos==4 {
+            kind=Q_CZ;q=low;ctrl=(high+variant)%(n/2)+(n-n/2);
+        } else if mixed!=0 {kind=Q_RZ;angle=0.19+((i+variant) as f64)*0.011;}
+        else {kind=if variant==0 {Q_Y} else {Q_X};}
+        let rc:i32=quantum_gate(c,kind,q,ctrl,angle);
+        if rc!=0 {return Result::Err(rc);}
+        i+=1;
+    }
+    let im:*QImage=qisa_circuit(c)?;
+    let mut pc:u32=0;
+    let rc:i32=qisa_verify(im,&mut pc as *u32);
+    if rc!=0 {qisa_free(im);return Result::Err(rc);}
+    let saved:Result<(),i32>=artifact_publish(path,Bytes{data:im.header as *u8,len:im.size as u64});
+    qisa_free(im);saved
+}
+fn run(v:**u8)->Result<(),i32> {
+    let n:u32=integer(v[1],22)?;
+    let gates:u32=integer(v[2],254)?;
+    let mixed:u32=integer(v[3],1)?;
+    let variant:u32=integer(v[4],8)?;
+    if n<4 || gates<6 {return Result::Err(2);}
+    let c:*Circuit=quantum_new(n)?;
+    let r:Result<(),i32>=build(c,gates,mixed,variant,v[5]);
+    quantum_free(c);r
+}
+fn main(n:i32,v:**u8)->i32 {
+    if n!=6 {return 2;}
+    match run(v) {Result::Ok(_)=>0,Result::Err(e)=>{printf("error=%d\n",e);e}}
+}

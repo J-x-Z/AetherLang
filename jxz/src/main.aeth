@@ -15,7 +15,7 @@ extern "C" {
 fn print_help() {
     puts("JXZ - AetherLang project driver\0" as *u8);
     puts("Usage: jxz <init [name]|build [--release] [--target TRIPLE]|run [-- args...]|test|clean [--target TRIPLE]|lsp|check [--target TRIPLE] [file]|symbols [--target TRIPLE] [file]|fetch|update>\0" as *u8);
-    puts("jxz qisa build|dump|fold-bound|run|sample|observe ...  |  jxz device file.aeth --target cpu|metal|vulkan -o artifact");
+    puts("jxz qisa build|dump|fold-bound|run|sample|observe|schedule ...  |  jxz device file.aeth --target cpu|metal|vulkan -o artifact");
     puts("jxz equiv int|field|rational|poly|tensor|histogram|unitary|process|channel ...");
     puts("AETHC selects the compiler; AETHER_BACKEND overrides its backend (llvm or c).\0" as *u8);
     puts("Targets: native, x86_64-w64-windows-gnu, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu.");
@@ -63,12 +63,15 @@ fn jxz_main(argc: i32, argv: **u8) -> i32 {
     // Preserve argument boundaries and the exact subcommand status.
     if strcmp(command,"qisa")==0 || strcmp(command,"device")==0 || strcmp(command,"equiv")==0 {
         if strcmp(command,"qisa")==0 && argc>=3 &&
-           (strcmp(argv[2],"sample")==0 || strcmp(argv[2],"run")==0 || strcmp(argv[2],"observe")==0) {
+           (strcmp(argv[2],"sample")==0 || strcmp(argv[2],"run")==0 || strcmp(argv[2],"observe")==0 ||
+            strcmp(argv[2],"schedule")==0) {
             let sub:*u8=argv[2];
             argv[2]=if strcmp(sub,"sample")==0 {
                 environment_tool("AETHER_VQSAMPLE","vqsample")
             } else if strcmp(sub,"observe")==0 {
                 environment_tool("AETHER_VQOBSERVE","vqobserve")
+            } else if strcmp(sub,"schedule")==0 {
+                environment_tool("AETHER_SCHEDULE","aether-schedule")
             } else {environment_tool("AETHER_VQRUN","vqrun")};
             let rc:i32=process_run(argv+2,0 as *u8);
             argv[2]=sub;return rc;

@@ -1,0 +1,54 @@
+use compute_placement::*;
+extern "C" {fn printf(s:*u8,...)->i32;}
+fn main()->i32 {
+    let mut s:WorkShape=WorkShape{algorithm:1,precision:32,scale:10,batch:1,layers:16,rotations:0,
+        controlled:4,readout:0,shots:0,resident:1};
+    let mut p:Preference=Preference{fixed:0,previous:0,goal:PLACE_LATENCY,repeats:1,warm:true};
+    let cpu:Capacity=Capacity{engine:1,signature:1,precision:32,state:0,load:0,required:16,limit:32,available:0};
+    let gpu:Capacity=Capacity{engine:2,signature:2,precision:32,state:0,load:0,required:64,limit:128,available:100};
+    let mut devices:[Capacity;2]=[cpu,gpu];
+    let mut items:[CostPoint;4]=[CostPoint{shape:s,engine:1,signature:1,p50:90,p95:100,setup:0,first:120};4];
+    items[1].engine=2;items[1].signature=2;items[1].p50=40;items[1].p95=95;items[1].setup=10000;
+    items[2]=items[0];items[3]=items[1];
+    items[2].shape.scale=12;items[2].p95=400;
+    items[3].shape.scale=12;items[3].p95=140;
+    let d:*Capacity=&mut devices[0] as *Capacity;
+    let t:*CostPoint=&mut items[0] as *CostPoint;
+    let mut out:[Estimate;2]=[Estimate{engine:0,reason:0,cost:0.0,lo:0,hi:0,measured:false};2];
+    let e:*Estimate=&mut out[0] as *Estimate;
+    if place_select(s,d,2,p,t,4,e).engine!=2 {return 1;}
+    if place_hint(s,d[1],p,t,4,e[0]).reason!=PLACE_READY {return 17;}
+    p.previous=1;
+    if place_select(s,d,2,p,t,4,e).engine!=1 {return 2;}
+    p.goal=PLACE_THROUGHPUT;
+    if place_select(s,d,2,p,t,4,e).engine!=2 {return 3;}
+    p.goal=PLACE_LATENCY;p.warm=false;
+    if place_select(s,d,2,p,t,4,e).engine!=1 {return 4;}
+    if place_hint(s,d[1],p,t,4,e[0]).reason!=PLACE_SLOWER {return 18;}
+    p.warm=true;p.previous=0;s.scale=11;
+    if place_select(s,d,2,p,t,4,e).engine!=2 || e[0].cost!=200.0 || e[1].cost!=110.0 {return 5;}
+    d[1].load=60;
+    if place_select(s,d,2,p,t,4,e).engine!=1 {return 6;}
+    d[1].load=0;d[1].signature=3;
+    if place_select(s,d,2,p,t,4,e).engine!=1 || e[1].reason!=PLACE_STALE {return 7;}
+    d[1]=gpu;d[1].available=1;
+    if place_select(s,d,2,p,t,4,e).engine!=1 || e[1].reason!=PLACE_MEMORY {return 8;}
+    d[1]=gpu;d[1].state=PLACE_LOST;p.fixed=2;
+    if place_select(s,d,2,p,t,4,e).engine!=0 || e[1].reason!=PLACE_LOST {return 9;}
+    p.fixed=0;d[1].state=PLACE_ABSENT;
+    if place_select(s,d,2,p,t,4,e).engine!=1 || e[1].reason!=PLACE_ABSENT {return 10;}
+    d[1]=gpu;s.precision=64;
+    if place_select(s,d,2,p,t,4,e).engine!=0 || e[0].reason!=PLACE_PRECISION {return 11;}
+    s.precision=32;s.resident=0;
+    if place_select(s,d,2,p,t,4,e).engine!=1 || e[1].reason!=PLACE_UNKNOWN {return 12;}
+    s.resident=1;s.layers+=1;
+    if place_select(s,d,2,p,t,4,e).engine!=1 || e[1].reason!=PLACE_UNKNOWN {return 13;}
+    p.fixed=2;
+    if place_select(s,d,2,p,t,4,e).engine!=2 {return 14;}
+    d[1].limit=63;
+    if place_select(s,d,2,p,t,4,e).engine!=0 {return 15;}
+    d[0].state=PLACE_ABSENT;d[1].state=PLACE_ABSENT;p.fixed=0;
+    if place_select(s,d,2,p,t,4,e).engine!=0 {return 16;}
+    printf("cold warm placement, interpolation, pinning, invalidation and loss ok\n");
+    0
+}
