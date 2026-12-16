@@ -13,7 +13,8 @@
 - `3731268` 修复并发收割和归一化计量，自动采样统一预算。执行 `sh tests/runtime16/run.sh "$M/build/soak" 2048`，61.21 秒内 6144 完成、2048 取消、0 重复。22q 计划和执行均为 512 条带。这里是生成内核的 CPU 参考，原始证据在 `$M/logs/rt-soak.log`。
 - `47ff1d8` 将 ADK1 的生成、校验、缓存和发布移到 Aether。`AETHC=aethc-native sh scripts/build_device.sh "$M/bin"` 后运行 `sh tests/native_device.sh "$M/bin" "$M/pack"`。另有 M4 Metal 62 项设备检查。 `f8ac61f` 加入 FileVeil 独立对照，默认 `sh tests/fileveil/run.sh "$M/fv-local"`，原始实测表见 `$M/fv/current/fileveil.json`。
 - `a13899f` 修正自举 native 目标和 JIT，连续自举的 C 和 LLVM IR 一致。 `1f602ff` 共用复数、布局、精确算术，`cfa92ba` 支持绑定角度后折叠相邻旋转。执行 `jxz qisa build examples/math/phase.aeth "$M/files/phase.aqi" 0.7 0.2` 和 `"$M/bin/qisac" fold-bound "$M/files/phase.aqi" "$M/files/folded.aqi"`。
-- 数学、符号、分布、算子、通道与闭合事件树测试在 `tests/regressions/math`，两套编译器的 LLVM/C 都已通过。接下来接入命令行、无解释器的原生请求和实测调度。原始要求在 `/Users/jiaxi/Downloads/AetherLang-Math-Equivalence-Scheduling.md`。
+- `8766911` 和 `25a1cbe` 实现数值、符号、分布、算子、通道和闭合事件树等价检查。执行 `sh tests/equivalence/run.sh "$M/bin" "$M/eq-new"`。37 例通过，Windows 仅交叉链接。 `338c64e` 支持直接从 JSON 生成状态、密度、计数和 AQI，执行 `sh tests/native_plugins.sh "$M/bin" "$M/plugin-new"`。4 种编译组合均通过 22 个负例和全部正例。
+- 新的 FP32 批量执行器在 M4 Metal 和 MoltenVK 均完成 22q 全振幅验证，日志 `$M/logs/sv-gpu.log`。重新运行运行时故障测试 16 轮，仍通过。下一项是实测缓存、调度、留出集与统一入口。原始要求在 `/Users/jiaxi/Downloads/AetherLang-Math-Equivalence-Scheduling.md`。
 
 ## 0.3.0 正式分发
 

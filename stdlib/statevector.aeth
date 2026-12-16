@@ -1,0 +1,181 @@
+// Bound FP32 unitary executor. No implicit promotion of an FP32 request
+// into the FP64 simulator, and no implicit approval to narrow FP64 data.
+// The public constructor is explicitly a conversion to binary32. A plan
+// owns its packed masks and rounded matrices and borrows no circuit storage.
+use result::Result;
+use quantum::*;
+use vqpu::vq_random;
+extern "C" {fn calloc(n:u64,m:u64)->*void;fn free(p:*void);}
+pub const SV_REVISION:u32=1;
+pub const SV_STATE:u32=0;
+pub const SV_SAMPLE:u32=1;
+
+pub struct SVPlan {
+    n:u32,batch:u32,gates:u32,groups:u32,rounds:u32,rotations:u32,controlled:u32,
+    elements:u32,parts:u32,shots:u32,seed:u32,output:u32,
+    host_bytes:u64,device_bytes:u64,
+    plan:[u32;766],matrix:[f32;2032]
+}
+pub fn sv_free(p:*SVPlan) {free(p as *void);}
+pub fn sv_compile_f32(c:*Circuit,batch:u32,axis:u32,shots:u32,seed:u32)->Result<*SVPlan,i32> {
+    if !quantum_validate(c) || batch==0 || (shots!=0 && axis>=c.qubits) {return Result::Err(Q_INVALID);}
+    if c.qubits>22 || c.gates.len>254 || batch>1024 || (batch as u64)*(shots as u64)>16777216 {
+        return Result::Err(Q_LIMIT);
+    }
+    let pairs:u32=(1 as u32)<<(c.qubits-1);
+    if (batch as u64)*(pairs as u64)>8388608 {return Result::Err(Q_LIMIT);}
+    let mut shift:u32=0;
+    while shift<10 && (64<<shift)<pairs && (batch<<(shift+1))<=65535 {shift+=1;}
+    if pairs>(262144<<shift) {return Result::Err(Q_LIMIT);}
+    let p:*SVPlan=calloc(1,size_of(SVPlan) as u64) as *SVPlan;
+    if p==0 as *SVPlan {return Result::Err(Q_ALLOC);}
+    p.n=c.qubits;p.batch=batch;p.gates=c.gates.len as u32;
+    p.shots=shots;p.seed=seed;
+    p.groups=batch<<shift;p.elements=batch*pairs*4;p.parts=2*p.groups;
+    p.plan[0]=pairs;p.plan[1]=shift;p.plan[2]=p.gates;
+    if shots!=0 {p.plan[3]=(1 as u32)<<axis;p.output=SV_SAMPLE;}
+    p.rounds=1+p.gates+p.output;
+    let mut i:u32=0;
+    while i<p.gates {
+        let g:QuantumGate=c.gates.data[i];
+        let m:[Complex64;4]=quantum_gate_matrix(g);
+        let mut j:u32=0;
+        while j<4 {
+            p.matrix[8*i+2*j]=m[j].re as f32;
+            p.matrix[8*i+2*j+1]=m[j].im as f32;
+            j+=1;
+        }
+        let bit:u32=(1 as u32)<<g.target;
+        let ctrl:u32=if g.kind>=Q_CX {(1 as u32)<<g.control} else {0};
+        p.plan[4+i*3]=bit;p.plan[5+i*3]=ctrl;
+        p.plan[6+i*3]=if g.kind==Q_SWAP {bit|ctrl} else {bit};
+        if quantum_rotation(g.kind) {p.rotations+=1;}
+        if ctrl!=0 {p.controlled+=1;}
+        i+=1;
+    }
+    p.host_bytes=(size_of(SVPlan) as u64)+(size_of(SVHost) as u64)+4*((p.elements as u64)+(p.parts as u64)+(p.groups as u64))+16*(batch as u64);
+    // Includes per-buffer rounding (six 16 KiB pages), meta and the
+    // optional 1 MiB Vulkan staging slice. The queue enforces actual charges.
+    p.device_bytes=4*((p.elements+p.parts+p.groups+4+11*p.gates+16) as u64)+98304+1048576;
+    Result::Ok(p)
+}
+pub struct SVHost {psi:*f32,partial:*f32,hist:*u64,ticks:*u32,capacity:u32,groups:u32,batch:u32}
+pub fn sv_host_free(h:*SVHost) {
+    if h!=0 as *SVHost {
+        free(h.psi as *void);free(h.partial as *void);free(h.hist as *void);free(h.ticks as *void);
+        free(h as *void);
+    }
+}
+pub fn sv_host(p:*SVPlan,budget:u64)->Result<*SVHost,i32> {
+    if p==0 as *SVPlan || p.host_bytes>budget {return Result::Err(Q_LIMIT);}
+    let h:*SVHost=calloc(1,size_of(SVHost) as u64) as *SVHost;
+    if h==0 as *SVHost {return Result::Err(Q_ALLOC);}
+    h.capacity=p.elements;h.groups=p.groups;h.batch=p.batch;
+    h.psi=calloc(p.elements as u64,4) as *f32;
+    h.partial=calloc(p.parts as u64,4) as *f32;
+    h.hist=calloc(p.batch as u64,16) as *u64;
+    h.ticks=calloc(p.groups as u64,4) as *u32;
+    if h.psi==0 as *f32 || h.partial==0 as *f32 || h.hist==0 as *u64 || h.ticks==0 as *u32 {
+        sv_host_free(h);return Result::Err(Q_ALLOC);
+    }
+    Result::Ok(h)
+}
+pub fn sv_fits(p:*SVPlan,h:*SVHost)->bool {
+    p!=0 as *SVPlan && h!=0 as *SVHost && h.capacity>=p.elements && h.groups>=p.groups && h.batch>=p.batch
+}
+// One stripe reduces 64 independent lane sums. Preserve the device's
+// binary tree on CPU, including the exact narrowing points.
+fn reduce(p:*SVPlan,h:*SVHost,item:u32,s:*f32) {
+    let mask:u32=p.plan[3];
+    let groups:u32=(1 as u32)<<p.plan[1];
+    let mut block:u32=0;
+    while block<groups {
+        let mut low:[f32;64]=[0.0;64];let mut high:[f32;64]=[0.0;64];
+        let mut lane:u32=0;
+        while lane<64 {
+            let mut k:u32=block*64+lane;
+            while k<p.plan[0] {
+                let i:u32=2*(k+(k&(~(mask-1))));
+                let j:u32=i+2*mask;
+                low[lane]+=s[i]*s[i]+s[i+1]*s[i+1];
+                high[lane]+=s[j]*s[j]+s[j+1]*s[j+1];
+                k+=groups*64;
+            }
+            lane+=1;
+        }
+        let mut width:u32=32;
+        while width!=0 {
+            lane=0;
+            while lane<width {
+                low[lane]+=low[lane+width];high[lane]+=high[lane+width];lane+=1;
+            }
+            width=width>>1;
+        }
+        let out:u32=2*(item*groups+block);
+        h.partial[out]=low[0];h.partial[out+1]=high[0];block+=1;
+    }
+}
+pub fn sv_cpu(p:*SVPlan,h:*SVHost)->i32 {
+    if !sv_fits(p,h) {return Q_INVALID;}
+    let pairs:u32=p.plan[0];
+    let mut item:u32=0;
+    while item<p.batch {
+        let state:*f32=h.psi+item*4*pairs;
+        let mut i:u32=0;
+        while i<4*pairs {state[i]=0.0;i+=1;}
+        state[2*(item&(2*pairs-1))]=1.0;
+        let mut g:u32=0;
+        while g<p.gates {
+            let t:u32=p.plan[4+3*g];
+            let ctrl:u32=p.plan[5+3*g];
+            let toggle:u32=p.plan[6+3*g];
+            let m:*f32=&p.matrix[8*g] as *f32;
+            let ar:f32=m[0];let ai:f32=m[1];let br:f32=m[2];let bi:f32=m[3];
+            let cr:f32=m[4];let ci:f32=m[5];let dr:f32=m[6];let di:f32=m[7];
+            let mut k:u32=0;
+            while k<pairs {
+                let index:u32=k+(k&(~(t-1)));
+                if (index&ctrl)==ctrl {
+                    let x:u32=2*index;
+                    let y:u32=2*(index^toggle);
+                    let xr:f32=state[x];let xi:f32=state[x+1];let yr:f32=state[y];let yi:f32=state[y+1];
+                    state[x]=(ar*xr-ai*xi)+(br*yr-bi*yi);
+                    state[x+1]=(ar*xi+ai*xr)+(br*yi+bi*yr);
+                    state[y]=(cr*xr-ci*xi)+(dr*yr-di*yi);
+                    state[y+1]=(cr*xi+ci*xr)+(dr*yi+di*yr);
+                }
+                k+=1;
+            }
+            g+=1;
+        }
+        if p.output==SV_SAMPLE {reduce(p,h,item,state);}
+        item+=1;
+    }
+    0
+}
+// Same small host tail on all engines. Only 2*stripes binary32 values
+// per state need to cross back for a sampled bit. No state normalization.
+pub fn sv_sample(p:*SVPlan,h:*SVHost)->i32 {
+    if !sv_fits(p,h) || p.output!=SV_SAMPLE {return Q_INVALID;}
+    let groups:u32=(1 as u32)<<p.plan[1];
+    let mut item:u32=0;
+    while item<p.batch {
+        let mut a:f64=0.0;let mut b:f64=0.0;
+        let mut i:u32=0;
+        while i<groups {
+            let at:u32=2*(item*groups+i);
+            a+=h.partial[at] as f64;b+=h.partial[at+1] as f64;i+=1;
+        }
+        let norm:f64=a+b;
+        if !(a>=0.0 && b>=0.0 && norm>=0.99999 && norm<=1.00001) {return Q_NUMERIC;}
+        let mut shot:u32=0;
+        let mut ones:u64=0;
+        while shot<p.shots {
+            let r:u32=vq_random(p.seed,item*p.shots+shot);
+            if ((r as f64)+0.5)*(norm/4294967296.0)>=a {ones+=1;}
+            shot+=1;
+        }
+        h.hist[2*item]=(p.shots as u64)-ones;h.hist[2*item+1]=ones;item+=1;
+    }
+    0
+}

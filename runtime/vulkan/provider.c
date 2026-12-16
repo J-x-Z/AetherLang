@@ -25,7 +25,8 @@ typedef struct {
     VkPhysicalDeviceMemoryProperties memory;
     VkDevice device;
     PFN_vkGetPhysicalDeviceMemoryProperties2KHR get_memory;
-    uint32_t family;
+    uint32_t family, timestamp_bits;
+    int profiling;
     VkQueue queue;
     VkCommandPool commands;
     Pipeline gemm;
@@ -45,7 +46,24 @@ typedef struct {
     VkCommandBuffer command;
     VkFence fence;
     Buffer *readback;
+    VkQueryPool timestamps;
 } Event;
+
+uint64_t aether_gpu_metrics_v1(void *device, void *event, uint64_t *queue_ns) {
+    Device *d=device;
+    (void)queue_ns;
+    if (!event) {
+        d->profiling=d->timestamp_bits && d->timestamp_bits<=64 && d->props.limits.timestampPeriod>0;
+        return ((uint64_t)d->props.apiVersion<<32)|d->props.driverVersion;
+    }
+    Event *e=event;
+    uint64_t values[2];
+    if (!e->timestamps || vkGetQueryPoolResults(d->device,e->timestamps,0,2,sizeof(values),values,
+            sizeof(uint64_t),VK_QUERY_RESULT_64_BIT)!=VK_SUCCESS) return 0;
+    uint64_t mask=UINT64_MAX>>(64-d->timestamp_bits);
+    double ns=(double)((values[1]-values[0])&mask)*d->props.limits.timestampPeriod;
+    return ns>0 && ns<(double)UINT64_MAX ? (uint64_t)ns : 0;
+}
 
 #define CHECK(call) do { result = (call); if (result != VK_SUCCESS) goto fail; } while (0)
 
@@ -144,6 +162,7 @@ static VkResult select_gpu(Device *d) {
                     // Count physical devices after filtering, never queues.
                     if (ordinal) { --ordinal; break; }
                     d->gpu = devices[i]; d->family = q; d->props = props;
+                    d->timestamp_bits=queues[q].timestampValidBits;
                     break;
                 }
             }
@@ -329,6 +348,7 @@ static void free_event(void *ctx, void *handle) {
     if (!e) return;
     vkDestroyFence(d->device, e->fence, NULL);
     if (e->command) vkFreeCommandBuffers(d->device, d->commands, 1, &e->command);
+    if (e->timestamps) vkDestroyQueryPool(d->device,e->timestamps,NULL);
     vkDestroyDescriptorPool(d->device, e->descriptors, NULL);
     free_buffer(d, e->readback);
     free(e);
@@ -459,11 +479,19 @@ static void *dispatch(Device *d, Pipeline *pipeline, Buffer **buffers, const uin
     VkMemoryBarrier between = {.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,
         .srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT,
         .dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT};
+    if (d->profiling) {
+        VkQueryPoolCreateInfo query = {.sType=VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+            .queryType=VK_QUERY_TYPE_TIMESTAMP,.queryCount=2};
+        CHECK(vkCreateQueryPool(d->device,&query,NULL,&e->timestamps));
+        vkCmdResetQueryPool(e->command,e->timestamps,0,2);
+        vkCmdWriteTimestamp(e->command,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,e->timestamps,0);
+    }
     for (uint32_t r=0; r<rounds; ++r) {
         if (r) vkCmdPipelineBarrier(e->command,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&between,0,NULL,0,NULL);
         vkCmdDispatch(e->command,groups_x,groups_y,1);
     }
+    if (e->timestamps) vkCmdWriteTimestamp(e->command,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,e->timestamps,1);
     VkMemoryBarrier output = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
         .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
     vkCmdPipelineBarrier(e->command, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT,

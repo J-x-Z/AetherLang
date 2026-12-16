@@ -1,0 +1,85 @@
+// FP32 bound unitary, 64 lanes per stripe. One dispatch completes a
+// whole layer before any group reads the next layer. The host chooses
+// enough stripes to cover the state in <=4096 tiles. A final optional
+// pass returns two high-accuracy partial masses per stripe for one bit.
+fn kernel(plan:ReadU32, matrix:ReadF32, psi:WriteF32, partial:WriteF32, ticks:WriteU32) {
+    let low:SharedF32=shared();
+    let high:SharedF32=shared();
+    let group:u32=group_id();
+    let turn:u32=broadcast(ticks[group]);
+    let pairs:u32=plan[0];
+    let shift:u32=plan[1];
+    let item:u32=group>>shift;
+    let stripe:u32=group&((1<<shift)-1);
+    let step:u32=64<<shift;
+    let tiles:u32=(pairs+step-1)>>(shift+6);
+    let begin:u32=item*(pairs*4);
+    let id:u32=stripe*64+lane();
+    let gates:u32=plan[2];
+    let mask:u32=plan[3];
+    if turn==0 {
+        // Independent initial basis states in a batch.
+        let basis:u32=item&(2*pairs-1);
+        for tile in 0..min(tiles,4096) {
+            let k:u32=id+tile*step;
+            if k<pairs {
+                let off:u32=begin+4*k;
+                psi[off]=0.0;psi[off+1]=0.0;psi[off+2]=0.0;psi[off+3]=0.0;
+                if (basis>>1)==k {psi[off+2*(basis&1)]=1.0;}
+            }
+        }
+    } else if turn<=gates {
+        let m:u32=(turn-1)*8;
+        let h:u32=4+(turn-1)*3;
+        let target:u32=plan[h];
+        let control:u32=plan[h+1];
+        let toggle:u32=plan[h+2];
+        let ar:f32=matrix[m];let ai:f32=matrix[m+1];
+        let br:f32=matrix[m+2];let bi:f32=matrix[m+3];
+        let cr:f32=matrix[m+4];let ci:f32=matrix[m+5];
+        let dr:f32=matrix[m+6];let di:f32=matrix[m+7];
+        for tile in 0..min(tiles,4096) {
+            let k:u32=id+tile*step;
+            let index:u32=k+(k&(~(target-1)));
+            if k<pairs && (index&control)==control {
+                let i:u32=begin+2*index;
+                let j:u32=begin+2*(index^toggle);
+                let xr:f32=psi[i];let xi:f32=psi[i+1];
+                let yr:f32=psi[j];let yi:f32=psi[j+1];
+                psi[i]=(ar*xr-ai*xi)+(br*yr-bi*yi);
+                psi[i+1]=(ar*xi+ai*xr)+(br*yi+bi*yr);
+                psi[j]=(cr*xr-ci*xi)+(dr*yr-di*yi);
+                psi[j+1]=(cr*xi+ci*xr)+(dr*yi+di*yr);
+            }
+        }
+    } else {
+        let mut a:f32=0.0;let mut b:f32=0.0;
+        for tile in 0..min(tiles,4096) {
+            let k:u32=id+tile*step;
+            if k<pairs {
+                let index:u32=k+(k&(~(mask-1)));
+                let i:u32=begin+2*index;
+                let j:u32=i+2*mask;
+                let xr:f32=psi[i];let xi:f32=psi[i+1];
+                let yr:f32=psi[j];let yi:f32=psi[j+1];
+                a=a+(xr*xr+xi*xi);
+                b=b+(yr*yr+yi*yi);
+            }
+        }
+        low[lane()]=a;high[lane()]=b;barrier();
+        for level in 0..6 {
+            let half:u32=32>>level;
+            if lane()<half {
+                low[lane()]=low[lane()]+low[lane()+half];
+                high[lane()]=high[lane()]+high[lane()+half];
+            }
+            barrier();
+        }
+        if lane()==0 {partial[group*2]=low[0];partial[group*2+1]=high[0];}
+    }
+    barrier();
+    if lane()==0 {
+        if turn>gates || (turn==gates && mask==0) {ticks[group]=0;}
+        else {ticks[group]=turn+1;}
+    }
+}

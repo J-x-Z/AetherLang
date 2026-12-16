@@ -135,6 +135,8 @@ typedef struct {
     Library library;
     void *device;
     const AetherGpuProviderV1 *api;
+    uint64_t (*metrics)(void *, void *, uint64_t *);
+    uint64_t last_ns, queue_ns;
 } Provider;
 
 void *aether_gpu_open(int32_t backend, const char *path, int32_t *code, int64_t *native) {
@@ -169,7 +171,7 @@ void *aether_gpu_open(int32_t backend, const char *path, int32_t *code, int64_t 
         library_close(library);
         return NULL;
     }
-    *provider = (Provider){library, device, api};
+    *provider = (Provider){.library=library, .device=device, .api=api};
     *code = 0;
     return provider;
 }
@@ -229,11 +231,36 @@ int32_t aether_gpu_event_status(void *ctx, void *event, int64_t *native) {
     return p->api->event_status(p->device, event, native);
 }
 
+uint64_t aether_gpu_profile(void *ctx) {
+    Provider *p = ctx;
+    if (!p) return 0;
+#if defined(_WIN32)
+    Symbol symbol = GetProcAddress(p->library, "aether_gpu_metrics_v1");
+#else
+    Symbol symbol = dlsym(p->library, "aether_gpu_metrics_v1");
+#endif
+    memcpy(&p->metrics, &symbol, sizeof(p->metrics));
+    p->last_ns = p->queue_ns = 0;
+    return p->metrics ? p->metrics(p->device, NULL, &p->queue_ns) : 0;
+}
+
+uint64_t aether_gpu_elapsed(void *ctx, uint64_t *queue_ns) {
+    Provider *p = ctx;
+    if (queue_ns) *queue_ns = p ? p->queue_ns : 0;
+    return p ? p->last_ns : 0;
+}
+
 int32_t aether_gpu_event_wait(void *ctx, void *event, int64_t *native) {
     Provider *p = ctx;
     *native = 0;
     if (!p || !event) return AETHER_GPU_FAILED;
-    return p->api->event_wait(p->device, event, native);
+    int32_t result = p->api->event_wait(p->device, event, native);
+    if (p->metrics) {
+        p->queue_ns = 0;
+        p->last_ns = result == AETHER_GPU_COMPLETE
+            ? p->metrics(p->device, event, &p->queue_ns) : 0;
+    }
+    return result;
 }
 
 void aether_gpu_event_free(void *ctx, void *event) {

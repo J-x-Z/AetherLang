@@ -1,0 +1,78 @@
+// Reusable device buffers for the same FP32 plan as statevector::sv_cpu.
+// The caller owns the session, and must finish or close it before reuse.
+use result::Result;
+use compute::*;
+use device::*;
+use statevector::*;
+extern "C" {fn calloc(n:u64,m:u64)->*void;fn free(p:*void);}
+pub struct SVBinding {
+    session:*DeviceSession,keys:[DeviceKey;5],used:u32,loaded:bool,pending:bool,complete:bool,
+    plan:*SVPlan,words:u32,coeffs:u32
+}
+pub fn sv_release(b:*SVBinding)->i32 {
+    if b==0 as *SVBinding {return 0;}
+    if b.session.command!=0 as *void {return COMPUTE_BUSY;}
+    let mut status:i32=0;
+    while b.used>0 {
+        b.used-=1;
+        let rc:i32=device_free(b.session,b.keys[b.used]);
+        if rc!=0 && status==0 {status=rc;}
+    }
+    free(b as *void);status
+}
+fn bind_buffer(b:*SVBinding,kind:u32,n:u32)->Result<(),i32> {
+    b.keys[b.used]=device_alloc(b.session,kind,n)?;b.used+=1;Result::Ok(())
+}
+fn allocate(b:*SVBinding,p:*SVPlan)->Result<(),i32> {
+    b.plan=p;b.words=4+3*p.gates;b.coeffs=if p.gates==0 {8} else {8*p.gates};
+    bind_buffer(b,DEV_U32,b.words)?;
+    bind_buffer(b,DEV_F32,b.coeffs)?;
+    bind_buffer(b,DEV_F32,p.elements)?;
+    bind_buffer(b,DEV_F32,p.parts)?;
+    bind_buffer(b,DEV_U32,p.groups)?;
+    Result::Ok(())
+}
+pub fn sv_bind(s:*DeviceSession,p:*SVPlan)->Result<*SVBinding,i32> {
+    if s==0 as *DeviceSession || p==0 as *SVPlan || s.header.count!=5 || s.header.layout!=270867 {
+        return Result::Err(COMPUTE_ARGUMENT);
+    }
+    if s.lost {return Result::Err(COMPUTE_DEVICE);}
+    if s.command!=0 as *void {return Result::Err(COMPUTE_BUSY);}
+    let b:*SVBinding=calloc(1,size_of(SVBinding) as u64) as *SVBinding;
+    if b==0 as *SVBinding {return Result::Err(COMPUTE_ALLOCATION);}
+    b.session=s;
+    match allocate(b,p) {
+        Result::Ok(_)=>Result::Ok(b),
+        Result::Err(e)=>{sv_release(b);Result::Err(e)}
+    }
+}
+pub fn sv_upload(b:*SVBinding,h:*SVHost)->i32 {
+    if b==0 as *SVBinding || !sv_fits(b.plan,h) {return COMPUTE_ARGUMENT;}
+    let p:*SVPlan=b.plan;
+    if b.pending {return COMPUTE_BUSY;}
+    b.loaded=false;b.complete=false;
+    let mut rc:i32=device_upload(b.session,b.keys[0],0,b.words,(&p.plan[0] as *u32) as *void);
+    if rc==0 {rc=device_upload(b.session,b.keys[1],0,b.coeffs,(&p.matrix[0] as *f32) as *void);}
+    if rc==0 {rc=device_upload(b.session,b.keys[4],0,p.groups,h.ticks as *void);}
+    b.loaded=rc==0;
+    rc
+}
+pub fn sv_submit(b:*SVBinding)->i32 {
+    if b==0 as *SVBinding || !b.loaded {return COMPUTE_ARGUMENT;}
+    if b.pending {return COMPUTE_BUSY;}
+    b.complete=false;
+    let rc:i32=device_submit(b.session,&b.keys[0] as *DeviceKey,5,b.plan.groups,b.plan.rounds);
+    b.pending=rc==0;rc
+}
+pub fn sv_wait(b:*SVBinding)->i32 {
+    if b==0 as *SVBinding || !b.pending {return COMPUTE_ARGUMENT;}
+    let rc:i32=device_wait(b.session);
+    if rc==COMPUTE_BUSY {return rc;}
+    b.complete=rc==0;b.pending=false;
+    rc
+}
+pub fn sv_read(b:*SVBinding,h:*SVHost,full:bool)->i32 {
+    if b==0 as *SVBinding || !b.complete || !sv_fits(b.plan,h) {return COMPUTE_ARGUMENT;}
+    if full || b.plan.output==SV_STATE {return device_read(b.session,b.keys[2],0,b.plan.elements,h.psi as *void);}
+    device_read(b.session,b.keys[3],0,b.plan.parts,h.partial as *void)
+}

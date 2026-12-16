@@ -82,9 +82,25 @@ pub fn device_open(context:u64,backend:i32,path:*u8,budget:u64,data:*u8,length:u
     if context==0 {return Result::Err(COMPUTE_ARGUMENT);}
     let valid:i32=device_validate(data,length,backend);
     if valid!=0 {return Result::Err(valid);}
-    let mut queue:*ComputeQueue=match compute_queue_with_provider(backend,budget,path) {
+    let queue:*ComputeQueue=match compute_queue_with_provider(backend,budget,path) {
         Result::Ok(q)=>q,Result::Err(e)=>{return Result::Err(e.code);},
     };
+    dev_attach(context,queue,data)
+}
+// A planner may inspect caps and available memory before compiling.
+// Validation failures leave the caller's queue untouched. Once consumed,
+// the handle is nulled, including when pipeline compilation subsequently fails.
+pub fn device_adopt(context:u64,owner:**ComputeQueue,data:*u8,length:u64)->Result<*DeviceSession,i32> {
+    if context==0 || owner==0 as **ComputeQueue || *owner==0 as *ComputeQueue {return Result::Err(COMPUTE_ARGUMENT);}
+    let queue:*ComputeQueue=*owner;
+    if queue.refs!=1 || queue.used!=0 || queue.closed || queue.submitted!=0 {return Result::Err(COMPUTE_BUSY);}
+    let valid:i32=device_validate(data,length,queue.backend);
+    if valid!=0 {return Result::Err(valid);}
+    *owner=0 as *ComputeQueue;
+    dev_attach(context,queue,data)
+}
+fn dev_attach(context:u64,owned:*ComputeQueue,data:*u8)->Result<*DeviceSession,i32> {
+    let mut queue:*ComputeQueue=owned;
     let h:*DeviceHeader=data as *DeviceHeader;
     if h.device_id!=0 && compute_device_id(queue)!=h.device_id {
         compute_queue_close(&mut queue as **ComputeQueue);return Result::Err(DEV_PLACEMENT);

@@ -72,6 +72,17 @@ int32_t aether_gpu_event_status(void *ctx, void *event, int64_t *native);
 int32_t aether_gpu_event_wait(void *ctx, void *event, int64_t *native);
 void aether_gpu_event_free(void *ctx, void *event);
 
+// Optional, independent instrumentation symbol. ABI v1 providers without
+// it still work. A null event enables profiling on this queue and returns
+// a driver identity. Otherwise return elapsed GPU nanoseconds of a completed
+// event. A zero duration or host-to-device interval means unavailable.
+#if defined(_WIN32) && defined(AETHER_GPU_BUILD_PROVIDER)
+__declspec(dllexport)
+#endif
+uint64_t aether_gpu_metrics_v1(void *device, void *event, uint64_t *queue_ns);
+uint64_t aether_gpu_profile(void *ctx);
+uint64_t aether_gpu_elapsed(void *ctx, uint64_t *queue_ns);
+
 // Optional program ABI. A program is a trusted compiler artifact. All buffers
 // including the last 32-byte bounds/fault record are retained by the submitting
 // session until the ordinary provider event becomes terminal.

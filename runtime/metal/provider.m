@@ -15,6 +15,7 @@
 typedef struct {
     void *device, *queue, *pipeline;
     AetherGpuCaps properties;
+    int profiling;
 } MetalContext;
 typedef struct {
     MetalContext *owner;
@@ -25,7 +26,30 @@ typedef struct {
     MetalContext *owner;
     void *command;
     MetalBuffer *workspace, *a, *b, *c;
+    double submitted;
 } MetalEvent;
+uint64_t aether_gpu_metrics_v1(void *device, void *event, uint64_t *queue_ns) {
+    MetalContext *ctx=device;
+    if (!event) {
+        ctx->profiling=1;
+        // Metal is distributed with the host OS. The benchmark also
+        // fingerprints the OS build and the exact provider image.
+        NSOperatingSystemVersion os=NSProcessInfo.processInfo.operatingSystemVersion;
+        return ((uint64_t)os.majorVersion<<32)|((uint64_t)os.minorVersion<<16)|(uint64_t)os.patchVersion;
+    }
+    MetalEvent *e=event;
+    if (e->owner!=ctx) return 0;
+    if (@available(macOS 10.15, *)) {
+        id<MTLCommandBuffer> cmd=(__bridge id<MTLCommandBuffer>)e->command;
+        double start=cmd.GPUStartTime, end=cmd.GPUEndTime;
+        if (start>0 && end>start) {
+            if (e->submitted>0 && start>e->submitted)
+                *queue_ns=(uint64_t)((start-e->submitted)*1e9);
+            return (uint64_t)((end-start)*1e9);
+        }
+    }
+    return 0;
+}
 static void fail(int32_t *code, int64_t *native, int32_t value, int64_t detail) {
     if (code) *code=value;
     if (native) *native=detail;
@@ -244,6 +268,7 @@ static void *dispatch_program(void *raw,void *program,void *const *buffers,uint3
             [enc endEncoding];
         }
         event->owner=ctx;event->command=(__bridge_retained void *)cmd;
+        if (ctx->profiling) event->submitted=NSProcessInfo.processInfo.systemUptime;
         [cmd commit];
     }
     *code=0;

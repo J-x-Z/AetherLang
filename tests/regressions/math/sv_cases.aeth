@@ -1,0 +1,126 @@
+use result::Result;
+use quantum::*;
+use statevector::*;
+use statevector_device::*;
+use device::*;
+use compute::*;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn fabs(x:f64)->f64;
+    fn aether_gpu_profile(ctx:*void)->u64;
+    fn aether_gpu_elapsed(ctx:*void,lead:*u64)->u64;
+}
+fn must(v:bool,n:i32)->Result<(),i32> {if !v {return Result::Err(n);} Result::Ok(())}
+fn ok(v:i32)->Result<(),i32> {if v!=0 {return Result::Err(v);}Result::Ok(())}
+fn reference(data:*f32,c:*Circuit,batch:u32)->Result<f64,i32> {
+    let s:*QuantumState=quantum_state_new(c.qubits,22)?;
+    let mut worst:f64=0.0;
+    let mut item:u32=0;
+    while item<batch {
+        let mut i:u64=0;
+        while i<s.length {s.amplitudes[i]=q_complex(0.0,0.0);i+=1;}
+        s.amplitudes[(item as u64)&(s.length-1)].re=1.0;
+        i=0;
+        while i<c.gates.len {ok(quantum_apply(s,c.gates.data[i]))?;i+=1;}
+        i=0;
+        let mut mass:f64=0.0;
+        while i<s.length {
+            let at:u64=2*(s.length*(item as u64)+i);
+            let a:f64=data[at] as f64;
+            let b:f64=data[at+1] as f64;
+            let x:f64=fabs(a-s.amplitudes[i].re);
+            let y:f64=fabs(b-s.amplitudes[i].im);
+            if x>worst {worst=x;}
+            if y>worst {worst=y;}
+            mass+=a*a+b*b;i+=1;
+        }
+        must(fabs(mass-1.0)<1e-5 && worst<2e-6,63)?;
+        item+=1;
+    }
+    quantum_state_free(s);Result::Ok(worst)
+}
+fn run(s:*DeviceSession,n:u32,batch:u32,shots:u32)->Result<(),i32> {
+    let c:*Circuit=quantum_new(n)?;
+    let hi:u32=n-1;
+    ok(quantum_gate(c,Q_H,0,0,0.0))?;
+    ok(quantum_gate(c,Q_CX,hi,0,0.0))?;
+    ok(quantum_gate(c,Q_X,1,0,0.0))?;
+    ok(quantum_gate(c,Q_Z,hi,0,0.0))?;
+    ok(quantum_gate(c,Q_CZ,1,hi,0.0))?;
+    ok(quantum_gate(c,Q_Y,0,0,0.0))?;
+    ok(quantum_gate(c,Q_RY,hi,0,0.71))?;
+    ok(quantum_gate(c,Q_RX,0,0,-0.13))?;
+    ok(quantum_gate(c,Q_RZ,hi,0,-0.65))?;
+    ok(quantum_gate(c,Q_SWAP,hi,0,0.0))?;
+    let p:*SVPlan=sv_compile_f32(c,batch,hi,shots,731)?;
+    let h:*SVHost=sv_host(p,201326592)?;
+    ok(sv_cpu(p,h))?;
+    let cpu:f64=reference(h.psi,c,batch)?;
+    let mut bins:[u64;128]=[0;128];
+    if shots!=0 {
+        ok(sv_sample(p,h))?;
+        let mut i:u32=0;
+        while i<batch*2 {bins[i]=h.hist[i];i+=1;}
+    }
+    let mut actual:f64=cpu;
+    let mut elapsed:u64=0;let mut queue:u64=0;
+    if s!=0 as *DeviceSession {
+        let before:u64=s.queue.used;
+        let bind:*SVBinding=sv_bind(s,p)?;
+        must(sv_submit(bind)==COMPUTE_ARGUMENT,64)?;
+        ok(sv_upload(bind,h))?;
+        must(sv_read(bind,h,false)==COMPUTE_ARGUMENT,65)?;
+        let mut repeat:u32=0;
+        while repeat<2 {
+            ok(sv_submit(bind))?;
+            must(sv_submit(bind)==COMPUTE_BUSY && sv_release(bind)==COMPUTE_BUSY,66)?;
+            ok(sv_wait(bind))?;
+            elapsed=aether_gpu_elapsed(s.queue.provider,&mut queue as *u64);
+            must(sv_wait(bind)==COMPUTE_ARGUMENT,67)?;
+            ok(sv_read(bind,h,false))?;
+            if shots!=0 {
+                ok(sv_sample(p,h))?;
+                let mut i:u32=0;
+                while i<batch*2 {must(h.hist[i]==bins[i],68)?;i+=1;}
+                ok(sv_read(bind,h,true))?;
+            }
+            actual=reference(h.psi,c,batch)?;
+            repeat+=1;
+        }
+        ok(sv_release(bind))?;
+        must(s.queue.used==before,69)?;
+    }
+    printf("q=%u batch=%u shots=%u groups=%u cpu_err=%.5g err=%.5g gpu_ns=%llu queue_ns=%llu\n",
+        n,batch,shots,p.groups,cpu,actual,elapsed,queue);
+    sv_host_free(h);sv_free(p);quantum_free(c);
+    Result::Ok(())
+}
+fn suite(s:*DeviceSession,large:bool)->Result<(),i32> {
+    run(s,3,1,0)?;run(s,6,64,1000)?;run(s,10,4,0)?;run(s,17,1,4096)?;
+    if large {run(s,22,1,4096)?;}
+    Result::Ok(())
+}
+fn check(n:i32,v:**u8)->Result<(),i32> {
+    if n==1 {return suite(0 as *DeviceSession,false);}
+    if n<4 {return Result::Err(100);}
+    let backend:i32=if strcmp(v[1],"metal")==0 {2} else {3};
+    let mut file:Vec<u8>=read_path_bytes(v[3],1048576)?;
+    let mut queue:*ComputeQueue=match compute_queue_with_provider(backend,201326592,v[2]) {
+        Result::Ok(q)=>q,Result::Err(e)=>{printf("provider %d %lld\n",e.code,e.native);return Result::Err(e.code);}
+    };
+    let caps:ComputeDeviceCaps=compute_device_caps(queue);
+    let driver:u64=aether_gpu_profile(queue.provider);
+    printf("device=%s driver=%llu\n",&caps.name[0] as *u8,driver);
+    let s:*DeviceSession=device_adopt(891,&mut queue as **ComputeQueue,file.data,file.len)?;
+    must(queue==0 as *ComputeQueue,70)?;
+    vec_free(&mut file as *Vec<u8>);
+    let r:Result<(),i32>=suite(s,n>4);
+    printf("submits=%llu passes=%llu peak=%llu failed=%llu\n",s.queue.submitted,s.passes,s.queue.peak,s.queue.failed);
+    device_close(s);r
+}
+fn main(n:i32,v:**u8)->i32 {
+    match check(n,v) {Result::Ok(_)=>0,Result::Err(e)=>{printf("failed %d\n",e);e}}
+}
