@@ -4,7 +4,8 @@ use model::*;
 use runtime::*;
 use lexer::boot_lex;
 use parser::boot_parse;
-use host_platform::{fopen,fseek,ftell};
+use host_platform::{fopen,fseek,ftell,realpath,mkstemp,fdopen,close,rename,remove};
+use native_driver::boot_sibling;
 
 pub fn device_read(ctx:*BootContext, limit:u64)->bool {
     let file:*void=fopen(ctx.path,"rb");
@@ -35,10 +36,23 @@ pub fn device_parse(ctx:*BootContext)->bool {
 }
 pub fn device_write(ctx:*BootContext, path:*u8, data:*u8, bytes:u64)->bool {
     if strcmp(path,ctx.path)==0 {boot_error(ctx,ctx.cursor,"input and output must differ");return false;}
-    let file:*void=fopen(path,"wb");
-    if file==0 as *void {boot_error(ctx,ctx.cursor,"cannot open output");return false;}
+    let actual:*u8=realpath(path,0 as *u8);
+    if actual!=0 as *u8 {
+        let original:*u8=realpath(ctx.path,0 as *u8);
+        let alias:bool=original==0 as *u8 || strcmp(actual,original)==0;
+        free(actual as *void);free(original as *void);
+        if alias {boot_error(ctx,ctx.cursor,"input and output must differ");return false;}
+    }
+    let temporary:*u8=boot_sibling(ctx,path);
+    if ctx.failed {return false;}
+    let fd:i32=mkstemp(temporary);
+    if fd<0 {boot_error(ctx,ctx.cursor,"cannot create output temporary");return false;}
+    let file:*void=fdopen(fd,"wb");
+    if file==0 as *void {close(fd);remove(temporary);boot_error(ctx,ctx.cursor,"cannot open output");return false;}
     let count:u64=fwrite(data,1,bytes,file);
     let status:i32=fclose(file);
-    if count!=bytes || status!=0 {boot_error(ctx,ctx.cursor,"cannot write output");return false;}
+    if count!=bytes || status!=0 || rename(temporary,path)!=0 {
+        remove(temporary);boot_error(ctx,ctx.cursor,"cannot write output");return false;
+    }
     return true;
 }

@@ -1,0 +1,58 @@
+// Explicit specialization of an already bound AQI. Never use this for
+// differentiation or rebinding. Preserve the original slot table for the
+// continuation and append one literal per merged rotation.
+use qisa::*;
+use quantum::{quantum_angle_valid,Q_LIMIT,Q_UNSUPPORTED};
+use result::Result;
+fn mergeable(im:*QImage,pc:u32,end:u32)->bool {
+    if pc+1>=end {return false;}
+    let a:QWord=im.code[pc];
+    let b:QWord=im.code[pc+1];
+    if a.op<5 || a.op>7 || a.op!=b.op || a.a!=b.a {return false;}
+    let x:f64=qisa_gate(im,a).angle;
+    let y:f64=qisa_gate(im,b).angle;
+    let s:f64=x+y;
+    if !quantum_angle_valid(s) {return false;}
+    // Knuth TwoSum. Never lose a small adjustment to a large angle.
+    let z:f64=s-x;
+    let residual:f64=(x-(s-z))+(y-z);
+    return residual==0.0;
+}
+pub fn qisa_fold_bound(im:*QImage,bad:*u32)->Result<*QImage,i32> {
+    let end:u32=qisa_prefix_end(im,bad)?;
+    let h:*QHeader=im.header;
+    let mut pc:u32=0;
+    let mut pairs:u32=0;
+    while pc<end {
+        if mergeable(im,pc,end) {pairs+=1;pc+=2;} else {pc+=1;}
+    }
+    if pairs>QISA_MAX_WORDS-h.constants {return Result::Err(Q_LIMIT);}
+    // No edge may re-enter the optimized prefix (including the second
+    // half of a pair). All later targets move by exactly the same delta.
+    while pc<h.count {
+        let w:QWord=im.code[pc];
+        if pairs!=0 && ((w.op==QA_BRANCH && w.c<end) || (w.op==QA_JUMP && w.a<end)) {
+            *bad=pc;return Result::Err(Q_UNSUPPORTED);
+        }
+        pc+=1;
+    }
+    let out:*QImage=qisa_new(h.qubits,h.bits,h.count-pairs,h.constants+pairs)?;
+    let mut i:u32=0;
+    while i<h.constants {out.angles[i]=im.angles[i];i+=1;}
+    let mut dest:u32=0;
+    pc=0;
+    while pc<h.count {
+        let mut w:QWord=im.code[pc];
+        out.locations[dest]=im.locations[pc];
+        if mergeable(im,pc,end) {
+            out.angles[i]=qisa_gate(im,w).angle+qisa_gate(im,im.code[pc+1]).angle;
+            w.c=i;i+=1;pc+=1;
+        } else if w.op==QA_BRANCH {w.c-=pairs;}
+        else if w.op==QA_JUMP {w.a-=pairs;}
+        out.code[dest]=w;
+        dest+=1;pc+=1;
+    }
+    let status:i32=qisa_verify(out,bad);
+    if status!=0 {qisa_free(out);return Result::Err(status);}
+    Result::Ok(out)
+}

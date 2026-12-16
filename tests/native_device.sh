@@ -32,6 +32,9 @@ ln -s "../space input.aeth" "nested out/alias"
 if compile --emit-source "nested out/alias" >> invalid.log 2>&1; then exit 1; fi
 cmp expected "nested out/add.adk"
 cmp "$root/examples/device/add.aeth" "space input.aeth"
+if "$bin/devicec" metal "space input.aeth" "./space input.aeth" >> invalid.log 2>&1; then exit 1; fi
+if "$bin/devicec" metal "space input.aeth" "nested out/alias" >> invalid.log 2>&1; then exit 1; fi
+cmp "$root/examples/device/add.aeth" "space input.aeth"
 compile --device-id 0xffffffffffffffff > pinned.json
 grep -q '"device":18446744073709551615' pinned.json
 if cmp -s expected "nested out/add.adk"; then exit 1; fi

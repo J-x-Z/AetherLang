@@ -1,0 +1,47 @@
+use result::Result;
+use qisa::*;
+use qisa_fold::qisa_fold_bound;
+use quantum::Q_UNSUPPORTED;
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+
+fn check(im:*QImage)->Result<i32,i32> {
+    im.code[0]=qword(QA_ALLOC,0,0,0);
+    im.code[1]=qword(QA_INIT,0,0,0);
+    im.code[2]=qword(7,0,0,0);
+    im.code[3]=qword(7,0,0,1|QA_NEGATE);
+    im.code[4]=qword(QA_YIELD,0,0,0);
+    im.code[5]=qword(QA_MZ,0,0,0);
+    im.code[6]=qword(QA_BRANCH,0,1,8);
+    im.code[7]=qword(5,0,0,0);
+    im.code[8]=qword(QA_RESET,0,0,0);
+    im.code[9]=qword(QA_FREE,0,0,0);
+    im.code[10]=qword(QA_END,0,0,0);
+    im.angles[0]=2.0;im.angles[1]=0.5;im.locations[5]=QSource{line:70,column:9};
+    let mut at:u32=0;
+    let a:*QImage=qisa_fold_bound(im,&mut at as *u32)?;
+    let correct:bool=a.header.count==10 && a.header.constants==3 && a.code[2].c==2 && a.angles[2]==1.5 &&
+        a.code[4].op==QA_MZ && a.locations[4].line==70 && a.code[5].c==7 &&
+        a.code[6].c==0 && a.angles[0]==2.0 && im.code[6].c==8;
+    qisa_free(a);
+    if !correct {return Result::Err(81);}
+    im.angles[0]=1.0e20;
+    let b:*QImage=qisa_fold_bound(im,&mut at as *u32)?;
+    let preserved:bool=b.header.count==11 && b.header.constants==2 && b.code[3].c==(1|QA_NEGATE);
+    qisa_free(b);
+    if !preserved {return Result::Err(82);}
+    im.angles[0]=2.0;
+    im.code[6].c=3;
+    if qisa_verify(im,&mut at as *u32)!=0 {return Result::Err(83);}
+    match qisa_fold_bound(im,&mut at as *u32) {
+        Result::Ok(c)=>{qisa_free(c);return Result::Err(84);},
+        Result::Err(e)=>{if e!=Q_UNSUPPORTED || at!=6 {return Result::Err(85);}},
+    }
+    printf("fused=1 branch=relocated inexact=preserved reentry=rejected\n");
+    Result::Ok(0)
+}
+fn main()->i32 {
+    let im:*QImage=match qisa_new(1,1,11,2) {Result::Ok(x)=>x,Result::Err(e)=>{return e;}};
+    let r:Result<i32,i32>=check(im);
+    qisa_free(im);
+    match r {Result::Ok(code)=>code,Result::Err(e)=>{printf("fold error=%d\n",e);e}}
+}

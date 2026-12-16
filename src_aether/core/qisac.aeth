@@ -3,6 +3,7 @@ use model::*;
 use runtime::*;
 use device_source::*;
 use qisa::*;
+use qisa_fold::qisa_fold_bound;
 use qisa_lower::qisa_lower;
 use result::Result;
 
@@ -33,12 +34,25 @@ fn qc_listing(image:*QImage) {
     }
 }
 fn qc_driver(ctx:*BootContext,argc:i32,argv:**u8)->i32 {
-    if argc==3 && strcmp(argv[1],"dump")==0 {
+    let fold:bool=argc==4 && strcmp(argv[1],"fold-bound")==0;
+    if fold || (argc==3 && strcmp(argv[1],"dump")==0) {
         if !device_read(ctx,2097184) {return 1;}
         let mut pc:u32=0;
         let image:*QImage=match qisa_load(ctx.source,ctx.length,&mut pc as *u32) {
             Result::Ok(v)=>v,Result::Err(e)=>{printf("invalid image: error %d at pc %u\n",e,pc);return 1;},
         };
+        if fold {
+            let result:Result<*QImage,i32>=qisa_fold_bound(image,&mut pc as *u32);
+            let before:u32=image.header.count;
+            qisa_free(image);
+            let out:*QImage=match result {
+                Result::Ok(v)=>v,Result::Err(e)=>{printf("cannot specialize: error %d at pc %u\n",e,pc);return 1;},
+            };
+            let saved:bool=device_write(ctx,argv[3],out.header as *u8,out.size as u64);
+            if saved {printf("bound rotations merged=%u (fixed inputs only)\n",before-out.header.count);qc_listing(out);}
+            qisa_free(out);
+            return if saved {0} else {1};
+        }
         qc_listing(image);qisa_free(image);return 0;
     }
     if argc>=4 && strcmp(argv[1],"build")==0 {
@@ -54,7 +68,7 @@ fn qc_driver(ctx:*BootContext,argc:i32,argv:**u8)->i32 {
     return 2;
 }
 fn main(argc:i32,argv:**u8)->i32 {
-    if argc<3 {printf("usage: qisac build kernel.aeth out.aqi [angles ...] | dump file.aqi\n");return 2;}
+    if argc<3 {printf("usage: qisac build kernel.aeth out.aqi [angles ...] | dump file.aqi | fold-bound in.aqi out.aqi\n");return 2;}
     let ctx:*BootContext=boot_context_new(0 as *u8,0,argv[2]);
     if ctx==0 as *BootContext {return 1;}
     let status:i32=qc_driver(ctx,argc,argv);
