@@ -37,7 +37,7 @@ aether-device runtime/device/scheduler.aeth --target metal \
 
 ## 可选 CUDA 工作组
 
-Linux x86-64 开发树可以直接编译并加载 PTX，不依赖 Python、nvcc 或 CUDA-Q。需要支持 NVPTX 的 Clang、与驱动兼容的 CUDA 头文件和 libcuda。指定的设备需要至少 7.5 计算能力以及并发托管内存访问能力。使用 `CUDA_VISIBLE_DEVICES` 选择第一块可见卡。提供方采用[驱动内存接口](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__MEM.html)、主上下文、独立流和[内核提交](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__EXEC.html)。故障时隔离受影响的会话，不重放已提交的命令。
+在配备 NVIDIA 工具链的 Linux x86-64 主机，给 `scripts/package.py` 加上 `--bundle-cuda` 可将驱动适配器和 PTX 一并装入本地包，供 `jxz qisa schedule` 调用。通用 Linux 下载包内置 CPU 和 Vulkan。Linux x86-64 开发树可以直接编译并加载 PTX，不依赖 Python、nvcc 或 CUDA-Q。需要支持 NVPTX 的 Clang、与驱动兼容的 CUDA 头文件和 libcuda。指定的设备需要至少 7.5 计算能力以及并发托管内存访问能力。使用 `CUDA_VISIBLE_DEVICES` 选择第一块可见卡。提供方采用[驱动内存接口](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__MEM.html)、主上下文、独立流和[内核提交](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__EXEC.html)。故障时隔离受影响的会话，不重放已提交的命令。
 
 ~~~sh
 bin="$WORK/math-sdk/bin"

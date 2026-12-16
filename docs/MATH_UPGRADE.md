@@ -1,10 +1,10 @@
 # 数学、量子与异构调度验收
 
-本页适用于 0.3.0 之后的开发树。0.3.0 已经可以直接编译和执行 QISA。下面的原生打包器、可移植请求、等价检查和实测调度需要从本树构建。正式安装器、MCP、可选的第三方 SDK 和部分历史测试仍各自使用 Python。
+0.3.1 的各平台发行包包含原生请求、等价检查与状态向量调度，可直接从[安装示例](../README.zh-CN.md)开始。下文保留各轮实测的版本和环境。原生运行无需 Python。macOS 和 Linux 的安装器、MCP、部分外部 SDK 及历史测试仍使用 Python。
 
 ## 在一个新目录复现
 
-macOS 或 glibc Linux 需要一个可运行的 0.3.0 种子编译器（含 LLVM 后端）、Clang、系统 C 开发文件和 POSIX shell。测试断言另外使用 Git、jq、shasum 和常见系统工具。从源码仓库根目录执行，`$WORK` 应指向已有的可写目录。选择 quick 或 full 之一。这里用外置工作卷举例。
+macOS 或 glibc Linux 需要一个可运行的 0.3.0 或 0.3.1 种子编译器（含 LLVM 后端）、Clang、系统 C 开发文件和 POSIX shell。测试断言另外使用 Git、jq、shasum 和常见系统工具。从源码仓库根目录执行，`$WORK` 应指向已有的可写目录。选择 quick 或 full 之一。这里用外置工作卷举例。
 
 ~~~sh
 export WORK=/Volumes/WINDOWS/work/aetherlang-upgrade-work

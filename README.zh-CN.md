@@ -1,6 +1,6 @@
 # AetherLang
 
-[English](README.md) · [下载 0.3.0](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.0) · [示例](examples) · [语言特性](docs/FEATURES.md) · [JXZ](jxz/README.md)
+[English](README.md) · [下载 0.3.1](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.1) · [示例](examples) · [语言特性](docs/FEATURES.md) · [JXZ](jxz/README.md)
 
 AetherLang 通过 LLVM 或 C 把有类型的程序编译为原生可执行文件。
 可以用 **Script**（`.ath`）写命令行工具，用 **Core**（`.aeth`）控制内存布局和 C 接口，也可以把量子电路编译给内置的 CPU 或 GPU 模拟器运行。两种语法编写的原生程序共用类型检查器。
@@ -30,16 +30,16 @@ aethc build squares.ath -O2 -o squares
 
 添加 `--backend c` 可以改用 C 后端。用 `--emit-llvm` 或 `--emit-c` 查看生成代码。在 Windows 上将输出文件命名为 `squares.exe`。
 
-## 安装 0.3.0
+## 安装 0.3.1
 
-下载对应的压缩包，解压前对照 [SHA256SUMS](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.0/SHA256SUMS) 核对 SHA-256。[发行说明](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.0) 列出了运行库版本要求和包内清单的哈希值。生成原生程序需要 Clang、链接器和 C 运行库。
+下载对应的压缩包，解压前对照 [SHA256SUMS](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.1/SHA256SUMS) 核对 SHA-256。[发行说明](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.1) 列出了运行库版本要求和包内清单的哈希值。生成原生程序需要 Clang、链接器和 C 运行库。
 
 | 平台 | 下载 | 工具链和可选的 GPU 支持 |
 | --- | --- | --- |
-| macOS 27 及以上，Apple 芯片 | [arm64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.0/aetherlang-v0.3.0-macos-arm64.tar.gz) | `aethc` 需要 Homebrew 的 `llvm@21`。自带 Metal 支持。使用 Vulkan 时还需安装 `molten-vk`。 |
-| GNU/Linux | [x86-64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.0/aetherlang-v0.3.0-linux-x86_64.tgz) · [arm64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.0/aetherlang-v0.3.0-linux-aarch64.tgz) | 包内带有独立的 LLVM 21 动态库。系统需要兼容的 glibc 和 libstdc++。Vulkan 需要加载器和设备驱动。 |
-| Windows x64 | [ZIP](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.0/aetherlang-v0.3.0-windows-x86_64.zip) | 自举编译器和 JXZ。配合 llvm-mingw UCRT 使用。可选 Vulkan。 |
-| Android arm64 | [Termux / shell](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.0/aetherlang-v0.3.0-android-arm64.tgz) | 自举工具和 Vulkan。要在手机上链接程序，请在 Termux 安装 Clang。 |
+| macOS 27 及以上，Apple 芯片 | [arm64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.1/aetherlang-v0.3.1-macos-arm64.tar.gz) | 自带 LLVM 21、zstd 和 MoltenVK 运行库，支持 Metal 和 Vulkan。 |
+| GNU/Linux | [x86-64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.1/aetherlang-v0.3.1-linux-x86_64.tgz) · [arm64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.1/aetherlang-v0.3.1-linux-aarch64.tgz) | 包内带有独立的 LLVM 21 动态库。系统需要兼容的 glibc 和 libstdc++。Vulkan 需要加载器和设备驱动。 |
+| Windows x64 | [ZIP](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.1/aetherlang-v0.3.1-windows-x86_64.zip) | 自举编译器和 JXZ。配合 llvm-mingw UCRT 使用。可选 Vulkan。 |
+| Android arm64 | [Termux / shell](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.1/aetherlang-v0.3.1-android-arm64.tgz) | 自举工具和 Vulkan。要在手机上链接程序，请在 Termux 安装 Clang。 |
 
 **macOS 和 Linux** 请在解压目录中运行以下命令。安装器需要 Python 3，会校验文件，再把 `bin` 切换到配套的新工具链和标准库。
 
@@ -61,6 +61,21 @@ sh install_android.sh "$HOME/.local" "$(sha256sum SHA256SUMS | cut -d' ' -f1)"
 export PATH="$HOME/.local/bin:$PATH"
 aethc --version
 ```
+
+### 0.3.1 原生模拟
+
+将工具目录加入 PATH 后，在解压目录执行以下命令。内置模拟、等价检查与调度都无需 Python。
+
+```sh
+aether-qplugins query native
+aether-qplugins run native examples/math/native.json --binary counts.u64
+jxz qisa build examples/math/phase.aeth phase.aqi 0.7 0.2
+jxz qisa fold-bound phase.aqi folded.aqi
+jxz equiv unitary phase.aqi folded.aqi absolute
+jxz qisa schedule run cpu folded.aqi fp32 state.f32 --checksum sha256
+```
+
+第一份文件是四个小端 64 位计数 [2098, 1998, 0, 0]。第二份是首个挂起点的四个 FP32 复振幅，实部和虚部交错排列。设备校准、GPU 选择与误差界见[数学指南](docs/MATH_UPGRADE.md)。
 
 ## 创建项目
 
@@ -132,7 +147,7 @@ aether-qplugins run native examples/math/native.json --binary "$PWD/target/math-
 od -An -t u8 "$PWD/target/math-sdk/counts.u64"
 ```
 
-这些工具属于开发树。请参阅[数学示例、等价验证和调度实测](docs/MATH_UPGRADE.md)。官方安装脚本、MCP 和部分外部 SDK 仍需 Python。
+0.3.1 发行包也包含这些原生命令。请参阅[数学示例、等价验证和调度实测](docs/MATH_UPGRADE.md)。官方安装脚本、MCP 和部分外部 SDK 仍需 Python。
 
 ### 从 Rust 种子构建
 

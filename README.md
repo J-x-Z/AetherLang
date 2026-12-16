@@ -1,6 +1,6 @@
 # AetherLang
 
-[简体中文](README.zh-CN.md) · [Download 0.3.0](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.0) · [Examples](examples) · [Language features](docs/FEATURES.md) · [JXZ](jxz/README.md)
+[简体中文](README.zh-CN.md) · [Download 0.3.1](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.1) · [Examples](examples) · [Language features](docs/FEATURES.md) · [JXZ](jxz/README.md)
 
 AetherLang compiles typed programs to native executables through LLVM or C.
 Write a command-line tool in **Script** (`.ath`), use **Core** (`.aeth`) for
@@ -33,19 +33,19 @@ aethc build squares.ath -O2 -o squares
 Add `--backend c` to compile through C. Use `--emit-llvm` or `--emit-c`
 to inspect the generated code. On Windows, name the executable `squares.exe`.
 
-## Install 0.3.0
+## Install 0.3.1
 
-Choose an archive and compare its SHA-256 with [SHA256SUMS](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.0/SHA256SUMS)
-before extracting it. The [release notes](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.0)
+Choose an archive and compare its SHA-256 with [SHA256SUMS](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.1/SHA256SUMS)
+before extracting it. The [release notes](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.1)
 list the exact runtime requirements and manifest hashes. Building native
 programs needs Clang, a linker and a C runtime.
 
 | Host | Download | Toolchain and optional GPU support |
 | --- | --- | --- |
-| macOS 27+ on Apple silicon | [arm64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.0/aetherlang-v0.3.0-macos-arm64.tar.gz) | Install Homebrew `llvm@21` for `aethc`. Metal is included. Vulkan uses Homebrew `molten-vk`. |
-| GNU/Linux | [x86-64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.0/aetherlang-v0.3.0-linux-x86_64.tgz) · [arm64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.0/aetherlang-v0.3.0-linux-aarch64.tgz) | Private LLVM 21 libraries. Use a compatible glibc and libstdc++. Vulkan needs a loader and a device driver. |
-| Windows x64 | [ZIP](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.0/aetherlang-v0.3.0-windows-x86_64.zip) | Self-hosted compiler and JXZ. Use llvm-mingw UCRT. Vulkan is optional. |
-| Android arm64 | [Termux / shell](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.0/aetherlang-v0.3.0-android-arm64.tgz) | Self-hosted tools and Vulkan. Install Clang in Termux to link programs. |
+| macOS 27+ on Apple silicon | [arm64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.1/aetherlang-v0.3.1-macos-arm64.tar.gz) | Includes private LLVM 21, zstd and MoltenVK libraries. Supports Metal and Vulkan. |
+| GNU/Linux | [x86-64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.1/aetherlang-v0.3.1-linux-x86_64.tgz) · [arm64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.1/aetherlang-v0.3.1-linux-aarch64.tgz) | Private LLVM 21 libraries. Use a compatible glibc and libstdc++. Vulkan needs a loader and a device driver. |
+| Windows x64 | [ZIP](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.1/aetherlang-v0.3.1-windows-x86_64.zip) | Self-hosted compiler and JXZ. Use llvm-mingw UCRT. Vulkan is optional. |
+| Android arm64 | [Termux / shell](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.1/aetherlang-v0.3.1-android-arm64.tgz) | Self-hosted tools and Vulkan. Install Clang in Termux to link programs. |
 
 **macOS and Linux** — Run the installer from the extracted directory. It requires Python 3.
 It checks the files and switches `bin` to the new version together with its standard library.
@@ -72,6 +72,21 @@ sh install_android.sh "$HOME/.local" "$(sha256sum SHA256SUMS | cut -d' ' -f1)"
 export PATH="$HOME/.local/bin:$PATH"
 aethc --version
 ```
+
+### Native simulation in 0.3.1
+
+From the extracted package root with its commands on PATH, run the included feedback circuit and inspect the native worker.
+
+```sh
+aether-qplugins query native
+aether-qplugins run native examples/math/native.json --binary counts.u64
+jxz qisa build examples/math/phase.aeth phase.aqi 0.7 0.2
+jxz qisa fold-bound phase.aqi folded.aqi
+jxz equiv unitary phase.aqi folded.aqi absolute
+jxz qisa schedule run cpu folded.aqi fp32 state.f32 --checksum sha256
+```
+
+The first file contains four little-endian 64-bit counts, [2098, 1998, 0, 0]. The second holds four interleaved complex FP32 amplitudes at the first suspension. These commands work without Python. The [math guide](docs/MATH_UPGRADE.md) explains calibration, GPU choices and error bounds.
 
 ## Start a project
 
@@ -154,7 +169,7 @@ aether-qplugins run native examples/math/native.json --binary "$PWD/target/math-
 od -An -t u8 "$PWD/target/math-sdk/counts.u64"
 ```
 
-The new commands are available in this source tree. See the
+The 0.3.1 archives also include these commands. See the
 [math, equivalence and scheduling guide](docs/MATH_UPGRADE.md).
 The release installer, MCP and some optional SDK integrations still use Python.
 

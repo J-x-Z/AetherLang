@@ -66,6 +66,16 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(result[5]["error"]["code"], -32600)
         self.assertEqual(result[6]["error"]["code"], -32601)
 
+    def test_package_version(self):
+        root = Path(__file__).resolve().parents[1]
+        if (root / "manifest.json").exists():
+            expected = json.loads((root / "manifest.json").read_bytes())["version"]
+        else:
+            # Keep the dependency-free protocol suite usable on Python 3.10.
+            expected = next(line.split('"')[1] for line in (root / "Cargo.toml").read_text().splitlines()
+                            if line.startswith("version = "))
+        self.assertEqual(replies(hello())[0]["result"]["serverInfo"]["version"], expected)
+
     def test_negotiation(self):
         for requested in (*VERSIONS, "2099-01-01"):
             with self.subTest(version=requested):

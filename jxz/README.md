@@ -1,6 +1,6 @@
 # JXZ local project driver
 
-JXZ 0.3.0 supports project-aware LSP, exact-version registry locks and QISA tools.
+JXZ 0.3.1 supports project-aware LSP, exact-version registry locks and QISA tools.
 
 JXZ's active implementation is `src/main.aeth` and its imported Aether modules.
 Build it with the upgraded Rust compiler (historical checked-in `.c` files are
@@ -26,7 +26,7 @@ Compiler diagnostics and nonzero exit codes are preserved. `run` returns the pro
 
 ### Quantum programs
 
-With the 0.3.0 package directory on `PATH`, `jxz qisa build` and `dump` use
+With the 0.3.1 package directory on `PATH`, `jxz qisa build` and `dump` use
 `qisac`. The `run`, `sample` and `observe` subcommands use `vqrun`, `vqsample`
 and `vqobserve`. Override these executables with `AETHER_QISAC`,
 `AETHER_VQRUN`, `AETHER_VQSAMPLE` and `AETHER_VQOBSERVE`. Use

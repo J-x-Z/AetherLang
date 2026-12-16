@@ -4,7 +4,9 @@
 
 ## 本地原生请求
 
-在 macOS 或 Linux 源码目录运行以下命令。只需已有的 Aether 编译器、C 工具链和 sh。请求和输出均可放在含空格的目录中。
+0.3.1 发行包已提供原生请求入口。在解压目录执行 `aether-qplugins run native examples/math/native.json --binary counts.u64` 即可。外部 SDK 客户端仅随 macOS 和 Linux 包提供。
+
+在 macOS 或 Linux 源码目录可运行以下命令自行构建。只需已有的 Aether 编译器、C 工具链和 sh。请求和输出均可放在含空格的目录中。
 
 ~~~sh
 export AETHC=aethc-native
