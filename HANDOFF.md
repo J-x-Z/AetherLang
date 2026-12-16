@@ -4,9 +4,19 @@
 
 本机日常终端可直接运行 `aethc`、`aethc-native`、`jxz` 和 `jxz-native`。工具链安装在外置卷 `/Volumes/WINDOWS/work/aetherlang-toolchain`。
 
-## 2026-12-16 原生数学与量子工具
+## 0.3.1 正式分发与日用安装 · 2026-12-16
 
-基线 `v0.3.0 = 3559747`，本地包对应 `727e1f6`，上限及整包主场景测试在 `edbac14`。用 `git rev-parse HEAD` 查看本地最新提交。版本串仍是 0.3.0，未发布，未切换日用安装。保持 Plyra Mobile、FileVeil 的独立工作树不变。[命令和完整报告](docs/MATH_UPGRADE.md) · [首轮与打包复测数据](docs/results/math-2026-12-16.json)
+从 `v0.3.0` 的 `3559747` 快进到 `f66e7284cfd4118a63ec5189db2b92183045b896`，发布时 `master`、`v0.3.1` 和五个发行包均指向这份代码。[发行与安装](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.1) · [主线 CI](https://github.com/J-x-Z/AetherLang/actions/runs/49804896544) · [Linux](https://github.com/J-x-Z/AetherLang/actions/runs/49802247355) · [Windows](https://github.com/J-x-Z/AetherLang/actions/runs/49804476304)
+
+- Mac mini 沿用外置工具链。MacBook Air 首次安装在 `~/.aetherlang`。两台 Mac 共用自带 LLVM 21 和 MoltenVK 的发行包。CachyOS 使用同一源码的 LLVM 23 本机包，保留 CUDA 和 Vulkan。公开的两个 Linux 包含 LLVM 21、CPU 和 Vulkan，要求 glibc 2.39。如需保留 CUDA，请使用本机包。
+- 三机均从默认路径调用编译器，验证了拟合、JXZ 和 MCP。两台 Mac 的 Metal、Vulkan 和 CachyOS 的 RTX 3060 CUDA、Vulkan 及 Radeon Vulkan 均跑过 22q。Windows 通过托管原生套件和两种 C 调用方的 O0/O2 验证，本轮没有在实体 Windows 电脑上安装。
+- 证据根目录 `W=/Volumes/WINDOWS/work/aetherlang-upgrade-work/v031-20261216`。三机的安装清单、Mac mini 和 CachyOS 原版本的链接在 `$W/devices/receipt.json`。从 GitHub 匿名下载并逐字节核对了 8 个文件，共 168,525,612 字节，摘要在 `$W/logs/public-verified.json`，FileVeil 只签独立校验文件。
+- 日用自检运行 `aethc --version`、`jxz --version` 和 `aether-qplugins query native`。构建与回归命令见[数学与调度验收](docs/MATH_UPGRADE.md)。原生模拟不依赖 Python，安装器和 MCP 仍需要 Python。
+- 移动设备按要求暂缓。Android 仅核验了本次交叉构建、16 KiB 对齐与 168 项文件摘要。恢复移动端工作时，先在目标设备解压同一发行包，复核原生反馈计数和 Vulkan 22q，再考虑切换安装。
+
+## 2026-12-16 原生数学与量子工具（发行前记录）
+
+基线 `v0.3.0 = 3559747`，本地包对应 `727e1f6`，上限及整包主场景测试在 `edbac14`。当时的验证包仍显示 0.3.0，已由上方正式版取代。保持 Plyra Mobile、FileVeil 的独立工作树不变。[命令和完整报告](docs/MATH_UPGRADE.md) · [首轮与打包复测数据](docs/results/math-2026-12-16.json)
 
 ~~~sh
 cd /Volumes/WINDOWS/work/AetherLang
@@ -20,7 +30,7 @@ sh tests/native_math.sh quick "$M/quick-next"
 - `6bc4cb8` 上的完整验收见 `$M/full-1`。两代自举、16 组拟合、102 条等价判断、同进程故障注入、22q FP64 对照、M4 Metal 和 MoltenVK 均已验证。CPU 参考工作组在 61.536 秒内完成 6,144 次，取消 2,048 次，零重复。原实验重放见 `full-1/fileveil/fileveil.json`。统一门序后计算保持，编号全部拒识。
 - `727e1f6` 解压包复测见 `$M/kit-727e1f6`。两种种子各 144 项、包内 239 个文件摘要、60 项留出集及解析解核对。调度从默认 CPU 改为实测后选 CPU 的回执见 `match.json`。与 FileVeil 原实验核对三个文件内容一致。另有 `limits/bounds.json` 和 `mobile/preview.json`。公开预览的五个成品相同，Godot 4.8 无界面运行通过。现场受控预览入口是 `$M/start-plyra-preview.command`。
 - `d069579` 已在 CachyOS RTX 3060 Laptop 上通过原生数学全套测试。CUDA 和 Vulkan 均在同一块 GPU 执行 22q 状态向量对照，未回退。见[实测摘要](docs/results/math-cachyos-2026-12-16.json)与[复现命令](docs/MATH_UPGRADE.md#cachyos-实机验收)。原始记录在 `$M/cachyos-1216/evidence.tar.gz`，Linux OpenSSL 补测在同目录的 `linux-openssl.json`。远端临时目录已清理。
-- 本轮到此暂停，未推送或切换日用包。若继续调度优化，先对冷启动和已驻留两种情形重复交错测量，区分选错后端与计时波动。原要求见 `/Users/jiaxi/Downloads/AetherLang-Math-Equivalence-Scheduling.md`。
+- 若继续调度优化，先对冷启动和已驻留两种情形重复交错测量，区分选错后端与计时波动。原要求见 `/Users/jiaxi/Downloads/AetherLang-Math-Equivalence-Scheduling.md`。
 
 ## 0.3.0 正式分发
 
