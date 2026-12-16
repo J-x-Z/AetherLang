@@ -1,0 +1,18 @@
+// Before measurement <XX> = sin(theta) cos(phi + 1/8).
+// The fixed phase calibration and requested phase can be fused.
+// suspend is the observation boundary. On resume measure in the X basis.
+fn kernel(theta:f64, phi:f64) {
+    let q:QReg=qreg(2);
+    init(q);
+    ry(q[0],theta);
+    cx(q[0],q[1]);
+    rz(q[1],phi);
+    rz(q[1],0.125);
+    suspend();
+    h(q[0]);
+    h(q[1]);
+    let first:Bit=mz(q[0]);
+    let second:Bit=mz(q[1]);
+    reset(q);
+    qfree(q);
+}

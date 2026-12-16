@@ -1,0 +1,59 @@
+// Least squares with a genuine intercept. The design columns are orthogonal,
+// so the gradient can be checked at EVERY iterate without another AD tape.
+use tensor::*;
+use autodiff::*;
+use result::Result;
+extern "C" { fn printf(format:*u8, ...)->i32; }
+struct Step { loss:f64, dw:f64, db:f64 }
+
+fn variable(tape:*Tape, rows:u64, cols:u64, data:*f64)->Result<u64,i32> {
+    let shape:[u64;2]=[rows,cols];
+    let value:*Tensor=tensor_from_data(2,&shape[0] as *u64,data)?;
+    let id:Result<u64,i32> = ad_variable(tape,value);
+    tensor_free(value);
+    id
+}
+
+fn backward(tape:*Tape, w:f64, b:f64)->Result<Step,i32> {
+    let design:[f64;10]=[-2.0,1.0, -1.0,1.0, 0.0,1.0, 1.0,1.0, 2.0,1.0];
+    let labels:[f64;5]=[-4.5,-2.5,-0.5,1.5,3.5];
+    let params:[f64;2]=[w,b];
+    let x:u64=variable(tape,5,2,&design[0] as *f64)?;
+    let t:u64=variable(tape,2,1,&params[0] as *f64)?;
+    let y:u64=variable(tape,5,1,&labels[0] as *f64)?;
+    let residual:u64=ad_sub(tape,ad_matmul(tape,x,t)?,y)?;
+    let loss:u64=ad_sum(tape,ad_mul(tape,residual,residual)?)?;
+    ad_backward(tape,loss)?;
+    let grad:*Tensor=ad_gradient(tape,t)?;
+    Result::Ok(Step {loss:tensor_get(ad_value(tape,loss)?,0)?, dw:tensor_get(grad,0)?, db:tensor_get(grad,1)?})
+}
+
+fn close(x:f64,y:f64)->bool { x-y>=-0.000000000001 && x-y<=0.000000000001 }
+
+fn fit()->Result<(),i32> {
+    let mut w:f64=0.0;
+    let mut b:f64=0.0;
+    let mut i:u32=0;
+    let mut previous:f64=42.0;
+    loop {
+        let tape:*Tape=ad_new()?;
+        let result:Result<Step,i32> = backward(tape,w,b);
+        ad_free(tape);
+        let step:Step=result?;
+        let dw:f64=w-2.0;
+        let db:f64=b+0.5;
+        if !close(step.dw,20.0*dw) || !close(step.db,10.0*db) ||
+           !close(step.loss,10.0*dw*dw+5.0*db*db) || step.loss>previous { return Result::Err(20); }
+        if i==48 {
+            printf("{\"steps\":%u,\"slope\":%.17g,\"intercept\":%.17g,\"loss\":%.17g}\n",i,w,b,step.loss);
+            if !close(w,2.0) || !close(b,-0.5) {return Result::Err(21);}
+            return Result::Ok(());
+        }
+        previous=step.loss;
+        w-=0.05*step.dw;
+        b-=0.05*step.db;
+        i+=1;
+    }
+}
+
+fn main()->i32 { match fit() { Result::Ok(_)=>0, Result::Err(code)=>code } }

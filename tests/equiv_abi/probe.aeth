@@ -1,0 +1,62 @@
+// Small mixed aggregate passed by value to C, nested in a larger C return.
+#[repr(C)]
+struct Sample {
+    tag: u8,
+    delta: i32,
+    weight: f64,
+}
+
+#[repr(C)]
+struct Packet {
+    channel: u16,
+    sample: Sample,
+    sequence: i64,
+    last: u8,
+}
+
+extern "C" {
+    fn record_event(code: i32) -> i32;
+    fn adjust(value: Sample) -> Sample;
+}
+
+#[no_mangle]
+fn probe_layout(index: i32) -> usize {
+    if index == 0 { return size_of(Sample); }
+    if index == 1 { return align_of(Sample); }
+    if index == 2 { return offset_of(Sample, tag); }
+    if index == 3 { return offset_of(Sample, delta); }
+    if index == 4 { return offset_of(Sample, weight); }
+    if index == 5 { return size_of(Packet); }
+    if index == 6 { return align_of(Packet); }
+    if index == 7 { return offset_of(Packet, channel); }
+    if index == 8 { return offset_of(Packet, sample); }
+    if index == 9 { return offset_of(Packet, sequence); }
+    return offset_of(Packet, last);
+}
+
+#[no_mangle]
+fn probe_packet(input: Packet, swap: i32) -> Packet {
+    // For delta=0 the mutant swaps two effects without changing the result.
+    if swap != 0 && input.sample.delta == 0 {
+        record_event(2);
+        record_event(1);
+    } else {
+        record_event(1);
+        record_event(2);
+    }
+    let changed: Sample = adjust(input.sample);
+    let mut step: i64 = 1;
+    if input.sample.delta < 0 && record_event(4) == 4 {
+        step = -1;
+    }
+    return Packet {
+        channel: input.channel,
+        sample: Sample {
+            tag: changed.tag,
+            delta: changed.delta - input.sample.delta,
+            weight: changed.weight + 0.25,
+        },
+        sequence: input.sequence + step,
+        last: input.last,
+    };
+}

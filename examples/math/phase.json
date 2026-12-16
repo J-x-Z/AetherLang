@@ -1,0 +1,6 @@
+{
+  "terms": [{"pauli":"XX","weight":1}],
+  "slots": [0, 1],
+  "bindings": [[0.7,0.2], [0.0,-0.125], [1.0,0.375]],
+  "gradient": true
+}
