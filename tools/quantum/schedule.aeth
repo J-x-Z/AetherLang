@@ -3,7 +3,7 @@
 use result::Result;
 use vec::Vec;
 use bytes::Bytes;
-use artifact_io::artifact_publish;
+use artifact_io::{artifact_publish,artifact_digest};
 use qisa::{QImage,qisa_free,qisa_unitary_prefix};
 use quantum::*;
 use statevector::*;
@@ -47,6 +47,7 @@ fn options(o:*RunOptions,n:i32,v:**u8)->Result<(),i32> {
         if i+1>=n {return Result::Err(Q_INVALID);}
         let x:*u8=v[i+1];i+=2;
         if same(key,"--cache") {o.cache=x;}
+        else if same(key,"--checksum") && !o.bench && same(x,"sha256") {o.checksum=true;}
         else if same(key,"--previous") {o.previous=engine(x)?;}
         else if same(key,"--prefer") {
             if same(x,"throughput") {o.goal=PLACE_THROUGHPUT;}
@@ -60,7 +61,7 @@ fn options(o:*RunOptions,n:i32,v:**u8)->Result<(),i32> {
         } else {
             let value:u32=eq_count_arg(x)?;
             if same(key,"--batch") {o.batch=value;}
-            else if same(key,"--axis") && value<22 {o.axis=value;}
+            else if same(key,"--axis") && value<31 {o.axis=value;}
             else if same(key,"--shots") {o.shots=value;}
             else if same(key,"--seed") {o.seed=value;}
             else if same(key,"--repeat") && o.bench && value>=3 && value<=101 {o.repeats=value;}
@@ -182,17 +183,26 @@ fn perform(s:*RunSession,n:i32,v:**u8)->Result<(),i32> {
         if accelerator {cpu=sv_host(s.p,s.opts.budget)?;}
         let compared:Result<(),i32>=benchmark_check(s,cpu);
         sv_host_free(cpu);compared?;
-    } else {
-        s.stage="publish";
-        if s.p.output==SV_STATE {
-            benchmark_check(s,0 as *SVHost)?;
-            artifact_publish(s.opts.output,Bytes{data:s.host.psi as *u8,len:(s.p.elements as u64)*4})?;
-        } else {
-            artifact_publish(s.opts.output,Bytes{data:s.host.hist as *u8,len:(s.p.batch as u64)*16})?;
-        }
+    } else if s.p.output==SV_STATE {
+        s.stage="validation";benchmark_check(s,0 as *SVHost)?;
     }
     s.stage="release";let at:u64=now();
-    clear_bindings(s)?;s.cleanup_ns=now()-at;
+    release_device_buffers(s)?;s.cleanup_ns=now()-at;
+    if !s.opts.bench {
+        s.stage="publish";
+        let output:Bytes=if s.p.output==SV_STATE {
+            Bytes{data:s.host.psi as *u8,len:(s.p.elements as u64)*4}
+        } else {Bytes{data:s.host.hist as *u8,len:(s.p.batch as u64)*16}};
+        let start:u64=now();
+        if s.opts.checksum {
+            s.result_hash=artifact_digest(output);
+            if s.result_hash[0]==0 {return Result::Err(Q_INVALID);}
+        }
+        artifact_publish(s.opts.output,output)?;
+        s.result_bytes=output.len;s.publish_ns=now()-start;
+    }
+    let done:u64=now();
+    clear_bindings(s)?;s.cleanup_ns+=now()-done;
     s.stage="complete";Result::Ok(())
 }
 fn main(n:i32,v:**u8)->i32 {
@@ -200,6 +210,7 @@ fn main(n:i32,v:**u8)->i32 {
         puts("jxz qisa schedule run auto|cpu|metal|vulkan|cuda FILE.aqi fp32 OUTPUT [OPTIONS]");
         puts("jxz qisa schedule bench auto|cpu|metal|vulkan|cuda FILE.aqi fp32 [--repeat N] [--scope cold|warm]");
         puts("--cache TABLE --work fresh|resident --prefer latency|throughput --previous NAME");
+        puts("run accepts --checksum sha256 for an output receipt. Hashing and publication are timed separately.");
         puts("--batch N --shots N --axis Q --seed N --budget-mib N --cpu-load PCT --metal-load PCT --vulkan-load PCT --cuda-load PCT");
         puts("The verified unitary prefix stops at the first suspension. Default output is a state, --shots selects single-bit counts.");
         if n<2 {return 2;}return 0;

@@ -84,6 +84,11 @@ fn report(o:*Vec<u8>,s:*RunSession)->Result<(),i32> {
         literal(o,"]")?;
     }
     if s.status==0 {
+        if !s.opts.bench {
+            field(o,",\"output_bytes\":",s.result_bytes)?;
+            field(o,",\"publish_ns\":",s.publish_ns)?;
+            if s.opts.checksum {strfield(o,",\"output_sha256\":",&s.result_hash[0] as *u8)?;}
+        }
         literal(o,",\"profile\":")?;emit_cost(o,s.profile)?;
         field(o,",\"warm_repetitions\":",(s.measured-1) as u64)?;
         field(o,",\"cold_ns\":",s.profile.first+s.profile.setup)?;

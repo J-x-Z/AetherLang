@@ -24,6 +24,7 @@ export ROOT OUT AETHER_BIN PATH="$AETHER_BIN:$PATH" TMPDIR="$OUT/tmp" CLANG_MODU
 export OPENSSL_ROOT="${OPENSSL_ROOT:-/opt/homebrew/opt/openssl@4}"
 export LIBCRYPTO="${LIBCRYPTO:-$OPENSSL_ROOT/lib/libcrypto.dylib}"
 export FV_TREE="${FV_TREE:-}" FV_METAL="${FV_METAL:-0}" REF="$OUT/reference"
+export FV_WORKFLOW="${FV_WORKFLOW:-}"
 if [ -n "$FV_TREE" ]; then
     export FV_STUDY="${FV_STUDY:-$FV_TREE/work/aether-ip-20261215}"
     export FILEVEIL="${FILEVEIL:-$FV_TREE/dist/v07-final-8b80d21/macos/FileVeil.app/Contents/MacOS/fileveil}"

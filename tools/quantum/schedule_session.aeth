@@ -29,7 +29,7 @@ pub fn engine_name(id:u32)->*u8 {
 }
 pub struct RunOptions {
     cache:*u8,output:*u8,budget:u64,batch:u32,axis:u32,shots:u32,seed:u32,
-    repeats:u32,resident:bool,warm:bool,goal:u32,previous:u32,fixed:u32,load:[u32;4],bench:bool
+    repeats:u32,resident:bool,warm:bool,goal:u32,previous:u32,fixed:u32,load:[u32;4],bench:bool,checksum:bool
 }
 pub struct Timings {
     total:u64,allocate:u64,upload:u64,submit:u64,queue:u64,kernel:u64,wait:u64,
@@ -45,7 +45,7 @@ pub struct RunSession {
     spare:u64,cache_ns:u64,identity_ns:u64,decision_ns:u64,probe_ns:u64,compile_ns:u64,
     pipeline_ns:u64,cleanup_ns:u64,gpu:*DeviceSession,binding:*SVBinding,peak:u64,baseline:u64,
     samples:[Timings;102],measured:u32,profile:CostPoint,check_error:f64,norm_error:f64,bad:u64,
-    status:i32,stage:*u8
+    status:i32,stage:*u8,result_hash:[u8;65],result_bytes:u64,publish_ns:u64
 }
 pub fn end_session(s:*RunSession) {
     if s.gpu!=0 as *DeviceSession {
@@ -70,7 +70,7 @@ fn host_id(s:*RunSession)->Result<(),i32> {
     let n:i32=aether_host_label(title,512);
     if n<0 || n>=512 {return Result::Err(Q_INVALID);}
     s.spare=aether_host_spare();
-    if !s.opts.bench && s.points.len==0 {return Result::Ok(());}
+    if !s.opts.bench && !s.opts.checksum && s.points.len==0 {return Result::Ok(());}
     let path:*u8=aether_executable_path();
     if path==0 as *u8 {return Result::Err(Q_INVALID);}
     let hash:Result<[u8;65],i32>=artifact_hash_file(path,67108864);
@@ -199,13 +199,17 @@ fn result(rc:i32)->Result<(),i32> {
     if rc!=0 {return Result::Err(rc);}
     Result::Ok(())
 }
-pub fn clear_bindings(s:*RunSession)->Result<(),i32> {
+pub fn release_device_buffers(s:*RunSession)->Result<(),i32> {
     if s.binding!=0 as *SVBinding {
         let rc:i32=sv_release(s.binding);
         if rc!=COMPUTE_BUSY {s.binding=0 as *SVBinding;}
         result(rc)?;
         if s.gpu.queue.used!=s.baseline {return Result::Err(COMPUTE_BUDGET);}
     }
+    Result::Ok(())
+}
+pub fn clear_bindings(s:*RunSession)->Result<(),i32> {
+    release_device_buffers(s)?;
     sv_host_free(s.host);s.host=0 as *SVHost;Result::Ok(())
 }
 pub fn execute_once(s:*RunSession,t:*Timings,last:bool)->Result<(),i32> {
@@ -247,6 +251,7 @@ pub fn execute_once(s:*RunSession,t:*Timings,last:bool)->Result<(),i32> {
     }
     if p.output==SV_SAMPLE {
         s.stage="sample";at=now();result(sv_sample(p,s.host))?;t.sample=now()-at;
+        if s.host.reduction_error>s.norm_error {s.norm_error=s.host.reduction_error;}
     }
     // Keep the last result alive for independent validation and publishing.
     // Release after the timing boundary to give every sample the same scope.

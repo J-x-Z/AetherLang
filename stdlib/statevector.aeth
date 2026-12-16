@@ -19,11 +19,14 @@ pub struct SVPlan {
 pub fn sv_free(p:*SVPlan) {free(p as *void);}
 pub fn sv_compile_f32(c:*Circuit,batch:u32,axis:u32,shots:u32,seed:u32)->Result<*SVPlan,i32> {
     if !quantum_validate(c) || batch==0 || (shots!=0 && axis>=c.qubits) {return Result::Err(Q_INVALID);}
-    if c.qubits>22 || c.gates.len>254 || batch>1024 || (batch as u64)*(shots as u64)>16777216 {
+    if c.qubits>31 || c.gates.len>254 || batch>1024 || (batch as u64)*(shots as u64)>16777216 {
         return Result::Err(Q_LIMIT);
     }
     let pairs:u32=(1 as u32)<<(c.qubits-1);
-    if (batch as u64)*(pairs as u64)>8388608 {return Result::Err(Q_LIMIT);}
+    // Four f32 components per pair. Guard the entire batch before any
+    // narrowing, even if the host advertises a larger memory budget.
+    // ADK1 offset arithmetic stays within a 32-bit byte address range.
+    if (batch as u64)*(pairs as u64)>268435455 {return Result::Err(Q_LIMIT);}
     let mut shift:u32=0;
     while shift<10 && (64<<shift)<pairs && (batch<<(shift+1))<=65535 {shift+=1;}
     if pairs>(262144<<shift) {return Result::Err(Q_LIMIT);}
@@ -59,7 +62,10 @@ pub fn sv_compile_f32(c:*Circuit,batch:u32,axis:u32,shots:u32,seed:u32)->Result<
     p.device_bytes=4*((p.elements+p.parts+p.groups+4+11*p.gates+16) as u64)+98304+1048576;
     Result::Ok(p)
 }
-pub struct SVHost {psi:*f32,partial:*f32,hist:*u64,ticks:*u32,capacity:u32,groups:u32,batch:u32}
+pub struct SVHost {
+    psi:*f32,partial:*f32,hist:*u64,ticks:*u32,capacity:u32,groups:u32,batch:u32,
+    reduction_error:f64
+}
 pub fn sv_host_free(h:*SVHost) {
     if h!=0 as *SVHost {
         free(h.psi as *void);free(h.partial as *void);free(h.hist as *void);free(h.ticks as *void);
@@ -157,6 +163,7 @@ pub fn sv_cpu(p:*SVPlan,h:*SVHost)->i32 {
 // per state need to cross back for a sampled bit. No state normalization.
 pub fn sv_sample(p:*SVPlan,h:*SVHost)->i32 {
     if !sv_fits(p,h) || p.output!=SV_SAMPLE {return Q_INVALID;}
+    h.reduction_error=0.0;
     let groups:u32=(1 as u32)<<p.plan[1];
     let mut item:u32=0;
     while item<p.batch {
@@ -164,10 +171,15 @@ pub fn sv_sample(p:*SVPlan,h:*SVHost)->i32 {
         let mut i:u32=0;
         while i<groups {
             let at:u32=2*(item*groups+i);
-            a+=h.partial[at] as f64;b+=h.partial[at+1] as f64;i+=1;
+            let x:f64=h.partial[at] as f64;
+            let y:f64=h.partial[at+1] as f64;
+            if !(x>=0.0 && y>=0.0) {return Q_NUMERIC;}
+            a+=x;b+=y;i+=1;
         }
         let norm:f64=a+b;
         if !(a>=0.0 && b>=0.0 && norm>=0.99999 && norm<=1.00001) {return Q_NUMERIC;}
+        let gap:f64=if norm<1.0 {1.0-norm} else {norm-1.0};
+        if gap>h.reduction_error {h.reduction_error=gap;}
         let mut shot:u32=0;
         let mut ones:u64=0;
         while shot<p.shots {

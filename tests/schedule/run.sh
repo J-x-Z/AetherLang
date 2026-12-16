@@ -13,17 +13,23 @@ mkdir "$out/inputs" "$out/raw"
 export MVK_CONFIG_LOG_LEVEL=1
 "${AETHC:-aethc-native}" build "$root/tests/schedule/circuit.aeth" --sysroot "$root" \
     --backend llvm -O2 -o "$out/generate"
+"${AETHC:-aethc-native}" build "$root/tests/schedule/readback.aeth" --sysroot "$root" \
+    --backend llvm -O2 -o "$out/readback"
 cd "$out"
 native() { PATH="$bin" "$bin/jxz" qisa "$@"; }
 native build "$root/examples/math/phase.aeth" inputs/phase.aqi 0.7 0.2
 native fold-bound inputs/phase.aqi inputs/folded.aqi
-native schedule run auto inputs/folded.aqi fp32 auto.f32 >folded.json
+native schedule run auto inputs/folded.aqi fp32 auto.f32 --checksum sha256 >folded.json
+jq -e --arg image "$(shasum -a 256 inputs/folded.aqi | awk '{print $1}')" \
+      --arg digest "$(shasum -a 256 auto.f32 | awk '{print $1}')" \
+    '.status=="ok" and .program_sha256==$image and .output_bytes==32 and .output_sha256==$digest and
+     .publish_ns>0 and (.runtime_sha256|length)==64' folded.json >/dev/null
 native schedule run cpu inputs/phase.aqi fp32 base.f32 >base.json
 mkdir empty-path
 PATH="$out/empty-path" "$bin/jxz" qisa schedule run cpu inputs/phase.aqi fp32 direct.f32 >direct.json
 cmp base.f32 direct.f32
 for part in auto base; do
-    od -An -v -t f4 "$part.f32" | awk '{for(i=1;i<=NF;i++)print $i}' | jq -cs . >"$part.vector"
+    ./readback "$part.f32" >"$part.vector"
 done
 PATH="$bin" "$bin/jxz" equiv tensor "$(cat base.vector)" "$(cat auto.vector)" approx 2e-6 2e-6 >phase-fp32.json
 jq -e '.scope.checked==8 and .status=="numerical"' phase-fp32.json >/dev/null

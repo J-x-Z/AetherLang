@@ -1,0 +1,51 @@
+// Only planning and small fault cases. Never allocate the stress states.
+use quantum::*;
+use statevector::*;
+use result::Result;
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+fn verify(n:u32,batch:u32,valid:bool)->Result<(),i32> {
+    let c:*Circuit=quantum_new(n)?;
+    let rc:i32=quantum_gate(c,Q_X,n-1,0,0.0);
+    if rc!=0 {quantum_free(c);return Result::Err(rc);}
+    let planned:Result<*SVPlan,i32>=sv_compile_f32(c,batch,n-1,4096,731);
+    quantum_free(c);
+    let p:*SVPlan=match planned {
+        Result::Err(e)=>{
+            if !valid && e==Q_LIMIT {return Result::Ok(());}
+            return Result::Err(e);
+        },
+        Result::Ok(x)=>x,
+    };
+    let expected:u64=((batch as u64)*2)<<(n as u64);
+    if !valid || (p.elements as u64)!=expected || p.host_bytes<expected*4 ||
+       p.device_bytes<expected*4 || p.groups>65535 || p.plan[3]!=(1<<(n-1)) {
+        sv_free(p);return Result::Err(71);
+    }
+    let rejected:bool=match sv_host(p,p.host_bytes-1) {
+        Result::Ok(host)=>{sv_host_free(host);false},
+        Result::Err(e)=>e==Q_LIMIT,
+    };
+    printf("preflight q=%u batch=%u host=%llu device=%llu\n",n,batch,p.host_bytes,p.device_bytes);
+    sv_free(p);
+    if !rejected {return Result::Err(72);}
+    Result::Ok(())
+}
+fn trials()->Result<(),i32> {
+    verify(22,1,true)?;verify(16,64,true)?;verify(14,256,true)?;verify(12,1024,true)?;
+    verify(23,1,true)?;verify(24,1,true)?;verify(26,1,true)?;verify(28,1,true)?;
+    verify(28,2,false)?;verify(29,1,false)?;verify(31,1,false)?;verify(32,1,false)?;
+    verify(12,1025,false)?;
+    let c:*Circuit=quantum_new(8)?;
+    let p:*SVPlan=sv_compile_f32(c,1,7,4,731)?;
+    let h:*SVHost=sv_host(p,65536)?;
+    // A negative stripe must not cancel an invalid positive stripe.
+    h.partial[0]= -0.5;h.partial[2]=1.5;
+    let refused:i32=sv_sample(p,h);
+    h.partial[0]=0.5;h.partial[2]=0.500001;
+    let rc:i32=sv_sample(p,h);
+    let gap:f64=h.reduction_error;
+    sv_host_free(h);sv_free(p);quantum_free(c);
+    if refused!=Q_NUMERIC || rc!=0 || gap<0.0000009 || gap>0.0000011 {return Result::Err(73);}
+    Result::Ok(())
+}
+fn main()->i32 {match trials() {Result::Ok(_)=>0,Result::Err(e)=>{printf("limits failed %d\n",e);e}}}

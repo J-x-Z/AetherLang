@@ -20,6 +20,25 @@ inspect() {
 }
 : > work/capacity.ndjson
 inspect phase.aqi phase math
+# Optional direct handoff from tests/schedule. Bind the actual executable
+# image and returned bytes to the independent capacity check. No key or ID.
+if [ -n "$FV_WORKFLOW" ]; then
+    cmp phase.aqi "$FV_WORKFLOW/inputs/phase.aqi"
+    cp "$FV_WORKFLOW/inputs/folded.aqi" folded.aqi
+    cp "$FV_WORKFLOW/auto.f32" result.f32
+    inspect folded.aqi folded math
+    jq -ne --arg input "$(sha phase.aqi)" --arg image "$(sha folded.aqi)" --arg bytes "$(sha result.f32)" \
+        --slurpfile run "$FV_WORKFLOW/folded.json" --slurpfile eq "$FV_WORKFLOW/phase-fp32.json" \
+        --slurpfile cap work/analysis.json '
+        $run[0] as $r | $eq[0] as $e |
+        select($r.status=="ok" and $r.requested=="auto" and $r.program_sha256==$image and
+          $r.output_sha256==$bytes and $r.output_bytes==32 and $r.fallback==false and
+          $e.status=="numerical" and $e.scope.checked==8) |
+        {phase_sha256:$input,folded_sha256:$image,output_sha256:$bytes,
+         execution:$r,comparison:$e,attribution:"not_attempted",watermark_added:false,
+         capacity:(if $cap[0].independent_local_pairs<64 then "insufficient_independent_pairs"
+                   else "requires_external_verification" end)}' >workflow.json
+fi
 for program in fit ordinary; do
     case "$program" in fit) file=$ROOT/examples/math/fit.aeth ;; ordinary) file=$ROOT/examples/upgrade/benchmark.aeth ;; esac
     jq -nc --arg name "$program" --arg sha "$(sha "$file")" '
@@ -32,10 +51,11 @@ if [ -n "$FV_TREE" ]; then
     (cd "$REF" && "$PYTHON" -B -c 'import sys; sys.path.insert(0, "src")
 from capacity import count
 from fixture import S, Path, json, read_order, nearest, xor, mask
-print(json.dumps({"phase":count(Path(sys.argv[1])),
+folded=Path(sys.argv[2])
+print(json.dumps({"phase":count(Path(sys.argv[1])),"folded":count(folded) if folded.is_file() else None,
     "controls":[{"name":f.name, "readback":nearest(xor(read_order(f.read_bytes()),mask()))}
     for prefix in ("w4-", "", "w16-") for label in ("base","copy37")
-    for f in [S/(prefix+label+".aqi")]]}))' "$OUT/phase.aqi") > qisa-controls.json
+    for f in [S/(prefix+label+".aqi")]]}))' "$OUT/phase.aqi" "$OUT/folded.aqi") > qisa-controls.json
     for path in "$REF"/scratch/sdk-*.aqi; do
         name=$(basename "$path" .aqi)
         inspect "$path" "${name#sdk-}" sdk
@@ -49,6 +69,7 @@ print(json.dumps({"phase":count(Path(sys.argv[1])),
 fi
 jq -s . work/capacity.ndjson > capacity-rows.json
 set -- build.json openssl.json theory.json capacity-rows.json
+if [ -n "$FV_WORKFLOW" ]; then set -- "$@" workflow.json;fi
 if [ -n "$FV_TREE" ]; then
     set -- "$@" negatives.json blocks.json llvm.json paired.json packages.json qisa-controls.json
     for input in version capacity cpu-copies controls mutations embedded linked/binding phase native-matched native-grover crypto open37 open38; do
@@ -59,6 +80,7 @@ fi
 jq -ne -f "$HERE/compare.jq" "$@" > fileveil.json
 jq -e '.this_run.independent.capacity | any(.[];.name=="phase" and .net_payload_bits==0)' fileveil.json >/dev/null
 set -- *.json fit.ll phase.aqi
+if [ -n "$FV_WORKFLOW" ]; then set -- "$@" folded.aqi result.f32;fi
 if [ -n "$FV_TREE" ]; then
     set -- "$@" archive-verification.txt reference/data/*.json reference/data/linked/binding.json \
         reference/data/linked/example*/*.json controls/blocks.ndjson package/paired.ndjson package/*.tar \

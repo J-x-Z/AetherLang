@@ -16,6 +16,8 @@ def external:
   [.binding.cases[]|select(.integrity=="invalid")] as $replacements |
   [."capacity-rows"[]|select(.kind=="sdk")] as $sdk |
   ."qisa-controls" as $q |
+  gate(.workflow==null or ($q.folded.file_sha256==.workflow.folded_sha256 and
+       $q.folded.test_family==false and $q.folded.words+1==$q.phase.words);"scheduled handoff") |
   [.capacity.images[1:][]|.decoded] as $opt |
   gate($cpu.scalar_comparisons==4096 and $cpu.max_abs_cpu<1e-11 and $cpu.decoded==64 and $cpu.control[0]==null;"CPU comparison") |
   gate($app.issued==64 and $app.readback_issued==64 and $app.readback_stripped==64 and $app.max_abs_z<1e-11;"native comparison") |
@@ -57,6 +59,7 @@ def external:
        same_image:$canonical.rebuilt_same_as_base,unique_rebuilds:$canonical.distinct_normalized_sources},
       fingerprint:(measured(64;0)+{distance:$canonical.detected[1],attribution:"explicit_rejection"})}],
    capacity:{installed_examples:($sdk|length),supported:([$sdk[]|select(.net_payload_bits>0)]|length),
+     scheduled_reader:(if .workflow then {status:"unsupported_layout",input:$q.folded} else null end),
      largest_loose_bound:($sdk|map(.loose_pair_bound)|max),positions_required:64,code_overhead:58,identifier_bits:6,
      scope:"Conservative adjacent equal rotation and parameter pairs, disjoint targets, no branch into pair, no gate reuse. The external reader only supports the study layout."},
    noise:{iid:($noise+{correct_wilson95:wilson($noise.correct;$noise.trials),wrong_wilson95:wilson($noise.wrong_id;$noise.trials)}),
@@ -93,4 +96,5 @@ reduce inputs as $v ({}; .[(input_filename|split("/")|last|split(".json")[0])]=$
    iid_recovery_percent:94.84,uniform_any_per_million:0.639,uniform_observed:[0,1048576],
    llvm_checks:108,replacements:7,versions:2,embedded_bytes_added:0,paired_delta_pct:[-0.18,-0.12],
    cpu_us:[8.91,10.39],metal_us:[1715.50,1758.75],integer_unmasked_ns:141},
- this_run:{independent:{build:.build,capacity:."capacity-rows",theory:.theory,known_answers:.openssl},external:external}}
+ this_run:{independent:{build:.build,capacity:."capacity-rows",theory:.theory,known_answers:.openssl,
+    workflow:.workflow},external:external}}

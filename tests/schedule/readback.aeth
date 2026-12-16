@@ -1,0 +1,20 @@
+// Preserve all FP32 bits when converting the phase example to JSON.
+use binary_io::read_path_bytes;
+use result::Result;
+use vec::{Vec,vec_free};
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+fn main(n:i32,v:**u8)->i32 {
+    if n!=2 {return 2;}
+    let mut input:Vec<u8>=match read_path_bytes(v[1],32) {
+        Result::Err(_)=>{return 1;},Result::Ok(data)=>data,
+    };
+    if input.len!=32 {vec_free(&mut input as *Vec<u8>);return 1;}
+    let values:*f32=input.data as *f32;
+    printf("[");
+    for i in 0..8 {
+        if i!=0 {printf(",");}
+        printf("%.17g",values[i] as f64);
+    }
+    printf("]\n");
+    vec_free(&mut input as *Vec<u8>);0
+}
