@@ -1,0 +1,66 @@
+// Public RFC 8032 test 1 from FileVeil signing_tests.rs, and SHA-256("abc").
+// Exercise the same EVP verification calls as the archived C adapter. No signing.
+use sha256::*;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn memcmp(a:*u8,b:*u8,n:u64)->i32;
+    fn EVP_MD_CTX_new()->*void;
+    fn EVP_MD_CTX_free(ctx:*void);
+    fn EVP_PKEY_new_raw_public_key_ex(lib:*void,name:*u8,props:*u8,raw:*u8,n:u64)->*void;
+    fn EVP_PKEY_free(key:*void);
+    fn EVP_DigestVerifyInit(ctx:*void,kctx:*void,md:*void,engine:*void,key:*void)->i32;
+    fn EVP_DigestVerify(ctx:*void,sig:*u8,n:u64,msg:*u8,m:u64)->i32;
+    fn EVP_Digest(msg:*u8,n:u64,out:*u8,size:*u32,md:*void,engine:*void)->i32;
+    fn EVP_sha256()->*void;
+    fn OpenSSL_version(kind:i32)->*u8;
+}
+fn nibble(c:u8)->u8 { if c>=97 {return c-87;} c-48 }
+fn unhex(hex:*u8,bytes:*u8,n:u32) {
+    let mut i:u32=0;
+    while i<n {bytes[i]=nibble(hex[2*i])*16+nibble(hex[2*i+1]);i+=1;}
+}
+// Distinguish setup errors from a successfully executed negative verification.
+fn verify(key:*void,sig:*u8,n:u64,msg:*u8,m:u64)->i32 {
+    let null:*void=0 as *void;
+    let ctx:*void=EVP_MD_CTX_new();
+    if ctx==null {return -2;}
+    let mut status:i32=-3;
+    if EVP_DigestVerifyInit(ctx,null,null,null,key)==1 {
+        status=EVP_DigestVerify(ctx,sig,n,msg,m);
+    }
+    EVP_MD_CTX_free(ctx);
+    status
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    let null:*void=0 as *void;
+    let mut pubkey:[u8;32]=[0;32];
+    let mut sig:[u8;64]=[0;64];
+    let raw:*u8=&mut pubkey[0] as *u8;
+    let s:*u8=&mut sig[0] as *u8;
+    unhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",raw,32);
+    unhex("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",s,64);
+    let algorithm:*u8=if argc>1 {argv[1]} else {"ED25519"};
+    let key:*void=EVP_PKEY_new_raw_public_key_ex(null,algorithm,0 as *u8,raw,32);
+    if key==null {return 71;}
+    let ok:i32=verify(key,s,64,"",0);
+    let wrong_message:i32=verify(key,s,64,"x",1);
+    let short_sig:i32=verify(key,s,63,"",0);
+    s[0]=s[0]^1;
+    let wrong_sig:i32=verify(key,s,64,"",0);
+    EVP_PKEY_free(key);
+    if ok!=1 || wrong_message!=0 || short_sig!=0 || wrong_sig!=0 {return 72;}
+    let mut expected:[u8;32]=[0;32];
+    let want:*u8=&mut expected[0] as *u8;
+    unhex("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",want,32);
+    let mut bytes:[u8;64]=[0;64];
+    let out:*u8=&mut bytes[0] as *u8;
+    let mut size:u32=0;
+    if EVP_Digest("abc",3,out,&mut size as *u32,EVP_sha256(),null)!=1 || size!=32 || memcmp(out,want,32)!=0 {return 73;}
+    let mut h:Sha256=sha256_new();
+    if !sha256_update(&mut h as *Sha256,"abc",3) {return 74;}
+    let digest:[u8;32]=sha256_digest(h);
+    if memcmp(&digest[0] as *u8,want,32)!=0 {return 75;}
+    printf("{\"library\":\"%s\",\"external_Ed25519_RFC8032\":true,\"invalid_rejected\":3,",OpenSSL_version(0));
+    printf("\"external_SHA256_abc\":true,\"native_SHA256_abc\":true}\n");
+    0
+}

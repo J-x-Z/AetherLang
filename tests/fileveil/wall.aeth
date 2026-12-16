@@ -1,0 +1,18 @@
+// Time the complete child including launch, output redirection and wait.
+// No shell expansion and no automatic launch of incoming executable artifacts.
+use result::Result;
+use process::process_run;
+use posix_clock::{posix_monotonic_clock,posix_monotonic_ns};
+extern "C" { fn printf(fmt:*u8,...)->i32; }
+fn timed(output:*u8,args:**u8)->Result<i32,i32> {
+    let clock:i32=posix_monotonic_clock()?;
+    let t:u64=posix_monotonic_ns(clock)?;
+    let status:i32=process_run(args,output);
+    let elapsed:u64=posix_monotonic_ns(clock)?-t;
+    printf("%llu\n",elapsed);
+    Result::Ok(status)
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc<3 {return 2;}
+    match timed(argv[1],argv+2) {Result::Ok(n)=>n,Result::Err(e)=>e,}
+}

@@ -1,0 +1,29 @@
+// Fixed statistical model of the external 64-word study (minimum distance 32).
+// Disjoint balls only for 2*t < 32. Uniform input refers to ONE 64-bit draw,
+// already localized, compared with ALL 64 identifiers in a single context.
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn pow(x:f64,y:f64)->f64;
+}
+fn main()->i32 {
+    let mut k:u32=0;
+    let mut combinations:u64=1;
+    let mut volume:u64=0;
+    let mut recovery:f64=0.0;
+    while k<=10 {
+        volume+=combinations;
+        recovery+=(combinations as f64)*pow(0.1,k as f64)*pow(0.9,(64-k) as f64);
+        combinations=combinations*((64-k) as u64)/((k+1) as u64);
+        k+=1;
+    }
+    let one:f64=(volume as f64)/pow(2.0,64.0);
+    let all:f64=one*64.0;
+    // Exact one-sided 95% binomial upper limit after zero events.
+    let upper:f64=1.0-pow(0.05,1.0/1048576.0);
+    printf("{\"positions\":64,\"ids\":64,\"min_distance\":32,\"radius\":10,\"iid_flip_p\":0.1,");
+    printf("\"ball_size\":%llu,\"iid_recovery\":%.17g,\"uniform_single_id\":%.17g,",volume,recovery,one);
+    printf("\"uniform_any_id\":%.17g,\"uniform_any_per_million\":%.17g,",all,all*1000000.0);
+    printf("\"zero_of_1048576_upper95_one_sided\":%.17g,\"p_zero_1048576\":%.17g}\n",upper,pow(1.0-all,1048576.0));
+    if recovery<0.94835 || recovery>=0.94845 || all<0.0000006385 || all>=0.0000006395 {return 1;}
+    0
+}
