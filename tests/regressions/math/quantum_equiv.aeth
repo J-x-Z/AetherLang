@@ -1,0 +1,73 @@
+use result::Result;
+use quantum::*;
+use qisa::*;
+use equiv_quantum::*;
+use equiv_process::eq_process;
+use equivalence::*;
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+fn require(ok:bool,n:i32)->Result<(),i32> {if !ok {return Result::Err(n);} Result::Ok(())}
+fn wire(n:u32,op:i32,angle:f64)->Result<*QImage,i32> {
+    let c:*Circuit=quantum_new(n)?;
+    if op!=0 && quantum_gate(c,op,0,0,angle)!=0 {quantum_free(c);return Result::Err(99);}
+    let image:Result<*QImage,i32>=qisa_circuit(c);
+    quantum_free(c);image
+}
+fn feedback(test:u32)->Result<*QImage,i32> {
+    let im:*QImage=qisa_new(1,2,12,0)?;
+    im.code[0]=qword(QA_ALLOC,0,0,0);
+    im.code[1]=qword(QA_INIT,0,0,0);
+    im.code[2]=qword(1,0,0,0);
+    im.code[3]=qword(QA_YIELD,0,0,0);
+    im.code[4]=qword(QA_MZ,0,0,0);
+    im.code[5]=qword(QA_BRANCH,0,test,7);
+    im.code[6]=qword(2,0,0,0);
+    im.code[7]=qword(QA_YIELD,0,0,0);
+    im.code[8]=qword(QA_MZ,0,1,0);
+    im.code[9]=qword(QA_RESET,0,0,0);
+    im.code[10]=qword(QA_FREE,0,0,0);
+    im.code[11]=qword(QA_END,0,0,0);
+    Result::Ok(im)
+}
+fn cases()->Result<i32,i32> {
+    let p:EqPolicy=eq_tolerance(1e-12,1e-12);
+    let id:*QImage=wire(1,0,0.0)?;
+    let phase:*QImage=wire(1,7,6.283185307179586)?;
+    let z:*QImage=wire(1,4,0.0)?;
+    let high:*QImage=wire(14,1,0.0)?;
+    let global:EqEvidence=eq_unitary(id,phase,EQ_GLOBAL,0,p);
+    let controlled:EqEvidence=eq_unitary(id,phase,EQ_CONTROLLED,0,p);
+    require(global.status==EQ_NUMERICAL && global.checked==8,81)?;
+    require(controlled.status==EQ_DIFFERENT && controlled.max_abs>1.99 && controlled.checked==32,82)?;
+    require(eq_unitary(id,z,EQ_GLOBAL,0,p).status==EQ_DIFFERENT,83)?;
+    require(eq_unitary(id,phase,EQ_ABSOLUTE,0,p).status==EQ_DIFFERENT,84)?;
+    require(eq_unitary(high,high,EQ_ABSOLUTE,0,p).status==EQ_INSUFFICIENT &&
+        eq_unitary(high,high,EQ_ABSOLUTE,3,p).checked==98304,85)?;
+    require(eq_process(id,z,p,4096).status==EQ_NUMERICAL,86)?;
+    qisa_free(high);qisa_free(phase);qisa_free(z);qisa_free(id);
+    let a:*QImage=feedback(0)?;
+    let b:*QImage=feedback(1)?;
+    require(eq_process(a,a,p,4096).status==EQ_NUMERICAL,87)?;
+    require(eq_process(a,b,p,4096).status==EQ_DIFFERENT,88)?;
+    b.code[5]=a.code[5];
+    b.code[3]=a.code[4];b.code[4]=a.code[3];
+    require(eq_process(a,b,p,4096).status==EQ_DIFFERENT,89)?;
+    require(eq_process(a,a,p,5).status==EQ_INSUFFICIENT,90)?;
+    b.code[3]=qword(QA_WAIT,1,0,0);
+    require(eq_process(b,b,p,4096).status==EQ_INSUFFICIENT,91)?;
+    qisa_free(a);qisa_free(b);
+    let mut ident:[Complex64;4]=[q_complex(0.0,0.0);4];
+    ident[0].re=1.0;ident[3].re=1.0;
+    let mut k:[Complex64;8]=[q_complex(0.0,0.0);8];
+    k[0].re=1.0;k[7].re=1.0;
+    let mut swapped:[Complex64;8]=[q_complex(0.0,0.0);8];
+    swapped[3].re=1.0;swapped[4].re=1.0;
+    let dephase:*Complex64=&mut k[0] as *Complex64;
+    let unit:*Complex64=&mut ident[0] as *Complex64;
+    require(eq_channel(unit,1,dephase,2,p).status==EQ_DIFFERENT,92)?;
+    require(eq_channel(dephase,2,&swapped[0] as *Complex64,2,p).status==EQ_NUMERICAL,93)?;
+    k[0].re=0.5;
+    require(eq_channel(unit,1,dephase,2,p).status==EQ_INSUFFICIENT,94)?;
+    printf("global error=%.4g controlled error=%.4g process and Choi ok\n",global.max_abs,controlled.max_abs);
+    Result::Ok(0)
+}
+fn main()->i32 {match cases() {Result::Ok(n)=>n,Result::Err(e)=>{printf("quantum equivalence error=%d\n",e);e}}}

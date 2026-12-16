@@ -1,0 +1,151 @@
+// Deterministic joint law of visible events for closed QISA programs,
+// initialized in |0...0>. The user observes ordered measurements,
+// branch decisions, bits at each yield and the final classical registers.
+// A reset discards its hidden outcome and acts as a trace-preserving map.
+use result::Result;
+use qisa::*;
+use quantum::*;
+use quantum_density::*;
+use equivalence::*;
+
+struct Cursor {image:*QImage,state:*QDensity,pc:u32,bits:u32,defined:u32,mass:f64}
+struct Walk {p:EqPolicy,z:*QDInstrument,remaining:u32,events:u64,e:*EqEvidence}
+fn put(c:*Cursor,bit:u32,value:u32) {
+    c.bits=(c.bits & ~qmask(bit)) | (value<<bit);
+    c.defined=c.defined | qmask(bit);
+}
+fn advance(walk:*Walk,c:*Cursor)->Result<QWord,i32> {
+    let im:*QImage=c.image;
+    while c.pc<im.header.count && walk.remaining>0 {
+        walk.remaining-=1;
+        let w:QWord=im.code[c.pc];c.pc+=1;
+        if w.op>=1 && w.op<=10 {
+            if qd_apply(c.state,qisa_gate(im,w))!=0 {return Result::Err(Q_NUMERIC);}
+        } else if w.op==QA_RESET {
+            if qd_amplitude_damping(c.state,w.a,1.0)!=0 {return Result::Err(Q_NUMERIC);}
+        } else if w.op==QA_SET {put(c,w.a,w.b);}
+        else if w.op==QA_XOR {put(c,w.a,((c.bits>>w.a)^(c.bits>>w.b))&1);}
+        else if w.op==QA_JUMP {c.pc=w.a;}
+        else if w.op==QA_BRANCH {
+            let taken:bool=((c.bits>>w.a)&1)==w.b;
+            if taken {c.pc=w.c;}
+            return Result::Ok(qword(w.op,w.a,w.b,if taken {1} else {0}));
+        } else if w.op==QA_YIELD || w.op==QA_END {
+            return Result::Ok(qword(w.op,c.bits,c.defined,0));
+        } else if w.op==QA_MZ {return Result::Ok(w);}
+        else if w.op!=QA_ALLOC && w.op!=QA_INIT && w.op!=QA_FREE {
+            // WAIT needs an environment. TAKE changes host ownership.
+            return Result::Err(Q_UNSUPPORTED);
+        }
+        // The verifier allows re-allocation only after a clean release.
+    }
+    Result::Err(Q_LIMIT)
+}
+fn condition(c:Cursor,z:*QDInstrument,event:QWord,bit:u32)->Result<Cursor,i32> {
+    let mut out:Cursor=c;
+    out.state=qd_copy(c.state)?;
+    match qd_postselect(out.state,event.a,z,bit) {
+        Result::Ok(x)=>{out.mass*=x.probability;},
+        Result::Err(e)=>{qd_free(out.state);return Result::Err(e);}
+    }
+    if !(out.mass>0.0) {qd_free(out.state);return Result::Err(Q_NUMERIC);}
+    put(&mut out as *Cursor,event.b,bit);
+    Result::Ok(out)
+}
+fn label(w:*Walk,name:*u8,a:u32,b:u32,history:u32,depth:u32)->bool {
+    if a==b {return true;}
+    let e:*EqEvidence=w.e;
+    e.status=EQ_DIFFERENT;e.first=w.events;e.reason=name;e.left=a as f64;e.right=b as f64;
+    e.x=history as i64;e.den=depth as i64;
+    false
+}
+fn visit(w:*Walk,ca:Cursor,cb:Cursor,history:u32,depth:u32)->Result<(),i32> {
+    let mut a:Cursor=ca;
+    let mut b:Cursor=cb;
+    loop {
+        let l:QWord=advance(w,&mut a as *Cursor)?;
+        let r:QWord=advance(w,&mut b as *Cursor)?;
+        if !label(w,"event_order",l.op,r.op,history,depth) ||
+           !label(w,"wire_or_bits",l.a,r.a,history,depth) ||
+           !label(w,"destination_or_mask",l.b,r.b,history,depth) ||
+           !label(w,"branch_decision",l.c,r.c,history,depth) {return Result::Ok(());}
+        w.events+=1;
+        if l.op==QA_END {
+            eq_number(w.e,w.p,w.events,a.mass,b.mass);
+            return Result::Ok(());
+        }
+        if l.op==QA_MZ {
+            if depth>=12 {return Result::Err(Q_LIMIT);}
+            let x:QDWeights=qd_distribution(a.state,l.a,w.z)?;
+            let y:QDWeights=qd_distribution(b.state,r.a,w.z)?;
+            let mut bit:u32=0;
+            while bit<2 {
+                let path:u32=history | (bit<<depth);
+                let u:f64=x.prob[bit];
+                let v:f64=y.prob[bit];
+                eq_number(w.e,w.p,w.events,u*a.mass,v*b.mass);
+                // Also compare the conditional law on a rare branch;
+                // joint mass alone could mask a large relative change.
+                eq_number(w.e,w.p,w.events,u,v);
+                if w.e.status==EQ_DIFFERENT {
+                    w.e.x=path as i64;w.e.den=(depth+1) as i64;
+                    return Result::Ok(());
+                }
+                if (u>0.0)!=(v>0.0) {return Result::Err(Q_NUMERIC);}
+                if u>0.0 {
+                    let ac:Cursor=condition(a,w.z,l,bit)?;
+                    let bc:Cursor=match condition(b,w.z,r,bit) {
+                        Result::Ok(c)=>c,
+                        Result::Err(code)=>{qd_free(ac.state);return Result::Err(code);}
+                    };
+                    let nested:Result<(),i32>=visit(w,ac,bc,path,depth+1);
+                    qd_free(ac.state);qd_free(bc.state);
+                    nested?;
+                    if w.e.status==EQ_DIFFERENT {return Result::Ok(());}
+                }
+                bit+=1;
+            }
+            return Result::Ok(());
+        }
+    }
+}
+fn start(im:*QImage,s:*QDensity)->Cursor {Cursor{image:im,state:s,pc:0,bits:0,defined:0,mass:1.0}}
+fn compare(a:*QImage,b:*QImage,x:*QDensity,y:*QDensity,p:EqPolicy,fuel:u32)->EqEvidence {
+    let mut z:QDInstrument=QDInstrument{count:2,outcomes:2,labels:[0;16],kraus:[q_complex(0.0,0.0);64]};
+    z.kraus[0].re=1.0;z.kraus[7].re=1.0;z.labels[1]=1;
+    let mut e:EqEvidence=eq_empty("no_events");
+    let mut w:Walk=Walk{p:p,z:&mut z as *QDInstrument,remaining:fuel,events:0,e:&mut e as *EqEvidence};
+    match visit(&mut w as *Walk,start(a,x),start(b,y),0,0) {
+        Result::Ok(_)=>{if e.status==EQ_NUMERICAL {e.reason="closed_event_tree";}},
+        Result::Err(code)=>{
+            e.status=EQ_INSUFFICIENT;
+            e.reason=if code==Q_LIMIT {"branch_or_step_budget"} else if code==Q_UNSUPPORTED {
+                "external_interaction"
+            } else {"conditional_state"};
+        }
+    }
+    e
+}
+pub fn eq_process(a:*QImage,b:*QImage,p:EqPolicy,fuel:u32)->EqEvidence {
+    let mut bad:u32=0;
+    if !eq_valid(p) || qisa_verify(a,&mut bad as *u32)!=0 || qisa_verify(b,&mut bad as *u32)!=0 {
+        return eq_empty("invalid_process");
+    }
+    let n:u32=a.header.qubits;
+    if n!=b.header.qubits || a.header.bits!=b.header.bits {return eq_empty("different_register_domains");}
+    if n==0 || n>6 || fuel==0 || fuel>65536 {return eq_empty("process_budget");}
+    let pool:*QuantumPool=match quantum_pool_new(4194304,n,26) {
+        Result::Ok(q)=>q,Result::Err(_)=>{return eq_empty("allocation");}
+    };
+    let mut e:EqEvidence=eq_empty("allocation");
+    match qd_new(pool,n) {
+        Result::Ok(x)=>{
+            match qd_new(pool,n) {
+                Result::Ok(y)=>{e=compare(a,b,x,y,p,fuel);qd_free(y);},Result::Err(_)=>{}
+            }
+            qd_free(x);
+        },
+        Result::Err(_)=>{}
+    }
+    quantum_pool_close(pool);e
+}

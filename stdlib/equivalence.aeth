@@ -1,0 +1,173 @@
+// Evidence is intentionally distinct from a boolean. A budget refusal
+// cannot be interpreted as a proof. Numeric indices are logical, row-major.
+use result::Result;
+use tensor::{Tensor,tensor_same_shape,tensor_get};
+extern "C" {
+    fn memcpy(dest:*void,src:*void,n:usize)->*void;
+    fn sqrt(x:f64)->f64;
+    fn log(x:f64)->f64;
+}
+pub const EQ_INSUFFICIENT:u32=0;
+pub const EQ_PROVED:u32=1;
+pub const EQ_EXHAUSTIVE:u32=2;
+pub const EQ_NUMERICAL:u32=3;
+pub const EQ_STATISTICAL:u32=4;
+pub const EQ_DIFFERENT:u32=5;
+pub const EQ_STRICT:u32=1;
+pub const EQ_REPLAY:u32=2;
+pub const EQ_APPROX:u32=3;
+pub struct EqPolicy {mode:u32,absolute:f64,relative:f64}
+pub struct EqEvidence {
+    status:u32,reason:*u8,checked:u64,first:u64,worst:u64,worst_relative:u64,
+    max_abs:f64,max_rel:f64,left:f64,right:f64,
+    // Exact witnesses retain both fractions and Result error tags.
+    x:i64,den:i64,ln:i64,ld:i64,rn:i64,rd:i64,le:i32,re:i32,
+    // Statistical comparisons use an interval on total variation.
+    tv:f64,low:f64,high:f64,samples_left:u64,samples_right:u64
+}
+pub fn eq_status(status:u32)->*u8 {
+    if status==EQ_PROVED {return "proved";}
+    if status==EQ_EXHAUSTIVE {return "exhaustive";}
+    if status==EQ_NUMERICAL {return "numerical";}
+    if status==EQ_STATISTICAL {return "statistical";}
+    if status==EQ_DIFFERENT {return "counterexample";}
+    "insufficient"
+}
+pub fn eq_empty(reason:*u8)->EqEvidence {
+    EqEvidence{status:EQ_INSUFFICIENT,reason:reason,checked:0,first:0,worst:0,worst_relative:0,
+        max_abs:0.0,max_rel:0.0,left:0.0,right:0.0,x:0,den:1,ln:0,ld:1,rn:0,rd:1,le:0,re:0,
+        tv:0.0,low:0.0,high:1.0,samples_left:0,samples_right:0}
+}
+pub fn eq_exact()->EqPolicy {EqPolicy{mode:EQ_STRICT,absolute:0.0,relative:0.0}}
+pub fn eq_tolerance(a:f64,r:f64)->EqPolicy {EqPolicy{mode:EQ_APPROX,absolute:a,relative:r}}
+pub fn eq_finite(x:f64)->bool {x>= -1.7976931348623157e308 && x<=1.7976931348623157e308}
+pub fn eq_valid(p:EqPolicy)->bool {
+    if p.mode==EQ_STRICT || p.mode==EQ_REPLAY {return p.absolute==0.0 && p.relative==0.0;}
+    p.mode==EQ_APPROX && eq_finite(p.absolute) && p.absolute>=0.0 && eq_finite(p.relative) && p.relative>=0.0
+}
+pub fn eq_bits(x:f64)->u64 {
+    let mut bits:u64=0;
+    memcpy((&mut bits as *u64) as *void,(&x as *f64) as *void,8);
+    bits
+}
+pub fn eq_from_bits(bits:u64)->f64 {
+    let mut x:f64=0.0;
+    memcpy((&mut x as *f64) as *void,(&bits as *u64) as *void,8);
+    x
+}
+pub fn eq_abs(x:f64)->f64 {if x<0.0 {-x} else {x}}
+pub fn eq_mismatch(reason:*u8,index:u64,a:f64,b:f64)->EqEvidence {
+    let mut e:EqEvidence=eq_empty(reason);
+    e.status=EQ_DIFFERENT;e.first=index;e.left=a;e.right=b;e.checked=1;
+    e
+}
+// A single pass retains the first counterexample AND the global maximum.
+// Approximate comparisons treat matching NaNs as insufficient evidence.
+// Strict and fixed-seed replay compare IEEE payloads including signed zero.
+pub fn eq_number(e:*EqEvidence,p:EqPolicy,index:u64,a:f64,b:f64) {
+    if !eq_valid(p) {*e=eq_empty("invalid_tolerance");return;}
+    if e.checked==0 {e.status=EQ_NUMERICAL;e.reason="within_tolerance";}
+    e.checked+=1;
+    let finite:bool=eq_finite(a) && eq_finite(b);
+    let mut matches:bool=eq_bits(a)==eq_bits(b);
+    let mut reason:*u8="representation";
+    if finite {
+        let diff:f64=eq_abs(a-b);
+        let scale:f64=if eq_abs(a)>eq_abs(b) {eq_abs(a)} else {eq_abs(b)};
+        let mut rel:f64=0.0;
+        if scale>0.0 {
+            rel=if eq_finite(diff) {diff/scale} else {eq_abs(a/scale-b/scale)};
+        }
+        if diff>e.max_abs {e.max_abs=diff;e.worst=index;}
+        if rel>e.max_rel {e.max_rel=rel;e.worst_relative=index;}
+        if p.mode==EQ_APPROX {
+            reason="outside_tolerance";
+            // Equivalent to |a-b| <= abs + rel*scale. Avoid inf <= inf
+            // for opposite signs at the largest representable magnitudes.
+            matches=diff<=p.absolute;
+            if !matches && scale>0.0 {
+                matches=if eq_finite(diff) {(diff-p.absolute)/scale<=p.relative}
+                        else {rel<=p.absolute/scale+p.relative};
+            }
+        }
+    } else if p.mode==EQ_APPROX {
+        reason="nonfinite_mismatch";
+        if a!=a && b!=b {
+            if e.status==EQ_NUMERICAL {e.status=EQ_INSUFFICIENT;e.reason="nan_has_no_distance";e.first=index;}
+            return;
+        }
+        matches=a==b;
+    }
+    if !matches && e.status!=EQ_DIFFERENT {
+        e.status=EQ_DIFFERENT;e.reason=reason;e.first=index;e.left=a;e.right=b;
+    }
+}
+pub fn eq_vector(a:*f64,b:*f64,n:u64,p:EqPolicy)->EqEvidence {
+    if !eq_valid(p) {return eq_empty("invalid_tolerance");}
+    if a==0 as *f64 || b==0 as *f64 || n>9223372036854775807/8 {return eq_empty("invalid_view");}
+    let mut e:EqEvidence=eq_empty("no_samples");
+    let mut i:u64=0;
+    while i<n {eq_number(&mut e as *EqEvidence,p,i,a[i],b[i]);i+=1;}
+    e
+}
+pub fn eq_tensor(a:*Tensor,b:*Tensor,p:EqPolicy)->EqEvidence {
+    if a==0 as *Tensor || b==0 as *Tensor || !eq_valid(p) {return eq_empty("invalid_input");}
+    if a.rank!=b.rank {return eq_mismatch("rank",0,a.rank as f64,b.rank as f64);}
+    if !tensor_same_shape(a,b) {
+        let mut axis:u64=0;
+        while a.shape[axis]==b.shape[axis] {axis+=1;}
+        return eq_mismatch("extent",axis,a.shape[axis] as f64,b.shape[axis] as f64);
+    }
+    let mut e:EqEvidence=eq_empty("no_samples");
+    let mut i:u64=0;
+    while i<a.len {
+        let x:f64=match tensor_get(a,i) {Result::Ok(v)=>v,Result::Err(_)=>{return eq_empty("left_view");}};
+        let y:f64=match tensor_get(b,i) {Result::Ok(v)=>v,Result::Err(_)=>{return eq_empty("right_view");}};
+        eq_number(&mut e as *EqEvidence,p,i,x,y);i+=1;
+    }
+    e
+}
+
+// Predeclared categories, i.i.d. draws within each arm. Simultaneous
+// two-sided Hoeffding intervals for both arms and all k bins by union
+// bound. No independence between arms is needed for that bound.
+pub fn eq_histograms(a:*u64,b:*u64,k:u32,margin:f64,confidence:f64)->EqEvidence {
+    if a==0 as *u64 || b==0 as *u64 || k<2 || k>65536 || !(margin>0.0 && margin<1.0) ||
+       !(confidence>0.0 && confidence<1.0) {return eq_empty("invalid_experiment");}
+    let mut out:EqEvidence=eq_empty("empty_experiment");
+    let mut i:u32=0;
+    while i<k {
+        // Require exact counts all the way through the f64 conversion.
+        if a[i]>9007199254740992-out.samples_left || b[i]>9007199254740992-out.samples_right {
+            return eq_empty("count_range");
+        }
+        out.samples_left+=a[i];out.samples_right+=b[i];i+=1;
+    }
+    if out.samples_left==0 || out.samples_right==0 {return out;}
+    let n:f64=out.samples_left as f64;
+    let m:f64=out.samples_right as f64;
+    let bins:f64=k as f64;
+    let factor:f64=0.5*log(4.0*bins/(1.0-confidence));
+    let radius:f64=0.5*bins*(sqrt(factor/n)+sqrt(factor/m));
+    let mut total:f64=0.0;
+    let mut correction:f64=0.0;
+    i=0;
+    while i<k {
+        let x:f64=(a[i] as f64)/n;
+        let y:f64=(b[i] as f64)/m;
+        let gap:f64=eq_abs(x-y);
+        let term:f64=gap-correction;
+        let next:f64=total+term;
+        correction=(next-total)-term;total=next;
+        if gap>out.max_abs {out.max_abs=gap;out.worst=i as u64;out.left=x;out.right=y;}
+        i+=1;
+    }
+    out.tv=0.5*total;
+    out.checked=k as u64;
+    if out.tv>radius {out.low=out.tv-radius;}
+    if out.tv+radius<1.0 {out.high=out.tv+radius;}
+    if out.high<margin {out.status=EQ_STATISTICAL;out.reason="upper_below_margin";}
+    else if out.low>margin {out.status=EQ_DIFFERENT;out.first=out.worst;out.reason="lower_above_margin";}
+    else {out.reason="interval_crosses_margin";}
+    out
+}

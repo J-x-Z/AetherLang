@@ -1,0 +1,32 @@
+use equivalence::*;
+use equiv_exact::*;
+use exact::{EXACT_OVERFLOW,EXACT_ZERO,EXACT_NONUNIT};
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+fn main()->i32 {
+    if eq_polynomial("x 1 + x 1 - *","x x * 1 -").status!=EQ_PROVED {return 1;}
+    let c:EqEvidence=eq_polynomial("x x *","x");
+    if c.status!=EQ_DIFFERENT || c.first!=1 || c.rn!=1 {return 2;}
+    if eq_polynomial("x x /","1").status!=EQ_INSUFFICIENT ||
+       eq_polynomial("9223372036854775807 1 +","0").status!=EQ_INSUFFICIENT ||
+       eq_polynomial("x x * x * x * x * x * x * x * x * x * x * x * x * x * x * x * x *","0").status!=EQ_INSUFFICIENT {return 3;}
+    let hi:i64=9223372036854775807;
+    let lo:i64= -9223372036854775807-1;
+    let n:EqEvidence=eq_enumerate("x 1 + 1 -","x",EQ_INTEGER,hi-4,hi,1,0);
+    if n.status!=EQ_DIFFERENT || n.x!=hi || n.le!=EXACT_OVERFLOW || n.re!=0 || n.checked!=5 {return 4;}
+    if eq_enumerate("x","-9223372036854775808",EQ_INTEGER,lo,lo,1,0).status!=EQ_EXHAUSTIVE ||
+       eq_enumerate("-9223372036854775809","x",EQ_INTEGER,lo,lo,1,0).status!=EQ_INSUFFICIENT ||
+       eq_enumerate("x","x",EQ_INTEGER,lo,hi,1,0).status!=EQ_INSUFFICIENT {return 5;}
+    if eq_enumerate("x x /","1",EQ_RATIONAL,-3,3,4,0).le!=EXACT_ZERO ||
+       eq_enumerate("x x + 2 /","x",EQ_RATIONAL,-3,3,4,0).status!=EQ_EXHAUSTIVE ||
+       eq_enumerate("x","x",EQ_RATIONAL,0,3,0,0).status!=EQ_INSUFFICIENT {return 6;}
+    let f:EqEvidence=eq_enumerate("x x * x * x * x *","x",EQ_FIELD,0,4,1,5);
+    if f.status!=EQ_EXHAUSTIVE || f.checked!=5 ||
+       eq_enumerate("x x /","1",EQ_FIELD,0,4,1,5).le!=EXACT_NONUNIT ||
+       eq_enumerate("x x +","x 2 *",EQ_FIELD,0,3,1,4).status!=EQ_INSUFFICIENT {return 7;}
+    if eq_enumerate("x 0 /","x 1 +",EQ_INTEGER,hi,hi,1,0).re!=EXACT_OVERFLOW ||
+       eq_enumerate("x 0 /","1 0 /",EQ_INTEGER,lo,lo,1,0).status!=EQ_EXHAUSTIVE {return 8;}
+    if eq_polynomial("1 2","3").status!=EQ_INSUFFICIENT ||
+       eq_polynomial("x ^","x").status!=EQ_INSUFFICIENT || eq_polynomial("","").status!=EQ_INSUFFICIENT {return 9;}
+    printf("Z[x] proof, overflow at %lld, field exhaustive=%llu\n",n.x,f.checked);
+    0
+}

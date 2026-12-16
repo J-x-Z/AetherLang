@@ -1,0 +1,48 @@
+use equivalence::*;
+use result::Result;
+use tensor::*;
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+fn require(b:bool,code:i32)->Result<(),i32> {if !b {return Result::Err(code);}Result::Ok(())}
+fn compare(a:f64,b:f64,p:EqPolicy)->u32 {
+    eq_vector(&a as *f64,&b as *f64,1,p).status
+}
+fn cases()->Result<i32,i32> {
+    let exact:EqPolicy=eq_exact();
+    let approx:EqPolicy=eq_tolerance(1.0e-12,1.0e-8);
+    let negative:f64=eq_from_bits(9223372036854775808);
+    let nan:f64=eq_from_bits(0x7ff8000000000001);
+    let inf:f64=eq_from_bits(0x7ff0000000000000);
+    let top:f64=1.7976931348623157e308;
+    require(compare(negative,0.0,exact)==EQ_DIFFERENT && compare(negative,0.0,approx)==EQ_NUMERICAL,11)?;
+    require(compare(nan,nan,exact)==EQ_NUMERICAL && compare(nan,nan,approx)==EQ_INSUFFICIENT &&
+        compare(nan,0.0,approx)==EQ_DIFFERENT && compare(inf,inf,approx)==EQ_NUMERICAL &&
+        compare(-inf,inf,approx)==EQ_DIFFERENT && compare(inf,top,approx)==EQ_DIFFERENT,12)?;
+    require(compare(top,-top,eq_tolerance(top,0.1))==EQ_DIFFERENT &&
+        compare(top,-top,eq_tolerance(0.0,2.0))==EQ_NUMERICAL &&
+        compare(0.0,1.0,eq_tolerance(nan,1.0))==EQ_INSUFFICIENT &&
+        compare(1.0e-13,0.0,approx)==EQ_NUMERICAL &&
+        compare(1.0e9,1.0e9+5.0,approx)==EQ_NUMERICAL,13)?;
+    let before:[f64;3]=[1.0e16,1.0,-1.0e16];
+    let after:[f64;3]=[1.0e16,-1.0e16,1.0];
+    let size:u64=3;
+    let a:*Tensor=tensor_from_data(1,&size as *u64,&before[0] as *f64)?;
+    let b:*Tensor=tensor_from_data(1,&size as *u64,&after[0] as *f64)?;
+    let x:*Tensor=tensor_sum(a)?;
+    let y:*Tensor=tensor_sum(b)?;
+    let result:EqEvidence=eq_tensor(x,y,approx);
+    tensor_free(x);tensor_free(y);tensor_free(a);tensor_free(b);
+    require(result.status==EQ_DIFFERENT && result.left==0.0 && result.right==1.0,14)?;
+    let oa:[u64;2]=[500000,500000];
+    let ob:[u64;2]=[500300,499700];
+    let small:[u64;2]=[5,5];
+    let different:[u64;2]=[700000,300000];
+    let baseline:*u64=&oa[0] as *u64;
+    let pass:EqEvidence=eq_histograms(baseline,&ob[0] as *u64,2,0.02,0.99);
+    let fail:EqEvidence=eq_histograms(baseline,&different[0] as *u64,2,0.02,0.99);
+    let open:EqEvidence=eq_histograms(&small[0] as *u64,&small[0] as *u64,2,0.02,0.99);
+    require(pass.status==EQ_STATISTICAL && pass.high<0.02 && fail.status==EQ_DIFFERENT &&
+        fail.low>0.02 && open.status==EQ_INSUFFICIENT && open.low==0.0,15)?;
+    printf("numeric signed_zero nan inf reduction=ok TV=%.9f interval=[%.9f,%.9f]\n",pass.tv,pass.low,pass.high);
+    Result::Ok(0)
+}
+fn main()->i32 {match cases() {Result::Ok(code)=>code,Result::Err(e)=>{printf("numeric error=%d\n",e);e}}}

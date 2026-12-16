@@ -1,0 +1,135 @@
+// Numerical checks over bound QISA images. Unitary comparison stops at
+// the first explicit suspension. Process comparison has a separate domain.
+use result::Result;
+use qisa::*;
+use quantum::*;
+use quantum_transform::*;
+use quantum_density::*;
+use equivalence::*;
+extern "C" {fn sqrt(x:f64)->f64;}
+pub const EQ_ABSOLUTE:u32=1;
+pub const EQ_GLOBAL:u32=2;
+pub const EQ_CONTROLLED:u32=3;
+
+fn prefix(img:*QImage,mode:u32)->Result<*QUnitary,i32> {
+    let mut bad:u32=0;
+    let u:*QUnitary=qu_prefix(img,&mut bad as *u32)?;
+    if mode!=EQ_CONTROLLED {return Result::Ok(u);}
+    let controlled:Result<*QUnitary,i32>=qu_controlled(u,u.n,1);
+    qu_free(u);controlled
+}
+fn column(u:*QUnitary,img:*QImage,s:*QuantumState,col:u64)->bool {
+    let mut i:u64=0;
+    while i<s.length {s.amplitudes[i]=q_complex(0.0,0.0);i+=1;}
+    s.amplitudes[col].re=1.0;
+    qu_apply(u,img.angles,img.header.constants,s)==0
+}
+// One factor for the ENTIRE matrix. Per-column phases would hide a Z gate.
+fn alignment(a:*QuantumState,b:*QuantumState)->Result<Complex64,i32> {
+    let mut best:f64=0.0;
+    let mut at:u64=0;
+    let mut i:u64=0;
+    while i<a.length {
+        let size:f64=q_abs2(a.amplitudes[i]);
+        if size>best {best=size;at=i;}
+        i+=1;
+    }
+    let factor:Complex64=q_mul(a.amplitudes[at],q_conj(b.amplitudes[at]));
+    let len:f64=sqrt(q_abs2(factor));
+    if !eq_finite(len) || !(best>0.0) {return Result::Err(Q_NUMERIC);}
+    // No overlap here is also a witness: comparison of the anchor
+    // against zero needs no relative phase.
+    if !(len>0.0) {return Result::Ok(q_complex(1.0,0.0));}
+    Result::Ok(q_scale(factor,1.0/len))
+}
+fn complex_test(e:*EqEvidence,p:EqPolicy,index:u64,a:Complex64,b:Complex64) {
+    eq_number(e,p,index*2,a.re,b.re);
+    eq_number(e,p,index*2+1,a.im,b.im);
+}
+fn columns(a:*QImage,b:*QImage,u:*QUnitary,v:*QUnitary,x:*QuantumState,y:*QuantumState,
+           mode:u32,limit:u64,p:EqPolicy)->EqEvidence {
+    let mut e:EqEvidence=eq_empty("no_columns");
+    let mut phase:Complex64=q_complex(1.0,0.0);
+    let mut i:u64=0;
+    while i<limit {
+        // Restricted tests span the high bits. Stored indices remain
+        // column-major in the full operator, including omitted columns.
+        let col:u64=if limit==1 {0} else {i*(x.length-1)/(limit-1)};
+        if !column(u,a,x,col) || !column(v,b,y,col) {return eq_empty("operator_application");}
+        if mode==EQ_GLOBAL && i==0 {
+            phase=match alignment(x,y) {Result::Ok(z)=>z,Result::Err(_)=>{return eq_empty("undefined_phase");}};
+        }
+        let mut j:u64=0;
+        while j<x.length {
+            let z:Complex64=if mode==EQ_GLOBAL {q_mul(phase,y.amplitudes[j])} else {y.amplitudes[j]};
+            complex_test(&mut e as *EqEvidence,p,col*x.length+j,x.amplitudes[j],z);
+            j+=1;
+        }
+        i+=1;
+    }
+    if e.status==EQ_NUMERICAL {
+        e.reason=if limit==x.length {"complete_operator"} else {"selected_columns_only"};
+    }
+    e
+}
+// A zero column budget requests ALL columns, never an implicit sample.
+fn matrices(a:*QImage,b:*QImage,u:*QUnitary,v:*QUnitary,mode:u32,num:u32,p:EqPolicy)->EqEvidence {
+    if u.n!=v.n {return eq_mismatch("qubit_count",0,u.n as f64,v.n as f64);}
+    if u.n>22 {return eq_empty("matrix_memory_budget");}
+    let dim:u64=(1 as u64)<<(u.n as u64);
+    let limit:u64=if num==0 {dim} else {num as u64};
+    let ops:u64=2+(u.count as u64)+(v.count as u64);
+    if limit>dim || dim*limit>16777216 || dim*limit*ops>268435456 {return eq_empty("operator_budget");}
+    let x:*QuantumState=match quantum_state_new(u.n,22) {
+        Result::Ok(s)=>s,Result::Err(_)=>{return eq_empty("allocation");}
+    };
+    let mut e:EqEvidence=eq_empty("allocation");
+    match quantum_state_new(v.n,22) {
+        Result::Ok(y)=>{e=columns(a,b,u,v,x,y,mode,limit,p);quantum_state_free(y);},
+        Result::Err(_)=>{}
+    }
+    quantum_state_free(x);e
+}
+pub fn eq_unitary(a:*QImage,b:*QImage,mode:u32,num:u32,p:EqPolicy)->EqEvidence {
+    if !eq_valid(p) || mode<EQ_ABSOLUTE || mode>EQ_CONTROLLED {return eq_empty("invalid_policy");}
+    let u:*QUnitary=match prefix(a,mode) {
+        Result::Ok(x)=>x,Result::Err(_)=>{return eq_empty("invalid_left_prefix");}
+    };
+    let mut e:EqEvidence=eq_empty("invalid_right_prefix");
+    match prefix(b,mode) {
+        Result::Ok(v)=>{e=matrices(a,b,u,v,mode,num,p);qu_free(v);},Result::Err(_)=>{}
+    }
+    qu_free(u);e
+}
+
+// Normalized Choi matrix of a one-wire channel. Retain the reference
+// wire, so that a loss of coherence invisible in Z counts is detectable.
+fn choi(a:*QDensity,k:*Complex64,n:u32)->bool {
+    qd_apply(a,QuantumGate{kind:1,target:0,control:0,angle:0.0})==0 &&
+    qd_apply(a,QuantumGate{kind:8,target:1,control:0,angle:0.0})==0 &&
+    qd_channel(a,0,k,n)==0 && qd_valid(a)
+}
+pub fn eq_channel(left:*Complex64,n:u32,right:*Complex64,m:u32,p:EqPolicy)->EqEvidence {
+    if !eq_valid(p) {return eq_empty("invalid_policy");}
+    let pool:*QuantumPool=match quantum_pool_new(4096,2,2) {
+        Result::Ok(q)=>q,Result::Err(_)=>{return eq_empty("allocation");}
+    };
+    let mut e:EqEvidence=eq_empty("allocation");
+    match qd_new(pool,2) {
+        Result::Ok(a)=>{
+            match qd_new(pool,2) {
+                Result::Ok(b)=>{
+                    if choi(a,left,n) && choi(b,right,m) {
+                        let mut i:u64=0;
+                        while i<16 {complex_test(&mut e as *EqEvidence,p,i,a.items[i],b.items[i]);i+=1;}
+                    } else {e=eq_empty("invalid_channel");}
+                    qd_free(b);
+                },
+                Result::Err(_)=>{}
+            }
+            qd_free(a);
+        },
+        Result::Err(_)=>{}
+    }
+    quantum_pool_close(pool);e
+}
