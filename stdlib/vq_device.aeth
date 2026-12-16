@@ -405,7 +405,7 @@ fn vqd_dispatch(v:*VQD,rounds:u32,work:u32)->i32 {
         if rc!=0 {
             // Earlier chunks may already have advanced the private grid
             // tick. Reusing it as a fresh timeslice would replay work.
-            if left!=rounds {v.session.lost=true;}
+            if left!=rounds && !v.session.lost {v.session.fault_code=rc;v.session.lost=true;}
             return rc;
         }
         let status:i32=device_wait(v.session);
@@ -881,20 +881,49 @@ pub fn vqd_batch_quota(bins:u32,spare:u64,caps:ComputeDeviceCaps)->u64 {
     return budget-fixed;
 }
 
-// Choose a live-only batch before executing anything. Keep a page per
-// binding plus one for dispatch metadata. Device heap hints are optional
-// and can only shrink the queue owner's budget. A later allocation failure
-// is still final. Never resize or repeat an experiment after submission.
-pub fn vqd_batch_limit(q:u32,words:u32,shots:u32,bins:u32,spare:u64,
-                       caps:ComputeDeviceCaps)->Result<u32,i32> {
-    return vqd_fit_batch(q,words,shots,bins,vqd_batch_quota(bins,spare,caps),caps);
+// Plan one live-only experiment, charging host buffers even on discrete
+// systems. The input image is borrowed. The device budget includes one
+// 16 KiB alignment reserve per binding plus the dispatch reserve above.
+// Provider-owned pipelines and OS driver allocations are not queue buffers.
+pub struct VQDBatchPlan {
+    groups:u32, layout:VQDLayout, host_bytes:u64, staging_bytes:u64,
+    queue_bytes:u64, quota:u64, availability_known:bool
 }
-fn vqd_fit_batch(q:u32,words:u32,shots:u32,bins:u32,available:u64,
-                 caps:ComputeDeviceCaps)->Result<u32,i32> {
+pub fn vqd_batch_plan(q:u32,words:u32,shots:u32,bins:u32,spare:u64,
+                      caps:ComputeDeviceCaps,probe:bool)->Result<VQDBatchPlan,i32> {
     if q==0 || q>QISA_MAX_WIRES || words==0 || words>QISA_MAX_WORDS ||
        shots==0 || shots>1048576 || bins==0 || bins>65536 || (bins&(bins-1))!=0 {
         return Result::Err(Q_INVALID);
     }
+    let counters:u64=4*((bins+4) as u64);
+    // The verification worklist, the two CFG arrays (8 bytes per word)
+    // and the f32 gate matrix never coexist. Price the largest.
+    let verify:u64=qisa_verify_bytes(words);
+    let matrix:u64=(words as u64)*32;
+    let temporary:u64=if verify>matrix {verify} else {matrix};
+    let host:u64=(size_of(VQD) as u64)+(size_of(VQHistogram) as u64)+counters+temporary;
+    // dev_download stages only a large read. Nothing else reads more
+    // than a few words during sampling. Keep space for page alignment.
+    let staging:u64=if counters>=16384 {counters+16384} else {0};
+    let progress:u64=if probe {16400} else {0};
+    let base:u64=vqd_batch_quota(bins,spare,caps);
+    if base<=host+staging+progress {return Result::Err(COMPUTE_BUDGET);}
+    let quota:u64=base-host-staging-progress;
+    let groups:u32=vqd_fit_batch(q,words,shots,bins,quota,caps)?;
+    let layout:VQDLayout=vqd_layout(q,groups,words,false,quota)?;
+    let queue:u64=layout.requested_bytes+8*16384+12+counters+progress+staging;
+    Result::Ok(VQDBatchPlan{groups:groups,layout:layout,host_bytes:host,staging_bytes:staging,
+        queue_bytes:queue,quota:quota,availability_known:caps.available_bytes!=0})
+}
+// Fixed-round convenience API. A loop with no statically bounded schedule
+// also needs a collective progress buffer (probe=true above).
+pub fn vqd_batch_limit(q:u32,words:u32,shots:u32,bins:u32,spare:u64,
+                       caps:ComputeDeviceCaps)->Result<u32,i32> {
+    let plan:VQDBatchPlan=vqd_batch_plan(q,words,shots,bins,spare,caps,false)?;
+    return Result::Ok(plan.groups);
+}
+fn vqd_fit_batch(q:u32,words:u32,shots:u32,bins:u32,available:u64,
+                 caps:ComputeDeviceCaps)->Result<u32,i32> {
     let single:u64=8*((1 as u64)<<(q as u64));
     if q>30 {return Result::Err(Q_LIMIT);}
     let counters:u64=4*((bins+4) as u64);
@@ -995,16 +1024,16 @@ fn vqd_sample_impl(s:*DeviceSession,owner:u64,p:*VQExperiment,aux:*u8,bytes:u64,
     let rounds:u32=vqd_sample_rounds(p.image)?;
     let mut groups:u32=if parallel<p.shots {parallel} else {p.shots};
     let mut quota:u64=0;
+    let limit:u64=s.queue.limit;
+    let mut ceiling:u64=limit;
     if parallel==0 {
         let caps:ComputeDeviceCaps=compute_device_caps(s.queue);
         if s.queue.used>s.queue.limit {return Result::Err(COMPUTE_BUDGET);}
         let spare:u64=s.queue.limit-s.queue.used;
-        quota=vqd_batch_quota(n,spare,caps);
-        if rounds==0 {
-            if quota<=16400 {return Result::Err(COMPUTE_BUDGET);}
-            quota-=16400;
-        }
-        groups=vqd_fit_batch(p.image.header.qubits,count,p.shots,n,quota,caps)?;
+        let plan:VQDBatchPlan=vqd_batch_plan(p.image.header.qubits,count,p.shots,n,spare,caps,rounds==0)?;
+        quota=plan.quota;
+        groups=plan.groups;
+        ceiling=s.queue.used+plan.queue_bytes;
     }
     let h:*VQHistogram=vq_histogram_new(n)?;
     let k:DeviceKernel=match device_load_kernel(s,aux,bytes) {
@@ -1016,7 +1045,11 @@ fn vqd_sample_impl(s:*DeviceSession,owner:u64,p:*VQExperiment,aux:*u8,bytes:u64,
     // Numeric requests preserve the older two-bank ABI on small images.
     // Auto batches never need a second bank or a trajectory checkpoint.
     h.parallel=groups;
+    // The supervisor exclusively borrows the queue for this transaction.
+    // Even unexpected provider padding must fit the planned ceiling.
+    s.queue.limit=ceiling;
     let rc:i32=vqd_experiment(s,owner,p,k,groups,h,rounds,parallel!=0 && p.image.header.qubits<=16,quota);
+    s.queue.limit=limit;
     let closed:i32=device_unload_kernel(s,k);
     if rc!=0 || closed!=0 {
         vq_histogram_free(h);

@@ -219,6 +219,12 @@ fn qa_graph(image:*QImage, work:*QAWork, bad:*u32)->i32 {
     return 0;
 }
 
+// Peak auxiliary heap used by the control-flow verifier, excluding its
+// borrowed image. Counts are validated against QISA_MAX_WORDS on entry.
+pub fn qisa_verify_bytes(count:u32)->u64 {
+    (count as u64)*((size_of(QAFlow) as u64)+4)
+}
+
 pub fn qisa_verify(image:*QImage, bad:*u32)->i32 {
     if bad==0 as *u32 { return QA_FORMAT; }
     *bad=0;

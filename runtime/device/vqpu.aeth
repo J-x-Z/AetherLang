@@ -163,6 +163,20 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
                                 psi[ri]=psi[ri]/scale;psi[ri+1]=psi[ri+1]/scale;
                             }
                         }
+                        // Publish the pending gate only after the global
+                        // norm check. Rolling back a published event would
+                        // already have overwritten an older ring entry.
+                        let pending:u32=resume;
+                        let word:u32=16+4*pending;
+                        let gate:u32=words[word];
+                        zero=zero & ~(1<<(words[word+1]&31));
+                        if gate>=8 {zero=zero & ~(1<<(words[word+2]&31));}
+                        pc=pending+1;
+                        if me==0 {
+                            let trace:u32=base+64+4*(events%63);
+                            ctl[trace]=pending;ctl[trace+1]=gate;ctl[trace+2]=0;ctl[trace+3]=pc;
+                        }
+                        gates=gates+1;steps=steps+1;events=events+1;
                     } else {state=FAILED;fault=19;}
                 }
             }
@@ -217,15 +231,12 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
                             }
                         }
                     }
-                    zero=zero & ~bit;
-                    if op>=8 {zero=zero & ~other;}
                     barrier();
                     // Bound FP32 norm drift independently of the choice of
                     // host slicing. Reject a large defect before rescaling.
-                    gates=gates+1;
-                    let checkpoint:u32=broadcast(gates);
+                    let checkpoint:u32=broadcast(gates+1);
                     if checkpoint%64==0 && grid {
-                        next_phase=2;
+                        pc=current;next_phase=2;break;
                     } else if checkpoint%64==0 {
                         let mut subtotal:f32=0.0;
                         for tile in 0..min(tiles,1024) {
@@ -259,6 +270,9 @@ fn kernel(words:ReadU32, matrix:ReadF32, ctl:WriteU32, psi:WriteF32, readout:Wri
                         }
                         barrier();
                     }
+                    gates=checkpoint;
+                    zero=zero & ~bit;
+                    if op>=8 {zero=zero & ~other;}
                 } else if op==11 {live=live | bit;}
                 else if op==12 {ready=ready | bit;zero=zero | bit;}
                 else if op==13 || op==16 {

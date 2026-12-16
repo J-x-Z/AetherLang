@@ -1,0 +1,305 @@
+// CPU-only white-box regressions. Host APIs and workgroups come from the
+// checkout. The provider supplies host storage, a wait gate and fault injection.
+use result::Result;
+use fd::{Descriptor,fd_open_read,fd_close};
+use compute::*;
+use device::*;
+use device_service::*;
+use devbus::*;
+use devbus_posix::*;
+use qisa::*;
+use vqpu::*;
+use vq_device::*;
+use vq_sample::*;
+use quantum::*;
+use sha256::*;
+use parse_int::parse_bounded_i64;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn rt_load(paths:**u8)->i32;
+    fn rt_close()->i32;
+    fn rt_inject(nth:u32,code:i32);
+    fn rt_calls()->u32;
+    fn rt_width()->u32;
+    fn rt_start_wait(s:*DeviceSession)->i32;
+    fn rt_end_wait()->i32;
+    fn rt_start_drop(s:*DeviceSession,key:*DeviceKey)->i32;
+    fn rt_end_drop()->i32;
+    fn rt_ns()->u64;
+    fn rt_rss(peak:i32)->u64;
+}
+@no_mangle
+pub fn rt_wait(s:*DeviceSession)->i32 {device_wait(s)}
+@no_mangle
+pub fn rt_drop(s:*DeviceSession,key:*DeviceKey)->i32 {device_free(s,*key)}
+
+// The mock program payload is just a layout selector. The production
+// DeviceHeader, digest validation, binding checks and session APIs still run.
+fn image(data:*u8,layout:u32,count:u32)->*u8 {
+    let h:*DeviceHeader=data as *DeviceHeader;
+    *h=DeviceHeader{magic:0x314b4441,version:1,backend:2,lanes:64,count:count,layout:layout,
+                    bytes:4,shared_count:2,device_id:0,reserved:0};
+    *( (data+48) as *u32 )=layout;
+    let mut hash:Sha256=sha256_new();
+    sha256_update(&mut hash as *Sha256,data,52);
+    let digest:[u8;32]=sha256_digest(hash);
+    let mut i:u32=0;
+    while i<32 {data[52+i]=digest[i];i+=1;}
+    return data;
+}
+fn session(id:u64,budget:u64)->Result<*DeviceSession,i32> {
+    let mut raw:[u64;11]=[0;11];
+    rt_inject(0,0);
+    device_open(id,COMPUTE_METAL,"cpu-reference",budget,image((&mut raw[0] as *u64) as *u8,140307,5),84)
+}
+fn pause_at(n:u32)->Result<*QImage,i32> {
+    let im:*QImage=qisa_new(n,1,3*n+2,0)?;
+    let mut i:u32=0;
+    while i<n {
+        im.code[2*i]=qword(QA_ALLOC,i,0,0);im.code[2*i+1]=qword(QA_INIT,i,0,0);
+        im.code[2*n+1+i]=qword(QA_FREE,i,0,0);
+        i+=1;
+    }
+    im.code[2*n]=qword(QA_YIELD,0,0,0);im.code[3*n+1]=qword(QA_END,0,0,0);
+    Result::Ok(im)
+}
+fn numeric(n:u32,bad:bool)->Result<i32,i32> {
+    // Restrict 17q to two stripes to exercise cross-workgroup normalization
+    // without simulating hundreds of idle workgroups per CPU dispatch.
+    let id:u64=100+(n as u64)*2+if bad {1} else {0};
+    let s:*DeviceSession=session(id,1071000)?;
+    let base:u64=s.queue.used;
+    let im:*QImage=pause_at(n)?;
+    let seed:u32=5;
+    let v:*VQD=vqd_open_live(s,41,im,&seed as *u32,1,256,512)?;
+    qisa_free(im);
+    let c:*Circuit=quantum_new(n)?;
+    let mut i:u32=0;
+    while i<64 {
+        if quantum_gate(c,Q_X,0,0,0.0)!=0 {return Result::Err(30);}
+        i+=1;
+    }
+    let mut row:[u32;23]=[0;23];
+    let p:*VQDStatus=(&mut row[0] as *u32) as *VQDStatus;
+    if vqd_run(v,1)!=0 || vqd_report(v,0,p)!=0 || p.state!=101 || p.pc!=2*n+1 ||
+       p.steps!=p.pc || p.spent!=p.steps || p.events!=p.steps || p.gates!=0 {return Result::Err(31);}
+    let before:u32=p.steps;
+    let corrupt:f32=2.0;
+    if bad && device_upload(s,v.keys[3],0,1,(&corrupt as *f32) as *void)!=0 {return Result::Err(32);}
+    let code:i32=vqd_append(v,0,c);
+    if vqd_report(v,0,p)!=0 {return Result::Err(33);}
+    let steps:u32=before+if bad {63} else {64};
+    let fault:i32=if bad {Q_NUMERIC} else {0};
+    let pc:u32=if bad {v.count+63} else {before};
+    let state:u32=if bad {104} else {101};
+    printf("numeric q=%u stripes=%u rc=%d state=%u pc=%u steps=%u events=%u spent=%u gates=%u fault=%u\n",
+           n,v.stripes,code,p.state,p.pc,p.steps,p.events,p.spent,p.gates,p.fault);
+    let ok:bool=code==fault && p.fault==fault as u32 && p.state==state && p.pc==pc &&
+        p.steps==steps && p.events==steps && p.gates==steps-before && p.spent==before+64 && p.draws==0 &&
+        v.stripes==if n==1 {1} else {2};
+    quantum_free(c);vqd_free(v);
+    let clean:bool=s.queue.used==base && !s.lost;
+    device_close(s);
+    if !ok || !clean {return Result::Err(34);}
+    Result::Ok(0)
+}
+fn budget()->Result<i32,i32> {
+    let s:*DeviceSession=session(22,67108864)?;
+    let base:u64=s.queue.used;
+    let mut caps:ComputeDeviceCaps=compute_device_caps(s.queue);
+    if caps.available_bytes!=71303168 {return Result::Err(40);}
+    let spare:u64=s.queue.limit-base;
+    let groups:u32=vqd_batch_limit(22,64,1,2,spare,caps)?;
+    let plan:VQDBatchPlan=vqd_batch_plan(22,64,1,2,spare,caps,false)?;
+    let quota:u64=plan.quota;
+    let shape:VQDLayout=vqd_layout(22,groups,64,false,quota)?;
+    if groups!=1 || shape.requested_bytes>quota || shape.stripes!=512 ||
+       plan.groups!=groups || !plan.availability_known || plan.staging_bytes!=0 ||
+       plan.host_bytes<2048+24 || plan.host_bytes+plan.queue_bytes>71303168/2 ||
+       plan.layout.stripes!=shape.stripes {return Result::Err(41);}
+    caps.available_bytes=0;
+    let staged:VQDBatchPlan=vqd_batch_plan(6,64,11,65536,spare,caps,true)?;
+    let plain:VQDBatchPlan=vqd_batch_plan(6,64,11,65536,spare,caps,false)?;
+    if staged.availability_known || staged.staging_bytes!=262160+16384 ||
+       staged.quota+16400!=plain.quota || staged.host_bytes<262160+2048 {return Result::Err(44);}
+    let minimum:u64=plan.host_bytes+plan.queue_bytes-2688*(512-16);
+    let edge:VQDBatchPlan=vqd_batch_plan(22,64,1,2,minimum,caps,false)?;
+    if edge.layout.stripes!=16 || edge.queue_bytes+edge.host_bytes!=minimum {return Result::Err(45);}
+    match vqd_batch_plan(22,64,1,2,minimum-1,caps,false) {
+        Result::Err(e)=>{if e!=COMPUTE_BUDGET {return Result::Err(46);}},
+        Result::Ok(_)=>{return Result::Err(47);},
+    }
+    let unknown:u32=vqd_batch_limit(22,64,1,2,spare,caps)?;
+    caps.available_bytes=1;
+    let exhausted:i32=match vqd_batch_limit(22,64,1,2,spare,caps) {Result::Ok(_)=>0,Result::Err(e)=>e};
+    if unknown!=1 || exhausted!=COMPUTE_BUDGET {return Result::Err(42);}
+    // This is an allocation test. Keep all 64 words reachable in the CFG
+    // while taking a short deterministic path through the real sampler.
+    let im:*QImage=qisa_new(22,1,64,0)?;
+    im.code[0]=qword(QA_SET,0,1,0);im.code[1]=qword(QA_BRANCH,0,1,63);
+    let mut i:u32=2;
+    while i<63 {im.code[i]=qword(QA_SET,0,0,0);i+=1;}
+    im.code[63]=qword(QA_END,0,0,0);
+    let exp:VQExperiment=VQExperiment{image:im,shots:1,seed:5,mask:1,inputs:0 as *VQInput,count:0,fuel:64};
+    let mut raw:[u64;11]=[0;11];
+    let aux:*u8=image((&mut raw[0] as *u64) as *u8,1332,3);
+    let h:*VQHistogram=vqd_sample_auto(s,45,&exp as *VQExperiment,aux,84)?;
+    let ok:bool=h.parallel==1 && h.length==2 && h.shots==1 && h.counts[0]==0 && h.counts[1]==1 &&
+        rt_width()==shape.stripes && s.queue.peak>=base+shape.requested_bytes+36 &&
+        s.queue.peak<=base+plan.queue_bytes && s.queue.used==base && s.queue.limit==67108864;
+    printf("budget host=%llu queue_ceiling=%llu staging=%llu minimum=%llu\n",plan.host_bytes,plan.queue_bytes,plan.staging_bytes,minimum);
+    printf("budget q=22 words=64 shots=1 bins=2 spare=%llu quota=%llu planned=%u actual=%u queue_peak=%llu counts=%u,%u\n",
+           spare,quota,shape.stripes,rt_width(),s.queue.peak,h.counts[0],h.counts[1]);
+    vq_histogram_free(h);qisa_free(im);device_close(s);
+    if !ok {return Result::Err(43);}
+    Result::Ok(0)
+}
+
+fn waits()->Result<i32,i32> {
+    let s:*DeviceSession=session(1,1048576)?;
+    let base:u64=s.queue.used;
+    let im:*QImage=pause_at(1)?;
+    let seed:u32=55;
+    let v:*VQD=vqd_open_live(s,41,im,&seed as *u32,1,64,128)?;
+    qisa_free(im);
+    let key:DeviceKey=v.keys[0];
+    if device_submit(s,&v.keys[0] as *DeviceKey,5,1,1)!=0 || rt_start_wait(s)!=0 {return Result::Err(50);}
+    let release:i32=device_free(s,key);
+    let second:i32=device_wait(s);
+    let observed:i32=device_poll(s);
+    let single:i32=rt_end_wait();
+    let after:i32=device_wait(s);
+    vqd_free(v);
+    let twice:i32=device_free(s,key);
+    let another:DeviceKey=device_alloc(s,DEV_U32,10)?;
+    if rt_start_drop(s,&another as *DeviceKey)!=0 {return Result::Err(53);}
+    let race:i32=device_free(s,another);
+    let dropped:i32=rt_end_drop();
+    if race!=COMPUTE_BUSY || dropped!=0 || device_free(s,another)!=DEV_STALE {return Result::Err(54);}
+    let clean:bool=s.queue.used==base;
+    device_close(s);
+    printf("concurrent wait=%d poll=%d release=%d after=%d twice=%d\n",second,observed,release,after,twice);
+    if single!=0 || release!=COMPUTE_BUSY || second!=COMPUTE_BUSY || observed!=COMPUTE_PENDING ||
+       after!=COMPUTE_ARGUMENT || twice!=DEV_STALE || !clean {return Result::Err(51);}
+    Result::Ok(0)
+}
+
+// A first dispatch and a split wide dispatch. On partial completion no
+// result or new dispatch is allowed, even if the second error was transient.
+fn dispatch_failure(nth:u32,code:i32)->Result<i32,i32> {
+    let n:u32=if nth==1 {1} else {17};
+    let s:*DeviceSession=session(401+(code as u64),1071000)?;
+    let base:u64=s.queue.used;
+    let im:*QImage=pause_at(n)?;
+    let seed:u32=172;
+    let v:*VQD=vqd_open_live(s,41,im,&seed as *u32,1,256,2048)?;
+    qisa_free(im);
+    rt_inject(nth,code);
+    let rc:i32=vqd_run(v,if nth==1 {1} else {129});
+    let mut record:[u32;23]=[42;23];
+    let report:i32=vqd_report(v,0,(&mut record[0] as *u32) as *VQDStatus);
+    let retries:i32=vqd_run(v,1);
+    let expected:i32=if code==0 {COMPUTE_EXECUTION} else {code};
+    let error:ComputeError=device_failure(s);
+    printf("fault nth=%u rc=%d native=%lld report=%d retries=%d calls=%u\n",nth,rc,s.native_error,report,retries,rt_calls());
+    let ok:bool=rc==expected && s.native_error==-811 && s.lost && s.command==0 as *void &&
+        error.native==-811 && error.code==expected && error.backend==COMPUTE_METAL &&
+        report==COMPUTE_DEVICE && record[0]==42 && retries==COMPUTE_DEVICE &&
+        rt_calls()==nth && device_reset(s)==COMPUTE_DEVICE;
+    vqd_free(v);
+    let clean:bool=s.queue.used==base;
+    device_close(s);
+    if !ok || !clean {return Result::Err(52);}
+    Result::Ok(0)
+}
+
+// Each cycle completes A, issues a late cancel, reuses slot 0 for B,
+// cancels C before dispatch, then submits a real ABUS read. A repeated
+// poll must reuse the cached reply. Lose the session and recover with a
+// fresh namespace. The OS process and the bus remain live throughout.
+fn continuous(path:*u8,cycles:u32)->Result<i32,i32> {
+    let mut fd:Descriptor=fd_open_read(path)?;
+    let mut h:*BusHost=bus_host_open(fd.value,4,bus_right(BUS_READ),700,4)?;
+    fd_close(&mut fd as *Descriptor)?;
+    let mut raw:[u64;11]=[0;11];
+    let shader:*u8=image((&mut raw[0] as *u64) as *u8,83012,5);
+    let mut root:DeviceRoot=DeviceRoot{seed:1,flags:0,priority:1,offset:0};
+    let r:*DeviceRoot=&mut root as *DeviceRoot;
+    let mut entries:[u32;16]=[0;16];
+    let out:*DeviceDone=(&mut entries[0] as *u32) as *DeviceDone;
+    let mut i:u32=0;
+    let mut completed:u32=0;
+    let mut cancelled:u32=0;
+    let mut peak:u64=0;
+    let start:u64=rt_ns();
+    let mut stable:u64=0;
+    let mut high:u64=0;
+    let mut low:u64=18446744073709551615;
+    let initial:u64=rt_rss(0);
+    while i<cycles {
+        let s:*DeviceSession=session(10000+i as u64,1048576)?;
+        let base:u64=s.queue.used;
+        let d:*DeviceService=dvs_open(s,h,shader,84,0 as *VQD)?;
+        root.flags=0;root.seed=1+i;
+        let a:u32=i*4+1;
+        if dvs_post(d,a,r,1)!=0 || dvs_cancel(d,a,1)!=COMPUTE_ARGUMENT ||
+           dvs_run(d,4)!=0 || dvs_cancel(d,a,0)!=0 || dvs_drain(d,out,2)?!=1 ||
+           out.tag!=a || out.status!=0 || d.cancel!=0 || dvs_cancel(d,a,0)!=DEV_STALE {return Result::Err(61);}
+        if dvs_post(d,a+1,r,1)!=0 || dvs_cancel(d,a,0)!=DEV_STALE {return Result::Err(62);}
+        // Also inject the obsolete packet into the device mailbox directly.
+        let old:[u32;4]=[a,0,1,d.ack];
+        if device_upload(s,d.keys[0],18,4,(&old[0] as *u32) as *void)!=0 {return Result::Err(63);}
+        d.ack=0;
+        if dvs_run(d,4)!=0 || dvs_drain(d,out,2)?!=1 || out.tag!=a+1 || out.status!=0 {return Result::Err(64);}
+        if dvs_post(d,a+2,r,1)!=0 || dvs_cancel(d,a+2,0)!=0 || dvs_run(d,1)!=0 ||
+           dvs_drain(d,out,2)?!=1 || out.tag!=a+2 || out.status!=BUS_CANCELLED {return Result::Err(65);}
+        root.flags=1;
+        let reads:u64=h.reads;
+        if dvs_post(d,a+3,r,1)!=0 || dvs_run(d,1)!=0 || dvs_step(d)!=0 || dvs_step(d)!=0 ||
+           h.reads!=reads+1 || d.retries!=1 || dvs_run(d,3)!=0 || dvs_drain(d,out,2)?!=1 ||
+           out.tag!=a+3 || out.status!=0 || dvs_run(d,1)!=0 || dvs_drain(d,out,2)?!=0 {return Result::Err(66);}
+        completed+=3;cancelled+=1;
+        rt_inject(1,COMPUTE_DEVICE);
+        if dvs_run(d,1)!=COMPUTE_DEVICE || !s.lost || dvs_run(d,1)!=COMPUTE_DEVICE ||
+            rt_calls()!=1 || h.reads!=reads+1 {return Result::Err(67);}
+        if s.queue.peak>peak {peak=s.queue.peak;}
+        dvs_close(d);
+        if s.queue.used!=base || bus_host_reset(h)!=0 {return Result::Err(68);}
+        device_close(s);
+        if i>=cycles/4 {
+            let current:u64=rt_rss(0);
+            if stable==0 {stable=current;}
+            if current>high {high=current;}
+            if current<low {low=current;}
+        }
+        i+=1;
+    }
+    if bus_host_close(&mut h as **BusHost)!=0 {return Result::Err(69);}
+    let last:u64=rt_rss(0);
+    printf("{\"provider\":\"cpu-reference\",\"cycles\":%u,\"completed\":%u,\"cancelled\":%u,\"duplicates\":0,\"recoveries\":%u,\"ns\":%llu,\"queue_peak\":%llu,\"rss_initial\":%llu,\"rss_steady_start\":%llu,\"rss_steady_min\":%llu,\"rss_steady_max\":%llu,\"rss_last\":%llu,\"rss_process_peak\":%llu}\n",
+        cycles,completed,cancelled,cycles-1,rt_ns()-start,peak,initial,stable,low,high,last,rt_rss(1));
+    Result::Ok(0)
+}
+
+fn check(name:*u8,r:Result<i32,i32>)->i32 {
+    return match r {Result::Ok(v)=>v,Result::Err(e)=>{printf("FAIL %s code=%d\n",name,e);1}};
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=5 || rt_load(argv+1)!=0 {return 2;}
+    let mut cycles:i64=0;
+    if !parse_bounded_i64(argv[4],1000000,&mut cycles as *i64) || cycles<1 {return 2;}
+    let mut errors:i32=0;
+    errors+=check("waits",waits());
+    errors+=check("first-loss",dispatch_failure(1,COMPUTE_DEVICE));
+    errors+=check("null-command",dispatch_failure(1,0));
+    errors+=check("partial",dispatch_failure(2,COMPUTE_ALLOCATION));
+    errors+=check("soak",continuous(argv[1],cycles as u32));
+    errors+=check("numeric-1",numeric(1,false));
+    errors+=check("numeric-1-corrupt",numeric(1,true));
+    errors+=check("numeric-17",numeric(17,false));
+    errors+=check("numeric-17-corrupt",numeric(17,true));
+    errors+=check("budget",budget());
+    if rt_close()!=0 {errors+=1;}
+    printf("runtime16 backend=cpu-reference errors=%d\n",errors);
+    return errors;
+}

@@ -26,7 +26,8 @@ typedef struct {
 // All handles are owned by the Aether queue, buffer and event layers. A provider
 // must reject charges larger than remaining *before* allocating. Mapped data is
 // coherent on return from wait or terminal status. available_bytes may be zero
-// when the SDK does not report an available budget. Sizes are bytes.
+// when the SDK does not report an available budget. Providers report 1
+// for a known exhausted heap (too small for even one word). Sizes are bytes.
 typedef struct {
     uint32_t version, struct_bytes;
     int32_t backend;

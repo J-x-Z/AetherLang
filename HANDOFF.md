@@ -4,6 +4,14 @@
 
 本机日常终端可直接运行 `aethc`、`aethc-native`、`jxz` 和 `jxz-native`。工具链安装在外置卷 `/Volumes/WINDOWS/work/aetherlang-toolchain`。
 
+## 2026-12-16 原生工具、计算等价与调度
+
+从已发布的 `3559747` 开始，本地增量未发版。执行 `git rev-parse HEAD` 读取当前提交。证据目录 `M=/Volumes/WINDOWS/work/aetherlang-upgrade-work/native-math-20261216`，使用日用 0.3.0 工具和当前目录的标准库。勿覆盖其他会话的 Plyra Mobile 和 FileVeil 工作树。
+
+- `f529237` 添加了经典 AD 拟合和相位电路。可执行 `aethc-native build examples/math/fit.aeth --sysroot "$PWD" --backend llvm -O2 -o "$M/bin/fit" && "$M/bin/fit"`。ABI 矩阵见 `sh tests/equiv_abi/run.sh "$M/abi"`，16 组编译器、后端和优化组合各有正例、反例和证据不足样例。
+- `sh tests/plyra_field.sh "$FIELD" "$GODOT" "$M/field"` 从外部 field 目录只读编译。已在 Godot 4.8、macOS arm64 验证原生扩展，见 `$M/logs/field48-2.log`。仅覆盖扩展，未运行整套移动桌面。
+- 下一项为验证 `sh tests/runtime16/run.sh "$M/build/soak" 2048` 的单进程结果，随后完成设备内核打包、数学与等价性接口和实测调度。原始验收要求在 `/Users/jiaxi/Downloads/AetherLang-Math-Equivalence-Scheduling.md`。
+
 ## 0.3.0 正式分发
 
 源码以 `git rev-parse 'v0.3.0^{commit}'` 为准。[发行页](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.0) 的五个压缩包共用该提交。外置工作目录为 `$V3/release-030-public`。用户安装命令见[中文首页](README.zh-CN.md)。下文的早期日用包和硬件实测保留各自的源码版本。
