@@ -11,6 +11,15 @@ trap 'cd "$kit"; rm -rf "$work"' EXIT
 cd "$work"
 aethc --version
 jxz --version
+aether-qplugins query native | grep -F '"python":false' >/dev/null
+aether-qplugins run native "$kit/examples/math/native.json" --binary counts.u64 > native.json
+echo 'aa57525f4b0ca0c24d89fd99730657d88aad4195c322b40c6b70aa83bf2cf028  counts.u64' | sha256sum -c -
+jxz qisa build "$kit/examples/math/phase.aeth" phase.aqi 0.7 0.2 > phase.qisa
+jxz qisa fold-bound phase.aqi folded.aqi > folded.qisa
+jxz equiv unitary phase.aqi folded.aqi absolute | grep -F '"status":"numerical"' >/dev/null
+jxz qisa schedule run vulkan folded.aqi fp32 state.f32 --checksum sha256 > phase.json
+grep -F '"selected":"vulkan"' phase.json >/dev/null
+test "$(wc -c < state.f32)" -eq 32
 aethc check "$kit/errno.aeth"
 aethc "$kit/errno.aeth" --emit-llvm -O0 -o err.ll
 grep -F 'declare ptr @__errno()' err.ll >/dev/null

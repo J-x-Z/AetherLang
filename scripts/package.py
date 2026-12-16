@@ -19,6 +19,10 @@ p.add_argument('--output', type=Path, required=True, help='new local release dir
 p.add_argument('--work-dir', type=Path, required=True, help='persistent bootstrap evidence')
 p.add_argument('--bundle-vulkan', action='store_true',
                help='include a native Vulkan provider and quantum kernels (requires Vulkan headers and glslc)')
+p.add_argument('--bundle-cuda', action='store_true',
+               help='include the Linux CUDA driver provider and compiled PTX workgroups')
+p.add_argument('--bundle-macos-runtime', action='store_true',
+               help='copy and relocate the seed and optional Vulkan runtime dependencies')
 p.add_argument('--vulkan-include', type=Path, help='optional Vulkan include directory')
 p.add_argument('--vulkan-library', type=Path, help='optional path to a host Vulkan library, e.g. MoltenVK')
 p.add_argument('--llvm-feature', choices=('llvm', 'llvm23'), default='llvm',
@@ -30,6 +34,10 @@ p.add_argument('--debian-runtime-notices', action='store_true',
 args = p.parse_args()
 if (args.vulkan_include or args.vulkan_library) and not args.bundle_vulkan:
     p.error('--vulkan-include and --vulkan-library require --bundle-vulkan')
+if args.bundle_cuda and sys.platform != 'linux':
+    p.error('--bundle-cuda requires a native Linux host')
+if args.bundle_macos_runtime and sys.platform != 'darwin':
+    p.error('--bundle-macos-runtime requires macOS')
 if args.bundle_linux_llvm and sys.platform != 'linux':
     p.error('--bundle-linux-llvm requires a native Linux host')
 if args.debian_runtime_notices and not args.bundle_linux_llvm:
@@ -85,7 +93,7 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
                  'examples/vqpu/feedback.aeth', 'examples/vqpu/noisy_clifford.aeth',
                  'examples/vqpu/teleport.aeth', 'examples/vqpu/router.aeth', 'examples/vqpu/scale_feedback.aeth',
                  'runtime/llvm/target_init.c', 'runtime/metal/bridge.m', 'runtime/metal/bridge.h',
-                 'runtime/metal/provider.m', 'runtime/compute/provider.h', 'runtime/compute/loader.c',
+                 'runtime/metal/provider.m', 'runtime/compute/provider.h', 'runtime/compute/loader.c', 'runtime/compute/metrics.c',
                  'runtime/vulkan/provider.c', 'runtime/vulkan/gemm.comp', 'scripts/build_vulkan.py',
                  'runtime/cudaq/bridge.cpp', 'runtime/cudaq/quake.py', 'runtime/cudaq/provider.h',
                  'runtime/cudaq/broker.c', 'scripts/build_cudaq.py', 'scripts/build_qhost.sh', 'tools/quantum/aqprobe.aeth',
@@ -104,6 +112,14 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
             shutil.copy2(root/path, dest)
     shutil.copy2(root/'scripts/qplugins.py', stage/'aether-qplugins-sdk')
     (stage/'aether-qplugins-sdk').chmod(0o755)
+    assets = stage/'runtime/device'
+    if args.bundle_vulkan:
+        options = []
+        if args.vulkan_include:
+            options += ['--include', args.vulkan_include.resolve()]
+        if args.vulkan_library:
+            options += ['--library', args.vulkan_library.resolve()]
+        command(sys.executable, '-B', stage/'scripts/build_vulkan.py', '--output', assets/'vulkan.so', *options)
     checks, generated = {}, []
     relocated_deps = None
     for backend in ('c', 'llvm'):
@@ -118,6 +134,10 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
         command('sh', 'scripts/build.sh', args.llvm_feature if backend == 'llvm' else backend, env=build_env)
         seed = stage / ('aethc' if backend == 'llvm' else 'aethc-c')
         shutil.copy2(target/'release/aethc', seed)
+        if backend == 'llvm' and args.bundle_macos_runtime:
+            # Exercise and hash exactly the executable that will be installed.
+            from macos_runtime import bundle_macos_runtime
+            bundle_macos_runtime(stage, args.bundle_vulkan)
         if backend == 'llvm' and args.bundle_linux_llvm:
             relocated_deps, sources = bundle_linux_llvm(seed)
             provenance = work/'linux-runtime-sources.json'
@@ -157,7 +177,6 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
                 env={**env, 'AETHC': str(native), 'AETHER_BACKEND': 'llvm'})
     # Build relocatable, digest-covered observation assets. Compilation
     # doesn't need to enumerate devices. Keep build caches out of the package.
-    assets = stage/'runtime/device'
     devices = []
     if sys.platform == 'darwin':
         command(env.get('CC', 'clang'), '-O2', '-fobjc-arc', '-dynamiclib',
@@ -166,18 +185,14 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
                 '-o', assets/'metal.dylib')
         devices.append('metal')
     if args.bundle_vulkan:
-        options = []
-        if args.vulkan_include:
-            options += ['--include', args.vulkan_include.resolve()]
-        if args.vulkan_library:
-            options += ['--library', args.vulkan_library.resolve()]
-        command(sys.executable, '-B', stage/'scripts/build_vulkan.py', '--output', assets/'vulkan.so', *options)
         devices.append('vulkan')
     for device in devices:
         for kernel in ('vqpu', 'pauli', 'sample', 'parity', 'born', 'branch', 'statevector'):
             command(stage/'aether-device', assets/f'{kernel}.aeth',
                     '--devicec', stage/'devicec', '--target', device, '--cache', work/'device-cache',
                     '-o', assets/f'{kernel}-{device}.adk')
+    if args.bundle_cuda:
+        command('sh', 'scripts/build_device_provider.sh', 'cuda', stage, work/'cuda', env=env)
     if source_commit() != commit:
         sys.exit('source identity changed during the regular compiler build')
     (work/'regular-bootstrap.json').write_text(json.dumps(regular, indent=2)+'\n')
@@ -188,6 +203,7 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
     deps = relocated_deps or output(*deps, stage/'aethc').splitlines()
     manifest = dict(release_id=out.name, version=version, source_commit=commit, platform=dict(system=platform.system(), machine=platform.machine()),
                     compiler_features=['llvm', 'c'], llvm_feature=args.llvm_feature, observation_devices=['cpu', *devices],
+                    statevector_devices=['cpu', *devices] + (['cuda'] if args.bundle_cuda else []),
                     artifacts=files, stdlib=dict(files=libs),
                     bootstrap=checks, regular_compiler={key: value for key, value in regular.items() if key != 'commands'}, core_generated_c_sha256=generated[0], rust=rust_version,
                     clang=output('clang', '--version').splitlines()[0], dynamic_dependencies=deps[1:] if sys.platform == 'darwin' else deps)

@@ -1,5 +1,7 @@
 """Check an extracted toolchain through JXZ. No SDK or source checkout needed."""
 import argparse
+import hashlib
+import struct
 import json
 import math
 import os
@@ -17,13 +19,19 @@ def verify(directory, work, require_assets, device):
     suffix = ".exe" if os.name == "nt" else ""
     env = {k: v for k, v in os.environ.items() if not k.startswith("AETHER_")}
     env["PATH"] = str(directory) + os.pathsep + env.get("PATH", "")
-    for name in ("jxz", "qisac", "vqrun", "vqsample", "vqobserve"):
+    meta = json.loads((directory / "manifest.json").read_bytes())
+    for tool in ("aethc", "jxz"):
+        printed = subprocess.check_output([directory / (tool + suffix), "--version"], cwd=work,
+                                          env=env, text=True).split()
+        check(printed[:2] == [tool, meta["version"]], printed)
+    for name in ("jxz", "qisac", "vqrun", "vqsample", "vqobserve",
+                 "aether-equiv", "aether-qplugins", "aether-schedule"):
         check((directory / (name + suffix)).is_file(), f"missing packaged {name}")
     for backend in set(require_assets + ([device] if device else [])):
         assets = directory / "runtime/device"
         provider = "metal.dylib" if backend == "metal" else ("vulkan.dll" if suffix else "vulkan.so")
         check((assets / provider).is_file(), f"missing {provider}")
-        for name in ("vqpu", "pauli", "sample", "parity", "born", "branch"):
+        for name in ("vqpu", "pauli", "sample", "parity", "born", "branch", "statevector"):
             adk = assets / f"{name}-{backend}.adk"
             with adk.open("rb") as f:
                 check(f.read(4) == b"ADK1", f"invalid {adk}")
@@ -31,6 +39,52 @@ def verify(directory, work, require_assets, device):
     def qisa(*args):
         return subprocess.check_output([directory / ("jxz" + suffix), "qisa", *args],
                                        cwd=work, env=env, timeout=90, text=True)
+
+    # Prove the packaged commands resolve each other without a source tree,
+    # Python worker or a second Aether installation on PATH.
+    math_src = directory / "examples/math"
+    plugin = directory / ("aether-qplugins" + suffix)
+    query = json.loads(subprocess.check_output([plugin, "query", "native"], cwd=work, env=env))
+    check(query["python"] is False and query["loaded"] is True, query)
+    source = work / "native request.json"
+    source.write_bytes((math_src / "native.json").read_bytes())
+    counts = work / "feedback.u64"
+    counts.write_bytes(b"old")
+    command = [plugin, "run", "native", source.name, "--binary"]
+    report = json.loads(subprocess.check_output([*command, counts.name], cwd=work, env=env))
+    raw = counts.read_bytes()
+    check(report["sha256"] == hashlib.sha256(raw).hexdigest() and
+          report["worker"]["python"] is False, report)
+    # RY(pi/2) and CX produce correlated measurements. The conditional X
+    # clears the second bit. Reusing the fixed seed also checks shot ordering.
+    check(struct.unpack("<4Q", raw) == (2098, 1998, 0, 0), report)
+    original = source.read_bytes()
+    denied = subprocess.run([*command, "./" + source.name], cwd=work, env=env, capture_output=True)
+    check(denied.returncode == 1 and source.read_bytes() == original, "input alias overwrote request")
+    source.write_bytes(b"{")
+    failed = subprocess.run([*command, counts.name], cwd=work, env=env, capture_output=True)
+    check(failed.returncode == 1 and counts.read_bytes() == raw, "invalid request changed prior output")
+    qisa("build", math_src / "phase.aeth", "phase.aqi", "0.7", "0.2")
+    qisa("fold-bound", "phase.aqi", "folded.aqi")
+    eq = json.loads(subprocess.check_output(
+        [directory / ("jxz" + suffix), "equiv", "unitary", "phase.aqi", "folded.aqi", "absolute"],
+        env=env, cwd=work, timeout=90))
+    check(eq["status"] == "numerical" and eq["counterexample"] is None, eq)
+    # At the first yield the amplitudes of 00 and 11 carry opposite RZ phases.
+    c, s = math.cos(0.35), math.sin(0.35)
+    cr, sr = math.cos(0.325/2), math.sin(0.325/2)
+    expected_state = (c*cr, -c*sr, 0, 0, 0, 0, s*cr, s*sr)
+    for engine in ["cpu"] + ([device] if device else []):
+        run = json.loads(qisa("schedule", "run", engine, "folded.aqi", "fp32",
+                              "state.f32", "--checksum", "sha256"))
+        state = (work / "state.f32").read_bytes()
+        check(run["selected"] == engine and run["status"] == "ok" and not run["fallback"], run)
+        check(run["output_sha256"] == hashlib.sha256(state).hexdigest(), run)
+        check((run["samples"][0]["submits"] > 0) == (engine != "cpu"), run)
+        values = struct.unpack("<8f", state)
+        check(max(abs(x - y) for x, y in zip(values, expected_state)) < 2e-7, values)
+        print(json.dumps({"native": report["sha256"], "equiv": eq["status"],
+                          "statevector": engine, "output": run["output_sha256"]}))
 
     src = directory / "examples/vqpu"
     qisa("build", src / "bell_service.aeth", "bell.aqi")

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +18,8 @@ TOOLS = {
     "devicec": "core/devicec.aeth",
     "qisac": "core/qisac.aeth",
     "aether-equiv": "tools/quantum/equiv.aeth",
+    "aether-schedule": "tools/quantum/schedule.aeth",
+    "aether-qplugins": "tools/quantum/qplugins.aeth",
     **{name: f"tools/quantum/{name}.aeth" for name in ("vqrun", "vqsample", "vqobserve", "qresume")},
 }
 
@@ -51,7 +54,7 @@ def revision():
         return subprocess.check_output(["git", *args], text=True, cwd=ROOT).strip()
 
     if git("status", "--porcelain", "--", "stdlib", "src_aether", "runtime", "scripts", "tools/quantum",
-           "examples/vqpu", "tests/regressions/platform/errno.aeth", "jxz"):
+           "examples/vqpu", "examples/math", "tests/regressions/platform/errno.aeth", "tests/android_daily.sh", "jxz", "Cargo.toml", "tools/device"):
         raise ValueError("commit package inputs before building")
     return git("rev-parse", "HEAD")
 
@@ -67,7 +70,11 @@ def build(args, work, stage):
         src = (work if source.startswith("core/") else ROOT) / source
         run(args.compiler, src, "--sysroot", ROOT, "--target", triple, "--backend", "llvm",
             "-O2", "--emit-obj", "-o", obj)
-        loader = [ROOT / "runtime/compute/loader.c"] if name in {"vqobserve", "vqsample"} else []
+        loader = [ROOT / "runtime/compute/loader.c"] if name in {
+            "vqobserve", "vqsample", "aether-qplugins", "aether-schedule"
+        } else []
+        if name == "aether-schedule":
+            loader.append(ROOT / "runtime/compute/metrics.c")
         run(args.cc, "-O2", "-s", "-fPIE", "-pie", "-Wl,-z,max-page-size=16384",
             "-Wl,-z,common-page-size=16384", obj, *loader, "-ldl", "-lm", "-o", stage / name)
         validate(stage / name)
@@ -79,7 +86,7 @@ def build(args, work, stage):
     pack = work / "aether-device"
     run(args.compiler, "build", ROOT / "tools/device/pack.aeth", "--sysroot", ROOT,
         "--backend", "llvm", "-O2", "-o", pack)
-    for kernel in ("vqpu", "pauli", "sample", "parity", "born", "branch"):
+    for kernel in ("vqpu", "pauli", "sample", "parity", "born", "branch", "statevector"):
         run(pack, f"runtime/device/{kernel}.aeth",
             "--target", "vulkan", "--devicec", args.devicec, "--cache", args.work_dir / "adk",
             "-o", assets / f"{kernel}-vulkan.adk")
@@ -91,9 +98,13 @@ def build(args, work, stage):
         shutil.copyfile(ROOT / src, stage / Path(src).name)
     shutil.copytree(ROOT / "examples/vqpu", stage / "examples/vqpu",
                     ignore=shutil.ignore_patterns("*.aqi", "*.o", ".*"))
+    (stage / "examples/math").mkdir()
+    for name in ("native.json", "phase.aeth", "phase.json", "fit.aeth", "network.aeth"):
+        shutil.copyfile(ROOT / "examples/math" / name, stage / "examples/math" / name)
+    version = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
     if not args.development and commit != revision():
         raise ValueError("source identity changed during the build")
-    meta = {"source_commit": commit, "target": triple, "compiler": "self-hosted Core",
+    meta = {"version": version, "source_commit": commit, "target": triple, "compiler": "self-hosted Core",
             "commands": sorted(TOOLS), "seed_sha256": digest(args.compiler),
             "devicec_sha256": digest(args.devicec), "page_alignment": 16384}
     (stage / "android.json").write_text(json.dumps(meta, indent=2) + "\n")

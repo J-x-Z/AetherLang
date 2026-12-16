@@ -348,6 +348,15 @@ def add_notices(root, meta, windows, opt):
             exact_version=exact)
     llvm_libs = [a["name"] for a in meta.get("artifacts", [])
                  if re.search(r"/libLLVM[^/]*\.so(?:\.|$)", a["name"])]
+    macos_notices = root / "lib/licenses/macos-runtime.json"
+    if macos_notices.is_file():
+        records = json.loads(macos_notices.read_bytes())
+        staged = {p.name for p in (root / "lib").glob("*.dylib")}
+        check(staged == set(records), "macOS runtime notice inventory differs from package")
+        for name, data in sorted(records.items()):
+            check(data["installed_sha256"] == digest(root / "lib" / name), "macOS runtime hash mismatch")
+            add("macos/" + name, {"LICENSE": macos_notices.parent / (name + ".LICENSE")},
+                version=data["version"], bundled_files=["lib/" + name])
     runtime = runtime_notice_index(root, meta)
     if runtime:
         index['installed_linux_runtime_notices'] = runtime

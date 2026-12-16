@@ -86,7 +86,7 @@ suite_files.extend(subprocess.check_output(
 paths = ['src_aether/core', 'jxz/src', 'stdlib', *suite_files, *frozen_mcp]
 if a.quantum_seed:
     paths.extend(['tools/quantum', 'runtime/compute', 'runtime/vulkan', 'runtime/device',
-                  'examples/vqpu', 'scripts/device.py', 'scripts/build_vulkan.py', 'tests/package_quantum.py'])
+                  'examples/vqpu', 'examples/math', 'scripts/device.py', 'scripts/build_vulkan.py', 'tests/package_quantum.py'])
     if subprocess.check_output(['git', 'ls-tree', '--name-only', commit, '--', 'tools/device'], cwd=repo):
         paths.append('tools/device')
     suite_files.append('tests/package_quantum.py')
@@ -154,11 +154,20 @@ def build_quantum(stage):
     entries['qisac'] = stage/'source/core/qisac.aeth'
     if (source/'tools/quantum/equiv.aeth').is_file():
         entries['aether-equiv'] = source/'tools/quantum/equiv.aeth'
+    if (source/'tools/quantum/schedule.aeth').is_file():
+        entries['aether-schedule'] = source/'tools/quantum/schedule.aeth'
+        entries['aether-qplugins'] = source/'tools/quantum/qplugins.aeth'
+        (stage/'examples/math').mkdir(parents=True)
+        for name in ('native.json', 'phase.aeth', 'phase.json', 'fit.aeth', 'network.aeth'):
+            shutil.copy2(source/'examples/math'/name, stage/'examples/math'/name)
     for name, entry in entries.items():
         obj, exe = work/(name+'.o'), stage/(name+'.exe')
         run(name+'-emit', [compiler, entry, '--sysroot', source, '--target', 'x86_64-pc-windows-gnu',
                            '--backend', 'llvm', '-O2', '--emit-obj', '-o', obj])
-        loader = ['runtime/compute/loader.c'] if name in ('vqsample', 'vqobserve') else []
+        loader = ['runtime/compute/loader.c'] if name in (
+            'vqsample', 'vqobserve', 'aether-schedule', 'aether-qplugins') else []
+        if name == 'aether-schedule':
+            loader.append('runtime/compute/metrics.c')
         run(name+'-link', [zig, 'cc', '-target', 'x86_64-windows-gnu', '-O2', '-s', obj,
                            *loader, '-lshell32', '-lbcrypt', '-lm', '-o', exe])
         products.append(inspect_pe(exe, {'_wopen', '_read'} if loader else ()))
@@ -168,7 +177,10 @@ def build_quantum(stage):
                      '--target', 'x86_64-windows-gnu', '--include', a.vulkan_include.resolve(strict=True),
                      '--library', a.vulkan_library.resolve(strict=True), '--output', assets/'vulkan.dll'])
     products.append(inspect_pe(assets/'vulkan.dll', {'vkCmdCopyBuffer'}, library=True))
-    for kernel in ('vqpu', 'pauli', 'sample', 'parity', 'born', 'branch'):
+    kernels = ['vqpu', 'pauli', 'sample', 'parity', 'born', 'branch']
+    if 'aether-schedule' in entries:
+        kernels.append('statevector')
+    for kernel in kernels:
         run(kernel+'-vulkan', [*pack, f'runtime/device/{kernel}.aeth',
                               '--devicec', devicec, '--target', 'vulkan', '--cache', work/'adk',
                               '-o', assets/f'{kernel}-vulkan.adk'])
