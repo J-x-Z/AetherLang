@@ -204,10 +204,29 @@ AETHER_BIN="$WORK/math-posix" FV_WORKFLOW="$WORK/math-package-run" \
 
 Plyra 可以继续用编译后的原生扩展，或用小端二进制接口接收本地状态、计数和小密度矩阵。FileVeil 可以消费独立的 LLVM IR、AQI、预期输出、计时、约束和反例。下游应核对发行身份和签名链，语义通过本身不能证明编号仍可恢复。
 
-FP32 自动调度仍需逐机校准。跨机、跨驱动应重新测量。CUDA 在此轮只生成八个 PTX 工件、交叉编译 Linux x86-64 驱动目标文件，并在模拟驱动上完成协议和故障检查。真实 RTX 3060 主机不在线。Windows 的等价检查器与 JXZ 只交叉链接了 PE，没有本轮真机验收。优先补齐 CachyOS 同机 CPU、CUDA、Vulkan 的同精度完整矩阵，再评估冷启动与驻留任务的多次测量和缓存策略。
+FP32 自动调度仍需逐机校准。跨机、跨驱动应重新测量。Windows 的等价检查器与 JXZ 只交叉链接了 PE，没有本轮真机验收。
+
+### CachyOS 实机验收
+
+2026-12-16，源码 `d069579` 在 Ryzen 7 5800H 和 RTX 3060 Laptop 6 GiB 上运行完整矩阵。[测试记录](results/math-cachyos-2026-12-16.json)包含工具链版本、精度、内存、传输量和调度选择。Clang 23.1.5 提示 CUDA 13.4 超过其支持的 13.2。八个 PTX 文件均通过 sm_86 汇编，状态向量内核通过 CUDA 驱动实际执行。Vulkan 使用同一张显卡。
+
+22q 用 10、22、48 门电路各跑两遍。每遍逐一对照 CPU FP64 参考的 4,194,304 个复振幅，另核对范数、概率、期望值及归约。CUDA 和 Vulkan 的 FP32 最大分量绝对误差分别为 5.88×10⁻⁹ 和 5.38×10⁻⁸ 以内。下表单独比较同精度 FP32 的 22q、12 门、整态读回，单位为毫秒。
+
+| 后端 | 含初始化首次运行 | 预热后 9 次中位数 |
+| --- | ---: | ---: |
+| CPU | 72.11 | 70.07 |
+| CUDA | 219.28 | 37.73 |
+| Vulkan | 218.36 | 65.39 |
+
+186 个校准点与 60 个留出程序互不重叠。CPU、CUDA、Vulkan 分别选中 37、20、3 次，均与当轮固定测量最快者相符，零回退。自动路径独立计时仍有 29/60 比固定最优慢，最差慢 29.78%。跨 Mac 与 Linux 对照的输入摘要、拟合、反馈直方图及相位程序输出一致。Linux 另以 OpenSSL 3.5.10 补测 SHA-256、Ed25519 和错误路径。此前的外部 FileVeil 实验没有在 Linux 重跑。
+
+在源码根目录执行，`WORK` 指向可写的绝对路径。将 `VULKAN_INCLUDE` 指向包含 `vulkan/vulkan.h` 的目录。本机使用 1.4.363 头文件。补测的 Linux 库路径可在主测试前一并指定。
 
 ~~~sh
-export AETHER_TEST_DEVICES="cuda vulkan" AETHER_REQUIRE_DEVICES=1
-export CUDA_INCLUDE=/opt/cuda/include AETHER_CUDA_CLANG=/usr/bin/clang
+export AETHER_TEST_DEVICES="cuda vulkan" AETHER_REQUIRE_DEVICES=1 SV_TEST_VARIANT=4
+export CC=/usr/bin/clang CUDA_INCLUDE=/opt/cuda/include AETHER_CUDA_CLANG=/usr/bin/clang
+export PATH="/opt/cuda/bin:$PATH" AETHC_SEED="$(readlink -f "$(command -v aethc)")"
+export VULKAN_INCLUDE="${VULKAN_INCLUDE:-/usr/include}" VULKAN_LIBRARY=/usr/lib/libvulkan.so.1
+export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.json LIBCRYPTO=/usr/lib/libcrypto.so.3
 sh tests/native_math.sh full "$WORK/math-rtx3060"
 ~~~

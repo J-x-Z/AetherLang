@@ -19,7 +19,8 @@ sh tests/native_math.sh quick "$M/quick-next"
 - 测试用新目录。独立构建为 `sh scripts/build_native_sdk.sh "$M/sdk-next"`。包在 `$M/packages`。完整打包需要 Rust、LLVM、Python，以上构建和原生执行不需要 Python。测试输出在外置卷。
 - `6bc4cb8` 上的完整验收见 `$M/full-1`。两代自举、16 组拟合、102 条等价判断、同进程故障注入、22q FP64 对照、M4 Metal 和 MoltenVK 均已验证。CPU 参考工作组在 61.536 秒内完成 6,144 次，取消 2,048 次，零重复。原实验重放见 `full-1/fileveil/fileveil.json`。统一门序后计算保持，编号全部拒识。
 - `727e1f6` 解压包复测见 `$M/kit-727e1f6`。两种种子各 144 项、包内 239 个文件摘要、60 项留出集及解析解核对。调度从默认 CPU 改为实测后选 CPU 的回执见 `match.json`。与 FileVeil 原实验核对三个文件内容一致。另有 `limits/bounds.json` 和 `mobile/preview.json`。公开预览的五个成品相同，Godot 4.8 无界面运行通过。现场受控预览入口是 `$M/start-plyra-preview.command`。
-- 下一项在所有者的 CachyOS RTX 3060 恢复在线后执行 `AETHER_TEST_DEVICES="cuda vulkan" AETHER_REQUIRE_DEVICES=1 CUDA_INCLUDE=/opt/cuda/include AETHER_CUDA_CLANG=/usr/bin/clang sh tests/native_math.sh full "$WORK/math-rtx3060"`。需设置 Linux 机上已有的绝对工作目录 WORK。目前只有 PTX、Linux 驱动目标文件和模拟协议结果。原要求见 `/Users/jiaxi/Downloads/AetherLang-Math-Equivalence-Scheduling.md`。
+- `d069579` 已在 CachyOS RTX 3060 Laptop 上通过原生数学全套测试。CUDA 和 Vulkan 均在同一块 GPU 执行 22q 状态向量对照，未回退。见[实测摘要](docs/results/math-cachyos-2026-12-16.json)与[复现命令](docs/MATH_UPGRADE.md#cachyos-实机验收)。原始记录在 `$M/cachyos-1216/evidence.tar.gz`，Linux OpenSSL 补测在同目录的 `linux-openssl.json`。远端临时目录已清理。
+- 本轮到此暂停，未推送或切换日用包。若继续调度优化，先对冷启动和已驻留两种情形重复交错测量，区分选错后端与计时波动。原要求见 `/Users/jiaxi/Downloads/AetherLang-Math-Equivalence-Scheduling.md`。
 
 ## 0.3.0 正式分发
 

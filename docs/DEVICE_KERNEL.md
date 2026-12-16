@@ -46,7 +46,7 @@ sh scripts/build_device_provider.sh cuda "$bin" "$WORK/build-cuda"
 "$bin/jxz" qisa schedule bench cuda "$WORK/folded.aqi" fp32 --repeat 21
 ~~~
 
-使用[数学指南](MATH_UPGRADE.md)先构建本地开发 SDK 和输入文件。CUDA 只提供 ADK1 工作组，不提供 GEMM，也不实现 CUDA-Q 或 cuStabilizer。八个内核已生成 PTX，驱动已交叉编译并验证模拟故障。硬件执行仍待 CachyOS 验收。
+使用[数学指南](MATH_UPGRADE.md)先构建本地开发 SDK 和输入文件。CUDA 只提供 ADK1 工作组，不提供 GEMM，也不实现 CUDA-Q 或 cuStabilizer。八个内核均已生成 PTX 并通过 sm_86 汇编。此次 [CachyOS 实机验收](MATH_UPGRADE.md#cachyos-实机验收)覆盖 RTX 3060 Laptop 上的状态向量内核，其余内核未逐个上机验证。驱动故障注入使用模拟驱动。
 
 ## ABUS v1
 
