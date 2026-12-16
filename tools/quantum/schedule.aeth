@@ -3,6 +3,7 @@
 use result::Result;
 use vec::Vec;
 use bytes::Bytes;
+use artifact_host::artifact_canonical;
 use artifact_io::{artifact_publish,artifact_digest};
 use qisa::{QImage,qisa_free,qisa_unitary_prefix};
 use quantum::*;
@@ -21,7 +22,6 @@ extern "C" {
     fn calloc(n:u64,m:u64)->*void;
     fn free(x:*void);
     fn fabs(x:f64)->f64;
-    fn realpath(path:*u8,resolved:*u8)->*u8;
 }
 fn same(a:*u8,b:*u8)->bool {strcmp(a,b)==0}
 fn engine(name:*u8)->Result<u32,i32> {
@@ -143,8 +143,8 @@ fn stats(s:*RunSession) {
 }
 fn aliasing(src:*u8,out:*u8)->bool {
     if src==0 as *u8 {return false;}
-    let a:*u8=realpath(src,0 as *u8);
-    let b:*u8=realpath(out,0 as *u8);
+    let a:*u8=artifact_canonical(src);
+    let b:*u8=artifact_canonical(out);
     let equal:bool=a!=0 as *u8 && b!=0 as *u8 && same(a,b);
     free(a as *void);free(b as *void);equal
 }

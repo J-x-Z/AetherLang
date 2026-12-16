@@ -1,5 +1,60 @@
-// Small POSIX host observations for the Aether scheduler. No device
-// selection or workload logic lives here. Never publish hostnames or IDs.
+// Host observations for the Aether scheduler. Never include hostnames or IDs.
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define PSAPI_VERSION 2
+#include <windows.h>
+#include <psapi.h>
+#include <stdint.h>
+#include <stdio.h>
+#if defined(__x86_64__) || defined(_M_X64)
+#include <intrin.h>
+#include <string.h>
+#endif
+
+uint64_t aether_clock_ns(void) {
+    LARGE_INTEGER ticks, rate;
+    if (!QueryPerformanceFrequency(&rate) || rate.QuadPart <= 0 ||
+        !QueryPerformanceCounter(&ticks) || ticks.QuadPart < 0) return 0;
+    uint64_t t = (uint64_t)ticks.QuadPart, hz = (uint64_t)rate.QuadPart;
+    // Split whole seconds off before scaling to avoid overflow on long uptimes.
+    return (t / hz) * UINT64_C(1000000000) + (t % hz) * UINT64_C(1000000000) / hz;
+}
+
+uint64_t aether_peak_rss(void) {
+    PROCESS_MEMORY_COUNTERS counters = {0};
+    counters.cb = sizeof(counters);
+    return GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))
+        ? (uint64_t)counters.PeakWorkingSetSize : 0;
+}
+
+uint64_t aether_host_spare(void) {
+    MEMORYSTATUSEX mem = {0};
+    mem.dwLength = sizeof(mem);
+    if (!GlobalMemoryStatusEx(&mem)) return 0;
+    uint64_t bytes = mem.ullAvailPhys < mem.ullAvailPageFile
+        ? mem.ullAvailPhys : mem.ullAvailPageFile;
+    return bytes ? bytes : 1;
+}
+
+int aether_host_label(char *out, uint32_t capacity) {
+    if (!out || !capacity) return -1;
+    SYSTEM_INFO info;
+    GetNativeSystemInfo(&info);
+    char cpu[49] = {0};
+#if defined(__x86_64__) || defined(_M_X64)
+    int regs[4];
+    __cpuid(regs, (int)0x80000000U);
+    if ((uint32_t)regs[0] >= 0x80000004U) {
+        for (int i = 0; i < 3; ++i) {
+            __cpuid(regs, (int)(0x80000002U + i));
+            memcpy(cpu + 16 * i, regs, 16);
+        }
+    }
+#endif
+    return snprintf(out, capacity, "Windows arch-%u %s (%lu cores)",
+                    (unsigned)info.wProcessorArchitecture, cpu, info.dwNumberOfProcessors);
+}
+#else
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE 1
 #else
@@ -82,3 +137,4 @@ int aether_host_label(char *out, uint32_t capacity) {
     return snprintf(out,capacity,"%s %s %s %s (%ld cores)",os.sysname,os.release,os.machine,cpu,
                     sysconf(_SC_NPROCESSORS_ONLN));
 }
+#endif

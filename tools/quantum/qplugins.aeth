@@ -5,18 +5,18 @@ use vec::{Vec,vec_free};
 use bytes::Bytes;
 use json::*;
 use binary_io::read_path_bytes;
+use artifact_host::artifact_canonical;
 use artifact_io::{artifact_publish,artifact_digest};
 use qisa::{QImage,qisa_free};
 use quantum::{QuantumState,quantum_state_free,Q_INVALID,Q_UNSUPPORTED};
 use quantum_density::{QDensity,qd_free};
 use quantum_portable::{qp_name,qp_image,qp_uint};
 use quantum_native::{qp_state,qp_density,qp_counts};
-use process::process_run;
+use process::{Command,Child,ProcessError,command_new,process_spawn,child_wait,process_status_code,PROCESS_EXEC};
 extern "C" {
     fn strcmp(a:*u8,b:*u8)->i32;
     fn puts(s:*u8)->i32;
     fn printf(s:*u8,...)->i32;
-    fn realpath(path:*u8,resolved:*u8)->*u8;
     fn free(p:*void);
     fn aether_tool_sibling(name:*u8)->*u8;
 }
@@ -80,9 +80,9 @@ fn request(req:*JsonValue,output:*u8,r:*Report)->Result<(),i32> {
 fn run(input:*u8,output:*u8,r:*Report)->Result<(),i32> {
     let word:u32=1;
     if *((&word as *u32) as *u8)!=1 {return Result::Err(Q_UNSUPPORTED);}
-    let src:*u8=realpath(input,0 as *u8);
+    let src:*u8=artifact_canonical(input);
     if src==0 as *u8 {return Result::Err(__errno_get());}
-    let dest:*u8=realpath(output,0 as *u8);
+    let dest:*u8=artifact_canonical(output);
     let alias:bool=dest!=0 as *u8 && strcmp(src,dest)==0;
     free(src as *void);free(dest as *void);
     if alias || output[0]==0 {return Result::Err(Q_INVALID);}
@@ -98,8 +98,19 @@ fn foreign(v:**u8)->i32 {
     let exe:*u8=aether_tool_sibling("aether-qplugins-sdk");
     if exe==0 as *u8 {return 127;}
     let saved:*u8=v[0];
-    v[0]=exe;let rc:i32=process_run(v,0 as *u8);
+    v[0]=exe;
+    let command:Command=command_new(v);
+    let spawned:Result<Child,ProcessError>=process_spawn(&command as *Command);
     v[0]=saved;free(exe as *void);
+    let rc:i32=match spawned {
+        Result::Err(e)=>if e.stage==PROCESS_EXEC {127} else {125},
+        Result::Ok(c)=>{
+            let mut child:Child=c;
+            match child_wait(&mut child as *Child) {
+                Result::Ok(status)=>process_status_code(status),Result::Err(_)=>125,
+            }
+        },
+    };
     if rc==127 {puts("Optional SDK client unavailable. Native requests do not need an SDK environment.");}
     rc
 }

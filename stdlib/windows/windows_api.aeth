@@ -23,8 +23,8 @@ extern "C"{
  fn _ftelli64(file:*void)->i64;
  fn _open_osfhandle(handle:i64,flags:i32)->i32;
  fn _close(descriptor:i32)->i32;
- fn _read(descriptor:i32,data:*u8,count:u32)->i32;
- fn _write(descriptor:i32,data:*u8,count:u32)->i32;
+ fn _read(descriptor:i32,data:*void,count:u32)->i32;
+ fn _write(descriptor:i32,data:*void,count:u32)->i32;
  fn _setmode(descriptor:i32,mode:i32)->i32;
  fn GetCommandLineW()->*u16;
  fn GetModuleFileNameW(module:*void,path:*u16,size:u32)->u32;
@@ -38,10 +38,7 @@ extern "C"{
  fn WaitForSingleObject(handle:*void,milliseconds:u32)->u32;
  fn GetExitCodeProcess(handle:*void,status:*u32)->i32;
 }
-pub struct WinStartup{
- pub cb:u32,pub reserved:*u16,pub desktop:*u16,pub title:*u16,pub x:u32,pub y:u32,pub x_size:u32,pub y_size:u32,pub x_chars:u32,pub y_chars:u32,pub fill:u32,pub flags:u32,pub show:u16,pub reserved_size:u16,pub reserved_bytes:*u8,pub input:*void,pub output:*void,pub error:*void
-}
-pub struct WinProcess{pub process:*void,pub thread:*void,pub pid:u32,pub tid:u32}
+pub use host_command::{WinStartup,WinProcess};
 pub fn win_errno(value:i32){let slot:*i32=_errno();*slot=value;}
 pub fn win_error_code(code:u32){
  _set_doserrno(code);let mut value:i32=5;
@@ -85,8 +82,8 @@ pub fn fseek(file:*void,offset:i64,origin:i32)->i32{return _fseeki64(file,offset
 pub fn ftell(file:*void)->i64{return _ftelli64(file);}
 pub fn fdopen(descriptor:i32,mode:*u8)->*void{return _fdopen(descriptor,mode);}
 pub fn close(descriptor:i32)->i32{return _close(descriptor);}
-pub fn read(descriptor:i32,data:*u8,count:u64)->i64{let mut size:u64=count;if size>2147483647{size=2147483647;}return _read(descriptor,data,size as u32) as i64;}
-pub fn write(descriptor:i32,data:*u8,count:u64)->i64{let mut size:u64=count;if size>2147483647{size=2147483647;}return _write(descriptor,data,size as u32) as i64;}
+pub fn read(descriptor:i32,data:*u8,count:u64)->i64{let mut size:u64=count;if size>2147483647{size=2147483647;}return _read(descriptor,data as *void,size as u32) as i64;}
+pub fn write(descriptor:i32,data:*u8,count:u64)->i64{let mut size:u64=count;if size>2147483647{size=2147483647;}return _write(descriptor,data as *void,size as u32) as i64;}
 pub fn remove(path:*u8)->i32{let wide:*u16=win_wide(path);if wide==0 as *u16{return -1;}let result:i32=DeleteFileW(wide);let error:u32=GetLastError();free(wide as *void);if result==0{win_error_code(error);return -1;}return 0;}
 pub fn rename(old:*u8,new_path:*u8)->i32{
  let a:*u16=win_wide(old);let b:*u16=win_wide(new_path);if a==0 as *u16||b==0 as *u16{free(a as *void);free(b as *void);return -1;}

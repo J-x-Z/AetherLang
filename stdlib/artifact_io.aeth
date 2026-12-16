@@ -1,15 +1,13 @@
-// POSIX artifact helpers for bounded inputs and atomic publication.
+// Portable artifact helpers for bounded inputs and atomic publication.
 // Temporary files are siblings of the destination. No shell expansion.
 use fd::{Descriptor,fd_close,fd_read,fd_write_all,fd_open_read};
 use sha256::{Sha256,sha256_new,sha256_digest,sha256_update,sha256_hex,sha256_bytes};
 use result::Result;
 use bytes::Bytes;
 use posix::{EFBIG,EINVAL};
+use artifact_host::{artifact_temp,artifact_discard,artifact_replace};
 extern "C" {
     fn snprintf(p:*u8,n:usize,fmt:*u8,...)->i32;
-    fn mkstemp(template:*u8)->i32;
-    fn unlink(path:*u8)->i32;
-    fn rename(old:*u8,new:*u8)->i32;
 }
 
 pub fn artifact_publish(path:*u8,data:Bytes)->Result<(),i32> {
@@ -18,18 +16,18 @@ pub fn artifact_publish(path:*u8,data:Bytes)->Result<(),i32> {
     let tmp:*u8=&mut buf[0] as *u8;
     let n:i32=snprintf(tmp,4096,"%s.tmp.XXXXXX",path);
     if n<0 || n>=4096 {return Result::Err(EFBIG);}
-    let raw:i32=mkstemp(tmp);
+    let raw:i32=artifact_temp(tmp);
     if raw<0 {return Result::Err(__errno_get());}
     let mut file:Descriptor=Descriptor{value:raw};
     let written:Result<(),i32> = if data.len==0 {Result::Ok(())} else {fd_write_all(raw,data.data,data.len)};
     let closed:Result<(),i32> = fd_close(&mut file as *Descriptor);
     match written {
-        Result::Err(e)=>{unlink(tmp);return Result::Err(e);},Result::Ok(_)=>{},
+        Result::Err(e)=>{artifact_discard(tmp);return Result::Err(e);},Result::Ok(_)=>{},
     }
     match closed {
-        Result::Err(e)=>{unlink(tmp);return Result::Err(e);},Result::Ok(_)=>{},
+        Result::Err(e)=>{artifact_discard(tmp);return Result::Err(e);},Result::Ok(_)=>{},
     }
-    if rename(tmp,path)!=0 {let code:i32=__errno_get();unlink(tmp);return Result::Err(code);}
+    if artifact_replace(tmp,path)!=0 {let code:i32=__errno_get();artifact_discard(tmp);return Result::Err(code);}
     Result::Ok(())
 }
 

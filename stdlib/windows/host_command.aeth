@@ -1,3 +1,9 @@
+// Shared Win32 CreateProcessW ABI for the compiler, JXZ and stdlib.
+@repr(C) pub struct WinStartup{
+ pub cb:u32,pub reserved:*u16,pub desktop:*u16,pub title:*u16,pub x:u32,pub y:u32,pub x_size:u32,pub y_size:u32,pub x_chars:u32,pub y_chars:u32,pub fill:u32,pub flags:u32,pub show:u16,pub reserved_size:u16,pub reserved_bytes:*u8,pub input:*void,pub output:*void,pub error:*void
+}
+@repr(C) pub struct WinProcess{pub process:*void,pub thread:*void,pub pid:u32,pub tid:u32}
+
 extern "C"{fn malloc(size:u64)->*void;fn strlen(text:*u8)->u64;}
 // Microsoft argv decoding: quote every argument, double backslashes before a
 // quote and before the closing quote. No command shell interprets this text.

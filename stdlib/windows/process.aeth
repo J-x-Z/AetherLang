@@ -5,7 +5,7 @@
 // every DWORD bit, including the valid process exit code STILL_ACTIVE (259).
 use result::Result;
 use option::Option;
-use host_command::boot_windows_command;
+use host_command::{boot_windows_command,WinProcess,WinStartup};
 use win_utf16::win_utf16;
 
 pub const PROCESS_ARGUMENT: i32 = 1;
@@ -24,17 +24,11 @@ pub struct ExitStatus { exited: bool, code: i32, signal: i32, raw: i32 }
 // A Child owns one process handle. Access it through one mutable location.
 pub struct Child { handle: *void, reaped: bool, status: i32, cancelling: bool }
 
-@repr(C) struct Startup {
-    cb: u32, reserved: *u16, desktop: *u16, title: *u16, x: u32, y: u32,
-    width: u32, height: u32, columns: u32, rows: u32, fill: u32, flags: u32,
-    show: u16, size: u16, bytes: *u8, input: *void, output: *void, error: *void,
-}
-@repr(C) struct ProcessInfo { process: *void, thread: *void, pid: u32, tid: u32 }
 extern "C" {
     fn free(data: *void);
     fn CreateProcessW(application: *u16, command: *u16, process_security: *void, thread_security: *void,
                       inherit: i32, flags: u32, environment: *void, directory: *u16,
-                      startup: *Startup, info: *ProcessInfo) -> i32;
+                      startup: *WinStartup, info: *WinProcess) -> i32;
     fn CloseHandle(handle: *void) -> i32;
     fn GetLastError() -> u32;
     fn WaitForSingleObject(handle: *void, timeout: u32) -> u32;
@@ -80,14 +74,14 @@ pub fn process_spawn(command: *Command) -> Result<Child, ProcessError> {
             Result::Err(e) => { free(line as *void); return Result::Err(e); },
         }
     }
-    let mut startup: Startup = Startup {
-        cb: size_of(Startup) as u32, reserved: 0 as *u16, desktop: 0 as *u16, title: 0 as *u16,
-        x: 0, y: 0, width: 0, height: 0, columns: 0, rows: 0, fill: 0, flags: 0,
-        show: 0, size: 0, bytes: 0 as *u8, input: 0 as *void, output: 0 as *void, error: 0 as *void,
+    let mut startup: WinStartup = WinStartup {
+        cb: size_of(WinStartup) as u32, reserved: 0 as *u16, desktop: 0 as *u16, title: 0 as *u16,
+        x: 0, y: 0, x_size: 0, y_size: 0, x_chars: 0, y_chars: 0, fill: 0, flags: 0,
+        show: 0, reserved_size: 0, reserved_bytes: 0 as *u8, input: 0 as *void, output: 0 as *void, error: 0 as *void,
     };
-    let mut info: ProcessInfo = ProcessInfo { process: 0 as *void, thread: 0 as *void, pid: 0, tid: 0 };
+    let mut info: WinProcess = WinProcess { process: 0 as *void, thread: 0 as *void, pid: 0, tid: 0 };
     let ok: i32 = CreateProcessW(0 as *u16, line, 0 as *void, 0 as *void, 0, 0, 0 as *void,
-                                 directory, &mut startup as *Startup, &mut info as *ProcessInfo);
+                                 directory, &mut startup as *WinStartup, &mut info as *WinProcess);
     let code: i32 = GetLastError() as i32;
     free(directory as *void);
     free(line as *void);

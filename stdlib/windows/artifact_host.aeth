@@ -1,0 +1,6 @@
+// Use the same UTF-16, exclusive-creation and replacement paths as Core and JXZ.
+use windows_api::{mkstemp,remove,rename,realpath};
+pub fn artifact_temp(template:*u8)->i32 {mkstemp(template)}
+pub fn artifact_discard(path:*u8)->i32 {remove(path)}
+pub fn artifact_replace(src:*u8,dest:*u8)->i32 {rename(src,dest)}
+pub fn artifact_canonical(path:*u8)->*u8 {realpath(path,0 as *u8)}

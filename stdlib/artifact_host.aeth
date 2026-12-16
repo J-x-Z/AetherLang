@@ -1,0 +1,11 @@
+// Atomic outputs use an exclusive, same-directory file.
+extern "C" {
+    fn mkstemp(template:*u8)->i32;
+    fn unlink(path:*u8)->i32;
+    fn rename(old:*u8,new:*u8)->i32;
+    fn realpath(path:*u8,resolved:*u8)->*u8;
+}
+pub fn artifact_temp(template:*u8)->i32 {mkstemp(template)}
+pub fn artifact_discard(path:*u8)->i32 {unlink(path)}
+pub fn artifact_replace(src:*u8,dest:*u8)->i32 {rename(src,dest)}
+pub fn artifact_canonical(path:*u8)->*u8 {realpath(path,0 as *u8)}

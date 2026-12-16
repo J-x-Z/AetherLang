@@ -10,7 +10,8 @@ a=p.parse_args();repo=Path(__file__).resolve().parent.parent;seed=a.compiler.res
 source=w/'source';source.mkdir();stdlib=w/'stdlib';shutil.copytree(a.stdlib or repo/'stdlib',stdlib)
 for f in (a.jxz_source or repo/'jxz/src').glob('*.aeth'):shutil.copyfile(f,source/f.name)
 host_source = a.host_source or repo/'src_aether/core'
-shutil.copyfile(host_source/'windows_api.aeth',source/'windows_api.aeth')
+api = host_source/'windows_api.aeth'
+shutil.copyfile(api if api.is_file() else stdlib/'windows/windows_api.aeth',source/'windows_api.aeth')
 command = host_source/'host_command.aeth'
 shutil.copyfile(command if command.is_file() else stdlib/'windows/host_command.aeth',source/'host_command.aeth')
 shutil.copyfile(source/'host_windows.aeth',source/'host.aeth')

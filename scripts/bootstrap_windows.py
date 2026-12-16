@@ -14,6 +14,8 @@ base=a.work_dir.resolve();base.mkdir(parents=True,exist_ok=True);w=Path(tempfile
 selected=w/'source';shutil.copytree(source,selected)
 # Platform selection is the only target-dependent source change.
 shutil.copyfile(selected/'platform_windows.aeth',selected/'host_platform.aeth')
+if not (selected/'windows_api.aeth').is_file():
+    shutil.copyfile(source.parents[1]/'stdlib/windows/windows_api.aeth',selected/'windows_api.aeth')
 if not (selected/'host_command.aeth').is_file():
     shutil.copyfile(source.parents[1]/'stdlib/windows/host_command.aeth',selected/'host_command.aeth')
 cache=base/'zig-cache';cache.mkdir(exist_ok=True);local=w/'zig-local';local.mkdir()
