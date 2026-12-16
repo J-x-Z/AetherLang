@@ -44,6 +44,11 @@ refuse() {
     cmp base.f32 keep.f32
 }
 refuse budget cpu inputs/budget.aqi fp32 keep.f32 --budget-mib 1
+./generate 28 12 0 0 inputs/stress.aqi
+refuse large cpu inputs/stress.aqi fp32 keep.f32 --budget-mib 1 --axis 26 --shots 1
+jq -e '.candidates[0].reason=="budget" and .host_plan_bytes>2147483648' large.json >/dev/null
+refuse axis cpu inputs/stress.aqi fp32 keep.f32 --budget-mib 1 --axis 28 --shots 1
+jq -e '.stage=="verified_unitary_prefix"' axis.json >/dev/null
 refuse busy cpu inputs/phase.aqi fp32 keep.f32 --cpu-load 100
 refuse precision auto inputs/phase.aqi fp64 keep.f32
 printf '{"schema":"aether.cost/1","points":[{}]}' >bad.json
@@ -143,7 +148,26 @@ if [ "$mode" = full ];then
         run_case refine "$kind" "$size" 0 warm throughput
     done <refine.txt
 fi
-jq -s '{schema:"aether.cost/1",points:map(.profile)}' calibration.jsonl >costs.json
+native schedule cache costs.json raw/*.json >merged.json
+jq -ne --slurpfile raw calibration.jsonl --slurpfile costs costs.json '
+    ($raw|map(.profile)|sort)==($costs[0].points|sort) and $costs[0].schema=="aether.cost/1"' >/dev/null
+cp costs.json intact.json
+training=raw/train-single-6-0-warm-throughput-cpu.json
+bad_cache() {
+    rc=0
+    native schedule cache costs.json "$@" >invalid-merge.json || rc=$?
+    [ "$rc" = 2 ]
+    jq -e '.status=="error"' invalid-merge.json >/dev/null
+    cmp intact.json costs.json
+}
+bad_cache "$training" "$training"
+bad_cache budget.json
+bad_cache costs.json
+for change in '.profile.p95_ns+=1' '.samples|=.[1:]' '.profile.readout=2' \
+              '.candidates[0].signature=0' '.requested="auto"' '.samples[1].submits=1'; do
+    jq "$change" "$training" >inconsistent.json
+    bad_cache inconsistent.json
+done
 : >holdout.jsonl
 if [ "$mode" = full ];then
     for kind in $shapes;do

@@ -48,7 +48,7 @@ fn build(c:*Circuit,gates:u32,mixed:u32,variant:u32,path:*u8)->Result<(),i32> {
     qisa_free(im);saved
 }
 fn run(v:**u8)->Result<(),i32> {
-    let n:u32=integer(v[1],22)?;
+    let n:u32=integer(v[1],28)?;
     let gates:u32=integer(v[2],254)?;
     let mixed:u32=integer(v[3],1)?;
     let variant:u32=integer(v[4],8)?;

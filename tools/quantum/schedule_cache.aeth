@@ -1,0 +1,101 @@
+// Ingest successful, pinned measurements. Verify the timing summary against
+// raw observations before replacing a cost table. This checks consistency,
+// not the provenance of externally supplied measurements.
+use vec::{Vec,vec_new,vec_free,vec_push};
+use result::Result;
+use binary_io::read_path_bytes;
+use artifact_io::artifact_publish;
+use bytes::bytes_from_vec;
+use json::*;
+use vq_format::literal;
+use quantum_portable::{qp_name,qp_uint};
+use statevector::SV_REVISION;
+use compute_placement::{CostPoint,place_same_key,PLACE_CPU};
+use schedule_session::engine_name;
+use schedule_cost::{cost_point,emit_cost,timing,timing_insert,timing_quantile};
+extern "C" {fn printf(s:*u8,...)->i32;}
+
+fn receipt(r:*JsonValue)->Result<CostPoint,i32> {
+    if !qp_name(json_get(r,"schema"),"aether.schedule/1") || !qp_name(json_get(r,"status"),"ok") ||
+       json_kind(json_get(r,"fallback"))!=JSON_FALSE {return Result::Err(JSON_TYPE);}
+    let p:CostPoint=cost_point(json_get(r,"profile"))?;
+    let name:*u8=engine_name(p.engine);
+    let device:*JsonValue=json_at(json_get(r,"candidates"),p.engine-1);
+    if p.shape.algorithm!=SV_REVISION || p.shape.precision!=32 ||
+       !qp_name(json_get(r,"requested"),name) || !qp_name(json_get(r,"selected"),name) ||
+       !qp_name(json_get(device,"engine"),name) || !qp_name(json_get(device,"reason"),"eligible") {
+        return Result::Err(JSON_TYPE);
+    }
+    let signature:u64=timing(device,"signature")?;
+    let init:u64=timing(device,"init_ns")?;
+    let pipeline:u64=timing(r,"pipeline_ns")?;
+    let n:u32=qp_uint(json_get(r,"warm_repetitions"),101)?;
+    let rows:*JsonValue=json_get(r,"samples");
+    if signature!=p.signature || init+pipeline!=p.setup || n<3 ||
+       json_kind(rows)!=JSON_ARRAY || rows.count!=n+1 {return Result::Err(JSON_RANGE);}
+    let norm:f64=json_f64(json_get(r,"norm_error"))?;
+    if !(norm>=0.0 && norm<=1e-5) {return Result::Err(JSON_RANGE);}
+    if p.engine!=PLACE_CPU {
+        let delta:f64=json_f64(json_get(r,"max_cpu_delta"))?;
+        if !(delta>=0.0 && delta<=2e-6) {return Result::Err(JSON_RANGE);}
+    }
+    let mut row:*JsonValue=rows.first;
+    let mut durations:[u64;101]=[0;101];
+    let mut i:u32=0;
+    while row!=0 as *JsonValue {
+        let ns:u64=timing(row,"total_ns")?;
+        let submits:u64=timing(row,"submits")?;
+        let passes:u64=timing(row,"passes")?;
+        if ns==0 || (i==0 && p.first!=ns) {return Result::Err(JSON_RANGE);}
+        if p.engine==PLACE_CPU {
+            if submits!=0 || passes!=0 {return Result::Err(JSON_RANGE);}
+        } else {
+            let rounds:u64=(p.shape.layers as u64)+(if p.shape.shots==0 {1 as u64} else {2 as u64});
+            if submits==0 || passes!=rounds {return Result::Err(JSON_RANGE);}
+        }
+        if i!=0 {timing_insert(&mut durations[0] as *u64,i-1,ns);}
+        row=row.next;i+=1;
+    }
+    if p.p50!=timing_quantile(&durations[0] as *u64,n,50) ||
+       p.p95!=timing_quantile(&durations[0] as *u64,n,95) {return Result::Err(JSON_RANGE);}
+    Result::Ok(p)
+}
+fn load(path:*u8)->Result<CostPoint,i32> {
+    let mut data:Vec<u8>=read_path_bytes(path,1048576)?;
+    let parsed:Result<*JsonDoc,i32>=json_parse(data.data,data.len);
+    vec_free(&mut data as *Vec<u8>);
+    let doc:*JsonDoc=parsed?;
+    let checked:Result<CostPoint,i32>=receipt(doc.root);
+    json_free(doc);checked
+}
+fn collect(out:*Vec<u8>,seen:*Vec<CostPoint>,n:i32,v:**u8,index:*i32)->Result<(),i32> {
+    if n<4 || n>4099 {return Result::Err(JSON_LIMIT);}
+    literal(out,"{\"schema\":\"aether.cost/1\",\"points\":[")?;
+    let mut i:i32=3;
+    while i<n {
+        *index=i;
+        let c:CostPoint=load(v[i])?;
+        let mut j:u64=0;
+        while j<seen.len {
+            if place_same_key(seen.data[j],c) {return Result::Err(JSON_DUPLICATE);}
+            j+=1;
+        }
+        if !vec_push(seen,c) {return Result::Err(JSON_LIMIT);}
+        if i>3 {literal(out,",")?;}
+        emit_cost(out,c)?;i+=1;
+    }
+    *index=2;
+    literal(out,"]}\n")?;
+    artifact_publish(v[2],bytes_from_vec(out))
+}
+pub fn schedule_cache(n:i32,v:**u8)->i32 {
+    let mut out:Vec<u8>=vec_new();
+    let mut seen:Vec<CostPoint>=vec_new();
+    let mut at:i32=0;
+    let result:Result<(),i32>=collect(&mut out as *Vec<u8>,&mut seen as *Vec<CostPoint>,n,v,&mut at as *i32);
+    vec_free(&mut out as *Vec<u8>);vec_free(&mut seen as *Vec<CostPoint>);
+    match result {
+        Result::Ok(_)=>{printf("{\"status\":\"ok\",\"points\":%d}\n",n-3);0},
+        Result::Err(code)=>{printf("{\"status\":\"error\",\"stage\":\"cache\",\"argument\":%d,\"code\":%d}\n",at,code);2},
+    }
+}

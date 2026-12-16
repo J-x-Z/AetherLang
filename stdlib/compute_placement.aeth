@@ -51,6 +51,9 @@ fn same(a:WorkShape,b:WorkShape)->bool {
     a.rotations==b.rotations && a.controlled==b.controlled && a.readout==b.readout &&
     a.shots==b.shots && a.resident==b.resident
 }
+pub fn place_same_key(a:CostPoint,b:CostPoint)->bool {
+    a.engine==b.engine && a.signature==b.signature && a.shape.scale==b.shape.scale && same(a.shape,b.shape)
+}
 fn admit(shape:WorkShape,d:Capacity,p:Preference)->u32 {
     if p.fixed!=0 && d.engine!=p.fixed {return PLACE_PIN;}
     if d.state!=PLACE_READY {return d.state;}

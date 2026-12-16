@@ -7,6 +7,18 @@ use vq_format::{literal,field};
 use quantum_portable::{qp_uint,qp_name};
 use statevector::*;
 
+// One percentile convention for measurement and cache ingestion.
+// Both callers bound the number of warm executions to 101.
+pub fn timing_insert(sorted:*u64,n:u32,value:u64) {
+    let mut j:u32=n;
+    while j!=0 && sorted[j-1]>value {sorted[j]=sorted[j-1];j-=1;}
+    sorted[j]=value;
+}
+pub fn timing_quantile(sorted:*u64,n:u32,pct:u32)->u64 {
+    if n==0 {return 0;}
+    sorted[(pct*n-1)/100]
+}
+
 pub fn schedule_shape(p:*SVPlan,resident:bool)->WorkShape {
     let mut readout:u32=0;
     if p.output==SV_SAMPLE {
@@ -17,24 +29,31 @@ pub fn schedule_shape(p:*SVPlan,resident:bool)->WorkShape {
         rotations:p.rotations,controlled:p.controlled,readout:readout,shots:p.shots,
         resident:if resident {1} else {0}}
 }
-fn timing(x:*JsonValue,k:*u8)->Result<u64,i32> {
+pub fn timing(x:*JsonValue,k:*u8)->Result<u64,i32> {
     let n:u64=json_u64(json_get(x,k))?;
     if n>9007199254740991 {return Result::Err(JSON_RANGE);}
     Result::Ok(n)
 }
-fn point(v:*JsonValue)->Result<CostPoint,i32> {
+pub fn cost_point(v:*JsonValue)->Result<CostPoint,i32> {
     let s:WorkShape=WorkShape{
         algorithm:qp_uint(json_get(v,"algorithm"),65535)?,precision:qp_uint(json_get(v,"precision"),128)?,
         scale:qp_uint(json_get(v,"qubits"),31)?,batch:qp_uint(json_get(v,"batch"),1024)?,
         layers:qp_uint(json_get(v,"gates"),254)?,rotations:qp_uint(json_get(v,"rotations"),254)?,
-        controlled:qp_uint(json_get(v,"controlled"),254)?,readout:qp_uint(json_get(v,"readout"),4194306)?,
+        controlled:qp_uint(json_get(v,"controlled"),254)?,readout:qp_uint(json_get(v,"readout"),1073741826)?,
         shots:qp_uint(json_get(v,"shots"),16777216)?,resident:qp_uint(json_get(v,"resident"),1)?
     };
     let p:CostPoint=CostPoint{shape:s,engine:qp_uint(json_get(v,"engine"),4)?,
         signature:timing(v,"signature")?,setup:timing(v,"setup_ns")?,first:timing(v,"first_ns")?,
         p50:timing(v,"p50_ns")?,p95:timing(v,"p95_ns")?};
-    if v.count!=16 || p.engine==0 || p.first==0 || p.p50==0 || p.p95<p.p50 || s.scale==0 || s.batch==0 ||
-       s.rotations+s.controlled>s.layers {return Result::Err(JSON_RANGE);}
+    if v.count!=16 || p.engine==0 || p.signature==0 || p.first==0 || p.p50==0 || p.p95<p.p50 ||
+       s.scale==0 || s.batch==0 || s.rotations+s.controlled>s.layers ||
+       (s.shots==0)!=(s.readout==0) || (s.batch as u64)*(s.shots as u64)>16777216 {
+        return Result::Err(JSON_RANGE);
+    }
+    if s.readout>1 {
+        let mask:u32=s.readout-2;
+        if mask==0 || (mask&(mask-1))!=0 || mask>=(1<<(s.scale-1)) {return Result::Err(JSON_RANGE);}
+    }
     Result::Ok(p)
 }
 fn unpack(v:*JsonValue,points:*Vec<CostPoint>)->Result<(),i32> {
@@ -43,7 +62,7 @@ fn unpack(v:*JsonValue,points:*Vec<CostPoint>)->Result<(),i32> {
        list.count>4096 || v.count!=2 {return Result::Err(JSON_TYPE);}
     let mut row:*JsonValue=list.first;
     while row!=0 as *JsonValue {
-        let p:CostPoint=point(row)?;
+        let p:CostPoint=cost_point(row)?;
         if !vec_push(points,p) {return Result::Err(JSON_LIMIT);}
         row=row.next;
     }

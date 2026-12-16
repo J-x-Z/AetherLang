@@ -12,7 +12,8 @@ use compute_placement::*;
 use device::DeviceSession;
 use schedule_session::*;
 use schedule_report::schedule_report;
-use schedule_cost::{schedule_costs,schedule_shape};
+use schedule_cost::{schedule_costs,schedule_shape,timing_insert,timing_quantile};
+use schedule_cache::schedule_cache;
 use eq_inputs::{eq_image,eq_count_arg};
 extern "C" {
     fn strcmp(a:*u8,b:*u8)->i32;
@@ -132,15 +133,13 @@ fn stats(s:*RunSession) {
     let n:u32=s.measured-1;
     let mut i:u32=0;
     while i<n {
-        let v:u64=s.samples[i+1].total;
-        let mut j:u32=i;
-        while j!=0 && sort[j-1]>v {sort[j]=sort[j-1];j-=1;}
-        sort[j]=v;i+=1;
+        timing_insert(&mut sort[0] as *u64,i,s.samples[i+1].total);
+        i+=1;
     }
     let id:u32=s.pick.engine;
     s.profile=CostPoint{shape:s.shape,engine:id,signature:s.capacity[id-1].signature,
         first:s.samples[0].total,setup:s.engines[id-1].init+s.pipeline_ns,
-        p50:if n==0 {0} else {sort[(n-1)/2]},p95:if n==0 {0} else {sort[(95*n-1)/100]}};
+        p50:timing_quantile(&sort[0] as *u64,n,50),p95:timing_quantile(&sort[0] as *u64,n,95)};
 }
 fn aliasing(src:*u8,out:*u8)->bool {
     if src==0 as *u8 {return false;}
@@ -206,9 +205,18 @@ fn perform(s:*RunSession,n:i32,v:**u8)->Result<(),i32> {
     s.stage="complete";Result::Ok(())
 }
 fn main(n:i32,v:**u8)->i32 {
+    if n>=2 && same(v[1],"cache") {
+        let mut i:i32=3;
+        while i<n {
+            if aliasing(v[i],v[2]) {puts("{\"status\":\"error\",\"stage\":\"input_alias\"}");return 2;}
+            i+=1;
+        }
+        return schedule_cache(n,v);
+    }
     if n<2 || same(v[1],"--help") {
         puts("jxz qisa schedule run auto|cpu|metal|vulkan|cuda FILE.aqi fp32 OUTPUT [OPTIONS]");
         puts("jxz qisa schedule bench auto|cpu|metal|vulkan|cuda FILE.aqi fp32 [--repeat N] [--scope cold|warm]");
+        puts("jxz qisa schedule cache TABLE.json FIXED_BENCH.json ...");
         puts("--cache TABLE --work fresh|resident --prefer latency|throughput --previous NAME");
         puts("run accepts --checksum sha256 for an output receipt. Hashing and publication are timed separately.");
         puts("--batch N --shots N --axis Q --seed N --budget-mib N --cpu-load PCT --metal-load PCT --vulkan-load PCT --cuda-load PCT");
