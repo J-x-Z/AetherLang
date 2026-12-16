@@ -15,7 +15,9 @@ extern "C" {
 }
 fn must(v:bool,n:i32)->Result<(),i32> {if !v {return Result::Err(n);} Result::Ok(())}
 fn ok(v:i32)->Result<(),i32> {if v!=0 {return Result::Err(v);}Result::Ok(())}
-fn reference(data:*f32,c:*Circuit,batch:u32)->Result<f64,i32> {
+fn reference(h:*SVHost,p:*SVPlan,c:*Circuit,engine:i32,repeat:u32)->Result<f64,i32> {
+    let data:*f32=h.psi;
+    let batch:u32=p.batch;
     let s:*QuantumState=quantum_state_new(c.qubits,22)?;
     let mut worst:f64=0.0;
     let mut item:u32=0;
@@ -26,7 +28,10 @@ fn reference(data:*f32,c:*Circuit,batch:u32)->Result<f64,i32> {
         i=0;
         while i<c.gates.len {ok(quantum_apply(s,c.gates.data[i]))?;i+=1;}
         i=0;
-        let mut mass:f64=0.0;
+        let mut mass:f64=0.0;let mut variation:f64=0.0;
+        let mut high:f64=0.0;let mut expectation:f64=0.0;
+        let mut nonzero:u64=0;
+        let mask:u64=s.length/2;
         while i<s.length {
             let at:u64=2*(s.length*(item as u64)+i);
             let a:f64=data[at] as f64;
@@ -35,16 +40,61 @@ fn reference(data:*f32,c:*Circuit,batch:u32)->Result<f64,i32> {
             let y:f64=fabs(b-s.amplitudes[i].im);
             if x>worst {worst=x;}
             if y>worst {worst=y;}
-            mass+=a*a+b*b;i+=1;
+            let prob:f64=a*a+b*b;
+            let reference_prob:f64=q_abs2(s.amplitudes[i]);
+            if reference_prob>0.0 {nonzero+=1;}
+            variation+=fabs(prob-reference_prob);
+            if i>=mask {high+=prob;}
+            else {
+                let j:u64=at+2*mask;
+                expectation+=2.0*(a*(data[j] as f64)+b*(data[j+1] as f64));
+            }
+            mass+=prob;i+=1;
         }
-        must(fabs(mass-1.0)<1e-5 && worst<2e-6,63)?;
+        let z:f64=quantum_expect(s,c.qubits-1,0)?;
+        let x:f64=quantum_expect(s,c.qubits-1,1)?;
+        let ez:f64=fabs(mass-2.0*high-z);
+        let ex:f64=fabs(expectation-x);
+        let mut reduction:f64=0.0;
+        if p.shots!=0 {
+            let stripes:u32=p.groups/p.batch;
+            let mut stripe:u32=0;
+            let mut measured:f64=0.0;
+            while stripe<stripes {
+                measured+=h.partial[2*(item*stripes+stripe)+1] as f64;
+                stripe+=1;
+            }
+            reduction=fabs(measured-0.5*(1.0-z));
+        }
+        if c.qubits==22 {
+            printf("{\"engine\":%d,\"repeat\":%u,\"gates\":%llu,\"amplitudes\":%llu,\"nonzero\":%llu,\"component\":%.17g,\"norm\":%.17g,\"probability_l1\":%.17g,\"x_error\":%.17g,\"z_error\":%.17g,\"p1_reduction\":%.17g}\n",
+                engine,repeat,c.gates.len,s.length,nonzero,worst,fabs(mass-1.0),variation,ex,ez,reduction);
+            if c.gates.len>=22 {must(nonzero==s.length,72)?;}
+        }
+        must(fabs(mass-1.0)<1e-5 && worst<2e-6 && variation<5e-6 && ez<5e-6 && ex<5e-6 && reduction<5e-6,63)?;
         item+=1;
     }
     quantum_state_free(s);Result::Ok(worst)
 }
-fn run(s:*DeviceSession,n:u32,batch:u32,shots:u32)->Result<(),i32> {
-    let c:*Circuit=quantum_new(n)?;
-    let hi:u32=n-1;
+fn layers(c:*Circuit,depth:u32)->Result<(),i32> {
+    let hi:u32=c.qubits-1;
+    if depth!=0 {
+        // Separable dense prefix followed by long-stride entanglement.
+        for i in 0..22 {
+            ok(quantum_gate(c,Q_RY,i as u32,0,1.51+0.007*((i%11) as f64)))?;
+        }
+        while c.gates.len<(depth as u64) {
+            let t:u32=(c.gates.len-22) as u32;
+            let lo:u32=t%11;
+            let high:u32=hi-((t*3)%11);
+            if t%5==0 {ok(quantum_gate(c,Q_CX,high,lo,0.0))?;}
+            else if t%5==1 {ok(quantum_gate(c,Q_RZ,lo,0,0.381))?;}
+            else if t%5==2 {ok(quantum_gate(c,Q_RX,high,0,-0.239))?;}
+            else if t%5==3 {ok(quantum_gate(c,Q_SWAP,lo,high,0.0))?;}
+            else {ok(quantum_gate(c,Q_CZ,lo,high,0.0))?;}
+        }
+        return Result::Ok(());
+    }
     ok(quantum_gate(c,Q_H,0,0,0.0))?;
     ok(quantum_gate(c,Q_CX,hi,0,0.0))?;
     ok(quantum_gate(c,Q_X,1,0,0.0))?;
@@ -55,10 +105,15 @@ fn run(s:*DeviceSession,n:u32,batch:u32,shots:u32)->Result<(),i32> {
     ok(quantum_gate(c,Q_RX,0,0,-0.13))?;
     ok(quantum_gate(c,Q_RZ,hi,0,-0.65))?;
     ok(quantum_gate(c,Q_SWAP,hi,0,0.0))?;
-    let p:*SVPlan=sv_compile_f32(c,batch,hi,shots,731)?;
+    Result::Ok(())
+}
+fn run(s:*DeviceSession,n:u32,batch:u32,shots:u32,depth:u32)->Result<(),i32> {
+    let c:*Circuit=quantum_new(n)?;
+    layers(c,depth)?;
+    let p:*SVPlan=sv_compile_f32(c,batch,n-1,shots,731)?;
     let h:*SVHost=sv_host(p,201326592)?;
     ok(sv_cpu(p,h))?;
-    let cpu:f64=reference(h.psi,c,batch)?;
+    let cpu:f64=reference(h,p,c,COMPUTE_CPU,0)?;
     let mut bins:[u64;128]=[0;128];
     if shots!=0 {
         ok(sv_sample(p,h))?;
@@ -87,7 +142,7 @@ fn run(s:*DeviceSession,n:u32,batch:u32,shots:u32)->Result<(),i32> {
                 while i<batch*2 {must(h.hist[i]==bins[i],68)?;i+=1;}
                 ok(sv_read(bind,h,true))?;
             }
-            actual=reference(h.psi,c,batch)?;
+            actual=reference(h,p,c,s.queue.backend,repeat)?;
             repeat+=1;
         }
         ok(sv_release(bind))?;
@@ -99,8 +154,10 @@ fn run(s:*DeviceSession,n:u32,batch:u32,shots:u32)->Result<(),i32> {
     Result::Ok(())
 }
 fn suite(s:*DeviceSession,large:bool)->Result<(),i32> {
-    run(s,3,1,0)?;run(s,6,64,1000)?;run(s,10,4,0)?;run(s,17,1,4096)?;
-    if large {run(s,22,1,4096)?;}
+    run(s,3,1,0,0)?;run(s,6,64,1000,0)?;run(s,10,4,0,0)?;run(s,17,1,4096,0)?;
+    if large {
+        run(s,22,1,4096,0)?;run(s,22,1,4096,22)?;run(s,22,1,4096,48)?;
+    }
     Result::Ok(())
 }
 fn check(n:i32,v:**u8)->Result<(),i32> {

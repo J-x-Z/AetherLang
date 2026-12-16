@@ -1,0 +1,32 @@
+#!/bin/sh
+# Local POSIX development SDK. The seed and standard library remain linked
+# to their original locations. Never replace a released SDK in place.
+set -eu
+root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P)
+seed=$(command -v "${AETHC_SEED:-aethc}")
+case "$seed" in /*) ;; *) seed=$(cd "$(dirname "$seed")" && pwd -P)/$(basename "$seed");; esac
+case "${1:-}" in /*) ;; *) echo 'usage: sh scripts/build_native_sdk.sh ABS_NEW_DIRECTORY' >&2;exit 2;; esac
+mkdir "$1"
+out=$(CDPATH= cd -- "$1" && pwd -P)
+cd "$out"
+mkdir bin bootstrap tmp
+export TMPDIR="$out/tmp" CLANG_MODULE_CACHE_PATH="$out/tmp/modules"
+ln -s "$seed" bin/aethc
+ln -s "$root/stdlib" bin/stdlib
+src=$root/src_aether/core/aethc.aeth
+compile() { "$1" build "$src" --sysroot "$root" --backend llvm -O2 -o "$2"; }
+compile "$seed" "$out/bootstrap/stage1"
+compile "$out/bootstrap/stage1" "$out/bin/aethc-native"
+export AETHC="$out/bin/aethc-native" AETHER_BACKEND=llvm
+for ir in c llvm; do
+    "$out/bootstrap/stage1" "$src" --emit-"$ir" --sysroot "$root" -o "bootstrap/first.$ir"
+    "$AETHC" "$src" --emit-"$ir" --sysroot "$root" -o "bootstrap/second.$ir"
+    cmp "bootstrap/first.$ir" "bootstrap/second.$ir"
+done
+"$AETHC" --version
+sh "$root/jxz/build.sh" "$out/bin/jxz"
+for part in device qisa qhost; do
+    sh "$root/scripts/build_$part.sh" "$out/bin"
+done
+"$out/bin/jxz" --version
+echo "Self-hosted C and LLVM fixed point verified. Add $out/bin to PATH for this shell."
