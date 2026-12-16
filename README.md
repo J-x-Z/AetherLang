@@ -142,6 +142,24 @@ different limits. An unavailable GPU returns an error. [Simulator selection and 
 
 ## Build from source
 
+With an existing LLVM-enabled 0.3.0 seed, Clang and a POSIX shell, build two
+generations of the compiler and run a feedback circuit locally. Neither this
+build nor the simulation needs Python. Use a fresh output directory.
+
+```sh
+mkdir -p target
+sh scripts/build_native_sdk.sh "$PWD/target/math-sdk"
+export PATH="$PWD/target/math-sdk/bin:$PATH"
+aether-qplugins run native examples/math/native.json --binary "$PWD/target/math-sdk/counts.u64"
+od -An -t u8 "$PWD/target/math-sdk/counts.u64"
+```
+
+The new commands are available in this source tree. See the
+[math, equivalence and scheduling guide](docs/MATH_UPGRADE.md).
+The release installer, MCP and some optional SDK integrations still use Python.
+
+### Build the Rust seed
+
 On macOS or Linux use the [pinned Rust toolchain](rust-toolchain.toml), Python 3,
 Clang and LLVM 21.1. Set `LLVM_SYS_211_PREFIX` if LLVM is outside the search path.
 

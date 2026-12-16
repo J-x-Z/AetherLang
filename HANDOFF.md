@@ -4,18 +4,22 @@
 
 本机日常终端可直接运行 `aethc`、`aethc-native`、`jxz` 和 `jxz-native`。工具链安装在外置卷 `/Volumes/WINDOWS/work/aetherlang-toolchain`。
 
-## 2026-12-16 原生工具、计算等价与调度
+## 2026-12-16 原生数学与量子工具
 
-从已发布的 `3559747` 开始，本地增量未发版。执行 `git rev-parse HEAD` 读取当前提交。证据目录 `M=/Volumes/WINDOWS/work/aetherlang-upgrade-work/native-math-20261216`，使用日用 0.3.0 工具和当前目录的标准库。勿覆盖其他会话的 Plyra Mobile 和 FileVeil 工作树。
+基线 `v0.3.0 = 3559747`，本地包对应 `727e1f6`，上限及整包主场景测试在 `edbac14`。用 `git rev-parse HEAD` 查看本地最新提交。版本串仍是 0.3.0，未发布，未切换日用安装。保持 Plyra Mobile、FileVeil 的独立工作树不变。[命令和完整报告](docs/MATH_UPGRADE.md) · [首轮与打包复测数据](docs/results/math-2026-12-16.json)
 
-- `f529237` 添加了经典 AD 拟合和相位电路。可执行 `aethc-native build examples/math/fit.aeth --sysroot "$PWD" --backend llvm -O2 -o "$M/bin/fit" && "$M/bin/fit"`。ABI 矩阵见 `sh tests/equiv_abi/run.sh "$M/abi"`，16 组编译器、后端和优化组合各有正例、反例和证据不足样例。
-- `sh tests/plyra_field.sh "$FIELD" "$GODOT" "$M/field"` 从外部 field 目录只读编译。已在 Godot 4.8、macOS arm64 验证原生扩展，见 `$M/logs/field48-2.log`。仅覆盖扩展，未运行整套移动桌面。
-- `3731268` 修复并发收割和归一化计量，自动采样统一预算。执行 `sh tests/runtime16/run.sh "$M/build/soak" 2048`，61.21 秒内 6144 完成、2048 取消、0 重复。22q 计划和执行均为 512 条带。这里是生成内核的 CPU 参考，原始证据在 `$M/logs/rt-soak.log`。
-- `47ff1d8` 将 ADK1 的生成、校验、缓存和发布移到 Aether。`AETHC=aethc-native sh scripts/build_device.sh "$M/bin"` 后运行 `sh tests/native_device.sh "$M/bin" "$M/pack"`。另有 M4 Metal 62 项设备检查。 `f8ac61f` 加入 FileVeil 独立对照，默认 `sh tests/fileveil/run.sh "$M/fv-local"`，原始实测表见 `$M/fv/current/fileveil.json`。
-- `a13899f` 修正自举 native 目标和 JIT，连续自举的 C 和 LLVM IR 一致。 `1f602ff` 共用复数、布局、精确算术，`cfa92ba` 支持绑定角度后折叠相邻旋转。执行 `jxz qisa build examples/math/phase.aeth "$M/files/phase.aqi" 0.7 0.2` 和 `"$M/bin/qisac" fold-bound "$M/files/phase.aqi" "$M/files/folded.aqi"`。
-- `8766911` 和 `25a1cbe` 实现数值、符号、分布、算子、通道和闭合事件树等价检查。执行 `sh tests/equivalence/run.sh "$M/bin" "$M/eq-new"`。37 例通过，Windows 仅交叉链接。 `338c64e` 支持直接从 JSON 生成状态、密度、计数和 AQI，执行 `sh tests/native_plugins.sh "$M/bin" "$M/plugin-new"`。4 种编译组合均通过 22 个负例和全部正例。
-- `dd56742` 和 `e0d3e08` 提供 FP32 批量执行和实测调度。 `39ae753` 的八个 PTX 内核已生成，Linux CUDA 驱动已交叉编译并通过故障注入，CachyOS 离线，未验证 NVIDIA 硬件。 `7437af0` 修复 JXZ 混用其他 SDK。Windows JXZ 已交叉链接。
-- `230cd1e` 和 `3ea47f6` 增加执行回执和原生校准表。 `0534bd9` 在公开版 Plyra Mobile 081e47e2 的 196 文件 PCK 上验证了完全相同的无 Python 构建，见 `$M/verification/preview-native-2/preview.json`。 `d5a0cf3` 提供 `sh tests/native_math.sh quick "$M/quick-next"` 和 `sh tests/native_math.sh full "$M/full-next"`，均需新目录。下一项是收集完整矩阵和独立留出集，检查 `$M/logs/full-1.log` 与 `$M/full-1/matrix.json`。原始要求在 `/Users/jiaxi/Downloads/AetherLang-Math-Equivalence-Scheduling.md`。
+~~~sh
+cd /Volumes/WINDOWS/work/AetherLang
+M=/Volumes/WINDOWS/work/aetherlang-upgrade-work/native-math-20261216
+export PATH="$M/packages/aether-native-727e1f6:$PATH"
+aether-qplugins run native examples/math/native.json --binary "$M/files/feedback.u64"
+sh tests/native_math.sh quick "$M/quick-next"
+~~~
+
+- 测试用新目录。独立构建为 `sh scripts/build_native_sdk.sh "$M/sdk-next"`。包在 `$M/packages`。完整打包需要 Rust、LLVM、Python，以上构建和原生执行不需要 Python。测试输出在外置卷。
+- `6bc4cb8` 上的完整验收见 `$M/full-1`。两代自举、16 组拟合、102 条等价判断、同进程故障注入、22q FP64 对照、M4 Metal 和 MoltenVK 均已验证。CPU 参考工作组在 61.536 秒内完成 6,144 次，取消 2,048 次，零重复。原实验重放见 `full-1/fileveil/fileveil.json`。统一门序后计算保持，编号全部拒识。
+- `727e1f6` 解压包复测见 `$M/kit-727e1f6`。两种种子各 144 项、包内 239 个文件摘要、60 项留出集及解析解核对。调度从默认 CPU 改为实测后选 CPU 的回执见 `match.json`。与 FileVeil 原实验核对三个文件内容一致。另有 `limits/bounds.json` 和 `mobile/preview.json`。公开预览的五个成品相同，Godot 4.8 无界面运行通过。现场受控预览入口是 `$M/start-plyra-preview.command`。
+- 下一项在所有者的 CachyOS RTX 3060 恢复在线后执行 `AETHER_TEST_DEVICES="cuda vulkan" AETHER_REQUIRE_DEVICES=1 CUDA_INCLUDE=/opt/cuda/include AETHER_CUDA_CLANG=/usr/bin/clang sh tests/native_math.sh full "$WORK/math-rtx3060"`。需设置 Linux 机上已有的绝对工作目录 WORK。目前只有 PTX、Linux 驱动目标文件和模拟协议结果。原要求见 `/Users/jiaxi/Downloads/AetherLang-Math-Equivalence-Scheduling.md`。
 
 ## 0.3.0 正式分发
 

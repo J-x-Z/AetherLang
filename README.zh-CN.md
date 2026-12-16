@@ -122,6 +122,20 @@ aethc-native build "$src/shot_parity.ath" -O2 -o parity
 
 ## 从源码构建
 
+从本分支构建数学与量子工具时，可以直接用带 LLVM 的 0.3.0 种子、Clang 和 POSIX shell。下面的命令在新目录中完成两代自举，随后直接执行本机量子模拟。构建和运行这条路径都不需要 Python。
+
+```sh
+mkdir -p target
+sh scripts/build_native_sdk.sh "$PWD/target/math-sdk"
+export PATH="$PWD/target/math-sdk/bin:$PATH"
+aether-qplugins run native examples/math/native.json --binary "$PWD/target/math-sdk/counts.u64"
+od -An -t u8 "$PWD/target/math-sdk/counts.u64"
+```
+
+这些工具属于开发树。请参阅[数学示例、等价验证和调度实测](docs/MATH_UPGRADE.md)。官方安装脚本、MCP 和部分外部 SDK 仍需 Python。
+
+### 从 Rust 种子构建
+
 在 macOS 或 Linux 上准备[指定版本的 Rust](rust-toolchain.toml)、Python 3、Clang 和 LLVM 21.1。如果 LLVM 不在自动搜索路径中，请设置 `LLVM_SYS_211_PREFIX`。
 
 ```sh

@@ -83,7 +83,15 @@ using tensor storage and operations (`matrix_zeros`, `matrix_mul`,
 old f32 `Matrix4x4`/`Vec3`/`Vec4` API is removed. Old generated tensor, matrix and
 autograd C snapshots are removed from the source tree and remain in Git history.
 
-Run the reproducible workload with an external work directory:
+Run the CPU acceptance suite with an LLVM-enabled Aether seed on PATH. The
+output directory must be new. See the [native examples and measurement
+guide](MATH_UPGRADE.md) for the parameterized circuit and GPU runs.
+
+```sh
+sh tests/native_math.sh quick /external/math-quick
+```
+
+The earlier regression harness is also available for a selected compiler.
 
 ```sh
 python3 tests/math_values.py --compiler /path/to/aethc --work-dir /external/math

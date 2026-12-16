@@ -4,6 +4,7 @@
 
 ~~~text
 Core AST → devicec → 受限类型及控制流检查 → C11 工作组 / MSL / GLSL → SPIR-V
+                                      └→ CUDA C++ → Clang NVPTX → PTX
 Core AST → qisac   → QISA v1 ───────────────────────────────┐
                                                          ↓
 宿主或固件 → 授权、页池、事件、设备重建    调度器 ↔ 常驻的模拟态与程序计数器
@@ -26,13 +27,26 @@ aether-device runtime/device/scheduler.aeth --target metal \
 
 - 以 ReadF32、ReadU32、WriteF32、WriteU32 或 AtomicU32 声明设备参数。写缓冲允许本程序读回，禁止同次绑定重复句柄。每个单元对齐 4 字节。SharedU32 和 SharedF32 是局部工作组存储，普通变量为线程私有。线程间通信需统一到达的 barrier。原子操作仅保证对应 u32 单元的原子性。编译器检查地址空间、屏障、类型和静态界限，程序作者仍须保证互斥写和初始化。越界记录设备错误并使该会话失效。
 - ADK1 工件包含 48 字节头、有效负载及 SHA-256，摘要只检查破损。仅加载来自可信构建的程序。CPU 参考目标生成 C 动态库。device_open 绑定主程序，device_load_kernel 允许添加同设备管线。DeviceKey 和 DeviceKernel 绑定调用方唯一的 context、epoch、slot 与 generation。不得重复发放 context。宿主上传或读回以元素计，溢出按剩余长度检查。一个上下文同一时刻仅运行一个命令，单次操作遇到并发占用会返回 COMPUTE_BUSY，轮询保守返回 COMPUTE_PENDING。调用者负责串行化多步骤事务，在所有使用者退出后关闭会话。device_failure 可读取首个致命错误码和驱动状态。
-- `jxz device` 和 `aether-device` 使用同一份 [Aether 打包器](../tools/device/pack.aeth)，只将 CPU 工作组交给 C 编译器、Vulkan 着色器交给 glslc。Metal 输出是带 ADK1 头的 MSL。编译器、打包器、源文件、生成代码、目标设备、宿主和工具版本参与缓存键。缓存命中前复核内容摘要。脚本 `scripts/device.py` 仅保留旧调用兼容入口。
+- `jxz device` 和 `aether-device` 共用[原生打包器](../tools/device/pack.aeth)。CPU 工作组用 C 编译器生成共享库，Vulkan 用 glslc 生成 SPIR-V，Metal 保留 MSL。CUDA 用启用了 NVPTX 的 Clang 生成 sm_75 PTX。每个目标均用 ADK1 封装。编译器、打包器、源文件、生成代码、目标设备、宿主和工具版本参与缓存键。缓存命中前复核内容摘要。`scripts/device.py` 保留旧脚本的兼容入口。
 - device_submit 或 device_submit_kernel 一次加入 1 至 256 轮。device_poll 不转移所有权，device_wait 成功后方可重新访问。越界或终止错误会隔离会话。收割完在途事件后，持有者仍可用 device_free 和 device_unload_kernel 释放有效句柄。重复释放、过期或跨会话句柄会被拒绝。隔离期间不能分配、读写、提交或 reset。先关闭子服务，再关闭主会话。恢复执行需要重新打开设备。
 - Metal 使用 shared 内存和命令完成，Vulkan 要求可映射且 coherent 的内存，使用 pipeline barrier 和 fence。离散显卡上，若映射的本地内存缺少主机缓存，Vulkan 可通过 ABI 尾部的可选 stage_read 在 16 KiB 至 1 MiB 的窗口内复制到有缓存的暂存区。每次只允许一个在途窗口，按驱动要求计费，等待和复制结束即释放。旧提供方、预算不足或无合适内存类型时直接读取原映射。尚不支持非一致内存。
 - queue.submitted 和 syncs 包含暂存复制。transfer_submits 和 transfer_bytes 单列其中的复制，passes 仅统计计算派发。downloaded 为交给主机的逻辑字节，不能与 transfer_bytes 相加估算总线流量。设备级别的驱动内部流量不可见。
 - 使用 dvs_open 借用专用 BusHost，可选绑定同所有者的单轨迹 vQPU。dvs_post 提交 1 至 3 项 DeviceRoot，4 个小端 u32 依次为种子、标志、优先级和文件偏移。标志低位请求读取四字节，第二位向等待通道 31 发信。每批最多各一项。批次号单调递增。dvs_run 推进固定轮数，dvs_step 只转发邮箱，dvs_drain 取出至多 2 条完成，下次派发确认。DeviceDone 依次记录批次号、根下标、状态、值、摘要、路径、子项数、文件值。
 - 每组独占 8 项和 64 条循环轨迹。每轮至多 8 次选择，优先级叠加就绪年龄，等分循环。64 个工作项归约，组内线程零独占队列。等待 I/O 或子项时让出执行权，完成环满时保留待发布项。多个组互不等待。宿主可停止空闲提交，收到事件后以相同程序唤醒。当前 Metal 和 Vulkan 均为有界分批提交，没有永久驻留线程或设备动态创建原生命令图。
 - 文件与模拟态联动的样例固定执行 QISA、设备内边缘分布、三轮调度、一次 ABUS 交接、三轮调度、QISA 续跑。分布由等待序号与世代校验，只有模拟器支持这种无损观测。每次完成另检查 4 字节越界标志。五次提交期间没有状态或任务决策下载。dvs_checkpoint 限已排空且未绑定量子态的可信本地实例，恢复须为同一宿主端口新世代且无后续读写。设备内的量子快照在设备销毁时一并丢失。
+
+## 可选 CUDA 工作组
+
+Linux x86-64 开发树可以直接编译并加载 PTX，不依赖 Python、nvcc 或 CUDA-Q。需要支持 NVPTX 的 Clang、与驱动兼容的 CUDA 头文件和 libcuda。指定的设备需要至少 7.5 计算能力以及并发托管内存访问能力。使用 `CUDA_VISIBLE_DEVICES` 选择第一块可见卡。提供方采用[驱动内存接口](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__MEM.html)、主上下文、独立流和[内核提交](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__EXEC.html)。故障时隔离受影响的会话，不重放已提交的命令。
+
+~~~sh
+bin="$WORK/math-sdk/bin"
+export AETHER_CUDA_CLANG=/usr/bin/clang CUDA_INCLUDE=/opt/cuda/include
+sh scripts/build_device_provider.sh cuda "$bin" "$WORK/build-cuda"
+"$bin/jxz" qisa schedule bench cuda "$WORK/folded.aqi" fp32 --repeat 21
+~~~
+
+使用[数学指南](MATH_UPGRADE.md)先构建本地开发 SDK 和输入文件。CUDA 只提供 ADK1 工作组，不提供 GEMM，也不实现 CUDA-Q 或 cuStabilizer。八个内核已生成 PTX，驱动已交叉编译并验证模拟故障。硬件执行仍待 CachyOS 验收。
 
 ## ABUS v1
 
