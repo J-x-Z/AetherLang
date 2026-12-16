@@ -3,6 +3,7 @@
 # the pack's own extension loader and terminal manifest. No mobile checkout
 # edits, installation, login, desktop session or Python runtime required.
 # sh tests/plyra_preview.sh PUBLIC_TREE GODOT ABS_NEW_OUT [REFERENCE_PREVIEW]
+# Set PLYRA_SCENE=1 for 120 headless main-scene frames in the same temp home.
 set -eu
 umask 077
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P)
@@ -102,6 +103,21 @@ EOF
 "$godot" --headless --log-file "$out/load.log" --main-pack "$pack" --script "$PWD/probe.gd" \
     -- --plyra-handheld --plyra-pack "$pack" "--plyra-veil=$digest" >"$out/run.log" 2>&1 || { cat "$out/run.log" >&2;exit 1; }
 grep '^PACK_FIELD_OK' "$out/run.log"
+frames=null
+if [ "${PLYRA_SCENE:-0}" = 1 ]; then
+    # Start through the exact launcher whose bytes are checked below.
+    cat >"$out/headless" <<'EOF'
+#!/bin/sh
+exec "$PREVIEW_ENGINE" --headless --fixed-fps 60 --quit-after 120 --log-file "$HOME/scene.log" "$@"
+EOF
+    chmod +x "$out/headless"
+    PREVIEW_ENGINE="$godot" GODOT="$out/headless" "$out/preview/start-mobile" >"$out/scene.log" 2>&1 || {
+        cat "$out/scene.log" >&2; exit 1;
+    }
+    if grep -F 'ERROR:' "$out/scene.log" >&2; then exit 1;fi
+    grep '^MOBILE_SHELL_READY' "$out/scene.log"
+    frames=120
+fi
 matched=null
 if [ "$#" = 4 ];then
     for item in plyra-mobile.pck start-mobile native/plyra_veil.gdextension "native/$library" native/AetherLang-LICENSE;do
@@ -110,7 +126,7 @@ if [ "$#" = 4 ];then
     matched=true
 fi
 jq -n --arg pck "$(sha "$pack")" --arg library "$digest" --argjson matched "$matched" \
-    --argjson samples "$(sed -n 's/^PACK_FIELD_OK observations=//p' "$out/run.log")" '
+    --argjson frames "$frames" --argjson samples "$(sed -n 's/^PACK_FIELD_OK observations=//p' "$out/run.log")" '
     {pack_sha256:$pck,library_sha256:$library,matched_public_build:$matched,
-     python_on_path:false,headless:true,observations:$samples}' >"$out/preview.json"
+     python_on_path:false,headless:true,observations:$samples,scene_quit_after_frames:$frames}' >"$out/preview.json"
 cat "$out/preview.json"
