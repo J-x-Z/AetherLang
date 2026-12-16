@@ -15,9 +15,12 @@ cd "$OUT"
 mkdir work tmp home
 if [ -z "${AETHER_BIN:-}" ]; then
     AETHER_BIN=$(dirname "$(command -v aethc)")
-    if [ ! -f "$AETHER_BIN/manifest.json" ] && [ -x "$ROOT/../aetherlang-toolchain/bin/aethc" ]; then
-        AETHER_BIN=$ROOT/../aetherlang-toolchain/bin
-    fi
+fi
+# Do not silently substitute a neighbouring installation for the selected
+# compiler or mix a missing JXZ with another version further down PATH.
+if [ ! -x "$AETHER_BIN/aethc" ] || [ ! -x "$AETHER_BIN/jxz" ]; then
+    echo 'Set AETHER_BIN to one SDK directory containing aethc and jxz' >&2
+    exit 2
 fi
 AETHER_BIN=$(cd "$AETHER_BIN" && pwd -P)
 export ROOT OUT AETHER_BIN PATH="$AETHER_BIN:$PATH" TMPDIR="$OUT/tmp" CLANG_MODULE_CACHE_PATH="$OUT/tmp/modules"

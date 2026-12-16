@@ -19,20 +19,16 @@ cd "$out"
 native() { PATH="$bin" "$bin/jxz" qisa "$@"; }
 native build "$root/examples/math/phase.aeth" inputs/phase.aqi 0.7 0.2
 native fold-bound inputs/phase.aqi inputs/folded.aqi
-native schedule run auto inputs/folded.aqi fp32 auto.f32 --checksum sha256 >folded.json
-jq -e --arg image "$(shasum -a 256 inputs/folded.aqi | awk '{print $1}')" \
-      --arg digest "$(shasum -a 256 auto.f32 | awk '{print $1}')" \
-    '.status=="ok" and .program_sha256==$image and .output_bytes==32 and .output_sha256==$digest and
-     .publish_ns>0 and (.runtime_sha256|length)==64' folded.json >/dev/null
+# Bind both kinds of evidence to the actual inputs before scheduling.
+PATH="$bin" "$bin/jxz" equiv unitary inputs/phase.aqi inputs/folded.aqi absolute >phase-unitary.json
+PATH="$bin" "$bin/jxz" equiv process inputs/phase.aqi inputs/folded.aqi >phase-process.json
+native schedule run auto inputs/folded.aqi fp32 uncalibrated.f32 >uncalibrated.json
+jq -e '.selected=="cpu" and .reason=="uncalibrated_cpu" and .fallback==false' uncalibrated.json >/dev/null
 native schedule run cpu inputs/phase.aqi fp32 base.f32 >base.json
 mkdir empty-path
 PATH="$out/empty-path" "$bin/jxz" qisa schedule run cpu inputs/phase.aqi fp32 direct.f32 >direct.json
 cmp base.f32 direct.f32
-for part in auto base; do
-    ./readback "$part.f32" >"$part.vector"
-done
-PATH="$bin" "$bin/jxz" equiv tensor "$(cat base.vector)" "$(cat auto.vector)" approx 2e-6 2e-6 >phase-fp32.json
-jq -e '.scope.checked==8 and .status=="numerical"' phase-fp32.json >/dev/null
+
 ./generate 22 12 0 0 inputs/budget.aqi
 refuse() {
     name=$1;shift
@@ -54,16 +50,21 @@ refuse precision auto inputs/phase.aqi fp64 keep.f32
 printf '{"schema":"aether.cost/1","points":[{}]}' >bad.json
 refuse malformed auto inputs/phase.aqi fp32 keep.f32 --cache bad.json
 jq -e '.candidates[0].reason=="budget"' budget.json >/dev/null
+# Calibrate the consumer program itself on available providers. Keep
+# these receipts separate from the independent train and holdout sets.
 engines=cpu
+native schedule bench cpu inputs/folded.aqi fp32 --repeat 11 >probe-cpu.json
+set -- probe-cpu.json
 : >skipped.jsonl
 if [ "$mode" = full ]; then
     case "$(uname -s)" in Darwin) defaults="metal vulkan";; Linux) defaults="cuda vulkan";; *) defaults="vulkan";; esac
     for be in ${AETHER_TEST_DEVICES:-$defaults}; do
         case "$be" in metal|vulkan|cuda) ;; *) exit 2;; esac
         rc=0
-        native schedule bench "$be" inputs/phase.aqi fp32 --repeat 3 >"probe-$be.json" || rc=$?
+        native schedule bench "$be" inputs/folded.aqi fp32 --repeat 11 >"probe-$be.json" || rc=$?
         if [ "$rc" = 0 ]; then
             engines="$engines $be"
+            set -- "$@" "probe-$be.json"
         elif jq -e --arg b "$be" '.stage=="admission" and any(.candidates[]; .engine==$b and .reason=="unavailable")' \
             "probe-$be.json" >/dev/null; then
             jq -c --arg b "$be" '{engine:$b,reason:"provider or hardware unavailable",candidates}' "probe-$be.json" >>skipped.jsonl
@@ -73,6 +74,18 @@ if [ "$mode" = full ]; then
         fi
     done
 fi
+native schedule cache phase-costs.json "$@" >phase-merge.json
+native schedule run auto inputs/folded.aqi fp32 auto.f32 --cache phase-costs.json --checksum sha256 >folded.json
+jq -e --arg image "$(shasum -a 256 inputs/folded.aqi | awk '{print $1}')" \
+      --arg digest "$(shasum -a 256 auto.f32 | awk '{print $1}')" \
+    '.status=="ok" and .program_sha256==$image and .output_bytes==32 and .output_sha256==$digest and
+     .publish_ns>0 and (.runtime_sha256|length)==64 and .reason=="measured_with_setup" and
+     (.selected as $chosen | any(.candidates[]; .engine==$chosen and .estimate_ns>0))' folded.json >/dev/null
+for part in auto base; do
+    ./readback "$part.f32" >"$part.vector"
+done
+PATH="$bin" "$bin/jxz" equiv tensor "$(cat base.vector)" "$(cat auto.vector)" approx 2e-6 2e-6 >phase-fp32.json
+jq -e '.scope.checked==8 and .status=="numerical"' phase-fp32.json >/dev/null
 printf 'calibrating %s\n' "$engines"
 : >calibration.jsonl
 case_args() {

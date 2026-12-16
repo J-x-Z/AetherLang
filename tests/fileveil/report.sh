@@ -27,17 +27,34 @@ if [ -n "$FV_WORKFLOW" ]; then
     cp "$FV_WORKFLOW/inputs/folded.aqi" folded.aqi
     cp "$FV_WORKFLOW/auto.f32" result.f32
     inspect folded.aqi folded math
-    jq -ne --arg input "$(sha phase.aqi)" --arg image "$(sha folded.aqi)" --arg bytes "$(sha result.f32)" \
-        --slurpfile run "$FV_WORKFLOW/folded.json" --slurpfile eq "$FV_WORKFLOW/phase-fp32.json" \
-        --slurpfile cap work/analysis.json '
-        $run[0] as $r | $eq[0] as $e |
-        select($r.status=="ok" and $r.requested=="auto" and $r.program_sha256==$image and
-          $r.output_sha256==$bytes and $r.output_bytes==32 and $r.fallback==false and
-          $e.status=="numerical" and $e.scope.checked==8) |
-        {phase_sha256:$input,folded_sha256:$image,output_sha256:$bytes,
-         execution:$r,comparison:$e,attribution:"not_attempted",watermark_added:false,
-         capacity:(if $cap[0].independent_local_pairs<64 then "insufficient_independent_pairs"
-                   else "requires_external_verification" end)}' >workflow.json
+    aethc build "$ROOT/tests/schedule/readback.aeth" -O2 -o work/readback
+    work/readback result.f32 > work/components.json
+    check_phase() {
+        jq -ne --arg input "$(sha phase.aqi)" --arg image "$(sha folded.aqi)" --arg bytes "$(sha result.f32)" \
+            --slurpfile run "$FV_WORKFLOW/folded.json" --slurpfile eq "$1" \
+            --slurpfile observable "$FV_WORKFLOW/phase-process.json" --slurpfile operator "$2" \
+            --slurpfile prices "$3" --slurpfile value "$4" --slurpfile cap work/analysis.json \
+            -f "$HERE/phase.jq"
+    }
+    proof=$FV_WORKFLOW/phase-fp32.json
+    operator=$FV_WORKFLOW/phase-unitary.json
+    prices=$FV_WORKFLOW/phase-costs.json
+    check_phase "$proof" "$operator" "$prices" work/components.json >workflow.json
+    # A passing decision from a different circuit, absent cost data or a
+    # jointly changed comparison and state must not suffice.
+    jq '.right_sha256=.left_sha256' "$operator" >work/other.json
+    jq '.points=[]' "$prices" >work/empty.json
+    jq '.[0]=0' work/components.json >work/wrong.json
+    jq --slurpfile v work/wrong.json '.argv[4]=($v[0]|tojson)' "$proof" >work/wrong-proof.json
+    rejects() {
+        msg=$1; shift
+        if check_phase "$@" >work/unexpected.json 2>work/why; then exit 1; fi
+        grep -F "$msg" work/why >/dev/null
+    }
+    rejects 'unbound equivalence result' "$proof" work/other.json "$prices" work/components.json
+    rejects 'unbound scheduled result' "$proof" "$operator" work/empty.json work/components.json
+    rejects 'unbound readback' "$proof" "$operator" "$prices" work/wrong.json
+    rejects 'analytic state mismatch' work/wrong-proof.json "$operator" "$prices" work/wrong.json
 fi
 for program in fit ordinary; do
     case "$program" in fit) file=$ROOT/examples/math/fit.aeth ;; ordinary) file=$ROOT/examples/upgrade/benchmark.aeth ;; esac
