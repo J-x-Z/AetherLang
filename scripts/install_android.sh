@@ -13,7 +13,7 @@ case "$sum" in *[!a-f0-9]*) fail "invalid digest";; esac
 root=$(CDPATH= cd "$(dirname "$0")" && pwd -P)
 depot="$prefix/opt/aetherlang"
 bin="$prefix/bin"
-tools="aethc jxz devicec qisac vqsample vqobserve vqrun qresume"
+tools="aethc jxz devicec qisac vqsample vqobserve vqrun qresume aether-equiv"
 verify() (
     cd "$1"
     [ "$(sha256sum SHA256SUMS | cut -d' ' -f1)" = "$sum" ] || fail "manifest digest mismatch"

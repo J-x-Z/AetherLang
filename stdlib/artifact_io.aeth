@@ -1,7 +1,7 @@
 // POSIX artifact helpers for bounded inputs and atomic publication.
 // Temporary files are siblings of the destination. No shell expansion.
 use fd::{Descriptor,fd_close,fd_read,fd_write_all,fd_open_read};
-use sha256::{Sha256,sha256_new,sha256_digest,sha256_update,sha256_hex};
+use sha256::{Sha256,sha256_new,sha256_digest,sha256_update,sha256_hex,sha256_bytes};
 use result::Result;
 use bytes::Bytes;
 use posix::{EFBIG,EINVAL};
@@ -34,9 +34,7 @@ pub fn artifact_publish(path:*u8,data:Bytes)->Result<(),i32> {
 }
 
 pub fn artifact_digest(data:Bytes)->[u8;65] {
-    let mut hash:Sha256=sha256_new();
-    if !sha256_update(&mut hash as *Sha256,data.data,data.len) {return [0;65];}
-    sha256_hex(sha256_digest(hash))
+    sha256_bytes(data.data,data.len)
 }
 
 fn digest_stream(file:i32,limit:u64)->Result<[u8;65],i32> {

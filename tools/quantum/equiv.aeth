@@ -1,0 +1,204 @@
+// The exit status is part of the API: 0 evidence in scope, 1 witness,
+// 2 inconclusive or invalid. No optional solver or interpreter is loaded.
+use result::Result;
+use eq_inputs::*;
+use equivalence::*;
+use equiv_exact::*;
+use equiv_quantum::*;
+use equiv_process::eq_process;
+use qisa::{QImage,qisa_free};
+use json::*;
+use vec::{Vec,vec_new,vec_free};
+use fd::fd_write_all;
+use vq_format::{literal,field,vq_string};
+extern "C" {fn strcmp(a:*u8,b:*u8)->i32;fn puts(s:*u8)->i32;}
+
+struct Request {
+    object:*u8,domain:*u8,method:*u8,assumptions:*u8,policy:EqPolicy,
+    intent:u32,limit:u32,planned:u64,margin:f64,confidence:f64,seed:u32,
+    left:[u8;65],right:[u8;65]
+}
+fn is(s:*u8,x:*u8)->bool {strcmp(s,x)==0}
+fn help() {
+    puts("jxz equiv poly LEFT RIGHT");
+    puts("jxz equiv int LOW HIGH LEFT RIGHT | rational LOW HIGH DEN LEFT RIGHT | field PRIME LEFT RIGHT");
+    puts("jxz equiv tensor JSON JSON strict|replay|approx [ABS REL]");
+    puts("jxz equiv histogram JSON JSON N_PER_ARM TV_MARGIN CONFIDENCE SEED");
+    puts("jxz equiv unitary A.aqi B.aqi absolute|phase|controlled [COLUMNS]");
+    puts("jxz equiv process A.aqi B.aqi [STEP_LIMIT] | channel KRAUS_JSON KRAUS_JSON");
+    puts("Expressions are postfix, e.g. 'x x * 1 -'. Exit 0 in scope, 1 counterexample, 2 insufficient.");
+}
+fn paired(r:*Request,x:*JsonValue,y:*JsonValue)->Result<EqEvidence,i32> {
+    if is(r.object,"channel") {return eq_channels(x,y,r.policy);}
+    if is(r.object,"tensor") {return eq_tensors(x,y,r.policy);}
+    eq_counts(x,y,r.planned,r.margin,r.confidence)
+}
+fn inputs(r:*Request,a:*u8,b:*u8)->Result<EqEvidence,i32> {
+    let x:*JsonDoc=eq_doc(a)?;
+    let y:*JsonDoc=match eq_doc(b) {
+        Result::Ok(d)=>d,Result::Err(e)=>{json_free(x);return Result::Err(e);}
+    };
+    let result:Result<EqEvidence,i32>=paired(r,x.root,y.root);
+    json_free(x);json_free(y);result
+}
+fn images(r:*Request,a:*u8,b:*u8)->EqEvidence {
+    let x:*QImage=match eq_image(a,&mut r.left[0] as *u8) {
+        Result::Ok(im)=>im,Result::Err(_)=>{return eq_empty("unreadable_or_invalid_left_image");}
+    };
+    let mut e:EqEvidence=eq_empty("unreadable_or_invalid_right_image");
+    match eq_image(b,&mut r.right[0] as *u8) {
+        Result::Ok(y)=>{
+            e=if is(r.object,"process") {eq_process(x,y,r.policy,r.limit)}
+                else {eq_unitary(x,y,r.intent,r.limit,r.policy)};
+            qisa_free(y);
+        },
+        Result::Err(_)=>{}
+    }
+    qisa_free(x);e
+}
+fn compare(r:*Request,n:i32,v:**u8)->Result<EqEvidence,i32> {
+    let obj:*u8=r.object;
+    if is(obj,"poly") && n==4 {
+        r.domain="Z[x]";r.method="coefficient normalization, degree <= 16";
+        r.assumptions="commutative ring, no division, checked coefficients; witness is coefficient index";
+        return Result::Ok(eq_polynomial(v[2],v[3]));
+    }
+    if is(obj,"int") || is(obj,"rational") || is(obj,"field") {
+        r.method="bounded enumeration";
+        r.assumptions="left-to-right postfix, observable error tags, no wrapping";
+        if is(obj,"int") && n==6 {
+            r.domain="inclusive checked i64, division towards zero";
+            return Result::Ok(eq_enumerate(v[4],v[5],EQ_INTEGER,eq_int_arg(v[2])?,eq_int_arg(v[3])?,1,0));
+        }
+        if is(obj,"rational") && n==7 {
+            r.domain="i/d for i in inclusive interval, checked rational i64";
+            return Result::Ok(eq_enumerate(v[5],v[6],EQ_RATIONAL,eq_int_arg(v[2])?,eq_int_arg(v[3])?,eq_int_arg(v[4])?,0));
+        }
+        if is(obj,"field") && n==5 {
+            r.domain="all residues mod prime";
+            let prime:u32=eq_count_arg(v[2])?;
+            return Result::Ok(eq_enumerate(v[3],v[4],EQ_FIELD,0,(prime as i64)-1,1,prime));
+        }
+        return Result::Err(2);
+    }
+    if is(obj,"tensor") && n>=5 {
+        r.domain="f64 rectangular tensor, logical row-major index";r.method=v[4];
+        r.assumptions="bit equality including signed zero and NaN payloads";
+        if is(v[4],"replay") && n==5 {
+            r.policy.mode=EQ_REPLAY;r.assumptions="fixed input, order, precision and seed; bit equality";
+        } else if is(v[4],"approx") && n==7 {
+            r.assumptions="abs + rel * max(abs(a),abs(b)); NaN distance undefined";
+            r.policy=eq_tolerance(eq_real_arg(v[5])?,eq_real_arg(v[6])?);
+        } else if !is(v[4],"strict") || n!=5 {return Result::Err(2);}
+        return inputs(r,v[2],v[3]);
+    }
+    if is(obj,"histogram") && n==8 {
+        r.domain="corresponding predeclared categorical bins";r.method="total variation, simultaneous Hoeffding interval";
+        r.assumptions="iid within each arm, fixed sample plan and margin";
+        let count:i64=eq_int_arg(v[4])?;
+        if count<=0 || count>9007199254740992 {return Result::Err(2);}
+        r.planned=count as u64;r.margin=eq_real_arg(v[5])?;r.confidence=eq_real_arg(v[6])?;
+        r.seed=eq_count_arg(v[7])?;
+        return inputs(r,v[2],v[3]);
+    }
+    r.policy=eq_tolerance(1e-12,1e-12);
+    if is(obj,"channel") && n==4 {
+        r.domain="one-wire CPTP maps";r.method="normalized Choi matrix";
+        r.assumptions="1..16 complex binary64 row-major Kraus matrices";
+        return inputs(r,v[2],v[3]);
+    }
+    if is(obj,"unitary") && (n==5 || n==6) {
+        r.domain="bound prefix through first suspension; column-major, real and imaginary interleaved";
+        r.method="basis evolution";
+        if is(v[4],"absolute") {r.intent=EQ_ABSOLUTE;r.assumptions="absolute phase";}
+        else if is(v[4],"phase") {r.intent=EQ_GLOBAL;r.assumptions="one common phase, isolated use only";}
+        else if is(v[4],"controlled") {r.intent=EQ_CONTROLLED;r.assumptions="append active-high control, absolute phase";}
+        else {return Result::Err(2);}
+        if n==6 {r.limit=eq_count_arg(v[5])?;}
+        return Result::Ok(images(r,v[2],v[3]));
+    }
+    if is(obj,"process") && (n==4 || n==5) {
+        r.domain="closed program; ordered MZ, decisions, bits and yields";
+        r.method="joint and conditional probabilities by density-matrix branching";
+        r.assumptions="zero input, reset outcome hidden, no external events or random-stream comparison";
+        r.limit=if n==5 {eq_count_arg(v[4])?} else {65536};
+        return Result::Ok(images(r,v[2],v[3]));
+    }
+    Result::Err(2)
+}
+fn signed(out:*Vec<u8>,key:*u8,n:i64)->Result<(),i32> {
+    literal(out,key)?;
+    if n<0 {literal(out,"-")?;return json_write_u64(out,((-(n+1)) as u64)+1);}
+    json_write_u64(out,n as u64)
+}
+fn real(out:*Vec<u8>,key:*u8,x:f64)->Result<(),i32> {
+    literal(out,key)?;
+    if eq_finite(x) {return json_write_f64(out,x);}
+    if x!=x {return vq_string(out,"NaN");}
+    if x<0.0 {return vq_string(out,"-Inf");}
+    vq_string(out,"Inf")
+}
+fn string_field(out:*Vec<u8>,key:*u8,x:*u8)->Result<(),i32> {literal(out,key)?;vq_string(out,x)}
+fn emit(out:*Vec<u8>,r:*Request,e:EqEvidence,n:i32,v:**u8)->Result<(),i32> {
+    string_field(out,"{\"schema\":\"aether.equiv/1\",\"object\":",r.object)?;
+    string_field(out,",\"domain\":",r.domain)?;
+    string_field(out,",\"method\":",r.method)?;
+    string_field(out,",\"assumptions\":",r.assumptions)?;
+    real(out,",\"abs_tol\":",r.policy.absolute)?;real(out,",\"rel_tol\":",r.policy.relative)?;
+    if is(r.object,"histogram") {
+        field(out,",\"seed\":",r.seed as u64)?;
+        field(out,",\"samples_per_arm\":",r.planned)?;
+        field(out,",\"actual\":[",e.samples_left)?;field(out,",",e.samples_right)?;
+        real(out,"],\"tv\":",e.tv)?;real(out,",\"margin\":",r.margin)?;
+        real(out,",\"confidence\":",r.confidence)?;
+        real(out,",\"interval\":[",e.low)?;real(out,",",e.high)?;literal(out,"]")?;
+    } else {literal(out,",\"seed\":null")?;}
+    if r.left[0]!=0 {string_field(out,",\"left_sha256\":",&r.left[0] as *u8)?;}
+    if r.right[0]!=0 {string_field(out,",\"right_sha256\":",&r.right[0] as *u8)?;}
+    field(out,",\"scope\":{\"checked\":",e.checked)?;
+    if is(r.object,"unitary") {field(out,",\"requested_columns\":",r.limit as u64)?;}
+    if is(r.object,"process") {field(out,",\"step_limit\":",r.limit as u64)?;}
+    real(out,",\"max_abs\":",e.max_abs)?;field(out,",\"max_abs_at\":",e.worst)?;
+    real(out,",\"max_rel\":",e.max_rel)?;field(out,",\"max_rel_at\":",e.worst_relative)?;
+    string_field(out,"},\"status\":",eq_status(e.status))?;
+    string_field(out,",\"reason\":",e.reason)?;
+    literal(out,",\"counterexample\":")?;
+    if e.status==EQ_DIFFERENT {
+        field(out,"{\"index\":",e.first)?;
+        if is(r.object,"poly") || is(r.object,"int") || is(r.object,"rational") || is(r.object,"field") {
+            signed(out,",\"x\":[",e.x)?;signed(out,",",e.den)?;
+            signed(out,"],\"left\":[",e.ln)?;signed(out,",",e.ld)?;signed(out,"],\"left_error\":",e.le as i64)?;
+            signed(out,",\"right\":[",e.rn)?;signed(out,",",e.rd)?;signed(out,"],\"right_error\":",e.re as i64)?;
+        } else {
+            real(out,",\"left\":",e.left)?;real(out,",\"right\":",e.right)?;
+            if is(r.object,"process") {
+                signed(out,",\"path_bits\":",e.x)?;signed(out,",\"path_length\":",e.den)?;
+            }
+            if is(r.object,"tensor") {
+                field(out,",\"left_bits\":",eq_bits(e.left))?;field(out,",\"right_bits\":",eq_bits(e.right))?;
+            }
+        }
+        literal(out,"}")?;
+    } else {literal(out,"null")?;}
+    literal(out,",\"argv\":[\"jxz\",\"equiv\"")?;
+    let mut i:i32=1;
+    while i<n {string_field(out,",",v[i])?;i+=1;}
+    literal(out,"]}\n")?;
+    fd_write_all(1,out.data,out.len)
+}
+fn main(n:i32,v:**u8)->i32 {
+    if n<2 {help();return 2;}
+    if is(v[1],"--help") {help();return 0;}
+    let mut r:Request=Request{object:v[1],domain:"unknown",method:"none",assumptions:"none",policy:eq_exact(),
+        intent:0,limit:0,planned:0,margin:0.0,confidence:0.0,seed:0,left:[0;65],right:[0;65]};
+    let e:EqEvidence=match compare(&mut r as *Request,n,v) {
+        Result::Ok(value)=>value,Result::Err(_)=>eq_empty("invalid_arguments_or_input")
+    };
+    let mut out:Vec<u8>=vec_new();
+    let result:Result<(),i32>=emit(&mut out as *Vec<u8>,&r as *Request,e,n,v);
+    vec_free(&mut out as *Vec<u8>);
+    match result {Result::Err(_)=>{return 2;},Result::Ok(_)=>{}}
+    if e.status==EQ_DIFFERENT {return 1;}
+    if e.status==EQ_INSUFFICIENT {return 2;}
+    0
+}

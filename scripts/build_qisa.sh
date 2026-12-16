@@ -9,6 +9,7 @@ mkdir -p "$out"
 "$compiler" build "$root/src_aether/core/qisac.aeth" --sysroot "$root" --backend "$backend" -O2 -o "$out/qisac"
 "$compiler" build "$root/tools/quantum/vqrun.aeth" --sysroot "$root" --backend "$backend" -O2 -o "$out/vqrun"
 "$compiler" build "$root/tools/quantum/qresume.aeth" --sysroot "$root" --backend "$backend" -O2 -o "$out/qresume"
+"$compiler" build "$root/tools/quantum/equiv.aeth" --sysroot "$root" --backend "$backend" -O2 -o "$out/aether-equiv"
 
 # Sampling and observation need only the generic dynamic-loader object.
 # A CPU job does not need an SDK, a provider or a GPU.

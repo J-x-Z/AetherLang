@@ -54,7 +54,7 @@ def install():
     executable_names = names & {"aethc", "aethc-c", "aethc-core", "aethc-native",
                                 "jxz", "jxz-c", "jxz-native", "jxz-native-c", "aether-mcp",
                                 "devicec", "aether-device", "qisac", "vqrun", "vqsample", "vqobserve",
-                                "qresume", "aq-broker", "aqprobe", "aether-qplugins"}
+                                "qresume", "aether-equiv", "aq-broker", "aqprobe", "aether-qplugins"}
 
     prefix = args.prefix.resolve()
     prefix.mkdir(parents=True, exist_ok=True)

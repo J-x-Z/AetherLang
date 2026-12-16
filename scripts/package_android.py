@@ -16,6 +16,7 @@ TOOLS = {
     "jxz": "jxz/src/main.aeth",
     "devicec": "core/devicec.aeth",
     "qisac": "core/qisac.aeth",
+    "aether-equiv": "tools/quantum/equiv.aeth",
     **{name: f"tools/quantum/{name}.aeth" for name in ("vqrun", "vqsample", "vqobserve", "qresume")},
 }
 

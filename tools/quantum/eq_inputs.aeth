@@ -1,0 +1,129 @@
+use result::Result;
+use json::*;
+use bytes::{Bytes,bytes_equal};
+use vec::{Vec,vec_free};
+use binary_io::read_path_bytes;
+use sha256::sha256_bytes;
+use equivalence::*;
+use tensor::{Tensor,tensor_zeros,tensor_set,tensor_free};
+use qisa::{QImage,qisa_load};
+use quantum::{Complex64,q_complex};
+use equiv_quantum::eq_channel;
+extern "C" {fn calloc(n:u64,size:u64)->*void;fn free(p:*void);fn strlen(s:*u8)->usize;}
+
+pub fn eq_doc(s:*u8)->Result<*JsonDoc,i32> {json_parse(s,strlen(s) as u64)}
+pub fn eq_int_arg(s:*u8)->Result<i64,i32> {
+    let doc:*JsonDoc=eq_doc(s)?;
+    let r:Result<i64,i32>=json_i64(doc.root);json_free(doc);r
+}
+pub fn eq_count_arg(s:*u8)->Result<u32,i32> {
+    let n:i64=eq_int_arg(s)?;
+    if n<0 || n>4294967295 {return Result::Err(JSON_RANGE);}
+    Result::Ok(n as u32)
+}
+pub fn eq_real_arg(s:*u8)->Result<f64,i32> {
+    let doc:*JsonDoc=eq_doc(s)?;
+    let r:Result<f64,i32>=json_f64(doc.root);json_free(doc);r
+}
+fn component(x:*JsonValue)->Result<f64,i32> {
+    if json_kind(x)==JSON_STRING {
+        let b:Bytes=json_text(x)?;
+        if bytes_equal(b,Bytes{data:"NaN",len:3}) {return Result::Ok(eq_from_bits(9221120237041090560));}
+        if bytes_equal(b,Bytes{data:"Inf",len:3}) {return Result::Ok(eq_from_bits(9218868437227405312));}
+        if bytes_equal(b,Bytes{data:"-Inf",len:4}) {return Result::Ok(eq_from_bits(18442240474082181120));}
+        return Result::Err(JSON_TYPE);
+    }
+    json_f64(x)
+}
+fn flatten(x:*JsonValue,t:*Tensor,d:u64,at:*u64)->Result<(),i32> {
+    if d==t.rank {
+        tensor_set(t,*at,component(x)?)?;*at+=1;
+        return Result::Ok(());
+    }
+    if json_kind(x)!=JSON_ARRAY || (x.count as u64)!=t.shape[d] {return Result::Err(JSON_TYPE);}
+    let mut c:*JsonValue=x.first;
+    while c!=0 as *JsonValue {flatten(c,t,d+1,at)?;c=c.next;}
+    Result::Ok(())
+}
+fn tensor_input(x:*JsonValue)->Result<*Tensor,i32> {
+    let mut shape:[u64;4]=[0;4];
+    let mut rank:u64=0;
+    let mut item:*JsonValue=x;
+    let mut len:u64=1;
+    while json_kind(item)==JSON_ARRAY {
+        if rank>=4 || item.count==0 || len>131072/(item.count as u64) {return Result::Err(JSON_LIMIT);}
+        shape[rank]=item.count as u64;len*=shape[rank];rank+=1;
+        item=item.first;
+    }
+    let t:*Tensor=tensor_zeros(rank,&shape[0] as *u64)?;
+    let mut at:u64=0;
+    match flatten(x,t,0,&mut at as *u64) {
+        Result::Ok(_)=>Result::Ok(t),
+        Result::Err(e)=>{tensor_free(t);Result::Err(e)}
+    }
+}
+pub fn eq_tensors(a:*JsonValue,b:*JsonValue,p:EqPolicy)->Result<EqEvidence,i32> {
+    let x:*Tensor=tensor_input(a)?;
+    let y:*Tensor=match tensor_input(b) {
+        Result::Ok(t)=>t,Result::Err(e)=>{tensor_free(x);return Result::Err(e);}
+    };
+    let r:EqEvidence=eq_tensor(x,y,p);
+    tensor_free(x);tensor_free(y);Result::Ok(r)
+}
+fn counts(x:*JsonValue,data:*u64)->Result<(),i32> {
+    let mut c:*JsonValue=x.first;
+    let mut i:u32=0;
+    while c!=0 as *JsonValue {data[i]=json_u64(c)?;c=c.next;i+=1;}
+    Result::Ok(())
+}
+fn compare_counts(a:*JsonValue,b:*JsonValue,data:*u64,planned:u64,margin:f64,conf:f64)->Result<EqEvidence,i32> {
+    let right:*u64=data+a.count;
+    counts(a,data)?;counts(b,right)?;
+    let mut e:EqEvidence=eq_histograms(data,right,a.count,margin,conf);
+    if e.samples_left!=planned || e.samples_right!=planned {
+        e.status=EQ_INSUFFICIENT;e.reason="sample_plan_mismatch";
+    }
+    Result::Ok(e)
+}
+pub fn eq_counts(a:*JsonValue,b:*JsonValue,planned:u64,margin:f64,conf:f64)->Result<EqEvidence,i32> {
+    if json_kind(a)!=JSON_ARRAY || json_kind(b)!=JSON_ARRAY || a.count!=b.count || a.count<2 || a.count>65536 {
+        return Result::Err(JSON_RANGE);
+    }
+    let data:*u64=calloc(a.count as u64,16) as *u64;
+    if data==0 as *u64 {return Result::Err(JSON_LIMIT);}
+    let r:Result<EqEvidence,i32>=compare_counts(a,b,data,planned,margin,conf);
+    free(data as *void);r
+}
+// Each Kraus matrix is [re00,im00, re01,im01, re10,im10, re11,im11].
+fn kraus(x:*JsonValue,k:*Complex64)->Result<u32,i32> {
+    if json_kind(x)!=JSON_ARRAY || x.count==0 || x.count>16 {return Result::Err(JSON_LIMIT);}
+    let mut mat:*JsonValue=x.first;
+    let mut i:u32=0;
+    while mat!=0 as *JsonValue {
+        if json_kind(mat)!=JSON_ARRAY || mat.count!=8 {return Result::Err(JSON_TYPE);}
+        let mut part:*JsonValue=mat.first;
+        while part!=0 as *JsonValue {
+            k[i]=q_complex(json_f64(part)?,json_f64(part.next)?);part=part.next.next;i+=1;
+        }
+        mat=mat.next;
+    }
+    Result::Ok(x.count)
+}
+pub fn eq_channels(a:*JsonValue,b:*JsonValue,p:EqPolicy)->Result<EqEvidence,i32> {
+    let mut left:[Complex64;64]=[q_complex(0.0,0.0);64];
+    let mut right:[Complex64;64]=[q_complex(0.0,0.0);64];
+    let x:*Complex64=&mut left[0] as *Complex64;
+    let y:*Complex64=&mut right[0] as *Complex64;
+    let n:u32=kraus(a,x)?;
+    let m:u32=kraus(b,y)?;
+    Result::Ok(eq_channel(x,n,y,m,p))
+}
+pub fn eq_image(path:*u8,hash:*u8)->Result<*QImage,i32> {
+    let mut bytes:Vec<u8>=read_path_bytes(path,2097184)?;
+    let digest:[u8;65]=sha256_bytes(bytes.data,bytes.len);
+    let mut i:u32=0;
+    while i<65 {hash[i]=digest[i];i+=1;}
+    let mut pc:u32=0;
+    let r:Result<*QImage,i32>=qisa_load(bytes.data,bytes.len,&mut pc as *u32);
+    vec_free(&mut bytes as *Vec<u8>);r
+}

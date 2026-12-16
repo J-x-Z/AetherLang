@@ -150,8 +150,11 @@ def build_quantum(stage):
     else:  # Packaging an older, explicitly pinned revision.
         pack = [sys.executable, '-B', 'scripts/device.py']
     products = []
-    for name in ('qisac', 'vqrun', 'vqsample', 'vqobserve'):
-        entry = stage/'source/core/qisac.aeth' if name == 'qisac' else source/f'tools/quantum/{name}.aeth'
+    entries = {name: source/f'tools/quantum/{name}.aeth' for name in ('vqrun', 'vqsample', 'vqobserve')}
+    entries['qisac'] = stage/'source/core/qisac.aeth'
+    if (source/'tools/quantum/equiv.aeth').is_file():
+        entries['aether-equiv'] = source/'tools/quantum/equiv.aeth'
+    for name, entry in entries.items():
         obj, exe = work/(name+'.o'), stage/(name+'.exe')
         run(name+'-emit', [compiler, entry, '--sysroot', source, '--target', 'x86_64-pc-windows-gnu',
                            '--backend', 'llvm', '-O2', '--emit-obj', '-o', obj])

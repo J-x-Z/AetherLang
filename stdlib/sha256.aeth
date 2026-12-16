@@ -65,6 +65,11 @@ pub fn sha256_digest(state:Sha256)->[u8;32] {
     out
 }
 // Lowercase, NUL-terminated text for file digests and cache identities.
+pub fn sha256_bytes(data:*u8,len:u64)->[u8;65] {
+    let mut hash:Sha256=sha256_new();
+    if !sha256_update(&mut hash as *Sha256,data,len) {return [0;65];}
+    sha256_hex(sha256_digest(hash))
+}
 pub fn sha256_hex(bytes:[u8;32])->[u8;65] {
     let mut out:[u8;65]=[0;65];
     let alphabet:*u8="0123456789abcdef";
