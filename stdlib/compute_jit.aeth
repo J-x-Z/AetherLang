@@ -90,7 +90,10 @@ fn compile_inner(graph:*ComputeGraph,samples:u64,options:JitOptions,build:*Build
   if aether_jit_cache_room(build.lock)==0{return Result::Err(error(COMPUTE_BUDGET));}
   let present:i32=aether_jit_kind(build.paths[8]);if present<0||present==1||present==3{return Result::Err(error(COMPUTE_CACHE));}
   let opt:*u8=if options.optimization==0{"-O0"}else if options.optimization==1{"-O1"}else if options.optimization==2{"-O2"}else{"-O3"};
-  let compiler:[*u8;14]=[build.paths[0],build.paths[4],"--emit-obj","--backend",options.backend,opt,"--target",options.target,"--cc",build.paths[1],"--quiet","-o",build.paths[5],0 as *u8];
+  // Older self-hosted drivers only accept --target for bare-metal
+  // triples. Host compilation is the default on both generations.
+  let mut compiler:[*u8;14]=[build.paths[0],build.paths[4],"--emit-obj","--backend",options.backend,opt,"--cc",build.paths[1],"--quiet","-o",build.paths[5],0 as *u8,0 as *u8,0 as *u8];
+  if strcmp(options.target,"native")!=0 {compiler[11]="--target";compiler[12]=options.target;}
   if !run(&compiler[0] as **u8){return Result::Err(error(COMPUTE_COMPILE));}
   let linker:[*u8;7]=[build.paths[1],if aether_jit_darwin()==1{"-dynamiclib"}else{"-shared"},build.paths[5],"-lm","-o",build.paths[6],0 as *u8];
   if !run(&linker[0] as **u8){return Result::Err(error(COMPUTE_COMPILE));}

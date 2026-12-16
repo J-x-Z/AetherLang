@@ -76,6 +76,7 @@ fn boot_default_output(ctx:*BootContext,input:*u8,format:i32)->*u8{
  if !ctx.failed{memcpy(out as *void,input as *void,cut);memcpy((out+cut) as *void,ext as *void,suffix+1);}return out;
 }
 fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regular:bool)->bool {
+ let mut target_seen:bool=false;
  let mut i:i32=1;let mut native:bool=false;let mut format:i32=0;let mut backend:i32=0;
  let mut optimization:bool=false;let mut check_command:bool=false;let mut positional:bool=false;let mut sysroot:*u8=0 as *u8;
  cmd.optimize="-O0";cmd.objects=boot_alloc(ctx,(argc as u64)*(size_of(*u8) as u64)) as **u8;
@@ -96,7 +97,9 @@ fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regul
      if i>=argc {return boot_arguments_error(ctx,"--target requires a target triple");}
      target=argv[i];i=i+1;
     }
-    if ctx.bare.machine!=0 {return boot_arguments_error(ctx,"duplicate --target");}
+    if target_seen {return boot_arguments_error(ctx,"duplicate --target");}
+    target_seen=true;
+    if strcmp(target,"native")==0 {continue;}
     if !boot_target(ctx,target) {return boot_arguments_error(ctx,"supported cross targets are x86_64-unknown-none and aarch64-unknown-none");}
     continue;
    }
@@ -231,7 +234,7 @@ fn boot_compiler_entry(argc:i32,argv:**u8,regular:bool)->i32 {
  if argc==2 && (strcmp(argv[1],"--version")==0 || strcmp(argv[1],"-V")==0){printf("aethc %s (self-hosted)\n",boot_version());return 0;}
  if argc==2 && (strcmp(argv[1],"--help")==0 || strcmp(argv[1],"-h")==0){
   printf("Usage: aethc [build|check] SOURCE [-I DIR] [--backend llvm|c] [-O0..3] [-o FILE]\n");
-  printf("       [--emit-c|--emit-llvm|--emit-obj] [--target x86_64-unknown-none|aarch64-unknown-none] [--link-object FILE] [-l LIB] [--cc CC]\n");return 0;
+  printf("       [--emit-c|--emit-llvm|--emit-obj] [--target native|x86_64-unknown-none|aarch64-unknown-none] [--link-object FILE] [-l LIB] [--cc CC]\n");return 0;
  }
  let ctx:*BootContext=boot_context_new(0 as *u8,0,"aether-core");
  if ctx==0 as *BootContext {return 1;}
