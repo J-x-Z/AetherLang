@@ -1,0 +1,276 @@
+// Build a CPU reference or ADK1 image. Paths and options stay separate
+// argv entries. The cache is expendable, the requested output is atomic.
+use result::Result;
+use vec::{Vec,vec_new,vec_free};
+use bytes::{Bytes,bytes_append,bytes_from_vec,bytes_equal};
+use fd::fd_write_all;
+use path::make_directories_result;
+use binary_io::read_path_bytes;
+use process::{environment_tool,process_run};
+use json::{JsonDoc,JsonValue,json_parse,json_free,json_get,json_u64,json_quote,json_write_u64};
+use artifact_io::*;
+use device_image::*;
+use paths::*;
+extern "C" {
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn strlen(a:*u8)->usize;
+    fn dprintf(fd:i32,fmt:*u8,...)->i32;
+    fn uname(buffer:*void)->i32;
+    fn calloc(n:u64,m:u64)->*void;
+    fn free(p:*void);
+}
+
+const MAX_PAYLOAD:u64=16777216;
+struct Options {
+    input:*u8,output:*u8,emit:*u8,cache:*u8,compiler:*u8,
+    target:*u8,id:u64,backend:u32
+}
+struct Build {
+    paths:Paths, options:Options, host:[u8;2048],
+    driver:*u8, linker:*u8, api:*u8, flags:[*u8;8], count:u32,
+    info:Vec<u8>,source:Vec<u8>,image:Vec<u8>,version:Vec<u8>,meta:Vec<u8>
+}
+
+fn same(a:*u8,b:*u8)->bool {a!=0 as *u8 && b!=0 as *u8 && strcmp(a,b)==0}
+fn usage() {
+    dprintf(1,"usage: aether-device SOURCE --target cpu|metal|vulkan -o OUTPUT\n       [--devicec FILE] [--device-id N] [--cache DIR] [--emit-source FILE]\n");
+}
+fn device_id(s:*u8)->Result<u64,i32> {
+    let mut base:u64=10;
+    let mut i:u64=0;
+    if s[0]==48 && (s[1]==120 || s[1]==88) {base=16;i=2;}
+    if s[i]==0 {return Result::Err(2);}
+    let mut value:u64=0;
+    while s[i]!=0 {
+        let ch:u64=s[i] as u64;
+        let d:u64=if ch>=48 && ch<=57 {ch-48} else if ch>=97 && ch<=102 {ch-87}
+                  else if ch>=65 && ch<=70 {ch-55} else {16};
+        if d>=base || value>(18446744073709551615-d)/base {return Result::Err(2);}
+        value=value*base+d;i+=1;
+    }
+    Result::Ok(value)
+}
+fn parse(o:*Options,argc:i32,argv:**u8)->Result<(),i32> {
+    o.compiler=environment_tool("AETHER_DEVICEC","devicec");
+    let mut i:i32=1;
+    while i<argc {
+        let key:*u8=argv[i];i+=1;
+        if key[0]!=45 {
+            if o.input!=0 as *u8 {return Result::Err(2);}
+            o.input=key;
+        } else {
+            if i>=argc || argv[i][0]==0 {return Result::Err(2);}
+            let val:*u8=argv[i];i+=1;
+            if same(key,"--target") {o.target=val;}
+            else if same(key,"-o") || same(key,"--output") {o.output=val;}
+            else if same(key,"--emit-source") {o.emit=val;}
+            else if same(key,"--cache") {o.cache=val;}
+            else if same(key,"--devicec") {o.compiler=val;}
+            else if same(key,"--device-id") {o.id=device_id(val)?;}
+            else {return Result::Err(2);}
+        }
+    }
+    o.backend=if same(o.target,"cpu") {1} else if same(o.target,"metal") {2}
+              else if same(o.target,"vulkan") {3} else {0};
+    if o.input==0 as *u8 || o.output==0 as *u8 || o.backend==0 || (o.backend==1 && o.id!=0) {
+        return Result::Err(2);
+    }
+    Result::Ok(())
+}
+fn literal(out:*Vec<u8>,s:*u8)->Result<(),i32> {
+    bytes_append(out,Bytes{data:s,len:strlen(s) as u64})
+}
+fn quote(out:*Vec<u8>,s:*u8)->Result<(),i32> {
+    json_quote(out,Bytes{data:s,len:strlen(s) as u64})
+}
+fn number(out:*Vec<u8>,name:*u8,value:u64)->Result<(),i32> {
+    literal(out,name)?;json_write_u64(out,value)
+}
+fn member(obj:*JsonValue,name:*u8)->Result<u32,i32> {
+    let v:u64=json_u64(json_get(obj,name))?;
+    if v>4294967295 {return Result::Err(2);}
+    Result::Ok(v as u32)
+}
+fn read_header(obj:*JsonValue,o:*Options)->Result<DeviceHeader,i32> {
+    let h:DeviceHeader=DeviceHeader{magic:0x314b4441,version:member(obj,"abi")?,
+        backend:member(obj,"target")?,lanes:member(obj,"lanes")?,count:member(obj,"buffers")?,
+        layout:member(obj,"layout")?,bytes:0,shared_count:member(obj,"shared")?,device_id:o.id,reserved:0};
+    if h.backend!=o.backend || device_check_header(&h as *DeviceHeader)!=0 {return Result::Err(30);}
+    Result::Ok(h)
+}
+fn invoke(args:**u8,out:*u8)->Result<(),i32> {
+    let rc:i32=process_run(args,out);
+    if rc==0 {return Result::Ok(());}
+    dprintf(2,"aether-device: %s exited with %d\n",args[0],rc);
+    if out!=0 as *u8 {
+        match read_path_bytes(out,65536) {
+            Result::Ok(v)=>{let mut value:Vec<u8>=v;fd_write_all(2,v.data,v.len);vec_free(&mut value as *Vec<u8>);},
+            Result::Err(_)=>{},
+        }
+    }
+    Result::Err(rc)
+}
+fn describe(b:*Build,h:DeviceHeader,source:*u8)->Result<(),i32> {
+    let out:*Vec<u8>=&mut b.info as *Vec<u8>;
+    let p:*Paths=&mut b.paths as *Paths;
+    let version:*u8=p.entries[p.first+3];
+    let os:*u8=&b.host[0] as *u8;
+    let darwin:bool=same(os,"Darwin");
+    if !darwin && !same(os,"Linux") {return Result::Err(2);}
+    // utsname machine field on the two supported POSIX systems.
+    let machine:*u8=if darwin {os+1024} else {os+260};
+    let emitted:[u8;65]=artifact_digest(bytes_from_vec(&b.source as *Vec<u8>));
+    let compiler:[u8;65]=artifact_hash_file(b.options.compiler,536870912)?;
+    let driver:[u8;65]=artifact_hash_file(b.driver,536870912)?;
+    literal(out,"{\"abi\":1,\"lanes\":64,\"source\":")?;quote(out,source)?;
+    number(out,",\"target\":",h.backend as u64)?;
+    number(out,",\"device\":",h.device_id)?;
+    number(out,",\"buffers\":",h.count as u64)?;
+    number(out,",\"layout\":",h.layout as u64)?;
+    number(out,",\"shared\":",h.shared_count as u64)?;
+    literal(out,",\"emitted\":")?;quote(out,&emitted[0] as *u8)?;
+    literal(out,",\"compiler\":")?;quote(out,&compiler[0] as *u8)?;
+    literal(out,",\"driver\":")?;quote(out,&driver[0] as *u8)?;
+    literal(out,",\"host\":[")?;quote(out,os)?;literal(out,",")?;quote(out,machine)?;literal(out,"]")?;
+    if h.backend==1 {
+        b.linker=executable(p,environment_tool("CC","cc"))?;
+        b.api=parent(p,b.driver)?;
+        let header:[u8;65]=artifact_hash_file(concat(p,b.api,"/device_cpu.h")?,1048576)?;
+        literal(out,",\"cpu_header\":")?;quote(out,&header[0] as *u8)?;
+        b.flags[0]="-std=c11";b.flags[1]="-O2";b.flags[2]="-ffp-contract=off";
+        b.flags[3]="-fPIC";b.flags[4]="-pthread";b.flags[5]=if darwin {"-dynamiclib"} else {"-shared"};
+        b.count=6;
+    }
+    if h.backend==3 {
+        b.linker=executable(p,environment_tool("GLSLC","glslc"))?;
+        b.flags[0]="--target-env=vulkan1.0";b.flags[1]="-O";b.count=2;
+    }
+    if b.linker!=0 as *u8 {
+        let args:[*u8;3]=[b.linker,"--version",0 as *u8];
+        invoke(&args[0] as **u8,version)?;
+        b.version=read_path_bytes(version,65536)?;
+        while b.version.len>0 && b.version.data[b.version.len-1]<=32 {b.version.len-=1;}
+        literal(out,",\"tool\":")?;json_quote(out,bytes_from_vec(&b.version as *Vec<u8>))?;
+    }
+    literal(out,",\"flags\":[")?;
+    let mut i:u32=0;
+    while i<b.count {if i!=0 {literal(out,",")?;}quote(out,b.flags[i])?;i+=1;}
+    literal(out,"]}")
+}
+fn cached(b:*Build,bin:*u8,stamp:*u8,h:DeviceHeader)->bool {
+    let mut digest:Vec<u8>=match read_path_bytes(stamp,64) {
+        Result::Err(_)=>{return false;},Result::Ok(v)=>v,
+    };
+    let mut artifact:Vec<u8>=match read_path_bytes(bin,MAX_PAYLOAD+80) {
+        Result::Err(_)=>{vec_free(&mut digest as *Vec<u8>);return false;},Result::Ok(v)=>v,
+    };
+    let actual:[u8;65]=artifact_digest(bytes_from_vec(&artifact as *Vec<u8>));
+    let mut valid:bool=artifact.len!=0 && bytes_equal(Bytes{data:&actual[0] as *u8,len:64},bytes_from_vec(&digest as *Vec<u8>));
+    if valid && h.backend!=1 {
+        valid=device_validate(artifact.data,artifact.len,h.backend as i32)==0;
+        if valid {
+            let check:*DeviceHeader=artifact.data as *DeviceHeader;
+            valid=check.device_id==h.device_id && check.count==h.count && check.layout==h.layout && check.shared_count==h.shared_count;
+        }
+    }
+    vec_free(&mut digest as *Vec<u8>);
+    if valid {b.image=artifact;} else {vec_free(&mut artifact as *Vec<u8>);}
+    valid
+}
+fn assemble(b:*Build,h:DeviceHeader)->Result<(),i32> {
+    let p:*Paths=&mut b.paths as *Paths;
+    let mut payload:Vec<u8>=vec_new();
+    if b.linker!=0 as *u8 {
+        let mut args:[*u8;16]=[0 as *u8;16];
+        args[0]=b.linker;
+        let mut n:u32=0;
+        while n<b.count {args[n+1]=b.flags[n];n+=1;}
+        args[n+1]=p.entries[p.first];args[n+2]="-o";args[n+3]=p.entries[p.first+1];
+        if h.backend==1 {args[n+4]="-I";args[n+5]=b.api;args[n+6]="-lm";}
+        invoke(&args[0] as **u8,0 as *u8)?;
+        payload=read_path_bytes(p.entries[p.first+1],MAX_PAYLOAD)?;
+        if payload.len==0 {vec_free(&mut payload as *Vec<u8>);return Result::Err(30);}
+        if h.backend==1 {b.image=payload;return Result::Ok(());}
+    }
+    let data:Bytes=if h.backend==2 {bytes_from_vec(&b.source as *Vec<u8>)} else {bytes_from_vec(&payload as *Vec<u8>)};
+    let mut header:DeviceHeader=h;
+    header.bytes=data.len as u32;
+    let encoded:Result<Vec<u8>,i32> = device_encode(header,data);
+    vec_free(&mut payload as *Vec<u8>);
+    b.image=encoded?;
+    Result::Ok(())
+}
+fn build(b:*Build,argv:**u8)->Result<(),i32> {
+    let p:*Paths=&mut b.paths as *Paths;
+    let o:*Options=&mut b.options as *Options;
+    b.driver=executable(p,argv[0])?;
+    if uname((&mut b.host[0] as *u8) as *void)!=0 {return Result::Err(__errno_get());}
+    o.compiler=executable(p,o.compiler)?;
+    o.input=absolute(p,o.input)?;
+    let original:[u8;65]=artifact_hash_file(o.input,1048576)?;
+    o.output=destination(p,o.output)?;
+    let info:*u8=destination(p,concat(p,o.output,".json")?)?;
+    if o.emit!=0 as *u8 {o.emit=destination(p,o.emit)?;}
+    if same(o.output,o.input) || same(info,o.input) || same(info,o.output) ||
+       same(o.emit,o.input) || same(o.emit,o.output) || same(o.emit,info) {
+        dprintf(2,"aether-device: source and output paths must differ\n");
+        return Result::Err(2);
+    }
+    if o.cache==0 as *u8 {o.cache=concat(p,parent(p,o.output)?,"/.aether-device")?;}
+    make_directories_result(o.cache)?;
+    o.cache=absolute(p,o.cache)?;
+    scratch(p,o.cache,o.backend)?;
+    let args:[*u8;5]=[o.compiler,o.target,o.input,p.entries[p.first],0 as *u8];
+    invoke(&args[0] as **u8,p.entries[p.first+2])?;
+    let again:[u8;65]=artifact_hash_file(o.input,1048576)?;
+    if !same(&original[0] as *u8,&again[0] as *u8) {
+        dprintf(2,"aether-device: source changed during translation\n");return Result::Err(2);
+    }
+    b.meta=read_path_bytes(p.entries[p.first+2],4096)?;
+    let doc:*JsonDoc=json_parse(b.meta.data,b.meta.len)?;
+    let parsed:Result<DeviceHeader,i32> = read_header(doc.root,o);
+    json_free(doc);
+    let h:DeviceHeader=parsed?;
+    b.source=read_path_bytes(p.entries[p.first],MAX_PAYLOAD)?;
+    describe(b,h,&original[0] as *u8)?;
+    let out:*Vec<u8>=&mut b.info as *Vec<u8>;
+    let key:[u8;65]=artifact_digest(bytes_from_vec(out));
+    let prefix:*u8=concat(p,concat(p,o.cache,"/")?,&key[0] as *u8)?;
+    let bin:*u8=concat(p,prefix,".bin")?;
+    let stamp:*u8=concat(p,prefix,".sha256")?;
+    if same(o.input,bin) || same(o.input,stamp) || same(o.output,bin) || same(o.output,stamp) ||
+       same(o.emit,bin) || same(o.emit,stamp) {return Result::Err(2);}
+    let hit:bool=cached(b,bin,stamp,h);
+    if !hit {assemble(b,h)?;}
+    let data:Bytes=bytes_from_vec(&b.image as *Vec<u8>);
+    let sha:[u8;65]=artifact_digest(data);
+    if !hit {
+        artifact_publish(bin,data)?;
+        artifact_publish(stamp,Bytes{data:&sha[0] as *u8,len:64})?;
+    }
+    out.len-=1;
+    literal(out,",\"cache_key\":")?;quote(out,&key[0] as *u8)?;
+    literal(out,if hit {",\"cache_hit\":true"} else {",\"cache_hit\":false"})?;
+    literal(out,",\"sha256\":")?;quote(out,&sha[0] as *u8)?;literal(out,"}\n")?;
+    if o.emit!=0 as *u8 {artifact_publish(o.emit,bytes_from_vec(&b.source as *Vec<u8>))?;}
+    artifact_publish(o.output,data)?;
+    artifact_publish(info,bytes_from_vec(out))?;
+    fd_write_all(1,out.data,out.len)
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc==2 && (same(argv[1],"--help") || same(argv[1],"-h")) {usage();return 0;}
+    let b:*Build=calloc(1,size_of(Build) as u64) as *Build;
+    if b==0 as *Build {return 1;}
+    let rc:i32=match parse(&mut b.options as *Options,argc,argv) {
+        Result::Err(_)=>{usage();2},
+        Result::Ok(_)=>match build(b,argv) {
+            Result::Ok(_)=>0,
+            Result::Err(e)=>{dprintf(2,"aether-device: build failed (status %d)\n",e);if e>0 && e<256 {e} else {1}},
+        },
+    };
+    paths_free(&mut b.paths as *Paths);
+    vec_free(&mut b.info as *Vec<u8>);vec_free(&mut b.source as *Vec<u8>);
+    vec_free(&mut b.image as *Vec<u8>);vec_free(&mut b.version as *Vec<u8>);vec_free(&mut b.meta as *Vec<u8>);
+    free(b as *void);
+    rc
+}

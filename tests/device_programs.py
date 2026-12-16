@@ -103,6 +103,6 @@ _, bound = t.kernel(src,"metal",device_id=1)
 assert bound["cache_key"]!=changed["cache_key"]
 if args.jxz:
     built = t.run([args.jxz.resolve(),"device",src,"--target","metal","-o",artifact],
-                  extra_env={"AETHER_DEVICE_BUILD":str(ROOT/"scripts/device.py"),"AETHER_DEVICEC":str(t.devicec)})
+                  extra_env={"AETHER_DEVICE_BUILD":str(t.driver),"AETHER_DEVICEC":str(t.devicec)})
     assert json.loads(built)["sha256"] == changed["sha256"]
 print(f"{len(t.records)} device toolchain checks, execution={args.device or 'CPU reference'}")

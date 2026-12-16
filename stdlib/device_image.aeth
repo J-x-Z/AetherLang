@@ -1,0 +1,82 @@
+// ADK1 is a little-endian wire format. No loader or GPU dependency.
+use compute_types::{COMPUTE_METAL,COMPUTE_VULKAN};
+use sha256::{Sha256,sha256_new,sha256_update,sha256_digest};
+use vec::{Vec,vec_new,vec_reserve,vec_free};
+use bytes::{Bytes,bytes_append};
+use result::Result;
+pub const DEV_IMAGE:i32=30;
+pub const DEV_STALE:i32=31;
+pub const DEV_PLACEMENT:i32=32;
+pub const DEV_F32:u32=1;
+pub const DEV_U32:u32=2;
+pub const DEV_ATOMIC:u32=3;
+
+pub struct DeviceHeader {
+    magic:u32,version:u32,backend:u32,lanes:u32,count:u32,layout:u32,
+    bytes:u32,shared_count:u32,device_id:u64,reserved:u64
+}
+
+pub fn device_check_header(h:*DeviceHeader)->i32 {
+    if h==0 as *DeviceHeader {return DEV_IMAGE;}
+    if h.magic!=0x314b4441 || h.version!=1 || h.reserved!=0 || h.count<1 || h.count>7 ||
+       h.lanes!=64 || h.shared_count>8 {return DEV_IMAGE;}
+    if h.backend<1 || h.backend>3 {return DEV_PLACEMENT;}
+    let mut layout:u32=h.layout;
+    let mut i:u32=0;
+    while i<h.count {
+        if device_binding_kind(layout & 15)==0 {return DEV_IMAGE;}
+        layout=layout>>4;i+=1;
+    }
+    if layout!=0 {return DEV_IMAGE;}
+    return 0;
+}
+
+pub fn device_binding_kind(binding:u32)->u32 {
+    if binding==1 || binding==2 {return DEV_F32;}
+    if binding==3 || binding==4 {return DEV_U32;}
+    if binding==5 {return DEV_ATOMIC;}
+    return 0;
+}
+// A digest detects accidental mismatches and corruption. Only load images
+// from a trusted compiler. This is not authentication of native shader code.
+pub fn device_validate(data:*u8,length:u64,backend:i32)->i32 {
+    if data==0 as *u8 || length<81 || length>16777296 || (data as u64)%8!=0 ||
+       size_of(DeviceHeader)!=48 {return DEV_IMAGE;}
+    let h:*DeviceHeader=data as *DeviceHeader;
+    if (h.bytes as u64)+80!=length {return DEV_IMAGE;}
+    if (backend!=COMPUTE_METAL && backend!=COMPUTE_VULKAN) || h.backend!=backend as u32 {return DEV_PLACEMENT;}
+    let checked:i32=device_check_header(h);
+    if checked!=0 {return checked;}
+    let mut hash:Sha256=sha256_new();
+    if !sha256_update(&mut hash as *Sha256,data,length-32) {return DEV_IMAGE;}
+    let actual:[u8;32]=sha256_digest(hash);
+    let mut i:u32=0;
+    while i<32 {if data[length-32+(i as u64)]!=actual[i] {return DEV_IMAGE;}i+=1;}
+    return 0;
+}
+
+// The caller owns the returned bytes. Copy the payload into the final
+// allocation before hashing so the digest covers the exact image.
+pub fn device_encode(header:DeviceHeader,payload:Bytes)->Result<Vec<u8>,i32> {
+    let rc:i32=device_check_header(&header as *DeviceHeader);
+    if rc!=0 {return Result::Err(rc);}
+    let endian:u32=1;
+    if *((&endian as *u32) as *u8)!=1 || size_of(DeviceHeader)!=48 ||
+       header.backend==1 || payload.len==0 || payload.len>16777216 ||
+       payload.data==0 as *u8 || payload.len!=header.bytes as u64 {return Result::Err(DEV_IMAGE);}
+    let mut image:Vec<u8>=vec_new();
+    if !vec_reserve(&mut image as *Vec<u8>,payload.len+80) {return Result::Err(DEV_IMAGE);}
+    *(image.data as *DeviceHeader)=header;
+    image.len=48;
+    let mut hash:Sha256=sha256_new();
+    match bytes_append(&mut image as *Vec<u8>,payload) {
+        Result::Err(e)=>{vec_free(&mut image as *Vec<u8>);return Result::Err(e);},Result::Ok(_)=>{},
+    }
+    if !sha256_update(&mut hash as *Sha256,image.data,image.len) {
+        vec_free(&mut image as *Vec<u8>);return Result::Err(DEV_IMAGE);
+    }
+    let digest:[u8;32]=sha256_digest(hash);
+    for i in 0..32 {image.data[image.len+i as u64]=digest[i];}
+    image.len+=32;
+    Result::Ok(image)
+}

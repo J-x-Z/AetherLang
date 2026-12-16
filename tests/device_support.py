@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
 import time
@@ -54,9 +55,12 @@ class Tools(Runner):
                 name = "metal.dylib" if self.device == "metal" else ("vulkan.dll" if os.name == "nt" else "vulkan.so")
                 args.provider = (args.bin_dir / "runtime/device" / name).resolve(strict=True)
         self.sysroot = getattr(args, "bin_dir", None) or ROOT
-        self.driver = self.sysroot / "aether-device" if self.sysroot != ROOT else ROOT / "scripts/device.py"
+        self.driver = self.sysroot / "aether-device" if self.sysroot != ROOT else self.out / "aether-device"
         self.cc = self.env.get("CC", "clang")
         self.compiler = args.compiler.resolve()
+        if self.sysroot == ROOT:
+            self.build("tools/device/pack.aeth", self.driver, args.backends[0], link=False)
+            shutil.copyfile(ROOT/"runtime/compute/device_cpu.h", self.out/"device_cpu.h")
         self.loader = self.out / "loader.o"
         self.link = ["--link-object", self.loader] + ([] if sys.platform in ("darwin","win32") else ["-l", "dl"])
         self.run([self.cc, "-std=c11", "-O2", "-c", self.sysroot / "runtime/compute/loader.c", "-o", self.loader])
@@ -103,7 +107,7 @@ class Tools(Runner):
         source = ROOT / source
         output = self.out / (source.stem + "-" + target + suffix + suffixes[target])
         emitted = output.with_suffix({"cpu":".c", "metal":".metal", "vulkan":".comp"}[target])
-        info = json.loads(self.run([sys.executable, "-B", self.driver, source, "--target", target,
+        info = json.loads(self.run([self.driver, source, "--target", target,
                                     "--devicec", self.devicec, "--device-id", device_id, "-o", output, "--emit-source", emitted]))
         return output, info
 

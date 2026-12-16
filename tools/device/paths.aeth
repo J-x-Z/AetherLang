@@ -1,0 +1,96 @@
+// A single driver invocation owns all path buffers, even on a failed build.
+use result::Result;
+use process::environment_get;
+use path::make_directories_result;
+use posix::{ENOMEM,EINVAL,EFBIG,ENOENT};
+extern "C" {
+    fn calloc(n:u64,m:u64)->*void;
+    fn free(p:*void);
+    fn realpath(file:*u8,dest:*u8)->*u8;
+    fn access(file:*u8,mode:i32)->i32;
+    fn strlen(t:*u8)->usize;
+    fn strrchr(t:*u8,c:i32)->*u8;
+    fn snprintf(t:*u8,n:usize,fmt:*u8,...)->i32;
+    fn mkdtemp(pattern:*u8)->*u8;
+    fn unlink(file:*u8)->i32;
+    fn rmdir(file:*u8)->i32;
+}
+pub struct Paths { entries:[*u8;64], count:u32, scratch:*u8, first:u32, files:u32 }
+fn keep(p:*Paths,item:*u8)->Result<*u8,i32> {
+    if item==0 as *u8 {return Result::Err(ENOMEM);}
+    if p.count==64 {free(item as *void);return Result::Err(EFBIG);}
+    p.entries[p.count]=item;p.count+=1;
+    Result::Ok(item)
+}
+pub fn paths_free(p:*Paths) {
+    if p.scratch!=0 as *u8 {
+        let mut j:u32=0;
+        while j<p.files {unlink(p.entries[p.first+j]);j+=1;}
+        rmdir(p.scratch);
+    }
+    while p.count>0 {p.count-=1;free(p.entries[p.count] as *void);}
+}
+pub fn concat(p:*Paths,a:*u8,b:*u8)->Result<*u8,i32> {
+    let out:*u8=keep(p,calloc(4096,1) as *u8)?;
+    let n:i32=snprintf(out,4096,"%s%s",a,b);
+    if n<0 || n>=4096 {return Result::Err(EFBIG);}
+    Result::Ok(out)
+}
+pub fn parent(p:*Paths,file:*u8)->Result<*u8,i32> {
+    let copy:*u8=concat(p,file,"")?;
+    let slash:*u8=strrchr(copy,47);
+    if slash==0 as *u8 {return Result::Ok(".");}
+    if slash==copy {return Result::Ok("/");}
+    slash[0]=0;
+    Result::Ok(copy)
+}
+pub fn absolute(p:*Paths,file:*u8)->Result<*u8,i32> {
+    let text:*u8=realpath(file,0 as *u8);
+    if text==0 as *u8 {return Result::Err(__errno_get());}
+    keep(p,text)
+}
+pub fn destination(p:*Paths,file:*u8)->Result<*u8,i32> {
+    if file[0]==0 {return Result::Err(EINVAL);}
+    if access(file,0)==0 {return absolute(p,file);}
+    let dir:*u8=parent(p,file)?;
+    make_directories_result(dir)?;
+    let base:*u8=absolute(p,dir)?;
+    let slash:*u8=strrchr(file,47);
+    if slash!=0 as *u8 {return concat(p,base,slash);}
+    concat(p,concat(p,base,"/")?,file)
+}
+pub fn executable(p:*Paths,name:*u8)->Result<*u8,i32> {
+    if strrchr(name,47)!=0 as *u8 {
+        if access(name,1)!=0 {return Result::Err(__errno_get());}
+        return absolute(p,name);
+    }
+    let dirs:*u8=environment_get("PATH");
+    if dirs==0 as *u8 || name[0]==0 {return Result::Err(ENOENT);}
+    let mut buf:[u8;4096]=[0;4096];
+    let tmp:*u8=&mut buf[0] as *u8;
+    let mut i:u64=0;
+    let mut start:u64=0;
+    loop {
+        if dirs[i]==0 || dirs[i]==58 {
+            let mut n:i32=0;
+            if i==start {n=snprintf(tmp,4096,"./%s",name);}
+            else if i-start<4096 {n=snprintf(tmp,4096,"%.*s/%s",(i-start) as i32,dirs+start,name);}
+            if n>0 && n<4096 && access(tmp,1)==0 {return absolute(p,tmp);}
+            if dirs[i]==0 {break;}
+            start=i+1;
+        }
+        i+=1;
+    }
+    Result::Err(ENOENT)
+}
+pub fn scratch(p:*Paths,cache:*u8,target:u32)->Result<(),i32> {
+    make_directories_result(cache)?;
+    let dir:*u8=concat(p,cache,"/.adk.XXXXXX")?;
+    if mkdtemp(dir)==0 as *u8 {return Result::Err(__errno_get());}
+    p.scratch=dir;p.first=p.count;
+    concat(p,dir,if target==1 {"/kernel.c"} else if target==2 {"/kernel.metal"} else {"/kernel.comp"})?;
+    p.files=1;concat(p,dir,"/kernel.bin")?;
+    p.files=2;concat(p,dir,"/meta.json")?;
+    p.files=3;concat(p,dir,"/version.txt")?;p.files=4;
+    Result::Ok(())
+}

@@ -75,8 +75,11 @@ def build(args, work, stage):
     run(sys.executable, "-B", "scripts/build_vulkan.py", "--android", "--cc", args.cc,
         "--output", assets / "vulkan.so")
     validate(assets / "vulkan.so")
+    pack = work / "aether-device"
+    run(args.compiler, "build", ROOT / "tools/device/pack.aeth", "--sysroot", ROOT,
+        "--backend", "llvm", "-O2", "-o", pack)
     for kernel in ("vqpu", "pauli", "sample", "parity", "born", "branch"):
-        run(sys.executable, "-B", "scripts/device.py", f"runtime/device/{kernel}.aeth",
+        run(pack, f"runtime/device/{kernel}.aeth",
             "--target", "vulkan", "--devicec", args.devicec, "--cache", args.work_dir / "adk",
             "-o", assets / f"{kernel}-vulkan.adk")
     (stage / "stdlib").mkdir()

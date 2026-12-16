@@ -20,12 +20,13 @@ Core AST → qisac   → QISA v1 ───────────────�
 ~~~sh
 sh scripts/build_device.sh "$OUT/bin"
 export PATH="$OUT/bin:$PATH"
-python3 -B scripts/device.py runtime/device/scheduler.aeth --target metal \
+aether-device runtime/device/scheduler.aeth --target metal \
     --devicec "$OUT/bin/devicec" -o "$OUT/s.adk" --emit-source "$OUT/s.metal"
 ~~~
 
 - 以 ReadF32、ReadU32、WriteF32、WriteU32 或 AtomicU32 声明设备参数。写缓冲允许本程序读回，禁止同次绑定重复句柄。每个单元对齐 4 字节。SharedU32 和 SharedF32 是局部工作组存储，普通变量为线程私有。线程间通信需统一到达的 barrier。原子操作仅保证对应 u32 单元的原子性。编译器检查地址空间、屏障、类型和静态界限，程序作者仍须保证互斥写和初始化。越界记录设备错误并使该会话失效。
-- ADK1 工件包含 48 字节头、有效负载及 SHA-256，摘要只检查破损。仅加载来自可信构建的程序。CPU 参考目标生成 C 动态库。device_open 绑定主程序，device_load_kernel 允许添加同设备管线。DeviceKey 和 DeviceKernel 绑定调用方唯一的 context、epoch、slot 与 generation。不得重复发放 context。宿主上传或读回以元素计，溢出按剩余长度检查。一个上下文同一时刻仅运行一个命令，所有调用方须串行访问。
+- ADK1 工件包含 48 字节头、有效负载及 SHA-256，摘要只检查破损。仅加载来自可信构建的程序。CPU 参考目标生成 C 动态库。device_open 绑定主程序，device_load_kernel 允许添加同设备管线。DeviceKey 和 DeviceKernel 绑定调用方唯一的 context、epoch、slot 与 generation。不得重复发放 context。宿主上传或读回以元素计，溢出按剩余长度检查。一个上下文同一时刻仅运行一个命令，单次操作遇到并发占用会返回 COMPUTE_BUSY，轮询保守返回 COMPUTE_PENDING。调用者负责串行化多步骤事务，在所有使用者退出后关闭会话。device_failure 可读取首个致命错误码和驱动状态。
+- `jxz device` 和 `aether-device` 使用同一份 [Aether 打包器](../tools/device/pack.aeth)，只将 CPU 工作组交给 C 编译器、Vulkan 着色器交给 glslc。Metal 输出是带 ADK1 头的 MSL。编译器、打包器、源文件、生成代码、目标设备、宿主和工具版本参与缓存键。缓存命中前复核内容摘要。脚本 `scripts/device.py` 仅保留旧调用兼容入口。
 - device_submit 或 device_submit_kernel 一次加入 1 至 256 轮。device_poll 不转移所有权，device_wait 成功后方可重新访问。越界或终止错误会隔离会话。收割完在途事件后，持有者仍可用 device_free 和 device_unload_kernel 释放有效句柄。重复释放、过期或跨会话句柄会被拒绝。隔离期间不能分配、读写、提交或 reset。先关闭子服务，再关闭主会话。恢复执行需要重新打开设备。
 - Metal 使用 shared 内存和命令完成，Vulkan 要求可映射且 coherent 的内存，使用 pipeline barrier 和 fence。离散显卡上，若映射的本地内存缺少主机缓存，Vulkan 可通过 ABI 尾部的可选 stage_read 在 16 KiB 至 1 MiB 的窗口内复制到有缓存的暂存区。每次只允许一个在途窗口，按驱动要求计费，等待和复制结束即释放。旧提供方、预算不足或无合适内存类型时直接读取原映射。尚不支持非一致内存。
 - queue.submitted 和 syncs 包含暂存复制。transfer_submits 和 transfer_bytes 单列其中的复制，passes 仅统计计算派发。downloaded 为交给主机的逻辑字节，不能与 transfer_bytes 相加估算总线流量。设备级别的驱动内部流量不可见。

@@ -87,6 +87,8 @@ paths = ['src_aether/core', 'jxz/src', 'stdlib', *suite_files, *frozen_mcp]
 if a.quantum_seed:
     paths.extend(['tools/quantum', 'runtime/compute', 'runtime/vulkan', 'runtime/device',
                   'examples/vqpu', 'scripts/device.py', 'scripts/build_vulkan.py', 'tests/package_quantum.py'])
+    if subprocess.check_output(['git', 'ls-tree', '--name-only', commit, '--', 'tools/device'], cwd=repo):
+        paths.append('tools/device')
     suite_files.append('tests/package_quantum.py')
 if has_launcher:
     paths.append(launcher)
@@ -141,6 +143,12 @@ def build_quantum(stage):
     devicec = work/'devicec'
     run('devicec', [seed, 'build', 'src_aether/core/devicec.aeth', '--sysroot', source,
                     '--backend', 'llvm', '-O2', '-o', devicec])
+    pack = [work/'aether-device']
+    if (source/'tools/device/pack.aeth').exists():
+        run('device-pack', [seed, 'build', 'tools/device/pack.aeth', '--sysroot', source,
+                            '--backend', 'llvm', '-O2', '-o', pack[0]])
+    else:  # Packaging an older, explicitly pinned revision.
+        pack = [sys.executable, '-B', 'scripts/device.py']
     products = []
     for name in ('qisac', 'vqrun', 'vqsample', 'vqobserve'):
         entry = stage/'source/core/qisac.aeth' if name == 'qisac' else source/f'tools/quantum/{name}.aeth'
@@ -158,7 +166,7 @@ def build_quantum(stage):
                      '--library', a.vulkan_library.resolve(strict=True), '--output', assets/'vulkan.dll'])
     products.append(inspect_pe(assets/'vulkan.dll', {'vkCmdCopyBuffer'}, library=True))
     for kernel in ('vqpu', 'pauli', 'sample', 'parity', 'born', 'branch'):
-        run(kernel+'-vulkan', [sys.executable, '-B', 'scripts/device.py', f'runtime/device/{kernel}.aeth',
+        run(kernel+'-vulkan', [*pack, f'runtime/device/{kernel}.aeth',
                               '--devicec', devicec, '--target', 'vulkan', '--cache', work/'adk',
                               '-o', assets/f'{kernel}-vulkan.adk'])
     shutil.copytree(source/'examples/vqpu', stage/'examples/vqpu')

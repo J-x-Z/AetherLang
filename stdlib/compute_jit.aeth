@@ -6,7 +6,7 @@ use compute::*;
 use compute_graph::*;
 use compute_jit_source::compute_jit_source;
 use process::{Command,Child,command_new,process_spawn,child_wait,process_status_code,environment_get};
-use sha256::{Sha256,sha256_new,sha256_update,sha256_digest};
+use sha256::{Sha256,sha256_new,sha256_update,sha256_digest,sha256_hex as hex};
 use path::path_join;
 use result::Result;
 extern "C" {
@@ -33,7 +33,7 @@ fn hash_file(path:*u8,limit:u64)->Result<[u8;32],ComputeError>{
  }
  if fclose(file)!=0{ok=false;}if !ok{return Result::Err(error(COMPUTE_CACHE));}Result::Ok(sha256_digest(state))
 }
-fn hex(bytes:[u8;32])->[u8;65]{let mut out:[u8;65]=[0;65];let alphabet:*u8="0123456789abcdef";for i in 0..32{out[i*2]=alphabet[(bytes[i]>>4) as u64];out[i*2+1]=alphabet[(bytes[i]&15) as u64];}out}
+
 fn hash_number(state:*Sha256,number:u64){let mut bytes:[u8;8]=[0;8];for i in 0..8{bytes[i]=(number>>(i as u64*8)) as u8;}sha256_update(state,&bytes[0] as *u8,8);}
 fn hash_text(state:*Sha256,text:*u8){let n:u64=if text==0 as *u8{0}else{strlen(text) as u64};hash_number(state,n);if n>0{sha256_update(state,text,n);}}
 fn run(argv:**u8)->bool{let mut command:Command=command_new(argv);let mut child:Child=match process_spawn(&mut command as *Command){Result::Ok(value)=>value,Result::Err(_)=>{return false;}};match child_wait(&mut child as *Child){Result::Ok(status)=>process_status_code(status)==0,Result::Err(_)=>false}}

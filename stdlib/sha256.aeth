@@ -64,3 +64,13 @@ pub fn sha256_digest(state:Sha256)->[u8;32] {
     for i in 0..32 {out[i]=(s.words[i/4]>>((3-i%4) as u32*8)) as u8;}
     out
 }
+// Lowercase, NUL-terminated text for file digests and cache identities.
+pub fn sha256_hex(bytes:[u8;32])->[u8;65] {
+    let mut out:[u8;65]=[0;65];
+    let alphabet:*u8="0123456789abcdef";
+    for i in 0..32 {
+        out[i*2]=alphabet[(bytes[i]>>4) as u64];
+        out[i*2+1]=alphabet[(bytes[i]&15) as u64];
+    }
+    out
+}

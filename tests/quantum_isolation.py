@@ -51,6 +51,7 @@ def main():
         "jxz/src",
         "stdlib",
         "tools/quantum",
+        "tools/device",
         "runtime/device",
         "runtime/llvm",
         "runtime/compute",
