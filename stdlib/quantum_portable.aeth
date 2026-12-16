@@ -1,0 +1,163 @@
+// Strict native lowering of the portable program object also accepted by
+// the optional SDK workers. The returned QISA image owns all its storage.
+// Source order is preserved. Controlled operations use [control,target].
+use bytes::{Bytes,bytes_equal};
+use result::Result;
+use json::*;
+use quantum::{Q_INVALID,Q_UNSUPPORTED,Q_LIMIT,quantum_angle_valid};
+use qisa::*;
+extern "C" {fn strlen(s:*u8)->usize;}
+
+pub fn qp_name(v:*JsonValue,s:*u8)->bool {
+    json_kind(v)==JSON_STRING && bytes_equal(v.text,Bytes{data:s,len:strlen(s) as u64})
+}
+pub fn qp_uint(v:*JsonValue,limit:u32)->Result<u32,i32> {
+    let x:u64=json_u64(v)?;
+    if x>(limit as u64) {return Result::Err(Q_INVALID);}
+    Result::Ok(x as u32)
+}
+fn opcode(v:*JsonValue)->u32 {
+    if qp_name(v,"h") {return 1;}
+    if qp_name(v,"x") {return 2;}
+    if qp_name(v,"y") {return 3;}
+    if qp_name(v,"z") {return 4;}
+    if qp_name(v,"rx") {return 5;}
+    if qp_name(v,"ry") {return 6;}
+    if qp_name(v,"rz") {return 7;}
+    if qp_name(v,"cx") {return 8;}
+    if qp_name(v,"cz") {return 9;}
+    if qp_name(v,"swap") {return 10;}
+    if qp_name(v,"mz") {return QA_MZ;}
+    if qp_name(v,"reset") {return QA_RESET;}
+    0
+}
+fn parameters(params:*JsonValue)->Result<(),i32> {
+    if params==0 as *JsonValue {return Result::Ok(());}
+    if json_kind(params)!=JSON_OBJECT || params.count>256 {return Result::Err(Q_INVALID);}
+    let mut item:*JsonValue=params.first;
+    while item!=0 as *JsonValue {
+        let key:Bytes=item.key;
+        if key.len<2 || key.len>4 || key.data[0]!=112 {return Result::Err(Q_INVALID);}
+        let mut i:u64=1;
+        while i<key.len {
+            if key.data[i]<48 || key.data[i]>57 {return Result::Err(Q_INVALID);}
+            i+=1;
+        }
+        if !quantum_angle_valid(json_f64(item)?) {return Result::Err(Q_INVALID);}
+        item=item.next;
+    }
+    Result::Ok(())
+}
+fn bind(v:*JsonValue,params:*JsonValue,used:*u8)->Result<f64,i32> {
+    if json_kind(v)!=JSON_STRING {return json_f64(v);}
+    if params!=0 as *JsonValue {
+        let mut item:*JsonValue=params.first;
+        let mut i:u32=0;
+        while item!=0 as *JsonValue {
+            if bytes_equal(item.key,v.text) {used[i]=1;return json_f64(item);}
+            item=item.next;i+=1;
+        }
+    }
+    Result::Err(Q_INVALID)
+}
+fn fill(im:*QImage,gates:*JsonValue,bits:u32,params:*JsonValue,unitary:bool)->Result<(),i32> {
+    let n:u32=im.header.qubits;
+    let mut used:[u8;256]=[0;256];
+    let mut q:u32=0;
+    let mut at:u32=0;
+    while q<n {
+        im.code[at]=qword(QA_ALLOC,q,0,0);
+        im.code[at+1]=qword(QA_INIT,q,0,0);
+        at+=2;q+=1;
+    }
+    let mut assigned:u32=0;
+    let mut slot:u32=0;
+    let mut g:*JsonValue=gates.first;
+    while g!=0 as *JsonValue {
+        let opcode_value:u32=opcode(json_get(g,"op"));
+        if opcode_value==0 || (unitary && opcode_value>10) {return Result::Err(Q_UNSUPPORTED);}
+        let axes:*JsonValue=json_get(g,"q");
+        let pair:bool=opcode_value>=8 && opcode_value<=10;
+        let arity:u32=if pair {2} else {1};
+        if json_kind(axes)!=JSON_ARRAY || axes.count!=arity {return Result::Err(Q_INVALID);}
+        let first:u32=qp_uint(axes.first,n-1)?;
+        let mut w:QWord=qword(opcode_value,first,0,0);
+        let mut fields:u32=2;
+        if pair {
+            w.b=first;w.a=qp_uint(axes.first.next,n-1)?;
+            if w.a==w.b {return Result::Err(Q_INVALID);}
+        }
+        if w.op>=5 && w.op<=7 {
+            let angle:f64=bind(json_get(g,"angle"),params,&mut used[0] as *u8)?;
+            if !quantum_angle_valid(angle) {return Result::Err(Q_INVALID);}
+            im.angles[slot]=angle;w.c=slot;slot+=1;fields+=1;
+        }
+        if w.op==QA_MZ {
+            if bits==0 {return Result::Err(Q_INVALID);}
+            w.b=qp_uint(json_get(g,"bit"),bits-1)?;
+            if (assigned&qmask(w.b))!=0 {return Result::Err(Q_INVALID);}
+            assigned=assigned|qmask(w.b);fields+=1;
+        }
+        let condition:*JsonValue=json_get(g,"when");
+        if condition!=0 as *JsonValue {
+            if bits==0 || w.op>10 || json_kind(condition)!=JSON_ARRAY || condition.count!=2 {
+                return Result::Err(Q_INVALID);
+            }
+            let bit:u32=qp_uint(condition.first,bits-1)?;
+            let value:u32=qp_uint(condition.first.next,1)?;
+            if (assigned&qmask(bit))==0 {return Result::Err(Q_INVALID);}
+            im.code[at]=qword(QA_BRANCH,bit,1-value,at+2);
+            at+=1;fields+=1;
+        }
+        // Every mandatory field was fetched by exact name. The JSON
+        // parser rejects duplicate keys, so the count rejects all extras.
+        if g.count!=fields {return Result::Err(Q_INVALID);}
+        im.code[at]=w;at+=1;g=g.next;
+    }
+    if assigned!=qmask(bits)-1 {return Result::Err(Q_INVALID);}
+    if params!=0 as *JsonValue {
+        let mut k:u32=0;
+        while k<params.count {if used[k]==0 {return Result::Err(Q_INVALID);}k+=1;}
+    }
+    im.code[at]=qword(QA_YIELD,0,0,0);at+=1;
+    q=0;
+    while q<n {
+        if bits==0 {im.code[at]=qword(QA_MZ,q,q,0);at+=1;}
+        im.code[at]=qword(QA_RESET,q,0,0);im.code[at+1]=qword(QA_FREE,q,0,0);
+        at+=2;q+=1;
+    }
+    if at+1!=im.header.count || slot!=im.header.constants {return Result::Err(Q_INVALID);}
+    im.code[at]=qword(QA_END,0,0,0);
+    let mut bad:u32=0;
+    let rc:i32=qisa_verify(im,&mut bad as *u32);
+    if rc!=0 {return Result::Err(rc);}
+    Result::Ok(())
+}
+pub fn qp_image(program:*JsonValue,unitary:bool)->Result<*QImage,i32> {
+    let n:u32=qp_uint(json_get(program,"qubits"),QISA_MAX_WIRES)?;
+    let gates:*JsonValue=json_get(program,"gates");
+    let params:*JsonValue=json_get(program,"parameters");
+    let classical:*JsonValue=json_get(program,"bits");
+    if n==0 || json_kind(gates)!=JSON_ARRAY || gates.count>65536 {return Result::Err(Q_INVALID);}
+    let mut fields:u32=2;
+    let mut bits:u32=0;
+    if classical!=0 as *JsonValue {bits=qp_uint(classical,16)?;fields+=1;}
+    if params!=0 as *JsonValue {parameters(params)?;fields+=1;}
+    if program.count!=fields || (unitary && bits!=0) {return Result::Err(Q_INVALID);}
+    let mut count:u32=4*n+2+gates.count;
+    if bits==0 {count+=n;}
+    let mut constants:u32=0;
+    let mut item:*JsonValue=gates.first;
+    while item!=0 as *JsonValue {
+        let op:u32=opcode(json_get(item,"op"));
+        if op>=5 && op<=7 {constants+=1;}
+        if json_get(item,"when")!=0 as *JsonValue {count+=1;}
+        item=item.next;
+    }
+    if count>QISA_MAX_WORDS {return Result::Err(Q_LIMIT);}
+    let out:*QImage=qisa_new(n,if bits==0 {n} else {bits},count,constants)?;
+    match fill(out,gates,bits,params,unitary) {
+        Result::Ok(_)=>Result::Ok(out),
+        Result::Err(e)=>{qisa_free(out);Result::Err(e)}
+    }
+}

@@ -56,7 +56,8 @@ def digest(path):
 
 def source_commit():
     changes = output('git', 'status', '--porcelain', '--', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml',
-                     'src', 'stdlib', 'runtime', 'jxz', 'tests', 'scripts', 'install.sh', 'src_aether', 'tools/mcp', 'tools/quantum', 'examples/vqpu')
+                     'src', 'stdlib', 'runtime', 'jxz', 'tests', 'scripts', 'install.sh', 'src_aether',
+                     'tools/mcp', 'tools/quantum', 'tools/device', 'examples/vqpu', 'examples/math')
     if changes:
         sys.exit('Commit release inputs before packaging:\n' + changes)
     return output('git', 'rev-parse', 'HEAD')
@@ -78,6 +79,7 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
     shutil.copy2(root/'install.sh', stage/'install.sh')
     shutil.copy2(root/'tools/mcp/aether-mcp', stage/'aether-mcp')
     for path in ('examples/math/fit.aeth', 'examples/math/phase.aeth', 'examples/math/phase.json', 'examples/math/network.aeth',
+                 'examples/math/native.json', 'tools/quantum/qplugins.aeth',
                  'examples/vqpu/grover.aeth', 'examples/vqpu/four_banks.aeth', 'examples/vqpu/two_spin.aeth', 'examples/vqpu/two_spin.json',
                  'examples/vqpu/shot_parity.ath', 'examples/vqpu/bell_service.aeth',
                  'examples/vqpu/feedback.aeth', 'examples/vqpu/noisy_clifford.aeth',
@@ -100,8 +102,8 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
             dest = stage / path
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(root/path, dest)
-    shutil.copy2(root/'scripts/qplugins.py', stage/'aether-qplugins')
-    (stage/'aether-qplugins').chmod(0o755)
+    shutil.copy2(root/'scripts/qplugins.py', stage/'aether-qplugins-sdk')
+    (stage/'aether-qplugins-sdk').chmod(0o755)
     checks, generated = {}, []
     relocated_deps = None
     for backend in ('c', 'llvm'):

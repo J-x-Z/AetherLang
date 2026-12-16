@@ -1,0 +1,147 @@
+// CPU reference operations for portable requests. Borrow verified images.
+// The caller owns a returned state, density, or count vector.
+use result::Result;
+use json::*;
+use qisa::*;
+use quantum::*;
+use quantum_transform::{QUnitary,qu_prefix,qu_apply,qu_free};
+use quantum_portable::{qp_name,qp_uint};
+use quantum_density::*;
+use vqpu::{VQ_BLOCKS,vq_random};
+use vq_sample::*;
+use vec::{Vec,vec_new,vec_reserve,vec_free};
+const MAX_WORK:u64=536870912;
+
+fn state(u:*QUnitary,image:*QImage)->Result<*QuantumState,i32> {
+    if u.n>22 || ((1 as u64)<<(u.n as u64))*((u.count as u64)+1)>MAX_WORK {return Result::Err(Q_LIMIT);}
+    let s:*QuantumState=quantum_state_new(u.n,22)?;
+    let status:i32=qu_apply(u,image.angles,image.header.constants,s);
+    if status!=0 {quantum_state_free(s);return Result::Err(status);}
+    let mut total:f64=0.0;let mut compensation:f64=0.0;
+    let mut i:u64=0;
+    while i<s.length {
+        let y:f64=q_abs2(s.amplitudes[i])-compensation;
+        let next:f64=total+y;
+        compensation=(next-total)-y;total=next;i+=1;
+    }
+    if !(total>=0.999999999 && total<=1.000000001) {quantum_state_free(s);return Result::Err(Q_NUMERIC);}
+    Result::Ok(s)
+}
+pub fn qp_state(image:*QImage)->Result<*QuantumState,i32> {
+    let mut at:u32=0;
+    let u:*QUnitary=qu_prefix(image,&mut at as *u32)?;
+    let result:Result<*QuantumState,i32>=state(u,image);
+    qu_free(u);result
+}
+fn channels(a:*QDensity,items:*JsonValue)->Result<(),i32> {
+    if items==0 as *JsonValue {return Result::Ok(());}
+    if json_kind(items)!=JSON_ARRAY || items.count>128 {return Result::Err(Q_INVALID);}
+    let mut c:*JsonValue=items.first;
+    while c!=0 as *JsonValue {
+        let name:*JsonValue=json_get(c,"name");
+        if json_kind(c)!=JSON_OBJECT || c.count!=3 {return Result::Err(Q_INVALID);}
+        let q:u32=qp_uint(json_get(c,"q"),a.n-1)?;
+        let p:f64=json_f64(json_get(c,"probability"))?;
+        let rc:i32=if qp_name(name,"amplitude_damping") {qd_amplitude_damping(a,q,p)}
+            else if qp_name(name,"phase_damping") {qd_phase_damping(a,q,p)}
+            else {Q_UNSUPPORTED};
+        if rc!=0 {return Result::Err(rc);}
+        c=c.next;
+    }
+    Result::Ok(())
+}
+pub fn qp_density(image:*QImage,noise:*JsonValue)->Result<*QDensity,i32> {
+    if image==0 as *QImage || image.header==0 as *QHeader || image.header.qubits>8 {return Result::Err(Q_LIMIT);}
+    let p:*QuantumPool=quantum_pool_new(2097152,8,1)?;
+    let s:*QuantumState=match qp_state(image) {
+        Result::Ok(v)=>v,Result::Err(e)=>{quantum_pool_close(p);return Result::Err(e);}
+    };
+    let made:Result<*QDensity,i32>=qd_from_dense(p,s);
+    quantum_state_free(s);
+    // Storage retains a reference until qd_free, even after closing to
+    // new allocations. Applying a channel only uses the precharged work bank.
+    quantum_pool_close(p);
+    let a:*QDensity=made?;
+    match channels(a,noise) {
+        Result::Ok(_)=>{},Result::Err(e)=>{qd_free(a);return Result::Err(e);}
+    }
+    if !qd_valid(a) {qd_free(a);return Result::Err(Q_NUMERIC);}
+    Result::Ok(a)
+}
+fn zeroes(n:u64)->Result<Vec<u64>,i32> {
+    let mut counts:Vec<u64>=vec_new();
+    if !vec_reserve(&mut counts as *Vec<u64>,n) {return Result::Err(Q_ALLOC);}
+    while counts.len<n {counts.data[counts.len]=0;counts.len+=1;}
+    Result::Ok(counts)
+}
+// Only the canonical terminal readout of ALL wires may reuse one prefix.
+// Conditional measurement, reset and feedback use the ordinary vQPU path.
+fn terminal(image:*QImage)->bool {
+    let n:u32=image.header.qubits;
+    if image.header.bits!=n || image.header.count<3*n+2 {return false;}
+    let end:u32=image.header.count-3*n-2;
+    if image.code[end].op!=QA_YIELD {return false;}
+    let mut i:u32=0;
+    while i<end {
+        let op:u32=image.code[i].op;
+        if op!=QA_INIT && op!=QA_ALLOC && (op<1 || op>10) {return false;}
+        i+=1;
+    }
+    let mut q:u32=0;
+    while q<n {
+        let at:u32=end+1+3*q;
+        let m:QWord=image.code[at];
+        if m.op!=QA_MZ || m.a!=q || m.b!=q || image.code[at+1].op!=QA_RESET || image.code[at+1].a!=q ||
+           image.code[at+2].op!=QA_FREE || image.code[at+2].a!=q {return false;}
+        q+=1;
+    }
+    image.code[image.header.count-1].op==QA_END
+}
+fn born(image:*QImage,shots:u32,seed:u32)->Result<Vec<u64>,i32> {
+    let s:*QuantumState=qp_state(image)?;
+    let bins:Vec<u64>=match zeroes(s.length) {
+        Result::Ok(v)=>v,Result::Err(e)=>{quantum_state_free(s);return Result::Err(e);}
+    };
+    // Reuse the disposable state as the cumulative distribution.
+    let mut total:f64=0.0;
+    let mut i:u64=0;
+    while i<s.length {
+        total+=q_abs2(s.amplitudes[i]);
+        s.amplitudes[i].re=total;i+=1;
+    }
+    let mut shot:u32=0;
+    while shot<shots {
+        let word:u32=vq_random(seed,shot);
+        let target:f64=((word as f64)+0.5)*(total/4294967296.0);
+        let mut lo:u64=0;let mut hi:u64=s.length;
+        while lo<hi {
+            let mid:u64=(lo+hi)/2;
+            if s.amplitudes[mid].re<=target {lo=mid+1;} else {hi=mid;}
+        }
+        bins.data[lo]+=1;shot+=1;
+    }
+    quantum_state_free(s);Result::Ok(bins)
+}
+pub fn qp_counts(image:*QImage,shots:u32,seed:u32,method:*u32)->Result<Vec<u64>,i32> {
+    let mut pc:u32=0;
+    if method==0 as *u32 || shots==0 || shots>1048576 || qisa_verify(image,&mut pc as *u32)!=0 {
+        return Result::Err(Q_INVALID);
+    }
+    let n:u32=image.header.qubits;
+    let bits:u32=image.header.bits;
+    if n==0 || n>22 || bits==0 {return Result::Err(Q_LIMIT);}
+    if terminal(image) {*method=1;return born(image,shots,seed);}
+    if bits>16 || ((1 as u64)<<(n as u64))*(image.header.count as u64)*(shots as u64)>MAX_WORK {
+        return Result::Err(Q_LIMIT);
+    }
+    *method=2;
+    let plan:VQExperiment=VQExperiment{image:image,shots:shots,seed:seed,mask:qmask(bits)-1,
+        inputs:0 as *VQInput,count:0,fuel:image.header.count};
+    let h:*VQHistogram=vq_sample(&plan as *VQExperiment,VQ_BLOCKS,134217728)?;
+    let bins:Vec<u64>=match zeroes(h.length as u64) {
+        Result::Ok(v)=>v,Result::Err(e)=>{vq_histogram_free(h);return Result::Err(e);}
+    };
+    let mut i:u32=0;
+    while i<h.length {bins.data[i]=h.counts[i] as u64;i+=1;}
+    vq_histogram_free(h);Result::Ok(bins)
+}

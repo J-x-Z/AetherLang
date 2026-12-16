@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 HERE = Path(__file__).resolve()
-Q = (HERE.parent if HERE.name == "aether-qplugins" else HERE.parents[1]) / "runtime" / "quantum"
+Q = (HERE.parent if HERE.name in ("aether-qplugins", "aether-qplugins-sdk") else HERE.parents[1]) / "runtime" / "quantum"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Q))
 from client import NAMES, installed, manifest

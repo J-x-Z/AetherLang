@@ -1,0 +1,140 @@
+// Native request driver. Only an explicit --env command for a foreign
+// provider hands control to the optional SDK client in this installation.
+use result::Result;
+use vec::{Vec,vec_free};
+use bytes::Bytes;
+use json::*;
+use binary_io::read_path_bytes;
+use artifact_io::{artifact_publish,artifact_digest};
+use qisa::{QImage,qisa_free};
+use quantum::{QuantumState,quantum_state_free,Q_INVALID,Q_UNSUPPORTED};
+use quantum_density::{QDensity,qd_free};
+use quantum_portable::{qp_name,qp_image,qp_uint};
+use quantum_native::{qp_state,qp_density,qp_counts};
+use process::process_run;
+extern "C" {
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn puts(s:*u8)->i32;
+    fn printf(s:*u8,...)->i32;
+    fn realpath(path:*u8,resolved:*u8)->*u8;
+    fn free(p:*void);
+    fn aether_tool_sibling(name:*u8)->*u8;
+}
+struct Report {kind:*u8,dtype:*u8,method:*u8,stage:*u8,shape:u64,bytes:u64,shots:u32,seed:u32,hash:[u8;65]}
+fn publish(out:*u8,p:*u8,len:u64,r:*Report)->Result<(),i32> {
+    r.stage="publish";
+    let data:Bytes=Bytes{data:p,len:len};
+    r.hash=artifact_digest(data);
+    if r.hash[0]==0 {return Result::Err(Q_INVALID);}
+    artifact_publish(out,data)?;
+    r.bytes=len;
+    Result::Ok(())
+}
+fn execute(req:*JsonValue,im:*QImage,output:*u8,r:*Report)->Result<(),i32> {
+    let ext:*JsonValue=json_get(req,"extension");
+    r.stage="execution";
+    if qp_name(ext,"aether.image.v1") {
+        r.kind="qisa";r.dtype="u1";r.method="verified";r.shape=im.size as u64;
+        return publish(output,im.header as *u8,r.shape,r);
+    }
+    if qp_name(ext,"aether.state.v1") {
+        let s:*QuantumState=qp_state(im)?;
+        r.kind="pure";r.dtype="<c16";r.method="statevector";r.shape=s.length;
+        let status:Result<(),i32>=publish(output,s.amplitudes as *u8,r.shape*16,r);
+        quantum_state_free(s);return status;
+    }
+    if qp_name(ext,"aether.density.v1") {
+        let d:*QDensity=qp_density(im,json_get(req,"channels"))?;
+        r.kind="density";r.dtype="<c16";r.method="kraus";r.shape=d.width as u64;
+        let status:Result<(),i32>=publish(output,d.items as *u8,r.shape*r.shape*16,r);
+        qd_free(d);return status;
+    }
+    let mut code:u32=0;
+    let mut bins:Vec<u64>=qp_counts(im,r.shots,r.seed,&mut code as *u32)?;
+    r.kind="counts";r.dtype="<u8";r.shape=bins.len;
+    r.method=if code==1 {"terminal_cdf32"} else {"vqpu_blocks"};
+    let status:Result<(),i32>=publish(output,bins.data as *u8,bins.len*8,r);
+    vec_free(&mut bins as *Vec<u64>);status
+}
+fn request(req:*JsonValue,output:*u8,r:*Report)->Result<(),i32> {
+    r.stage="request";
+    let ext:*JsonValue=json_get(req,"extension");
+    let density:bool=qp_name(ext,"aether.density.v1");
+    let state_request:bool=qp_name(ext,"aether.state.v1");
+    let mut fields:u32=2;
+    if qp_name(ext,"aether.measure.v1") {
+        r.shots=qp_uint(json_get(req,"shots"),1048576)?;
+        if r.shots==0 {return Result::Err(Q_INVALID);}
+        fields+=1;
+        let seed:*JsonValue=json_get(req,"seed");
+        if seed!=0 as *JsonValue {r.seed=qp_uint(seed,2147483647)?;fields+=1;}
+    } else if density {
+        if json_get(req,"channels")!=0 as *JsonValue {fields+=1;}
+    } else if !state_request && !qp_name(ext,"aether.image.v1") {return Result::Err(Q_UNSUPPORTED);}
+    if req.count!=fields {return Result::Err(Q_INVALID);}
+    r.stage="lowering";
+    let im:*QImage=qp_image(json_get(req,"program"),density || state_request)?;
+    let status:Result<(),i32>=execute(req,im,output,r);
+    qisa_free(im);status
+}
+fn run(input:*u8,output:*u8,r:*Report)->Result<(),i32> {
+    let word:u32=1;
+    if *((&word as *u32) as *u8)!=1 {return Result::Err(Q_UNSUPPORTED);}
+    let src:*u8=realpath(input,0 as *u8);
+    if src==0 as *u8 {return Result::Err(__errno_get());}
+    let dest:*u8=realpath(output,0 as *u8);
+    let alias:bool=dest!=0 as *u8 && strcmp(src,dest)==0;
+    free(src as *void);free(dest as *void);
+    if alias || output[0]==0 {return Result::Err(Q_INVALID);}
+    let mut data:Vec<u8>=read_path_bytes(input,1048576)?;
+    r.stage="json";
+    let parsed:Result<*JsonDoc,i32>=json_parse(data.data,data.len);
+    vec_free(&mut data as *Vec<u8>);
+    let doc:*JsonDoc=parsed?;
+    let status:Result<(),i32>=request(doc.root,output,r);
+    json_free(doc);status
+}
+fn foreign(v:**u8)->i32 {
+    let exe:*u8=aether_tool_sibling("aether-qplugins-sdk");
+    if exe==0 as *u8 {return 127;}
+    let saved:*u8=v[0];
+    v[0]=exe;let rc:i32=process_run(v,0 as *u8);
+    v[0]=saved;free(exe as *void);
+    if rc==127 {puts("Optional SDK client unavailable. Native requests do not need an SDK environment.");}
+    rc
+}
+fn help() {
+    puts("aether-qplugins query [native] | run native REQUEST.json --binary OUTPUT");
+    puts("External SDKs only: aether-qplugins --env DIR prepare|query|run ...");
+}
+fn main(n:i32,v:**u8)->i32 {
+    if n==2 && strcmp(v[1],"--help")==0 {help();return 0;}
+    let mut i:i32=1;
+    if n>=3 && strcmp(v[1],"--env")==0 {
+        if n<5 || strcmp(v[4],"native")!=0 {return foreign(v);}
+        i=3;
+    }
+    if (n==i+1 || (n==i+2 && strcmp(v[i+1],"native")==0)) && strcmp(v[i],"query")==0 {
+        puts("{\"name\":\"native\",\"found\":true,\"loaded\":true,\"engine\":\"AetherLang\",\"device\":\"cpu\",\"precision\":\"fp64\",\"python\":false,\"state_qubits\":22,\"density_qubits\":8,\"image_wires\":31,\"feedback_bits\":16,\"max_shots\":1048576,\"extensions\":[\"aether.state.v1\",\"aether.measure.v1\",\"aether.density.v1\",\"aether.image.v1\"]}");
+        return 0;
+    }
+    if n!=i+5 || strcmp(v[i],"run")!=0 || strcmp(v[i+1],"native")!=0 || strcmp(v[i+3],"--binary")!=0 {
+        help();return 2;
+    }
+    let mut r:Report=Report{kind:"",dtype:"",method:"",stage:"input",shape:0,bytes:0,
+        seed:1,shots:0,hash:[0;65]};
+    match run(v[i+2],v[i+4],&mut r as *Report) {
+        Result::Err(e)=>{
+            printf("{\"worker\":\"native\",\"error\":%d,\"stage\":\"%s\"}\n",e,r.stage);
+            return 1;
+        },
+        Result::Ok(_)=>{}
+    }
+    printf("{\"worker\":{\"name\":\"native\",\"device\":\"cpu\",\"precision\":\"fp64\",\"python\":false},");
+    printf("\"result\":{\"method\":\"%s\",\"kind\":\"%s\",\"dtype\":\"%s\",\"shape\":[%llu",r.method,r.kind,r.dtype,r.shape);
+    if strcmp(r.kind,"density")==0 {printf(",%llu",r.shape);}
+    printf("]");
+    if r.shots!=0 {printf(",\"shots\":%u,\"seed\":%u",r.shots,r.seed);}
+    printf("},\"bytes\":%llu,\"sha256\":\"%s\"}\n",r.bytes,&r.hash[0] as *u8);
+    0
+}

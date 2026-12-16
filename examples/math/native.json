@@ -1,0 +1,18 @@
+{
+  "extension": "aether.measure.v1",
+  "program": {
+    "qubits": 2,
+    "bits": 2,
+    "parameters": {"p0": 1.5707963267948966},
+    "gates": [
+      {"op": "ry", "q": [0], "angle": "p0"},
+      {"op": "cx", "q": [0, 1]},
+      {"op": "mz", "q": [0], "bit": 0},
+      {"op": "x", "q": [1], "when": [0, 1]},
+      {"op": "mz", "q": [1], "bit": 1},
+      {"op": "reset", "q": [0]}
+    ]
+  },
+  "shots": 4096,
+  "seed": 731
+}

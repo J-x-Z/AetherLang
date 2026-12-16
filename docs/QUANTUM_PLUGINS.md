@@ -2,7 +2,35 @@
 
 默认构建、QISA 执行器和设备调度不启动 Python，也不搜索系统 SDK。调用者显式传入可信的本地 broker 和插件的绝对路径，进程隔离用于分开不兼容的依赖和回收资源。可信插件仍继承调用者的系统权限。
 
-## 本机复验
+## 本地原生请求
+
+在 macOS 或 Linux 源码目录运行以下命令。只需已有的 Aether 编译器、C 工具链和 sh。请求和输出均可放在含空格的目录中。
+
+~~~sh
+export AETHC=aethc-native
+sh scripts/build_qhost.sh "$OUT/bin"
+sh scripts/build_qisa.sh "$OUT/bin"
+"$OUT/bin/aether-qplugins" query native
+"$OUT/bin/aether-qplugins" run native examples/math/native.json --binary "$OUT/counts.u64"
+od -An -t u8 "$OUT/counts.u64"
+~~~
+
+`native` 在进程内验证 JSON、生成 QISA、执行并原子写出小端数据。stdout 给出格式、形状、实际算法、字节数与 SHA-256。失败返回非零并保留已有文件。请求最多 1 MiB，拒绝未知字段、重复键、未用参数、未定义的反馈位和重复的测量目标。此通道只在小端主机发布二进制。
+
+| extension | 附加字段 | 结果和边界 |
+|---|---|---|
+| `aether.image.v1` | 无 | 经过校验的 AQI1，至多 31 根线，可交给 `jxz qisa` |
+| `aether.state.v1` | 无 | 仅酉门，至多 22q，按幅度索引排列的实部和虚部 f64 对 |
+| `aether.density.v1` | 可选 `channels` | 酉门之后按序应用至多 128 个振幅或相位阻尼通道，至多 8q，行主序复数矩阵 |
+| `aether.measure.v1` | `shots` 1 到 1048576，`seed` 可选，默认 1 | 按位串整数值排列的 u64 计数。反馈至多 16 个经典位，计算工作量另有限制 |
+
+`program` 包含 `qubits`、有序 `gates` 和可选的 `parameters`、`bits`。见[反馈示例](../examples/math/native.json)。位 0 为最低位。门为 h、x、y、z、rx、ry、rz、cx、cz、swap、mz、reset。双线顺序为控制位、目标位。旋转的 `angle` 为弧度或指向 `parameters` 的参数名 p0 至 p999。每个声明的经典位由 mz 写一次。普通酉门可带 `"when":[位号,值]`。未指定结果位时，结束时按线号读出全部量子位。阻尼条目含 `name`（amplitude_damping 或 phase_damping）、`q` 和 `probability`。
+
+只含末端全量读出的线路走 `terminal_cdf32`。复用一份 FP64 前缀并用 `vq_random(seed,shot)` 的 32 位中点分位抽样。含显式测量或复位时使用 `vqpu_blocks`，每条轨迹采用 `seed+shot` 和按测量顺序推进的 vQPU 随机流。相同输入、算法与种子可复验。不同算法或外部 SDK 的逐次随机结果没有对应保证。CPU 参考限制约 2²⁹ 次振幅更新，动态线路按最坏情况预估。预算不足明确返回错误，另可将 image 交给单独选择的执行器。
+
+## 可选第三方 SDK 复验
+
+发行包中的 `aether-qplugins --env DIR ...` 为已有外部工作流保留。只有显式请求外部引擎时才转给同目录的 `aether-qplugins-sdk`。单独构建的原生工具无需携带此脚本。以下为外部引擎自己的环境配置。
 
 在仓库根目录设置 OUT 为独立输出目录，SEED 为 Aether 编译器绝对路径。名称可选 aer、cirq、stim、qdk、pennylane。prepare 默认使用 uv 与 Python 3.13，创建独立环境，已有环境使用 --existing。版本清单见 [locks](../runtime/quantum/locks)，只锁发行包版本，平台与 Python ABI 仍需匹配。找不到对应轮子时可能需要本地构建工具。测试本身不会安装 SDK。
 

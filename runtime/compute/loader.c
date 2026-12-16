@@ -44,8 +44,7 @@ static char *tool_path(void) {
 #endif
 }
 
-char *aether_device_asset(const char *name) {
-    static const char dir[] = "runtime/device/";
+static char *tool_relative(const char *dir, const char *name) {
     if (!name || !*name || strpbrk(name, "/\\:") || name[0] == '.') return NULL;
     char *path = tool_path();
     if (!path) return NULL;
@@ -55,15 +54,24 @@ char *aether_device_asset(const char *name) {
            && path[n-1] != '\\'
 #endif
     ) --n;
-    if (!n || n > SIZE_MAX - sizeof(dir) || bytes > SIZE_MAX - n - sizeof(dir)) {
+    const size_t prefix = strlen(dir);
+    if (!n || n > SIZE_MAX - prefix - 1 || bytes > SIZE_MAX - n - prefix - 1) {
         free(path);
         return NULL;
     }
-    char *out = realloc(path, n + sizeof(dir) + bytes);
+    char *out = realloc(path, n + prefix + bytes + 1);
     if (!out) { free(path); return NULL; }
-    memcpy(out + n, dir, sizeof(dir) - 1);
-    memcpy(out + n + sizeof(dir) - 1, name, bytes + 1);
+    memcpy(out + n, dir, prefix);
+    memcpy(out + n + prefix, name, bytes + 1);
     return out;
+}
+
+char *aether_device_asset(const char *name) {
+    return tool_relative("runtime/device/", name);
+}
+
+char *aether_tool_sibling(const char *name) {
+    return tool_relative("", name);
 }
 
 char *aether_device_provider_asset(int32_t backend) {
