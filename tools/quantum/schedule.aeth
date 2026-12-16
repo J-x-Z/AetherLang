@@ -68,6 +68,7 @@ fn options(o:*RunOptions,n:i32,v:**u8)->Result<(),i32> {
             else if value<=100 && same(key,"--cpu-load") {o.load[0]=value;}
             else if value<=100 && same(key,"--metal-load") {o.load[1]=value;}
             else if value<=100 && same(key,"--vulkan-load") {o.load[2]=value;}
+            else if value<=100 && same(key,"--cuda-load") {o.load[3]=value;}
             else {return Result::Err(Q_INVALID);}
         }
     }
@@ -196,10 +197,10 @@ fn perform(s:*RunSession,n:i32,v:**u8)->Result<(),i32> {
 }
 fn main(n:i32,v:**u8)->i32 {
     if n<2 || same(v[1],"--help") {
-        puts("jxz qisa schedule run auto|cpu|metal|vulkan FILE.aqi fp32 OUTPUT [OPTIONS]");
-        puts("jxz qisa schedule bench auto|cpu|metal|vulkan FILE.aqi fp32 [--repeat N] [--scope cold|warm]");
+        puts("jxz qisa schedule run auto|cpu|metal|vulkan|cuda FILE.aqi fp32 OUTPUT [OPTIONS]");
+        puts("jxz qisa schedule bench auto|cpu|metal|vulkan|cuda FILE.aqi fp32 [--repeat N] [--scope cold|warm]");
         puts("--cache TABLE --work fresh|resident --prefer latency|throughput --previous NAME");
-        puts("--batch N --shots N --axis Q --seed N --budget-mib N --cpu-load PCT --metal-load PCT --vulkan-load PCT");
+        puts("--batch N --shots N --axis Q --seed N --budget-mib N --cpu-load PCT --metal-load PCT --vulkan-load PCT --cuda-load PCT");
         puts("The verified unitary prefix stops at the first suspension. Default output is a state, --shots selects single-bit counts.");
         if n<2 {return 2;}return 0;
     }

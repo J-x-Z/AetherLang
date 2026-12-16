@@ -100,7 +100,7 @@ fn inspect(e:*Engine,id:u32,path:*u8,asset:*u8,budget:u64)->Result<(),i32> {
     if path==0 as *u8 || asset==0 as *u8 {return Result::Err(COMPUTE_DEVICE);}
     e.image=read_path_bytes(asset,1048576)?;
     e.digest=artifact_hash_file(path,67108864)?;
-    e.queue=match compute_queue_with_provider(id as i32,budget,path) {
+    e.queue=match compute_program_queue(id as i32,budget,path) {
         Result::Ok(q)=>q,Result::Err(err)=>{return Result::Err(err.code);}
     };
     let caps:ComputeDeviceCaps=compute_device_caps(e.queue);
@@ -117,7 +117,6 @@ fn capacity(s:*RunSession,id:u32)->Capacity {
     if id!=1 {c.required+=p.device_bytes;}
     if s.opts.fixed!=0 && s.opts.fixed!=id {c.state=PLACE_PIN;return c;}
     if c.required>c.limit || (s.spare!=0 && c.required>s.spare/2) {c.state=PLACE_MEMORY;return c;}
-    if id==4 {c.state=PLACE_ABSENT;return c;}
     if id==1 && s.runtime[0]!=0 {c.signature=signature(s,e,id);}
     return c;
 }
@@ -129,7 +128,8 @@ fn probe(s:*RunSession,requested:Capacity)->Capacity {
     if id!=1 {
         let start:u64=now();
         let path:*u8=aether_device_provider_asset(id as i32);
-        let asset:*u8=aether_device_asset(if id==2 {"statevector-metal.adk"} else {"statevector-vulkan.adk"});
+        let asset:*u8=aether_device_asset(if id==2 {"statevector-metal.adk"}
+            else if id==4 {"statevector-cuda.adk"} else {"statevector-vulkan.adk"});
         let opened:Result<(),i32>=inspect(e,id,path,asset,s.opts.budget-p.host_bytes);
         free(path as *void);free(asset as *void);
         e.init=now()-start;

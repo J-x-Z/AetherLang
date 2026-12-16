@@ -82,7 +82,7 @@ pub fn device_open(context:u64,backend:i32,path:*u8,budget:u64,data:*u8,length:u
     if context==0 {return Result::Err(COMPUTE_ARGUMENT);}
     let valid:i32=device_validate(data,length,backend);
     if valid!=0 {return Result::Err(valid);}
-    let queue:*ComputeQueue=match compute_queue_with_provider(backend,budget,path) {
+    let queue:*ComputeQueue=match compute_program_queue(backend,budget,path) {
         Result::Ok(q)=>q,Result::Err(e)=>{return Result::Err(e.code);},
     };
     dev_attach(context,queue,data)

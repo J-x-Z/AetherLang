@@ -1,5 +1,5 @@
 // ADK1 is a little-endian wire format. No loader or GPU dependency.
-use compute_types::{COMPUTE_METAL,COMPUTE_VULKAN};
+use compute_types::{COMPUTE_METAL,COMPUTE_VULKAN,COMPUTE_CUDA};
 use sha256::{Sha256,sha256_new,sha256_update,sha256_digest};
 use vec::{Vec,vec_new,vec_reserve,vec_free};
 use bytes::{Bytes,bytes_append};
@@ -20,7 +20,7 @@ pub fn device_check_header(h:*DeviceHeader)->i32 {
     if h==0 as *DeviceHeader {return DEV_IMAGE;}
     if h.magic!=0x314b4441 || h.version!=1 || h.reserved!=0 || h.count<1 || h.count>7 ||
        h.lanes!=64 || h.shared_count>8 {return DEV_IMAGE;}
-    if h.backend<1 || h.backend>3 {return DEV_PLACEMENT;}
+    if h.backend<1 || h.backend>4 {return DEV_PLACEMENT;}
     let mut layout:u32=h.layout;
     let mut i:u32=0;
     while i<h.count {
@@ -44,7 +44,8 @@ pub fn device_validate(data:*u8,length:u64,backend:i32)->i32 {
        size_of(DeviceHeader)!=48 {return DEV_IMAGE;}
     let h:*DeviceHeader=data as *DeviceHeader;
     if (h.bytes as u64)+80!=length {return DEV_IMAGE;}
-    if (backend!=COMPUTE_METAL && backend!=COMPUTE_VULKAN) || h.backend!=backend as u32 {return DEV_PLACEMENT;}
+    if (backend!=COMPUTE_METAL && backend!=COMPUTE_VULKAN && backend!=COMPUTE_CUDA) ||
+       h.backend!=backend as u32 {return DEV_PLACEMENT;}
     let checked:i32=device_check_header(h);
     if checked!=0 {return checked;}
     let mut hash:Sha256=sha256_new();

@@ -1,4 +1,4 @@
-// The three targets consume the very same checked lexical bindings. Emit
+// All targets consume the same checked lexical bindings. Emit
 // helpers per address space so an index expression is evaluated only once.
 use model::*;
 use runtime::*;
@@ -9,6 +9,7 @@ use async_text::{at_new,at_text,at_number};
 pub const DC_CPU:i32=1;
 pub const DC_METAL:i32=2;
 pub const DC_VULKAN:i32=3;
+pub const DC_CUDA:i32=4;
 struct De { ir:*DcIR, text:*AsyncText, target:i32 }
 
 fn put(d:*De,s:*u8) {at_text(d.text,s);}
@@ -25,6 +26,7 @@ fn typed(d:*De,ty:*BootType) {
 fn workgroup(d:*De) {
     if d.target==DC_METAL {put(d,"threadgroup ");}
     else if d.target==DC_VULKAN {put(d,"shared ");}
+    else if d.target==DC_CUDA {put(d,"__attribute__((shared)) ");}
     else {put(d,"static ");}
 }
 fn space_type(d:*De,s:i32) {
@@ -37,6 +39,7 @@ fn space_type(d:*De,s:i32) {
 fn sync_group(d:*De) {
     if d.target==DC_VULKAN {put(d,"memoryBarrierBuffer(); barrier();\n");}
     else if d.target==DC_METAL {put(d,"threadgroup_barrier(mem_flags::mem_threadgroup | mem_flags::mem_device);\n");}
+    else if d.target==DC_CUDA {put(d,"__syncthreads();\n");}
     else {put(d,"ad_sync();\n");}
 }
 fn access_name(d:*De,op:i32,slot:i32) {
@@ -54,6 +57,7 @@ fn access_helper(d:*De,n:*BootNode,op:i32) {
     let f:DcFact=d.ir.facts[n.id];
     let ty:i32=dc_element(f.space);
     let gl:bool=d.target==DC_VULKAN;
+    if d.target==DC_CUDA {put(d,"__attribute__((device)) ");}
     if !gl {put(d,"static inline ");}
     if op==1 {put(d,"void");} else {scalar(d,ty);}
     put(d," ");access_name(d,op,f.slot);put(d,"(");
@@ -134,6 +138,8 @@ fn call(d:*De,n:*BootNode) {
     }
     if d.target==DC_CPU && dc_eq(name,"sqrt") {put(d,"sqrtf");}
     else if d.target==DC_CPU && dc_eq(name,"abs") {put(d,"fabsf");}
+    else if d.target==DC_CUDA && dc_eq(name,"sqrt") {put(d,"__builtin_sqrtf");}
+    else if d.target==DC_CUDA && dc_eq(name,"abs") {put(d,"__builtin_fabsf");}
     else {put(d,name);}
     put(d,"(");expr(d,n.params);
     if n.params.next!=0 as *BootNode {put(d,",");expr(d,n.params.next);}
@@ -184,7 +190,10 @@ fn statement(d:*De,n:*BootNode) {
     if n.kind==BN_LET && d.ir.facts[n.id].space>=DC_LOCAL_F {return;}
     put(d,"// line ");num(d,n.token.line);put(d,"\n");
     if n.kind==BN_IF {
-        put(d,"if (");expr(d,n.left);put(d,") ");block(d,n.body);
+        // Binary expressions already carry parentheses in this emitter.
+        if d.target==DC_CUDA && n.left.kind==BN_BINARY {put(d,"if ");expr(d,n.left);put(d," ");}
+        else {put(d,"if (");expr(d,n.left);put(d,") ");}
+        block(d,n.body);
         if n.third!=0 as *BootNode {
             put(d,"else ");
             if n.third.kind==BN_IF {statement(d,n.third);} else {block(d,n.third);}
@@ -230,6 +239,8 @@ fn header(d:*De) {
     let mut n:*BootNode=d.ir.entry.params;
     if d.target==DC_METAL {
         put(d,"#include <metal_stdlib>\nusing namespace metal;\nstruct AdMeta { atomic_uint fault; uint n[7]; };\n");
+    } else if d.target==DC_CUDA {
+        put(d,"#include \"device_cuda.h\"\n");
     } else if d.target==DC_VULKAN {
         put(d,"#version 450\nlayout(local_size_x=64,local_size_y=1,local_size_z=1) in;\n");
         while n!=0 as *BootNode {
@@ -274,6 +285,15 @@ fn entry(d:*De) {
     let mut n:*BootNode=d.ir.entry.params;
     if d.target==DC_VULKAN {
         put(d,"void main(){\nuint ad_lane=gl_LocalInvocationIndex,ad_group=gl_WorkGroupID.x,ad_global=gl_GlobalInvocationID.x;\n");
+    } else if d.target==DC_CUDA {
+        put(d,"extern \"C\" __attribute__((global)) void aether_main(\n");
+        while n!=0 as *BootNode {
+            let f:DcFact=d.ir.facts[n.id];
+            space_type(d,f.space);ident(d," *b",f.slot);put(d,",\n");
+            n=n.next;
+        }
+        put(d,"AdMeta *ad_m) {\nuint ad_lane=__nvvm_read_ptx_sreg_tid_x(),ad_group=__nvvm_read_ptx_sreg_ctaid_x(),ad_global=ad_group*64u+ad_lane;\n");
+        local_storage(d);
     } else if d.target==DC_METAL {
         put(d,"kernel void aether_main(\n");
         while n!=0 as *BootNode {

@@ -76,6 +76,9 @@ char *aether_tool_sibling(const char *name) {
 
 char *aether_device_provider_asset(int32_t backend) {
     if (backend == AETHER_GPU_METAL) return aether_device_asset("metal.dylib");
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (backend == AETHER_GPU_CUDA) return aether_device_asset("cuda.so");
+#endif
     if (backend != AETHER_GPU_VULKAN) return NULL;
 #ifdef _WIN32
     return aether_device_asset("vulkan.dll");
@@ -154,7 +157,8 @@ void *aether_gpu_open(int32_t backend, const char *path, int32_t *code, int64_t 
     if (!api || api->version != AETHER_GPU_ABI_V1 || api->struct_bytes < sizeof(*api)
         || api->backend != backend || !api->open || !api->close || !api->caps
         || !api->buffer_new || !api->buffer_contents || !api->buffer_free
-        || !api->submit_gemm || !api->event_status || !api->event_wait || !api->event_free) {
+        || (!api->submit_gemm && backend != AETHER_GPU_CUDA)
+        || !api->event_status || !api->event_wait || !api->event_free) {
         library_close(library);
         return NULL;
     }
@@ -221,6 +225,7 @@ void *aether_gpu_submit_gemm(void *ctx, void *a, void *b, void *c, const AetherG
     *charge = 0;
     *native = 0;
     if (!p || !a || !b || !c || !params) { *code = AETHER_GPU_ARGUMENT; return NULL; }
+    if (!p->api->submit_gemm) { *code = AETHER_GPU_DEVICE; return NULL; }
     return p->api->submit_gemm(p->device, a, b, c, params, remaining, charge, code, native);
 }
 

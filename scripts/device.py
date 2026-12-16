@@ -20,4 +20,5 @@ with tempfile.TemporaryDirectory(prefix="adk-") as tmp:
     subprocess.run([os.environ.get("AETHC", "aethc"), "build", root/"tools/device/pack.aeth",
                     "--sysroot", root, "--backend", "llvm", "-O2", "-o", pack], check=True)
     shutil.copyfile(root/"runtime/compute/device_cpu.h", pack.parent/"device_cpu.h")
+    shutil.copyfile(root/"runtime/compute/device_cuda.h", pack.parent/"device_cuda.h")
     sys.exit(subprocess.call([pack, *sys.argv[1:]]))

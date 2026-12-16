@@ -88,7 +88,8 @@ pub fn scratch(p:*Paths,cache:*u8,target:u32)->Result<(),i32> {
     let dir:*u8=concat(p,cache,"/.adk.XXXXXX")?;
     if mkdtemp(dir)==0 as *u8 {return Result::Err(__errno_get());}
     p.scratch=dir;p.first=p.count;
-    concat(p,dir,if target==1 {"/kernel.c"} else if target==2 {"/kernel.metal"} else {"/kernel.comp"})?;
+    concat(p,dir,if target==1 {"/kernel.c"} else if target==2 {"/kernel.metal"}
+                 else if target==4 {"/kernel.cu"} else {"/kernel.comp"})?;
     p.files=1;concat(p,dir,"/kernel.bin")?;
     p.files=2;concat(p,dir,"/meta.json")?;
     p.files=3;concat(p,dir,"/version.txt")?;p.files=4;

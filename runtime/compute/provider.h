@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-enum { AETHER_GPU_ABI_V1 = 1, AETHER_GPU_METAL = 2, AETHER_GPU_VULKAN = 3 };
+enum { AETHER_GPU_ABI_V1 = 1, AETHER_GPU_METAL = 2, AETHER_GPU_VULKAN = 3, AETHER_GPU_CUDA = 4 };
 enum { AETHER_GPU_ARGUMENT = 1, AETHER_GPU_OVERFLOW = 4, AETHER_GPU_BOUNDS = 5,
        AETHER_GPU_BUDGET = 6, AETHER_GPU_ALLOCATION = 7, AETHER_GPU_DEVICE = 10,
        AETHER_GPU_EXECUTION = 11 };
@@ -38,6 +38,7 @@ typedef struct {
                         uint64_t *charge, int32_t *code, int64_t *native);
     void *(*buffer_contents)(void *ctx, void *buffer);
     void (*buffer_free)(void *ctx, void *buffer);
+    // CUDA v1 is program-only. Its optional GEMM slot may be NULL.
     void *(*submit_gemm)(void *ctx, void *a, void *b, void *c, const AetherGemm *params,
                          uint64_t remaining, uint64_t *charge, int32_t *code, int64_t *native);
     int32_t (*event_status)(void *ctx, void *event, int64_t *native);

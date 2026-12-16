@@ -106,9 +106,10 @@ fn suite(s:*DeviceSession,large:bool)->Result<(),i32> {
 fn check(n:i32,v:**u8)->Result<(),i32> {
     if n==1 {return suite(0 as *DeviceSession,false);}
     if n<4 {return Result::Err(100);}
-    let backend:i32=if strcmp(v[1],"metal")==0 {2} else {3};
+    let backend:i32=if strcmp(v[1],"metal")==0 {2} else if strcmp(v[1],"cuda")==0 {4}
+                    else if strcmp(v[1],"vulkan")==0 {3} else {0};
     let mut file:Vec<u8>=read_path_bytes(v[3],1048576)?;
-    let mut queue:*ComputeQueue=match compute_queue_with_provider(backend,201326592,v[2]) {
+    let mut queue:*ComputeQueue=match compute_program_queue(backend,201326592,v[2]) {
         Result::Ok(q)=>q,Result::Err(e)=>{printf("provider %d %lld\n",e.code,e.native);return Result::Err(e.code);}
     };
     let caps:ComputeDeviceCaps=compute_device_caps(queue);

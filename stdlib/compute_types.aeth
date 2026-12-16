@@ -5,6 +5,7 @@ use dense_layout::*;
 const COMPUTE_CPU:i32=1;
 const COMPUTE_METAL:i32=2;
 const COMPUTE_VULKAN:i32=3;
+const COMPUTE_CUDA:i32=4;
 const COMPUTE_F32:i32=1;
 const COMPUTE_ARGUMENT:i32=1;
 const COMPUTE_DTYPE:i32=2;

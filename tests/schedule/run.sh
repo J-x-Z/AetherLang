@@ -43,7 +43,7 @@ jq -e '.candidates[0].reason=="budget"' budget.json >/dev/null
 engines=cpu
 : >skipped.jsonl
 if [ "$mode" = full ]; then
-    case "$(uname -s)" in Darwin) defaults="metal vulkan";; *) defaults="vulkan";; esac
+    case "$(uname -s)" in Darwin) defaults="metal vulkan";; Linux) defaults="cuda vulkan";; *) defaults="vulkan";; esac
     for be in ${AETHER_TEST_DEVICES:-$defaults}; do
         case "$be" in metal|vulkan|cuda) ;; *) exit 2;; esac
         rc=0

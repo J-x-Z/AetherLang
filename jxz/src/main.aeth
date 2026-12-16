@@ -15,7 +15,7 @@ extern "C" {
 fn print_help() {
     puts("JXZ - AetherLang project driver\0" as *u8);
     puts("Usage: jxz <init [name]|build [--release] [--target TRIPLE]|run [-- args...]|test|clean [--target TRIPLE]|lsp|check [--target TRIPLE] [file]|symbols [--target TRIPLE] [file]|fetch|update>\0" as *u8);
-    puts("jxz qisa build|dump|fold-bound|run|sample|observe|schedule ...  |  jxz device file.aeth --target cpu|metal|vulkan -o artifact");
+    puts("jxz qisa build|dump|fold-bound|run|sample|observe|schedule ...  |  jxz device file.aeth --target cpu|metal|vulkan|cuda -o artifact");
     puts("jxz equiv int|field|rational|poly|tensor|histogram|unitary|process|channel ...");
     puts("AETHC selects the compiler; AETHER_BACKEND overrides its backend (llvm or c).\0" as *u8);
     puts("Targets: native, x86_64-w64-windows-gnu, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu.");

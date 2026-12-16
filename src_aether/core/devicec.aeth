@@ -17,11 +17,12 @@ fn translate(ctx:*BootContext,target:i32,out:*u8)->i32 {
     return 0;
 }
 fn main(argc:i32,argv:**u8)->i32 {
-    if argc!=4 {printf("usage: devicec cpu|metal|vulkan input.aeth generated-source\n");return 2;}
+    if argc!=4 {printf("usage: devicec cpu|metal|vulkan|cuda input.aeth generated-source\n");return 2;}
     let mut target:i32=0;
     if dc_eq(argv[1],"cpu") {target=DC_CPU;}
     if dc_eq(argv[1],"metal") {target=DC_METAL;}
     if dc_eq(argv[1],"vulkan") {target=DC_VULKAN;}
+    if dc_eq(argv[1],"cuda") {target=DC_CUDA;}
     if target==0 {printf("unsupported device target\n");return 2;}
     let ctx:*BootContext=boot_context_new(0 as *u8,0,argv[2]);
     if ctx==0 as *BootContext {return 1;}

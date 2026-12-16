@@ -71,7 +71,14 @@ pub fn compute_queue_new(backend:i32,byte_limit:u64)->Result<*ComputeQueue,Compu
     compute_queue_with_provider(backend,byte_limit,0 as *u8)
 }
 pub fn compute_queue_with_provider(backend:i32,byte_limit:u64,path:*u8)->Result<*ComputeQueue,ComputeError> {
-    if backend!=COMPUTE_CPU && backend!=COMPUTE_METAL && backend!=COMPUTE_VULKAN { return Result::Err(compute_error(COMPUTE_DEVICE,backend)); }
+    if backend==COMPUTE_CUDA {return Result::Err(compute_error(COMPUTE_DEVICE,backend));}
+    compute_program_queue(backend,byte_limit,path)
+}
+// Program-only providers may supply dispatch without the dense GEMM hook.
+pub fn compute_program_queue(backend:i32,byte_limit:u64,path:*u8)->Result<*ComputeQueue,ComputeError> {
+    if backend!=COMPUTE_CPU && backend!=COMPUTE_METAL && backend!=COMPUTE_VULKAN && backend!=COMPUTE_CUDA {
+        return Result::Err(compute_error(COMPUTE_DEVICE,backend));
+    }
     if byte_limit==0 || byte_limit>compute_max_bytes() { return Result::Err(compute_error(COMPUTE_BUDGET,backend)); }
     let queue:*ComputeQueue=malloc(size_of(ComputeQueue)) as *ComputeQueue;
     if queue==0 as *ComputeQueue { return Result::Err(compute_error(COMPUTE_ALLOCATION,backend)); }
