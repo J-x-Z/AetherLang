@@ -3,6 +3,7 @@ use vec::{Vec,vec_new,vec_free,vec_push};use result::Result;
 pub use path::{path_join,make_directories,make_directories_result,directory_exists};
 pub use fs::dir_probe;pub use binary_io::read_path_bytes;
 pub use process::{process_run,environment_get,environment_tool};
+pub use tool_path::tool_sibling;
 use fd::{Descriptor,Pipe,fd_pipe,fd_close};use binary_io::fd_read_bytes;
 use process::{Command,Child,command_new,process_spawn,child_wait,child_signal,process_status_code};
 use posix::{SIGKILL,F_SETFD,FD_CLOEXEC,LOCK_EX,LOCK_NB};

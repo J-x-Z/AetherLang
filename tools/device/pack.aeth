@@ -7,6 +7,7 @@ use fd::fd_write_all;
 use path::make_directories_result;
 use binary_io::read_path_bytes;
 use process::{environment_tool,process_run};
+use tool_path::tool_sibling;
 use json::{JsonDoc,JsonValue,json_parse,json_free,json_get,json_u64,json_quote,json_write_u64};
 use artifact_io::*;
 use device_image::*;
@@ -51,7 +52,7 @@ fn device_id(s:*u8)->Result<u64,i32> {
     Result::Ok(value)
 }
 fn parse(o:*Options,argc:i32,argv:**u8)->Result<(),i32> {
-    o.compiler=environment_tool("AETHER_DEVICEC","devicec");
+    o.compiler=environment_tool("AETHER_DEVICEC",0 as *u8);
     let mut i:i32=1;
     while i<argc {
         let key:*u8=argv[i];i+=1;
@@ -215,7 +216,10 @@ fn build(b:*Build,argv:**u8)->Result<(),i32> {
     let o:*Options=&mut b.options as *Options;
     b.driver=executable(p,argv[0])?;
     if uname((&mut b.host[0] as *u8) as *void)!=0 {return Result::Err(__errno_get());}
-    o.compiler=executable(p,o.compiler)?;
+    let mut resolved:[u8;4096]=[0;4096];
+    let tool:*u8=if o.compiler!=0 as *u8 {o.compiler}
+        else {tool_sibling(b.driver,"devicec",&mut resolved[0] as *u8,4096)};
+    o.compiler=executable(p,tool)?;
     o.input=absolute(p,o.input)?;
     let original:[u8;65]=artifact_hash_file(o.input,1048576)?;
     o.output=destination(p,o.output)?;

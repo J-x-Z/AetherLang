@@ -11,12 +11,33 @@ cd "$out"
 # Inside the compiler process PATH contains only the native tools under test.
 mkdir path
 for app in aether-device devicec; do ln -s "$bin/$app" "path/$app"; done
-launcher=$(command -v "${JXZ:-jxz}")
+launcher=$(command -v "${JXZ:-$bin/jxz}")
+unset AETHER_DEVICE_BUILD AETHER_DEVICEC
 compile() { PATH="$out/path" "$launcher" device "space input.aeth" --target metal --cache "cache dir" -o "nested out/add.adk" "$@"; }
 compile --emit-source "nested out/add.metal" > first.json
 cmp first.json "nested out/add.adk.json"
 grep -q '"cache_hit":false' first.json
 cp "nested out/add.adk" expected
+# Loading a second SDK through PATH must not replace a packaged companion.
+mkdir "old tools"
+printf '#!/bin/sh\n: > mixed-sdk\nexit 78\n' >"old tools/aether-device"
+cp "old tools/aether-device" "old tools/devicec"
+chmod +x "old tools/devicec" "old tools/aether-device"
+ln -s "$launcher" "old tools/jxz"
+PATH="$out/old tools" jxz device "space input.aeth" --target metal -o mixed.adk >mixed.json
+test ! -e mixed-sdk
+cmp expected mixed.adk
+rc=0
+AETHER_DEVICEC="$out/old tools/devicec" "$bin/aether-device" "space input.aeth" --target metal -o mixed.adk \
+    >override.json 2>override.log || rc=$?
+test "$rc" -ne 0
+test -f mixed-sdk
+cmp expected mixed.adk
+rc=0
+AETHER_DEVICE_BUILD="$out/old tools/aether-device" "$launcher" device "space input.aeth" --target metal \
+    -o mixed.adk >/dev/null || rc=$?
+test "$rc" -eq 78
+cmp expected mixed.adk
 compile > hit.json
 grep -q '"cache_hit":true' hit.json
 # Cache corruption must not be propagated or presented as a hit.

@@ -12,6 +12,17 @@ extern "C" {
     fn strcmp(a: *u8, b: *u8) -> i32;
 }
 
+fn companion(argv:**u8,index:u32,key:*u8,name:*u8)->i32 {
+    let mut buffer:[u8;4096]=[0;4096];
+    let configured:*u8=environment_tool(key,0 as *u8);
+    let saved:*u8=argv[index];
+    argv[index]=if configured!=0 as *u8 {configured}
+        else {tool_sibling(argv[0],name,&mut buffer[0] as *u8,4096)};
+    let status:i32=process_run(argv+index,0 as *u8);
+    argv[index]=saved;
+    return status;
+}
+
 fn print_help() {
     puts("JXZ - AetherLang project driver\0" as *u8);
     puts("Usage: jxz <init [name]|build [--release] [--target TRIPLE]|run [-- args...]|test|clean [--target TRIPLE]|lsp|check [--target TRIPLE] [file]|symbols [--target TRIPLE] [file]|fetch|update>\0" as *u8);
@@ -66,25 +77,14 @@ fn jxz_main(argc: i32, argv: **u8) -> i32 {
            (strcmp(argv[2],"sample")==0 || strcmp(argv[2],"run")==0 || strcmp(argv[2],"observe")==0 ||
             strcmp(argv[2],"schedule")==0) {
             let sub:*u8=argv[2];
-            argv[2]=if strcmp(sub,"sample")==0 {
-                environment_tool("AETHER_VQSAMPLE","vqsample")
-            } else if strcmp(sub,"observe")==0 {
-                environment_tool("AETHER_VQOBSERVE","vqobserve")
-            } else if strcmp(sub,"schedule")==0 {
-                environment_tool("AETHER_SCHEDULE","aether-schedule")
-            } else {environment_tool("AETHER_VQRUN","vqrun")};
-            let rc:i32=process_run(argv+2,0 as *u8);
-            argv[2]=sub;return rc;
+            if strcmp(sub,"sample")==0 {return companion(argv,2,"AETHER_VQSAMPLE","vqsample");}
+            if strcmp(sub,"observe")==0 {return companion(argv,2,"AETHER_VQOBSERVE","vqobserve");}
+            if strcmp(sub,"schedule")==0 {return companion(argv,2,"AETHER_SCHEDULE","aether-schedule");}
+            return companion(argv,2,"AETHER_VQRUN","vqrun");
         }
-        let tool:*u8=if strcmp(command,"qisa")==0 {
-            environment_tool("AETHER_QISAC","qisac")
-        } else if strcmp(command,"equiv")==0 {
-            environment_tool("AETHER_EQUIV","aether-equiv")
-        } else {environment_tool("AETHER_DEVICE_BUILD","aether-device")};
-        argv[1]=tool;
-        let status:i32=process_run(argv+1,0 as *u8);
-        argv[1]=command;
-        return status;
+        if strcmp(command,"qisa")==0 {return companion(argv,1,"AETHER_QISAC","qisac");}
+        if strcmp(command,"equiv")==0 {return companion(argv,1,"AETHER_EQUIV","aether-equiv");}
+        return companion(argv,1,"AETHER_DEVICE_BUILD","aether-device");
     }
     if strcmp(command, "init\0" as *u8) == 0 {
         if argc > 3 { print_help(); return 2; }

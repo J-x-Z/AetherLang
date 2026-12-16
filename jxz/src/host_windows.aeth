@@ -20,6 +20,18 @@ pub fn host_errno()->i32{return *_errno();}
 pub fn host_error(message:*u8){write(2,message,strlen(message));write(2,"\n",1);}
 pub fn host_description()->*u8{return "Windows x64 host; native acceptance is provided separately.";}
 pub fn host_arguments(argc:i32,argv:**u8,count:*i32)->**u8{return win_arguments(count);}
+// win_arguments resolves argv[0] using GetModuleFileNameW.
+pub fn tool_sibling(image:*u8,name:*u8,out:*u8,capacity:usize)->*u8 {
+    let mut n:u64=strlen(image);
+    while n>0 && image[n-1]!=92 && image[n-1]!=47 {n-=1;}
+    let count:u64=strlen(name);
+    if n==0 || n+count+5>(capacity as u64) {return name;}
+    memcpy(out as *void,image as *void,n);
+    memcpy((out+n) as *void,name as *void,count);
+    memcpy((out+n+count) as *void,".exe" as *void,5);
+    if access(out,0)==0 {return out;}
+    name
+}
 pub fn host_finish(argc:i32,argv:**u8){unsafe{let mut node:*HostEnv=environment;while node!=0 as *HostEnv{let next:*HostEnv=node.next;free(node.key as *void);free(node.value as *void);free(node as *void);node=next;}environment=0 as *HostEnv;}win_arguments_free(argc,argv);}
 pub fn environment_get(key:*u8)->*u8{unsafe{
  let mut node:*HostEnv=environment;while node!=0 as *HostEnv{if strcmp(node.key,key)==0{return node.value;}node=node.next;}

@@ -1,8 +1,8 @@
 // A single driver invocation owns all path buffers, even on a failed build.
 use result::Result;
-use process::environment_get;
+use tool_path::tool_executable;
 use path::make_directories_result;
-use posix::{ENOMEM,EINVAL,EFBIG,ENOENT};
+use posix::{ENOMEM,EINVAL,EFBIG};
 extern "C" {
     fn calloc(n:u64,m:u64)->*void;
     fn free(p:*void);
@@ -60,28 +60,7 @@ pub fn destination(p:*Paths,file:*u8)->Result<*u8,i32> {
     concat(p,concat(p,base,"/")?,file)
 }
 pub fn executable(p:*Paths,name:*u8)->Result<*u8,i32> {
-    if strrchr(name,47)!=0 as *u8 {
-        if access(name,1)!=0 {return Result::Err(__errno_get());}
-        return absolute(p,name);
-    }
-    let dirs:*u8=environment_get("PATH");
-    if dirs==0 as *u8 || name[0]==0 {return Result::Err(ENOENT);}
-    let mut buf:[u8;4096]=[0;4096];
-    let tmp:*u8=&mut buf[0] as *u8;
-    let mut i:u64=0;
-    let mut start:u64=0;
-    loop {
-        if dirs[i]==0 || dirs[i]==58 {
-            let mut n:i32=0;
-            if i==start {n=snprintf(tmp,4096,"./%s",name);}
-            else if i-start<4096 {n=snprintf(tmp,4096,"%.*s/%s",(i-start) as i32,dirs+start,name);}
-            if n>0 && n<4096 && access(tmp,1)==0 {return absolute(p,tmp);}
-            if dirs[i]==0 {break;}
-            start=i+1;
-        }
-        i+=1;
-    }
-    Result::Err(ENOENT)
+    keep(p,tool_executable(name)?)
 }
 pub fn scratch(p:*Paths,cache:*u8,target:u32)->Result<(),i32> {
     make_directories_result(cache)?;

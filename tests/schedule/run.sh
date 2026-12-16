@@ -19,6 +19,9 @@ native build "$root/examples/math/phase.aeth" inputs/phase.aqi 0.7 0.2
 native fold-bound inputs/phase.aqi inputs/folded.aqi
 native schedule run auto inputs/folded.aqi fp32 auto.f32 >folded.json
 native schedule run cpu inputs/phase.aqi fp32 base.f32 >base.json
+mkdir empty-path
+PATH="$out/empty-path" "$bin/jxz" qisa schedule run cpu inputs/phase.aqi fp32 direct.f32 >direct.json
+cmp base.f32 direct.f32
 for part in auto base; do
     od -An -v -t f4 "$part.f32" | awk '{for(i=1;i<=NF;i++)print $i}' | jq -cs . >"$part.vector"
 done

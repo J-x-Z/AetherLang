@@ -1,0 +1,59 @@
+// POSIX companion discovery for relocatable tools. Return an owned
+// canonical executable path or borrow a caller buffer for a sibling.
+use result::Result;
+use process::environment_get;
+use posix::ENOENT;
+extern "C" {
+    fn realpath(file:*u8,dest:*u8)->*u8;
+    fn access(file:*u8,mode:i32)->i32;
+    fn strrchr(t:*u8,c:i32)->*u8;
+    fn snprintf(t:*u8,n:usize,fmt:*u8,...)->i32;
+    fn free(p:*void);
+}
+fn canonical(file:*u8)->Result<*u8,i32> {
+    let p:*u8=realpath(file,0 as *u8);
+    if p==0 as *u8 {return Result::Err(__errno_get());}
+    Result::Ok(p)
+}
+pub fn tool_executable(name:*u8)->Result<*u8,i32> {
+    if strrchr(name,47)!=0 as *u8 {
+        if access(name,1)!=0 {return Result::Err(__errno_get());}
+        return canonical(name);
+    }
+    let dirs:*u8=environment_get("PATH");
+    if dirs==0 as *u8 || name[0]==0 {return Result::Err(ENOENT);}
+    let mut buf:[u8;4096]=[0;4096];
+    let tmp:*u8=&mut buf[0] as *u8;
+    let mut i:u64=0;
+    let mut start:u64=0;
+    loop {
+        if dirs[i]==0 || dirs[i]==58 {
+            let mut n:i32=0;
+            if i==start {n=snprintf(tmp,4096,"./%s",name);}
+            else if i-start<4096 {n=snprintf(tmp,4096,"%.*s/%s",(i-start) as i32,dirs+start,name);}
+            if n>0 && n<4096 && access(tmp,1)==0 {return canonical(tmp);}
+            if dirs[i]==0 {break;}
+            start=i+1;
+        }
+        i+=1;
+    }
+    Result::Err(ENOENT)
+}
+
+// An explicit override is handled by the caller. Prefer the resolved
+// installation to a different SDK earlier on PATH. A standalone driver
+// can still use PATH if its companion was installed separately.
+pub fn tool_sibling(image:*u8,name:*u8,out:*u8,capacity:usize)->*u8 {
+    let path:*u8=match tool_executable(image) {
+        Result::Ok(p)=>p,Result::Err(_)=>{return name;},
+    };
+    let slash:*u8=strrchr(path,47);
+    let mut n:i32=0;
+    if slash!=0 as *u8 {
+        slash[0]=0;
+        n=snprintf(out,capacity,"%s/%s",path,name);
+    }
+    free(path as *void);
+    if n>0 && (n as usize)<capacity && access(out,0)==0 {return out;}
+    name
+}
