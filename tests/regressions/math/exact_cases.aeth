@@ -1,0 +1,67 @@
+use result::Result;
+use exact::*;
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+fn integer_status(r:Result<i64,i32>)->i32 {match r {Result::Ok(_)=>0,Result::Err(e)=>e}}
+fn field_status(r:Result<Fp,i32>)->i32 {match r {Result::Ok(_)=>0,Result::Err(e)=>e}}
+fn frac_status(r:Result<Rational,i32>)->i32 {match r {Result::Ok(_)=>0,Result::Err(e)=>e}}
+fn same(v:Rational,n:i64,d:i64)->bool {rational_valid(v) && v.num*d==n*v.den}
+fn cases()->Result<i32,i32> {
+    let min:i64= -9223372036854775807-1;
+    let max:i64=9223372036854775807;
+    if integer_status(checked_add_i64(max,1))!=EXACT_OVERFLOW ||
+       integer_status(checked_sub_i64(min,1))!=EXACT_OVERFLOW ||
+       integer_status(checked_mul_i64(min,-1))!=EXACT_OVERFLOW ||
+       integer_status(checked_div_i64(min,-1))!=EXACT_OVERFLOW ||
+       integer_status(checked_div_i64(9,0))!=EXACT_ZERO || checked_mul_i64(min,1)?!=min ||
+       checked_sub_i64(-1,min)?!=max || checked_add_i64(max,min)? != -1 {return Result::Err(1);}
+    if !same(rational(min,min)?,1,1) || !same(rational(0,min)?,0,1) ||
+       frac_status(rational(0,0))!=EXACT_ZERO || frac_status(rational(1,min))!=EXACT_OVERFLOW ||
+       frac_status(rational(min,-1))!=EXACT_OVERFLOW || !same(rational(-10,-30)?,1,3) {return Result::Err(2);}
+    let huge:Rational=rational(max,2)?;
+    if !same(rational_mul(huge,rational(2,max)?)?,1,1) ||
+       !same(rational_div(rational(min,1)?,rational(min,1)?)?,1,1) ||
+       frac_status(rational_mul(huge,huge))!=EXACT_OVERFLOW ||
+       frac_status(rational_add(huge,huge))!=EXACT_OVERFLOW ||
+       frac_status(rational_div(huge,rational(0,1)?))!=EXACT_ZERO ||
+       frac_status(rational_mul(huge,Rational{num:2,den:4}))!=EXACT_DOMAIN {return Result::Err(3);}
+    let mut a:i64= -6;
+    let mut total:u32=0;
+    while a<=6 {
+        let mut b:i64=1;
+        while b<=6 {
+            let x:Rational=rational(a,b)?;
+            let mut c:i64= -6;
+            while c<=6 {
+                let mut d:i64=1;
+                while d<=6 {
+                    let y:Rational=rational(c,d)?;
+                    if !same(rational_add(x,y)?,a*d+c*b,b*d) || !same(rational_sub(x,y)?,a*d-c*b,b*d) ||
+                       !same(rational_mul(x,y)?,a*c,b*d) {return Result::Err(4);}
+                    if c!=0 && !same(rational_div(x,y)?,a*d,b*c) {return Result::Err(5);}
+                    total+=1;d+=1;
+                }
+                c+=1;
+            }
+            b+=1;
+        }
+        a+=1;
+    }
+    let z:Fp=fp(2,1)?;
+    let p:Fp=fp(4294967291,-1)?;
+    if field_status(fp(1,1))!=EXACT_DOMAIN || field_status(fp(341,1))!=EXACT_DOMAIN ||
+       field_status(fp(4294967295,7))!=EXACT_DOMAIN || field_status(fp_mul(z,p))!=EXACT_DOMAIN ||
+       field_status(fp_inverse(fp(7,0)?))!=EXACT_NONUNIT ||
+       field_status(rational_mod(rational(1,7)?,7))!=EXACT_NONUNIT ||
+       fp_mul(p,p)?.value!=1 || fp_add(p,p)?.value!=4294967289 ||
+       fp_inverse(z)?.value!=1 || fp_sub(z,z)?.value!=0 ||
+       rational_mod(rational(-2,5)?,7)?.value!=1 {return Result::Err(6);}
+    let mut i:i64=1;
+    while i<251 {
+        let f:Fp=fp(251,i)?;
+        if fp_mul(f,fp_inverse(f)?)?.value!=1 {return Result::Err(7);}
+        i+=1;
+    }
+    printf("rational_pairs=%u inverse_count=250 bounds=ok\n",total);
+    Result::Ok(0)
+}
+fn main()->i32 {match cases() {Result::Ok(code)=>code,Result::Err(e)=>{printf("exact error=%d\n",e);e}}}

@@ -77,7 +77,7 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
         shutil.copy2(path, stage/'stdlib/windows'/path.name)
     shutil.copy2(root/'install.sh', stage/'install.sh')
     shutil.copy2(root/'tools/mcp/aether-mcp', stage/'aether-mcp')
-    for path in ('examples/math/fit.aeth', 'examples/math/phase.aeth', 'examples/math/phase.json',
+    for path in ('examples/math/fit.aeth', 'examples/math/phase.aeth', 'examples/math/phase.json', 'examples/math/network.aeth',
                  'examples/vqpu/grover.aeth', 'examples/vqpu/four_banks.aeth', 'examples/vqpu/two_spin.aeth', 'examples/vqpu/two_spin.json',
                  'examples/vqpu/shot_parity.ath', 'examples/vqpu/bell_service.aeth',
                  'examples/vqpu/feedback.aeth', 'examples/vqpu/noisy_clifford.aeth',

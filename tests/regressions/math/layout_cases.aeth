@@ -1,0 +1,56 @@
+use result::Result;
+use dense_layout::*;
+use complex::*;
+use complex_tensor::*;
+use tensor::*;
+use compute_types::*;
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+fn near(z:Complex64,r:f64,i:f64)->bool {z.re==r && z.im==i}
+fn failure(r:Result<ComplexView,i32>)->i32 {match r {Result::Ok(_)=>0,Result::Err(e)=>e}}
+fn cases()->Result<(),i32> {
+    let shape:[u64;2]=[2,3];
+    let a:[Complex64;6]=[complex_make(1.0,1.0),complex_make(2.0,0.0),complex_make(0.0,1.0),
+                         complex_make(1.0,0.0),complex_make(0.0,1.0),complex_make(3.0,0.0)];
+    let m:ComplexView=ct_dense(&a[0] as *Complex64,6,2,&shape[0] as *u64)?;
+    let ah:ComplexView=ct_conj(ct_swap(m,0,1)?);
+    let mut tmp:[Complex64;6]=[complex_make(11.0,11.0);6];
+    let ptr:*Complex64=&mut tmp[0] as *Complex64;
+    let gram:ComplexView=ct_contract(m,1,ah,0,ptr,6)?;
+    if !near(ct_get(gram,0)?,7.0,0.0) || !near(ct_get(gram,1)?,1.0,2.0) ||
+       !near(ct_get(gram,2)?,1.0,-2.0) || !near(ct_get(gram,3)?,11.0,0.0) ||
+       !near(tmp[4],11.0,11.0) || !near(ct_sum(gram)?,20.0,0.0) {return Result::Err(11);}
+    let row:ComplexView=ct_slice(m,0,1,2,1)?;
+    let expanded:ComplexView=ct_expand(row,2,&shape[0] as *u64)?;
+    let stepped:ComplexView=ct_slice(expanded,1,0,3,2)?;
+    if !near(ct_sum(stepped)?,8.0,0.0) || !near(ct_get(ct_conj(expanded),4)?,0.0,-1.0) {
+        return Result::Err(12);
+    }
+    let empty:ComplexView=ct_slice(m,1,1,1,1)?;
+    let zero:ComplexView=ct_contract(empty,1,empty,1,ptr,6)?;
+    if zero.layout.count!=4 || !near(ct_sum(zero)?,0.0,0.0) ||
+       failure(ct_contract(m,1,ah,0,ptr,3))!=DENSE_BOUNDS ||
+       failure(ct_contract(m,1,ah,0,(&a[1] as *Complex64),5))!=CT_ALIAS ||
+       failure(ct_contract(m,0,ah,0,ptr,6))!=DENSE_SHAPE ||
+       failure(ct_slice(row,0,0,1,0))!=DENSE_SHAPE {return Result::Err(13);}
+    let mut forged:DenseLayout=m.layout;
+    forged.offset=5;
+    if failure(ct_view(m.data,6,forged))!=DENSE_BOUNDS {return Result::Err(14);}
+    forged.offset=0;forged.strides[1]=18446744073709551615;
+    if failure(ct_view(m.data,6,forged))!=DENSE_BOUNDS {return Result::Err(15);}
+    let d:[u64;3]=[2,2,3];
+    let real:[f64;12]=[0.0,1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0,10.0,11.0];
+    let x:*Tensor=tensor_from_data(3,&d[0] as *u64,&real[0] as *f64)?;
+    let v:*Tensor=tensor_from_data(1,&d[0] as *u64,&real[0] as *f64)?;
+    let y:*Tensor=tensor_contract(x,1,v,0)?;
+    tensor_free(x);tensor_free(v);
+    let good:bool=y.rank==2 && y.len==6 && tensor_get(y,0)?==3.0 && tensor_get(y,3)?==9.0 && tensor_get(y,5)?==11.0;
+    let gpu:ComputeLayout=match compute_layout(COMPUTE_F32,2,&shape[0] as *u64) {
+        Result::Err(e)=>{return Result::Err(e.code);},Result::Ok(value)=>value,
+    };
+    if !good || gpu.strides[0]!=y.strides[0] || gpu.count!=m.layout.count || !compute_layout_in_storage(gpu,6) ||
+       compute_layout_in_storage(gpu,5) {return Result::Err(16);}
+    tensor_free(y);
+    printf("layouts=f32,f64,complex strides=ok conjugate=ok rank3=ok alias=rejected\n");
+    Result::Ok(())
+}
+fn main()->i32 {match cases() {Result::Ok(_)=>0,Result::Err(e)=>{printf("layout error=%d\n",e);e}}}

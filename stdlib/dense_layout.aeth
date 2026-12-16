@@ -1,0 +1,125 @@
+// Shared layout arithmetic for f32 device buffers, f64 tensors and pairs
+// of f64. All offsets and strides are element indices. No allocations.
+use result::Result;
+pub const DENSE_SHAPE:i32=1;
+pub const DENSE_BOUNDS:i32=3;
+pub const DENSE_OVERFLOW:i32=4;
+pub struct DenseLayout {
+    rank:u64, shape:[u64;4], strides:[u64;4], offset:u64, count:u64
+}
+pub fn dense_limit(width:u64)->u64 {
+    if width==0 {return 0;}
+    (((( -1 as isize) as usize)>>1) as u64)/width
+}
+pub fn dense_layout(rank:u64,shape:*u64,width:u64)->Result<DenseLayout,i32> {
+    if rank>4 || width==0 || (rank>0 && shape==0 as *u64) {return Result::Err(DENSE_SHAPE);}
+    let limit:u64=dense_limit(width);
+    let mut l:DenseLayout=DenseLayout{rank:rank,shape:[1;4],strides:[0;4],offset:0,count:1};
+    let mut i:u64=rank;
+    while i>0 {
+        i-=1;
+        let d:u64=shape[i];
+        if d>limit || (d!=0 && l.count>limit/d) {return Result::Err(DENSE_OVERFLOW);}
+        l.shape[i]=d;l.strides[i]=l.count;l.count*=d;
+    }
+    if l.count>limit {return Result::Err(DENSE_OVERFLOW);}
+    Result::Ok(l)
+}
+pub fn dense_in_storage(l:DenseLayout,elements:u64,width:u64)->bool {
+    let limit:u64=dense_limit(width);
+    if width==0 || l.rank>4 || elements>limit || l.offset>elements {return false;}
+    let mut count:u64=1;
+    let mut last:u64=l.offset;
+    let mut axis:u64=l.rank;
+    while axis>0 {
+        axis-=1;
+        let d:u64=l.shape[axis];
+        if d>limit || l.strides[axis]>limit || (d!=0 && count>limit/d) {return false;}
+        count*=d;
+        if d>1 {
+            if l.strides[axis]>(limit-last)/(d-1) {return false;}
+            last+=(d-1)*l.strides[axis];
+        }
+    }
+    l.count==count && (count==0 || last<elements)
+}
+// Requires a validated layout and index < count.
+pub fn dense_index(l:DenseLayout,index:u64)->u64 {
+    let mut left:u64=index;
+    let mut result:u64=l.offset;
+    let mut axis:u64=l.rank;
+    while axis>0 {
+        axis-=1;
+        result+=(left%l.shape[axis])*l.strides[axis];
+        left/=l.shape[axis];
+    }
+    result
+}
+pub fn dense_swap(l:DenseLayout,i:u64,j:u64)->Result<DenseLayout,i32> {
+    if l.rank>4 || i>=l.rank || j>=l.rank {return Result::Err(DENSE_SHAPE);}
+    let mut out:DenseLayout=l;
+    out.shape[i]=l.shape[j];out.shape[j]=l.shape[i];
+    out.strides[i]=l.strides[j];out.strides[j]=l.strides[i];
+    Result::Ok(out)
+}
+pub fn dense_slice(l:DenseLayout,axis:u64,start:u64,end:u64,step:u64,width:u64)->Result<DenseLayout,i32> {
+    if l.rank>4 || axis>=l.rank || step==0 || width==0 {return Result::Err(DENSE_SHAPE);}
+    let extent:u64=l.shape[axis];
+    if start>end || end>extent {return Result::Err(DENSE_BOUNDS);}
+    let n:u64=if start==end {0} else {1+(end-start-1)/step};
+    let mut out:DenseLayout=l;
+    let stride:u64=l.strides[axis];
+    let limit:u64=dense_limit(width);
+    if stride!=0 && step>limit/stride {return Result::Err(DENSE_OVERFLOW);}
+    out.count=if extent==0 {0} else {(l.count/extent)*n};
+    out.shape[axis]=n;out.strides[axis]=stride*step;
+    if out.count>0 {
+        if l.offset>limit || (start!=0 && stride>(limit-l.offset)/start) {return Result::Err(DENSE_OVERFLOW);}
+        out.offset+=start*stride;
+    }
+    Result::Ok(out)
+}
+// Expand singleton/missing axes. Broadcast layouts are read-only aliases.
+pub fn dense_expand(l:DenseLayout,rank:u64,shape:*u64,width:u64)->Result<DenseLayout,i32> {
+    if rank<l.rank {return Result::Err(DENSE_SHAPE);}
+    let mut out:DenseLayout=dense_layout(rank,shape,width)?;
+    out.offset=l.offset;
+    let mut axis:u64=0;
+    while axis<rank {
+        out.strides[axis]=0;
+        if axis>=rank-l.rank {
+            let src:u64=axis-(rank-l.rank);
+            if l.shape[src]!=1 {
+                if l.shape[src]!=shape[axis] {return Result::Err(DENSE_SHAPE);}
+                out.strides[axis]=l.strides[src];
+            }
+        }
+        axis+=1;
+    }
+    Result::Ok(out)
+}
+
+// Single-axis contraction. Free axes of a precede free axes of b.
+// left/right map the output coordinate to the origin of the inner sum.
+pub struct Contraction {
+    output:DenseLayout,left:DenseLayout,right:DenseLayout,inner:u64,step_a:u64,step_b:u64
+}
+pub fn dense_contract(a:DenseLayout,i:u64,b:DenseLayout,j:u64,width:u64)->Result<Contraction,i32> {
+    if a.rank>4 || b.rank>4 || i>=a.rank || j>=b.rank || a.rank+b.rank>6 ||
+       a.shape[i]!=b.shape[j] {return Result::Err(DENSE_SHAPE);}
+    let mut shape:[u64;4]=[1;4];
+    let mut x:[u64;4]=[0;4];
+    let mut y:[u64;4]=[0;4];
+    let mut r:u64=0;
+    let mut k:u64=0;
+    while k<a.rank {if k!=i {shape[r]=a.shape[k];x[r]=a.strides[k];r+=1;}k+=1;}
+    k=0;
+    while k<b.rank {if k!=j {shape[r]=b.shape[k];y[r]=b.strides[k];r+=1;}k+=1;}
+    let output:DenseLayout=dense_layout(r,&shape[0] as *u64,width)?;
+    let mut left:DenseLayout=output;
+    let mut right:DenseLayout=output;
+    left.strides=x;right.strides=y;
+    left.offset=a.offset;right.offset=b.offset;
+    Result::Ok(Contraction{output:output,left:left,right:right,inner:a.shape[i],
+                          step_a:a.strides[i],step_b:b.strides[j]})
+}

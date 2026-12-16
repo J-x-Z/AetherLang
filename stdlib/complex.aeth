@@ -1,0 +1,28 @@
+// The original Complex64 ABI is a pair of IEEE binary64 components.
+// Scalar algebra is shared by classical contractions and gate evolution.
+use result::Result;
+pub struct Complex64 { re:f64, im:f64 }
+pub fn complex_make(re:f64,im:f64)->Complex64 {Complex64{re:re,im:im}}
+pub fn complex_mul(a:Complex64,b:Complex64)->Complex64 {
+    complex_make(a.re*b.re-a.im*b.im,a.re*b.im+a.im*b.re)
+}
+pub fn complex_add(a:Complex64,b:Complex64)->Complex64 {complex_make(a.re+b.re,a.im+b.im)}
+pub fn complex_conj(a:Complex64)->Complex64 {complex_make(a.re,-a.im)}
+pub fn complex_scale(a:Complex64,k:f64)->Complex64 {complex_make(a.re*k,a.im*k)}
+pub fn complex_sub(a:Complex64,b:Complex64)->Complex64 {complex_make(a.re-b.re,a.im-b.im)}
+pub fn complex_abs2(a:Complex64)->f64 {return a.re*a.re+a.im*a.im;}
+pub fn complex_pow_i(exponent:u32)->Complex64 {
+    let p:u32=exponent & 3;
+    if p==0 {return complex_make(1.0,0.0);}
+    if p==1 {return complex_make(0.0,1.0);}
+    if p==2 {return complex_make(-1.0,0.0);}
+    return complex_make(0.0,-1.0);
+}
+
+pub fn complex_dot2(a:Complex64,x:Complex64,b:Complex64,y:Complex64)->Complex64 {
+    complex_add(complex_mul(a,x),complex_mul(b,y))
+}
+pub fn complex_finite(z:Complex64)->bool {
+    z.re>= -1.7976931348623157e308 && z.re<=1.7976931348623157e308 &&
+    z.im>= -1.7976931348623157e308 && z.im<=1.7976931348623157e308
+}

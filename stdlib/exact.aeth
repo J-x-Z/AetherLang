@@ -1,0 +1,143 @@
+// Checked CPU arithmetic. Neither wrap nor promote to floating point.
+// Inputs to fraction and field operations must be canonical.
+use result::Result;
+pub const EXACT_OVERFLOW:i32=71;
+pub const EXACT_ZERO:i32=72;
+pub const EXACT_DOMAIN:i32=73;
+pub const EXACT_NONUNIT:i32=74;
+const TOP:i64=9223372036854775807;
+const BOTTOM:i64= -9223372036854775807-1;
+
+pub fn checked_add_i64(a:i64,b:i64)->Result<i64,i32> {
+    if (b>0 && a>TOP-b) || (b<0 && a<BOTTOM-b) {return Result::Err(EXACT_OVERFLOW);}
+    Result::Ok(a+b)
+}
+pub fn checked_sub_i64(a:i64,b:i64)->Result<i64,i32> {
+    if (b<0 && a>TOP+b) || (b>0 && a<BOTTOM+b) {return Result::Err(EXACT_OVERFLOW);}
+    Result::Ok(a-b)
+}
+fn magnitude(x:i64)->u64 {
+    if x>=0 {return x as u64;}
+    // Includes the most negative i64 without a signed negation overflow.
+    ((-(x+1)) as u64)+1
+}
+fn signed_product(x:u64,y:u64,negative:bool)->Result<i64,i32> {
+    let bound:u64=if negative {9223372036854775808} else {9223372036854775807};
+    if y!=0 && x>bound/y {return Result::Err(EXACT_OVERFLOW);}
+    let value:u64=x*y;
+    if value==9223372036854775808 {return Result::Ok(BOTTOM);}
+    if negative {return Result::Ok(-(value as i64));}
+    Result::Ok(value as i64)
+}
+pub fn checked_mul_i64(a:i64,b:i64)->Result<i64,i32> {
+    signed_product(magnitude(a),magnitude(b),(a<0)!=(b<0))
+}
+pub fn checked_div_i64(a:i64,b:i64)->Result<i64,i32> {
+    if b==0 {return Result::Err(EXACT_ZERO);}
+    if a==BOTTOM && b== -1 {return Result::Err(EXACT_OVERFLOW);}
+    Result::Ok(a/b)
+}
+pub fn exact_gcd(x:u64,y:u64)->u64 {
+    let mut a:u64=x;
+    let mut b:u64=y;
+    while b!=0 {let rem:u64=a%b;a=b;b=rem;}
+    a
+}
+
+pub struct Rational { num:i64, den:i64 }
+pub fn rational(n:i64,d:i64)->Result<Rational,i32> {
+    if d==0 {return Result::Err(EXACT_ZERO);}
+    let x:u64=magnitude(n);
+    let y:u64=magnitude(d);
+    let gcd:u64=exact_gcd(x,y);
+    let num:i64=signed_product(x/gcd,1,(n<0)!=(d<0))?;
+    let den:i64=signed_product(y/gcd,1,false)?;
+    Result::Ok(Rational{num:num,den:den})
+}
+pub fn rational_valid(q:Rational)->bool {
+    q.den>0 && exact_gcd(magnitude(q.num),q.den as u64)==1
+}
+fn combine(a:Rational,b:Rational,subtract:bool)->Result<Rational,i32> {
+    if !rational_valid(a) || !rational_valid(b) {return Result::Err(EXACT_DOMAIN);}
+    let gcd:i64=exact_gcd(a.den as u64,b.den as u64) as i64;
+    let x:i64=checked_mul_i64(a.num,b.den/gcd)?;
+    let y:i64=checked_mul_i64(b.num,a.den/gcd)?;
+    let n:i64=if subtract {checked_sub_i64(x,y)?} else {checked_add_i64(x,y)?};
+    // Any remaining common divisor must divide gcd(den_a,den_b).
+    let reduce:i64=exact_gcd(magnitude(n),gcd as u64) as i64;
+    let d:i64=checked_mul_i64(a.den/gcd,b.den/reduce)?;
+    Result::Ok(Rational{num:n/reduce,den:d})
+}
+pub fn rational_add(a:Rational,b:Rational)->Result<Rational,i32> {combine(a,b,false)}
+pub fn rational_sub(a:Rational,b:Rational)->Result<Rational,i32> {combine(a,b,true)}
+fn product(a:Rational,b:Rational,divide:bool)->Result<Rational,i32> {
+    if !rational_valid(a) || !rational_valid(b) {return Result::Err(EXACT_DOMAIN);}
+    if divide && b.num==0 {return Result::Err(EXACT_ZERO);}
+    let x:u64=magnitude(a.num);
+    let y:u64=a.den as u64;
+    let u:u64=if divide {b.den as u64} else {magnitude(b.num)};
+    let v:u64=if divide {magnitude(b.num)} else {b.den as u64};
+    let g:u64=exact_gcd(x,v);
+    let h:u64=exact_gcd(u,y);
+    let n:i64=signed_product(x/g,u/h,(a.num<0)!=(b.num<0))?;
+    let d:i64=signed_product(y/h,v/g,false)?;
+    Result::Ok(Rational{num:n,den:d})
+}
+pub fn rational_mul(a:Rational,b:Rational)->Result<Rational,i32> {product(a,b,false)}
+pub fn rational_div(a:Rational,b:Rational)->Result<Rational,i32> {product(a,b,true)}
+
+// Reference GF(p) for every u32 prime. Reduced products fit u64. Both
+// checked operands carry their modulus, so mixing fields cannot coerce.
+pub struct Fp { p:u32, value:u32 }
+pub fn prime_u32(p:u32)->bool {
+    if p<2 {return false;}
+    if p%2==0 {return p==2;}
+    let mut d:u32=3;
+    while d<=p/d {if p%d==0 {return false;}d+=2;}
+    true
+}
+pub fn fp(p:u32,x:i64)->Result<Fp,i32> {
+    if !prime_u32(p) {return Result::Err(EXACT_DOMAIN);}
+    let mut r:i64=x%(p as i64);
+    if r<0 {r+=p as i64;}
+    Result::Ok(Fp{p:p,value:r as u32})
+}
+fn pair(a:Fp,b:Fp)->bool {a.p==b.p && a.value<a.p && b.value<a.p && prime_u32(a.p)}
+fn reduced(p:u32,v:u64)->Fp {Fp{p:p,value:(v%(p as u64)) as u32}}
+pub fn fp_add(a:Fp,b:Fp)->Result<Fp,i32> {
+    if !pair(a,b) {return Result::Err(EXACT_DOMAIN);}
+    Result::Ok(reduced(a.p,(a.value as u64)+(b.value as u64)))
+}
+pub fn fp_sub(a:Fp,b:Fp)->Result<Fp,i32> {
+    if !pair(a,b) {return Result::Err(EXACT_DOMAIN);}
+    Result::Ok(reduced(a.p,(a.value as u64)+(a.p as u64)-(b.value as u64)))
+}
+pub fn fp_mul(a:Fp,b:Fp)->Result<Fp,i32> {
+    if !pair(a,b) {return Result::Err(EXACT_DOMAIN);}
+    Result::Ok(reduced(a.p,(a.value as u64)*(b.value as u64)))
+}
+pub fn fp_pow(a:Fp,n:u32)->Result<Fp,i32> {
+    if !pair(a,a) {return Result::Err(EXACT_DOMAIN);}
+    let p:u64=a.p as u64;
+    let mut x:u64=a.value as u64;
+    let mut k:u32=n;
+    let mut value:u64=1;
+    while k!=0 {
+        if (k&1)!=0 {value=(value*x)%p;}
+        x=(x*x)%p;k=k>>1;
+    }
+    Result::Ok(Fp{p:a.p,value:value as u32})
+}
+pub fn fp_inverse(a:Fp)->Result<Fp,i32> {
+    if !pair(a,a) {return Result::Err(EXACT_DOMAIN);}
+    if a.value==0 {return Result::Err(EXACT_NONUNIT);}
+    fp_pow(a,a.p-2)
+}
+pub fn fp_div(a:Fp,b:Fp)->Result<Fp,i32> {
+    if !pair(a,b) {return Result::Err(EXACT_DOMAIN);}
+    fp_mul(a,fp_inverse(b)?)
+}
+pub fn rational_mod(a:Rational,p:u32)->Result<Fp,i32> {
+    if !rational_valid(a) {return Result::Err(EXACT_DOMAIN);}
+    fp_div(fp(p,a.num)?,fp(p,a.den)?)
+}

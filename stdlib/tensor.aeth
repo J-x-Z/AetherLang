@@ -5,6 +5,7 @@
 // views are shared. tensor_clone makes an independent contiguous copy.
 // Shape/stride/offset fields are library invariants; callers must not edit them.
 use result::Result;
+use dense_layout::*;
 extern "C" {
     fn malloc(size: u64) -> *void;
     fn free(pointer: *void);
@@ -27,22 +28,8 @@ pub struct Tensor {
 }
 
 pub fn tensor_zeros(rank: u64, shape: *u64) -> Result<*Tensor, i32> {
-    if rank > 4 { return Result::Err(TENSOR_SHAPE); }
-    if rank > 0 && shape == 0 as *u64 { return Result::Err(TENSOR_SHAPE); }
-    let mut dims: [u64; 4] = [1, 1, 1, 1];
-    let mut strides: [u64; 4] = [0, 0, 0, 0];
-    let mut len: u64 = 1;
-    let mut i: u64 = rank;
-    // Bound each extent even for empty shapes; no wrapping layout products.
-    while i > 0 {
-        i -= 1;
-        let d: u64 = shape[i];
-        if d > 1152921504606846975 { return Result::Err(TENSOR_OVERFLOW); }
-        if d != 0 && len > 1152921504606846975 / d { return Result::Err(TENSOR_OVERFLOW); }
-        dims[i] = d;
-        strides[i] = len;
-        len *= d;
-    }
+    let layout: DenseLayout = dense_layout(rank,shape,8)?;
+    let len: u64 = layout.count;
     let storage: *Storage = malloc(size_of(Storage) as u64) as *Storage;
     if storage == 0 as *Storage { return Result::Err(TENSOR_ALLOC); }
     let mut data: *f64 = 0 as *f64;
@@ -55,8 +42,8 @@ pub fn tensor_zeros(rank: u64, shape: *u64) -> Result<*Tensor, i32> {
         free(data as *void); free(storage as *void); return Result::Err(TENSOR_ALLOC);
     }
     *storage = Storage { data: data, count: len, owners: 1 };
-    *tensor = Tensor { storage: storage, rank: rank, shape: dims, strides: strides, offset: 0, len: len };
-    i = 0;
+    *tensor = Tensor { storage: storage, rank: rank, shape: layout.shape, strides: layout.strides, offset: 0, len: len };
+    let mut i: u64 = 0;
     while i < len { data[i] = 0.0; i += 1; }
     Result::Ok(tensor)
 }
@@ -69,18 +56,10 @@ pub fn tensor_free(tensor: *Tensor) {
     free(tensor as *void);
 }
 
-// Logical row-major indexing works for every supported non-contiguous view.
-fn physical(tensor: *Tensor, index: u64) -> u64 {
-    let mut cursor: u64 = index;
-    let mut offset: u64 = tensor.offset;
-    let mut axis: u64 = tensor.rank;
-    while axis > 0 {
-        axis -= 1;
-        offset += (cursor % tensor.shape[axis]) * tensor.strides[axis];
-        cursor /= tensor.shape[axis];
-    }
-    offset
+pub fn tensor_layout(t: *Tensor) -> DenseLayout {
+    DenseLayout { rank:t.rank, shape:t.shape, strides:t.strides, offset:t.offset, count:t.len }
 }
+fn physical(tensor: *Tensor, index: u64) -> u64 {dense_index(tensor_layout(tensor),index)}
 pub fn tensor_get(tensor: *Tensor, index: u64) -> Result<f64, i32> {
     if tensor == 0 as *Tensor { return Result::Err(TENSOR_BOUNDS); }
     if index >= tensor.len { return Result::Err(TENSOR_BOUNDS); }
@@ -119,29 +98,18 @@ fn view(tensor: *Tensor) -> Result<*Tensor, i32> {
     tensor.storage.owners += 1;
     Result::Ok(result)
 }
+fn layout_view(t: *Tensor, l: DenseLayout) -> Result<*Tensor,i32> {
+    let out: *Tensor = view(t)?;
+    out.rank=l.rank; out.shape=l.shape; out.strides=l.strides; out.offset=l.offset; out.len=l.count;
+    Result::Ok(out)
+}
 pub fn tensor_transpose(tensor: *Tensor) -> Result<*Tensor, i32> {
     if tensor.rank != 2 { return Result::Err(TENSOR_SHAPE); }
-    let result: *Tensor = view(tensor)?;
-    result.shape[0] = tensor.shape[1]; result.shape[1] = tensor.shape[0];
-    result.strides[0] = tensor.strides[1]; result.strides[1] = tensor.strides[0];
-    Result::Ok(result)
+    layout_view(tensor,dense_swap(tensor_layout(tensor),0,1)?)
 }
-// Half-open [start,end), positive step only. Empty slices are valid.
+// Half-open [start,end), positive step only. Retains the storage.
 pub fn tensor_slice(tensor: *Tensor, axis: u64, start: u64, end: u64, step: u64) -> Result<*Tensor, i32> {
-    if axis >= tensor.rank || step == 0 { return Result::Err(TENSOR_SHAPE); }
-    if start > end || end > tensor.shape[axis] { return Result::Err(TENSOR_BOUNDS); }
-    if tensor.strides[axis] != 0 && step > 9223372036854775807 / tensor.strides[axis] {
-        return Result::Err(TENSOR_OVERFLOW);
-    }
-    let mut extent: u64 = 0;
-    if end > start { extent = 1 + (end - start - 1) / step; }
-    let result: *Tensor = view(tensor)?;
-    if tensor.shape[axis] != 0 { result.len = tensor.len / tensor.shape[axis] * extent; }
-    result.shape[axis] = extent;
-    result.strides[axis] = tensor.strides[axis] * step;
-    // Empty views never dereference storage; keep a representable base offset.
-    if result.len > 0 { result.offset += start * tensor.strides[axis]; }
-    Result::Ok(result)
+    layout_view(tensor,dense_slice(tensor_layout(tensor),axis,start,end,step,8)?)
 }
 pub fn tensor_same_shape(a: *Tensor, b: *Tensor) -> bool {
     if a.rank != b.rank { return false; }
@@ -237,25 +205,26 @@ pub fn tensor_sum(a: *Tensor) -> Result<*Tensor, i32> {
     out.storage.data[0] = sum;
     Result::Ok(out)
 }
-pub fn tensor_matmul(a: *Tensor, b: *Tensor) -> Result<*Tensor, i32> {
-    if a.rank != 2 || b.rank != 2 { return Result::Err(TENSOR_SHAPE); }
-    if a.shape[1] != b.shape[0] { return Result::Err(TENSOR_SHAPE); }
-    let shape: [u64; 2] = [a.shape[0], b.shape[1]];
-    let out: *Tensor = tensor_zeros(2, &shape[0] as *u64)?;
-    let mut row: u64 = 0;
-    while row < a.shape[0] {
-        let mut col: u64 = 0;
-        while col < b.shape[1] {
-            let mut sum: f64 = 0.0; let mut k: u64 = 0;
-            while k < a.shape[1] {
-                sum += a.storage.data[a.offset + row * a.strides[0] + k * a.strides[1]] *
-                       b.storage.data[b.offset + k * b.strides[0] + col * b.strides[1]];
-                k += 1;
-            }
-            out.storage.data[row * b.shape[1] + col] = sum;
-            col += 1;
+pub fn tensor_contract(a:*Tensor, axis_a:u64, b:*Tensor, axis_b:u64)->Result<*Tensor,i32> {
+    if a==0 as *Tensor || b==0 as *Tensor {return Result::Err(TENSOR_BOUNDS);}
+    let plan:Contraction=dense_contract(tensor_layout(a),axis_a,tensor_layout(b),axis_b,8)?;
+    let out:*Tensor=tensor_zeros(plan.output.rank,&plan.output.shape[0] as *u64)?;
+    let mut i:u64=0;
+    while i<out.len {
+        let left:u64=dense_index(plan.left,i);
+        let right:u64=dense_index(plan.right,i);
+        let mut sum:f64=0.0;
+        let mut k:u64=0;
+        while k<plan.inner {
+            sum+=a.storage.data[left+k*plan.step_a]*b.storage.data[right+k*plan.step_b];
+            k+=1;
         }
-        row += 1;
+        out.storage.data[i]=sum;
+        i+=1;
     }
     Result::Ok(out)
+}
+pub fn tensor_matmul(a: *Tensor, b: *Tensor) -> Result<*Tensor, i32> {
+    if a.rank != 2 || b.rank != 2 { return Result::Err(TENSOR_SHAPE); }
+    tensor_contract(a,1,b,0)
 }

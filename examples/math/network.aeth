@@ -1,0 +1,75 @@
+// Same input as phase.aeth, evaluated as a small complex tensor network.
+// Run with the original and folded AQI files. Wire 0 is the fastest axis.
+use quantum::*;
+use qisa::*;
+use complex_tensor::*;
+use result::Result;
+use vec::{Vec,vec_free};
+use binary_io::read_path_bytes;
+extern "C" {fn printf(fmt:*u8,...)->i32;fn sin(t:f64)->f64;fn cos(t:f64)->f64;}
+fn network(theta:f64,phi:f64,out:*Complex64)->Result<u64,i32> {
+    // CNOT with an initially zero target is the rank-three COPY tensor.
+    let z:Complex64=q_complex(0.0,0.0);
+    let u:Complex64=q_complex(1.0,0.0);
+    let v:[Complex64;2]=[q_complex(cos(theta*0.5),0.0),q_complex(sin(theta*0.5),0.0)];
+    let copy:[Complex64;8]=[u,z,z,z,z,z,z,u];
+    let phase:Complex64=q_complex(cos(phi*0.5),sin(phi*0.5));
+    let r:[Complex64;4]=[q_conj(phase),z,z,phase];
+    let axes:[u64;3]=[2,2,2];
+    let dim:*u64=&axes[0] as *u64;
+    let input:ComplexView=ct_dense(&v[0] as *Complex64,2,1,dim)?;
+    let entangler:ComplexView=ct_dense(&copy[0] as *Complex64,8,3,dim)?;
+    let rotation:ComplexView=ct_dense(&r[0] as *Complex64,4,2,dim)?;
+    let mut tmp:[Complex64;4]=[z;4];
+    let middle:ComplexView=ct_contract(entangler,2,input,0,&mut tmp[0] as *Complex64,4)?;
+    ct_contract(rotation,1,middle,0,out,4)?;
+    // Only the inner contraction is temporary. Inputs and final output are caller data.
+    Result::Ok(middle.layout.count*(size_of(Complex64) as u64))
+}
+fn load(path:*u8)->Result<*QImage,i32> {
+    let mut bytes:Vec<u8>=read_path_bytes(path,2097184)?;
+    let mut pc:u32=0;
+    let result:Result<*QImage,i32>=qisa_load(bytes.data,bytes.len,&mut pc as *u32);
+    vec_free(&mut bytes as *Vec<u8>);
+    result
+}
+fn check(im:*QImage)->Result<i32,i32> {
+    let mut pc:u32=0;
+    if im.header.qubits!=2 || im.header.constants<3 {return Result::Err(Q_INVALID);}
+    let theta:f64=im.angles[0];
+    let phi:f64=im.angles[1]+im.angles[2];
+    let mut amp:[Complex64;4]=[q_complex(0.0,0.0);4];
+    let peak:u64=network(theta,phi,&mut amp[0] as *Complex64)?;
+    let c:*Circuit=qisa_unitary_prefix(im,&mut pc as *u32)?;
+    let result:Result<*QuantumState,i32>=quantum_simulate(c,2);
+    quantum_free(c);
+    let state:*QuantumState=result?;
+    let mut max2:f64=0.0;
+    let mut xx:Complex64=q_complex(0.0,0.0);
+    let mut norm:f64=0.0;
+    for i in 0..4 {
+        let e:f64=q_abs2(q_sub(amp[i],state.amplitudes[i]));
+        if !(e>=0.0) || e>max2 {max2=e;}
+        norm+=q_abs2(amp[i]);
+        xx=q_add(xx,q_mul(q_conj(amp[i]),amp[i^3]));
+    }
+    quantum_state_free(state);
+    let expected:f64=sin(theta)*cos(phi);
+    if !(max2<=1.0e-24 && norm>=1.0-1.0e-12 && norm<=1.0+1.0e-12 &&
+         q_abs2(q_sub(xx,q_complex(expected,0.0)))<=1.0e-24) {return Result::Err(Q_NUMERIC);}
+    printf("{\"wires\":2,\"temporary_bytes\":%llu,\"norm\":%.17g,\"xx\":%.17g,\"max_squared_error\":%.17g}\n",
+           peak,norm,xx.re,max2);
+    Result::Ok(0)
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc<2 {return 2;}
+    let mut i:i32=1;
+    while i<argc {
+        let im:*QImage=match load(argv[i]) {Result::Ok(v)=>v,Result::Err(e)=>{return e;}};
+        let outcome:Result<i32,i32>=check(im);
+        qisa_free(im);
+        match outcome {Result::Err(e)=>{return e;},Result::Ok(_)=>{},}
+        i+=1;
+    }
+    0
+}

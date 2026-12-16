@@ -1,0 +1,92 @@
+// Non-owning, read-only views of Complex64 elements. Stride zero denotes
+// a broadcast, conjugation is lazy. The caller keeps the allocation live.
+// Contract into an explicitly supplied, disjoint, contiguous output.
+use complex::*;
+use dense_layout::*;
+use result::Result;
+pub const CT_ALIAS:i32=5;
+pub struct ComplexView { data:*Complex64, capacity:u64, layout:DenseLayout, conjugate:bool }
+
+fn storage_valid(data:*Complex64,n:u64)->bool {
+    let base:u64=data as u64;
+    n==0 || (base!=0 && base%8==0 && n<=dense_limit(16) && n<=(18446744073709551615-base)/16)
+}
+pub fn ct_view(data:*Complex64,n:u64,l:DenseLayout)->Result<ComplexView,i32> {
+    if !storage_valid(data,n) || !dense_in_storage(l,n,16) {return Result::Err(DENSE_BOUNDS);}
+    Result::Ok(ComplexView{data:data,capacity:n,layout:l,conjugate:false})
+}
+pub fn ct_dense(data:*Complex64,n:u64,rank:u64,shape:*u64)->Result<ComplexView,i32> {
+    ct_view(data,n,dense_layout(rank,shape,16)?)
+}
+fn valid(a:ComplexView)->bool {
+    storage_valid(a.data,a.capacity) && dense_in_storage(a.layout,a.capacity,16)
+}
+fn relayout(a:ComplexView,l:DenseLayout)->Result<ComplexView,i32> {
+    let mut out:ComplexView=ct_view(a.data,a.capacity,l)?;
+    out.conjugate=a.conjugate;
+    Result::Ok(out)
+}
+pub fn ct_swap(a:ComplexView,i:u64,j:u64)->Result<ComplexView,i32> {
+    relayout(a,dense_swap(a.layout,i,j)?)
+}
+pub fn ct_conj(a:ComplexView)->ComplexView {
+    let mut out:ComplexView=a;
+    out.conjugate=!a.conjugate;
+    out
+}
+pub fn ct_slice(a:ComplexView,axis:u64,start:u64,end:u64,step:u64)->Result<ComplexView,i32> {
+    relayout(a,dense_slice(a.layout,axis,start,end,step,16)?)
+}
+pub fn ct_expand(a:ComplexView,rank:u64,shape:*u64)->Result<ComplexView,i32> {
+    relayout(a,dense_expand(a.layout,rank,shape,16)?)
+}
+fn load(a:*ComplexView,index:u64)->Complex64 {
+    let value:Complex64=a.data[index];
+    if a.conjugate {complex_conj(value)} else {value}
+}
+pub fn ct_get(a:ComplexView,index:u64)->Result<Complex64,i32> {
+    if !valid(a) || index>=a.layout.count {return Result::Err(DENSE_BOUNDS);}
+    Result::Ok(load(&a as *ComplexView,dense_index(a.layout,index)))
+}
+pub fn ct_sum(a:ComplexView)->Result<Complex64,i32> {
+    if !valid(a) {return Result::Err(DENSE_BOUNDS);}
+    let mut z:Complex64=complex_make(0.0,0.0);
+    let mut i:u64=0;
+    while i<a.layout.count {
+        z=complex_add(z,load(&a as *ComplexView,dense_index(a.layout,i)));
+        i+=1;
+    }
+    Result::Ok(z)
+}
+fn overlaps(a:ComplexView,out:*Complex64,n:u64)->bool {
+    if a.capacity==0 || n==0 {return false;}
+    let x:u64=a.data as u64;
+    let y:u64=out as u64;
+    x<y+16*n && y<x+16*a.capacity
+}
+pub fn ct_contract(a:ComplexView,i:u64,b:ComplexView,j:u64,out:*Complex64,n:u64)->Result<ComplexView,i32> {
+    if !valid(a) || !valid(b) || !storage_valid(out,n) {return Result::Err(DENSE_BOUNDS);}
+    let plan:Contraction=dense_contract(a.layout,i,b.layout,j,16)?;
+    let view:ComplexView=ct_view(out,n,plan.output)?;
+    if overlaps(a,out,plan.output.count) || overlaps(b,out,plan.output.count) {return Result::Err(CT_ALIAS);}
+    let left:*ComplexView=&a as *ComplexView;
+    let right:*ComplexView=&b as *ComplexView;
+    let mut index:u64=0;
+    while index<plan.output.count {
+        let x:u64=dense_index(plan.left,index);
+        let y:u64=dense_index(plan.right,index);
+        let mut value:Complex64=complex_make(0.0,0.0);
+        if plan.inner==2 {
+            value=complex_dot2(load(left,x),load(right,y),load(left,x+plan.step_a),load(right,y+plan.step_b));
+        } else {
+            let mut k:u64=0;
+            while k<plan.inner {
+                value=complex_add(value,complex_mul(load(left,x+k*plan.step_a),load(right,y+k*plan.step_b)));
+                k+=1;
+            }
+        }
+        out[index]=value;
+        index+=1;
+    }
+    Result::Ok(view)
+}

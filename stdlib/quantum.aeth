@@ -3,6 +3,10 @@
 // Handles own their buffers: free once; copies are aliases, not new owners.
 use vec::{Vec, vec_new, vec_push, vec_free};
 use result::Result;
+pub use complex::{Complex64, complex_make as q_complex, complex_add as q_add,
+    complex_mul as q_mul, complex_conj as q_conj, complex_scale as q_scale,
+    complex_sub as q_sub, complex_abs2 as q_abs2, complex_pow_i as q_pow_i};
+use complex::complex_dot2;
 use quantum_readout::{ReadoutPlan,readout_plan,readout_add};
 extern "C" {
     fn malloc(size:u64)->*void;
@@ -35,7 +39,7 @@ pub const Q_STORAGE_MAX:u64=1073741824;
 // Plain C layout is also the version-1 CUDA-Q bridge gate record.
 pub struct QuantumGate { kind:i32, target:u32, control:u32, angle:f64 }
 pub struct Circuit { qubits:u32, gates:Vec<QuantumGate> }
-pub struct Complex64 { re:f64, im:f64 }
+
 pub struct QuantumState { qubits:u32, length:u64, amplitudes:*Complex64 }
 
 // A pool budgets requested host amplitude bytes and simultaneous owned states.
@@ -230,22 +234,7 @@ fn q_alloc_vector(qubits:u32)->Result<*QuantumState,i32> {
     amplitudes[0].re=1.0;
     Result::Ok(state)
 }
-pub fn q_complex(re:f64,im:f64)->Complex64 {Complex64{re:re,im:im}}
-pub fn q_mul(a:Complex64,b:Complex64)->Complex64 {
-    q_complex(a.re*b.re-a.im*b.im,a.re*b.im+a.im*b.re)
-}
-pub fn q_add(a:Complex64,b:Complex64)->Complex64 {q_complex(a.re+b.re,a.im+b.im)}
-pub fn q_conj(a:Complex64)->Complex64 {q_complex(a.re,-a.im)}
-pub fn q_scale(a:Complex64,k:f64)->Complex64 {q_complex(a.re*k,a.im*k)}
-pub fn q_sub(a:Complex64,b:Complex64)->Complex64 {q_complex(a.re-b.re,a.im-b.im)}
-pub fn q_abs2(a:Complex64)->f64 {return a.re*a.re+a.im*a.im;}
-pub fn q_pow_i(exponent:u32)->Complex64 {
-    let p:u32=exponent & 3;
-    if p==0 {return q_complex(1.0,0.0);}
-    if p==1 {return q_complex(0.0,1.0);}
-    if p==2 {return q_complex(-1.0,0.0);}
-    return q_complex(0.0,-1.0);
-}
+
 // Row-major 2×2 action on an active amplitude pair of a validated gate.
 // For SWAP the pair differs in both target and control bits.
 pub fn quantum_gate_matrix(gate:QuantumGate)->[Complex64;4] {
@@ -298,8 +287,8 @@ fn q_apply_mask(state:*QuantumState,gate:QuantumGate,mask:u64,bits:u64) {
             state.amplitudes[i]=q_add(q_scale(x,matrix[0].re),q_scale(y,matrix[1].re));
             state.amplitudes[j]=q_add(q_scale(x,matrix[2].re),q_scale(y,matrix[3].re));
         } else {
-            state.amplitudes[i]=q_add(q_mul(matrix[0],x),q_mul(matrix[1],y));
-            state.amplitudes[j]=q_add(q_mul(matrix[2],x),q_mul(matrix[3],y));
+            state.amplitudes[i]=complex_dot2(matrix[0],x,matrix[1],y);
+            state.amplitudes[j]=complex_dot2(matrix[2],x,matrix[3],y);
         }
         i=(((i|fixed)+1)&free_bits)|pattern;
     }

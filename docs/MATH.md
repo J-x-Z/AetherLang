@@ -1,4 +1,29 @@
-# CPU tensors and reverse-mode differentiation
+# Mathematical domains, CPU tensors and reverse-mode differentiation
+
+## Where operations execute
+
+| Domain | Source and representation | Execution and limits |
+| --- | --- | --- |
+| Fixed-width integers and real scalars | Core types, seed middle IR, self-hosted typed expressions | C and LLVM use the declared widths. Runtime integer add, subtract and multiply wrap. Integral division by zero and signed minimum divided by minus one trap. Use an explicit cast to change precision. |
+| Exact fractions and prime fields | Checked Core values in `exact` | CPU reference. Operations return errors on invalid domains, a noninvertible denominator or a checked intermediate overflow. |
+| Real tensors and gradients | `tensor`, `autodiff`, legacy `matrix` aliases | CPU f64, row-major or strided views. An AD tape contains its own copies. |
+| Complex scalars, tensors and amplitudes | `complex`, `complex_tensor`, `quantum` | Two f64 components per Complex64. The name is retained for ABI compatibility. No implicit GPU copy. |
+| Device buffers and sparse matrices | `compute_types`, `compute`, `compute_sparse` | Explicit f32 storage. Host CSR multiplication and provider GEMM have distinct entry points. |
+| Programs with observations or classical control | Core kernel to QISA. The separate workgroup compiler emits ADK1 for accelerators. | CPU reference uses f64. Metal and Vulkan vQPU states use paired f32 with f32 reductions. Selecting those paths explicitly accepts that conversion. |
+
+All three dense layouts count strides in elements and align broadcasting at the last axis. The common layout checker prices storage by element size before allocation. A tensor operation remains a library call in Core. No new primitive IR type or compiler flag is required.
+
+## Choosing a domain
+
+Use `checked_add_i64`, `checked_sub_i64`, `checked_mul_i64` and `checked_div_i64` for trapping cases that should become a `Result`. The signed quotient truncates towards zero. `rational(n,d)` reduces the pair, normalizes the denominator to a positive i64 and represents zero as 0/1. Multiplication and division cross-cancel. Addition and subtraction check their intermediate scaled numerators as well as the final denominator. An intermediate overflow can therefore reject an otherwise representable result. There is no automatic floating conversion.
+
+`fp(p,x)` checks the u32 modulus for primality and reduces the signed input to [0,p). Products widen to u64 before reduction. Negative inputs, p=2, maximum-size residues, mixed fields and a denominator divisible by p are covered in [exact_cases](../tests/regressions/math/exact_cases.aeth). Error codes are 71 for overflow, 72 for division by zero, 73 for an invalid domain and 74 for a noninvertible residue.
+
+`tensor_contract(a,i,b,j)` and `ct_contract(a,i,b,j,out,n)` use the same axis plan. Contracted extents must match. Uncontracted axes on the left precede those on the right, up to four output axes. A length-zero reduction is zero. Complex views borrow storage, including `QuantumState.amplitudes`. Keep that owner alive until the last view is discarded. `ct_swap`, `ct_conj`, `ct_expand` and `ct_slice` change only the view. Conjugation is explicit even for a dot product. Supply separate writable space for a complex contraction. Output overlapping an input allocation is rejected before writes.
+
+For [the network example](../examples/math/network.aeth), a rank-three COPY tensor contracts against the input and then a diagonal rotation. Only the intermediate four-element tensor counts toward its 64-byte temporary peak. The input, output and independent statevector reference are reported separately from that measure. Qubit 0 is the least significant basis bit. The XX expectation is real. Differentiation uses real parameters and the real expectation before measurement. A random measurement outcome has no pathwise derivative in this API.
+
+## Real CPU tensors
 
 The supported numerical path is `stdlib/tensor.aeth` plus `stdlib/autodiff.aeth`.
 All shape handling, indexing, allocation ownership, matrix multiplication and
