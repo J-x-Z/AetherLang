@@ -3,8 +3,8 @@ use runtime::*;
 // Tuple identity is the ordered element type sequence, independent of modules
 // and spelling. The existing aggregate IR supplies actual values and layout.
 pub fn tp_field(ctx:*BootContext,ty:*BootType,index:u64,token:*BootToken)->*BootNode{
- let field:*BootNode=boot_node(ctx,BN_FIELD,token);let name:*u8=boot_alloc(ctx,32) as *u8;if ctx.failed{return 0 as *BootNode;}
- snprintf(name,32,"%llu",index);field.name=name;field.ty=ty;field.flags=8;return field;
+ let field:*BootNode=boot_node(ctx,BN_FIELD,token);let name:*u8=boot_numbered_name(ctx,"",index);if ctx.failed{return 0 as *BootNode;}
+ field.name=name;field.ty=ty;field.flags=8;return field;
 }
 pub fn tp_type(ctx:*BootContext,fields:*BootNode)->*BootType{
  if fields==0 as *BootNode{return boot_type(ctx,BY_VOID);}

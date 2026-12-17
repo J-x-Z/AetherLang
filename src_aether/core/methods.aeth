@@ -14,7 +14,7 @@ pub fn boot_method_generics(ctx:*BootContext,outer:*BootNode,inner:*BootNode,tok
  let mut first:*BootNode=0 as *BootNode;let mut tail:*BootNode=0 as *BootNode;let mut item:*BootNode=outer;
  while item!=0 as *BootNode&&!ctx.failed{
   let copy:*BootNode=boot_alloc(ctx,size_of(BootNode) as u64) as *BootNode;if ctx.failed{return first;}
-  memcpy(copy as *void,item as *void,size_of(BootNode) as u64);copy.next=0 as *BootNode;
+  memcpy(copy as *void,item as *void,size_of(BootNode) as usize);copy.next=0 as *BootNode;
   if tail==0 as *BootNode{first=copy;}else{tail.next=copy;}tail=copy;item=item.next;
  }
  if first==0 as *BootNode{return inner;}tail.next=inner;
@@ -28,8 +28,7 @@ pub fn boot_method_register(ctx:*BootContext,function:*BootNode,target:*BootType
  let metadata:*BootNode=boot_node(ctx,BN_FIELD,function.token);if ctx.failed{return false;}
  metadata.name=function.name;metadata.aux=target;metadata.decl=function;metadata.body=ctx.type_parameters;metadata.next=ctx.methods;ctx.methods=metadata;
  function.aux=target;function.flags=function.flags|BF_METHOD;
- let name:*u8=boot_alloc(ctx,64) as *u8;if ctx.failed{return false;}
- snprintf(name,64,"@method_%d",function.id);function.name=name;return true;
+ function.name=boot_numbered_name(ctx,"@method_",function.id as u64);return !ctx.failed;
 }
 pub fn boot_method_empty(ctx:*BootContext,target:*BootType,parameters:*BootNode,token:*BootToken){
  let metadata:*BootNode=boot_node(ctx,BN_FIELD,token);if ctx.failed{return;}
@@ -92,7 +91,7 @@ fn boot_method_temporary(ctx:*BootContext,node:*BootNode,target:*BootType)->bool
  let local:*BootNode=boot_node(ctx,BN_LET,node.token);let body:*BootNode=boot_node(ctx,BN_BLOCK,node.token);
  let call:*BootNode=boot_node(ctx,BN_METHOD_CALL,node.token);let yield:*BootNode=boot_node(ctx,BN_YIELD,node.token);
  let receiver:*BootNode=boot_node(ctx,BN_IDENT,node.token);if ctx.failed{return false;}
- let name:*u8=boot_alloc(ctx,64) as *u8;if ctx.failed{return false;}snprintf(name,64,"@receiver_%d",local.id);
+ let name:*u8=boot_numbered_name(ctx,"@receiver_",local.id as u64);if ctx.failed{return false;}
  local.name=name;local.ty=target;local.flags=1;local.left=node.left;receiver.name=name;
  call.name=node.name;call.left=receiver;call.params=node.params;yield.left=call;local.next=yield;body.body=local;
  node.kind=BN_VALUE;node.left=0 as *BootNode;node.params=0 as *BootNode;node.body=body;node.ty=0 as *BootType;return true;

@@ -3,11 +3,6 @@ pub fn boot_version()->*u8 { return "0.3.2"; }
 pub fn boot_error(ctx:*BootContext,token:*BootToken,message:*u8) {
  if ctx.failed {return;}
  ctx.failed=true;ctx.diagnostic_token=token;ctx.diagnostic_message=message;
- if ctx.quiet{return;}
- let mut line:i32=1;let mut column:i32=1;
- let mut path:*u8=ctx.path;
- if token!=0 as *BootToken {line=token.line;column=token.column;if token.path!=(0 as *u8) {path=token.path;}}
- printf("%s:%d:%d: %s\n",path,line,column,message);
 }
 pub fn boot_alloc(ctx:*BootContext,size:u64)->*void {
  if ctx.failed {return 0 as *void;}
@@ -15,17 +10,32 @@ pub fn boot_alloc(ctx:*BootContext,size:u64)->*void {
  if size>536870912 || total>536870912-ctx.allocated {
   boot_error(ctx,ctx.cursor,"compiler arena limit (512 MiB) exceeded");return 0 as *void;
  }
- let allocation:*BootArena=malloc(total) as *BootArena;
+ let allocation:*BootArena=malloc(total as usize) as *BootArena;
  if allocation==0 as *BootArena {boot_error(ctx,ctx.cursor,"out of memory");return 0 as *void;}
  allocation.next=ctx.arena;ctx.arena=allocation;ctx.allocated=ctx.allocated+total;
  let payload:*u8=(allocation as *u8)+(size_of(BootArena) as u64);
- memset(payload as *void,0,size);return payload as *void;
+ memset(payload as *void,0,size as usize);return payload as *void;
 }
 pub fn boot_copy(ctx:*BootContext,text:*u8,length:u64)->*u8 {
  if length>33554432 {boot_error(ctx,ctx.cursor,"text exceeds 32 MiB limit");return 0 as *u8;}
  let copy:*u8=boot_alloc(ctx,length+1) as *u8;
  if copy==0 as *u8 {return copy;}
- memcpy(copy as *void,text as *void,length);copy[length]=0;return copy;
+ memcpy(copy as *void,text as *void,length as usize);copy[length]=0;return copy;
+}
+// Build tuple fields and internal identifiers identically on all targets.
+// Boot allocations are zero-initialized, including the final terminator.
+pub fn boot_numbered_name(ctx:*BootContext,prefix:*u8,index:u64)->*u8 {
+ let length:usize=strlen(prefix);
+ let buf:*u8=boot_alloc(ctx,(length as u64)+21) as *u8;
+ if ctx.failed {return 0 as *u8;}
+ let mut i:u32=20;
+ let mut n:u64=index;
+ loop {
+  i-=1;buf[length+(i as usize)]=(48+n%10) as u8;n=n/10;
+  if n==0 {break;}
+ }
+ memcpy((buf+i) as *void,prefix as *void,length);
+ return buf+i;
 }
 pub fn boot_id(ctx:*BootContext)->i32 {
  ctx.next_id=ctx.next_id+1;return ctx.next_id;
@@ -64,9 +74,9 @@ pub fn boot_named_type(ctx:*BootContext,name:*u8)->*BootType {
  created.next=ctx.types;ctx.types=created;return created;
 }
 pub fn boot_context_new(source:*u8,length:u64,path:*u8)->*BootContext {
- let ctx:*BootContext=malloc(size_of(BootContext) as u64) as *BootContext;
+ let ctx:*BootContext=malloc(size_of(BootContext) as usize) as *BootContext;
  if ctx==0 as *BootContext {return ctx;}
- memset(ctx as *void,0,size_of(BootContext) as u64);
+ memset(ctx as *void,0,size_of(BootContext) as usize);
  ctx.source=source;ctx.length=length;ctx.path=path;
  return ctx;
 }

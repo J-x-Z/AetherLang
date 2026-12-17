@@ -60,4 +60,5 @@ export interface Aether {
   probe():Ticket<Record<string,unknown>>; calibrate():Ticket<Record<string,unknown>>;
 }
 export function createAether(options?:Settings):Promise<Aether>;
+export function decodeKernel(output:Uint8Array):{program:Task["program"];lines:number[]};
 export function defineAetherElement(tag?:string):void;

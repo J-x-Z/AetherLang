@@ -61,7 +61,7 @@ pub fn pm_exhaustive(ctx:*BootContext,ty:*BootType,arms:*BootNode)->bool{
 }
 fn pm_value_copy(ctx:*BootContext,source:*BootNode)->*BootNode{
  if source==0 as *BootNode{return source;}let node:*BootNode=boot_alloc(ctx,(size_of(BootNode) as u64)) as *BootNode;if node==0 as *BootNode{return node;}
- memcpy(node as *void,source as *void,(size_of(BootNode) as u64));node.id=boot_id(ctx);node.next=0 as *BootNode;node.left=pm_value_copy(ctx,source.left);return node;
+ memcpy(node as *void,source as *void,(size_of(BootNode) as usize));node.id=boot_id(ctx);node.next=0 as *BootNode;node.left=pm_value_copy(ctx,source.left);return node;
 }
 pub fn pm_projection(ctx:*BootContext,subject:*BootNode,variant:*BootNode,field:*BootNode)->*BootNode{
  let value:*BootNode=boot_node(ctx,BN_ENUM_FIELD,subject.token);if ctx.failed{return value;}

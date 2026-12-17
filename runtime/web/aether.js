@@ -278,6 +278,35 @@ export async function createAether(options={}) {
   };
 }
 
+// Decode qisac's verified observation prefix. Target is the first operand
+// inside QISA and the second operand in portable two-wire JSON gates.
+export function decodeKernel(output) {
+  const data=bytes(output);
+  ensure(data.byteLength>=16,"CORRUPT","missing editor response");
+  const raw=new DataView(data.buffer,data.byteOffset,data.byteLength);
+  const u=i=>raw.getUint32(i,true);
+  if(!u(0)) {
+    ensure(u(12)===data.length-16,"CORRUPT","truncated compiler diagnostic");
+    const message=new TextDecoder("utf-8",{fatal:true}).decode(data.subarray(16));
+    throw failure("COMPILE","editor.aeth:"+u(4)+":"+u(8)+": "+message,{line:u(4),column:u(8)});
+  }
+  ensure(u(0)===0x31495141 && u(4)===1 && u(8)>=1 && u(8)<=22 &&
+    u(12)<=254 && data.length===16+24*u(12),"CORRUPT","invalid editor response");
+  const ops=["","h","x","y","z","rx","ry","rz","cx","cz","swap"];
+  const lines=[],gates=[],qubits=u(8);
+  for(let i=16;i<data.length;i+=24){
+    const op=u(i),a=u(i+4),b=u(i+8);
+    ensure(op>=1 && op<=10 && a<qubits && (op<8 || b<qubits && b!==a),"CORRUPT","invalid gate");
+    const gate={op:ops[op],q:op>=8?[b,a]:[a]};
+    if(op>=5&&op<=7){
+      gate.angle=raw.getFloat64(i+16,true);
+      ensure(Number.isFinite(gate.angle),"NUMERIC","nonfinite rotation");
+    }
+    gates.push(gate);lines.push(u(i+12));
+  }
+  return {program:{qubits,gates},lines};
+}
+
 // Optional. Importing the SDK never defines a custom element on its own.
 export function defineAetherElement(tag="aether-runtime"){
   if(customElements.get(tag))return;

@@ -1,11 +1,11 @@
 // Shared model of the independently loaded Core compiler modules. Source loading,
 // imports, lexing, parsing, checking and C emission all run in Aether.
 extern "C" {
- fn strncmp(a:*u8,b:*u8,n:u64)->i32; fn snprintf(dst:*u8,n:u64,fmt:*u8,...)->i32;
- fn malloc(size:u64)->*void; fn free(pointer:*void);
- fn memset(pointer:*void,value:i32,size:u64)->*void;
- fn memcpy(dest:*void,source:*void,size:u64)->*void;
- fn strlen(text:*u8)->u64; fn strcmp(a:*u8,b:*u8)->i32;
+ fn strncmp(a:*u8,b:*u8,n:usize)->i32; fn snprintf(dst:*u8,n:u64,fmt:*u8,...)->i32;
+ fn malloc(size:usize)->*void; fn free(pointer:*void);
+ fn memset(pointer:*void,value:i32,size:usize)->*void;
+ fn memcpy(dest:*void,source:*void,size:usize)->*void;
+ fn strlen(text:*u8)->usize; fn strcmp(a:*u8,b:*u8)->i32;
  fn fclose(file:*void)->i32;
  fn fread(data:*void,size:u64,count:u64,file:*void)->u64;
  fn fwrite(data:*u8,size:u64,count:u64,file:*void)->u64;

@@ -1,0 +1,16 @@
+// In-memory device frontend shared by the native drivers and Web editor.
+// I/O and diagnostic rendering belong to the embedding host.
+use model::*;
+use runtime::*;
+use lexer::boot_lex;
+use parser::boot_parse;
+
+pub fn device_parse_buffer(ctx:*BootContext)->bool {
+    let module:*BootModule=boot_alloc(ctx,size_of(BootModule) as u64) as *BootModule;
+    if ctx.failed {return false;}
+    module.path=ctx.path; module.source=ctx.source; module.length=ctx.length;
+    ctx.module=module;
+    if !boot_lex(ctx) {return false;}
+    module.tokens=ctx.tokens;
+    return boot_parse(ctx);
+}

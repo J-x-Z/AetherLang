@@ -1,0 +1,91 @@
+#![no_main]
+// Editor module: parse real Core, lower through qisac and verify wire lifetimes.
+// No name resolution against disk, C emission, linker or user-code execution.
+use model::*;
+use runtime::*;
+use device_frontend::device_parse_buffer;
+use qisa_lower::qisa_lower;
+use quantum::QuantumGate;
+use qisa::*;
+use result::Result;
+use web::*;
+use text::utf8_valid;
+
+// A compact response separates diagnostics from the verified observation
+// prefix. All multibyte fields are little endian. No AST pointers escape.
+fn explain(r:*WebRequest,line:u32,column:u32,why:*u8)->i32 {
+    let size:usize=strlen(why);
+    if !web_space(r,16+(size as u64),0) {return WEB_LIMIT;}
+    let out:*u32=r.output as *u32;
+    out[0]=0;out[1]=line;out[2]=column;out[3]=size as u32;
+    memcpy((r.output+16) as *void,why as *void,size);
+    0
+}
+fn located(r:*WebRequest,image:*QImage,pc:u32,why:*u8)->i32 {
+    if pc>=image.header.count {return explain(r,1,1,why);}
+    let here:QSource=image.locations[pc];
+    explain(r,here.line,here.column,why)
+}
+fn export_prefix(r:*WebRequest,image:*QImage)->i32 {
+    let mut issue:u32=0;
+    let stop:u32=match qisa_prefix_end(image,&mut issue as *u32) {
+        Result::Ok(v)=>v,
+        Result::Err(e)=>{return located(r,image,issue,"expected a unitary prefix ending with suspend()");}
+    };
+    if image.header.qubits>22 {return explain(r,1,1,"the Web statevector profile accepts up to 22 wires");}
+    let mut i:u32=0;
+    let mut count:u32=0;
+    while i<image.header.count {
+        let op:u32=image.code[i].op;
+        if i<stop && op>=1 && op<=10 {
+            count+=1;
+            if count>254 {return located(r,image,i,"the portable task accepts at most 254 gates");}
+        }
+        if i>stop && op!=QA_RESET && op!=QA_FREE && op!=QA_END {
+            return located(r,image,i,"only reset and qfree may follow the observation boundary");
+        }
+        i+=1;
+    }
+    if !web_space(r,16+24*(count as u64),0) {return WEB_LIMIT;}
+    let out:*u32=r.output as *u32;
+    out[0]=QISA_MAGIC;out[1]=QISA_VERSION;out[2]=image.header.qubits;out[3]=count;
+    i=0;
+    let mut at:u32=4;
+    while i<stop {
+        let w:QWord=image.code[i];
+        if w.op>=1 && w.op<=10 {
+            let g:QuantumGate=qisa_gate(image,w);
+            out[at]=g.kind as u32;out[at+1]=g.target;out[at+2]=g.control;out[at+3]=image.locations[i].line;
+            (out as *f64)[at/2+2]=g.angle;
+            at+=6;
+        }
+        i+=1;
+    }
+    0
+}
+fn compile_editor(r:*WebRequest,ctx:*BootContext)->i32 {
+    let mut image:*QImage=0 as *QImage;
+    if device_parse_buffer(ctx) {
+        image=qisa_lower(ctx,0,0 as **u8);
+    }
+    if image==0 as *QImage {
+        if ctx.diagnostic_message==0 as *u8 {return WEB_INVALID;}
+        let t:*BootToken=ctx.diagnostic_token;
+        if t==0 as *BootToken {return explain(r,1,1,ctx.diagnostic_message);}
+        return explain(r,t.line as u32,t.column as u32,ctx.diagnostic_message);
+    }
+    let status:i32=export_prefix(r,image);
+    qisa_free(image);status
+}
+#[no_mangle] fn aether_run(r:*WebRequest)->i32 {
+    if r.op!=0 || r.previous!=0 {return WEB_INVALID;}
+    if r.length>8192 {return WEB_LIMIT;}
+    if !utf8_valid(r.input,r.length as u64) {return WEB_INVALID;}
+    let mut pos:u32=0;
+    while pos<r.length {if r.input[pos]==0 {return WEB_INVALID;}pos+=1;}
+    let ctx:*BootContext=boot_context_new(r.input,r.length as u64,"editor.aeth");
+    if ctx==0 as *BootContext {return 2;}
+    ctx.quiet=true;
+    let status:i32=compile_editor(r,ctx);
+    boot_context_free(ctx);status
+}

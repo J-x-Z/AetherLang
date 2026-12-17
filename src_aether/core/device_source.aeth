@@ -2,10 +2,20 @@
 // No host import resolver, macro execution or SDK lookup is involved.
 use model::*;
 use runtime::*;
-use lexer::boot_lex;
-use parser::boot_parse;
+use device_frontend::device_parse_buffer;
 use host_platform::{fopen,fseek,ftell,realpath,mkstemp,fdopen,close,rename,remove};
 use native_driver::boot_sibling;
+
+pub fn device_report(ctx:*BootContext) {
+ if ctx.diagnostic_message==0 as *u8 {return;}
+ let token:*BootToken=ctx.diagnostic_token;
+ let message:*u8=ctx.diagnostic_message;
+ if ctx.quiet{return;}
+ let mut line:i32=1;let mut column:i32=1;
+ let mut path:*u8=ctx.path;
+ if token!=0 as *BootToken {line=token.line;column=token.column;if token.path!=(0 as *u8) {path=token.path;}}
+ printf("%s:%d:%d: %s\n",path,line,column,message);
+}
 
 pub fn device_read(ctx:*BootContext, limit:u64)->bool {
     let file:*void=fopen(ctx.path,"rb");
@@ -26,13 +36,7 @@ pub fn device_read(ctx:*BootContext, limit:u64)->bool {
 }
 pub fn device_parse(ctx:*BootContext)->bool {
     if !device_read(ctx,1048576) {return false;}
-    let module:*BootModule=boot_alloc(ctx,size_of(BootModule) as u64) as *BootModule;
-    if ctx.failed {return false;}
-    module.path=ctx.path; module.source=ctx.source; module.length=ctx.length;
-    ctx.module=module;
-    if !boot_lex(ctx) {return false;}
-    module.tokens=ctx.tokens;
-    return boot_parse(ctx);
+    return device_parse_buffer(ctx);
 }
 pub fn device_write(ctx:*BootContext, path:*u8, data:*u8, bytes:u64)->bool {
     if strcmp(path,ctx.path)==0 {boot_error(ctx,ctx.cursor,"input and output must differ");return false;}

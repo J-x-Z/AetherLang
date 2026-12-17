@@ -4,7 +4,7 @@ use type_model::*;
 use enum_model::*;
 // Borrowed dynamic objects are opaque, closed-world enums. Each variant stores
 // precisely one checked reference; the existing emitters supply tag + union.
-fn dy_name(ctx:*BootContext,id:i32)->*u8{let name:*u8=boot_alloc(ctx,64) as *u8;if !ctx.failed{snprintf(name,64,"@dynamic_%d",id);}return name;}
+fn dy_name(ctx:*BootContext,id:i32)->*u8{return boot_numbered_name(ctx,"@dynamic_",id as u64);}
 fn dy_ident(ctx:*BootContext,binding:*BootNode)->*BootNode{let node:*BootNode=boot_node(ctx,BN_IDENT,binding.token);if !ctx.failed{node.name=binding.name;node.decl=binding;node.ty=binding.ty;}return node;}
 pub fn boot_dynamic_impl(ctx:*BootContext,contract:*BootType,target:*BootType,token:*BootToken)->*BootDynImplementation{
  let item:*BootDynImplementation=boot_alloc(ctx,size_of(BootDynImplementation) as u64) as *BootDynImplementation;if ctx.failed{return item;}
