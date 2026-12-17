@@ -43,6 +43,44 @@ with tempfile.TemporaryDirectory() as d:
                 [str(src)+':2:', 'EWEB01', dependency, 'main -> call -> hidden', '--target native']),result
         src.write_text(src.read_text().replace('main()->i32 { call()', 'main()->i32 { 7'))
         run(driver,'check',src,'--target','web')
+    # fs carries a private LP64 malloc declaration. A different module
+    # uses wasm32 malloc. The former must not poison the latter.
+    imports = 'use fs::file_exists;\nuse string::{dup,len,dealloc};\n'
+    library = 'fn probe()->bool {file_exists("unused")}\n'
+    body = 'let s:*u8=dup("abc");let n:i32=len(s) as i32;dealloc(s);n'
+    src.write_text(imports + library + 'fn main()->i32 {' + body + '}\n')
+    run(driver,'build',src,'--sysroot',root,'--target','web','--emit-c','-o',work/'shared.c')
+    c = (work/'shared.c').read_text()
+    assert 'malloc(' in c and 'access(' not in c and 'fopen(' not in c
+    src.write_text(imports + library + 'fn main()->i32 {if probe(){return 0;}' + body + '}\n')
+    result=subprocess.run([driver,'check',src,'--sysroot',root,'--target','web'],capture_output=True,text=True)
+    assert result.returncode and all(word in result.stderr for word in
+           ['fs.aeth:', 'EWEB01', 'access', 'main -> probe -> file_exists']), result
+    # Checking only the machine signature is not enough. Distinct pointer
+    # types lower to i32 but still give incompatible C declarations.
+    duplicate = ('use string::len;\nextern "C" {fn strlen(p:*void)->usize;}\n'
+                 'fn main()->i32 {let a:i32=len("q") as i32;')
+    src.write_text(duplicate + 'a}\n')
+    run(driver,'check',src,'--sysroot',root,'--target','web')
+    for target,message in [('native','incompatible cross-module'),('web','EWEB02')]:
+        src.write_text(duplicate + 'a + (strlen("m" as *void) as i32)}\n')
+        result=subprocess.run([driver,'check',src,'--sysroot',root,'--target',target],capture_output=True,text=True)
+        assert result.returncode and message in result.stderr, result
+        if target=='web':
+            assert 'strlen' in result.stderr, result
+    # Substitution of an actual Aether definition for an imported symbol
+    # must still validate the source-level type of the live call.
+    (work/'linked.aeth').write_text(
+        '#[no_mangle] pub fn transform(x:i32)->i32 { x+1 }\npub fn marker()->i32 { 2 }\n')
+    for width in ('i32','i64'):
+        src.write_text('use linked::marker;\nextern "C" {fn transform(x:'+width+')->i32;}\n'
+                       'fn main()->i32 {marker()+transform(9)}\n')
+        result=subprocess.run([driver,'check',src,'--sysroot',root,'-I',work,'--target','web'],
+                              capture_output=True,text=True)
+        if width=='i32':
+            assert result.returncode==0, result
+        else:
+            assert result.returncode and 'EWEB02' in result.stderr and 'transform' in result.stderr, result
     src.write_text('extern "C" {fn malloc(size:u64)->*void;} fn native_page(){malloc(8);} fn main()->i32 {3}\n')
     run(driver,'build',src,'--target','web','--emit-c','-o',work/'pruned.c')
     assert 'malloc(' not in (work/'pruned.c').read_text()

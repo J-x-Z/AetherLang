@@ -704,7 +704,10 @@ pub fn boot_check(ctx:*BootContext)->bool {
    // They still need the ordinary signature and body checks below.
    if item.origin==0 as *BootNode && prior.origin==0 as *BootNode && strcmp(prior.name,item.name)==0 {
     if boot_c_symbol(prior) && boot_c_symbol(item) {
-     if !boot_foreign_same(prior,item){boot_error(ctx,item.token,"incompatible cross-module foreign declarations");return false;}
+     // A private, native-only extern in another module need not exist
+     // in the wasm32 program. web_check reconciles surviving imports.
+     let deferred:bool=ctx.web && prior.owner!=item.owner && ((prior.flags|item.flags)&2)!=0;
+     if !deferred && !boot_foreign_same(prior,item){boot_error(ctx,item.token,"incompatible cross-module foreign declarations");return false;}
      if (prior.flags&BF_EXPORT)!=0 && (item.flags&BF_EXPORT)!=0{boot_error(ctx,item.token,"duplicate exported definition");return false;}
      if prior.owner==item.owner && (prior.flags&2)!=0 && (item.flags&2)!=0 {boot_error(ctx,item.token,"duplicate top-level name");return false;}
     }else if prior.owner==item.owner{boot_error(ctx,item.token,"duplicate top-level name");return false;}

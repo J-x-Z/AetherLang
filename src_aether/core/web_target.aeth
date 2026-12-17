@@ -64,6 +64,20 @@ fn web_failure(ctx:*BootContext,node:*BootNode,chain:*u8,symbol:*u8) {
     snprintf(message,4096,"EWEB01 unsupported Web dependency %s via %s. Use a portable input buffer, explicit aw_* host capability, or --target native.",symbol,chain);
     boot_error(ctx,node.token,message);
 }
+// Compare only imports which survive graph pruning. Even a pair of
+// wasm32 imports with identical machine slots may differ in pointer type.
+// A linked definition must match the live declaration before substitution.
+fn web_consistent(ctx:*BootContext,f:*BootNode,actual:*BootNode)->bool {
+    if actual!=0 as *BootNode {return boot_foreign_same(f,actual);}
+    if (f.flags&BF_WEB_LIVE)!=0 {return true;}
+    let mut other:*BootNode=ctx.program.body;
+    while other!=0 as *BootNode {
+        if (other.flags&BF_WEB_LIVE)!=0 && (other.flags&2)!=0 &&
+           strcmp(f.name,other.name)==0 && !boot_foreign_same(f,other) {return false;}
+        other=other.next;
+    }
+    true
+}
 fn web_visit(ctx:*BootContext,node:*BootNode,chain:*u8,depth:i32) {
     if ctx.failed || node==0 as *BootNode {return;}
     if depth>512 {boot_error(ctx,node.token,"web dependency graph exceeds depth limit");return;}
@@ -74,17 +88,17 @@ fn web_visit(ctx:*BootContext,node:*BootNode,chain:*u8,depth:i32) {
         if decl.kind==BN_FN || decl.kind==BN_STATIC {
             if (decl.flags&2)!=0 {
                 let actual:*BootNode=boot_symbol_definition(ctx,decl);
-                if actual!=0 as *BootNode {decl=actual;}
-                else {
-                    let sig:*u8=web_signature(decl.name);
-                    if decl.kind==BN_STATIC || sig==0 as *u8 {web_failure(ctx,node,chain,decl.name);return;}
-                    if !web_matches(decl,sig) {
-                        let msg:*u8=boot_alloc(ctx,4096) as *u8;
-                        if ctx.failed {return;}
-                        snprintf(msg,4096,"EWEB02 invalid Web ABI for %s via %s. Use usize for lengths and the exact web_host or C prototype.",decl.name,chain);
-                        boot_error(ctx,node.token,msg);return;
-                    }
+                let sig:*u8=web_signature(decl.name);
+                if actual==0 as *BootNode && (decl.kind==BN_STATIC || sig==0 as *u8) {
+                    web_failure(ctx,node,chain,decl.name);return;
                 }
+                if !web_consistent(ctx,decl,actual) || (actual==0 as *BootNode && !web_matches(decl,sig)) {
+                    let msg:*u8=boot_alloc(ctx,4096) as *u8;
+                    if ctx.failed {return;}
+                    snprintf(msg,4096,"EWEB02 invalid Web ABI for %s via %s. Use usize for lengths and the exact web_host or C prototype.",decl.name,chain);
+                    boot_error(ctx,node.token,msg);return;
+                }
+                if actual!=0 as *BootNode {decl=actual;}
             }
             if (decl.flags&BF_WEB_LIVE)==0 {
                 decl.flags=decl.flags|BF_WEB_LIVE;
