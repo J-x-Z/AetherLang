@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#e8eff5">
+<title>Mote · Aether 量子形态</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<main>
+  <header>
+    <div class="identity"><svg viewBox="0 0 36 36" aria-hidden="true"><path d="M18 3C16 10 6 15 6 22a12 12 0 0 0 24 0C30 15 20 10 18 3Z"/><path d="M12 22a6 6 0 0 0 6 6"/><circle cx="28" cy="8" r="2.3"/></svg>
+      <strong>Mote</strong><span>量子形态</span>
+    </div>
+    <div class="tools">
+      <span id="live" role="status">准备中</span>
+      <button type="button" id="reset" title="重新开始" aria-label="重新开始"><svg viewBox="0 0 24 24"><path d="M4 4v6h6M4.5 10A8 8 0 1 1 5 16"/></svg></button>
+      <button type="button" id="pause" title="暂停" aria-label="暂停" aria-pressed="false" disabled><svg viewBox="0 0 24 24"><path class="pause" d="M9 6v12m6-12v12"/><path class="play" d="M8 5l11 7-11 7z"/></svg></button>
+    </div>
+  </header>
+  <div id="stage" tabindex="0" aria-label="拖动旋转视角，轻点切换形态，方向键旋转，Enter 切换">
+    <div class="pool"><i></i></div>
+    <canvas id="mote" aria-label="由三量子位线路驱动的 Mote"></canvas>
+    <div class="heading"><span id="index">01 / 03</span><h1 id="shape">流滴</h1><span id="english">DROPLET</span></div>
+    <div class="readout" aria-live="off">
+      <div><span>⟨Z₀⟩</span><b id="z">—</b></div>
+      <div><span>光环半径</span><b id="radius">—</b></div>
+      <meter id="level" min="0.30" max="0.50" value="0.4">0.40</meter>
+      <small>r = 0.40 − 0.10 ⟨Z₀⟩</small>
+    </div>
+    <p id="hint">拖动旋转 · 轻点变形</p>
+    <button type="button" id="wake" hidden>轻点唤醒</button>
+  </div>
+  <div id="problem" role="alert" hidden></div>
+  <div class="bottom">
+    <section class="dock" aria-label="形态和线路">
+      <div id="forms" role="group" aria-label="形态">
+        <button type="button" aria-pressed="true" data-form="0"><svg viewBox="0 0 24 24"><path d="M12 2C10 7 4.5 10 4.5 15a7.5 7.5 0 0 0 15 0C19.5 10 14 7 12 2Z"/><path d="M8.3 15a4 4 0 0 0 2.2 3.5"/></svg>流滴</button>
+        <button type="button" aria-pressed="false" data-form="1"><svg viewBox="0 0 24 24"><path d="M8 11Q2 2 6 2q3-1 5 8h2q2-9 5-8 4 0-2 9c7 2 6 10-4 10S1 13 8 11Z"/><path d="M9 15h.1m5.9 0h.1"/></svg>月兔</button>
+        <button type="button" aria-pressed="false" data-form="2"><svg viewBox="0 0 24 24"><path d="M2 6q5 3 7 1a4 4 0 0 1 6 0q2 2 7-1-1 6-7 8l-3 7-3-7Q3 12 2 6Z"/></svg>星鳐</button>
+      </div>
+      <label class="drive">旋转角 θ <output id="angle" for="drive">0.182 rad</output>
+        <input id="drive" type="range" min="0" max="100" step="1" value="46" aria-label="旋转角">
+      </label>
+      <div class="switches" role="group" aria-label="独立控制">
+        <button type="button" aria-pressed="false" id="freeze" title="冻结量子态，继续绘制"><svg viewBox="0 0 24 24"><path d="M12 2v20M3 7l18 10M3 17 21 7M9 4l3 3 3-3m0 16-3-3-3 3M4 11l4-1-1-4m10 12-1-4 4-1M7 18l1-4-4-1m13-7-1 4 4 1"/></svg>冻结模拟</button>
+        <button type="button" aria-pressed="false" id="lock" title="固定相机后仍可拖动旋转角"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></svg>固定相机</button>
+        <button type="button" aria-pressed="false" id="low" title="只降低绘制频率和装饰密度"><svg viewBox="0 0 24 24"><path d="M5 16C0 6 15 7 20 3c0 17-7 19-14 15m-3 3q3-6 12-11"/></svg>低功耗</button>
+      </div>
+    </section>
+    <footer>
+      <span>计算 <b id="compute">—</b></span>
+      <span>绘制 <b id="render">—</b></span>
+      <span class="clock">步 <b id="ticks">0</b> · <b id="ms">—</b> ms</span>
+      <span class="credit">AetherLang 0.3.2</span>
+    </footer>
+  </div>
+</main>
+<noscript>此页面需要 JavaScript、WebAssembly 和 Worker。</noscript>
+<script type="module" src="./app.mjs"></script>
+</body>
+</html>

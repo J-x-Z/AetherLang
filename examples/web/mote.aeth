@@ -1,0 +1,52 @@
+#![no_main]
+// Mote model, version 1. The browser supplies a normalized drive, converts
+// the bound circuit to AWT1 and commits exactly one 1/12 s tick at a time.
+use web::*;
+use web_circuit::*;
+use web_quantum::wq_run;
+use quantum::{QuantumGate,Q_RY,Q_RZ,Q_RX,Q_CX,Q_CZ};
+
+fn motion(r:*WebRequest)->i32 {
+    if r.length!=8 || r.previous!=0 {return WEB_INVALID;}
+    let drive:f64=(r.input as *f64)[0];
+    if !(drive>=0.0 && drive<=1.0) {return WEB_INVALID;}
+    if !web_prefix(r,3,6) {return WEB_LIMIT;}
+    let theta:f64=0.044+0.300*drive;
+    let gates:[QuantumGate;6]=[
+        QuantumGate{kind:Q_RY,target:0,control:0,angle:theta},
+        QuantumGate{kind:Q_RX,target:1,control:0,angle:0.084},
+        QuantumGate{kind:Q_CX,target:1,control:0,angle:0.0},
+        QuantumGate{kind:Q_RY,target:2,control:0,angle: -0.062},
+        QuantumGate{kind:Q_CZ,target:2,control:1,angle:0.0},
+        QuantumGate{kind:Q_RZ,target:0,control:0,angle:0.021+0.023*drive}
+    ];
+    let mut i:u32=0;
+    while i<6 {
+        if !web_gate(r,i,gates[i],0) {return WEB_INVALID;}
+        i+=1;
+    }
+    0
+}
+
+// Map a true, non-destructive Z observation to a compact material/pose rig.
+// Display interpolation cannot advance the circuit or draw new samples.
+fn pose(r:*WebRequest)->i32 {
+    if r.length!=8 || r.previous!=0 {return WEB_INVALID;}
+    let z:f64=(r.input as *f64)[0];
+    if !(z>= -1.000000001 && z<=1.000000001) {return WEB_NUMERIC;}
+    if !web_space(r,48,0) {return WEB_LIMIT;}
+    let p:f64=0.5*(1.0-z);
+    let out:*f64=r.output as *f64;
+    out[0]=0.94+0.15*p;       // silhouette width
+    out[1]=0.30+0.20*p;       // orbital radius
+    out[2]=0.16+0.74*p;       // tint
+    out[3]=0.12+0.57*p;       // appendage spread (radians)
+    out[4]= -0.04+0.15*p;     // lift
+    out[5]=0.70+0.27*p;       // core intensity
+    0
+}
+#[no_mangle] fn aether_run(r:*WebRequest)->i32 {
+    if r.op==10 {return motion(r);}
+    if r.op==11 {return pose(r);}
+    wq_run(r)
+}

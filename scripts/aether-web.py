@@ -12,6 +12,26 @@ import tempfile
 from web_build import RUNTIME, VERSION, compiler, digest, modules, native, write_manifest
 
 
+UI_IMPORT = re.compile(r'^import \{([\w ,]+)\} from "\./([a-zA-Z0-9_-]+\.mjs)";$', re.M)
+
+
+def link_ui(source, read):
+    """Flat sibling modules with named exports. Keep their locals private."""
+    def inline(match):
+        names, module = match.groups()
+        if module in ("app.mjs", "worker.mjs", "core.mjs", "gpu.mjs"):
+            raise SystemExit(f"reserved UI module: {module}")
+        child = read(module)
+        if re.search(r"^import\s", child, flags=re.M):
+            raise SystemExit("offline UI helpers must be independent: "+module)
+        child = re.sub(r'^export (?=(?:async )?(?:function|const|class) )', '', child, flags=re.M)
+        return "const {"+names+"}=(()=>{\n"+child+"\nreturn {"+names+"};\n})();"
+    linked = UI_IMPORT.sub(inline, source)
+    if re.search(r"^import\s", linked, flags=re.M):
+        raise SystemExit('unsupported offline import: use named imports from "./aether.js" or sibling helpers')
+    return linked
+
+
 def embedded(folder, manifest):
     """Link our own small, flat ESM graph. No eval, runtime URL fetch or CDN."""
     def read(name):
@@ -23,11 +43,14 @@ def embedded(folder, manifest):
     worker = core + "\n" + (strip_imports(read("gpu.mjs")) if gpu else "") + "\n"
     worker += strip_imports(read("worker.mjs")).replace('() => import("./gpu.mjs")',
                         'async () => ({openGpu})' if gpu else 'async () => ({})')
+    # Local file origins are opaque. A classic Blob worker avoids a module
+    # fetch from blob:null while retaining the same, import-free program.
+    worker = '"use strict";\n' + re.sub(r'^export ', '', worker, flags=re.M)
     assets = {name:base64.b64encode((folder/name).read_bytes()).decode("ascii")
               for name in manifest["files"] if name.endswith((".wasm", ".wgsl"))}
     bundle = {"manifest": manifest, "worker": worker, "assets": assets}
     sdk = strip_imports(read("aether.js")).replace("embedded=options.bundle;", "embedded=inlinePackage;")
-    app = strip_imports(read("app.mjs"))
+    app = link_ui(strip_imports(read("app.mjs")), read)
     script = "const inlinePackage="+json.dumps(bundle,separators=(',',':'))+";\n"+core+"\n"+sdk+"\n{\n"+app+"\n}"
     html = read("index.html")
     link = '<link rel="stylesheet" href="./style.css">'
@@ -51,6 +74,10 @@ def bundle(args, stage):
             modules(args.playground,Path(tmp),args.compiler,False,args.include)
             shutil.copyfile(Path(tmp)/"scalar.wasm",stage/"playground.wasm")
     for name in ("index.html","app.mjs","style.css"):
+        shutil.copyfile(args.ui/name,stage/name)
+    for _,name in UI_IMPORT.findall((stage/"app.mjs").read_text()):
+        if (stage/name).exists():
+            raise SystemExit(f"duplicate or reserved module name: {name}")
         shutil.copyfile(args.ui/name,stage/name)
     return write_manifest(stage,dict(source_sha256=digest(args.source),entry=entry,profile=args.profile,
         webgpu=gpu,simd=not args.scalar_only,playground=bool(args.playground),

@@ -166,7 +166,7 @@ async function parallel(core,variant,input,info,opts) {
   ensure(!Object.keys(cfg.host).length,"CAPABILITY","batch execution requires pure compute");
   try {
     while(pool.length<lanes-1) {
-      const child=new Worker(self.location.href,{type:"module",name:"aether-lane"});
+      const child=new Worker(self.location.href,{type:cfg.inline?"classic":"module",name:"aether-lane"});
       pool.push(child);
       await notify(child,{id:++serial,kind:"boot",cfg:{...cfg,inline:null,threads:1,webgpu:false},
         module:core.module,variant});

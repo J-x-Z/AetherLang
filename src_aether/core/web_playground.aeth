@@ -9,6 +9,7 @@ use quantum::QuantumGate;
 use qisa::*;
 use result::Result;
 use web::*;
+use web_circuit::*;
 use text::utf8_valid;
 
 // A compact response separates diagnostics from the verified observation
@@ -46,18 +47,15 @@ fn export_prefix(r:*WebRequest,image:*QImage)->i32 {
         }
         i+=1;
     }
-    if !web_space(r,16+24*(count as u64),0) {return WEB_LIMIT;}
-    let out:*u32=r.output as *u32;
-    out[0]=QISA_MAGIC;out[1]=QISA_VERSION;out[2]=image.header.qubits;out[3]=count;
+    if !web_prefix(r,image.header.qubits,count) {return WEB_LIMIT;}
     i=0;
-    let mut at:u32=4;
+    let mut at:u32=0;
     while i<stop {
         let w:QWord=image.code[i];
         if w.op>=1 && w.op<=10 {
             let g:QuantumGate=qisa_gate(image,w);
-            out[at]=g.kind as u32;out[at+1]=g.target;out[at+2]=g.control;out[at+3]=image.locations[i].line;
-            (out as *f64)[at/2+2]=g.angle;
-            at+=6;
+            if !web_gate(r,at,g,image.locations[i].line) {return WEB_INVALID;}
+            at+=1;
         }
         i+=1;
     }

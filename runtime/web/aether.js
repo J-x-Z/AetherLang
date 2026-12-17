@@ -127,7 +127,7 @@ export async function createAether(options={}) {
     if(worker||closed)return;
     const epoch=++generation;
     try {
-      worker=new Worker(url,{type:"module",name:"aether-aw1"});
+      worker=new Worker(url,{type:embedded?"classic":"module",name:"aether-aw1"});
       worker.onmessage=({data})=>{
         if(epoch!==generation){discarded++;return;}
         if(data.id!==0){finish(data);return;}

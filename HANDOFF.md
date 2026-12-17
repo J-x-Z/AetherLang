@@ -4,6 +4,10 @@
 
 本机日常终端可直接运行 `aethc`、`aethc-native`、`jxz` 和 `jxz-native`。工具链安装在外置卷 `/Volumes/WINDOWS/work/aetherlang-toolchain`。
 
+## 0.3.2 本地 Web 目标 · 2026-12-17
+
+起点 `c1c95bd`。工作目录 `W=/Volumes/WINDOWS/work/aetherlang-upgrade-work/v032-web-20261217`。编译器、AW1、可移植任务、SDK 与独立内核编辑器已提交到 `5d6bee6`。M4 通过 C 和 LLVM 自举固定点、原生数学 quick、原生与 WASM 量子差分及三浏览器 SDK 验证。使用 `WEB_COMPILER=$W/tools/editor-compiler python3 scripts/aether-web.py examples/web/lab.aeth --profile quantum --out-dir "$W/checks/next"`。下一项为三个页面、同一目录的验收及混合长测。保持 0.3.1 安装与远端不动。
+
 ## 0.3.1 正式分发与日用安装 · 2026-12-16
 
 从 `v0.3.0` 的 `3559747` 快进到 `f66e7284cfd4118a63ec5189db2b92183045b896`，发布时 `master`、`v0.3.1` 和五个发行包均指向这份代码。[发行与安装](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.1) · [主线 CI](https://github.com/J-x-Z/AetherLang/actions/runs/49804896544) · [Linux](https://github.com/J-x-Z/AetherLang/actions/runs/49802247355) · [Windows](https://github.com/J-x-Z/AetherLang/actions/runs/49804476304)

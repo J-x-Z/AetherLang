@@ -1,0 +1,21 @@
+// Pointer-free interchange for a bound, unitary prefix. The SDK converts
+// these records to portable program objects, then AWT1 rechecks the task.
+use web::*;
+use qisa::{QISA_MAGIC,QISA_VERSION};
+use quantum::{QuantumGate,quantum_gate_valid};
+
+pub fn web_prefix(r:*WebRequest,qubits:u32,count:u32)->bool {
+    if qubits==0 || qubits>22 || count>254 || !web_space(r,16+24*(count as u64),0) {return false;}
+    let out:*u32=r.output as *u32;
+    out[0]=QISA_MAGIC;out[1]=QISA_VERSION;out[2]=qubits;out[3]=count;
+    true
+}
+pub fn web_gate(r:*WebRequest,index:u32,g:QuantumGate,line:u32)->bool {
+    let out:*u32=r.output as *u32;
+    if r.written<16 || r.written>r.capacity || index>=(r.written-16)/24 ||
+       !quantum_gate_valid(out[2],g) {return false;}
+    let at:u32=4+6*index;
+    out[at]=g.kind as u32;out[at+1]=g.target;out[at+2]=g.control;out[at+3]=line;
+    (out as *f64)[at/2+2]=g.angle;
+    true
+}

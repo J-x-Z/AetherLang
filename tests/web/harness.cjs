@@ -59,7 +59,7 @@ async function host(browser,origin,options={}) {
   const events={external:[],errors:[],requests:[]};
   await ctx.route("**/*",route=>{
     const url=new URL(route.request().url());
-    if(url.protocol==="file:" || url.origin===origin){
+    if(["file:","blob:","data:"].includes(url.protocol) || url.origin===origin){
       events.requests.push(url.pathname);return route.continue();
     }
     events.external.push(url.href);return route.abort();
