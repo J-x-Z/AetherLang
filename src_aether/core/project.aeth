@@ -19,19 +19,19 @@ fn boot_project_name(ctx:*BootContext,token:*BootToken)->bool {
  return true;
 }
 pub fn boot_project_join(ctx:*BootContext,directory:*u8,name:*u8,suffix:*u8)->*u8 {
- let a:u64=strlen(directory);let b:u64=strlen(name);let c:u64=strlen(suffix);
+ let a:u64=(strlen(directory) as u64);let b:u64=(strlen(name) as u64);let c:u64=(strlen(suffix) as u64);
  if a+b+c>8192 {boot_error(ctx,ctx.cursor,"module path exceeds 8192 bytes");return 0 as *u8;}
  let path:*u8=boot_alloc(ctx,a+b+c+2) as *u8;if path==(0 as *u8) {return path;}
- memcpy(path as *void,directory as *void,a);path[a]=47;
- memcpy((path+a+1) as *void,name as *void,b);
- memcpy((path+a+b+1) as *void,suffix as *void,c);path[a+b+c+1]=0;return path;
+ memcpy(path as *void,directory as *void,a as usize);path[a]=47;
+ memcpy((path+a+1) as *void,name as *void,b as usize);
+ memcpy((path+a+b+1) as *void,suffix as *void,c as usize);path[a+b+c+1]=0;return path;
 }
-fn boot_script_path(path:*u8)->bool{let n:u64=strlen(path);return n>=4&&strcmp(path+(n-4),".ath")==0;}
+fn boot_script_path(path:*u8)->bool{let n:u64=(strlen(path) as u64);return n>=4&&strcmp(path+(n-4),".ath")==0;}
 fn boot_source_realpath(ctx:*BootContext,path:*u8)->*u8{
  let resolved:*u8=realpath(path,0 as *u8);if resolved!=0 as *u8{return resolved;}
  let doc:*BootOverlay=boot_overlay(ctx,path);if doc==0 as *BootOverlay{return 0 as *u8;}
- let n:u64=strlen(path);let copy:*u8=malloc(n+1) as *u8;
- if copy!=0 as *u8{memcpy(copy as *void,path as *void,n+1);}return copy;
+ let n:u64=(strlen(path) as u64);let copy:*u8=malloc((n+1) as usize) as *u8;
+ if copy!=0 as *u8{memcpy(copy as *void,path as *void,(n+1) as usize);}return copy;
 }
 fn boot_project_candidate_at(ctx:*BootContext,directory:*u8,name:*u8)->*u8 {
  let path:*u8=boot_project_join(ctx,directory,name,".aeth");if path==(0 as *u8) {return path;}
@@ -44,13 +44,13 @@ fn boot_project_candidate_at(ctx:*BootContext,directory:*u8,name:*u8)->*u8 {
   let script:*u8=boot_project_join(ctx,directory,name,".ath");if ctx.failed{return 0 as *u8;}resolved=boot_source_realpath(ctx,script);
  }
  if resolved==(0 as *u8) {return resolved;}
- let result:*u8=boot_copy(ctx,resolved,strlen(resolved));free(resolved as *void);return result;
+ let result:*u8=boot_copy(ctx,resolved,(strlen(resolved) as u64));free(resolved as *void);return result;
 }
 // The Windows sysroot can be an ordinary source checkout. Select its adapters
 // for transitive imports too, without changing application-local lookup.
 fn boot_project_candidate(ctx:*BootContext,directory:*u8,name:*u8)->*u8 {
  if platform_windows() {
-  let len:u64=strlen(directory);
+  let len:u64=(strlen(directory) as u64);
   if len>=7 && strcmp(directory+(len-7),"/stdlib")==0 {
    let mut root:*BootRoot=ctx.roots;
    while root!=0 as *BootRoot && strcmp(root.path,directory)!=0 {root=root.next;}
@@ -90,7 +90,7 @@ pub fn boot_project_root(ctx:*BootContext,path:*u8)->bool {
  if resolved==(0 as *u8) {boot_error(ctx,0 as *BootToken,"cannot resolve -I root");return false;}
  let root:*BootRoot=boot_alloc(ctx,size_of(BootRoot) as u64) as *BootRoot;
  if root==(0 as *BootRoot) {free(resolved as *void);return false;}
- root.path=boot_copy(ctx,resolved,strlen(resolved));free(resolved as *void);if root.path==(0 as *u8) {return false;}
+ root.path=boot_copy(ctx,resolved,(strlen(resolved) as u64));free(resolved as *void);if root.path==(0 as *u8) {return false;}
  if ctx.roots==(0 as *BootRoot) {ctx.roots=root;}
  else {let mut last:*BootRoot=ctx.roots;while last.next!=(0 as *BootRoot) {last=last.next;}last.next=root;}
  return true;
@@ -127,7 +127,7 @@ fn boot_project_load(ctx:*BootContext,path:*u8,depth:i32,token:*BootToken)->*Boo
  if ctx.module_count>=256 {boot_error(ctx,token,"source graph exceeds 256 modules");return 0 as *BootModule;}
  let module:*BootModule=boot_alloc(ctx,size_of(BootModule) as u64) as *BootModule;if module==(0 as *BootModule) {return module;}
  module.path=path;module.state=1;ctx.module_count=ctx.module_count+1;module.id=ctx.module_count;
- let mut length:u64=strlen(path);while length>0 && path[length-1]!=47 {length=length-1;}
+ let mut length:u64=(strlen(path) as u64);while length>0 && path[length-1]!=47 {length=length-1;}
  if length>1 {length=length-1;}module.directory=boot_copy(ctx,path,length);
  if ctx.modules==(0 as *BootModule) {ctx.modules=module;ctx.root_module=module;}else{ctx.modules_tail.next=module;}ctx.modules_tail=module;
  if !boot_project_read(ctx,module,token) {return 0 as *BootModule;}
@@ -230,7 +230,7 @@ fn boot_expand_module(ctx:*BootContext,module:*BootModule,script:bool,depth:i32)
 }
 pub fn boot_project(ctx:*BootContext,path:*u8)->bool {
  let canonical:*u8=boot_source_realpath(ctx,path);if canonical==(0 as *u8) {boot_error(ctx,0 as *BootToken,"cannot resolve input source");return false;}
- let owned:*u8=boot_copy(ctx,canonical,strlen(canonical));free(canonical as *void);if owned==(0 as *u8) {return false;}
+ let owned:*u8=boot_copy(ctx,canonical,(strlen(canonical) as u64));free(canonical as *void);if owned==(0 as *u8) {return false;}
  let root:*BootModule=boot_project_load(ctx,owned,0,0 as *BootToken);if root==(0 as *BootModule) {return false;}
  boot_project_context(ctx,root);ctx.cursor=root.tokens;
  let program:*BootNode=boot_node(ctx,BN_PROGRAM,root.tokens);if program==(0 as *BootNode) {return false;}
@@ -277,7 +277,7 @@ fn boot_map_compatible(ctx:*BootContext,candidate:*u8,path:*u8,token:*BootToken)
  return same;
 }
 fn boot_aether_path(path:*u8)->bool {
- let n:u64=strlen(path);return (n>5 && strcmp(path+(n-5),".aeth")==0)||boot_script_path(path);
+ let n:u64=(strlen(path) as u64);return (n>5 && strcmp(path+(n-5),".aeth")==0)||boot_script_path(path);
 }
 pub fn boot_project_map(ctx:*BootContext,spec:*u8)->bool {
  let mut i:u64=0;
@@ -302,7 +302,7 @@ pub fn boot_project_map(ctx:*BootContext,spec:*u8)->bool {
  if real==0 as *u8 {boot_error(ctx,ctx.cursor,"cannot resolve explicit module");return false;}
  let binding:*BootMappedModule=boot_alloc(ctx,size_of(BootMappedModule) as u64) as *BootMappedModule;
  if binding==0 as *BootMappedModule {free(real as *void);return false;}
- let valid:bool=boot_aether_path(real);binding.path=boot_copy(ctx,real,strlen(real));free(real as *void);
+ let valid:bool=boot_aether_path(real);binding.path=boot_copy(ctx,real,(strlen(real) as u64));free(real as *void);
  if !valid || ctx.failed {boot_error(ctx,ctx.cursor,"explicit module must resolve to .aeth");return false;}
  binding.name=name;binding.next=ctx.mapped;ctx.mapped=binding;return true;
 }

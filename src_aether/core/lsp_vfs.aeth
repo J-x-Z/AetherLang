@@ -22,7 +22,7 @@ pub fn ls_path(arena:*BootContext,uri:*LspJson)->*u8{
  if b.failed||b.length>8192{ls_buffer_free(b);return 0 as *u8;}
  let mut native:*u8=b.data;if platform_windows()&&b.length>=4&&b.data[0]==47&&b.data[2]==58&&b.data[3]==47{native=native+1;}
  let absolute:*u8=platform_absolute(native);if absolute==0 as *u8{ls_buffer_free(b);return 0 as *u8;}
- let result:*u8=ls_canonical(arena,absolute,strlen(absolute));free(absolute as *void);ls_buffer_free(b);return result;
+ let result:*u8=ls_canonical(arena,absolute,(strlen(absolute) as u64));free(absolute as *void);ls_buffer_free(b);return result;
 }
 // Resolve existing prefixes physically while retaining lexical suffixes for
 // newly created unsaved files/directories. No mkdir or temporary source writes.
@@ -59,10 +59,10 @@ pub fn ls_document(server:*LspServer,path:*u8)->*BootOverlay{let mut d:*BootOver
 pub fn ls_document_set(server:*LspServer,path:*u8,text:*u8,length:u64,version:i64)->bool{
  let mut d:*BootOverlay=ls_document(server,path);let mut old:u64=0;if d!=0 as *BootOverlay{old=d.length;}else if server.document_count>=256{return false;}
  if length>33554432-(server.document_bytes-old){return false;}
- let copy:*u8=malloc(length+1) as *u8;if copy==0 as *u8{return false;}memcpy(copy as *void,text as *void,length);copy[length]=0;
+ let copy:*u8=malloc((length+1) as usize) as *u8;if copy==0 as *u8{return false;}memcpy(copy as *void,text as *void,length as usize);copy[length]=0;
  if d==0 as *BootOverlay{
-  d=malloc((size_of(BootOverlay) as u64)) as *BootOverlay;if d==0 as *BootOverlay{free(copy as *void);return false;}memset(d as *void,0,(size_of(BootOverlay) as u64));
-  let count:u64=strlen(path);d.path=malloc(count+1) as *u8;if d.path==0 as *u8{free(copy as *void);free(d as *void);return false;}memcpy(d.path as *void,path as *void,count+1);
+  d=malloc((size_of(BootOverlay) as usize)) as *BootOverlay;if d==0 as *BootOverlay{free(copy as *void);return false;}memset(d as *void,0,(size_of(BootOverlay) as usize));
+  let count:u64=(strlen(path) as u64);d.path=malloc((count+1) as usize) as *u8;if d.path==0 as *u8{free(copy as *void);free(d as *void);return false;}memcpy(d.path as *void,path as *void,(count+1) as usize);
   d.next=server.documents;server.documents=d;server.document_count=server.document_count+1;
  }
  free(d.text as *void);d.text=copy;d.length=length;d.version=version;server.document_bytes=server.document_bytes-old+length;return true;

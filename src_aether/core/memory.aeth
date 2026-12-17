@@ -15,8 +15,8 @@ pub fn bm_id(name:*u8)->i32 {
   if op==2{prefix="__volatile_write_";}if op==3{prefix="__atomic_load_";}
   if op==4{prefix="__atomic_store_";}if op==5{prefix="__atomic_fetch_add_";}
   if op==6{prefix="__atomic_fetch_sub_";}if op==7{prefix="__atomic_compare_exchange_";}
-  let length:u64=strlen(prefix);
-  if strncmp(name,prefix,length)==0 {
+  let length:u64=(strlen(prefix) as u64);
+  if strncmp(name,prefix,length as usize)==0 {
    let tail:*u8=name+length;let mut kind:i32=BY_U8;
    while kind<=BY_U64 {
     let mut word:*u8="u8";let mut explicit:*u8="u8_explicit";

@@ -691,7 +691,9 @@ pub fn boot_check(ctx:*BootContext)->bool {
   ctx.module=item.owner;
   if bm_id(item.name)!=0{boot_error(ctx,item.token,"reserved memory intrinsic name");return false;}
   if (item.flags&BF_INTERRUPT)!=0 && !boot_interrupt_signature(ctx,item){return false;}
-  if !hb_validate(ctx,item){return false;}
+  // Web imports are checked with their wasm32 ABI when the reachable
+  // graph is known. An unused LP64 declaration belongs to the native host.
+  if !(ctx.web && (item.flags&2)!=0) && !hb_validate(ctx,item){return false;}
   let imported:*BootNode=boot_imported(ctx,item.name,item.token);
   if ctx.failed {return false;}
   if imported!=(0 as *BootNode) && !boot_foreign_same(imported,item) {boot_error(ctx,item.token,"local declaration conflicts with imported symbol");return false;}
@@ -1014,7 +1016,7 @@ fn boot_check_range(ctx:*BootContext,node:*BootNode)->bool{
  limit.name=boot_range_name(ctx);limit.ty=ty;limit.left=node.right;limit.next=iteration;
  bound.op=60;bound.left=boot_range_ident(ctx,iterator);bound.right=boot_range_ident(ctx,limit);iteration.left=bound;iteration.body=node.body;
  binding.name=node.name;binding.ty=ty;binding.left=boot_range_ident(ctx,iterator);
- one.name="1";let token:*BootToken=boot_alloc(ctx,size_of(BootToken) as u64) as *BootToken;if ctx.failed{return false;}memcpy(token as *void,node.token as *void,size_of(BootToken) as u64);token.text="1";token.length=1;token.kind=BT_INT;one.token=token;
+ one.name="1";let token:*BootToken=boot_alloc(ctx,size_of(BootToken) as u64) as *BootToken;if ctx.failed{return false;}memcpy(token as *void,node.token as *void,size_of(BootToken) as usize);token.text="1";token.length=1;token.kind=BT_INT;one.token=token;
  advance.op=43;advance.left=boot_range_ident(ctx,iterator);advance.right=one;
  binding.next=advance;advance.next=iteration.body.body;iteration.body.body=binding;
  node.kind=BN_BLOCK;node.body=iterator;node.left=0 as *BootNode;node.right=0 as *BootNode;return boot_check_statement(ctx,node);

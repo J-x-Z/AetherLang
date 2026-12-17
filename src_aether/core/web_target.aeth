@@ -3,18 +3,60 @@
 use model::*;
 use runtime::*;
 
-fn web_intrinsic(s:*u8)->bool {
-    if strcmp(s,"malloc")==0 || strcmp(s,"calloc")==0 || strcmp(s,"free")==0 ||
-       strcmp(s,"realloc")==0 || strcmp(s,"memcpy")==0 || strcmp(s,"memmove")==0 ||
-       strcmp(s,"memset")==0 || strcmp(s,"memcmp")==0 || strcmp(s,"strlen")==0 ||
-       strcmp(s,"strcmp")==0 || strcmp(s,"strncmp")==0 || strcmp(s,"strtod")==0 {return true;}
+// Result followed by arguments. Distinguish pointer, signed/unsigned
+// wasm32, binary64 and void even when the linker sees only i32 slots.
+fn web_signature(s:*u8)->*u8 {
+    if strcmp(s,"malloc")==0 {return "pu";}
+    if strcmp(s,"calloc")==0 {return "puu";}
+    if strcmp(s,"free")==0 {return "vp";}
+    if strcmp(s,"realloc")==0 {return "ppu";}
+    if strcmp(s,"memcpy")==0 || strcmp(s,"memmove")==0 {return "pppu";}
+    if strcmp(s,"memset")==0 {return "ppiu";}
+    if strcmp(s,"memcmp")==0 || strcmp(s,"strncmp")==0 {return "ippu";}
+    if strcmp(s,"strlen")==0 {return "up";}
+    if strcmp(s,"strcmp")==0 {return "ipp";}
+    if strcmp(s,"strtod")==0 {return "dpp";}
     if strcmp(s,"sin")==0 || strcmp(s,"cos")==0 || strcmp(s,"exp")==0 ||
        strcmp(s,"log")==0 || strcmp(s,"sqrt")==0 || strcmp(s,"fabs")==0 ||
-       strcmp(s,"tanh")==0 || strcmp(s,"pow")==0 || strcmp(s,"atan2")==0 ||
-       strcmp(s,"floor")==0 || strcmp(s,"ceil")==0 {return true;}
-    strcmp(s,"aw_log")==0 || strcmp(s,"aw_now")==0 || strcmp(s,"aw_random")==0 ||
-    strcmp(s,"aw_read")==0 || strcmp(s,"aw_write")==0 || strcmp(s,"aw_present")==0 ||
-    strcmp(s,"aw_request")==0
+       strcmp(s,"tanh")==0 || strcmp(s,"floor")==0 || strcmp(s,"ceil")==0 {return "dd";}
+    if strcmp(s,"pow")==0 || strcmp(s,"atan2")==0 {return "ddd";}
+    if strcmp(s,"aw_now")==0 {return "d";}
+    if strcmp(s,"aw_random")==0 {return "u";}
+    if strcmp(s,"aw_read")==0 {return "iupu";}
+    if strcmp(s,"aw_log")==0 || strcmp(s,"aw_write")==0 ||
+       strcmp(s,"aw_present")==0 || strcmp(s,"aw_request")==0 {return "ipu";}
+    0 as *u8
+}
+fn web_type(t:*BootType,c:u8)->bool {
+    if c==112 {return t.kind==BY_PTR;}
+    if c==117 {return t.kind==BY_U32;}
+    if c==105 {return t.kind==BY_I32;}
+    if c==100 {return t.kind==BY_F64;}
+    c==118 && t.kind==BY_VOID
+}
+fn web_matches(f:*BootNode,sig:*u8)->bool {
+    if (f.flags&4)!=0 || !web_type(f.ty,sig[0]) {return false;}
+    let mut p:*BootNode=f.params;
+    let mut i:u32=1;
+    while p!=0 as *BootNode {
+        if sig[i]==0 || !web_type(p.ty,sig[i]) {return false;}
+        i+=1;p=p.next;
+    }
+    sig[i]==0
+}
+fn web_request(f:*BootNode)->bool {
+    if !web_matches(f,"ip") {return false;}
+    let ty:*BootType=f.params.ty.inner;
+    if ty.kind!=BY_STRUCT || ty.packed || ty.union_layout || strcmp(ty.name,"WebRequest")!=0 {return false;}
+    let mut field:*BootNode=ty.fields;
+    let mut i:u32=0;
+    while field!=0 as *BootNode {
+        if i<3 {
+            if field.ty.kind!=BY_PTR || field.ty.inner.kind!=BY_U8 {return false;}
+        } else if field.ty.kind!=BY_U32 {return false;}
+        i+=1;field=field.next;
+    }
+    i==14
 }
 fn web_failure(ctx:*BootContext,node:*BootNode,chain:*u8,symbol:*u8) {
     let message:*u8=boot_alloc(ctx,4096) as *u8;
@@ -33,8 +75,15 @@ fn web_visit(ctx:*BootContext,node:*BootNode,chain:*u8,depth:i32) {
             if (decl.flags&2)!=0 {
                 let actual:*BootNode=boot_symbol_definition(ctx,decl);
                 if actual!=0 as *BootNode {decl=actual;}
-                else if decl.kind==BN_STATIC || !web_intrinsic(decl.name) {
-                    web_failure(ctx,node,chain,decl.name);return;
+                else {
+                    let sig:*u8=web_signature(decl.name);
+                    if decl.kind==BN_STATIC || sig==0 as *u8 {web_failure(ctx,node,chain,decl.name);return;}
+                    if !web_matches(decl,sig) {
+                        let msg:*u8=boot_alloc(ctx,4096) as *u8;
+                        if ctx.failed {return;}
+                        snprintf(msg,4096,"EWEB02 invalid Web ABI for %s via %s. Use usize for lengths and the exact web_host or C prototype.",decl.name,chain);
+                        boot_error(ctx,node.token,msg);return;
+                    }
                 }
             }
             if (decl.flags&BF_WEB_LIVE)==0 {
@@ -67,6 +116,9 @@ pub fn web_check(ctx:*BootContext)->bool {
             if (f.flags&BF_INTERRUPT)!=0 {web_failure(ctx,f,f.name,"interrupt");return false;}
             if !ctx.no_main && strcmp(f.name,"main")==0 && f.params!=0 as *BootNode {
                 web_failure(ctx,f,f.name,"process arguments");return false;
+            }
+            if strcmp(f.name,"aether_run")==0 && (!ctx.no_main || !web_request(f)) {
+                boot_error(ctx,f.token,"EWEB03 use #![no_main] and #[no_mangle] fn aether_run(r:*WebRequest)->i32 from web");return false;
             }
             found=true;f.flags=f.flags|BF_WEB_LIVE;
             web_visit(ctx,f.body,f.name,0);

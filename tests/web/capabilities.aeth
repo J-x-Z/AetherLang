@@ -1,0 +1,16 @@
+#![no_main]
+use web::*;
+use web_host::*;
+#[no_mangle] fn aether_run(r:*WebRequest)->i32 {
+    if r.length==0 || !web_space(r,32,0) {return WEB_INVALID;}
+    let file:*u8=r.output+16;
+    let length:i32=aw_read(0,file,16);
+    if length<0 || aw_read(17,file,16)!= -1 {return WEB_INVALID;}
+    (r.output as *f64)[0]=aw_now();
+    (r.output as *u32)[2]=aw_random();
+    (r.output as *u32)[3]=length as u32;
+    if aw_log(r.input,r.length)<0 || aw_write(file,length as u32)<0 ||
+       aw_request(r.input,r.length)<0 || aw_present(file,length as u32)<0 {return WEB_INVALID;}
+    if r.op!=0 {return WEB_UNSUPPORTED;}
+    0
+}

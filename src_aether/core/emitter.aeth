@@ -40,9 +40,9 @@ pub fn boot_choose_namespace(ctx:*BootContext)->bool {
  let mut prefix:*u8=boot_copy(ctx,"__aeth_m",8);if ctx.failed{return false;}
  let mut number:i32=0;let mut collision:bool=true;
  while collision {
-  collision=false;item=ctx.program.body;let length:u64=strlen(prefix);
+  collision=false;item=ctx.program.body;let length:u64=(strlen(prefix) as u64);
   while item!=0 as *BootNode && !collision{
-   if strncmp(prefix,item.name,length)==0{collision=true;}
+   if strncmp(prefix,item.name,length as usize)==0{collision=true;}
    item=item.next;
   }
   if collision {number=number+1;let longer:*u8=boot_alloc(ctx,32) as *u8;if ctx.failed{return false;}
@@ -442,11 +442,11 @@ pub fn boot_emit(ctx:*BootContext)->bool {
  }
  ty=ctx.types;while ty!=0 as *BootType{if (ty.kind==BY_STRUCT||ty.kind==BY_ARRAY||ty.kind==BY_ENUM)&&boot_type_concrete(ty,0){boot_emit_struct(ctx,ty);}ty=ty.next;}
  let mut item:*BootNode=ctx.program.body;
- while item!=0 as *BootNode {if item.kind==BN_STATIC{boot_emit_storage(ctx,item,false);}item=item.next;}
+ while item!=0 as *BootNode {if item.kind==BN_STATIC&&(!ctx.web||(item.flags&BF_WEB_LIVE)!=0){boot_emit_storage(ctx,item,false);}item=item.next;}
  item=ctx.program.body;
- while item!=0 as *BootNode {if item.kind==BN_CONST{boot_emit_constant(ctx,item);}else if item.kind==BN_STATIC{boot_emit_storage(ctx,item,true);}item=item.next;}
+ while item!=0 as *BootNode {if item.kind==BN_CONST{boot_emit_constant(ctx,item);}else if item.kind==BN_STATIC&&(!ctx.web||(item.flags&BF_WEB_LIVE)!=0){boot_emit_storage(ctx,item,true);}item=item.next;}
  item=ctx.program.body;
- while item!=0 as *BootNode{if item.kind==BN_FN&&item.generics==(0 as *BootNode){boot_emit_signature(ctx,item);boot_c_text(ctx,";\n");}item=item.next;}
+ while item!=0 as *BootNode{if item.kind==BN_FN&&item.generics==(0 as *BootNode)&&(!ctx.web||(item.flags&BF_WEB_LIVE)!=0){boot_emit_signature(ctx,item);boot_c_text(ctx,";\n");}item=item.next;}
  item=ctx.program.body;
  while item!=0 as *BootNode{
   if item.kind==BN_FN&&(item.flags&2)==0&&item.generics==(0 as *BootNode)&&(!ctx.web || (item.flags&BF_WEB_LIVE)!=0){ctx.function=item;boot_emit_signature(ctx,item);boot_c_text(ctx," ");boot_emit_stmt(ctx,item.body);ctx.function=0 as *BootNode;}

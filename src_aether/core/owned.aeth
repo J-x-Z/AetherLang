@@ -240,7 +240,7 @@ pub fn boot_owned_call_temps(ctx:*BootContext,node:*BootNode){
  }
  if !needed{return;}
  let call:*BootNode=boot_node(ctx,BN_CALL,node.token);let body:*BootNode=boot_node(ctx,BN_BLOCK,node.token);let yield:*BootNode=boot_node(ctx,BN_YIELD,node.token);if ctx.failed{return;}
- memcpy(call as *void,node as *void,size_of(BootNode) as u64);call.id=boot_id(ctx);call.next=0 as *BootNode;call.params=0 as *BootNode;
+ memcpy(call as *void,node as *void,size_of(BootNode) as usize);call.id=boot_id(ctx);call.next=0 as *BootNode;call.params=0 as *BootNode;
  let mut tail:*BootNode=0 as *BootNode;let mut parameter:*BootNode=0 as *BootNode;arg=node.params;
  while arg!=0 as *BootNode{
   let next:*BootNode=arg.next;arg.next=0 as *BootNode;let mut value:*BootNode=arg;

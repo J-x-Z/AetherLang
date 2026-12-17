@@ -25,21 +25,21 @@ pub struct BootCommand {
  optimize:*u8,cc:*u8,objects:**u8,object_count:i32,libraries:**u8,library_count:i32
 }
 pub fn boot_sibling(ctx:*BootContext,output:*u8)->*u8 {
- let size:u64=strlen(output);
+ let size:u64=(strlen(output) as u64);
  let path:*u8=boot_alloc(ctx,size+12) as *u8;
  if path!=0 as *u8 {
-  memcpy(path as *void,output as *void,size);
+  memcpy(path as *void,output as *void,size as usize);
   memcpy((path+size) as *void,".tmp.XXXXXX" as *void,12);
  }
  return path;
 }
 pub fn boot_tool_path(ctx:*BootContext,path:*u8)->*u8 {
  if path[0]!=45 && path[0]!=64 {return path;}
- let size:u64=strlen(path);
+ let size:u64=(strlen(path) as u64);
  let normalized:*u8=boot_alloc(ctx,size+3) as *u8;
  if normalized!=0 as *u8 {
   normalized[0]=46;normalized[1]=47;
-  memcpy((normalized+2) as *void,path as *void,size+1);
+  memcpy((normalized+2) as *void,path as *void,(size+1) as usize);
  }
  return normalized;
 }

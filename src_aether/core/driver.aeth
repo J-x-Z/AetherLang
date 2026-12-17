@@ -59,7 +59,7 @@ fn boot_default_library(ctx:*BootContext,invoked:*u8)->bool {
   }
  }
  if resolved==0 as *u8 {return true;}
- let mut n:u64=strlen(resolved);
+ let mut n:u64=(strlen(resolved) as u64);
  while n>0 && resolved[n-1]!=47 {n=n-1;}
  if n>1 {n=n-1;}resolved[n]=0;
  let mut ok:bool=boot_add_library(ctx,resolved,false);
@@ -70,11 +70,11 @@ fn boot_default_library(ctx:*BootContext,invoked:*u8)->bool {
 }
 // Match Path::with_extension on the two source suffixes and preserve directory names.
 fn boot_default_output(ctx:*BootContext,input:*u8,format:i32)->*u8{
- let n:u64=strlen(input);let mut slash:u64=0;let mut cut:u64=n;let mut i:u64=0;
+ let n:u64=(strlen(input) as u64);let mut slash:u64=0;let mut cut:u64=n;let mut i:u64=0;
  while i<n{if platform_slash(input[i]){slash=i+1;cut=n;}else if input[i]==46 && i>slash{cut=i;}i=i+1;}
  let mut ext:*u8=platform_executable_suffix();if format==1{ext=".c";}if format==2{ext=".ll";}if format==3{ext=".o";}
- let suffix:u64=strlen(ext);let out:*u8=boot_alloc(ctx,cut+suffix+1) as *u8;
- if !ctx.failed{memcpy(out as *void,input as *void,cut);memcpy((out+cut) as *void,ext as *void,suffix+1);}return out;
+ let suffix:u64=(strlen(ext) as u64);let out:*u8=boot_alloc(ctx,cut+suffix+1) as *u8;
+ if !ctx.failed{memcpy(out as *void,input as *void,cut as usize);memcpy((out+cut) as *void,ext as *void,(suffix+1) as usize);}return out;
 }
 fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regular:bool)->bool {
  let mut target_seen:bool=false;
@@ -144,8 +144,8 @@ fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regul
      else{return boot_arguments_error(ctx,"expected llvm or c backend");}
     } else if strcmp(arg,"-l")==0 || strcmp(arg,"--link-library")==0 {
      if value[0]==0{return boot_arguments_error(ctx,"empty link library name");}
-     let size:u64=strlen(value);let lib:*u8=boot_alloc(ctx,size+3) as *u8;if ctx.failed{return false;}
-     lib[0]=45;lib[1]=108;memcpy((lib+2) as *void,value as *void,size+1);
+     let size:u64=(strlen(value) as u64);let lib:*u8=boot_alloc(ctx,size+3) as *u8;if ctx.failed{return false;}
+     lib[0]=45;lib[1]=108;memcpy((lib+2) as *void,value as *void,(size+1) as usize);
      cmd.libraries[cmd.library_count]=lib;cmd.library_count=cmd.library_count+1;
     } else if strcmp(arg,"--cc")==0 {
      if value[0]==0{return boot_arguments_error(ctx,"empty host compiler path");}cmd.cc=value;
@@ -154,7 +154,7 @@ fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regul
      if path==0 as *u8 {
       ctx.path=value;return boot_arguments_error(ctx,"cannot resolve link object");
      }
-     cmd.objects[cmd.object_count]=boot_copy(ctx,path,strlen(path));free(path as *void);
+     cmd.objects[cmd.object_count]=boot_copy(ctx,path,(strlen(path) as u64));free(path as *void);
      if ctx.failed {return false;}cmd.object_count=cmd.object_count+1;
     } else {return boot_arguments_error(ctx,"unknown command option");}
    }

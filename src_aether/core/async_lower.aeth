@@ -199,8 +199,8 @@ fn as_replace(state:*AsyncState,node:*BootNode){
    if candidate.kind==BN_CALL&&candidate.name!=0 as *u8&&strcmp(candidate.name,replacement.name)==0{
     let next:*BootNode=item.next;if replacement.chunk{
      if replacement.node==0 as *BootNode{item.kind=BN_BLOCK;item.left=0 as *BootNode;item.body=0 as *BootNode;item.next=next;}
-     else{memcpy(item as *void,replacement.node as *void,size_of(BootNode) as u64);let mut tail:*BootNode=item;while tail.next!=0 as *BootNode{tail=tail.next;}tail.next=next;}
-    }else{memcpy(item as *void,replacement.node as *void,size_of(BootNode) as u64);item.next=next;}found=true;break;
+     else{memcpy(item as *void,replacement.node as *void,size_of(BootNode) as usize);let mut tail:*BootNode=item;while tail.next!=0 as *BootNode{tail=tail.next;}tail.next=next;}
+    }else{memcpy(item as *void,replacement.node as *void,size_of(BootNode) as usize);item.next=next;}found=true;break;
    }replacement=replacement.next;
   }
   if !found{as_replace(state,item.left);as_replace(state,item.right);as_replace(state,item.third);as_replace(state,item.body);as_replace(state,item.params);}item=item.next;
@@ -255,7 +255,7 @@ fn as_emit(state:*AsyncState)->bool{
   if generated.kind==BN_FN&&generated.ty.kind!=BY_VOID&&generated.body!=0 as *BootNode&&generated.body.body!=0 as *BootNode&&generated.body.body.kind==BN_WHILE{
    let last:*BootNode=boot_node(ctx,BN_HALT,generated.token);if ctx.failed{return false;}let mut tail_statement:*BootNode=generated.body.body;while tail_statement.next!=0 as *BootNode{tail_statement=tail_statement.next;}tail_statement.next=last;
   }
-  if generated.kind==BN_FN&&strcmp(generated.name,task.function.name)==0{let original_next:*BootNode=task.function.next;let token:*BootToken=task.function.token;let id:i32=task.function.id;memcpy(task.function as *void,generated as *void,size_of(BootNode) as u64);task.function.next=original_next;task.function.token=token;task.function.id=id;}
+  if generated.kind==BN_FN&&strcmp(generated.name,task.function.name)==0{let original_next:*BootNode=task.function.next;let token:*BootToken=task.function.token;let id:i32=task.function.id;memcpy(task.function as *void,generated as *void,size_of(BootNode) as usize);task.function.next=original_next;task.function.token=token;task.function.id=id;}
   else{if generated.kind==BN_FN&&strcmp(generated.name,task.block_name)==0{task.blocker=generated;generated.flags=generated.flags|BF_METHOD;}tail.next=generated;tail=generated;}generated=next;
  }
  task.frame.async_frame=true;task.poll.async_frame=true;return !ctx.failed;

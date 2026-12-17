@@ -1,0 +1,13 @@
+// Optional AW1 grants. Importing this module alone requests nothing.
+// Events are copied into a per-ticket queue and delivered after success.
+// aw_read sees only the host's numbered input blobs, never a host path.
+// aw_request posts bytes to the owner, which decides whether to do any I/O.
+extern "C" {
+    fn aw_now()->f64;
+    fn aw_random()->u32;
+    fn aw_log(text:*u8,length:u32)->i32;
+    fn aw_write(data:*u8,length:u32)->i32;
+    fn aw_request(message:*u8,length:u32)->i32;
+    fn aw_present(frame:*u8,length:u32)->i32;
+    fn aw_read(id:u32,destination:*u8,capacity:u32)->i32;
+}
