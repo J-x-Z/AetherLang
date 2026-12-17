@@ -20,8 +20,9 @@ case "$action" in
         : "${CARGO_TARGET_DIR:=$root/target}"
         export CARGO_TARGET_DIR
         if [ -z "${AETHC_SEED:-}" ]; then
-            . "$root/scripts/toolchain.sh"
-            cargo build --locked --release --no-default-features
+            # Use the same pinned Rust tools and Darwin linker setup as
+            # native builds. The Web seed never needs llvm-sys.
+            sh "$root/scripts/build.sh" c
             AETHC_SEED="$CARGO_TARGET_DIR/release/aethc"
         fi
         exec python3 -B "$root/scripts/build_selfhost.py" --seed "$AETHC_SEED" \
