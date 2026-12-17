@@ -23,6 +23,10 @@ function problems(e){
     NO_SIMD:"当前模块未启用 SIMD，请选择 CPU 标量。",
     VERSION:"任务或快照版本不兼容。",
     INVALID:"请检查任务字段、参数范围、量子位编号和门格式。",
+    JSON_SYNTAX:"请检查 JSON 的引号、分隔符和 UTF-8 编码。",
+    JSON_DUPLICATE:"同一个对象里不能重复使用字段名。",
+    JSON_TYPE:"字段类型不匹配，请对照 AWT1 样例。",
+    JSON_RANGE:"数值超出可表示的范围。",
     UNSUPPORTED:"该操作或能力不在此任务支持的范围内。",
     TIMEOUT:"本次执行超时，已终止相应 Worker。",
     TRAP:"执行超出隔离实例能力。请减少源码嵌套或检查输入。"

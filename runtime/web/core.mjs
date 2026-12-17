@@ -26,7 +26,8 @@ export function bytes(x) {
   }));
 }
 export function numericCode(code) {
-  const names = {2:"ALLOCATION",3:"BUDGET",19:"NUMERIC",25:"UNSUPPORTED",
+  const names = {1:"INVALID",2:"ALLOCATION",3:"BUDGET",19:"NUMERIC",20:"JSON_SYNTAX",
+    21:"BUDGET",22:"JSON_DUPLICATE",23:"JSON_TYPE",24:"JSON_RANGE",25:"UNSUPPORTED",
     401:"INVALID",402:"BUDGET",403:"VERSION",404:"UNSUPPORTED",405:"CORRUPT",406:"NUMERIC",
     407:"STALE",408:"CLOSED"};
   if (code) throw failure(names[code] || "APPLICATION","Aether execution failed ("+code+")", {status:code});

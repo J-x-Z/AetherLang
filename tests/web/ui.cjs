@@ -100,6 +100,7 @@ async function lab(p,mode,engine){
   const sample=JSON.parse(fs.readFileSync(path.join(root,"bell.json")));
   await p.locator("#json").fill('{"version":1,'+JSON.stringify(sample).slice(1));
   await p.click("#run");await p.waitForSelector("#problem");
+  await until(p,"problem","JSON_DUPLICATE");
   await p.locator("#json").fill(JSON.stringify({...sample,budget:1024}));
   await p.click("#run");await until(p,"problem","BUDGET");
   await p.locator("#json").fill(JSON.stringify(sample));

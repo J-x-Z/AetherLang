@@ -39,6 +39,15 @@ const {serve,host,matrix}=require("./harness.cjs");
         const next=await app.call(text,{tick:6});
         check(next.output.join()===r.output.join()&&events.length===8,"fresh heap and deterministic event replay");
         await app.dispose();
+        let invoked=0;
+        const broken=await createAether({host:{...host,write(){invoked++;throw Error("rejected write");}}});
+        const pending=broken.call(text);
+        await pending.then(()=>{throw Error("callback failure not reported");},e=>{
+          check(e.code==="HOST_EFFECT" && e.details?.committed && e.details.ticket===pending.id &&
+            e.details.delivered===1 && e.details.event==="write","effect error lost commit status");
+        });
+        check(invoked===1 && events.length===9 && broken.diagnostics().completed===1,"callback replay");
+        await broken.dispose();
       });
       await h.finish();
     });

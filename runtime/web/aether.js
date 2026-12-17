@@ -117,7 +117,16 @@ export async function createAether(options={}) {
         }
         last={...r.metrics,totalMs:elapsed(job),ticket:job.id};
         completed++;
-        for(const event of r.events||[])host[event.type]?.(event.data,job.id);
+        let delivered=0;
+        for(const event of r.events||[]){
+          try{host[event.type]?.(event.data,job.id);delivered++;}
+          catch(e){
+            // This event may already have changed the outside world. A
+            // host exception never triggers a Worker restart or replay.
+            throw failure("HOST_EFFECT",event.type+" callback failed after commit: "+String(e?.message||e),
+              {committed:true,ticket:job.id,delivered,event:event.type});
+          }
+        }
         job.resolve({...result,metrics:{...last},checkpoint:job.commit?undefined:r.checkpoint});
       } else job.resolve(structuredClone(report));
     } catch(e){job.reject(e);}
