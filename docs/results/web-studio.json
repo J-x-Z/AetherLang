@@ -1,0 +1,61 @@
+{
+  "compilerOutputSHA256": {
+    "fit": "655bf533bef3d822c8e64d25405422b0927d006d0f96ad3810e94dd901b86148",
+    "lab": "0415dcc12d6802ae6c99281909b7aa4abb6546674ca3935b7764267d620a6757"
+  },
+  "rows": [
+    {
+      "engine": "chromium",
+      "version": "160.0.8195.19",
+      "wasm": 2808,
+      "matched": [
+        "fit",
+        "lab"
+      ],
+      "compilationCancelled": true,
+      "executionCancelled": true,
+      "timeoutRecovered": true,
+      "localTextOnly": true,
+      "hostRequestsDenied": true,
+      "externalRequests": 0
+    },
+    {
+      "engine": "firefox",
+      "version": "162.0",
+      "wasm": 2808,
+      "matched": [
+        "fit",
+        "lab"
+      ],
+      "compilationCancelled": true,
+      "executionCancelled": true,
+      "timeoutRecovered": true,
+      "localTextOnly": true,
+      "hostRequestsDenied": true,
+      "externalRequests": 0
+    },
+    {
+      "engine": "webkit",
+      "version": "27.2",
+      "wasm": 2808,
+      "matched": [
+        "fit",
+        "lab"
+      ],
+      "compilationCancelled": true,
+      "executionCancelled": true,
+      "timeoutRecovered": true,
+      "localTextOnly": true,
+      "hostRequestsDenied": true,
+      "externalRequests": 0
+    }
+  ],
+  "origin": "Post-release static development page. Not a v0.3.2 release archive.",
+  "host": "M4 macOS 27.2",
+  "files": 35,
+  "bytes": 30485851,
+  "compilerWasmBytes": 218145,
+  "inventorySHA256": "151580213a72877168527db7714d72d1731f2a43ed00b93c44dd90f4e72cac1a",
+  "wasmToolchain": "@live-codes/clang-wasm 0.3.0",
+  "csp": true
+}

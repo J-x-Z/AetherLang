@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>AetherLang · 浏览器开发台</title>
+  <link rel="stylesheet" href="./studio.css">
+  <script type="module" src="./studio.mjs"></script>
+</head>
+<body>
+<main>
+  <header>
+    <div><span class="mark" aria-hidden="true">λ</span><strong>AetherLang</strong> <span> / 开发台</span></div>
+    <small>WASM32　·　仅本机</small>
+  </header>
+  <section class="bar" aria-label="编译控制">
+    <label>示例 <select id="example" disabled>
+      <option value="core">Core · 三角数</option>
+      <option value="script">Script · 递推</option>
+      <option value="fit">Fit · 直线拟合</option>
+      <option value="lab">Lab · Bell 电路</option>
+    </select></label>
+    <div class="controls">
+      <button id="check" disabled>检查</button>
+      <button id="stop" disabled>停止</button>
+      <button id="run" disabled>▶　编译运行</button>
+    </div>
+  </section>
+  <div class="panes">
+    <section class="file">
+      <div class="label"><label id="filename" for="source">main.aeth</label><small id="cursor"></small></div>
+      <textarea id="source" autocorrect="off" autocapitalize="off" spellcheck="false" autocomplete="off" wrap="off" disabled></textarea>
+      <div class="downloads"><span>下载</span>
+        <button id="save" disabled>源码</button><button id="c" disabled>生成的 C</button>
+        <button id="wasm" disabled>AW1 模块</button>
+      </div>
+    </section>
+    <div class="aside">
+      <section id="inputs" hidden>
+        <div class="label"><label for="input" id="input-label">输入</label></div>
+        <textarea id="input" spellcheck="false" autocapitalize="off"></textarea>
+      </section>
+      <section class="console">
+        <div class="label"><span id="kind">返回值</span><small id="badge">标量 CPU</small></div>
+        <div id="status" role="status" aria-live="polite">正在加载示例…</div>
+        <pre id="value" tabindex="0"></pre>
+        <div id="stats"></div>
+      </section>
+    </div>
+  </div>
+  <footer>
+    <p>在浏览器中检查、编译与运行。源码保存在当前页面，刷新会丢失修改。按 <kbd>⌘ / Ctrl</kbd> + <kbd>Enter</kbd> 运行。</p>
+    <p>首次编译按需加载约 29 MiB，建议用桌面浏览器。只检查时无需下载 Clang。源码限 64 KiB，运行限 5 秒、64 MiB 线性内存。</p>
+    <a href="./licenses/THIRD-PARTY-NOTICES.md">第三方组件说明</a>
+  </footer>
+</main>
+</body>
+</html>

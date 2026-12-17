@@ -1,0 +1,35 @@
+use host_platform::fopen;
+use model::*;
+use runtime::*;
+use project::*;
+use semantic::boot_check;
+use web_target::web_check;
+use emitter::boot_emit;
+use lsp_cli::boot_json_diagnostic;
+
+fn main(argc:i32,argv:**u8)->i32 {
+ let ctx:*BootContext=boot_context_new(0 as *u8,0,"aether-web");
+ if ctx==0 as *BootContext {return 2;}
+ ctx.quiet=true;
+ ctx.web=true;
+ let mut name:*u8="/main.aeth";
+ if argc==2 {name="/main.ath";}
+ let mut ok:bool=boot_project_root(ctx,"/stdlib");
+ if ok {ok=boot_project(ctx,name);}
+ if ok {ok=boot_check(ctx);}
+ if ok {ok=web_check(ctx);}
+ if ok {
+  ctx.output=fopen("/program.c","wb");
+  if ctx.output==0 as *void {ok=false;}
+  else {
+   ok=boot_emit(ctx);
+   if ferror(ctx.output)!=0 {ok=false;}
+   if fclose(ctx.output)!=0 {ok=false;}
+   ctx.output=0 as *void;
+  }
+ }
+ if !ok {boot_json_diagnostic(ctx);}
+ boot_context_free(ctx);
+ if ok {return 0;}
+ return 1;
+}

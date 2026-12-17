@@ -1,0 +1,37 @@
+// The compiler guest uses WASI stdio and a wasm32 layout. Its emitted user
+// program always goes through the ordinary browser capability checker.
+use model::*;
+use runtime::*;
+use project::*;
+use host_platform::fopen;
+use semantic::boot_check;
+use emitter::boot_emit;
+use lsp_cli::boot_json_diagnostic;
+
+fn main(argc:i32,argv:**u8)->i32 {
+ if argc!=5{return 2;}
+ let ctx:*BootContext=boot_context_new(0 as *u8,0,argv[1]);
+ if ctx==0 as *BootContext{return 2;}
+ ctx.web=true;
+ ctx.quiet=true;
+ let mut ok:bool=boot_project_root(ctx,argv[2]) && boot_project_root(ctx,argv[3]) && boot_project(ctx,argv[1]);
+ if ok {ok=boot_check(ctx);}
+ if ok {
+  ctx.output=fopen(argv[4],"wb");
+  if ctx.output==0 as *void {ok=false;}
+  else {
+   // This trusted build input needs the hosted C entry and all of its
+   // WASI imports. The resolved types already carry the wasm32 layout.
+   // Only the compiler guest uses this path. See studio.aeth for user code.
+   ctx.web=false;
+   ok=boot_emit(ctx);
+   if ferror(ctx.output)!=0 {ok=false;}
+   if fclose(ctx.output)!=0 {ok=false;}
+   ctx.output=0 as *void;
+  }
+ }
+ if !ok {boot_json_diagnostic(ctx);}
+ boot_context_free(ctx);
+ if ok {return 0;}
+ return 1;
+}

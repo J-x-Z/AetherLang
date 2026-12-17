@@ -1,0 +1,12 @@
+{
+  "name": "aetherlang-web-studio",
+  "version": "0.3.2",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@bjorn3/browser_wasi_shim": "0.4.2",
+    "@live-codes/clang-wasm": "0.3.0"
+  }
+}
