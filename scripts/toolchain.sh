@@ -9,6 +9,19 @@ fi
 cargo --version
 rustc --version
 
+# On Darwin rust-objcopy may need the selected Rust sysroot's LLVM
+# when Cargo strips either a development or a release artifact. Scope
+# the lookup to this command, separate from llvm-sys and later tests.
+aether_cargo() (
+    if [ "$(uname -s)" = Darwin ]; then
+        rust_lib=$(rustc --print sysroot)/lib
+        if [ -f "$rust_lib/libLLVM.dylib" ]; then
+            export DYLD_FALLBACK_LIBRARY_PATH="${DYLD_FALLBACK_LIBRARY_PATH:+$DYLD_FALLBACK_LIBRARY_PATH:}$rust_lib"
+        fi
+    fi
+    cargo "$@"
+)
+
 # Select the SDK used by llvm-sys and by tools that consume its output.
 aether_select_llvm() {
     case "$1" in

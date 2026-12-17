@@ -43,10 +43,10 @@ case "$seed_backend" in
             # The seed prints new float literals in .ll; the host linker takes objects.
             export AETHER_IR_CC="$AETHER_LLVM_PREFIX/bin/clang"
         fi
-        cargo "$cargo_action" --locked --no-default-features --features "$seed_backend"
+        aether_cargo "$cargo_action" --locked --no-default-features --features "$seed_backend"
         backends='llvm c'; bootstrap_backend=llvm ;;
     c)
-        cargo "$cargo_action" --locked --no-default-features
+        aether_cargo "$cargo_action" --locked --no-default-features
         backends='c'; bootstrap_backend=c ;;
     *) printf '%s\n' 'Usage: scripts/test.sh [llvm|llvm23|c] [all|seed|selfhost]' >&2; exit 2 ;;
 esac

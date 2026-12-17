@@ -20,13 +20,5 @@ case "$backend" in
         set -- --no-default-features --features "$backend" ;;
     *) printf '%s\n' 'Usage: scripts/build.sh [llvm|llvm23|c]' >&2; exit 2 ;;
 esac
-# Darwin's rust-objcopy can need the selected Rust sysroot's LLVM at strip
-# time. Keep the fallback local to this build, independent of llvm-sys.
-if [ "$(uname -s)" = Darwin ]; then
-    rust_lib=$(rustc --print sysroot)/lib
-    if [ -f "$rust_lib/libLLVM.dylib" ]; then
-        export DYLD_FALLBACK_LIBRARY_PATH="${DYLD_FALLBACK_LIBRARY_PATH:+$DYLD_FALLBACK_LIBRARY_PATH:}$rust_lib"
-    fi
-fi
-cargo build --locked --release "$@"
+aether_cargo build --locked --release "$@"
 printf '%s\n' "Compiler: $CARGO_TARGET_DIR/release/aethc"

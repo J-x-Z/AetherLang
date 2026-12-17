@@ -41,4 +41,25 @@ exit 42
             # A child working outside the repository can use both exported paths.
             subprocess.run(['sh', '-c', 'test -d "$1" && touch "$2/child-file"',
                             'probe', str(target), str(tmp)], cwd=work, check=True)
+    # Simulate both platforms, including an existing fallback, without
+    # loading a test dylib or changing the parent process's loader state.
+    rust = work / 'rust lib'
+    (rust / 'lib').mkdir(parents=True)
+    (rust / 'lib/libLLVM.dylib').touch()
+    probe = r"""
+set -eu
+. ./scripts/toolchain.sh
+uname() { echo "$TEST_OS"; }
+rustc() { test "$1 $2" = "--print sysroot"; echo "$RUST_BASE"; }
+cargo() { printf 'during:%s|%s|%s\n' "$DYLD_FALLBACK_LIBRARY_PATH" "$1" "$2"; }
+DYLD_FALLBACK_LIBRARY_PATH=existing
+aether_cargo test "one argument"
+echo "after:$DYLD_FALLBACK_LIBRARY_PATH"
+"""
+    for platform, expected in [('Darwin', f'existing:{rust}/lib'), ('Linux', 'existing')]:
+        result = subprocess.run(['sh', '-c', probe], cwd=root, check=True, timeout=10,
+                                env=dict(env, TEST_OS=platform, RUST_BASE=str(rust)),
+                                capture_output=True, text=True)
+        assert result.stdout.splitlines()[-2:] == [f'during:{expected}|test|one argument',
+                                                  'after:existing'], result.stdout
 print('PASS: build/test preserve relative output paths across child working directories')
