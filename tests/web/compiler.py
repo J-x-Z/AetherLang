@@ -34,6 +34,31 @@ with tempfile.TemporaryDirectory() as d:
         else:
             assert struct.unpack('<8Q',data)==(8,24,8,8,9,23,2,2**64-3)
     run('node',root/'tests/web/abi.cjs',work)
+    # Existing native fixtures are their own oracles. Use them unchanged,
+    # including the owned frame arena, slot reuse and half-open boundaries.
+    cases = [root/'examples/upgrade/fixed_step.aeth', root/'examples/upgrade/panel_events.aeth',
+             root/'tests/regressions/viewport/boundaries.aeth',
+             root/'tests/regressions/viewport/damage_region.aeth']
+    for case in cases:
+        folder = work / case.stem
+        folder.mkdir()
+        native(case, folder/'native', driver)
+        run(folder/'native')
+        assert modules(case, folder, driver) == "main"
+    adjacent = work/'adjacent'
+    adjacent.mkdir()
+    (adjacent/'next.aeth').write_text("""#![no_main]
+use web::*;
+extern "C" {fn nextafter(x:f64,y:f64)->f64;}
+#[no_mangle] fn aether_run(r:*WebRequest)->i32 {
+    if r.length!=16 || !web_space(r,8,0) {return WEB_INVALID;}
+    let xy:*f64=r.input as *f64;
+    (r.output as *f64)[0]=nextafter(xy[0],xy[1]);
+    0
+}
+""")
+    modules(adjacent/'next.aeth',adjacent,driver)
+    run('node',root/'tests/web/programs.mjs',work,*(case.stem for case in cases))
     src = work / 'path with spaces.aeth'
     for dependency in ['fork', 'inaccessible_native_ffi']:
         src.write_text('extern "C" {fn '+dependency+'()->i32;}\nfn hidden()->i32 { '+dependency+'() }\n'

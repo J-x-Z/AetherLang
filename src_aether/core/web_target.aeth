@@ -19,7 +19,7 @@ fn web_signature(s:*u8)->*u8 {
     if strcmp(s,"sin")==0 || strcmp(s,"cos")==0 || strcmp(s,"exp")==0 ||
        strcmp(s,"log")==0 || strcmp(s,"sqrt")==0 || strcmp(s,"fabs")==0 ||
        strcmp(s,"tanh")==0 || strcmp(s,"floor")==0 || strcmp(s,"ceil")==0 {return "dd";}
-    if strcmp(s,"pow")==0 || strcmp(s,"atan2")==0 {return "ddd";}
+    if strcmp(s,"pow")==0 || strcmp(s,"atan2")==0 || strcmp(s,"nextafter")==0 {return "ddd";}
     if strcmp(s,"aw_now")==0 {return "d";}
     if strcmp(s,"aw_random")==0 {return "u";}
     if strcmp(s,"aw_read")==0 {return "iupu";}

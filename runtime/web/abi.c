@@ -45,6 +45,19 @@ double fabs(double x){return __builtin_fabs(x);}
 double floor(double x){return __builtin_floor(x);}
 double ceil(double x){return __builtin_ceil(x);}
 
+// The freestanding target has IEEE binary64 but no libc or floating-point
+// status flags. Preserve the sign of an equal target (including -0), and
+// take one representable step even across zero, subnormals and infinity.
+double nextafter(double x,double toward) {
+    if (x!=x || toward!=toward) return x+toward;
+    if (x==toward) return toward;
+    union { double value; uint64_t bits; } u={.value=x};
+    if (x==0) u.bits=(toward<0 ? UINT64_C(1)<<63 : 0) | 1;
+    else if ((toward>x)==(x>0)) u.bits++;
+    else u.bits--;
+    return u.value;
+}
+
 // Adjacent blocks coalesce in both directions. The free list contains
 // offsets into linear memory and stays valid across memory.grow.
 typedef struct Block {uint32_t size,back;struct Block *next,*prev;} Block;
