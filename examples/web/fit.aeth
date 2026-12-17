@@ -30,8 +30,11 @@ fn fit(y:*f64,out:*f64)->Result<(),i32> {
     let mut w:f64=0.0;let mut b:f64=0.0;
     let mut at:u32=0;
     while at<5 {if !(y[at]>= -1000000.0 && y[at]<=1000000.0){return Result::Err(WEB_INVALID);}at+=1;}
+    // Check the range before conversion. Native casts out of range are
+    // undefined and Wasm can trap before we return a structured error.
+    if !(y[5]>=0.0 && y[5]<=128.0) {return Result::Err(WEB_INVALID);}
     let steps:u32=y[5] as u32;
-    if steps>128 || (steps as f64)!=y[5] {return Result::Err(WEB_INVALID);}
+    if (steps as f64)!=y[5] {return Result::Err(WEB_INVALID);}
     let mut i:u32=0;
     loop {
         let tape:*Tape=ad_new()?;

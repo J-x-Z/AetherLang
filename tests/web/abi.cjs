@@ -59,6 +59,13 @@ for (const kind of ["scalar","simd"]) {
     assert(Math.abs(slope-w)<1e-12&&Math.abs(y-bias)<1e-7&&error<1e-14&&steps===64);
     assert.equal(f.aw_release(i),0);assert.equal(f.aw_live(),0);
   }
+  let id=60;
+  for(const value of [NaN,Infinity,-Infinity,-1,1.5,129,1e29]) {
+    assert.equal(f.aw_begin(++id,48,0,32),0);
+    new Float64Array(f.memory.buffer,f.aw_input(id),6).set([1,2,3,4,5,value]);
+    assert.equal(f.aw_execute(id),401);
+    assert.equal(f.aw_release(id),0);assert.equal(f.aw_live(),0);
+  }
   assert.equal(f.aw_close(),0);
 }
 console.log("AW1 scalar + SIMD: layout, 64-bit values, growth, 600 calls, 120 fits, limits, stale tickets and isolation passed");
