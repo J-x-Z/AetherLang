@@ -231,6 +231,23 @@ export async function createAether(options={}) {
       ensure(state,"INVALID","no committed state");
       return state.slice();
     },
+    observe(snapshot,task,opts={}) {
+      const raw=bytes(snapshot);
+      ensure(raw.length>=64,"CORRUPT","truncated AVS1 checkpoint");
+      const tick=new DataView(raw.buffer,raw.byteOffset,32).getUint32(24,true);
+      ensure(cfg.quantum,"UNSUPPORTED","this application has no quantum role");
+      const ticket=send("call",task,{...opts,previous:raw,op:5,tick,capacity:65536,backend:opts.backend||"auto"});
+      const rows=ticket.then(({output,metrics})=>{
+        ensure(output.length>0 && output.length%64===0,"CORRUPT","invalid readout length");
+        const data=new Float64Array(output.buffer,output.byteOffset,output.length/8);
+        return {tick,metrics,rows:Array.from({length:data.length/8},(_,i)=>{
+          const [x,y,z,purity,...joint]=data.subarray(8*i,8*i+8);
+          return {x,y,z,purity,joint};
+        })};
+      });
+      rows.id=ticket.id;
+      return rows;
+    },
     restore(snapshot,task,opts={}) {
       const raw=bytes(snapshot);
       ensure(raw.length>=64,"CORRUPT","truncated AVS1 checkpoint");

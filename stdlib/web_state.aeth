@@ -13,6 +13,50 @@ extern "C" {
     fn free(p:*void);
 }
 
+fn component(raw:*u8,bits:u32,index:u32)->f64 {
+    if bits==64 {return (raw as *f64)[index];}
+    ((raw as *f32)[index]) as f64
+}
+
+// Trace out all other wires without sampling or advancing the task.
+// Output rows: X, Y, Z, Tr(rho^2), P00, P01, P10, P11, with the
+// selected wire first and the highest different wire as its partner.
+pub fn wq_observe(r:*WebRequest,t:*WebTask)->i32 {
+    if r.previous==0 || t.mode!=0 || t.output!=WQ_CHECKPOINT {return WEB_INVALID;}
+    if !web_space(r,64*(t.batch as u64),0) {return WEB_LIMIT;}
+    let partner:u32=if t.axis==t.n-1 {0} else {t.n-1};
+    let bit:u32=(1 as u32)<<t.axis;
+    let other:u32=(1 as u32)<<partner;
+    let size:u32=(1 as u32)<<t.n;
+    let raw:*u8=r.prior+32;
+    let mut row:u32=0;
+    while row<t.batch {
+        let out:*f64=(r.output as *f64)+8*row;
+        let mut j:u32=0;
+        while j<8 {out[j]=0.0;j+=1;}
+        let mut k:u32=0;
+        while k<size/2 {
+            let i:u32=k+(k/bit)*bit;
+            let at:u32=2*(size*row+i);
+            let a:f64=component(raw,t.bits,at);
+            let b:f64=component(raw,t.bits,at+1);
+            let c:f64=component(raw,t.bits,at+2*bit);
+            let d:f64=component(raw,t.bits,at+2*bit+1);
+            let low:u32=if (i&other)==0 {4} else {5};
+            let high:u32=if t.n==1 {7} else {low+2};
+            out[low]+=a*a+b*b;out[high]+=c*c+d*d;
+            out[0]+=2.0*(a*c+b*d);out[1]+=2.0*(a*d-b*c);
+            k+=1;
+        }
+        let p0:f64=out[4]+out[5];
+        let p1:f64=out[6]+out[7];
+        out[2]=p0-p1;
+        out[3]=p0*p0+p1*p1+0.5*(out[0]*out[0]+out[1]*out[1]);
+        row+=1;
+    }
+    0
+}
+
 fn summary(r:*WebRequest,item:u32,a:f64,b:f64,zero:u64,one:u64) {
     let out:*f64=(r.output as *f64)+8+item*6;
     out[0]=a;out[1]=b;out[2]=a-b;out[3]=zero as f64;out[4]=one as f64;out[5]=a+b;

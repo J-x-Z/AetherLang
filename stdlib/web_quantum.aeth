@@ -2,7 +2,7 @@
 // run in Aether on both the native and web hosts.
 use web::*;
 use web_task::*;
-use web_state::wq_dense;
+use web_state::{wq_dense,wq_observe};
 use qisa::*;
 use vqpu::*;
 use vq_sample::*;
@@ -38,6 +38,7 @@ pub fn wq_execute(r:*WebRequest,t:*WebTask)->Result<i32,i32> {
         let valid:i32=wq_validate(r,t);
         if valid!=0 || r.op==WQ_VALIDATE {return Result::Ok(valid);}
     }
+    if r.op==WQ_OBSERVE {return Result::Ok(wq_observe(r,t));}
     if r.op!=WQ_PLAN && !wq_reply(r,t) {return Result::Err(WEB_LIMIT);}
     if t.mode==0 {return wq_dense(r,t);}
     mixed(r,t)
@@ -48,7 +49,7 @@ fn evaluate(r:*WebRequest,root:*JsonValue)->Result<i32,i32> {
     qisa_free(t.image);result
 }
 pub fn wq_run(r:*WebRequest)->i32 {
-    if r.op>WQ_VALIDATE {return WEB_UNSUPPORTED;}
+    if r.op>WQ_OBSERVE {return WEB_UNSUPPORTED;}
     if r.length==0 || r.length>65536 || r.budget<8388608 {return WEB_LIMIT;}
     let doc:*JsonDoc=match json_parse(r.input,r.length as u64) {
         Result::Ok(v)=>v,Result::Err(e)=>{return e;}

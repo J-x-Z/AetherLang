@@ -13,10 +13,10 @@ const nativeFeedback=JSON.parse(fs.readFileSync("examples/math/native.json"));
 const file=name=>path.join(scratch,name);
 const stats={native:0,web:0,negative:0,variants:[]};
 const close=(x,y,tol=1e-12)=>assert.ok(Math.abs(x-y)<=tol,"expected "+y+" got "+x);
-function ref(input,previous,tick=0,expect=true){
+function ref(input,previous,tick=0,expect=true,op=0){
   fs.writeFileSync(file("in"),bytes(input));
   if(previous)fs.writeFileSync(file("prior"),previous);
-  const p=spawnSync(native,[file("in"),previous?file("prior"):"-",file("out"),file("save"),0,42,tick,0,0,1<<20],{encoding:"utf8"});
+  const p=spawnSync(native,[file("in"),previous?file("prior"):"-",file("out"),file("save"),op,42,tick,0,0,1<<20],{encoding:"utf8"});
   assert.equal(p.status,expect?0:1,p.stderr);
   stats.native++;
   if(!expect)return;
@@ -82,6 +82,24 @@ for(const variant of ["scalar","simd"]){
     assert.deepEqual(split,all.rows);
     const cp={...s,output:"checkpoint"};
     const first=ref(cp);
+    const observe=(task,checkpoint)=>{
+      const web=perform(task,{previous:checkpoint,tick:1,op:5}).output;
+      const native=ref(task,checkpoint,1,true,5).output;
+      diff(new Float64Array(web.buffer),new Float64Array(native.buffer),eps);
+      return new Float64Array(web.buffer);
+    };
+    diff(observe(cp,first.checkpoint),[0,0,0,.5,.5,0,0,.5],eps);
+    for(const [ops,axis,expected] of [
+      [[flip(0,"h")],0,[1,0,0,1,.5,0,.5,0]],
+      [[angle("rx",-Math.PI/2,1)],1,[0,1,0,1,.5,0,.5,0]],
+      [[flip(0)],1,[0,0,1,1,0,1,0,0]]
+    ]){
+      const task={...cp,axis,program:{qubits:2,gates:ops}};
+      diff(observe(task,perform(task).checkpoint),expected,eps);
+    }
+    const solo={...cp,program:{qubits:1,gates:[flip(0)]}};
+    diff(observe(solo,perform(solo).checkpoint),[0,0,-1,1,0,0,0,1],eps);
+    assert.throws(()=>perform(cp,{op:5}),{code:"INVALID"});
     const second=perform(cp,{previous:first.checkpoint,tick:1});
     const third=ref(cp,second.checkpoint,2);
     const other=perform(cp,{previous:second.checkpoint,tick:2});

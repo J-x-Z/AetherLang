@@ -42,6 +42,9 @@ export interface Simulation {
   precision:32|64; p0?:number; p1?:number; z?:number; norm?:number; rows?:Observation[];
   counts?:number[]; probabilities?:number[]; amplitudes?:Float32Array|Float64Array; checkpoint?:Uint8Array;
 }
+export interface ReducedState {
+  x:number; y:number; z:number; purity:number; joint:[number,number,number,number];
+}
 export interface RawResult {output:Uint8Array; checkpoint:Uint8Array; metrics:Metrics}
 export type Description = Record<string,number>;
 export interface Aether {
@@ -54,6 +57,7 @@ export interface Aether {
   inspect(input:Payload):Ticket<Description>;
   step(input:Payload,options?:RequestOptions):Ticket<Simulation>;
   snapshot():Uint8Array;
+  observe(snapshot:Uint8Array|ArrayBuffer,task:Payload,opts?:RequestOptions):Ticket<{tick:number;metrics:Metrics;rows:ReducedState[]}>;
   restore(snapshot:Uint8Array|ArrayBuffer,task:Payload,opts?:RequestOptions):Ticket<number>;
   reset():void; pause():void; resume():void; cancel(id:number):boolean; dispose():Promise<void>;
   diagnostics():Diagnostics;
