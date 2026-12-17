@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f0f3f9">
+<title>量子实验台 · Aether Quantum</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<main>
+  <header>
+    <div class="identity"><svg viewBox="0 0 32 32" aria-hidden="true"><ellipse cx="16" cy="16" rx="15" ry="7" transform="rotate(-42 16 16)"/><ellipse cx="16" cy="16" rx="15" ry="7" transform="rotate(42 16 16)"/><circle cx="16" cy="16" r="1.8"/></svg>Aether <span>/</span> Quantum</div>
+    <span id="status" role="status">正在初始化</span>
+  </header>
+  <div class="title">
+    <h1>量子实验台</h1>
+    <div class="tools">
+      <button type="button" id="import"><svg viewBox="0 0 24 24"><path d="M12 17V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>导入任务</button>
+      <button type="button" id="export"><svg viewBox="0 0 24 24"><path d="M12 3v14m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>导出任务</button>
+      <input type="file" id="taskFile" accept="application/json,.json" hidden>
+    </div>
+  </div>
+  <div class="workspace">
+    <aside>
+      <div class="tabs" role="group" aria-label="输入方式">
+        <button type="button" data-tab="guided" aria-pressed="true">旋转线路</button>
+        <button type="button" data-tab="editor" aria-pressed="false">.aeth</button>
+        <button type="button" data-tab="portable" aria-pressed="false">任务 JSON</button>
+      </div>
+      <div id="guided" class="panel">
+        <label class="slider" for="theta">旋转角 θ <output id="thetaVal" for="theta">68°</output></label>
+        <input type="range" id="theta" min="-180" max="180" value="68">
+        <label class="slider" for="phi">相位 φ <output id="phiVal" for="phi">124°</output></label>
+        <input type="range" id="phi" min="0" max="360" value="124">
+        <label class="slider" for="qubits">量子位数 <output id="qVal" for="qubits">3</output></label>
+        <input type="range" id="qubits" min="2" max="22" value="3">
+        <label class="toggle">受控纠缠 <small>CX</small><input type="checkbox" id="entangle" checked></label>
+      </div>
+      <div id="editor" class="panel" hidden>
+        <label for="source">量子内核 <small>editor.aeth</small></label>
+        <textarea id="source" autocapitalize="off" spellcheck="false" maxlength="8192" aria-label="量子内核源码">fn kernel() {
+    let q:QReg=qreg(2);
+    init(q);
+    h(q[0]);
+    cx(q[0],q[1]);
+    suspend();
+    reset(q);
+    qfree(q);
+}</textarea>
+        <p>本地编译无参 <code>kernel</code> 的酉前缀。在 <code>suspend()</code> 读出，之后只允许复位和释放。</p>
+      </div>
+      <div id="portable" class="panel" hidden>
+        <label for="json">便携任务 <small>AWT1</small></label>
+        <textarea id="json" autocapitalize="off" spellcheck="false" maxlength="65536" aria-label="便携任务 JSON"></textarea>
+        <p>此模式使用任务内的精度、采样和种子。可直接编辑后运行。</p>
+      </div>
+      <div class="fields" id="params">
+        <label>采样次数<input type="number" min="1" max="1048576" id="shots" value="4096"></label>
+        <label>随机种子<input type="number" min="0" max="4294967295" id="seed" value="731"></label>
+      </div>
+      <div class="fields">
+        <label>计算后端<select id="backend">
+          <option value="auto">自动选择</option><option value="scalar">CPU 标量</option><option value="simd">CPU SIMD</option><option value="webgpu">WebGPU</option>
+        </select></label>
+        <label>精度<select id="precision"><option value="32">FP32</option><option value="64">FP64</option></select></label>
+      </div>
+      <div class="runbar">
+        <button type="button" id="run" disabled><svg viewBox="0 0 24 24"><path d="M7 4v16l12-8z"/></svg>运行</button>
+        <button type="button" id="cancel" disabled>取消</button>
+      </div>
+      <button type="button" id="compare" disabled>对照 CPU 与 WebGPU</button>
+      <p id="problem" role="alert" hidden></p>
+      <p id="notice" role="status" hidden></p>
+    </aside>
+    <div class="results">
+      <section class="visual">
+        <div class="plot">
+          <div class="plotHead"><span id="axis">q₀</span><span id="purity">纯度 —</span></div>
+          <svg id="sphere" viewBox="0 0 340 276" role="img" aria-label="单量子位约化态的布洛赫向量"></svg>
+          <div class="xyz"><span>X <b id="x">—</b></span><span>Y <b id="y">—</b></span><span>Z <b id="z">—</b></span></div>
+        </div>
+        <div class="analysis">
+          <div class="top"><span id="probLabel">模拟概率 P(1)</span><span id="backendName">—</span></div>
+          <div class="value" id="probability">—</div>
+          <div class="comparison"><span>解析预期 <b id="expected">—</b></span><span>绝对误差 <b id="delta">—</b></span></div>
+          <div class="histTitle"><span id="histTitle">采样分布</span><span id="shotCount"></span></div>
+          <div id="bars"></div>
+          <p id="statNote"></p>
+        </div>
+      </section>
+      <section class="circuit">
+        <div class="row"><h2>线路</h2><span id="size">—</span></div>
+        <div class="scroll" tabindex="0" aria-label="可水平滚动的量子门线路">
+          <svg id="wires" role="img" aria-label="当前输入的量子线路"></svg>
+        </div>
+        <div id="correlation"></div>
+      </section>
+      <section class="checkpoint">
+        <div><h2>状态快照</h2><span id="tick">等待运行</span></div>
+        <div class="tools">
+          <button type="button" id="next" disabled>再走一步</button>
+          <button type="button" id="save" disabled>保存</button>
+          <button type="button" id="restore" disabled>恢复</button>
+          <input type="file" id="stateFile" accept=".avs,application/octet-stream" hidden>
+        </div>
+      </section>
+    </div>
+  </div>
+  <details id="details">
+    <summary>运行诊断 <span id="cost">—</span></summary>
+    <dl id="diagnostics"></dl>
+  </details>
+  <footer><span>本地执行 · 量子模拟</span><span>AetherLang 0.3.2</span></footer>
+</main>
+<noscript>此页面需要 JavaScript、WebAssembly 和 Worker。</noscript>
+<script type="module" src="./app.mjs"></script>
+</body>
+</html>

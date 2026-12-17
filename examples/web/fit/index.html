@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f6f5f0">
+<title>直线拟合 · Aether Math</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<main>
+  <header>
+    <div class="signature"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 25 14 6h4l11 19h-6L16 12 9 25Z"/><circle cx="16" cy="23" r="3.5"/></svg>Aether <span>/</span> Math</div>
+    <span id="engine" class="engine">正在加载</span>
+  </header>
+  <section class="headline">
+    <div><h1>直线拟合</h1><p>拖动橙色样本点，观察梯度下降如何改变这条直线。</p></div>
+    <button id="reset" type="button" title="恢复初始样本与步数"><svg viewBox="0 0 24 24"><path d="M3 4v6h6M4 10a8 8 0 1 1 1 6"/></svg>重置</button>
+  </section>
+  <div class="sheet">
+    <section class="figure">
+      <div class="equation"><span id="equation">y = …</span><span id="timing">— ms</span></div>
+      <div id="plot"><svg id="graph" viewBox="0 0 640 400" role="group" aria-label="样本和拟合直线"></svg></div>
+      <div class="legend"><span>观测值</span><span>拟合直线</span><span>残差</span></div>
+    </section>
+    <aside>
+      <div class="group">
+        <h2>观测样本 <small>y</small></h2>
+        <div class="numbers" id="numbers"></div>
+        <div class="presets"><button type="button" id="exact">共线</button><button type="button" id="noise">带噪声</button><button type="button" id="down">负斜率</button></div>
+      </div>
+      <div class="group">
+        <label for="steps">迭代步数 <output id="stepCount" for="steps">12</output></label>
+        <input type="range" id="steps" min="0" max="96" value="12" step="1">
+        <div class="limits"><span>0</span><span>学习率 0.025</span><span>96</span></div>
+      </div>
+      <dl>
+        <div><dt>斜率 w</dt><dd id="slope">—</dd></div>
+        <div><dt>截距 b</dt><dd id="bias">—</dd></div>
+        <div><dt>均方误差 MSE</dt><dd id="error">—</dd></div>
+      </dl>
+    </aside>
+  </div>
+  <p id="problem" role="alert" hidden></p>
+  <footer><span>5 个观测值 · 2 个参数 · 反向自动微分</span><span>AetherLang 0.3.2</span></footer>
+</main>
+<noscript>此页面需要 JavaScript、WebAssembly 和 Worker。</noscript>
+<script type="module" src="./app.mjs"></script>
+</body>
+</html>
