@@ -14,19 +14,23 @@ from web_build import compiler, modules, native, run
 driver = compiler()
 with tempfile.TemporaryDirectory() as d:
     work = Path(d)
-    for program in ['fit', 'layout']:
+    for program in ['fit', 'layout', 'config']:
         folder = work / program
         folder.mkdir()
         source = root / ('examples' if program == 'fit' else 'tests') / 'web' / (program+'.aeth')
         modules(source, folder, driver)
         native(source, folder / 'native', driver)
         payload = struct.pack('<6d',-4.5,-2.5,-.5,1.5,3.5,48) if program == 'fit' else bytes([1,2,3,4])
+        if program == 'config':
+            payload = "[app]\nname='量子'\nenabled=true\nvalue=-9007199254740993\n".encode()
         (folder / 'in').write_bytes(payload)
         run(folder / 'native', folder / 'in', '-', folder / 'out', '-')
         data = (folder / 'out').read_bytes()
         if program == 'fit':
             w,b,mse,steps = struct.unpack('<4d',data)
             assert abs(w-2)<1e-12 and abs(b+.5)<1e-6 and mse<1e-12 and steps==48
+        elif program == 'config':
+            assert data == struct.pack('<q', -9007199254740993) + '量子!\0'.encode()
         else:
             assert struct.unpack('<8Q',data)==(8,24,8,8,9,23,2,2**64-3)
     run('node',root/'tests/web/abi.cjs',work)

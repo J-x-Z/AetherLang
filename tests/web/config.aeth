@@ -1,0 +1,45 @@
+#![no_main]
+// Exercise actual configuration data, UTF-8 and checked size conversions.
+// A failed replacement must preserve the previously parsed document.
+use web::*;
+use result::Result;
+use toml::*;
+use string::{alloc,dealloc,dup,len,equals,copy,concat,copy_into,append_into};
+fn read_config(r:*WebRequest,doc:*TomlDoc)->i32 {
+    if !toml_parse(doc,"[app]\nname = 'old'\n") {return 11;}
+    match toml_parse_bytes(doc,r.input,r.length as u64) {
+        Result::Err(_)=>{
+            if !equals(toml_get_string(doc,"app.name"),"old") {return 12;}
+            return WEB_INVALID;
+        },
+        Result::Ok(_)=>{}
+    }
+    if !toml_get_bool(doc,"app.enabled",false) {return WEB_INVALID;}
+    let title:*u8=dup(toml_get_string(doc,"app.name"));
+    if title==0 as *u8 {return WEB_INVALID;}
+    let n:u64=len(title);
+    if n==0 {dealloc(title);return WEB_INVALID;}
+    let out:*u8=r.output;
+    if !web_space(r,8+n+2,0) {dealloc(title);return WEB_LIMIT;}
+    (out as *i64)[0]=toml_get_int(doc,"app.value");
+    copy(out+8,"[");concat(out+8,"]");
+    let fits:bool=equals(out+8,"[]") && !copy_into(out+8,n,title) &&
+        equals(out+8,"[]") && copy_into(out+8,n+1,title) &&
+        !append_into(out+8,n+1,"!") && equals(out+8,title) &&
+        append_into(out+8,n+2,"!");
+    dealloc(title);
+    if !fits {return 13;}
+    0
+}
+#[no_mangle] fn aether_run(r:*WebRequest)->i32 {
+    if size_of(usize)==4 {
+        let too_big:*u8=alloc(4294967304);
+        if too_big!=0 as *u8 {dealloc(too_big);return 14;}
+        let mut buf:[u8;4]=[0;4];
+        if copy_into(&buf[0] as *u8,4294967300,"q") || append_into(&buf[0] as *u8,4294967300,"x") {return 15;}
+    }
+    let mut doc:TomlDoc=toml_new();
+    let rc:i32=read_config(r,&mut doc as *TomlDoc);
+    toml_free(&mut doc as *TomlDoc);
+    rc
+}

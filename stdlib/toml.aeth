@@ -8,10 +8,11 @@ use vec::{Vec, vec_new, vec_push, vec_free};
 use result::Result;
 use option::Option;
 use text::utf8_valid;
+use alloc::alloc_bytes;
 extern "C" {
-    fn malloc(size: u64) -> *void; fn free(pointer: *void);
-    fn strlen(text: *u8) -> u64; fn strcmp(a: *u8, b: *u8) -> i32;
-    fn memcpy(destination: *void, source: *void, size: u64) -> *void;
+    fn free(pointer: *void);
+    fn strlen(text: *u8) -> usize; fn strcmp(a: *u8, b: *u8) -> i32;
+    fn memcpy(destination: *void, source: *void, size: usize) -> *void;
 }
 const TOML_STRING: i32 = 1;
 const TOML_INT: i32 = 2;
@@ -66,9 +67,10 @@ fn line_tail(parser: *Parser) -> bool {
     if peek(parser) != 10 { return false; }
     parser.pos += 1; true
 }
+// All copied slices come from the validated, at most 1 MiB input.
 fn copy(text: *u8, length: u64) -> *u8 {
-    let result: *u8 = malloc(length + 1) as *u8;
-    if result != (0 as *u8) { memcpy(result as *void, text as *void, length); result[length] = 0; }
+    let result: *u8 = alloc_bytes(length + 1) as *u8;
+    if result != (0 as *u8) { memcpy(result as *void, text as *void, length as usize); result[length] = 0; }
     result
 }
 fn toml_bytes_valid(input: *u8, length: u64) -> bool {
@@ -95,7 +97,7 @@ fn append_scalar(output: *u8, used: u64, scalar: u32) -> u64 {
 }
 fn string_value(parser: *Parser, entry: *TomlEntry) -> Result<(), TomlError> {
     let quote: u8 = peek(parser); parser.pos += 1;
-    let output: *u8 = malloc(parser.length - parser.pos + 1) as *u8;
+    let output: *u8 = alloc_bytes(parser.length - parser.pos + 1) as *u8;
     if output == (0 as *u8) { return Result::Err(failure(parser, TOML_MEMORY)); }
     let mut used: u64 = 0; let mut valid: bool = true; let mut closed: bool = false;
     while parser.pos < parser.length && valid && !closed {
@@ -149,7 +151,7 @@ fn integer_value(parser: *Parser, entry: *TomlEntry) -> Result<(), TomlError> {
     Result::Ok(())
 }
 fn word(parser: *Parser, text: *u8) -> bool {
-    let length: u64 = strlen(text);
+    let length: u64 = strlen(text) as u64;
     if length > parser.length - parser.pos { return false; }
     let mut i: u64 = 0;
     while i < length { if parser.input[parser.pos + i] != text[i] { return false; } i += 1; }
@@ -192,11 +194,11 @@ fn read_entry(parser: *Parser) -> Result<(), TomlError> {
     parser.pos += 1; spaces(parser);
     let mut entry: TomlEntry = read_value(parser)?;
     if !line_tail(parser) { entry_free(&entry as *TomlEntry); return Result::Err(failure(parser, TOML_SYNTAX)); }
-    let prefix: u64 = if parser.section == (0 as *u8) { 0 } else { strlen(parser.section) + 1 };
-    entry.key = malloc(prefix + length + 1) as *u8;
+    let prefix: u64 = if parser.section == (0 as *u8) { 0 } else { (strlen(parser.section) as u64) + 1 };
+    entry.key = alloc_bytes(prefix + length + 1) as *u8;
     if entry.key == (0 as *u8) { entry_free(&entry as *TomlEntry); return Result::Err(failure(parser, TOML_MEMORY)); }
-    if prefix > 0 { memcpy(entry.key as *void, parser.section as *void, prefix - 1); entry.key[prefix - 1] = 46; }
-    memcpy((entry.key + prefix) as *void, (parser.input + start) as *void, length); entry.key[prefix + length] = 0;
+    if prefix > 0 { memcpy(entry.key as *void, parser.section as *void, (prefix - 1) as usize); entry.key[prefix - 1] = 46; }
+    memcpy((entry.key + prefix) as *void, (parser.input + start) as *void, length as usize); entry.key[prefix + length] = 0;
     if toml_has_key(&parser.doc as *TomlDoc, entry.key) || table_present(parser, entry.key) { entry_free(&entry as *TomlEntry); return Result::Err(failure(parser, TOML_DUPLICATE)); }
     if !vec_push(&parser.doc.entries as *Vec<TomlEntry>, entry) { entry_free(&entry as *TomlEntry); return Result::Err(failure(parser, TOML_MEMORY)); }
     Result::Ok(())
@@ -226,5 +228,5 @@ pub fn toml_parse_bytes(doc: *TomlDoc, input: *u8, length: u64) -> Result<(), To
 }
 pub fn toml_parse(doc: *TomlDoc, input: *u8) -> bool {
     if input == (0 as *u8) { return false; }
-    match toml_parse_bytes(doc, input, strlen(input)) { Result::Ok(_) => true, Result::Err(_) => false, }
+    match toml_parse_bytes(doc, input, strlen(input) as u64) { Result::Ok(_) => true, Result::Err(_) => false, }
 }
