@@ -139,9 +139,15 @@ impl SemanticAnalyzer {
                 _ => {}
             }
         }
-        let mut direct = HashMap::new();
-        let mut calls = HashMap::new();
-        for (name, function) in &functions {
+        // Build reverse edges once. Recursion can change the order in which
+        // effects reach a function without changing its effect set. Rebuilding
+        // vectors from callees and comparing their order can oscillate forever.
+        let indices: HashMap<_, _> = functions.iter().enumerate()
+            .map(|(i, (name, _))| (name.as_str(), i)).collect();
+        let mut callers = vec![Vec::new(); functions.len()];
+        let mut inferred = Vec::with_capacity(functions.len());
+        let mut queue = std::collections::VecDeque::new();
+        for (i, (name, function)) in functions.iter().enumerate() {
             // @volatile turns the function's parameter/local storage accesses
             // into observable memory operations, including compiler allocas.
             let mut effects = if function.annotations.iter().any(|a| a.name.name == "volatile") {
@@ -155,41 +161,34 @@ impl SemanticAnalyzer {
             walker.block(&function.body, &mut |expr, access| {
                 self.collect_effect_node(function_key, expr, access, &mut effects, &mut callees);
             });
-            direct.insert(name.clone(), effects);
-            calls.insert(name.clone(), callees);
-        }
-        let mut inferred = direct.clone();
-        loop {
-            let mut changed = false;
-            for (name, _) in &functions {
-                let mut effects = direct[name].clone();
-                for callee in &calls[name] {
-                    if let Some(required) = inferred.get(callee) {
-                        extend(&mut effects, required);
-                    } else if let Some(Symbol {
-                        kind:
-                            SymbolKind::Function {
-                                effects: required, ..
-                            },
-                        ..
-                    }) = self.symbols.lookup(callee)
-                    {
-                        extend(&mut effects, &required.effects);
-                    } else {
-                        extend(&mut effects, &ALL);
-                    }
-                }
-                if inferred[name] != effects {
-                    inferred.insert(name.clone(), effects);
-                    changed = true;
+            for callee in callees {
+                if let Some(&j) = indices.get(callee.as_str()) {
+                    callers[j].push(i);
+                } else if let Some(Symbol {
+                    kind: SymbolKind::Function { effects: required, .. },
+                    ..
+                }) = self.symbols.lookup(&callee) {
+                    extend(&mut effects, &required.effects);
+                } else {
+                    extend(&mut effects, &ALL);
                 }
             }
-            if !changed {
-                break;
+            for &effect in &effects {
+                queue.push_back((i, effect));
+            }
+            inferred.push(effects);
+        }
+        // Every (function, effect) enters the worklist at most once. This
+        // also bounds propagation through indirect drop calls and cycles.
+        while let Some((callee, effect)) = queue.pop_front() {
+            for &caller in &callers[callee] {
+                if !inferred[caller].contains(&effect) {
+                    inferred[caller].push(effect);
+                    queue.push_back((caller, effect));
+                }
             }
         }
-        for (name, function) in functions {
-            let required = &inferred[&name];
+        for ((name, function), required) in functions.into_iter().zip(&inferred) {
             let declared = &function.effects;
             if declared.is_pure || !declared.effects.is_empty() {
                 if let Some(effect) = required
@@ -303,6 +302,25 @@ impl EffectWalker<'_> {
 mod tests {
     use super::*;
     use crate::frontend::{lexer::Lexer, parser::Parser};
+    #[test]
+    fn recursive_effect_propagation_is_monotone_and_checks_each_bound() {
+        let body = "static mut STATE:i32=0; fn write(){STATE=1;} fn read(){let v:i32=STATE;}
+                    fn a(){b();write();} fn b(){c();read();} fn c(){a();}";
+        for name in ["a", "b", "c"] {
+            for (bound, ok) in [("effect[read,write]", true), ("pure", false),
+                                ("effect[read]", false), ("effect[write]", false)] {
+                let src = format!("{body} fn check() {bound} {{ {name}(); }}");
+                let ast = Parser::new(Lexer::new(&src, 0)).parse_program().unwrap();
+                let result = SemanticAnalyzer::new().analyze(&ast);
+                if ok {
+                    assert!(result.is_ok(), "{name} {bound}");
+                } else {
+                    assert!(matches!(result, Err(Error::EffectViolation { .. })), "{name} {bound}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn explicit_empty_effects_forbid_observable_writes() {
         let mut parser = Parser::new(Lexer::new("static mut X:i32=0;fn bump() effect[]{X=1;}",0));
