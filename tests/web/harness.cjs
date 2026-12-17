@@ -40,7 +40,8 @@ async function serve(dir,{tls,mime=true,csp=true,reference}={}) {
 
 async function launch(name) {
   const args={headless:!process.env.HEADED};
-  if(name==="chromium")Object.assign(args,{channel:"chromium",args:["--enable-gpu"]});
+  if(name==="chromium")Object.assign(args,{channel:"chromium",args:process.env.MINIMAL==="1"?
+    ["--disable-gpu","--disable-webgl","--disable-features=WebGPU"]:["--enable-gpu"]});
   if(name==="firefox" && process.env.FIREFOX_TEST_HOME)
     args.env={...process.env,HOME:process.env.FIREFOX_TEST_HOME,CFFIXED_USER_HOME:process.env.FIREFOX_TEST_HOME};
   if(process.env.BROWSER_BINARY)args.executablePath=process.env.BROWSER_BINARY;

@@ -21,7 +21,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install LLVM object inspection tools
         if: runner.os == 'Linux'
-        run: sudo apt-get install -y llvm
+        run: sudo apt-get install -y llvm clang lld
       - name: Select Xcode object inspection tools
         if: runner.os == 'macOS'
         run: |
@@ -32,6 +32,20 @@ jobs:
           done
           echo "$tools" >> "$GITHUB_PATH"
       - run: sh scripts/test.sh c
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Linux'
+        with:
+          node-version: 22
+      - name: Exercise static pages without GPU or browser isolation
+        if: runner.os == 'Linux'
+        run: |
+          export WEB_COMPILER="$PWD/target/bootstrap-core/aethc-native"
+          export PWROOT="$RUNNER_TEMP/web-tools"
+          export PLAYWRIGHT_BROWSERS_PATH="$PWROOT/browsers"
+          npm install --prefix "$PWROOT" --no-save playwright@1.66.0
+          "$PWROOT/node_modules/.bin/playwright" install --with-deps chromium
+          sh scripts/build_web.sh bundle "$RUNNER_TEMP/web-package"
+          MINIMAL=1 sh scripts/test_web.sh "$RUNNER_TEMP/web-package" "$RUNNER_TEMP/web-evidence"
       - run: cargo build --locked --release --no-default-features
   llvm:
     runs-on: ubuntu-24.04

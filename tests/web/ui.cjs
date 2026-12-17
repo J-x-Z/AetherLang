@@ -138,21 +138,22 @@ async function mote(p,where){
 (async()=>{
   const http=await serve(path.join(root,"public"));
   const https=tls?await serve(path.join(root,"public"),{tls}):null;
-  const modes=quick?["http"]:["http","file",...(https?["https"]:[])];
+  const modes=quick?["http"]:["http","file","file-default",...(https?["https"]:[])];
   try{
     const report=await matrix(async(browser,engine)=>{
       const checks=[];
       for(const mode of modes){
         for(const [name,test] of Object.entries({fit,lab,mote})){
-          const origin=mode==="file"?null:(mode==="http"?http:https).origin;
+          const baseline=mode==="http"||mode==="file";
+          const origin=mode.startsWith("file")?null:(mode==="http"?http:https).origin;
           const h=await host(browser,origin,{viewport:{width:390,height:844},hasTouch:true,acceptDownloads:true});
           const p=h.page;
           p.setDefaultTimeout(10500);
-          const url=mode==="file"?pathToFileURL(path.join(root,"offline",name+".html")).href:origin+"/"+name+"/";
+          const url=!origin?pathToFileURL(path.join(root,"offline",name+".html")).href:origin+"/"+name+"/";
           if(!origin)await h.ctx.setOffline(true);
           const at=performance.now();
           try{
-            await p.goto(url+(mode!=="https"?"?baseline"+(mode==="file"?"&canvas":""):""));
+            await p.goto(url+(baseline?"?baseline"+(mode==="file"||quick?"&canvas":""):""));
             await p.waitForFunction(name=>{
               const id={fit:"slope",lab:"probability",mote:"ticks"}[name];
               const t=document.getElementById(id).textContent;
@@ -160,7 +161,7 @@ async function mote(p,where){
             },name);
             const firstResultMs=performance.now()-at;
             const nav=await p.evaluate(()=>({
-              isolated:crossOriginIsolated,secure:isSecureContext,
+              isolated:!!self.crossOriginIsolated,secure:isSecureContext,
               width:document.documentElement.scrollWidth,viewport:innerWidth,
               navMs:performance.getEntriesByType("navigation")[0]?.duration,
               timings:performance.getEntriesByType("resource").filter(r=>r.name.startsWith("http")).map(r=>({
@@ -170,7 +171,7 @@ async function mote(p,where){
             const before=h.events.requests.slice();
             assert(!before.some(f=>f.endsWith("/playground.wasm")),"eager compiler");
             const result=await test(p,mode,engine);
-            if(mode!=="https"){
+            if(baseline){
               assert.match(result.backend,/标量/);
               assert(!h.events.requests.some(f=>/simd\.wasm|statevector\.wgsl|gpu\.mjs/.test(f)));
             }

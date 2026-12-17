@@ -1,0 +1,8 @@
+// Plain main, no Web API. The native exit code must survive AW1.
+fn triangular(n:i32)->i32 {
+    let mut i:i32=1;
+    let mut acc:i32=0;
+    while i<=n {acc+=i;i+=1;}
+    acc
+}
+fn main()->i32 {triangular(11)}
