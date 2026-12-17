@@ -1,0 +1,423 @@
+{
+  "release": "v0.3.2",
+  "source": "e90c481d191238ab9f68f3486958ff2990b16ade",
+  "publishedUtc": "2026-12-17T10:33:23Z",
+  "ci": {
+    "master": 50027773650,
+    "nativeLinux": 50024436203,
+    "windowsSdk": 50026552779
+  },
+  "anonymousDownloads": {
+    "count": 10,
+    "totalBytes": 170347456,
+    "matchedBytes": true
+  },
+  "web": {
+    "fullInventorySha256": "66ffb5396a4ca9ee9d0c12592697f6f4a626a958967be4606a898e43678ea8df",
+    "archives": {
+      "aetherlang-v0.3.2-web.zip": {
+        "content": 41,
+        "bytes": 281783,
+        "sha256": "0f0323285ecdecf58d6d590cab32146a6f14334e3da389c32e72b336f4d22649",
+        "manifest": "360f7ed717f26da5f593103e13bbf1b3c9c0a2ad4fd21c23942aacb9e9de7937"
+      },
+      "aetherlang-v0.3.2-offline.zip": {
+        "content": 3,
+        "bytes": 333138,
+        "sha256": "c2631150e6b8ebc7d1350a992523debc47966359240690d417d7aecf9623d511",
+        "manifest": "68c769dfc7b1bc2848f6218db44db0fc05f4e3df53f763ce48d2bbd4269b199b"
+      }
+    }
+  },
+  "ui": [
+    {
+      "engine": "chromium",
+      "version": "160.0.8195.19",
+      "checks": 12,
+      "sdk": 65,
+      "webgpu": "apple"
+    },
+    {
+      "engine": "firefox",
+      "version": "162.0",
+      "checks": 12,
+      "sdk": 46,
+      "webgpu": "NO_GPU"
+    },
+    {
+      "engine": "webkit",
+      "version": "27.2",
+      "checks": 12,
+      "sdk": 65,
+      "webgpu": "apple"
+    }
+  ],
+  "differential": {
+    "qubits": 22,
+    "depth": 29,
+    "complexAmplitudes": 4194304,
+    "counts": [
+      16189,
+      195
+    ],
+    "comparison": "Browser FP32 vs native FP64. L2 is computed over the entire complex vector.",
+    "results": [
+      {
+        "system": "Mac mini M4 / macOS",
+        "browser": "chromium",
+        "version": "160.0.8195.19",
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "webgpu": {
+          "l2": 1.674886844279276e-07,
+          "maxComplex": 1.2504194288431754e-09,
+          "norm": 1.6271692315772412e-07,
+          "p0": 1.63667230657083e-07,
+          "p1": 2.0110994224109557e-09,
+          "z": 1.6165613125895817e-07,
+          "count": 0
+        },
+        "cases": 13,
+        "submits": 1,
+        "dispatches": 31,
+        "uploadBytes": 8880,
+        "readbackBytes": 33562624,
+        "adapterRequests": 1,
+        "cpuL2": {
+          "scalar": 1.6931705744782891e-07,
+          "simd": 1.6931705744782891e-07
+        }
+      },
+      {
+        "system": "Mac mini M4 / macOS",
+        "browser": "webkit",
+        "version": "27.2",
+        "vendor": "apple",
+        "architecture": "apple",
+        "webgpu": {
+          "l2": 1.674886844279276e-07,
+          "maxComplex": 1.2504194288431754e-09,
+          "norm": 1.6271692315772412e-07,
+          "p0": 1.63667230657083e-07,
+          "p1": 2.0110994224109557e-09,
+          "z": 1.6165613125895817e-07,
+          "count": 0
+        },
+        "cases": 13,
+        "submits": 1,
+        "dispatches": 31,
+        "uploadBytes": 8880,
+        "readbackBytes": 33562624,
+        "adapterRequests": 1,
+        "cpuL2": {
+          "scalar": 1.6931705744782891e-07,
+          "simd": 1.6931705744782891e-07
+        }
+      },
+      {
+        "system": "Mac mini M4 / macOS",
+        "browser": "Safari",
+        "version": "27.2",
+        "vendor": "apple",
+        "architecture": "apple",
+        "webgpu": {
+          "l2": 1.674886844279276e-07,
+          "maxComplex": 1.2504194288431754e-09,
+          "norm": 1.6271692315772412e-07,
+          "p0": 1.63667230657083e-07,
+          "p1": 2.0110994224109557e-09,
+          "z": 1.6165613125895817e-07,
+          "count": 0
+        },
+        "cases": 1,
+        "ui": 6,
+        "submits": 1,
+        "dispatches": 31,
+        "uploadBytes": 8880,
+        "readbackBytes": 33562624,
+        "adapterRequests": 1,
+        "cpuL2": {
+          "scalar": 1.6931705744782891e-07,
+          "simd": 1.6931705744782891e-07
+        }
+      },
+      {
+        "system": "MacBook Air M4 / macOS",
+        "browser": "Edge",
+        "version": "159.0.4402.55",
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "webgpu": {
+          "l2": 1.674886844279276e-07,
+          "maxComplex": 1.2504194288431754e-09,
+          "norm": 1.6271692315772412e-07,
+          "p0": 1.63667230657083e-07,
+          "p1": 2.0110994224109557e-09,
+          "z": 1.6165613125895817e-07,
+          "count": 0
+        },
+        "cases": 13,
+        "submits": 1,
+        "sdk": 65,
+        "ui": 9
+      },
+      {
+        "system": "CachyOS / Vulkan opt-in",
+        "browser": "chromium",
+        "version": "160.0.8195.19",
+        "vendor": "amd",
+        "architecture": "gcn-5",
+        "webgpu": {
+          "l2": 1.6931705737323443e-07,
+          "maxComplex": 1.2504194288431754e-09,
+          "norm": 1.6259890911474173e-07,
+          "p0": 1.6030573790626335e-07,
+          "p1": 2.0038234613273254e-09,
+          "z": 1.583019144657527e-07,
+          "count": 0
+        },
+        "cases": 13,
+        "sdk": 65,
+        "submits": 1,
+        "dispatches": 31,
+        "uploadBytes": 8880,
+        "readbackBytes": 33562624,
+        "adapterRequests": 1
+      },
+      {
+        "system": "CachyOS / Vulkan opt-in",
+        "browser": "chromium",
+        "version": "160.0.8195.19",
+        "vendor": "nvidia",
+        "architecture": "ampere",
+        "webgpu": {
+          "l2": 1.6931705737323443e-07,
+          "maxComplex": 1.2504194288431754e-09,
+          "norm": 1.6259890911474173e-07,
+          "p0": 1.642784107636075e-07,
+          "p1": 1.9981391194412446e-09,
+          "z": 1.6228027166498293e-07,
+          "count": 0
+        },
+        "cases": 13,
+        "sdk": 65,
+        "submits": 1,
+        "dispatches": 31,
+        "uploadBytes": 8880,
+        "readbackBytes": 33562624,
+        "adapterRequests": 1
+      },
+      {
+        "system": "Windows 11",
+        "browser": "Edge",
+        "version": "159.0.4402.55",
+        "vendor": "nvidia",
+        "architecture": "ampere",
+        "webgpu": {
+          "l2": 1.6931705750771454e-07,
+          "maxComplex": 1.2504194288849093e-09,
+          "norm": 1.6259890911474173e-07,
+          "p0": 1.6368178279435597e-07,
+          "p1": 1.992682158169501e-09,
+          "z": 1.6168910066394204e-07,
+          "count": 0
+        },
+        "cases": 13,
+        "submits": 1,
+        "sdk": 65,
+        "ui": 9,
+        "cpuL2": {
+          "scalar": 1.6931705750771454e-07,
+          "simd": 1.6931705750771454e-07
+        }
+      },
+      {
+        "system": "Galaxy Z Fold6 / Android",
+        "browser": "Chrome",
+        "version": "159.0.8154.58",
+        "vendor": "qualcomm",
+        "architecture": "adreno-7xx",
+        "webgpu": {
+          "l2": 1.6931705744782891e-07,
+          "maxComplex": 1.2504194288431754e-09,
+          "norm": 1.6259890911474173e-07,
+          "p0": 1.6369633448753973e-07,
+          "p1": 2.0038234647967723e-09,
+          "z": 1.6169251104702909e-07,
+          "count": 0
+        },
+        "cases": 4,
+        "submits": 1,
+        "dispatches": 31,
+        "uploadBytes": 8880,
+        "readbackBytes": 33562624,
+        "adapterRequests": 1
+      }
+    ]
+  },
+  "fold6": {
+    "cases": [
+      [
+        6,
+        13
+      ],
+      [
+        16,
+        23
+      ],
+      [
+        22,
+        29
+      ],
+      [
+        14,
+        248
+      ]
+    ],
+    "files": 41,
+    "touch": true,
+    "orientation": [
+      [
+        368,
+        813
+      ],
+      [
+        869,
+        282
+      ],
+      [
+        368,
+        813
+      ]
+    ],
+    "hiddenMs": 4613,
+    "hiddenTickDelta": 0,
+    "idle": {
+      "observedAtMs": 45749,
+      "ticks": [
+        540,
+        540,
+        551
+      ],
+      "scope": "Earlier candidate. Mote CPU and UI bytes unchanged. WebGPU rechecked on release assets."
+    }
+  },
+  "soak": {
+    "browser": "Chrome/160.0.8195.19",
+    "sameProcess": true,
+    "sameNavigation": true,
+    "elapsedSeconds": 1800.0054716670002,
+    "tabSwitches": 30,
+    "idleChecks": 29,
+    "final": {
+      "cycles": 439,
+      "clients": 439,
+      "released": 439,
+      "aborts": 439,
+      "restores": 439,
+      "pauses": 439,
+      "gpu": 220,
+      "partial": 49,
+      "visible": 30,
+      "hidden": 30,
+      "checkpoints": 878,
+      "dispatches": 1128,
+      "uploadBytes": 271360,
+      "readbackBytes": 227040,
+      "maxLiveBuffers": 5,
+      "highWaterBytes": 1128832,
+      "normError": 2.384185791015625e-07,
+      "disposed": true
+    }
+  },
+  "native": [
+    {
+      "system": "Mac mini M4",
+      "device": "Metal",
+      "passed": 264,
+      "failed": 0,
+      "peakBytes": 33636352,
+      "submits": 14,
+      "maxError22q": 5.3730591531575556e-08
+    },
+    {
+      "system": "Mac mini M4",
+      "device": "Vulkan",
+      "passed": 264,
+      "failed": 0,
+      "peakBytes": 33568880,
+      "submits": 14,
+      "maxError22q": 5.3730591531575556e-08
+    },
+    {
+      "system": "MacBook Air M4",
+      "device": "Metal",
+      "passed": 264,
+      "failed": 0,
+      "peakBytes": 33636352,
+      "submits": 14,
+      "maxError22q": 5.3730591531575556e-08
+    },
+    {
+      "system": "MacBook Air M4",
+      "device": "Vulkan",
+      "passed": 264,
+      "failed": 0,
+      "peakBytes": 33568880,
+      "submits": 14,
+      "maxError22q": 5.3730591531575556e-08
+    },
+    {
+      "system": "CachyOS",
+      "device": "Vulkan NVIDIA",
+      "passed": 264,
+      "failed": 0,
+      "peakBytes": 34617456,
+      "submits": 212,
+      "maxError22q": 5.3730591531575556e-08
+    },
+    {
+      "system": "CachyOS",
+      "device": "CUDA NVIDIA",
+      "passed": 264,
+      "failed": 0,
+      "peakBytes": 33579008,
+      "submits": 14,
+      "maxError22q": 5.8740532438150694e-09
+    },
+    {
+      "system": "CachyOS",
+      "device": "Vulkan Radeon",
+      "passed": 264,
+      "failed": 0,
+      "peakBytes": 33568880,
+      "submits": 14,
+      "maxError22q": 5.8740532438150694e-09
+    },
+    {
+      "system": "Windows 11",
+      "device": "Vulkan Radeon",
+      "passed": 264,
+      "failed": 0,
+      "peakBytes": 33568880,
+      "submits": 14,
+      "maxError22q": 5.87405324381507e-09
+    },
+    {
+      "system": "Windows 11",
+      "device": "Vulkan NVIDIA",
+      "passed": 264,
+      "failed": 0,
+      "peakBytes": 34617456,
+      "submits": 212,
+      "maxError22q": 5.37305915315756e-08
+    }
+  ],
+  "coverageNotes": [
+    "Firefox had no GPU adapter. No GPU run is inferred from CPU results.",
+    "The two Linux GPU runs selected the corresponding Vulkan driver explicitly.",
+    "The Windows WebGPU adapter was NVIDIA. Both vendors ran native Vulkan.",
+    "No iOS device was available. Fold6 used the browser. The Android native SDK was cross-built only.",
+    "Native allocation peaks and errors belong to the separate device tests. They are not WebGPU measurements."
+  ]
+}

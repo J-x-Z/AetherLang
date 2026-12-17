@@ -181,7 +181,9 @@ fn kernel() {
 }
 ```
 
-这里只编译一个无参数内核到 `suspend()` 前的酉线路，之后仅允许清理。输出为可检查、可导出的便携任务，未实现完整浏览器工具链。源码最多 8,192 字节，编译 Worker 最多 32 MiB、5 秒，禁用可选宿主授权，源代码留在本机。不使用编辑器的站点无需携带编译器，实验台目录版首次使用才加载 78,861 字节的 `playground.wasm`，单文件实验台需事先内嵌。
+这里只编译一个无参数内核到 `suspend()` 前的酉线路，之后仅允许清理。输出为可检查、可导出的便携任务。源码最多 8,192 字节，编译 Worker 最多 32 MiB、5 秒，禁用可选宿主授权，源代码留在本机。不使用编辑器的站点无需携带编译器，实验台目录版首次使用才加载 78,861 字节的 `playground.wasm`，单文件实验台需事先内嵌。
+
+发布后加入源码树的[独立开发台](../tools/web-studio/README.md)还可以把普通 Core 和 Script 源码在浏览器内编译、链接到 AW1 标量模块并执行。开发台按需加载自举前端与 Clang，使用独立静态目录。v0.3.2 的网页 ZIP 和三个离线页面保持原有大小。
 
 ### Mote 的同步与渲染
 
@@ -250,7 +252,17 @@ Android arm64 另用新的构建目录，加 `-DCMAKE_TOOLCHAIN_FILE="$NDK/build
 
 网页清单总摘要为 66ffb5396a4ca9ee9d0c12592697f6f4a626a958967be4606a898e43678ea8df（包含 macOS 参考程序的完整目录）。个别双显卡环境首次请求适配器返回空值，现只在取得设备前重试一次。明确拒绝、运行失败或已提交工作不重试。七个 WASM 与首轮相同。
 
-在 M4 Mac 的 Chromium / Firefox / WebKit 复测 UI、离线模式和 SDK。MacBook Air 的 Edge、CachyOS 的 Chromium（Radeon 与 RTX 分别选择 Vulkan 驱动）、Fold6 的 Chrome（Adreno）均执行 WebGPU 全振幅对照。22q 的 4,194,304 个复振幅与独立原生 FP64 参考比较，L2 误差均低于 2×10⁻⁷，采样计数相同。Linux 默认浏览器配置可能不提供 GPU，仍可走 CPU。Fold6 另测触控、横竖屏、冻结和前后台恢复。iOS 没有取得实机。下文保留首轮数据和当时的可用设备范围。
+[正式包回读与设备实测](results/web-release-0.3.2.json) 对应 [v0.3.2](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.2) 的 `e90c481`。匿名下载 10 个附件共 170,347,456 字节，逐字节核对一致。站点 ZIP 为 281,783 字节，包含 41 份应用文件，离线 ZIP 为 333,138 字节，包含 3 份 HTML。下表为相同网页内容的复测。
+
+| 环境 | 实际路径与结果 |
+|---|---|
+| M4 Mac mini | Chromium 160、Firefox 162、WebKit 27.2 共 36 项界面检查，SDK 各 65、46、65 项。Firefox 未取得 GPU 适配器。另在实际 Safari 27.2 验证 41 份文件、三个应用的基线和默认模式、标量、SIMD 与 WebGPU |
+| M4 MacBook Air | Edge 159 执行 9 项界面、65 项 SDK、13 组向量，包含 Apple GPU |
+| CachyOS | Chromium 160 分别指定 Radeon 和 NVIDIA Vulkan 驱动。每个适配器 65 项 SDK 和 13 组 GPU 向量。默认浏览器配置未取得 GPU 时可使用 CPU |
+| Windows 11 | Edge 159 执行 9 项界面、65 项 SDK、13 组向量。浏览器使用 NVIDIA，原生 Vulkan 另在 Radeon 和 NVIDIA 上运行 |
+| Galaxy Z Fold6 | Chrome 159 核对 41 份文件，Adreno 7xx 验证 6q、16q、22q 及 248 层 14q。另测触摸、横竖屏、冻结、后台暂停和唤醒。45 秒静置记录来自前一候选包，相关 Mote CPU 与界面代码相同 |
+
+八组 WebGPU 的 22q 任务各提交一次。将 4,194,304 个 FP32 复振幅与独立原生 FP64 参考逐项比较，最大 L2 误差约为 1.6932×10⁻⁷。每组计数均为 16,189 和 195。30 分钟同进程混合回归完成 439 轮创建、取消、恢复和释放，包含 220 轮 GPU 和 30 次标签切换。另有 9 组原生 Metal、Vulkan、CUDA 设备测试，每组 264 项通过。iOS 没有取得实机。Android 原生包只做交叉构建和文件、段对齐检查。下文保留首轮数据和当时的可用设备范围。
 
 ## 首轮实测 · 2026-12-17
 

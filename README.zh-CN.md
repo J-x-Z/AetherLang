@@ -8,7 +8,7 @@ AetherLang 通过 LLVM 或 C 把有类型的程序编译为原生可执行文件
 **直接试用**　[下载离线网页](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.2/aetherlang-v0.3.2-offline.zip)，解压后双击 `mote.html`、`lab.html` 或 `fit.html`。
 浏览器在本机执行形态模拟、量子线路和拟合，访客无需安装工具链。部署站点可用
 [静态目录包](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.2/aetherlang-v0.3.2-web.zip)。桌面 SDK 提供 `aether-web`。
-[构建和嵌入指南](docs/WEB.md) · [三个示例](examples/web) · [实测数据](docs/results/web-0.3.2.json)
+[构建和嵌入指南](docs/WEB.md) · [三个示例](examples/web) · [发行复测](docs/results/web-release-0.3.2.json) · [首轮基准](docs/results/web-0.3.2.json)
 
 ## 运行第一个程序
 
@@ -153,6 +153,8 @@ od -An -t u8 "$PWD/target/math-sdk/counts.u64"
 ```
 
 0.3.2 发行包也包含这些原生命令。请参阅[数学示例、等价验证和调度实测](docs/MATH_UPGRADE.md)。官方安装脚本、MCP 和部分外部 SDK 仍需 Python。
+
+可从当前源码构建[独立浏览器开发台](tools/web-studio/README.md)。它在本机 Worker 内编译和运行 Core 与 Script，与 v0.3.2 的网页示例分开构建。
 
 ### 从 Rust 种子构建
 

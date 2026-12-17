@@ -4,23 +4,24 @@
 
 本机日常终端可直接运行 `aethc`、`aethc-native`、`jxz` 和 `jxz-native`。工具链安装在外置卷 `/Volumes/WINDOWS/work/aetherlang-toolchain`。
 
-## 0.3.2 本地 Web 目标 · 2026-12-17
+## 0.3.2 正式版与日用安装 · 2026-12-17
 
-从 `c1c95bd` 起步，代码和工具链到 `4f08b93`，普通 HTTP 回归到 `751470e`，[中文构建与嵌入指南](docs/WEB.md)和[实测数据](docs/results/web-0.3.2.json)在 `ea40b0c`。本地交付，未推送、部署或替换 0.3.1 日用工具链。
+[GitHub 发行版](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.2) 的源码是 `e90c481d191238ab9f68f3486958ff2990b16ade`。[主线](https://github.com/J-x-Z/AetherLang/actions/runs/50027773650)、[Linux 双架构](https://github.com/J-x-Z/AetherLang/actions/runs/50024436203)、[Windows](https://github.com/J-x-Z/AetherLang/actions/runs/50026552779) 验收通过。10 项公开附件共 170,347,456 字节，匿名下载比对一致。FileVeil 签名仅覆盖独立校验清单。[构建和嵌入](docs/WEB.md) · [复测](docs/results/web-release-0.3.2.json)
 
 ```sh
-W=/Volumes/WINDOWS/work/aetherlang-upgrade-work/v032-web-20261217
-export WEB_COMPILER="$W/checks/final-verify/aethc-native"
+R=/Volumes/WINDOWS/work/aetherlang-upgrade-work/v032-release-20261217
+pkg="$R/dist/AetherLang-0.3.2"
+export WEB_COMPILER=/Volumes/WINDOWS/work/aetherlang-toolchain/bin/aethc-native
 export AETHER_WEB_CC=/opt/homebrew/opt/llvm@21/bin/clang
-pkg="$W/dist/AetherLang-0.3.2"
-# 新构建另选空路径，例如 sh scripts/build_web.sh bundle "$W/checks/next-package"
 sh scripts/build_web.sh verify "$pkg"
+# 新目录可用 sh scripts/build_web.sh bundle "$R/checks/next-package"
 sh scripts/build_web.sh preview "$pkg" 8000
 ```
 
-- 直接打开 `$pkg/offline/mote.html`，或复制 `$pkg/public/` 内容。分发 ZIP 在 `$W/dist/`。以 `e77c034` 冻结的包清单摘要为 `3c41b66122b3048b88c14a53e2059b3472c3147ed7a8fd2f0af66838232a86c4`。干净重建的 48 个网页、单文件与本机参考文件逐字节相同。
-- C → wasm32、自举固定点、AW1、便携任务、ESM、独立编辑器、Fit、Lab、Mote、原生回归和无 GPU 的本地 CI 步骤已验。M4 三浏览器与 WKWebView、WebGPU 22q 全振幅差分、30 分钟混合长测、Fold6 的 WAMR CPU 均有结果。原始记录在 `$W/evidence/`、`$W/logs/`。
-- 下次实机验收先核对原包，按指南测试解锁的 Fold6 浏览器触控、旋转、后台恢复和 Adreno 能力，设备可用时再测 Windows、CachyOS、Safari 和 iOS。独立解释器结果不覆盖手机浏览器。
+- 单文件打开 `$pkg/offline/mote.html`。静态站复制 `$pkg/public/` 的内容。发行附件在 `$R/artifacts/`，回读在 `$R/logs/`，真机记录在 `$R/devices/` 和 `$R/browser/`。完整目录 50 个文件。安装后重建对比的 48 份应用与原生参考文件逐字节一致。
+- Mac mini、MacBook Air、CachyOS 和 Windows 已切到 0.3.2。两台 Mac 与 Linux 保留 0.3.1。Windows 本机另配了本地 wasm32 工具，官方 Windows ZIP 需要另备带 wasm32 目标的 Clang 和 LLD。Fold6 实测网页和触控，Android 原生发行包仅交叉构建及校验。
+- `7b7646e` 增加[独立浏览器开发台](tools/web-studio/README.md)。源码和已运行的静态目录分开，外置交付在 `$R/dist/AetherLang-Web-Studio/` 和同名 ZIP。三个浏览器引擎已验。它不在正式标签或站点 ZIP 中。
+- 后续有 iOS 设备时，用原网页清单测试 Safari 基线、默认模式、触摸、后台恢复和 22q 预算。生产站未部署。
 
 ## 0.3.1 正式分发与日用安装 · 2026-12-16
 

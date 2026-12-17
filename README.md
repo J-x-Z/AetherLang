@@ -11,7 +11,7 @@ the bundled CPU and GPU simulators. Native programs in both syntaxes share a typ
 and open `mote.html`, `lab.html` or `fit.html` in a browser. The simulations and fitting
 run locally. Visitors need no toolchain. Use the [static site bundle](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.2/aetherlang-v0.3.2-web.zip)
 to host the same examples. Desktop kits include `aether-web` for building your own apps.
-[Examples](examples/web) · [Build and embedding guide in Chinese](docs/WEB.md)
+[Examples](examples/web) · [Build and embedding guide in Chinese](docs/WEB.md) · [Device results](docs/results/web-release-0.3.2.json)
 
 ## Try a program
 
@@ -178,6 +178,8 @@ od -An -t u8 "$PWD/target/math-sdk/counts.u64"
 The 0.3.2 archives also include these commands. See the
 [math, equivalence and scheduling guide](docs/MATH_UPGRADE.md).
 The release installer, MCP and some optional SDK integrations still use Python.
+
+The optional [browser development page](tools/web-studio/README.md) builds from the current source tree. It compiles Core and Script locally in a Worker and ships separately from the v0.3.2 examples.
 
 ### Build the Rust seed
 
