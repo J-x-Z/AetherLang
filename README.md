@@ -7,6 +7,11 @@ Write a command-line tool in **Script** (`.ath`), use **Core** (`.aeth`) for
 explicit memory layout and C interfaces, or compile a quantum circuit for
 the bundled CPU and GPU simulators. Native programs in both syntaxes share a type checker.
 
+The 0.3.2 source tree can also build static WebAssembly apps and self-contained
+HTML. Try the [three examples](examples/web) or follow the
+[Web build and embedding guide](docs/WEB.md) (Chinese). The public 0.3.1
+compiler predates this target.
+
 ## Try a program
 
 Save this as `squares.ath`. Script uses indentation and infers local types.
