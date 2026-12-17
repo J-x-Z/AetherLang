@@ -47,9 +47,9 @@ function releaseGpu(){
 async function executeGpu(core,input,info,opts) {
   const prep=clock();
   const previous=opts.previous||new Uint8Array();
-  const plan=core.invoke(input,{op:1,capacity:64+48*info.depth+previous.length,previous,tick:opts.tick}).output;
+  const plan=core.invoke(input,{op:1,capacity:64+48*info.depth,previous,tick:opts.tick}).output;
   const start=clock();
-  const {data,metrics}=await gpu.run(plan,{budget:cfg.budget,digest:previous.length?previous.subarray(-32):null,
+  const {data,metrics}=await gpu.run(plan,{budget:info.budget,previous,
     fault:cfg.test?opts.fault:null,split:cfg.test&&opts.split});
   const finish=clock();
   const result=core.invoke(input,{op:2,capacity:info.reply+info.saved,previous:data,tick:opts.tick});
@@ -109,12 +109,12 @@ async function choose(core,variant,info,opts) {
   const decision=(selected,reason,cost=null)=>({selected,reason,cost,requested:forced,fallback:false});
   if(forced!=="auto")return decision(forced,"forced");
   if(info.mode||info.precision!==32)return decision(variant,"exact CPU capability required");
-  if(info.peak>cfg.budget*.9)return decision(variant,"preserve device allocation headroom");
   const work=info.batch*2**info.qubits*(info.depth+2);
   if(cfg.threads>1 && info.output===0 && info.batch>=cfg.threads && work>=250000 &&
-     !cfg.webgpu && info.peak+cfg.threads*4*MB<cfg.budget)
+     (!cfg.webgpu || unavailable) && info.peak+(cfg.threads-1)*8*MB<=info.budget)
     return decision("threads","independent batch parallelism");
   if(!cfg.webgpu||unavailable)return decision(variant,unavailable||"GPU disabled");
+  if(info.gpuPeak>info.budget*.9)return decision(variant,"preserve device allocation headroom");
   if(work<65536 || info.shots*info.batch>work*8)return decision(variant,"small or sampling-dominated task");
   const cold=!gpu;
   if(cold && opts.latencyMs && opts.latencyMs<=16)return decision(variant,"avoid cold adapter latency");
@@ -123,7 +123,7 @@ async function choose(core,variant,info,opts) {
   // actual synchronized execution below supplies the measured wall time.
   const scale=work/(4*2**large.n);
   const read=info.output===0?Math.min(info.batch*8192,info.stateBytes):info.stateBytes;
-  const upload=opts.previous?.length && !opts.resident ? info.stateBytes : 0;
+  const upload=opts.previous?.length && !gpu?.holds(opts.previous) ? info.stateBytes : 0;
   const shots=info.batch*info.shots/1e5;
   const cpuMs=small.cpuMs+Math.max(.001,large.cpuMs-small.cpuMs)*scale+shots;
   const gpuMs=small.gpuMs+Math.max(0,large.gpuMs-small.gpuMs)*scale+
@@ -162,7 +162,7 @@ async function parallel(core,variant,input,info,opts) {
   const lanes=Math.min(cfg.threads,info.batch);
   ensure(lanes>1 && typeof Worker!=="undefined" && !info.output && !info.mode,
          "NO_THREADS","need nested workers and a summary batch of two or more independent states");
-  ensure(info.peak+lanes*4*MB<cfg.budget,"BUDGET","insufficient memory for additional workers");
+  ensure(info.peak+(lanes-1)*8*MB<=info.budget,"BUDGET","insufficient memory for additional workers");
   ensure(!Object.keys(cfg.host).length,"CAPABILITY","batch execution requires pure compute");
   try {
     while(pool.length<lanes-1) {
@@ -225,6 +225,7 @@ async function execute(kind,input,opts) {
       decision=await choose(core,actual,info,opts);
       if(decision.selected==="webgpu"){
         ensure(info.mode===0 && info.precision===32,"PRECISION","WebGPU requires an explicit FP32 state request");
+        ensure(info.gpuPeak<=info.budget,"BUDGET","insufficient memory for device staging and readback");
         await prepareGpu(core);
         r=await executeGpu(core,input,info,opts);
       } else if(decision.selected==="threads"){
@@ -245,7 +246,8 @@ async function execute(kind,input,opts) {
       r=core.invoke(input,args);
     }
   }
-  const metrics={...decision,...r.metrics,elapsedMs:clock()-start,peakBound:info?.peak,
+  const metrics={...decision,...r.metrics,elapsedMs:clock()-start,peakBound:!info?undefined:
+    decision.selected==="webgpu"?info.gpuPeak:info.peak+((r.metrics?.lanes||1)-1)*8*MB,
     wasmPeak:core.memory().peak,wasmLive:core.memory().live};
   return {...r,metrics,diagnostics:diagnostics()};
 }

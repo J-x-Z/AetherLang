@@ -26,7 +26,7 @@ pub const WQ_SNAPSHOT:u32=0x31535641;
 pub struct WebTask {
     image:*QImage,noise:*JsonValue,mode:u32,n:u32,axis:u32,shots:u32,seed:u32,
     bits:u32,output:u32,first:u32,batch:u32,total:u32,depth:u32,
-    state_bytes:u32,reply_bytes:u32,checkpoint_bytes:u32,peak:u32,work:u32,budget:u32
+    state_bytes:u32,reply_bytes:u32,checkpoint_bytes:u32,peak:u32,gpu_peak:u32,work:u32,budget:u32
 }
 
 fn wq_mode(v:*JsonValue)->Result<u32,i32> {
@@ -77,10 +77,21 @@ pub fn wq_open(r:*WebRequest,root:*JsonValue)->Result<WebTask,i32> {
     let mut peak:u64=8388608+(r.length as u64)*64+raw+((total as u64)*32768);
     let mut bytes:u64=64+48*(batch as u64);
     let mut saved:u64=0;
+    // Bound the active task, including copies that outlive a Wasm call.
+    // Full result: one state, AW1 output and transferable result. On GPU
+    // also include device staging, mapped copy and the Wasm prior.
+    // AVS1: retain the last commit on the UI and in the Worker until
+    // publication, and allow for unreclaimed Wasm pages during the swap.
+    let mut gpu_peak:u64=0;
     if mode==0 {
         if output==WQ_FULL {bytes+=raw;peak+=2*raw;}
-        if output==WQ_CHECKPOINT {saved=64+raw;peak+=4*raw;}
-        if bits==32 {peak+=raw;}
+        if output==WQ_CHECKPOINT {saved=64+raw;peak+=5*raw;}
+        if bits==32 {
+            gpu_peak=peak+raw;
+            if output==WQ_FULL {gpu_peak+=2*raw;}
+            if output==WQ_CHECKPOINT {gpu_peak+=raw;}
+            if r.op==WQ_PLAN || r.op==WQ_FINISH {peak=gpu_peak;}
+        }
     } else if mode==VQ_DENSITY {
         if n>8 {return Result::Err(WEB_LIMIT);}
         work+=count*count*((noise.count+1) as u64);
@@ -101,14 +112,16 @@ pub fn wq_open(r:*WebRequest,root:*JsonValue)->Result<WebTask,i32> {
         bits:bits,output:output,first:r.first,batch:batch,total:total,depth:depth,
         state_bytes:(count*((bits/4) as u64)*(batch as u64)) as u32,
         reply_bytes:bytes as u32,checkpoint_bytes:saved as u32,
-        peak:peak as u32,work:work as u32,budget:if budget<r.budget {budget} else {r.budget}})
+        peak:peak as u32,gpu_peak:gpu_peak as u32,work:work as u32,budget:if budget<r.budget {budget} else {r.budget}})
 }
 pub fn wq_inspect(r:*WebRequest,t:*WebTask)->i32 {
-    if !web_space(r,64,0) {return WEB_LIMIT;}
+    let extended:bool=r.capacity>=72;
+    if !web_space(r,if extended {72} else {64},0) {return WEB_LIMIT;}
     let o:*u32=r.output as *u32;
     o[0]=WQ_MAGIC;o[1]=t.n;o[2]=t.batch;o[3]=t.depth;o[4]=t.mode;o[5]=t.bits;
     o[6]=t.shots;o[7]=t.seed;o[8]=t.first;o[9]=t.output;o[10]=t.axis;o[11]=t.peak;
     o[12]=t.work;o[13]=t.state_bytes;o[14]=t.reply_bytes;o[15]=t.checkpoint_bytes;
+    if extended {o[16]=t.budget;o[17]=t.gpu_peak;}
     0
 }
 pub fn wq_reply(r:*WebRequest,t:*WebTask)->bool {

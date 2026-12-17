@@ -186,14 +186,17 @@ export async function createAether(options={}) {
       const conf={backend:selected,commit,allowFallback:opts.allowFallback??options.allowFallback??(selected==="auto"),
         seed:integer(opts.seed??seed,"seed"),tick:integer(opts.tick??0,"tick"),op:integer(opts.op??0,"operation"),
         capacity:integer(opts.capacity??65536,"capacity",budget),latencyMs:opts.latencyMs,
-        reuse:integer(opts.reuse??1,"expected uses",1000000),resident:commit&&!!state,
+        reuse:integer(opts.reuse??1,"expected uses",1000000),
         fault:cfg.test?opts.fault:null,split:cfg.test?opts.split:false};
       const data=bytes(input);
       if(cfg.playground)ensure(data.length<=8192 && !opts.previous && conf.capacity<=65536,
         "BUDGET","the editor accepts up to 8192 source bytes, with 64 KiB for the result");
       ensure(data.length<=(kind==="simulate"||kind==="inspect"?65536:MB),"BUDGET","input too large");
       const prior=opts.previous?bytes(opts.previous):null;
-      ensure(!prior||prior.length<=budget/2,"BUDGET","checkpoint too large");
+      const pending=queue.reduce((n,j)=>n+j.input.byteLength+(j.restore?.byteLength||0),0);
+      const retained=(state?.byteLength||0)+(current?.restore?.byteLength||0)+pending;
+      ensure((prior?.length||0)<=budget/2 && retained+(prior?.length||0)+data.length<=budget,
+        "BUDGET","checkpoint or pending input would exceed the instance budget");
       const job={id,kind,input:new Uint8Array(data),opts:conf,restore:prior?own(prior):null,commit,
         signal:opts.signal,start:clock(),resolve,reject};
       job.timer=setTimeout(()=>cancel(id,failure("TIMEOUT","request "+id+" timed out")),ms);

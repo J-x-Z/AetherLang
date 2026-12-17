@@ -104,12 +104,13 @@ fn run64(r:*WebRequest,t:*WebTask,c:*Circuit,s:*QuantumState)->i32 {
     if t.output==WQ_CHECKPOINT {return wq_save(r,t,r.output+r.written+32);}
     0
 }
-// AWP1 header + one 48-byte record per gate + optional previous state.
+// AWP1 header + one 48-byte record per gate. Validate AVS1 in Aether,
+// then bind its original payload directly. Do not pack the state twice.
 // Nothing here is a native handle or a serialized SVPlan pointer.
 fn pack(r:*WebRequest,t:*WebTask,p:*SVPlan)->i32 {
     let length:u32=64+48*p.gates;
     let extra:u32=if r.previous!=0 {t.state_bytes} else {0};
-    if !web_space(r,(length+extra) as u64,0) {return WEB_LIMIT;}
+    if !web_space(r,length as u64,0) {return WEB_LIMIT;}
     let out:*u32=r.output as *u32;
     out[0]=WQ_MAGIC;out[1]=p.n;out[2]=p.batch;out[3]=p.gates;out[4]=(1 as u32)<<p.plan[1];
     out[5]=p.plan[3];out[6]=p.shots;out[7]=p.seed;out[8]=t.first;out[9]=t.output;
@@ -122,7 +123,6 @@ fn pack(r:*WebRequest,t:*WebTask,p:*SVPlan)->i32 {
         memcpy((out+base+4) as *void,(&p.matrix[8*g] as *f32) as *void,32);
         g+=1;
     }
-    if extra!=0 {memcpy((r.output+length) as *void,(r.prior+32) as *void,extra as usize);}
     0
 }
 fn observe32(r:*WebRequest,t:*WebTask,p:*SVPlan,h:*SVHost)->i32 {

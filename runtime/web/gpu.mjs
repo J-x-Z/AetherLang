@@ -74,7 +74,8 @@ export async function openGpu(shader, {inject, allowSoftware=false}={}) {
       return table;
     } catch(e) {for(const b of buffers)b.destroy();throw e;}
   };
-  async function run(packed,{budget,digest=null,fault,split=false}={}) {
+  const holds=previous=>previous.length>=64 && identical(previousDigest,previous.subarray(-32));
+  async function run(packed,{budget,previous,fault,split=false}={}) {
     check();
     const t0=clock();
     ensure(packed.length>=64 && packed.byteOffset%4===0,"CORRUPT","short AWP1 plan");
@@ -83,7 +84,8 @@ export async function openGpu(shader, {inject, allowSoftware=false}={}) {
     const param=64+48*gates, states=p[13], part=8*groups, read=part+(p[9]===0?0:states);
     ensure(p[0]===0x31505741 && n>=1 && n<=22 && gates<=254 && batch>=1 && batch<=1024 &&
       2**n*batch*8===states && groups>=1 && groups<=limits.maxComputeWorkgroupsPerDimension &&
-      p[11]<=budget && packed.length===param+p[10] && (!p[10]||p[10]===states),"GPU_LIMIT","invalid WebGPU plan extent");
+      p[11]<=budget && packed.length===param &&
+      (p[10]?p[10]===states && previous.length===states+64:previous.length===0),"GPU_LIMIT","invalid WebGPU plan extent");
     if(fault==="oom")throw failure("GPU_MEMORY","injected device allocation failure");
     let mapped=false, validation=true;
     device.pushErrorScope("out-of-memory");device.pushErrorScope("validation");
@@ -96,9 +98,9 @@ export async function openGpu(shader, {inject, allowSoftware=false}={}) {
         device.queue.writeBuffer(plan,0,data);
         previousPlan=data.slice();upload+=data.byteLength;
       }
-      const resident=!!p[10] && !!digest && identical(previousDigest,digest);
+      const resident=!!p[10] && holds(previous);
       previousDigest=null;
-      if(p[10] && !resident) {device.queue.writeBuffer(state,0,packed.subarray(param));upload+=states;}
+      if(p[10] && !resident) {device.queue.writeBuffer(state,0,previous.subarray(32,32+states));upload+=states;}
       const t1=clock();
       let encoder=device.createCommandEncoder(), pass, submits=0, dispatches=0, submitMs=0;
       function submit() {
@@ -151,7 +153,7 @@ export async function openGpu(shader, {inject, allowSoftware=false}={}) {
       release();throw e;
     }
   }
-  return {run,close,accept(checkpoint){previousDigest=checkpoint.length?checkpoint.slice(-32):null;},
+  return {run,close,holds,accept(checkpoint){previousDigest=checkpoint.length?checkpoint.slice(-32):null;},
     diagnostics:()=>({vendor,architecture,description,isFallbackAdapter,setupMs,submitted,
       allocations,liveBuffers:current?.buffers.length||0,closed,loss:!!problem,
       maxBuffer:limits.maxBufferSize,maxBinding:limits.maxStorageBufferBindingSize})};

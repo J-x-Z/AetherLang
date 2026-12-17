@@ -64,6 +64,22 @@ async function verify({task,needGpu}) {
   check(!b.diagnostics().tick && !b.diagnostics().stateBytes,"independent states");
   const many={...task,batch:7,output:"summary",program:{...task.program,qubits:12}};
   await reject(()=>b.simulate(many,{backend:"threads",previous:copy}),"CORRUPT");
+  const MiB=1048576;
+  // Small host budgets must not be defeated by a larger instance budget.
+  const dense={...task,program:{...task.program,qubits:22}};
+  const extent=await b.inspect(dense);
+  check(extent.stateBytes===32*MiB && extent.gpuPeak>=6*extent.stateBytes &&
+    extent.peak>=3*extent.stateBytes && extent.budget===task.budget,"full state budget");
+  const tight={...dense,budget:160*MiB};
+  await reject(()=>b.simulate(tight,{backend:"webgpu"}),"BUDGET");
+  await reject(()=>b.inspect({...dense,output:"checkpoint",budget:192*MiB}),"BUDGET");
+  await reject(()=>b.simulate({...many,budget:12*MiB},{backend:"threads"}),"BUDGET");
+  const constrained=await createAether({budget:10*MiB,backend:"scalar"});
+  const queued=constrained.call("x",{previous:new Uint8Array(5*MiB)});
+  const excess=reject(()=>constrained.call("y",{previous:new Uint8Array(5*MiB)}),"BUDGET");
+  constrained.cancel(queued.id);
+  await Promise.all([reject(()=>queued,"CANCELLED"),excess]);
+  await constrained.dispose();
   const expected=JSON.stringify((await a.simulate(many)).rows);
   const simd=await b.simulate(many,{backend:"simd"});
   check(simd.metrics.selected==="simd" && expected===JSON.stringify(simd.rows),"SIMD");
@@ -98,7 +114,12 @@ async function verify({task,needGpu}) {
     await b.step(saved,forced);
     await b.step(saved,forced);
     const resident=await b.step(saved,forced);
-    check(resident.metrics.resident,"GPU state reuse");
+    check(resident.metrics.resident && resident.metrics.uploadBytes===0,"GPU state reuse");
+    const frozen=b.snapshot();
+    const bad=frozen.slice();bad[32]^=1;
+    await reject(()=>b.simulate(saved,{...forced,previous:bad,tick:3}),"CORRUPT");
+    const rebound=await b.simulate(saved,{...forced,previous:frozen,tick:3});
+    check(!rebound.metrics.resident && rebound.metrics.uploadBytes>=frozen.length-64,"validated rebind");
     const baseline=b.snapshot();
     for(const [fault,code] of [["partial","SUBMIT"],["oom","GPU_MEMORY"],["numeric","NUMERIC"],["loss","DEVICE_LOST"]]){
       await reject(()=>b.step(saved,{...forced,fault,allowFallback:fault==="numeric"}),code);

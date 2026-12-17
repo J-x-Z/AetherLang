@@ -143,11 +143,11 @@ export async function openModule(source, {budget=256*MB, host={}}={}) {
 }
 
 export function inspect(core,input,opts={}) {
-  const r=core.invoke(input,{op:3,capacity:64,first:opts.first,items:opts.items});
+  const r=core.invoke(input,{op:3,capacity:72,first:opts.first,items:opts.items});
   const a=new Uint32Array(r.output.buffer);
-  ensure(a.length===16 && a[0]===0x31505741,"VERSION","expected AWP1 metadata");
+  ensure(a.length===18 && a[0]===0x31505741,"VERSION","expected AWP1 metadata");
   return {qubits:a[1],batch:a[2],depth:a[3],mode:a[4],precision:a[5],shots:a[6],seed:a[7],
-    first:a[8],output:a[9],axis:a[10],peak:a[11],work:a[12],stateBytes:a[13],reply:a[14],saved:a[15]};
+    first:a[8],output:a[9],axis:a[10],peak:a[11],work:a[12],stateBytes:a[13],reply:a[14],saved:a[15],budget:a[16],gpuPeak:a[17]};
 }
 
 export function decode(output) {
