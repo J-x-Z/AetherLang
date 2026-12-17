@@ -13,6 +13,32 @@ run locally. Visitors need no toolchain. Use the [static site bundle](https://gi
 to host the same examples. Desktop kits include `aether-web` for building your own apps.
 [Examples](examples/web) · [Build and embedding guide in Chinese](docs/WEB.md) · [Device results](docs/results/web-release-0.3.2.json)
 
+## Source by language
+
+![AetherLang 42.5%, Rust 25.9%, Python 18.1%, C / C++ / Obj-C 6.6%, JS / TS 3.6%, Other 3.2%](docs/assets/source-mix.svg)
+
+The repository contains **717 AetherLang source files**, including 66 Core files in the
+[self-hosted compiler](src_aether/core). The [Rust seed](src) builds the first generation.
+The AetherLang compiler then [rebuilds itself and checks for a fixed point](scripts/build_selfhost.py).
+
+<details>
+<summary>Counting method and full breakdown</summary>
+
+At [0b72483](https://github.com/J-x-Z/AetherLang/tree/0b7248355c098aa7cd4e18975b8e7a346f6769b7), GitHub’s language bar did not list `.aeth` or `.ath`.
+This chart counts Git blob sizes for the files below, including examples and tests.
+The denominator is **6,286,564 bytes across 1,217 files**. Percentages are rounded independently.
+
+| Language | Extensions or paths | Files | Bytes | Share |
+| --- | --- | ---: | ---: | ---: |
+| AetherLang | `.aeth` `.ath` | 717 | 2,672,036 | 42.5% |
+| Rust | `.rs` | 114 | 1,630,204 | 25.9% |
+| Python | `.py` `scripts/aether-web` `tools/mcp/aether-mcp` | 162 | 1,139,551 | 18.1% |
+| C / C++ / Obj-C | `.c` `.h` `.cpp` `.m` | 120 | 415,772 | 6.6% |
+| JS / TS | `.js` `.mjs` `.cjs` `.ts` | 36 | 227,957 | 3.6% |
+| Other | `.sh` `.ps1` `.cmd` `.jq` `.S` `.inc` `.ld` `.comp` `.wgsl` `.html` `.css` `tests/web/standalone/CMakeLists.txt` | 68 | 201,044 | 3.2% |
+
+</details>
+
 ## Try a program
 
 Save this as `squares.ath`. Script uses indentation and infers local types.
