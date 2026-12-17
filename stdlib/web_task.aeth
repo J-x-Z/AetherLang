@@ -5,7 +5,7 @@ use json::*;
 use result::Result;
 use quantum_portable::{qp_uint,qp_name,qp_image};
 use qisa::*;
-use vqpu::{VQ_BLOCKS,VQ_TABLEAU,VQ_SPARSE,VQ_MPS,VQ_DENSITY};
+use vqpu::{vq_random,VQ_BLOCKS,VQ_TABLEAU,VQ_SPARSE,VQ_MPS,VQ_DENSITY};
 use sha256::*;
 extern "C" {
     fn memcpy(dest:*void,src:*void,n:usize)->*void;
@@ -24,7 +24,7 @@ pub const WQ_CHECKPOINT:u32=2;
 pub const WQ_MAGIC:u32=0x31505741;
 pub const WQ_SNAPSHOT:u32=0x31535641;
 pub struct WebTask {
-    image:*QImage,noise:*JsonValue,mode:u32,n:u32,axis:u32,shots:u32,seed:u32,
+    image:*QImage,noise:*JsonValue,mode:u32,n:u32,axis:u32,shots:u32,seed:u32,draw_seed:u32,
     bits:u32,output:u32,first:u32,batch:u32,total:u32,depth:u32,
     state_bytes:u32,reply_bytes:u32,checkpoint_bytes:u32,peak:u32,gpu_peak:u32,work:u32,budget:u32
 }
@@ -54,6 +54,10 @@ pub fn wq_open(r:*WebRequest,root:*JsonValue)->Result<WebTask,i32> {
     let output:u32=wq_format(json_get(root,"output"))?;
     let shots:u32=qp_uint(json_get(root,"shots"),1048576)?;
     let seed:u32=qp_uint(json_get(root,"seed"),4294967295)?;
+    // Keep the seed in AVS1 stable. The bijective counter mixer assigns
+    // each logical tick a different key, preserving the native key at 0.
+    // Cancellation and observation do not advance the committed clock.
+    let draw_seed:u32=seed ^ vq_random(0,0) ^ vq_random(0,r.tick);
     let total:u32=qp_uint(json_get(root,"batch"),1024)?;
     let budget:u32=qp_uint(json_get(root,"budget"),536870912)?;
     let bound:u32=qp_uint(json_get(root,"work"),536870912)?;
@@ -108,7 +112,7 @@ pub fn wq_open(r:*WebRequest,root:*JsonValue)->Result<WebTask,i32> {
        raw>536870912 || bytes+saved>536870912 {return Result::Err(WEB_LIMIT);}
     let im:*QImage=qp_image(program,mode==0 || mode==VQ_DENSITY)?;
     if ((im.angles as usize)&7)!=0 {qisa_free(im);return Result::Err(WEB_CORRUPT);}
-    Result::Ok(WebTask{image:im,noise:noise,mode:mode,n:n,axis:axis,shots:shots,seed:seed,
+    Result::Ok(WebTask{image:im,noise:noise,mode:mode,n:n,axis:axis,shots:shots,seed:seed,draw_seed:draw_seed,
         bits:bits,output:output,first:r.first,batch:batch,total:total,depth:depth,
         state_bytes:(count*((bits/4) as u64)*(batch as u64)) as u32,
         reply_bytes:bytes as u32,checkpoint_bytes:saved as u32,

@@ -26,6 +26,20 @@ function diff(a,b,tol){
   assert.equal(a.length,b.length);
   for(let k=0;k<a.length;k++)close(a[k],b[k],tol);
 }
+// Independent integer oracle for the counter contract. For exactly half
+// probability the sign bit determines the outcome, without a simulator.
+function word(seed,counter){
+  let x=(seed+Math.imul(counter+1,0x9e3779b9))>>>0;
+  x=Math.imul(x^(x>>>16),0x7feb352d);
+  x=Math.imul(x^(x>>>15),0x846ca68b);
+  return (x^(x>>>16))>>>0;
+}
+function half(seed,tick,shots){
+  const key=seed^word(0,0)^word(0,tick);
+  let one=0;
+  for(let i=0;i<shots;i++)one+=word(key,i)>>>31;
+  return [shots-one,one];
+}
 const flip=(q,op="x")=>({op,q:[q]});
 const ctrl=(a,b,op="cx")=>({op,q:[a,b]});
 const angle=(op,x,q=0)=>({op,q:[q],angle:x});
@@ -82,6 +96,15 @@ for(const variant of ["scalar","simd"]){
     assert.deepEqual(split,all.rows);
     const cp={...s,output:"checkpoint"};
     const first=ref(cp);
+    const phaseOnly={...cp,program:{qubits:2,gates:[flip(1,"z")]}};
+    const next={previous:first.checkpoint,tick:1};
+    const draw=perform(phaseOnly,next);
+    assert.deepEqual(decode(first.output).counts,half(cp.seed,0,cp.shots));
+    assert.deepEqual(decode(draw.output).counts,half(cp.seed,1,cp.shots));
+    assert.notDeepEqual(decode(draw.output).counts,decode(first.output).counts);
+    assert.deepEqual(draw.output,ref(phaseOnly,first.checkpoint,1).output);
+    assert.deepEqual(draw.output,perform(phaseOnly,next).output);
+    assert.deepEqual(draw.checkpoint,perform(phaseOnly,next).checkpoint);
     const observe=(task,checkpoint)=>{
       const web=perform(task,{previous:checkpoint,tick:1,op:5}).output;
       const native=ref(task,checkpoint,1,true,5).output;

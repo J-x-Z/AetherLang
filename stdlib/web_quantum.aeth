@@ -22,7 +22,7 @@ fn mixed(r:*WebRequest,t:*WebTask)->Result<i32,i32> {
         qd_free(a);return Result::Ok(0);
     }
     let bits:u32=t.image.header.bits;
-    let plan:VQExperiment=VQExperiment{image:t.image,shots:t.shots,seed:t.seed,mask:qmask(bits)-1,
+    let plan:VQExperiment=VQExperiment{image:t.image,shots:t.shots,seed:t.draw_seed,mask:qmask(bits)-1,
         inputs:0 as *VQInput,count:0,fuel:t.image.header.count};
     let h:*VQHistogram=vq_sample(&plan as *VQExperiment,t.mode,(t.budget as u64)-8388608)?;
     if h.mode!=t.mode || h.length!=qmask(bits) || h.shots!=t.shots {

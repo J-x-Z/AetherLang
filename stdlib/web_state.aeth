@@ -90,7 +90,7 @@ fn run64(r:*WebRequest,t:*WebTask,c:*Circuit,s:*QuantumState)->i32 {
         if !(norm>=0.999999999 && norm<=1.000000001) {return WEB_NUMERIC;}
         let mut shot:u32=0;let mut yes:u64=0;
         while shot<t.shots {
-            let word:u32=vq_random(t.seed,(item+t.first)*t.shots+shot);
+            let word:u32=vq_random(t.draw_seed,(item+t.first)*t.shots+shot);
             if ((word as f64)+0.5)*(norm/4294967296.0)>=sums[0] {yes+=1;}
             shot+=1;
         }
@@ -113,7 +113,7 @@ fn pack(r:*WebRequest,t:*WebTask,p:*SVPlan)->i32 {
     if !web_space(r,length as u64,0) {return WEB_LIMIT;}
     let out:*u32=r.output as *u32;
     out[0]=WQ_MAGIC;out[1]=p.n;out[2]=p.batch;out[3]=p.gates;out[4]=(1 as u32)<<p.plan[1];
-    out[5]=p.plan[3];out[6]=p.shots;out[7]=p.seed;out[8]=t.first;out[9]=t.output;
+    out[5]=p.plan[3];out[6]=p.shots;out[7]=t.seed;out[8]=t.first;out[9]=t.output;
     out[10]=extra;out[11]=t.peak;out[12]=t.work;out[13]=t.state_bytes;
     out[14]=p.rotations;out[15]=p.controlled;
     let mut g:u32=0;
@@ -183,7 +183,7 @@ fn dense(r:*WebRequest,t:*WebTask,c:*Circuit)->Result<i32,i32> {
         let code:i32=run64(r,t,c,s);
         quantum_state_free(s);return Result::Ok(code);
     }
-    let p:*SVPlan=sv_compile_f32(c,t.batch,t.axis,t.shots,t.seed)?;
+    let p:*SVPlan=sv_compile_f32(c,t.batch,t.axis,t.shots,t.draw_seed)?;
     let result:Result<i32,i32>=run32(r,t,p);
     sv_free(p);result
 }
