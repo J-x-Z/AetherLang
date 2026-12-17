@@ -43,6 +43,12 @@ async function launch(name) {
   if(name==="chromium")Object.assign(args,{channel:"chromium",args:process.env.MINIMAL==="1"?
     ["--disable-gpu","--disable-webgl","--disable-features=WebGPU",
      "--host-resolver-rules=MAP aether-plain.test 127.0.0.1","--proxy-bypass-list=aether-plain.test"]:["--enable-gpu"]});
+  // Opt in only for a dedicated Linux hardware run. Never affect the
+  // default-browser measurement or the deliberately GPU-free CI run.
+  if(name==="chromium" && process.platform==="linux" && process.env.WEB_TEST_VULKAN==="1" &&
+     process.env.MINIMAL!=="1"){
+    args.args.push("--enable-features=Vulkan","--use-angle=vulkan","--use-vulkan=native","--disable-vulkan-surface");
+  }
   if(name==="firefox" && process.env.FIREFOX_TEST_HOME)
     args.env={...process.env,HOME:process.env.FIREFOX_TEST_HOME,CFFIXED_USER_HOME:process.env.FIREFOX_TEST_HOME};
   if(process.env.BROWSER_BINARY)args.executablePath=process.env.BROWSER_BINARY;

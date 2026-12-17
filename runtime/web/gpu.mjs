@@ -8,7 +8,12 @@ function identical(a,b) {
 export async function openGpu(shader, {inject, allowSoftware=false}={}) {
   const init=clock();
   ensure(globalThis.navigator?.gpu && inject!=="adapter","NO_GPU","WebGPU is unavailable");
-  const adapter=await navigator.gpu.requestAdapter();
+  // Cold Linux GPU processes can return null once before exposing a
+  // physical adapter. Retry only that pre-device result, with identical
+  // options. Never replay a rejected request or any submitted work.
+  let adapter=await navigator.gpu.requestAdapter();
+  const adapterRequests=adapter===null?2:1;
+  if(adapter===null)adapter=await navigator.gpu.requestAdapter();
   ensure(adapter,"NO_GPU","no WebGPU adapter");
   const {vendor,architecture,description,isFallbackAdapter}=adapter.info||{};
   ensure(allowSoftware || !isFallbackAdapter,"NO_GPU","software adapter declined");
@@ -154,7 +159,7 @@ export async function openGpu(shader, {inject, allowSoftware=false}={}) {
     }
   }
   return {run,close,holds,accept(checkpoint){previousDigest=checkpoint.length?checkpoint.slice(-32):null;},
-    diagnostics:()=>({vendor,architecture,description,isFallbackAdapter,setupMs,submitted,
+    diagnostics:()=>({vendor,architecture,description,isFallbackAdapter,adapterRequests,setupMs,submitted,
       allocations,liveBuffers:current?.buffers.length||0,closed,loss:!!problem,
       maxBuffer:limits.maxBufferSize,maxBinding:limits.maxStorageBufferBindingSize})};
 }

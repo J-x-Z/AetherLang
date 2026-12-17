@@ -43,7 +43,9 @@ async function compare({task,backends}){
         reduction:Math.max(Math.abs(p1-r.p1),Math.abs(norm-r.norm)),p0:Math.abs(r.p0-base[0]),
         p1:Math.abs(r.p1-base[1]),z:Math.abs(r.z-base[2]),count:Math.abs(r.counts[1]-base[4]),
         sampled:Math.abs(r.counts[1]/task.shots-base[1])};
-      const item={backend,complex:nr,nonzero,worst,err,p1:r.p1,counts:r.counts,metrics:r.metrics};
+      const gpu=backend==="webgpu"?app.diagnostics().gpu:undefined;
+      if(backend==="webgpu" && (!gpu || gpu.isFallbackAdapter || !r.metrics.submits))throw Error("no hardware submission");
+      const item={backend,complex:nr,nonzero,worst,err,p1:r.p1,counts:r.counts,metrics:r.metrics,gpu};
       // Same numeric gates at every depth. No fitted phase or normalization.
       // Hoeffding 2exp(-2m*epsilon^2)=1e-6 for one binary sample.
       if(!Object.values(err).every(Number.isFinite) || err.maxComplex>2e-6 || err.l2>5e-6 ||
@@ -72,6 +74,10 @@ async function compare({task,backends}){
         const ref=native(root,scratch,{...task,precision:64});
         const results=await h.page.evaluate(compare,{task,backends});
         for(const row of results)assert.equal(row.metrics.peakBound,row.backend==="webgpu"?fp32.device:fp32.cpu);
+        if(process.env.REQUIRE_GPU_VENDOR){
+          const gpu=results.find(x=>x.backend==="webgpu")?.gpu;
+          assert.equal(gpu?.vendor,process.env.REQUIRE_GPU_VENDOR,"unexpected WebGPU adapter");
+        }
         console.log(engine,n+"q",depth,"gates, worst L2",Math.max(...results.map(v=>v.err.l2)));
         rows.push({n,depth,fp32,fp64,comparisonBytes,native:ref.rows[0],results});
       }

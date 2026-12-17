@@ -9,6 +9,7 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 export PYTHONDONTWRITEBYTECODE=1
 sh scripts/build_web.sh verify "$pkg"
+node tests/web/adapter.mjs
 node tests/web/quantum.mjs "$pkg/public/lab" "$pkg/native/lab" "$results/quantum.json"
 node tests/web/editor.mjs "$pkg/public/lab/playground.wasm" "$pkg/public/lab/scalar.wasm" \
     "$pkg/native/editor" "$results" >"$results/editor.json"
