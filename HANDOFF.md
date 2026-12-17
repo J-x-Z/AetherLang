@@ -6,7 +6,21 @@
 
 ## 0.3.2 本地 Web 目标 · 2026-12-17
 
-起点 `c1c95bd`。工作目录 `W=/Volumes/WINDOWS/work/aetherlang-upgrade-work/v032-web-20261217`。编译器、AW1、可移植任务、SDK 与独立内核编辑器已提交到 `5d6bee6`。M4 通过 C 和 LLVM 自举固定点、原生数学 quick、原生与 WASM 量子差分及三浏览器 SDK 验证。使用 `WEB_COMPILER=$W/tools/editor-compiler python3 scripts/aether-web.py examples/web/lab.aeth --profile quantum --out-dir "$W/checks/next"`。下一项为三个页面、同一目录的验收及混合长测。保持 0.3.1 安装与远端不动。
+从 `c1c95bd` 起步，代码和工具链到 `4f08b93`，普通 HTTP 回归到 `751470e`，[中文构建与嵌入指南](docs/WEB.md)和[实测数据](docs/results/web-0.3.2.json)在 `ea40b0c`。本地交付，未推送、部署或替换 0.3.1 日用工具链。
+
+```sh
+W=/Volumes/WINDOWS/work/aetherlang-upgrade-work/v032-web-20261217
+export WEB_COMPILER="$W/checks/final-verify/aethc-native"
+export AETHER_WEB_CC=/opt/homebrew/opt/llvm@21/bin/clang
+pkg="$W/dist/AetherLang-0.3.2"
+# 新构建另选空路径，例如 sh scripts/build_web.sh bundle "$W/checks/next-package"
+sh scripts/build_web.sh verify "$pkg"
+sh scripts/build_web.sh preview "$pkg" 8000
+```
+
+- 直接打开 `$pkg/offline/mote.html`，或复制 `$pkg/public/` 内容。分发 ZIP 在 `$W/dist/`。以 `e77c034` 冻结的包清单摘要为 `3c41b66122b3048b88c14a53e2059b3472c3147ed7a8fd2f0af66838232a86c4`。干净重建的 48 个网页、单文件与本机参考文件逐字节相同。
+- C → wasm32、自举固定点、AW1、便携任务、ESM、独立编辑器、Fit、Lab、Mote、原生回归和无 GPU 的本地 CI 步骤已验。M4 三浏览器与 WKWebView、WebGPU 22q 全振幅差分、30 分钟混合长测、Fold6 的 WAMR CPU 均有结果。原始记录在 `$W/evidence/`、`$W/logs/`。
+- 下次实机验收先核对原包，按指南测试解锁的 Fold6 浏览器触控、旋转、后台恢复和 Adreno 能力，设备可用时再测 Windows、CachyOS、Safari 和 iOS。独立解释器结果不覆盖手机浏览器。
 
 ## 0.3.1 正式分发与日用安装 · 2026-12-16
 
