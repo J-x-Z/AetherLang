@@ -6,7 +6,7 @@ const launchers = require(require.resolve("playwright", {paths:[process.env.PWRO
 const types={html:"text/html;charset=utf-8",mjs:"text/javascript",js:"text/javascript",
   json:"application/json",css:"text/css",wasm:"application/wasm",wgsl:"text/plain",svg:"image/svg+xml"};
 
-async function serve(dir,{tls,mime=true,csp=true}={}) {
+async function serve(dir,{tls,mime=true,csp=true,reference}={}) {
   const root=fs.realpathSync(dir);
   const server=tls?require("node:https").createServer({
     key:fs.readFileSync(path.join(tls,"key.pem")),cert:fs.readFileSync(path.join(tls,"cert.pem"))
@@ -16,8 +16,12 @@ async function serve(dir,{tls,mime=true,csp=true}={}) {
     try {
       const route=decodeURIComponent(new URL(req.url,"http://localhost").pathname);
       hits.push(route);
+      if(reference && route==="/__reference.bin"){
+        res.writeHead(200,{"content-type":"application/octet-stream","cache-control":"no-store"});
+        return fs.createReadStream(reference).on("error",()=>res.destroy()).pipe(res);
+      }
       if (route==="/favicon.ico")return res.writeHead(204).end();
-      if (route==="/_empty")return res.writeHead(200,{"content-type":"text/html"}).end("<!doctype html><title>Test host</title>");
+      if (route==="/_empty" || route==="/lab/_empty" || route==="/mote/_empty")return res.writeHead(200,{"content-type":"text/html"}).end("<!doctype html><title>Test host</title>");
       const file=fs.realpathSync(path.resolve(root,"."+route+(route.endsWith("/")?"index.html":"")));
       if(!file.startsWith(root+path.sep)||!fs.statSync(file).isFile())throw Error();
       let type=types[path.extname(file).slice(1)]||"application/octet-stream";
