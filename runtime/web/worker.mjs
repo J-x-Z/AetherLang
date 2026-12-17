@@ -80,28 +80,50 @@ async function prepareGpu(core) {
     releaseGpu();throw e;
   }
 }
-async function calibrate(core) {
+// Pair work, not the wall time of a single dispatch, is the scale
+// variable. Control masks skip half the matrix applications. The final
+// reduction and initialization each require a pass over the vector.
+function pairWork(info) {
+  return info.batch*2**info.qubits*(2+info.depth-.5*info.controlled);
+}
+function calibrationInput(n,budget) {
+  const gates=[];
+  for(let i=0;i<6;i++){
+    gates.push({op:i%2?"ry":"rx",q:[i],angle:.47+i*.13},
+      {op:"h",q:[n-1-i]},{op:"cx",q:[i,n-1-i]});
+  }
+  return bytes({version:1,requires:"state",precision:32,batch:1,shots:32,seed:181,
+    axis:0,budget,work:536870912,output:"summary",program:{qubits:n,gates}});
+}
+async function calibrate(core,budget=cfg.budget) {
   if(calibration)return calibration;
   const init=clock();
   await prepareGpu(core);
   const startup=clock()-init;
-  const measure=async n=>{
-    const input=single(n);
+  const measure=async input=>{
     const info=inspect(core,input);
+    // Warm both paths, then average several operations per clock sample.
+    // Short dispatches often sit below a browser timer quantum.
+    const reference=decode(core.invoke(input).output);
+    const test=decode((await executeGpu(core,input,info,{})).output);
+    ensure(Math.abs(reference.z-test.z)<=2e-6,"NUMERIC","WebGPU calibration mismatch");
+    const loops=info.qubits<10?64:2;
     const host=clock();
-    const loops=n<10?24:4;
     for(let i=0;i<loops;i++)core.invoke(input);
     const cpuMs=Math.max(.001,(clock()-host)/loops);
-    let best=Infinity;
+    const times=[];
     for(let i=0;i<3;i++){
       const t=clock();
-      await executeGpu(core,input,info,{});
-      best=Math.min(best,clock()-t);
+      for(let j=0;j<3;j++)await executeGpu(core,input,info,{});
+      times.push((clock()-t)/3);
     }
-    return {n,cpuMs,gpuMs:Math.max(.01,best)};
+    const gpuMs=Math.max(.01,times.sort((a,b)=>a-b)[1]);
+    return {n:info.qubits,depth:info.depth,work:pairWork(info),cpuMs,gpuMs};
   };
-  const small=await measure(6), large=await measure(15);
-  calibration={small,large,startup};
+  const n=budget>=13*MB?18:16;
+  ensure(budget>=10*MB,"BUDGET","insufficient calibration headroom");
+  const small=await measure(single(6)),large=await measure(calibrationInput(n,budget));
+  calibration={small,large,startup,totalMs:clock()-init};
   return calibration;
 }
 async function choose(core,variant,info,opts) {
@@ -109,28 +131,33 @@ async function choose(core,variant,info,opts) {
   const decision=(selected,reason,cost=null)=>({selected,reason,cost,requested:forced,fallback:false});
   if(forced!=="auto")return decision(forced,"forced");
   if(info.mode||info.precision!==32)return decision(variant,"exact CPU capability required");
-  const work=info.batch*2**info.qubits*(info.depth+2);
-  if(cfg.threads>1 && info.output===0 && info.batch>=cfg.threads && work>=250000 &&
-     (!cfg.webgpu || unavailable) && info.peak+(cfg.threads-1)*8*MB<=info.budget)
-    return decision("threads","independent batch parallelism");
-  if(!cfg.webgpu||unavailable)return decision(variant,unavailable||"GPU disabled");
-  if(info.gpuPeak>info.budget*.9)return decision(variant,"preserve device allocation headroom");
-  if(work<65536 || info.shots*info.batch>work*8)return decision(variant,"small or sampling-dominated task");
+  const work=pairWork(info), reuse=Math.max(1,opts.reuse||1);
+  const lanes=Math.min(info.batch,cfg.threads);
+  const parallelOK=lanes>1 && typeof Worker!=="undefined" && info.output===0 &&
+    info.peak+(lanes-1)*8*MB<=info.budget && !Object.keys(cfg.host).length;
   const cold=!gpu;
-  if(cold && opts.latencyMs && opts.latencyMs<=16)return decision(variant,"avoid cold adapter latency");
-  const {small,large,startup}=await calibrate(core);
-  // Estimate pair work and dispatch count separately. Display the estimate;
-  // actual synchronized execution below supplies the measured wall time.
-  const scale=work/(4*2**large.n);
+  const cpuOnly=reason=>parallelOK && work>=250000 && (pool.length||work*reuse>=4000000)
+    ?decision("threads",reason+"; independent batch parallelism"):decision(variant,reason);
+  if(!cfg.webgpu||unavailable)return cpuOnly(unavailable||"GPU disabled");
+  if(info.gpuPeak>info.budget*.9 || info.budget<10*MB)return cpuOnly("preserve device allocation headroom");
+  if(work<65536 || info.shots*info.batch>work*8)return cpuOnly("small or sampling-dominated task");
+  if(cold && (opts.latencyMs<=16 || work*reuse<4000000))return cpuOnly("avoid cold adapter latency");
+  const {small,large}=await calibrate(core,info.budget);
+  const scale=Math.max(0,(work-small.work)/(large.work-small.work));
   const read=info.output===0?Math.min(info.batch*8192,info.stateBytes):info.stateBytes;
-  const upload=opts.previous?.length && !gpu?.holds(opts.previous) ? info.stateBytes : 0;
-  const shots=info.batch*info.shots/1e5;
+  const upload=opts.previous?.length && !gpu.holds(opts.previous) ? info.stateBytes : 0;
+  const shots=info.batch*info.shots/1e6;
   const cpuMs=small.cpuMs+Math.max(.001,large.cpuMs-small.cpuMs)*scale+shots;
-  const gpuMs=small.gpuMs+Math.max(0,large.gpuMs-small.gpuMs)*scale+
-    .004*info.depth+(read+upload)/(4*MB)+shots+(cold?startup/Math.max(1,opts.reuse||1):0);
-  const fast=gpuMs<cpuMs && (!opts.latencyMs || gpuMs<=opts.latencyMs || cpuMs>opts.latencyMs);
-  return decision(fast?"webgpu":variant,fast?"calibrated GPU advantage":"calibrated CPU cost",
-    {cpuMs,gpuMs,work,read,upload,cold});
+  // Use the absolute cost at scale when the two measurements are tied.
+  // A tiny or negative timing delta must never imply infinite throughput.
+  const gpuMs=small.gpuMs+Math.max(large.gpuMs*.25,large.gpuMs-small.gpuMs)*scale+
+    .004*Math.max(0,info.depth-large.depth)+(read+upload)/(4*MB)+shots;
+  const parallelMs=parallelOK?cpuMs/lanes+.1+(pool.length?0:4/reuse):null;
+  const cost={cpuMs,gpuMs,parallelMs,work,read,upload,cold};
+  if(parallelOK && parallelMs<Math.min(cpuMs,gpuMs))
+    return decision("threads","calibrated independent batch",cost);
+  if(gpuMs<cpuMs)return decision("webgpu","calibrated GPU advantage",cost);
+  return decision(variant,"calibrated CPU cost",cost);
 }
 
 function transfer(r) {

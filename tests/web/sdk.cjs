@@ -68,6 +68,9 @@ async function verify({task,needGpu}) {
   // Small host budgets must not be defeated by a larger instance budget.
   const dense={...task,program:{...task.program,qubits:22}};
   const extent=await b.inspect(dense);
+  check(extent.controlled===1 && !extent.rotations,"QISA cost metadata");
+  const light=await b.simulate({...task,output:"summary"},{reuse:1});
+  check(!b.diagnostics().gpu && light.metrics.selected!=="webgpu","small task woke GPU");
   check(extent.stateBytes===32*MiB && extent.gpuPeak>=6*extent.stateBytes &&
     extent.peak>=3*extent.stateBytes && extent.budget===task.budget,"full state budget");
   const tight={...dense,budget:160*MiB};
@@ -97,6 +100,9 @@ async function verify({task,needGpu}) {
   catch(e){info.gpuError={code:e.code,message:e.message};if(needGpu || e.code!=="NO_GPU")throw e;}
   if(ready){
     info.gpu=ready.gpu;
+    const {calibration}=await b.calibrate();
+    check(calibration.large.depth>=16 && calibration.large.work>1000000 &&
+      calibration.small.depth===2 && calibration.totalMs>=0,"calibration scale");
     const forced={backend:"webgpu"};
     await reject(()=>b.simulate({...task,precision:64},forced),"PRECISION");
     const precise=await b.simulate({...task,precision:64});

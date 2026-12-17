@@ -115,13 +115,22 @@ pub fn wq_open(r:*WebRequest,root:*JsonValue)->Result<WebTask,i32> {
         peak:peak as u32,gpu_peak:gpu_peak as u32,work:work as u32,budget:if budget<r.budget {budget} else {r.budget}})
 }
 pub fn wq_inspect(r:*WebRequest,t:*WebTask)->i32 {
-    let extended:bool=r.capacity>=72;
-    if !web_space(r,if extended {72} else {64},0) {return WEB_LIMIT;}
+    let length:u64=if r.capacity>=80 {80} else if r.capacity>=72 {72} else {64};
+    if !web_space(r,length,0) {return WEB_LIMIT;}
     let o:*u32=r.output as *u32;
     o[0]=WQ_MAGIC;o[1]=t.n;o[2]=t.batch;o[3]=t.depth;o[4]=t.mode;o[5]=t.bits;
     o[6]=t.shots;o[7]=t.seed;o[8]=t.first;o[9]=t.output;o[10]=t.axis;o[11]=t.peak;
     o[12]=t.work;o[13]=t.state_bytes;o[14]=t.reply_bytes;o[15]=t.checkpoint_bytes;
-    if extended {o[16]=t.budget;o[17]=t.gpu_peak;}
+    if length>=72 {o[16]=t.budget;o[17]=t.gpu_peak;}
+    if length>=80 {
+        let mut i:u32=0;o[18]=0;o[19]=0;
+        while i<t.image.header.count {
+            let op:u32=t.image.code[i].op;
+            if op>=8 && op<=10 {o[18]+=1;}
+            if op>=5 && op<=7 {o[19]+=1;}
+            i+=1;
+        }
+    }
     0
 }
 pub fn wq_reply(r:*WebRequest,t:*WebTask)->bool {
