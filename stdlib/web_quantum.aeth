@@ -1,0 +1,59 @@
+// AW1 task adapter. Validation, gates, feedback, sampling and post-processing
+// run in Aether on both the native and web hosts.
+use web::*;
+use web_task::*;
+use web_state::wq_dense;
+use qisa::*;
+use vqpu::*;
+use vq_sample::*;
+use quantum_native::qp_density;
+use quantum_density::{QDensity,qd_free};
+use json::*;
+use result::Result;
+
+fn mixed(r:*WebRequest,t:*WebTask)->Result<i32,i32> {
+    if t.mode==VQ_DENSITY {
+        let a:*QDensity=qp_density(t.image,t.noise)?;
+        let mut i:u32=0;
+        while i<a.width {
+            (r.output as *f64)[8+i]=a.items[i*(a.width+1)].re;
+            i+=1;
+        }
+        qd_free(a);return Result::Ok(0);
+    }
+    let bits:u32=t.image.header.bits;
+    let plan:VQExperiment=VQExperiment{image:t.image,shots:t.shots,seed:t.seed,mask:qmask(bits)-1,
+        inputs:0 as *VQInput,count:0,fuel:t.image.header.count};
+    let h:*VQHistogram=vq_sample(&plan as *VQExperiment,t.mode,(t.budget as u64)-8388608)?;
+    if h.mode!=t.mode || h.length!=qmask(bits) || h.shots!=t.shots {
+        vq_histogram_free(h);return Result::Err(WEB_CORRUPT);
+    }
+    let mut i:u32=0;
+    while i<h.length {(r.output as *f64)[8+i]=h.counts[i] as f64;i+=1;}
+    vq_histogram_free(h);Result::Ok(0)
+}
+pub fn wq_execute(r:*WebRequest,t:*WebTask)->Result<i32,i32> {
+    if r.op==WQ_INSPECT {return Result::Ok(wq_inspect(r,t));}
+    if r.op!=WQ_FINISH {
+        let valid:i32=wq_validate(r,t);
+        if valid!=0 || r.op==WQ_VALIDATE {return Result::Ok(valid);}
+    }
+    if r.op!=WQ_PLAN && !wq_reply(r,t) {return Result::Err(WEB_LIMIT);}
+    if t.mode==0 {return wq_dense(r,t);}
+    mixed(r,t)
+}
+fn evaluate(r:*WebRequest,root:*JsonValue)->Result<i32,i32> {
+    let mut t:WebTask=wq_open(r,root)?;
+    let result:Result<i32,i32>=wq_execute(r,&mut t as *WebTask);
+    qisa_free(t.image);result
+}
+pub fn wq_run(r:*WebRequest)->i32 {
+    if r.op>WQ_VALIDATE {return WEB_UNSUPPORTED;}
+    if r.length==0 || r.length>65536 || r.budget<8388608 {return WEB_LIMIT;}
+    let doc:*JsonDoc=match json_parse(r.input,r.length as u64) {
+        Result::Ok(v)=>v,Result::Err(e)=>{return e;}
+    };
+    let answer:Result<i32,i32>=evaluate(r,doc.root);
+    json_free(doc);
+    match answer {Result::Ok(code)=>code,Result::Err(e)=>e}
+}

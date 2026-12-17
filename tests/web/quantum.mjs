@@ -1,0 +1,132 @@
+// Run with node tests/web/quantum.mjs <bundle> <native-reference> [results.json].
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import {spawnSync} from "node:child_process";
+import {pathToFileURL} from "node:url";
+const [dir, native, report]=process.argv.slice(2);
+const {openModule,bytes,inspect,decode}=await import(pathToFileURL(path.resolve(dir,"core.mjs")));
+const scratch=fs.mkdtempSync(path.join(os.tmpdir(),"aw1-"));
+const baseline=JSON.parse(fs.readFileSync("examples/web/bell.json"));
+const nativeFeedback=JSON.parse(fs.readFileSync("examples/math/native.json"));
+const file=name=>path.join(scratch,name);
+const stats={native:0,web:0,negative:0,variants:[]};
+const close=(x,y,tol=1e-12)=>assert.ok(Math.abs(x-y)<=tol,"expected "+y+" got "+x);
+function ref(input,previous,tick=0,expect=true){
+  fs.writeFileSync(file("in"),bytes(input));
+  if(previous)fs.writeFileSync(file("prior"),previous);
+  const p=spawnSync(native,[file("in"),previous?file("prior"):"-",file("out"),file("save"),0,42,tick,0,0,1<<20],{encoding:"utf8"});
+  assert.equal(p.status,expect?0:1,p.stderr);
+  stats.native++;
+  if(!expect)return;
+  return {output:Uint8Array.from(fs.readFileSync(file("out"))),checkpoint:Uint8Array.from(fs.readFileSync(file("save")))};
+}
+function diff(a,b,tol){
+  assert.equal(a.length,b.length);
+  for(let k=0;k<a.length;k++)close(a[k],b[k],tol);
+}
+const flip=(q,op="x")=>({op,q:[q]});
+const ctrl=(a,b,op="cx")=>({op,q:[a,b]});
+const angle=(op,x,q=0)=>({op,q:[q],angle:x});
+try {
+for(const variant of ["scalar","simd"]){
+  const core=await openModule(fs.readFileSync(path.join(dir,variant+".wasm")));
+  const perform=(spec,opts={})=>{
+    const raw=bytes(spec);
+    const info=inspect(core,raw,opts);
+    const result=core.invoke(raw,{capacity:info.reply+info.saved,...opts});
+    assert.equal(core.memory().live,0);
+    stats.web++;
+    return result;
+  };
+  const test=(spec,opts={})=>{
+    const {output}=perform(spec,opts),expected=ref(spec,opts.previous,opts.tick);
+    const a=decode(output),b=decode(expected.output);
+    if(a.mode) diff(a.counts||a.probabilities,b.counts||b.probabilities);
+    else {
+      assert.equal(a.rows.length,b.rows.length);
+      a.rows.forEach((row,i)=>{
+        close(row.z,b.rows[i].z,spec.precision===64?1e-12:1e-6);
+        assert.deepEqual(row.counts,b.rows[i].counts);
+      });
+      if (a.amplitudes)diff(a.amplitudes,b.amplitudes,a.precision===64?1e-12:1e-6);
+    }
+    return a;
+  };
+  for(const precision of [32,64]){
+    const s={...baseline,precision};
+    const gates=ops=>({...s,program:{qubits:2,gates:ops}});
+    const eps=precision===32?2e-7:1e-12;
+    const b=test(s);
+    diff(b.amplitudes,[Math.SQRT1_2,0,0,0,0,0,Math.SQRT1_2,0],eps);
+    close(b.p0,.5,eps);
+    // Hoeffding at alpha = 10^-6 against the independent Bell probability.
+    close(b.counts[1]/s.shots,.5,Math.sqrt(Math.log(2e6)/(2*s.shots)));
+    const ghz=test({...s,program:{qubits:6,gates:[flip(5,"h"),ctrl(5,0),ctrl(5,2),ctrl(0,1),ctrl(1,3),ctrl(2,4)]}});
+    for(let i=0;i<128;i++)close(ghz.amplitudes[i],i===0||i===126?Math.SQRT1_2:0,eps);
+    const interferometer=test(gates([flip(0,"h"),angle("rz",.632),flip(0,"h")]));
+    close(interferometer.p1,Math.sin(.316)**2,eps);
+    const inverse=test(gates([angle("rx",.4),angle("ry",.7),ctrl(0,1,"swap"),ctrl(0,1,"swap"),angle("ry",-.7),angle("rx",-.4)]));
+    close(inverse.p0,1,eps);
+    // CZ changes just one relative sign. Basis probabilities alone cannot
+    // distinguish it from the identity or infer a global phase.
+    const a=test(gates([flip(0,"h"),flip(1,"h"),ctrl(0,1,"cz")]));
+    diff(a.amplitudes,[.5,0,.5,0,.5,0,-.5,0],eps);
+    const y=test(gates([flip(0,"y"),flip(0,"z")]));
+    diff(y.amplitudes,[0,0,0,-1,0,0,0,0],eps);
+    const batch={...s,batch:5,output:"summary"};
+    const all=test(batch);
+    const split=[...decode(perform(batch,{items:2,first:0}).output).rows,
+                 ...decode(perform(batch,{items:3,first:2}).output).rows];
+    assert.deepEqual(split,all.rows);
+    const cp={...s,output:"checkpoint"};
+    const first=ref(cp);
+    const second=perform(cp,{previous:first.checkpoint,tick:1});
+    const third=ref(cp,second.checkpoint,2);
+    const other=perform(cp,{previous:second.checkpoint,tick:2});
+    diff(decode(third.output).counts,decode(other.output).counts,0);
+    assert.deepEqual(third.checkpoint,other.checkpoint);
+    for(const wrong of [first.checkpoint.slice(1),Uint8Array.from(first.checkpoint,(x,i)=>i===32?x^1:x)]){
+      assert.throws(()=>perform(cp,{previous:wrong,tick:1}),{code:"CORRUPT"});
+      ref(cp,wrong,1,false);
+    }
+    assert.throws(()=>perform(cp,{previous:first.checkpoint,tick:2}),{code:"CORRUPT"});
+    assert.throws(()=>perform({...cp,seed:2},{previous:first.checkpoint,tick:1}),{code:"CORRUPT"});
+  }
+  const f={...baseline,requires:"feedback",precision:64,output:"summary",program:nativeFeedback.program};
+  assert.deepEqual(test(f).counts,[2098,1998,0,0]);
+  const mz=(i,bit)=>({op:"mz",q:[i],bit});
+  for(const requires of ["feedback","stabilizer","sparse","mps"]){
+    const o=test({...f,requires,shots:256,program:{...baseline.program,bits:2,gates:[...baseline.program.gates,mz(0,0),mz(1,1)]}});
+    assert.deepEqual(o.counts,[121,0,0,135]);
+  }
+  assert.throws(()=>perform({...f,requires:"stabilizer"}),{code:"UNSUPPORTED"});
+  for(const [pre,expected] of [[0,[64,0]],[1,[0,64]]]){
+    // Both end in |0>. Only the mid-circuit classical bit can distinguish them.
+    const gates=[...(pre?[flip(0)]:[]),mz(0,0),flip(0,"reset")];
+    assert.deepEqual(test({...f,shots:64,program:{qubits:1,bits:1,gates}}).counts,expected);
+  }
+  const density=test({...f,requires:"density",program:baseline.program,noise:[{name:"amplitude_damping",q:0,probability:.5}]});
+  diff(density.probabilities,[.5,0,.25,.25]);
+  for(const bad of ["{",Uint8Array.of(0xff),JSON.stringify(baseline).slice(0,-1),
+    '{"version":1,"version":1}',{...baseline,version:2},{...baseline,batch:4294967296},
+    {...baseline,axis:2},{...baseline,shots:0},{...baseline,work:1},{...baseline,budget:1024},
+    {...baseline,precision:16},{...baseline,requires:"qpu"},{...baseline,unknown:true},
+    ...[ [ctrl(1,1)], [ctrl(0,2)], [flip(0,"unavailable")], [angle("rx","missing")],
+         [{...flip(0),when:[0,1]}], Array(255).fill(flip(1)) ].map(gates=>({...baseline,program:{qubits:2,gates}})),
+    {...baseline,program:{qubits:23,gates:[]}}, {...baseline,program:{qubits:22,gates:[]},batch:1024}]){
+    assert.throws(()=>perform(bad),e=>!!e.code && e.code!=="TRAP" && e.code!=="LEAK");
+    assert.equal(core.memory().live,0);
+    stats.negative++;
+  }
+  assert.throws(()=>perform(baseline,{op:2,previous:new Float32Array([NaN,.3])}),{code:"CORRUPT"});
+  const invalid=new Float32Array(10); invalid[0]=NaN;
+  assert.throws(()=>perform(baseline,{op:2,previous:invalid}),{code:"NUMERIC"});
+  test(baseline);
+  stats.variants.push({variant,...core.memory()});
+  core.close();
+}
+} finally {fs.rmSync(scratch,{recursive:true,force:true});}
+console.log(JSON.stringify(stats));
+if(report)fs.writeFileSync(report,JSON.stringify(stats,null,2)+"\n");

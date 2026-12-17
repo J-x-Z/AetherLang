@@ -1,0 +1,165 @@
+// AWT1 is a bounded envelope around the existing portable program -> QISA
+// lowering. All lengths and products are validated before state allocation.
+use web::*;
+use json::*;
+use result::Result;
+use quantum_portable::{qp_uint,qp_name,qp_image};
+use qisa::*;
+use vqpu::{VQ_BLOCKS,VQ_TABLEAU,VQ_SPARSE,VQ_MPS,VQ_DENSITY};
+use sha256::*;
+extern "C" {
+    fn memcpy(dest:*void,src:*void,n:usize)->*void;
+    fn memcmp(a:*void,b:*void,n:usize)->i32;
+}
+
+pub const WQ_CPU:u32=0;
+pub const WQ_PLAN:u32=1;
+pub const WQ_FINISH:u32=2;
+pub const WQ_INSPECT:u32=3;
+pub const WQ_VALIDATE:u32=4;
+pub const WQ_SUMMARY:u32=0;
+pub const WQ_FULL:u32=1;
+pub const WQ_CHECKPOINT:u32=2;
+pub const WQ_MAGIC:u32=0x31505741;
+pub const WQ_SNAPSHOT:u32=0x31535641;
+pub struct WebTask {
+    image:*QImage,noise:*JsonValue,mode:u32,n:u32,axis:u32,shots:u32,seed:u32,
+    bits:u32,output:u32,first:u32,batch:u32,total:u32,depth:u32,
+    state_bytes:u32,reply_bytes:u32,checkpoint_bytes:u32,peak:u32,work:u32,budget:u32
+}
+
+fn wq_mode(v:*JsonValue)->Result<u32,i32> {
+    if qp_name(v,"state") {return Result::Ok(0);}
+    if qp_name(v,"feedback") {return Result::Ok(VQ_BLOCKS);}
+    if qp_name(v,"stabilizer") {return Result::Ok(VQ_TABLEAU);}
+    if qp_name(v,"sparse") {return Result::Ok(VQ_SPARSE);}
+    if qp_name(v,"mps") {return Result::Ok(VQ_MPS);}
+    if qp_name(v,"density") {return Result::Ok(VQ_DENSITY);}
+    Result::Err(WEB_UNSUPPORTED)
+}
+fn wq_format(v:*JsonValue)->Result<u32,i32> {
+    if qp_name(v,"summary") {return Result::Ok(WQ_SUMMARY);}
+    if qp_name(v,"amplitudes") {return Result::Ok(WQ_FULL);}
+    if qp_name(v,"checkpoint") {return Result::Ok(WQ_CHECKPOINT);}
+    Result::Err(WEB_UNSUPPORTED)
+}
+pub fn wq_open(r:*WebRequest,root:*JsonValue)->Result<WebTask,i32> {
+    if qp_uint(json_get(root,"version"),4294967295)?!=1 {return Result::Err(WEB_VERSION);}
+    let mode:u32=wq_mode(json_get(root,"requires"))?;
+    let noise:*JsonValue=json_get(root,"noise");
+    if (mode==VQ_DENSITY && (root.count!=12 || json_kind(noise)!=JSON_ARRAY || noise.count>128)) ||
+       (mode!=VQ_DENSITY && (root.count!=11 || noise!=0 as *JsonValue)) {return Result::Err(WEB_INVALID);}
+    let bits:u32=qp_uint(json_get(root,"precision"),64)?;
+    let output:u32=wq_format(json_get(root,"output"))?;
+    let shots:u32=qp_uint(json_get(root,"shots"),1048576)?;
+    let seed:u32=qp_uint(json_get(root,"seed"),4294967295)?;
+    let total:u32=qp_uint(json_get(root,"batch"),1024)?;
+    let budget:u32=qp_uint(json_get(root,"budget"),536870912)?;
+    let bound:u32=qp_uint(json_get(root,"work"),536870912)?;
+    let program:*JsonValue=json_get(root,"program");
+    let n:u32=qp_uint(json_get(program,"qubits"),22)?;
+    let gates:*JsonValue=json_get(program,"gates");
+    if n==0 || shots==0 || total==0 || json_kind(gates)!=JSON_ARRAY || gates.count>254 ||
+       (total as u64)*(shots as u64)>16777216 {return Result::Err(WEB_LIMIT);}
+    let depth:u32=gates.count;
+    let axis:u32=qp_uint(json_get(root,"axis"),n-1)?;
+    if bits!=32 && bits!=64 {return Result::Err(WEB_UNSUPPORTED);}
+    if mode!=0 && (bits!=64 || total!=1 || axis!=0 || output!=0) {return Result::Err(WEB_UNSUPPORTED);}
+    if (r.op==WQ_PLAN || r.op==WQ_FINISH) && (mode!=0 || bits!=32) {return Result::Err(WEB_UNSUPPORTED);}
+    let batch:u32=if r.items==0 {total} else {r.items};
+    if r.first>=total || batch>total-r.first || (batch!=total && (output!=0 || mode!=0)) {return Result::Err(WEB_INVALID);}
+    let count:u64=(1 as u64)<<(n as u64);
+    let raw:u64=count*((bits/4) as u64)*(total as u64);
+    let mut work:u64=count*((depth+2) as u64)*(total as u64)+(total as u64)*(shots as u64);
+    // Conservative allowance for the VM stack, arena, JSON tree, QISA
+    // verifier, transfers, canvas, staging and partial reductions.
+    let mut peak:u64=8388608+(r.length as u64)*64+raw+((total as u64)*32768);
+    let mut bytes:u64=64+48*(batch as u64);
+    let mut saved:u64=0;
+    if mode==0 {
+        if output==WQ_FULL {bytes+=raw;peak+=2*raw;}
+        if output==WQ_CHECKPOINT {saved=64+raw;peak+=4*raw;}
+        if bits==32 {peak+=raw;}
+    } else if mode==VQ_DENSITY {
+        if n>8 {return Result::Err(WEB_LIMIT);}
+        work+=count*count*((noise.count+1) as u64);
+        peak+=count*count*40;bytes=64+8*count;
+    } else {
+        let classical:u32=qp_uint(json_get(program,"bits"),16)?;
+        if classical==0 {return Result::Err(WEB_INVALID);}
+        let bins:u64=(1 as u64)<<(classical as u64);
+        bytes=64+8*bins;peak+=16*bins+raw*2+4194304;
+        // Forward-only conditional programs. No backward jumps in AWT1.
+        work=count*((5*n+2+2*depth) as u64)*(shots as u64);
+    }
+    if work>(bound as u64) || peak>(budget as u64) || peak>(r.budget as u64) ||
+       raw>536870912 || bytes+saved>536870912 {return Result::Err(WEB_LIMIT);}
+    let im:*QImage=qp_image(program,mode==0 || mode==VQ_DENSITY)?;
+    if ((im.angles as usize)&7)!=0 {qisa_free(im);return Result::Err(WEB_CORRUPT);}
+    Result::Ok(WebTask{image:im,noise:noise,mode:mode,n:n,axis:axis,shots:shots,seed:seed,
+        bits:bits,output:output,first:r.first,batch:batch,total:total,depth:depth,
+        state_bytes:(count*((bits/4) as u64)*(batch as u64)) as u32,
+        reply_bytes:bytes as u32,checkpoint_bytes:saved as u32,
+        peak:peak as u32,work:work as u32,budget:if budget<r.budget {budget} else {r.budget}})
+}
+pub fn wq_inspect(r:*WebRequest,t:*WebTask)->i32 {
+    if !web_space(r,64,0) {return WEB_LIMIT;}
+    let o:*u32=r.output as *u32;
+    o[0]=WQ_MAGIC;o[1]=t.n;o[2]=t.batch;o[3]=t.depth;o[4]=t.mode;o[5]=t.bits;
+    o[6]=t.shots;o[7]=t.seed;o[8]=t.first;o[9]=t.output;o[10]=t.axis;o[11]=t.peak;
+    o[12]=t.work;o[13]=t.state_bytes;o[14]=t.reply_bytes;o[15]=t.checkpoint_bytes;
+    0
+}
+pub fn wq_reply(r:*WebRequest,t:*WebTask)->bool {
+    if !web_space(r,t.reply_bytes as u64,t.checkpoint_bytes as u64) {return false;}
+    let o:*f64=r.output as *f64;
+    o[0]=1.0;o[1]=t.mode as f64;o[2]=t.n as f64;o[3]=t.batch as f64;
+    o[4]=t.axis as f64;o[5]=t.shots as f64;o[6]=t.seed as f64;o[7]=t.bits as f64;
+    true
+}
+fn wq_hash(data:*u8,n:u32,check:bool)->bool {
+    let mut h:Sha256=sha256_new();
+    if !sha256_update(&mut h as *Sha256,data,n as u64) {return false;}
+    let hash:[u8;32]=sha256_digest(h);
+    let src:*void=(&hash[0] as *u8) as *void;
+    if check {return memcmp((data+n) as *void,src,32)==0;}
+    memcpy((data+n) as *void,src,32);true
+}
+// AVS1 stores only whole, committed vectors, the next tick and the seed.
+// The digest detects transport damage. Never trust it as authentication.
+pub fn wq_validate(r:*WebRequest,t:*WebTask)->i32 {
+    if r.previous==0 {if r.op==WQ_VALIDATE {return WEB_INVALID;}return 0;}
+    if t.output!=WQ_CHECKPOINT || r.previous!=t.checkpoint_bytes {return WEB_CORRUPT;}
+    let h:*u32=r.prior as *u32;
+    if h[0]!=WQ_SNAPSHOT || h[1]!=1 || h[2]!=t.n || h[3]!=t.batch ||
+       h[4]!=t.bits || h[5]!=t.seed || h[6]!=r.tick || h[7]!=t.state_bytes ||
+       !wq_hash(r.prior,r.previous-32,true) {return WEB_CORRUPT;}
+    let mut b:u32=0;
+    let raw:*u8=r.prior+32;
+    let width:u32=(2 as u32)<<t.n;
+    while b<t.batch {
+        let mut norm:f64=0.0;let mut i:u32=b*width;
+        while i<(b+1)*width {
+            let x:f64=if t.bits==64 {(raw as *f64)[i]} else {((raw as *f32)[i]) as f64};
+            norm+=x*x;i+=1;
+        }
+        let eps:f64=if t.bits==64 {0.000000001} else {0.00001};
+        if !(norm>=1.0-eps && norm<=1.0+eps) {return WEB_NUMERIC;}
+        b+=1;
+    }
+    0
+}
+pub fn wq_save(r:*WebRequest,t:*WebTask,raw:*u8)->i32 {
+    if t.output==WQ_SUMMARY {return 0;}
+    if t.output==WQ_FULL {
+        memcpy((r.output+r.written-t.state_bytes) as *void,raw as *void,t.state_bytes as usize);return 0;
+    }
+    if r.tick==4294967295 {return WEB_LIMIT;}
+    let start:*u8=r.output+r.written;
+    let h:*u32=start as *u32;
+    h[0]=WQ_SNAPSHOT;h[1]=1;h[2]=t.n;h[3]=t.batch;h[4]=t.bits;
+    h[5]=t.seed;h[6]=r.tick+1;h[7]=t.state_bytes;
+    if raw!=start+32 {memcpy((start+32) as *void,raw as *void,t.state_bytes as usize);}
+    if !wq_hash(start,t.state_bytes+32,false) {return WEB_CORRUPT;}
+    0
+}

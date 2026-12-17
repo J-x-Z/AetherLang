@@ -122,15 +122,20 @@ fn reduce(p:*SVPlan,h:*SVHost,item:u32,s:*f32) {
         h.partial[out]=low[0];h.partial[out+1]=high[0];block+=1;
     }
 }
-pub fn sv_cpu(p:*SVPlan,h:*SVHost)->i32 {
-    if !sv_fits(p,h) {return Q_INVALID;}
+pub fn sv_cpu(p:*SVPlan,h:*SVHost)->i32 { sv_cpu_range(p,h,0,false) }
+// A split batch keeps its absolute basis index and draw stream. A resumed
+// request supplies every amplitude and must not reinitialize its state.
+pub fn sv_cpu_range(p:*SVPlan,h:*SVHost,first:u32,resume:bool)->i32 {
+    if !sv_fits(p,h) || first>1024-p.batch {return Q_INVALID;}
     let pairs:u32=p.plan[0];
     let mut item:u32=0;
     while item<p.batch {
         let state:*f32=h.psi+item*4*pairs;
-        let mut i:u32=0;
-        while i<4*pairs {state[i]=0.0;i+=1;}
-        state[2*(item&(2*pairs-1))]=1.0;
+        if !resume {
+            let mut i:u32=0;
+            while i<4*pairs {state[i]=0.0;i+=1;}
+            state[2*((first+item)&(2*pairs-1))]=1.0;
+        }
         let mut g:u32=0;
         while g<p.gates {
             let t:u32=p.plan[4+3*g];
@@ -162,8 +167,10 @@ pub fn sv_cpu(p:*SVPlan,h:*SVHost)->i32 {
 }
 // Same small host tail on all engines. Only 2*stripes binary32 values
 // per state need to cross back for a sampled bit. No state normalization.
-pub fn sv_sample(p:*SVPlan,h:*SVHost)->i32 {
-    if !sv_fits(p,h) || p.output!=SV_SAMPLE {return Q_INVALID;}
+pub fn sv_sample(p:*SVPlan,h:*SVHost)->i32 { sv_sample_range(p,h,0) }
+pub fn sv_sample_range(p:*SVPlan,h:*SVHost,first:u32)->i32 {
+    if !sv_fits(p,h) || p.output!=SV_SAMPLE || first>1024-p.batch ||
+       ((first+p.batch) as u64)*(p.shots as u64)>4294967295 {return Q_INVALID;}
     h.reduction_error=0.0;
     let groups:u32=(1 as u32)<<p.plan[1];
     let mut item:u32=0;
@@ -184,7 +191,7 @@ pub fn sv_sample(p:*SVPlan,h:*SVHost)->i32 {
         let mut shot:u32=0;
         let mut ones:u64=0;
         while shot<p.shots {
-            let r:u32=vq_random(p.seed,item*p.shots+shot);
+            let r:u32=vq_random(p.seed,(first+item)*p.shots+shot);
             if ((r as f64)+0.5)*(norm/4294967296.0)>=a {ones+=1;}
             shot+=1;
         }

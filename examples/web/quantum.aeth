@@ -1,0 +1,16 @@
+#![no_main]
+use web::*;
+use web_quantum::wq_run;
+extern "C" {fn sin(x:f64)->f64;fn cos(x:f64)->f64;}
+
+// Independent closed form for RY(theta), RZ(phi), H and optional fan-out.
+// This reference never participates in simulation or measurement.
+#[no_mangle] fn aether_run(r:*WebRequest)->i32 {
+    if r.op==10 {
+        if r.length!=16 || !web_space(r,8,0){return WEB_INVALID;}
+        let x:*f64=r.input as *f64;
+        (r.output as *f64)[0]=(1.0-sin(x[0])*cos(x[1]))*0.5;
+        return 0;
+    }
+    wq_run(r)
+}

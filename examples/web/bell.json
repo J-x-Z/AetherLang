@@ -1,0 +1,8 @@
+{
+  "version": 1, "requires": "state", "precision": 32,
+  "shots": 4096, "seed": 731, "batch": 1, "axis": 0,
+  "output": "amplitudes", "budget": 268435456, "work": 536870912,
+  "program": {"qubits": 2, "gates": [
+    {"op": "h", "q": [0]}, {"op": "cx", "q": [0, 1]}
+  ]}
+}
