@@ -5,6 +5,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define PSAPI_VERSION 2
+#include <windows.h>
+#include <psapi.h>
+static double milliseconds(void) {
+    LARGE_INTEGER ticks, hz;
+    if(!QueryPerformanceFrequency(&hz) || !QueryPerformanceCounter(&ticks))exit(2);
+    return (double)ticks.QuadPart*1000.0/(double)hz.QuadPart;
+}
+#else
 #include <sys/resource.h>
 
 static double milliseconds(void) {
@@ -12,6 +23,7 @@ static double milliseconds(void) {
     if(clock_gettime(CLOCK_MONOTONIC,&t))exit(2);
     return (double)t.tv_sec*1000.0+(double)t.tv_nsec/1e6;
 }
+#endif
 static uint32_t number(const char *s) {
     char *end;
     unsigned long long value=strtoull(s,&end,10);
@@ -69,11 +81,17 @@ int main(int argc,char **argv) {
     if(!e){save(argv[3],out,r.written);save(argv[4],out+r.written,r.saved);}
     fprintf(stderr,"{\"code\":%d,\"written\":%u,\"saved\":%u",e,e?0:r.written,e?0:r.saved);
     if(repeats>1){
+#ifdef _WIN32
+        PROCESS_MEMORY_COUNTERS usage={0};
+        if(!GetProcessMemoryInfo(GetCurrentProcess(),&usage,sizeof(usage)))exit(2);
+        uint64_t rss=usage.PeakWorkingSetSize;
+#else
         struct rusage usage={0};
         getrusage(RUSAGE_SELF,&usage);
         uint64_t rss=usage.ru_maxrss;
 #ifdef __linux__
         rss*=1024;
+#endif
 #endif
         fprintf(stderr,",\"rssBytes\":%llu,\"entryMs\":[",(unsigned long long)rss);
         for(uint32_t j=0;j<i;j++)fprintf(stderr,"%s%.8f",j?",":"",elapsed[j]);

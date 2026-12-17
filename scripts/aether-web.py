@@ -35,7 +35,7 @@ def link_ui(source, read):
 def embedded(folder, manifest):
     """Link our own small, flat ESM graph. No eval, runtime URL fetch or CDN."""
     def read(name):
-        return (folder/name).read_text()
+        return (folder/name).read_text(encoding="utf-8")
     def strip_imports(src):
         return re.sub(r'^import .* from "\./(?:core\.mjs|aether\.js)";\n', '', src, flags=re.M)
     core = read("core.mjs")
@@ -75,7 +75,7 @@ def bundle(args, stage):
             shutil.copyfile(Path(tmp)/"scalar.wasm",stage/"playground.wasm")
     for name in ("index.html","app.mjs","style.css"):
         shutil.copyfile(args.ui/name,stage/name)
-    for _,name in UI_IMPORT.findall((stage/"app.mjs").read_text()):
+    for _,name in UI_IMPORT.findall((stage/"app.mjs").read_text(encoding="utf-8")):
         if (stage/name).exists():
             raise SystemExit(f"duplicate or reserved module name: {name}")
         shutil.copyfile(args.ui/name,stage/name)
@@ -89,7 +89,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version",action="version",version="aether-web "+VERSION)
     parser.add_argument("source",type=Path,help="a .aeth file with main() or an exported aether_run")
-    parser.add_argument("--compiler",help="0.3.2 self-hosted compiler, defaults to WEB_COMPILER or aethc-native")
+    parser.add_argument("--compiler",help="0.3.2 self-hosted compiler, defaults to WEB_COMPILER, adjacent SDK, then PATH")
     parser.add_argument("-I","--include",type=Path,action="append",default=[])
     parser.add_argument("--target",choices=["web","native"],default="web")
     parser.add_argument("--profile",choices=["plain","quantum"],default="plain",help="quantum activates the AWP1 adapter")
@@ -105,8 +105,9 @@ def main():
         if not args.output or args.single_file or args.out_dir:parser.error("use --target native -o PROGRAM")
     elif bool(args.output)!=args.single_file or not(args.out_dir or args.single_file):
         parser.error("use --out-dir DIRECTORY and/or --single-file -o PAGE.html")
-    if args.out_dir and args.output and args.out_dir.resolve() in args.output.resolve().parents:
-        parser.error("place the offline file outside the bundle")
+    if args.out_dir and args.output and (args.out_dir.resolve() in args.output.resolve().parents
+                                        or args.output.resolve() in args.out_dir.resolve().parents):
+        parser.error("use separate paths for the directory and the offline file")
     for dest in (args.output,args.out_dir):
         if dest:
             if dest.exists() or dest.is_symlink():parser.error(f"output already exists: {dest}")
@@ -115,7 +116,7 @@ def main():
         parser.error("directory and offline HTML must have different names")
     base=(args.out_dir or args.output).parent
     with tempfile.TemporaryDirectory(dir=base,prefix=".aether-web-") as tmp:
-        stage=Path(tmp)/"dist"
+        stage=Path(tmp)/("dist.exe" if os.name=="nt" and args.target=="native" else "dist")
         if args.target=="native":
             native(args.source,stage,args.compiler,args.include)
             stage.rename(args.output)
@@ -124,15 +125,13 @@ def main():
         meta=bundle(args,stage)
         if args.single_file:
             html=embedded(stage,meta)
-            with tempfile.NamedTemporaryFile(dir=args.output.parent,delete=False) as f:
-                file=Path(f.name)
-                try:
-                    f.write(html.encode())
-                    f.flush()
-                    file.chmod(0o644)
+            with tempfile.TemporaryDirectory(dir=args.output.parent,prefix=".aether-page-") as td:
+                file=Path(td)/"page.html"
+                file.write_bytes(html.encode())
+                if os.name=="nt":
+                    file.rename(args.output)  # Refuses existing paths on Windows.
+                else:
                     os.link(file,args.output)
-                finally:
-                    file.unlink(missing_ok=True)
         if args.out_dir:
             stage.rename(args.out_dir)
         print(json.dumps({"source":str(args.source),"module":meta["files"]["scalar.wasm"],"entry":meta["entry"],

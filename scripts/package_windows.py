@@ -18,6 +18,7 @@ import time
 import tomllib
 
 from windows_support import inspect_pe
+from package_web import WEB_INPUTS, stage_web
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--compiler', required=True, type=Path, help='existing native Aether-built seed')
@@ -84,6 +85,12 @@ suite_files.extend(subprocess.check_output(
     ['git', 'ls-tree', '--name-only', commit, '--', abi_fixture+'.aeth', abi_fixture+'.c'],
     cwd=repo, text=True).splitlines())
 paths = ['src_aether/core', 'jxz/src', 'stdlib', *suite_files, *frozen_mcp]
+web_launcher = 'scripts/aether-web.cmd'
+has_web = bool(subprocess.check_output(['git', 'ls-tree', '--name-only', commit, '--', web_launcher], cwd=repo))
+if has_web:
+    web_suite = "tests/web/released.py"
+    suite_files.append(web_suite)
+    paths.extend(p for p in (*WEB_INPUTS, web_launcher, web_suite) if p not in paths)
 if a.quantum_seed:
     paths.extend(['tools/quantum', 'runtime/compute', 'runtime/vulkan', 'runtime/device',
                   'examples/vqpu', 'examples/math', 'scripts/device.py', 'scripts/build_vulkan.py', 'tests/package_quantum.py'])
@@ -214,11 +221,13 @@ try:
     shutil.copytree(cross['jxz'][0]/'source',stage/'source/jxz')
     for path in [*suite_files, *frozen_mcp]:
         dest=stage/path;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source/path,dest)
+    if has_web:
+        stage_web(source, stage, (p.relative_to(source).as_posix() for p in source.rglob("*") if p.is_file()), windows=True)
     if has_launcher:
         (stage/'aether-mcp.cmd').write_bytes((source/launcher).read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n'))
     # These packaging/acceptance wrappers are hashed independently of the frozen
     # language source, so a later packaging fix never mislabels its source commit.
-    for name in ['package_windows.py','validate_windows.py']:
+    for name in ['package_windows.py','package_web.py','validate_windows.py']:
         shutil.copy2(repo/'scripts'/name,stage/'scripts'/name)
     shutil.copy2(repo/'scripts/windows_native.ps1',stage/'Test-Native.ps1')
     (stage/'evidence').mkdir()

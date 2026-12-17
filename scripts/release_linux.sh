@@ -40,6 +40,7 @@ manifest_sha=$(sha256sum "$extracted/manifest.json" | cut -d ' ' -f 1)
 sh "$extracted/install.sh" --package "$extracted" --prefix "$work/installed" --manifest-sha256 "$manifest_sha"
 mv "$work/installed" "$work/relocated install"
 bin="$work/relocated install/bin"
+python3 tests/web/released.py "$bin" > "$proof/web.log"
 python3 scripts/linux_abi.py --package "$bin" --output "$proof/elf-abi.json"
 python3 tests/package_quantum.py "$bin" --require-assets vulkan > "$proof/qisa.log"
 python3 tests/mcp_protocol.py > "$proof/mcp-protocol.log" 2>&1

@@ -13,6 +13,7 @@ import tempfile
 
 from build_selfhost import build as build_selfhost
 from linux_runtime import bundle_linux_llvm
+from package_web import WEB_INPUTS, stage_web
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--output', type=Path, required=True, help='new local release directory')
@@ -65,7 +66,7 @@ def digest(path):
 def source_commit():
     changes = output('git', 'status', '--porcelain', '--', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml',
                      'src', 'stdlib', 'runtime', 'jxz', 'tests', 'scripts', 'install.sh', 'src_aether',
-                     'tools/mcp', 'tools/quantum', 'tools/device', 'examples/vqpu', 'examples/math')
+                     'tools/mcp', 'tools/quantum', 'tools/device', 'examples/vqpu', 'examples/math', 'examples/web')
     if changes:
         sys.exit('Commit release inputs before packaging:\n' + changes)
     return output('git', 'rev-parse', 'HEAD')
@@ -84,6 +85,7 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
     (stage/'stdlib/windows').mkdir()
     for path in sorted((root/'stdlib/windows').glob('*.aeth')):
         shutil.copy2(path, stage/'stdlib/windows'/path.name)
+    stage_web(root, stage, output("git", "ls-files", "--", *WEB_INPUTS).splitlines())
     shutil.copy2(root/'install.sh', stage/'install.sh')
     shutil.copy2(root/'tools/mcp/aether-mcp', stage/'aether-mcp')
     for path in ('examples/math/fit.aeth', 'examples/math/phase.aeth', 'examples/math/phase.json', 'examples/math/network.aeth',

@@ -125,6 +125,16 @@ jobs:
           7z x "$name.zip" "-o$env:RUNNER_TEMP" -bso0 -bsp0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "AETHER_CLANG=$env:RUNNER_TEMP\$name\bin\x86_64-w64-mingw32-clang.exe" >> $env:GITHUB_ENV
+      - name: Build a static site from the extracted Web kit
+        run: |
+          $test = Join-Path $env:BUNDLE_ROOT tests\web\released.py
+          if (Test-Path $test) {
+            $env:CC = $env:AETHER_CLANG
+            $env:AETHER_WEB_CC = (Get-Command clang.exe).Source
+            $env:AETHER_WEB_LD = (Get-Command wasm-ld.exe).Source
+            python -B $test $env:BUNDLE_ROOT
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - name: Run packaged compiler, self-host, JXZ, LSP and CSV suites
         run: |
           & (Join-Path $env:BUNDLE_ROOT Test-Native.ps1) -Clang $env:AETHER_CLANG -WorkDir "$env:RUNNER_TEMP\aether-results"

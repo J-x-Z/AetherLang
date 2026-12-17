@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,7 +25,8 @@ def run(*args):
 
 
 def compiler(path=None):
-    name = path or os.getenv("WEB_COMPILER") or "aethc-native"
+    sibling = ROOT / ("aethc.exe" if os.name == "nt" else "aethc-native")
+    name = path or os.getenv("WEB_COMPILER") or (sibling if sibling.is_file() else "aethc-native")
     driver = shutil.which(str(name))
     if driver and subprocess.check_output([driver, "--version"], text=True).strip() == f"aethc {VERSION} (self-hosted)":
         return driver
@@ -36,7 +38,7 @@ def generate(source, scratch, driver, target, includes=()):
     search = [a for d in includes for a in ("-I", Path(d).resolve())]
     run(driver, "build", source.resolve(), "--sysroot", ROOT, *search, "--backend", "c",
         "--target", target, "--emit-c", "-o", result)
-    body = result.read_text()
+    body = result.read_text(encoding="utf-8")
     if re.search(r"(?m)^int32_t aether_run\(\w+\*\s+\w+\)\s*\{", body):
         return result, []
     if target == "web" and "int aw_main(void)" in body:
@@ -50,10 +52,11 @@ def native(source, dest, driver, includes=()):
     with tempfile.TemporaryDirectory() as temp:
         program, defines = generate(source, Path(temp), driver, "native", includes)
         parts = [] if defines is None else [RUNTIME / "reference.c"]
+        link = (["-Wl,-dead_strip", "-lm"] if sys.platform == "darwin" else
+                [] if os.name == "nt" else ["-Wl,--gc-sections", "-lm"])
         run(os.getenv("CC", "clang"), "-O3", "-std=gnu11", "-fno-builtin", "-ffp-contract=off",
             "-fno-math-errno", "-ffunction-sections", "-fdata-sections", program, *parts,
-            "-Wl,-dead_strip" if os.uname().sysname == "Darwin" else "-Wl,--gc-sections",
-            "-lm", "-o", dest)
+            *link, "-o", dest)
 
 
 def modules(source, dest, driver, simd=True, includes=()):
@@ -63,7 +66,7 @@ def modules(source, dest, driver, simd=True, includes=()):
         scratch = Path(temp)
         program, defines = generate(source, scratch, driver, "web", includes)
         allow = scratch / "allowed.txt"
-        allow.write_text("\n".join(IMPORTS) + "\n")
+        allow.write_bytes(("\n".join(IMPORTS) + "\n").encode("ascii"))
         for variant in (["scalar", "simd"] if simd else ["scalar"]):
             flags = ["--target=wasm32-unknown-unknown", "-mcpu=mvp", "-std=gnu11", "-O3",
                      "-ffreestanding", "-fno-builtin", "-fno-math-errno", "-ffp-contract=off",
@@ -83,5 +86,5 @@ def write_manifest(folder, fields):
     files = {p.name: {"sha256": digest(p), "bytes": p.stat().st_size}
              for p in sorted(folder.iterdir()) if p.is_file() and p.name != "manifest.json"}
     meta = dict(schema="aether.web/1", abi=ABI, version=VERSION, files=files, **fields)
-    (folder / "manifest.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
+    (folder / "manifest.json").write_bytes((json.dumps(meta, indent=2, ensure_ascii=False) + "\n").encode())
     return meta

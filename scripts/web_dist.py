@@ -2,6 +2,7 @@
 import argparse
 import gzip
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -57,6 +58,10 @@ def build(dest):
         raise SystemExit("choose an unused output directory")
     dest.parent.mkdir(parents=True, exist_ok=True)
     driver = compiler()
+
+    def executable(name):
+        return name + ".exe" if os.name == "nt" else name
+
     info = {"version":VERSION, "compiler":digest(Path(driver)), "demos":{}}
     with tempfile.TemporaryDirectory(prefix=".web-build-",dir=dest.parent) as tmp:
         stage = Path(tmp)/"package"
@@ -75,16 +80,16 @@ def build(dest):
             if name == "lab":
                 options.extend(["--playground",ROOT/"src_aether/core/web_playground.aeth"])
             subprocess.run(options,check=True)
-            native(src,native_dir/name,driver)
+            native(src,native_dir/executable(name),driver)
             manifest = json.loads((folder/"manifest.json").read_text())
             base = [p for p in folder.iterdir() if p.name not in
                     ("aether.d.ts","gpu.mjs","statevector.wgsl","simd.wasm","playground.wasm")]
             info["demos"][name] = {
                 "profile":manifest["profile"], "directory":sizes(folder.iterdir()), "baseline":sizes(base),
-                "offline":sizes([single]),"native":sizes([native_dir/name]),
+                "offline":sizes([single]),"native":sizes([native_dir/executable(name)]),
                 "files":{p.name:sizes([p]) for p in sorted(folder.iterdir())},
             }
-        native(ROOT/"src_aether/core/web_playground.aeth",native_dir/"editor",driver)
+        native(ROOT/"src_aether/core/web_playground.aeth",native_dir/executable("editor"),driver)
         shutil.copyfile(ROOT/"examples/web/bell.json",stage/"bell.json")
         info["public"]=sizes(p for p in public.rglob("*") if p.is_file())
         (stage/"build.json").write_text(json.dumps(info,indent=2,sort_keys=True)+"\n")
