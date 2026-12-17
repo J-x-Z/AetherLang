@@ -5,8 +5,8 @@ use quantum::*;
 use quantum_pauli::*;
 use quantum_sparse::{QEntry,QSparse,qs_new};
 use result::Result;
+use alloc::{alloc_bytes};
 extern "C" {
-    fn malloc(n:u64)->*void;
     fn free(p:*void);
     fn memcpy(dst:*void,src:*void,n:usize)->*void;
     fn sqrt(x:f64)->f64;
@@ -26,7 +26,7 @@ pub fn qt_new(pool:*QuantumPool,n:u32)->Result<*QTableau,i32> {
     let bytes:u64=qt_bytes(n);
     if bytes==0 {return Result::Err(Q_LIMIT);}
     let mem:*QuantumStorage=quantum_storage(pool,n,bytes)?;
-    let t:*QTableau=malloc(size_of(QTableau) as u64) as *QTableau;
+    let t:*QTableau=alloc_bytes(size_of(QTableau) as u64) as *QTableau;
     if t==0 as *QTableau {quantum_storage_free(mem);return Result::Err(Q_ALLOC);}
     t.n=n;t.words=(n+63)/64;t.stride=2*t.words+1;
     t.storage=mem;t.data=mem.data as *u64;

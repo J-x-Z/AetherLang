@@ -4,7 +4,7 @@
 // live Vec owners. Owned copies are Vec<u8>, released with vec_free.
 use vec::{Vec, vec_new, vec_reserve};
 use result::Result;
-extern "C" { fn memmove(destination: *void, source: *void, size: u64) -> *void; }
+extern "C" { fn memmove(destination: *void, source: *void, size: usize) -> *void; }
 pub const BYTES_INVALID: i32 = 1;
 pub const BYTES_BOUNDS: i32 = 2;
 pub const BYTES_MEMORY: i32 = 3;
@@ -48,7 +48,7 @@ pub fn bytes_append(owner: *Vec<u8>, source: Bytes) -> Result<(), i32> {
         if !vec_reserve(owner, capacity) { return Result::Err(BYTES_MEMORY); }
     }
     let pointer: *u8 = if inside { owner.data + offset } else { source.data };
-    memmove((owner.data + owner.len) as *void, pointer as *void, source.len);
+    memmove((owner.data + owner.len) as *void, pointer as *void, source.len as usize);
     owner.len = needed;
     Result::Ok(())
 }

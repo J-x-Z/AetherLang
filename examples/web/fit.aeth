@@ -1,0 +1,52 @@
+#![no_main]
+// Four observations and an independent fifth point to expose residual error.
+// Reverse-mode gradients are accumulated on a fresh owned tape per iteration.
+use web::*;
+use result::Result;
+use tensor::*;
+use autodiff::*;
+
+struct Update { dw:f64, db:f64, loss:f64 }
+fn variable(t:*Tape, rows:u64, cols:u64, data:*f64)->Result<u64,i32> {
+    let dims:[u64;2]=[rows,cols];
+    let value:*Tensor=tensor_from_data(2,&dims[0] as *u64,data)?;
+    let id:Result<u64,i32>=ad_variable(t,value);
+    tensor_free(value);
+    id
+}
+fn measure(t:*Tape,w:f64,b:f64,y:*f64)->Result<Update,i32> {
+    let design:[f64;10]=[-2.0,1.0,-1.0,1.0,0.0,1.0,1.0,1.0,2.0,1.0];
+    let params:[f64;2]=[w,b];
+    let features:u64=variable(t,5,2,&design[0] as *f64)?;
+    let labels:u64=variable(t,5,1,y)?;
+    let weights:u64=variable(t,2,1,&params[0] as *f64)?;
+    let res:u64=ad_sub(t,ad_matmul(t,features,weights)?,labels)?;
+    let loss:u64=ad_sum(t,ad_mul(t,res,res)?)?;
+    ad_backward(t,loss)?;
+    let grad:*Tensor=ad_gradient(t,weights)?;
+    Result::Ok(Update{dw:tensor_get(grad,0)?,db:tensor_get(grad,1)?,loss:tensor_get(ad_value(t,loss)?,0)?})
+}
+fn fit(y:*f64,out:*f64)->Result<(),i32> {
+    let mut w:f64=0.0;let mut b:f64=0.0;
+    let mut at:u32=0;
+    while at<5 {if !(y[at]>= -1000000.0 && y[at]<=1000000.0){return Result::Err(WEB_INVALID);}at+=1;}
+    let steps:u32=y[5] as u32;
+    if steps>128 || (steps as f64)!=y[5] {return Result::Err(WEB_INVALID);}
+    let mut i:u32=0;
+    loop {
+        let tape:*Tape=ad_new()?;
+        let measured:Result<Update,i32>=measure(tape,w,b,y);
+        ad_free(tape);
+        let update:Update=measured?;
+        if i==steps {
+            out[0]=w;out[1]=b;out[2]=update.loss/5.0;out[3]=steps as f64;
+            return Result::Ok(());
+        }
+        w-=0.025*update.dw;b-=0.025*update.db;i+=1;
+    }
+}
+#[no_mangle] fn aether_run(r:*WebRequest)->i32 {
+    if r.op!=0 || r.length!=48 || r.previous!=0 {return WEB_INVALID;}
+    if !web_space(r,32,0){return WEB_LIMIT;}
+    match fit(r.input as *f64,r.output as *f64) {Result::Ok(_)=>0,Result::Err(e)=>e}
+}

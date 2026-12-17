@@ -16,7 +16,7 @@ fn hb_param(ctx:*BootContext,ty:*BootType,token:*BootToken)->*BootNode{
 }
 pub fn hb_signature(ctx:*BootContext,name:*u8,token:*BootToken,c_abi:bool)->*BootNode{
  let id:i32=hb_id(name);let bytes:*BootType=boot_ptr_type(ctx,boot_type(ctx,BY_U8));
- let unit:*BootType=boot_type(ctx,BY_VOID);let i32ty:*BootType=boot_type(ctx,BY_I32);let size:*BootType=boot_type(ctx,BY_U64);
+ let unit:*BootType=boot_type(ctx,BY_VOID);let i32ty:*BootType=boot_type(ctx,BY_I32);let size:*BootType=boot_size_type(ctx);
  let f:*BootNode=boot_node(ctx,BN_FN,token);if ctx.failed{return 0 as *BootNode;}f.name=name;f.ty=unit;f.op=id;
  let mut first:*BootType=bytes;let mut second:*BootType=0 as *BootType;let mut third:*BootType=0 as *BootType;
  if id>=1&&id<=5{f.effect_bits=4;}if id>=6&&id<=8{f.effect_bits=8;}if id==9||id==10{f.effect_bits=1;}if id==11||id==12{f.effect_bits=16;}

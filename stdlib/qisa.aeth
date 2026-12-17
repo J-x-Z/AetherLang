@@ -2,8 +2,8 @@
 // Layout on little-endian hosts: header, words, binary64 constants, source map.
 use result::Result;
 use quantum::{Circuit,QuantumGate,quantum_new,quantum_gate,quantum_free,quantum_validate,quantum_rotation,quantum_angle_valid,Q_ALLOC,Q_LIMIT};
+use alloc::{alloc_zeroed};
 extern "C" {
-    fn calloc(n:u64, bytes:u64)->*void;
     fn memcpy(dest:*void, source:*void, bytes:usize)->*void;
     fn free(ptr:*void);
 }
@@ -74,9 +74,12 @@ fn qa_layout(qubits:u32, bits:u32, count:u32, constants:u32)->u32 {
 pub fn qisa_new(qubits:u32, bits:u32, count:u32, constants:u32)->Result<*QImage,i32> {
     let size:u32 = qa_layout(qubits,bits,count,constants);
     if size==0 { return Result::Err(QA_FORMAT); }
-    let image:*QImage = calloc(1,size_of(QImage) as u64 + size as u64) as *QImage;
+    // On wasm32 QImage spans 20 bytes. Keep the binary64 constants
+    // naturally aligned without changing the portable on-disk layout.
+    let prefix:u64=((size_of(QImage) as u64)+7)&(~(7 as u64));
+    let image:*QImage = alloc_zeroed(1,prefix + size as u64) as *QImage;
     if image==0 as *QImage { return Result::Err(Q_ALLOC); }
-    let start:*u8 = (image + 1) as *u8;
+    let start:*u8 = (image as *u8) + prefix;
     image.header = start as *QHeader;
     *image.header = QHeader { magic:QISA_MAGIC, version:QISA_VERSION, bytes:size, qubits:qubits,
                               bits:bits, count:count, constants:constants, flags:0 };
@@ -242,8 +245,8 @@ pub fn qisa_verify(image:*QImage, bad:*u32)->i32 {
         if !qa_shape(h,image.code[pc]) { *bad=pc; return QA_OPERAND; }
         pc+=1;
     }
-    let states:*QAFlow=calloc(h.count as u64,size_of(QAFlow) as u64) as *QAFlow;
-    let todo:*u32=calloc(h.count as u64,4) as *u32;
+    let states:*QAFlow=alloc_zeroed(h.count as u64,size_of(QAFlow) as u64) as *QAFlow;
+    let todo:*u32=alloc_zeroed(h.count as u64,4) as *u32;
     if states==0 as *QAFlow || todo==0 as *u32 {
         free(states as *void); free(todo as *void); return Q_ALLOC;
     }

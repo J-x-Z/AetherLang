@@ -6,8 +6,8 @@ use quantum::{Q_LIMIT,Q_INVALID,Q_ALLOC,QuantumPool,QuantumStorage,quantum_stora
 use qisa::*;
 use vqpu::*;
 use qregister::VQ_STALE;
+use alloc::{alloc_zeroed};
 extern "C" {
-    fn calloc(count:u64,bytes:u64)->*void;
     fn free(data:*void);
 }
 pub const VQ_METAL:u32=6;
@@ -53,7 +53,7 @@ pub fn vq_histogram_new(n:u32)->Result<*VQHistogram,i32> {
 }
 pub fn vq_histogram_pooled(pool:*QuantumPool,n:u32)->Result<*VQHistogram,i32> {
     if n==0 || n>65536 {return Result::Err(Q_LIMIT);}
-    let h:*VQHistogram=calloc(1,size_of(VQHistogram) as u64) as *VQHistogram;
+    let h:*VQHistogram=alloc_zeroed(1,size_of(VQHistogram) as u64) as *VQHistogram;
     if h==0 as *VQHistogram {return Result::Err(Q_ALLOC);}
     // Four trailing words are private to the device reduction protocol.
     if pool!=0 as *QuantumPool {
@@ -61,7 +61,7 @@ pub fn vq_histogram_pooled(pool:*QuantumPool,n:u32)->Result<*VQHistogram,i32> {
             Result::Ok(v)=>v,Result::Err(e)=>{free(h as *void);return Result::Err(e);},
         };
         h.counts=h.storage.data as *u32;
-    } else {h.counts=calloc((n+4) as u64,4) as *u32;}
+    } else {h.counts=alloc_zeroed((n+4) as u64,4) as *u32;}
     if h.counts==0 as *u32 {vq_histogram_free(h);return Result::Err(Q_ALLOC);}
     h.length=n;
     Result::Ok(h)

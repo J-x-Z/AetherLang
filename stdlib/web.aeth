@@ -1,0 +1,23 @@
+// AW1. All spans are borrowed for one synchronous call. They are aligned
+// to 16 bytes. No pointer is stored in task files or checkpoints.
+@repr(C)
+pub struct WebRequest {
+    input:*u8, prior:*u8, output:*u8,
+    length:u32, previous:u32, capacity:u32,
+    op:u32, seed:u32, tick:u32, first:u32, items:u32, budget:u32,
+    written:u32, saved:u32
+}
+pub const WEB_INVALID:i32=401;
+pub const WEB_LIMIT:i32=402;
+pub const WEB_VERSION:i32=403;
+pub const WEB_UNSUPPORTED:i32=404;
+pub const WEB_CORRUPT:i32=405;
+pub const WEB_NUMERIC:i32=406;
+pub const WEB_STALE:i32=407;
+pub const WEB_CLOSED:i32=408;
+// The result occupies [0,written), the next checkpoint follows immediately.
+// Only the current ticket may publish the pair.
+pub fn web_space(r:*WebRequest, bytes:u64, state:u64)->bool {
+    if bytes>(r.capacity as u64) || state>(r.capacity as u64)-bytes {return false;}
+    r.written=bytes as u32;r.saved=state as u32;true
+}

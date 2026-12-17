@@ -5,7 +5,8 @@
 use result::Result;
 use quantum::*;
 use vqpu::vq_random;
-extern "C" {fn calloc(n:u64,m:u64)->*void;fn free(p:*void);}
+use alloc::{alloc_zeroed};
+extern "C" {fn free(p:*void);}
 pub const SV_REVISION:u32=1;
 pub const SV_STATE:u32=0;
 pub const SV_SAMPLE:u32=1;
@@ -30,7 +31,7 @@ pub fn sv_compile_f32(c:*Circuit,batch:u32,axis:u32,shots:u32,seed:u32)->Result<
     let mut shift:u32=0;
     while shift<10 && (64<<shift)<pairs && (batch<<(shift+1))<=65535 {shift+=1;}
     if pairs>(262144<<shift) {return Result::Err(Q_LIMIT);}
-    let p:*SVPlan=calloc(1,size_of(SVPlan) as u64) as *SVPlan;
+    let p:*SVPlan=alloc_zeroed(1,size_of(SVPlan) as u64) as *SVPlan;
     if p==0 as *SVPlan {return Result::Err(Q_ALLOC);}
     p.n=c.qubits;p.batch=batch;p.gates=c.gates.len as u32;
     p.shots=shots;p.seed=seed;
@@ -74,13 +75,13 @@ pub fn sv_host_free(h:*SVHost) {
 }
 pub fn sv_host(p:*SVPlan,budget:u64)->Result<*SVHost,i32> {
     if p==0 as *SVPlan || p.host_bytes>budget {return Result::Err(Q_LIMIT);}
-    let h:*SVHost=calloc(1,size_of(SVHost) as u64) as *SVHost;
+    let h:*SVHost=alloc_zeroed(1,size_of(SVHost) as u64) as *SVHost;
     if h==0 as *SVHost {return Result::Err(Q_ALLOC);}
     h.capacity=p.elements;h.groups=p.groups;h.batch=p.batch;
-    h.psi=calloc(p.elements as u64,4) as *f32;
-    h.partial=calloc(p.parts as u64,4) as *f32;
-    h.hist=calloc(p.batch as u64,16) as *u64;
-    h.ticks=calloc(p.groups as u64,4) as *u32;
+    h.psi=alloc_zeroed(p.elements as u64,4) as *f32;
+    h.partial=alloc_zeroed(p.parts as u64,4) as *f32;
+    h.hist=alloc_zeroed(p.batch as u64,16) as *u64;
+    h.ticks=alloc_zeroed(p.groups as u64,4) as *u32;
     if h.psi==0 as *f32 || h.partial==0 as *f32 || h.hist==0 as *u64 || h.ticks==0 as *u32 {
         sv_host_free(h);return Result::Err(Q_ALLOC);
     }

@@ -4,8 +4,8 @@
 use quantum::*;
 use quantum_pauli::*;
 use result::Result;
+use alloc::{alloc_zeroed};
 extern "C" {
-    fn calloc(n:u64,bytes:u64)->*void;
     fn free(p:*void);
     fn memcpy(dst:*void,src:*void,n:usize)->*void;
     fn sqrt(x:f64)->f64;
@@ -25,7 +25,7 @@ pub fn qm_new(p:*QuantumPool,n:u32,cap:u32,approximate:bool)->Result<*QMps,i32> 
     let bytes:u64=qm_bytes(n,cap);
     if bytes==0 {return Result::Err(Q_LIMIT);}
     let storage:*QuantumStorage=quantum_storage(p,n,bytes)?;
-    let s:*QMps=calloc(1,size_of(QMps) as u64) as *QMps;
+    let s:*QMps=alloc_zeroed(1,size_of(QMps) as u64) as *QMps;
     if s==0 as *QMps {quantum_storage_free(storage);return Result::Err(Q_ALLOC);}
     s.storage=storage;s.n=n;s.cap=cap;s.stride=2*cap*cap;s.approximate=approximate;
     s.sites=storage.data as *Complex64;s.x=qm_site(s,n);

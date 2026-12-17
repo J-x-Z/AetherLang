@@ -427,6 +427,7 @@ pub fn boot_emit(ctx:*BootContext)->bool {
  ctx.function=0 as *BootNode;
  if ctx.failed||ctx.program==0 as *BootNode||ctx.output==0 as *void{return false;}
  if !boot_choose_namespace(ctx){return false;}
+ if ctx.web {boot_c_text(ctx,"_Static_assert(sizeof(void *) == 4, \"Web requires wasm32\");\n");}
  if ctx.uses_errno {boot_c_text(ctx,"#include <errno.h>\n");}
  boot_c_text(ctx,"/* Aether Core compiler output. */\n#include <stdint.h>\n#include <stdbool.h>\n#include <stddef.h>\n");
  boot_c_text(ctx,"typedef struct {} ");boot_c_private(ctx,"unit");boot_c_text(ctx,";\n");
@@ -448,13 +449,13 @@ pub fn boot_emit(ctx:*BootContext)->bool {
  while item!=0 as *BootNode{if item.kind==BN_FN&&item.generics==(0 as *BootNode){boot_emit_signature(ctx,item);boot_c_text(ctx,";\n");}item=item.next;}
  item=ctx.program.body;
  while item!=0 as *BootNode{
-  if item.kind==BN_FN&&(item.flags&2)==0&&item.generics==(0 as *BootNode){ctx.function=item;boot_emit_signature(ctx,item);boot_c_text(ctx," ");boot_emit_stmt(ctx,item.body);ctx.function=0 as *BootNode;}
+  if item.kind==BN_FN&&(item.flags&2)==0&&item.generics==(0 as *BootNode)&&(!ctx.web || (item.flags&BF_WEB_LIVE)!=0){ctx.function=item;boot_emit_signature(ctx,item);boot_c_text(ctx," ");boot_emit_stmt(ctx,item.body);ctx.function=0 as *BootNode;}
   item=item.next;
  }
  item=ctx.program.body;
  while item!=0 as *BootNode {
   if item.kind==BN_FN&&(item.flags&2)==0&&!ctx.no_main&&item.owner==ctx.root_module&&strcmp(item.name,"main")==0 {
-   boot_c_text(ctx,"int main(int argc,char **argv){");if item.ty.kind!=BY_VOID{boot_c_text(ctx,"return (int)");}
+   if ctx.web{boot_c_text(ctx,"int aw_main(void){");}else{boot_c_text(ctx,"int main(int argc,char **argv){");}if item.ty.kind!=BY_VOID{boot_c_text(ctx,"return (int)");}
    boot_c_function(ctx,item);boot_c_text(ctx,"(");if item.params!=0 as *BootNode{boot_c_text(ctx,"argc,(uint8_t**)argv");}
    boot_c_text(ctx,");");if item.ty.kind==BY_VOID{boot_c_text(ctx,"return 0;");}boot_c_text(ctx,"}\n");
   }

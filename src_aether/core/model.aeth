@@ -89,7 +89,9 @@ pub struct BootPatternUse {pattern:*BootNode,next:*BootPatternUse}
 pub const EM_X86_64:u8=62;
 pub const EM_AARCH64:u8=183;
 pub struct BootTarget { machine:u8, argument:*u8, triple_line:*u8, layout_line:*u8 }
+pub const BF_WEB_LIVE:i32=67108864;
 pub struct BootContext {
+ web:bool,
  index_patterns:bool,device_intrinsics:bool,pattern_uses:*BootPatternUse,
  dynamic_impls:*BootDynImplementation,
  no_std:bool,hosted_module:*BootModule,overlays:*BootOverlay,quiet:bool,diagnostic_token:*BootToken,diagnostic_message:*u8,

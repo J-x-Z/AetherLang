@@ -10,7 +10,8 @@ use quantum_density::{qd_new,qd_channel,QDInstrument,QDOutcome,qd_instrument};
 use quantum::Complex64;
 use quantum_mps::{qm_new,qm_bytes};
 use quantum_tableau::{qt_new,qt_bytes};
-extern "C" { fn calloc(n:u64,bytes:u64)->*void; fn free(p:*void); }
+use alloc::{alloc_zeroed};
+extern "C" { fn free(p:*void); }
 
 pub const VQ_READY:i32=100;
 pub const VQ_YIELDED:i32=101;
@@ -54,10 +55,10 @@ pub fn vq_open(bytes:*u8, length:u64, owner:u64, seed:u32, budget:u64,
     if owner==0 || budget==0 || max_steps==0 || max_steps>2147483647 { return Result::Err(Q_INVALID); }
     let image:*QImage=qisa_load(bytes,length,bad)?;
     if !enabled && image.header.qubits!=0 { qisa_free(image); return Result::Err(VQ_DISABLED); }
-    let task:*VQTask=calloc(1,size_of(VQTask) as u64) as *VQTask;
+    let task:*VQTask=alloc_zeroed(1,size_of(VQTask) as u64) as *VQTask;
     if task==0 as *VQTask { qisa_free(image);return Result::Err(Q_ALLOC); }
     task.image=image; task.limit=max_steps;task.representation=VQ_BLOCKS;task.version=1;
-    task.frame=calloc(1,size_of(VQFrame) as u64) as *VQFrame;
+    task.frame=alloc_zeroed(1,size_of(VQFrame) as u64) as *VQFrame;
     if task.frame==0 as *VQFrame { vq_destroy(task);return Result::Err(Q_ALLOC); }
     // Up to QISA_MAX_WIRES blocks per live or checkpointed bank, plus staging.
     task.account.pool=match quantum_dense_pool(budget,QISA_MAX_WIRES,64) {
@@ -365,7 +366,7 @@ pub fn vq_checkpoint(task:*VQTask)->i32 {
     if task==0 as *VQTask || task.saved!=0 as *VQFrame { return VQ_SNAPSHOT; }
     let f:*VQFrame=task.frame;
     if f.state!=VQ_READY && f.state!=VQ_YIELDED && f.state!=VQ_WAITING { return VQ_SNAPSHOT; }
-    let saved:*VQFrame=calloc(1,size_of(VQFrame) as u64) as *VQFrame;
+    let saved:*VQFrame=alloc_zeroed(1,size_of(VQFrame) as u64) as *VQFrame;
     if saved==0 as *VQFrame { return Q_ALLOC; }
     let bank:*QBank=match qbank_checkpoint(f.bank) {
         Result::Ok(v)=>v,Result::Err(e)=>{free(saved as *void);return e;},

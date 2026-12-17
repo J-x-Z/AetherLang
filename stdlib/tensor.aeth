@@ -6,8 +6,8 @@
 // Shape/stride/offset fields are library invariants; callers must not edit them.
 use result::Result;
 use dense_layout::*;
+use alloc::{alloc_bytes};
 extern "C" {
-    fn malloc(size: u64) -> *void;
     fn free(pointer: *void);
     @pure fn tanh(value: f64) -> f64;
 }
@@ -30,14 +30,14 @@ pub struct Tensor {
 pub fn tensor_zeros(rank: u64, shape: *u64) -> Result<*Tensor, i32> {
     let layout: DenseLayout = dense_layout(rank,shape,8)?;
     let len: u64 = layout.count;
-    let storage: *Storage = malloc(size_of(Storage) as u64) as *Storage;
+    let storage: *Storage = alloc_bytes(size_of(Storage) as u64) as *Storage;
     if storage == 0 as *Storage { return Result::Err(TENSOR_ALLOC); }
     let mut data: *f64 = 0 as *f64;
     if len > 0 {
-        data = malloc(len * 8) as *f64;
+        data = alloc_bytes(len * 8) as *f64;
         if data == 0 as *f64 { free(storage as *void); return Result::Err(TENSOR_ALLOC); }
     }
-    let tensor: *Tensor = malloc(size_of(Tensor) as u64) as *Tensor;
+    let tensor: *Tensor = alloc_bytes(size_of(Tensor) as u64) as *Tensor;
     if tensor == 0 as *Tensor {
         free(data as *void); free(storage as *void); return Result::Err(TENSOR_ALLOC);
     }
@@ -92,7 +92,7 @@ pub fn tensor_clone(tensor: *Tensor) -> Result<*Tensor, i32> {
 }
 fn view(tensor: *Tensor) -> Result<*Tensor, i32> {
     if tensor.storage.owners == 9223372036854775807 { return Result::Err(TENSOR_OVERFLOW); }
-    let result: *Tensor = malloc(size_of(Tensor) as u64) as *Tensor;
+    let result: *Tensor = alloc_bytes(size_of(Tensor) as u64) as *Tensor;
     if result == 0 as *Tensor { return Result::Err(TENSOR_ALLOC); }
     *result = *tensor;
     tensor.storage.owners += 1;

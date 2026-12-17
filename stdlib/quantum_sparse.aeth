@@ -4,8 +4,8 @@
 use quantum::*;
 use quantum_pauli::*;
 use result::Result;
+use alloc::{alloc_bytes};
 extern "C" {
-    fn malloc(n:u64)->*void;
     fn free(p:*void);
     fn memcpy(dst:*void,src:*void,n:usize)->*void;
     fn sqrt(x:f64)->f64;
@@ -18,7 +18,7 @@ pub fn qs_bytes(capacity:u32)->u64 {2*(capacity as u64)*(size_of(QEntry) as u64)
 pub fn qs_new(pool:*QuantumPool,n:u32,capacity:u32)->Result<*QSparse,i32> {
     if n==0 || n>62 || capacity==0 {return Result::Err(Q_INVALID);}
     let mem:*QuantumStorage=quantum_storage(pool,n,qs_bytes(capacity))?;
-    let s:*QSparse=malloc(size_of(QSparse) as u64) as *QSparse;
+    let s:*QSparse=alloc_bytes(size_of(QSparse) as u64) as *QSparse;
     if s==0 as *QSparse {quantum_storage_free(mem);return Result::Err(Q_ALLOC);}
     s.storage=mem;s.n=n;s.len=1;s.capacity=capacity;
     s.items=mem.data as *QEntry;s.work=s.items+(capacity as u64);

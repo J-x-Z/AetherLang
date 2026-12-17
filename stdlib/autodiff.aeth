@@ -6,7 +6,8 @@
 use tensor::*;
 use vec::{Vec, vec_new, vec_push, vec_free};
 use result::Result;
-extern "C" { fn malloc(size: u64) -> *void; fn free(pointer: *void); }
+use alloc::{alloc_bytes};
+extern "C" { fn free(pointer: *void); }
 
 const AD_NODE: i32 = 10;
 const AD_LOSS: i32 = 11;
@@ -14,7 +15,7 @@ struct Node { value: *Tensor, gradient: *Tensor, operation: i32, left: u64, righ
 pub struct Tape { nodes: Vec<Node> }
 
 pub fn ad_new() -> Result<*Tape, i32> {
-    let tape: *Tape = malloc(size_of(Tape) as u64) as *Tape;
+    let tape: *Tape = alloc_bytes(size_of(Tape) as u64) as *Tape;
     if tape == 0 as *Tape { return Result::Err(TENSOR_ALLOC); }
     let nodes: Vec<Node> = vec_new();
     *tape = Tape { nodes: nodes };

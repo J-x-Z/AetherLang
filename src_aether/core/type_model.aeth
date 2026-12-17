@@ -14,6 +14,8 @@ pub fn boot_primitive_type(ctx:*BootContext,name:*u8)->*BootType {
  if strcmp(name,"u16")==0 {return boot_type(ctx,BY_U16);}
  if strcmp(name,"i32")==0 {return boot_type(ctx,BY_I32);}
  if strcmp(name,"u32")==0 {return boot_type(ctx,BY_U32);}
+ if ctx.web && strcmp(name,"isize")==0 {return boot_type(ctx,BY_I32);}
+ if ctx.web && strcmp(name,"usize")==0 {return boot_type(ctx,BY_U32);}
  if strcmp(name,"i64")==0 || strcmp(name,"isize")==0 {return boot_type(ctx,BY_I64);}
  if strcmp(name,"u64")==0 || strcmp(name,"usize")==0 {return boot_type(ctx,BY_U64);}
  if strcmp(name,"f32")==0 {return boot_type(ctx,BY_F32);}
@@ -72,16 +74,17 @@ pub fn boot_normalize(ctx:*BootContext)->bool{
  }
  return !ctx.failed;
 }
-// Compute the host layout once for field addressing, constants and native ABI lowering.
+// Compute the target layout once for field addressing, constants and native ABI lowering.
 pub fn boot_layout(ctx:*BootContext,ty:*BootType,depth:i32,token:*BootToken)->bool{
  if ctx.failed{return false;}if ty.layout_align!=0{return true;}
  if ty.kind==BY_OWN{if !boot_layout(ctx,ty.inner,depth+1,token){return false;}ty.layout_size=ty.inner.layout_size;ty.layout_align=ty.inner.layout_align;return true;}
  if depth>256{boot_error(ctx,token,"recursive or excessively deep value layout");return false;}
- let mut size:u64=0;let mut alignment:u64=1;let limit:u64=9223372036854775807;
+ let mut size:u64=0;let mut alignment:u64=1;let mut limit:u64=9223372036854775807;if ctx.web {limit=2147483647;}
  if ty.kind==BY_BOOL||ty.kind==BY_I8||ty.kind==BY_U8{size=1;}
  if ty.kind==BY_I16||ty.kind==BY_U16{size=2;alignment=2;}
  if ty.kind==BY_I32||ty.kind==BY_U32||ty.kind==BY_F32{size=4;alignment=4;}
  if ty.kind==BY_I64||ty.kind==BY_U64||ty.kind==BY_F64||boot_indirect(ty){size=8;alignment=8;}
+ if ctx.web && boot_indirect(ty){size=4;alignment=4;}
  if ty.kind==BY_ARRAY{
   if !boot_layout(ctx,ty.inner,depth+1,token){return false;}
   alignment=ty.inner.layout_align;

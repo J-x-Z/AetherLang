@@ -8,9 +8,8 @@ pub use complex::{Complex64, complex_make as q_complex, complex_add as q_add,
     complex_sub as q_sub, complex_abs2 as q_abs2, complex_pow_i as q_pow_i};
 use complex::complex_dot2;
 use quantum_readout::{ReadoutPlan,readout_plan,readout_add};
+use alloc::{alloc_bytes, alloc_zeroed};
 extern "C" {
-    fn malloc(size:u64)->*void;
-    fn calloc(n:u64,bytes:u64)->*void;
     fn free(pointer:*void);
     fn sin(x:f64)->f64;
     fn cos(x:f64)->f64;
@@ -85,7 +84,7 @@ pub fn quantum_dense_pool(byte_limit:u64,max_qubits:u32,max_live_states:u64)->Re
 pub fn quantum_engine_pool(byte_limit:u64,max_qubits:u32,max_live_states:u64)->Result<*QuantumPool,i32> {
     if byte_limit==0 || max_live_states==0 || max_qubits==0 {return Result::Err(Q_INVALID);}
     if max_qubits>4096 {return Result::Err(Q_LIMIT);}
-    let pool:*QuantumPool=malloc(size_of(QuantumPool) as u64) as *QuantumPool;
+    let pool:*QuantumPool=alloc_bytes(size_of(QuantumPool) as u64) as *QuantumPool;
     if pool==0 as *QuantumPool {return Result::Err(Q_ALLOC);}
     pool.byte_limit=byte_limit;pool.used_bytes=0;pool.max_qubits=max_qubits;pool.dense_limit=24;
     pool.max_live_states=max_live_states;pool.live_states=0;pool.refs=1;pool.closed=false;pool.peak_bytes=0;
@@ -110,7 +109,7 @@ pub fn quantum_pool_state(pool:*QuantumPool,qubits:u32)->Result<*QuantumLease,i3
     // bounds refs/live_states well below u64 overflow even with maximal limits.
     if charge>pool.byte_limit-pool.used_bytes {return Result::Err(Q_LIMIT);}
     let state:*QuantumState=q_alloc_vector(qubits)?;
-    let lease:*QuantumLease=malloc(size_of(QuantumLease) as u64) as *QuantumLease;
+    let lease:*QuantumLease=alloc_bytes(size_of(QuantumLease) as u64) as *QuantumLease;
     if lease==0 as *QuantumLease {quantum_state_free(state);return Result::Err(Q_ALLOC);}
     lease.state=state;lease.pool=pool;lease.charged_bytes=charge;
     // Commit accounting only after every allocation succeeds.
@@ -139,9 +138,9 @@ pub fn quantum_storage(pool:*QuantumPool,qubits:u32,bytes:u64)->Result<*QuantumS
     if pool.closed {return Result::Err(Q_CLOSED);}
     if qubits>pool.max_qubits || pool.live_states>=pool.max_live_states ||
        bytes>pool.byte_limit-pool.used_bytes || bytes>Q_STORAGE_MAX {return Result::Err(Q_LIMIT);}
-    let buf:*QuantumStorage=malloc(size_of(QuantumStorage) as u64) as *QuantumStorage;
+    let buf:*QuantumStorage=alloc_bytes(size_of(QuantumStorage) as u64) as *QuantumStorage;
     if buf==0 as *QuantumStorage {return Result::Err(Q_ALLOC);}
-    buf.data=calloc(1,bytes);
+    buf.data=alloc_zeroed(1,bytes);
     if buf.data==0 as *void {free(buf as *void);return Result::Err(Q_ALLOC);}
     buf.bytes=bytes;buf.pool=pool;q_charge(pool,bytes);
     Result::Ok(buf)
@@ -161,7 +160,7 @@ pub fn quantum_simulate_in_pool(circuit:*Circuit,pool:*QuantumPool)->Result<*Qua
 
 pub fn quantum_new(qubits:u32)->Result<*Circuit,i32> {
     if qubits==0 || qubits>62 {return Result::Err(Q_INVALID);}
-    let circuit:*Circuit=malloc(size_of(Circuit) as u64) as *Circuit;
+    let circuit:*Circuit=alloc_bytes(size_of(Circuit) as u64) as *Circuit;
     if circuit==0 as *Circuit {return Result::Err(Q_ALLOC);}
     circuit.qubits=qubits; circuit.gates=vec_new();
     Result::Ok(circuit)
@@ -224,9 +223,9 @@ fn q_alloc_vector(qubits:u32)->Result<*QuantumState,i32> {
     let bytes:u64=quantum_state_bytes(qubits)?;
     if bytes>(((-1 as isize) as usize)>>1) as u64 {return Result::Err(Q_LIMIT);}
     let length:u64=(1 as u64)<<(qubits as u64);
-    let state:*QuantumState=malloc(size_of(QuantumState) as u64) as *QuantumState;
+    let state:*QuantumState=alloc_bytes(size_of(QuantumState) as u64) as *QuantumState;
     if state==0 as *QuantumState {return Result::Err(Q_ALLOC);}
-    let amplitudes:*Complex64=malloc(bytes) as *Complex64;
+    let amplitudes:*Complex64=alloc_bytes(bytes) as *Complex64;
     if amplitudes==0 as *Complex64 {free(state as *void);return Result::Err(Q_ALLOC);}
     state.qubits=qubits;state.length=length;state.amplitudes=amplitudes;
     let mut i:u64=0;

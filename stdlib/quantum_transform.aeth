@@ -6,8 +6,8 @@ use quantum::*;
 use quantum_pauli::{PauliTerm,pauli_validate,pauli_apply,quantum_observe};
 use quantum_template::{CircuitTemplate,quantum_template_check};
 use qisa::*;
+use alloc::{alloc_zeroed};
 extern "C" {
-    fn calloc(n:u64,bytes:u64)->*void;
     fn free(p:*void);
 }
 pub struct QOperation {gate:QuantumGate,slot:i64,negative:bool,mask:u64,bits:u64}
@@ -15,10 +15,10 @@ pub struct QUnitary {n:u32,slots:u32,count:u32,ops:*QOperation}
 pub struct QGradient {storage:*QuantumStorage,values:*f64,count:u32,value:f64}
 fn qu_new(n:u32,slots:u32,count:u32)->Result<*QUnitary,i32> {
     if n==0 || n>QISA_MAX_WIRES || slots>65536 || count>65536 {return Result::Err(Q_LIMIT);}
-    let u:*QUnitary=calloc(1,size_of(QUnitary) as u64) as *QUnitary;
+    let u:*QUnitary=alloc_zeroed(1,size_of(QUnitary) as u64) as *QUnitary;
     if u==0 as *QUnitary {return Result::Err(Q_ALLOC);}
     if count!=0 {
-        u.ops=calloc(count as u64,size_of(QOperation) as u64) as *QOperation;
+        u.ops=alloc_zeroed(count as u64,size_of(QOperation) as u64) as *QOperation;
         if u.ops==0 as *QOperation {free(u as *void);return Result::Err(Q_ALLOC);}
     }
     u.n=n;u.slots=slots;u.count=count;Result::Ok(u)
@@ -200,7 +200,7 @@ fn qu_bound(op:QOperation,x:*f64,inverse:bool)->QuantumGate {
 pub fn qu_select(u:*QUnitary,x:*f64,count:u32,slots:*u32,n:u32)->Result<*QUnitary,i32> {
     if !qu_arguments(u,x,count) || n>count || (n!=0 && slots==0 as *u32) {return Result::Err(Q_INVALID);}
     let v:*QUnitary=qu_new(u.n,n,u.count)?;
-    let map:*u32=calloc((count as u64)+1,4) as *u32;
+    let map:*u32=alloc_zeroed((count as u64)+1,4) as *u32;
     if map==0 as *u32 {qu_free(v);return Result::Err(Q_ALLOC);}
     let mut i:u32=0;
     while i<n {
@@ -276,7 +276,7 @@ pub fn qu_gradient_free(g:*QGradient) {
 fn qu_output(p:*QuantumPool,u:*QUnitary,x:*f64,count:u32)->Result<*QGradient,i32> {
     if !qu_arguments(u,x,count) || count==0 {return Result::Err(Q_INVALID);}
     let mem:*QuantumStorage=quantum_storage(p,u.n,8*(count as u64))?;
-    let out:*QGradient=calloc(1,size_of(QGradient) as u64) as *QGradient;
+    let out:*QGradient=alloc_zeroed(1,size_of(QGradient) as u64) as *QGradient;
     if out==0 as *QGradient {quantum_storage_free(mem);return Result::Err(Q_ALLOC);}
     out.storage=mem;out.count=count;out.values=mem.data as *f64;Result::Ok(out)
 }

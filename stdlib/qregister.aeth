@@ -9,8 +9,8 @@ use quantum_sparse::*;
 use quantum_mps::*;
 use quantum_density::*;
 use qisa::{qmask,QISA_MAX_WIRES,QA_LIFETIME,QA_DIRTY,QA_OPERAND};
+use alloc::{alloc_zeroed};
 extern "C" {
-    fn calloc(n:u64,bytes:u64)->*void;
     fn free(p:*void);
     fn sqrt(x:f64)->f64;
 }
@@ -35,7 +35,7 @@ pub fn qbank_new(account:*QAccount, owner:u64, epoch:u64, limit:u32)->Result<*QB
     if limit>QISA_MAX_WIRES || account==0 as *QAccount || account.pool==0 as *QuantumPool || owner==0 || epoch==0 {
         return Result::Err(Q_INVALID);
     }
-    let bank:*QBank=calloc(1,size_of(QBank) as u64) as *QBank;
+    let bank:*QBank=alloc_zeroed(1,size_of(QBank) as u64) as *QBank;
     if bank==0 as *QBank { return Result::Err(Q_ALLOC); }
     bank.account=account; bank.owner=owner; bank.epoch=epoch; bank.limit=limit;
     Result::Ok(bank)
