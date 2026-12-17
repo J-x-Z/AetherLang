@@ -143,10 +143,14 @@ async function mote(p,where){
   try{
     const report=await matrix(async(browser,engine)=>{
       const checks=[];
+      // A loopback URL is potentially trustworthy even over HTTP. Keep the
+      // server local but exercise an ordinary, insecure origin in CPU CI.
+      const plain=quick && engine==="chromium";
+      const httpOrigin=plain?http.origin.replace("127.0.0.1","aether-plain.test"):http.origin;
       for(const mode of modes){
         for(const [name,test] of Object.entries({fit,lab,mote})){
           const baseline=mode==="http"||mode==="file";
-          const origin=mode.startsWith("file")?null:(mode==="http"?http:https).origin;
+          const origin=mode.startsWith("file")?null:(mode==="http"?httpOrigin:https.origin);
           const h=await host(browser,origin,{viewport:{width:390,height:844},hasTouch:true,acceptDownloads:true});
           const p=h.page;
           p.setDefaultTimeout(10500);
@@ -169,6 +173,7 @@ async function mote(p,where){
                 name:r.name.split("/").at(-1),ms:r.duration,bytes:r.encodedBodySize})),
             }));
             assert(!nav.isolated && nav.width<=nav.viewport+1,JSON.stringify(nav));
+            if(plain)assert.equal(nav.secure,false,"expected an ordinary HTTP origin");
             const before=h.events.requests.slice();
             assert(!before.some(f=>f.endsWith("/playground.wasm")),"eager compiler");
             const result=await test(p,mode,engine);
@@ -187,8 +192,8 @@ async function mote(p,where){
           }
         }
       }
-      const h=await host(browser,http.origin);
-      await h.page.goto(http.origin+"/embed.html");
+      const h=await host(browser,httpOrigin);
+      await h.page.goto(httpOrigin+"/embed.html");
       await h.page.frameLocator("iframe").locator("#compute").filter({hasText:/WASM/}).waitFor();
       await h.finish();
       return {checks,iframe:true};
