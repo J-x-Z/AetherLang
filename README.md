@@ -1,16 +1,17 @@
 # AetherLang
 
-[简体中文](README.zh-CN.md) · [Download 0.3.1](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.1) · [Examples](examples) · [Language features](docs/FEATURES.md) · [JXZ](jxz/README.md)
+[简体中文](README.zh-CN.md) · [Download 0.3.2](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.2) · [Examples](examples) · [Language features](docs/FEATURES.md) · [JXZ](jxz/README.md)
 
 AetherLang compiles typed programs to native executables through LLVM or C.
 Write a command-line tool in **Script** (`.ath`), use **Core** (`.aeth`) for
 explicit memory layout and C interfaces, or compile a quantum circuit for
 the bundled CPU and GPU simulators. Native programs in both syntaxes share a type checker.
 
-The 0.3.2 source tree can also build static WebAssembly apps and self-contained
-HTML. Try the [three examples](examples/web) or follow the
-[Web build and embedding guide](docs/WEB.md) (Chinese). The public 0.3.1
-compiler predates this target.
+**Run an example** — [Download the offline pages](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.2/aetherlang-v0.3.2-offline.zip), extract the archive
+and open `mote.html`, `lab.html` or `fit.html` in a browser. The simulations and fitting
+run locally. Visitors need no toolchain. Use the [static site bundle](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.2/aetherlang-v0.3.2-web.zip)
+to host the same examples. Desktop kits include `aether-web` for building your own apps.
+[Examples](examples/web) · [Build and embedding guide in Chinese](docs/WEB.md)
 
 ## Try a program
 
@@ -38,19 +39,19 @@ aethc build squares.ath -O2 -o squares
 Add `--backend c` to compile through C. Use `--emit-llvm` or `--emit-c`
 to inspect the generated code. On Windows, name the executable `squares.exe`.
 
-## Install 0.3.1
+## Install 0.3.2
 
-Choose an archive and compare its SHA-256 with [SHA256SUMS](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.1/SHA256SUMS)
-before extracting it. The [release notes](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.1)
+Choose an archive and compare its SHA-256 with [SHA256SUMS](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.2/SHA256SUMS)
+before extracting it. The [release notes](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.2)
 list the exact runtime requirements and manifest hashes. Building native
 programs needs Clang, a linker and a C runtime.
 
 | Host | Download | Toolchain and optional GPU support |
 | --- | --- | --- |
-| macOS 27+ on Apple silicon | [arm64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.1/aetherlang-v0.3.1-macos-arm64.tar.gz) | Includes private LLVM 21, zstd and MoltenVK libraries. Supports Metal and Vulkan. |
-| GNU/Linux | [x86-64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.1/aetherlang-v0.3.1-linux-x86_64.tgz) · [arm64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.1/aetherlang-v0.3.1-linux-aarch64.tgz) | Private LLVM 21 libraries. Use a compatible glibc and libstdc++. Vulkan needs a loader and a device driver. |
-| Windows x64 | [ZIP](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.1/aetherlang-v0.3.1-windows-x86_64.zip) | Self-hosted compiler and JXZ. Use llvm-mingw UCRT. Vulkan is optional. |
-| Android arm64 | [Termux / shell](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.1/aetherlang-v0.3.1-android-arm64.tgz) | Self-hosted tools and Vulkan. Install Clang in Termux to link programs. |
+| macOS 27+ on Apple silicon | [arm64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.2/aetherlang-v0.3.2-macos-arm64.tar.gz) | Includes private LLVM 21, zstd and MoltenVK libraries. Supports Metal and Vulkan. |
+| GNU/Linux | [x86-64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.2/aetherlang-v0.3.2-linux-x86_64.tgz) · [arm64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.2/aetherlang-v0.3.2-linux-aarch64.tgz) | Private LLVM 21 libraries. Use a compatible glibc and libstdc++. Vulkan needs a loader and a device driver. |
+| Windows x64 | [ZIP](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.2/aetherlang-v0.3.2-windows-x86_64.zip) | Self-hosted compiler and JXZ. Use llvm-mingw UCRT. Vulkan is optional. |
+| Android arm64 | [Termux / shell](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.2/aetherlang-v0.3.2-android-arm64.tgz) | Self-hosted tools and Vulkan. Install Clang in Termux to link programs. |
 
 **macOS and Linux** — Run the installer from the extracted directory. It requires Python 3.
 It checks the files and switches `bin` to the new version together with its standard library.
@@ -78,7 +79,7 @@ export PATH="$HOME/.local/bin:$PATH"
 aethc --version
 ```
 
-### Native simulation in 0.3.1
+### Native simulation in 0.3.2
 
 From the extracted package root with its commands on PATH, run the included feedback circuit and inspect the native worker.
 
@@ -174,7 +175,7 @@ aether-qplugins run native examples/math/native.json --binary "$PWD/target/math-
 od -An -t u8 "$PWD/target/math-sdk/counts.u64"
 ```
 
-The 0.3.1 archives also include these commands. See the
+The 0.3.2 archives also include these commands. See the
 [math, equivalence and scheduling guide](docs/MATH_UPGRADE.md).
 The release installer, MCP and some optional SDK integrations still use Python.
 

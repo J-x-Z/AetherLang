@@ -20,6 +20,21 @@
 - 一次替换完整版本目录。需要长缓存时为每次变化分配新路径，入口可短缓存。清单和 `SHA256SUMS` 用于部署前核对，没有在线签名认证。静态包没有遥测、外部 CDN 或私钥，WASM、着色器及页面逻辑都可被读取。不要上传 `native/`、测试证书或工作区。
 - 普通 HTTP 可运行 CPU 路径。[WebGPU](https://www.w3.org/TR/webgpu/) 需要安全上下文、可用的 Worker 适配器和通过自检的设备。生产站使用 HTTPS，开发可用本机回环地址。多 Worker 分批无共享内存，无须 COOP/COEP 或 [SharedArrayBuffer](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/SharedArrayBuffer)。
 
+## 用已安装的桌面 SDK 构建
+
+在 macOS、Linux 或 Windows 安装 0.3.2 桌面包。开发机另备 Python 3、带 wasm32 的 Clang 和 wasm-ld。默认使用同一 SDK 中的自举编译器，可用 WEB_COMPILER 明确覆盖。以下命令适用于把安装目录加入 PATH 的 POSIX 用户。Windows 在解压目录内使用 .\aether-web.cmd，示例目录就在包内。访客无需这些工具。
+
+~~~sh
+kit="$HOME/.aetherlang/bin"
+src="$kit/examples/web"
+aether-web --version
+aether-web "$src/fit.aeth" --ui "$src/fit" --out-dir fit-site --single-file -o fit.html
+aether-web "$src/lab.aeth" --ui "$src/lab" --profile quantum \
+  --playground "$kit/src_aether/core/web_playground.aeth" --out-dir lab-site --single-file -o lab.html
+~~~
+
+两个 ZIP 分别包含 public 和 offline 目录中的文件。解压网页包后直接复制含 index.html 的目录内容。离线包解压后直接打开 HTML。
+
 ## 从干净检出构建
 
 在 0.3.2 源码根目录执行。以下使用 POSIX shell，实测宿主为 macOS arm64。准备仓库锁定的 Rust 1.100.0、宿主 C 工具链、Python 3、含 wasm32 目标的 Clang 和 `wasm-ld`。首次构建需可取得 Cargo.lock 的依赖。系统 Clang 可能没有 WebAssembly 目标，本机使用 Homebrew LLVM 21 的 clang 和 LLD 23。可通过 `CC`、`AETHER_WEB_CC`、`AETHER_WEB_LD` 分别指定。只构建原生程序无需任何 Web 工具。
@@ -231,7 +246,13 @@ Android arm64 另用新的构建目录，加 `-DCMAKE_TOOLCHAIN_FILE="$NDK/build
 
 **补充真机步骤**　用同包清单核对版本，先访问 `/fit/?baseline`、`/lab/?baseline`、`/mote/?baseline&canvas`，再用默认模式和单文件。改一个样本，导入 Bell 任务，核对 P1≈0.5 与 P01、P10≈0，切换可用设备并恢复检查点。触摸切换形态、旋转屏幕、切后台再回来、静置 45 秒后唤醒。记录操作系统、浏览器版本、实际 selected、错误、步数和内存。Safari 用手工步骤或已授权的 [WebDriver](https://developer.apple.com/documentation/webkit/testing-with-webdriver-in-safari)。保留原包摘要，另记任何重编的本机参考。
 
-## 本次实测 · 2026-12-17
+## 0.3.2 发行包复测 · 2026-12-17
+
+网页清单总摘要为 66ffb5396a4ca9ee9d0c12592697f6f4a626a958967be4606a898e43678ea8df（包含 macOS 参考程序的完整目录）。个别双显卡环境首次请求适配器返回空值，现只在取得设备前重试一次。明确拒绝、运行失败或已提交工作不重试。七个 WASM 与首轮相同。
+
+在 M4 Mac 的 Chromium / Firefox / WebKit 复测 UI、离线模式和 SDK。MacBook Air 的 Edge、CachyOS 的 Chromium（Radeon 与 RTX 分别选择 Vulkan 驱动）、Fold6 的 Chrome（Adreno）均执行 WebGPU 全振幅对照。22q 的 4,194,304 个复振幅与独立原生 FP64 参考比较，L2 误差均低于 2×10⁻⁷，采样计数相同。Linux 默认浏览器配置可能不提供 GPU，仍可走 CPU。Fold6 另测触控、横竖屏、冻结和前后台恢复。iOS 没有取得实机。下文保留首轮数据和当时的可用设备范围。
+
+## 首轮实测 · 2026-12-17
 
 [机器可读记录](results/web-0.3.2.json) 包含 50 个文件的 SHA-256、界面和故障测试、全向量误差、重放、性能与资源趋势。工作分支从 `c1c95bd` 起步，当时 `--target web` 返回 E9000。验收包来自 `e77c034`，总清单摘要 `3c41b66122b3048b88c14a53e2059b3472c3147ed7a8fd2f0af66838232a86c4`。从 `8b6b480` 干净检出重建，41 个静态文件、3 份离线页、4 个参考程序逐字节一致。构建记录中的编译器摘要随构建环境变化，整包清单相应变化。在 `4f08b93`（包括 `f82f4d3` 的视口和浮点修正）从空构建目录再次自举，48 个文件依然一致，无 GPU 最小回归通过。额外回归区分了不可达文件操作、实际调用、存活声明互斥和跨模块定义类型不符。
 
