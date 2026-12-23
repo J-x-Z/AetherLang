@@ -250,7 +250,54 @@ files are at most 16 MiB each and packages at most 64 MiB in total. JXZ requires
 without Content-Length), with only HTTP(S), no redirect following, bounded time/size and default HTTPS
 certificate verification; Aether streams SHA-256 over bounded file reads and `find` enumerates
 files. Selection, validation, locks, cache policy and graph handling are Aether.
-Initial resolution trusts the configured registry; lock hashes pin later reads.
+For compatibility, the default first resolution of source packages trusts the
+configured registry. Lock hashes pin later reads. Use the policy below for
+publisher authentication, including the first download.
+
+#### Signed dependencies and native objects
+
+Publishers sign the **exact bytes** of each package's `files.jxz` and serve the
+detached signature beside it as `files.jxz.sig`. For example, with a dedicated
+Ed25519 key and OpenSSL 3:
+
+```sh
+openssl pkeyutl -sign -rawin -inkey /secure/publisher.pem -in files.jxz -out files.jxz.sig
+```
+
+Consumers provision the public PEM and policy independently of the project and
+registry. Each rule has four tab-separated fields. For example:
+
+```sh
+printf 'JXZ-TRUST-1\ngeometry\thttps://example.org/aether\t%s\tsource\n' \
+    "$HOME/keys/geometry-public.pem" > "$HOME/keys/publishers.tsv"
+export JXZ_TRUST="$HOME/keys/publishers.tsv"
+export JXZ_REGISTRY=https://example.org/aether
+jxz fetch --trusted
+jxz build --trusted --release --frozen
+```
+
+Use absolute file paths. A configured `JXZ_TRUST` enables checks on every
+registry edge. Pass `--trusted` in CI to require the policy even on first use.
+Select OpenSSL via `JXZ_OPENSSL` when needed (required absolute path on
+Windows). ML-DSA-65 public keys use the same interface with OpenSSL 3.5+.
+Every selected package needs one rule for its exact name and origin. The
+signature covers the manifest digest entries, including `Jxz.toml` with the
+explicit package name and version. The local rule authorizes the origin. The
+registry index is a lookup aid. Prefer HTTPS and protect the local key store.
+
+`jxz fetch --trusted` verifies an existing v1 graph before upgrading its lock to
+v2. A v2 lock requires the policy. Cached signatures are checked again during
+builds, offline resolution and editor analysis. An explicit update cannot
+replace a signed version in place. Publish a new version instead. This scheme
+does not implement a registry freshness service, delegated revocation or a
+sandbox for package code.
+
+**Migration.** Downloaded packages declaring `link_objects`, including indirect
+dependencies, now require a valid publisher signature and a fourth field of
+`native:<sha256-of-files.jxz>` instead of `source`. Review the actual objects
+before approving that digest. A new manifest requires new approval. Local path
+packages retain their existing behavior. Cross builds still reject unqualified
+objects. Source-only rules do not restrict FFI calls in compiled source.
 
 Real loopback HTTP validation (including interruption and offline rebuild):
 

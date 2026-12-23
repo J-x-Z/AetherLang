@@ -4,7 +4,7 @@ use policy::ResolvePolicy;
 // owns copied canonical compiler arguments after this temporary graph is freed.
 use config::{Config,Dependency,config_load_at,config_free,config_path_valid,module_name_valid,config_error};
 
-use registry::{Registry,registry_new,registry_directory,registry_finish,registry_free};
+use registry::{Registry,registry_native_allowed,registry_new,registry_directory,registry_finish,registry_free};
 use registry_format::registry_relative;
 use vec::{Vec,vec_new,vec_push,vec_free};
 use posix::ENOENT;
@@ -78,7 +78,11 @@ fn visit(graph:*Graph,parent:*u8,dependency:Dependency,depth:u64)->bool {
         config_error("jxz: dependency key must equal identifier package.name"); config_free(&mut cfg as *Config); free(directory as *void); return false;
     }
     if online {
-        let mut safe:bool=strcmp(cfg.version,dependency.version)==0 && registry_relative(cfg.src_dir);
+        if cfg.link_object_count>0 && !registry_native_allowed(&mut graph.registry as *Registry,cfg.name) {
+            config_error("jxz: registry link_objects require a trusted publisher and native:<manifest-sha256> approval");
+            config_error(cfg.name);config_free(&mut cfg as *Config);free(directory as *void);return false;
+        }
+        let mut safe:bool=cfg.version!=0 as *u8 && strcmp(cfg.version,dependency.version)==0 && registry_relative(cfg.src_dir);
         let mut item:u64=0;
         while item<cfg.module_path_count { if !registry_relative(cfg.module_paths[item]) { safe=false; } item+=1; }
         item=0; while item<cfg.link_object_count { if !registry_relative(cfg.link_objects[item]) { safe=false; } item+=1; }

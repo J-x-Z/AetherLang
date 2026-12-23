@@ -3,18 +3,20 @@
 pub struct ResolvePolicy {
     pub locked:bool,
     pub offline:bool,
+    pub trusted:bool,
 }
 
 extern "C" { fn strcmp(a:*u8,b:*u8)->i32; }
 
 pub fn resolve_policy()->ResolvePolicy {
-    ResolvePolicy {locked:false,offline:false}
+    ResolvePolicy {locked:false,offline:false,trusted:false}
 }
 
 pub fn resolve_flag(policy:*ResolvePolicy,arg:*u8)->bool {
     if strcmp(arg,"--locked")==0 {policy.locked=true;}
     else if strcmp(arg,"--offline")==0 {policy.offline=true;}
     else if strcmp(arg,"--frozen")==0 {policy.locked=true;policy.offline=true;}
+    else if strcmp(arg,"--trusted")==0 {policy.trusted=true;}
     else {return false;}
     true
 }

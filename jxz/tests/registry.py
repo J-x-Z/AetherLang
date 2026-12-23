@@ -6,6 +6,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -71,6 +72,7 @@ class RegistryTests(unittest.TestCase):
         self.env = {**os.environ, 'AETHC': str(compiler), 'AETHER_BACKEND': args.backend,
                     'JXZ_REGISTRY': self.origin, 'JXZ_CACHE': str(self.cache),
                     'JXZ_OFFLINE': '0', 'TMPDIR': str(self.folder)}
+        self.env.pop('JXZ_TRUST', None)
         self.addCleanup(self.stop_server)
 
     def stop_server(self):
@@ -195,6 +197,142 @@ class RegistryTests(unittest.TestCase):
         self.invoke('fetch','--frozen')
         self.assertFalse(lock.exists())
 
+    def publisher_key(self, algorithm='ED25519'):
+        tool = os.environ.get('JXZ_TEST_OPENSSL') or shutil.which('openssl')
+        if not tool:
+            self.skipTest('OpenSSL 3 is needed for detached package signatures')
+        version = subprocess.check_output([tool, 'version'], text=True).split()
+        if version[0] != 'OpenSSL' or int(version[1].split('.')[0]) < 3:
+            self.skipTest('Select OpenSSL 3 with JXZ_TEST_OPENSSL')
+        if algorithm == 'ML-DSA-65' and tuple(map(int, version[1].split('.')[:2])) < (3, 5):
+            self.skipTest('ML-DSA needs OpenSSL 3.5 or newer')
+        self.env['JXZ_OPENSSL'] = str(Path(tool).resolve())
+        # Test keys never leave the host. Retain only the public key in test logs.
+        key = subprocess.check_output([tool, 'genpkey', '-algorithm', algorithm])
+        public = self.folder / (algorithm+' public.pem')
+        public.write_bytes(subprocess.check_output([tool, 'pkey', '-pubout'], input=key))
+        return key, public
+
+    def sign_package(self, name, private, version='1.0.0'):
+        route = f'/{name}/{version}/files.jxz'
+        manifest = self.folder / 'signing-input'
+        manifest.write_bytes(self.routes[route])
+        self.routes[route+'.sig'] = subprocess.check_output([
+            self.env['JXZ_OPENSSL'], 'pkeyutl', '-sign', '-rawin', '-inkey', '/dev/stdin',
+            '-in', str(manifest)], input=private, timeout=10)
+
+    def publisher_policy(self, rules):
+        policy = self.folder/'trusted publishers'
+        policy.write_text('JXZ-TRUST-1\n'+''.join(
+            f'{name}\t{origin}\t{key}\t{mode}\n' for name,origin,key,mode in rules))
+        self.env['JXZ_TRUST'] = str(policy)
+        return policy
+
+    def test_publisher_proof_is_required_on_cold_cached_and_editor_paths(self):
+        key,public = self.publisher_key()
+        digest = self.package('common')
+        self.project_manifest("common='1.0.0'")
+        self.invoke('fetch','--trusted',expected=1)
+        self.assertEqual(self.requests,[])
+        row = ('common',self.origin,public,'source')
+        self.publisher_policy([row,row])
+        self.invoke('fetch',expected=1)
+        self.publisher_policy([('common',self.origin+'/other',public,'source')])
+        self.invoke('fetch',expected=1)
+        self.assertEqual(self.requests,[])
+        self.publisher_policy([row])
+        self.invoke('fetch','--trusted',expected=1)
+        self.assertNotIn('/common/1.0.0/Jxz.toml', self.requests)
+        self.assertFalse((self.project/'Jxz.lock').exists())
+        self.assertFalse((self.cache/digest).exists())
+        self.sign_package('common',key)
+        self.invoke('fetch','--trusted')
+        original=self.lock()
+        self.assertTrue(original.startswith(b'JXZ-REGISTRY-LOCK-2\n'))
+        before=len(self.requests)
+        self.invoke('build','--frozen');self.execute(7)
+        self.invoke('check')
+        self.invoke('symbols')
+        policy = self.env.pop('JXZ_TRUST')
+        self.invoke('fetch',expected=1)
+        self.invoke('update',expected=1)
+        self.env['JXZ_TRUST']=policy
+        proof=self.cache/(digest+'.sig')
+        signed=proof.read_bytes()
+        proof.write_bytes(bytes([signed[0]^1])+signed[1:])
+        self.invoke('build','--frozen',expected=1)
+        self.invoke('check',expected=1)
+        self.assertEqual(self.lock(),original)
+        self.assertEqual(len(self.requests),before)
+        self.invoke('fetch','--locked')
+        self.assertEqual(proof.read_bytes(),signed)
+        self.assertEqual(self.requests[before:],['/common/1.0.0/files.jxz.sig'])
+        self.publisher_key()  # same public path, a new identity
+        self.invoke('build','--frozen',expected=1)
+        self.invoke('fetch',expected=1)
+        self.assertEqual(self.lock(),original)
+        self.assertEqual(proof.read_bytes(),signed)
+        self.assertFalse(list(self.cache.glob('.jxz-proof-*')))
+
+    def test_unsigned_cache_upgrade_and_immutable_signed_version(self):
+        key,public=self.publisher_key()
+        self.package('common')
+        self.project_manifest("common='1.0.0'")
+        self.invoke('fetch')
+        legacy=self.lock()
+        self.publisher_policy([('common',self.origin,public,'source')])
+        self.invoke('fetch','--locked',expected=1)
+        self.invoke('fetch',expected=1)
+        self.assertEqual(self.lock(),legacy)
+        self.sign_package('common',key)
+        self.invoke('fetch')
+        locked=self.lock()
+        self.assertEqual(legacy.replace(b'LOCK-1',b'LOCK-2'),locked)
+        self.package('common',body='pub fn value()->i32{8}')
+        self.sign_package('common',key)
+        self.invoke('update','--trusted',expected=1)
+        self.assertEqual(self.lock(),locked)
+        self.package('common','1.0.1',body='pub fn value()->i32{8}')
+        self.project_manifest("common='1.0.1'")
+        self.sign_package('common',key,'1.0.1')
+        self.invoke('update','--trusted')
+        self.invoke('build','--frozen');self.execute(8)
+
+    def test_transitive_registry_objects_need_digest_approval(self):
+        key,public=self.publisher_key()
+        obj=self.folder/'number.o'
+        subprocess.run([os.environ.get('CC','clang'),'-x','c','-','-c','-o',obj],
+                       input=b'int native_number(void){return 42;}',check=True,env=self.env,timeout=30)
+        digest=self.package('native_lib',body='extern "C"{fn native_number()->i32;}pub fn value()->i32{native_number()}',
+                            build="link_objects=['native/number.o']", files={'native/number.o':obj.read_bytes()})
+        self.package('common',body='use native_lib;pub fn value()->i32{native_lib::value()}',dependencies="native_lib='1.0.0'")
+        self.project_manifest("common='1.0.0'")
+        self.sign_package('common',key);self.sign_package('native_lib',key)
+        self.assertIn('link_objects',self.invoke('build',expected=1).stderr)
+        root=('common',self.origin,public,'source')
+        self.publisher_policy([root])
+        self.invoke('build',expected=1)
+        for mode in ('source','native:'+'0'*64):
+            self.publisher_policy([root,('native_lib',self.origin,public,mode)])
+            self.assertIn('link_objects',self.invoke('build',expected=1).stderr)
+        self.assertFalse((self.project/'target/registry_app').exists())
+        self.assertFalse((self.project/'Jxz.lock').exists())
+        self.publisher_policy([root,('native_lib',self.origin,public,'native:'+digest)])
+        self.invoke('fetch','--trusted')
+        self.invoke('build','--frozen')
+        self.execute(42)
+        self.publisher_policy([root,('native_lib',self.origin,public,'source')])
+        self.invoke('run','--frozen',expected=1)
+
+    def test_mldsa_publisher_uses_the_same_detached_format(self):
+        key,public=self.publisher_key('ML-DSA-65')
+        self.package('common')
+        self.project_manifest("common='1.0.0'")
+        self.sign_package('common',key)
+        self.publisher_policy([('common',self.origin,public,'source')])
+        self.invoke('fetch','--trusted')
+        self.invoke('check','--frozen')
+
     def test_cache_corruption_extra_files_and_symlinks(self):
         digest=self.package('common');self.project_manifest("common='1.0.0'");self.invoke('build')
         locked=self.lock(); artifact=hashlib.sha256((self.project/'target/registry_app').read_bytes()).digest()
@@ -293,6 +431,12 @@ class RegistryTests(unittest.TestCase):
         self.project_manifest("common='1.0.0'")
         self.package('common',files={'Jxz.toml':b"[package]\nname='different'\nversion='1.0.0'\n"})
         self.invoke('fetch',expected=1);self.assertFalse((self.project/'Jxz.lock').exists())
+
+    def test_registry_identity_must_explicitly_declare_the_requested_version(self):
+        self.package('common','0.1.0',files={'Jxz.toml':b"[package]\nname='common'\n"})
+        self.project_manifest("common='0.1.0'")
+        self.assertIn("identity or paths",self.invoke("fetch",expected=1).stderr)
+        self.assertFalse((self.project/'Jxz.lock').exists())
 
     def test_registry_packages_cannot_escape_into_local_dependencies(self):
         self.project_manifest("common='1.0.0'")

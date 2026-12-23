@@ -34,6 +34,7 @@ fn print_help() {
     puts("Hosted cross builds require the Rust seed and zig cc. ZIG selects the Zig executable.");
     puts("Resolution: --locked requires an unchanged lock, --offline forbids downloads, --frozen combines both.");
     puts("Use with fetch, build, run (before --), test, check, symbols or lsp.");
+    puts("Publisher checks: --trusted requires an external JXZ_TRUST policy and signed manifests.");
     puts(host_description());
 }
 
@@ -116,7 +117,7 @@ fn jxz_main(argc: i32, argv: **u8) -> i32 {
         return run_tests(policy);
     }
     if strcmp(command,"fetch")==0 || strcmp(command,"update")==0 {
-        if argc!=next || (next!=2 && strcmp(command,"update")==0) { print_help(); return 2; }
+        if argc!=next || ((policy.locked || policy.offline) && strcmp(command,"update")==0) { print_help(); return 2; }
         let mut cfg:Config=config_load();
         let ok:bool=cfg.valid && dependencies_fetch(&mut cfg as *Config,strcmp(command,"update")==0,policy);
         config_free(&mut cfg as *Config); return if ok { 0 } else { 1 };

@@ -199,7 +199,7 @@ pub fn config_load() -> Config { return config_load_at("Jxz.toml"); }
 pub fn config_load_at(manifest:*u8) -> Config {
     let mut cfg: Config = Config {
         name: 0 as *u8,
-        version: "0.1.0\0" as *u8,
+        version: 0 as *u8, // Local packages can omit it. Registry identities cannot.
         src_dir: "src\0" as *u8,
         target_dir: "target\0" as *u8,
         main_file: 0 as *u8,
