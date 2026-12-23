@@ -242,7 +242,15 @@ fn boot_native_output(ctx:*BootContext,cmd:*BootCommand)->bool {
  memcpy(directory as *void,output as *void,parent as usize);
  memcpy((directory+parent) as *void,pattern as *void,count as usize);
  if mkdtemp(directory)==0 as *u8 {perror("aether-core: create output directory");return false;}
- let stage:*u8=boot_project_join(ctx,directory,name,"");
+ // LLVM-MinGW silently appends .exe to extensionless link outputs.
+ // Stage with an explicit suffix, then publish to the exact requested name.
+ let mut stage_suffix:*u8="";
+ if platform_windows() && !cmd.object {
+  let mut i:u64=1;
+  while name[i]!=0 && name[i]!=46 {i+=1;}
+  if name[i]==0 {stage_suffix=".exe";}
+ }
+ let stage:*u8=boot_project_join(ctx,directory,name,stage_suffix);
  // Keep input and output distinct even on a case-insensitive filesystem.
  let unit:*u8=if name[0]==95 {"unit"} else {"_unit"};
  let suffix:*u8=if cmd.llvm {".ll"} else {".c"};

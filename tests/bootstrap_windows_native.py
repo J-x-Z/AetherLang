@@ -27,6 +27,14 @@ for backend in ('c','llvm'):
   large=w/f'large-{backend}-O{opt}.exe'
   run(f'large aggregate {backend} O{opt} build',[tool,'build',snapshot,'--cc',cc,'--backend',backend,f'-O{opt}','-o',large])
   run(f'large aggregate {backend} O{opt} run',[large],output=b'')
+ # The MinGW driver adds an implicit .exe to the extensionless link output
+ # that JXZ uses. Publish only the requested name and protect its sibling.
+ bare=w/('program-'+backend)
+ sibling=bare.with_suffix('.exe')
+ sibling.write_bytes(b'PRESERVE')
+ run('extensionless staged link '+backend,[tool,program,'--cc',cc,'--backend',backend,'--strip','-o',bare])
+ assert bare.read_bytes()[:2]==b'MZ' and sibling.read_bytes()==b'PRESERVE'
+ assert not list(w.glob('.aethc.tmp.*'))
 # Failed parsing and child startup preserve an existing requested output.
 old=w/'preserved Ω.exe';old.write_bytes(b'PRESERVE');bad=w/'bad.aeth';bad.write_text('fn main()->i32{return unknown;}')
 run('parse failure preserves output',[tool,bad,'--cc',cc,'-o',old],1);assert old.read_bytes()==b'PRESERVE'
