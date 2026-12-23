@@ -53,19 +53,26 @@ writers. No online freshness or revocation service is implied.
 The desktop SDK includes the reader, example and a test with disposable
 identities. Ordinary programs acquire no OpenSSL dependency. To use this
 feature, install an OpenSSL build with ML-KEM CMS support. Tested combinations
-include the OpenSSL 3.6 series on macOS and 4.1 on Windows. Point the linker
+include OpenSSL 3.6 and 4.1 on macOS and 4.1 on Windows. Point the linker
 at the matching libcrypto. On Windows keep the matching DLL beside the
 application or in a trusted DLL search path.
 
-From an unpacked macOS SDK with Homebrew OpenSSL 3, exercise both backends.
-In a source checkout set `SDK` to the installed SDK directory.
+**macOS.** The Homebrew `openssl@3` alias can resolve to 3.5.10. That build
+can generate ML-KEM keys but fails to seal a CMS envelope with “operation
+not supported for this keytype”. Use `openssl@4` or `openssl@3.6`. The
+`recip_kdf` option below checks for CMS recipient support. The test then
+encrypts, authenticates and loads a real circuit on both backends.
+
+Run from an unpacked macOS SDK with Homebrew OpenSSL 4 installed. In a
+source checkout set `SDK` to the installed SDK directory.
 
 ```sh
 SDK="$PWD"
-O="$(brew --prefix openssl@3)"
+O="$(brew --prefix openssl@4)"
 export JXZ_OPENSSL="$O/bin/openssl"
+"$JXZ_OPENSSL" list -options cms | grep '^recip_kdf '
 python3 -B tests/security_assets.py --jxz "$SDK/jxz" --compiler "$SDK/aethc" \
-  --openssl "$JXZ_OPENSSL" --libcrypto "$O/lib/libcrypto.3.dylib" \
+  --openssl "$JXZ_OPENSSL" --libcrypto "$O/lib/libcrypto.dylib" \
   --work-dir "$(mktemp -d)"
 ```
 

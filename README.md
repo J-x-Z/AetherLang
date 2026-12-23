@@ -130,7 +130,8 @@ objects now require an approved manifest digest. For release builds,
 The [asset guide](docs/SECURITY.md) and [two-spin example](examples/security/protected_aqi.aeth)
 show how to encrypt a data file for an ML-KEM-768 recipient and verify its
 content before use. This optional feature needs OpenSSL with ML-KEM CMS
-support. The built-in pin works without FileVeil.
+support. On macOS use Homebrew `openssl@4` or `openssl@3.6` and the matching
+libcrypto. The built-in pin works without FileVeil.
 
 The [0.3.3 verification record](docs/results/security-release-0.3.3.json) includes
 asset rejection cases, repeat-build comparisons and per-platform results.

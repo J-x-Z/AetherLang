@@ -36,8 +36,19 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           kit="$RUNNER_TEMP/asset-kit"
-          openssl_prefix="$(brew --prefix)/opt/openssl@3"
-          if [ ! -x "$openssl_prefix/bin/openssl" ]; then openssl_prefix="$(brew --prefix openssl)"; fi
+          # The openssl@3 alias can provide ML-KEM keys without CMS KEM recipients.
+          opt="$(brew --prefix)/opt"
+          openssl_prefix=
+          for name in openssl@4 openssl@3.6 openssl openssl@3; do
+            candidate="$opt/$name"
+            if [ -x "$candidate/bin/openssl" ] && [ -f "$candidate/lib/libcrypto.dylib" ] &&
+               "$candidate/bin/openssl" list -options cms | grep '^recip_kdf ' >/dev/null; then
+              openssl_prefix="$candidate"
+              break
+            fi
+          done
+          : "${openssl_prefix:?OpenSSL with KEM recipient support in CMS is required}"
+          "$openssl_prefix/bin/openssl" version
           export AETHC="$PWD/target/bootstrap-core/aethc-native"
           export AETHER_BACKEND=llvm CC=clang
           sh scripts/build_qisa.sh "$kit"

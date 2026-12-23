@@ -108,7 +108,7 @@ jxz qisa schedule run cpu folded.aqi fp32 state.f32 --checksum sha256
 
 [JXZ](jxz/README.md) 可以验证注册表依赖的发布者签名，再用 `--frozen` 按锁文件离线构建。**升级提示**　从注册表下载的依赖如果链接原生对象，需要额外批准清单摘要。本地路径依赖沿用原有规则。构建发布版可用 `jxz build --release --strip` 移除私有符号。
 
-[使用指南](docs/SECURITY.md)和[双自旋示例](examples/security/protected_aqi.aeth)演示如何给 ML-KEM-768 接收者加密资源，并在应用读到明文前核验内容。此功能需安装支持 ML-KEM CMS 的 OpenSSL。内置的内容校验可独立使用，也可接入 FileVeil 可信凭证。
+[使用指南](docs/SECURITY.md)和[双自旋示例](examples/security/protected_aqi.aeth)演示如何给 ML-KEM-768 接收者加密资源，并在应用读到明文前核验内容。此功能需安装支持 ML-KEM CMS 的 OpenSSL。macOS 可选 Homebrew 的 `openssl@4` 或 `openssl@3.6`，并链接同一套安装中的 libcrypto。内置的内容校验可独立使用，也可接入 FileVeil 可信凭证。
 
 [0.3.3 验收记录](docs/results/security-release-0.3.3.json)列出了加密资源拒绝用例、重复构建比对和各平台实测结果。
 

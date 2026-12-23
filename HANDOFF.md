@@ -10,16 +10,16 @@
 
 - JXZ 支持锁文件、离线构建、注册表验签和原生对象授权。注册表依赖含 `link_objects` 时，需要配置发布者公钥并批准清单摘要。加密资源先认证并核对独立内容摘要，再交给应用。链接选项 `--strip` 仅精简符号。
 - Mac mini、MacBook Air 和 Windows x64 日用命令已更新，均保留 0.3.2。macOS 上两套编译器的 8 组同路径重构建均逐字节一致。纯 C 种子引导后同名重建的 9 个工具与发布包一致。Windows 扩展名省略时不会覆盖相邻的 EXE。Android arm64 完成交叉构建与 177 个文件校验，未做本版手机实测。
-- 外置验收目录为 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/security-033-20261223/release`。下面的命令从仓库根目录运行，复测验签和资源读取需要支持 ML-DSA 与 ML-KEM CMS 的 OpenSSL。
+- 外置验收目录为 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/security-033-20261223/release`。下面的命令从仓库根目录运行，复测使用 Homebrew OpenSSL 4。OpenSSL 3.6 也支持资源封装，3.5.10 只能通过这里的注册表验签测试。
 
 ```sh
 OUT=$(mktemp -d /Volumes/WINDOWS/work/aetherlang-upgrade-work/registry-check.XXXXXX)
 SDK=/Volumes/WINDOWS/work/aetherlang-toolchain/bin
-O="$(brew --prefix openssl@3)"
+O="$(brew --prefix openssl@4)"
 export JXZ_TEST_OPENSSL="$O/bin/openssl"
 python3 -B jxz/tests/registry.py --jxz "$SDK/jxz-native" --aethc "$SDK/aethc-native" --work-dir "$OUT/registry"
 python3 -B "$SDK/tests/security_assets.py" --jxz "$SDK/jxz-native" --compiler "$SDK/aethc-native" \
-  --openssl "$O/bin/openssl" --libcrypto "$O/lib/libcrypto.3.dylib" --work-dir "$OUT/assets"
+  --openssl "$O/bin/openssl" --libcrypto "$O/lib/libcrypto.dylib" --work-dir "$OUT/assets"
 ```
 
 发行后的测试提交 `0115674` 增加了应用持有密钥的重复使用和 1 字节、16 MiB 两端的回归，在 macOS CI 使用现有自举工具链。下一次发版时从 `master` 构建，并核对这 4 个边界用例也已随 SDK 分发。
