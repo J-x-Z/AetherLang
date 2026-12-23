@@ -146,7 +146,7 @@ def check(args, w):
             "-o", "receipt.aeth")
         modules.append("receipt.aeth")
     for f in w.iterdir():
-        if f.is_file() and f.name not in modules:
+        if f.is_file() and f.name not in modules and f.name != "public.crt":
             f.unlink()
     (w / "Jxz.toml").write_text("[package]\nname='consumer'\n[build]\nlink_objects=['"
                                 + args.libcrypto.as_posix() + "']\n", encoding="utf-8")
@@ -181,6 +181,22 @@ def check(args, w):
             (w / "input.cms").write_bytes(data)
             run(program, "input.cms", data=recipient, code=code)
         report["cases"].append(dict(pin="callback-order-and-key-wipe", backend=backend, executions=len(cases)))
+    # Both endpoints of the format are valid. Each invocation must deliver
+    # exactly two verified callbacks with a single application-owned key.
+    for size in (1, 16*1024*1024):
+        contents = b"U" * size
+        (w / "input.bin").write_bytes(contents)
+        pin = w / "src/asset_pin.aeth"
+        pin.unlink()
+        (w / "input.cms").unlink()
+        jxz("asset", "pin", "input.bin", "-o", "src/asset_pin.aeth")
+        assert hashlib.sha256(contents).hexdigest().encode() in pin.read_bytes()
+        jxz("asset", "seal", "input.bin", "--recipient", "public.crt", "-o", "input.cms")
+        for backend in ("llvm", "c"):
+            env["AETHER_BACKEND"] = backend
+            jxz("build", "--release", "--strip", "--offline")
+            run(program, "input.cms", "--borrowed", data=key)
+            report["cases"].append(dict(pin="borrowed-key", backend=backend, executions=1, size=size))
     report["checks"] = {label: code for label, _, _, code in cases}
     return report
 

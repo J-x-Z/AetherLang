@@ -1,5 +1,6 @@
 // Independently observe callback order and the caller-owned DER key buffer.
-use secure_asset::with_verified_asset_der;
+use secure_asset::{with_verified_asset,with_verified_asset_der};
+use c_abi::CLong;
 use asset_profile::{asset_content_length,ASSET_MAX_ENVELOPE};
 use stdio_binary::fdopen_binary_read;
 use binary_io::read_path_bytes;
@@ -9,9 +10,13 @@ use result::Result;
 extern "C" {
     fn fread(data:*void,size:u64,n:u64,file:*void)->u64;
     fn fclose(file:*void)->i32;
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn d2i_AutoPrivateKey(out:*void,cursor:**u8,n:CLong)->*void;
+    fn EVP_PKEY_free(key:*void);
+    fn OPENSSL_cleanse(ptr:*void,n:u64);
 }
 
-fn probe(data:*u8,n:u64)->i32 {
+fn probe(data:*u8,n:u64,borrowed:bool)->i32 {
     let mut key:[u8;8193]=[0;8193];
     let file:*void=fdopen_binary_read(0);
     if file==0 as *void {return 2;}
@@ -28,6 +33,21 @@ fn probe(data:*u8,n:u64)->i32 {
         *trace=*trace*10+2;
         if asset_matches(bytes,length) {91} else {92}
     };
+    // Keep ownership in the caller and use the same EVP_PKEY twice. Limit
+    // checks below traverse every truncated prefix of the small fixture only.
+    if borrowed {
+        let mut cursor:*u8=p;
+        let handle:*void=d2i_AutoPrivateKey(0 as *void,&mut cursor as **u8,count as CLong);
+        OPENSSL_cleanse(p as *void,count);
+        if handle==0 as *void {return 11;}
+        let first:Result<i32,i32>=with_verified_asset(data,n,handle,&mut verify,&mut callback);
+        let second:Result<i32,i32>=with_verified_asset(data,n,handle,&mut verify,&mut callback);
+        EVP_PKEY_free(handle);
+        if state!=1212 || cursor!=p+count {return 12;}
+        match first {Result::Ok(x)=>{if x!=91 {return 13;}},Result::Err(_)=>{return 14;}};
+        match second {Result::Ok(x)=>{if x!=91 {return 15;}},Result::Err(_)=>{return 16;}};
+        return 0;
+    }
     let result:Result<i32,i32>=with_verified_asset_der(data,n,p,count,&mut verify,&mut callback);
     let mut i:u64=0;
     while i<count {if p[i]!=0 {return 4;}i+=1;}
@@ -47,11 +67,11 @@ fn probe(data:*u8,n:u64)->i32 {
     }
 }
 fn main(argc:i32,argv:**u8)->i32 {
-    if argc!=2 {return 1;}
+    if argc!=2 && !(argc==3 && strcmp(argv[2],"--borrowed")==0) {return 1;}
     let mut bytes:Vec<u8>=match read_path_bytes(argv[1],ASSET_MAX_ENVELOPE) {
         Result::Ok(v)=>v,Result::Err(_)=>{return 10;},
     };
-    let status:i32=probe(bytes.data,bytes.len);
+    let status:i32=probe(bytes.data,bytes.len,argc==3);
     vec_free(&mut bytes as *Vec<u8>);
     status
 }

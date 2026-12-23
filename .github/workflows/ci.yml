@@ -32,6 +32,20 @@ jobs:
           done
           echo "$tools" >> "$GITHUB_PATH"
       - run: sh scripts/test.sh c
+      - name: Check encrypted assets with the self-hosted compiler
+        if: runner.os == 'macOS'
+        run: |
+          kit="$RUNNER_TEMP/asset-kit"
+          openssl_prefix="$(brew --prefix)/opt/openssl@3"
+          if [ ! -x "$openssl_prefix/bin/openssl" ]; then openssl_prefix="$(brew --prefix openssl)"; fi
+          export AETHC="$PWD/target/bootstrap-core/aethc-native"
+          export AETHER_BACKEND=llvm CC=clang
+          sh scripts/build_qisa.sh "$kit"
+          sh jxz/build.sh "$kit/jxz"
+          ln -s "$PWD/stdlib" "$kit/stdlib"
+          python3 -B tests/security_assets.py --jxz "$kit/jxz" --compiler "$AETHC" \
+            --openssl "$openssl_prefix/bin/openssl" --libcrypto "$openssl_prefix/lib/libcrypto.dylib" \
+            --work-dir "$RUNNER_TEMP/asset-test"
       - uses: actions/setup-node@v4
         if: runner.os == 'Linux'
         with:
