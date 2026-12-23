@@ -1,0 +1,92 @@
+// Load a pinned, encrypted two-spin QISA image. The DER test recipient
+// arrives on a binary pipe. See docs/SECURITY.md for provider-backed keys.
+use stdio_binary::fdopen_binary_read;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+use result::Result;
+use quantum::{Circuit,Complex64,QuantumState,quantum_free,quantum_simulate,quantum_probability,quantum_state_free};
+use qisa::{QImage,qisa_load,qisa_free,qisa_unitary_prefix};
+use asset_profile::ASSET_MAX_ENVELOPE;
+use secure_asset::{with_verified_asset_der,ASSET_KEY};
+use asset_pin::asset_matches;
+
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn OPENSSL_cleanse(ptr:*void,n:u64);
+    fn fread(p:*void,size:u64,count:u64,file:*void)->u64;
+    fn ferror(file:*void)->i32;
+    fn fclose(file:*void)->i32;
+}
+
+fn inspect_state(s:*QuantumState)->i32 {
+    let mut probs:[f64;4]=[0.0;4];
+    for i in 0..4 {
+        let p:f64=match quantum_probability(s,i as u64){
+            Result::Ok(v)=>v,Result::Err(_)=>{return 40;},
+        };
+        probs[i]=p;
+    }
+    // X tensor X and Y tensor X distinguish circuits with the same Z histogram.
+    let a:Complex64=s.amplitudes[0];
+    let b:Complex64=s.amplitudes[1];
+    let c:Complex64=s.amplitudes[2];
+    let d:Complex64=s.amplitudes[3];
+    let xx:f64=2.0*(a.re*d.re+a.im*d.im+b.re*c.re+b.im*c.im);
+    let yx:f64=2.0*(a.re*d.im-a.im*d.re+b.re*c.im-b.im*c.re);
+    printf("{\"p\":[%.17g,%.17g,%.17g,%.17g],\"xx\":%.17g,\"yx\":%.17g}\n",probs[0],probs[1],probs[2],probs[3],xx,yx);
+    0
+}
+
+fn observe(image:*QImage)->i32 {
+    if image.header.qubits!=2 {return 31;}
+    let mut bad:u32=0;
+    let c:*Circuit=match qisa_unitary_prefix(image,&mut bad as *u32) {
+        Result::Ok(v)=>v,Result::Err(_)=>{return 32;},
+    };
+    let simulated:Result<*QuantumState,i32>=quantum_simulate(c,2);
+    quantum_free(c);
+    let state:*QuantumState=match simulated {
+        Result::Ok(v)=>v,Result::Err(_)=>{return 33;},
+    };
+    let status:i32=inspect_state(state);
+    quantum_state_free(state);
+    status
+}
+
+fn authenticated_bytes(bytes:*u8,length:u64)->i32 {
+    let mut bad:u32=0;
+    let image:*QImage=match qisa_load(bytes,length,&mut bad as *u32){
+        Result::Ok(v)=>v,Result::Err(_)=>{return 30;},
+    };
+    let status:i32=observe(image);
+    OPENSSL_cleanse(image.header as *void,length);
+    qisa_free(image);
+    status
+}
+
+fn run(der:*u8,n:u64)->i32 {
+    let file:*void=fdopen_binary_read(0);
+    if file==0 as *void {return ASSET_KEY;}
+    let mut key:[u8;8193]=[0;8193];
+    let ptr:*u8=&mut key[0] as *u8;
+    let used:u64=fread(ptr as *void,1,8193,file);
+    let failed:bool=ferror(file)!=0;
+    if fclose(file)!=0 || failed {
+        OPENSSL_cleanse(ptr as *void,8193);
+        return ASSET_KEY;
+    }
+    let mut pin:_=|p:*u8,size:u64|asset_matches(p,size);
+    let mut consume:_=|p:*u8,size:u64|authenticated_bytes(p,size);
+    let outcome:Result<i32,i32>=with_verified_asset_der(der,n,ptr,used,&mut pin,&mut consume);
+    match outcome {Result::Ok(value)=>value,Result::Err(code)=>code,}
+}
+
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=2 {return 1;}
+    let mut envelope:Vec<u8>=match read_path_bytes(argv[1],ASSET_MAX_ENVELOPE) {
+        Result::Ok(v)=>v,Result::Err(_)=>{return 10;},
+    };
+    let status:i32=run(envelope.data,envelope.len);
+    vec_free(&mut envelope as *Vec<u8>);
+    status
+}

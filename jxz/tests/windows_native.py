@@ -192,11 +192,38 @@ r=run('preserve malformed CRLF lock',[jxz,'fetch'],offline,1,{'JXZ_CACHE':str(ca
 assert b'unrecognized Jxz.lock' in r.stderr and lock.read_bytes()==crlf_pin
 lock.write_bytes(pin)
 fresh_cache=w/'empty-cache';fresh_cache.mkdir()
-r=run('initialize empty offline cache',[jxz,'fetch'],offline,1,{'JXZ_CACHE':str(fresh_cache)})
+r=run('offline preserves unowned empty cache',[jxz,'fetch'],offline,1,{'JXZ_CACHE':str(fresh_cache)})
+assert b'unrecognized registry cache directory' in r.stderr and not os.listdir(fresh_cache)
+# Exercise the online marker path, but reject the conflicting origin before a request.
+run('initialize empty cache',[jxz,'fetch','--locked'],offline,1,
+    {'JXZ_CACHE':str(fresh_cache),'JXZ_OFFLINE':'0','JXZ_REGISTRY':'https://other.invalid'})
+r=run('frozen needs every cached object',[jxz,'fetch','--frozen'],offline,1,{'JXZ_CACHE':str(fresh_cache)})
 assert b'offline registry cache is missing or corrupt' in r.stderr
 assert os.listdir(fresh_cache)==['.jxz-cache'] and lock_name not in os.listdir(offline)
 assert (fresh_cache/'.jxz-cache').read_bytes()==b'JXZ-WIN-MARKER-1\nJXZ-CACHE-1'
 assert lock.read_bytes()==pin
+if os.environ.get('JXZ_TEST_OPENSSL'):
+ tool=Path(os.environ['JXZ_TEST_OPENSSL']).resolve(strict=True)
+ for algorithm in ('ED25519','ML-DSA-65'):
+  secret=w/'one-use.pem';public=w/'publisher key.pem';policy=w/'trusted publishers';proof=cache/(digest+'.sig')
+  def openssl(*args):
+   return subprocess.check_output([str(tool),*map(str,args)],timeout=20)
+  try:
+   secret.write_bytes(openssl('genpkey','-algorithm',algorithm))
+   public.write_bytes(openssl('pkey','-in',secret,'-pubout'))
+   proof.write_bytes(openssl('pkeyutl','-sign','-rawin','-inkey',secret,'-in',package/'.jxz-files'))
+  finally:secret.unlink(missing_ok=True)
+  policy.write_bytes(('JXZ-TRUST-1\ncached\thttps://invalid.example\t'+str(public)+'\tsource\n').encode())
+  trusted={'JXZ_CACHE':str(cache),'JXZ_TRUST':str(policy),'JXZ_OPENSSL':str(tool)}
+  run('upgrade to signed cache '+algorithm,[jxz,'fetch','--trusted'],offline,extra=trusted)
+  signed=pin.replace(b'LOCK-1',b'LOCK-2')
+  assert lock.read_bytes()==signed
+  run('frozen signature '+algorithm,[jxz,'run','--frozen'],offline,extra=trusted)
+  proof.write_bytes(b'corrupt')
+  run('reject corrupt signature '+algorithm,[jxz,'build','--frozen'],offline,1,trusted)
+  run('reject missing policy '+algorithm,[jxz,'fetch','--frozen'],offline,1,{'JXZ_CACHE':str(cache)})
+  assert lock.read_bytes()==signed
+  proof.unlink();lock.write_bytes(pin)
 run('verified offline cache',[jxz,'run'],offline,extra={'JXZ_CACHE':str(cache)});(package/'src/lib.aeth').write_bytes(b'corrupt');run('corrupt offline cache rejected',[jxz,'build'],offline,1,{'JXZ_CACHE':str(cache)});assert (package/'src/lib.aeth').read_bytes()==b'corrupt'
 # Project LSP over standard pipes, including a typed cross-package definition
 # and an unsaved edit. Protocol stdout is parsed byte-for-byte.

@@ -1,30 +1,17 @@
-extern "C"{fn fread(p:*void,size:u64,n:u64,file:*void)->u64;fn fclose(file:*void)->i32;fn ferror(file:*void)->i32;}
+use secure_io::{ContentDigest,content_digest};
 use host::*;
 // Bounded system-tool adapters. Policy, metadata and ownership stay in Aether.
 use vec::{Vec,vec_new,vec_free,vec_push};
 use result::Result;
 
-use sha256::{Sha256,sha256_new,sha256_update,sha256_digest};
 extern "C" { fn free(ptr:*void); fn strlen(text:*u8)->u64; fn malloc(n:u64)->*void; fn strcmp(a:*u8,b:*u8)->i32; }
 pub fn registry_capture(argv:**u8,limit:u64,lock:*void)->Result<Vec<u8>,i32>{return host_capture(argv,limit,lock);}
 pub fn registry_symlink(path:*u8)->bool{return host_symbolic(path);}
 pub fn registry_sha(path:*u8,expected:*u8,limit:u64)->bool {
-    let file:*void=fopen(path,"rb");if file==0 as *void{return false;}
-    let mut hash:Sha256=sha256_new();let mut block:[u8;4096]=[0;4096];
-    let mut total:u64=0;let mut ok:bool=true;
-    loop {
-        let count:u64=match host_read_chunk(file,&mut block[0] as *u8,4096){Result::Ok(n)=>n,Result::Err(_)=>{ok=false;break;}};
-        if count==0 {break;}
-        if count>limit-total || !sha256_update(&mut hash as *Sha256,&block[0] as *u8,count) {ok=false;break;}
-        total+=count;
-    }
-    if fclose(file)!=0{ok=false;}
-    if !ok || strlen(expected)!=64 {return false;}
-    let actual:[u8;32]=sha256_digest(hash);let hex:*u8="0123456789abcdef";
-    for i in 0..32 {
-        if hex[actual[i]>>4]!=expected[2*i] || hex[actual[i]&15]!=expected[2*i+1] {return false;}
-    }
-    true
+    let digest:ContentDigest=match content_digest(path,limit){
+        Result::Ok(value)=>value,Result::Err(_)=>{return false;},
+    };
+    strcmp(&digest.hex[0] as *u8,expected)==0
 }
 pub fn registry_download(url:*u8,path:*u8,limit:*u8,lock:*void)->bool {
     // No config file, redirects, credentials, shell expansion, or non-HTTP

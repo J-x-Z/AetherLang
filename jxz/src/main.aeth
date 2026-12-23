@@ -6,6 +6,7 @@ use init::{init_project};
 use test::{run_tests};
 use config::{Config,config_load,config_free};
 use dependencies::dependencies_fetch;
+use asset::asset_command;
 use policy::{ResolvePolicy,resolve_policy,resolve_flag};
 
 extern "C" {
@@ -28,6 +29,7 @@ fn print_help() {
     puts("JXZ - AetherLang project driver\0" as *u8);
     puts("Usage: jxz <init [name]|build [--release] [--strip] [--target TRIPLE]|run [-- args...]|test|clean [--target TRIPLE]|lsp|check [--target TRIPLE] [file]|symbols [--target TRIPLE] [file]|fetch|update>\0" as *u8);
     puts("jxz qisa build|dump|fold-bound|run|sample|observe|schedule ...  |  jxz device file.aeth --target cpu|metal|vulkan|cuda -o artifact");
+    puts("jxz asset seal|pin ...  |  jxz asset --help");
     puts("jxz equiv int|field|rational|poly|tensor|histogram|unitary|process|channel ...");
     puts("AETHC selects the compiler; AETHER_BACKEND overrides its backend (llvm or c).\0" as *u8);
     puts("Targets: native, x86_64-w64-windows-gnu, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu.");
@@ -80,6 +82,7 @@ fn jxz_main(argc: i32, argv: **u8) -> i32 {
     if strcmp(command, "version\0" as *u8) == 0 || strcmp(command, "--version\0" as *u8) == 0 {
         puts("jxz 0.3.3-dev\0" as *u8); return 0;
     }
+    if strcmp(command,"asset")==0 {return asset_command(argc,argv);}
     // Preserve argument boundaries and the exact subcommand status.
     if strcmp(command,"qisa")==0 || strcmp(command,"device")==0 || strcmp(command,"equiv")==0 {
         if strcmp(command,"qisa")==0 && argc>=3 &&

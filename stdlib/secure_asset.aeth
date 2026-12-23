@@ -1,0 +1,80 @@
+// Opt-in libcrypto dependency. Untrusted bytes must satisfy the envelope
+// profile, recipient authentication and an independent publisher/content pin.
+// Callbacks borrow the same buffer synchronously and must not retain pointers.
+use asset_profile::asset_content_length;
+use c_abi::CLong;
+use result::Result;
+
+pub const ASSET_INVALID:i32=20;
+pub const ASSET_KEY:i32=21;
+pub const ASSET_MEMORY:i32=22;
+pub const ASSET_AUTH:i32=23;
+pub const ASSET_PIN:i32=25;
+
+extern "C" {
+    fn OPENSSL_cleanse(ptr:*void,n:u64);
+    fn d2i_AutoPrivateKey(out:*void,cursor:**u8,n:CLong)->*void;
+    fn EVP_PKEY_free(key:*void);
+    fn EVP_PKEY_is_a(key:*void,kind:*u8)->i32;
+    fn d2i_CMS_ContentInfo(out:*void,cursor:**u8,n:CLong)->*void;
+    fn CMS_ContentInfo_free(info:*void);
+    fn BIO_s_secmem()->*void;
+    fn BIO_new(method:*void)->*void;
+    fn BIO_free(bio:*void)->i32;
+    fn BIO_ctrl(bio:*void,cmd:i32,n:CLong,p:*void)->CLong;
+    fn CMS_decrypt(info:*void,key:*void,cert:*void,dcont:*void,bio:*void,flags:u32)->i32;
+}
+
+const BIO_CTRL_INFO:i32=3;
+const CMS_BINARY:u32=128;
+
+// Borrow a provider or application-owned EVP_PKEY. The caller retains it.
+// The verifier must check an independent trusted pin. Anyone who knows the
+// public recipient certificate can construct an authenticated envelope.
+pub fn with_verified_asset<V,C>(data:*u8,len:u64,key:*void,verify:&mut V,consume:&mut C)->Result<i32,i32> {
+    let null:*void=0 as *void;
+    if key==null || EVP_PKEY_is_a(key,"ML-KEM-768")!=1 {return Result::Err(ASSET_KEY);}
+    let expected:u64=asset_content_length(data,len);
+    if expected==0 {return Result::Err(ASSET_INVALID);}
+    let mut cursor:*u8=data;
+    let info:*void=d2i_CMS_ContentInfo(null,&mut cursor as **u8,len as CLong);
+    if info==null {return Result::Err(ASSET_INVALID);}
+    if cursor!=data+len {CMS_ContentInfo_free(info);return Result::Err(ASSET_INVALID);}
+    let sink:*void=BIO_new(BIO_s_secmem());
+    if sink==null {CMS_ContentInfo_free(info);return Result::Err(ASSET_MEMORY);}
+    // The sink may already contain bytes when GCM authentication fails.
+    // Only expose it on success and wipe it on every return path.
+    let ok:bool=CMS_decrypt(info,key,null,null,sink,CMS_BINARY)==1;
+    CMS_ContentInfo_free(info);
+    let mut bytes:*u8=0 as *u8;
+    let n:CLong=BIO_ctrl(sink,BIO_CTRL_INFO,0,(&mut bytes as **u8) as *void);
+    let mut status:Result<i32,i32>=Result::Err(ASSET_AUTH);
+    if bytes!=0 as *u8 && n>0 {
+        if ok && n as u64==expected {
+            if verify(bytes,expected) {status=Result::Ok(consume(bytes,expected));}
+            else {status=Result::Err(ASSET_PIN);}
+        }
+        OPENSSL_cleanse(bytes as *void,n as u64);
+    }
+    BIO_free(sink);
+    status
+}
+
+// Convenience for a disposable DER private key. The caller owns the writable
+// key buffer. All key_len bytes are erased, including for malformed input.
+pub fn with_verified_asset_der<V,C>(data:*u8,len:u64,key_bytes:*u8,key_len:u64,verify:&mut V,consume:&mut C)->Result<i32,i32> {
+    if key_bytes==0 as *u8 || key_len==0 {return Result::Err(ASSET_KEY);}
+    let mut cursor:*u8=key_bytes;
+    let mut key:*void=0 as *void;
+    if key_len<=8192 {
+        key=d2i_AutoPrivateKey(0 as *void,&mut cursor as **u8,key_len as CLong);
+    }
+    OPENSSL_cleanse(key_bytes as *void,key_len);
+    if key==0 as *void {return Result::Err(ASSET_KEY);}
+    let mut result:Result<i32,i32>=Result::Err(ASSET_KEY);
+    if cursor==key_bytes+key_len {
+        result=with_verified_asset(data,len,key,verify,consume);
+    }
+    EVP_PKEY_free(key);
+    result
+}

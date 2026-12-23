@@ -1,0 +1,92 @@
+// Restricted RFC 9936 CMS profile shared by the offline packer and reader.
+// This is a bounded, non-recursive format check. Only libcrypto authenticates
+// and decrypts. Never search for algorithm IDs in arbitrary content bytes.
+pub const ASSET_MAX_BYTES:u64=16777216;
+pub const ASSET_MAX_ENVELOPE:u64=16842752;
+struct Field { data:*u8, len:u64 }
+fn invalid()->Field { Field{data:0 as *u8,len:0} }
+fn done(f:Field)->bool { f.data!=0 as *u8 && f.len==0 }
+fn take(parent:*Field,tag:u8)->Field {
+    let b:*u8=parent.data;
+    let size:u64=parent.len;
+    parent.data=0 as *u8; parent.len=0;
+    if size<2 || b[0]!=tag {return invalid();}
+    let mut header:u64=2;
+    let mut n:u64=b[1] as u64;
+    if n>=128 {
+        let width:u64=n-128;
+        // Reject indefinite lengths and non-minimal or oversized encodings.
+        if width==0 || width>4 || size<2+width || b[2]==0 {return invalid();}
+        n=0;
+        while header<2+width {n=n*256+b[header] as u64;header+=1;}
+        if n<128 {return invalid();}
+    }
+    if n>size-header {return invalid();}
+    parent.data=b+header+n; parent.len=size-header-n;
+    Field{data:b+header,len:n}
+}
+fn integer(parent:*Field,expected:u8)->bool {
+    let f:Field=take(parent,2);
+    f.len==1 && f.data[0]==expected
+}
+fn oid(parent:*Field,expected:*u8,n:u64)->bool {
+    let f:Field=take(parent,6);
+    if f.len!=n {return false;}
+    let mut i:u64=0;
+    while i<n {if f.data[i]!=expected[i] {return false;}i+=1;}
+    true
+}
+fn algorithm(parent:*Field,expected:*u8,n:u64)->bool {
+    let mut field:Field=take(parent,48);
+    oid(&mut field as *Field,expected,n) && done(field)
+}
+fn recipient(parent:*Field)->bool {
+    let kem_oid:[u8;11]=[42,134,72,134,247,13,1,9,16,13,3];
+    let mlkem768:[u8;9]=[96,134,72,1,101,3,4,4,2];
+    let hkdf256:[u8;11]=[42,134,72,134,247,13,1,9,16,3,28];
+    let wrap256:[u8;9]=[96,134,72,1,101,3,4,1,45];
+    let mut recipients:Field=take(parent,49);
+    let mut other:Field=take(&mut recipients as *Field,164);
+    if !done(recipients) || !oid(&mut other as *Field,&kem_oid[0] as *u8,11) {return false;}
+    let mut kem:Field=take(&mut other as *Field,48);
+    let r:*Field=&mut kem as *Field;
+    if !done(other) || !integer(r,0) {return false;}
+    // IssuerAndSerialNumber is interpreted by OpenSSL.
+    let rid:Field=take(r,48);
+    if rid.len==0 || rid.len>61440 || !algorithm(r,&mlkem768[0] as *u8,9) {return false;}
+    let encapsulated:Field=take(r,4);
+    if encapsulated.len!=1088 || !algorithm(r,&hkdf256[0] as *u8,11) || !integer(r,32) {return false;}
+    if !algorithm(r,&wrap256[0] as *u8,9) {return false;}
+    let wrapped:Field=take(r,4);
+    wrapped.len==40 && done(kem)
+}
+fn encrypted_data(parent:*Field)->u64 {
+    let data_oid:[u8;9]=[42,134,72,134,247,13,1,7,1];
+    let gcm256:[u8;9]=[96,134,72,1,101,3,4,1,46];
+    let mut data:Field=take(parent,48);
+    if !oid(&mut data as *Field,&data_oid[0] as *u8,9) {return 0;}
+    let mut alg:Field=take(&mut data as *Field,48);
+    if !oid(&mut alg as *Field,&gcm256[0] as *u8,9) {return 0;}
+    let mut params:Field=take(&mut alg as *Field,48);
+    let iv:Field=take(&mut params as *Field,4);
+    if !done(alg) || iv.len!=12 || !integer(&mut params as *Field,16) || !done(params) {return 0;}
+    let content:Field=take(&mut data as *Field,128);
+    if !done(data) || content.len>ASSET_MAX_BYTES {return 0;}
+    content.len
+}
+// Returns zero for unsupported envelopes, empty content or invalid lengths.
+pub fn asset_content_length(bytes:*u8,n:u64)->u64 {
+    if bytes==0 as *u8 || n==0 || n>ASSET_MAX_ENVELOPE {return 0;}
+    let auth_oid:[u8;11]=[42,134,72,134,247,13,1,9,16,1,23];
+    let mut input:Field=Field{data:bytes,len:n};
+    let mut info:Field=take(&mut input as *Field,48);
+    if !done(input) || !oid(&mut info as *Field,&auth_oid[0] as *u8,11) {return 0;}
+    let mut tagged:Field=take(&mut info as *Field,160);
+    let mut body:Field=take(&mut tagged as *Field,48);
+    if !done(info) || !done(tagged) || !integer(&mut body as *Field,0) {return 0;}
+    if !recipient(&mut body as *Field) {return 0;}
+    let count:u64=encrypted_data(&mut body as *Field);
+    let tag:Field=take(&mut body as *Field,4);
+    if tag.len!=16 || !done(body) {return 0;}
+    count
+}

@@ -1,0 +1,160 @@
+// A build-time asset tool. Private decryption keys are never accepted here.
+use host::*;
+use config::{config_error,config_path_valid};
+use output::presence;
+use result::Result;
+use vec::{Vec,vec_new,vec_free};
+use registry_format::registry_append;
+use secure_io::{ContentDigest,absolute_file,content_digest,openssl_tool,stage_bytes};
+use asset_profile::{asset_content_length,ASSET_MAX_BYTES,ASSET_MAX_ENVELOPE};
+
+extern "C" {
+    fn puts(text:*u8)->i32;
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn strlen(s:*u8)->u64;
+    fn malloc(size:u64)->*void;
+    fn free(p:*void);
+    fn memcpy(a:*void,b:*void,n:u64)->*void;
+}
+
+fn usage()->i32 {
+    puts("jxz asset seal FILE --recipient CERT.pem -o OUTPUT.cms");
+    puts("jxz asset pin FILE [--proof RECEIPT.fvap --trusted-keys ANCHORS.json] -o asset_pin.aeth");
+    2
+}
+
+fn template(output:*u8)->*u8 {
+    let len:u64=strlen(output);
+    if len>32768 {return 0 as *u8;}
+    let temp:*u8=malloc(len+8) as *u8;
+    if temp!=0 as *u8 {
+        memcpy(temp as *void,output as *void,len);
+        memcpy((temp+len) as *void,".XXXXXX" as *void,8);
+    }
+    temp
+}
+fn publish(output:*u8,bytes:*Vec<u8>)->bool {
+    let temp:*u8=template(output);
+    if temp==0 as *u8 {return false;}
+    let mut ok:bool=stage_bytes(temp,bytes.data,bytes.len);
+    if ok {
+        // Exclusive publication also handles a competing writer or symlink.
+        ok=link(temp,output)==0;
+        if remove(temp)!=0 {config_error("jxz: cannot remove asset staging file");ok=false;}
+    }
+    free(temp as *void);
+    ok
+}
+
+fn input_file(path:*u8)->*u8 {
+    if !config_path_valid(path) || host_symbolic(path) {return 0 as *u8;}
+    let full:*u8=realpath(path,0 as *u8);
+    if full!=0 as *u8 && !host_regular(full,0 as *void) {free(full as *void);return 0 as *u8;}
+    full
+}
+fn seal(input:*u8,size:u64,certificate:*u8,output:*u8)->bool {
+    let tool:*u8=openssl_tool();
+    if tool==0 as *u8 {return false;}
+    let cert:*u8=input_file(certificate);
+    if cert==0 as *u8 {return false;}
+    let args:[*u8;13]=[tool,"cms","-encrypt","-binary","-outform","DER","-aes-256-gcm","-aes256-wrap",
+        "-in",input,"-recip",cert,0 as *u8];
+    let captured:Result<Vec<u8>,i32>=host_capture(&args[0] as **u8,ASSET_MAX_ENVELOPE,0 as *void);
+    free(cert as *void);
+    let mut blob:Vec<u8>=match captured {Result::Ok(value)=>value,Result::Err(_)=>{return false;},};
+    // OpenSSL can encrypt successfully to other certificate types. Do not
+    // publish a file until the actual recipient and content profile match.
+    let ok:bool=asset_content_length(blob.data,blob.len)==size && publish(output,&mut blob as *Vec<u8>);
+    vec_free(&mut blob as *Vec<u8>);
+    ok
+}
+
+fn local_pin(digest:ContentDigest,output:*u8)->bool {
+    let mut size:u64=digest.size;
+    let mut digits:[u8;21]=[0;21];
+    let mut start:u64=20;
+    while size>0 {start-=1;digits[start]=(48+size%10) as u8;size/=10;}
+    let mut bytes:Vec<u8>=vec_new();
+    let dest:*Vec<u8>=&mut bytes as *Vec<u8>;
+    // Only fixed source, decimal length and lowercase digest enter the module.
+    let ok:bool=registry_append(dest,"// Local content pin. The input must come from a trusted build.\nuse sha256::sha256_bytes;\npub fn asset_matches(data:*u8,length:u64)->bool {\n    if data==0 as *u8 || length!=",0)
+        && registry_append(dest,&digits[start] as *u8,0)
+        && registry_append(dest," {return false;}\n    let expected:*u8=\"",0)
+        && registry_append(dest,&digest.hex[0] as *u8,0)
+        && registry_append(dest,"\";\n    let actual:[u8;65]=sha256_bytes(data,length);\n    for i in 0..64 {if actual[i]!=expected[i] {return false;}}\n    true\n}\n",0)
+        && publish(output,dest);
+    vec_free(dest);
+    ok
+}
+
+fn receipt_pin(input:*u8,proof:*u8,anchors:*u8,path:*u8,output:*u8)->bool {
+    let tool:*u8=environment_get("JXZ_FILEVEIL");
+    if !absolute_file(tool) {
+        config_error("jxz: set JXZ_FILEVEIL to an absolute trusted FileVeil executable");
+        return false;
+    }
+    // 'software pin' requires trust and an exact reference, unlike a plain
+    // signature check. Use the pin generated from the verified bytes.
+    let args:[*u8;11]=[tool,"software","pin",proof,"--reference",input,"--trusted-keys",anchors,"-o",path,0 as *u8];
+    let mut log:Vec<u8>=match host_capture(&args[0] as **u8,65536,0 as *void){
+        Result::Ok(value)=>value,Result::Err(_)=>{return false;},
+    };
+    vec_free(&mut log as *Vec<u8>);
+    if host_symbolic(path) || !host_regular(path,0 as *void) {return false;}
+    let mut bytes:Vec<u8>=match read_path_bytes(path,65536){
+        Result::Ok(value)=>value,Result::Err(_)=>{return false;},
+    };
+    let ok:bool=bytes.len>0 && registry_append(&mut bytes as *Vec<u8>,"\npub fn asset_matches(data:*u8,length:u64)->bool {fileveil_asset_matches(data,length)}\n",0)
+        && publish(output,&mut bytes as *Vec<u8>);
+    vec_free(&mut bytes as *Vec<u8>);
+    ok
+}
+fn trusted_pin(input:*u8,receipt:*u8,keys:*u8,output:*u8)->bool {
+    let proof:*u8=input_file(receipt);
+    let anchors:*u8=input_file(keys);
+    let temp:*u8=template(output);
+    let mut ok:bool=false;
+    if proof!=0 as *u8 && anchors!=0 as *u8 && temp!=0 as *u8 && mkdtemp(temp)!=0 as *u8 {
+        let path:*u8=path_join(temp,"pin.aeth");
+        if path!=0 as *u8 {
+            ok=receipt_pin(input,proof,anchors,path,output);
+            if presence(path)==1 {remove(path);}
+            free(path as *void);
+        }
+        if rmdir(temp)!=0 {config_error("jxz: cannot remove pin staging directory");ok=false;}
+    }
+    free(temp as *void);free(proof as *void);free(anchors as *void);
+    ok
+}
+
+pub fn asset_command(argc:i32,argv:**u8)->i32 {
+    if argc==2 || (argc==3 && strcmp(argv[2],"--help")==0) {usage();return 0;}
+    if argc<6 {return usage();}
+    let encrypt:bool=strcmp(argv[2],"seal")==0;
+    let pin:bool=strcmp(argv[2],"pin")==0;
+    let proof:bool=pin && argc==10 && strcmp(argv[4],"--proof")==0 && strcmp(argv[6],"--trusted-keys")==0;
+    if !(proof || (pin && argc==6) || (encrypt && argc==8 && strcmp(argv[4],"--recipient")==0)) || strcmp(argv[argc-2],"-o")!=0 {return usage();}
+    let output:*u8=argv[argc-1];
+    if !config_path_valid(output) || presence(output)!=0 || host_symbolic(output) {
+        config_error("jxz: asset output must be a new file");return 1;
+    }
+    let input:*u8=input_file(argv[3]);
+    if input==0 as *u8 {config_error("jxz: asset must be a regular file");return 1;}
+    let mut ok:bool=false;
+    match content_digest(input,ASSET_MAX_BYTES) {
+        Result::Ok(digest)=>{
+            if digest.size>0 {
+                if encrypt {ok=seal(input,digest.size,argv[5],output);}
+                else if proof {ok=trusted_pin(input,argv[5],argv[7],output);}
+                else {ok=local_pin(digest,output);}
+            }
+        },Result::Err(_)=>{},
+    }
+    free(input as *void);
+    if !ok {
+        if encrypt {config_error("jxz: cannot seal asset (1 byte to 16 MiB, ML-KEM-768 recipient, OpenSSL CMS required)");}
+        else {config_error("jxz: cannot pin asset (1 byte to 16 MiB, check input and trust policy)");}
+        return 1;
+    }
+    0
+}

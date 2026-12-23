@@ -1,0 +1,57 @@
+// Independently observe callback order and the caller-owned DER key buffer.
+use secure_asset::with_verified_asset_der;
+use asset_profile::{asset_content_length,ASSET_MAX_ENVELOPE};
+use stdio_binary::fdopen_binary_read;
+use binary_io::read_path_bytes;
+use asset_pin::asset_matches;
+use vec::{Vec,vec_free};
+use result::Result;
+extern "C" {
+    fn fread(data:*void,size:u64,n:u64,file:*void)->u64;
+    fn fclose(file:*void)->i32;
+}
+
+fn probe(data:*u8,n:u64)->i32 {
+    let mut key:[u8;8193]=[0;8193];
+    let file:*void=fdopen_binary_read(0);
+    if file==0 as *void {return 2;}
+    let p:*u8=&mut key[0] as *u8;
+    let count:u64=fread(p as *void,1,8193,file);
+    if fclose(file)!=0 {return 3;}
+    let mut state:i32=0;
+    let trace:*i32=&mut state as *i32;
+    let mut verify:_=|bytes:*u8,length:u64|{
+        *trace=*trace*10+1;
+        asset_matches(bytes,length)
+    };
+    let mut callback:_=|bytes:*u8,length:u64|->i32{
+        *trace=*trace*10+2;
+        if asset_matches(bytes,length) {91} else {92}
+    };
+    let result:Result<i32,i32>=with_verified_asset_der(data,n,p,count,&mut verify,&mut callback);
+    let mut i:u64=0;
+    while i<count {if p[i]!=0 {return 4;}i+=1;}
+    match result {
+        Result::Ok(v)=>{
+            if v!=91 || state!=12 {return 5;}
+            i=0;
+            while i<n {if asset_content_length(data,i)!=0 {return 6;}i+=1;}
+            if asset_content_length(data,ASSET_MAX_ENVELOPE+1)!=0 {return 7;}
+            0
+        },
+        Result::Err(code)=>{
+            if code==25 {if state!=1 {return 8;}}
+            else if state!=0 {return 9;}
+            code
+        },
+    }
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=2 {return 1;}
+    let mut bytes:Vec<u8>=match read_path_bytes(argv[1],ASSET_MAX_ENVELOPE) {
+        Result::Ok(v)=>v,Result::Err(_)=>{return 10;},
+    };
+    let status:i32=probe(bytes.data,bytes.len);
+    vec_free(&mut bytes as *Vec<u8>);
+    status
+}

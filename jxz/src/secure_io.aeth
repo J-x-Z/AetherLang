@@ -1,0 +1,53 @@
+// Shared file limits and publication rules for signed packages and assets.
+use host::*;
+use result::Result;
+use config::{config_error,config_path_valid};
+use sha256::{Sha256,sha256_new,sha256_update,sha256_digest,sha256_hex};
+extern "C" {
+    fn fclose(file:*void)->i32;
+    fn fwrite(data:*void,size:u64,count:u64,file:*void)->u64;
+}
+
+pub fn absolute_file(path:*u8)->bool {
+    if !config_path_valid(path) || !host_absolute(path) {return false;}
+    if !host_windows_target() {return true;}
+    // Drive-relative names such as C:file do not denote a fixed key.
+    return path[0]!=0 && path[1]==58 && (path[2]==47 || path[2]==92);
+}
+
+pub fn openssl_tool()->*u8 {
+    let tool:*u8=environment_tool("JXZ_OPENSSL","openssl");
+    if host_windows_target() && !absolute_file(tool) {
+        config_error("jxz: set JXZ_OPENSSL to the absolute OpenSSL executable on Windows");
+        return 0 as *u8;
+    }
+    tool
+}
+
+pub struct ContentDigest { pub size:u64, pub hex:[u8;65] }
+pub fn content_digest(path:*u8,limit:u64)->Result<ContentDigest,i32> {
+    let file:*void=fopen(path,"rb");if file==0 as *void{return Result::Err(1);}
+    let mut hash:Sha256=sha256_new();let mut block:[u8;4096]=[0;4096];
+    let mut total:u64=0;let mut ok:bool=true;
+    loop {
+        let count:u64=match host_read_chunk(file,&mut block[0] as *u8,4096){Result::Ok(n)=>n,Result::Err(_)=>{ok=false;break;}};
+        if count==0 {break;}
+        if count>limit-total || !sha256_update(&mut hash as *Sha256,&block[0] as *u8,count) {ok=false;break;}
+        total+=count;
+    }
+    if fclose(file)!=0{ok=false;}
+    if !ok {return Result::Err(1);}
+    Result::Ok(ContentDigest{size:total,hex:sha256_hex(sha256_digest(hash))})
+}
+
+// Mutates the XXXXXX template. A successful caller owns a closed temporary
+// file in the output directory and is responsible for publishing or removing it.
+pub fn stage_bytes(pattern:*u8,data:*u8,len:u64)->bool {
+    let fd:i32=mkstemp(pattern);
+    if fd<0 {return false;}
+    let file:*void=fdopen(fd,"wb");
+    if file==0 as *void {close(fd);remove(pattern);return false;}
+    let ok:bool=fwrite(data as *void,1,len,file)==len;
+    if fclose(file)!=0 || !ok {remove(pattern);return false;}
+    true
+}

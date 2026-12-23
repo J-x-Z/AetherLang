@@ -1,0 +1,2 @@
+// Win64 is LLP64. Pointers and size_t are 64 bits, long is 32.
+pub type CLong=i32;

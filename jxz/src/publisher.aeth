@@ -1,7 +1,8 @@
+use secure_io::{absolute_file,openssl_tool};
 // Trust is supplied outside the project. A signed files.jxz binds every
 // input, including the package name and exact version in Jxz.toml.
 use host::*;
-use config::{config_error,module_name_valid,config_path_valid};
+use config::{config_error,module_name_valid};
 use registry_format::{RegistryTable,RegistryRow,registry_url,registry_hash,registry_table_read};
 use registry_io::{registry_capture,registry_download,registry_url_path};
 use vec::{Vec,vec_free};
@@ -13,13 +14,6 @@ extern "C" {
     fn strncmp(a:*u8,b:*u8,n:u64)->i32;
     fn memcpy(dest:*void,source:*void,length:u64)->*void;
     fn free(ptr:*void);
-}
-
-fn absolute_file(path:*u8)->bool {
-    if !config_path_valid(path) || !host_absolute(path) {return false;}
-    if !host_windows_target() {return true;}
-    // Drive-relative names such as C:file do not denote a fixed key.
-    return path[0]!=0 && path[1]==58 && (path[2]==47 || path[2]==92);
 }
 
 pub fn publisher_load(table:*RegistryTable,lock:*void)->bool {
@@ -73,10 +67,8 @@ fn verify(key:*u8,manifest:*u8,signature:*u8,lock:*void)->bool {
     let nonempty:bool=proof.len>0;
     vec_free(&mut proof as *Vec<u8>);
     if !nonempty {return false;}
-    let openssl:*u8=environment_tool("JXZ_OPENSSL","openssl");
-    if host_windows_target() && !absolute_file(openssl) {
-        config_error("jxz: set JXZ_OPENSSL to the absolute OpenSSL executable on Windows");return false;
-    }
+    let openssl:*u8=openssl_tool();
+    if openssl==0 as *u8 {return false;}
     let args:[*u8;12]=[openssl,"pkeyutl","-verify","-rawin","-pubin","-inkey",key,
         "-sigfile",signature,"-in",manifest,0 as *u8];
     let mut output:Vec<u8>=match registry_capture(&args[0] as **u8,4096,lock) {

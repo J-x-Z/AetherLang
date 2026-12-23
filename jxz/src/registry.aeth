@@ -1,3 +1,4 @@
+use secure_io::stage_bytes;
 use host::*;
 use policy::ResolvePolicy;
 use publisher::{publisher_load,publisher_rule};
@@ -17,8 +18,7 @@ use bytes::{bytes_from_vec,bytes_copy,bytes_equal};
 use output::{presence,output_lock,output_unlock,marker_valid};
 extern "C" {
     fn strncmp(a:*u8,b:*u8,n:u64)->i32;
-    fn free(ptr:*void); fn strcmp(a:*u8,b:*u8)->i32; fn strlen(text:*u8)->u64; fn fclose(file:*void)->i32;
-    fn fwrite(data:*void,size:u64,count:u64,file:*void)->u64;
+    fn free(ptr:*void); fn strcmp(a:*u8,b:*u8)->i32; fn strlen(text:*u8)->u64;
 }
 pub struct Registry {
     pub trusted:bool, pub publishers:RegistryTable,
@@ -258,12 +258,8 @@ pub fn registry_finish(registry:*Registry,success:bool)->bool {
     let temporary:*u8=registry_copy(".jxz-lock-XXXXXX"); if temporary==(0 as *u8) { ok=false; }
     let mut created:bool=false;
     if ok {
-        let fd:i32=mkstemp(temporary); created=fd>=0; if fd<0 { ok=false; }
-        else {
-            let file:*void=fdopen(fd,"wb");
-            if file==(0 as *void) { close(fd); ok=false; }
-            else { ok=fwrite(bytes.data as *void,1,bytes.len,file)==bytes.len; if fclose(file)!=0 { ok=false; } }
-        }
+        created=stage_bytes(temporary,bytes.data,bytes.len);
+        ok=created;
     }
     if ok && !lock_unchanged(registry) { config_error("jxz: Jxz.lock changed during resolution; preserving the new contents"); ok=false; }
     if ok { if registry.lock_existed { ok=rename(temporary,"Jxz.lock")==0; } else { ok=link(temporary,"Jxz.lock")==0; } }
