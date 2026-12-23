@@ -1,4 +1,5 @@
 use host::*;
+use policy::ResolvePolicy;
 // Local path dependency graph. Manifests own parsed strings; the final Config
 // owns copied canonical compiler arguments after this temporary graph is freed.
 use config::{Config,Dependency,config_load_at,config_free,config_path_valid,module_name_valid,config_error};
@@ -180,17 +181,17 @@ fn export_graph(graph:*Graph,cfg:*Config,native_inputs:i32)->bool {
     }
     return true;
 }
-pub fn dependencies_resolve(cfg:*Config)->bool { return resolve_graph(cfg,HOST_LINK,false,false); }
-pub fn dependencies_resolve_cross(cfg:*Config)->bool {
-    return !reject_native_inputs(cfg) && resolve_graph(cfg,CROSS_LINK,false,false);
+pub fn dependencies_resolve(cfg:*Config,policy:ResolvePolicy)->bool { return resolve_graph(cfg,policy,HOST_LINK,false,false); }
+pub fn dependencies_resolve_cross(cfg:*Config,policy:ResolvePolicy)->bool {
+    return !reject_native_inputs(cfg) && resolve_graph(cfg,policy,CROSS_LINK,false,false);
 }
-pub fn dependencies_fetch(cfg:*Config,update:bool)->bool { return resolve_graph(cfg,MODULES_ONLY,false,update); }
+pub fn dependencies_fetch(cfg:*Config,update:bool,policy:ResolvePolicy)->bool { return resolve_graph(cfg,policy,MODULES_ONLY,false,update); }
 // Editor analysis shares graph validation and module mapping, but native object
 // files need not have been built. Their manifest syntax is still checked.
-pub fn dependencies_resolve_modules(cfg:*Config)->bool { return resolve_graph(cfg,MODULES_ONLY,true,false); }
-fn resolve_graph(cfg:*Config,native_inputs:i32,readonly:bool,update:bool)->bool {
-    if cfg.dependencies.len==0 { return true; }
-    let mut graph:Graph=Graph{packages:vec_new(),root:realpath(".",0 as *u8),root_name:cfg.name,bytes:cfg.storage.len,registry:registry_new(readonly,update)};
+pub fn dependencies_resolve_modules(cfg:*Config,policy:ResolvePolicy)->bool { return resolve_graph(cfg,policy,MODULES_ONLY,true,false); }
+fn resolve_graph(cfg:*Config,policy:ResolvePolicy,native_inputs:i32,readonly:bool,update:bool)->bool {
+    if cfg.dependencies.len==0 && !policy.locked { return true; }
+    let mut graph:Graph=Graph{packages:vec_new(),root:realpath(".",0 as *u8),root_name:cfg.name,bytes:cfg.storage.len,registry:registry_new(readonly,update,policy)};
     if graph.root==(0 as *u8) { return false; }
     let mut ok:bool=true; let mut i:u64=0;
     while i<cfg.dependencies.len {

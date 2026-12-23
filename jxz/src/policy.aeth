@@ -1,0 +1,20 @@
+// Options come from the invoking user, never from a downloaded manifest.
+// A locked build may populate a cache. A frozen one must not do that either.
+pub struct ResolvePolicy {
+    pub locked:bool,
+    pub offline:bool,
+}
+
+extern "C" { fn strcmp(a:*u8,b:*u8)->i32; }
+
+pub fn resolve_policy()->ResolvePolicy {
+    ResolvePolicy {locked:false,offline:false}
+}
+
+pub fn resolve_flag(policy:*ResolvePolicy,arg:*u8)->bool {
+    if strcmp(arg,"--locked")==0 {policy.locked=true;}
+    else if strcmp(arg,"--offline")==0 {policy.offline=true;}
+    else if strcmp(arg,"--frozen")==0 {policy.locked=true;policy.offline=true;}
+    else {return false;}
+    true
+}

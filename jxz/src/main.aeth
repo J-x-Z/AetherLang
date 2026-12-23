@@ -6,6 +6,7 @@ use init::{init_project};
 use test::{run_tests};
 use config::{Config,config_load,config_free};
 use dependencies::dependencies_fetch;
+use policy::{ResolvePolicy,resolve_policy,resolve_flag};
 
 extern "C" {
     fn puts(s: *u8) -> i32;
@@ -31,6 +32,8 @@ fn print_help() {
     puts("AETHC selects the compiler; AETHER_BACKEND overrides its backend (llvm or c).\0" as *u8);
     puts("Targets: native, x86_64-w64-windows-gnu, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu.");
     puts("Hosted cross builds require the Rust seed and zig cc. ZIG selects the Zig executable.");
+    puts("Resolution: --locked requires an unchanged lock, --offline forbids downloads, --frozen combines both.");
+    puts("Use with fetch, build, run (before --), test, check, symbols or lsp.");
     puts(host_description());
 }
 
@@ -41,9 +44,11 @@ fn project_command(argc:i32, argv:**u8)->i32 {
     let mut release:bool=false;
     let mut target:BuildTarget=native_target(host_windows_target());
     let mut selected:bool=false;
+    let mut policy:ResolvePolicy=resolve_policy();
     let mut source:*u8=0 as *u8;
     let mut i:i32=2;
     while i<argc {
+        if !clean && resolve_flag(&mut policy as *ResolvePolicy,argv[i]) { i+=1;continue; }
         if strcmp(argv[i],"--target")==0 {
             if selected || i+1>=argc { host_error("jxz: expected one --target TRIPLE"); return 2; }
             i+=1;
@@ -57,8 +62,8 @@ fn project_command(argc:i32, argv:**u8)->i32 {
         } else { print_help(); return 2; }
         i+=1;
     }
-    if build || clean { return project_output(target,release,clean); }
-    return analyze_project(command,source,target);
+    if build || clean { return project_output(target,release,clean,policy); }
+    return analyze_project(command,source,target,policy);
 }
 
 pub fn main(argc:i32,argv:**u8)->i32{let mut count:i32=argc;let args:**u8=host_arguments(argc,argv,&mut count as *i32);if args==0 as **u8{return 1;}let status:i32=jxz_main(count,args);host_finish(count,args);return status;}
@@ -94,25 +99,26 @@ fn jxz_main(argc: i32, argv: **u8) -> i32 {
     if strcmp(command,"build")==0 || strcmp(command,"clean")==0 || strcmp(command,"check")==0 || strcmp(command,"symbols")==0 {
         return project_command(argc,argv);
     }
+    let mut policy:ResolvePolicy=resolve_policy();
+    let mut next:i32=2;
+    while next<argc && resolve_flag(&mut policy as *ResolvePolicy,argv[next]) {next+=1;}
     if strcmp(command, "run\0" as *u8) == 0 {
-        let mut start: i32 = 1;
-        if argc > 2 {
-            if strcmp(argv[2], "--\0" as *u8) == 0 { start = 2; }
-        }
-        return run_project(argc - start, argv + start);
+        if next<argc && strcmp(argv[next],"--")==0 {next+=1;}
+        let start:i32=next-1;
+        return run_project(argc - start, argv + start,policy);
     }
     if strcmp(command, "lsp") == 0 {
-        if argc != 2 { host_error("jxz lsp takes no arguments"); return 2; }
-        return analyze_project(command, 0 as *u8, native_target(host_windows_target()));
+        if argc != next { host_error("jxz lsp takes no arguments"); return 2; }
+        return analyze_project(command, 0 as *u8, native_target(host_windows_target()),policy);
     }
     if strcmp(command, "test\0" as *u8) == 0 {
-        if argc != 2 { print_help(); return 2; }
-        return run_tests();
+        if argc != next { print_help(); return 2; }
+        return run_tests(policy);
     }
     if strcmp(command,"fetch")==0 || strcmp(command,"update")==0 {
-        if argc!=2 { print_help(); return 2; }
+        if argc!=next || (next!=2 && strcmp(command,"update")==0) { print_help(); return 2; }
         let mut cfg:Config=config_load();
-        let ok:bool=cfg.valid && dependencies_fetch(&mut cfg as *Config,strcmp(command,"update")==0);
+        let ok:bool=cfg.valid && dependencies_fetch(&mut cfg as *Config,strcmp(command,"update")==0,policy);
         config_free(&mut cfg as *Config); return if ok { 0 } else { 1 };
     }
     if strcmp(command, "install\0" as *u8) == 0 || strcmp(command, "add\0" as *u8) == 0 || strcmp(command, "remove\0" as *u8) == 0 {

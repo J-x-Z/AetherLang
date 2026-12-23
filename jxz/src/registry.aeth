@@ -1,4 +1,5 @@
 use host::*;
+use policy::ResolvePolicy;
 // Exact-version HTTP(S) registry resolution. Normal builds keep existing pins;
 // jxz update explicitly reselects hashes for the manifest's exact versions.
 // Read-only editor resolution requires an existing lock and verified cache.
@@ -20,10 +21,10 @@ extern "C" {
 pub struct Registry {
     pub pins:RegistryTable, pub lock_snapshot:Vec<u8>, pub lock_existed:bool, pub selected:Vec<RegistryRow>, pub origin:*u8, pub cache:*u8,
     pub project_lock:*void, pub cache_lock:*void, pub initialized:bool, pub valid:bool,
-    pub readonly:bool, pub offline:bool, pub update:bool,
+    pub readonly:bool, pub offline:bool, pub update:bool, pub locked:bool,
 }
-pub fn registry_new(readonly:bool,update:bool)->Registry {
-    Registry{pins:registry_table_empty(),lock_snapshot:vec_new(),lock_existed:false,selected:vec_new(),origin:0 as *u8,cache:0 as *u8,project_lock:0 as *void,cache_lock:0 as *void,initialized:false,valid:false,readonly:readonly,offline:readonly,update:update}
+pub fn registry_new(readonly:bool,update:bool,policy:ResolvePolicy)->Registry {
+    Registry{pins:registry_table_empty(),lock_snapshot:vec_new(),lock_existed:false,selected:vec_new(),origin:0 as *u8,cache:0 as *u8,project_lock:0 as *void,cache_lock:0 as *void,initialized:false,valid:false,readonly:readonly,offline:readonly||policy.offline,update:update,locked:policy.locked}
 }
 pub fn registry_free(registry:*Registry) {
     let mut i:u64=0; while i<registry.selected.len {
@@ -67,6 +68,11 @@ fn initialize(registry:*Registry)->bool {
         if !registry_url(origin) { config_error("jxz: JXZ_REGISTRY must be an HTTP(S) base URL without a trailing slash, credentials, query or fragment"); return false; }
         registry.origin=registry_copy(origin); if registry.origin==(0 as *u8) { return false; }
     }
+    if !load_lock(registry) {return false;}
+    if registry.locked && !registry.lock_existed {config_error("jxz: --locked needs Jxz.lock for registry dependencies");return false;}
+    return initialize_cache(registry);
+}
+fn load_lock(registry:*Registry)->bool {
     if !registry.readonly { registry.project_lock=output_lock("."); if registry.project_lock==(0 as *void) { return false; } }
     let lock_state:i32=presence("Jxz.lock");
     if lock_state<0 || registry_symlink("Jxz.lock") { config_error("jxz: refusing symbolic or unreadable Jxz.lock"); return false; }
@@ -81,17 +87,20 @@ fn initialize(registry:*Registry)->bool {
         }
         if !lock_valid(&mut registry.pins as *RegistryTable) { config_error("jxz: invalid Jxz.lock; preserving it"); return false; }
     }
+    true
+}
+fn initialize_cache(registry:*Registry)->bool {
     let chosen:*u8=environment_get("JXZ_CACHE"); let mut requested:*u8=0 as *u8;
     if chosen!=(0 as *u8) { if config_path_valid(chosen) { requested=registry_copy(chosen); } }
     else { let home:*u8=environment_get("HOME"); if home!=(0 as *u8) { requested=path_join(home,".cache/jxz"); } }
     if requested==(0 as *u8) { config_error("jxz: set JXZ_CACHE to a writable cache directory"); return false; }
-    if !registry.readonly && !make_directories(requested) { free(requested as *void); return false; }
+    if !registry.offline && !make_directories(requested) { free(requested as *void); return false; }
     registry.cache=realpath(requested,0 as *u8); free(requested as *void);
     if registry.cache==(0 as *u8) { config_error("jxz: registry cache is unavailable; run jxz fetch first"); return false; }
     if !registry.readonly { registry.cache_lock=output_lock(registry.cache); if registry.cache_lock==(0 as *void) { return false; } }
     let marker:*u8=path_join(registry.cache,".jxz-cache"); if marker==(0 as *u8) { return false; }
     let state:i32=presence(marker); let mut ok:bool=state==1 && marker_matches(marker,registry.cache_lock);
-    if state==0 && !registry.readonly {
+    if state==0 && !registry.offline {
         if host_empty_locked(registry.cache,registry.cache_lock) { ok=host_marker_create("JXZ-CACHE-1",marker)==0; }
     }
     free(marker as *void);
@@ -150,6 +159,7 @@ pub fn registry_directory(registry:*Registry,name:*u8,version:*u8)->*u8 {
         i+=1;
     }
     if hash==(0 as *u8) {
+        if registry.locked {config_error("jxz: --locked refuses an unpinned registry dependency");config_error(name);return 0 as *u8;}
         if source==(0 as *u8) { config_error("jxz: set JXZ_REGISTRY for the first fetch or an explicit update"); return 0 as *u8; }
         hash=index_hash(registry,name,version,source); if hash==(0 as *u8) { return hash; }
     }
@@ -171,8 +181,20 @@ fn lock_unchanged(registry:*Registry)->bool {
     vec_free(&mut current as *Vec<u8>); same
 }
 pub fn registry_finish(registry:*Registry,success:bool)->bool {
-    if !success || !registry.initialized { return success; }
-    if !registry.valid { return false; }
+    if !success {return false;}
+    if !registry.initialized {
+        // Removing the last registry edge still changes the locked graph.
+        if !registry.locked {return true;}
+        if !load_lock(registry) {return false;}
+    } else if !registry.valid {return false;}
+    if registry.locked {
+        // Each distinct selection already matched a unique pin in registry_directory.
+        // Cardinality also catches unused pins, including transitive ones.
+        if registry.pins.rows.len!=registry.selected.len || !lock_unchanged(registry) {
+            config_error("jxz: --locked refuses stale or concurrently changed Jxz.lock");return false;
+        }
+        return true;
+    }
     if registry.readonly { return true; }
     let mut i:u64=1;
     while i<registry.selected.len {

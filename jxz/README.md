@@ -202,6 +202,24 @@ publish partial packages or locks. Retrying fetch recovers; interrupted staging
 directories and quarantines are retained for inspection, with no automatic cache
 collector. `clean` preserves the cache and `Jxz.lock`.
 
+Use `jxz fetch --locked` to fill the cache from a checked-in lock without
+reselecting versions or rewriting the lock. Missing, unused or changed pins
+fail the command, including pins left over after removing the last registry
+dependency. A local-only project needs no lock. `--offline` forbids downloads
+and `--frozen` combines both restrictions. For example:
+
+```sh
+jxz fetch --locked
+jxz build --release --frozen
+jxz test --frozen
+jxz run --frozen -- --flags-for-my-program
+```
+
+These options also work on `check`, `symbols` and `lsp`. Analysis always resolves
+without fetching. Place program arguments after `--` so that JXZ passes them
+through verbatim. Offline mode controls the resolver, not network access by your
+program or tests.
+
 LSP resolution only reads existing pins and verified cache entries. It neither
 fetches nor updates the lock; run `jxz fetch` before opening an uncached project.
 Registry packages require matching `[package] name/version`, relative source,

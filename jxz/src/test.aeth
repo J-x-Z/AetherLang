@@ -1,5 +1,6 @@
 use vec::{Vec,vec_free};extern "C"{fn fwrite(data:*void,size:u64,n:u64,file:*void)->u64;}
 use host::*;
+use policy::ResolvePolicy;
 // Discover NUL-delimited paths through the selected host implementation. Compilation,
 // execution, status aggregation and resource ownership are AetherLang code.
 use config::{Config, config_load, config_free};
@@ -62,11 +63,11 @@ fn test_execute(cfg: *Config, file: *void, executable: *u8, lock: *void) -> i32 
     return 0;
 }
 
-pub fn run_tests() -> i32 {
+pub fn run_tests(policy:ResolvePolicy) -> i32 {
     let mut cfg: Config = config_load();
     let mut status: i32 = 1;
     if cfg.valid {
-        if !dependencies_resolve(&mut cfg as *Config) { config_free(&mut cfg as *Config); return 1; }
+        if !dependencies_resolve(&mut cfg as *Config,policy) { config_free(&mut cfg as *Config); return 1; }
         match dir_probe("tests") {
             Result::Ok(found) => {
                 if !found {
