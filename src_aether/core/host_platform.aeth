@@ -3,6 +3,7 @@
 use model::*;use runtime::*;
 extern "C"{
  fn realpath(path:*u8,resolved:*u8)->*u8;fn mkstemp(path:*u8)->i32;
+ fn mkdtemp(path:*u8)->*u8;fn rmdir(path:*u8)->i32;
  fn fdopen(fd:i32,mode:*u8)->*void;fn close(fd:i32)->i32;
  fn rename(old:*u8,next:*u8)->i32;fn access(path:*u8,mode:i32)->i32;
  fn fopen(path:*u8,mode:*u8)->*void;fn remove(path:*u8)->i32;

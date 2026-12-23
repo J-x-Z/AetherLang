@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import shutil
 import subprocess
@@ -47,7 +48,35 @@ foreign.write_text('int offset(int x) {return 3*x+4;}')
 obj = case/'@native file.o'
 run('independent native object', [cc, '-c', foreign, '-o', obj])
 mapping = ['--module', 'package='+str(module)]
+
+
+def repeat_link(backend, strip):
+    """The private stage path must never be part of the final image identity."""
+    name = 'program'
+    options = [compiler, 'build', '--backend', backend, '-O2', *mapping, '--link-object', obj.name,
+               *(['--strip'] if strip else []), '-o', name, '--', src.name]
+    label = backend + ('/strip' if strip else '/regular')
+    run(label+'/baseline link', options)
+    baseline = (case/name).read_bytes()
+    # Both children target the same path. Each one needs a separate directory.
+    children = [subprocess.Popen(list(map(str, options)), cwd=case, env=env,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
+    for child in children:
+        out, err = child.communicate(timeout=150)
+        assert child.returncode == 0, (out, err)
+    assert (case/name).read_bytes() == baseline, label
+    assert not list(case.glob('*.tmp.*'))
+    run(label+'/execute after concurrent links', [case/name], 31)
+    if platform.system() == 'Darwin' and platform.machine() == 'arm64':
+        run(label+'/valid ad hoc signature', ['codesign','--verify','--strict',case/name])
+        info = run(label+'/stable identifier', ['codesign','-dvv',case/name])
+        assert 'Identifier='+name in info.stderr.splitlines(), info.stderr
+
+
 for backend in ('llvm', 'c'):
+    if platform.system() in ('Darwin', 'Linux'):
+        repeat_link(backend, False)
+        repeat_link(backend, True)
     run(backend+'/check', [compiler,'check','--backend',backend,*mapping,'--',src.name])
     executable = case/('@program '+backend)
     run(backend+'/build with native object', [compiler,'build','--backend',backend,'-O','2',*mapping,
@@ -76,6 +105,12 @@ for backend in ('llvm', 'c'):
     run(backend+'/empty object rejected', [compiler, '--emit-obj','--backend',backend,*mapping,
         '-o',product,'--',src.name],1,env={**env,'CC':str(shutil.which('true'))})
     assert product.read_bytes()==saved
+    # Never open the generated unit at the requested output path.
+    for name in ('unit.c', '_unit.ll'):
+        run(backend+'/source basename collision', [compiler, 'build', *mapping, '--backend', backend,
+            '--link-object', obj.name, '-o', name, '--', src.name])
+        run(backend+'/collision executable', [case/name], 31)
+    assert not list(case.glob('*.tmp.*'))
 # Link a deterministic POSIX wait implementation into one compiler generation.
 # Two consecutive interruptions must keep waiting for exactly the original pid.
 wait_source = case/'wait.c'

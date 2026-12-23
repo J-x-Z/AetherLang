@@ -1,6 +1,6 @@
 // Windows selection of the shared native host API.
 use model::*;use runtime::*;
-pub use windows_api::{realpath,fopen,fseek,ftell,fdopen,close,read,write,remove,rename,access,opendir,closedir,mkstemp};
+pub use windows_api::{realpath,fopen,fseek,ftell,fdopen,close,read,write,remove,rename,access,opendir,closedir,mkstemp,mkdtemp,rmdir};
 use windows_api::{win_arguments,win_arguments_free,win_environment,win_absolute,win_run_tool,win_valid_image,_errno};
 pub fn platform_windows()->bool{return true;}
 pub fn platform_path_separator()->u8{return 59;}

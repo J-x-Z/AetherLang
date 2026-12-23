@@ -53,13 +53,9 @@ fn boot_bare_object(ctx:*BootContext,path:*u8)->bool {
   && h[4]==2 && h[5]==1 && h[6]==1 && h[16]==1 && h[17]==0
   && h[18]==ctx.bare.machine && h[19]==0 && h[20]==1 && h[52]==64 && h[53]==0;
 }
-pub fn boot_native_publish(ctx:*BootContext,options:*BootCommand,source:*u8)->bool {
- let stage:*u8=boot_sibling(ctx,options.output);
+pub fn boot_native_publish(ctx:*BootContext,options:*BootCommand,source:*u8,stage:*u8)->bool {
  let args:**u8=boot_alloc(ctx,((options.object_count as u64)+(options.library_count as u64)+16)*(size_of(*u8) as u64)) as **u8;
  if ctx.failed {return false;}
- let descriptor:i32=mkstemp(stage);
- if descriptor<0 {perror("aether-core: create output");return false;}
- if close(descriptor)!=0 {perror("aether-core: close output");remove(stage);return false;}
  let mut cc:*u8=options.cc;if cc==0 as *u8{cc=platform_env(ctx,"CC");}let mut n:i32=0;
  if cc!=0 as *u8 && cc[0]!=0 {args[n]=cc;}else{args[n]="clang";}
  n=n+1;if ctx.bare.machine!=0{args[n]=ctx.bare.argument;n=n+1;}args[n]=options.optimize;n=n+1;args[n]="-x";n=n+1;
@@ -79,7 +75,7 @@ pub fn boot_native_publish(ctx:*BootContext,options:*BootCommand,source:*u8)->bo
    n+=1;
   }
   if ctx.packed_relocation {
-   let info:*u8=boot_host_info(ctx);if ctx.failed{remove(stage);return false;}
+   let info:*u8=boot_host_info(ctx);if ctx.failed{return false;}
    if strcmp(info,"Darwin")==0 {args[n]="-Wl,-no_fixup_chains";n=n+1;}
   }
  }
@@ -91,7 +87,6 @@ pub fn boot_native_publish(ctx:*BootContext,options:*BootCommand,source:*u8)->bo
  }
  if ok && !options.object && access(stage,1)!=0 {ok=false;perror("aether-core: output is not executable");}
  if ok && rename(stage,options.output)!=0 {ok=false;perror("aether-core: replace output");}
- if !ok {remove(stage);}
  return ok;
 }
 
