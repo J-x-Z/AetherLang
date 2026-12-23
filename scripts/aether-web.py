@@ -89,7 +89,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version",action="version",version="aether-web "+VERSION)
     parser.add_argument("source",type=Path,help="a .aeth file with main() or an exported aether_run")
-    parser.add_argument("--compiler",help="0.3.2 self-hosted compiler, defaults to WEB_COMPILER, adjacent SDK, then PATH")
+    parser.add_argument("--compiler",help="0.3.3-dev self-hosted compiler, defaults to WEB_COMPILER, adjacent SDK, then PATH")
     parser.add_argument("-I","--include",type=Path,action="append",default=[])
     parser.add_argument("--target",choices=["web","native"],default="web")
     parser.add_argument("--profile",choices=["plain","quantum"],default="plain",help="quantum activates the AWP1 adapter")

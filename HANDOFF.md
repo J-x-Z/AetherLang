@@ -4,6 +4,22 @@
 
 本机日常终端可直接运行 `aethc`、`aethc-native`、`jxz` 和 `jxz-native`。工具链安装在外置卷 `/Volumes/WINDOWS/work/aetherlang-toolchain`。
 
+## 0.3.3-dev · 2026-12-23
+
+从 `b1c22f2` 开始，继续使用 `work/aetherlang-upgrade`。当前提交用 `git rev-parse HEAD` 核对。
+本地验证目录为 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/security-033-20261223`。
+已完成 `1cb72a7` 严格锁定与 `cad6ae4` 签名依赖及原生对象授权。自举 JXZ 通过 20 项注册表测试。
+本机复测可从仓库根目录运行以下命令，验签需 OpenSSL 3，ML-DSA 需 3.5+。
+
+```sh
+OUT=$(mktemp -d /Volumes/WINDOWS/work/aetherlang-upgrade-work/registry-check.XXXXXX)
+export JXZ_TEST_OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl
+AETHC="$(command -v aethc-native)" AETHER_BACKEND=llvm sh jxz/build.sh "$OUT/jxz"
+python3 -B jxz/tests/registry.py --jxz "$OUT/jxz" --aethc "$(command -v aethc)" --work-dir "$OUT/registry"
+```
+
+下一项为验证宿主发行构建的符号精简和外部回调，然后接入加密资源与 FileVeil 公共凭证。已安装的正式工具链仍为 0.3.2。
+
 ## 0.3.2 正式版与日用安装 · 2026-12-17
 
 [GitHub 发行版](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.2) 的源码是 `e90c481d191238ab9f68f3486958ff2990b16ade`。[主线](https://github.com/J-x-Z/AetherLang/actions/runs/50027773650)、[Linux 双架构](https://github.com/J-x-Z/AetherLang/actions/runs/50024436203)、[Windows](https://github.com/J-x-Z/AetherLang/actions/runs/50026552779) 验收通过。10 项公开附件共 170,347,456 字节，匿名下载比对一致。FileVeil 签名仅覆盖独立校验清单。[构建和嵌入](docs/WEB.md) · [复测](docs/results/web-release-0.3.2.json)
