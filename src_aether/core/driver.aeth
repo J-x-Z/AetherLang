@@ -5,7 +5,7 @@ use runtime::*;
 use project::*;
 use semantic::boot_check;
 use web_target::web_check;
-use host_posix::boot_errno_target;
+use host_posix::{boot_errno_target,boot_host_info};
 use emitter::boot_emit;
 use emitter_llvm::{boot_emit_llvm,boot_llvm_supported};
 use native_driver::*;
@@ -106,6 +106,10 @@ fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regul
     continue;
    }
    if strcmp(arg,"-q")==0 || strcmp(arg,"--quiet")==0 {continue;}
+   if strcmp(arg,"--strip")==0 {
+    if cmd.strip{return boot_arguments_error(ctx,"duplicate --strip");}
+    cmd.strip=true;continue;
+   }
    if strcmp(arg,"--check")==0 {
     if cmd.check || native {return boot_arguments_error(ctx,"conflicting check or build command");}
     cmd.check=true;
@@ -161,6 +165,16 @@ fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regul
   } else {
    if cmd.input!=0 as *u8 {return boot_arguments_error(ctx,"expected one input file");}
    cmd.input=arg;
+  }
+ }
+ if cmd.strip {
+  if cmd.check || cmd.lsp || format!=0 || ctx.web || ctx.bare.machine!=0 || (!native && !regular) {
+   return boot_arguments_error(ctx,"--strip requires a hosted executable build");
+  }
+  let host:*u8=boot_host_info(ctx);
+  if ctx.failed{return false;}
+  if strcmp(host,"Darwin")!=0 && strcmp(host,"Linux")!=0 && strcmp(host,"Windows")!=0 {
+   return boot_arguments_error(ctx,"--strip requires a macOS, Linux or MinGW executable link");
   }
  }
  if ctx.web && (cmd.lsp || cmd.symbols || backend==2 || (!cmd.check && format!=1)) {
@@ -239,7 +253,7 @@ fn boot_platform_entry(argc:i32,argv:**u8,regular:bool)->i32{
 fn boot_compiler_entry(argc:i32,argv:**u8,regular:bool)->i32 {
  if argc==2 && (strcmp(argv[1],"--version")==0 || strcmp(argv[1],"-V")==0){printf("aethc %s (self-hosted)\n",boot_version());return 0;}
  if argc==2 && (strcmp(argv[1],"--help")==0 || strcmp(argv[1],"-h")==0){
-  printf("Usage: aethc [build|check] SOURCE [-I DIR] [--backend llvm|c] [-O0..3] [-o FILE]\n");
+  printf("Usage: aethc [build|check] SOURCE [-I DIR] [--backend llvm|c] [-O0..3] [--strip] [-o FILE]\n");
   printf("       [--emit-c|--emit-llvm|--emit-obj] [--target native|web|x86_64-unknown-none|aarch64-unknown-none] [--link-object FILE] [-l LIB] [--cc CC]\n");return 0;
  }
  let ctx:*BootContext=boot_context_new(0 as *u8,0,"aether-core");

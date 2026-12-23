@@ -24,6 +24,13 @@ can select `llvm` or `c` explicitly. `AETHC` selects the compiler executable and
 `CC` selects its linker/C compiler; neither accepts shell text or flag strings.
 Compiler diagnostics and nonzero exit codes are preserved. `run` returns the program's exit status (or 128 + terminating signal).
 
+Use `jxz build --release --strip` or `aethc build src/main.aeth -O2 --strip`
+for a hosted executable. Linking drops private symbols and debug records on
+macOS and Linux, and the COFF symbol table on Windows with LLVM-MinGW.
+Explicit exports and string literals can remain visible. Keep a separate
+unstripped build for debugging. The compiler rejects the flag for checks,
+bare targets and intermediate outputs. Zig cross builds already use `-s`.
+
 ### Quantum programs
 
 With the 0.3.1 package directory on `PATH`, `jxz qisa build` and `dump` use

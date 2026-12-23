@@ -21,7 +21,7 @@ pub fn boot_target(ctx:*BootContext,name:*u8)->bool {
 extern "C" {fn fgetc(file:*void)->i32;}
 
 pub struct BootCommand {
- input:*u8, output:*u8, lsp:bool, symbols:bool, json_errors:bool, llvm:bool, native:bool, object:bool, check:bool,
+ input:*u8, output:*u8, lsp:bool, symbols:bool, json_errors:bool, llvm:bool, native:bool, object:bool, check:bool, strip:bool,
  optimize:*u8,cc:*u8,objects:**u8,object_count:i32,libraries:**u8,library_count:i32
 }
 pub fn boot_sibling(ctx:*BootContext,output:*u8)->*u8 {
@@ -73,6 +73,11 @@ pub fn boot_native_publish(ctx:*BootContext,options:*BootCommand,source:*u8)->bo
  if !options.object {
   i=0;while i<options.library_count{args[n]=options.libraries[i];n=n+1;i=i+1;}
   if !platform_windows(){args[n]="-lm";n=n+1;}
+  // Discard locals at final link and keep the C ABI exports intact.
+  if options.strip {
+   if platform_windows(){args[n]="-Wl,--strip-all";}else{args[n]="-Wl,-x,-S";}
+   n+=1;
+  }
   if ctx.packed_relocation {
    let info:*u8=boot_host_info(ctx);if ctx.failed{remove(stage);return false;}
    if strcmp(info,"Darwin")==0 {args[n]="-Wl,-no_fixup_chains";n=n+1;}

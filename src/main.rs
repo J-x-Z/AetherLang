@@ -55,6 +55,9 @@ struct Cli {
     emit_llvm: bool,
     #[arg(short = 'O', default_value_t = 0, global = true, value_parser = clap::value_parser!(u8).range(0..=3))]
     opt_level: u8,
+    /// Strip a hosted executable at link time (macOS, Linux or MinGW)
+    #[arg(long, global = true)]
+    strip: bool,
     #[arg(long, value_enum, default_value = default_backend(), global = true)]
     backend: Backend,
     #[arg(long, default_value = "native", global = true)]
@@ -123,6 +126,10 @@ fn main() {
 }
 
 fn run(cli: &Cli) -> Result<(), Diagnostic> {
+    if cli.strip && (cli.emit_ir || cli.emit_llvm || cli.emit_obj || cli.emit_c ||
+        cli.linker_script.is_some() || !matches!(&cli.command, None | Some(Commands::Build { .. }))) {
+        return Err("--strip requires a hosted executable build".into());
+    }
     let llvm_backend = matches!(cli.backend, Backend::Llvm) && !cli.emit_c && !cli.emit_ir;
     let (input, check) = match &cli.command {
         Some(Commands::Build { input }) => (input, false),
@@ -167,6 +174,10 @@ fn run(cli: &Cli) -> Result<(), Diagnostic> {
         return Err("--emit-llvm requires --backend llvm".into());
     }
     let target = effective_target(&cli.target)?;
+    if cli.strip && target.macos_deployment.is_none() && !is_linux_target(&target.triple)
+        && !is_mingw_target(&target.triple) {
+        return Err("--strip requires a macOS, Linux or MinGW executable link".into());
+    }
     if cli.emit_c || matches!(cli.backend, Backend::C) {
         let c = CCodeGen::new(&target.triple).generate_source(&ir).map_err(|e| e.to_string())?;
         if cli.emit_c { write(&output, c.as_bytes())?; }
@@ -322,6 +333,11 @@ fn native_compile(cli: &Cli, target: &EffectiveTarget, input: &Path, output: &Pa
         if object { command.arg("-c"); }
         command.arg(input).arg("-o").arg(&staged.path);
         if !object {
+            // COFF symbols are separate from the PE export directory.
+            // Mach-O and ELF keep global names for external ABI consumers.
+            if cli.strip {
+                command.arg(if is_mingw_target(&target.triple) { "-Wl,--strip-all" } else { "-Wl,-x,-S" });
+            }
             if target.macos_deployment.is_some() && ir.has_packed_relocations() {
                 command.arg("-Wl,-no_fixup_chains");
             }
@@ -368,6 +384,11 @@ struct EffectiveTarget {
     pass_target: bool,
     macos_deployment: Option<String>,
     sdk: Option<PathBuf>,
+}
+
+fn is_mingw_target(target: &str) -> bool {
+    if target == "native" { return cfg!(all(windows, target_env = "gnu")); }
+    target.ends_with("-windows-gnu") || target.ends_with("-windows-gnullvm")
 }
 
 fn is_linux_target(target: &str) -> bool {

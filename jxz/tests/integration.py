@@ -486,6 +486,49 @@ fn main() -> i32 { if answer() == 42 { 0 } else { 9 } }
         self.run_jxz('clean')
         self.assertFalse((self.root / target / 'an app').exists())
 
+    @unittest.skipUnless(sys.platform in ('darwin','linux'), 'hosted Mach-O/ELF symbol policy')
+    def test_strip_keeps_external_abi_and_rejects_partial_outputs(self):
+        self.manifest()
+        self.build_settings("link_objects=['client.o']")
+        client = self.root/'client.c'
+        client.write_text('''extern int studio_callback(int);
+#ifdef __APPLE__
+#include <dlfcn.h>
+#endif
+static __attribute__((noinline)) int local_mixer_probe(int x){ return x+2; }
+int host_call(int x){
+#ifdef __APPLE__
+  int (*callback)(int)=(int(*)(int))dlsym(RTLD_DEFAULT,"studio_callback");
+  if (!callback || callback(x)!=studio_callback(x)) return -1;
+#endif
+  return local_mixer_probe(studio_callback(x));
+}
+''')
+        subprocess.run([ENV.get('CC','clang'),'-O0','-g','-c',client,'-o',self.root/'client.o'],
+                       env=ENV,timeout=30,check=True)
+        src=self.source(text='''extern "C"{fn host_call(x:i32)->i32;}
+#[no_mangle] fn studio_callback(x:i32)->i32{x*4}
+fn main()->i32{host_call(10)-42}
+''')
+        exe=self.root/'target/program'
+        def run_and_inspect():
+            subprocess.run([exe],env=ENV,timeout=10,check=True)
+            return subprocess.check_output(['nm',exe],env=ENV,text=True)
+        self.run_jxz('build','--release')
+        self.assertIn('local_mixer_probe',run_and_inspect())
+        self.run_jxz('build','--release','--strip')
+        symbols=run_and_inspect()
+        self.assertIn('studio_callback',symbols)
+        self.assertNotIn('local_mixer_probe',symbols)
+        self.assertNotIn(os.fsencode(self.root),exe.read_bytes())
+        if sys.platform=='darwin':
+            subprocess.run(['codesign','--verify','--strict',exe],check=True,env=ENV)
+        saved=exe.read_bytes()
+        for args in (['check',src],['build',src,'--emit-c','-o',exe],['build',src,'--emit-obj','-o',exe]):
+            p=subprocess.run([AETHC,*args,'--strip'],env=ENV,cwd=self.root,capture_output=True,timeout=30)
+            self.assertNotEqual(p.returncode,0,args)
+            self.assertEqual(saved,exe.read_bytes())
+
     def test_run_preserves_argument_boundaries_and_exit_status(self):
         self.manifest()
         self.source(text='''extern "C" { fn strcmp(a: *u8, b: *u8) -> i32; }

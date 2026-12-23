@@ -44,7 +44,7 @@ fn test_execute(cfg: *Config, file: *void, executable: *u8, lock: *void) -> i32 
                 puts(path);
                 // Never run a previous executable after a compile/link error.
                 remove(executable);
-                let compiled: i32 = compile_source(cfg, path, executable, false, lock);
+                let compiled: i32 = compile_source(cfg, path, executable, false, false, lock);
                 if compiled == 0 {
                     let mut args: [*u8; 2] = [executable, 0 as *u8];
                     if process_run(&args[0] as **u8, 0 as *u8) != 0 { failed = true; }

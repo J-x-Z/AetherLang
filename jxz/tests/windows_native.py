@@ -142,6 +142,11 @@ for backend in ['c','llvm']:
  assert (target/'.jxz-dependencies-owner').read_bytes()==b'JXZ-WIN-MARKER-1\nJXZ-PATH-DEPS-RECORD-1'
  assert (target/'.jxz-dependencies').read_bytes()==expected_record
  assert (target/'program.exe').is_file()
+ run('strip executable '+backend,[jxz,'build','--release','--strip'],root,extra={'AETHER_BACKEND':backend})
+ pe=(target/'program.exe').read_bytes()
+ header=int.from_bytes(pe[60:64],'little')
+ assert pe[header:header+4]==b'PE\0\0' and pe[header+12:header+20]==bytes(8)
+ run('stripped graph '+backend,[target/'program.exe'],root)
  run('local graph run '+backend,[jxz,'run','--','space value','; & |'],root,extra={'AETHER_BACKEND':backend});run('native enumeration '+backend,[jxz,'test'],root,extra={'AETHER_BACKEND':backend})
 record=(root/'target/.jxz-dependencies').read_bytes();run('deterministic graph record',[jxz,'build'],root);assert (root/'target/.jxz-dependencies').read_bytes()==record
 (leaf/'src/lib.aeth').write_text('pub fn value()->i32{return 44;}');run('dependency edit rebuilds',[jxz,'run'],root,3);(leaf/'src/lib.aeth').write_text('pub fn value()->i32{return 41;}')
