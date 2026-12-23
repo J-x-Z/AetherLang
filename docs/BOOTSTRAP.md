@@ -52,12 +52,32 @@ Native build defaults to direct LLVM IR and Clang. Select `--backend c` to
 compile generated C11. Set `CC` to one compiler executable. The driver passes
 arguments directly, checks child termination and native output type, and
 publishes only after a successful build. Existing executables survive a failed
-link. Linux ELF64 and macOS Mach-O64 are verified; target selection in this
-driver is native only. Bare `input.aeth -o output.c` retains the source-emission
-interface used by the preceding bootstrap generation. `--emit-llvm` emits IR
-without invoking the host compiler. `-I`, exact module bindings, `AETHER_PATH`,
+link. The hosted driver checks Linux ELF64 and macOS Mach-O64 outputs.
+Bare `input.aeth -o output.c` retains the source-emission interface used by
+the preceding bootstrap generation. `-I`, exact module bindings, `AETHER_PATH`,
 and the installed standard library are supported. Directory roots never expose
 siblings of an exact `NAME=FILE.aeth` package binding.
+
+**LLVM passes and target selection.** In 0.3.3, hosted `aethc-native --emit-llvm`
+defaults to `-O0`. It emits IR directly, without a `target triple` or
+`target datalayout`. At `-O1` through `-O3` the self-hosted driver calls
+Clang to optimize the module and supply the host target. The Rust seed can
+include both declarations even at `-O0`. Explicit bare-metal targets carry
+their own triple and layout at every level.
+
+Before choosing an object format, section name or ABI, inspect the module.
+If target information is absent, use the intended host toolchain to supply
+it. An empty triple gives no evidence for ELF. For a native build, this
+produces a second IR file without scheduling the LLVM optimization pipeline.
+
+```sh
+aethc-native build entry.aeth --backend llvm -O0 --emit-llvm -o base.ll
+clang -target "$(clang -print-target-triple)" -x ir -S -emit-llvm -O0 \
+  -Xclang -disable-llvm-passes base.ll -o host.ll
+```
+
+Keep the recorded target of cross-compiled modules. The absence of a triple
+does not make previously lowered ABI decisions portable to another platform.
 
 Imports may appear between top-level declarations. Supported forms are `use library;`,
 `use library as alias;`, `use library::item;`, `use library::item as alias;`,

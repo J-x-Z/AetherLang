@@ -1,0 +1,316 @@
+{
+  "release": "v0.3.3",
+  "source": "8fa8005b43c2a0f14ea71e37db7afa6a31da796c",
+  "publishedUtc": "2026-12-23T16:53:32Z",
+  "actions": {
+    "master-status": "https://github.com/J-x-Z/AetherLang/actions/runs/51370287152",
+    "linux-status": "https://github.com/J-x-Z/AetherLang/actions/runs/51367381130",
+    "windows-run": "https://github.com/J-x-Z/AetherLang/actions/runs/51369724829"
+  },
+  "anonymousDownloads": {
+    "archives": 7,
+    "files": 10,
+    "bytes": 170575537,
+    "allMatched": true
+  },
+  "fileveil": {
+    "scope": "Detached TOML table of archive hashes",
+    "keyId": "a49a9c666d1d1e6b87022e4de91a4ab6229d04f0112ff3b3057d9a7b10ea40da",
+    "signature": "valid",
+    "trust": "not_assessed",
+    "tamperedContentRejected": true
+  },
+  "macOSArm64": {
+    "readmeNative": {
+      "path": "SDK only",
+      "commands": 6,
+      "counts": [
+        2098,
+        1998,
+        0,
+        0
+      ]
+    },
+    "borrowedKeyLimits": [
+      {
+        "backend": "c",
+        "size": 1,
+        "encrypted": 1323,
+        "reuses": 2
+      },
+      {
+        "backend": "llvm",
+        "size": 1,
+        "encrypted": 1323,
+        "reuses": 2
+      },
+      {
+        "backend": "c",
+        "size": 16777216,
+        "encrypted": 16778552,
+        "reuses": 2
+      },
+      {
+        "backend": "llvm",
+        "size": 16777216,
+        "encrypted": 16778552,
+        "reuses": 2
+      }
+    ],
+    "regularFixedPoint": [
+      "c",
+      "ll"
+    ],
+    "bootstrapPerBackend": 144,
+    "registryAndProjectTests": {
+      "native": {
+        "backend": "llvm",
+        "registry": 20,
+        "projects": 45
+      },
+      "seed": {
+        "backend": "c",
+        "registry": 20,
+        "projects": 45
+      }
+    },
+    "assetChecks": [
+      {
+        "compiler": "aethc 0.3.3",
+        "executions": 84
+      },
+      {
+        "compiler": "aethc 0.3.3 (self-hosted)",
+        "executions": 84
+      }
+    ],
+    "openssl": "OpenSSL 3.6.5 29 Sep 2026 (Library: OpenSSL 3.6.5 29 Sep 2026)",
+    "assetBytes": 440,
+    "sealedBytes": 1771,
+    "assetFixture": "examples/vqpu/two_spin.aeth",
+    "assetCases": {
+      "authorized": 0,
+      "independent": 0,
+      "wrong-recipient": 23,
+      "absent-key": 21,
+      "wrong-algorithm": 21,
+      "trailing-key": 21,
+      "oversized-key": 21,
+      "tag": 23,
+      "ciphertext": 23,
+      "truncated": 20,
+      "extra": 20,
+      "short-length": 20,
+      "wrong-profile": 20,
+      "other-phase": 25
+    },
+    "expected": {
+      "xx": 0.8447346217574986,
+      "yx": -0.19084920435835123,
+      "p": [
+        0.75,
+        0.0,
+        2.7755575615628914e-17,
+        0.24999999999999992
+      ]
+    },
+    "reproducibility": {
+      "workload": "examples/vqpu/grover.aeth",
+      "combinations": "LLVM and C at -O2, with and without --strip. Two builds to the same path per pair. Each executable ran and passed codesign --verify --strict.",
+      "pairsPerDriver": 4,
+      "identicalBeforeFix": {
+        "seed": 4,
+        "selfHosted": 0
+      },
+      "identicalReleased": {
+        "seed": 4,
+        "selfHosted": 4
+      }
+    },
+    "scale": {
+      "metal": {
+        "passed": 80,
+        "skipped": 0,
+        "deepLayers": 14,
+        "amplitudesPerLayer": 4194304,
+        "peakLayerAbsoluteError": 5.57496678525e-09
+      },
+      "vulkan": {
+        "passed": 80,
+        "skipped": 0,
+        "deepLayers": 14,
+        "amplitudesPerLayer": 4194304,
+        "peakLayerAbsoluteError": 5.29963280328e-09
+      }
+    },
+    "web": [
+      {
+        "engine": "chromium",
+        "version": "160.0.8195.19",
+        "pages": 9,
+        "sdkChecks": 65,
+        "steps": 192,
+        "drift": 0
+      },
+      {
+        "engine": "firefox",
+        "version": "162.0",
+        "pages": 9,
+        "sdkChecks": 46,
+        "steps": 192,
+        "drift": 0
+      },
+      {
+        "engine": "webkit",
+        "version": "27.2",
+        "pages": 9,
+        "sdkChecks": 65,
+        "steps": 192,
+        "drift": 0
+      }
+    ]
+  },
+  "secondAppleSilicon": {
+    "assetChecks": 56,
+    "independentHost": true,
+    "qubits": 22,
+    "engines": {
+      "metal": {
+        "passes": 264,
+        "maxComponentError": 5.3730591531575556e-08
+      },
+      "vulkan": {
+        "passes": 264,
+        "maxComponentError": 5.3730591531575556e-08
+      }
+    }
+  },
+  "windowsX64": {
+    "physical": true,
+    "suites": [
+      "clang-version",
+      "clang-build",
+      "clang-run",
+      "qisa-native",
+      "compiler-native",
+      "jxz-native",
+      "mcp-protocol",
+      "mcp-native",
+      "process-native",
+      "csv-native"
+    ],
+    "assetChecks": 56,
+    "vulkan": "NVIDIA GeForce RTX 3060 Laptop GPU",
+    "cpuAndVulkanCounts": [
+      2098,
+      0,
+      0,
+      1998
+    ]
+  },
+  "linux": {
+    "x86_64": {
+      "distro": "Ubuntu 24.04.5 LTS",
+      "checks": {
+        "c": 144,
+        "llvm": 144,
+        "async": 284,
+        "jxz-aethc": 45,
+        "jxz-aethc-native": 45
+      },
+      "abi": {
+        "CXXABI": "1.3.13",
+        "GLIBC": "2.39",
+        "GLIBCXX": "3.4.30"
+      },
+      "llvm": "libLLVM.so.21.1"
+    },
+    "aarch64": {
+      "distro": "Ubuntu 24.04.5 LTS",
+      "checks": {
+        "c": 144,
+        "llvm": 144,
+        "async": 284,
+        "jxz-aethc": 45,
+        "jxz-aethc-native": 45
+      },
+      "abi": {
+        "CXXABI": "1.3.13",
+        "GLIBC": "2.39",
+        "GLIBCXX": "3.4.30"
+      },
+      "llvm": "libLLVM.so.21.1"
+    }
+  },
+  "androidArm64": {
+    "crossBuild": true,
+    "deviceRun": false,
+    "innerFiles": 177
+  },
+  "buildSample": {
+    "workload": "jxz/src/main.aeth",
+    "driver": "aethc-native",
+    "backend": "llvm -O2",
+    "host": "Apple M4, macOS arm64",
+    "method": "Compile the same 0.3.3 source and sysroot with each packaged driver. Three interleaved rounds. Median elapsed time in ms and Darwin wait4 max RSS in bytes. Run jxz asset pin three times per build on the same 16 MiB file. pin_ms includes process start and I/O. Single-machine sample.",
+    "inputSHA256": "341aacac661ccb210720bedaa9ead5d668fe5ea41a73532fc147c71e34040df1",
+    "medians": {
+      "0.3.2": {
+        "wall_ms": 594.28,
+        "max_rss_bytes": 69697536,
+        "bytes": 121584,
+        "pin_ms": 52.3
+      },
+      "0.3.3": {
+        "wall_ms": 575.54,
+        "max_rss_bytes": 69337088,
+        "bytes": 121568,
+        "pin_ms": 50.0
+      },
+      "0.3.3 strip": {
+        "wall_ms": 572.33,
+        "max_rss_bytes": 69713920,
+        "bytes": 118752,
+        "pin_ms": 49.13
+      }
+    }
+  },
+  "macOSLocalC": {
+    "sameNameIdenticalAfterCSeed": [
+      "aethc-native",
+      "jxz-native",
+      "qisac",
+      "vqobserve",
+      "vqsample",
+      "vqrun",
+      "qresume",
+      "aether-equiv",
+      "aether-schedule"
+    ],
+    "command": "sh scripts/test.sh c",
+    "elapsedSeconds": 1204.65,
+    "unitTests": 198,
+    "installationAndRollback": 49,
+    "selfHostedAsync": 284,
+    "driverChecks": 78,
+    "llvmBootstrap": 123,
+    "releaseNoDefaultFeatures": true
+  },
+  "windowsRunner": {
+    "native": 10,
+    "abi": [
+      "MinGW",
+      "MSVC"
+    ],
+    "optimization": [
+      "O0",
+      "O2"
+    ]
+  },
+  "expandedTests": {
+    "scope": "Expanded suite in the follow-up test commit. Includes the earlier cases. Counts are not additive.",
+    "macOSPackagedSeedWithFileVeil": 88,
+    "macOSFreshJxzSelfHosted": 60,
+    "windowsInstalled": 60
+  }
+}

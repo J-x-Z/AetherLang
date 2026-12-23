@@ -132,6 +132,9 @@ show how to encrypt a data file for an ML-KEM-768 recipient and verify its
 content before use. This optional feature needs OpenSSL with ML-KEM CMS
 support. The built-in pin works without FileVeil.
 
+The [0.3.3 verification record](docs/results/security-release-0.3.3.json) includes
+asset rejection cases, repeat-build comparisons and per-platform results.
+
 ## Start a project
 
 `jxz init` writes `Jxz.toml` and a Core entry point in the **current directory**.

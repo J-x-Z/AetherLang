@@ -110,6 +110,8 @@ jxz qisa schedule run cpu folded.aqi fp32 state.f32 --checksum sha256
 
 [使用指南](docs/SECURITY.md)和[双自旋示例](examples/security/protected_aqi.aeth)演示如何给 ML-KEM-768 接收者加密资源，并在应用读到明文前核验内容。此功能需安装支持 ML-KEM CMS 的 OpenSSL。内置的内容校验可独立使用，也可接入 FileVeil 可信凭证。
 
+[0.3.3 验收记录](docs/results/security-release-0.3.3.json)列出了加密资源拒绝用例、重复构建比对和各平台实测结果。
+
 ## 创建项目
 
 `jxz init` 会在**当前目录**写入 `Jxz.toml` 和一个 Core 入口文件。

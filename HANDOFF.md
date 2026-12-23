@@ -4,21 +4,25 @@
 
 本机日常终端可直接运行 `aethc`、`aethc-native`、`jxz` 和 `jxz-native`。工具链安装在外置卷 `/Volumes/WINDOWS/work/aetherlang-toolchain`。
 
-## 0.3.3 发行验收 · 2026-12-23
+## 0.3.3 正式版与日用安装 · 2026-12-23
 
-从 `b1c22f2` 开始，继续使用 `work/aetherlang-upgrade`。当前提交用 `git rev-parse HEAD` 核对。
-本地验证目录为 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/security-033-20261223`。
-已完成 `1cb72a7` 严格锁定与 `cad6ae4` 签名依赖及原生对象授权。自举 JXZ 通过 20 项注册表测试。
-本机复测可从仓库根目录运行以下命令，验签需 OpenSSL 3，ML-DSA 需 3.5+。
+[正式发行版](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.3) 对应 `8fa8005b43c2a0f14ea71e37db7afa6a31da796c`，从 `b1c22f2` 升级。[主线](https://github.com/J-x-Z/AetherLang/actions/runs/51370287152)、[Linux 双架构](https://github.com/J-x-Z/AetherLang/actions/runs/51367381130)和 [Windows 发行包与 ABI](https://github.com/J-x-Z/AetherLang/actions/runs/51369724829) 通过。7 个包和 3 个清单共 170,575,537 字节，匿名下载逐字节核对通过。FileVeil 签名覆盖独立 TOML 校验清单。[复测数据](docs/results/security-release-0.3.3.json) · [用法与迁移](docs/SECURITY.md)
+
+- JXZ 支持锁文件、离线构建、注册表验签和原生对象授权。注册表依赖含 `link_objects` 时，需要配置发布者公钥并批准清单摘要。加密资源先认证并核对独立内容摘要，再交给应用。链接选项 `--strip` 仅精简符号。
+- Mac mini、MacBook Air 和 Windows x64 日用命令已更新，均保留 0.3.2。macOS 上两套编译器的 8 组同路径重构建均逐字节一致。纯 C 种子引导后同名重建的 9 个工具与发布包一致。Windows 扩展名省略时不会覆盖相邻的 EXE。Android arm64 完成交叉构建与 177 个文件校验，未做本版手机实测。
+- 外置验收目录为 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/security-033-20261223/release`。下面的命令从仓库根目录运行，复测验签和资源读取需要支持 ML-DSA 与 ML-KEM CMS 的 OpenSSL。
 
 ```sh
 OUT=$(mktemp -d /Volumes/WINDOWS/work/aetherlang-upgrade-work/registry-check.XXXXXX)
-export JXZ_TEST_OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl
-AETHC="$(command -v aethc-native)" AETHER_BACKEND=llvm sh jxz/build.sh "$OUT/jxz"
-python3 -B jxz/tests/registry.py --jxz "$OUT/jxz" --aethc "$(command -v aethc)" --work-dir "$OUT/registry"
+SDK=/Volumes/WINDOWS/work/aetherlang-toolchain/bin
+O="$(brew --prefix openssl@3)"
+export JXZ_TEST_OPENSSL="$O/bin/openssl"
+python3 -B jxz/tests/registry.py --jxz "$SDK/jxz-native" --aethc "$SDK/aethc-native" --work-dir "$OUT/registry"
+python3 -B "$SDK/tests/security_assets.py" --jxz "$SDK/jxz-native" --compiler "$SDK/aethc-native" \
+  --openssl "$O/bin/openssl" --libcrypto "$O/lib/libcrypto.3.dylib" --work-dir "$OUT/assets"
 ```
 
-`c10de28` 完成宿主链接时符号精简，`52c625d` 接通原生加密资源、内容校验和可选 FileVeil 凭证。见[使用和迁移](docs/SECURITY.md)。Mac 两代编译器与双后端运行 168 次，Windows 预验通过 28 次和 55 项 JXZ 检查。正式版种子与自举版本号已统一，C 和 LLVM 自举定点通过。下一步复测完整桌面包，保留 0.3.2 回退并核对 GitHub 附件。
+发行后的测试提交 `0115674` 增加了应用持有密钥的重复使用和 1 字节、16 MiB 两端的回归，在 macOS CI 使用现有自举工具链。下一次发版时从 `master` 构建，并核对这 4 个边界用例也已随 SDK 分发。
 
 ## 0.3.2 正式版与日用安装 · 2026-12-17
 
