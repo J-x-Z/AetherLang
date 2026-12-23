@@ -31,9 +31,16 @@ Explicit exports and string literals can remain visible. Keep a separate
 unstripped build for debugging. The compiler rejects the flag for checks,
 bare targets and intermediate outputs. Zig cross builds already use `-s`.
 
+### Data assets
+
+Use `jxz asset pin FILE -o src/asset_pin.aeth` with trusted build inputs.
+To encrypt data for a recipient, run `jxz asset seal FILE --recipient device.crt -o data.cms`.
+Both commands require a fresh output path. The [asset guide](../docs/SECURITY.md)
+covers the runtime, OpenSSL dependency and optional FileVeil reference checks.
+
 ### Quantum programs
 
-With the 0.3.1 package directory on `PATH`, `jxz qisa build` and `dump` use
+With the SDK directory on `PATH`, `jxz qisa build` and `dump` use
 `qisac`. The `run`, `sample` and `observe` subcommands use `vqrun`, `vqsample`
 and `vqobserve`. Override these executables with `AETHER_QISAC`,
 `AETHER_VQRUN`, `AETHER_VQSAMPLE` and `AETHER_VQOBSERVE`. Use

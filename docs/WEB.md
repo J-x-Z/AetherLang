@@ -1,15 +1,15 @@
-# AetherLang 0.3.2 · 在浏览器本机运行
+# AetherLang 0.3.3 · 在浏览器本机运行
 
 **离线体验**　从构建产物里双击 `offline/mote.html`。选「月兔」或「星鳐」，固定相机，拖动旋转角。冻结模拟后，几何仍会绘制，步数与 ⟨Z⟩ 停住。`offline/lab.html` 可改线路、运行、保存和恢复。`offline/fit.html` 用五个点做拟合。这三个文件都能单独拷走。
 
-**网页分发**　把 `public/` 里的全部文件按原目录结构放到站点的 `/aether/0.3.2/`。入口为该路径下的 `index.html`，也可以只复制一个完整子目录。访客只需要支持下表基线的浏览器。目录版要通过静态 HTTP(S) 访问，直接打开多文件版 `index.html` 可能被浏览器的本地文件策略拦截。计算在访客自己的 Worker 内完成，无需 Python、LLVM、AetherLang、账号、API、插件或后端服务。
+**网页分发**　把 `public/` 里的全部文件按原目录结构放到站点的 `/aether/0.3.3/`。入口为该路径下的 `index.html`，也可以只复制一个完整子目录。访客只需要支持下表基线的浏览器。目录版要通过静态 HTTP(S) 访问，直接打开多文件版 `index.html` 可能被浏览器的本地文件策略拦截。计算在访客自己的 Worker 内完成，无需 Python、LLVM、AetherLang、账号、API、插件或后端服务。
 
 ## 在 FallenStar.studio 嵌入
 
 文件和页面放在同一站点时直接粘贴下方代码。将 `mote/` 换成 `lab/` 或 `fit/` 即可切换应用。页面可并排放多个实例。参见[独立 HTML](../examples/web/embed.html)。
 
 ```html
-<iframe title="Mote 量子形态" src="/aether/0.3.2/mote/"
+<iframe title="Mote 量子形态" src="/aether/0.3.3/mote/"
         width="100%" height="820" loading="lazy"
         referrerpolicy="no-referrer" allow="webgpu"></iframe>
 ```
@@ -22,7 +22,7 @@
 
 ## 用已安装的桌面 SDK 构建
 
-在 macOS、Linux 或 Windows 安装 0.3.2 桌面包。开发机另备 Python 3、带 wasm32 的 Clang 和 wasm-ld。默认使用同一 SDK 中的自举编译器，可用 WEB_COMPILER 明确覆盖。以下命令适用于把安装目录加入 PATH 的 POSIX 用户。Windows 在解压目录内使用 .\aether-web.cmd，示例目录就在包内。访客无需这些工具。
+在 macOS、Linux 或 Windows 安装 0.3.3 桌面包。开发机另备 Python 3、带 wasm32 的 Clang 和 wasm-ld。默认使用同一 SDK 中的自举编译器，可用 WEB_COMPILER 明确覆盖。以下命令适用于把安装目录加入 PATH 的 POSIX 用户。Windows 在解压目录内使用 .\aether-web.cmd，示例目录就在包内。访客无需这些工具。
 
 ~~~sh
 kit="$HOME/.aetherlang/bin"
@@ -37,7 +37,7 @@ aether-web "$src/lab.aeth" --ui "$src/lab" --profile quantum \
 
 ## 从干净检出构建
 
-在 0.3.2 源码根目录执行。以下使用 POSIX shell，实测宿主为 macOS arm64。准备仓库锁定的 Rust 1.100.0、宿主 C 工具链、Python 3、含 wasm32 目标的 Clang 和 `wasm-ld`。首次构建需可取得 Cargo.lock 的依赖。系统 Clang 可能没有 WebAssembly 目标，本机使用 Homebrew LLVM 21 的 clang 和 LLD 23。可通过 `CC`、`AETHER_WEB_CC`、`AETHER_WEB_LD` 分别指定。只构建原生程序无需任何 Web 工具。
+在 0.3.3 源码根目录执行。以下使用 POSIX shell，实测宿主为 macOS arm64。准备仓库锁定的 Rust 1.100.0、宿主 C 工具链、Python 3、含 wasm32 目标的 Clang 和 `wasm-ld`。首次构建需可取得 Cargo.lock 的依赖。系统 Clang 可能没有 WebAssembly 目标，本机使用 Homebrew LLVM 21 的 clang 和 LLD 23。可通过 `CC`、`AETHER_WEB_CC`、`AETHER_WEB_LD` 分别指定。只构建原生程序无需任何 Web 工具。
 
 ```sh
 out="$(mktemp -d "$PWD/aw032.XXXXXX")"
@@ -50,7 +50,7 @@ fi
 "$AETHER_WEB_LD" --version
 unset AETHC_SEED
 sh scripts/build_web.sh compiler "$WEB_COMPILER"
-pkg="$out/AetherLang-0.3.2"
+pkg="$out/AetherLang-0.3.3"
 sh scripts/build_web.sh bundle "$pkg"
 sh scripts/build_web.sh verify "$pkg"
 sh scripts/build_web.sh preview "$pkg" 8000

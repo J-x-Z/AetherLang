@@ -4,7 +4,7 @@
 
 本机日常终端可直接运行 `aethc`、`aethc-native`、`jxz` 和 `jxz-native`。工具链安装在外置卷 `/Volumes/WINDOWS/work/aetherlang-toolchain`。
 
-## 0.3.3-dev · 2026-12-23
+## 0.3.3 发行验收 · 2026-12-23
 
 从 `b1c22f2` 开始，继续使用 `work/aetherlang-upgrade`。当前提交用 `git rev-parse HEAD` 核对。
 本地验证目录为 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/security-033-20261223`。
@@ -18,7 +18,7 @@ AETHC="$(command -v aethc-native)" AETHER_BACKEND=llvm sh jxz/build.sh "$OUT/jxz
 python3 -B jxz/tests/registry.py --jxz "$OUT/jxz" --aethc "$(command -v aethc)" --work-dir "$OUT/registry"
 ```
 
-下一项为验证宿主发行构建的符号精简和外部回调，然后接入加密资源与 FileVeil 公共凭证。已安装的正式工具链仍为 0.3.2。
+`c10de28` 完成宿主链接时符号精简，`52c625d` 接通原生加密资源、内容校验和可选 FileVeil 凭证。见[使用和迁移](docs/SECURITY.md)。Mac 两代编译器与双后端运行 168 次，Windows 预验通过 28 次和 55 项 JXZ 检查。正式版种子与自举版本号已统一，C 和 LLVM 自举定点通过。下一步复测完整桌面包，保留 0.3.2 回退并核对 GitHub 附件。
 
 ## 0.3.2 正式版与日用安装 · 2026-12-17
 

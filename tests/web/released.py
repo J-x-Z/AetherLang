@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory(prefix="aether web ") as temp:
         assert bool(proc.returncode) == failure, (args, proc.stdout[-1200:])
         return proc.stdout.decode("utf-8").strip()
 
-    assert run(tool, "--version") == "aether-web 0.3.3-dev"
+    assert run(tool, "--version") == "aether-web 0.3.3"
     source = examples / "lab.aeth"
     run(tool, source, "--ui", examples / "lab", "--playground", kit / "src_aether/core/web_playground.aeth",
         "--out-dir", "site", "--profile", "quantum", "--single-file", "-o", "pages/lab.html")

@@ -1,20 +1,20 @@
 # AetherLang
 
-[English](README.md) · [下载 0.3.2](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.2) · [示例](examples) · [语言特性](docs/FEATURES.md) · [JXZ](jxz/README.md)
+[English](README.md) · [下载 0.3.3](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.3) · [示例](examples) · [语言特性](docs/FEATURES.md) · [JXZ](jxz/README.md)
 
 AetherLang 通过 LLVM 或 C 把有类型的程序编译为原生可执行文件。
 可以用 **Script**（`.ath`）写命令行工具，用 **Core**（`.aeth`）控制内存布局和 C 接口，也可以把量子电路编译给内置的 CPU 或 GPU 模拟器运行。两种语法编写的原生程序共用类型检查器。
 
-**直接试用**　[下载离线网页](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.2/aetherlang-v0.3.2-offline.zip)，解压后双击 `mote.html`、`lab.html` 或 `fit.html`。
+**直接试用**　[下载离线网页](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.3/aetherlang-v0.3.3-offline.zip)，解压后双击 `mote.html`、`lab.html` 或 `fit.html`。
 浏览器在本机执行形态模拟、量子线路和拟合，访客无需安装工具链。部署站点可用
-[静态目录包](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.2/aetherlang-v0.3.2-web.zip)。桌面 SDK 提供 `aether-web`。
-[构建和嵌入指南](docs/WEB.md) · [三个示例](examples/web) · [发行复测](docs/results/web-release-0.3.2.json) · [首轮基准](docs/results/web-0.3.2.json)
+[静态目录包](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.3/aetherlang-v0.3.3-web.zip)。桌面 SDK 提供 `aether-web`。
+[构建和嵌入指南](docs/WEB.md) · [三个示例](examples/web) · [0.3.2 发行复测](docs/results/web-release-0.3.2.json) · [首轮基准](docs/results/web-0.3.2.json)
 
 ## 源码语言构成
 
 ![AetherLang 占 42.5%，Rust 占 25.9%，Python 占 18.1%，C / C++ / Obj-C 占 6.6%，JS / TS 占 3.6%，其他占 3.2%](docs/assets/source-mix.svg)
 
-仓库中有 **717 个 AetherLang 源文件**，包括[自举编译器目录](src_aether/core)中的 66 个 Core 文件。[Rust 种子编译器](src) 构建第一代编译器，随后 AetherLang 编译器会[重新编译自身并核对结果](scripts/build_selfhost.py)。
+[图表统计时](https://github.com/J-x-Z/AetherLang/tree/0b7248355c098aa7cd4e18975b8e7a346f6769b7)仓库中有 **717 个 AetherLang 源文件**，包括[自举编译器目录](src_aether/core)中的 66 个 Core 文件。[Rust 种子编译器](src) 构建第一代编译器，随后 AetherLang 编译器会[重新编译自身并核对结果](scripts/build_selfhost.py)。
 
 <details>
 <summary>统计方法和完整数据</summary>
@@ -57,16 +57,16 @@ aethc build squares.ath -O2 -o squares
 
 添加 `--backend c` 可以改用 C 后端。用 `--emit-llvm` 或 `--emit-c` 查看生成代码。在 Windows 上将输出文件命名为 `squares.exe`。
 
-## 安装 0.3.2
+## 安装 0.3.3
 
-下载对应的压缩包，解压前对照 [SHA256SUMS](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.2/SHA256SUMS) 核对 SHA-256。[发行说明](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.2) 列出了运行库版本要求和包内清单的哈希值。生成原生程序需要 Clang、链接器和 C 运行库。
+下载对应的压缩包，解压前对照 [SHA256SUMS](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.3/SHA256SUMS) 核对 SHA-256。[发行说明](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.3) 列出了运行库版本要求和包内清单的哈希值。生成原生程序需要 Clang、链接器和 C 运行库。
 
 | 平台 | 下载 | 工具链和可选的 GPU 支持 |
 | --- | --- | --- |
-| macOS 27 及以上，Apple 芯片 | [arm64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.2/aetherlang-v0.3.2-macos-arm64.tar.gz) | 自带 LLVM 21、zstd 和 MoltenVK 运行库，支持 Metal 和 Vulkan。 |
-| GNU/Linux | [x86-64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.2/aetherlang-v0.3.2-linux-x86_64.tgz) · [arm64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.2/aetherlang-v0.3.2-linux-aarch64.tgz) | 包内带有独立的 LLVM 21 动态库。系统需要兼容的 glibc 和 libstdc++。Vulkan 需要加载器和设备驱动。 |
-| Windows x64 | [ZIP](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.2/aetherlang-v0.3.2-windows-x86_64.zip) | 自举编译器和 JXZ。配合 llvm-mingw UCRT 使用。可选 Vulkan。 |
-| Android arm64 | [Termux / shell](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.2/aetherlang-v0.3.2-android-arm64.tgz) | 自举工具和 Vulkan。要在手机上链接程序，请在 Termux 安装 Clang。 |
+| macOS 27 及以上，Apple 芯片 | [arm64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.3/aetherlang-v0.3.3-macos-arm64.tar.gz) | 自带 LLVM 21、zstd 和 MoltenVK 运行库，支持 Metal 和 Vulkan。 |
+| GNU/Linux | [x86-64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.3/aetherlang-v0.3.3-linux-x86_64.tgz) · [arm64](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.3/aetherlang-v0.3.3-linux-aarch64.tgz) | 包内带有独立的 LLVM 21 动态库。系统需要兼容的 glibc 和 libstdc++。Vulkan 需要加载器和设备驱动。 |
+| Windows x64 | [ZIP](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.3/aetherlang-v0.3.3-windows-x86_64.zip) | 自举编译器和 JXZ。配合 llvm-mingw UCRT 使用。可选 Vulkan。 |
+| Android arm64 | [Termux / shell](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.3/aetherlang-v0.3.3-android-arm64.tgz) | 自举工具和 Vulkan。要在手机上链接程序，请在 Termux 安装 Clang。 |
 
 **macOS 和 Linux** 请在解压目录中运行以下命令。安装器需要 Python 3，会校验文件，再把 `bin` 切换到配套的新工具链和标准库。
 
@@ -89,7 +89,7 @@ export PATH="$HOME/.local/bin:$PATH"
 aethc --version
 ```
 
-### 0.3.2 原生模拟
+### 0.3.3 原生模拟
 
 将工具目录加入 PATH 后，在解压目录执行以下命令。内置模拟、等价检查与调度都无需 Python。
 
@@ -103,6 +103,12 @@ jxz qisa schedule run cpu folded.aqi fp32 state.f32 --checksum sha256
 ```
 
 第一份文件是四个小端 64 位计数 [2098, 1998, 0, 0]。第二份是首个挂起点的四个 FP32 复振幅，实部和虚部交错排列。设备校准、GPU 选择与误差界见[数学指南](docs/MATH_UPGRADE.md)。
+
+## 依赖验签与资源加密
+
+[JXZ](jxz/README.md) 可以验证注册表依赖的发布者签名，再用 `--frozen` 按锁文件离线构建。**升级提示**　从注册表下载的依赖如果链接原生对象，需要额外批准清单摘要。本地路径依赖沿用原有规则。构建发布版可用 `jxz build --release --strip` 移除私有符号。
+
+[使用指南](docs/SECURITY.md)和[双自旋示例](examples/security/protected_aqi.aeth)演示如何给 ML-KEM-768 接收者加密资源，并在应用读到明文前核验内容。此功能需安装支持 ML-KEM CMS 的 OpenSSL。内置的内容校验可独立使用，也可接入 FileVeil 可信凭证。
 
 ## 创建项目
 
@@ -174,9 +180,9 @@ aether-qplugins run native examples/math/native.json --binary "$PWD/target/math-
 od -An -t u8 "$PWD/target/math-sdk/counts.u64"
 ```
 
-0.3.2 发行包也包含这些原生命令。请参阅[数学示例、等价验证和调度实测](docs/MATH_UPGRADE.md)。官方安装脚本、MCP 和部分外部 SDK 仍需 Python。
+0.3.3 发行包也包含这些原生命令。请参阅[数学示例、等价验证和调度实测](docs/MATH_UPGRADE.md)。官方安装脚本、MCP 和部分外部 SDK 仍需 Python。
 
-可从当前源码构建[独立浏览器开发台](tools/web-studio/README.md)。它在本机 Worker 内编译和运行 Core 与 Script，与 v0.3.2 的网页示例分开构建。
+可从当前源码构建[独立浏览器开发台](tools/web-studio/README.md)。它在本机 Worker 内编译和运行 Core 与 Script，与 v0.3.3 的网页示例分开构建。
 
 ### 从 Rust 种子构建
 

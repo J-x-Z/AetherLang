@@ -84,6 +84,11 @@ abi_fixture = 'tests/regressions/aggregates/win64'
 suite_files.extend(subprocess.check_output(
     ['git', 'ls-tree', '--name-only', commit, '--', abi_fixture+'.aeth', abi_fixture+'.c'],
     cwd=repo, text=True).splitlines())
+security = ['examples/security/protected_aqi.aeth', 'tests/security_assets.py',
+            'tests/security_asset_contract.aeth', 'docs/SECURITY.md']
+if a.quantum_seed and subprocess.check_output(
+        ['git', 'ls-tree', '--name-only', commit, '--', 'stdlib/secure_asset.aeth'], cwd=repo):
+    suite_files.extend(security)
 paths = ['src_aether/core', 'jxz/src', 'stdlib', *suite_files, *frozen_mcp]
 web_launcher = 'scripts/aether-web.cmd'
 has_web = bool(subprocess.check_output(['git', 'ls-tree', '--name-only', commit, '--', web_launcher], cwd=repo))

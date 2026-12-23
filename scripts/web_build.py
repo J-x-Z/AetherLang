@@ -11,7 +11,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "runtime/web"
-VERSION = "0.3.3-dev"
+VERSION = "0.3.3"
 ABI = 1
 IMPORTS = "sin cos exp log pow atan2 tanh strtod aw_log aw_now aw_random aw_read aw_write aw_request aw_present".split()
 
