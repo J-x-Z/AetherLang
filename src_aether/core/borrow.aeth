@@ -271,6 +271,10 @@ fn br_statement(state:*BootBorrowState,node:*BootNode)->i32{
   let original:*BootBorrowEnv=state.env;
   state.env=br_clone(state.ctx,original);let yes:i32=br_statement(state,node.body);let yes_env:*BootBorrowEnv=state.env;
   state.env=br_clone(state.ctx,original);let no:i32=br_statement(state,node.third);let no_env:*BootBorrowEnv=state.env;
+  if node.left.kind==BN_BOOL{
+   if node.left.value!=0{state.env=yes_env;return yes;}
+   state.env=no_env;return no;
+  }
   if yes==1&&no==1{state.env=br_join(state.ctx,yes_env,no_env);return 1;}
   if yes==1{state.env=yes_env;return 1;}if no==1{state.env=no_env;return 1;}
   state.env=br_join(state.ctx,yes_env,no_env);return yes|no;

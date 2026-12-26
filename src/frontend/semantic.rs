@@ -13,6 +13,12 @@ use crate::types::*;
 use crate::types::type_system::ConstBinOp;
 use crate::utils::{Span, Error, Result};
 
+// The only conditions shared by type checking, flow analysis and IR that
+// can be selected without interpreting a potentially effectful expression.
+pub(crate) fn literal_branch(expr: &Expr) -> Option<bool> {
+    if let Expr::Literal(Literal::Bool(flag, _)) = expr { Some(*flag) } else { None }
+}
+
 #[path = "semantic_constants.rs"]
 mod constants;
 #[path = "semantic_system.rs"]
@@ -1184,30 +1190,7 @@ impl SemanticAnalyzer {
             Expr::Field { .. } => Ok(self.check_place_type(expr)?.unqualified().clone()),
 
             Expr::If { cond, then_block, else_block, .. } => {
-                let cond_ty = self.check_expr(cond)?;
-                if cond_ty != ResolvedType::bool() && cond_ty != ResolvedType::Unknown && cond_ty != ResolvedType::NEVER {
-                    self.errors.push(Error::TypeMismatch {
-                        expected: "bool".to_string(),
-                        got: format!("{:?}", cond_ty),
-                        span: cond.span(),
-                    });
-                }
-
-                self.symbols.enter_scope();
-                let then_ty = self.check_block(then_block)?;
-                self.symbols.exit_scope();
-
-                if cond_ty == ResolvedType::NEVER {return Ok(cond_ty);}
-                if let Some(else_block) = else_block {
-                    self.symbols.enter_scope();
-                    let else_ty = self.check_block(else_block)?;
-                    self.symbols.exit_scope();
-                    if then_ty == ResolvedType::NEVER { return Ok(else_ty); }
-                    self.require_type(&then_ty, &else_ty, else_block.span)?;
-                    Ok(then_ty)
-                } else {
-                    Ok(ResolvedType::unit())
-                }
+                self.check_if(cond, then_block, else_block.as_ref(), None)
             }
 
             Expr::Block(block) => {
@@ -1654,20 +1637,8 @@ impl SemanticAnalyzer {
                 let mut diverges=false;for (value, ty) in elements.iter().zip(types) { diverges |= self.check_expected_expr(value, ty)? == ResolvedType::NEVER; }
                 return Ok(if diverges {ResolvedType::NEVER}else{expected.clone()});
             }
-            (Expr::If { cond, then_block, else_block: Some(else_block), .. }, _) => {
-                if self.check_expected_expr(cond, &ResolvedType::BOOL)?==ResolvedType::NEVER {
-                    let saved=self.loop_breaks.clone();
-                    for block in [then_block,else_block] {self.symbols.enter_scope();let result=self.check_block(block);self.symbols.exit_scope();result?;}
-                    self.loop_breaks=saved;return Ok(ResolvedType::NEVER);
-                }
-                let mut diverges = true;
-                for block in [then_block, else_block] {
-                    self.symbols.enter_scope();
-                    let result = self.check_value_block(block, expected);
-                    self.symbols.exit_scope();
-                    diverges &= result? == ResolvedType::NEVER;
-                }
-                return Ok(if diverges { ResolvedType::NEVER } else { expected.clone() });
+            (Expr::If { cond, then_block, else_block, .. }, _) => {
+                return self.check_if(cond, then_block, else_block.as_ref(), Some(expected));
             }
             (Expr::Block(block), _) | (Expr::Unsafe { body: block, .. }, _) => {
                 self.symbols.enter_scope();
@@ -1716,6 +1687,50 @@ impl SemanticAnalyzer {
         if scrutinee != ResolvedType::NEVER {
             self.check_coverage(&scrutinee, arms, span)?;
         }
+        Ok(result)
+    }
+
+    fn check_branch(&mut self, body: &Block, reachable: bool, expected: Option<&ResolvedType>) -> Result<ResolvedType> {
+        let saved = (!reachable).then(|| self.loop_breaks.clone());
+        self.symbols.enter_scope();
+        // Check names, types and explicit tails even off the live path, but
+        // a missing value or a break on that path cannot cause fallthrough.
+        let tail = body.stmts.iter().rev().find(|s| !matches!(s, Stmt::Empty { .. }));
+        let result = match expected {
+            Some(ty) if reachable || matches!(tail, Some(Stmt::Expr(_))) => self.check_value_block(body, ty),
+            _ => self.check_block(body),
+        };
+        self.symbols.exit_scope();
+        if let Some(saved) = saved { self.loop_breaks = saved; }
+        result
+    }
+
+    fn check_if(&mut self, cond: &Expr, yes: &Block, no: Option<&Block>, expected: Option<&ResolvedType>) -> Result<ResolvedType> {
+        let condition = self.check_expected_expr(cond, &ResolvedType::BOOL)?;
+        if condition == ResolvedType::NEVER {
+            self.check_branch(yes, false, None)?;
+            if let Some(other) = no { self.check_branch(other, false, None)?; }
+            return Ok(condition);
+        }
+        let fixed = literal_branch(cond);
+        let infer = if no.is_some() || fixed == Some(true) { expected } else { None };
+        let a = self.check_branch(yes, fixed != Some(false), infer)?;
+        let b = if let Some(body) = no {
+            let b = self.check_branch(body, fixed != Some(true), expected)?;
+            if a != ResolvedType::NEVER && b != ResolvedType::NEVER &&
+                !(fixed == Some(true) && b == ResolvedType::UNIT) &&
+                !(fixed == Some(false) && a == ResolvedType::UNIT) {
+                self.require_type(&a, &b, body.span)?;
+            }
+            b
+        } else { ResolvedType::UNIT };
+        let result = match fixed {
+            Some(true) => a,
+            Some(false) => b,
+            None if no.is_none() || a == ResolvedType::NEVER => b,
+            None => a,
+        };
+        if let Some(ty) = expected { self.require_type(ty, &result, yes.span)?; }
         Ok(result)
     }
 

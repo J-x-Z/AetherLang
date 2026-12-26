@@ -1437,6 +1437,24 @@ impl<'a> Flow<'a> {
             .is_some_and(|ty| matches!(ty.unqualified(), ResolvedType::Tuple(_) | ResolvedType::Struct { .. } | ResolvedType::Array { .. } | ResolvedType::Owned(_)))
     }
 
+    // Continue validating the untaken block. Never merge its ownership
+    // changes, return provenance, or loop exits into a reachable successor.
+    fn inactive_branch(&mut self, body: &Block, live: &HashSet<String>) -> Result<()> {
+        let before = self.state.clone();
+        let returned = self.returned.clone();
+        let returns = self.return_states.len();
+        let exits = self.loops.last().map(|e| (e.breaks.len(), e.continues.len()));
+        self.block(body, live)?;
+        self.state = before;
+        self.returned = returned;
+        self.return_states.truncate(returns);
+        if let (Some((b,c)), Some(last)) = (exits, self.loops.last_mut()) {
+            last.breaks.truncate(b);
+            last.continues.truncate(c);
+        }
+        Ok(())
+    }
+
     fn expr_inner(
         &mut self,
         expression: &Expr,
@@ -1669,6 +1687,16 @@ impl<'a> Flow<'a> {
                 if let Some(other) = else_block { block_names(other, &mut branches); }
                 if self.condition(cond, &branches)?.is_none() {
                     return Ok(None);
+                }
+                if let Some(flag) = literal_branch(cond) {
+                    if flag {
+                        if let Some(other) = else_block { self.inactive_branch(other, live)?; }
+                        return self.block(then_block, live);
+                    }
+                    self.inactive_branch(then_block, live)?;
+                    return if let Some(other) = else_block {
+                        self.block(other, live)
+                    } else { Ok(Some(Value::unit())) };
                 }
                 let before = self.state.clone();
                 let first = self.block(then_block, live)?;
@@ -2638,6 +2666,14 @@ mod tests {
     fn divergence_propagates_through_initializers_and_unreachable_jumps() {
         yes("fn f()->i32{let unused:i32={return 42;};}");
         yes("fn f()->i32{loop{return 42;break;}}");
+        yes("fn f()->i32{if true {return 1;}}");
+        yes("fn f()->u64{if true {18446744073709551615}}");
+        yes("fn f()->i32{loop{if false{break;}return 3;}}");
+        yes("fn f()->i32{let x:i32;if true{x=1;}x}");
+        no("fn f()->i32{if false{return 3;}}");
+        no("fn f(x:bool)->i32{if x{return 3;}}");
+        no("fn f()->i32{if false{return true;}if true{return 2;}}");
+        no("fn f()->i32{if true{2}else{false}}");
         yes("fn sink(x:i32){} fn f()->i32{sink({return 42;});}");
         yes("fn f()->i32{let a:[i32;2]=[1,{return 42;}];}");
         yes("fn f()->i32{while true{return 42;}}");

@@ -750,6 +750,9 @@ impl IRGenerator {
             }
 
             Expr::If { cond, then_block, else_block, .. } => {
+                // Keep explicit control flow in unoptimized IR. A dead edge
+                // cannot supply a phi operand or create a fallthrough.
+                let fixed = crate::frontend::semantic::literal_branch(cond);
                 let temporary_start=self.owned_checkpoint();
                 let cond_val = self.generate_expr(cond)?;
                 self.cleanup_owned_temporaries(temporary_start,self.owned.depth,None)?;
@@ -766,7 +769,10 @@ impl IRGenerator {
                 });
 
                 self.current_block = then_id;
-                let then_result = self.generate_block(then_block)?;
+                let then_result = if fixed == Some(false) {
+                    self.set_terminator_current(Terminator::Unreachable);
+                    None
+                } else { self.generate_block(then_block)? };
                 
                 let then_jumps_to_merge = if self.get_current_terminator().is_none() {
                     if let Some(value)=&then_result {self.transfer_owned_value(value);}
@@ -776,7 +782,10 @@ impl IRGenerator {
                 let then_exit = self.current_block;
 
                 self.current_block = else_id;
-                let else_result = if let Some(eb) = else_block {
+                let else_result = if fixed == Some(true) {
+                    self.set_terminator_current(Terminator::Unreachable);
+                    None
+                } else if let Some(eb) = else_block {
                     self.generate_block(eb)?
                 } else { None }; // Void if no else
                 

@@ -1,0 +1,23 @@
+// A syntactically present break must not add a reachable exit, and a
+// syntactically present move must not consume a live value on another path.
+struct Item {n:i32}
+static mut dropped:i32=0;
+@drop fn close(t:own Item) {dropped+=t.n;}
+fn make()->own Item {unsafe {return Item{n:4} as own Item;}}
+fn consume(t:own Item) {}
+fn taken()->i32 {
+    let t:own Item=make();
+    if false {consume(t);}
+    if true {return t.n;}
+}
+fn quiet()->i32 {
+    loop {if false {break;}return 9;}
+}
+fn maximum()->u64 {if true {18446744073709551615}}
+fn select()->i32 {if false {return 0;} else {return 7;}}
+fn main()->i32 {
+    if taken()!=4 || dropped!=4 {return 1;}
+    if quiet()!=9 || maximum()!=18446744073709551615 {return 2;}
+    if select()!=7 {return 3;}
+    0
+}
