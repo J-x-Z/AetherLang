@@ -41,11 +41,15 @@ fn bs_type_inner(ctx:*BootContext)->*BootType{
  }
  return boot_resolve_type(ctx,name,0 as *BootModule,token);
 }
+// Match src/script/parser.rs. Comparisons produce bool, so equality with
+// a boolean on the left must wait for the ordering expression on the right.
+const BS_PREFIX:i32=11;
 fn bs_bp(kind:i32)->i32{
  if kind==BT_OR{return 1;}if kind==BT_AND{return 2;}
- if kind==124{return 4;}if kind==94{return 5;}if kind==38{return 6;}
- if kind==BT_EQ||kind==BT_NE||kind==60||kind==62||kind==BT_LE||kind==BT_GE{return 3;}
- if kind==BT_SHL||kind==BT_SHR{return 7;}if kind==43||kind==45{return 8;}if kind==42||kind==47||kind==37{return 9;}return 0;
+ if kind==BT_EQ||kind==BT_NE{return 3;}
+ if kind==60||kind==62||kind==BT_LE||kind==BT_GE{return 4;}
+ if kind==124{return 5;}if kind==94{return 6;}if kind==38{return 7;}
+ if kind==BT_SHL||kind==BT_SHR{return 8;}if kind==43||kind==45{return 9;}if kind==42||kind==47||kind==37{return 10;}return 0;
 }
 fn bs_tree(ctx:*BootContext,node:*BootNode)->bool{
  if ctx.failed{return false;}let mut depth:i32=0;
@@ -59,7 +63,7 @@ fn bs_expr(ctx:*BootContext,minimum:i32)->*BootNode{
 }
 fn bs_primary(ctx:*BootContext)->*BootNode{
  let token:*BootToken=ctx.cursor;let kind:i32=token.kind;
- if bs_word(ctx,"await"){ctx.cursor=token.next;let node:*BootNode=boot_node(ctx,BN_AWAIT,token);if !ctx.failed{node.left=bs_expr(ctx,10);}return node;}
+ if bs_word(ctx,"await"){ctx.cursor=token.next;let node:*BootNode=boot_node(ctx,BN_AWAIT,token);if !ctx.failed{node.left=bs_expr(ctx,BS_PREFIX);}return node;}
  if bs_word(ctx,"lambda"){return bs_lambda(ctx);}
  if kind==BT_INT||kind==BT_FLOAT||kind==BT_STRING{
   ctx.cursor=token.next;let mut k:i32=BN_INT;if kind==BT_FLOAT{k=BN_FLOAT;}if kind==BT_STRING{k=BN_STRING;}
@@ -69,7 +73,7 @@ fn bs_primary(ctx:*BootContext)->*BootNode{
   ctx.cursor=token.next;let node:*BootNode=boot_node(ctx,BN_BOOL,token);if !ctx.failed&&strcmp(token.text,"true")==0{node.value=1;}return node;
  }
  if kind==BS_NOT||kind==45||kind==43||kind==126{
-  ctx.cursor=token.next;let mut minimum:i32=10;if kind==BS_NOT{minimum=3;}
+  ctx.cursor=token.next;let mut minimum:i32=BS_PREFIX;if kind==BS_NOT{minimum=3;}
   let inner:*BootNode=bs_expr(ctx,minimum);if ctx.failed{return inner;}if kind==43{return inner;}
   let node:*BootNode=boot_node(ctx,BN_UNARY,token);if !ctx.failed{node.left=inner;node.op=kind;if kind==BS_NOT{node.op=33;}}return node;
  }

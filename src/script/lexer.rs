@@ -179,6 +179,7 @@ impl Lexer {
             Some('&') => { self.advance(); self.update_or_operator(CompoundOp::BitAnd, TokenKind::BitAnd) }
             Some('|') => { self.advance(); self.update_or_operator(CompoundOp::BitOr, TokenKind::BitOr) }
             Some('^') => { self.advance(); self.update_or_operator(CompoundOp::BitXor, TokenKind::BitXor) }
+            Some('~') => { self.advance(); self.make_token(TokenKind::BitNot) }
             Some('<') | Some('>') | Some('!') => {
                 let first = self.advance().unwrap();
                 if first != '!' && self.peek() == Some(first) {

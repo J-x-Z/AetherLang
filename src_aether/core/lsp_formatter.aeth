@@ -19,16 +19,19 @@ pub fn ls_option(options:*LspJson,key:*u8,fallback:bool)->bool {
     if node==0 as *LspJson || node.kind!=LJ_BOOL {return fallback;}
     return strcmp(node.text,"true")==0;
 }
-fn lf_prefix(token:*BootToken)->bool {
+fn lf_prefix(token:*BootToken,script:bool)->bool {
     if token==0 as *BootToken || token.kind!=BT_IDENT {return false;}
+    // Formatting uses the shared lexical stream before Script's keyword pass.
+    if script && (strcmp(token.text,"not")==0 || strcmp(token.text,"and")==0 ||
+                  strcmp(token.text,"or")==0 || strcmp(token.text,"elif")==0) {return true;}
     return strcmp(token.text,"return")==0 || strcmp(token.text,"if")==0 ||
            strcmp(token.text,"while")==0 || strcmp(token.text,"match")==0 ||
            strcmp(token.text,"as")==0 || strcmp(token.text,"in")==0;
 }
-fn lf_unary(prior:*BootToken,t:*BootToken)->bool {
+fn lf_unary(prior:*BootToken,t:*BootToken,script:bool)->bool {
     if t.kind==33 || t.kind==126 {return true;}
     if t.kind!=45 && t.kind!=42 && t.kind!=38 {return false;}
-    if prior==0 as *BootToken || lf_prefix(prior) {return true;}
+    if prior==0 as *BootToken || lf_prefix(prior,script) {return true;}
     return prior.kind!=BT_IDENT && prior.kind!=BT_INT && prior.kind!=BT_FLOAT &&
            prior.kind!=BT_STRING && prior.kind!=41 && prior.kind!=93 &&
            prior.kind!=125 && prior.kind!=63;
@@ -47,7 +50,7 @@ fn lf_space(prior:*BootToken,t:*BootToken,unary:bool,path:bool,existing:bool,scr
                    y==BT_SHR || y==BT_GE || y==BT_ASSIGN_BASE+BT_SHR) {return existing;}
     if x==60 || x==62 || y==60 || y==62 {return existing;}
     if y==40 || y==91 {
-        if lf_prefix(prior) {return true;}
+        if lf_prefix(prior,script) {return true;}
         return x!=BT_IDENT && x!=41 && x!=93 && x!=63;
     }
     return true;
@@ -80,7 +83,7 @@ fn lf_line(state:*LfState,row:i32,start:u64,end:u64)->bool {
         if token.kind==40 || token.kind==91 || token.kind==123 {
             if state.depth>=512 {return false;}state.depth+=1;
         }
-        unary=lf_unary(previous,token);
+        unary=lf_unary(previous,token,state.script);
         path=token.kind==58 && previous!=0 as *BootToken && previous.kind==58;
         previous=token;state.token=token.next;at=last;
         if state.out.failed {return false;}

@@ -486,7 +486,14 @@ impl Transpiler {
             Expr::Float { value, .. } => format!("{:?}", value),
             Expr::Boolean { value, .. } => value.to_string(),
             Expr::String { value, .. } => format!("\"{}\"", Self::escape_string(value)),
-            Expr::Unary { op, expr, .. } => format!("({}{})", if matches!(op, UnaryOp::Not) { "!" } else { "-" }, self.expression(expr)?),
+            Expr::Unary { op, expr, .. } => {
+                let operator = match op {
+                    UnaryOp::Not => "!",
+                    UnaryOp::Neg => "-",
+                    UnaryOp::BitNot => "~",
+                };
+                format!("({}{})", operator, self.expression(expr)?)
+            }
             Expr::Binary { left, op, right, .. } => {
                 let operator = match op {
                     BinOp::Add => "+", BinOp::Sub => "-", BinOp::Mul => "*", BinOp::Div => "/", BinOp::Mod => "%",

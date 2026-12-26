@@ -223,7 +223,16 @@ def run(args):
     crlf = out / "换行.ath"
     crlf.write_bytes(multiline.replace("\n", "\r\n").encode())
     output = "你好，Aether! ' []\n".encode()
-    examples = [(FIXTURES/"linkage.aeth", b""), (crlf, output)]
+    examples = [(FIXTURES/"linkage.aeth", b""), (crlf, output), (FIXTURES/"precedence.ath", b"")]
+    # The checked-in version is canonical, including comments and indentation.
+    operators = FIXTURES/"precedence.ath"
+    uneven = out / "uneven.ath"
+    uneven.write_bytes(operators.read_bytes().replace(b"~2 * 3", b"~ 2*3").replace(b"or -7", b"or - 7"))
+    assert uneven.read_bytes() != operators.read_bytes()
+    for src in (uneven, operators):
+        assert sample([tools["self"], "fmt", src])[0] == operators.read_bytes()
+    if not args.quick:
+        examples.append((uneven, b""))
     examples.extend(implicit_types(out))
     if not args.quick:
         extra = out / "quotes.ath"
@@ -244,6 +253,10 @@ def run(args):
         "missing": "def area(r) -> int:\n    return r\ndef main():\n    return 0\n",
         "duplicate": "def area(r: int,\n         r: int) -> int:\n    return r\ndef main():\n    return 0\n",
         "comptime": "@comptime\ndef gen():\n    pass\ndef main():\n    return 0\n",
+        "ordered-bool": "def main():\n    if (True == False) < True:\n        return 1\n    return 0\n",
+        "chained-order": "def main():\n    if 1 < 2 < 3:\n        return 1\n    return 0\n",
+        "non-integral-complement": "def main():\n    return ~0.25\n",
+        "bool-complement": "def main():\n    return ~True\n",
     }
     for tool, compiler in tools.items():
         records["locations"].extend(check_locations(tool, compiler, out))

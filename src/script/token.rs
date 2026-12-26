@@ -39,7 +39,7 @@ pub enum TokenKind {
     Plus,       // +
     Minus,      // -
     Star,       // *
-    Percent, BitAnd, BitOr, BitXor, Shl, Shr,
+    Percent, BitAnd, BitOr, BitXor, BitNot, Shl, Shr,
     Compound(crate::frontend::ast::CompoundOp),
     Slash,      // /
     Eq,         // =

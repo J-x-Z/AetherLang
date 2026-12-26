@@ -132,7 +132,7 @@ pub enum BinOp {
 }
 
 #[derive(Debug, Clone)]
-pub enum UnaryOp { Neg, Not }
+pub enum UnaryOp { Neg, Not, BitNot }
 
 impl Expr {
     pub fn diagnostic_span(&self) -> Span {

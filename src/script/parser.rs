@@ -477,7 +477,12 @@ impl Parser {
             self.advance();let value=self.parse_call()?;let mut span=token.span;span.end=value.span().end;
             return Ok(Expr::Call{func:Box::new(Expr::Identifier{name:"@async_await".into(),span:token.span}),args:vec![value],span});
         }
-        let op = match token.kind { TokenKind::Minus => Some(UnaryOp::Neg), TokenKind::Not => Some(UnaryOp::Not), _ => None };
+        let op = match token.kind {
+            TokenKind::Minus => Some(UnaryOp::Neg),
+            TokenKind::Not => Some(UnaryOp::Not),
+            TokenKind::BitNot => Some(UnaryOp::BitNot),
+            _ => None,
+        };
         if let Some(op) = op {
             self.advance();
             let expr = if matches!(op, UnaryOp::Not) { self.parse_binary(3)? } else { self.parse_unary()? };
