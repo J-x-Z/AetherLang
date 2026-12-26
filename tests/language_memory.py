@@ -57,6 +57,9 @@ BOUNDARIES = {
         "packed_inner":"struct D{n:i64}@repr(packed) struct H{tag:u8,d:D}fn f(h:&H)->&i64{&h.d.n}",
     },
     "E2405": {
+        "group_missing_field":PAIR+'fn f(){let r:own Pair=Pair{left:make(1)};}',
+        "group_duplicate_field":PAIR+'fn f(){let r:own Pair=Pair{left:make(1),left:make(2)};}',
+        "group_extra_field":PAIR+'fn f(){let r:own Pair=Pair{left:make(1),right:make(2),extra:make(3)};}',
         "overwrite_group":GROUP+'if b{take(r.left);}r.left=make(3);}',
         "mutate_group_payload":GROUP+'r.left.id=4;}',
         "group_to_group":GROUP+'let t:own Pair=r;}',
