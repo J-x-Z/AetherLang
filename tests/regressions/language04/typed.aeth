@@ -1,0 +1,83 @@
+use result::Result;
+extern "C"{fn puts(s:*u8)->i32;}
+
+interface Grid{
+ type Cell;
+ fn get(self:&Self)->Self::Cell;
+}
+struct Pixel{n:u8}
+impl Grid for Pixel{
+ type Cell=u8;
+ fn get(self:&Self)->Self::Cell{self.n}
+}
+fn sample<T:Grid,const R:usize,const C:usize>(
+ grid:&T,data:[T::Cell;R*C],rows:[u8;R],columns:[u8;C]
+)->T::Cell{
+ return data[R*C-1];
+}
+fn fallback<T:Grid>(value:T::Cell,grid:&T)->T::Cell{return value;}
+
+// Keep an owner live while a closure suspends with a projected value.
+struct Ticket{code:i32}
+static mut drops:i32=0;
+@drop fn release(t:own Ticket){drops+=1;}
+async fn leaf<T:Grid>(g:T,fail:bool)->Result<T::Cell,i32>{
+ let t:own Ticket=unsafe{Ticket{code:7} as own Ticket};
+ let saved:T::Cell=g.get();
+ let forward:_=async ||->T::Cell{await yield_now();return saved;};
+ let value:T::Cell=await forward();
+ if fail{return Result::Err(t.code);}
+ return Result::Ok(value);
+}
+async fn outer<T:Grid>(g:T,fail:bool)->Result<T::Cell,i32>{
+ let value:T::Cell=(await leaf(g,fail))?;
+ return Result::Ok(value);
+}
+
+enum Group<T>{Pair((T,bool)),Idle}
+async fn choose(v:Group<bool>,guard:bool)->i32{
+ await yield_now();
+ match v{
+  Group::Pair((true,_))=>1,
+  Group::Pair((false,false))=>2,
+  Group::Pair((false,true))=>3,
+  Group::Idle=>4,
+ }
+}
+
+fn main()->i32{
+ let p:Pixel=Pixel{n:41};
+ if sample(&p,[1,2,3,4,5,42],[0;2],[0;3])!=42{return 1;}
+ if fallback(7,&p)!=7{return 2;}
+ let mut good:_=outer(p,false);
+ match good.poll(){Pending()=>{},_=>{return 3;}}
+ match good.poll(){Ready(Result::Ok(41))=>{},_=>{return 4;}}
+ if drops!=1{return 5;}
+ let mut bad:_=outer(p,true);
+ match bad.poll(){Pending()=>{},_=>{return 6;}}
+ match bad.poll(){Ready(Result::Err(7))=>{},_=>{return 7;}}
+ if drops!=2{return 8;}
+ let mut stop:_=outer(p,true);
+ match stop.poll(){Pending()=>{},_=>{return 9;}}
+ if drops!=2{return 10;}
+ stop.cancel();
+ if drops!=3{return 11;}
+
+ let mut choice:_=choose(Group::Pair((false,true)),false);
+ match choice.poll(){Pending()=>{},_=>{return 12;}}
+ match choice.poll(){Ready(3)=>{},_=>{return 13;}}
+
+ let x:i32=9;
+ let mut pair:(i32,bool)=(x,true);
+ let capture:_=async ||->i32{
+  await yield_now();
+  if pair.1{return pair.0;}
+  return 0;
+ };
+ pair.1=false;
+ let mut task:_=capture();
+ match task.poll(){Pending()=>{},_=>{return 14;}}
+ match task.poll(){Ready(9)=>{},_=>{return 15;}}
+ puts("typed composition ok");
+ return 0;
+}
