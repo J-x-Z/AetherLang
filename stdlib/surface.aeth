@@ -1,0 +1,703 @@
+// Serialized Surface IR. The owner controls real resource and fence lifetimes.
+// All memory is reserved at open. Slot zero and generation zero are invalid.
+use alloc::alloc_zeroed;
+use sys_wire::*;
+extern "C" {
+    fn free(p:*void);
+    fn memset(p:*void,c:i32,n:usize)->*void;
+    fn memcmp(a:*void,b:*void,n:usize)->i32;
+}
+
+pub const ASURF_WAYLAND:u32=1;
+pub const ASURF_TOPLEVEL:u32=2;
+pub const ASURF_POPUP:u32=3;
+pub const ASURF_SUBSURFACE:u32=4;
+pub const ASURF_WINDOWS:u32=5;
+pub const ASURF_MACOS:u32=6;
+pub const ASURF_REMOTE:u32=7;
+pub const ASURF_DISPLAY:u32=8;
+pub const ASURF_OFFSCREEN:u32=9;
+pub const ASURF_DESYNC:u32=1;
+pub const ASURF_PENDING:u32=0;
+pub const ASURF_COMMITTED:u32=1;
+pub const ASURF_PRESENTED:u32=2;
+pub const ASURF_RELEASED:u32=3;
+pub const ASURF_CACHED:u32=4;
+pub const ASURF_DISCARDED:u32=5;
+pub const ASURF_LOGICAL:u32=0;
+pub const ASURF_PHYSICAL:u32=1;
+pub const ASURF_ATTACHED:u32=1;
+pub const ASURF_DETACHED:u32=2;
+pub const ASURF_CHANGED:u32=4;
+pub const ASURF_MERGED:u32=8;
+pub const ASURF_ORPHAN:u32=16;
+pub const ASURF_DROPPED:u32=32;
+pub const ASURF_DAMAGE_FALLBACK:u32=64;
+
+pub struct ASurfaceRef {pub id:u64,pub generation:u64}
+pub struct ASurfaceRect {pub x:i32,pub y:i32,pub width:u32,pub height:u32}
+pub struct ASurfaceRegion {pub count:u32,pub full:u32,pub rects:[ASurfaceRect;8]}
+pub struct ASurfaceState {
+    pub geometry:ASurfaceRect,
+    pub logical_width:u32,pub logical_height:u32,pub physical_width:u32,pub physical_height:u32,
+    pub buffer_scale:u32,pub fractional_scale:u32,pub transform:u32,pub color_space:u32,
+    pub pixel_format:u32,pub alpha_mode:u32,pub extension_kind:u32,pub extension_version:u32,
+    pub extension_bytes:u32,pub extension:[u8;64],
+    pub opaque:ASurfaceRegion,pub input:ASurfaceRegion
+}
+pub struct ASurfaceReceipt {
+    pub ticket:u64,pub transaction:u64,pub superseded:u64,pub phase:u32,pub members:u32
+}
+pub struct ASurfaceFrame {
+    pub surface:ASurfaceRef,pub parent:ASurfaceRef,pub buffer:ASurfaceRef,
+    pub ticket:u64,pub transaction:u64,pub acquire:u64,pub presented_ns:u64,
+    pub role:u32,pub phase:u32,pub flags:u32,pub callback_count:u32,pub ready:u32,pub complete:u32,
+    pub state:ASurfaceState,pub damage:ASurfaceRegion
+}
+pub struct ASurfaceCallbacks {pub surface:ASurfaceRef,pub ids:[u64;8],pub count:u32,pub reserved:u32}
+pub struct ASurfaceRelease {pub buffer:ASurfaceRef,pub remaining:u32,pub emit:u32}
+pub struct ASurfaceStats {
+    pub reserved_bytes:u64,pub commits:u64,pub transactions:u64,pub presented:u64,
+    pub discarded:u64,pub released:u64,pub buffer_releases:u64,pub callbacks:u64,
+    pub cancelled:u64,pub merged:u64,pub unchanged:u64,pub full_damage:u64,pub acquire_waits:u64,
+    pub surfaces:u32,pub frames:u32,pub buffers:u32,pub peak_frames:u32
+}
+
+struct SFNode {
+    key:ASurfaceRef,parent:ASurfaceRef,content:ASurfaceRef,attachment:ASurfaceRef,
+    last:u64,cached:u64,last_callback:u64,acquire:u64,callbacks:[u64;8],
+    role:u32,desync:u32,up:u32,child:u32,sibling:u32,next:u32,head:u32,
+    action:u32,count:u32,changed:u32,
+    pending:ASurfaceState,current:ASurfaceState,logical:ASurfaceRegion,physical:ASurfaceRegion
+}
+struct SFEntry {
+    frame:ASurfaceFrame,callbacks:[u64;8],previous:u64,previous_callback:u64,
+    owner:u32,older:u32,newer:u32,next:u32,pin:u32
+}
+struct SFBuffer {key:ASurfaceRef,refs:u32,next:u32}
+pub struct ASurfaceRuntime {
+    nodes:*SFNode,entries:*SFEntry,pins:*SFBuffer,ids:*u32,buckets:*u32,
+    generation:u64,serial:u64,
+    node_limit:u32,entry_limit:u32,pin_limit:u32,free_node:u32,free_entry:u32,free_pin:u32,
+    stats:ASurfaceStats
+}
+
+fn sf_free(r:*ASurfaceRuntime) {
+    free(r.nodes as *void);free(r.entries as *void);free(r.pins as *void);
+    free(r.ids as *void);free(r.buckets as *void);free(r as *void);
+}
+#[no_mangle]
+pub fn asurf_abi()->u32 {1}
+#[no_mangle]
+pub fn asurf_new(surfaces:u32,frames:u32,buffers:u32)->*ASurfaceRuntime {
+    if surfaces==0 || frames==0 || buffers==0 || surfaces>65535 || frames>65535 || buffers>65535 {
+        return 0 as *ASurfaceRuntime;
+    }
+    let r:*ASurfaceRuntime=alloc_zeroed(1,size_of(ASurfaceRuntime) as u64) as *ASurfaceRuntime;
+    if r==0 as *ASurfaceRuntime {return r;}
+    let ns:u64=(surfaces+1) as u64;
+    let nf:u64=(frames+1) as u64;
+    let nb:u64=(buffers+1) as u64;
+    r.nodes=alloc_zeroed(ns,size_of(SFNode) as u64) as *SFNode;
+    r.entries=alloc_zeroed(nf,size_of(SFEntry) as u64) as *SFEntry;
+    r.pins=alloc_zeroed(nb,size_of(SFBuffer) as u64) as *SFBuffer;
+    r.ids=alloc_zeroed(ns,4) as *u32;r.buckets=alloc_zeroed(nb,4) as *u32;
+    if r.nodes==0 as *SFNode || r.entries==0 as *SFEntry || r.pins==0 as *SFBuffer ||
+       r.ids==0 as *u32 || r.buckets==0 as *u32 {sf_free(r);return 0 as *ASurfaceRuntime;}
+    r.node_limit=surfaces;r.entry_limit=frames;r.pin_limit=buffers;
+    r.stats.reserved_bytes=(size_of(ASurfaceRuntime) as u64)+ns*((size_of(SFNode) as u64)+4)+
+        nf*(size_of(SFEntry) as u64)+nb*((size_of(SFBuffer) as u64)+4);
+    let mut i:u32=1;
+    while i<surfaces {r.nodes[i].next=i+1;i+=1;}
+    i=1;
+    while i<frames {r.entries[i].next=i+1;i+=1;}
+    i=1;
+    while i<buffers {r.pins[i].next=i+1;i+=1;}
+    r.free_node=1;r.free_entry=1;r.free_pin=1;r
+}
+#[no_mangle]
+pub fn asurf_drop(r:*ASurfaceRuntime)->i32 {
+    if r==0 as *ASurfaceRuntime {return AS_INVALID;}
+    if r.stats.surfaces!=0 || r.stats.frames!=0 || r.stats.buffers!=0 {return AS_BUSY;}
+    sf_free(r);0
+}
+#[no_mangle]
+pub fn asurf_stats(r:*ASurfaceRuntime,out:*ASurfaceStats)->i32 {
+    if r==0 as *ASurfaceRuntime || out==0 as *ASurfaceStats {return AS_INVALID;}
+    *out=r.stats;0
+}
+
+fn sf_hash(id:u64,n:u32)->u32 {((id^(id>>32))%(n as u64)) as u32}
+fn sf_lookup(r:*ASurfaceRuntime,id:u64)->u32 {
+    let mut i:u32=r.ids[sf_hash(id,r.node_limit)];
+    while i!=0 {
+        if r.nodes[i].key.id==id {return i;}
+        i=r.nodes[i].next;
+    }
+    0
+}
+fn sf_node(r:*ASurfaceRuntime,key:*ASurfaceRef)->u32 {
+    if r==0 as *ASurfaceRuntime || key==0 as *ASurfaceRef || key.id==0 || key.generation==0 {return 0;}
+    let i:u32=sf_lookup(r,key.id);
+    if r.nodes[i].key.generation!=key.generation {return 0;}
+    i
+}
+// Tickets carry a slot and a monotonic serial. A reused slot never aliases a
+// late completion. Stop before the 48-bit serial would wrap.
+fn sf_entry(r:*ASurfaceRuntime,ticket:u64)->u32 {
+    if r==0 as *ASurfaceRuntime || ticket==0 {return 0;}
+    let i:u32=(ticket&65535) as u32;
+    if i>r.entry_limit || r.entries[i].frame.ticket!=ticket {return 0;}
+    i
+}
+fn sf_bucket(r:*ASurfaceRuntime,b:*ASurfaceRef)->u32 {
+    sf_hash(b.id^(b.generation*2654435761),r.pin_limit)
+}
+fn sf_pin(r:*ASurfaceRuntime,b:*ASurfaceRef)->u32 {
+    let mut i:u32=r.buckets[sf_bucket(r,b)];
+    while i!=0 {
+        if r.pins[i].key.id==b.id && r.pins[i].key.generation==b.generation {return i;}
+        i=r.pins[i].next;
+    }
+    0
+}
+fn sf_reference(r:*ASurfaceRuntime,b:*ASurfaceRef)->u32 {
+    let mut i:u32=sf_pin(r,b);
+    if i==0 {
+        i=r.free_pin;
+        if i==0 {return 0;}
+        r.free_pin=r.pins[i].next;
+        let h:u32=sf_bucket(r,b);
+        r.pins[i].key=*b;r.pins[i].next=r.buckets[h];r.buckets[h]=i;
+        r.stats.buffers+=1;
+    }
+    r.pins[i].refs+=1;i
+}
+fn sf_unpin(r:*ASurfaceRuntime,i:u32) {
+    let h:u32=sf_bucket(r,&r.pins[i].key as *ASurfaceRef);
+    let mut link:*u32=&mut r.buckets[h] as *u32;
+    while *link!=i {link=&mut r.pins[*link].next as *u32;}
+    *link=r.pins[i].next;r.pins[i].next=r.free_pin;r.free_pin=i;r.stats.buffers-=1;
+}
+#[no_mangle]
+pub fn asurf_refs(r:*ASurfaceRuntime,b:*ASurfaceRef,out:*u32)->i32 {
+    if r==0 as *ASurfaceRuntime || b==0 as *ASurfaceRef || out==0 as *u32 || b.id==0 || b.generation==0 {
+        return AS_INVALID;
+    }
+    *out=r.pins[sf_pin(r,b)].refs;0
+}
+
+// Logical damage is projected only after the final pending dimensions and
+// transform are known. Integer floor/ceil preserve every affected edge pixel.
+fn sf_region_ok(a:*ASurfaceRegion)->bool {a.count<=8 && (a.full==0 || (a.full==1 && a.count==0))}
+fn sf_valid(a:*ASurfaceState)->bool {
+    if a.logical_width>2147483647 || a.logical_height>2147483647 ||
+       a.physical_width>2147483647 || a.physical_height>2147483647 {return false;}
+    if (a.logical_width==0)!=(a.logical_height==0) || (a.physical_width==0)!=(a.physical_height==0) ||
+       (a.geometry.width==0)!=(a.geometry.height==0) {return false;}
+    if a.buffer_scale==0 || a.fractional_scale==0 || a.transform>7 || a.alpha_mode>3 ||
+       a.extension_bytes>64 {return false;}
+    if a.extension_kind==0 && (a.extension_version!=0 || a.extension_bytes!=0) {return false;}
+    sf_region_ok(&a.input as *ASurfaceRegion) && sf_region_ok(&a.opaque as *ASurfaceRegion)
+}
+fn sf_full(a:*ASurfaceRegion) {a.count=0;a.full=1;}
+fn sf_clear(a:*ASurfaceRegion) {a.count=0;a.full=0;}
+fn sf_add(a:*ASurfaceRegion,q:*ASurfaceRect) {
+    if q.width==0 || q.height==0 || a.full!=0 {return;}
+    let mut i:u32=0;
+    while i<a.count {
+        let p:*ASurfaceRect=&mut a.rects[i] as *ASurfaceRect;
+        if p.x==q.x && p.y==q.y {
+            if q.width<=p.width && q.height<=p.height {return;}
+            if q.width>=p.width && q.height>=p.height {*p=*q;return;}
+        }
+        i+=1;
+    }
+    if a.count==8 {sf_full(a);return;}
+    a.rects[a.count]=*q;a.count+=1;
+}
+fn sf_clip(x:i64,edge:u32)->u64 {
+    if x<0 {return 0;}
+    if x>(edge as i64) {return edge as u64;}
+    x as u64
+}
+fn sf_project(a:*ASurfaceState,q:*ASurfaceRect,space:u32,dst:*ASurfaceRegion) {
+    let pw:u32=a.physical_width;
+    let ph:u32=a.physical_height;
+    if pw==0 || ph==0 {return;}
+    let logical:bool=space==ASURF_LOGICAL;
+    let w:u32=if logical {a.logical_width} else {pw};
+    let h:u32=if logical {a.logical_height} else {ph};
+    let mut x:u64=sf_clip(q.x as i64,w);
+    let mut y:u64=sf_clip(q.y as i64,h);
+    let mut right:u64=sf_clip((q.x as i64)+(q.width as i64),w);
+    let mut bottom:u64=sf_clip((q.y as i64)+(q.height as i64),h);
+    if x>=right || y>=bottom {return;}
+    if logical {
+        let rot:u32=a.transform&3;
+        let tw:u64=if (rot&1)==0 {pw as u64} else {ph as u64};
+        let th:u64=if (rot&1)==0 {ph as u64} else {pw as u64};
+        x=x*tw/(w as u64);y=y*th/(h as u64);
+        right=(right*tw+(w as u64)-1)/(w as u64);
+        bottom=(bottom*th+(h as u64)-1)/(h as u64);
+        if a.transform>=4 {
+            let saved:u64=x;x=tw-right;right=tw-saved;
+        }
+        let sx:u64=x;
+        let sy:u64=y;
+        let sr:u64=right;
+        let sb:u64=bottom;
+        if rot==1 {x=th-sb;y=sx;right=th-sy;bottom=sr;}
+        if rot==2 {x=tw-sr;y=th-sb;right=tw-sx;bottom=th-sy;}
+        if rot==3 {x=sy;y=tw-sr;right=sb;bottom=tw-sx;}
+    }
+    let rect:ASurfaceRect=ASurfaceRect{x:x as i32,y:y as i32,width:(right-x) as u32,height:(bottom-y) as u32};
+    sf_add(dst,&rect as *ASurfaceRect);
+}
+fn sf_damage(f:*ASurfaceFrame,src:*ASurfaceRegion,space:u32) {
+    let dst:*ASurfaceRegion=&mut f.damage as *ASurfaceRegion;
+    if src.full!=0 {sf_full(dst);return;}
+    let mut i:u32=0;
+    while i<src.count {
+        sf_project(&f.state as *ASurfaceState,&src.rects[i] as *ASurfaceRect,space,dst);
+        i+=1;
+    }
+}
+
+fn sf_parent(r:*ASurfaceRuntime,role:u32,parent:*ASurfaceRef,flags:u32,self_id:u64)->i32 {
+    if role==0 || role>ASURF_OFFSCREEN || flags>ASURF_DESYNC || (role!=ASURF_SUBSURFACE && flags!=0) {
+        return AS_INVALID;
+    }
+    if parent==0 as *ASurfaceRef {
+        if role==ASURF_SUBSURFACE || role==ASURF_POPUP {return AS_INVALID;}
+        return 0;
+    }
+    if role==ASURF_WAYLAND || role==ASURF_DISPLAY || role==ASURF_OFFSCREEN {return AS_INVALID;}
+    let p:u32=sf_node(r,parent);
+    if p==0 {return AS_STALE;}
+    let mut i:u32=p;
+    let mut depth:u32=1;
+    while i!=0 {
+        if r.nodes[i].key.id==self_id {return AS_INVALID;}
+        depth+=1;
+        if depth>64 {return AS_LIMIT;}
+        i=r.nodes[i].up;
+    }
+    p as i32
+}
+fn sf_assign(r:*ASurfaceRuntime,i:u32,role:u32,up:u32,flags:u32) {
+    let n:*SFNode=r.nodes+i;
+    n.role=role;n.desync=flags;n.up=up;
+    if up!=0 {
+        n.parent=r.nodes[up].key;
+        n.sibling=r.nodes[up].child;r.nodes[up].child=i;
+    }
+}
+#[no_mangle]
+pub fn asurf_create(r:*ASurfaceRuntime,id:u64,role:u32,parent:*ASurfaceRef,flags:u32,out:*ASurfaceRef)->i32 {
+    if r==0 as *ASurfaceRuntime || id==0 || out==0 as *ASurfaceRef {return AS_INVALID;}
+    if sf_lookup(r,id)!=0 {return AS_BUSY;}
+    let up:i32=sf_parent(r,role,parent,flags,id);
+    if up<0 {return up;}
+    if r.generation==AS_MAX {return AS_LIMIT;}
+    let i:u32=r.free_node;
+    if i==0 {return AS_FULL;}
+    let n:*SFNode=r.nodes+i;
+    r.free_node=n.next;
+    memset(n as *void,0,size_of(SFNode));
+    r.generation+=1;n.key=ASurfaceRef{id:id,generation:r.generation};
+    let h:u32=sf_hash(id,r.node_limit);
+    n.next=r.ids[h];r.ids[h]=i;
+    n.current.buffer_scale=1;n.current.fractional_scale=120;n.current.input.full=1;
+    n.pending=n.current;
+    sf_assign(r,i,role,up as u32,flags);
+    r.stats.surfaces+=1;*out=n.key;0
+}
+#[no_mangle]
+pub fn asurf_role(r:*ASurfaceRuntime,key:*ASurfaceRef,role:u32,parent:*ASurfaceRef,flags:u32)->i32 {
+    let i:u32=sf_node(r,key);
+    if i==0 {return AS_STALE;}
+    let n:*SFNode=r.nodes+i;
+    if n.role!=ASURF_WAYLAND || n.last!=0 || n.child!=0 {return AS_STATE;}
+    if role<ASURF_TOPLEVEL || role>ASURF_SUBSURFACE {return AS_INVALID;}
+    let up:i32=sf_parent(r,role,parent,flags,n.key.id);
+    if up<0 {return up;}
+    sf_assign(r,i,role,up as u32,flags);0
+}
+#[no_mangle]
+pub fn asurf_get_state(r:*ASurfaceRuntime,key:*ASurfaceRef,which:u32,out:*ASurfaceState)->i32 {
+    if out==0 as *ASurfaceState || which>ASURF_COMMITTED {return AS_INVALID;}
+    let i:u32=sf_node(r,key);
+    if i==0 {return AS_STALE;}
+    if which==ASURF_PENDING {*out=r.nodes[i].pending;} else {*out=r.nodes[i].current;}
+    0
+}
+#[no_mangle]
+pub fn asurf_state(r:*ASurfaceRuntime,key:*ASurfaceRef,value:*ASurfaceState)->i32 {
+    if value==0 as *ASurfaceState {return AS_INVALID;}
+    let i:u32=sf_node(r,key);
+    if i==0 {return AS_STALE;}
+    if !sf_valid(value) {return AS_INVALID;}
+    let n:*SFNode=r.nodes+i;
+    n.pending=*value;
+    n.changed=if memcmp(&n.current as *ASurfaceState as *void,value as *void,size_of(ASurfaceState))==0 {0} else {1};
+    0
+}
+#[no_mangle]
+pub fn asurf_attach(r:*ASurfaceRuntime,key:*ASurfaceRef,b:*ASurfaceRef,token:u64)->i32 {
+    if b==0 as *ASurfaceRef || b.id==0 || b.generation==0 {return AS_INVALID;}
+    let i:u32=sf_node(r,key);
+    if i==0 {return AS_STALE;}
+    let n:*SFNode=r.nodes+i;
+    n.attachment=*b;n.action=ASURF_ATTACHED;n.acquire=token;0
+}
+#[no_mangle]
+pub fn asurf_detach(r:*ASurfaceRuntime,key:*ASurfaceRef)->i32 {
+    let i:u32=sf_node(r,key);
+    if i==0 {return AS_STALE;}
+    let n:*SFNode=r.nodes+i;
+    n.attachment=ASurfaceRef{id:0,generation:0};n.action=ASURF_DETACHED;n.acquire=0;0
+}
+#[no_mangle]
+pub fn asurf_damage(r:*ASurfaceRuntime,key:*ASurfaceRef,rect:*ASurfaceRect,space:u32)->i32 {
+    if rect==0 as *ASurfaceRect || space>ASURF_PHYSICAL {return AS_INVALID;}
+    let i:u32=sf_node(r,key);
+    if i==0 {return AS_STALE;}
+    if space==ASURF_LOGICAL {sf_add(&mut r.nodes[i].logical as *ASurfaceRegion,rect);}
+    else {sf_add(&mut r.nodes[i].physical as *ASurfaceRegion,rect);}
+    0
+}
+#[no_mangle]
+pub fn asurf_request_frame(r:*ASurfaceRuntime,key:*ASurfaceRef,callback:u64)->i32 {
+    if callback==0 {return AS_INVALID;}
+    let i:u32=sf_node(r,key);
+    if i==0 {return AS_STALE;}
+    let n:*SFNode=r.nodes+i;
+    let mut j:u32=0;
+    let cached:u32=sf_entry(r,n.cached);
+    if n.count+r.entries[cached].frame.callback_count>=8 {return AS_FULL;}
+    while j<n.count {if n.callbacks[j]==callback {return AS_BUSY;}j+=1;}
+    let mut a:u32=n.head;
+    while a!=0 {
+        j=0;
+        while j<r.entries[a].frame.callback_count {
+            if r.entries[a].callbacks[j]==callback {return AS_BUSY;}
+            j+=1;
+        }
+        a=r.entries[a].older;
+    }
+    n.callbacks[n.count]=callback;n.count+=1;0
+}
+fn sf_reset(n:*SFNode) {
+    n.action=0;n.acquire=0;n.count=0;
+    sf_clear(&mut n.logical as *ASurfaceRegion);sf_clear(&mut n.physical as *ASurfaceRegion);
+}
+#[no_mangle]
+pub fn asurf_cancel(r:*ASurfaceRuntime,key:*ASurfaceRef)->i32 {
+    let i:u32=sf_node(r,key);
+    if i==0 {return AS_STALE;}
+    let n:*SFNode=r.nodes+i;
+    let cached:u32=sf_entry(r,n.cached);
+    if cached!=0 {
+        n.pending=r.entries[cached].frame.state;
+        n.changed=if (r.entries[cached].frame.flags&ASURF_CHANGED)!=0 {1} else {0};
+    } else {n.pending=n.current;n.changed=0;}
+    r.stats.cancelled+=n.count as u64;sf_reset(n);0
+}
+
+// A desynchronized child is still synchronized while any subsurface ancestor
+// is synchronized. Immutable ancestry and the depth bound make traversal finite.
+fn sf_synchronized(r:*ASurfaceRuntime,id:u32)->bool {
+    let mut i:u32=id;
+    while i!=0 && r.nodes[i].role==ASURF_SUBSURFACE {
+        if r.nodes[i].desync==0 {return true;}
+        i=r.nodes[i].up;
+    }
+    false
+}
+fn sf_discarded(r:*ASurfaceRuntime,f:*ASurfaceFrame) {
+    f.phase=ASURF_DISCARDED;f.flags|=ASURF_DROPPED;r.stats.discarded+=1;
+}
+fn sf_latch(r:*ASurfaceRuntime,n:*SFNode,tail:*u32,out:*ASurfaceReceipt) {
+    let i:u32=sf_entry(r,n.cached);
+    if i==0 {return;}
+    let e:*SFEntry=r.entries+i;
+    let f:*ASurfaceFrame=&mut e.frame as *ASurfaceFrame;
+    if *tail==0 {
+        out.ticket=f.ticket;out.transaction=f.ticket;out.phase=ASURF_COMMITTED;
+        r.stats.transactions+=1;
+    } else {r.entries[*tail].next=i;}
+    *tail=i;out.members+=1;
+    f.phase=ASURF_COMMITTED;f.transaction=out.transaction;
+    e.previous=n.last;n.last=f.ticket;n.cached=0;
+    if f.callback_count!=0 {e.previous_callback=n.last_callback;n.last_callback=f.ticket;}
+    if (f.flags&ASURF_CHANGED)!=0 {
+        n.current=f.state;
+        // The client may already have staged changes after the cached commit.
+        n.changed=if memcmp(&n.current as *ASurfaceState as *void,&n.pending as *ASurfaceState as *void,
+                            size_of(ASurfaceState))==0 {0} else {1};
+    }
+    n.content=f.buffer;
+}
+// mode 0 starts a normal transaction, mode 1 walks a synchronized subtree,
+// mode 2 flushes branches that stopped inheriting synchronization.
+fn sf_collect(r:*ASurfaceRuntime,id:u32,mode:u32,tail:*u32,out:*ASurfaceReceipt) {
+    let n:*SFNode=r.nodes+id;
+    let flush:bool=mode==2 && n.cached==0;
+    sf_latch(r,n,tail,out);
+    let mut k:u32=n.child;
+    while k!=0 {
+        let child:*SFNode=r.nodes+k;
+        if child.role==ASURF_SUBSURFACE {
+            if flush {
+                if child.desync!=0 {sf_collect(r,k,2,tail,out);}
+            } else if mode!=0 || child.desync==0 {sf_collect(r,k,1,tail,out);}
+        }
+        k=child.sibling;
+    }
+}
+#[no_mangle]
+pub fn asurf_sync(r:*ASurfaceRuntime,key:*ASurfaceRef,synchronized:u32,out:*ASurfaceReceipt)->i32 {
+    if out==0 as *ASurfaceReceipt || synchronized>1 {return AS_INVALID;}
+    let i:u32=sf_node(r,key);
+    if i==0 {return AS_STALE;}
+    if r.nodes[i].role!=ASURF_SUBSURFACE {return AS_STATE;}
+    let before:bool=sf_synchronized(r,i);
+    r.nodes[i].desync=1-synchronized;
+    memset(out as *void,0,size_of(ASurfaceReceipt));
+    if before && !sf_synchronized(r,i) {
+        let mut tail:u32=0;
+        sf_collect(r,i,2,&mut tail as *u32,out);
+    }
+    0
+}
+
+fn sf_merge(r:*ASurfaceRuntime,old:*SFEntry,e:*SFEntry,keep:bool) {
+    let a:*ASurfaceFrame=&mut old.frame as *ASurfaceFrame;
+    let b:*ASurfaceFrame=&mut e.frame as *ASurfaceFrame;
+    if keep {
+        // Transfer, never duplicate, the cached read and its acquire signal.
+        e.pin=old.pin;old.pin=0;
+        b.acquire=a.acquire;b.ready=a.ready;b.flags|=a.flags&3;
+    }
+    if b.buffer.id!=0 && (a.damage.count!=0 || a.damage.full!=0) {
+        if a.state.physical_width!=b.state.physical_width || a.state.physical_height!=b.state.physical_height ||
+           a.state.logical_width!=b.state.logical_width || a.state.logical_height!=b.state.logical_height ||
+           a.state.transform!=b.state.transform {
+            sf_full(&mut b.damage as *ASurfaceRegion);
+        } else {b.damage=a.damage;}
+    }
+    let mut j:u32=0;
+    while j<a.callback_count {e.callbacks[j]=old.callbacks[j];j+=1;}
+    b.callback_count=a.callback_count;a.callback_count=0;
+    b.flags|=ASURF_MERGED;a.flags|=ASURF_MERGED;a.complete=1;
+    sf_discarded(r,a);r.stats.merged+=1;
+}
+#[no_mangle]
+pub fn asurf_commit(r:*ASurfaceRuntime,key:*ASurfaceRef,out:*ASurfaceReceipt)->i32 {
+    if out==0 as *ASurfaceReceipt {return AS_INVALID;}
+    let id:u32=sf_node(r,key);
+    if id==0 {return AS_STALE;}
+    let n:*SFNode=r.nodes+id;
+    let old:u32=sf_entry(r,n.cached);
+    let index:u32=r.free_entry;
+    if index==0 {return AS_FULL;}
+    if r.serial>=281474976710655 {return AS_LIMIT;}
+    let mut content:ASurfaceRef=n.content;
+    if old!=0 {content=r.entries[old].frame.buffer;}
+    if n.action!=0 {content=n.attachment;}
+    if content.id!=0 && (n.pending.logical_width==0 || n.pending.physical_width==0) {return AS_RANGE;}
+    if r.entries[old].frame.callback_count+n.count>8 {return AS_FULL;}
+    let mut pin:u32=0;
+    if n.action==ASURF_ATTACHED {
+        pin=sf_reference(r,&content as *ASurfaceRef);
+        if pin==0 {return AS_FULL;}
+    }
+    // Every operation below is bounded, needs no allocation and cannot fail.
+    // A rejected commit leaves the pending record and all cached children intact.
+    let e:*SFEntry=r.entries+index;
+    r.free_entry=e.next;memset(e as *void,0,size_of(SFEntry));
+    e.owner=id;e.pin=pin;e.older=n.head;
+    if n.head!=0 {r.entries[n.head].newer=index;}
+    n.head=index;
+    r.serial+=1;
+    let f:*ASurfaceFrame=&mut e.frame as *ASurfaceFrame;
+    f.ticket=(r.serial<<16)|(index as u64);
+    f.surface=n.key;f.parent=n.parent;f.role=n.role;f.state=n.pending;
+    f.phase=ASURF_CACHED;f.buffer=content;f.acquire=n.acquire;f.flags=n.action;
+    f.ready=if n.acquire==0 {1} else {0};
+    if n.changed!=0 {f.flags|=ASURF_CHANGED;} else {r.stats.unchanged+=1;}
+    *out=ASurfaceReceipt{ticket:f.ticket,transaction:0,superseded:n.cached,phase:ASURF_CACHED,members:0};
+    if old!=0 {sf_merge(r,r.entries+old,e,n.action==0);}
+    let mut j:u32=0;
+    while j<n.count {e.callbacks[f.callback_count]=n.callbacks[j];f.callback_count+=1;j+=1;}
+    if f.buffer.id!=0 {
+        sf_damage(f,&n.logical as *ASurfaceRegion,ASURF_LOGICAL);
+        sf_damage(f,&n.physical as *ASurfaceRegion,ASURF_PHYSICAL);
+        if f.damage.full!=0 {f.flags|=ASURF_DAMAGE_FALLBACK;r.stats.full_damage+=1;}
+    }
+    n.cached=f.ticket;sf_reset(n);
+    r.stats.commits+=1;r.stats.frames+=1;
+    if r.stats.frames>r.stats.peak_frames {r.stats.peak_frames=r.stats.frames;}
+    if !sf_synchronized(r,id) {
+        let mut tail:u32=0;
+        sf_collect(r,id,0,&mut tail as *u32,out);
+    }
+    0
+}
+#[no_mangle]
+pub fn asurf_frame(r:*ASurfaceRuntime,ticket:u64,out:*ASurfaceFrame)->i32 {
+    if out==0 as *ASurfaceFrame {return AS_INVALID;}
+    let i:u32=sf_entry(r,ticket);
+    if i==0 {return AS_STALE;}
+    *out=r.entries[i].frame;0
+}
+fn sf_group(r:*ASurfaceRuntime,transaction:u64)->i32 {
+    let i:u32=sf_entry(r,transaction);
+    if i==0 {return AS_STALE;}
+    let f:*ASurfaceFrame=&r.entries[i].frame as *ASurfaceFrame;
+    if f.phase!=ASURF_COMMITTED || f.transaction!=transaction {return AS_STATE;}
+    i as i32
+}
+#[no_mangle]
+pub fn asurf_batch(r:*ASurfaceRuntime,transaction:u64,tickets:*u64,capacity:u32,count:*u32)->i32 {
+    if count==0 as *u32 || (capacity!=0 && tickets==0 as *u64) {return AS_INVALID;}
+    let head:i32=sf_group(r,transaction);
+    if head<0 {return head;}
+    let mut n:u32=0;
+    let mut i:u32=head as u32;
+    while i!=0 {n+=1;i=r.entries[i].next;}
+    *count=n;
+    if capacity==0 {return 0;}
+    if capacity<n {return AS_FULL;}
+    i=head as u32;n=0;
+    while i!=0 {tickets[n]=r.entries[i].frame.ticket;n+=1;i=r.entries[i].next;}
+    0
+}
+#[no_mangle]
+pub fn asurf_acquire(r:*ASurfaceRuntime,ticket:u64,token:u64)->i32 {
+    let i:u32=sf_entry(r,ticket);
+    if i==0 {return AS_STALE;}
+    let f:*ASurfaceFrame=&mut r.entries[i].frame as *ASurfaceFrame;
+    if f.ready!=0 || (f.phase!=ASURF_COMMITTED && f.phase!=ASURF_CACHED) {return AS_STATE;}
+    if f.acquire!=token {return AS_SYNC;}
+    f.ready=1;0
+}
+fn sf_finish(r:*ASurfaceRuntime,transaction:u64,ts:u64,drop_it:bool)->i32 {
+    let head:i32=sf_group(r,transaction);
+    if head<0 {return head;}
+    // Check every member before changing any presentation state.
+    let mut i:u32=head as u32;
+    while i!=0 {
+        let e:*SFEntry=r.entries+i;
+        let prev:u32=sf_entry(r,e.previous);
+        if prev!=0 && r.entries[prev].frame.phase==ASURF_COMMITTED {return AS_BUSY;}
+        if !drop_it && e.frame.ready==0 {r.stats.acquire_waits+=1;return AS_SYNC;}
+        i=e.next;
+    }
+    i=head as u32;
+    while i!=0 {
+        let f:*ASurfaceFrame=&mut r.entries[i].frame as *ASurfaceFrame;
+        if drop_it {sf_discarded(r,f);}
+        else {f.phase=ASURF_PRESENTED;f.presented_ns=ts;r.stats.presented+=1;}
+        i=r.entries[i].next;
+    }
+    0
+}
+#[no_mangle]
+pub fn asurf_present(r:*ASurfaceRuntime,transaction:u64,time_ns:u64)->i32 {
+    sf_finish(r,transaction,time_ns,false)
+}
+#[no_mangle]
+pub fn asurf_discard(r:*ASurfaceRuntime,transaction:u64)->i32 {
+    sf_finish(r,transaction,0,true)
+}
+
+// A frame callback authorizes further drawing. It is neither a presentation
+// timestamp nor a buffer-release signal. Drain in surface commit order.
+#[no_mangle]
+pub fn asurf_callbacks(r:*ASurfaceRuntime,ticket:u64,out:*ASurfaceCallbacks)->i32 {
+    if out==0 as *ASurfaceCallbacks {return AS_INVALID;}
+    let i:u32=sf_entry(r,ticket);
+    if i==0 {return AS_STALE;}
+    let e:*SFEntry=r.entries+i;
+    let f:*ASurfaceFrame=&mut e.frame as *ASurfaceFrame;
+    if (f.flags&ASURF_ORPHAN)!=0 {return AS_STALE;}
+    if f.phase==ASURF_CACHED {return AS_BUSY;}
+    if f.callback_count==0 {return AS_EMPTY;}
+    let prev:u32=sf_entry(r,e.previous_callback);
+    if r.entries[prev].frame.callback_count!=0 {return AS_BUSY;}
+    memset(out as *void,0,size_of(ASurfaceCallbacks));
+    out.surface=f.surface;out.count=f.callback_count;
+    let mut j:u32=0;
+    while j<out.count {out.ids[j]=e.callbacks[j];j+=1;}
+    r.stats.callbacks+=out.count as u64;f.callback_count=0;0
+}
+#[no_mangle]
+pub fn asurf_complete(r:*ASurfaceRuntime,ticket:u64)->i32 {
+    let i:u32=sf_entry(r,ticket);
+    if i==0 {return AS_STALE;}
+    let f:*ASurfaceFrame=&mut r.entries[i].frame as *ASurfaceFrame;
+    if f.complete!=0 || f.phase==ASURF_CACHED || f.phase==ASURF_RELEASED {return AS_STATE;}
+    if f.ready==0 && f.phase!=ASURF_DISCARDED {return AS_SYNC;}
+    f.complete=1;0
+}
+#[no_mangle]
+pub fn asurf_release(r:*ASurfaceRuntime,ticket:u64,out:*ASurfaceRelease)->i32 {
+    if out==0 as *ASurfaceRelease {return AS_INVALID;}
+    let i:u32=sf_entry(r,ticket);
+    if i==0 {return AS_STALE;}
+    let e:*SFEntry=r.entries+i;
+    let f:*ASurfaceFrame=&mut e.frame as *ASurfaceFrame;
+    if f.phase==ASURF_RELEASED {return AS_STATE;}
+    if f.complete==0 || (f.phase!=ASURF_PRESENTED && f.phase!=ASURF_DISCARDED) {return AS_BUSY;}
+    memset(out as *void,0,size_of(ASurfaceRelease));
+    if e.pin!=0 {
+        let pin:*SFBuffer=r.pins+e.pin;
+        pin.refs-=1;out.buffer=pin.key;out.remaining=pin.refs;
+        if pin.refs==0 {sf_unpin(r,e.pin);out.emit=1;r.stats.buffer_releases+=1;}
+        e.pin=0;
+    }
+    f.phase=ASURF_RELEASED;r.stats.released+=1;0
+}
+#[no_mangle]
+pub fn asurf_retire(r:*ASurfaceRuntime,ticket:u64)->i32 {
+    let i:u32=sf_entry(r,ticket);
+    if i==0 {return AS_STALE;}
+    let e:*SFEntry=r.entries+i;
+    if e.frame.phase!=ASURF_RELEASED || e.frame.callback_count!=0 {return AS_BUSY;}
+    if (e.frame.flags&ASURF_ORPHAN)==0 {
+        if e.newer==0 {r.nodes[e.owner].head=e.older;} else {r.entries[e.newer].older=e.older;}
+        if e.older!=0 {r.entries[e.older].newer=e.newer;}
+    }
+    e.frame.ticket=0;e.next=r.free_entry;r.free_entry=i;r.stats.frames-=1;0
+}
+#[no_mangle]
+pub fn asurf_destroy(r:*ASurfaceRuntime,key:*ASurfaceRef)->i32 {
+    let id:u32=sf_node(r,key);
+    if id==0 {return AS_STALE;}
+    let n:*SFNode=r.nodes+id;
+    if n.child!=0 {return AS_BUSY;}
+    // Tickets survive object destruction. A cached read was never submitted,
+    // so it can be released immediately. Published reads still need a fence.
+    let mut i:u32=n.head;
+    while i!=0 {
+        let e:*SFEntry=r.entries+i;
+        let f:*ASurfaceFrame=&mut e.frame as *ASurfaceFrame;
+        f.flags|=ASURF_ORPHAN;
+        r.stats.cancelled+=f.callback_count as u64;f.callback_count=0;
+        if f.phase==ASURF_CACHED {sf_discarded(r,f);f.complete=1;}
+        i=e.older;
+    }
+    r.stats.cancelled+=n.count as u64;
+    if n.up!=0 {
+        let mut child:*u32=&mut r.nodes[n.up].child as *u32;
+        while *child!=id {child=&mut r.nodes[*child].sibling as *u32;}
+        *child=n.sibling;
+    }
+    let h:u32=sf_hash(n.key.id,r.node_limit);
+    let mut link:*u32=&mut r.ids[h] as *u32;
+    while *link!=id {link=&mut r.nodes[*link].next as *u32;}
+    *link=n.next;
+    n.key=ASurfaceRef{id:0,generation:0};n.next=r.free_node;r.free_node=id;r.stats.surfaces-=1;0
+}
