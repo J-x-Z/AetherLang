@@ -17,7 +17,7 @@ fn translate(ctx:*BootContext,target:i32,out:*u8)->i32 {
     return 0;
 }
 fn main(argc:i32,argv:**u8)->i32 {
-    if argc!=4 {printf("%s","usage: devicec cpu|metal|vulkan|cuda|core|metal-render input.aeth generated-source\ncore emits an independent u32 map for the host C and LLVM backends\nmetal-render emits a fullscreen vertex and checked image fragment pair\n");return 2;}
+    if argc!=4 {printf("%s","usage: devicec cpu|metal|vulkan|cuda|core|metal-render|metal-pixel input.aeth generated-source\ncore emits an independent u32 map for the host C and LLVM backends\nmetal-render emits a fullscreen vertex and checked image fragment pair\nmetal-pixel proves a pure one-pixel map and emits a pitched fragment function\n");return 2;}
     let mut target:i32=0;
     if dc_eq(argv[1],"cpu") {target=DC_CPU;}
     if dc_eq(argv[1],"metal") {target=DC_METAL;}
@@ -25,6 +25,7 @@ fn main(argc:i32,argv:**u8)->i32 {
     if dc_eq(argv[1],"cuda") {target=DC_CUDA;}
     if dc_eq(argv[1],"core") {target=DC_MAP;}
     if dc_eq(argv[1],"metal-render") {target=DC_RENDER;}
+    if dc_eq(argv[1],"metal-pixel") {target=DC_PIXEL;}
     if target==0 {printf("%s","unsupported device target\n");return 2;}
     let ctx:*BootContext=boot_context_new(0 as *u8,0,argv[2]);
     if ctx==0 as *BootContext {return 1;}

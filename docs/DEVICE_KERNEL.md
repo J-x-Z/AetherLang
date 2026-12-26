@@ -108,3 +108,11 @@ aethc-native build "$OUT/map.aeth" --emit-obj --backend llvm -O2 -o "$OUT/map.o"
 `devicec metal-render runtime/device/gfx_image.aeth "$OUT/gfx_present.metal"` 通过同一棵已检查的表达式树生成全屏三角形 `ag_vertex` 和片元入口 `ag_fragment`。目标编号 6。输入按顺序为三个 `ReadU32` 和一个 `WriteU32`，槽 0 是至少 32 个字的 [图像步骤](../runtime/graphics/gfx_image.h)，槽 1、2 为源与底图。槽 3 只表示颜色附件。槽 4 仍是 32 字节 AdMeta，包含故障字和七个以元素计的长度。由宿主校验布局、有效像素范围与步幅，传入匹配的 `AGImageDesc`。输出是线性 RGBA8 或 BGRA8 Unorm，通道顺序由附件控制。
 
 片元全局索引从损伤区左上角按行计数，`lane()` 和 `group_id()` 基于 64 个逻辑像素，与设备 SIMD 宽度无关。拒绝读取附件、共享存储和组内同步。每个覆盖到的像素必须恰好写入一次自己的 `y * stride + x`。缺写、多写或错位写入置故障位，完成后应丢弃该帧。宿主调用顺序和借用约束见 [Metal 渲染示例](GFX_PRESENT.md)。
+
+## 单点片元映射
+
+`devicec metal-pixel runtime/device/gfx_pixel.aeth pixel.metal` 输出目标 7 的独立函数。
+编译器检查一个只读和一个只写缓冲、仅以 `global_id()` 索引、唯一且无条件的
+末尾写入，拒绝具备其他设备副作用的内核。与 `metal-render` 输出一同编译。
+宿主证明每个片元映射到源矩形内，使用函数常量 32、33 给出源行距和复制位移，
+用户特化槽从 64 开始。适用条件和失败路径见[渲染通道](GFX_PRESENT.md)。

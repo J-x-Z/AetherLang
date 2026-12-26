@@ -15,7 +15,8 @@ _Static_assert(sizeof(AGPassMeta)==32, "devicec AdMeta");
     id<MTLLibrary> library;
     id<MTLFunction> vertex;
     id<MTLRenderPipelineState> generic[2], warm[2];
-    uint32_t keys[2][3], formats, capacity;
+    uint32_t keys[2][4], formats, capacity;
+    BOOL hasPoint, point[2];
     id<MTLBuffer> records[AG_PRESENT_MAX_SLOTS];
     uint64_t busy;
 }
@@ -30,6 +31,7 @@ _Static_assert(sizeof(AGPassMeta)==32, "devicec AdMeta");
     AGPassOwner *owner;
     uint32_t slot;
     AGPresentResult result;
+    BOOL pointwise;
 }
 - (void)retire;
 @end
@@ -55,11 +57,15 @@ static void diagnose(NSError *error) {
     snprintf(diagnostic, sizeof diagnostic, "%s", msg ? msg : "Missing Metal render entry point");
 }
 
-static id<MTLRenderPipelineState> pipeline(AGPassOwner *p, unsigned index, const uint32_t *key) {
+static id<MTLRenderPipelineState> pipeline(AGPassOwner *p, unsigned index, const uint32_t *key, BOOL point) {
     MTLFunctionConstantValues *constants = [MTLFunctionConstantValues new];
-    if (key) [constants setConstantValues:key type:MTLDataTypeUInt withRange:NSMakeRange(0,3)];
+    if (point) {
+        uint32_t layout[2]={key[3],key[2]==2};
+        [constants setConstantValues:layout type:MTLDataTypeUInt withRange:NSMakeRange(32,2)];
+        [constants setConstantValue:key type:MTLDataTypeUInt atIndex:64];
+    } else if (key) [constants setConstantValues:key type:MTLDataTypeUInt withRange:NSMakeRange(0,3)];
     NSError *error = nil;
-    id<MTLFunction> fragment = [p->library newFunctionWithName:@"ag_fragment"
+    id<MTLFunction> fragment = [p->library newFunctionWithName:(point ? @"ag_point_v1" : @"ag_fragment")
                                                constantValues:constants error:&error];
     if (!fragment) { diagnose(error); return nil; }
     MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
@@ -101,8 +107,9 @@ int32_t ag_present_new(void *device, const void *msl, uint64_t bytes, uint32_t s
         p->library = [native newLibraryWithSource:source options:options error:&error];
         p->vertex = [p->library newFunctionWithName:@"ag_vertex"];
         if (!p->vertex) { diagnose(error); return AG_NATIVE; }
+        p->hasPoint = [p->library.functionNames containsObject:@"ag_point_v1"];
         for (unsigned i=0; i<2; i++) {
-            p->generic[i] = pipeline(p, i, NULL);
+            p->generic[i] = pipeline(p, i, NULL, NO);
             if (p->generic[i]) p->formats |= 1u<<i;
         }
         if (!p->formats) return AG_UNAVAILABLE;
@@ -128,7 +135,7 @@ int32_t ag_present_caps(AGPresent *handle, AGPresentCaps *out) {
 }
 
 static int32_t prepare(AGPassOwner *p, const AGImage *plan, const AGImageDesc *d,
-                       id<MTLTexture> t, AGImageStep *s, unsigned *index, uint32_t key[3]) {
+                       id<MTLTexture> t, AGImageStep *s, unsigned *index, uint32_t key[4]) {
     if (!plan || !d || ![t conformsToProtocol:@protocol(MTLTexture)]) return AG_INVALID;
     if (ag_image_steps(plan)!=1 || ag_image_bytes(plan)) return AG_UNAVAILABLE;
     int32_t rc = ag_image_step(plan,d,0,s);
@@ -154,6 +161,7 @@ static int32_t prepare(AGPassOwner *p, const AGImage *plan, const AGImageDesc *d
     key[0] = s->p[0];
     key[1] = s->p[10];
     key[2] = (key[0]&AG_SCALE) && d->dw==2*d->sw && d->dh==2*d->sh ? 2 : 0;
+    key[3] = d->src_stride;
     return 0;
 }
 
@@ -163,14 +171,25 @@ int32_t ag_present_warm(AGPresent *handle, const AGImage *plan, const AGImageDes
     @autoreleasepool {
         AGPassOwner *p = (__bridge AGPassOwner *)handle;
         AGImageStep s;
-        uint32_t key[3];
+        uint32_t key[4];
         unsigned i;
         int32_t rc = prepare(p,plan,d,(__bridge id<MTLTexture>)texture,&s,&i,key);
         if (rc) return rc;
         if (p->warm[i] && !memcmp(p->keys[i],key,sizeof key)) return 0;
-        id<MTLRenderPipelineState> state = pipeline(p,i,key);
+        // For a point map the validated destination rectangle maps into
+        // [0,sw) x [0,sh). Its maximum index is (sh-1)*stride+sw-1.
+        // prepare() rechecks shape/stride, check_view() validates that span
+        // before every draw. Any other address expression stays checked in MSL.
+        const uint32_t allowed = AG_READ_BGRA|AG_GAMMA2|AG_PREMULTIPLY|AG_OPAQUE_INPUT|AG_SCALE;
+        BOOL point = p->hasPoint && !(key[0]&~allowed) && (!(key[0]&AG_SCALE) || key[2]==2);
+        id<MTLRenderPipelineState> state = pipeline(p,i,key,point);
+        if (!state && point) {
+            point = NO;
+            state = pipeline(p,i,key,NO);
+        }
         if (!state) return AG_NATIVE;
         p->warm[i] = state;
+        p->point[i] = point;
         memcpy(p->keys[i],key,sizeof key);
         return 0;
     }
@@ -206,7 +225,7 @@ int32_t ag_present_encode(AGPresent *handle, void *command, void *texture,
             cb.status>MTLCommandBufferStatusEnqueued) return AG_INVALID;
         if (!cb.retainedReferences) return AG_UNAVAILABLE;
         AGImageStep s;
-        uint32_t key[3];
+        uint32_t key[4];
         unsigned i;
         int32_t rc = prepare(p,plan,d,t,&s,&i,key);
         if (rc) return rc;
@@ -219,6 +238,7 @@ int32_t ag_present_encode(AGPresent *handle, void *command, void *texture,
         // Linear texture aliases can be hidden behind a second buffer object.
         if (t.buffer) return AG_UNAVAILABLE;
         BOOL specialized = p->warm[i] && !memcmp(p->keys[i],key,sizeof key);
+        BOOL point = specialized && p->point[i];
         id<MTLRenderPipelineState> state = specialized ? p->warm[i] : p->generic[i];
 
         AGPassReceipt *ticket = [AGPassReceipt new];
@@ -233,9 +253,12 @@ int32_t ag_present_encode(AGPresent *handle, void *command, void *texture,
         }
         ticket->result = (AGPresentResult){AG_PRESENT_PENDING, 0, s.lanes, 1u<<i,
                                             t.iosurface!=NULL, specialized, specialized?key[2]:0, 0};
-        id<MTLBuffer> metadata = p->records[ticket->slot];
-        AGPassMeta meta = {0,{32,s.source_words,s.base_words?s.base_words:1,s.target_words}};
-        memcpy(metadata.contents,&meta,sizeof meta);
+        ticket->pointwise = point;
+        id<MTLBuffer> metadata = point ? nil : p->records[ticket->slot];
+        if (!point) {
+            AGPassMeta meta = {0,{32,s.source_words,s.base_words?s.base_words:1,s.target_words}};
+            memcpy(metadata.contents,&meta,sizeof meta);
+        }
 
         MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
         pass.colorAttachments[0].texture = t;
@@ -248,12 +271,14 @@ int32_t ag_present_encode(AGPresent *handle, void *command, void *texture,
         if (!encoder) { [ticket retire]; return AG_NATIVE; }
         [encoder setRenderPipelineState:state];
         [encoder setScissorRect:(MTLScissorRect){d->x,d->y,d->width,d->height}];
-        [encoder setFragmentBytes:s.p length:sizeof s.p atIndex:0];
         [encoder setFragmentBuffer:(__bridge id<MTLBuffer>)source.buffer
                              offset:(uint64_t)source.offset*4 atIndex:1];
-        [encoder setFragmentBuffer:(__bridge id<MTLBuffer>)base.buffer
-                             offset:(uint64_t)base.offset*4 atIndex:2];
-        [encoder setFragmentBuffer:metadata offset:0 atIndex:4];
+        if (!point) {
+            [encoder setFragmentBytes:s.p length:sizeof s.p atIndex:0];
+            [encoder setFragmentBuffer:(__bridge id<MTLBuffer>)base.buffer
+                                 offset:(uint64_t)base.offset*4 atIndex:2];
+            [encoder setFragmentBuffer:metadata offset:0 atIndex:4];
+        }
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         [encoder endEncoding];
 
@@ -263,7 +288,7 @@ int32_t ag_present_encode(AGPresent *handle, void *command, void *texture,
                     ticket->result.native_error = finished.error.code;
                     ticket->result.status = AG_NATIVE;
                 } else {
-                    ticket->result.fault = ((const AGPassMeta *)metadata.contents)->fault;
+                    ticket->result.fault = point ? 0 : ((const AGPassMeta *)metadata.contents)->fault;
                     ticket->result.status = ticket->result.fault ? AG_FAULT : 0;
                 }
                 [ticket retire];
@@ -272,6 +297,10 @@ int32_t ag_present_encode(AGPresent *handle, void *command, void *texture,
         *out = (__bridge_retained AGPresentTicket *)ticket;
         return 0;
     }
+}
+
+int32_t ag_present_pointwise(AGPresentTicket *handle) {
+    return handle ? ((__bridge AGPassReceipt *)handle)->pointwise : AG_INVALID;
 }
 
 int32_t ag_present_poll(AGPresentTicket *handle, AGPresentResult *out) {

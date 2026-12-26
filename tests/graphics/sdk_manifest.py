@@ -28,6 +28,7 @@ def verify_sdk(root, hardware="none"):
                 "include/module.modulemap", "kernels/gfx_image.aeth", "kernels/gfx_tile.aeth",
                 "examples/graphics/host.cpp", "examples/graphics/pool_pacing.c", "LICENSE"}
     if "metal" in devices:
+        required.add("kernels/gfx_pixel.aeth")
         required.update({"kernels/" + s + ".metal" for s in ("gfx_image", "gfx_tile", "gfx_present", "example")})
     if "vulkan" in devices:
         required.update({"kernels/gfx_image.spv", "kernels/gfx_tile.spv"})

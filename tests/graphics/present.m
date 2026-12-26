@@ -14,7 +14,7 @@
     __LINE__,#expr,rc_,ag_present_error()); exit(1); } } while (0)
 
 enum { SW=19, SH=11, W=2*SW, H=2*SH, S=SW+4, D=W+9, B=W+5, SRC=3, BASE=SRC+S*SH+17 };
-static unsigned checks, damage, guards, specialized, generic, doubled;
+static unsigned checks, damage, guards, specialized, generic, doubled, pointmaps;
 static id<MTLTexture> texture(id<MTLDevice> device, MTLPixelFormat fmt, unsigned width,
                               MTLTextureUsage usage) {
     MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt
@@ -114,11 +114,19 @@ static void image_case(id<MTLCommandQueue> q, AGPresent *p, MTLPixelFormat fmt, 
     OK(ag_image_cpu_reference(plan,&d,views));
     OK(ag_present_encode(p,NATIVE(cb),NATIVE(t),plan,&d,src,base,ready,&first));
     CHECK(ag_present_poll(first,&r)==AG_PRESENT_PENDING && r.specialized && r.pixels==14*12);
+    if (ops&AG_OPAQUE_INPUT) {
+        CHECK(ag_present_pointwise(first)==1);
+        pointmaps++;
+        AGPresentView short_input=src;
+        short_input.count=(SH-1)*S+sw-1;
+        reject(AG_BOUNDS,p,cb,t,plan,&d,short_input,base,ready);
+    } else CHECK(!ag_present_pointwise(first));
     CHECK(r.replica==((ops&AG_SCALE) && sw==SW?2u:0u));
     d.x = 18; d.y = 4; d.width = 16; d.height = 7; d.opacity = 241;
     OK(ag_image_cpu_reference(plan,&d,views));
     OK(ag_present_encode(p,NATIVE(cb),NATIVE(t),plan,&d,src,base,ready,&second));
     CHECK(ag_present_poll(second,&r)==AG_PRESENT_PENDING && !r.specialized);
+    CHECK(!ag_present_pointwise(second));
     CHECK(cb.status==MTLCommandBufferStatusNotEnqueued);
     AGPresentCaps caps;
     OK(ag_present_caps(p,&caps));
@@ -146,6 +154,20 @@ static void image_case(id<MTLCommandQueue> q, AGPresent *p, MTLPixelFormat fmt, 
     CHECK(!caps.in_flight);
     ag_present_release(first);
     ag_present_release(second);
+    if (ops&AG_OPAQUE_INPUT) {
+        // A changed pitch with the same damage width and operations must
+        // never use a previously specialized row address.
+        d.x=2;d.y=3;d.width=14;d.height=12;d.src_stride=S-1;
+        OK(ag_image_compile(&d,AG_FUSED,0,&plan));
+        OK(ag_image_cpu_reference(plan,&d,views));
+        cb=[q commandBuffer];
+        OK(ag_present_encode(p,NATIVE(cb),NATIVE(t),plan,&d,src,base,ready,&first));
+        CHECK(!ag_present_pointwise(first));
+        [cb commit]; [cb waitUntilCompleted];
+        OK(ag_present_poll(first,&r));
+        CHECK(!r.specialized && !r.fault);
+        ag_present_release(first);ag_image_drop(plan);
+    }
     [t getBytes:actual bytesPerRow:D*4 fromRegion:region mipmapLevel:0];
     for (unsigned y=0;y<H;y++) for (unsigned x=0;x<W;x++) {
         unsigned i = y*D+x;
@@ -269,6 +291,10 @@ int main(int argc, char **argv) {
         image_case(q,p,MTLPixelFormatBGRA8Unorm,AG_SCALE|AG_PREMULTIPLY|AG_OVER|AG_STORE_BGRA,SW,0);
         image_case(q,p,MTLPixelFormatRGBA8Unorm,AG_AFFINE|AG_PREMULTIPLY|AG_GAMMA2,SW,0);
         image_case(q,p,MTLPixelFormatRGBA8Unorm,AG_SCALE|AG_GAMMA2,SW-1,0);
+        image_case(q,p,MTLPixelFormatBGRA8Unorm,
+                   AG_SCALE|AG_READ_BGRA|AG_OPAQUE_INPUT|AG_GAMMA2|AG_STORE_BGRA,SW,0);
+        image_case(q,p,MTLPixelFormatRGBA8Unorm,
+                   AG_SCALE|AG_READ_BGRA|AG_OPAQUE_INPUT|AG_PREMULTIPLY,SW,0);
         shared_alias(q,p);
         full_and_lifetime(q,p);
         OK(ag_present_caps(p,&caps));
@@ -277,6 +303,7 @@ int main(int argc, char **argv) {
         NSDictionary *data = @{@"device":device.name, @"registry_id":@(caps.registry_id),
             @"formats":@(caps.formats), @"unified":@(caps.unified), @"metadata_bytes":@(caps.metadata_bytes),
             @"checked":@(checks), @"drawn":@(damage), @"preserved":@(checks-damage), @"guards":@(guards),
+            @"point_maps":@(pointmaps),
             @"specialized":@(specialized), @"generic_fallback":@(generic), @"replica2":@(doubled),
             @"full":@(W*H), @"in_flight":@(caps.in_flight), @"fault":@77, @"alias_rejected":@YES};
         NSData *json = [NSJSONSerialization dataWithJSONObject:data options:0 error:NULL];

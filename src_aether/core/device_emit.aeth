@@ -14,7 +14,8 @@ pub const DC_CUDA:i32=4;
 // kernel on a host CPU via either the C or the LLVM backend.
 pub const DC_MAP:i32=5;
 pub const DC_RENDER:i32=6;
-struct De { ir:*DcIR, text:*AsyncText, target:i32, draw:bool, wrote:bool }
+pub const DC_PIXEL:i32=7;
+struct De { ir:*DcIR, text:*AsyncText, target:i32, draw:bool, wrote:bool, pixel:bool }
 
 fn put(d:*De,s:*u8) {at_text(d.text,s);}
 fn num(d:*De,n:i32) {at_number(d.text,n);}
@@ -130,6 +131,16 @@ fn buffer_helpers(d:*De,n:*BootNode) {
 }
 fn access(d:*De,b:*BootNode,idx:*BootNode,val:*BootNode,op:i32) {
     let slot:i32=d.ir.facts[b.id].slot;
+    if d.pixel {
+        if idx.kind!=BN_CALL || !dc_eq(idx.name,"global_id") {
+            boot_error(d.ir.ctx,idx.token,"pixel map index must be global_id()");return;
+        }
+        if slot==0 && op==0 {put(d,"ap_input");return;}
+        if slot!=1 || op!=1 || d.wrote {
+            boot_error(d.ir.ctx,b.token,"pixel map requires a single final store");return;
+        }
+        d.wrote=true;put(d,"uint ap_color=");expr(d,val);return;
+    }
     if d.draw && slot==3 {
         if op!=1 {boot_error(d.ir.ctx,b.token,"a render attachment cannot be read as a buffer");return;}
         d.wrote=true;
@@ -149,6 +160,12 @@ fn access(d:*De,b:*BootNode,idx:*BootNode,val:*BootNode,op:i32) {
 }
 fn call(d:*De,n:*BootNode) {
     let name:*u8=n.name;
+    if d.pixel {
+        if dc_eq(name,"special_u32") {ident(d,"ap_sc",n.params.value as i32);return;}
+        if !dc_eq(name,"max") && !dc_eq(name,"min") {
+            boot_error(d.ir.ctx,n.token,"non-pointwise intrinsic in pixel map");return;
+        }
+    }
     if d.target==DC_MAP {
         if dc_eq(name,"len") {ident(d,"n",d.ir.facts[n.params.id].slot);return;}
         if dc_eq(name,"width") {put(d,"(64 as u32)");return;}
@@ -185,6 +202,9 @@ fn call(d:*De,n:*BootNode) {
 }
 fn expr(d:*De,n:*BootNode) {
     if d.ir.ctx.failed {return;}
+    if d.pixel && n.ty.kind!=BY_U32 && n.ty.kind!=BY_BOOL {
+        boot_error(d.ir.ctx,n.token,"pixel expression requires u32 or bool");return;
+    }
     if d.target==DC_MAP && n.ty.kind!=BY_U32 && n.ty.kind!=BY_BOOL {
         boot_error(d.ir.ctx,n.token,"host map expressions require u32 or bool");return;
     }
@@ -273,7 +293,7 @@ fn statement(d:*De,n:*BootNode) {
             ident(d,"uint v",n.id);put(d,"=ad_wave;\n");sync_group(d);return;
         }
         if n.kind==BN_CONST {
-            if d.target==DC_METAL {put(d,"constant ");} else {put(d,"const ");}
+            if d.target==DC_METAL && !d.pixel {put(d,"constant ");} else {put(d,"const ");}
         }
         typed(d,n.ty);ident(d," v",n.id);put(d," = ");expr(d,n.left);
     } else if n.kind==BN_ASSIGN {
@@ -494,11 +514,56 @@ fn render(d:*De) {
     put(d,"if(!b3.written){atomic_store_explicit(&ad_m->fault,1u,memory_order_relaxed); discard_fragment();}\n");
     put(d,"uint c=b3.color; return float4(uint4(c,c>>8u,c>>16u,c>>24u)&255u)*(1.0f/255.0f);\n}\n");
 }
+// A pure point function. Only a read of src[global_id()] and a single
+// unconditional final store to dst[global_id()] can cross the kernel.
+// The host guarantees scissor, extent, pitch and input range per draw.
+// No user-computed offset or side effect can survive this lowering.
+fn pixel_map(d:*De) {
+    let ir:*DcIR=d.ir;
+    let p:*BootNode=ir.entry.params;
+    if ir.buffers!=2 || ir.shared_count!=0 || ir.facts[p.id].space!=DC_READ_U ||
+       ir.facts[p.next.id].space!=DC_WRITE_U {
+        boot_error(ir.ctx,ir.entry.token,"pixel map requires ReadU32 and WriteU32");return;
+    }
+    put(d,"#include <metal_stdlib>\nusing namespace metal;\n");
+    put(d,"constant uint ap_stride [[function_constant(32)]];\n");
+    put(d,"constant uint ap_shift [[function_constant(33)]];\n");
+    let mut i:i32=0;
+    while i<32 {
+        if (ir.special_mask&((1 as u32)<<(i as u32)))!=0 {
+            ident(d,"constant uint ap_opt",i);put(d," [[function_constant(");num(d,64+i);put(d,")]];\n");
+            ident(d,"constant uint ap_sc",i);ident(d," = is_function_constant_defined(ap_opt",i);
+            ident(d,") ? ap_opt",i);put(d," : ");word(d,ir.defaults[i]);put(d,"u;\n");
+        }
+        i+=1;
+    }
+    put(d,"fragment float4 ag_point_v1(float4 pos [[position]],device const uint *src [[buffer(1)]]) {\n");
+    put(d,"uint2 point=uint2(pos.xy)>>ap_shift;uint ap_input=src[point.y*ap_stride+point.x];\n");
+    let mut n:*BootNode=ir.ctx.program.body;
+    while n!=ir.entry && !ir.ctx.failed {
+        if n.kind!=BN_CONST {boot_error(ir.ctx,n.token,"pixel maps take scalar constants only");return;}
+        statement(d,n);n=n.next;
+    }
+    n=ir.entry.body.body;
+    while n!=0 as *BootNode && !ir.ctx.failed {
+        if n.next==0 as *BootNode && (n.kind!=BN_ASSIGN || n.left.kind!=BN_INDEX) {
+            boot_error(ir.ctx,n.token,"pixel map requires an unconditional final store");return;
+        }
+        statement(d,n);
+        if d.wrote && n.next!=0 as *BootNode {
+            boot_error(ir.ctx,n.token,"pixel map requires a single final store");return;
+        }
+        n=n.next;
+    }
+    if !d.wrote && !ir.ctx.failed {boot_error(ir.ctx,ir.entry.token,"pixel map missing output");return;}
+    put(d,"uint c=ap_color;return float4(uint4(c,c>>8u,c>>16u,c>>24u)&255u)*(1.0f/255.0f);\n}\n");
+}
 pub fn device_emit(ir:*DcIR,target:i32)->*AsyncText {
     let text:*AsyncText=at_new(ir.ctx);
     if ir.ctx.failed {return text;}
-    let mut d:De=De{ir:ir,text:text,target:target,draw:target==DC_RENDER,wrote:false};
-    if target==DC_RENDER {d.target=DC_METAL;render(&mut d as *De);}
+    let mut d:De=De{ir:ir,text:text,target:target,draw:target==DC_RENDER || target==DC_PIXEL,wrote:false,pixel:target==DC_PIXEL};
+    if target==DC_PIXEL {d.target=DC_METAL;pixel_map(&mut d as *De);}
+    else if target==DC_RENDER {d.target=DC_METAL;render(&mut d as *De);}
     else if target==DC_MAP {host_map(&mut d as *De);}
     else {header(&mut d as *De);entry(&mut d as *De);}
     return text;

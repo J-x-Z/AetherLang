@@ -10,10 +10,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #define REQUIRE(X) do { if (!(X)) { fprintf(stderr,"attachment:%d %s %s\n", __LINE__, #X, ag_present_error()); exit(1); } } while (0)
 #define NATIVE(X) ((__bridge void *)(X))
-enum { W=1920,H=1080,N=W*H, SAMPLES=101, WARM=5 };
+enum { W=1920,H=1080,N=W*H, SAMPLES=101, PAIRED=302, WARM=6 };
 typedef struct { uint64_t wall, cpu, gpu; } Sample;
 static uint64_t now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 
@@ -36,7 +37,7 @@ static void check(IOSurfaceRef surface, const uint32_t *src, const AGImageDesc *
         for(unsigned x=0;x<W;x++) {
             uint32_t ref=0x5a5a5a5a;
             if (y>=d->y && y<d->y+d->height)
-                ref=expected(src[(y>>twice)*d->sw+(x>>twice)], twice);
+                ref=expected(src[(y>>twice)*d->src_stride+(x>>twice)], twice);
             if (pixels[x]!=ref) {
                 fprintf(stderr,"x=%u y=%u got=%x expected=%x\n",x,y,pixels[x],ref);
                 exit(1);
@@ -51,7 +52,8 @@ static void reset(IOSurfaceRef surface) {
     REQUIRE(!IOSurfaceUnlock(surface,0,NULL));
 }
 
-static void scene(id<MTLCommandQueue> queue, AGPresent *pass, id<MTLLibrary> lib, int twice, int damage) {
+static void scene(id<MTLCommandQueue> queue, AGPresent *pass, AGPresent *control,
+                  id<MTLLibrary> lib, int twice, int damage) {
     id<MTLDevice> gpu=queue.device;
     size_t row=IOSurfaceAlignProperty(kIOSurfaceBytesPerRow,W*4);
     NSDictionary *props=@{(id)kIOSurfaceWidth:@(W), (id)kIOSurfaceHeight:@(H),
@@ -64,21 +66,35 @@ static void scene(id<MTLCommandQueue> queue, AGPresent *pass, id<MTLLibrary> lib
     td.usage=MTLTextureUsageRenderTarget;
     td.storageMode=MTLStorageModeShared;
     id<MTLTexture> tex=[gpu newTextureWithDescriptor:td iosurface:surface plane:0];
-    id<MTLBuffer> src=[gpu newBufferWithLength:(N*4)>>(twice*2) options:MTLResourceStorageModeShared];
+    unsigned pitch=(W>>twice)+(control?7:0);
+    unsigned marker=pitch*(H>>twice);
+    id<MTLBuffer> src;
+    if (control) {
+        size_t page=(size_t)getpagesize();
+        size_t bytes=(marker*4+16+page-1)/page*page;
+        void *data=NULL;
+        REQUIRE(!posix_memalign(&data,page,bytes));
+        src=[gpu newBufferWithBytesNoCopy:data length:bytes options:MTLResourceStorageModeShared
+                             deallocator:^(void *p, NSUInteger n){(void)n;free(p);}];
+        REQUIRE(src.contents==data);
+    } else src=[gpu newBufferWithLength:marker*4 options:MTLResourceStorageModeShared];
     id<MTLBuffer> tmp=[gpu newBufferWithLength:N*4 options:MTLResourceStorageModePrivate];
     id<MTLBuffer> meta=[gpu newBufferWithLength:32 options:MTLResourceStorageModeShared];
     REQUIRE(tex && src && tmp && meta && tex.iosurface==surface);
     uint32_t *words=src.contents;
-    for(unsigned i=0;i<src.length/4;i++) words[i]=i*0x259f8123u+0x006f372au;
+    for(unsigned i=0;i<marker;i++) words[i]=i%pitch>=(W>>twice)?0x7fcabbaau:i*0x259f8123u+0x006f372au;
+    if(control) words[marker]=0x63774d31u;
     AGImageDesc d;
     AGImage *image;
     AGImageStep step;
     REQUIRE(!ag_image_init(&d,W>>twice,H>>twice,W,H));
-    d.ops |= AG_READ_BGRA|AG_OPAQUE_INPUT|AG_STORE_BGRA|(twice?AG_GAMMA2:0);
-    if(damage){d.y=509;d.height=64;}
+    d.src_stride=pitch;
+    d.ops |= AG_READ_BGRA|AG_OPAQUE_INPUT|(control?0:AG_STORE_BGRA)|(twice?AG_GAMMA2:0);
+    if(damage){d.y=control?389:509;d.height=64;}
     REQUIRE(!ag_image_compile(&d,AG_FUSED,0,&image));
     REQUIRE(ag_image_steps(image)==1 && !ag_image_step(image,&d,0,&step));
     REQUIRE(!ag_present_warm(pass,image,&d,NATIVE(tex)));
+    if(control) REQUIRE(!ag_present_warm(control,image,&d,NATIVE(tex)));
     uint32_t constants[]={step.p[0],W,twice?2:0};
     MTLFunctionConstantValues *values=[MTLFunctionConstantValues new];
     [values setConstantValues:constants type:MTLDataTypeUInt withRange:NSMakeRange(0,3)];
@@ -89,18 +105,20 @@ static void scene(id<MTLCommandQueue> queue, AGPresent *pass, id<MTLLibrary> lib
     REQUIRE(pipe && pipe.maxTotalThreadsPerThreadgroup>=64);
     AGPresentView input={NATIVE(src),0,step.source_words};
     const uint32_t limits[8]={0,32,step.source_words,1,N,0,0,0};
-    Sample samples[2][SAMPLES]={0};
-    for(int r=-WARM-1;r<=SAMPLES;r++) for(int j=0;j<2;j++) @autoreleasepool {
+    Sample samples[2][PAIRED]={0};
+    const int count=control?PAIRED:SAMPLES;
+    for(int r=-WARM-1;r<=count;r++) for(int j=0;j<2;j++) @autoreleasepool {
         int direct=(j+r+WARM+1)&1;
-        int verify=(r==-WARM-1 || r==SAMPLES);
+        if(control && r>=0) direct=j^(r&1)^((r/2)&1);
+        int verify=(r==-WARM-1 || r==count);
         if(verify) reset(surface);
         uint64_t cpu=clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID);
         uint64_t start=now();
         id<MTLCommandBuffer> cb=[queue commandBuffer];
         REQUIRE(cb);
         AGPresentTicket *ticket=NULL;
-        if(direct){
-            REQUIRE(!ag_present_encode(pass,NATIVE(cb),NATIVE(tex),image,&d,input,(AGPresentView){0},
+        if(direct || control){
+            REQUIRE(!ag_present_encode(direct?pass:control,NATIVE(cb),NATIVE(tex),image,&d,input,(AGPresentView){0},
                                        AG_PRESENT_BETWEEN_ENCODERS,&ticket));
         } else {
             memcpy(meta.contents,limits,sizeof limits);
@@ -124,23 +142,28 @@ static void scene(id<MTLCommandQueue> queue, AGPresent *pass, id<MTLLibrary> lib
         [cb commit];
         [cb waitUntilCompleted];
         REQUIRE(cb.status==MTLCommandBufferStatusCompleted);
-        if(direct) {
+        if(direct || control) {
             AGPresentResult result;
             REQUIRE(!ag_present_poll(ticket,&result) && result.pixels==step.lanes &&
                     result.specialized && result.replica==(unsigned)twice*2 && result.iosurface);
+            if(control) REQUIRE(ag_present_pointwise(ticket)==direct);
             ag_present_release(ticket);
         } else REQUIRE(!*(uint32_t *)meta.contents);
         uint64_t wall=now()-start;
         cpu=clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)-cpu;
         double dt=cb.GPUEndTime-cb.GPUStartTime;
-        if(verify) check(surface,words,&d,twice);
-        if(r>=0 && r<SAMPLES) samples[direct][r]=(Sample){wall,cpu,dt>0?(uint64_t)(dt*1e9):0};
+        if(verify) {
+            check(surface,words,&d,twice);
+            if(control) REQUIRE(words[marker]==0x63774d31u);
+        }
+        if(r>=0 && r<count) samples[direct][r]=(Sample){wall,cpu,dt>0?(uint64_t)(dt*1e9):0};
     }
-    for(int r=0;r<SAMPLES;r++) for(int j=0;j<2;j++) {
+    for(int r=0;r<count;r++) for(int j=0;j<2;j++) {
         Sample s=samples[j][r];
         printf("%s,%s,%d,%u,%u,%u,%" PRIu64 ",%" PRIu64 ",%" PRIu64 "\n",
-               damage?"damage":(twice?"hidpi":"xrgb"),j?"draw":"compute-blit",
-               r,step.lanes,j?0:N*4,j?0:step.lanes*4,s.wall,s.cpu,s.gpu);
+               damage?"damage":(twice?"hidpi":"xrgb"),
+               control?(j?"point":"checked"):(j?"draw":"compute-blit"),
+               r,step.lanes,(control||j)?0:N*4,(control||j)?0:step.lanes*4,s.wall,s.cpu,s.gpu);
     }
     ag_image_drop(image);
     CFRelease(surface);
@@ -148,7 +171,7 @@ static void scene(id<MTLCommandQueue> queue, AGPresent *pass, id<MTLLibrary> lib
 
 int main(int argc,char **argv) {
     @autoreleasepool {
-        REQUIRE(argc==3);
+        REQUIRE(argc==3 || argc==4);
         id<MTLDevice> dev=MTLCreateSystemDefaultDevice();
         id<MTLCommandQueue> q=[dev newCommandQueue];
         NSData *msl=[NSData dataWithContentsOfFile:@(argv[1])];
@@ -156,11 +179,17 @@ int main(int argc,char **argv) {
         REQUIRE(q && msl && text);
         AGPresent *pass=NULL;
         REQUIRE(!ag_present_new(NATIVE(dev),msl.bytes,msl.length,1,&pass));
+        AGPresent *control=NULL;
+        if(argc==4) {
+            NSData *baseline=[NSData dataWithContentsOfFile:@(argv[3])];
+            REQUIRE(baseline && !ag_present_new(NATIVE(dev),baseline.bytes,baseline.length,1,&control));
+        }
         id<MTLLibrary> lib=[dev newLibraryWithSource:text options:nil error:NULL];
         REQUIRE(lib);
         puts("case,path,trial,pixels,temp_bytes,blit_bytes,wall,cpu,gpu");
-        for(unsigned i=0;i<3;i++) @autoreleasepool { scene(q,pass,lib,i!=0,i==2); }
+        for(unsigned i=0;i<3;i++) @autoreleasepool { scene(q,pass,control,lib,i!=0,i==2); }
         ag_present_release(pass);
+        ag_present_release(control);
     }
     return 0;
 }

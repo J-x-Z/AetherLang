@@ -28,6 +28,18 @@ for body, msg in [
     t.run([dc, "core", source, dest], 1, msg)
     assert dest.read_text()=="previous"
 bindings = "p:ReadU32,a:ReadU32,b:ReadU32,o:WriteU32"
+for body, msg in [
+    ("o[global_id()]=a[global_id()+1];", "index must be global_id"),
+    ("o[global_id()+1]=a[global_id()];", "index must be global_id"),
+    ("o[global_id()]=o[global_id()];", "single final store"),
+    ("o[global_id()]=a[global_id()];o[global_id()]=0;", "single final store"),
+    ("if a[global_id()]>0 {o[global_id()]=1;}", "unconditional final store"),
+    ("o[global_id()]=len(a);", "non-pointwise"),
+    ("barrier();o[global_id()]=0;", "workgroup"),
+]:
+    source.write_text("fn kernel(a:ReadU32,o:WriteU32){"+body+"}")
+    t.run([dc, "metal-pixel", source, dest], 1, msg)
+    assert dest.read_text()=="previous"
 for params, body, msg in [
     ("o:WriteU32", "o[i]=1;", "four packed image"),
     (bindings.replace("b:ReadU32","b:ReadF32"), "o[i]=1;", "three ReadU32"),

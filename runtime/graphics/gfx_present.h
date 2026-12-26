@@ -52,6 +52,9 @@ int32_t ag_present_encode(AGPresent *p, void *command, void *texture,
 /* Nonblocking. Poll after the adapter's completion handler has run, or after
    the host's waitUntilCompleted. An uncommitted command stays pending. */
 int32_t ag_present_poll(AGPresentTicket *ticket, AGPresentResult *out);
+/* 1 if the compiler proved a pure map and the host proved its exact extent
+   and source stride for this draw. 0 for the ordinary guarded shader. */
+int32_t ag_present_pointwise(AGPresentTicket *ticket);
 /* Release each owned AGPresent or AGPresentTicket once. Never waits or commits. */
 void ag_present_release(void *handle);
 

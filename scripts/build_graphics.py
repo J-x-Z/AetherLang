@@ -98,6 +98,11 @@ def build(a, stage, tmp):
         for name in ["metal.m", "metal_surface.m", "present.m"]:
             native(name, "-fobjc-arc", "-fblocks")
         shaders["gfx_present.metal"] = emit("metal-render", DEVICE / "gfx_image.aeth", kernels / "gfx_present.metal")
+        point = tmp/"gfx_pixel.metal"
+        shaders["gfx_present.metal"]["point"] = emit("metal-pixel", DEVICE / "gfx_pixel.aeth", point)
+        shutil.copyfile(DEVICE/"gfx_pixel.aeth", kernels/"gfx_pixel.aeth")
+        with (kernels/"gfx_present.metal").open("ab") as out:
+            out.write(point.read_bytes())
         ld += ["-framework", "Metal", "-framework", "Foundation", "-framework", "IOSurface"]
         shaders["example.metal"] = emit("metal", ROOT / "examples/graphics/metal.aeth", kernels / "example.metal")
     if vk:

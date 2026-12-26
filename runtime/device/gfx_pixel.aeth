@@ -1,0 +1,20 @@
+// Pointwise integer operations for an attachment with a checked source view.
+// The host proves the coordinate map. The device compiler rejects all other
+// address expressions. This map also runs as ordinary device Core.
+const BGRA:u32=1;
+const GAMMA2:u32=8;
+const PREMULTIPLY:u32=32;
+const OPAQUE:u32=4096;
+fn kernel(src:ReadU32,dst:WriteU32) {
+    let ops:u32=special_u32(0,0);
+    let q:u32=src[global_id()];
+    let mut r:u32=q&255;
+    let mut g:u32=(q>>8)&255;
+    let mut b:u32=(q>>16)&255;
+    let mut a:u32=q>>24;
+    if (ops&OPAQUE)!=0 {a=255;}
+    if (ops&BGRA)!=0 {let t:u32=r;r=b;b=t;}
+    if (ops&GAMMA2)!=0 {r=(r*r+127)/255;g=(g*g+127)/255;b=(b*b+127)/255;}
+    if (ops&PREMULTIPLY)!=0 {r=(r*a+127)/255;g=(g*a+127)/255;b=(b*a+127)/255;}
+    dst[global_id()]=r|(g<<8)|(b<<16)|(a<<24);
+}

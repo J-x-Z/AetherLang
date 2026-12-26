@@ -70,6 +70,11 @@ def main():
             run(compiler, "build", ROOT / "src_aether/core/devicec.aeth", *flags, "-o", dc)
         shader = out / "gfx_present.metal"
         manifest = json.loads(run(dc, "metal-render", IMAGE, shader))
+        point = out/"pixel.metal"
+        meta = json.loads(run(dc, "metal-pixel", IMAGE.with_name("gfx_pixel.aeth"), point))
+        assert meta["target"]==7 and meta["buffers"]==2
+        with shader.open("ab") as f:
+            f.write(point.read_bytes())
         if (manifest["abi"], manifest["target"], manifest["buffers"], manifest["shared"]) != (1, 6, 4, 0):
             raise ValueError(f"unexpected Metal render ABI {manifest}")
         core, host = out / "image_map.aeth", out / "host.aeth"
@@ -93,9 +98,9 @@ def main():
     report.update(shader_sha256=sha(shader), library_sha256=sha(archive), header_sha256=sha(inc / "gfx_present.h"))
     for name, expected in (
         ("example", dict(iosurface=True, drawn=620, preserved=231, checked=851, fault=0)),
-        ("test", dict(formats=3, checked=5016, drawn=2236, preserved=2780, specialized=5,
-                      generic_fallback=5, replica2=3, full=836, fault=77, alias_rejected=True,
-                      metadata_bytes=64, in_flight=0, guards=21)),
+        ("test", dict(formats=3, checked=6688, drawn=2796, preserved=3892, specialized=7,
+                      generic_fallback=7, replica2=5, full=836, fault=77, alias_rejected=True,
+                      point_maps=2, metadata_bytes=64, in_flight=0, guards=25)),
     ):
         for key, value in expected.items():
             if report[name][key] != value:

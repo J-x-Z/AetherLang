@@ -61,6 +61,20 @@ def check():
     assert len(draws) == 6 and all(len(v)==101 for v in draws.values())
     for group, ns in draws.items():
         print(*group, *quantiles(ns))
+    assert hashlib.sha256((DATA/"point.csv").read_bytes()).hexdigest() == (
+        "6c7b29d31ad3ad585d42cdd61cf7dc504c1803ed794ed53d63baf2127356e9c0")
+    paired = defaultdict(list)
+    for row in rows("point.csv"):
+        group = row["case"], row["path"]
+        assert group[1] in ("checked", "point")
+        assert int(row["trial"]) == len(paired[group])
+        assert int(row["pixels"]) == (64 if group[0]=="damage" else 1080)*1920
+        assert int(row["temp_bytes"]) == int(row["blit_bytes"]) == 0
+        paired[group].append([int(row[k]) for k in ("gpu","wall","cpu")])
+    assert len(paired) == 6 and {k for k,_ in paired} == {"xrgb","hidpi","damage"}
+    for group, timing in paired.items():
+        assert len(timing)==302 and all(min(t)>0 for t in timing)
+        print(*group, *(quantiles(list(ns)) for ns in zip(*timing)))
     print("M4 graphics data verified")
 
 
