@@ -1,6 +1,6 @@
 # AetherLang 语言规范
 
-> 语言设计与词法规则。各能力的实际实现状态见 [主线任务](../MAINLINE_TASKS.md)；1.4节转义规则及下文C ABI声明与定义规则已通过端到端验证，其他章节不能据此视为全部实现。
+> 本文概括 0.4 开发版的 Core 共同子集。配套的 [Core 与 Script 简明规范](LANGUAGE04.md)、[Script 规则](AETHER_SCRIPT_SPEC.md)、[使用指南](GUIDE.md)和[工程验收](ENGINEERING04.md)分别说明可运行的语法、前端边界与工具要求。
 
 ## 目录
 
@@ -99,6 +99,8 @@ Script 的 `int(x)` 和 `float(x)` 接受一个整数或浮点数，分别使用
 
 ### 2.1 程序结构
 
+下列产生式只列常用形式。泛型、关联类型、异步、声明属性、导入和模式匹配的完整示例见 [0.4 补充](LANGUAGE04.md)。`.ath` 使用缩进和 `def`，有单独的语法规则。
+
 ```bnf
 <program> ::= <item>*
 
@@ -108,25 +110,26 @@ Script 的 `int(x)` 和 `float(x)` 接受一个整数或浮点数，分别使用
          | <impl>
          | <interface>
          | <const>
+         | <use> | <module> | <extern> | <type_alias> | <static> | <union>
 ```
 
 ### 2.2 函数定义
 
 ```bnf
-<function> ::= <visibility>? "fn" <ident> "(" <params>? ")" 
-               ("->" <type>)? 
+<function> ::= <visibility>? "async"? "fn" <ident> <generics>? "(" <params>? ")"
+               ("->" <type>)?
                <contracts>?     # [requires ..., ensures ...]
                <effect>?        # pure | effect[...]
                <block>
 
 <visibility> ::= "pub"
 <contracts> ::= "[" <contract> ("," <contract>)* "]"
-<contract> ::= ("requires" | "ensures" | "invariant") <expr>
+<contract> ::= ("requires" | "ensures") <expr>
 <effect> ::= "pure" | "effect" "[" <effect_name> ("," <effect_name>)* "]"
 <effect_name> ::= "io" | "alloc" | "read" | "write" | "panic"
 ```
 
-**示例:**
+以下函数分别演示前置条件、效果约束和公开入口。`invariant` 写在 `while` 循环上。
 ```aether
 // 带契约的纯函数
 fn divide(a: i32, b: i32) -> i32 [requires b != 0] pure {
@@ -134,7 +137,7 @@ fn divide(a: i32, b: i32) -> i32 [requires b != 0] pure {
 }
 
 // 带副作用标注
-fn log(msg: str) effect[io] {
+fn log(msg: *u8) effect[io] {
     println(msg)
 }
 
@@ -155,39 +158,36 @@ pub fn main() {}
 ### 2.4 类型语法
 
 ```bnf
-<type> ::= <ident>                    # 命名类型 (i32, String)
-         | ("own" | "shared") <type>  # 所有权类型 🆕
+<type> ::= <ident>                    # 命名类型，如 i32
+         | "own" <type>               # 资源的移动语义
          | "*" <type>                 # 指针
          | "&" "mut"? <type>          # 引用
          | "[" <type> ";" <expr> "]"  # 数组
-         | "[" <type> "]"             # 切片
-         | "(" <type> ("," <type>)* ")"  # 元组
+         | "(" <type> ")"             # 分组
+         | "(" <type> "," (<type> ("," <type>)* ","?)? ")"  # 元组
          | "()"                       # Unit
-         | "!"                        # Never
 ```
+
+表达变长数据时，传入带边界的视图记录或显式的指针与长度。裸 `[T]` 和表面类型 `!` 不在两端共同支持的语法内。Core 中的 C 字符串参数使用 `*u8`。Script 的 `str` 在导入边界对应同一个指针表示。
 
 ### 2.5 语句
 
 ```bnf
-<stmt> ::= "let" "mut"? <ident> ":" <type> ("=" <expr>)?   # P5.1: 类型标注必须
+<stmt> ::= "let" "mut"? <ident> ":" (<type> | "_") "=" <expr>
          | <expr>
          | "return" <expr>?
          | "break"
          | "continue"
 ```
 
-> ⚠️ **P5.1 强制类型标注**: AetherLang 要求所有 `let` 语句必须显式标注类型。
-> 这是为了减少 AI 幻觉，确保代码语义完全显式。
+普通 Core 局部要写类型。两套编译器共同支持的写法在声明时初始化。Rust 种子还可检查部分延迟初始化，自举编译器要求直接给出初值。`_` 只可用于能确定具体类型的闭包或异步任务等局部值。普通数字仍须写类型。Script 局部可从赋值和导入签名推导。
 
 ```aether
-// ❌ 禁止 - 类型推断
-let x = 10;
-
-// ✅ 必须 - 显式类型
-let x: i32 = 10;
-let name: *u8 = "hello\0" as *u8;
-
-// 可用 |x:i64|->i64 { base + x } 捕获 base 并生成静态可调用值。
+fn offset(ok:bool)->i32{
+    let base:i32=if ok{11}else{31};
+    let add:_=|x:i32|x+base;
+    add(1)
+}
 ```
 
 普通算术、位运算和对应的复合赋值在两种表示中使用同一类型规则。`place op= rhs` 先定位目标并读取旧值，再求右值，计算后写回一次，结果为 Unit。指针加减整数以所指类型的大小为步长。缩进语法中整数位运算亦可使用 `& | ^ << >>`。回归覆盖有副作用的索引、同名局部、窄有符号偏移和 C/LLVM O0/O2/O3。
@@ -220,7 +220,7 @@ let name: *u8 = "hello\0" as *u8;
 
 `own Record` 为显式选择的资源建立移动语义。由手工管理值接管所有权，以及把 owner 交回手工 API，需要 `unsafe`。确切的可组合范围、析构策略与迁移例见[迁移说明](MIGRATION.md)。`shared` 尚无引用计数实现。
 
-### 3.3 基本类型
+### 3.2 基本类型
 
 | 类型 | 大小 | 描述 |
 |------|------|------|
@@ -229,9 +229,9 @@ let name: *u8 = "hello\0" as *u8;
 | `isize` / `usize` | 4 或 8 | 随目标指针宽度变化 |
 | `f32` / `f64` | 4 / 8 | 无类型上下文的浮点字面量默认为 `f64`。赋值、参数、返回值或另一运算数可指定 `f32`，每步运算均按该精度舍入。 |
 | `bool` | 1 | 布尔值 |
-| `char` | 4 | Unicode 字符 |
 | `()` | 0 | Unit 类型 |
-| `!` | 0 | Never 类型 |
+
+名为 `char` 的类型注解在 Rust 种子通过检查，自举编译器不识别。需要跨前端传递 Unicode 标量值时，可用经过范围检查的 `u32`。按字节传入 UTF-8 时另传字节数。
 
 ---
 
@@ -303,11 +303,10 @@ fn main() -> i32 { native_callback(1) - 2 }
 
 | 模块 | 文件 |
 |------|------|
-| 词法分析 | `src/frontend/lexer.rs`, `src/frontend/token.rs` |
-| 语法分析 | `src/frontend/parser.rs`, `src/frontend/ast.rs` |
-| 语义分析 | `src/frontend/semantic.rs` |
-| 类型系统 | `src/types/type_system.rs` |
-| AI-IR | `src/ai_ir/` |
+| Rust 种子 | `src/frontend/{lexer,token,parser,ast,semantic}.rs`、`src/types/type_system.rs` |
+| 自举 Core | `src_aether/core/{lexer,parser,semantic,borrow}.aeth` |
+| Script | `src/script/`、`src_aether/core/script_*.aeth` |
+| 对照检查 | `tests/engineering04/{declarations,control_flow,script_parity,type_language}.py` |
 
 ---
 
@@ -321,13 +320,7 @@ fn main() -> i32 { native_callback(1) - 2 }
 
 ---
 
-## ⚠️ 旧文档 (已废弃)
-
-以下文档为旧版本，仅供参考：
-- `词法规范.md` - 缺少 AI-Native 关键字
-- `语法规范.md` - v1 语法，无契约/效果
-- `类型系统.md` - 缺少 `shared` 所有权
-- `语法规范v2.md` - 已合并到本文档
+## 6. 模块和资源边界
 
 ### 本地包入口、泛型检查与元组
 
@@ -335,7 +328,7 @@ fn main() -> i32 { native_callback(1) - 2 }
 
 泛型函数按使用到的具体类型实例化，函数体类型错误在实例化时报告。未调用模板的函数体仍须通过语法解析。相同类型参数的递归可以复用原实例；无限增长的类型和递归别名触发有源位置的诊断。
 
-`(x,)` 是单元素元组，`(x)` 是括号表达式。元素从左到右各求值一次，`p.0` 与 `p.1.0` 访问对应位置。赋值复制值，引用保留借用约束。普通 Aether 函数可以传递和返回元组；C 互操作请使用具名且布局兼容的结构体。捕获闭包和函数值当前在语义检查阶段报 E2403。
+`(x,)` 是单元素元组，`(x)` 是括号表达式。元素从左到右各求值一次，`p.0` 与 `p.1.0` 访问对应位置。赋值复制值，引用保留借用约束。普通 Aether 函数可以传递和返回元组。C 互操作请使用具名且布局兼容的结构体。捕获型局部闭包可以使用 `let f:_=…`。尝试声明 `fn(i32)->i32` 函数指针类型时两端均报 `E2403`。
 
 ### 可释放的库资源
 

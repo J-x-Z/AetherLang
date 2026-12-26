@@ -42,6 +42,7 @@ def exercise(args):
                          "runtime/tasks/platform.c","examples/education/bb84_web.aeth",
                          "examples/security/locker.aeth","examples/web/hybrid/models.mjs",
                          "examples/security/async_infer.aeth","docs/LANGUAGE04.md",
+                         "docs/GUIDE.md","docs/AETHER_SCRIPT_SPEC.md","tests/regressions/script04/precedence.ath",
                          "examples/language04/circuit.ath","examples/language04/math.aeth",
                          "examples/language04/pixels.c","examples/language04/config.json",
                          "runtime/graphics/gfx_pool.h","runtime/graphics/gfx_transfer.h",

@@ -3,6 +3,10 @@
 This page follows the `0.4.0-dev` source tree. Use a seed and standard library
 from the same checkout. For the 0.3.3 SDK, use this guide at tag `v0.3.3`.
 
+For new C records, prefer `#[repr(C)]`. Both compilers also accept `@repr(C)`
+and the native formatter preserves the spelling. See the [common subset](LANGUAGE04.md)
+for attribute targets, initialization requirements and closure diagnostics.
+
 The regular entry `src_aether/core/aethc.aeth` reads Core and Script sources,
 checks them, and emits LLVM IR or C11. The lexer, parser, type checking,
 lowering, code generation and build driver are written in Aether. The regular

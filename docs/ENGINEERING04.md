@@ -1,18 +1,38 @@
 # AetherLang 0.4.0-dev 工程验收
 
-本分支增加了[图形编译和运行时](GFX.md)、[独立系统 SDK](SYSTEMS.md)和[虚拟化接入指南](COCOA_WAY_SYSTEMS.md)。完整 POSIX 开发包增加 `--bundle-graphics --bundle-systems`，在 macOS 使用 `--bundle-vulkan` 可同时打入 Vulkan 适配器。新包安装时指定独立的 `--prefix`。只将 `aether04` 入口链接到通常的 PATH，避免改变现有工程。
+本分支提供[图形编译和运行时](GFX.md)、[独立系统 SDK](SYSTEMS.md)、[虚拟化接入指南](COCOA_WAY_SYSTEMS.md)、[Surface](COCOA_WAY_SURFACE.md)和[复合内核](COMPOSITE.md)。开发包可直接使用，也可以安装到独立的 `--prefix`。以下命令把可执行文件 `aether04` 作为入口，也可直接传入其绝对路径。旧项目保留原工具和包。
 
 ~~~sh
 aether04 --version
 aether04 --bin
+aether04 --toolchain
 aether04 --graphics-sdk
 aether04 --systems-sdk
+aether04 --surface-sdk
+aether04 --composite-sdk
 aether04 jxz-native --version
 aether04 aether-vdevice check "$(aether04 --systems-sdk)/examples/devices/input.json"
 aether04 aether-mcp --root "$PWD" --systems-sdk "$(aether04 --systems-sdk)"
 ~~~
 
-选择器只改变子进程环境，默认忽略外部 AETHC、AETHER_PATH 和配套工具路径，保留 CC、AETHER_BACKEND、显式模块参数和工程配置。需要自定义环境时使用 `aether04 --inherit-tools jxz-native check`。MCP 命令前台等待标准输入。以下段落保留初期验收快照，版本和结果仅适用于各自的构建。
+选择器只改变子进程环境，默认忽略外部 `AETHC`、`WEB_COMPILER`、`AETHER_PATH` 和配套工具路径，保留 `AETHER_BACKEND` 和显式模块参数。需要自定义环境时使用 `aether04 --inherit-tools jxz-native check`。显式选择 LLVM 或使用项目 `.aether-llvm` 时，驱动按选定前缀设置 CC。`aether04 --llvm 22 build entry.aeth --backend llvm -O2 -o app` 可单次指定已安装的 22。Rust 种子仍链接打包时选择的 LLVM。MCP 命令前台等待标准输入。
+
+## 快速语言复验
+
+从源码树根目录运行。`BIN` 指向与检出匹配的完整开发包，`AETHER_WORK` 是已有可写目录。使用 Python 3.11+ 和主机开发工具。绑定完整 SDK 的 Clang，避免误用其他项目设置的 C 编译器。
+
+~~~sh
+OUT="$(mktemp -d "${AETHER_WORK:?}/verify04.XXXXXX")"
+AETHER_LLVM_PREFIX="$BIN/llvm" CC="$BIN/aether-cc" \
+python3 -B scripts/engineering04.py language --quick --compiler "$BIN/aethc-native" \
+  --seed "$BIN/aethc" --jxz "$BIN/jxz-native" --out "$OUT"
+~~~
+
+结果在 `language-*/run.json` 与同目录分项报告。快速入口包含 ABI 声明、类型组合、编辑器、Script、配置与图形、数值、契约、部署所有权。去掉 `--quick` 会增加旧示例、O0/O2 矩阵、控制流与语言对照，需要 Rust 和 C++。在重要集成节点用 `full` 替换 `language --quick`。脱离源码的使用方式见[快速开始](GUIDE.md)和[随包测试](PROTECTED_RELEASES.md)。
+
+## 初期验收快照
+
+以下历史数据按各自的构建记录。上方入口用于当前检出。
 
 **本地候选，源码 `8f314f4`，2026-12-26。** 对照基线为 `70280e7`。后续提交添加了离线页面收集器、测试、记录和说明，编译器与标准库未变。收集器用原始运行记录重建的四个页面及摘要与交付文件逐字节相同。开发包和网页均在外置工作盘，GitHub 发布版与本机日用工具仍为 0.3.3。下列数据来自同一轮分阶段验收，具体输入以[能力矩阵](results/engineering04/matrix.json)和[原始记录目录](results/engineering04/catalog.json)中的版本及摘要为准。
 
@@ -204,12 +224,16 @@ python3 -B scripts/engineering04_web.py "$WEB_RUN" "$OUT/offline-replay"
 (cd "$OUT/offline-replay" && shasum -a 256 -c SHA256SUMS)
 ```
 
-本机复建 macOS 包的命令如下。需要 LLVM 21.1、Vulkan 头文件、glslc 和 MoltenVK。只复现基础开发工具时使用 CPU 入口即可。
+本机完整 macOS 包使用独立目录的 LLVM 和 LLD 23.1.8、Vulkan 头文件、glslc 和 MoltenVK。将 `LLVM_ROOT` 和 `LLD_ROOT` 设为匹配的完整工具链前缀，`OUT` 设为工作卷上的新目录。选择其他兼容 SDK 见[工具链矩阵](LLVM_MATRIX.md)。基础开发工具可走 CPU 入口。
 
 ```sh
-export LLVM_SYS_211_PREFIX="$(brew --prefix llvm@21)"
+export LLVM_SYS_231_PREFIX="$LLVM_ROOT" AETHER_LLVM_PREFIX="$LLVM_ROOT" AETHER_LLVM_VERSION=23.1.8
+export PATH="$LLVM_ROOT/bin:$LLD_ROOT/bin:$PATH" CC="$PWD/scripts/aether-cc"
+export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
 python3 -B scripts/package.py --output "$OUT/aether-0.4.0-dev-macos-arm64" \
   --work-dir "$OUT/mac-receipts" --bundle-macos-runtime --bundle-vulkan \
+  --llvm-feature llvm23 --bundle-clang --lld-prefix "$LLD_ROOT" \
+  --bundle-graphics --bundle-composite --bundle-systems --bundle-surface \
   --vulkan-include "$(brew --prefix vulkan-headers)/include" \
   --vulkan-library "$(brew --prefix molten-vk)/lib/libMoltenVK.dylib"
 ```

@@ -65,6 +65,26 @@ python3 -B scripts/engineering04.py long --compiler "$BIN/aethc-native" --jxz "$
 
 在 M4 上，受保护模型服务用两个工作线程、16 槽队列，在第 2 代模型上运行 3,600.011 秒。开始计时前已删除临时密钥、明文文件和测试数据库。接收、完成终态和回收均为 61,973 项，遗漏为 0，结束时任务占用为 0 字节。60,955 条推理与模拟请求的回环延迟 p50/p95/p99 为 953/1,222/1,332 微秒。RSS 从 6,062,080 字节起，采样峰值和结束值均为 6,193,152 字节，描述符 6 个。CPU FP64 路径没有设备内存分配。模型只在启动时解密，延迟不含每次重新加载的成本。
 
+## 认证后执行一次可取消推理
+
+前面的 `locker.py` 也会编译[单请求示例](../examples/security/async_infer.aeth)，把同一公开模型经本地受保护存储加载到一个 `own Deployment`。用 `--backend c` 和默认 LLVM 各跑一次时请选择不同的 `--work-dir`。下面的补充检查只将公开样本的摘要、输入和概率用于比对。需要 Node、Clang 和 `wasm-ld`。带 LLVM 的完整开发包可直接指定以下两个工具，其他包请提供宿主路径。
+
+~~~sh
+export AETHER_WEB_CC="$BIN/llvm/bin/clang" AETHER_WEB_LD="$BIN/llvm/bin/wasm-ld"
+python3 -E -s -B tests/engineering04/hybrid_web.py --compiler "$BIN/aethc-native" \
+  --async-report "$OUT/locker/locker.json" --work-dir "$OUT/web-check"
+~~~
+
+`hybrid.json` 中的 `checks.protectedDeltas` 分别对应 O0、O2。可重复传入 `--async-report` 增加另一后端。`--browsers chromium firefox webkit` 需要额外的 Playwright 和浏览器。独立 Web 页面只使用随包的公开模型，不接收本机数据库、密钥、解密内存或主机任务句柄。
+
+单请求程序的参数依次为 `DB ISSUER_PUBLIC ID MIN_GENERATION TIMEOUT_NS POLL_LIMIT X_MILLI [Y_MILLI]`，接收方私钥 DER 由测试二进制管道提供。模型需要两个坐标，`370 -250` 表示 `(0.37, -0.25)`。省略第二维用于检查输入维度错误。默认测试不保留私钥和数据库。
+
+1. `store_read` 验证发布身份、种类、代次和内容后才回调。回调内解码并检查模型结构，回调返回后不再持有输入字节。存储操作后续失败时也清理临时模型。
+2. `load(a)?` 成功后才创建任务。单调时钟从加载完成后开始计时。`infer` 在 `score(&d,row)?` 前后各挂起一次。轮询上限 0、1、2 或超时 0 均返回 75，时间充足且上限为 3 时成功。取消是协作式，正在运行的 `nn_predict` 会先执行完。
+3. `@drop` 在任务结束、取消和提前退出时释放已接管的模型。示例核对解码和释放计数，成功时输出 `generation`、`polls`、`released` 与 `probability`。失败路径不输出预测结果。`tests/engineering04/deployment_types.py` 检查整个所有者的误打印、复制、重复移动、跨挂起借用和裸字段访问。
+
+`own` 约束移动与清理。模型的只读策略必须由加载器和运行时维护。显式使用 `unsafe` 得到指针后，别名、外部修改、内存清理和宿主进程边界仍由提供者负责。把类型命名为 `Secret<T>` 或 `Verified<T>` 本身无法实现这些性质。
+
 ## 检查证据与边界
 
 复制到工作目录后验证和运行，以免在安装目录生成 `target`。开发包中 `aether-verify` 与 `jxz` 同目录。自建工具链可在复制前设置 `export AETHER_VERIFY="$PWD/tools/verify/aether-verify"`。

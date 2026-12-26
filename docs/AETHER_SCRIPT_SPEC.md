@@ -34,10 +34,22 @@ aethc-native check spaces.ath
 
 ## Programming model
 
+From lowest to highest, the precedence groups are `or`, `and`, prefix `not`,
+`== !=`, `< <= > >=`, `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`, then the numeric
+prefixes `-` and integer `~`. Binary operators in a group associate left.
+`True == 2 < 3` tests equality with the Boolean result of `2 < 3`. Express
+an interval with `1 < x and x < 3`. Bind a side-effecting value once before
+both tests. The pair of comparisons in `1 < x < 3` would order a Boolean
+and an integer, so both compilers reject it. Explicitly group masks, e.g.
+`(bits & 7) >= 3`, when translating to Core. The self-hosted compiler also
+accepts a historical prefix `+`. Omit it for portability. See the
+[executable precedence cases](../tests/regressions/script04/precedence.ath).
+
 Use `def`, explicit parameter types and an optional result type. `int` means `i64`, `float` means `f64`, and `bool` is a Boolean. Sized numeric types are available. Local bindings are mutable and function-scoped. A read must have a value along every incoming path. A loop may execute zero times. Use `if`, `elif`, `else`, `while`, `for i in range(...)`, `break`, `continue`, `pass` and `return`. Logical `and` and `or` short circuit. See the [executable examples](../tests/regressions/script/compute.ath).
 
 - Use [fixed arrays and constant dimensions](../tests/regressions/bootstrap/script/repeat.ath). Array elements and returned arrays have value semantics. Typed closures use [Callable signatures](../tests/regressions/script/closures.ath).
 - Use `from module import name as alias` or `import module` for [typed Core imports](../tests/regressions/script/import_types.ath). See [bounded JSON input](../tests/regressions/script/json_input.ath) for a complete consumer.
+- The return type of an imported factory retains its declaring module, including nested public type arguments. In the [circuit example](../examples/language04/circuit.ath), only `bell`, `sample_bell` and `show_bell` need importing. Explicitly naming a record still requires a visible declaration. Keep types exposed by public functions public for seed compatibility.
 - [Async calls](../tests/regressions/async04/script_await.ath) may suspend in conditions and nested arguments. The [async specification](ASYNC04.md) describes supported suspension points, ownership and cancellation.
 - See [language rules](LANGUAGE04.md) for contracts, ABI and borrow boundaries in Core. Use the checked Core interface for unsupported Script expressions.
 

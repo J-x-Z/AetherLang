@@ -1,4 +1,65 @@
-# 0.4 开发版 Core 语言补充
+# 0.4 开发版 Core 与 Script 简明规范
+
+0.4 沿用现有语言版本。没有新增保留字、项目 Edition 或锁文件字段。以下范例从同一个模块调用同一份实现。开发包内可直接运行，本文中 `tests/` 下未打包的回归链接指向同提交的源码树。
+
+## 同一条线路，两种入口
+
+把 `BIN` 设为含 `aether04` 的 POSIX 开发包目录。把 `AETHER_WORK` 设为已存在的可写工作盘目录。
+
+~~~sh
+OUT="$(mktemp -d "${AETHER_WORK:?}/aether-lang.XXXXXX")"
+for ext in aeth ath; do
+  "$BIN/aether04" build "$BIN/examples/language04/circuit.$ext" --backend llvm -O2 -o "$OUT/bell-$ext"
+  "$OUT/bell-$ext" > "$OUT/$ext.jsonl"
+done
+cmp "$OUT/aeth.jsonl" "$OUT/ath.jsonl"
+cat "$OUT/aeth.jsonl"
+~~~
+
+在 [Core](../examples/language04/circuit.aeth) 中，`let plan: BellPlan = bell(1.0471975511965976);` 明确写出返回类型。在 [Script](../examples/language04/circuit.ath) 中，只需导入实际使用的函数。
+
+~~~python
+from circuit_ops import bell, sample_bell, show_bell
+
+def main():
+    plan = bell(1.0471975511965976)
+    first = sample_bell(plan, 11, 64)
+    code = show_bell(first)
+    if code != 0:
+        return code
+    return show_bell(sample_bell(plan, 42, 64))
+~~~
+
+`bell` 只构造描述。`sample_bell` 在 CPU 上申请两个量子位，制备 Bell 态，按 q0 控制 q1 的旋转，读取 P(01)，再施加伴随。q0 是最低位。角度 π/3 时，旋转后 P(01) 为 1/8，恢复后为 0，允许浮点舍入。`qd_pauli` 和 `qd_expect` 读取期望值，`qd_measure` 使用显式随机数并改变状态。每次采样先读 q0，若为 1 则翻转 q1，再读 q1。一轮消费两个随机数。两个种子各运行 64 次，保持 q0 的测量结果并检查 q1 校正为 0。状态租约归还后检查池计数，再关闭池。[共享实现](../examples/language04/circuit_ops.aeth)
+
+## 选用哪种入口
+
+| 用途 | 共同规则和写法 |
+| --- | --- |
+| 导入 | Script 可从公开函数签名保留返回类型的模块身份，包括嵌套泛型。无需把每个中间类型都引入本地作用域。按名字构造或写类型时仍须导入该名字。两个模块中的同名记录保持不同身份，私有类型不会因此公开。|
+| 局部变量 | Core 写 `let base:i32=if ok{11}else{31};`。Rust 种子允许部分先声明、后赋值，自举要求初值。可用 `let add:_=\|x:i32\|x+base;` 表示具体闭包，`let mut task:_=outer(p,false);` 接收具体任务。`let x:_=1;` 和 `let x=1;` 都不合法。Script 局部直接赋值，函数参数写类型。|
+| 错误 | Core 里用 `match` 处理错误或用 `?` 沿相容的返回类型传播。`(await leaf(g,fail))?` 先等待再传播。Script 可把整个 `Result` 交给已导入的 Core 函数，像 `show_bell(first)` 这样在边界转换成退出状态。|
+| 资源 | `own T` 搭配 `@drop`，移动后原变量不能再读。裸句柄和视图不自动取得所有权。[Core 配置入口](../examples/language04/config.aeth)和 [Script 配置入口](../examples/language04/config.ath)都在 `config_totals` 返回后调用 `json_free(data.doc)`。指针、C 布局和资源接管集中在 Core。|
+| 工程选项 | 换用 `--backend c` 不改变调用端源码。LLVM 版本、设备偏好、调优和回退由工具与执行策略选择。算法本身需要规定元素类型、容差、视图可写性、随机流和资源寿命。|
+
+## 运算和副作用
+
+两种写法的二元运算在同一优先级从左结合。按下列顺序从弱到强分组。赋值按语句处理。将位掩码和比较混写时建议明确加括号。
+
+~~~text
+Core     ||  &&  |  ^  &  (== !=)  (< <= > >=)  (<< >>)  (+ -)  (* / %)  as
+Script   or  and  not  (== !=)  (< <= > >=)  |  ^  &  (<< >>)  (+ -)  (* / %)
+~~~
+
+Script 的 `not` 是前缀。`True == 2 < 3` 等于 `True == (2 < 3)`。`1 < x < 3` 无效，写成 `1 < x and x < 3`，若 `x` 是带副作用的调用，先保存到局部。两端都可对整数用 `~`，布尔取反在 Script 用 `not`。自举 Script 接受历史前缀 `+`，可移植代码直接写操作数。`and`、`or` 与 Core 的 `&&`、`||` 短路。换行续写 Script 语句需放在配对的括号或方括号内，缩进用空格。
+
+Core 的实参和数组元素按源码顺序求值。`a[i()] += rhs()` 先确定目标并取旧值，再求右侧，只调用一次 `i`。嵌套类型的 `>>` 或 `>>=` 可包含结束定界符。表达式中的右移和右移赋值保持原义。格式化器保留有歧义的角括号间距、注释和字符串。见[求值顺序](../tests/regressions/language04/evaluation.aeth)和 [Script 优先级](../tests/regressions/script04/precedence.ath)。
+
+## 数值、训练和异步
+
+- [张量](../examples/language04/math_ops.aeth)的 `tv_slice(tv_swap(x, 0, 1)?, 0, 0, 3, 2)?` 组合两层视图，写入会改变原数组。`tv_copy` 显式复制到独立 FP32 缓冲，此时 16777217 舍入到 16777216。广播视图禁止写入。`tv_matmul` 写向调用方分配的目标。反向传播的带子另持有值、临时量及梯度，`ad_free` 统一释放。`ad_backward` 重新计算，`ad_vjp(..., true)` 累加，`ad_stop_gradient` 截断指定路径。此例无设备迁移。
+- [训练](../examples/language04/learning_ops.aeth)对普通层和混合层都用 13 个标量槽位。`nn_evaluate` 按样本写入梯度，两个样本求均值后只调用一次 `nn_step`。冻结模式更新 5 个头部参数。预测用 `nn_predict`。可复现输入、精度与随机数规则见[训练工作负载](LEARNING04.md)。
+- [类型组合](../tests/regressions/language04/typed.aeth)把关联类型、常量维度、闭包快照、挂起和提前退出放在一起。持有资源的任务可以被取消。受检查的借用必须满足[跨挂起点限制](ASYNC04.md)。实际例子见[受保护模型的一次推理](PROTECTED_RELEASES.md)。
 
 ## 声明与布局
 

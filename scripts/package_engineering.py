@@ -7,7 +7,8 @@ from pathlib import Path
 INPUTS=("tools/verify","runtime/tasks","examples/verified","examples/learning",
         "examples/inference","examples/security","examples/education",
         "examples/language04","runtime/graphics/gfx_pool.h","runtime/graphics/gfx_transfer.h",
-        "docs/LANGUAGE04.md","docs/PLAYGROUND04.md",
+        "examples/error_handling.aeth","docs/GUIDE.md","docs/LANGUAGE.md","docs/EDITOR04.md",
+        "docs/AETHER_SCRIPT_SPEC.md","docs/LANGUAGE04.md","docs/PLAYGROUND04.md",
         "scripts/build_inference.sh","scripts/hybrid_fixture.py","docs/VERIFY.md",
         "docs/BB84.md","docs/PROTECTED_RELEASES.md","docs/TENSOR04.md",
         "docs/LEARNING04.md","docs/TASKS04.md","docs/ASYNC04.md","docs/TASK_COMPUTE04.md")
@@ -19,6 +20,7 @@ POSIX_CHECKS=tuple("tests/engineering04/"+n+".py" for n in (
     "provider","locker","hybrid_web","smoke","verification_cost","ordinary_language","numerical_language",
     "contract_language","deployment_types","type_language"))+(
     "tests/engineering04/hybrid_web.mjs","tests/regressions/language04/typed.aeth",
+    "tests/regressions/language04/evaluation.aeth","tests/regressions/script04/precedence.ath",
     "tests/regressions/learning04/joint.aeth","tests/regressions/learning04/shots.aeth",
     "tests/regressions/security04/pair_snapshot.aeth","tests/regressions/tasks04/queue.aeth",
     "tests/regressions/verify04/views.aeth","tests/regressions/verify04/finite.aeth")
