@@ -1,0 +1,367 @@
+// Native profile-guided selection. No allocation while recording or ranking.
+// Samples belong to one checked workload, not a global table of device names.
+use alloc::alloc_zeroed;
+use sha256::{Sha256,sha256_new,sha256_update,sha256_digest};
+use gfx_graph::{AG_INVALID,AG_FULL,AG_BOUNDS,AG_DISABLED,AG_OOM,AG_BUDGET};
+use gfx_image::*;
+extern "C" {
+    fn free(p:*void);
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+    fn memcmp(a:*void,b:*void,n:usize)->i32;
+}
+pub struct AGKeyPart { pub data:*u8, pub bytes:u64 }
+pub struct AGRecipe {
+    pub id:u32, pub backend:u32, pub fusion:u32, pub group:u32, pub path:u32,
+    pub vector:u32, pub layout:u32, pub buffers:u32, pub batch:u32, pub depth:u32,
+    pub bytes:u64, pub traffic:u64
+}
+pub const AG_GOAL_LATENCY:u32=0;
+pub const AG_GOAL_THROUGHPUT:u32=1;
+pub const AG_GOAL_MEMORY:u32=2;
+pub const AG_GOAL_TRAFFIC:u32=3;
+pub const AG_GOAL_ENERGY:u32=4;
+pub const AG_GOAL_STABILITY:u32=5;
+pub const AG_GOAL_MEDIAN:u32=6;
+pub struct AGRequest {
+    pub goal:u32, pub devices:u32, pub max_depth:u32, pub min_samples:u32,
+    pub max_bytes:u64, pub deadline_ns:u64
+}
+pub struct AGChoice {
+    pub recipe:AGRecipe, pub samples:u32, pub eligible:u32,
+    pub p50:u64, pub p95:u64, pub p99:u64,
+    pub mean_interval:u64, pub mean_uj:u64, pub score:u64
+}
+struct Point { latency:u64, period:u64, energy:u64 }
+struct Series {
+    recipe:AGRecipe, count:u32, next:u32, reject:u32, reserved:u32,
+    samples:[Point;128]
+}
+pub struct AGTuner { key:[u8;32], count:u32, slots:[Series;24] }
+
+fn hash_data(data:*u8,length:u64,out:*u8) {
+    let mut s:Sha256=sha256_new();
+    sha256_update(&mut s as *Sha256,data,length);
+    let bytes:[u8;32]=sha256_digest(s);
+    memcpy(out as *void,&bytes[0] as *u8 as *void,32);
+}
+#[no_mangle]
+pub fn ag_tune_key(parts:*AGKeyPart,key:*u8)->i32 {
+    if parts==0 as *AGKeyPart || key==0 as *u8 {return AG_INVALID;}
+    let mut s:Sha256=sha256_new();
+    let mut prefix:[u8;4]=[65,71,75,1];
+    sha256_update(&mut s as *Sha256,&prefix[0] as *u8,4);
+    for i in 0..7 {
+        let n:u64=parts[i].bytes;
+        if n==0 || n>1048576 || parts[i].data==0 as *u8 {return AG_INVALID;}
+        for j in 0..4 {prefix[j]=(n>>((j as u64)*8)) as u8;}
+        sha256_update(&mut s as *Sha256,&prefix[0] as *u8,4);
+        sha256_update(&mut s as *Sha256,parts[i].data,n);
+    }
+    let bytes:[u8;32]=sha256_digest(s);
+    memcpy(key as *void,&bytes[0] as *u8 as *void,32);
+    0
+}
+#[no_mangle]
+pub fn ag_tune_new(key:*u8)->*AGTuner {
+    if key==0 as *u8 {return 0 as *AGTuner;}
+    let t:*AGTuner=alloc_zeroed(1,size_of(AGTuner) as u64) as *AGTuner;
+    if t!=0 as *AGTuner {memcpy(&t.key[0] as *u8 as *void,key as *void,32);}
+    t
+}
+#[no_mangle]
+pub fn ag_tune_drop(t:*AGTuner) {free(t as *void);}
+fn find(t:*AGTuner,id:u32)->*Series {
+    if t==0 as *AGTuner {return 0 as *Series;}
+    let mut i:u32=0;
+    while i<t.count {
+        if t.slots[i].recipe.id==id {return &mut t.slots[i] as *Series;}
+        i+=1;
+    }
+    0 as *Series
+}
+fn valid_recipe(r:*AGRecipe)->bool {
+    if r==0 as *AGRecipe || r.id==0 || r.backend==0 || r.backend>3 || r.fusion>1 || r.path>3 ||
+       r.vector==0 || r.vector>64 || (r.vector&(r.vector-1))!=0 || r.buffers==0 || r.buffers>4096 ||
+       r.depth==0 || r.depth>64 || r.batch==0 || r.batch>256 || r.bytes==0 || r.traffic==0 {return false;}
+    if r.backend==1 {return r.group==0 && (r.path==0 || r.path==3);}
+    if r.path==3 || (r.path==2 && (r.group!=64 || r.fusion!=1)) {return false;}
+    if r.backend==3 {return r.group==64;}
+    r.group==32 || r.group==64 || r.group==128 || r.group==256
+}
+#[no_mangle]
+pub fn ag_tune_add(t:*AGTuner,r:*AGRecipe)->i32 {
+    if t==0 as *AGTuner || !valid_recipe(r) || find(t,r.id)!=0 as *Series {return AG_INVALID;}
+    if t.count>=24 {return AG_FULL;}
+    t.slots[t.count].recipe=*r;
+    t.count+=1;
+    0
+}
+fn valid_sample(ns:u64,period:u64,energy:u64)->bool {
+    // At most 60 s per frame. Accumulations over 128 entries fit in u64.
+    ns!=0 && period!=0 && ns<=60000000000 && period<=60000000000 && energy<=1000000000000
+}
+#[no_mangle]
+pub fn ag_tune_record(t:*AGTuner,id:u32,ns:u64,period:u64,energy:u64)->i32 {
+    let v:*Series=find(t,id);
+    if v==0 as *Series || !valid_sample(ns,period,energy) {return AG_INVALID;}
+    if v.reject!=0 {return AG_DISABLED;}
+    v.samples[v.next]=Point{latency:ns,period:period,energy:energy};
+    v.next=(v.next+1)&127;
+    if v.count<128 {v.count+=1;}
+    0
+}
+#[no_mangle]
+pub fn ag_tune_reject(t:*AGTuner,id:u32)->i32 {
+    let v:*Series=find(t,id);
+    if v==0 as *Series {return AG_INVALID;}
+    v.reject=1;
+    0
+}
+fn rank(v:*Series,goal:u32,c:*AGChoice) {
+    let mut sorted:[u64;128]=[0;128];
+    let mut period:u64=0;
+    let mut energy:u64=0;
+    let mut measured:bool=true;
+    let mut i:u32=0;
+    while i<v.count {
+        let p:Point=v.samples[i];
+        period+=p.period;
+        if p.energy==0 {measured=false;}
+        energy+=p.energy;
+        let mut j:u32=i;
+        while j>0 && sorted[j-1]>p.latency {sorted[j]=sorted[j-1];j-=1;}
+        sorted[j]=p.latency;
+        i+=1;
+    }
+    c.samples=v.count;
+    c.recipe=v.recipe;
+    c.p50=sorted[(v.count*50-1)/100];
+    c.p95=sorted[(v.count*95-1)/100];
+    c.p99=sorted[(v.count*99-1)/100];
+    c.mean_interval=period/(v.count as u64);
+    c.mean_uj=if measured {energy/(v.count as u64)} else {0};
+    c.score=c.p95;
+    if goal==AG_GOAL_THROUGHPUT {c.score=c.mean_interval;}
+    if goal==AG_GOAL_MEMORY {c.score=c.recipe.bytes;}
+    if goal==AG_GOAL_TRAFFIC {c.score=c.recipe.traffic;}
+    if goal==AG_GOAL_ENERGY {c.score=c.mean_uj;}
+    if goal==AG_GOAL_STABILITY {c.score=c.p99-c.p50;}
+    if goal==AG_GOAL_MEDIAN {c.score=c.p50;}
+}
+#[no_mangle]
+pub fn ag_tune_choose(t:*AGTuner,q:*AGRequest,out:*AGChoice)->i32 {
+    if t==0 as *AGTuner || q==0 as *AGRequest || out==0 as *AGChoice || q.goal>AG_GOAL_MEDIAN ||
+       q.devices==0 || (q.devices&14)!=q.devices || q.min_samples==0 || q.min_samples>128 ||
+       q.max_depth>64 {return AG_INVALID;}
+    let mut i:u32=0;
+    let mut n:u32=0;
+    while i<t.count {
+        let v:*Series=&t.slots[i] as *Series;
+        i+=1;
+        if v.count<q.min_samples || v.reject!=0 || (q.devices&(1<<v.recipe.backend))==0 ||
+           (q.max_depth!=0 && v.recipe.depth>q.max_depth) ||
+           (q.max_bytes!=0 && v.recipe.bytes>q.max_bytes) {continue;}
+        let mut c:AGChoice=AGChoice{recipe:v.recipe,samples:0,eligible:0,p50:0,p95:0,p99:0,
+            mean_interval:0,mean_uj:0,score:0};
+        rank(v,q.goal,&mut c as *AGChoice);
+        if (q.deadline_ns!=0 && c.p99>q.deadline_ns) || (q.goal==AG_GOAL_ENERGY && c.mean_uj==0) {continue;}
+        if n==0 || c.score<out.score || (c.score==out.score && (c.p95<out.p95 ||
+           (c.p95==out.p95 && c.recipe.id<out.recipe.id))) {*out=c;}
+        n+=1;
+    }
+    if n==0 {return AG_DISABLED;}
+    out.eligible=n;
+    0
+}
+
+// AGT1. Only little-endian hosts with this exact fixed-width slot layout
+// participate. Never cast a file offset to an aligned pointer or load code.
+// Reorder the ring into completion order and omit its unused tail on disk.
+fn serial_host()->bool {
+    let value:u32=1;
+    let p:*u8=&value as *u32 as *u8;
+    p[0]==1 && size_of(AGRecipe)==56 && size_of(Point)==24
+}
+fn put32(p:*u8,v:u32) {
+    for j in 0..4 {p[j]=(v>>((j as u32)*8)) as u8;}
+}
+fn get32(p:*u8)->u32 {
+    let mut x:u32=0;
+    for j in 0..4 {x=x|((p[j] as u32)<<((j as u32)*8));}
+    x
+}
+#[no_mangle]
+pub fn ag_tune_save(t:*AGTuner,data:*u8,cap:u64)->u64 {
+    if t==0 as *AGTuner || t.count==0 || !serial_host() {return 0;}
+    let mut n:u64=72;
+    let mut i:u32=0;
+    while i<t.count {n+=64+(t.slots[i].count as u64)*24;i+=1;}
+    if data==0 as *u8 || cap<n {return n;}
+    put32(data,0x31544741);
+    put32(data+4,t.count);
+    memcpy((data+8) as *void,&t.key[0] as *u8 as *void,32);
+    let mut cur:u64=40;
+    i=0;
+    while i<t.count {
+        let v:*Series=&t.slots[i] as *Series;
+        memcpy((data+cur) as *void,&v.recipe as *AGRecipe as *void,56);
+        put32(data+cur+56,v.count);
+        put32(data+cur+60,v.reject);
+        cur+=64;
+        let mut j:u32=0;
+        while j<v.count {
+            let at:u32=(v.next+128-v.count+j)&127;
+            memcpy((data+cur) as *void,&v.samples[at] as *Point as *void,24);
+            j+=1;cur+=24;
+        }
+        i+=1;
+    }
+    hash_data(data,cur,data+cur);
+    n
+}
+fn restore(t:*AGTuner,data:*u8,size:u64)->i32 {
+    let mut cur:u64=40;
+    let mut i:u32=0;
+    while i<t.count {
+        if size-cur<64 {return AG_BOUNDS;}
+        let v:*Series=&mut t.slots[i] as *Series;
+        if memcmp((data+cur) as *void,&v.recipe as *AGRecipe as *void,56)!=0 {return AG_VARIANT;}
+        let n:u32=get32(data+cur+56);
+        let failed:u32=get32(data+cur+60);
+        cur+=64;
+        if n>128 || failed>1 || size-cur<(n as u64)*24 {return AG_FORMAT;}
+        v.reject=v.reject|failed;
+        v.next=n&127;
+        v.count=n;
+        let mut j:u32=0;
+        while j<n {
+            let p:*Point=&mut v.samples[j] as *Point;
+            memcpy(p as *void,(data+cur) as *void,24);
+            if !valid_sample(p.latency,p.period,p.energy) {return AG_FORMAT;}
+            cur+=24;j+=1;
+        }
+        i+=1;
+    }
+    if cur!=size {return AG_FORMAT;}
+    0
+}
+#[no_mangle]
+pub fn ag_tune_load(t:*AGTuner,data:*u8,n:u64)->i32 {
+    if t==0 as *AGTuner || data==0 as *u8 || t.count==0 || !serial_host() {return AG_INVALID;}
+    if n<72 || n>72+24*(64+128*24) {return AG_BOUNDS;}
+    if get32(data)!=0x31544741 {return AG_FORMAT;}
+    let mut digest:[u8;32]=[0;32];
+    hash_data(data,n-32,&mut digest[0] as *u8);
+    if memcmp(&digest[0] as *u8 as *void,(data+(n-32)) as *void,32)!=0 {return AG_FORMAT;}
+    if get32(data+4)!=t.count || memcmp((data+8) as *void,&t.key[0] as *u8 as *void,32)!=0 {return AG_VARIANT;}
+    let tmp:*AGTuner=alloc_zeroed(1,size_of(AGTuner) as u64) as *AGTuner;
+    if tmp==0 as *AGTuner {return AG_OOM;}
+    memcpy(tmp as *void,t as *void,size_of(AGTuner));
+    let rc:i32=restore(tmp,data,n-32);
+    if rc==0 {memcpy(t as *void,tmp as *void,size_of(AGTuner));}
+    free(tmp as *void);
+    rc
+}
+
+pub struct AGHardware {
+    pub backend:u32, pub group:u32, pub max_group:u32, pub simd:u32,
+    pub shared_bytes:u32, pub live_stages:u32, pub bytes_per_us:u32,
+    pub op_pixels_per_us:u32, pub dispatch_ns:u32, pub sync_ns:u32, pub staging_bytes:u64
+}
+pub struct AGGuide {
+    pub candidate:u32, pub backend:u32, pub group:u32, pub fusion:u32, pub path:u32,
+    pub steps:u32, pub scratch:u64, pub traffic:u64,
+    pub io_ns:u64, pub compute_ns:u64, pub predicted_ns:u64
+}
+
+fn valid_model(h:*AGHardware)->bool {
+    if h.bytes_per_us==0 || h.op_pixels_per_us==0 || h.simd==0 || h.simd>256 ||
+       h.staging_bytes>17179869184 {return false;}
+    if h.backend==1 {return h.group==0;}
+    if h.group>h.max_group {return false;}
+    if h.backend==3 {return h.group==64;}
+    h.backend==2 && (h.group==32 || h.group==64 || h.group==128 || h.group==256)
+}
+fn ceil_div(n:u64,d:u64)->u64 {(n+d-1)/d}
+fn cost(d:*AGImageDesc,img:*AGImage,h:*AGHardware,index:u32,mode:u32,tile:bool)->AGGuide {
+    let mask:u32=ag_image_ops(img);
+    let steps:u64=ag_image_steps(img) as u64;
+    let stages:u64=ag_image_passes(img) as u64;
+    let px:u64=(d.width as u64)*(d.height as u64);
+    let mut traffic:u64=px*(steps*8+(if (mask&AG_OVER)!=0 {4} else {0}));
+    let width:u64=h.simd as u64;
+    let mut group:u64=h.group as u64;
+    let mut units:u64=stages;
+    if h.backend==1 {group=width;}
+    let mut lanes:u64=ceil_div(px,group)*ceil_div(group,width)*width;
+    if (mask&AG_BOX3)!=0 {
+        units+=8;
+        if tile {
+            let tiles:u64=ceil_div(d.width as u64,6)*ceil_div(d.height as u64,6);
+            lanes=tiles*ceil_div(64,width)*width;
+            traffic=traffic-px*4+tiles*256;
+            units+=1;
+        } else {traffic+=px*32;}
+    }
+    if (mask&(AG_SCALE|AG_AFFINE))!=0 {units+=2;}
+    if (mask&(AG_TONE_RGB10|AG_DECODE_YUV|AG_ENCODE_YUV))!=0 {units+=3;}
+    let limit:u64=h.live_stages as u64;
+    if limit!=0 && steps==1 && stages>limit {
+        // Each stage beyond the calibrated pressure limit adds one
+        // modeled temporary store/load. This is not physical DRAM traffic.
+        traffic+=(stages-limit)*8*px;
+        units=ceil_div(units*stages,limit);
+    }
+    let io:u64=ceil_div(traffic*1000,h.bytes_per_us as u64);
+    let ops:u64=ceil_div(lanes*units*1000,h.op_pixels_per_us as u64);
+    let stage:u64=ceil_div(h.staging_bytes*1000,h.bytes_per_us as u64);
+    let ns:u64=(if io>ops {io} else {ops})+stage+steps*(h.dispatch_ns as u64)+(h.sync_ns as u64);
+    AGGuide{candidate:index,backend:h.backend,group:h.group,fusion:mode,path:if tile {2} else {0},
+        steps:if px>0 {steps as u32} else {0},scratch:ag_image_bytes(img),
+        traffic:if px>0 {traffic+h.staging_bytes} else {0},io_ns:if px>0 {io+stage} else {0},
+        compute_ns:ops,predicted_ns:if px>0 {ns} else {0}}
+}
+#[no_mangle]
+pub fn ag_image_guide(d:*AGImageDesc,models:*AGHardware,n:u32,budget:u64,best:*AGGuide,out:**AGImage)->i32 {
+    if out==0 as **AGImage {return AG_INVALID;}
+    *out=0 as *AGImage;
+    if models==0 as *AGHardware || best==0 as *AGGuide || n==0 || n>64 {return AG_INVALID;}
+    let mut i:u32=0;
+    while i<n {
+        if !valid_model(&models[i] as *AGHardware) {return AG_INVALID;}
+        i+=1;
+    }
+    // Try fused first. Ties deliberately avoid a scratch view.
+    let mut chosen:*AGImage=0 as *AGImage;
+    let mut pass:u32=0;
+    while pass<2 {
+        let mut img:*AGImage=0 as *AGImage;
+        let mode:u32=1-pass;
+        let status:i32=ag_image_compile(d,mode,budget,&mut img as **AGImage);
+        pass+=1;
+        if status==AG_BUDGET {continue;}
+        if status!=0 {ag_image_drop(chosen);return status;}
+        let mask:u32=ag_image_ops(img);
+        let can_tile:bool=mode==1 && (mask&AG_BOX3)!=0 &&
+            (mask&(~(AG_BOX3|AG_READ_BGRA|AG_PREMULTIPLY|AG_OVER)))==0;
+        let mut take:bool=false;
+        i=0;
+        while i<n {
+            let h:*AGHardware=&models[i] as *AGHardware;
+            let mut c:AGGuide=cost(d,img,h,i,mode,false);
+            if can_tile && h.backend!=1 && h.group==64 && h.shared_bytes>=256 {
+                let tiled:AGGuide=cost(d,img,h,i,mode,true);
+                if tiled.predicted_ns<c.predicted_ns {c=tiled;}
+            }
+            if (!take && chosen==0 as *AGImage) || c.predicted_ns<best.predicted_ns {
+                *best=c;take=true;
+            }
+            i+=1;
+        }
+        if take {ag_image_drop(chosen);chosen=img;} else {ag_image_drop(img);}
+        if ag_image_passes(chosen)<=1 {break;}
+    }
+    if chosen==0 as *AGImage {return AG_BUDGET;}
+    *out=chosen;
+    0
+}

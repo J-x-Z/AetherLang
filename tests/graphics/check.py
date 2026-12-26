@@ -72,6 +72,7 @@ def main():
     def image(name, package, cases):
         run(name, *PY, TESTS/"image.py", package/"lib"/LIB, "--cases", cases,
             verify=lambda data: data["cases"] == cases and data["words"] > 0)
+        run(name+"-policy", *PY, TESTS/"policy.py", package/"lib"/LIB)
 
     source = []
     if args.compiler:

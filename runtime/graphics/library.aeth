@@ -7,3 +7,4 @@ use gfx_pacing::*;
 use gfx_commands::*;
 use gfx_equiv::*;
 use gfx_transfer::*;
+use gfx_policy::*;
