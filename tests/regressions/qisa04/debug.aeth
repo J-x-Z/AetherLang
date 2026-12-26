@@ -1,0 +1,127 @@
+use qdebug::*;
+use qasm::*;
+use qisa::*;
+use vqpu::*;
+use quantum::*;
+use quantum_pauli::PauliTerm;
+use quantum_density::{QDensity,qd_free};
+use result::Result;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+extern "C" {
+    fn printf(f:*u8,...)->i32;
+    fn fabs(x:f64)->f64;
+    fn cos(x:f64)->f64;
+    fn sin(x:f64)->f64;
+    fn strlen(s:*u8)->usize;
+}
+fn teleport(path:*u8)->Result<i32,i32> {
+    let mut bytes:Vec<u8>=read_path_bytes(path,2097184)?;
+    let mut bad:u32=0;
+    let im:*QImage=qisa_load(bytes.data,bytes.len,&mut bad as *u32)?;
+    vec_free(&mut bytes as *Vec<u8>);
+    // An explicit suspension in an Aether kernel is not a QASM gate.
+    match qasm_write(im,0,&mut bad as *u32) {
+        Result::Ok(_)=>{return Result::Err(60);},Result::Err(e)=>{if e!=Q_UNSUPPORTED {return Result::Err(61);}},
+    }
+    let d:*QDebug=qdebug_open(im,11,731,16384,100,VQ_BLOCKS,2)?;
+    qisa_free(im);
+    let count:u32=qdebug_break_line(d,13,22,true)?;
+    if count!=1 || qdebug_continue(d,100)!=VQ_YIELDED ||
+       qdebug_continue(d,100)!=QDEBUG_BREAK || d.task.frame.pc!=13 {return Result::Err(62);}
+    let before:u32=d.task.spent;
+    let axis:u32=2;
+    let pre:*QDensity=qdebug_reduced(d,&axis as *u32,1)?;
+    if fabs(pre.items[0].re-0.5)>1e-12 || d.task.frame.draws!=0 || d.task.spent!=before {
+        return Result::Err(63);
+    }
+    qd_free(pre);
+    if qdebug_checkpoint(d)!=0 || qdebug_continue(d,100)!=VQ_YIELDED || d.used!=2 ||
+       d.log[0].source.line!=13 || d.log[1].source.line!=14 {return Result::Err(64);}
+    let first:u32=d.task.frame.bits;
+    if qdebug_restore(d)!=0 || d.used!=0 || d.task.spent!=before+3 || d.task.frame.draws!=0 ||
+       qdebug_step(d)!=VQ_READY || qdebug_continue(d,100)!=VQ_YIELDED ||
+       d.task.frame.bits!=first || qdebug_continue(d,100)!=VQ_YIELDED {return Result::Err(65);}
+    let post:*QDensity=qdebug_reduced(d,&axis as *u32,1)?;
+    let z:f64=qdebug_observe(d,PauliTerm{x:0,z:4,weight:1.0})?;
+    let expected:Complex64=q_complex(0.5*sin(1.325)*cos(-0.812),-0.5*sin(1.325)*sin(-0.812));
+    if fabs(z-cos(1.325))>1e-12 || q_abs2(q_sub(expected,post.items[1]))>1e-24 ||
+       d.task.frame.draws!=2 {return Result::Err(66);}
+    printf("teleport_pc=%u line=%u column=%u bits=%u z=%.17g coherence=%.17g,%.17g\n",
+           d.log[0].pc,d.log[0].source.line,d.log[0].source.column,first,z,post.items[1].re,post.items[1].im);
+    qd_free(post);
+    if qdebug_continue(d,100)!=VQ_COMPLETE || d.task.account.pool.used_bytes!=0 {return Result::Err(67);}
+    qdebug_free(d);Result::Ok(0)
+}
+fn pair()->Result<i32,i32> {
+    let text:*u8="OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit[2] q;\nbit[2] c;\nh q[0];\ncx q[0],q[1];\n  rz(pi/2) q[0];\nc[0] = measure q[0];\nc[1] = measure q[1];\n";
+    let mut loc:QSource=QSource{line:0,column:0};
+    let im:*QImage=qasm_read(text,strlen(text) as u64,0 as *f64,0,&mut loc as *QSource)?;
+    let axes:[u32;2]=[1,0];
+    let a:*QDebug=qdebug_open(im,1,175,65536,100,VQ_BLOCKS,2)?;
+    im.code[6].c=QA_NEGATE;
+    let b:*QDebug=qdebug_open(im,2,175,65536,100,VQ_DENSITY,2)?;
+    let diff:QDifference=qdebug_first_difference(a,b,&axes[0] as *u32,2,1e-12,100)?;
+    if diff.kind!=QDEBUG_STATE || diff.pc!=6 || diff.source.line!=7 || diff.source.column!=3 ||
+       fabs(diff.error-1.0)>1e-12 {return Result::Err(70);}
+    printf("divergence_pc=%u line=%u column=%u entry=%u,%u error=%.17g\n",
+           diff.pc,diff.source.line,diff.source.column,diff.row,diff.column,diff.error);
+    let duplicate:[u32;2]=[1,1];
+    match qdebug_reduced(a,&duplicate[0] as *u32,2) {
+        Result::Ok(_)=>{return Result::Err(71);},Result::Err(e)=>{if e!=Q_INVALID {return Result::Err(72);}},
+    }
+    qdebug_free(a);qdebug_free(b);
+    im.code[6]=qword(4,0,0,0);
+    let mut mode:u32=VQ_TABLEAU;
+    while mode<=VQ_DENSITY {
+        let x:*QDebug=qdebug_open(im,1,7,1048576,100,VQ_BLOCKS,2)?;
+        let y:*QDebug=qdebug_open(im,2,7,1048576,100,mode,2)?;
+        let same:QDifference=qdebug_first_difference(x,y,&axes[0] as *u32,2,1e-12,100)?;
+        if same.kind!=0 || same.compared<6 || x.task.account.pool.used_bytes!=0 ||
+           y.task.account.pool.used_bytes!=0 {return Result::Err(73);}
+        qdebug_free(x);qdebug_free(y);mode+=1;
+    }
+    let left:*QDebug=qdebug_open(im,1,7,4096,100,VQ_BLOCKS,2)?;
+    let right:*QDebug=qdebug_open(im,2,7,4096,100,VQ_BLOCKS,2)?;
+    match qdebug_first_difference(left,right,&axes[0] as *u32,2,1e-12,3) {
+        Result::Ok(_)=>{return Result::Err(74);},Result::Err(e)=>{if e!=Q_LIMIT {return Result::Err(75);}},
+    }
+    qdebug_free(left);qdebug_free(right);qisa_free(im);
+    Result::Ok(0)
+}
+fn logging()->Result<i32,i32> {
+    let im:*QImage=qisa_new(1,1,86,0)?;
+    im.code[0]=qword(QA_ALLOC,0,0,0);im.code[1]=qword(QA_INIT,0,0,0);
+    im.code[2]=qword(2,0,0,0);
+    let mut i:u32=3;
+    while i<83 {im.code[i]=qword(QA_MZ,0,0,0);i+=1;}
+    im.code[83]=qword(QA_RESET,0,0,0);im.code[84]=qword(QA_FREE,0,0,0);
+    im.code[85]=qword(QA_END,0,0,0);
+    let d:*QDebug=qdebug_open(im,1,7,16384,100,VQ_BLOCKS,79)?;
+    if qdebug_break_pc(d,3,true)!=0 || qdebug_continue(d,100)!=QDEBUG_BREAK ||
+       qdebug_continue(d,100)!=QDEBUG_FULL || d.used!=79 || d.task.frame.pc!=82 ||
+       d.task.frame.draws!=79 || d.task.spent!=82 {return Result::Err(80);}
+    i=0;
+    while i<79 {
+        if d.log[i].pc!=3+i || d.log[i].draw!=i || d.log[i].value!=1 {return Result::Err(81);}
+        i+=1;
+    }
+    qdebug_free(d);
+    im.code[4]=qword(QA_WAIT,7,0,0);
+    let wait:*QDebug=qdebug_open(im,1,7,16384,100,VQ_BLOCKS,80)?;
+    if qdebug_continue(wait,4)!=VQ_READY || qdebug_checkpoint(wait)!=0 ||
+       qdebug_step(wait)!=VQ_WAITING || qdebug_restore(wait)!=VQ_REPLAY {return Result::Err(82);}
+    let ticket:VQTicket=vq_ticket(wait.task)?;
+    if vq_reply(wait.task,1,ticket,0)!=0 || qdebug_restore(wait)!=VQ_REPLAY || wait.used!=1 ||
+       qdebug_continue(wait,100)!=VQ_COMPLETE {return Result::Err(83);}
+    qdebug_free(wait);qisa_free(im);
+    printf("long_log=79 full_before_measure=1 external_replay_rejected=1\n");
+    Result::Ok(0)
+}
+fn run(path:*u8)->Result<i32,i32> {
+    teleport(path)?;pair()?;logging()?;Result::Ok(0)
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=2 {return 2;}
+    match run(argv[1]) {Result::Ok(v)=>v,Result::Err(e)=>{printf("error=%d\n",e);e},}
+}

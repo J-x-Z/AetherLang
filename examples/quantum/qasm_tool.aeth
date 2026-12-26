@@ -1,0 +1,81 @@
+// Hosted POSIX example. Runtime input is a bounded OpenQASM file. The only
+// accepted external values are finite numeric bindings in declaration order.
+use qasm::*;
+use qasm_qir::*;
+use qisa::*;
+use quantum::{Q_INVALID,Q_LIMIT};
+use vqpu::*;
+use result::Result;
+use vec::{Vec,vec_free};
+use binary_io::read_path_bytes;
+use fd::fd_write_all;
+use json::{JsonInput,json_decode,json_free,json_f64};
+extern "C" {
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn printf(fmt:*u8,...)->i32;
+    fn dprintf(fd:i32,fmt:*u8,...)->i32;
+}
+fn input(argc:i32,argv:**u8)->Result<*QImage,i32> {
+    let mut args:[f64;32]=[0.0;32];let mut i:i32=3;
+    while i<argc {
+        let arg:JsonInput=json_decode(argv[i]);
+        if arg.code!=0 {return Result::Err(QA_OPERAND);}
+        let number:Result<f64,i32>=json_f64(arg.doc.root);
+        json_free(arg.doc);
+        args[i-3]=number?;i+=1;
+    }
+    let mut text:Vec<u8>=read_path_bytes(argv[2],QASM_MAX_BYTES)?;
+    let mut location:QSource=QSource{line:0,column:0};
+    let result:Result<*QImage,i32>=qasm_read(text.data,text.len,&args[0] as *f64,(argc-3) as u32,
+                                             &mut location as *QSource);
+    vec_free(&mut text as *Vec<u8>);
+    match result {
+        Result::Err(e)=>{
+            dprintf(2,"%s:%u:%u OpenQASM rejected\n",argv[2],location.line,location.column);
+            Result::Err(e)
+        },
+        Result::Ok(im)=>Result::Ok(im),
+    }
+}
+fn convert(mode:*u8,im:*QImage,slots:u32,bad:*u32)->Result<Vec<u8>,i32> {
+    if strcmp(mode,"qasm")==0 {return qasm_write(im,slots,bad);}
+    if strcmp(mode,"bound")==0 {return qasm_write(im,0,bad);}
+    if strcmp(mode,"base")==0 {return qir_write(im,QIR_BASE,bad);}
+    if strcmp(mode,"adaptive")==0 {return qir_write(im,QIR_ADAPTIVE,bad);}
+    Result::Err(Q_INVALID)
+}
+fn process(mode:*u8,im:*QImage,slots:u32)->Result<(),i32> {
+    if strcmp(mode,"image")==0 {return fd_write_all(1,im.header as *u8,im.size as u64);}
+    if strcmp(mode,"run")==0 {
+        let task:*VQTask=vq_start(im,1,731,16777216,QISA_MAX_WORDS)?;
+        let status:i32=vq_run(task,QISA_MAX_WORDS);
+        if status!=VQ_COMPLETE {
+            let fault:i32=task.frame.fault;
+            vq_destroy(task);return Result::Err(if fault!=0 {fault} else {Q_LIMIT});
+        }
+        printf("bits=%u defined=%u draws=%u steps=%u peak_bytes=%llu\n",
+               task.frame.bits,task.frame.defined,task.frame.draws,task.spent,task.account.peak);
+        vq_destroy(task);return Result::Ok(());
+    }
+    let mut pc:u32=0;
+    let mut text:Vec<u8>=match convert(mode,im,slots,&mut pc as *u32) {
+        Result::Ok(v)=>v,Result::Err(e)=>{
+            dprintf(2,"export rejected at pc %u (line %u)\n",pc,im.locations[pc].line);
+            return Result::Err(e);
+        },
+    };
+    let outcome:Result<(),i32>=fd_write_all(1,text.data,text.len);
+    vec_free(&mut text as *Vec<u8>);return outcome;
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc<3 || argc>35 {
+        dprintf(2,"usage: qasm_tool qasm|bound|base|adaptive|image|run file.qasm [p0 p1 ...]\n");
+        return 2;
+    }
+    let im:*QImage=match input(argc,argv) {
+        Result::Ok(v)=>v,Result::Err(e)=>{dprintf(2,"input error %d\n",e);return e;},
+    };
+    let outcome:Result<(),i32>=process(argv[1],im,(argc-3) as u32);
+    qisa_free(im);
+    return match outcome {Result::Ok(_)=>0,Result::Err(e)=>{dprintf(2,"operation error %d\n",e);e},};
+}

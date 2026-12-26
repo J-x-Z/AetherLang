@@ -1,0 +1,103 @@
+// Exercise the combined path with a real feedback program, a shared parameter,
+// two line-topology swaps, a nested skip, a reset and two classical outputs.
+use qasm::*;
+use qasm_qir::*;
+use qisa::*;
+use qroute::*;
+use vqpu::*;
+use qdebug::*;
+use quantum::*;
+use result::Result;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+extern "C" {fn printf(fmt:*u8,...)->i32;fn strlen(s:*u8)->usize;}
+
+fn check_denied(im:*QImage)->bool {
+    let mut bad:u32=0;
+    match qasm_write(im,0,&mut bad as *u32) {
+        Result::Ok(v)=>{let mut text:Vec<u8>=v;vec_free(&mut text as *Vec<u8>);return false;},
+        Result::Err(e)=>{if e!=Q_UNSUPPORTED {return false;}},
+    }
+    match qir_write(im,QIR_ADAPTIVE,&mut bad as *u32) {
+        Result::Ok(v)=>{let mut text:Vec<u8>=v;vec_free(&mut text as *Vec<u8>);false},
+        Result::Err(e)=>e==Q_UNSUPPORTED,
+    }
+}
+fn rejected()->Result<i32,i32> {
+    let im:*QImage=qisa_new(1,1,12,0)?;
+    im.code[0]=qword(QA_ALLOC,0,0,0);im.code[1]=qword(QA_INIT,0,0,0);
+    im.code[2]=qword(QA_MZ,0,0,0);
+    im.code[3]=qword(QA_BRANCH,0,0,6);im.code[4]=qword(QA_BRANCH,0,1,8);
+    im.code[5]=qword(1,0,0,0);im.code[6]=qword(2,0,0,0);im.code[7]=qword(3,0,0,0);
+    im.code[8]=qword(4,0,0,0);im.code[9]=qword(QA_RESET,0,0,0);
+    im.code[10]=qword(QA_FREE,0,0,0);im.code[11]=qword(QA_END,0,0,0);
+    if !check_denied(im) {return Result::Err(50);}
+    im.code[3]=qword(QA_BRANCH,0,1,3);
+    if !check_denied(im) {return Result::Err(51);}
+    im.code[3]=qword(QA_YIELD,0,0,0);
+    if !check_denied(im) {return Result::Err(52);}
+    im.code[3]=qword(QA_WAIT,1,0,0);
+    if !check_denied(im) {return Result::Err(53);}
+    im.code[3]=qword(QA_TAKE,0,0,0);
+    if !check_denied(im) {return Result::Err(54);}
+    im.code[3]=qword(QA_JUMP,4,0,0);
+    if !check_denied(im) {return Result::Err(55);}
+    im.code[3]=qword(QA_XOR,0,0,0);
+    if !check_denied(im) {return Result::Err(56);}
+    im.code[3]=qword(1,0,0,0);
+    let mut bad:u32=0;
+    match qir_write(im,3,&mut bad as *u32) {
+        Result::Ok(_)=>{return Result::Err(57);},Result::Err(e)=>{if e!=Q_UNSUPPORTED {return Result::Err(58);}},
+    }
+    qisa_free(im);Result::Ok(0)
+}
+fn run(path:*u8)->Result<i32,i32> {
+    rejected()?;
+    let theta:f64=1.5707963267948966;
+    let mut at:QSource=QSource{line:0,column:0};let mut bad:u32=0;
+    let mut text:Vec<u8>=read_path_bytes(path,QASM_MAX_BYTES)?;
+    let im:*QImage=qasm_read(text.data,text.len,&theta as *f64,1,&mut at as *QSource)?;
+    vec_free(&mut text as *Vec<u8>);
+    if im.header.constants!=2 || im.code[6].c!=0 || im.code[11].c!=QA_NEGATE ||
+       im.angles[0]!=theta || im.locations[11].line!=11 {return Result::Err(60);}
+    let mut g:QTopology=qroute_topology(3)?;
+    qroute_connect(&mut g as *QTopology,0,1);qroute_connect(&mut g as *QTopology,1,2);
+    let route:*QRoute=qroute_compile(im,&g as *QTopology,128,&mut bad as *u32)?;
+    if route.swaps!=2 || route.cx!=7 {return Result::Err(61);}
+    let mut canonical:Vec<u8>=qasm_write(route.image,1,&mut bad as *u32)?;
+    let back:*QImage=qasm_read(canonical.data,canonical.len,&theta as *f64,1,&mut at as *QSource)?;
+    vec_free(&mut canonical as *Vec<u8>);
+    if route.image.header.count!=back.header.count || back.header.constants!=2 {return Result::Err(62);}
+    let mut i:u32=0;
+    while i<back.header.count {
+        let a:QWord=route.image.code[i];let b:QWord=back.code[i];
+        if a.op!=b.op || a.a!=b.a || a.b!=b.b || a.c!=b.c {return Result::Err(63);}
+        i+=1;
+    }
+    let mut shot:u32=0;let mut ones:u32=0;
+    while shot<256 {
+        let a:*VQTask=vq_start(im,1,731+shot,65536,128)?;
+        let b:*VQTask=vq_chain(back,2,731+shot,65536,128,4,false)?;
+        if vq_run(a,128)!=VQ_COMPLETE || vq_run(b,128)!=VQ_COMPLETE ||
+           a.frame.bits!=b.frame.bits || b.frame.bits>1 || b.frame.draws!=6 ||
+           a.frame.draws!=6 || a.frame.defined!=3 || b.frame.defined!=3 {return Result::Err(64);}
+        ones+=a.frame.bits;
+        vq_destroy(a);vq_destroy(b);shot+=1;
+    }
+    if ones==0 || ones==256 {return Result::Err(65);}
+    let dbg:*QDebug=qdebug_open(route.image,3,731,16384,100,VQ_BLOCKS,2)?;
+    let count:u32=qdebug_break_line(dbg,7,1,true)?;
+    if count!=7 || qdebug_continue(dbg,100)!=QDEBUG_BREAK || route.steps[dbg.task.frame.pc].source_pc!=7 {
+        return Result::Err(66);
+    }
+    let removed:u32=qdebug_break_line(dbg,7,1,false)?;
+    if removed!=7 || qdebug_continue(dbg,100)!=VQ_COMPLETE || dbg.used!=2 {return Result::Err(67);}
+    printf("roundtrip_words=%u mapped_cx=%u shots=256 ones=%u feedback_mismatches=0\n",
+           back.header.count,count,ones);
+    qdebug_free(dbg);qisa_free(back);qroute_free(route);qisa_free(im);
+    Result::Ok(0)
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=2 {return 2;}
+    match run(argv[1]) {Result::Ok(v)=>v,Result::Err(e)=>{printf("error=%d\n",e);e},}
+}

@@ -1,0 +1,227 @@
+// Privileged local simulator debugger. A session owns its vQPU task.
+// Breakpoints are tested before executing a PC. No measurement is repeated
+// to inspect a state, and restore inherits the vQPU's external-event fence.
+use result::Result;
+use qisa::*;
+use vqpu::*;
+use qregister::qbank_observe;
+use quantum::*;
+use quantum_pauli::{PauliTerm,pauli_y_count,pauli_action,pauli_odd};
+use quantum_density::{QDensity,qd_new,qd_free,qd_valid};
+use alloc::alloc_zeroed;
+extern "C" {
+    fn free(p:*void);
+    fn sqrt(x:f64)->f64;
+}
+
+pub const QDEBUG_BREAK:i32=110;
+pub const QDEBUG_FULL:i32=111;
+pub const QDEBUG_CONTROL:u32=1;
+pub const QDEBUG_STATE:u32=2;
+pub struct QMeasurement {
+    pc:u32,source:QSource,wire:u32,bit:u32,value:u32,draw:u32,spent:u32,epoch:u64
+}
+pub struct QDebug {
+    task:*VQTask,breaks:*u8,log:*QMeasurement,capacity:u32,used:u32,mark:u32,stopped:bool
+}
+pub struct QDifference {
+    kind:u32,pc:u32,source:QSource,compared:u32,row:u32,column:u32,error:f64
+}
+
+pub fn qdebug_free(d:*QDebug) {
+    if d!=0 as *QDebug {vq_destroy(d.task);free(d.breaks as *void);free(d.log as *void);free(d as *void);}
+}
+pub fn qdebug_open(im:*QImage,owner:u64,seed:u32,budget:u64,fuel:u32,mode:u32,
+                   capacity:u32)->Result<*QDebug,i32> {
+    if capacity>QISA_MAX_WORDS {return Result::Err(Q_LIMIT);}
+    let task:*VQTask=vq_planned(im,owner,seed,budget,fuel,mode)?;
+    let d:*QDebug=alloc_zeroed(1,size_of(QDebug) as u64) as *QDebug;
+    if d==0 as *QDebug {vq_destroy(task);return Result::Err(Q_ALLOC);}
+    d.task=task;d.capacity=capacity;
+    d.breaks=alloc_zeroed(task.image.header.count as u64,1) as *u8;
+    if capacity!=0 {d.log=alloc_zeroed(capacity as u64,size_of(QMeasurement) as u64) as *QMeasurement;}
+    if d.breaks==0 as *u8 || (capacity!=0 && d.log==0 as *QMeasurement) {
+        qdebug_free(d);return Result::Err(Q_ALLOC);
+    }
+    Result::Ok(d)
+}
+pub fn qdebug_location(d:*QDebug)->Result<QSource,i32> {
+    if d==0 as *QDebug || d.task.frame.pc>=d.task.image.header.count {return Result::Err(Q_INVALID);}
+    Result::Ok(d.task.image.locations[d.task.frame.pc])
+}
+pub fn qdebug_break_pc(d:*QDebug,pc:u32,on:bool)->i32 {
+    if d==0 as *QDebug || pc>=d.task.image.header.count {return Q_INVALID;}
+    d.breaks[pc]=on as u8;return 0;
+}
+// Column zero selects every PC on the line, including decomposition steps.
+pub fn qdebug_break_line(d:*QDebug,line:u32,column:u32,on:bool)->Result<u32,i32> {
+    if d==0 as *QDebug || line==0 {return Result::Err(Q_INVALID);}
+    let im:*QImage=d.task.image;
+    let mut i:u32=0;let mut found:u32=0;
+    while i<im.header.count {
+        let loc:QSource=im.locations[i];
+        if loc.line==line && (column==0 || column==loc.column) {d.breaks[i]=on as u8;found+=1;}
+        i+=1;
+    }
+    if found==0 {return Result::Err(Q_INVALID);}
+    Result::Ok(found)
+}
+fn qd_runnable(d:*QDebug)->bool {
+    let status:i32=d.task.frame.state;
+    return status==VQ_READY || status==VQ_YIELDED;
+}
+pub fn qdebug_step(d:*QDebug)->i32 {
+    if d==0 as *QDebug {return Q_INVALID;}
+    let t:*VQTask=d.task;let f:*VQFrame=t.frame;
+    if !qd_runnable(d) {return f.state;}
+    let pc:u32=f.pc;
+    let w:QWord=t.image.code[pc];
+    if w.op==QA_MZ && d.used==d.capacity {return QDEBUG_FULL;}
+    d.stopped=false;
+    let status:i32=vq_run(t,1);
+    if w.op==QA_MZ && status==VQ_READY {
+        d.log[d.used]=QMeasurement{pc:pc,source:t.image.locations[pc],wire:w.a,bit:w.b,
+                                   value:(f.bits>>w.b)&1,draw:f.draws-1,spent:t.spent,epoch:f.bank.epoch};
+        d.used+=1;
+    }
+    return status;
+}
+pub fn qdebug_continue(d:*QDebug,steps:u32)->i32 {
+    if d==0 as *QDebug {return Q_INVALID;}
+    let mut i:u32=0;
+    while i<steps && qd_runnable(d) {
+        if !d.stopped && d.breaks[d.task.frame.pc]!=0 {d.stopped=true;return QDEBUG_BREAK;}
+        let status:i32=qdebug_step(d);
+        if status!=VQ_READY {return status;}
+        i+=1;
+    }
+    return d.task.frame.state;
+}
+pub fn qdebug_checkpoint(d:*QDebug)->i32 {
+    if d==0 as *QDebug {return Q_INVALID;}
+    let rc:i32=vq_checkpoint(d.task);
+    if rc==0 {d.mark=d.used;}
+    return rc;
+}
+pub fn qdebug_restore(d:*QDebug)->i32 {
+    if d==0 as *QDebug {return Q_INVALID;}
+    let rc:i32=vq_restore(d.task);
+    if rc==0 {d.used=d.mark;d.stopped=false;}
+    return rc;
+}
+pub fn qdebug_observe(d:*QDebug,term:PauliTerm)->Result<f64,i32> {
+    if d==0 as *QDebug || !qd_runnable(d) {return Result::Err(Q_INVALID);}
+    qbank_observe(d.task.frame.bank,&term as *PauliTerm,1,0 as *f64,0)
+}
+
+fn qdbg_mask(d:*QDebug,axes:*u32,n:u32)->Result<u32,i32> {
+    if d==0 as *QDebug || axes==0 as *u32 || n==0 {return Result::Err(Q_INVALID);}
+    if n>3 {return Result::Err(Q_LIMIT);}
+    let mut mask:u32=0;let mut i:u32=0;
+    while i<n {
+        if axes[i]>=d.task.image.header.qubits || (mask&qmask(axes[i]))!=0 {return Result::Err(Q_INVALID);}
+        mask=mask|qmask(axes[i]);i+=1;
+    }
+    Result::Ok(mask)
+}
+fn qdbg_expand(local:u32,axes:*u32,n:u32)->u64 {
+    let mut global:u64=0;let mut i:u32=0;
+    while i<n {if (local&qmask(i))!=0 {global=global|(qmask(axes[i]) as u64);}i+=1;}
+    return global;
+}
+// rho_A = 2^-k sum_P <P> P. Read 4^k Pauli products on the current bank,
+// including Y phases and cross-block correlations. Never build the full state.
+fn qdbg_fill(d:*QDebug,axes:*u32,rho:*QDensity)->Result<(),i32> {
+    let dim:u32=rho.width;
+    rho.items[0]=q_complex(0.0,0.0);
+    let mut x:u32=0;
+    while x<dim {
+        let mut z:u32=0;
+        while z<dim {
+            let t:PauliTerm=PauliTerm{x:qdbg_expand(x,axes,rho.n),z:qdbg_expand(z,axes,rho.n),weight:1.0};
+            let v:f64=qdebug_observe(d,t)?;
+            let amp:Complex64=q_complex(v/(dim as f64),0.0);
+            let phase:u32=pauli_y_count(t);
+            let mut col:u32=0;
+            while col<dim {
+                let idx:u32=(col^x)*dim+col;
+                let delta:Complex64=pauli_action(amp,phase,pauli_odd((z&col) as u64));
+                rho.items[idx]=q_add(rho.items[idx],delta);col+=1;
+            }
+            z+=1;
+        }
+        x+=1;
+    }
+    if !qd_valid(rho) {return Result::Err(Q_NUMERIC);}
+    Result::Ok(())
+}
+// Caller owns the new pool-charged snapshot and releases it with qd_free.
+pub fn qdebug_reduced(d:*QDebug,axes:*u32,n:u32)->Result<*QDensity,i32> {
+    let mask:u32=qdbg_mask(d,axes,n)?;
+    if !qd_runnable(d) || (mask&d.task.frame.bank.ready)!=mask {return Result::Err(QA_LIFETIME);}
+    let rho:*QDensity=qd_new(d.task.account.pool,n)?;
+    match qdbg_fill(d,axes,rho) {
+        Result::Ok(_)=>Result::Ok(rho),Result::Err(e)=>{qd_free(rho);Result::Err(e)},
+    }
+}
+fn qdbg_compare(a:*QDebug,b:*QDebug,axes:*u32,n:u32,out:*QDifference)->Result<(),i32> {
+    let left:*QDensity=qdebug_reduced(a,axes,n)?;
+    let right:*QDensity=match qdebug_reduced(b,axes,n) {
+        Result::Ok(v)=>v,Result::Err(e)=>{qd_free(left);return Result::Err(e);},
+    };
+    let mut i:u32=0;
+    out.error=0.0;out.row=0;out.column=0;
+    while i<left.width*left.width {
+        let error:f64=sqrt(q_abs2(q_sub(left.items[i],right.items[i])));
+        if error>out.error {out.error=error;out.row=i/left.width;out.column=i%left.width;}
+        i+=1;
+    }
+    out.compared+=1;qd_free(left);qd_free(right);
+    Result::Ok(())
+}
+// Execute two fresh, aligned simulations in lockstep. Stop on the first
+// observable difference. This is a local numerical diagnostic, not proof
+// of equivalence. A truncated comparison or an external effect is an error.
+pub fn qdebug_first_difference(a:*QDebug,b:*QDebug,axes:*u32,n:u32,tol:f64,steps:u32)->Result<QDifference,i32> {
+    let mask:u32=qdbg_mask(a,axes,n)?;
+    if b==0 as *QDebug || a==b || a.task.spent!=0 || b.task.spent!=0 ||
+       !qd_runnable(a) || !qd_runnable(b) || a.task.frame.seed!=b.task.frame.seed ||
+       a.task.samples!=b.task.samples || a.task.image.header.qubits!=b.task.image.header.qubits ||
+       a.task.image.header.bits!=b.task.image.header.bits || !quantum_angle_valid(tol) || tol<0.0 {
+        return Result::Err(Q_INVALID);
+    }
+    let mut i:u32=0;
+    while i<a.task.samples {
+        if a.task.injected[i]!=b.task.injected[i] {return Result::Err(Q_INVALID);}
+        i+=1;
+    }
+    let mut diff:QDifference=QDifference{kind:0,pc:0,source:QSource{line:0,column:0},
+                                         compared:0,row:0,column:0,error:0.0};
+    i=0;
+    while i<steps {
+        let x:*VQFrame=a.task.frame;let y:*VQFrame=b.task.frame;
+        let pc:u32=x.pc;
+        if a.task.image.code[pc].op==QA_WAIT || b.task.image.code[y.pc].op==QA_WAIT {
+            return Result::Err(Q_UNSUPPORTED);
+        }
+        let first:i32=qdebug_step(a);let second:i32=qdebug_step(b);
+        if first==VQ_FAILED {return Result::Err(x.fault);}
+        if second==VQ_FAILED {return Result::Err(y.fault);}
+        if first==QDEBUG_FULL || second==QDEBUG_FULL {return Result::Err(Q_LIMIT);}
+        if first!=second || x.pc!=y.pc || x.bits!=y.bits || x.defined!=y.defined ||
+           x.draws!=y.draws || x.bank.ready!=y.bank.ready {diff.kind=QDEBUG_CONTROL;}
+        else if first==VQ_COMPLETE {
+            if diff.compared==0 {return Result::Err(QA_LIFETIME);}
+            return Result::Ok(diff);
+        } else if (x.bank.ready&mask)==mask {
+            qdbg_compare(a,b,axes,n,&mut diff as *QDifference)?;
+            if diff.error>tol {diff.kind=QDEBUG_STATE;}
+        }
+        if diff.kind!=0 {
+            diff.pc=pc;diff.source=b.task.image.locations[pc];
+            return Result::Ok(diff);
+        }
+        i+=1;
+    }
+    Result::Err(Q_LIMIT)
+}

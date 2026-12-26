@@ -1,0 +1,158 @@
+// Native QIR 2.0 text export from a bound, verified QISA program.
+// Static qubit/result IDs. No SDK, LLVM process or hardware execution here.
+use result::Result;
+use quantum::{Q_CX,Q_UNSUPPORTED};
+use qisa::*;
+use qasm::{qasm_text,qasm_number,qasm_terminate,qasm_gate_name,qasm_body_end};
+use vec::{Vec,vec_new,vec_free};
+extern "C" {fn memcpy(dest:*void,src:*void,n:usize)->*void;}
+pub const QIR_BASE:u32=1;
+pub const QIR_ADAPTIVE:u32=2;
+
+// Only initialized classical bits can be recorded. All program outputs are
+// explicit. Base has a terminal measurement region with unique wires/results.
+fn qi_profile(im:*QImage,end:u32,base:bool,bad:*u32)->Result<u32,i32> {
+    let mut measured:u32=0;let mut defined:u32=0;let mut used:u32=0;
+    let mut skip_until:u32=0;let mut pc:u32=2*im.header.qubits;
+    while pc<end {
+        *bad=pc;
+        let w:QWord=im.code[pc];
+        if w.op==QA_MZ {
+            if base && ((measured&qmask(w.a))!=0 || (defined&qmask(w.b))!=0) {
+                return Result::Err(Q_UNSUPPORTED);
+            }
+            measured=measured|qmask(w.a);
+            if pc>=skip_until {defined=defined|qmask(w.b);}
+        } else if base && (measured!=0 || w.op>10) {return Result::Err(Q_UNSUPPORTED);}
+        else if w.op==QA_BRANCH && w.c>skip_until {skip_until=w.c;}
+        used=used|qmask(w.op);
+        pc+=1;
+    }
+    let mut i:u32=0;
+    while i<im.header.bits {
+        if (defined&qmask(i))==0 {*bad=end;return Result::Err(QA_UNDEFINED);}
+        i+=1;
+    }
+    Result::Ok(used)
+}
+fn qi_name(op:u32)->*u8 {
+    if op==(Q_CX as u32) {return "cnot";}
+    if op==QA_MZ {return "mz";}
+    if op==QA_RESET {return "reset";}
+    return qasm_gate_name(op);
+}
+fn qi_id(out:*Vec<u8>,q:u32)->Result<(),i32> {
+    if q==0 {return qasm_text(out,"null");}
+    qasm_text(out,"inttoptr (i64 ")?;qasm_number(out,q)?;qasm_text(out," to ptr)")
+}
+// LLVM hexadecimal floating-point syntax preserves every binary64 bit,
+// including subnormals, negative zero and angles not exact in decimal.
+fn qi_angle(out:*Vec<u8>,theta:f64)->Result<(),i32> {
+    let mut bits:u64=0;
+    memcpy((&mut bits as *u64) as *void,(&theta as *f64) as *void,8);
+    let digits:*u8="0123456789ABCDEF";let mut text:[u8;17]=[0;17];let mut i:u64=0;
+    while i<16 {text[15-i]=digits[bits&15];bits=bits>>4;i+=1;}
+    qasm_text(out,"double 0x")?;qasm_text(out,&text[0] as *u8)?;qasm_text(out,", ")
+}
+fn qi_call(out:*Vec<u8>,im:*QImage,w:QWord)->Result<(),i32> {
+    qasm_text(out,"  call void @__quantum__qis__")?;qasm_text(out,qi_name(w.op))?;
+    qasm_text(out,"__body(")?;
+    if w.op>=5 && w.op<=7 {qi_angle(out,qisa_gate(im,w).angle)?;}
+    if w.op>=8 && w.op<=10 {qasm_text(out,"ptr ")?;qi_id(out,w.b)?;qasm_text(out,", ")?;}
+    qasm_text(out,"ptr ")?;qi_id(out,w.a)?;
+    if w.op==QA_MZ {qasm_text(out,", ptr writeonly ")?;qi_id(out,w.b)?;}
+    qasm_text(out,")\n")
+}
+fn qi_branch(out:*Vec<u8>,pc:u32,w:QWord)->Result<(),i32> {
+    qasm_text(out,"  %read")?;qasm_number(out,pc)?;
+    qasm_text(out," = call i1 @__quantum__rt__read_result(ptr readonly ")?;qi_id(out,w.a)?;
+    qasm_text(out,")\n  br i1 %read")?;qasm_number(out,pc)?;
+    qasm_text(out,", label %pc")?;qasm_number(out,if w.b==1 {w.c} else {pc+1})?;
+    qasm_text(out,", label %pc")?;qasm_number(out,if w.b==0 {w.c} else {pc+1})?;
+    qasm_text(out,"\n")
+}
+fn qi_prefix(out:*Vec<u8>,h:*QHeader)->Result<(),i32> {
+    let mut i:u32=0;
+    while i<h.bits {
+        qasm_text(out,"@label")?;qasm_number(out,i)?;
+        qasm_text(out," = internal constant [")?;qasm_number(out,if i<10 {3} else {4})?;
+        qasm_text(out," x i8] c\"c")?;qasm_number(out,i)?;qasm_text(out,"\\00\"\n")?;
+        i+=1;
+    }
+    qasm_text(out,"\ndefine i64 @aether_entry() #0 {\nentry:\n  call void @__quantum__rt__initialize(ptr null)\n")
+}
+fn qi_output(out:*Vec<u8>,h:*QHeader)->Result<(),i32> {
+    qasm_text(out,"  br label %output\noutput:\n")?;
+    let mut i:u32=0;
+    while i<h.bits {
+        qasm_text(out,"  call void @__quantum__rt__result_record_output(ptr ")?;qi_id(out,i)?;
+        qasm_text(out,", ptr @label")?;qasm_number(out,i)?;qasm_text(out,")\n")?;
+        i+=1;
+    }
+    qasm_text(out,"  ret i64 0\n}\n\ndeclare void @__quantum__rt__initialize(ptr)\n")?;
+    if h.bits!=0 {qasm_text(out,"declare void @__quantum__rt__result_record_output(ptr, ptr)\n")?;}
+    Result::Ok(())
+}
+fn qi_suffix(out:*Vec<u8>,h:*QHeader,base:bool,used:u32)->Result<(),i32> {
+    let mut op:u32=1;
+    while op<=QA_RESET {
+        if (used&qmask(op))!=0 {
+            if op==QA_BRANCH {qasm_text(out,"declare i1 @__quantum__rt__read_result(ptr readonly)\n")?;}
+            else {
+                qasm_text(out,"declare void @__quantum__qis__")?;qasm_text(out,qi_name(op))?;
+                if op==QA_MZ {qasm_text(out,"__body(ptr, ptr writeonly) #1\n")?;}
+                else if op>=5 && op<=7 {qasm_text(out,"__body(double, ptr)\n")?;}
+                else if op>=8 && op<=10 {qasm_text(out,"__body(ptr, ptr)\n")?;}
+                else {qasm_text(out,"__body(ptr)\n")?;}
+            }
+        }
+        op+=1;
+    }
+    qasm_text(out,"\nattributes #0 = { \"entry_point\" \"qir_profiles\"=\"")?;
+    qasm_text(out,if base {"base_profile"} else {"adaptive_profile"})?;
+    qasm_text(out,"\" \"output_labeling_schema\"=\"aether_bit_index\" \"required_num_qubits\"=\"")?;
+    qasm_number(out,h.qubits)?;qasm_text(out,"\" \"required_num_results\"=\"")?;
+    qasm_number(out,h.bits)?;qasm_text(out,"\" }\n")?;
+    if (used&qmask(QA_MZ))!=0 {qasm_text(out,"attributes #1 = { \"irreversible\" }\n")?;}
+    qasm_text(out,"\n!llvm.module.flags = !{!0, !1, !2, !3}\n")?;
+    qasm_text(out,"!0 = !{i32 1, !\"qir_major_version\", i32 2}\n")?;
+    qasm_text(out,"!1 = !{i32 7, !\"qir_minor_version\", i32 0}\n")?;
+    qasm_text(out,"!2 = !{i32 1, !\"dynamic_qubit_management\", i1 false}\n")?;
+    qasm_text(out,"!3 = !{i32 1, !\"dynamic_result_management\", i1 false}\n")?;
+    qasm_terminate(out)
+}
+fn qi_emit(out:*Vec<u8>,im:*QImage,end:u32,base:bool,used:u32)->Result<(),i32> {
+    qi_prefix(out,im.header)?;
+    let mut pc:u32=2*im.header.qubits;
+    if base {
+        qasm_text(out,"  br label %body\nbody:\n")?;
+        while pc<end && im.code[pc].op!=QA_MZ {qi_call(out,im,im.code[pc])?;pc+=1;}
+        qasm_text(out,"  br label %measurements\nmeasurements:\n")?;
+        while pc<end {qi_call(out,im,im.code[pc])?;pc+=1;}
+    } else {
+        qasm_text(out,"  br label %pc")?;qasm_number(out,pc)?;qasm_text(out,"\n")?;
+        while pc<=end {
+            qasm_text(out,"pc")?;qasm_number(out,pc)?;qasm_text(out,":\n")?;
+            if pc==end {break;}
+            let w:QWord=im.code[pc];
+            if w.op==QA_BRANCH {qi_branch(out,pc,w)?;}
+            else {
+                qi_call(out,im,w)?;
+                qasm_text(out,"  br label %pc")?;qasm_number(out,pc+1)?;qasm_text(out,"\n")?;
+            }
+            pc+=1;
+        }
+    }
+    qi_output(out,im.header)?;
+    qi_suffix(out,im.header,base,used)
+}
+pub fn qir_write(im:*QImage,profile:u32,bad:*u32)->Result<Vec<u8>,i32> {
+    let end:u32=qasm_body_end(im,bad)?;
+    if profile!=QIR_BASE && profile!=QIR_ADAPTIVE {return Result::Err(Q_UNSUPPORTED);}
+    let used:u32=qi_profile(im,end,profile==QIR_BASE,bad)?;
+    let mut out:Vec<u8>=vec_new();
+    match qi_emit(&mut out as *Vec<u8>,im,end,profile==QIR_BASE,used) {
+        Result::Ok(_)=>Result::Ok(out),
+        Result::Err(e)=>{vec_free(&mut out as *Vec<u8>);Result::Err(e)},
+    }
+}

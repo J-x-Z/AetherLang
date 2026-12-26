@@ -1,0 +1,44 @@
+// The two reduced one-qubit states are mixed, but the pair is still pure.
+// Stop before measurement, step once and replay just the local checkpoint.
+use qasm::qasm_read;
+use qisa::*;
+use qdebug::*;
+use vqpu::*;
+use quantum_density::{QDensity,qd_free};
+use quantum_pauli::PauliTerm;
+use result::Result;
+extern "C" {fn printf(fmt:*u8,...)->i32;fn strlen(s:*u8)->usize;}
+fn run(d:*QDebug)->Result<i32,i32> {
+    let count:u32=qdebug_break_line(d,7,0,true)?;
+    if count!=1 || qdebug_continue(d,100)!=QDEBUG_BREAK {return Result::Err(50);}
+    let at:QSource=qdebug_location(d)?;
+    let wires:[u32;2]=[0,1];
+    let single:*QDensity=qdebug_reduced(d,&wires[0] as *u32,1)?;
+    let pair:*QDensity=qdebug_reduced(d,&wires[0] as *u32,2)?;
+    let xx:f64=qdebug_observe(d,PauliTerm{x:3,z:0,weight:1.0})?;
+    printf("break=%u:%u pc=%u p0=%.9g coherence=%.9g XX=%.9g\n",
+           at.line,at.column,d.task.frame.pc,single.items[0].re,pair.items[3].re,xx);
+    qd_free(single);qd_free(pair);
+    if qdebug_checkpoint(d)!=0 || qdebug_step(d)!=VQ_READY || d.used!=1 {return Result::Err(51);}
+    let first:QMeasurement=d.log[0];
+    if qdebug_restore(d)!=0 || d.used!=0 || qdebug_step(d)!=VQ_READY ||
+       qdebug_continue(d,100)!=VQ_COMPLETE || d.used!=2 {return Result::Err(52);}
+    if first.value!=d.log[0].value || d.log[0].value!=d.log[1].value ||
+       first.epoch==d.log[0].epoch || first.draw!=d.log[0].draw {return Result::Err(53);}
+    printf("readout=%u%u epoch=%llu replay_epoch=%llu spent=%u\n",
+           d.log[1].value,d.log[0].value,first.epoch,d.log[0].epoch,d.task.spent);
+    Result::Ok(0)
+}
+fn main()->i32 {
+    let text:*u8="OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit[2] q;\nbit[2] c;\nh q[0];\ncx q[0], q[1];\nc[0] = measure q[0];\nc[1] = measure q[1];\n";
+    let mut at:QSource=QSource{line:0,column:0};
+    let im:*QImage=match qasm_read(text,strlen(text) as u64,0 as *f64,0,&mut at as *QSource) {
+        Result::Ok(v)=>v,Result::Err(e)=>{return e;},
+    };
+    let session:Result<*QDebug,i32>=qdebug_open(im,1,731,4096,100,VQ_TABLEAU,2);
+    qisa_free(im);
+    let d:*QDebug=match session {Result::Ok(v)=>v,Result::Err(e)=>{return e;},};
+    let result:Result<i32,i32>=run(d);
+    qdebug_free(d);
+    return match result {Result::Ok(v)=>v,Result::Err(e)=>e,};
+}

@@ -1,0 +1,394 @@
+// Strict OpenQASM 3.0 import and canonical export. This is a bounded subset,
+// not a preprocessor. Includes are recognized by exact spelling and never read.
+use result::Result;
+use quantum::{Q_INVALID,Q_ALLOC,Q_LIMIT,Q_UNSUPPORTED,quantum_angle_valid};
+use qisa::*;
+use vec::{Vec,vec_new,vec_push,vec_free};
+use bytes::{Bytes,bytes_append};
+use json::{json_write_u64,json_write_f64};
+extern "C" {
+    fn strlen(s:*u8)->usize;
+    fn strtod(s:*u8,end:**u8)->f64;
+}
+pub const QASM_MAX_BYTES:u64=8388608;
+pub const QASM_MAX_INPUTS:u32=32;
+pub const QASM_MAX_DEPTH:u32=32;
+struct QAsmWord {word:QWord,location:QSource}
+struct QAsmIn {
+    data:*u8,size:u64,pos:u64,at:QSource,n:u32,bits:u32,slots:u32,used:u32,
+    program:Vec<QAsmWord>,angles:Vec<f64>
+}
+fn qa_char(s:*QAsmIn)->u8 {
+    if s.pos>=s.size {return 0;}
+    return s.data[s.pos];
+}
+fn qa_space(s:*QAsmIn) {
+    while s.pos<s.size {
+        let c:u8=s.data[s.pos];
+        if c==32 || c==9 {s.pos+=1;s.at.column+=1;}
+        else if c==10 || c==13 {
+            s.pos+=1;s.at.line+=1;s.at.column=1;
+            if c==13 && qa_char(s)==10 {s.pos+=1;}
+        } else if c==47 && s.pos+1<s.size && s.data[s.pos+1]==47 {
+            while s.pos<s.size && s.data[s.pos]!=10 && s.data[s.pos]!=13 {s.pos+=1;s.at.column+=1;}
+        } else {break;}
+    }
+}
+fn qa_digit(c:u8)->bool {c>=48 && c<=57}
+fn qa_ident(c:u8)->bool {qa_digit(c) || (c>=65 && c<=90) || (c>=97 && c<=122) || c==95}
+fn qa_eat(s:*QAsmIn,token:*u8)->bool {
+    let mut i:u64=0;
+    while token[i]!=0 {
+        if s.pos+i>=s.size || token[i]!=s.data[s.pos+i] {return false;}
+        i+=1;
+    }
+    if qa_ident(token[i-1]) && s.pos+i<s.size && qa_ident(s.data[s.pos+i]) {return false;}
+    s.pos+=i;s.at.column+=i as u32;qa_space(s);
+    return true;
+}
+fn qa_need(s:*QAsmIn,token:*u8)->Result<(),i32> {
+    if !qa_eat(s,token) {return Result::Err(QA_FORMAT);}
+    Result::Ok(())
+}
+fn qa_uint(s:*QAsmIn,maximum:u32)->Result<u32,i32> {
+    if !qa_digit(qa_char(s)) {return Result::Err(QA_FORMAT);}
+    let mut x:u32=0;
+    while qa_digit(qa_char(s)) {
+        x=x*10+((s.data[s.pos]-48) as u32);
+        if x>maximum {return Result::Err(QA_OPERAND);}
+        s.pos+=1;s.at.column+=1;
+    }
+    if qa_ident(qa_char(s)) {return Result::Err(QA_FORMAT);}
+    qa_space(s);Result::Ok(x)
+}
+fn qa_id(s:*QAsmIn)->Result<u32,i32> {
+    if qa_char(s)!=112 {return Result::Err(QA_FORMAT);}
+    s.pos+=1;s.at.column+=1;
+    if qa_char(s)==48 && s.pos+1<s.size && qa_digit(s.data[s.pos+1]) {return Result::Err(QA_FORMAT);}
+    qa_uint(s,QASM_MAX_INPUTS-1)
+}
+fn qa_index(s:*QAsmIn,n:u32)->Result<u32,i32> {
+    if n==0 {return Result::Err(QA_OPERAND);}
+    qa_need(s,"[")?;let i:u32=qa_uint(s,n-1)?;qa_need(s,"]")?;
+    Result::Ok(i)
+}
+fn qa_digits(s:*QAsmIn)->Result<(),i32> {
+    if !qa_digit(qa_char(s)) {return Result::Err(QA_FORMAT);}
+    while qa_digit(qa_char(s)) {s.pos+=1;s.at.column+=1;}
+    Result::Ok(())
+}
+fn qa_decimal(s:*QAsmIn)->Result<f64,i32> {
+    let start:u64=s.pos;
+    qa_digits(s)?;
+    if qa_char(s)==46 {s.pos+=1;s.at.column+=1;qa_digits(s)?;}
+    let mantissa:u64=s.pos-start;
+    if qa_char(s)==101 || qa_char(s)==69 {
+        s.pos+=1;s.at.column+=1;
+        if qa_char(s)==45 || qa_char(s)==43 {s.pos+=1;s.at.column+=1;}
+        qa_digits(s)?;
+    }
+    let size:u64=s.pos-start;
+    if size>64 {return Result::Err(Q_LIMIT);}
+    let mut buf:[u8;65]=[0;65];let mut nonzero:bool=false;let mut i:u64=0;
+    while i<size {
+        buf[i]=s.data[start+i];
+        if i<mantissa && buf[i]>=49 && buf[i]<=57 {nonzero=true;}
+        i+=1;
+    }
+    let mut end:*u8=0 as *u8;let text:*u8=&buf[0] as *u8;
+    let x:f64=strtod(text,&mut end as **u8);
+    if end!=text+size || !quantum_angle_valid(x) || (x==0.0 && nonzero) {
+        return Result::Err(QA_OPERAND);
+    }
+    qa_space(s);Result::Ok(x)
+}
+fn qa_angle(s:*QAsmIn)->Result<u32,i32> {
+    let sign:u32=if qa_eat(s,"-") {QA_NEGATE} else {0};
+    let mut x:f64=0.0;
+    if qa_eat(s,"pi") {
+        x=3.141592653589793;
+        if qa_eat(s,"/") {
+            let n:u32=qa_uint(s,65536)?;
+            if n==0 {return Result::Err(QA_OPERAND);}
+            x=x/(n as f64);
+        }
+    } else if qa_char(s)==112 {
+        let slot:u32=qa_id(s)?;
+        if slot>=s.slots {return Result::Err(QA_OPERAND);}
+        s.used=s.used|qmask(slot);return Result::Ok(sign|slot);
+    } else {x=qa_decimal(s)?;}
+    let index:u32=s.angles.len as u32;
+    if index>=QISA_MAX_WORDS {return Result::Err(Q_LIMIT);}
+    if !vec_push(&mut s.angles as *Vec<f64>,x) {return Result::Err(Q_ALLOC);}
+    Result::Ok(sign|index)
+}
+pub fn qasm_gate_name(op:u32)->*u8 {
+    if op==1 {return "h";}if op==2 {return "x";}if op==3 {return "y";}if op==4 {return "z";}
+    if op==5 {return "rx";}if op==6 {return "ry";}if op==7 {return "rz";}
+    if op==8 {return "cx";}if op==9 {return "cz";}if op==10 {return "swap";}
+    return "";
+}
+fn qa_statement(s:*QAsmIn)->Result<QWord,i32> {
+    if qa_eat(s,"c") {
+        let bit:u32=qa_index(s,s.bits)?;
+        qa_need(s,"=")?;qa_need(s,"measure")?;qa_need(s,"q")?;
+        let q:u32=qa_index(s,s.n)?;
+        return Result::Ok(qword(QA_MZ,q,bit,0));
+    }
+    if qa_eat(s,"reset") {
+        qa_need(s,"q")?;let q:u32=qa_index(s,s.n)?;
+        return Result::Ok(qword(QA_RESET,q,0,0));
+    }
+    let mut op:u32=1;
+    while op<=10 && !qa_eat(s,qasm_gate_name(op)) {op+=1;}
+    if op>10 {return Result::Err(Q_UNSUPPORTED);}
+    let mut angle:u32=0;
+    if op>=5 && op<=7 {qa_need(s,"(")?;angle=qa_angle(s)?;qa_need(s,")")?;}
+    qa_need(s,"q")?;
+    let first:u32=qa_index(s,s.n)?;
+    if op>=8 {
+        qa_need(s,",")?;qa_need(s,"q")?;
+        let second:u32=qa_index(s,s.n)?;
+        if first==second {return Result::Err(QA_OPERAND);}
+        return Result::Ok(qword(op,second,first,0));
+    }
+    Result::Ok(qword(op,first,0,angle))
+}
+fn qa_append(s:*QAsmIn,w:QWord,at:QSource)->Result<(),i32> {
+    if s.program.len>=(QISA_MAX_WORDS as u64) {return Result::Err(Q_LIMIT);}
+    if !vec_push(&mut s.program as *Vec<QAsmWord>,QAsmWord{word:w,location:at}) {
+        return Result::Err(Q_ALLOC);
+    }
+    Result::Ok(())
+}
+fn qa_declare(s:*QAsmIn,params:*f64)->Result<(),i32> {
+    qa_space(s);
+    qa_need(s,"OPENQASM")?;qa_need(s,"3.0")?;qa_need(s,";")?;
+    qa_need(s,"include")?;qa_need(s,"\"stdgates.inc\"")?;qa_need(s,";")?;
+    let mut p:u32=0;
+    while qa_eat(s,"input") {
+        qa_need(s,"float")?;qa_need(s,"[")?;qa_need(s,"64")?;qa_need(s,"]")?;
+        let slot:u32=qa_id(s)?;
+        if slot!=p || p>=s.slots || !quantum_angle_valid(params[p]) {return Result::Err(QA_OPERAND);}
+        if !vec_push(&mut s.angles as *Vec<f64>,params[p]) {return Result::Err(Q_ALLOC);}
+        qa_need(s,";")?;p+=1;
+    }
+    if p!=s.slots {return Result::Err(QA_OPERAND);}
+    loop {
+        let at:QSource=s.at;
+        if qa_eat(s,"bit") {
+            if s.bits!=0 {return Result::Err(QA_FORMAT);}
+            qa_need(s,"[")?;s.bits=qa_uint(s,32)?;qa_need(s,"]")?;
+            if s.bits==0 {return Result::Err(QA_OPERAND);}
+            qa_need(s,"c")?;qa_need(s,";")?;
+        } else if qa_eat(s,"qubit") {
+            if s.n!=0 {return Result::Err(QA_FORMAT);}
+            qa_need(s,"[")?;s.n=qa_uint(s,QISA_MAX_WIRES)?;qa_need(s,"]")?;
+            if s.n==0 {return Result::Err(QA_OPERAND);}
+            qa_need(s,"q")?;qa_need(s,";")?;
+            let mut q:u32=0;
+            while q<s.n {
+                qa_append(s,qword(QA_ALLOC,q,0,0),at)?;
+                qa_append(s,qword(QA_INIT,q,0,0),at)?;q+=1;
+            }
+        } else {break;}
+    }
+    if s.n==0 {return Result::Err(QA_FORMAT);}
+    Result::Ok(())
+}
+fn qa_parse(s:*QAsmIn,params:*f64)->Result<*QImage,i32> {
+    qa_declare(s,params)?;
+    let mut stack:[u32;32]=[0;32];let mut depth:u32=0;
+    while s.pos<s.size {
+        let at:QSource=s.at;
+        if qa_eat(s,"if") {
+            if depth>=QASM_MAX_DEPTH {return Result::Err(Q_LIMIT);}
+            qa_need(s,"(")?;
+            let negated:bool=qa_eat(s,"!");
+            qa_need(s,"c")?;let bit:u32=qa_index(s,s.bits)?;
+            let mut value:u32=if negated {0} else {1};
+            if !negated && qa_eat(s,"==") {value=qa_uint(s,1)?;}
+            qa_need(s,")")?;qa_need(s,"{")?;
+            stack[depth]=s.program.len as u32;depth+=1;
+            qa_append(s,qword(QA_BRANCH,bit,1-value,0),at)?;
+        } else if qa_eat(s,"}") {
+            if depth==0 {return Result::Err(QA_FORMAT);}
+            depth-=1;
+            let pc:u32=stack[depth];
+            if pc+1==(s.program.len as u32) {return Result::Err(QA_FORMAT);}
+            s.program.data[pc].word.c=s.program.len as u32;
+        } else {
+            let w:QWord=qa_statement(s)?;
+            qa_need(s,";")?;qa_append(s,w,at)?;
+        }
+    }
+    if depth!=0 {return Result::Err(QA_FORMAT);}
+    let mut i:u32=0;
+    while i<s.slots {if (s.used&qmask(i))==0 {return Result::Err(QA_OPERAND);}i+=1;}
+    let synthetic:QSource=QSource{line:0,column:0};i=0;
+    while i<s.n {
+        qa_append(s,qword(QA_RESET,i,0,0),synthetic)?;
+        qa_append(s,qword(QA_FREE,i,0,0),synthetic)?;i+=1;
+    }
+    qa_append(s,qword(QA_END,0,0,0),synthetic)?;
+    let im:*QImage=qisa_new(s.n,s.bits,s.program.len as u32,s.angles.len as u32)?;
+    i=0;
+    while i<im.header.count {
+        im.code[i]=s.program.data[i].word;im.locations[i]=s.program.data[i].location;i+=1;
+    }
+    i=0;while i<im.header.constants {im.angles[i]=s.angles.data[i];i+=1;}
+    let mut pc:u32=0;let rc:i32=qisa_verify(im,&mut pc as *u32);
+    if rc!=0 {s.at=im.locations[pc];qisa_free(im);return Result::Err(rc);}
+    Result::Ok(im)
+}
+// Angles are bound at import. p0..p(count-1) remain the first QISA slots,
+// so a repeated or negated parameter can be rebound or differentiated later.
+pub fn qasm_read(text:*u8,length:u64,params:*f64,count:u32,bad:*QSource)->Result<*QImage,i32> {
+    if bad==0 as *QSource {return Result::Err(Q_INVALID);}
+    *bad=QSource{line:1,column:1};
+    if text==0 as *u8 || (params==0 as *f64 && count!=0) {return Result::Err(Q_INVALID);}
+    if length>QASM_MAX_BYTES || count>QASM_MAX_INPUTS {return Result::Err(Q_LIMIT);}
+    let mut i:u64=0;
+    while i<length {
+        let c:u8=text[i];
+        if (c<32 && c!=9 && c!=10 && c!=13) || c>=127 {
+            // Invalid bytes can occur in a comment. Compute their exact
+            // one-based location with the same CRLF rules as qa_space.
+            let mut j:u64=0;
+            while j<i {
+                if text[j]==10 || text[j]==13 {
+                    bad.line+=1;bad.column=1;
+                    if text[j]==13 && j+1<i && text[j+1]==10 {j+=1;}
+                } else {bad.column+=1;}
+                j+=1;
+            }
+            return Result::Err(QA_FORMAT);
+        }
+        i+=1;
+    }
+    let words:Vec<QAsmWord>=vec_new();let constants:Vec<f64>=vec_new();
+    let mut s:QAsmIn=QAsmIn{data:text,size:length,pos:0,at:*bad,n:0,bits:0,slots:count,
+                                used:0,program:words,angles:constants};
+    let result:Result<*QImage,i32>=qa_parse(&mut s as *QAsmIn,params);
+    vec_free(&mut s.program as *Vec<QAsmWord>);vec_free(&mut s.angles as *Vec<f64>);
+    *bad=s.at;return result;
+}
+
+// Accept only a static allocation envelope, structured forward skips and
+// synthetic cleanup. WAIT, YIELD, JUMP and explicit resource transfers
+// cannot be encoded as a standard OpenQASM gate or hidden in a comment.
+pub fn qasm_body_end(im:*QImage,bad:*u32)->Result<u32,i32> {
+    let rc:i32=qisa_verify(im,bad);
+    if rc!=0 {return Result::Err(rc);}
+    let h:*QHeader=im.header;let n:u32=h.qubits;
+    if n==0 || h.count<4*n+1 {return Result::Err(Q_UNSUPPORTED);}
+    let end:u32=h.count-2*n-1;
+    let mut i:u32=0;
+    while i<2*n {
+        *bad=i;
+        if im.code[i].op!=QA_ALLOC || im.code[i+1].op!=QA_INIT || im.code[i].a!=im.code[i+1].a {
+            return Result::Err(Q_UNSUPPORTED);
+        }
+        let at:u32=end+i;*bad=at;
+        if im.code[at].op!=QA_RESET || im.code[at+1].op!=QA_FREE ||
+           im.code[at].a!=im.code[at+1].a || im.locations[at].line!=0 || im.locations[at+1].line!=0 {
+            return Result::Err(Q_UNSUPPORTED);
+        }
+        i+=2;
+    }
+    if im.code[h.count-1].op!=QA_END {*bad=h.count-1;return Result::Err(Q_UNSUPPORTED);}
+    let mut stack:[u32;32]=[0;32];let mut depth:u32=0;
+    while i<end {
+        *bad=i;
+        while depth!=0 && stack[depth-1]==i {depth-=1;}
+        let w:QWord=im.code[i];
+        if w.op==QA_BRANCH {
+            if depth>=QASM_MAX_DEPTH {return Result::Err(Q_LIMIT);}
+            if w.c<=i+1 || w.c>end || (depth!=0 && w.c>stack[depth-1]) {return Result::Err(Q_UNSUPPORTED);}
+            stack[depth]=w.c;depth+=1;
+        } else if w.op>10 && w.op!=QA_MZ && w.op!=QA_RESET {return Result::Err(Q_UNSUPPORTED);}
+        i+=1;
+    }
+    Result::Ok(end)
+}
+// Shared by the native OpenQASM and QIR writers. Only compiler-owned
+// literals and validated numbers can become text.
+pub fn qasm_text(out:*Vec<u8>,s:*u8)->Result<(),i32> {
+    let n:u64=strlen(s) as u64;
+    if out.len+n>16777216 {return Result::Err(Q_LIMIT);}
+    match bytes_append(out,Bytes{data:s,len:n}) {
+        Result::Err(_)=>Result::Err(Q_ALLOC),Result::Ok(_)=>Result::Ok(()),
+    }
+}
+pub fn qasm_number(out:*Vec<u8>,n:u32)->Result<(),i32> {
+    match json_write_u64(out,n as u64) {
+        Result::Err(_)=>Result::Err(Q_ALLOC),Result::Ok(_)=>Result::Ok(()),
+    }
+}
+pub fn qasm_terminate(out:*Vec<u8>)->Result<(),i32> {
+    if !vec_push(out,0 as u8) {return Result::Err(Q_ALLOC);}
+    out.len-=1;Result::Ok(())
+}
+fn qa_ref(out:*Vec<u8>,name:*u8,i:u32)->Result<(),i32> {
+    qasm_text(out,name)?;qasm_number(out,i)?;qasm_text(out,"]")
+}
+fn qa_write(im:*QImage,end:u32,slots:u32,bad:*u32,out:*Vec<u8>)->Result<(),i32> {
+    let h:*QHeader=im.header;
+    if slots>QASM_MAX_INPUTS || slots>h.constants {return Result::Err(QA_OPERAND);}
+    qasm_text(out,"OPENQASM 3.0;\ninclude \"stdgates.inc\";\n")?;
+    let mut i:u32=0;
+    while i<slots {
+        qasm_text(out,"input float[64] p")?;qasm_number(out,i)?;qasm_text(out,";\n")?;i+=1;
+    }
+    if h.bits!=0 {qa_ref(out,"bit[",h.bits)?;qasm_text(out," c;\n")?;}
+    qa_ref(out,"qubit[",h.qubits)?;qasm_text(out," q;\n")?;
+    let mut depth:u32=0;let mut stack:[u32;32]=[0;32];let mut used:u32=0;
+    i=2*h.qubits;
+    while i<=end {
+        *bad=i;
+        while depth!=0 && stack[depth-1]==i {qasm_text(out,"}\n")?;depth-=1;}
+        if i==end {break;}
+        let w:QWord=im.code[i];
+        if w.op==QA_BRANCH {
+            qasm_text(out,if w.b==1 {"if (!"} else {"if ("})?;
+            qa_ref(out,"c[",w.a)?;qasm_text(out,") {\n")?;
+            stack[depth]=w.c;depth+=1;i+=1;continue;
+        }
+        if w.op==QA_MZ {qa_ref(out,"c[",w.b)?;qasm_text(out," = measure ")?;}
+        else if w.op==QA_RESET {qasm_text(out,"reset ")?;}
+        else {
+            qasm_text(out,qasm_gate_name(w.op))?;
+            if w.op>=5 && w.op<=7 {
+                qasm_text(out,"(")?;
+                let slot:u32=w.c&QA_SLOT;
+                if slot<slots {
+                    used=used|qmask(slot);
+                    if (w.c&QA_NEGATE)!=0 {qasm_text(out,"-")?;}
+                    qasm_text(out,"p")?;qasm_number(out,slot)?;
+                } else {
+                    match json_write_f64(out,qisa_gate(im,w).angle) {
+                        Result::Ok(_)=>{},Result::Err(_)=>{return Result::Err(QA_OPERAND);},
+                    }
+                }
+                qasm_text(out,")")?;
+            }
+            qasm_text(out," ")?;
+            if w.op>=8 {qa_ref(out,"q[",w.b)?;qasm_text(out,", ")?;}
+        }
+        qa_ref(out,"q[",w.a)?;qasm_text(out,";\n")?;i+=1;
+    }
+    i=0;
+    while i<slots {if (used&qmask(i))==0 {return Result::Err(QA_OPERAND);}i+=1;}
+    if out.len>QASM_MAX_BYTES {return Result::Err(Q_LIMIT);}
+    qasm_terminate(out)
+}
+// Set slots to zero for a concrete export. Otherwise the first slots entries
+// are exported as named inputs p0, p1, ... with the original high-bit signs.
+pub fn qasm_write(im:*QImage,slots:u32,bad:*u32)->Result<Vec<u8>,i32> {
+    let end:u32=qasm_body_end(im,bad)?;
+    let mut out:Vec<u8>=vec_new();
+    match qa_write(im,end,slots,bad,&mut out as *Vec<u8>) {
+        Result::Ok(_)=>Result::Ok(out),
+        Result::Err(e)=>{vec_free(&mut out as *Vec<u8>);Result::Err(e)},
+    }
+}
