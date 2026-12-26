@@ -1,0 +1,92 @@
+// Repeated independent seed runs. Compare RMS errors across seeds, not a
+// monotonicity claim about individual random prefixes.
+use quantum::*;
+use quantum_open::*;
+use quantum_pauli::PauliTerm;
+use result::Result;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn fabs(x:f64)->f64;fn sqrt(x:f64)->f64;fn exp(x:f64)->f64;fn cos(x:f64)->f64;
+}
+fn noise(t:f64,w:f64,g:f64,d:f64,p:f64)->QNoiseBin {
+    QNoiseBin{dt:t,wire:0,peer:1,omega:w,relax:g,dephase:d,pair:p}
+}
+fn refused(p:*QuantumPool,s:*QuantumState,b:*QNoiseBin,probe:QOpenProbe,start:u32)->i32 {
+    match qo_batch(p,s,b,3,probe,111,start,1000){Result::Err(e)=>e,Result::Ok(v)=>0,}
+}
+fn moments(p:*QuantumPool,s:*QuantumState,b:*QNoiseBin,probe:QOpenProbe)->Result<i32,i32> {
+    let p1:f64=0.5*exp(-0.355);
+    let report:f64=qo_readout_probability(probe.readout,p1)?;
+    let expected:f64=exp(-0.355/2.0-0.63-0.38)*cos(0.055);
+    let mut small:f64=0.0;let mut large:f64=0.0;
+    let mut x:f64=0.0;let mut true_ones:u32=0;let mut reported:u32=0;
+    let mut mean_variance:f64=0.0;let mut i:u32=0;
+    while i<8 {
+        let seed:u32=1097+9131*i;
+        let head:QTrajectoryStats=qo_batch(p,s,b,3,probe,seed,0,128)?;
+        let batch:QTrajectoryStats=qo_batch(p,s,b,3,probe,seed,0,8192)?;
+        if batch.jumps==0 || batch.phase_flips==0 || batch.pair_flips==0 ||
+           batch.shots!=8192 || batch.draws!=90112 || !(batch.m2>0.0) {return Result::Err(21);}
+        if i==0 {
+            let tail:QTrajectoryStats=qo_batch(p,s,b,3,probe,seed,128,8192-128)?;
+            if batch.jumps!=head.jumps+tail.jumps || batch.phase_flips!=head.phase_flips+tail.phase_flips ||
+               batch.pair_flips!=head.pair_flips+tail.pair_flips || batch.true_ones!=head.true_ones+tail.true_ones ||
+               batch.reported_ones!=head.reported_ones+tail.reported_ones ||
+               !(fabs(batch.mean-(head.mean*128.0+tail.mean*8064.0)/8192.0)<1e-12) {return Result::Err(22);}
+        }
+        small+=(head.mean-expected)*(head.mean-expected);
+        large+=(batch.mean-expected)*(batch.mean-expected);
+        x+=batch.mean/8.0;mean_variance+=batch.m2/(8191.0*8.0);
+        true_ones+=batch.true_ones;reported+=batch.reported_ones;
+        i+=1;
+    }
+    let sx:f64=sqrt(mean_variance/65536.0);
+    let a:f64=(true_ones as f64)/65536.0;let r:f64=(reported as f64)/65536.0;
+    let sa:f64=sqrt(p1*(1.0-p1)/65536.0);let sr:f64=sqrt(report*(1.0-report)/65536.0);
+    printf("trajectory seeds=8 shots=65536 x=%.10g target=%.10g se=%.8g rms128=%.8g rms8192=%.8g\n",
+           x,expected,sx,sqrt(small/8.0),sqrt(large/8.0));
+    printf("readout true=%.10g target=%.10g se=%.8g reported=%.10g target=%.10g se=%.8g\n",
+           a,p1,sa,r,report,sr);
+    if !(large<small && fabs(x-expected)<5.0*sx && fabs(a-p1)<5.0*sa &&
+         fabs(r-report)<5.0*sr) {return Result::Err(23);}
+    Result::Ok(0)
+}
+fn run()->Result<i32,i32> {
+    let p:*QuantumPool=quantum_engine_pool(8192,2,3)?;
+    let ket:*QuantumLease=quantum_pool_state(p,2)?;
+    let s:*QuantumState=ket.state;
+    if quantum_apply(s,QuantumGate{kind:Q_H,target:0,control:0,angle:0.0})!=0 ||
+       quantum_apply(s,QuantumGate{kind:Q_H,target:1,control:0,angle:0.0})!=0 {return Result::Err(31);}
+    let mut steps:[QNoiseBin;3]=[noise(0.2,0.7,1.2,0.2,0.65),noise(0.3,-1.1,0.15,0.8,0.2),
+                                noise(0.7,0.35,0.1,0.5,0.0)];
+    let b:*QNoiseBin=&mut steps[0] as *QNoiseBin;
+    let mut probe:QOpenProbe=QOpenProbe{wire:0,readout:QReadoutError{p01:0.13,p10:0.27},
+                                       observable:PauliTerm{x:1,z:0,weight:1.0}};
+    moments(p,s,b,probe)?;
+    let single:*QuantumPool=quantum_engine_pool(8192,2,1)?;
+    if refused(single,s,b,probe,0)!=Q_LIMIT || single.used_bytes!=0 || single.live_states!=0 {
+        return Result::Err(32);
+    }
+    quantum_pool_close(single);
+    if refused(p,s,b,probe,4294967295)!=Q_LIMIT {return Result::Err(33);}
+    b[2].pair=0.25;b[2].peer=0;
+    if refused(p,s,b,probe,0)!=Q_INVALID || p.used_bytes!=64 || p.live_states!=1 {return Result::Err(34);}
+    b[2].peer=1;probe.readout.p10=1.1;
+    if refused(p,s,b,probe,0)!=Q_INVALID {return Result::Err(35);}
+    probe.readout=QReadoutError{p01:1.0,p10:1.0};probe.observable.x=3;
+    b[0]=noise(1.0,0.0,0.0,0.0,0.8);
+    // Shared ZZ preserves XX on |++>. Independent Z flips would reduce it.
+    let pair:QTrajectoryStats=qo_batch(p,s,b,1,probe,42,0,4096)?;
+    if !(fabs(pair.mean-1.0)<1e-12) || pair.true_ones+pair.reported_ones!=pair.shots ||
+       pair.pair_flips<1000 || pair.pair_flips>2300 || !(fabs(s.amplitudes[3].re-0.5)<1e-12) {
+        return Result::Err(36);
+    }
+    printf("pair_flips=%u xx=%.12g split_replay=1 budget_rollback=1 peak=%llu\n",
+           pair.pair_flips,pair.mean,p.peak_bytes);
+    quantum_lease_free(ket);
+    if p.live_states!=0 || p.used_bytes!=0 {return Result::Err(37);}
+    quantum_pool_close(p);Result::Ok(0)
+}
+fn main()->i32 {
+    match run(){Result::Ok(v)=>v,Result::Err(e)=>{printf("trajectory failure=%d\n",e);e},}
+}

@@ -1,0 +1,168 @@
+// Exact CPU checks for the budgeted two-bank matrix and time-bin reference.
+use quantum::*;
+use quantum_density::*;
+use quantum_open::*;
+use result::Result;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn fabs(x:f64)->f64;fn sqrt(x:f64)->f64;fn cos(x:f64)->f64;
+    fn sin(x:f64)->f64;fn exp(x:f64)->f64;
+}
+fn gate(k:i32,q:u32,c:u32,t:f64)->QuantumGate {QuantumGate{kind:k,target:q,control:c,angle:t}}
+fn close(x:f64,y:f64)->bool {fabs(x-y)<1e-12}
+fn refused(p:*QuantumPool,n:u32)->i32 {
+    match qd_budgeted(p,n){Result::Err(e)=>e,Result::Ok(s)=>{qd_free(s);0},}
+}
+fn wide()->Result<i32,i32> {
+    let bytes:u64=qd_bytes(10);
+    let tight:*QuantumPool=quantum_engine_pool(bytes-1,32,1)?;
+    if bytes!=33554432 || qd_bytes(29)!=9223372036854775808 || qd_bytes(30)!=0 ||
+       qd_bytes(4294967295)!=0 || refused(tight,10)!=Q_LIMIT || refused(tight,13)!=Q_LIMIT ||
+       tight.used_bytes!=0 || tight.peak_bytes!=0 {return Result::Err(41);}
+    quantum_pool_close(tight);
+    let p:*QuantumPool=quantum_engine_pool(bytes+qd_bytes(2),12,4)?;
+    let d:*QDensity=qd_budgeted(p,10)?;
+    if qd_apply(d,gate(Q_H,0,0,0.0))!=0 || qd_apply(d,gate(Q_CX,9,0,0.0))!=0 ||
+       qd_amplitude_damping(d,0,0.25)!=0 || !qd_valid(d) || p.used_bytes!=bytes ||
+       !close(d.items[513].re,sqrt(0.75)/2.0) || !close(d.items[512*1025].re,0.125) ||
+       !close(d.items[513*1025].re,0.375) || !close(qd_expect(d,9,0)?,0.0) {
+        return Result::Err(42);
+    }
+    let axes:[u32;2]=[9,0];
+    let sub:*QDensity=qd_partial(d,&axes[0] as *u32,2)?;
+    if !qd_valid(sub) || !close(sub.items[5].re,0.125) || p.used_bytes!=p.byte_limit {
+        return Result::Err(43);
+    }
+    let copy_status:i32=match qd_copy(d){Result::Err(e)=>e,Result::Ok(v)=>{qd_free(v);0},};
+    if copy_status!=Q_LIMIT || p.live_states!=2 || !close(d.items[0].re,0.5) {return Result::Err(44);}
+    qd_free(sub);qd_free(d);
+    let ket:*QuantumLease=quantum_pool_state(p,9)?;
+    if quantum_apply(ket.state,gate(Q_Y,8,0,0.0))!=0 {return Result::Err(45);}
+    let a:*QDensity=qd_from_dense_budgeted(p,ket.state)?;
+    let b:*QDensity=qd_copy(a)?;
+    let reverse:[u32;9]=[8,7,6,5,4,3,2,1,0];
+    let r:*QDensity=qd_partial(b,&reverse[0] as *u32,9)?;
+    if !qd_valid(r) || !close(r.items[513].re,1.0) || !close(a.items[256*513].re,1.0) {
+        return Result::Err(46);
+    }
+    qd_free(a);qd_free(b);qd_free(r);quantum_lease_free(ket);
+    if p.used_bytes!=0 || p.live_states!=0 {return Result::Err(47);}
+    printf("density wide=10 two_banks=%llu peak=%llu import_copy_partial=9 rollback=1\n",bytes,p.peak_bytes);
+    quantum_pool_close(p);Result::Ok(0)
+}
+fn physical(p:*QuantumPool)->Result<i32,i32> {
+    let a:*QDensity=qd_new(p,3)?;
+    // Every residual entry is below 1e-10, but the uniform vector on the
+    // 4-by-4 block has eigenvalue 1e-11 - 3*9e-11 = -2.6e-10.
+    a.items[0].re=1.0-4e-11;
+    let mut i:u32=1;
+    while i<=4 {
+        let mut j:u32=1;
+        while j<=4 {a.items[i*8+j].re=if j==i {1e-11} else { -9e-11};j+=1;}
+        i+=1;
+    }
+    if qd_valid(a) {return Result::Err(51);}
+    i=1;
+    while i<=4 {
+        let mut j:u32=1;
+        while j<=4 {if i!=j {a.items[i*8+j].re= -2e-11;}j+=1;}
+        i+=1;
+    }
+    if !qd_valid(a) {return Result::Err(52);}
+    a.items[0].re+=0.01;if qd_valid(a) {return Result::Err(53);}
+    a.items[0].re-=0.01;a.items[2].im=0.1;if qd_valid(a) {return Result::Err(54);}
+    a.n=4;if qd_shape(a) || qd_apply(a,gate(Q_X,0,0,0.0))!=Q_INVALID {return Result::Err(55);}
+    a.n=3;qd_free(a);
+    let tiny:*QDensity=qd_new(p,1)?;
+    tiny.items[0].re=1e-311;tiny.items[3].re=1.0;
+    let mut bit:u32=7;
+    if qd_measure(tiny,0,0.0,false,&mut bit as *u32)!=0 || bit!=0 ||
+       tiny.items[0].re!=1.0 || !qd_valid(tiny) {return Result::Err(56);}
+    qd_free(tiny);
+    printf("physical trace=checked hermitian=checked psd_reject=-2.6e-10 psd_accept=-5e-11 subnormal=1\n");
+    Result::Ok(0)
+}
+fn weak(p:*QuantumPool)->Result<i32,i32> {
+    let a:*QDensity=qd_new(p,2)?;
+    if qd_apply(a,gate(Q_H,0,0,0.0))!=0 || qd_apply(a,gate(Q_CX,1,0,0.0))!=0 ||
+       qd_correlated_phase(a,0,1,0.5)!=0 || !close(a.items[3].re,0.5) ||
+       qd_correlated_phase(a,1,1,0.5)!=Q_INVALID {return Result::Err(61);}
+    let b:*QDensity=qd_copy(a)?;
+    let left:QDOutcome=qo_weak_z(a,0,0.8,0.25,0.0)?;
+    let right:QDOutcome=qo_weak_z(b,0,0.8,0.25,0.8)?;
+    let m:f64=sqrt(1.0-exp(-0.4));
+    if left.label!=0 || right.label!=1 || !close(left.probability,0.5) ||
+       !close(right.probability,0.5) || !close(qd_expect(a,1,0)?,m) || !close(qd_expect(b,1,0)?,-m) ||
+       !close(0.5*(a.items[3].re+b.items[3].re),0.5*exp(-0.2)) {return Result::Err(62);}
+    let again:QDOutcome=qo_weak_z(a,0,0.8,0.25,0.0)?;
+    if !close(again.probability,0.5*(1.0+m*m)) || !qd_valid(a) || !qd_valid(b) {return Result::Err(63);}
+    let bad:i32=match qo_weak_z(a,0,1.0,-0.1,0.5){Result::Ok(v)=>0,Result::Err(e)=>e,};
+    if bad!=Q_INVALID {return Result::Err(64);}
+    printf("weak first_p=%.15g second_p=%.15g remote_z=%.15g\n",left.probability,again.probability,m);
+    qd_free(a);qd_free(b);Result::Ok(0)
+}
+fn noise(t:f64,w:f64,g:f64,d:f64,p:f64)->QNoiseBin {
+    QNoiseBin{dt:t,wire:0,peer:1,omega:w,relax:g,dephase:d,pair:p}
+}
+fn bin_failure(a:*QDensity,bins:*QNoiseBin)->i32 {
+    match qo_timeline(a,bins,3,0){
+        Result::Err(e)=>e,Result::Ok(v)=>{let mut z:QOpenSeries=v;qo_series_free(&mut z as *QOpenSeries);0},
+    }
+}
+fn bins(p:*QuantumPool)->Result<i32,i32> {
+    let a:*QDensity=qd_new(p,2)?;
+    if qd_apply(a,gate(Q_H,0,0,0.0))!=0 || qd_apply(a,gate(Q_H,1,0,0.0))!=0 {return Result::Err(71);}
+    let mut steps:[QNoiseBin;3]=[noise(0.2,0.7,1.2,0.2,0.65),noise(0.3,-1.1,0.15,0.8,0.2),
+                                noise(0.7,0.35,0.1,0.5,0.0)];
+    let ptr:*QNoiseBin=&mut steps[0] as *QNoiseBin;
+    let mut series:QOpenSeries=qo_timeline(a,ptr,3,0)?;
+    let mut elapsed:f64=0.0;let mut angle:f64=0.0;let mut loss:f64=0.0;let mut decay:f64=0.0;
+    let mut i:u32=0;let mut worst:f64=0.0;
+    let refstate:*QDensity=qd_copy(a)?;
+    while i<3 {
+        let b:QNoiseBin=ptr[i];
+        elapsed+=b.dt;angle+=b.dt*b.omega;loss+=b.dt*b.relax;
+        decay+=b.dt*(b.dephase+2.0*b.pair);
+        let factor:f64=exp(-0.5*loss-decay);
+        let point:QOpenPoint=series.points[i];
+        let delta:f64=fabs(point.x-factor*cos(angle))+fabs(point.y-factor*sin(angle))+
+                      fabs(point.z-1.0+exp(-loss));
+        if !(delta<1e-12) || !close(point.end,elapsed) {return Result::Err(72);}
+        if worst<delta {worst=delta;}
+        // Independently compose four primitive channels.
+        if qd_apply(refstate,gate(Q_RZ,0,0,b.dt*b.omega))!=0 ||
+           qd_amplitude_damping(refstate,0,1.0-exp(-b.dt*b.relax))!=0 ||
+           qd_phase_damping(refstate,0,1.0-exp(-2.0*b.dt*b.dephase))!=0 ||
+           qd_correlated_phase(refstate,0,1,0.5*(1.0-exp(-2.0*b.dt*b.pair)))!=0 {
+            return Result::Err(73);
+        }
+        i+=1;
+    }
+    i=0;
+    while i<16 {
+        if !(q_abs2(q_sub(series.state.items[i],refstate.items[i]))<1e-24) {return Result::Err(74);}
+        i+=1;
+    }
+    printf("lindblad bins=3 t=%.15g max_bloch_l1=%.15g x=%.15g y=%.15g z=%.15g\n",
+           elapsed,worst,series.points[2].x,series.points[2].y,series.points[2].z);
+    qo_series_free(&mut series as *QOpenSeries);qd_free(refstate);
+    let expected:u64=p.used_bytes;
+    ptr[2].pair= -1.0;
+    if bin_failure(a,ptr)!=Q_INVALID || p.used_bytes!=expected || p.live_states!=1 {return Result::Err(75);}
+    ptr[2]=noise(1e-311,0.2,1.0,0.0,0.0);
+    if bin_failure(a,ptr)!=Q_INVALID || p.used_bytes!=expected || !close(qd_expect(a,0,1)?,1.0) ||
+       qo_lindblad(a,noise(2.0,1e308,0.0,0.0,0.0))!=Q_INVALID {return Result::Err(76);}
+    if qo_lindblad(a,noise(1.0,0.0,40.0,0.0,0.0))!=0 ||
+       !close(qd_expect(a,0,1)?/exp(-20.0),1.0) {return Result::Err(77);}
+    qd_free(a);Result::Ok(0)
+}
+fn run()->Result<i32,i32> {
+    wide()?;
+    let p:*QuantumPool=quantum_engine_pool(4096,4,5)?;
+    physical(p)?;weak(p)?;bins(p)?;
+    if p.live_states!=0 || p.used_bytes!=0 {return Result::Err(81);}
+    quantum_pool_close(p);Result::Ok(0)
+}
+fn main()->i32 {
+    match run(){Result::Ok(v)=>v,Result::Err(e)=>{printf("open failure=%d\n",e);e},}
+}

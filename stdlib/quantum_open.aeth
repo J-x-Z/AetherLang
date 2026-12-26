@@ -1,0 +1,239 @@
+// CPU open-system reference. Each time bin has a constant Z Hamiltonian,
+// relaxation, pure dephasing and an optional shared ZZ phase jump. The
+// density and trajectory implementations share rates, not state updates.
+use quantum::*;
+use quantum_density::*;
+use quantum_pauli::{PauliTerm,pauli_validate,quantum_observe};
+use vqpu::vq_random;
+use result::Result;
+extern "C" {
+    fn sqrt(x:f64)->f64;
+    fn exp(x:f64)->f64;
+    fn expm1(x:f64)->f64;
+    fn sin(x:f64)->f64;
+    fn cos(x:f64)->f64;
+    fn fabs(x:f64)->f64;
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+}
+
+pub struct QNoiseBin {
+    dt:f64,wire:u32,peer:u32,omega:f64,relax:f64,dephase:f64,pair:f64
+}
+struct QPrepared {
+    wire:u32,peer:u32,angle:f64,survive:f64,jump:f64,amplitude:f64,
+    coherence:f64,phase_flip:f64,pair_scale:f64,pair_flip:f64
+}
+fn qo_prepare(n:u32,b:QNoiseBin)->Result<QPrepared,i32> {
+    if b.wire>=n || !(b.dt>0.0 && b.relax>=0.0 && b.dephase>=0.0 && b.pair>=0.0) ||
+       (b.pair>0.0 && (b.peer>=n || b.wire==b.peer)) {return Result::Err(Q_INVALID);}
+    let angle:f64=b.dt*b.omega;
+    let loss:f64=b.dt*b.relax;let phase:f64=b.dt*b.dephase;
+    let pair:f64=2.0*(b.dt*b.pair);
+    if !quantum_angle_valid(angle) || !quantum_angle_valid(loss) ||
+       !quantum_angle_valid(phase) || !quantum_angle_valid(pair) {return Result::Err(Q_INVALID);}
+    // Avoid both 1-exp(-x) at small x and sqrt(1-p) once p rounds to one.
+    let amp:f64=exp(-0.5*loss);
+    Result::Ok(QPrepared{wire:b.wire,peer:b.peer,angle:angle,survive:exp(-loss),
+        jump: -expm1(-loss),amplitude:amp,coherence:amp*exp(-phase),
+        phase_flip: -0.5*expm1(-phase),pair_scale:exp(-pair),pair_flip: -0.5*expm1(-pair)})
+}
+
+// Exact constant-bin solution for H=omega Z/2, L=sqrt(relax) |0><1|,
+// sqrt(dephase/2) Z and sqrt(pair) Z Z_peer. These generators commute.
+// Time-dependent controls are composed chronologically, one bin per call.
+pub fn qo_lindblad(a:*QDensity,b:QNoiseBin)->i32 {
+    if !qd_shape(a) {return Q_INVALID;}
+    let k:QPrepared=match qo_prepare(a.n,b){Result::Ok(v)=>v,Result::Err(e)=>{return e;},};
+    let bit:u32=(1 as u32)<<k.wire;
+    let phase:Complex64=q_scale(q_complex(cos(k.angle),sin(k.angle)),k.coherence);
+    let mut i:u32=0;
+    while i<a.width*a.width {
+        let r:u32=i/a.width;let c:u32=i%a.width;
+        let mut v:Complex64=a.items[i];
+        if ((r^c)&bit)!=0 {
+            if (r&bit)!=0 {v=q_mul(v,phase);} else {v=q_mul(v,q_conj(phase));}
+        } else if (r&bit)!=0 {v=q_scale(v,k.survive);}
+        else {v=q_add(v,q_scale(a.items[(r+bit)*a.width+c+bit],k.jump));}
+        if k.pair_scale!=1.0 && ((((r^c)>>k.wire)^((r^c)>>k.peer))&1)!=0 {
+            v=q_scale(v,k.pair_scale);
+        }
+        if !(q_abs2(v)<=1.000000001) {return Q_NUMERIC;}
+        a.work[i]=v;i+=1;
+    }
+    let old:*Complex64=a.items;a.items=a.work;a.work=old;
+    return 0;
+}
+
+// A sampled, conditional weak Z measurement, not a nondestructive peek.
+// Ignoring the record multiplies local coherences by exp(-rate*dt).
+pub fn qo_weak_z(a:*QDensity,q:u32,rate:f64,dt:f64,u:f64)->Result<QDOutcome,i32> {
+    let x:f64=rate*dt;
+    if !(rate>=0.0 && dt>0.0) || !quantum_angle_valid(x) {return Result::Err(Q_INVALID);}
+    let contrast:f64=sqrt(-expm1(-2.0*x));
+    let high:f64=sqrt(0.5*(1.0+contrast));
+    let low:f64=0.5*exp(-x)/high;
+    let mut m:QDInstrument=QDInstrument{count:2,outcomes:2,labels:[0;16],kraus:[q_complex(0.0,0.0);64]};
+    m.kraus[0].re=high;m.kraus[3].re=low;m.kraus[4].re=low;m.kraus[7].re=high;m.labels[1]=1;
+    qd_instrument(a,q,&mut m as *QDInstrument,u)
+}
+
+pub struct QOpenPoint {end:f64,x:f64,y:f64,z:f64}
+pub struct QOpenSeries {state:*QDensity,storage:*QuantumStorage,points:*QOpenPoint,count:u32}
+pub fn qo_series_free(s:*QOpenSeries) {
+    if s!=0 as *QOpenSeries {
+        qd_free(s.state);quantum_storage_free(s.storage);
+        s.state=0 as *QDensity;s.storage=0 as *QuantumStorage;s.points=0 as *QOpenPoint;s.count=0;
+    }
+}
+// The input remains borrowed. A failure, even late in a sequence, publishes
+// neither a partial series nor a modified input density.
+fn qo_points(s:*QOpenSeries,bins:*QNoiseBin,q:u32)->Result<(),i32> {
+    let mut i:u32=0;let mut time:f64=0.0;
+    while i<s.count {
+        let end:f64=time+bins[i].dt;
+        if !(end>time) || !quantum_angle_valid(end) {return Result::Err(Q_INVALID);}
+        let rc:i32=qo_lindblad(s.state,bins[i]);if rc!=0 {return Result::Err(rc);}
+        let x:f64=qd_expect(s.state,q,1)?;let y:f64=qd_expect(s.state,q,2)?;
+        let z:f64=qd_expect(s.state,q,0)?;
+        s.points[i]=QOpenPoint{end:end,x:x,y:y,z:z};time=end;i+=1;
+    }
+    if !qd_valid(s.state) {return Result::Err(Q_NUMERIC);}
+    Result::Ok(())
+}
+pub fn qo_timeline(a:*QDensity,bins:*QNoiseBin,count:u32,q:u32)->Result<QOpenSeries,i32> {
+    if !qd_shape(a) || q>=a.n || bins==0 as *QNoiseBin || count==0 {return Result::Err(Q_INVALID);}
+    if !qd_valid(a) {return Result::Err(Q_NUMERIC);}
+    let mem:*QuantumStorage=quantum_storage(a.storage.pool,a.n,(count as u64)*(size_of(QOpenPoint) as u64))?;
+    let state:*QDensity=match qd_copy(a){
+        Result::Ok(v)=>v,Result::Err(e)=>{quantum_storage_free(mem);return Result::Err(e);},
+    };
+    let mut s:QOpenSeries=QOpenSeries{state:state,storage:mem,points:mem.data as *QOpenPoint,count:count};
+    match qo_points(&mut s as *QOpenSeries,bins,q){
+        Result::Ok(_)=>Result::Ok(s),
+        Result::Err(e)=>{qo_series_free(&mut s as *QOpenSeries);Result::Err(e)},
+    }
+}
+
+// p01 is P(report 1 | true 0), p10 is P(report 0 | true 1).
+pub struct QReadoutError {p01:f64,p10:f64}
+pub struct QOpenProbe {wire:u32,readout:QReadoutError,observable:PauliTerm}
+pub struct QTrajectoryStats {
+    shots:u32,draws:u64,jumps:u32,phase_flips:u32,pair_flips:u32,
+    true_ones:u32,reported_ones:u32,mean:f64,m2:f64
+}
+fn qo_readout_valid(r:QReadoutError)->bool {
+    return r.p01>=0.0 && r.p01<=1.0 && r.p10>=0.0 && r.p10<=1.0;
+}
+pub fn qo_readout_probability(r:QReadoutError,p1:f64)->Result<f64,i32> {
+    if !qo_readout_valid(r) || !(p1>=0.0 && p1<=1.0) {return Result::Err(Q_INVALID);}
+    Result::Ok((1.0-p1)*r.p01+p1*(1.0-r.p10))
+}
+fn qo_uniform(seed:u32,counter:u64)->f64 {
+    return ((vq_random(seed,counter as u32) as f64)+0.5)/4294967296.0;
+}
+fn qo_gate(s:*QuantumState,kind:i32,q:u32,angle:f64)->i32 {
+    quantum_apply(s,QuantumGate{kind:kind,target:q,control:0,angle:angle})
+}
+// Normalize the chosen branch with its own probability. The jump's common
+// sqrt(p) cancels. Never subtract a near-one jump probability from one.
+fn qo_jump(s:*QuantumState,k:QPrepared,u:f64,stats:*QTrajectoryStats)->i32 {
+    if k.jump==0.0 {return 0;}
+    let bit:u64=(1 as u64)<<(k.wire as u64);
+    let mut p0:f64=0.0;let mut p1:f64=0.0;let mut i:u64=0;
+    while i<s.length {
+        if (i&bit)==0 {p0+=q_abs2(s.amplitudes[i]);} else {p1+=q_abs2(s.amplitudes[i]);}
+        i+=1;
+    }
+    if !(fabs(p0+p1-1.0)<1e-9) {return Q_NUMERIC;}
+    let jump:bool=u*(p0+p1)<k.jump*p1;
+    let mass:f64=if jump {p1} else {p0+k.survive*p1};
+    if !(mass>0.0) {return Q_NUMERIC;}
+    let scale:f64=1.0/sqrt(mass);
+    if jump {stats.jumps+=1;}
+    i=0;
+    while i<s.length {
+        if (i&bit)==0 {
+            let j:u64=i+bit;
+            if jump {
+                s.amplitudes[i]=q_scale(s.amplitudes[j],scale);s.amplitudes[j]=q_complex(0.0,0.0);
+            } else {
+                s.amplitudes[i]=q_scale(s.amplitudes[i],scale);
+                s.amplitudes[j]=q_scale(s.amplitudes[j],scale*k.amplitude);
+            }
+        }
+        i+=1;
+    }
+    return 0;
+}
+fn qo_sample(s:*QuantumState,k:QPrepared,seed:u32,draw:u64,stats:*QTrajectoryStats)->i32 {
+    if k.angle!=0.0 && qo_gate(s,Q_RZ,k.wire,k.angle)!=0 {return Q_INVALID;}
+    let rc:i32=qo_jump(s,k,qo_uniform(seed,draw),stats);if rc!=0 {return rc;}
+    if qo_uniform(seed,draw+1)<k.phase_flip {
+        if qo_gate(s,Q_Z,k.wire,0.0)!=0 {return Q_INVALID;}
+        stats.phase_flips+=1;
+    }
+    if qo_uniform(seed,draw+2)<k.pair_flip {
+        if qo_gate(s,Q_Z,k.wire,0.0)!=0 || qo_gate(s,Q_Z,k.peer,0.0)!=0 {return Q_INVALID;}
+        stats.pair_flips+=1;
+    }
+    return 0;
+}
+fn qo_samples(s:*QuantumState,initial:*QuantumState,k:*QPrepared,count:u32,probe:QOpenProbe,
+              seed:u32,start:u32,shots:u32)->Result<QTrajectoryStats,i32> {
+    let mut norm:f64=0.0;let mut n:u64=0;
+    while n<s.length {norm+=q_abs2(initial.amplitudes[n]);n+=1;}
+    if !(fabs(norm-1.0)<1e-9) {return Result::Err(Q_NUMERIC);}
+    let stride:u64=3*(count as u64)+2;
+    let mut draw:u64=(start as u64)*stride;
+    let mut stats:QTrajectoryStats=QTrajectoryStats{shots:0,draws:stride*(shots as u64),jumps:0,
+        phase_flips:0,pair_flips:0,true_ones:0,reported_ones:0,mean:0.0,m2:0.0};
+    while stats.shots<shots {
+        memcpy(s.amplitudes as *void,initial.amplitudes as *void,(s.length*16) as usize);
+        let mut i:u32=0;
+        while i<count {
+            let rc:i32=qo_sample(s,k[i],seed,draw,&mut stats as *QTrajectoryStats);
+            if rc!=0 {return Result::Err(rc);}
+            draw+=3;i+=1;
+        }
+        // The observable is an exact per-trajectory expectation before the
+        // terminal Z measurement. Readout errors change only the report.
+        let value:f64=quantum_observe(s,&probe.observable as *PauliTerm,1,0 as *f64,0)?;
+        let z:f64=quantum_expect(s,probe.wire,0)?;
+        if !(fabs(z)<=1.000000001) {return Result::Err(Q_NUMERIC);}
+        let one:bool=qo_uniform(seed,draw)<0.5*(1.0-z);
+        let flip:f64=if one {probe.readout.p10} else {probe.readout.p01};
+        if one {stats.true_ones+=1;}
+        if one!=(qo_uniform(seed,draw+1)<flip) {stats.reported_ones+=1;}
+        draw+=2;stats.shots+=1;
+        let delta:f64=value-stats.mean;
+        stats.mean+=delta/(stats.shots as f64);stats.m2+=delta*(value-stats.mean);
+    }
+    if !quantum_angle_valid(stats.mean) || !quantum_angle_valid(stats.m2) {return Result::Err(Q_NUMERIC);}
+    Result::Ok(stats)
+}
+// Each shot reserves three counters per bin and two terminal counters.
+// Splitting a batch by global start produces exactly the same draws.
+pub fn qo_batch(pool:*QuantumPool,initial:*QuantumState,bins:*QNoiseBin,count:u32,
+                probe:QOpenProbe,seed:u32,start:u32,shots:u32)->Result<QTrajectoryStats,i32> {
+    if !quantum_state_valid(initial) || bins==0 as *QNoiseBin || count==0 || shots==0 ||
+       probe.wire>=initial.qubits || !qo_readout_valid(probe.readout) ||
+       pauli_validate(initial.qubits,&probe.observable as *PauliTerm,1)!=0 {return Result::Err(Q_INVALID);}
+    let stride:u64=3*(count as u64)+2;
+    if (start as u64)+(shots as u64)>4294967296/stride {return Result::Err(Q_LIMIT);}
+    let mem:*QuantumStorage=quantum_storage(pool,initial.qubits,(count as u64)*(size_of(QPrepared) as u64))?;
+    let plan:*QPrepared=mem.data as *QPrepared;
+    let mut i:u32=0;let mut elapsed:f64=0.0;
+    while i<count {
+        let end:f64=elapsed+bins[i].dt;
+        if !(end>elapsed) || !quantum_angle_valid(end) {quantum_storage_free(mem);return Result::Err(Q_INVALID);}
+        plan[i]=match qo_prepare(initial.qubits,bins[i]){
+            Result::Ok(v)=>v,Result::Err(e)=>{quantum_storage_free(mem);return Result::Err(e);},
+        };
+        i+=1;elapsed=end;
+    }
+    let state:*QuantumLease=match quantum_pool_state(pool,initial.qubits){
+        Result::Ok(v)=>v,Result::Err(e)=>{quantum_storage_free(mem);return Result::Err(e);},
+    };
+    let answer:Result<QTrajectoryStats,i32>=qo_samples(state.state,initial,plan,count,probe,seed,start,shots);
+    quantum_lease_free(state);quantum_storage_free(mem);return answer;
+}
