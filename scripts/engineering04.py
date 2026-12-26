@@ -230,15 +230,16 @@ class Session:
         self.suite("hetero04","--provider",provider,"--metal","--widths",6,12,16,20,22,"--samples",5)
 
     def long(self):
-        self.suite("service","--soak-seconds",3600,timeout=4000)
+        if self.args.openssl or self.args.libcrypto:
+            self.suite("locker",*self.jargs,*self.crypto_inputs(),"--soak-seconds",3600,timeout=4200)
+        else:
+            self.suite("service","--soak-seconds",3600,timeout=4000)
 
     def scale(self):
         self.suite("real_builds",*self.jargs,timeout=2400)
         self.suite("scale",*self.jargs,"--sizes",10000,100000,500000,1000000,timeout=5400)
 
-    def crypto(self):
-        if not self.args.openssl or not self.args.libcrypto:
-            raise RuntimeError("crypto requires explicit --openssl and --libcrypto from the same installation")
+    def crypto_inputs(self):
         if not all(self.jxz.with_name(tool).exists() for tool in ("qisac","vqobserve")):
             folder=self.out/"qisa-tools"
             self.call("qisa-tools","sh","scripts/build_qisa.sh",folder)
@@ -246,6 +247,10 @@ class Session:
             self.env["PATH"]=str(folder)+os.pathsep+self.env["PATH"]
         pair=["--openssl",self.args.openssl.resolve(),"--libcrypto",self.args.libcrypto.resolve()]
         self.env["JXZ_OPENSSL"]=str(self.args.openssl.resolve())
+        return pair
+
+    def crypto(self):
+        pair=self.crypto_inputs()
         self.suite("locker",*self.jargs,*pair)
         self.suite("security_assets",*self.jargs,*pair)
         gate=self.out/"gate"
@@ -268,6 +273,11 @@ def main():
     p.add_argument("--browsers",nargs="+",choices=names,default=names)
     p.add_argument("--require-gpu",choices=names)
     a=p.parse_args()
+    if a.profile=="crypto" or a.openssl or a.libcrypto:
+        if a.profile not in ("crypto","long"):
+            p.error("OpenSSL options require crypto or long")
+        if not a.openssl or not a.libcrypto:
+            p.error("protected runs require both --openssl and --libcrypto from the same installation")
     if a.profile=="linux" and (not a.linux_dir or not a.linux_dir.is_dir()):
         p.error("linux requires --linux-dir with the offline guest files")
     if not __debug__:

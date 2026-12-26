@@ -54,6 +54,15 @@ AETHC="$BIN/aethc-native" sh scripts/build_inference.sh --protected "$LIB" "$OUT
 
 两个 ID 各有代次下限。读快照不把两次独立写入变成联合发布。协调轮换时先完成两条安装，更新受信的公钥、接收者和下限，再重启服务。已有进程继续使用原模型。默认日志模式不变。对于已启用 WAL 的本地数据库，写入器请求 [SQLite 持久保留 WAL 与共享内存文件](https://www.sqlite.org/c3ref/c_fcntl_begin_atomic_write.html#sqlitefcntlpersistwal)。移动和备份时请遵守 [SQLite 的 WAL 规则](https://www.sqlite.org/wal.html#the_wal_file)。外部程序移除辅助文件后，只读客户端在某些系统会报 66，须由受信写入端恢复。
 
+完整的受保护驻留验收使用以下命令。只传其中一个 OpenSSL 选项会在构建前报错。两个选项都省略时，`long` 跑公开模型。
+
+```sh
+python3 -B scripts/engineering04.py long --compiler "$BIN/aethc-native" --jxz "$BIN/jxz" \
+  --openssl "$O/bin/openssl" --libcrypto "$LIB" --out "$OUT/long-protected"
+```
+
+在 M4 上，受保护模型服务用两个工作线程、16 槽队列，在第 2 代模型上运行 3,600.011 秒。开始计时前已删除临时密钥、明文文件和测试数据库。接收、完成终态和回收均为 61,973 项，遗漏为 0，结束时任务占用为 0 字节。60,955 条推理与模拟请求的回环延迟 p50/p95/p99 为 953/1,222/1,332 微秒。RSS 从 6,062,080 字节起，采样峰值和结束值均为 6,193,152 字节，描述符 6 个。CPU FP64 路径没有设备内存分配。模型只在启动时解密，延迟不含每次重新加载的成本。
+
 ## 检查证据与边界
 
 在 `examples/security/gate` 中运行 `AETHC="$BIN/aethc-native" "$BIN/jxz" verify --strict` 和同环境下的 `jxz run --frozen`。三个函数实际用于 [secure_asset](../stdlib/secure_asset.aeth)。[局部检查器](VERIFY.md) 验证返回许可需要三个条件、长度受两个上界限制、成功释放后剩余计数为零。测试另外穷举全部 8 个状态组合。调用次序、外部释放结果、清理降低及加密实现仍受信，回调顺序与错误处理由 `tests/security_assets.py` 验收。
