@@ -32,6 +32,17 @@ def check_schema(t, tool, schema, package, lib, folder):
     t.run(tool, "compat", schema, package / "schema.ap")
     layout = json.loads((package / "layout.json").read_text())
     assert len(layout["messages"]) == 10 and layout["header_bytes"] == 56
+    ir = json.loads((package / "protocol.ir.json").read_text())
+    assert ir["schema"] == "aether.protocol.ir.v1" and ir["wire"] == "APR1"
+    assert ir["features"] == 31 and ir["header"] == 56
+    assert ir["messages"][0]["flags"] == 40  # handle and versioned layout
+    assert ir["messages"][0]["min_body"] == 32 and ir["messages"][0]["max_body"] == 48
+    assert ir["messages"][2]["args"][-1]["type"] == "bytes"
+    assert ir["messages"][4]["reply_to"] == 4
+    for lowered, msg in zip(ir["messages"], layout["messages"], strict=True):
+        assert (lowered["opcode"], lowered["kind"]) == (msg["id"], msg["kind"])
+        assert lowered["max_body"] == msg["fixed_bytes"] + msg["max_tail"]
+        assert all(a["offset"] == b["offset"] for a,b in zip(lowered["args"],msg["fields"]))
     assert [x["offset"] for x in layout["messages"][-1]["fields"]] == [0, 8, 16, 20, 22, 24]
     old = folder / "v1.ap"
     old.write_text(legacy_schema((package / "schema.ap").read_text()))

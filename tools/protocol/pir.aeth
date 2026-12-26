@@ -1,0 +1,139 @@
+// Transport-independent protocol IR. Field offsets are relative to the body.
+// Variable predecessors use PIR_DYNAMIC, never a guessed in-memory offset.
+use schema::*;
+use sys_protocol::*;
+use alloc::alloc_zeroed;
+extern "C" {
+    fn free(p:*void);
+    fn fprintf(f:*void,fmt:*u8,...)->i32;
+}
+pub const PIR_DYNAMIC:u32=4294967295;
+pub const PIR_DESTROY:u32=1;
+pub const PIR_DELETE_ID:u32=2;
+pub const PIR_ERROR:u32=4;
+pub const PIR_VARIABLE:u32=8;
+pub const PIR_CREATE:u32=16;
+pub const PIR_EXTERNAL:u32=32;
+pub const PIR_INT:u32=1;
+pub const PIR_UINT:u32=2;
+pub const PIR_FIXED:u32=3;
+pub const PIR_STRING:u32=4;
+pub const PIR_OBJECT:u32=5;
+pub const PIR_NEW_ID:u32=6;
+pub const PIR_ARRAY:u32=7;
+pub const PIR_FD:u32=8;
+pub const PIR_HANDLE:u32=9;
+pub const PIR_BYTES:u32=10;
+pub struct PIRArg {
+    pub name:*u8,pub ty:*u8,pub iface:*u8,pub enumeration:*u8,
+    pub code:u32,pub nullable:u32,pub offset:u32,pub width:u32,pub since:u32
+}
+pub struct PIRMessage {
+    pub name:*u8,pub owner:u32,pub kind:u32,pub opcode:u32,pub since:u32,pub deprecated:u32,
+    pub flags:u32,pub first:u32,pub count:u32,pub fds:u32,pub minimum:u32,pub maximum:u32,
+    pub reply_to:u32,pub features:u64
+}
+pub struct PIRInterface {
+    pub name:*u8,pub protocol:*u8,pub version:u32,pub first:u32,pub count:u32,
+    pub requests:u32,pub events:u32
+}
+pub struct PIREnum {
+    pub name:*u8,pub owner:u32,pub since:u32,pub bits:u32,pub first:u32,pub count:u32
+}
+pub struct PIREntry {pub name:*u8,pub value:u32,pub since:u32,pub deprecated:u32}
+pub struct ProtocolIR {
+    pub wire:*u8,pub name:*u8,pub id:u32,pub header:u32,pub version:u32,pub features:u64,
+    pub ni:u32,pub nm:u32,pub na:u32,pub ne:u32,pub nv:u32,
+    pub faces:[PIRInterface;512],pub msgs:[PIRMessage;4096],pub args:[PIRArg;16384],
+    pub enums:[PIREnum;2048],pub entries:[PIREntry;16384]
+}
+pub fn pir_new()->*ProtocolIR {alloc_zeroed(1,size_of(ProtocolIR) as u64) as *ProtocolIR}
+pub fn pir_drop(p:*ProtocolIR) {free(p as *void)}
+pub fn pir_find(p:*ProtocolIR,name:*u8)->u32 {
+    let mut i:u32=0;
+    while i<p.ni {
+        if eq(p.faces[i].name,name) {return i;}
+        i+=1;
+    }
+    PIR_DYNAMIC
+}
+pub fn pir_apr(s:*ProtoSchema)->*ProtocolIR {
+    let p:*ProtocolIR=pir_new();
+    if p==0 as *ProtocolIR {return p;}
+    p.wire="APR1";p.header=56;p.name=s.name;p.id=s.id;p.version=s.version;
+    p.features=s.features;p.ni=1;p.nm=s.count;
+    let face:*PIRInterface=&mut p.faces[0] as *PIRInterface;
+    face.name=s.name;face.protocol=s.name;face.version=s.version;face.count=s.count;
+    let mut i:u32=0;
+    while i<s.count {
+        let src:*ProtoMsg=&mut s.messages[i] as *ProtoMsg;
+        let m:*PIRMessage=&mut p.msgs[i] as *PIRMessage;
+        m.name=src.name;m.kind=src.rule.kind;m.opcode=src.rule.id;m.since=src.rule.since;
+        m.reply_to=src.rule.reply_to;m.features=src.rule.features;
+        m.first=p.na;m.count=src.rule.count;
+        let mut j:u32=0;
+        while j<m.count {
+            let a:*PIRArg=&mut p.args[p.na] as *PIRArg;
+            a.name=src.fields[j].name;a.ty=src.fields[j].ty;a.iface="";a.enumeration="";
+            a.code=if a.ty[0]==105 {PIR_INT} else {PIR_UINT};
+            if src.layout[j].handle!=0 {a.code=PIR_HANDLE;m.flags|=PIR_EXTERNAL;}
+            a.offset=src.layout[j].offset;a.width=src.layout[j].width;a.since=src.layout[j].since;
+            if a.since==m.since {m.minimum=(a.offset+a.width+7)&(~(7 as u32));}
+            if a.since>m.since {m.flags|=PIR_VARIABLE;}
+            p.na+=1;j+=1;
+        }
+        m.maximum=((src.rule.size+7)&(~(7 as u32)))+src.rule.max_tail;
+        if src.rule.max_tail!=0 {
+            let a:*PIRArg=&mut p.args[p.na] as *PIRArg;
+            a.name=src.tail;a.ty="bytes";a.iface="";a.enumeration="";a.code=PIR_BYTES;
+            a.since=m.since;a.offset=if m.minimum+src.rule.max_tail==m.maximum {m.minimum} else {PIR_DYNAMIC};
+            m.flags|=PIR_VARIABLE;m.count+=1;p.na+=1;
+        }
+        i+=1;
+    }
+    p
+}
+fn comma(i:u32)->*u8 {if i==0 {return "";} ","}
+pub fn pir_json(f:*void,p:*ProtocolIR) {
+    fprintf(f,"{\"schema\":\"aether.protocol.ir.v1\",\"wire\":\"%s\",\"name\":\"%s\",\"id\":%u,",p.wire,p.name,p.id);
+    fprintf(f,"\"header\":%u,\"features\":%llu,\"ordering\":\"fifo-per-channel\",\"interfaces\":[",p.header,p.features);
+    let mut i:u32=0;
+    while i<p.ni {
+        let x:*PIRInterface=&mut p.faces[i] as *PIRInterface;
+        fprintf(f,"%s\n{\"name\":\"%s\",\"protocol\":\"%s\",\"version\":%u,\"first\":%u,\"count\":%u}",
+                comma(i),x.name,x.protocol,x.version,x.first,x.count);i+=1;
+    }
+    fprintf(f,"%s","],\n\"messages\":[");i=0;
+    while i<p.nm {
+        let m:*PIRMessage=&mut p.msgs[i] as *PIRMessage;
+        fprintf(f,"%s\n{\"name\":\"%s\",\"owner\":%u,\"kind\":\"%s\",\"opcode\":%u,\"since\":%u,",
+                comma(i),m.name,m.owner,kind_name(m.kind),m.opcode,m.since);
+        fprintf(f,"\"deprecated_since\":%u,\"flags\":%u,\"fds\":%u,\"min_body\":%u,\"max_body\":%u,",
+                m.deprecated,m.flags,m.fds,m.minimum,m.maximum);
+        fprintf(f,"\"reply_to\":%u,\"features\":%llu,\"args\":[",m.reply_to,m.features);
+        let mut j:u32=0;
+        while j<m.count {
+            let a:*PIRArg=&mut p.args[m.first+j] as *PIRArg;
+            fprintf(f,"%s{\"name\":\"%s\",\"type\":\"%s\",\"interface\":\"%s\",\"enum\":\"%s\",",
+                    comma(j),a.name,a.ty,a.iface,a.enumeration);
+            fprintf(f,"\"nullable\":%u,\"since\":%u,\"width\":%u,\"offset\":",a.nullable,a.since,a.width);
+            if a.offset==PIR_DYNAMIC {fprintf(f,"%s","null}");} else {fprintf(f,"%u}",a.offset);}
+            j+=1;
+        }
+        fprintf(f,"%s","]}");i+=1;
+    }
+    fprintf(f,"%s","],\n\"enums\":[");i=0;
+    while i<p.ne {
+        let e:*PIREnum=&mut p.enums[i] as *PIREnum;
+        fprintf(f,"%s\n{\"name\":\"%s\",\"owner\":%u,\"since\":%u,\"bitfield\":%u,\"entries\":[",
+                comma(i),e.name,e.owner,e.since,e.bits);
+        let mut j:u32=0;
+        while j<e.count {
+            let v:*PIREntry=&mut p.entries[e.first+j] as *PIREntry;
+            fprintf(f,"%s{\"name\":\"%s\",\"value\":%u,\"since\":%u,\"deprecated_since\":%u}",
+                    comma(j),v.name,v.value,v.since,v.deprecated);j+=1;
+        }
+        fprintf(f,"%s","]}");i+=1;
+    }
+    fprintf(f,"%s","]}\n");
+}
