@@ -126,7 +126,12 @@ def host(tools, report):
             tools.run([tools.compiler,"build",source,"--sysroot",tools.sysroot,"--backend",backend,
                        "-O"+str(opt),"-o",exe])
             answer = tools.run([exe],needle="guards=1")
-            report["host"].append(dict(backend=backend,opt=opt,output=answer.strip(),image=checksum(exe)))
+            blocks = tools.out/f"blocks-{backend}-O{opt}"
+            tools.run([tools.compiler,"build",ROOT/"tests/regressions/learning04/rows.aeth",
+                       "--sysroot",tools.sysroot,"--backend",backend,"-O"+str(opt),"-o",blocks])
+            check = tools.run([blocks],needle="broadcast stride empty ok")
+            report["host"].append(dict(backend=backend,opt=opt,output=answer.strip(),
+                                       row_derivatives=check.strip(),image=checksum(exe)))
         if tools.args.sanitize:
             src = tools.out/("batch.c" if backend=="c" else "batch.ll")
             tools.run([tools.compiler,"build",source,"--sysroot",tools.sysroot,"--backend",backend,

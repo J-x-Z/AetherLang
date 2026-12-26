@@ -1,0 +1,79 @@
+// Independent two-output rows, one broadcast input and strided Jacobian.
+// Each row uses a different 2x2 block. Columns never mix across samples.
+use tensor::*;
+use autodiff::*;
+use result::Result;
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+fn test(t:*Tape)->Result<(),i32>{
+    let rows:[u64;2]=[3,2];
+    let one:[u64;2]=[1,2];
+    let blocks:[u64;3]=[3,2,4];
+    let raw:[f64;24]=[1.0,99.0,2.0,99.0,3.0,99.0,4.0,99.0,
+                     -1.0,99.0,4.0,99.0,2.0,99.0,5.0,99.0,
+                      0.0,99.0,7.0,99.0,4.0,99.0,-2.0,99.0];
+    let x:*Tensor=tensor_zeros(2,&rows[0] as *u64)?;
+    let b:*Tensor=tensor_zeros(2,&one[0] as *u64)?;
+    let storage:*Tensor=tensor_from_data(3,&blocks[0] as *u64,&raw[0] as *f64)?;
+    let jac:*Tensor=tensor_slice(storage,2,0,4,2)?;
+    tensor_free(storage);
+    let input:u64=ad_variable(t,x)?;
+    let weight:u64=ad_variable(t,b)?;
+    let sum:u64=ad_add(t,input,weight)?;
+    let mark:u64=ad_mark(t);
+    match ad_linearized_rows(t,sum,x,x) {
+        Result::Ok(_)=>{return Result::Err(21);},Result::Err(_)=>{}
+    }
+    match ad_linearized_rows(t,sum,b,jac) {
+        Result::Ok(_)=>{return Result::Err(22);},Result::Err(_)=>{}
+    }
+    if ad_mark(t)!=mark {return Result::Err(23);}
+    let out:u64=ad_linearized_rows(t,sum,x,jac)?;
+    tensor_free(jac);
+    b.storage.data[0]=2.0;b.storage.data[1]= -1.0;
+    ad_jvp(t,weight,b)?;
+    tensor_free(b);
+    let dy:*Tensor=ad_gradient(t,out)?;
+    let want:[f64;6]=[0.0,2.0,-6.0,-1.0,-7.0,10.0];
+    let mut i:u32=0;
+    while i<6 {
+        if dy.storage.data[i]!=want[i] {return Result::Err(24);}
+        i+=1;
+    }
+    // Only row 1 contributes: [3,-2] times its 2x2 matrix is [-7,2].
+    x.storage.data[2]=3.0;x.storage.data[3]= -2.0;
+    ad_vjp(t,out,x,true)?;
+    let dx:*Tensor=ad_gradient(t,input)?;
+    let db:*Tensor=ad_gradient(t,weight)?;
+    let exact:[f64;6]=[0.0,0.0,-7.0,2.0,0.0,0.0];
+    i=0;
+    while i<6 {
+        if dx.storage.data[i]!=exact[i] {return Result::Err(25);}
+        x.storage.data[i]=1.0;
+        i+=1;
+    }
+    if db.storage.data[0]!= -7.0 || db.storage.data[1]!=2.0 {return Result::Err(26);}
+    ad_vjp(t,out,x,true)?;
+    tensor_free(x);
+    // Adding all rows contributes [4+1+4,6+9+5].
+    if db.storage.data[0]!=2.0 || db.storage.data[1]!=22.0 {return Result::Err(27);}
+    match ad_checkpoint(t,mark,sum,sum) {
+        Result::Ok(_)=>{return Result::Err(28);},
+        Result::Err(e)=>{if e!=AD_REPLAY {return Result::Err(29);}}
+    }
+    ad_release(t,mark)?;
+    let empty:[u64;2]=[3,0];
+    let shape:[u64;3]=[3,0,2];
+    let y:*Tensor=tensor_zeros(2,&empty[0] as *u64)?;
+    let j:*Tensor=tensor_zeros(3,&shape[0] as *u64)?;
+    let last:u64=ad_linearized_rows(t,sum,y,j)?;
+    ad_vjp(t,last,y,false)?;
+    tensor_free(j);tensor_free(y);
+    if db.storage.data[0]!=0.0 || db.storage.data[1]!=0.0 {return Result::Err(30);}
+    Result::Ok(())
+}
+fn main()->i32 {
+    let t:*Tape=match ad_new(){Result::Ok(v)=>v,Result::Err(e)=>{return e;}};
+    let r:Result<(),i32>=test(t);
+    ad_free(t);
+    match r {Result::Ok(_)=>{printf("rows jvp vjp broadcast stride empty ok\n");0},Result::Err(code)=>code}
+}

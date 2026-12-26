@@ -110,6 +110,24 @@ pub fn ad_linearized(tape:*Tape, source:u64, value:*Tensor, jacobian:*Tensor)->R
        jacobian.shape[0]!=value.len || jacobian.shape[1]!=input.len {
         return Result::Err(TENSOR_SHAPE);
     }
+    save_linearization(tape,source,value,jacobian)
+}
+
+// Independent rows [R,I] -> [R,O]. Only the R diagonal blocks [R,O,I]
+// are stored. A broadcast before this node still sums shared gradients.
+// Use ad_linearized for a coupled operation such as batch normalization.
+pub fn ad_linearized_rows(tape:*Tape,source:u64,value:*Tensor,jacobian:*Tensor)->Result<u64,i32> {
+    if tape==0 as *Tape {return Result::Err(AD_NODE);}
+    let x:*Tensor=ad_value(tape,source)?;
+    if value==0 as *Tensor || jacobian==0 as *Tensor || x.rank!=2 || value.rank!=2 ||
+       jacobian.rank!=3 || x.shape[0]!=value.shape[0] || x.shape[0]!=jacobian.shape[0] ||
+       jacobian.shape[1]!=value.shape[1] || jacobian.shape[2]!=x.shape[1] {
+        return Result::Err(TENSOR_SHAPE);
+    }
+    save_linearization(tape,source,value,jacobian)
+}
+
+fn save_linearization(tape:*Tape,source:u64,value:*Tensor,jacobian:*Tensor)->Result<u64,i32> {
     let saved:*Tensor=tensor_clone(jacobian)?;
     let copy:*Tensor=match tensor_clone(value) {
         Result::Ok(x)=>x,
@@ -201,10 +219,13 @@ fn ad_propagate(tape:*Tape, n:u64, backward:bool)->Result<(),i32> {
             i+=1;
         }
     } else if node.operation==7 {
+        let rows:bool=node.jacobian.rank==3;
+        let width:u64=if rows {left.value.shape[1]}else{left.value.len};
         while i<node.value.len {
+            let start:u64=if rows {(i/node.value.shape[1])*width}else{0};
             let mut j:u64=0;
-            while j<left.value.len {
-                ad_edge(backward,out,i,a,j,node.jacobian.storage.data[i*left.value.len+j]);j+=1;
+            while j<width {
+                ad_edge(backward,out,i,a,start+j,node.jacobian.storage.data[i*width+j]);j+=1;
             }
             i+=1;
         }
