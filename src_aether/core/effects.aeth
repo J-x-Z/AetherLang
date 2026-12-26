@@ -93,7 +93,7 @@ pub fn boot_check_effects(ctx:*BootContext)->bool{
  f=ctx.program.body;
  while f!=0 as *BootNode{
   if f.kind==BN_FN && (f.flags&2)==0 && f.effect_explicit && (f.effect_bits&(~f.effect_limit))!=0{
-   boot_error(ctx,f.token,"function exceeds its declared effect upper bound");return false;
+   boot_diagnostic(ctx,f.token,"E2200","function exceeds its declared effect upper bound");return false;
   }
   f=f.next;
  }

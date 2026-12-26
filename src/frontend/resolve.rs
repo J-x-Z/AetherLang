@@ -391,7 +391,7 @@ impl Resolver {
                     _ => false,
                 };
                 let resolved = if (root && name == "main") || preserve_abi { name.to_owned() } else { format!("{}{id}_{name}", self.namespace) };
-                if matches!(item, Item::Struct(_) | Item::Enum(_) | Item::Union(_) | Item::Trait(_) | Item::Interface(_)) {
+                if matches!(item, Item::Struct(_) | Item::Enum(_) | Item::Union(_) | Item::Trait(_) | Item::Interface(_) | Item::Function(_)) {
                     self.type_declarations.definitions.insert(resolved.clone(), (id, name.into()));
                 }
                 let foreign_declaration = match item {

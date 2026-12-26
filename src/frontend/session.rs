@@ -387,6 +387,21 @@ mod tests {
     }
 
     #[test]
+    fn effect_diagnostics_use_the_declared_function_or_receiver() {
+        for (source, symbol, token) in [
+            ("interface I{fn get(self:&Self)->i32 pure{self.x}}struct S{x:i32}impl I for S{}", "S::get", "get"),
+            ("static mut X:i32=0;fn load<T>(x:T)->i32 pure{X}fn main(){let n:i32=1;load(n);}", "load<i32>", "load"),
+            ("static mut X:i32=0;fn __aeth_m3_read()->i32 pure{X}", "__aeth_m3_read", "__aeth_m3_read"),
+        ] {
+            let error = rejected(source);
+            assert_eq!(error.code, "E2200", "{error:?}");
+            assert!(error.message.contains(&format!("function '{symbol}' requires Read")), "{error:?}");
+            let loc = error.location.unwrap();
+            assert_eq!(&source[loc.start..loc.end], token);
+        }
+    }
+
+    #[test]
     fn type_diagnostics_use_the_declaration_and_instance_not_symbol_syntax() {
         let error = rejected("mod first { pub struct Cell { n:i32 } } mod second { pub struct Cell { n:i32 } }
             use first; use second;

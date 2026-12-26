@@ -254,6 +254,10 @@ def type_origins(compiler, directory):
     single = "fn f(n:i32){let t:(i32,)=n;}\nfn main(){}\n"
     boxed = "struct Boxed<T>{x:T}\nfn f(p:Boxed<(i32,)>){let n:Boxed<i32>=p;}\nfn main(){}\n"
     callback = "fn main()->i32{let n:i32=41;let f:fn(i32)->i32=|x:i32|x+n;f(1)-42}\n"
+    attribute = "/* 😀 */ #[no_mangle] pub struct Packet{x:u8}\nfn main(){}\n"
+    duplicate = "@repr(C) /* 布局 */ #[repr(packed)] pub struct Packet{x:u8}\nfn main(){}\n"
+    returning = 'fn main()->i32{let s:*u8="😀é中"; return true;}\n'
+    unfinished = 'struct Point{x:i32}\nfn main()->i32{let p:Point=Point{x:3};/* 😀 */return p.;}\n'
     for file, src, repaired, token, code, details in (
         ("caller.aeth", bound, fixed, "needs(&n)", "E2104",
          ("Tagged", f"required at specs.aeth:2:{decl.index('Tagged')+1}")),
@@ -267,6 +271,14 @@ def type_origins(compiler, directory):
          ("expected Boxed<i32>, got Boxed<(i32,)>",)),
         ("callback.aeth", callback, callback.replace("fn(i32)->i32", "_"), "fn(i32)", "E2403",
          ("function pointer", "let f: _", "local closure")),
+        ("attribute.aeth", attribute, attribute.replace("no_mangle", "repr(C)"), "no_mangle", "E1000",
+         ("no_mangle requires a function or static definition",)),
+        ("duplicate.aeth", duplicate, duplicate.replace("@repr(C)", ""), "repr(packed)", "E1000",
+         ("duplicate record representation",)),
+        ("returning.aeth", returning, returning.replace("true", "0"), "true", "E2100",
+         ("expected i32, got bool",)),
+        ("unfinished.aeth", unfinished, unfinished.replace("p.;", "p.x;"), ";}", "E1000",
+         ("identifier",)),
     ):
         req = Requests(directory / file, src)
         p = subprocess.run([compiler,"check","--error-format","json",req.path],
@@ -283,7 +295,7 @@ def type_origins(compiler, directory):
         assert d["code"] == code and d["message"] == cli["message"], d
         assert d["range"] == dict(start=pos(src, token),
                                   end=dict(line=loc["end_line"]-1,character=loc["end_utf16_column"])), d
-    return 6
+    return 10
 
 
 def diagnostic(compiler, directory):

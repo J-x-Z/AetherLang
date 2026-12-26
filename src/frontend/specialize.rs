@@ -681,6 +681,7 @@ impl Specializer {
         self.check_bounds(template, bindings, span)?;
         let name = self.instance_name(&template.name.name, &args, span)?;
         self.instances.insert(key, name.clone());
+        self.origins.insert(name.clone(), (template.name.name.clone(), args));
         let mut function = template.clone();
         function.name.name = name.clone();
         function.type_params.clear();

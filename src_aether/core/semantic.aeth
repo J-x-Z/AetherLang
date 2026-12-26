@@ -202,12 +202,12 @@ fn boot_place_writable(ctx:*BootContext,node:*BootNode)->bool {
    boot_diagnostic(ctx,node.token,"E2405","unsafe block required to mutate an owned resource payload");return false;
   }
   if node.left.ty.kind==BY_PTR||node.left.ty.kind==BY_MUTREF { return true; }
-  if node.left.ty.kind==BY_REF {boot_error(ctx,node.token,"cannot mutate through shared reference");return false;}
+  if node.left.ty.kind==BY_REF {boot_diagnostic(ctx,node.token,"E1000","cannot mutate through shared reference");return false;}
   return boot_place_writable(ctx,node.left);
  }
  if node.kind==BN_INDEX{if node.left.ty.kind==BY_ARRAY{return boot_place_writable(ctx,node.left);}return true;}
  if node.kind==BN_UNARY && node.op==42 {
-  if node.left.ty.kind==BY_REF{boot_error(ctx,node.token,"cannot mutate through shared reference");return false;}return true;
+  if node.left.ty.kind==BY_REF{boot_diagnostic(ctx,node.token,"E1000","cannot mutate through shared reference");return false;}return true;
  }
  boot_error(ctx,node.token,"expected an assignable place");return false;
 }
@@ -689,7 +689,7 @@ fn boot_check_statement(ctx:*BootContext,node:*BootNode)->bool {
   } else {
    let actual:*BootType=boot_check_expr(ctx,node.left,expected);
    if !ctx.failed&&expected.kind==BY_VOID&&actual.kind!=BY_VOID{boot_error(ctx,node.token,"void function cannot return a non-unit value");return true;}
-   if !ctx.failed { boot_expect(ctx,node,actual,expected); }
+   if !ctx.failed { boot_expect(ctx,node.left,actual,expected); }
   }
   return true;
  }
@@ -818,7 +818,7 @@ fn boot_check_entry(ctx:*BootContext,item:*BootNode)->bool {
  if (item.flags&2)!=0||item.generics!=(0 as *BootNode) {boot_error(ctx,item.token,"main requires a non-foreign i32 or void signature");return false;}
  if item.owner!=ctx.root_module {return true;}
  if (item.flags&2)!=0 || (item.flags&4)!=0 || (item.ty.kind!=BY_I32 && item.ty.kind!=BY_VOID) {
-  boot_error(ctx,item.token,"main requires a non-foreign i32 or void signature");return false;
+  boot_diagnostic(ctx,item.token,"E1000","main requires a non-foreign i32 or void signature");return false;
  }
  let first:*BootNode=item.params;
  if first==(0 as *BootNode) { return true; }

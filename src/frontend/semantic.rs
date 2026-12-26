@@ -886,7 +886,7 @@ impl SemanticAnalyzer {
         
         if self.check_entrypoint && func.name.name == "main" {
             if func.ret_type.is_some() && return_type != ResolvedType::I32 {
-                return Err(Error::Expected("main returning i32 (omit the return annotation for automatic status 0)".into(), func.span));
+                return Err(Error::Expected("main returning i32 (omit the return annotation for automatic status 0)".into(), func.name.span));
             }
             let params = func.params.iter().map(|param| self.resolve_type(&param.ty)).collect::<Result<Vec<_>>>()?;
             let argv = ResolvedType::Pointer(Box::new(ResolvedType::Pointer(Box::new(ResolvedType::U8))));

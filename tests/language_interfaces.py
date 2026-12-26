@@ -100,7 +100,7 @@ def main():
         path = suite.work / f"{name}.aeth"
         path.write_text(source + "fn main(){}\n")
         negatives.append((path, code, code, ""))
-    # Existing body errors carry specific seed codes and bootstrap CORE.
+    # A default body must retain the original error category after expansion.
     for name, body, code in (
         ("default_effect", "fn get(self:&Self)->i32 pure{self.x}", "E2200"),
         ("default_return", "fn get(self:&Self)->i32{true}", "E2100"),
@@ -108,7 +108,7 @@ def main():
     ):
         path = suite.work / f"{name}.aeth"
         path.write_text("interface I{"+body+"}struct S{x:i32}impl I for S{}fn main(){}\n")
-        negatives.append((path, code, "CORE", ""))
+        negatives.append((path, code, code, ""))
     suite.execute(positives, negatives)
 
 

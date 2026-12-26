@@ -198,7 +198,7 @@ impl SemanticAnalyzer {
                     return Err(Error::EffectViolation {
                         message: format!(
                             "function '{}' requires {:?}, outside its declared {}",
-                            name,
+                            self.origins.as_ref().map_or_else(|| name.clone(), |names| names.callable(&name)),
                             effect,
                             if declared.is_pure {
                                 "pure upper bound"
@@ -206,7 +206,7 @@ impl SemanticAnalyzer {
                                 "effect upper bound"
                             }
                         ),
-                        span: function.span,
+                        span: function.name.span,
                     });
                 }
             }

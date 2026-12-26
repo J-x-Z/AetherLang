@@ -11,6 +11,16 @@ fn tuple(items: String, len: usize) -> String {
 }
 
 impl Origins {
+    // Only the method separator is part of the effect graph's key format.
+    // Resolve names through provenance even when the user chose __aeth_*.
+    pub(in crate::frontend) fn callable(&self, key: &str) -> String {
+        let names = DisplayTypes(&self.declarations, &self.instances);
+        match key.rsplit_once("::") {
+            Some((owner, method)) => format!("{}::{method}", names.nominal(owner)),
+            None => names.nominal(key),
+        }
+    }
+
     pub(in crate::frontend) fn resolved_type(&self, ty: &ResolvedType) -> String {
         DisplayTypes(&self.declarations, &self.instances).resolved_type(ty)
     }
