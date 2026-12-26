@@ -1,0 +1,122 @@
+// Optional parameterized feature map built on existing QUnitary, exact
+// Pauli observables, occurrence-level shifts and the two-state adjoint.
+// Slots [0,q) are encoded angles. Remaining slots hold RY parameters.
+// A live QLayer and its pool are uniquely owned. Close once after all calls.
+use quantum::*;
+use quantum_transform::*;
+use quantum_pauli::PauliTerm;
+use result::Result;
+
+pub const QL_FORWARD:i32=0;
+pub const QL_ADJOINT:i32=1;
+pub const QL_SHIFT:i32=2;
+pub struct QLayer {
+    unitary:*QUnitary, pool:*QuantumPool, rotations:u32,
+    circuits:u64, reverses:u64, applications:u64
+}
+
+fn ql_template(c:*Circuit,depth:u32,entangle:bool,tied:bool)->Result<*QUnitary,i32> {
+    let q:u32=c.qubits;
+    let mut d:u32=0;
+    while d<=depth {
+        let mut w:u32=0;
+        if d>0 && entangle {
+            while w+1<q {
+                let src:u32=if d%2==1 {w} else {q-1-w};
+                let dst:u32=if d%2==1 {w+1} else {q-2-w};
+                let rc:i32=quantum_gate(c,Q_CX,dst,src,0.0);
+                if rc!=0 {return Result::Err(rc);}
+                w+=1;
+            }
+        }
+        w=0;
+        while w<q {
+            let rc:i32=quantum_gate(c,Q_RY,w,0,0.0);
+            if rc!=0 {return Result::Err(rc);}
+            w+=1;
+        }
+        d+=1;
+    }
+    let u:*QUnitary=qu_literal(c)?;
+    u.slots=if tied {2*q} else {(depth+1)*q};
+    let mut i:u32=0;
+    let mut r:u32=0;
+    while i<u.count {
+        if u.ops[i].gate.kind==Q_RY {
+            let slot:u32=if tied && r>=q {q+r%q} else {r};
+            u.ops[i].slot=slot as i64;
+            r+=1;
+        }
+        i+=1;
+    }
+    Result::Ok(u)
+}
+
+pub fn ql_new(q:u32,depth:u32,entangle:bool,tied:bool,budget:u64)->Result<QLayer,i32> {
+    // Local Jacobian size policy, not the simulator's qubit limit.
+    if q==0 || q>12 || depth==0 || depth>4 {return Result::Err(Q_LIMIT);}
+    let bytes:u64=quantum_state_bytes(q)?;
+    if bytes>budget {return Result::Err(Q_LIMIT);}
+    let c:*Circuit=quantum_new(q)?;
+    let program:Result<*QUnitary,i32>=ql_template(c,depth,entangle,tied);
+    quantum_free(c);
+    let u:*QUnitary=program?;
+    let pool:*QuantumPool=match quantum_pool_new(budget,q,3) {
+        Result::Ok(p)=>p,
+        Result::Err(e)=>{qu_free(u);return Result::Err(e);}
+    };
+    Result::Ok(QLayer{unitary:u,pool:pool,rotations:q*(depth+1),circuits:0,reverses:0,applications:0})
+}
+
+pub fn ql_close(layer:*QLayer) {
+    if layer==0 as *QLayer {return;}
+    quantum_pool_close(layer.pool);
+    qu_free(layer.unitary);
+    layer.pool=0 as *QuantumPool;
+    layer.unitary=0 as *QUnitary;
+}
+
+// On failure the caller's buffers stay untouched. These must be disjoint
+// and valid for the stated lengths. No measurement, noise or feedback here.
+pub fn ql_eval(layer:*QLayer,x:*f64,n:u32,y:*f64,m:u32,jac:*f64,len:u32,method:i32)->Result<(),i32> {
+    if layer==0 as *QLayer || layer.unitary==0 as *QUnitary || layer.pool==0 as *QuantumPool ||
+       x==0 as *f64 || y==0 as *f64 || y==x ||
+       n!=layer.unitary.slots || m!=layer.unitary.n || m>12 || n>60 {
+        return Result::Err(Q_INVALID);
+    }
+    if method==QL_FORWARD {
+        if jac!=0 as *f64 || len!=0 {return Result::Err(Q_INVALID);}
+    } else if (method!=QL_ADJOINT && method!=QL_SHIFT) || jac==0 as *f64 ||
+              jac==x || jac==y || len!=n*m {
+        return Result::Err(Q_INVALID);
+    }
+    let mut z:[f64;12]=[0.0;12];
+    let mut j:[f64;720]=[0.0;720];
+    let mut i:u32=0;
+    let u:*QUnitary=layer.unitary;
+    if method==QL_FORWARD {
+        let mut terms:[PauliTerm;12]=[PauliTerm{x:0,z:0,weight:1.0};12];
+        while i<m {terms[i].z=(1 as u64)<<(i as u64);i+=1;}
+        qu_observe(layer.pool,u,x,n,&terms[0] as *PauliTerm,m,&mut z[0] as *f64,m)?;
+        layer.circuits+=1;
+    } else {
+        while i<m {
+            let g:*QGradient=if method==QL_SHIFT {
+                qu_gradient_shift(layer.pool,u,x,n,i,0)?
+            } else {qu_gradient_adjoint(layer.pool,u,x,n,i,0)?};
+            z[i]=g.value;
+            let mut k:u32=0;
+            while k<n {j[i*n+k]=g.values[k];k+=1;}
+            qu_gradient_free(g);
+            if method==QL_SHIFT {layer.circuits+=1+2*(layer.rotations as u64);}
+            else {layer.circuits+=1;layer.reverses+=1;}
+            i+=1;
+        }
+    }
+    i=0;
+    while i<m {y[i]=z[i];i+=1;}
+    i=0;
+    while i<len {jac[i]=j[i];i+=1;}
+    layer.applications+=1;
+    Result::Ok(())
+}

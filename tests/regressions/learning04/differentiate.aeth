@@ -1,0 +1,140 @@
+use result::Result;
+use autodiff::*;
+use autodiff_quantum::*;
+use quantum_layer::*;
+use tensor::*;
+extern "C" {fn printf(fmt:*u8,...)->i32;fn cos(x:f64)->f64;fn sin(x:f64)->f64;}
+
+fn close(a:f64,b:f64)->bool {a-b<=2e-10 && b-a<=2e-10}
+fn close_gradient(t:*Tape,n:u64,i:u64,v:f64)->bool {
+    match ad_gradient(t,n) {Result::Ok(x)=>close(x.storage.data[i],v),Result::Err(_)=>false}
+}
+fn variable(t:*Tape,rank:u64,layout:*u64,x:*f64)->Result<u64,i32> {
+    let v:*Tensor=tensor_from_data(rank,layout,x)?;
+    let r:Result<u64,i32>=ad_variable(t,v);
+    tensor_free(v);
+    r
+}
+fn mechanics(t:*Tape)->Result<(),i32> {
+    let a:[f64;8]=[1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0];
+    let b:[f64;2]=[1.0,-1.0];
+    let ash:[u64;3]=[2,2,2];
+    let bsh:[u64;2]=[2,1];
+    let x:u64=variable(t,3,&ash[0] as *u64,&a[0] as *f64)?;
+    let w:u64=variable(t,2,&bsh[0] as *u64,&b[0] as *f64)?;
+    let mark:u64=ad_mark(t);
+    let norm:u64=ad_sum(t,ad_abs2_pairs(t,x)?)?;
+    ad_backward(t,norm)?;
+    if !close_gradient(t,x,5,12.0) || !close(tensor_get(ad_value(t,norm)?,0)?,204.0) {return Result::Err(86);}
+    ad_release(t,mark)?;
+    let y:u64=ad_bmm(t,x,w)?;
+    let v:u64=ad_add(t,ad_mul(t,y,y)?,ad_stop_gradient(t,y)?)?;
+    let loss:u64=ad_sum(t,v)?;
+    ad_backward(t,loss)?;
+    if !close_gradient(t,w,0,-32.0) || !close_gradient(t,w,1,-40.0) || !close_gradient(t,x,5,2.0) {return Result::Err(71);}
+    ad_vjp(t,loss,0 as *Tensor,true)?;
+    if !close_gradient(t,w,0,-64.0) || !close_gradient(t,w,1,-80.0) {return Result::Err(72);}
+    ad_jvp(t,w,ad_value(t,w)?)?;
+    if !close_gradient(t,loss,0,8.0) || !close_gradient(t,y,1,-1.0) {return Result::Err(73);}
+    ad_vjp(t,loss,0 as *Tensor,true)?;
+    if !close_gradient(t,w,0,-32.0) {return Result::Err(74);}
+    match ad_linearized(t,w,ad_value(t,y)?,ad_value(t,w)?) {
+        Result::Ok(_)=>{return Result::Err(75);},Result::Err(_)=>{}
+    }
+    match ad_vjp(t,y,ad_value(t,w)?,false) {
+        Result::Ok(_)=>{return Result::Err(76);},Result::Err(_)=>{}
+    }
+    ad_release(t,mark)?;
+    match ad_value(t,y) {Result::Ok(_)=>{return Result::Err(77);},Result::Err(_)=>{}}
+    let again:u64=ad_bmm(t,x,w)?;
+    ad_backward(t,ad_sum(t,again)?)?;
+    if !close_gradient(t,w,0,16.0) || !close_gradient(t,w,1,20.0) {return Result::Err(78);}
+    Result::Ok(())
+}
+
+fn probe(t:*Tape,layer:*QLayer,q:u32,tied:bool,entangle:bool)->Result<(),i32> {
+    let n:u32=layer.unitary.slots;
+    let mut x:[f64;60]=[0.0;60];
+    let mut i:u32=0;
+    while i<n {x[i]=((i*43+7)%31) as f64/11.0-1.23;i+=1;}
+    let mut y:[f64;12]=[0.0;12];
+    let mut j:[f64;720]=[0.0;720];
+    let mut f:[f64;12]=[0.0;12];
+    ql_eval(layer,&x[0] as *f64,n,&mut f[0] as *f64,q,0 as *f64,0,QL_FORWARD)?;
+    ql_eval(layer,&x[0] as *f64,n,&mut y[0] as *f64,q,&mut j[0] as *f64,n*q,QL_SHIFT)?;
+    let dims:[u64;2]=[q as u64,(n-q) as u64];
+    let a:u64=variable(t,1,&dims[0] as *u64,&x[0] as *f64)?;
+    let b:u64=variable(t,1,&dims[1] as *u64,&x[q] as *f64)?;
+    let z:u64=ad_concat_flat(t,a,b)?;
+    let out:u64=ad_quantum(t,z,layer,QL_ADJOINT)?;
+    if q==1 && tied {
+        let phase:f64=x[0]+x[1]+x[1];
+        if !close(y[0],cos(phase)) || !close(j[0],-sin(phase)) || !close(j[1],-2.0*sin(phase)) {return Result::Err(79);}
+    }
+    let seed:*Tensor=tensor_zeros(1,&dims[0] as *u64)?;
+    i=0;
+    while i<q {
+        if !close(y[i],f[i]) || !close(y[i],tensor_get(ad_value(t,out)?,i as u64)?) {return Result::Err(80);}
+        seed.storage.data[i]=1.0;
+        ad_vjp(t,out,seed,false)?;
+        seed.storage.data[i]=0.0;
+        printf("d %u %u %u %u %.17g",q,tied as u32,entangle as u32,i,y[i]);
+        let mut k:u32=0;
+        while k<n {
+            let g:f64=if k<q {tensor_get(ad_gradient(t,a)?,k as u64)?}
+                      else {tensor_get(ad_gradient(t,b)?,(k-q) as u64)?};
+            if !close(g,j[i*n+k]) {return Result::Err(81);}
+            printf(" %.17g %.17g",g,j[i*n+k]);
+            k+=1;
+        }
+        puts("");
+        i+=1;
+    }
+    tensor_free(seed);
+    ad_jvp(t,z,ad_value(t,z)?)?;
+    i=0;
+    while i<q {
+        let mut s:f64=0.0;
+        let mut k:u32=0;
+        while k<n {s+=j[i*n+k]*x[k];k+=1;}
+        if !close_gradient(t,out,i as u64,s) {return Result::Err(82);}
+        i+=1;
+    }
+    if layer.pool.used_bytes!=0 || layer.pool.live_states!=0 {return Result::Err(83);}
+    printf("p %u %llu %llu %llu\n",q,layer.pool.peak_bytes,layer.circuits,layer.reverses);
+    Result::Ok(())
+}
+fn check(t:*Tape)->Result<(),i32> {
+    mechanics(t)?;
+    ad_release(t,0)?;
+    let counts:[u32;10]=[1,2,2,4,4,4,6,8,10,12];
+    let mut i:u32=0;
+    while i<10 {
+        let q:u32=counts[i];
+        let tied:bool=i%2==0;
+        let entangle:bool=i!=5;
+        let mut layer:QLayer=ql_new(q,2,entangle,tied,262144)?;
+        let result:Result<(),i32>=probe(t,&mut layer as *QLayer,q,tied,entangle);
+        ql_close(&mut layer as *QLayer);
+        result?;
+        ad_release(t,0)?;
+        i+=1;
+    }
+    let mut small:QLayer=ql_new(2,1,true,false,64)?;
+    let x:[f64;4]=[0.2;4];
+    let mut y:[f64;2]=[7.0;2];
+    let mut j:[f64;8]=[7.0;8];
+    match ql_eval(&mut small as *QLayer,&x[0] as *f64,4,&mut y[0] as *f64,2,&mut j[0] as *f64,8,QL_ADJOINT) {
+        Result::Ok(_)=>{return Result::Err(84);},Result::Err(_)=>{}
+    }
+    if small.pool.used_bytes!=0 || small.pool.live_states!=0 || y[0]!=7.0 || j[1]!=7.0 || small.applications!=0 {return Result::Err(85);}
+    ql_eval(&mut small as *QLayer,&x[0] as *f64,4,&mut y[0] as *f64,2,0 as *f64,0,QL_FORWARD)?;
+    ql_close(&mut small as *QLayer);
+    Result::Ok(())
+}
+fn main()->i32 {
+    let t:*Tape=match ad_new() {Result::Ok(p)=>p,Result::Err(e)=>{return e;}};
+    let outcome:Result<(),i32>=check(t);
+    ad_free(t);
+    match outcome {Result::Ok(_)=>0,Result::Err(e)=>e}
+}

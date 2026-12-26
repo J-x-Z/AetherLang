@@ -1,0 +1,27 @@
+// CPU exact quantum layer as an ordinary, detachable Tape node.
+use tensor::*;
+use quantum_transform::QUnitary;
+use autodiff::*;
+use quantum_layer::*;
+use result::Result;
+
+pub fn ad_quantum(tape:*Tape,source:u64,layer:*QLayer,method:i32)->Result<u64,i32> {
+    if layer==0 as *QLayer || (method!=QL_ADJOINT && method!=QL_SHIFT) {return Result::Err(20);}
+    let x:*Tensor=ad_value(tape,source)?;
+    if layer.unitary==0 as *QUnitary || x.rank!=1 ||
+       x.len!=(layer.unitary.slots as u64) {return Result::Err(TENSOR_SHAPE);}
+    let m:u32=layer.unitary.n;
+    let n:u32=layer.unitary.slots;
+    let mut z:[f64;12]=[0.0;12];
+    let mut j:[f64;720]=[0.0;720];
+    ql_eval(layer,x.storage.data,n,&mut z[0] as *f64,m,&mut j[0] as *f64,n*m,method)?;
+    let shape:[u64;2]=[m as u64,n as u64];
+    let y:*Tensor=tensor_from_data(1,&shape[0] as *u64,&z[0] as *f64)?;
+    let jac:*Tensor=match tensor_from_data(2,&shape[0] as *u64,&j[0] as *f64) {
+        Result::Ok(v)=>v,Result::Err(e)=>{tensor_free(y);return Result::Err(e);}
+    };
+    let recorded:Result<u64,i32>=ad_linearized(tape,source,y,jac);
+    tensor_free(jac);
+    tensor_free(y);
+    recorded
+}
