@@ -31,6 +31,21 @@ view=../../../tests/regressions/verify04/views.aeth
 
 这一片段支持对一维定长整数数组取共享引用，依赖前端的借用规则。可变引用、动态分配、裸指针和一般切片别名仍不在此证明范围内。解释器为每个外部输入单独分配数组，`--execute` 最多接受 4,096 个元素。证书版本为 `zone-3`，旧证明需要用新工具重新生成。
 
+## 从契约定位错误
+
+在仓库根目录或包含测试的开发包根目录运行。这个小测试从现有的 `views.aeth` 和 `examples/verified/queue/src/lib.aeth` 提取函数，在独立目录生成对照。`contract-language.json` 记录原始报告目录、位置、见证、执行值和原生程序返回值。
+
+```sh
+python3 -B tests/engineering04/contract_language.py \
+  --compiler "$BIN/aethc-native" --jxz "$BIN/jxz" --work-dir "$OUT/contracts"
+```
+
+- **切片**。`requires start<=end` 确保长度减法不回绕。`requires end<=8` 限制物理上界，`requires i<end-start` 限制相对索引。三条分别写明便于查找遗漏。窗口 `[4,8)` 的第 3 号元素为 89。把 `<` 放宽为 `<=` 后，输入 `start=0, end=8, i=8` 触发越界。报告位置在 `data[start+i]` 的左方括号，根因在上一行的调用前提。
+- **环形队列计数**。`fill(29)` 返回 29。`requires n<=32` 约束调用者，`invariant i<=n` 说明每次回到循环头必须继续满足的条件，`ensures result==n` 描述退出值。把步长改为 2 时，`n=1` 在回到循环头时破坏不变量。这里验证的是计数关系，完整的队列收发另见 `relay`。
+- **入口值**。原函数不改写 `n`，直接写 `result==n` 即可。对照版把 `n` 改为可变参数，并在返回前清零。此时 `result==old(n)` 才表达入口值。换回 `result==n` 时，`n=1` 触发后置条件错误。`old(n+1)` 在前端被拒绝，未生成可供证明的程序。
+
+两个案例都另用一个没有契约的纯函数传递原值。具体执行仍返回 89 和 29，但检查器无法证明调用，严格模式报告 `unknown` 并退出 2。空窗口或 `fill(33)` 在入口被排除，和函数体内的反例分开报告。这里每个反例均按验证器给出的实参交给 `--execute` 重放。C、LLVM 的 O0 和 O2 则运行三个通过检查的版本，直接核验返回值。没有添加假设或关闭运行时契约。
+
 ## 有限输入域
 
 `--exhaustive` 选择独立的执行语义，要求唯一指定带契约或不变量的函数。不与 `--all`、`--strict` 和 `--execute` 混用。支持布尔值、定宽整数及其一维非空定长数组，整个输入域至多 16 位。按参数顺序从最小值开始，最后一个元素变化最快。逐个输入重置燃料，整个命令仍受 `--timeout` 约束。以下命令在上述 `examples/verified/app` 目录运行。
