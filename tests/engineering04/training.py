@@ -122,11 +122,11 @@ def run(args):
     records=evidence["results"]
     for task in range(1,5):
         family=CONFIG["classifiers"] if task<3 else dict([list(CONFIG["other"].items())[task-3]])
+        if args.quick:
+            family={name:k for name,k in family.items() if name!="mlp-time"}
         for seed in seeds:
             budget=0
             for variant,k in family.items():
-                if args.quick and variant=="mlp-time":
-                    continue
                 key=f"{task}-{variant}-{seed}"
                 path=out/(key+".anm")
                 cap=65536 if variant=="mlp-time" else epochs
@@ -163,13 +163,25 @@ def run(args):
                 for condition,(shots,ppm) in CONFIG["conditions"].items():
                     if shots and k not in (3,4,5):
                         continue
-                    data,meta=sample([exe,"score",file,str(shots),str(ppm),str(seed+7103),"1"])
-                    measured=json.loads(data)
+                    warm=CONFIG["warmup"]
+                    count=warm+CONFIG["repeats"]
+                    data,meta=sample([exe,"score",file,str(shots),str(ppm),str(seed+7103),"1",str(count)])
+                    trials=[json.loads(line) for line in data.splitlines()]
+                    assert len(trials)==count and all(v["load_ns"]==0 for v in trials[1:])
+                    measured=trials[0]
                     assert measured["shots"]==shots*128*result["width"]
-                    assert measured["n"]==128
-                    record["eval"][condition]=dict(**measured,process=meta,accuracy=measured["correct"]/128)
+                    assert measured["n"]==128 and measured["circuits"]==(128 if k in (3,4,5) else 0)
+                    for v in trials[1:]:
+                        for field in ("n","correct","loss","shots","circuits","kind","dataset"):
+                            assert v[field]==measured[field],(key,field,v,measured)
+                    timing=[v["inference_ns"] for v in trials]
+                    measured["inference_ns"]=statistics.median(timing[warm:])
+                    record["eval"][condition]=dict(**measured,process=meta,accuracy=measured["correct"]/128,
+                        raw_ns=timing,warmup=warm,total_shots=count*measured["shots"],
+                        total_circuits=count*measured["circuits"])
                 records.append(record)
         print("finished",CONFIG["data"]["tasks"][task-1],len(seeds),"seeds",flush=True)
+        assert len([v for v in records if v["task"]==task])==len(family)*len(seeds)
         for variant,k in family.items():
             select=[r for r in records if r["task"]==task and r["variant"]==variant]
             for mode in select[0]["eval"]:
@@ -185,6 +197,8 @@ def run(args):
                 hybrid={r["seed"]:r for r in records if r["task"]==task and r["variant"]=="hybrid"}
                 deltas=[hybrid[v["seed"]]["eval"]["exact"]["accuracy"]-v["eval"]["exact"]["accuracy"] for v in select]
                 evidence["paired"][f"{task}-vs-{variant}"]=statistic(deltas)
+    for repeats,trials,shots in [(1,0,0),(1,33,0),(10000,2,0),(1024,2,1024)]:
+        must_fail([exe,"score",out/"1-hybrid-11.public",str(shots),"0","99",str(repeats),str(trials)])
     (out/"training.json").write_text(json.dumps(evidence,indent=2,allow_nan=False)+"\n")
     for key,v in evidence["summary"].items():
         print(key,round(v["accuracy"]["mean"],4),round(v["fit_ms"]["mean"],3),"ms fit")

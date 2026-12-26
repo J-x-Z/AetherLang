@@ -102,6 +102,7 @@ fn held_out(m:*NNModel,shots:u32,ppm:u32,seed:u64,repeats:u32,clock:i32,loaded:u
        (shots==0 && ppm!=0) || (shots as u64)*(repeats as u64)>1048576 {return Result::Err(NN_STATE);}
     let mut data:Samples=samples();
     let d:NNData=generate(m.dataset,2,&mut data as *Samples)?;
+    let circuits:u64=m.layer.circuits;
     let mut sampling:NNSampling=NNSampling{shots:shots,flip:(ppm as f64)/1000000.0,rng:nn_random(seed),draws:0};
     let use_sampling:*NNSampling=if shots==0 {0 as *NNSampling} else {&mut sampling as *NNSampling};
     let mut i:u32=0;
@@ -115,14 +116,28 @@ fn held_out(m:*NNModel,shots:u32,ppm:u32,seed:u64,repeats:u32,clock:i32,loaded:u
     let end:u64=posix_monotonic_ns(clock)?;
     let total:u32=repeats*d.rows;
     printf("{\"dataset\":%u,\"kind\":%u,\"n\":%u,\"correct\":%u,\"loss\":%.17g,\"load_ns\":%llu,\"inference_ns\":%llu,\"circuits\":%llu,\"shots\":%llu}\n",
-           m.dataset,m.kind,total,correct,loss/(total as f64),loaded,end-start,m.layer.circuits,sampling.draws);
+           m.dataset,m.kind,total,correct,loss/(total as f64),loaded,end-start,m.layer.circuits-circuits,sampling.draws);
     Result::Ok(())
 }
-fn score(path:*u8,shots:u32,ppm:u32,seed:u64,repeats:u32)->Result<(),i32> {
+// Reuse one decoded model. Each trial replays the same held-out inputs
+// and sampling stream, so performance repetitions add no independent data.
+fn score_trials(m:*NNModel,shots:u32,ppm:u32,seed:u64,repeats:u32,trials:u32,
+                clock:i32,start:u64)->Result<(),i32> {
+    let mut load:u64=posix_monotonic_ns(clock)?-start;
+    let mut i:u32=0;
+    while i<trials {
+        held_out(m,shots,ppm,seed,repeats,clock,load)?;
+        load=0;i+=1;
+    }
+    Result::Ok(())
+}
+fn score(path:*u8,shots:u32,ppm:u32,seed:u64,repeats:u32,trials:u32)->Result<(),i32> {
+    if trials==0 || trials>32 || repeats==0 || repeats>10000/trials ||
+       (shots as u64)*(repeats as u64)*(trials as u64)>1048576 {return Result::Err(NN_STATE);}
     let clock:i32=posix_monotonic_clock()?;
     let start:u64=posix_monotonic_ns(clock)?;
     let m:*NNModel=nn_load(path,false)?;
-    let r:Result<(),i32>=held_out(m,shots,ppm,seed,repeats,clock,posix_monotonic_ns(clock)?-start);
+    let r:Result<(),i32>=score_trials(m,shots,ppm,seed,repeats,trials,clock,start);
     nn_close(m);r
 }
 fn print_input(task:u32,split:u32)->Result<(),i32> {
@@ -144,11 +159,14 @@ fn run(argc:i32,a:**u8)->Result<(),i32> {
     }
     if argc==6 && strcmp(a[1],"resume")==0 {return resume(small(a[2])?,a[3],small(a[4])?,a[5]);}
     if argc==5 && strcmp(a[1],"export")==0 {return export_file(a[2],small(a[3])?,a[4]);}
-    if argc==7 && strcmp(a[1],"score")==0 {return score(a[2],small(a[3])?,small(a[4])?,number(a[5])?,small(a[6])?);}
+    if (argc==7 || argc==8) && strcmp(a[1],"score")==0 {
+        let trials:u32=if argc==8 {small(a[7])?} else {1};
+        return score(a[2],small(a[3])?,small(a[4])?,number(a[5])?,small(a[6])?,trials);
+    }
     if argc==4 && strcmp(a[1],"data")==0 {return print_input(small(a[2])?,small(a[3])?);}
     puts("train fit TASK MODEL SEED EPOCHS CHECKPOINT [BUDGET_NS]");
     puts("train resume TASK CHECKPOINT EPOCHS OUT | export INPUT PRECISION OUT");
-    puts("train score INPUT SHOTS FLIP_PPM SEED REPEATS | data TASK SPLIT");
+    puts("train score INPUT SHOTS FLIP_PPM SEED REPEATS [TRIALS] | data TASK SPLIT");
     Result::Err(64)
 }
 fn main(argc:i32,a:**u8)->i32 {

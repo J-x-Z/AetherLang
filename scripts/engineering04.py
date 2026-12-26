@@ -126,6 +126,8 @@ class Session:
         self.suite("operators","--backends","llvm","--opt","2")
         self.suite("assembly")
         self.suite("task_compute04")
+        if self.args.profile=="cpu":
+            self.suite("training","--backend","c","--quick")
 
     def full(self):
         self.cpu()
