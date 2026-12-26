@@ -10,7 +10,7 @@
 | --- | --- | --- | --- |
 | Script 与 Core 源码 | `.ath` 支持缩进、函数、条件、计数循环、基础数值和字符串；`.aeth` 使用显式局部类型 | 同一程序用 C/LLVM 编译并运行。Script 诊断映回原行列 | `scripts/validate.py`、`tests/tooling.rs` |
 | 标量、聚合与泛型 | 目标位宽整数、f32/f64、具名结构、字段、数组、非空元组、类型与整数/bool 常量泛型、重复数组初值单次求值、枚举有效载荷和 `?` | 两后端 O0/O2；值、数值及 ABI 定向比较 O3 | `tests/backend_regressions.rs`、`tests/{aggregate_abi,generic_runtime}.py` |
-| 模块和方法 | 导入、别名、私有成员、静态 interface/impl，检查完整签名和效果界限。泛型函数体按实例检查 | 重名模块、多包依赖和递归 Vec 有实际程序 | `tests/interfaces_methods.py`、`jxz/tests/integration.py` |
+| 模块和方法 | 导入、别名、私有成员、静态 interface/impl，检查完整签名和效果界限。0.4 开发版加入[多接口约束、关联类型和默认方法](LANGUAGE04.md)。泛型函数体按实例检查 | 重名模块、多包依赖和递归 Vec 有实际程序 | `tests/{interfaces_methods,language_interfaces}.py`、`jxz/tests/integration.py` |
 | 生命周期与内存 | 跟踪初始化、引用来源和借用。opt-in `own Record` 对绑定的移动、使用和分支归并有检查 | 泛型析构在返回、循环及 `?` 早退时释放拥有的 fd、Vec、TensorHandle 和 LeaseHandle。裸指针仍由使用者保证有效性 | `tests/owned_values.rs`、`tests/{vec_alignment,memory_runtime,process_runtime}.py` |
 | 效果与契约 | 检查纯谓词、显式效果的上界、`requires`、`ensures`、`result`、入口标量 `old` 与 `while` 不变量（[局部验证](VERIFY.md)） | 入口及正常出口执行检查，包括通过 `?` 返回；失败触发 trap | `tests/contracts.py` |
 | C 互调与系统入口 | C 函数/变量、`#[no_mangle]` 导出、union、布局查询、typed volatile、原子操作、受限 interrupt/naked | Apple arm64、x86_64 SysV 和 Windows x64 支持双向 C 聚合调用。Win64 覆盖 1、2、4、8 字节的整数传递、间接参数及隐藏返回指针。wasm32 通过实际执行核实目标整数和 Vec。x86-64 裸机处理函数在 QEMU 中处理两种 CPU 帧 | `tests/{global_linkage,aggregate_abi,sysv_abi,bootstrap_windows_native,vec32,freestanding}.py` |

@@ -1,6 +1,6 @@
-# 0.4 开发版的模式匹配
+# 0.4 开发版的模式匹配、接口与泛型
 
-## 使用方法
+## 模式匹配
 
 Rust 种子与自举编译器支持在枚举载荷和非空元组中组合整数、布尔值、区间、绑定及通配符。下例把一个字节与一个布尔值一起分类。完整的[嵌套示例](../tests/regressions/language04/pattern_values.aeth)还覆盖泛型、关联的多列条件、`Option<Result<…>>`、共享引用和整数极值。
 
@@ -45,7 +45,40 @@ python3 tests/language_patterns.py --seed /path/to/aethc --compiler /path/to/aet
 
 [静态接口](../tests/regressions/language04/interfaces/static.aeth)可以声明没有接收器的构造函数、返回 `Self` 的方法，以及在参数和元组中使用 `Self` 的签名。`Self` 绑定到每个具体实现的类型。同一模块中的同名类型别名不会覆盖它。即使没有调用者，接口中的重复方法、重复形参和不合法的接收器也会报错。
 
-借用动态对象 `&dyn I` 或 `&mut dyn I` 要求接口方法以 `&Self` 或 `&mut Self` 开头，并且其他参数和返回值都不能依赖具体的 `Self`。例如 `fn clone(self:&Self)->Self` 可用于静态调用，将这个接口用作动态对象则报 `E2407`。示例和拒绝用例使用与模式匹配相同的双端执行矩阵。
+[默认方法](../tests/regressions/language04/interfaces/defaults.aeth)可以调用接口中的其他方法。某个实现提供同名方法时，编译器检查它的完整签名和效果上限。省略时，默认体按声明模块解析，使用对应实现的类型检查、借用和资源规则。两个接口为同一类型提供同名方法会产生实现冲突。默认体只有在具体实现继承时才进行完整的函数体检查。
+
+借用动态对象 `&dyn I` 或 `&mut dyn I` 可以调用满足对象安全要求的默认方法。接口不能声明未指定的关联类型，方法须以 `&Self` 或 `&mut Self` 开头，并且其他参数和返回值都不能依赖具体的 `Self`。例如 `fn clone(self:&Self)->Self` 可用于静态调用，将这个接口用作动态对象则报 `E2407`。
+
+## 泛型约束与关联类型
+
+```aether
+interface Source {
+    type Item;
+    fn read(self:&Self)->Self::Item;
+    fn pair(self:&Self)->(Self::Item,Self::Item) {
+        (self.read(),self.read())
+    }
+}
+struct Token { n:i32 }
+impl Source for Token {
+    type Item=i32;
+    fn read(self:&Self)->i32 { self.n }
+}
+fn first<T:Source>(x:&T)->T::Item { x.pair().0 }
+fn main()->i32 {
+    let t:Token=Token{n:42};
+    if first(&t)!=42 { return 1; }
+    return 0;
+}
+```
+
+- 普通和异步自由函数使用 `T:Read+Tagged` 组合多个约束。每个约束都要求该类型有显式 `impl`，包括空接口和函数体没有调用方法的情况。组合实例见[常量形状与异步任务](../tests/regressions/language04/interfaces/bounds.aeth)。
+- 接口和实现内部用 `Self::Item` 引用关联类型。可以在同一实现里引用稍后定义的关联类型，循环定义会被拒绝。函数中的 `T::Item` 要求恰好一个约束声明 `Item`。编译器先推导 `T`，再确定关联类型。相同的 `Item` 可以来自不同实现，所以只有关联类型的值无法反推出 `T`。
+- [两种载荷](../tests/regressions/language04/interfaces/associated.aeth)验证了返回元组、泛型容器与显式类型标注。[形状示例](../tests/regressions/language04/interfaces/projected.aeth)组合了 `Batch<Self::Cell,2>`、`[T::Cell;R*C]`、闭包和挂起后的返回值。示例另传入形状为 `[u8;R]`、`[u8;C]` 的参数，分别确定两个维度。编译器检查乘积，不对乘积做因式分解来猜维度。
+- [跨模块例子](../tests/regressions/language04/interfaces/modules/main.aeth)使用重导出和别名。另一个[包消费者](../tests/regressions/language04/interfaces/packages/consumer.aeth)通过 `--module NAME=FILE` 将五个名字绑定到三份独立源码。同一源码的别名共享名义类型，另一个文件里的同名接口和同布局记录不能替代它。[反例](../tests/regressions/language04/interfaces/packages/reject.aeth)即使提供同名方法也必须失败。这组测试直接验证编译器的包绑定，未调用 JXZ 求解器。
+- 公共语法覆盖非泛型接口与具体记录的实现。泛型接口、超接口、关联类型默认值、`where` 子句、结构体或方法上的约束不在该子集内。重复声明和实现冲突报 `E2003`，未实现的约束、缺失或歧义的关联类型报 `E2104`，签名或投影类型不匹配报 `E2100`。已有的方法体错误在自举端可能仍沿用 `CORE`。
+
+下列命令分别验证两套编译器的检查、C 和 LLVM 输出、原生执行、反例诊断和失败时的旧产物保留。
 
 ```sh
 python3 tests/language_interfaces.py --seed /path/to/aethc --compiler /path/to/aethc-native --work-dir /tmp/aether-interfaces --sanitize

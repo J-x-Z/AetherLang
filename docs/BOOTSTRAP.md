@@ -398,6 +398,22 @@ python3 tests/bootstrap_tuples.py --compiler "$WORK/core-stage4" \
   --reference-compiler "$AETHC" --work-dir "$WORK/core-tuples" --sanitize
 ```
 
+### Interface constraints and associated types
+
+The 0.4 development compilers check nominal bounds on free functions,
+including async functions. Each bound in `fn f<T:Read+Tagged>(x:&T)` requires
+an explicit implementation. A declaration such as `type Item;` is supplied
+by `type Item=i32;` in each implementation. Use `Self::Item` inside the
+interface or implementation. A bound parameter can use `T::Item` when
+exactly one bound declares that name. The receiver must be inferred
+independently of its associated type.
+
+Default bodies retain their lexical module. Concrete inherited methods
+receive the same signature, effect and ownership checks as overrides.
+Object-safe defaults support dynamic dispatch. Interfaces with associated
+types currently require static dispatch. See the [examples and differential
+tests](LANGUAGE04.md) for the supported syntax and inference limits.
+
 ### Borrowed dynamic interfaces
 
 The self-hosted compiler implements `&dyn Interface` and `&mut dyn Interface`
