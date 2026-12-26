@@ -655,7 +655,7 @@ fn boot_check_statement(ctx:*BootContext,node:*BootNode)->bool {
   }
   let actual:*BootType=boot_check_expr(ctx,node.left,node.ty);
   if ctx.failed { return false; }
-  if !boot_expect(ctx,node,actual,node.ty) { return false; }
+  if !boot_expect(ctx,node.left,actual,node.ty) { return false; }
   boot_bind(ctx,node);return false;
  }
  if kind==BN_ASSIGN {

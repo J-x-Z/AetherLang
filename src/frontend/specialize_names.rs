@@ -6,6 +6,10 @@ use crate::types::{PrimitiveType, ResolvedType};
 
 pub(super) struct DisplayTypes<'a>(pub &'a TypeDeclarations, pub &'a InstanceOrigins);
 
+fn tuple(items: String, len: usize) -> String {
+    if len == 1 { format!("({items},)") } else { format!("({items})") }
+}
+
 impl Origins {
     pub(in crate::frontend) fn resolved_type(&self, ty: &ResolvedType) -> String {
         DisplayTypes(&self.declarations, &self.instances).resolved_type(ty)
@@ -53,7 +57,7 @@ impl DisplayTypes<'_> {
             Type::Volatile(t, _) => format!("volatile {}", self.source_type(t)),
             Type::Array { elem, size, .. } => format!("[{}; {size}]", self.source_type(elem)),
             Type::Slice(t, _) => format!("[{}]", self.source_type(t)),
-            Type::Tuple(ts, _) => format!("({})", list(ts)),
+            Type::Tuple(ts, _) => tuple(list(ts), ts.len()),
             Type::Function { params, ret, .. } => format!("fn({}) -> {}", list(params), self.source_type(ret)),
             Type::Unit(_) => "()".into(),
             Type::Never(_) => "!".into(),
@@ -80,7 +84,7 @@ impl DisplayTypes<'_> {
             ResolvedType::Volatile(t) => format!("volatile {}", self.resolved_type(t)),
             ResolvedType::Array { elem, size } => format!("[{}; {size}]", self.resolved_type(elem)),
             ResolvedType::Slice(t) => format!("[{}]", self.resolved_type(t)),
-            ResolvedType::Tuple(ts) => format!("({})", list(ts)),
+            ResolvedType::Tuple(ts) => tuple(list(ts), ts.len()),
             ResolvedType::Function { params, ret } => format!("fn({}) -> {}", list(params), self.resolved_type(ret)),
             ResolvedType::Vector(t, lanes) => format!("{}x{lanes}", self.resolved_type(t)),
             _ => format!("{ty:?}"),

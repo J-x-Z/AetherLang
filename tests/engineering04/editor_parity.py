@@ -251,6 +251,8 @@ def type_origins(compiler, directory):
     inline = ("mod left { pub struct Cell { x:i32 } pub fn get()->Cell { Cell{x:1} } }\n"
               "mod right { pub struct Cell { x:i32 } pub fn set(c:Cell)->i32 { c.x } }\n"
               "use left::get;use right::set;\nfn main()->i32 {set(get())}\n")
+    single = "fn f(n:i32){let t:(i32,)=n;}\nfn main(){}\n"
+    boxed = "struct Boxed<T>{x:T}\nfn f(p:Boxed<(i32,)>){let n:Boxed<i32>=p;}\nfn main(){}\n"
     for file, src, repaired, token, code, details in (
         ("caller.aeth", bound, fixed, "needs(&n)", "E2104",
          ("Tagged", f"required at specs.aeth:2:{decl.index('Tagged')+1}")),
@@ -258,6 +260,10 @@ def type_origins(compiler, directory):
          ("Tagged", "required at relay.aeth:6:17")),
         ("inline.aeth", inline, inline.replace("set(get())", "get().x"), "get())", "E2100",
          ("expected right::Cell, got left::Cell",)),
+        ("tuple.aeth", single, single.replace("=n;", "=(n,);"), "n;}", "E2100",
+         ("expected (i32,), got i32",)),
+        ("boxed.aeth", boxed, boxed.replace("Boxed<i32>", "Boxed<(i32,)>"), "p;}", "E2100",
+         ("expected Boxed<i32>, got Boxed<(i32,)>",)),
     ):
         req = Requests(directory / file, src)
         p = subprocess.run([compiler,"check","--error-format","json",req.path],
@@ -274,7 +280,7 @@ def type_origins(compiler, directory):
         assert d["code"] == code and d["message"] == cli["message"], d
         assert d["range"] == dict(start=pos(src, token),
                                   end=dict(line=loc["end_line"]-1,character=loc["end_utf16_column"])), d
-    return 3
+    return 5
 
 
 def diagnostic(compiler, directory):
