@@ -46,6 +46,13 @@ BOUNDARIES = {
         "packed_inner":"struct D{n:i64}@repr(packed) struct H{tag:u8,d:D}fn f(h:&H)->&i64{&h.d.n}",
     },
     "E2405": {
+        "discard_array":TICKET+'fn f(){[make(1),make(2)];}',
+        "discard_repeat":TICKET+'fn f(){[make(1);2];}',
+        "discard_tuple":TICKET+'fn f(){let a:own Ticket=make(1);(a,);}',
+        "discard_record":TICKET+'struct Box{x:own Ticket}fn f(){Box{x:make(2)};}',
+        "discard_enum":TICKET+'enum Box{Get(own Ticket),Empty}fn f(){Box::Get(make(1));}',
+        "discard_err":TICKET+'enum Both{Ok(own Ticket),Err(own Ticket)}fn f(){Both::Err(make(1));}',
+        "pointer_group":TICKET+'struct Pair{x:own Ticket}fn f(){let p:*Pair=0 as *Pair;}',
         "pointer_owner":TICKET+'extern "C"{fn c(p:*own Ticket);}',
         "foreign_owner":TICKET+'extern "C"{fn c(p:&own Ticket);}',
         "variadic_owner":TICKET+'extern "C"{fn c(a:i32,...);}fn f(p:own Ticket){c(1,p);}',

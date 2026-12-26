@@ -7,14 +7,25 @@ use type_model::{boot_flow,boot_layout};
 // Checked references are separate from the explicitly manual raw-pointer ABI.
 // Shared aggregate values carry the union of their referenced storage roots.
 // Exclusive aggregate payloads still require projection-aware move tracking.
-fn br_contains_owner(ty:*BootType,depth:i32)->bool{
+pub fn br_contains_owner(ty:*BootType,depth:i32)->bool{
  if ty==0 as *BootType||depth>256{return false;}if ty.kind==BY_OWN{return true;}if boot_indirect(ty){return false;}
  if ty.kind==BY_ARRAY||ty.kind==BY_ALIAS{return br_contains_owner(ty.inner,depth+1);}
- if ty.kind==BY_STRUCT||ty.kind==BY_ENUM{let mut field:*BootNode=ty.fields;while field!=0 as *BootNode{if br_contains_owner(field.ty,depth+1){return true;}field=field.next;}}
+ if ty.kind==BY_STRUCT||ty.kind==BY_ENUM{
+  let mut field:*BootNode=ty.fields;
+  while field!=0 as *BootNode{
+   // Enum payload wrapper types may not be materialized yet when checking
+   // an earlier pointer declaration. Inspect the declared parameters.
+   if ty.kind==BY_ENUM{
+    let mut member:*BootNode=field.params;
+    while member!=0 as *BootNode{if br_contains_owner(member.ty,depth+1){return true;}member=member.next;}
+   }else if br_contains_owner(field.ty,depth+1){return true;}
+   field=field.next;
+  }
+ }
  return false;
 }
 pub fn br_abi(ctx:*BootContext,ty:*BootType,token:*BootToken)->bool{
- if boot_affine(ty)||(boot_reference(ty)&&boot_affine(ty.inner)){
+ if br_contains_owner(ty,0)||(boot_reference(ty)&&br_contains_owner(ty.inner,0)){
   boot_diagnostic(ctx,token,"E2405","owners cannot cross a C ABI");return false;
  }
  if br_contains(ty,0){
@@ -22,7 +33,7 @@ pub fn br_abi(ctx:*BootContext,ty:*BootType,token:*BootToken)->bool{
  }
  return true;
 }
-fn br_type(ctx:*BootContext,ty:*BootType,token:*BootToken,foreign:bool)->bool{
+pub fn br_type(ctx:*BootContext,ty:*BootType,token:*BootToken,foreign:bool)->bool{
  if ty==0 as *BootType{return true;}
  if ty.kind==BY_OWN{
   if foreign||ty.inner.kind!=BY_STRUCT||ty.inner.is_tuple||br_contains_owner(ty.inner,0)||br_contains(ty.inner,0){boot_error(ctx,token,"own requires a plain nominal struct payload and an internal ABI");return false;}return true;
@@ -33,12 +44,12 @@ fn br_type(ctx:*BootContext,ty:*BootType,token:*BootToken,foreign:bool)->bool{
   if shape.failure.params!=0 as *BootNode{
    let error:*BootType=shape.failure.params.ty;
    if br_contains(error,0)||br_contains_owner(error,0){
-    boot_error(ctx,token,"owned Result requires a copyable reference-free error");return false;
+    boot_diagnostic(ctx,token,"E2405","owned Result requires a copyable reference-free error");return false;
    }
   }
   return br_type(ctx,ok.params.ty,token,foreign);
  }
- if br_contains_owner(ty,0){boot_error(ctx,token,"owned values cannot enter copyable aggregate storage");return false;}
+ if br_contains_owner(ty,0){boot_diagnostic(ctx,token,"E2405","owned values cannot enter copyable aggregate storage");return false;}
 
  if br_reference(ty){
   if ty.dynamic_contract==0 as *BootType&&br_mut_payload(ty.inner,0){boot_error(ctx,token,"aggregate-stored exclusive references require projection-aware moves");return false;}

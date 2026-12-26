@@ -16,7 +16,7 @@ use vector::*;
 use assembly::*;
 use memory_volatile::*;
 use methods::*;
-use borrow::{boot_borrow_check,br_abi};
+use borrow::{boot_borrow_check,br_abi,br_contains_owner,br_type};
 use owned::{boot_own_lower,boot_owned_call_temps};
 use effects::boot_check_effects;
 use enum_model::*;
@@ -86,7 +86,7 @@ fn boot_type_shape(ctx:*BootContext,ty:*BootType,token:*BootToken,abstract:bool,
  if ty.kind==BY_PTR {
   let mut pointee:*BootType=ty.inner;
   while boot_indirect(pointee)||pointee.kind==BY_ARRAY{pointee=pointee.inner;}
-  if boot_affine(pointee){boot_diagnostic(ctx,token,"E2405","raw pointers cannot store owners");return false;}
+  if br_contains_owner(pointee,0){boot_diagnostic(ctx,token,"E2405","raw pointers cannot store owners");return false;}
  }
  if boot_indirect(ty)||ty.kind==BY_OWN{return boot_type_shape(ctx,ty.inner,token,abstract,depth+1);}
  if ty.kind==BY_ARRAY{
@@ -223,6 +223,11 @@ pub fn boot_check_expr(ctx:*BootContext,node:*BootNode,expected:*BootType)->*Boo
   boot_diagnostic(ctx,node.token,"E2402","interrupt body cannot call methods, construct closures or suspend");return 0 as *BootType;
  }
  let actual:*BootType=boot_check_expr_inner(ctx,node,expected);
+ // Storage rules also apply to discarded temporaries. There need not be a
+ // let binding to reject a copyable array, tuple, struct or enum of owners.
+ if !ctx.failed && actual!=0 as *BootType &&
+    (node.kind==BN_STRUCT_VALUE || node.kind==BN_ARRAY || node.kind==BN_REPEAT || node.kind==BN_ENUM_VALUE) &&
+    br_contains_owner(actual,0) && !br_type(ctx,actual,node.token,false){return 0 as *BootType;}
  if irq && !ctx.failed && actual!=0 as *BootType && !boot_integer(actual) && !boot_indirect(actual)
     && actual.kind!=BY_VOID && actual.kind!=BY_BOOL && actual.kind!=BY_NEVER {
   boot_diagnostic(ctx,node.token,"E2402","interrupt body requires integer or pointer values");return 0 as *BootType;
