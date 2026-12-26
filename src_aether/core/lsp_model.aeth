@@ -11,5 +11,5 @@ pub struct LspLocation{path:*u8,range:LspRange,next:*LspLocation}
 pub struct LspDiagnostic{message:*u8,range:LspRange,next:*LspDiagnostic}
 pub struct LspFileDiagnostics{path:*u8,active:bool,diagnostics:*LspDiagnostic,next:*LspFileDiagnostics}
 pub struct LspOccurrence{node:*BootNode,decl:*BootNode,token:*BootToken,definition:bool,next:*LspOccurrence}
-pub struct LspIndex{first:*LspOccurrence,count:u64}
+pub struct LspIndex{first:*LspOccurrence,count:u64,truncated:bool}
 pub struct LspSymbol{decl:*BootNode,token:*BootToken,id:i64,next:*LspSymbol}

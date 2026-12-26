@@ -26,6 +26,23 @@ pub fn ls_byte_position(text:*u8,length:u64,line:i64,column:i64)->u64{
  }
  return at;
 }
+// Returning length+1 signals an invalid edit. Clamping an out-of-file line
+// or the middle of a surrogate pair could silently change a different token.
+pub fn ls_edit_position(text:*u8,length:u64,line:i64,column:i64)->u64 {
+ if line<0 || column<0 {return length+1;}
+ let mut at:u64=0;let mut row:i64=0;let mut units:i64=0;
+ while row<line && at<length {if text[at]==10 {row+=1;}at+=1;}
+ if row!=line {return length+1;}
+ while units<column {
+  if at>=length || text[at]==10 || (text[at]==13 && at+1<length && text[at+1]==10) {return length+1;}
+  let mut scalar:i32=0;let count:u64=ls_utf8(text,length,at,&mut scalar as *i32);
+  if count==0 {return length+1;}
+  units+=1;if scalar>65535 {units+=1;}
+  if units>column {return length+1;}
+  at+=count;
+ }
+ return at;
+}
 // Decode one source segment and advance both scalar and UTF-16 coordinates.
 pub fn ls_count_columns(text:*u8,length:u64,begin:u64,end:u64,scalars:*i32,units:*i32){
  let mut at:u64=begin;

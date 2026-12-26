@@ -17,7 +17,8 @@ pub fn ls_name_token(node:*BootNode)->*BootToken{
  if token==0 as *BootToken||token.kind!=BT_IDENT{return 0 as *BootToken;}return token;
 }
 fn li_record(arena:*BootContext,index:*LspIndex,node:*BootNode,decl:*BootNode,definition:bool){
- if decl==0 as *BootNode||index.count>=262144{return;}
+ if decl==0 as *BootNode{return;}
+ if index.count>=262144{index.truncated=true;return;}
  // Hosted lowering has no user-written declaration or navigation target.
  if node.host_effect!=0||(decl.owner!=0 as *BootModule&&decl.owner.id<0){return;}
  // Numeric tuple fields have no named source declaration to navigate to.
@@ -30,7 +31,8 @@ fn li_record(arena:*BootContext,index:*LspIndex,node:*BootNode,decl:*BootNode,de
  entry.node=node;entry.decl=decl;entry.token=token;entry.definition=definition;entry.next=index.first;index.first=entry;index.count=index.count+1;
 }
 fn li_walk(arena:*BootContext,index:*LspIndex,nodes:*BootNode,depth:i32){
- if depth>512||arena.failed{return;}let mut node:*BootNode=nodes;
+ if depth>512{index.truncated=true;return;}
+ if arena.failed{return;}let mut node:*BootNode=nodes;
  while node!=0 as *BootNode&&!arena.failed{
   if li_declaration(node){li_record(arena,index,node,node,true);}
   else if node.kind==BN_STRUCT_VALUE&&node.name!=0 as *u8&&node.ty!=0 as *BootType{
@@ -52,9 +54,45 @@ pub fn ls_index(arena:*BootContext,ctx:*BootContext)->*LspIndex{
  }
  return index;
 }
+// The project loader removes use trees from the parser stream but keeps the
+// original token and the exact lexer strings of each import and alias. Match
+// those identities, including repeated names in nested grouped imports.
+fn li_import(arena:*BootContext,index:*LspIndex,entry:*BootImport,name:*u8,decl:*BootNode) {
+ let mut token:*BootToken=entry.token;
+ while token!=0 as *BootToken && token.kind!=BT_EOF && token.kind!=59 {
+  if token.kind==BT_IDENT && token.text==name {
+   if index.count>=262144{index.truncated=true;return;}
+   let item:*LspOccurrence=boot_alloc(arena,size_of(LspOccurrence) as u64) as *LspOccurrence;
+   if item==0 as *LspOccurrence{return;}
+   item.node=decl;item.decl=decl;item.token=token;item.next=index.first;
+   index.first=item;index.count+=1;return;
+  }
+  token=token.next;
+ }
+ index.truncated=true;
+}
+pub fn ls_editor_index(arena:*BootContext,ctx:*BootContext)->*LspIndex {
+ let index:*LspIndex=ls_index(arena,ctx);
+ if index==0 as *LspIndex || ctx.failed{return index;}
+ let mut m:*BootModule=ctx.modules;
+ while m!=0 as *BootModule && !arena.failed {
+  let mut entry:*BootImport=m.imports;
+  while entry!=0 as *BootImport && !arena.failed {
+   if entry.symbol!=0 as *u8 {
+    let item:*BootNode=boot_public_item(ctx,entry.target,entry.symbol,entry.token);
+    if item==0 as *BootNode{index.truncated=true;return index;}
+    li_import(arena,index,entry,entry.symbol,item);
+    if entry.alias!=entry.symbol{li_import(arena,index,entry,entry.alias,item);}
+   }
+   entry=entry.next;
+  }
+  m=m.next;
+ }
+ return index;
+}
 pub fn ls_at(ctx:*BootContext,index:*LspIndex,path:*u8,line:i64,column:i64)->*LspOccurrence{
  let mut item:*LspOccurrence=index.first;
- while item!=0 as *LspOccurrence{if strcmp(item.token.path,path)==0{let range:LspRange=ls_token_range(ctx,item.token);if range.line as i64==line&&column>=range.column as i64&&column<range.end_column as i64{return item;}}item=item.next;}return 0 as *LspOccurrence;
+ while item!=0 as *LspOccurrence{if (item.token.line as i64)-1==line && strcmp(item.token.path,path)==0{let range:LspRange=ls_token_range(ctx,item.token);if range.line as i64==line&&column>=range.column as i64&&column<range.end_column as i64{return item;}}item=item.next;}return 0 as *LspOccurrence;
 }
 pub fn ls_same_symbol(a:*BootNode,b:*BootNode)->bool{
  let x:*BootToken=ls_name_token(ls_original(a));let y:*BootToken=ls_name_token(ls_original(b));

@@ -81,7 +81,8 @@ pub fn ls_document_change(server:*LspServer,path:*u8,changes:*LspJson,version:i6
   if range!=0 as *LspJson{
    let start:*LspJson=ls_get(range,"start");let end:*LspJson=ls_get(range,"end");
    let sl:i64=ls_integer(ls_get(start,"line"),-1);let sc:i64=ls_integer(ls_get(start,"character"),-1);let el:i64=ls_integer(ls_get(end,"line"),-1);let ec:i64=ls_integer(ls_get(end,"character"),-1);
-   if sl<0||sc<0||el<0||ec<0{b.failed=true;break;}first=ls_byte_position(b.data,b.length,sl,sc);last=ls_byte_position(b.data,b.length,el,ec);if first>last{b.failed=true;break;}
+   first=ls_edit_position(b.data,b.length,sl,sc);last=ls_edit_position(b.data,b.length,el,ec);
+   if first>last||last>b.length{b.failed=true;break;}
   }
   let replacement:*LspBuffer=ls_buffer_new();if replacement==0 as *LspBuffer{b.failed=true;break;}ls_bytes(replacement,b.data,first);ls_bytes(replacement,text.text,text.length);ls_bytes(replacement,b.data+last,b.length-last);ls_buffer_free(b);b=replacement;item=item.next;
  }
