@@ -1,0 +1,1198 @@
+{
+  "summary": {
+    "workloads": 40,
+    "selected": {
+      "cpu": 13,
+      "metal": 22,
+      "vulkan": 5
+    },
+    "no_deadline_match": 0
+  },
+  "sdk": "58eab9c0c7a51cb66e7a42d19639445abfff03f419a38552c7f9c787909c6831",
+  "choices": [
+    {
+      "width": 1280,
+      "height": 720,
+      "case": "copy",
+      "backend": "cpu",
+      "variant": "fused",
+      "eligible": 9,
+      "none_met_deadline": false,
+      "measured": [
+        55916,
+        165875,
+        165875
+      ],
+      "replay": [
+        48458,
+        52375,
+        62458,
+        57125,
+        58125,
+        49292,
+        48250
+      ],
+      "replay_quantiles": [
+        52375,
+        62458,
+        62458
+      ],
+      "checksum": "e8c3c02d64085104"
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "case": "bgra",
+      "backend": "cpu",
+      "variant": "fused",
+      "eligible": 7,
+      "none_met_deadline": false,
+      "measured": [
+        105208,
+        170167,
+        170167
+      ],
+      "replay": [
+        104541,
+        104625,
+        134958,
+        104542,
+        103458,
+        102959,
+        109375
+      ],
+      "replay_quantiles": [
+        104542,
+        134958,
+        134958
+      ],
+      "checksum": "0fd7e14b42a52cea"
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "case": "scale",
+      "backend": "metal",
+      "variant": "spec256",
+      "eligible": 9,
+      "none_met_deadline": false,
+      "measured": [
+        402584,
+        479584,
+        1622792
+      ],
+      "replay": [
+        400792,
+        391416,
+        474584,
+        407875,
+        434917,
+        463500,
+        397917
+      ],
+      "replay_quantiles": [
+        407875,
+        474584,
+        474584
+      ],
+      "checksum": "1c1024c8405e4afd"
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "case": "alpha",
+      "backend": "cpu",
+      "variant": "fused",
+      "eligible": 9,
+      "none_met_deadline": false,
+      "measured": [
+        605833,
+        850375,
+        850375
+      ],
+      "replay": [
+        617833,
+        618458,
+        616875,
+        622166,
+        618167,
+        704709,
+        758666
+      ],
+      "replay_quantiles": [
+        618458,
+        758666,
+        758666
+      ],
+      "checksum": "bda2dd12acce5b9a"
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "case": "layers",
+      "backend": "metal",
+      "variant": "spec256",
+      "eligible": 11,
+      "none_met_deadline": false,
+      "measured": [
+        557958,
+        963083,
+        1776042
+      ],
+      "replay": [
+        703542,
+        733292,
+        625000,
+        607208,
+        674875,
+        585834,
+        566208
+      ],
+      "replay_quantiles": [
+        625000,
+        733292,
+        733292
+      ],
+      "checksum": "bd99a2cd5eef93ab"
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "case": "damage",
+      "backend": "cpu",
+      "variant": "fused",
+      "eligible": 12,
+      "none_met_deadline": false,
+      "measured": [
+        43625,
+        51666,
+        51666
+      ],
+      "replay": [
+        41417,
+        40709,
+        41583,
+        40834,
+        40750,
+        40750,
+        40750
+      ],
+      "replay_quantiles": [
+        40750,
+        41583,
+        41583
+      ],
+      "checksum": "d6b127808fe5a1c9"
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "case": "chain",
+      "backend": "metal",
+      "variant": "spec256",
+      "eligible": 11,
+      "none_met_deadline": false,
+      "measured": [
+        448708,
+        742500,
+        1104875
+      ],
+      "replay": [
+        559250,
+        521917,
+        686958,
+        624791,
+        541167,
+        650417,
+        688625
+      ],
+      "replay_quantiles": [
+        624791,
+        688625,
+        688625
+      ],
+      "checksum": "e8a862d7df20f039"
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "case": "blur",
+      "backend": "metal",
+      "variant": "spec64",
+      "eligible": 11,
+      "none_met_deadline": false,
+      "measured": [
+        453291,
+        568125,
+        612000
+      ],
+      "replay": [
+        741000,
+        684167,
+        624958,
+        597792,
+        2314542,
+        1123625,
+        786791
+      ],
+      "replay_quantiles": [
+        741000,
+        2314542,
+        2314542
+      ],
+      "checksum": "bf6178734d8a00a0"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "case": "copy",
+      "backend": "cpu",
+      "variant": "fused",
+      "eligible": 9,
+      "none_met_deadline": false,
+      "measured": [
+        225333,
+        367166,
+        367166
+      ],
+      "replay": [
+        161666,
+        161917,
+        158708,
+        141875,
+        148375,
+        153167,
+        161167
+      ],
+      "replay_quantiles": [
+        158708,
+        161917,
+        161917
+      ],
+      "checksum": "9af69d6d9edd8474"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "case": "bgra",
+      "backend": "cpu",
+      "variant": "fused",
+      "eligible": 9,
+      "none_met_deadline": false,
+      "measured": [
+        243334,
+        338958,
+        338958
+      ],
+      "replay": [
+        234333,
+        236125,
+        239834,
+        234917,
+        236417,
+        235333,
+        240416
+      ],
+      "replay_quantiles": [
+        236125,
+        240416,
+        240416
+      ],
+      "checksum": "e5150b6aa622c728"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "case": "scale",
+      "backend": "metal",
+      "variant": "spec64",
+      "eligible": 9,
+      "none_met_deadline": false,
+      "measured": [
+        459709,
+        572083,
+        722125
+      ],
+      "replay": [
+        670167,
+        677042,
+        677083,
+        1233708,
+        1401042,
+        713417,
+        830084
+      ],
+      "replay_quantiles": [
+        713417,
+        1401042,
+        1401042
+      ],
+      "checksum": "78ca7dec88741865"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "case": "alpha",
+      "backend": "metal",
+      "variant": "spec128",
+      "eligible": 9,
+      "none_met_deadline": false,
+      "measured": [
+        525584,
+        703875,
+        774125
+      ],
+      "replay": [
+        669333,
+        772000,
+        647708,
+        665708,
+        654875,
+        1348167,
+        714541
+      ],
+      "replay_quantiles": [
+        669333,
+        1348167,
+        1348167
+      ],
+      "checksum": "2f47906b52ea2f50"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "case": "layers",
+      "backend": "metal",
+      "variant": "spec256",
+      "eligible": 10,
+      "none_met_deadline": false,
+      "measured": [
+        946375,
+        1186708,
+        1404375
+      ],
+      "replay": [
+        811875,
+        868292,
+        823667,
+        941250,
+        817625,
+        2099500,
+        1577250
+      ],
+      "replay_quantiles": [
+        868292,
+        2099500,
+        2099500
+      ],
+      "checksum": "3d7d2bf8c2bf681a"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "case": "damage",
+      "backend": "cpu",
+      "variant": "fused",
+      "eligible": 12,
+      "none_met_deadline": false,
+      "measured": [
+        94958,
+        167166,
+        167166
+      ],
+      "replay": [
+        91708,
+        91125,
+        91292,
+        91292,
+        92292,
+        91666,
+        92083
+      ],
+      "replay_quantiles": [
+        91666,
+        92292,
+        92292
+      ],
+      "checksum": "a53b3d4588e6a51c"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "case": "chain",
+      "backend": "metal",
+      "variant": "spec32",
+      "eligible": 9,
+      "none_met_deadline": false,
+      "measured": [
+        705958,
+        1014208,
+        2261500
+      ],
+      "replay": [
+        815333,
+        740625,
+        831250,
+        1034500,
+        1110417,
+        1017917,
+        781209,
+        845875,
+        775333,
+        758333,
+        797917,
+        720000,
+        701292,
+        921500,
+        1885666,
+        1125250,
+        562667,
+        572083,
+        586834,
+        567958,
+        525709,
+        538000,
+        540625,
+        540958,
+        645833,
+        614292,
+        553791,
+        532166,
+        541500,
+        550875,
+        548917
+      ],
+      "replay_quantiles": [
+        701292,
+        1125250,
+        1885666
+      ],
+      "checksum": "08979f4b29b3d28b"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "case": "blur",
+      "backend": "metal",
+      "variant": "spec64",
+      "eligible": 11,
+      "none_met_deadline": false,
+      "measured": [
+        693167,
+        876875,
+        900375
+      ],
+      "replay": [
+        921208,
+        912792,
+        969667,
+        1016667,
+        1139417,
+        1184750,
+        1100125
+      ],
+      "replay_quantiles": [
+        1016667,
+        1184750,
+        1184750
+      ],
+      "checksum": "5b5ca4535e8b359c"
+    },
+    {
+      "width": 2560,
+      "height": 1440,
+      "case": "copy",
+      "backend": "cpu",
+      "variant": "fused",
+      "eligible": 9,
+      "none_met_deadline": false,
+      "measured": [
+        334458,
+        595708,
+        595708
+      ],
+      "replay": [
+        281000,
+        279084,
+        279709,
+        274834,
+        273625,
+        272042,
+        271875
+      ],
+      "replay_quantiles": [
+        274834,
+        281000,
+        281000
+      ],
+      "checksum": "0ad7932d17f1415e"
+    },
+    {
+      "width": 2560,
+      "height": 1440,
+      "case": "bgra",
+      "backend": "metal",
+      "variant": "spec256",
+      "eligible": 9,
+      "none_met_deadline": false,
+      "measured": [
+        603250,
+        805708,
+        1052375
+      ],
+      "replay": [
+        792083,
+        1003958,
+        807083,
+        968125,
+        900625,
+        921750,
+        837875
+      ],
+      "replay_quantiles": [
+        900625,
+        1003958,
+        1003958
+      ],
+      "checksum": "710b044e8b9e179f"
+    },
+    {
+      "width": 2560,
+      "height": 1440,
+      "case": "scale",
+      "backend": "metal",
+      "variant": "spec256",
+      "eligible": 9,
+      "none_met_deadline": false,
+      "measured": [
+        746458,
+        1068375,
+        1908375
+      ],
+      "replay": [
+        1126625,
+        1328833,
+        1148291,
+        1202875,
+        1024208,
+        982292,
+        1296083
+      ],
+      "replay_quantiles": [
+        1148291,
+        1328833,
+        1328833
+      ],
+      "checksum": "c32f37081e4e1659"
+    },
+    {
+      "width": 2560,
+      "height": 1440,
+      "case": "alpha",
+      "backend": "metal",
+      "variant": "spec256",
+      "eligible": 9,
+      "none_met_deadline": false,
+      "measured": [
+        932291,
+        1892458,
+        2057250
+      ],
+      "replay": [
+        987041,
+        979209,
+        1016750,
+        956458,
+        973166,
+        1017208,
+        1178208
+      ],
+      "replay_quantiles": [
+        987041,
+        1178208,
+        1178208
+      ],
+      "checksum": "04918ed7b486ff7a"
+    },
+    {
+      "width": 2560,
+      "height": 1440,
+      "case": "layers",
+      "backend": "metal",
+      "variant": "spec64",
+      "eligible": 10,
+      "none_met_deadline": false,
+      "measured": [
+        1249250,
+        1810250,
+        2299542
+      ],
+      "replay": [
+        1773375,
+        1791875,
+        2211875,
+        2386916,
+        3281541,
+        2229000,
+        1426958
+      ],
+      "replay_quantiles": [
+        2211875,
+        3281541,
+        3281541
+      ],
+      "checksum": "2c779ee07c4fbbf4"
+    },
+    {
+      "width": 2560,
+      "height": 1440,
+      "case": "damage",
+      "backend": "cpu",
+      "variant": "fused",
+      "eligible": 12,
+      "none_met_deadline": false,
+      "measured": [
+        166833,
+        192375,
+        192375
+      ],
+      "replay": [
+        164750,
+        164292,
+        164417,
+        163833,
+        165167,
+        165250,
+        164125
+      ],
+      "replay_quantiles": [
+        164417,
+        165250,
+        165250
+      ],
+      "checksum": "483605e753df64d2"
+    },
+    {
+      "width": 2560,
+      "height": 1440,
+      "case": "chain",
+      "backend": "metal",
+      "variant": "spec64",
+      "eligible": 10,
+      "none_met_deadline": false,
+      "measured": [
+        832375,
+        1372583,
+        1491042
+      ],
+      "replay": [
+        1497750,
+        1085791,
+        990167,
+        1075708,
+        1384625,
+        1063041,
+        1116583
+      ],
+      "replay_quantiles": [
+        1085791,
+        1497750,
+        1497750
+      ],
+      "checksum": "cf2c3c740a5f5e3e"
+    },
+    {
+      "width": 2560,
+      "height": 1440,
+      "case": "blur",
+      "backend": "metal",
+      "variant": "spec256",
+      "eligible": 11,
+      "none_met_deadline": false,
+      "measured": [
+        967250,
+        1388583,
+        1946791
+      ],
+      "replay": [
+        1596500,
+        1352666,
+        1341083,
+        1549834,
+        1016834,
+        1041375,
+        992000
+      ],
+      "replay_quantiles": [
+        1341083,
+        1596500,
+        1596500
+      ],
+      "checksum": "e5dae477eef37015"
+    },
+    {
+      "width": 3024,
+      "height": 1964,
+      "case": "copy",
+      "backend": "cpu",
+      "variant": "fused",
+      "eligible": 8,
+      "none_met_deadline": false,
+      "measured": [
+        614292,
+        1040208,
+        1040208
+      ],
+      "replay": [
+        557208,
+        557375,
+        559625,
+        573041,
+        573584,
+        510416,
+        503500
+      ],
+      "replay_quantiles": [
+        557375,
+        573584,
+        573584
+      ],
+      "checksum": "6042c6e73ff24b8e"
+    },
+    {
+      "width": 3024,
+      "height": 1964,
+      "case": "bgra",
+      "backend": "cpu",
+      "variant": "fused",
+      "eligible": 8,
+      "none_met_deadline": false,
+      "measured": [
+        729500,
+        931833,
+        931833
+      ],
+      "replay": [
+        656791,
+        662417,
+        701166,
+        676375,
+        662916,
+        695708,
+        728792
+      ],
+      "replay_quantiles": [
+        676375,
+        728792,
+        728792
+      ],
+      "checksum": "6b8f0d506a3295cb"
+    },
+    {
+      "width": 3024,
+      "height": 1964,
+      "case": "scale",
+      "backend": "metal",
+      "variant": "spec128",
+      "eligible": 8,
+      "none_met_deadline": false,
+      "measured": [
+        1297167,
+        2111916,
+        2816042
+      ],
+      "replay": [
+        1485708,
+        1487292,
+        1748417,
+        1728375,
+        1618292,
+        1500542,
+        1298542
+      ],
+      "replay_quantiles": [
+        1500542,
+        1748417,
+        1748417
+      ],
+      "checksum": "c4a4ac735df2097d"
+    },
+    {
+      "width": 3024,
+      "height": 1964,
+      "case": "alpha",
+      "backend": "vulkan",
+      "variant": "spec64",
+      "eligible": 8,
+      "none_met_deadline": false,
+      "measured": [
+        1026125,
+        1314500,
+        2266791
+      ],
+      "replay": [
+        1488209,
+        1903292,
+        1900125,
+        1569833,
+        1501000,
+        1508625,
+        1487916
+      ],
+      "replay_quantiles": [
+        1508625,
+        1903292,
+        1903292
+      ],
+      "checksum": "0d8654731b518011"
+    },
+    {
+      "width": 3024,
+      "height": 1964,
+      "case": "layers",
+      "backend": "metal",
+      "variant": "spec128",
+      "eligible": 10,
+      "none_met_deadline": false,
+      "measured": [
+        1809417,
+        2912708,
+        3269500
+      ],
+      "replay": [
+        3037125,
+        1831667,
+        1779041,
+        1753125,
+        1706542,
+        1720125,
+        1760792
+      ],
+      "replay_quantiles": [
+        1760792,
+        3037125,
+        3037125
+      ],
+      "checksum": "3be7b94aba55284a"
+    },
+    {
+      "width": 3024,
+      "height": 1964,
+      "case": "damage",
+      "backend": "metal",
+      "variant": "spec128",
+      "eligible": 12,
+      "none_met_deadline": false,
+      "measured": [
+        242958,
+        270375,
+        270542
+      ],
+      "replay": [
+        292042,
+        290500,
+        271625,
+        307541,
+        288458,
+        288041,
+        288834
+      ],
+      "replay_quantiles": [
+        288834,
+        307541,
+        307541
+      ],
+      "checksum": "d658bca8418c9c6b"
+    },
+    {
+      "width": 3024,
+      "height": 1964,
+      "case": "chain",
+      "backend": "vulkan",
+      "variant": "spec64",
+      "eligible": 9,
+      "none_met_deadline": false,
+      "measured": [
+        1155375,
+        1393625,
+        2274000
+      ],
+      "replay": [
+        1624333,
+        2136541,
+        2794833,
+        1263833,
+        1239750,
+        1245792,
+        1465917
+      ],
+      "replay_quantiles": [
+        1465917,
+        2794833,
+        2794833
+      ],
+      "checksum": "4fc497572c93731c"
+    },
+    {
+      "width": 3024,
+      "height": 1964,
+      "case": "blur",
+      "backend": "metal",
+      "variant": "spec64",
+      "eligible": 11,
+      "none_met_deadline": false,
+      "measured": [
+        1366291,
+        1476042,
+        1609000
+      ],
+      "replay": [
+        2314875,
+        2345000,
+        5033750,
+        2542875,
+        1601583,
+        1419041,
+        1322750
+      ],
+      "replay_quantiles": [
+        2314875,
+        5033750,
+        5033750
+      ],
+      "checksum": "fdb00a3e7999c1d7"
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "case": "copy",
+      "backend": "cpu",
+      "variant": "fused",
+      "eligible": 8,
+      "none_met_deadline": false,
+      "measured": [
+        766417,
+        1010208,
+        1010208
+      ],
+      "replay": [
+        729875,
+        737875,
+        713708,
+        1026167,
+        1127125,
+        888625,
+        1106583
+      ],
+      "replay_quantiles": [
+        888625,
+        1127125,
+        1127125
+      ],
+      "checksum": "eb68c3b2207fc1be"
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "case": "bgra",
+      "backend": "vulkan",
+      "variant": "spec64",
+      "eligible": 8,
+      "none_met_deadline": false,
+      "measured": [
+        1050458,
+        1235625,
+        1655583
+      ],
+      "replay": [
+        1518417,
+        1635041,
+        1435125,
+        1586750,
+        1476458,
+        4405250,
+        1496000
+      ],
+      "replay_quantiles": [
+        1518417,
+        4405250,
+        4405250
+      ],
+      "checksum": "ac3baee5fd13775c"
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "case": "scale",
+      "backend": "vulkan",
+      "variant": "spec64",
+      "eligible": 8,
+      "none_met_deadline": false,
+      "measured": [
+        1142375,
+        1650041,
+        1835416
+      ],
+      "replay": [
+        1308042,
+        1533958,
+        1308208,
+        1363666,
+        1364375,
+        1283458,
+        1287875
+      ],
+      "replay_quantiles": [
+        1308208,
+        1533958,
+        1533958
+      ],
+      "checksum": "2c64d9942dcb3e51"
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "case": "alpha",
+      "backend": "metal",
+      "variant": "spec64",
+      "eligible": 8,
+      "none_met_deadline": false,
+      "measured": [
+        1414833,
+        1626916,
+        1663875
+      ],
+      "replay": [
+        1453375,
+        1960333,
+        1778709,
+        2183959,
+        2097542,
+        1405875,
+        1551083
+      ],
+      "replay_quantiles": [
+        1778709,
+        2183959,
+        2183959
+      ],
+      "checksum": "68e171bd9b6ceed5"
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "case": "layers",
+      "backend": "metal",
+      "variant": "spec256",
+      "eligible": 9,
+      "none_met_deadline": false,
+      "measured": [
+        2674333,
+        3610375,
+        3671542
+      ],
+      "replay": [
+        3521917,
+        2852125,
+        2287792,
+        2594458,
+        4044416,
+        3171916,
+        2449417
+      ],
+      "replay_quantiles": [
+        2852125,
+        4044416,
+        4044416
+      ],
+      "checksum": "fd80c325cd371d70"
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "case": "damage",
+      "backend": "cpu",
+      "variant": "fused",
+      "eligible": 12,
+      "none_met_deadline": false,
+      "measured": [
+        375709,
+        383167,
+        383167
+      ],
+      "replay": [
+        368375,
+        388750,
+        375375,
+        374667,
+        375084,
+        385417,
+        372666
+      ],
+      "replay_quantiles": [
+        375084,
+        388750,
+        388750
+      ],
+      "checksum": "83e4860c69bdcd32"
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "case": "chain",
+      "backend": "vulkan",
+      "variant": "spec64",
+      "eligible": 9,
+      "none_met_deadline": false,
+      "measured": [
+        1435625,
+        1944209,
+        2247167
+      ],
+      "replay": [
+        1693792,
+        2064833,
+        3066459,
+        1678708,
+        2215750,
+        1775041,
+        1687291
+      ],
+      "replay_quantiles": [
+        1775041,
+        3066459,
+        3066459
+      ],
+      "checksum": "24c8546db846b6cb"
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "case": "blur",
+      "backend": "metal",
+      "variant": "spec32",
+      "eligible": 11,
+      "none_met_deadline": false,
+      "measured": [
+        1725167,
+        1903125,
+        2814833
+      ],
+      "replay": [
+        2185167,
+        2209041,
+        3776583,
+        1812542,
+        1801708,
+        1988208,
+        1858042
+      ],
+      "replay_quantiles": [
+        1988208,
+        3776583,
+        3776583
+      ],
+      "checksum": "16de9786f5e4fa25"
+    }
+  ]
+}

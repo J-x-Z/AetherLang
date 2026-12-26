@@ -1,0 +1,260 @@
+{
+  "arch": "arm64",
+  "backend": "llvm",
+  "coverage": {
+    "header_only": [
+      "ag_plan_execute",
+      "ag_view_range"
+    ],
+    "libraries": {
+      "libaether_graphics.a": {
+        "checked": 188,
+        "other_declarations_without_symbols": []
+      },
+      "libaether_graphics.dylib": {
+        "checked": 188,
+        "other_declarations_without_symbols": []
+      }
+    },
+    "module_functions": 164,
+    "outside_module": [
+      "gfx_replay.h",
+      "gfx_vulkan.h"
+    ]
+  },
+  "cpp_in_manifest": true,
+  "cpp_sha256": "2c8ca2d806bef3838c001c57929af5992092ed22de875fc90dc9f4c53a9c90f6",
+  "devices": [
+    "cpu",
+    "metal",
+    "vulkan"
+  ],
+  "loaded": {
+    "adaptive": [
+      "lib/libaether_graphics.dylib",
+      "lib/libMoltenVK.dylib"
+    ],
+    "damage": [
+      "lib/libaether_graphics.dylib",
+      "lib/libMoltenVK.dylib"
+    ],
+    "swift-host": [
+      "lib/libaether_graphics.dylib",
+      "lib/libMoltenVK.dylib"
+    ],
+    "vk-host": [
+      "lib/libaether_graphics.dylib",
+      "lib/libMoltenVK.dylib"
+    ]
+  },
+  "samples": {
+    "adaptive": {
+      "damage": {
+        "device": 1,
+        "eligible": 8,
+        "group": 0,
+        "id": 1,
+        "p95_ns": 127209,
+        "restored": false,
+        "verified": 2073600
+      },
+      "full": {
+        "device": 2,
+        "eligible": 8,
+        "group": 256,
+        "id": 8,
+        "p95_ns": 955042,
+        "restored": false,
+        "verified": 2073600
+      }
+    },
+    "c_static": {
+      "model_ns": 4105000000,
+      "policy": 0,
+      "stats": [
+        0,
+        2,
+        816,
+        816,
+        6,
+        20,
+        2162,
+        50,
+        1973,
+        586,
+        0,
+        44
+      ],
+      "submissions": [
+        415,
+        401
+      ]
+    },
+    "cpp_dynamic": {
+      "damage_pixels": 21,
+      "idle_unchanged": true,
+      "scale": 2,
+      "unchanged_words": 59
+    },
+    "rust_static": {
+      "checked": 73,
+      "dispatches": 1,
+      "gpu_ns": 85791,
+      "payload_copy_bytes": 0
+    },
+    "swift_dynamic": {
+      "device": "Apple M4",
+      "rejected": [
+        "short shared buffer",
+        "input and output alias"
+      ],
+      "runs": [
+        {
+          "allocations": 2,
+          "checksum": 11234438220235802148,
+          "completions": 1,
+          "copy_bytes": 0,
+          "dispatches": 2,
+          "external": false,
+          "fused": false,
+          "gpu_ns": 13541,
+          "groups": 2,
+          "imports": 0,
+          "pixels": 2345,
+          "scratch_bytes": 9380,
+          "submissions": 1
+        },
+        {
+          "allocations": 2,
+          "checksum": 11234438220235802148,
+          "completions": 1,
+          "copy_bytes": 0,
+          "dispatches": 1,
+          "external": false,
+          "fused": true,
+          "gpu_ns": 10124,
+          "groups": 1,
+          "imports": 0,
+          "pixels": 2345,
+          "scratch_bytes": 0,
+          "submissions": 1
+        },
+        {
+          "allocations": 0,
+          "checksum": 11234438220235802148,
+          "completions": 1,
+          "copy_bytes": 0,
+          "dispatches": 2,
+          "external": true,
+          "fused": false,
+          "gpu_ns": 12958,
+          "groups": 2,
+          "imports": 2,
+          "pixels": 2345,
+          "scratch_bytes": 9380,
+          "submissions": 1
+        },
+        {
+          "allocations": 0,
+          "checksum": 11234438220235802148,
+          "completions": 1,
+          "copy_bytes": 0,
+          "dispatches": 1,
+          "external": true,
+          "fused": true,
+          "gpu_ns": 9833,
+          "groups": 1,
+          "imports": 2,
+          "pixels": 2345,
+          "scratch_bytes": 0,
+          "submissions": 1
+        }
+      ]
+    },
+    "vulkan_dynamic": {
+      "device": "Apple M4",
+      "runs": [
+        {
+          "automatic": 0,
+          "barriers": 6,
+          "binds": 192,
+          "commands": 204,
+          "completed": 3,
+          "cpu_ns": 1046250,
+          "descriptors": 3,
+          "dispatches": 3,
+          "elapsed_ns": 2842000,
+          "gpu_ns": 258167,
+          "gpu_samples": 3,
+          "phase": "first",
+          "pixels": 2368,
+          "round": 0,
+          "submissions": 3,
+          "variant": "raw"
+        },
+        {
+          "automatic": 0,
+          "barriers": 3,
+          "binds": 3,
+          "commands": 10,
+          "completed": 1,
+          "cpu_ns": 121459,
+          "descriptors": 3,
+          "dispatches": 3,
+          "elapsed_ns": 367000,
+          "gpu_ns": 32334,
+          "gpu_samples": 1,
+          "phase": "first",
+          "pixels": 2368,
+          "round": 0,
+          "submissions": 1,
+          "variant": "optimized"
+        },
+        {
+          "automatic": 0,
+          "barriers": 3,
+          "binds": 3,
+          "commands": 10,
+          "completed": 1,
+          "cpu_ns": 38667,
+          "descriptors": 3,
+          "dispatches": 3,
+          "elapsed_ns": 262000,
+          "gpu_ns": 31000,
+          "gpu_samples": 1,
+          "phase": "warm",
+          "pixels": 2368,
+          "round": 1,
+          "submissions": 1,
+          "variant": "optimized"
+        },
+        {
+          "automatic": 0,
+          "barriers": 6,
+          "binds": 192,
+          "commands": 204,
+          "completed": 3,
+          "cpu_ns": 82375,
+          "descriptors": 3,
+          "dispatches": 3,
+          "elapsed_ns": 409000,
+          "gpu_ns": 155793,
+          "gpu_samples": 3,
+          "phase": "warm",
+          "pixels": 2368,
+          "round": 1,
+          "submissions": 3,
+          "variant": "raw"
+        }
+      ]
+    }
+  },
+  "sdk_sha256": "204ec6b9df1abb3ae3bd6a20c9055ed68bc2a2f4f2b2dbd6b5c550084c30ca1b",
+  "status": "passed",
+  "tools": {
+    "clang": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+    "rust": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+    "swift": "Apple Swift version 6.4 (swiftlang-6.4.0.34.1 clang-2100.3.34.1)"
+  },
+  "verified_files": 44
+}

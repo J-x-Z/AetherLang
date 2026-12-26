@@ -10,7 +10,7 @@ IOSurface 支撑的纹理。适配器无需中间图像、额外队列或 CPU �
 `PKG` 指向已解压并带 Metal 的图形 SDK。使用 macOS 的 Clang 和系统框架。
 
 ~~~sh
-out=$(mktemp -d)
+out=$(mktemp -d "${TMPDIR:-/tmp}/aether-present.XXXXXXXX")
 clang -std=c11 -O2 -fobjc-arc -fblocks -DAG_WITH_METAL -I "$PKG/include" \
   "$PKG/examples/graphics/present.m" "$PKG/lib/libaether_graphics.a" \
   -framework Foundation -framework Metal -framework IOSurface -o "$out/present"

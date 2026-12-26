@@ -1,0 +1,480 @@
+{
+  "status": "passed",
+  "platform": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+  "arch": "arm64",
+  "sdk": {
+    "abi": 1,
+    "backend": "llvm",
+    "opt": 2,
+    "compiler": "aethc 0.4.0-dev (self-hosted)",
+    "compiler_sha256": "7cc1c309c2aeaf0fabbf006ebe7436f2e313c0023de42397ed3d907fa84d6873"
+  },
+  "cc": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+  "sha256": {
+    "graph_bench.c": "700563a1c784e1b35b44f75c3c54f7034f8793396687fa6ebf29d0dd19e34b19",
+    "graph_bench.py": "0dab7d18ac8d10bd817f494815c36392af0255648bcf051033bc0f0d70a993f1",
+    "libaether_graphics.a": "502728f5bccb11eb5024016c28b425aad5dfe6bea3df9d4aba925016c7121f00",
+    "gfx_graph.h": "9f24b9207f12ea912646a08301b99b363031f8b6cc6cbc291af351637af3039f",
+    "graph_bench": "13743d18a07e5f32c258e097612a86ff6821628046be1599b6eb53ffc8cb7900",
+    "graph_bench.csv": "43f68758397455558bc5164470a9cd30d942a33967b81ea49c5686f507682131"
+  },
+  "measurement": {
+    "clock": "CLOCK_UPTIME_RAW, wall time in nanoseconds with no clock cost subtraction.",
+    "scope": "Compile and acquire a plan, including the named mutation. Excludes graph construction, caller releases, validation and output.",
+    "sampling": "16 warmup and 256 recorded rounds per window count. Rotate mode order each round. Fresh means a new graph in the same process.",
+    "percentiles": "Nearest rank of elapsed_ns / batch. Cached and tag are batch means, not individual call tail latencies.",
+    "resident": "Exact budget, fusion enabled. An earlier plan stays live. References acquired in a batch are released after timing.",
+    "scene": "Shared upload, then three compute stages and a render per window. One upload queue and two distinct queues per window. Images model 1920x1080x4 bytes.",
+    "validation": "Replay one representative word per image through planned slots and groups, check every output, interqueue waits, cache counters and old snapshots. No GPU or full rasterization.",
+    "modes": {
+      "minimal": "Fresh graph without dead passes, fusion off, unlimited budget.",
+      "dce": "Fresh graph with two dead writes per window, fusion off, unlimited budget.",
+      "fused": "Same graph as dce with legal fusion enabled, unlimited budget.",
+      "exact_budget": "Fresh fused graph, budget exactly equal to its planned bytes.",
+      "reject_budget": "Same as exact_budget with one byte less, must return AG_BUDGET.",
+      "cached": "Unchanged resident graph and exact budget. Reacquire the same plan.",
+      "tag": "Update only the upload tag and acquire a new snapshot sharing the schedule.",
+      "replan": "Alternate the first window's render pipeline ID and recompile the schedule."
+    }
+  },
+  "windows": {
+    "1": {
+      "minimal": {
+        "batch": 1,
+        "hits": 0,
+        "status": 0,
+        "declared": 5,
+        "live": 5,
+        "groups": 5,
+        "bytes": 16588800,
+        "unaliased_bytes": 33177600,
+        "budget": 0,
+        "checksum": 172,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 1750.0,
+          "p95": 2042.0,
+          "p99": 3875.0
+        }
+      },
+      "dce": {
+        "batch": 1,
+        "hits": 0,
+        "status": 0,
+        "declared": 7,
+        "live": 5,
+        "groups": 5,
+        "bytes": 16588800,
+        "unaliased_bytes": 33177600,
+        "budget": 0,
+        "checksum": 172,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 2000.0,
+          "p95": 2333.0,
+          "p99": 2708.0
+        }
+      },
+      "fused": {
+        "batch": 1,
+        "hits": 0,
+        "status": 0,
+        "declared": 7,
+        "live": 5,
+        "groups": 3,
+        "bytes": 16588800,
+        "unaliased_bytes": 33177600,
+        "budget": 0,
+        "checksum": 172,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 2042.0,
+          "p95": 2375.0,
+          "p99": 2708.0
+        }
+      },
+      "exact_budget": {
+        "batch": 1,
+        "hits": 0,
+        "status": 0,
+        "declared": 7,
+        "live": 5,
+        "groups": 3,
+        "bytes": 16588800,
+        "unaliased_bytes": 33177600,
+        "budget": 16588800,
+        "checksum": 172,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 2084.0,
+          "p95": 2333.0,
+          "p99": 2625.0
+        }
+      },
+      "reject_budget": {
+        "batch": 1,
+        "hits": 0,
+        "status": -7,
+        "declared": 7,
+        "live": 0,
+        "groups": 0,
+        "bytes": 0,
+        "unaliased_bytes": 0,
+        "budget": 16588799,
+        "checksum": 0,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 2084.0,
+          "p95": 2334.0,
+          "p99": 2667.0
+        }
+      },
+      "cached": {
+        "batch": 1024,
+        "hits": 1024,
+        "status": 0,
+        "declared": 7,
+        "live": 5,
+        "groups": 3,
+        "bytes": 16588800,
+        "unaliased_bytes": 33177600,
+        "budget": 16588800,
+        "checksum": 172,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 3.8662109375,
+          "p95": 4.4345703125,
+          "p99": 5.2080078125
+        }
+      },
+      "tag": {
+        "batch": 16,
+        "hits": 16,
+        "status": 0,
+        "declared": 7,
+        "live": 5,
+        "groups": 3,
+        "bytes": 16588800,
+        "unaliased_bytes": 33177600,
+        "budget": 16588800,
+        "checksum": 172,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 65.0625,
+          "p95": 75.5625,
+          "p99": 83.375
+        }
+      },
+      "replan": {
+        "batch": 1,
+        "hits": 0,
+        "status": 0,
+        "declared": 7,
+        "live": 5,
+        "groups": 3,
+        "bytes": 16588800,
+        "unaliased_bytes": 33177600,
+        "budget": 16588800,
+        "checksum": 172,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 2292.0,
+          "p95": 2625.0,
+          "p99": 3000.0
+        }
+      }
+    },
+    "4": {
+      "minimal": {
+        "batch": 1,
+        "hits": 0,
+        "status": 0,
+        "declared": 17,
+        "live": 17,
+        "groups": 17,
+        "bytes": 74649600,
+        "unaliased_bytes": 107827200,
+        "budget": 0,
+        "checksum": 5299978,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 6583.0,
+          "p95": 7667.0,
+          "p99": 9625.0
+        }
+      },
+      "dce": {
+        "batch": 1,
+        "hits": 0,
+        "status": 0,
+        "declared": 25,
+        "live": 17,
+        "groups": 17,
+        "bytes": 74649600,
+        "unaliased_bytes": 107827200,
+        "budget": 0,
+        "checksum": 5299978,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 9125.0,
+          "p95": 10417.0,
+          "p99": 11667.0
+        }
+      },
+      "fused": {
+        "batch": 1,
+        "hits": 0,
+        "status": 0,
+        "declared": 25,
+        "live": 17,
+        "groups": 17,
+        "bytes": 74649600,
+        "unaliased_bytes": 107827200,
+        "budget": 0,
+        "checksum": 5299978,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 8792.0,
+          "p95": 11083.0,
+          "p99": 15375.0
+        }
+      },
+      "exact_budget": {
+        "batch": 1,
+        "hits": 0,
+        "status": 0,
+        "declared": 25,
+        "live": 17,
+        "groups": 17,
+        "bytes": 74649600,
+        "unaliased_bytes": 107827200,
+        "budget": 74649600,
+        "checksum": 5299978,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 8791.0,
+          "p95": 9875.0,
+          "p99": 11209.0
+        }
+      },
+      "reject_budget": {
+        "batch": 1,
+        "hits": 0,
+        "status": -7,
+        "declared": 25,
+        "live": 0,
+        "groups": 0,
+        "bytes": 0,
+        "unaliased_bytes": 0,
+        "budget": 74649599,
+        "checksum": 0,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 8792.0,
+          "p95": 9917.0,
+          "p99": 11333.0
+        }
+      },
+      "cached": {
+        "batch": 1024,
+        "hits": 1024,
+        "status": 0,
+        "declared": 25,
+        "live": 17,
+        "groups": 17,
+        "bytes": 74649600,
+        "unaliased_bytes": 107827200,
+        "budget": 74649600,
+        "checksum": 5299978,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 2.970703125,
+          "p95": 3.3779296875,
+          "p99": 3.7431640625
+        }
+      },
+      "tag": {
+        "batch": 16,
+        "hits": 16,
+        "status": 0,
+        "declared": 25,
+        "live": 17,
+        "groups": 17,
+        "bytes": 74649600,
+        "unaliased_bytes": 107827200,
+        "budget": 74649600,
+        "checksum": 5299978,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 65.125,
+          "p95": 75.5625,
+          "p99": 83.3125
+        }
+      },
+      "replan": {
+        "batch": 1,
+        "hits": 0,
+        "status": 0,
+        "declared": 25,
+        "live": 17,
+        "groups": 17,
+        "bytes": 74649600,
+        "unaliased_bytes": 107827200,
+        "budget": 74649600,
+        "checksum": 5299978,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 9208.0,
+          "p95": 10500.0,
+          "p99": 11875.0
+        }
+      }
+    },
+    "8": {
+      "minimal": {
+        "batch": 1,
+        "hits": 0,
+        "status": 0,
+        "declared": 33,
+        "live": 33,
+        "groups": 33,
+        "bytes": 141004800,
+        "unaliased_bytes": 207360000,
+        "budget": 0,
+        "checksum": 4894646898196,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 15083.0,
+          "p95": 17708.0,
+          "p99": 18375.0
+        }
+      },
+      "dce": {
+        "batch": 1,
+        "hits": 0,
+        "status": 0,
+        "declared": 49,
+        "live": 33,
+        "groups": 33,
+        "bytes": 141004800,
+        "unaliased_bytes": 207360000,
+        "budget": 0,
+        "checksum": 4894646898196,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 21958.0,
+          "p95": 25750.0,
+          "p99": 26417.0
+        }
+      },
+      "fused": {
+        "batch": 1,
+        "hits": 0,
+        "status": 0,
+        "declared": 49,
+        "live": 33,
+        "groups": 33,
+        "bytes": 141004800,
+        "unaliased_bytes": 207360000,
+        "budget": 0,
+        "checksum": 4894646898196,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 22375.0,
+          "p95": 26291.0,
+          "p99": 29125.0
+        }
+      },
+      "exact_budget": {
+        "batch": 1,
+        "hits": 0,
+        "status": 0,
+        "declared": 49,
+        "live": 33,
+        "groups": 33,
+        "bytes": 141004800,
+        "unaliased_bytes": 207360000,
+        "budget": 141004800,
+        "checksum": 4894646898196,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 22291.0,
+          "p95": 26166.0,
+          "p99": 28417.0
+        }
+      },
+      "reject_budget": {
+        "batch": 1,
+        "hits": 0,
+        "status": -7,
+        "declared": 49,
+        "live": 0,
+        "groups": 0,
+        "bytes": 0,
+        "unaliased_bytes": 0,
+        "budget": 141004799,
+        "checksum": 0,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 22250.0,
+          "p95": 26125.0,
+          "p99": 26375.0
+        }
+      },
+      "cached": {
+        "batch": 1024,
+        "hits": 1024,
+        "status": 0,
+        "declared": 49,
+        "live": 33,
+        "groups": 33,
+        "bytes": 141004800,
+        "unaliased_bytes": 207360000,
+        "budget": 141004800,
+        "checksum": 4894646898196,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 2.15625,
+          "p95": 2.5634765625,
+          "p99": 2.64453125
+        }
+      },
+      "tag": {
+        "batch": 16,
+        "hits": 16,
+        "status": 0,
+        "declared": 49,
+        "live": 33,
+        "groups": 33,
+        "bytes": 141004800,
+        "unaliased_bytes": 207360000,
+        "budget": 141004800,
+        "checksum": 4894646898196,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 49.5,
+          "p95": 59.875,
+          "p99": 62.5
+        }
+      },
+      "replan": {
+        "batch": 1,
+        "hits": 0,
+        "status": 0,
+        "declared": 49,
+        "live": 33,
+        "groups": 33,
+        "bytes": 141004800,
+        "unaliased_bytes": 207360000,
+        "budget": 141004800,
+        "checksum": 4894646898196,
+        "samples": 256,
+        "ns_per_call": {
+          "p50": 22334.0,
+          "p95": 26250.0,
+          "p99": 26500.0
+        }
+      }
+    }
+  }
+}

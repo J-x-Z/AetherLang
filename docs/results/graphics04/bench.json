@@ -1,0 +1,48 @@
+{
+  "host": {
+    "model": "Apple M4",
+    "os": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+    "cpu": "arm",
+    "arch": "arm64"
+  },
+  "suites": {
+    "llvm2": {
+      "key": "58eab9c0c7a51cb66e7a42d19639445abfff03f419a38552c7f9c787909c6831",
+      "devices": [
+        1,
+        2,
+        3
+      ],
+      "cc": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+      "compiler": "aethc 0.4.0-dev (self-hosted)"
+    },
+    "c2": {
+      "key": "44daf8bdbca05039d25297355b1d7ea61e4f66104d3993250aea2dffbd305cca",
+      "devices": [
+        1
+      ],
+      "cc": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+      "compiler": "aethc 0.4.0-dev (self-hosted)"
+    },
+    "llvm0": {
+      "key": "a3772981ccd2610dd6c3caf84cae51fe1de9858f77da02f373fc204825e66c8f",
+      "devices": [
+        1
+      ],
+      "cc": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+      "compiler": "aethc 0.4.0-dev (self-hosted)"
+    }
+  },
+  "quick": false,
+  "energy_uj": null,
+  "clock": "CLOCK_UPTIME_RAW",
+  "source_sha256": {
+    "bench.c": "72db9f9c2df02e10784ee3807e077651503d1c9b9a5578b4b886f578b68130fd",
+    "manual.metal": "1fadf7e3ce274d5e1a06d3876abddbcd0b12732a89e5be9a700d9ddbb305c863",
+    "benchmark.py": "4aa34304eb4897697170cf834a46684234f457416b9405d54561c90213071939"
+  },
+  "seconds": 124.65618608301156,
+  "configurations": 648,
+  "scenarios": 40,
+  "samples": 15124
+}

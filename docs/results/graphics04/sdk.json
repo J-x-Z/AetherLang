@@ -1,0 +1,120 @@
+{
+  "abi": 1,
+  "arch": "arm64",
+  "backend": "llvm",
+  "cc": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+  "compiler": "aethc 0.4.0-dev (self-hosted)",
+  "compiler_sha256": "7cc1c309c2aeaf0fabbf006ebe7436f2e313c0023de42397ed3d907fa84d6873",
+  "devicec_sha256": "02c3ae03cd8dd193dc67d38ffbab86ad89735bce3b4d7fc253305efe324a3fdd",
+  "devices": [
+    "cpu",
+    "metal",
+    "vulkan"
+  ],
+  "files": {
+    "LICENSE": "4eab088d98575e71127084136c52a398772c04adfaf33f833d45dc715333d542",
+    "README.md": "983fb1c23f07023e5e782e74794d14c39eac2c6a48d607160fb2c04b31113e4b",
+    "bin/aether-graphics": "5f1103755a3dfbb1d84059470f71603129e92602eba0b201e440a07a067c3cb4",
+    "bin/devicec": "02c3ae03cd8dd193dc67d38ffbab86ad89735bce3b4d7fc253305efe324a3fdd",
+    "examples/graphics/adaptive.cpp": "178669451631fee893006dc7e5c7ecf2ceb58a86d73fc4a32df5129c354f1463",
+    "examples/graphics/ag_metal.rs": "cf03c8550e0d0d5303ce60a8bccd4010bf55fbdd969e2ebb4b4fa58dc8cddb8d",
+    "examples/graphics/commands.aeth": "385ed57fe45f20d083c0c04b6e90ee187ded11f859fdecfa62805b9f8def8d62",
+    "examples/graphics/graph.aeth": "21e257e2a1267029fb1c45f564b449ca18540853e24e692b1a2246de50ceb01c",
+    "examples/graphics/host.cpp": "2c8ca2d806bef3838c001c57929af5992092ed22de875fc90dc9f4c53a9c90f6",
+    "examples/graphics/host.swift": "8a75d766b835c77b043f9482f7ead62b7e066eeac8663fbd8642490d737b3d6a",
+    "examples/graphics/metal.aeth": "d42e0bcfb5e5393d6caad16ded4d92bac371f4a68f91834da15f4f9df24d1ab3",
+    "examples/graphics/metal.rs": "cd241bf4c37fcafc1c0283870b05b93d4276ffe39f7784511d0c865047179f4f",
+    "examples/graphics/pool.aeth": "4fa26764e690b257afea7c9a9f5ba563e95dfb560cd3fb6caaf1d131abcbdf5c",
+    "examples/graphics/pool.c": "24622166381b743f3ec98483ebd05580d84cca25a164ad2bce645b412b74bb0b",
+    "examples/graphics/pool_pacing.c": "d269640bff97cc041a192485e307852af7b3a24b83c900c9d6cff31ff83ebfeb",
+    "examples/graphics/present.m": "9f94c9fd660d62cdaa6eb58815c42bd431d1cfd60a9743cebe76fe8afe5b1833",
+    "examples/graphics/rotation.c": "55d37b86c9feb1fd27b773e732d916197a118db6913ef286e184bf2a0c6f2e2e",
+    "examples/graphics/vulkan_replay.c": "92ee36f184ba298f513af6ae20821cf2ccad0662a20a737ba08330eb5036e094",
+    "include/aether_graphics.h": "00b4107f2e4a3d8f82dba52b9f7a1c94df9e5199600eb527fd6922cf3391197c",
+    "include/gfx_commands.h": "2d47892e40f7d35ada5eae7048ea9895b2e71229b8433be0d81e9002b502d1c3",
+    "include/gfx_equiv.h": "59356b45003d02825bc86c18f2f70587060721defe8773a9e5ecd2eedd6dd3d9",
+    "include/gfx_graph.h": "9f24b9207f12ea912646a08301b99b363031f8b6cc6cbc291af351637af3039f",
+    "include/gfx_image.h": "110f869cc0a81cd9176b8bae95a5cbe8d859df1267ada62313fbf03a0bff72ae",
+    "include/gfx_metal.h": "074a5294aa9e1fd506f7ab7d2341ea8248617be25a919b46cdb308fdf8879a7d",
+    "include/gfx_policy.h": "f4a2637f0ad95273ab3497fb3bc30fa3436693848e0c49401e5f1191fa93d441",
+    "include/gfx_pool.h": "ea78b1d5541b3fa35003ca4d06f6eb1dfc9170a629a81e824f6b9a5422e404de",
+    "include/gfx_present.h": "e648399b315c3b5702de2b17ed3d8f6e0cdd941293a7eabccd0125f3da9fafc5",
+    "include/gfx_render.h": "f801d34d343b2fe3a30349af54626b91a9cc5e11e3bd83196f1a3619dbbc2bb5",
+    "include/gfx_replay.h": "298c905088ceb37e814152ee896ba0f9092ffcf1cfb24481faf94a91fea3ef94",
+    "include/gfx_transfer.h": "cfa545f92b66734120e3545198bb9f135167b338d8d4b17a98792ca659b5115f",
+    "include/gfx_vulkan.h": "23f2a30f42de1e2d73f27525b95c8d507457f9d9d644e40fcc88442ecf3d53d7",
+    "include/module.modulemap": "b178f14d257b9e0f54e2e9f7a67c482c34765366438d0064180a6c35f4495c5b",
+    "kernels/example.metal": "5d0a7cb33448fd3c982ab45b20a61102fe6cfb251831ab74b2290ab05207ebae",
+    "kernels/gfx_image.aeth": "931c255845e1e752a3974a04a3ba71a74cea3db7ec98a43bfaae65f96f9ef5cb",
+    "kernels/gfx_image.metal": "b4d965213ef3278527a3091c555272a49fb7c0aab493adf14f5f4dd460d4e71e",
+    "kernels/gfx_image.spv": "38aa9c7ece2e422302e149b0b0af9c954263e5c4e8b0b48723fb51922a090077",
+    "kernels/gfx_present.metal": "540c66498d5ac060a0965de7b80d54ace2a9fa0921b4747d36a8227edd57bf11",
+    "kernels/gfx_tile.aeth": "a785e8d4650efa9b3d4055e14199dac5fc04b323628672210a4e982729afdc71",
+    "kernels/gfx_tile.metal": "1019944c8c34b03976c3289e9b824faf36c07be2038eafff6ef235733e55b756",
+    "kernels/gfx_tile.spv": "5edab6d70c51afdc820291709987740308c748af46281d5ccf7d821756dd83d1",
+    "lib/MoltenVK.LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "lib/libMoltenVK.dylib": "4d7d734f96c1ad6a1044aea653554202bec89f18d2cb2db78b8ff1e90a3f7d8b",
+    "lib/libaether_graphics.a": "502728f5bccb11eb5024016c28b425aad5dfe6bea3df9d4aba925016c7121f00",
+    "lib/libaether_graphics.dylib": "1ff5e0e950de9062d9dfd76f1ad722a8e8908057d977bb2ccfde690707b7b2ac"
+  },
+  "kernels": {
+    "cpu": {
+      "abi": 1,
+      "buffers": 4,
+      "lanes": 64,
+      "layout": 17203,
+      "shared": 0,
+      "target": 5
+    },
+    "example.metal": {
+      "abi": 1,
+      "buffers": 4,
+      "lanes": 64,
+      "layout": 17203,
+      "shared": 0,
+      "target": 2
+    },
+    "gfx_image.metal": {
+      "abi": 1,
+      "buffers": 4,
+      "lanes": 64,
+      "layout": 17203,
+      "shared": 0,
+      "target": 2
+    },
+    "gfx_image.spv": {
+      "abi": 1,
+      "buffers": 4,
+      "lanes": 64,
+      "layout": 17203,
+      "shared": 0,
+      "target": 3
+    },
+    "gfx_present.metal": {
+      "abi": 1,
+      "buffers": 4,
+      "lanes": 64,
+      "layout": 17203,
+      "shared": 0,
+      "target": 6
+    },
+    "gfx_tile.metal": {
+      "abi": 1,
+      "buffers": 4,
+      "lanes": 64,
+      "layout": 17203,
+      "shared": 1,
+      "target": 2
+    },
+    "gfx_tile.spv": {
+      "abi": 1,
+      "buffers": 4,
+      "lanes": 64,
+      "layout": 17203,
+      "shared": 1,
+      "target": 3
+    }
+  },
+  "opt": 2,
+  "system": "Darwin"
+}

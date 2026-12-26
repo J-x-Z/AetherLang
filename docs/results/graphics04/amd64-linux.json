@@ -1,0 +1,42 @@
+{
+  "arch": "amd64",
+  "elapsed": 2.6032749169971794,
+  "kernel": "vmlinuz-6.12.117+deb13-cloud-amd64",
+  "kernel_sha256": "ed8f0dbdbefe3994093937f5ee934818ae902b88cb0b6bc423811c10d55b87b0",
+  "busybox": "7ae95c260622412ceba6eb9f45d68f616cdc091a1d71d6c0a08b5875bb2c31dd",
+  "libc": "cc7377e8816cefadbb4ee083f5387f67a4a883d90bc273160842a6ac075af662",
+  "image": "17163350d91be4c64fb6606bf5ef20ea645cea9d1d61d60067900981668eb68e",
+  "emulator": "QEMU emulator version 11.1.2",
+  "target": "x86_64-unknown-linux-gnu",
+  "physical": false,
+  "network": "internal loopback only",
+  "size": [
+    130,
+    78
+  ],
+  "image_cases": 56,
+  "graph_runs": 2,
+  "checksums": {
+    "copy": "af2114ec4c897fe2",
+    "bgra": "ab93521b3b705dab",
+    "scale": "cf5092bf111bf035",
+    "alpha": "378efc36cfb10efa",
+    "layers": "5a75bc1a292bc460",
+    "damage": "93128521d136cd7d",
+    "chain": "7770f69df844ad1d",
+    "blur": "df7b009912c38f1d"
+  },
+  "artifacts": {
+    "bin/graph-c": "3246198646aee6805ab34339effa31cc2855de7227084cbd78a937ee1a742c2c",
+    "bin/bench-c": "56ef9252275311bdfe13d5ca6d8a2fd1cfc3d913704a6b4c736c8d668383752d",
+    "bin/graph-llvm": "91abc4e7fac6c619337abbc447bdb4ae205affaae868dc5f2a70c8ea58a805b1",
+    "bin/bench-llvm": "88178ff6d095ada9680f80c0f03ec91ae929ddca9f5b14f172c5fa51456b4dc5"
+  },
+  "backends": [
+    "c",
+    "llvm"
+  ],
+  "graphics": "CPU only",
+  "compiler": "7cc1c309c2aeaf0fabbf006ebe7436f2e313c0023de42397ed3d907fa84d6873",
+  "devicec": "b3a82796e3957d30cb45ee7136891f29d5712aca3186a7bc19768bb343afeb7d"
+}

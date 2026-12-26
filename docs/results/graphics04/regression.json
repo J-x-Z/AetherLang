@@ -1,0 +1,360 @@
+{
+  "source": "8bd3d59e50a7b63e229ea6c5d314a3aec77dcb73",
+  "checks": [
+    {
+      "name": "core",
+      "status": "passed",
+      "seconds": 1.401803207991179
+    },
+    {
+      "name": "graph",
+      "status": "passed",
+      "seconds": 4.417234541993821
+    },
+    {
+      "name": "pool",
+      "status": "passed",
+      "seconds": 4.003352416009875
+    },
+    {
+      "name": "commands",
+      "status": "passed",
+      "seconds": 3.8950547499989625
+    },
+    {
+      "name": "cli",
+      "status": "passed",
+      "seconds": 9.447967499989318
+    },
+    {
+      "name": "equiv",
+      "status": "passed",
+      "seconds": 2.273202582990052
+    },
+    {
+      "name": "transfer",
+      "status": "passed",
+      "seconds": 3.1251118340005632
+    },
+    {
+      "name": "build-c",
+      "status": "passed",
+      "seconds": 1.7146534169733059
+    },
+    {
+      "name": "sdk-manifest",
+      "status": "passed",
+      "verified": 36,
+      "devices": [
+        "cpu"
+      ]
+    },
+    {
+      "name": "image-c",
+      "status": "passed",
+      "seconds": 0.5468632919946685
+    },
+    {
+      "name": "image-c-policy",
+      "status": "passed",
+      "seconds": 0.035679500026162714
+    },
+    {
+      "name": "build-llvm",
+      "status": "passed",
+      "seconds": 4.206331959023373
+    },
+    {
+      "name": "sdk-manifest",
+      "status": "passed",
+      "verified": 44,
+      "devices": [
+        "cpu",
+        "metal",
+        "vulkan"
+      ]
+    },
+    {
+      "name": "image-llvm",
+      "status": "passed",
+      "seconds": 0.8505299579992425
+    },
+    {
+      "name": "image-llvm-policy",
+      "status": "passed",
+      "seconds": 0.03685245799715631
+    },
+    {
+      "name": "metal",
+      "status": "passed",
+      "seconds": 31.183867624989944
+    },
+    {
+      "name": "swift",
+      "status": "passed",
+      "seconds": 6.54985525002121
+    },
+    {
+      "name": "present",
+      "status": "passed",
+      "seconds": 2.3136382079974283
+    },
+    {
+      "name": "gpu-image-metal",
+      "status": "passed",
+      "seconds": 1.125456582987681
+    },
+    {
+      "name": "vulkan",
+      "status": "passed",
+      "seconds": 1.8665367499925196
+    },
+    {
+      "name": "replay",
+      "status": "passed",
+      "seconds": 2.56374645800679
+    },
+    {
+      "name": "gpu-image-vulkan",
+      "status": "passed",
+      "seconds": 0.49626704200636595
+    },
+    {
+      "name": "rotation",
+      "status": "passed",
+      "seconds": 3.500041582999984
+    },
+    {
+      "name": "hosts",
+      "status": "passed",
+      "seconds": 21.91410837500007
+    },
+    {
+      "name": "complete",
+      "status": "passed"
+    }
+  ],
+  "differential": {
+    "image-c": {
+      "cases": 136,
+      "seed": 4217,
+      "words": 246780,
+      "steps": 809,
+      "reference": "681d98b2f5b93ff75f8ccabe2d0f4d690cbc37a6af9ca21e3bfc6f1e4a7b7449"
+    },
+    "image-llvm": {
+      "cases": 136,
+      "seed": 4217,
+      "words": 246780,
+      "steps": 809,
+      "reference": "681d98b2f5b93ff75f8ccabe2d0f4d690cbc37a6af9ca21e3bfc6f1e4a7b7449"
+    },
+    "gpu-image-vulkan": {
+      "target": "vulkan",
+      "reference": {
+        "cases": 136,
+        "seed": 4217,
+        "words": 246780,
+        "steps": 809,
+        "reference": "681d98b2f5b93ff75f8ccabe2d0f4d690cbc37a6af9ca21e3bfc6f1e4a7b7449"
+      },
+      "variants": [
+        {
+          "plans": 401,
+          "idle": 12,
+          "dispatches": 814,
+          "lookups": 0,
+          "hits": 0,
+          "promoted": 0,
+          "specialized": 0,
+          "background": 0,
+          "pending": 0,
+          "generic": 809,
+          "evicted": 0,
+          "compile_failures": 0,
+          "guard_rejections": 1,
+          "input_pixels": 143270,
+          "output_pixels": 126505,
+          "scratch_peak": 22512,
+          "logical_io_bytes": 2456720,
+          "parameter_bytes": 104192,
+          "tiled": 5,
+          "threadgroup_loads": 4800,
+          "native_status": 0,
+          "group": 64
+        },
+        {
+          "plans": 13,
+          "idle": 0,
+          "dispatches": 13,
+          "lookups": 26,
+          "hits": 14,
+          "promoted": 12,
+          "specialized": 13,
+          "background": 0,
+          "pending": 0,
+          "generic": 0,
+          "evicted": 0,
+          "compile_failures": 0,
+          "guard_rejections": 0,
+          "input_pixels": 6576,
+          "output_pixels": 8271,
+          "scratch_peak": 0,
+          "logical_io_bytes": 102064,
+          "parameter_bytes": 1664,
+          "tiled": 0,
+          "threadgroup_loads": 0,
+          "native_status": 0,
+          "group": 64
+        },
+        {
+          "plans": 16,
+          "idle": 0,
+          "dispatches": 16,
+          "lookups": 18,
+          "hits": 16,
+          "promoted": 2,
+          "specialized": 5,
+          "background": 0,
+          "pending": 0,
+          "generic": 11,
+          "evicted": 0,
+          "compile_failures": 0,
+          "guard_rejections": 0,
+          "input_pixels": 5168,
+          "output_pixels": 17214,
+          "scratch_peak": 0,
+          "logical_io_bytes": 206568,
+          "parameter_bytes": 2048,
+          "tiled": 0,
+          "threadgroup_loads": 0,
+          "native_status": 0,
+          "group": 64
+        }
+      ],
+      "churn": null
+    },
+    "gpu-image-metal": {
+      "target": "metal",
+      "reference": {
+        "cases": 136,
+        "seed": 4217,
+        "words": 246780,
+        "steps": 809,
+        "reference": "681d98b2f5b93ff75f8ccabe2d0f4d690cbc37a6af9ca21e3bfc6f1e4a7b7449"
+      },
+      "variants": [
+        {
+          "plans": 401,
+          "idle": 12,
+          "dispatches": 814,
+          "lookups": 0,
+          "hits": 0,
+          "promoted": 0,
+          "specialized": 0,
+          "background": 0,
+          "pending": 0,
+          "generic": 809,
+          "evicted": 0,
+          "compile_failures": 0,
+          "guard_rejections": 1,
+          "input_pixels": 143270,
+          "output_pixels": 126505,
+          "scratch_peak": 22512,
+          "logical_io_bytes": 2456720,
+          "parameter_bytes": 104192,
+          "tiled": 5,
+          "threadgroup_loads": 4800,
+          "native_status": 0,
+          "group": 64
+        },
+        {
+          "plans": 13,
+          "idle": 0,
+          "dispatches": 13,
+          "lookups": 26,
+          "hits": 14,
+          "promoted": 12,
+          "specialized": 13,
+          "background": 0,
+          "pending": 0,
+          "generic": 0,
+          "evicted": 0,
+          "compile_failures": 0,
+          "guard_rejections": 0,
+          "input_pixels": 6576,
+          "output_pixels": 8271,
+          "scratch_peak": 0,
+          "logical_io_bytes": 102064,
+          "parameter_bytes": 1664,
+          "tiled": 0,
+          "threadgroup_loads": 0,
+          "native_status": 0,
+          "group": 64
+        },
+        {
+          "plans": 16,
+          "idle": 0,
+          "dispatches": 16,
+          "lookups": 18,
+          "hits": 16,
+          "promoted": 2,
+          "specialized": 11,
+          "background": 2,
+          "pending": 1,
+          "generic": 5,
+          "evicted": 0,
+          "compile_failures": 0,
+          "guard_rejections": 0,
+          "input_pixels": 5168,
+          "output_pixels": 17214,
+          "scratch_peak": 0,
+          "logical_io_bytes": 206568,
+          "parameter_bytes": 2048,
+          "tiled": 0,
+          "threadgroup_loads": 0,
+          "native_status": 0,
+          "group": 64
+        }
+      ],
+      "churn": {
+        "plans": 17,
+        "idle": 0,
+        "dispatches": 17,
+        "lookups": 18,
+        "hits": 1,
+        "promoted": 17,
+        "specialized": 1,
+        "background": 16,
+        "pending": 16,
+        "generic": 16,
+        "evicted": 1,
+        "compile_failures": 0,
+        "guard_rejections": 0,
+        "input_pixels": 5491,
+        "output_pixels": 5814,
+        "scratch_peak": 0,
+        "logical_io_bytes": 69768,
+        "parameter_bytes": 2176,
+        "tiled": 0,
+        "threadgroup_loads": 0,
+        "native_status": 0,
+        "group": 64
+      }
+    },
+    "x-c0": {
+      "cases": 136,
+      "seed": 4217,
+      "words": 246780,
+      "steps": 809,
+      "reference": "681d98b2f5b93ff75f8ccabe2d0f4d690cbc37a6af9ca21e3bfc6f1e4a7b7449"
+    },
+    "x-o0": {
+      "cases": 136,
+      "seed": 4217,
+      "words": 246780,
+      "steps": 809,
+      "reference": "681d98b2f5b93ff75f8ccabe2d0f4d690cbc37a6af9ca21e3bfc6f1e4a7b7449"
+    }
+  }
+}

@@ -1,0 +1,310 @@
+{
+  "cc": "Apple clang version 21.0.0 (clang-2100.3.34.2)\nTarget: arm64-apple-darwin27.3.0\nThread model: posix\nInstalledDir: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin",
+  "compiler": "aethc 0.4.0-dev (self-hosted)",
+  "compiler_sha256": "7cc1c309c2aeaf0fabbf006ebe7436f2e313c0023de42397ed3d907fa84d6873",
+  "devicec_sha256": "02c3ae03cd8dd193dc67d38ffbab86ad89735bce3b4d7fc253305efe324a3fdd",
+  "host": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+  "kernel": {
+    "abi": 1,
+    "buffers": 4,
+    "lanes": 64,
+    "layout": 17203,
+    "shared": 0,
+    "target": 2
+  },
+  "msl_sha256": "b4d965213ef3278527a3091c555272a49fb7c0aab493adf14f5f4dd460d4e71e",
+  "runs": [
+    {
+      "alignment": 16384,
+      "allocations": 1,
+      "backpressure": 0,
+      "cache_hits": 0,
+      "cache_misses": 1,
+      "checksum": 5354742396051737889,
+      "compile_ns": 70373583,
+      "completions": 3000,
+      "device": "Apple M4",
+      "dispatches": 3007,
+      "event_wait_ns": 853171005,
+      "event_waits": 1565,
+      "failures": 0,
+      "fingerprint": "56040ee70605cd78a089b51d91e791c320d57fb007d35d09b974e8a9d551a221",
+      "frame494": {
+        "ack_ns": 142670416735250,
+        "callback_ns": 142670416728541,
+        "cpu_ns": 13542,
+        "dispatches": 2,
+        "elapsed_ns": 667250,
+        "enqueue_ns": 142670416060458,
+        "frame": 494,
+        "gpu_ns": 429583,
+        "input_ns": 142670415214458,
+        "offset": 9502720,
+        "queue_ns": 121250,
+        "request": -4,
+        "return_ns": 142670416062833,
+        "rows": 64,
+        "start_ns": 142670415637958,
+        "target": 2,
+        "used": 51412992,
+        "y": 989
+      },
+      "frames": 3000,
+      "gpu_logical_pixel_bytes": 26473881600,
+      "gpu_ns": 767363321,
+      "headless_frames_per_s": 3382.2680170688905,
+      "host_payload_copies": 0,
+      "host_payload_copy_bytes": 0,
+      "initial_host_stores": 59707392,
+      "input_batches": 3000,
+      "input_events": 6000,
+      "metadata_allocations": 3,
+      "metadata_bytes": 96224,
+      "nonblocking_pending": 3000,
+      "overlaps": 0,
+      "pace_blocked": 2985,
+      "parameter_bytes": 384896,
+      "peak_frames": 3,
+      "peak_unacknowledged": 3,
+      "physical_payload_bytes": 52428800,
+      "pool_allocations": 17,
+      "pool_peak": 51412992,
+      "pool_peak_end": 51412992,
+      "pool_reclaimed": 17,
+      "pool_stalls": 6,
+      "process_cpu_ns": 107145000,
+      "queue_ns": 1221946283,
+      "rotations": 6,
+      "rotations_before_previous_callback": 6,
+      "rss_peak_bytes": 65568768,
+      "stalls": 6,
+      "submissions": 3000,
+      "timing": {
+        "ack_interval_ns": {
+          "p50": 250417,
+          "p95": 828291,
+          "p99": 1681042,
+          "samples": 2999
+        },
+        "callback_to_ack_ns": {
+          "p50": 8292,
+          "p95": 55292,
+          "p99": 658958,
+          "samples": 3000
+        },
+        "cpu_ns": {
+          "p50": 8083,
+          "p95": 24333,
+          "p99": 68959,
+          "samples": 3000
+        },
+        "damage_gpu_ns": {
+          "p50": 30625,
+          "p95": 55000,
+          "p99": 238666,
+          "samples": 1497
+        },
+        "elapsed_ns": {
+          "p50": 838208,
+          "p95": 1762333,
+          "p99": 2948625,
+          "samples": 3000
+        },
+        "encode_submit_ns": {
+          "p50": 6000,
+          "p95": 25791,
+          "p99": 73833,
+          "samples": 3000
+        },
+        "full_gpu_ns": {
+          "p50": 406416,
+          "p95": 811749,
+          "p99": 1357500,
+          "samples": 1496
+        },
+        "gpu_ns": {
+          "p50": 401458,
+          "p95": 658166,
+          "p99": 1245624,
+          "samples": 3000
+        },
+        "input_to_callback_ns": {
+          "p50": 868959,
+          "p95": 2066708,
+          "p99": 4416000,
+          "samples": 3000
+        },
+        "input_to_poll_ns": {
+          "p50": 215458,
+          "p95": 823083,
+          "p99": 1575666,
+          "samples": 3000
+        },
+        "missing_gpu_timestamps": 0,
+        "queue_ns": {
+          "p50": 317458,
+          "p95": 922458,
+          "p99": 1382917,
+          "samples": 3000
+        }
+      },
+      "trace": "metal-50.csv",
+      "trace_sha256": "d49243707c0c4dd6878f8e93b6548ec139933e377574a1876af5ee672e42737d",
+      "verified_pixels": 8294400,
+      "wall_ns": 886978792,
+      "window_bytes": 67108864
+    },
+    {
+      "alignment": 16384,
+      "allocations": 1,
+      "backpressure": 0,
+      "cache_hits": 0,
+      "cache_misses": 1,
+      "checksum": 5354742396051737889,
+      "compile_ns": 1079916,
+      "completions": 3000,
+      "device": "Apple M4",
+      "dispatches": 3007,
+      "event_wait_ns": 734794045,
+      "event_waits": 1551,
+      "failures": 0,
+      "fingerprint": "56040ee70605cd78a089b51d91e791c320d57fb007d35d09b974e8a9d551a221",
+      "frame494": {
+        "ack_ns": 142671406196125,
+        "callback_ns": 142671406193000,
+        "cpu_ns": 12083,
+        "dispatches": 2,
+        "elapsed_ns": 833250,
+        "enqueue_ns": 142671405359250,
+        "frame": 494,
+        "gpu_ns": 430791,
+        "input_ns": 142671404926625,
+        "offset": 51412992,
+        "queue_ns": 299334,
+        "request": 0,
+        "return_ns": 142671405361791,
+        "rows": 64,
+        "start_ns": 142671405352000,
+        "target": 2,
+        "used": 59801600,
+        "y": 989
+      },
+      "frames": 3000,
+      "gpu_logical_pixel_bytes": 26473881600,
+      "gpu_ns": 745339259,
+      "headless_frames_per_s": 3983.163608231445,
+      "host_payload_copies": 0,
+      "host_payload_copy_bytes": 0,
+      "initial_host_stores": 59707392,
+      "input_batches": 3000,
+      "input_events": 6000,
+      "metadata_allocations": 3,
+      "metadata_bytes": 96224,
+      "nonblocking_pending": 3000,
+      "overlaps": 6,
+      "pace_blocked": 2997,
+      "parameter_bytes": 384896,
+      "peak_frames": 3,
+      "peak_unacknowledged": 3,
+      "physical_payload_bytes": 60817408,
+      "pool_allocations": 17,
+      "pool_peak": 59801600,
+      "pool_peak_end": 59801600,
+      "pool_reclaimed": 17,
+      "pool_stalls": 0,
+      "process_cpu_ns": 83564000,
+      "queue_ns": 1085812629,
+      "rotations": 6,
+      "rotations_before_previous_callback": 6,
+      "rss_peak_bytes": 65404928,
+      "stalls": 0,
+      "submissions": 3000,
+      "timing": {
+        "ack_interval_ns": {
+          "p50": 286167,
+          "p95": 649542,
+          "p99": 1098458,
+          "samples": 2999
+        },
+        "callback_to_ack_ns": {
+          "p50": 7083,
+          "p95": 17209,
+          "p99": 34667,
+          "samples": 3000
+        },
+        "cpu_ns": {
+          "p50": 6208,
+          "p95": 15292,
+          "p99": 33459,
+          "samples": 3000
+        },
+        "damage_gpu_ns": {
+          "p50": 30291,
+          "p95": 42999,
+          "p99": 138750,
+          "samples": 1497
+        },
+        "elapsed_ns": {
+          "p50": 835875,
+          "p95": 1391291,
+          "p99": 1941500,
+          "samples": 3000
+        },
+        "encode_submit_ns": {
+          "p50": 4291,
+          "p95": 11541,
+          "p99": 27208,
+          "samples": 3000
+        },
+        "full_gpu_ns": {
+          "p50": 405708,
+          "p95": 792000,
+          "p99": 1314749,
+          "samples": 1496
+        },
+        "gpu_ns": {
+          "p50": 400375,
+          "p95": 622541,
+          "p99": 1133499,
+          "samples": 3000
+        },
+        "input_to_callback_ns": {
+          "p50": 866625,
+          "p95": 1747125,
+          "p99": 2224375,
+          "samples": 3000
+        },
+        "input_to_poll_ns": {
+          "p50": 274291,
+          "p95": 645000,
+          "p99": 1094625,
+          "samples": 3000
+        },
+        "missing_gpu_timestamps": 0,
+        "queue_ns": {
+          "p50": 309667,
+          "p95": 725625,
+          "p99": 1185792,
+          "samples": 3000
+        }
+      },
+      "trace": "metal-58.csv",
+      "trace_sha256": "506f845482b7590d9c72ae8239b1e2d397e1ddc1accb1879eea8aa1419b81812",
+      "verified_pixels": 8294400,
+      "wall_ns": 753170167,
+      "window_bytes": 67108864
+    }
+  ],
+  "sources": {
+    "examples/graphics/pool.aeth": "4fa26764e690b257afea7c9a9f5ba563e95dfb560cd3fb6caaf1d131abcbdf5c",
+    "examples/graphics/rotation.c": "55d37b86c9feb1fd27b773e732d916197a118db6913ef286e184bf2a0c6f2e2e",
+    "runtime/device/gfx_image.aeth": "931c255845e1e752a3974a04a3ba71a74cea3db7ec98a43bfaae65f96f9ef5cb",
+    "runtime/graphics/gfx_metal.h": "074a5294aa9e1fd506f7ab7d2341ea8248617be25a919b46cdb308fdf8879a7d",
+    "runtime/graphics/gfx_pool.h": "ea78b1d5541b3fa35003ca4d06f6eb1dfc9170a629a81e824f6b9a5422e404de",
+    "runtime/graphics/metal.m": "533d63b3b917ffc58018c26e8cb8f7b1d8ec45a274c78b3f6426daa410c61d31",
+    "stdlib/gfx_pacing.aeth": "14382bb84f8c4cd42cbeaed3597743a6c4e0ea79271f479ce46c5bba016df63c",
+    "stdlib/gfx_pool.aeth": "15b1e2319f06befa5ad854e9943829e17ea0f601e9830902155f339c5750e24c",
+    "tests/graphics/rotation.py": "257accb9d4712a8a7cbd9dec6391cb6e5abfa81e18b8b5be0f4dc924c6cbb227"
+  },
+  "workload": "headless Metal, 1920x1080 alternating full and 64 rows, two logical windows, one ordered command queue, synthetic input, no screen or VM"
+}
