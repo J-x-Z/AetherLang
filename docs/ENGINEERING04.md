@@ -1,6 +1,18 @@
 # AetherLang 0.4.0-dev 工程验收
 
-下文保留初期验收快照。其后完成的[图形编译、运行时和日用包验证](GFX.md)使用更新的源码，独立列出测试条件与结果。
+本分支增加了[图形编译和运行时](GFX.md)、[独立系统 SDK](SYSTEMS.md)和[虚拟化接入指南](COCOA_WAY_SYSTEMS.md)。完整 POSIX 开发包增加 `--bundle-graphics --bundle-systems`，在 macOS 使用 `--bundle-vulkan` 可同时打入 Vulkan 适配器。新包安装时指定独立的 `--prefix`。只将 `aether04` 入口链接到通常的 PATH，避免改变现有工程。
+
+~~~sh
+aether04 --version
+aether04 --bin
+aether04 --graphics-sdk
+aether04 --systems-sdk
+aether04 jxz-native --version
+aether04 aether-vdevice check "$(aether04 --systems-sdk)/examples/devices/input.json"
+aether04 aether-mcp --root "$PWD" --systems-sdk "$(aether04 --systems-sdk)"
+~~~
+
+选择器只改变子进程环境，默认忽略外部 AETHC、AETHER_PATH 和配套工具路径，保留 CC、AETHER_BACKEND、显式模块参数和工程配置。需要自定义环境时使用 `aether04 --inherit-tools jxz-native check`。MCP 命令前台等待标准输入。以下段落保留初期验收快照，版本和结果仅适用于各自的构建。
 
 **本地候选，源码 `8f314f4`，2026-12-26。** 对照基线为 `70280e7`。后续提交添加了离线页面收集器、测试、记录和说明，编译器与标准库未变。收集器用原始运行记录重建的四个页面及摘要与交付文件逐字节相同。开发包和网页均在外置工作盘，GitHub 发布版与本机日用工具仍为 0.3.3。下列数据来自同一轮分阶段验收，具体输入以[能力矩阵](results/engineering04/matrix.json)和[原始记录目录](results/engineering04/catalog.json)中的版本及摘要为准。
 

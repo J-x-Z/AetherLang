@@ -6,6 +6,8 @@
 
 [0.4 图形 SDK](docs/GFX_SDK.md) 提供帧图编译、CPU / Metal / Vulkan 图像内核和可接入已有命令缓冲的 Metal 渲染通道。参见 [M4 实测与复现](docs/GFX.md)、[Cocoa-Way 接入指南](docs/COCOA_WAY_3.md)。
 
+[系统 SDK](docs/SYSTEMS.md) 可生成虚拟设备和二进制协议，处理 split、packed 两种 VirtIO 队列，检查共享内存所有权。宿主可按需从 C、C++、Rust 或 Swift 链接单个静态库。[系统接入指南](docs/COCOA_WAY_SYSTEMS.md)列出了实测结果和宿主边界。
+
 AetherLang 通过 LLVM 或 C 把有类型的程序编译为原生可执行文件。
 可以用 **Script**（`.ath`）写命令行工具，用 **Core**（`.aeth`）控制内存布局和 C 接口，也可以把量子电路编译给内置的 CPU 或 GPU 模拟器运行。两种语法编写的原生程序共用类型检查器。
 

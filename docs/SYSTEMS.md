@@ -7,7 +7,8 @@ Set `S` to the unpacked SDK root or run `S=$(aether04 --systems-sdk)` with the l
 The following commands use a POSIX host kit and a new writable directory `W`. Compare the SHA-256 of `sdk.json` with the receipt from the supplier. The Python verifier is optional. The host tools and libraries have no Python runtime dependency.
 
 ```sh
-S=$(aether04 --systems-sdk)
+S=${S:-$(aether04 --systems-sdk)}
+test -r "$S/sdk.json" || exit 1
 W=$(mktemp -d)
 python3 -B "$S/verify.py" --native
 "$S/bin/aether-vdevice" check "$S/examples/devices/input.json"

@@ -6,6 +6,8 @@
 
 The [0.4 graphics kit](docs/GFX_SDK.md) includes a frame graph compiler, CPU / Metal / Vulkan image kernels, and an embeddable Metal render pass. See the [M4 measurements](docs/GFX.md) and [Cocoa-Way integration guide](docs/COCOA_WAY_3.md).
 
+The [Systems SDK](docs/SYSTEMS.md) generates virtual devices and binary protocols, processes split and packed VirtIO queues, and checks shared-memory ownership. Link individual archives from C, C++, Rust or Swift. The [systems guide](docs/COCOA_WAY_SYSTEMS.md) covers host responsibilities and measured workloads.
+
 AetherLang compiles typed programs to native executables through LLVM or C.
 Write a command-line tool in **Script** (`.ath`), use **Core** (`.aeth`) for
 explicit memory layout and C interfaces, or compile a quantum circuit for

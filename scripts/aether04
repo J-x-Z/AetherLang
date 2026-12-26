@@ -8,10 +8,24 @@ while [ -L "$path" ]; do
     case "$link" in /*) path=$link;; *) path=$(dirname "$path")/$link;; esac
 done
 dir=$(CDPATH= cd -- "$(dirname "$path")" && pwd -P)
+# JXZ selects different compilers for normal and self-hosted commands. Let
+# it resolve both within this kit. Leave backend, CC and project flags intact.
+if [ "${1-}" = --inherit-tools ]; then
+    shift
+else
+    unset AETHC AETHER_PATH AETHER_VERIFY AETHER_DEVICEC AETHER_DEVICE_BUILD \
+          AETHER_EQUIV AETHER_QISAC AETHER_SCHEDULE AETHER_VQOBSERVE AETHER_VQRUN AETHER_VQSAMPLE
+fi
 if [ -d "$dir/systems/bin" ]; then PATH="$dir/systems/bin:$PATH"; fi
 export PATH="$dir:$PATH"
 case "${1-}" in
-    --bin|--prefix) printf '%s\n' "$dir"; exit 0 ;;
+    --bin) printf '%s\n' "$dir"; exit 0 ;;
+    --prefix)
+        case "$dir" in
+            */.aether-releases/*) printf '%s\n' "${dir%/.aether-releases/*}" ;;
+            *) printf '%s\n' "$dir" ;;
+        esac
+        exit 0 ;;
     --graphics-sdk|--systems-sdk)
         sdk=${1#--}
         sdk=${sdk%-sdk}
@@ -23,9 +37,10 @@ case "${1-}" in
         exit 0 ;;
     ''|-h|--help)
         "$dir/aethc-native" --version
-        printf '%s\n' 'Usage: aether04 TOOL [arguments...]' \
+        printf '%s\n' 'Usage: aether04 [--inherit-tools] TOOL [arguments...]' \
             '       aether04 build|check SOURCE [arguments...]' \
-            '       aether04 --bin | --graphics-sdk | --systems-sdk | --version' \
+            '       aether04 --bin | --prefix | --graphics-sdk | --systems-sdk | --version' \
+            'Use --inherit-tools to honor external AETHC, AETHER_PATH and companion tool paths.' \
             'Examples: aether04 jxz-native --help' \
             '          aether04 aether-vdevice --help' \
             '          aether04 aether-graphics plan --ops 105 --mode fused --json'

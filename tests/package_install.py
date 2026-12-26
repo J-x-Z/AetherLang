@@ -37,6 +37,12 @@ def package(version, tools=None):
         path.parent.mkdir(parents=True, exist_ok=True)
         if name == 'aether04':
             shutil.copy2(root/'scripts/aether04', path)
+        elif name == 'jxz-native':
+            path.write_text('#!/bin/sh\n'
+                'if [ "${1-}" = probe ]; then\n'
+                '  printf "%s\\n" "${AETHC-unset}" "${AETHER_PATH-unset}" "${AETHER_DEVICEC-unset}" '
+                '"${AETHER_BACKEND-unset}" "$(command -v aethc-native)" "$(command -v aether-dx)"\n'
+                f'else echo {version}\nfi\n')
         else:
             path.write_text(f'#!/bin/sh\necho {version}\n')
         path.chmod(0o755)
@@ -83,6 +89,14 @@ def check(version):
 one, two = package('one'), package('two')
 invoke('install', one, extra=['--manifest-sha256', hashlib.sha256((one/'manifest.json').read_bytes()).hexdigest()])
 check('one')
+selector = work/'select kit'
+assert Path(subprocess.check_output([selector,'--prefix'],text=True).strip()) == prefix.resolve()
+stale = dict(os.environ, AETHC='old', AETHER_PATH='old-stdlib', AETHER_DEVICEC='old-devicec', AETHER_BACKEND='c')
+for args_,expected in [([],['unset']*3), (['--inherit-tools'],['old','old-stdlib','old-devicec'])]:
+    got = subprocess.check_output([selector,*args_,'jxz-native','probe'],text=True,env=stale).splitlines()
+    assert got[:4] == [*expected,'c']
+    assert [Path(v) for v in got[4:]] == [(prefix/'bin'/v).resolve() for v in ('aethc-native','systems/bin/aether-dx')]
+    records.append(dict(label='external-paths-'+('inherit' if args_ else 'isolate'),exit=0))
 for name in optional_tools:
     (two/name).chmod(0o644)
     invoke('non-executable-package-'+name, two, 1)
