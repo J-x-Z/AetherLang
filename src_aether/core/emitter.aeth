@@ -646,30 +646,39 @@ fn boot_c_naked(ctx:*BootContext,block:*BootNode){
  }
 }
 fn boot_c_asm(ctx:*BootContext,node:*BootNode){
- let out:*BootNode=ba_output(node);
  let mut p:*BootNode=node.params;
- while p!=0 as *BootNode{if p.left!=0 as *BootNode{boot_emit_expr(ctx,p.left);}p=p.next;}
+ while p!=0 as *BootNode&&!ctx.failed{
+  if p.left!=0 as *BootNode{boot_emit_expr(ctx,p.left);}
+  if p.right!=0 as *BootNode{
+   boot_emit_place(ctx,p.right);
+   if p.op==BA_INOUT{boot_read_place(ctx,p.right);}
+   else{boot_c_decl(ctx,p.right);boot_c_text(ctx,"0;\n");}
+  }
+  p=p.next;
+ }
  if ctx.failed{return;}
- if out!=0 as *BootNode{
-  boot_c_decl(ctx,node);if out.op==BA_INOUT{boot_c_temp(ctx,out.left);}else{boot_c_text(ctx,"0");}
-  boot_c_text(ctx,";\n");
- }
- boot_c_text(ctx,"__asm__ volatile (");ba_template(ctx,node,1);boot_c_text(ctx," : ");
- if out!=0 as *BootNode{
-  if out.op==BA_INOUT{boot_c_text(ctx,"\"+");}else{boot_c_text(ctx,"\"=");}
-  fprintf(ctx.output,"%s\" (",out.name);boot_c_temp(ctx,node);boot_c_text(ctx,")");
- }
+ debug_location(ctx,node);boot_c_text(ctx,"__asm__ volatile (");ba_template(ctx,node,1);
  let mut group:i32=0;
- while group<2{
+ while group<3{
   boot_c_text(ctx," : ");let mut comma:bool=false;p=node.params;
   while p!=0 as *BootNode{
-   if (group==0&&p.op==BA_IN)||(group==1&&p.op==BA_CLOBBER){
-    if comma{boot_c_text(ctx,",");}comma=true;fprintf(ctx.output,"\"%s\"",p.name);
-    if group==0{boot_c_text(ctx," (");boot_c_temp(ctx,p.left);boot_c_text(ctx,")");}
+   if (group==0&&p.right!=0 as *BootNode)||(group==1&&p.op==BA_IN)||(group==2&&p.op==BA_CLOBBER){
+    if comma{boot_c_text(ctx,",");}comma=true;
+    boot_c_text(ctx,"\"");
+    if group==0{if p.op==BA_INOUT{boot_c_text(ctx,"+");}else{boot_c_text(ctx,"=");}}
+    fprintf(ctx.output,"%s\"",p.name);
+    if group!=2{
+     boot_c_text(ctx," (");boot_c_temp(ctx,if group==0 {p.right} else {p.left});boot_c_text(ctx,")");
+    }
    }
    p=p.next;
   }
   group+=1;
  }
  boot_c_text(ctx,");\n");
+ p=node.params;
+ while p!=0 as *BootNode{
+  if p.right!=0 as *BootNode{boot_write_place(ctx,p.right,p.right);}
+  p=p.next;
+ }
 }

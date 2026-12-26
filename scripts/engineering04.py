@@ -188,6 +188,8 @@ class Session:
 
     def kernel(self):
         self.suite("assembly","--cross")
+        self.call("seed-assembly",*self.py,SUITES/"assembly.py","--compiler",self.seed,
+                  "--seed","--cross","--work-dir",self.out/"seed-assembly")
         zig=["--zig",self.args.zig] if self.args.zig else []
         # A cross Clang may not have a native macOS SDK. Keep CC for host
         # builds and select the guest compiler only for foreign objects.

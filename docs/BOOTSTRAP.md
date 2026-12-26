@@ -269,13 +269,22 @@ QEMU runs the same Aether periodic timer and ordinary worker compiled by the
 seed and the self-host at O0 and O2. Both compilers now accept `@naked` on parameterless void functions with
 only nonempty operandless assembly in `unsafe` blocks. Assembly owns the
 return. Use `#[no_mangle]` for a named entry from a linker script. The
-self-host also checks standalone `asm!` with integer and raw-pointer inputs,
-one mutable binding as output or inout, register class `r` or x86-64
-`a,b,c,d,S,D`, and explicit `cc` and `memory` clobbers. Operand numbers
-start at zero in source order, ignoring clobbers. Write `$$` for a literal
-dollar. Register names in an x86 template have one percent sign. Multiple
-outputs and advanced constraints still need the seed. The C route uses
-Clang/GCC extensions. Both routes trust the assembly and declared effects.
+self-host also checks standalone `asm!` with integer and raw-pointer
+inputs and multiple mutable bindings for `out` and `inout`. Use general
+register class `r`, or `&r` for an output overwritten before the last
+input read. The default permits a late output to reuse an input register.
+Fixed `a,b,c,d,S,D` registers require x86-64. Explicit clobbers are `cc`
+and `memory`. Operand numbers start at zero in source order, ignoring
+clobbers. Write `$$` for a literal dollar. Register names in an x86 template
+have one percent sign. See [wide multiplication](../examples/asm_test.aeth).
+
+Both compilers reject duplicate output bindings and out-of-range placeholders
+during checking. Use one `inout` instead of declaring a fixed register twice.
+Operands are evaluated in source order and results written back after the
+instruction. The self-host accepts at most 30 operands including clobbers.
+Projected destinations, vector operands and other native constraint classes
+still require the seed. The C route uses Clang/GCC extensions. Both routes
+trust the assembly, including its effects and assignment of every output.
 The QEMU tests run both backends against an emulated debug console,
 periodic interrupts, a software interrupt and an exception with a hardware
 error code. They never execute privileged port instructions on the host. See the [timer](../tests/kernel_timer.py),

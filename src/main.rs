@@ -5,6 +5,7 @@ compile_error!("select one LLVM version: use the default LLVM 21 build, or use -
 #[cfg(all(feature = "llvm23", not(feature = "llvm")))]
 extern crate llvm_sys_23 as llvm_sys;
 
+mod asm_template;
 mod intrinsics;
 mod frontend;
 mod middle;

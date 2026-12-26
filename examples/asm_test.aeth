@@ -9,5 +9,13 @@ fn main()->i32 {
         asm!("nop", clobber("memory"));
     }
     if x!=23 || y!=13{return 1;}
+    // mulq reads RAX and returns the 128-bit product in RDX:RAX.
+    let mut low:u64=9223372036854775809;
+    let mut high:u64=0;
+    let factor:u64=3;
+    unsafe {
+        asm!("mulq $1",inout("a") low,in("r") factor,out("d") high,clobber("cc"));
+    }
+    if low!=9223372036854775811 || high!=1{return 2;}
     return 0;
 }

@@ -705,13 +705,7 @@ pub struct ClosureParam {
     pub ty: Option<Type>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum AsmOperandKind {
-    Input,  // in(reg) val
-    Output, // out(reg) val
-    InOut,  // inout(reg) val
-    Clobber, // clobber("memory")
-}
+pub use crate::asm_template::OperandKind as AsmOperandKind;
 
 /// Literal value
 #[derive(Debug, Clone, PartialEq)]

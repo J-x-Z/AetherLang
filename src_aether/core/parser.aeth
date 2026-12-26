@@ -1036,8 +1036,8 @@ fn boot_p_pattern(ctx:*BootContext,depth:i32)->*BootNode{
  }return pattern;
 }
 
-// Turn the single output into an ordinary assignment, so mutability, loans,
-// volatility and writeback all go through the existing place machinery.
+// Keep output places on the operand itself. One asm statement evaluates
+// inputs once and writes all destinations after the instruction completes.
 fn boot_p_asm(ctx:*BootContext)->*BootNode{
  let token:*BootToken=ctx.cursor;boot_p_advance(ctx);
  if !boot_p_expect(ctx,33,"expected '!' after asm") || !boot_p_expect(ctx,40,"expected '(' after asm!"){return 0 as *BootNode;}
@@ -1060,13 +1060,9 @@ fn boot_p_asm(ctx:*BootContext)->*BootNode{
   boot_p_advance(ctx);if !boot_p_expect(ctx,41,"expected ')' after assembly constraint"){return 0 as *BootNode;}
   if part.op==BA_IN{part.left=boot_p_expression(ctx,0);}
   else if part.op!=BA_CLOBBER{
-   if stmt.kind==BN_ASSIGN{boot_error(ctx,ctx.cursor,"self-host assembly supports one output");return 0 as *BootNode;}
    let name:*BootToken=boot_p_name(ctx);if ctx.failed{return 0 as *BootNode;}
-   stmt.kind=BN_ASSIGN;stmt.left=boot_node(ctx,BN_IDENT,name);if ctx.failed{return 0 as *BootNode;}
-   stmt.left.name=name.text;stmt.right=code;
-   if part.op==BA_INOUT{
-    part.left=boot_node(ctx,BN_IDENT,name);if ctx.failed{return 0 as *BootNode;}part.left.name=name.text;
-   }
+   part.right=boot_node(ctx,BN_IDENT,name);if ctx.failed{return 0 as *BootNode;}
+   part.right.name=name.text;
   }
   if tail==0 as *BootNode{code.params=part;}else{tail.next=part;}tail=part;
  }

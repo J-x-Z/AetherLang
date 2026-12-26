@@ -10,7 +10,7 @@ use crate::frontend::ast::{
 use crate::middle::ir::{
     IRModule, IRFunction, IRType, BlockId, Register,
     Instruction, Terminator, Value, Constant, UnaryOp, IRGlobal, IRInitializer, IRLayoutQuery,
-    BinOp as IRBinOp, IRAsmOperand, IRAsmOperandKind, IRExtern,
+    BinOp as IRBinOp, IRAsmOperand, IRExtern,
 };
 use crate::utils::Result;
 use crate::frontend::semantic::{SemanticFacts, ScalarConstant, TypedInitializer, InitializerValue, ResolvedMethodCall, ReceiverAdjustment};
@@ -1035,12 +1035,7 @@ impl IRGenerator {
                         if let Some(expr) = &operand.expr { input = Some(self.generate_expr(expr)?); }
                     }
                     ir_operands.push(IRAsmOperand {
-                        kind: match operand.kind {
-                            ast::AsmOperandKind::Input => IRAsmOperandKind::Input,
-                            ast::AsmOperandKind::Output => IRAsmOperandKind::Output,
-                            ast::AsmOperandKind::InOut => IRAsmOperandKind::InOut,
-                            ast::AsmOperandKind::Clobber => IRAsmOperandKind::Clobber,
-                        },
+                        kind: operand.kind,
                         constraint: operand.options.clone(), input, output,
                     });
                 }

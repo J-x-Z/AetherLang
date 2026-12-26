@@ -301,16 +301,17 @@ fn boot_check_expr_inner(ctx:*BootContext,node:*BootNode,expected:*BootType)->*B
   let mut p:*BootNode=node.params;
   while p!=0 as *BootNode&&!ctx.failed{
    p.ty=unit;
-   if p.op==BA_OUT || p.op==BA_INOUT{
-    if !boot_integer(expected) && (expected==0 as *BootType || expected.kind!=BY_PTR){
+   if p.right!=0 as *BootNode{
+    let dest:*BootType=boot_check_expr(ctx,p.right,0 as *BootType);
+    if ctx.failed || !boot_place_writable(ctx,p.right){return 0 as *BootType;}
+    if !boot_integer(dest) && dest.kind!=BY_PTR{
      boot_error(ctx,p.token,"assembly output needs an integer or raw pointer binding");return 0 as *BootType;
     }
-    node.ty=expected;p.ty=expected;
+    p.ty=dest;
    }
    if p.left!=0 as *BootNode{
     let ty:*BootType=boot_check_expr(ctx,p.left,0 as *BootType);if ctx.failed{return 0 as *BootType;}
     if !boot_integer(ty)&&ty.kind!=BY_PTR{boot_error(ctx,p.token,"assembly input needs an integer or raw pointer");return 0 as *BootType;}
-    if p.op==BA_INOUT && !boot_expect(ctx,p.left,ty,expected){return 0 as *BootType;}
     p.ty=ty;
    }
    p=p.next;

@@ -1457,8 +1457,12 @@ impl SemanticAnalyzer {
                 Ok(target_ty)
             }
             Expr::Range { .. } => Ok(ResolvedType::Unknown),
-            Expr::Asm { operands, span, .. } => {
+            Expr::Asm { template, operands, span } => {
                 if self.unsafe_depth==0 {return Err(Error::semantic_expected("E2401","unsafe block for inline assembly",*span));}
+                crate::asm_template::render(template, operands.iter().map(|op| op.kind), false)
+                    .map_err(|message| Error::semantic_expected("E2401", &message, *span))?;
+                let mut destinations = HashSet::new();
+                let mut registers = HashSet::new();
                 let mut diverges=false;
                 for operand in operands {
                     // One option becomes one constraint. Do not let embedded
@@ -1467,7 +1471,24 @@ impl SemanticAnalyzer {
                         !b.is_ascii_graphic() || matches!(b, b'"' | b'\\' | b',' | b':')) {
                         return Err(Error::semantic_expected("E2401","one nonempty assembly constraint",*span));
                     }
+                    let constraint = operand.options.trim_start_matches(['+', '=', '&']);
+                    if matches!(operand.kind, AsmOperandKind::Input | AsmOperandKind::Clobber)
+                        && operand.options.starts_with('&') {
+                        return Err(Error::semantic_expected("E2401", "early clobber requires an output", *span));
+                    }
+                    if (matches!(operand.kind, AsmOperandKind::Clobber) ||
+                        matches!(constraint, "a" | "b" | "c" | "d" | "S" | "D")) &&
+                        !registers.insert(constraint) {
+                        return Err(Error::semantic_expected("E2401", "duplicate clobber or fixed register, use inout", *span));
+                    }
                     if let Some(expr)=&operand.expr {
+                        if matches!(operand.kind, AsmOperandKind::Output | AsmOperandKind::InOut) {
+                            if let Expr::Ident(id) = expr {
+                                if !destinations.insert(&id.name) {
+                                    return Err(Error::semantic_expected("E2401", "duplicate assembly destination", id.span));
+                                }
+                            }
+                        }
                         let ty=self.check_expr(expr)?;
                         diverges |= ty==ResolvedType::NEVER;
                         if matches!(operand.kind,AsmOperandKind::Output|AsmOperandKind::InOut) {self.check_assignable(expr)?;}

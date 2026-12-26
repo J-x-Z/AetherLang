@@ -307,13 +307,7 @@ pub struct IRAsmOperand {
     pub output: Option<Register>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum IRAsmOperandKind {
-    Input,
-    Output,
-    InOut,
-    Clobber,
-}
+pub use crate::asm_template::OperandKind as IRAsmOperandKind;
 
 /// Block terminator
 #[derive(Debug, Clone)]
@@ -381,37 +375,7 @@ impl fmt::Display for Constant {
 /// Aether asm placeholders use source operand order ($0, $1, ...). Native
 /// constraints put outputs before inputs; both backends use this same mapping.
 pub fn render_asm_template(template: &str, operands: &[IRAsmOperand], c_syntax: bool) -> std::result::Result<String, String> {
-    let output_count = operands.iter().filter(|op| op.output.is_some()).count();
-    let mut output_index = 0;
-    let mut input_index = output_count;
-    let mut mapping = Vec::new();
-    for operand in operands {
-        if operand.output.is_some() {
-            mapping.push(output_index);
-            output_index += 1;
-            // LLVM represents inout as an output plus a separately numbered
-            // input tied to it. GNU C's +constraint hides that input.
-            if !c_syntax && matches!(operand.kind, IRAsmOperandKind::InOut) {
-                input_index += 1;
-            }
-        }
-        else if matches!(operand.kind, IRAsmOperandKind::Input) { mapping.push(input_index); input_index += 1; }
-    }
-    let mut chars = template.chars().peekable();
-    let mut result = String::new();
-    while let Some(ch) = chars.next() {
-        if ch == '$' {
-            if chars.peek() == Some(&'$') { chars.next(); result.push_str(if c_syntax { "$" } else { "$$" }); continue; }
-            let mut digits = String::new();
-            while chars.peek().is_some_and(|ch| ch.is_ascii_digit()) { digits.push(chars.next().unwrap()); }
-            if digits.is_empty() { return Err("asm literal '$' must be escaped as '$$'".into()); }
-            let index: usize = digits.parse().map_err(|_| "invalid asm operand index")?;
-            let mapped = mapping.get(index).ok_or_else(|| format!("asm operand ${index} does not exist"))?;
-            result.push(if c_syntax { '%' } else { '$' }); result.push_str(&mapped.to_string());
-        } else if ch == '%' && c_syntax { result.push_str("%%"); }
-        else { result.push(ch); }
-    }
-    Ok(result)
+    crate::asm_template::render(template, operands.iter().map(|op| op.kind), c_syntax)
 }
 
 /// Binary operation

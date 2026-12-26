@@ -236,6 +236,22 @@ fn br_expr(state:*BootBorrowState,node:*BootNode,consume:bool)->*BootBorrowOrigi
   if br_contains(node.ty,0){return br_expr(state,node.left,false);}return 0 as *BootBorrowOrigin;
  }
  if node.kind==BN_ENUM_FIELD{let origins:*BootBorrowOrigin=br_expr(state,node.left,false);if br_contains(node.ty,0){return origins;}return 0 as *BootBorrowOrigin;}
+ if node.kind==BN_ASM{
+  // Output operands are direct scalar bindings. Complete every input
+  // read before checking the writes, including each inout's tied value.
+  let mut p:*BootNode=node.params;
+  while p!=0 as *BootNode&&!state.ctx.failed{
+   if p.op==BA_IN{br_before(state,p.left,false,p.next);}
+   if p.op==BA_INOUT{br_before(state,p.right,false,p.next);}
+   p=p.next;
+  }
+  p=node.params;
+  while p!=0 as *BootNode&&!state.ctx.failed{
+   if p.right!=0 as *BootNode{br_access(state,br_place(state,p.right),true,p.right.token);}
+   p=p.next;
+  }
+  return 0 as *BootBorrowOrigin;
+ }
  if node.kind==BN_CALL{return br_call(state,node);}
  if node.kind==BN_VALUE{
   let saved:*BootBorrowOrigin=state.yielded;let outer:*BootBorrowTarget=state.yields;
