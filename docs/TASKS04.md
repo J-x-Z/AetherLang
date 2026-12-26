@@ -38,7 +38,7 @@ sh scripts/build_inference.sh --client "$OUT/query"
 - 每个全双工连接接收一个 UTF-8 JSON 对象和一个 LF，合计不超过 2048 字节。发送后保留写端，半关闭也会触发断开处理。读取上限 1 秒，答复的写入上限每次 1.5 秒。服务最多同时管理 64 个连接，一轮最多接收 8 个新连接，每个就绪连接处理一次读或写。
 - `x` 有 1 至 16 行，每行两个有限数值，各自绝对值不超过一百万。可选 `timeout_ms` 范围 1 至 5000，默认 1500。`delay_ms` 范围 0 至 5000，默认 0，等待时间也计入期限。非法字段、重复键、错误结构与超范围数值会被拒绝。
 - `queued` 返回 `epoch,id,slot,version`。同一连接随后返回一行终态。`ok` 携带概率数组 `p` 和按输入顺序铺平的特征 `z`。每行有 `width` 个特征，混合模型中它们是 Pauli Z 期望。其他终态包括 `cancelled`、`timeout`、`failed`。计数 `completed` 表示已经完成的行数。
-- 另开连接发送 `{"op":"cancel","epoch":E,"id":I,"slot":S}`，将 E、I、S 替换成票据的十进制整数。可用带 `"delay_ms":3000` 的推理请求观察。`cancelling` 确认取消请求，原连接才收到终态。过期、复用或已终结的票据返回 `stale`。
+- 另开连接发送 `{"op":"cancel","epoch":E,"id":I,"slot":S}`，将 E、I、S 替换成票据的十进制整数。演示时在推理请求里同时加入 `"delay_ms":3000,"timeout_ms":5000`，收到 `queued` 后在延迟期间发出取消。省略 `timeout_ms` 时，取消窗口受默认的 1500 毫秒期限限制。`cancelling` 确认取消请求，原连接才收到终态。过期、复用或已终结的票据返回 `stale`。
 - 命令行客户端的第三个参数是自己的总等待毫秒数，默认 6000，最大 30000。它处理分片、部分写入和在挂断时仍可读取的数据。退出 0 表示成功，2 表示服务拒绝或任务未成功，64 表示本地参数或请求格式错误，65 表示回复不完整、不匹配或格式错误，69 表示未连接，74 表示传输错误，75 表示客户端期限已到。
 - 服务启动参数为 `MLP HYBRID [PORT [WORKERS [QUEUE [BUDGET]]]]`。工作线程为 1 至 4 个，默认 2。队列为 1 至 32 项，默认 16。预算默认 65536 字节，最大 1048576。每项经典作业预留 1024 字节，混合作业预留 4096 字节。槽位或预留不足返回 `busy`。预留是准入计量，另有固定连接表、线程栈和每线程两份模型，不能把它当进程总内存上限。
 - `stop` 或系统停机信号停止接收连接，给已有作业 2 秒排空，超过时间请求协作取消。线程退出并汇合后关闭套接字和模型。正常退出要求 `submitted == released == terminal`，且 `bytes == 0`。重启时重新加载模型并生成新的进程标识。
@@ -65,7 +65,7 @@ python3 -B tests/engineering04/service.py --compiler "$AETHC" --work-dir "$OUT/l
 
 ## 离线 Linux 客户机
 
-本节仅适用于源码树。设置 `JXZ` 指向对应的 `jxz` 绝对路径。
+本节仅适用于源码树。使用 Python 3.11 或更高版本，设置 `JXZ` 指向对应的 `jxz` 绝对路径。
 
 `linux` 使用已安装的 QEMU TCG、Clang 和 Zig，依次启动 x86-64 与 ARM64，每次 768 MiB、两个虚拟 CPU。客户机只用内存文件系统和回环网络。启动器不挂载宿主目录，不附加磁盘。下面是本次使用的[Debian 13 内核](https://packages.debian.org/trixie/linux-image-cloud-amd64)、[ARM64 内核](https://packages.debian.org/trixie/linux-image-cloud-arm64)、[静态 BusyBox](https://packages.debian.org/trixie/busybox-static) 和 libc6。六个摘要来自已通过 [Debian 签名](https://ftp-master.debian.org/keys.html)校验的 13.8 软件包索引。测试不联网，首次准备可在另一台机器完成。
 
