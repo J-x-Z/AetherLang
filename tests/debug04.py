@@ -374,6 +374,18 @@ def main():
     assert "int32_t a0_f7__export(" in code and "<aether-generated>" in code
     checks.append("source identifiers and no_mangle ABI")
 
+    if os.name == "posix":
+        # Also guard on older compilers that accepted numeric escapes in
+        # #line. Include a real physical line break and a trigraph prefix.
+        tricky = work / 'a"b\\c??=\a\b\t\n\v\f\r9'
+        tricky.mkdir()
+        (tricky / "lines.aeth").write_text("fn main()->i32 {return 0;}\n")
+        build(work / "lines.c", "--emit-c", src=tricky / "lines.aeth")
+        lines = (work / "lines.c").read_text().splitlines()
+        marker = next(line for line in lines if line.startswith("#line ") and "lines.aeth" in line)
+        assert marker.endswith(r'/a\"b\\c\?\?=\a\b\t\n\v\f\r9/lines.aeth"'), repr(marker)
+        checks.append("C simple escapes in #line, including control bytes and trigraphs")
+
     plain = work / "plain.c"
     emit = ["build", FIX / "app.aeth", *roots, "--emit-c"]
     invoke([compiler, *emit, "-o", plain])

@@ -40,13 +40,19 @@ pub fn debug_prepare(ctx:*BootContext)->bool {
 }
 fn debug_path(out:*void,path:*u8) {
  fputc(34,out);
+ // #line takes an unevaluated string. Clang 23 rejects octal and hex
+ // escapes here. Use the C simple escapes for bytes 7 through 13.
+ let escapes:*u8="abtnvfr";
  let mut i:u64=0;
  while path[i]!=0 {
   let byte:u8=path[i];i+=1;
-  // Avoid quote termination, trigraphs, and physical line splicing.
-  if byte<32 || byte==34 || byte==63 || byte==92 || byte==127 {
-   fprintf(out,"\\%03o",byte as u32);
-  }else{fputc(byte as i32,out);}
+  if byte>=7 && byte<=13 {
+   fputc(92,out);fputc(escapes[(byte as u64)-7] as i32,out);
+  }else{
+   // Protect quotes, trigraphs and the start of another escape.
+   if byte==34 || byte==63 || byte==92 {fputc(92,out);}
+   fputc(byte as i32,out);
+  }
  }
  fputc(34,out);
 }
