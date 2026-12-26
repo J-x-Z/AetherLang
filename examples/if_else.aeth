@@ -1,6 +1,6 @@
 // Test if-else
 fn main() {
-    let x = 42
+    let x: i64 = 42
     if x > 10 {
         println("x is greater than 10")
     } else {

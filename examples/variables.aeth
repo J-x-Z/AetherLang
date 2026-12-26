@@ -1,7 +1,7 @@
 // Test variables and arithmetic
 fn main() {
-    let x = 10
-    let y = 20
-    let sum = x + y
+    let x: i64 = 10
+    let y: i64 = 20
+    let sum: i64 = x + y
     println_i64(sum)
 }

@@ -1,34 +1,20 @@
-// AetherLang 示例：错误处理
+// 用标准库 Result 表达除零错误，调用方显式选择默认值。
+use result::{ Result, result_is_ok, result_or };
+extern "C" { fn printf(format: *u8, ...) -> i32; }
 
-enum Result<T, E> {
-    Ok(T)
-    Err(E)
-}
-
-fn divide(a: i32, b: i32) -> Result<i32, String> {
-    if b == 0 {
-        return Err("Division by zero")
-    }
-    return Ok(a / b)
+fn divide(a: i32, b: i32) -> Result<i32, *u8> {
+    if b == 0 { return Result::Err("Division by zero"); }
+    Result::Ok(a / b)
 }
 
 fn main() {
-    let result = divide(10, 2)
-    
+    let result: Result<i32, *u8> = divide(10, 2);
     match result {
-        Ok(value) => {
-            println("Result: {}", value)
-        }
-        Err(error) => {
-            println("Error: {}", error)
-        }
+        Result::Ok(value) => { printf("Result: %d\n", value); },
+        Result::Err(error) => { printf("Error: %s\n", error); }
     }
-    
-    // 使用 or 语法糖
-    let value = divide(10, 0) or {
-        println("Division failed, using default")
-        return
-    }
-    
-    println("Value: {}", value)
+    let failed: Result<i32, *u8> = divide(10, 0);
+    if !result_is_ok(failed) { println("Division failed, using default"); }
+    let value: i32 = result_or(failed, 0);
+    printf("Value: %d\n", value);
 }

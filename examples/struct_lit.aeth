@@ -5,6 +5,6 @@ struct Point {
 }
 
 fn main() {
-    let p = Point { x: 10, y: 20 }
+    let p: Point = Point { x: 10, y: 20 }
     println("Created point")
 }
