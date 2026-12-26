@@ -1,0 +1,132 @@
+use result::Result;
+use complex::*;
+use complex_tensor::*;
+use dense_layout::*;
+use tensor_numeric::*;
+use tensor_strides::tensor_injective;
+extern "C" {fn printf(fmt:*u8,...)->i32;fn fabs(x:f64)->f64;fn sqrt(x:f64)->f64;}
+
+fn mixed()->Result<(),i32> {
+    let mut z:[Complex64;12]=[complex_make(0.0,0.0);12];let mut w:[f32;18]=[0.0;18];
+    let mut out:[Complex64;48]=[complex_make(-99.0,99.0);48];
+    let mut i:u64=0;
+    while i<12 {z[i]=complex_make(((i as f64)-4.0)/7.0,(((i*3)%5) as f64)/6.0);i+=1;}
+    i=0;while i<18 {w[i]=((((i%7) as f64)-3.0)/5.0) as f32;i+=1;}
+    let sa:[u64;4]=[2,1,3,2];let sb:[u64;3]=[3,3,2];let sc:[u64;4]=[2,3,2,4];
+    let base:ComplexView=ct_dense(&z[0] as *Complex64,12,4,&sa[0] as *u64)?;
+    let a:TensorView=tv_complex(ct_conj(ct_swap(base,2,3)?))?;
+    let b:TensorView=tv_host((&w[0] as *f32) as *void,18,TV_F32,dense_layout(3,&sb[0] as *u64,4)?,false)?;
+    let c:TensorView=tv_host((&mut out[0] as *Complex64) as *void,48,TV_C128,dense_layout(4,&sc[0] as *u64,16)?,true)?;
+    let dst:TensorView=tv_slice(c,3,1,4,2)?;
+    tv_matmul(dst,a,b)?;
+    let total:Complex64=tv_sum(dst)?;
+    printf("mixed");i=0;
+    while i<24 {
+        if out[2*i].re!= -99.0 || out[2*i].im!=99.0 {return Result::Err(31);}
+        let got:Complex64=tv_get(dst,i)?;
+        printf(" %.17g %.17g",got.re,got.im);i+=1;
+    }
+    printf("\nsummary %.17g %.17g %.17g\n",total.re,total.im,tv_norm(dst)?);
+    let conj:TensorView=tv_conj(dst)?;
+    if tv_validate(conj,true)!=TV_READONLY || tv_get(conj,1)?.im!= -out[3].im {return Result::Err(32);}
+    Result::Ok(())
+}
+
+fn ownership()->Result<(),i32> {
+    let row:[f32;3]=[1.0,2.0,3.0];let mut out:[f64;6]=[-2.0;6];
+    let src:[u64;2]=[1,3];let dst:[u64;2]=[2,3];
+    let a:TensorView=tv_host((&row[0] as *f32) as *void,3,TV_F32,dense_layout(2,&src[0] as *u64,4)?,false)?;
+    let view:TensorView=tv_expand(a,2,&dst[0] as *u64)?;
+    let mut b:TensorView=tv_host((&mut out[0] as *f64) as *void,6,TV_F64,dense_layout(2,&dst[0] as *u64,8)?,true)?;
+    tv_copy(b,view)?;
+    if out[0]!=1.0 || out[3]!=1.0 || out[5]!=3.0 {return Result::Err(40);}
+    match tv_set(view,0,complex_make(1.0,0.0)){Result::Err(9)=>{},_=>{return Result::Err(41);},}
+    match tv_copy(b,b){Result::Err(5)=>{},_=>{return Result::Err(42);},}
+    match tv_set(b,1,complex_make(0.0,1.0)){Result::Err(6)=>{},_=>{return Result::Err(43);},}
+    if out[1]!=2.0 {return Result::Err(44);}
+    b.device=77;if tv_validate(b,false)!=TV_DEVICE {return Result::Err(45);}
+    if tv_validate(view,true)!=TV_READONLY {return Result::Err(46);}
+    match tv_host(view.data,3,TV_F32,view.layout,true){Result::Err(5)=>{},_=>{return Result::Err(47);},}
+    let empty:[u64;1]=[0];
+    let zero:TensorView=tv_host(0 as *void,0,TV_F64,dense_layout(1,&empty[0] as *u64,8)?,true)?;
+    if tv_sum(zero)?.re!=0.0 || tv_norm(zero)?!=0.0 {return Result::Err(48);}
+    tv_copy(zero,zero)?;
+    Result::Ok(())
+}
+
+fn overflow()->Result<(),i32> {
+    let mut data:[f64;2]=[3e200,4e200];let mut dst:[f32;2]=[-5.0,-6.0];
+    let row:[u64;2]=[1,2];let square:[u64;2]=[2,2];
+    let layout:DenseLayout=dense_layout(2,&row[0] as *u64,8)?;
+    let a:TensorView=tv_host((&mut data[0] as *f64) as *void,2,TV_F64,layout,true)?;
+    let c:TensorView=tv_host((&mut dst[0] as *f32) as *void,2,TV_F32,layout,true)?;
+    if fabs(tv_norm(a)?/5e200-1.0)>1e-14 {return Result::Err(50);}
+    data[0]=3e-200;data[1]=4e-200;
+    if fabs(tv_norm(a)?/5e-200-1.0)>1e-14 {return Result::Err(51);}
+    data[0]=1.0;data[1]=4e38;
+    match tv_copy(c,a){Result::Err(4)=>{},_=>{return Result::Err(52);},}
+    if dst[0]!= -5.0 || dst[1]!= -6.0 {return Result::Err(53);}
+    data[1]=1.0;
+    let w:[f32;4]=[1.0,2e38,1.0,2e38];
+    let b:TensorView=tv_host((&w[0] as *f32) as *void,4,TV_F32,dense_layout(2,&square[0] as *u64,4)?,false)?;
+    match tv_matmul(c,a,b){Result::Err(4)=>{},_=>{return Result::Err(54);},}
+    if dst[0]!= -5.0 || dst[1]!= -6.0 {return Result::Err(55);}
+    data[0]=1e308;data[1]=1e308;
+    match tv_sum(a){Result::Err(4)=>{},_=>{return Result::Err(56);},}
+    let mut many:[f64;4097]=[1e-8;4097];many[0]=1.0;
+    let shape:[u64;1]=[4097];let large:DenseLayout=dense_layout(1,&shape[0] as *u64,8)?;
+    let v:TensorView=tv_host((&many[0] as *f64) as *void,4097,TV_F64,large,false)?;
+    if tv_norm(v)?!=sqrt(1.0+4096.0*1e-16) {return Result::Err(57);}
+    printf("norm %.17g\n",tv_norm(v)?);
+    Result::Ok(())
+}
+
+fn scaling()->Result<(),i32> {
+    let shape:[u64;1]=[2];let layout:DenseLayout=dense_layout(1,&shape[0] as *u64,8)?;
+    let mut x:[f32;2]=[16.0,32.0];let mut y:[f64;2]=[24.0,0.0];y[1]=y[1]/y[1];
+    let a:TensorView=tv_host((&mut x[0] as *f32) as *void,2,TV_F32,layout,true)?;
+    let b:TensorView=tv_host((&mut y[0] as *f64) as *void,2,TV_F64,layout,true)?;
+    let mut views:[TensorView;2]=[a,b];let mut scale:TensorLossScale=tv_scale_new(8.0,16.0,2)?;
+    match tv_sum(b){Result::Err(8)=>{},_=>{return Result::Err(60);},}
+    if tv_unscale(&views[0] as *TensorView,2,&mut scale as *TensorLossScale)? ||
+       scale.value!=4.0 || x[0]!=16.0 || x[1]!=32.0 || y[0]!=24.0 {return Result::Err(61);}
+    y[1]=4.0;
+    if !tv_unscale(&views[0] as *TensorView,2,&mut scale as *TensorLossScale)? ||
+       scale.value!=4.0 || x[0]!=4.0 || x[1]!=8.0 || y[0]!=6.0 || y[1]!=1.0 {return Result::Err(62);}
+    if !tv_unscale(&views[0] as *TensorView,2,&mut scale as *TensorLossScale)? ||
+       scale.value!=8.0 || x[0]!=1.0 || y[0]!=1.5 {return Result::Err(63);}
+    views[1]=a;
+    match tv_unscale(&views[0] as *TensorView,2,&mut scale as *TensorLossScale){
+        Result::Err(5)=>{},_=>{return Result::Err(64);},
+    }
+    if scale.value!=8.0 || scale.good!=0 || x[0]!=1.0 || x[1]!=2.0 {return Result::Err(65);}
+    printf("scale 8 4 4 8\n");Result::Ok(())
+}
+
+// Exhaustively compare the injectivity predicate with an address bitmap.
+fn strides()->Result<(),i32> {
+    let mut seed:u64=0;let mut unique:u64=0;
+    while seed<50625 {
+        let mut l:DenseLayout=DenseLayout{rank:4,count:1,offset:0,strides:[0;4],shape:[1;4]};
+        let mut bits:u64=seed;let mut i:u64=0;
+        while i<4 {
+            l.shape[i]=1+bits%3;bits/=3;l.count*=l.shape[i];
+            l.strides[i]=bits%5;bits/=5;i+=1;
+        }
+        let mut seen:[u8;33]=[0;33];let mut ok:bool=true;i=0;
+        while i<l.count {
+            let at:u64=dense_index(l,i);
+            if seen[at]!=0 {ok=false;break;}
+            seen[at]=1;i+=1;
+        }
+        if tensor_injective(l)!=ok {printf("stride mismatch %llu\n",seed);return Result::Err(70);}
+        if ok {unique+=1;}
+        seed+=1;
+    }
+    // Legal yet too expensive for the bounded high-rank fallback.
+    let large:DenseLayout=DenseLayout{rank:3,count:8000000,offset:0,shape:[200,200,200,1],strides:[201,200,80000,0]};
+    if tensor_injective(large) {return Result::Err(71);}
+    printf("strides %llu %llu\n",seed,unique);Result::Ok(())
+}
+fn run()->Result<i32,i32> {mixed()?;ownership()?;overflow()?;scaling()?;strides()?;Result::Ok(0)}
+fn main()->i32 {match run(){Result::Ok(v)=>v,Result::Err(e)=>{printf("view failure=%d\n",e);e},}}

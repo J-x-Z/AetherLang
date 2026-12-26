@@ -1,0 +1,56 @@
+use tensor::*;
+use tensor_linalg::*;
+use tensor_numeric::*;
+use result::Result;
+extern "C" {fn printf(fmt:*u8,...)->i32;fn fabs(x:f64)->f64;}
+
+fn solve()->Result<(),i32> {
+    // The first pivot is zero, both RHS columns and A are noncontiguous.
+    let shape:[u64;2]=[4,4];let rhs:[u64;2]=[2,4];
+    let data:[f64;16]=[0.0,2.0,-1.0,3.0,3.0,1.0,2.0,-1.0,1.0,-2.0,5.0,1.0,2.0,0.0,1.0,6.0];
+    let values:[f64;8]=[1.0,2.0,3.0,4.0,-1.0,0.5,2.0,7.0];
+    let base:*Tensor=tensor_from_data(2,&shape[0] as *u64,&data[0] as *f64)?;
+    let right:*Tensor=tensor_from_data(2,&rhs[0] as *u64,&values[0] as *f64)?;
+    let a:*Tensor=tensor_transpose(base)?;let b:*Tensor=tensor_transpose(right)?;
+    let x:*Tensor=tensor_solve(a,b)?;
+    let borrowed:TensorView=tv_tensor(x,false)?;
+    let check:*Tensor=tensor_matmul(a,x)?;
+    if x.rank!=2 || x.shape[0]!=4 || x.shape[1]!=2 {return Result::Err(31);}
+    printf("solve");
+    let mut i:u64=0;
+    while i<8 {
+        if fabs(tensor_get(check,i)?-tensor_get(b,i)?)>1e-12 ||
+           tensor_get(right,i)?!=values[i] {return Result::Err(32);}
+        printf(" %.17g",tv_get(borrowed,i)?.re);i+=1;
+    }
+    printf("\n");i=0;
+    while i<16 {if tensor_get(base,i)?!=data[i] {return Result::Err(33);}i+=1;}
+    tensor_free(x);tensor_free(check);tensor_free(a);tensor_free(b);tensor_free(base);tensor_free(right);
+    Result::Ok(())
+}
+fn edges()->Result<(),i32> {
+    let dims:[u64;2]=[2,2];let data:[f64;4]=[1.0,2.0,2.0,4.0];
+    let a:*Tensor=tensor_from_data(2,&dims[0] as *u64,&data[0] as *f64)?;
+    let b:*Tensor=tensor_from_data(1,&dims[0] as *u64,&data[0] as *f64)?;
+    match tensor_solve(a,b){Result::Err(10)=>{},_=>{return Result::Err(40);},}
+    tensor_set(a,3,3.0)?;
+    let x:*Tensor=tensor_solve(a,b)?;
+    if x.rank!=1 || tensor_get(x,0)?!=1.0 || tensor_get(x,1)?!=0.0 {return Result::Err(41);}
+    let zero:f64=tensor_get(x,1)?;
+    tensor_set(a,2,zero/zero)?;
+    match tensor_solve(a,b){Result::Err(8)=>{},_=>{return Result::Err(42);},}
+    tensor_set(a,0,1e-309)?;tensor_set(a,1,0.0)?;tensor_set(a,2,0.0)?;
+    match tensor_solve(a,b){Result::Err(4)=>{},_=>{return Result::Err(43);},}
+    match tensor_solve(b,a){Result::Err(1)=>{},_=>{return Result::Err(44);},}
+    tensor_free(a);tensor_free(b);tensor_free(x);
+    let empty:[u64;2]=[0,0];
+    let p:*Tensor=tensor_zeros(2,&empty[0] as *u64)?;
+    let q:*Tensor=tensor_zeros(1,&empty[0] as *u64)?;
+    let r:*Tensor=tensor_solve(p,q)?;
+    if r.rank!=1 || r.len!=0 {return Result::Err(45);}
+    tensor_free(p);tensor_free(q);tensor_free(r);
+    printf("solve_edges singular nonfinite overflow shape empty\n");
+    Result::Ok(())
+}
+fn run()->Result<i32,i32> {solve()?;edges()?;Result::Ok(0)}
+fn main()->i32 {match run(){Result::Ok(v)=>v,Result::Err(e)=>{printf("solve failure=%d\n",e);e},}}

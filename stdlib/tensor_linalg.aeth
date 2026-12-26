@@ -1,0 +1,81 @@
+// FP64 direct solve with partial row pivoting. Both input layouts are
+// borrowed. Elimination and substitution operate on independent copies.
+use tensor::*;
+use tensor_numeric::TV_NONFINITE;
+use tensor_accum::*;
+use result::Result;
+extern "C" {fn fabs(x:f64)->f64;}
+pub const TENSOR_SINGULAR:i32=10;
+
+fn eliminate(a:*f64,x:*f64,n:u64,cols:u64)->i32 {
+    let mut k:u64=0;
+    while k<n*n {if !ta_finite(a[k]) {return TV_NONFINITE;}k+=1;}
+    k=0;while k<n*cols {if !ta_finite(x[k]) {return TV_NONFINITE;}k+=1;}
+    k=0;
+    while k<n {
+        let mut pivot:u64=k;let mut row:u64=k+1;
+        while row<n {
+            if fabs(a[row*n+k])>fabs(a[pivot*n+k]) {pivot=row;}
+            row+=1;
+        }
+        if a[pivot*n+k]==0.0 {return TENSOR_SINGULAR;}
+        if pivot!=k {
+            let mut j:u64=k;
+            while j<n {
+                let tmp:f64=a[pivot*n+j];a[pivot*n+j]=a[k*n+j];a[k*n+j]=tmp;j+=1;
+            }
+            j=0;
+            while j<cols {
+                let tmp:f64=x[pivot*cols+j];x[pivot*cols+j]=x[k*cols+j];x[k*cols+j]=tmp;j+=1;
+            }
+        }
+        row=k+1;
+        while row<n {
+            let m:f64=a[row*n+k]/a[k*n+k];
+            let mut j:u64=k+1;
+            while j<n {
+                a[row*n+j]-=m*a[k*n+j];
+                if !ta_finite(a[row*n+j]) {return TENSOR_OVERFLOW;}
+                j+=1;
+            }
+            j=0;
+            while j<cols {
+                x[row*cols+j]-=m*x[k*cols+j];
+                if !ta_finite(x[row*cols+j]) {return TENSOR_OVERFLOW;}
+                j+=1;
+            }
+            row+=1;
+        }
+        k+=1;
+    }
+    while k>0 {
+        k-=1;
+        let mut col:u64=0;
+        while col<cols {
+            let mut sum:TensorAccumulator=ta_new();
+            ta_add(&mut sum as *TensorAccumulator,x[k*cols+col]);
+            let mut j:u64=k+1;
+            while j<n {
+                ta_add(&mut sum as *TensorAccumulator,-a[k*n+j]*x[j*cols+col]);j+=1;
+            }
+            let v:f64=ta_value(sum)/a[k*n+k];
+            if !ta_finite(v) {return TENSOR_OVERFLOW;}
+            x[k*cols+col]=v;col+=1;
+        }
+    }
+    return 0;
+}
+pub fn tensor_solve(a:*Tensor,b:*Tensor)->Result<*Tensor,i32> {
+    if a==0 as *Tensor || b==0 as *Tensor {return Result::Err(TENSOR_BOUNDS);}
+    if a.rank!=2 || a.shape[0]!=a.shape[1] || (b.rank!=1 && b.rank!=2) ||
+       a.shape[0]!=b.shape[0] {return Result::Err(TENSOR_SHAPE);}
+    let work:*Tensor=tensor_clone(a)?;
+    let answer:*Tensor=match tensor_clone(b){
+        Result::Ok(x)=>x,Result::Err(e)=>{tensor_free(work);return Result::Err(e);},
+    };
+    let cols:u64=if b.rank==1 {1} else {b.shape[1]};
+    let rc:i32=eliminate(work.storage.data,answer.storage.data,a.shape[0],cols);
+    tensor_free(work);
+    if rc!=0 {tensor_free(answer);return Result::Err(rc);}
+    Result::Ok(answer)
+}

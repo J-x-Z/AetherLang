@@ -1,0 +1,270 @@
+// Borrowed host views over existing data. Layout offsets and strides count
+// elements. No allocation, implicit device transfer, or hidden dtype change.
+use result::Result;
+use dense_layout::*;
+use tensor_strides::*;
+use tensor_accum::*;
+use tensor::{Tensor,tensor_layout,TENSOR_BOUNDS,TENSOR_OVERFLOW,TENSOR_SHAPE};
+use complex::{Complex64,complex_make,complex_conj,complex_mul,complex_finite};
+use complex_tensor::ComplexView;
+use compute_types::{COMPUTE_CPU,COMPUTE_F32};
+extern "C" {fn sqrt(x:f64)->f64;fn fabs(x:f64)->f64;}
+
+pub const TV_F32:i32=COMPUTE_F32;
+pub const TV_F64:i32=2;
+// Complex64's existing C ABI contains two f64 components.
+pub const TV_C128:i32=3;
+pub const TV_ALIAS:i32=5;
+pub const TV_DTYPE:i32=6;
+pub const TV_DEVICE:i32=7;
+pub const TV_NONFINITE:i32=8;
+pub const TV_READONLY:i32=9;
+pub struct TensorView {
+    data:*void,capacity:u64,layout:DenseLayout,dtype:i32,device:i32,writable:bool,conjugate:bool
+}
+pub fn tv_width(dtype:i32)->u64 {
+    if dtype==TV_F32 {return 4;}if dtype==TV_F64 {return 8;}if dtype==TV_C128 {return 16;}
+    return 0;
+}
+pub fn tv_validate(v:TensorView,write:bool)->i32 {
+    if v.device!=COMPUTE_CPU {return TV_DEVICE;}
+    let width:u64=tv_width(v.dtype);
+    if width==0 || (v.conjugate && v.dtype!=TV_C128) {return TV_DTYPE;}
+    let align:u64=if width==4 {4} else {8};
+    let base:u64=v.data as u64;let last:u64=(-1 as usize) as u64;
+    if !dense_in_storage(v.layout,v.capacity,width) ||
+       (v.capacity!=0 && (base==0 || base%align!=0 || v.capacity>(last-base)/width)) {return TENSOR_BOUNDS;}
+    if write && (!v.writable || v.conjugate) {return TV_READONLY;}
+    if v.writable && !tensor_injective(v.layout) {return TV_ALIAS;}
+    return 0;
+}
+fn tv_checked(v:TensorView,write:bool)->Result<TensorView,i32> {
+    let rc:i32=tv_validate(v,write);
+    if rc!=0 {return Result::Err(rc);}
+    Result::Ok(v)
+}
+pub fn tv_host(data:*void,capacity:u64,dtype:i32,layout:DenseLayout,writable:bool)->Result<TensorView,i32> {
+    tv_checked(TensorView{data:data,capacity:capacity,dtype:dtype,layout:layout,
+                         device:COMPUTE_CPU,writable:writable,conjugate:false},writable)
+}
+pub fn tv_tensor(t:*Tensor,writable:bool)->Result<TensorView,i32> {
+    if t==0 as *Tensor {return Result::Err(TENSOR_BOUNDS);}
+    tv_host(t.storage.data as *void,t.storage.count,TV_F64,tensor_layout(t),writable)
+}
+pub fn tv_complex(a:ComplexView)->Result<TensorView,i32> {
+    let mut view:TensorView=tv_host(a.data as *void,a.capacity,TV_C128,a.layout,false)?;
+    view.conjugate=a.conjugate;Result::Ok(view)
+}
+pub fn tv_swap(v:TensorView,i:u64,j:u64)->Result<TensorView,i32> {
+    let mut out:TensorView=tv_checked(v,false)?;
+    out.layout=dense_swap(v.layout,i,j)?;Result::Ok(out)
+}
+pub fn tv_slice(v:TensorView,axis:u64,start:u64,end:u64,step:u64)->Result<TensorView,i32> {
+    let mut out:TensorView=tv_checked(v,false)?;
+    out.layout=dense_slice(v.layout,axis,start,end,step,tv_width(v.dtype))?;
+    tv_checked(out,false)
+}
+pub fn tv_expand(v:TensorView,rank:u64,shape:*u64)->Result<TensorView,i32> {
+    let mut out:TensorView=tv_checked(v,false)?;
+    out.layout=dense_expand(v.layout,rank,shape,tv_width(v.dtype))?;
+    out.writable=false;tv_checked(out,false)
+}
+pub fn tv_conj(v:TensorView)->Result<TensorView,i32> {
+    let mut out:TensorView=tv_checked(v,false)?;
+    if v.dtype!=TV_C128 {return Result::Err(TV_DTYPE);}
+    out.conjugate=!v.conjugate;out.writable=false;Result::Ok(out)
+}
+fn tv_load(v:*TensorView,i:u64)->Complex64 {
+    if v.dtype==TV_F32 {let a:*f32=v.data as *f32;return complex_make(a[i] as f64,0.0);}
+    if v.dtype==TV_F64 {let a:*f64=v.data as *f64;return complex_make(a[i],0.0);}
+    let z:*Complex64=v.data as *Complex64;
+    if v.conjugate {complex_conj(z[i])} else {z[i]}
+}
+fn tv_fit(dtype:i32,z:Complex64)->i32 {
+    if !complex_finite(z) {return TV_NONFINITE;}
+    if dtype!=TV_C128 && z.im!=0.0 {return TV_DTYPE;}
+    if dtype==TV_F32 && fabs(z.re)>3.4028234663852886e38 {return TENSOR_OVERFLOW;}
+    return 0;
+}
+fn tv_store(v:*TensorView,i:u64,z:Complex64) {
+    if v.dtype==TV_F32 {let a:*f32=v.data as *f32;a[i]=z.re as f32;}
+    else if v.dtype==TV_F64 {let a:*f64=v.data as *f64;a[i]=z.re;}
+    else {let a:*Complex64=v.data as *Complex64;a[i]=z;}
+}
+pub fn tv_get(v:TensorView,i:u64)->Result<Complex64,i32> {
+    tv_checked(v,false)?;
+    if i>=v.layout.count {return Result::Err(TENSOR_BOUNDS);}
+    Result::Ok(tv_load(&v as *TensorView,dense_index(v.layout,i)))
+}
+pub fn tv_set(v:TensorView,i:u64,z:Complex64)->Result<(),i32> {
+    tv_checked(v,true)?;
+    if i>=v.layout.count {return Result::Err(TENSOR_BOUNDS);}
+    let rc:i32=tv_fit(v.dtype,z);if rc!=0 {return Result::Err(rc);}
+    tv_store(&v as *TensorView,dense_index(v.layout,i),z);Result::Ok(())
+}
+// Bound each touched byte interval, including gaps. Interleaved arrays
+// with overlapping intervals must be copied to disjoint storage first.
+fn tv_end(v:TensorView)->u64 {
+    let mut end:u64=v.layout.offset+1;let mut i:u64=0;
+    while i<v.layout.rank {end+=(v.layout.shape[i]-1)*v.layout.strides[i];i+=1;}
+    return (v.data as u64)+end*tv_width(v.dtype);
+}
+fn tv_overlap(a:TensorView,b:TensorView)->bool {
+    if a.layout.count==0 || b.layout.count==0 {return false;}
+    return (a.data as u64)+a.layout.offset*tv_width(a.dtype)<tv_end(b) &&
+           (b.data as u64)+b.layout.offset*tv_width(b.dtype)<tv_end(a);
+}
+fn tv_same(a:DenseLayout,b:DenseLayout)->bool {
+    if a.rank!=b.rank {return false;}
+    let mut i:u64=0;
+    while i<a.rank {if a.shape[i]!=b.shape[i] {return false;}i+=1;}
+    return true;
+}
+fn tv_pair(dst:TensorView,src:TensorView)->Result<(),i32> {
+    tv_checked(src,false)?;
+    if src.dtype==TV_C128 && dst.dtype!=TV_C128 {return Result::Err(TV_DTYPE);}
+    if tv_overlap(dst,src) {return Result::Err(TV_ALIAS);}
+    Result::Ok(())
+}
+// All conversions are checked before the first store. For broadcasting,
+// first make an explicit read-only tv_expand view of the source.
+pub fn tv_copy(dst:TensorView,src:TensorView)->Result<(),i32> {
+    tv_checked(dst,true)?;tv_pair(dst,src)?;
+    if !tv_same(dst.layout,src.layout) {return Result::Err(TENSOR_SHAPE);}
+    let mut pass:u32=0;
+    while pass<2 {
+        let mut i:u64=0;
+        while i<src.layout.count {
+            let z:Complex64=tv_load(&src as *TensorView,dense_index(src.layout,i));
+            if pass==0 {
+                let rc:i32=tv_fit(dst.dtype,z);if rc!=0 {return Result::Err(rc);}
+            } else {tv_store(&dst as *TensorView,dense_index(dst.layout,i),z);}
+            i+=1;
+        }
+        pass+=1;
+    }
+    Result::Ok(())
+}
+pub fn tv_sum(v:TensorView)->Result<Complex64,i32> {
+    tv_checked(v,false)?;
+    let mut re:TensorAccumulator=ta_new();let mut im:TensorAccumulator=ta_new();
+    let mut i:u64=0;
+    while i<v.layout.count {
+        let x:Complex64=tv_load(&v as *TensorView,dense_index(v.layout,i));
+        if !complex_finite(x) {return Result::Err(TV_NONFINITE);}
+        ta_add(&mut re as *TensorAccumulator,x.re);ta_add(&mut im as *TensorAccumulator,x.im);
+        i+=1;
+    }
+    let total:Complex64=complex_make(ta_value(re),ta_value(im));
+    if !complex_finite(total) {return Result::Err(TENSOR_OVERFLOW);}
+    Result::Ok(total)
+}
+// Scale before squaring. The result can be representable even when an
+// unscaled square overflows or rounds to zero.
+pub fn tv_norm(v:TensorView)->Result<f64,i32> {
+    tv_checked(v,false)?;
+    let mut scale:f64=0.0;let mut squares:TensorAccumulator=ta_new();let mut i:u64=0;
+    while i<v.layout.count {
+        let z:Complex64=tv_load(&v as *TensorView,dense_index(v.layout,i));
+        if !complex_finite(z) {return Result::Err(TV_NONFINITE);}
+        let largest:f64=if fabs(z.re)>fabs(z.im) {fabs(z.re)} else {fabs(z.im)};
+        if largest>scale {
+            let r:f64=scale/largest;
+            squares.sum=squares.sum*r*r;squares.correction=squares.correction*r*r;scale=largest;
+        }
+        if scale>0.0 {
+            let x:f64=z.re/scale;let y:f64=z.im/scale;
+            ta_add(&mut squares as *TensorAccumulator,x*x);
+            ta_add(&mut squares as *TensorAccumulator,y*y);
+        }
+        i+=1;
+    }
+    let result:f64=scale*sqrt(ta_value(squares));
+    if !ta_finite(result) {return Result::Err(TENSOR_OVERFLOW);}
+    Result::Ok(result)
+}
+fn tv_dot(a:*TensorView,b:*TensorView,p:*Contraction,i:u64)->Result<Complex64,i32> {
+    let left:u64=dense_index(p.left,i);let right:u64=dense_index(p.right,i);
+    let mut re:TensorAccumulator=ta_new();let mut im:TensorAccumulator=ta_new();
+    let mut k:u64=0;
+    while k<p.inner {
+        let u:Complex64=tv_load(a,left+k*p.step_a);
+        let v:Complex64=tv_load(b,right+k*p.step_b);
+        if !complex_finite(u) || !complex_finite(v) {return Result::Err(TV_NONFINITE);}
+        let z:Complex64=complex_mul(u,v);
+        ta_add(&mut re as *TensorAccumulator,z.re);ta_add(&mut im as *TensorAccumulator,z.im);
+        k+=1;
+    }
+    let total:Complex64=complex_make(ta_value(re),ta_value(im));
+    if !complex_finite(total) {return Result::Err(TENSOR_OVERFLOW);}
+    Result::Ok(total)
+}
+// CPU products and accumulators use f64 components. A checked destination
+// is written only after a validation pass, without allocating host scratch.
+pub fn tv_matmul(dst:TensorView,a:TensorView,b:TensorView)->Result<(),i32> {
+    tv_checked(dst,true)?;tv_pair(dst,a)?;tv_pair(dst,b)?;
+    let p:Contraction=tensor_batch_plan(a.layout,b.layout,tv_width(dst.dtype))?;
+    if !tv_same(p.output,dst.layout) {return Result::Err(TENSOR_SHAPE);}
+    let mut pass:u32=0;
+    while pass<2 {
+        let mut i:u64=0;
+        while i<p.output.count {
+            let z:Complex64=tv_dot(&a as *TensorView,&b as *TensorView,&p as *Contraction,i)?;
+            if pass==0 {
+                let rc:i32=tv_fit(dst.dtype,z);if rc!=0 {return Result::Err(rc);}
+            } else {tv_store(&dst as *TensorView,dense_index(dst.layout,i),z);}
+            i+=1;
+        }
+        pass+=1;
+    }
+    Result::Ok(())
+}
+
+pub struct TensorLossScale {value:f64,ceiling:f64,interval:u32,good:u32}
+fn tv_scale_valid(s:TensorLossScale)->bool {
+    return s.value>=1.0 && s.value<=s.ceiling && s.ceiling<=3.4028234663852886e38 &&
+           s.interval>0 && s.good<s.interval;
+}
+pub fn tv_scale_new(value:f64,ceiling:f64,interval:u32)->Result<TensorLossScale,i32> {
+    let s:TensorLossScale=TensorLossScale{value:value,ceiling:ceiling,interval:interval,good:0};
+    if !tv_scale_valid(s) {return Result::Err(TENSOR_BOUNDS);}
+    Result::Ok(s)
+}
+// Multiply the loss by scale.value before differentiation. A false return
+// means skip the whole optimizer update. No gradient is partially unscaled.
+pub fn tv_unscale(grads:*TensorView,count:u64,scale:*TensorLossScale)->Result<bool,i32> {
+    if grads==0 as *TensorView || count==0 || scale==0 as *TensorLossScale ||
+       !tv_scale_valid(*scale) {return Result::Err(TENSOR_BOUNDS);}
+    let mut ok:bool=true;let mut i:u64=0;
+    while i<count {
+        let v:TensorView=tv_checked(grads[i],true)?;
+        let mut j:u64=0;
+        while j<i {if tv_overlap(v,grads[j]) {return Result::Err(TV_ALIAS);}j+=1;}
+        j=0;
+        while j<v.layout.count {
+            if !complex_finite(tv_load(&v as *TensorView,dense_index(v.layout,j))) {ok=false;break;}
+            j+=1;
+        }
+        i+=1;
+    }
+    if !ok {
+        scale.good=0;scale.value*=0.5;if scale.value<1.0 {scale.value=1.0;}
+        return Result::Ok(false);
+    }
+    i=0;
+    while i<count {
+        let v:TensorView=grads[i];let mut j:u64=0;
+        while j<v.layout.count {
+            let at:u64=dense_index(v.layout,j);
+            let x:Complex64=tv_load(&v as *TensorView,at);
+            tv_store(&v as *TensorView,at,complex_make(x.re/scale.value,x.im/scale.value));
+            j+=1;
+        }
+        i+=1;
+    }
+    scale.good+=1;
+    if scale.good==scale.interval {
+        scale.good=0;scale.value*=2.0;if scale.value>scale.ceiling {scale.value=scale.ceiling;}
+    }
+    Result::Ok(true)
+}
