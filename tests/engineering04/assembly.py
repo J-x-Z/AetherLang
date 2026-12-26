@@ -161,6 +161,10 @@ fn main()->i32{{return check(13,29);}}
         f.write_text(text+'\nfn main()->i32{0}\n')
         report=run(name,[cc,"check",f,"--backend",args.backends[0]],True)
         if not args.seed and name in ("borrowed","second_borrowed"):assert "access conflicts with a live reference loan" in report.stderr,report.stderr
+        if name in ("missing","too_big","dollar","nul"):
+            diagnostic=run(name+"/diagnostic",[cc,"check",f,"--backend",args.backends[0],
+                                               "--error-format","json"],True)
+            assert json.loads(diagnostic.stderr)["code"]=="E2402", diagnostic.stderr
     print(f"{len(records)} assembly and literal checks, cross={args.cross}, no privileged execution")
 
 

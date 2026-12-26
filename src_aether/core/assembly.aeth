@@ -74,12 +74,12 @@ fn ba_next(ctx:*BootContext,node:*BootNode,cursor:*usize,llvm:bool)->i32{
  if text[i]==36 as u8{*cursor=i+1;return 36;}
  let start:usize=i;let mut n:i32=0;
  while text[i]>=48 as u8 && text[i]<=57 as u8{
-  if n>=30{boot_error(ctx,node.token,"assembly operand index out of range");return 0;}
+  if n>=30{boot_diagnostic(ctx,node.token,"E2402","assembly operand index out of range");return 0;}
   n=n*10+(text[i] as i32)-48;i+=1;
  }
- if i==start{boot_error(ctx,node.token,"escape assembly literal '$' as '$$'");return 0;}
+ if i==start{boot_diagnostic(ctx,node.token,"E2402","escape assembly literal '$' as '$$'");return 0;}
  let mapped:i32=ba_index(node,n,llvm);
- if mapped<0{boot_error(ctx,node.token,"assembly operand index out of range");return 0;}
+ if mapped<0{boot_diagnostic(ctx,node.token,"E2402","assembly operand index out of range");return 0;}
  *cursor=i;
  return mapped+256;
 }

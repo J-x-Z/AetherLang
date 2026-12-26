@@ -1460,7 +1460,7 @@ impl SemanticAnalyzer {
             Expr::Asm { template, operands, span } => {
                 if self.unsafe_depth==0 {return Err(Error::semantic_expected("E2401","unsafe block for inline assembly",*span));}
                 crate::asm_template::render(template, operands.iter().map(|op| op.kind), false)
-                    .map_err(|message| Error::semantic_expected("E2401", &message, *span))?;
+                    .map_err(|message| Error::Semantic { code: "E2402", message, span: *span })?;
                 let mut destinations = HashSet::new();
                 let mut registers = HashSet::new();
                 let mut diverges=false;
