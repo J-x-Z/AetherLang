@@ -1,0 +1,59 @@
+#![no_main]
+// AW1. The same bounded, data-only ANM1 decoder and FP64 forward paths as
+// the native trainer. All model objects, simulation pools and tapes are local.
+use result::Result;
+use web::*;
+use nn::*;
+use nn_model::*;
+use nn_format::*;
+fn models(m:*NNModel,q:*NNModel,args:*f64,out:*f64)->Result<(),i32> {
+    if m.kind!=NN_MLP || m.width!=3 || q.kind!=NN_HYBRID || q.width!=4 ||
+       m.dataset!=1 || q.dataset!=1 {return Result::Err(WEB_UNSUPPORTED);}
+    let row:NNSpan=nn_span(args,2);
+    let mut classical:[f64;3]=[0.0;3];
+    let y:NNResult=nn_predict(m,row,nn_span(&mut classical[0] as *f64,3))?;
+    let exact:NNResult=nn_predict(q,row,nn_span(out+8,4))?;
+    let mut s:NNSampling=NNSampling{shots:args[2] as u32,flip:args[3],rng:nn_random(args[4] as u64),draws:0};
+    let sampled:NNResult=nn_evaluate(q,row,0,nn_span(out+12,4),nn_span(0 as *f64,0),&mut s as *NNSampling)?;
+    out[0]=y.probability;out[1]=exact.probability;out[2]=sampled.probability;
+    let delta:f64=sampled.probability-exact.probability;
+    out[3]=if delta<0.0 {-delta} else {delta};
+    out[4]=s.draws as f64;out[5]=q.layer.circuits as f64;
+    out[6]=q.layer.applications as f64;out[7]=args[3];
+    nn_angles(row,nn_span(out+16,4))?;
+    for i in 0..8 {out[20+i]=q.params.values[i];}
+    out[28]=args[0];out[29]=args[1];
+    Result::Ok(())
+}
+fn evaluate(data:*u8,n:u32,out:*f64)->Result<(),i32> {
+    if n<48 {return Result::Err(WEB_INVALID);}
+    let x:*f64=data as *f64;
+    let sizes:*u32=(data+40) as *u32;
+    let a:u64=sizes[0] as u64;
+    let b:u64=sizes[1] as u64;
+    if a<96 || b<96 || a>ANM_MAX || b>ANM_MAX || a+b+48!=(n as u64) ||
+       !(x[0]>= -4.0 && x[0]<=4.0 && x[1]>= -4.0 && x[1]<=4.0 &&
+         x[2]>=1.0 && x[2]<=4096.0 && x[3]>=0.0 && x[3]<=0.5 &&
+         x[4]>=1.0 && x[4]<=4294967295.0) {return Result::Err(WEB_INVALID);}
+    if x[2]!=(x[2] as u32) as f64 || x[4]!=(x[4] as u32) as f64 {return Result::Err(WEB_INVALID);}
+    let first:*u8=data+48;
+    let second:*u8=first+a;
+    if first[40]!=0 || second[40]!=0 {return Result::Err(WEB_UNSUPPORTED);}
+    let mlp:*NNModel=anm_decode(first,a,false)?;
+    let hybrid:Result<*NNModel,i32>=anm_decode(second,b,false);
+    let result:Result<(),i32>=match hybrid {
+        Result::Ok(q)=>{
+            let status:Result<(),i32>=models(mlp,q,x,out);
+            nn_close(q);
+            status
+        },
+        Result::Err(e)=>Result::Err(e)
+    };
+    nn_close(mlp);
+    result
+}
+#[no_mangle] fn aether_run(r:*WebRequest)->i32 {
+    if r.op!=0 || r.previous!=0 {return WEB_INVALID;}
+    if !web_space(r,240,0) {return WEB_LIMIT;}
+    match evaluate(r.input,r.length,r.output as *f64) {Result::Ok(_)=>0,Result::Err(e)=>e}
+}

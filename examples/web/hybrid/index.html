@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f3f3ed">
+<title>双月分类实验 · AetherLang</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<main>
+<header>
+  <div class="brand"><svg viewBox="0 0 36 32" width="32" height="30" aria-hidden="true"><path d="M2 28 15 4h6l13 24h-7L18 11 9 28Z" fill="currentColor"/><circle cx="18" cy="25" r="4" fill="#15836e"/></svg>AetherLang <span>模型实验室</span></div>
+  <div class="run"><i></i><span id="backend">加载中</span></div>
+</header>
+<div class="intro">
+  <div><h1>同一个点，两种预测</h1>
+    <p>拖动双月图上的十字，比较经典网络与 4 量子比特混合网络的判断。</p>
+  </div>
+  <button id="reset" type="button" title="恢复初始坐标和公开模型">重置实验</button>
+</div>
+<section class="grid">
+  <div class="panel plot">
+    <div class="row"><h2>训练样本</h2><div class="legend"><span>类别 0</span><span>类别 1</span></div></div>
+    <svg viewBox="0 0 528 344" id="scatter" role="img" aria-label="128 个训练点，使用下方滑块也可移动十字"></svg>
+    <div class="pair">
+      <label for="x">x₁ <output id="xval"></output><input id="x" type="range" min="-1.8" max="1.8" step=".01" value=".37"></label>
+      <label for="y">x₂ <output id="yval"></output><input id="y" type="range" min="-1.2" max="1.2" step=".01" value="-.25"></label>
+    </div>
+  </div>
+  <div class="panel compare">
+    <div class="row"><h2>属于类别 1 的预测概率</h2><span class="micro" id="latency">—</span></div>
+    <div id="results" role="status" aria-live="polite">
+      <div class="row score"><span>经典 MLP <small>13 个参数</small></span><b id="mlp">—</b></div>
+      <div class="meter"><i id="mlpbar"></i></div>
+      <div class="row score"><span>量子混合 <small>精确期望 · 13 个参数</small></span><b id="ideal">—</b></div>
+      <div class="meter"><i id="idealbar"></i></div>
+      <div class="row score"><span>量子混合 <small>有限采样</small></span><b id="sampled">—</b></div>
+      <div class="meter"><i id="sampledbar"></i></div>
+    </div>
+    <div class="pair measures">
+      <label for="shots">每个 Z 的采样次数<select id="shots"><option>16</option><option>64</option><option selected>256</option><option>1024</option><option>4096</option></select></label>
+      <label for="flip">读出翻转率 <output id="noise"></output><input type="range" id="flip" min="0" max="50" step="1" value="0"></label>
+    </div>
+    <div class="row statistics"><div><small>模拟采样总数</small><strong id="draws">—</strong></div><div><small>与精确值相差</small><strong id="error">—</strong></div><button id="reroll">重新采样</button></div>
+  </div>
+</section>
+<p id="problem" role="alert" hidden></p>
+<section class="panel circuit">
+  <div class="row"><h2>角度编码与纠缠线路</h2><span class="micro">初态 |0000⟩</span></div>
+  <div class="circuitbody">
+    <svg id="gates" viewBox="0 0 625 244" role="img" aria-label="先做四次 RY 编码，再做两轮方向相反的受控非门链与参数旋转"></svg>
+    <table><caption>Pauli Z 期望</caption><thead><tr><th>线路</th><th>精确</th><th>采样</th></tr></thead><tbody id="obs"></tbody></table>
+  </div>
+  <p class="note">旋转角以弧度显示。对每个 Z 分别独立抽样，固定输入与种子可重现。读出翻转只影响采样值。<span id="cost"></span></p>
+</section>
+<details class="panel">
+  <summary>本机测试密钥与加密模型 <span id="source">公开权重</span></summary>
+  <p>仅用于本地测试。选择 32 字节 AES 测试密钥、12 字节 IV 和带 16 字节认证标签的 AES-GCM 密文，明文须为本实验的 ANM1 混合模型。文件不会上传。密钥由当前浏览器使用，请勿使用生产密钥。</p>
+  <form id="open">
+    <label>测试密钥<input id="keyFile" type="file" required></label>
+    <label>IV<input id="ivFile" type="file" required></label>
+    <label>模型密文<input id="cipherFile" type="file" required></label>
+    <button id="unlock" type="submit">认证并加载</button>
+  </form>
+  <p id="local" role="status"></p>
+  <p>使用 Web Crypto。此页面不支持 CMS、ML-KEM 或发布者验签。认证失败会停止计算，点击重置可重新选择公开模型。</p>
+</details>
+<footer><span>本机模拟 · 单线程 Worker · WebGPU 计算关闭 · SVG 绘图</span><span>双月数据 · 训练种子 11 · 32 轮</span></footer>
+</main>
+<noscript>请使用支持 JavaScript、WebAssembly 与 Worker 的浏览器。</noscript>
+<script type="module" src="./app.mjs"></script>
+</body>
+</html>

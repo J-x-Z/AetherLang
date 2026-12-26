@@ -1,0 +1,49 @@
+"""One package hash, no cross-origin isolation, no service, no network."""
+import argparse
+import base64
+import json
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+from measure import ROOT,checksum,sample
+from training import CONFIG
+
+a=argparse.ArgumentParser(description=__doc__)
+a.add_argument("--compiler",type=Path,required=True)
+a.add_argument("--work-dir",type=Path,required=True)
+a.add_argument("--browsers",nargs="+",choices=["chromium","firefox","webkit"],default=[])
+args=a.parse_args()
+d=args.work_dir.resolve()
+d.mkdir(parents=True,exist_ok=True)
+src=ROOT/"examples/web/hybrid.aeth"
+html=d/"compare.html"
+native=d/"reference"
+bundle=[sys.executable,"-B",ROOT/"scripts/aether-web.py",src,"--compiler",args.compiler]
+_,cpu=sample([*bundle,"--target","native","-o",native])
+info,wasm=sample([*bundle,"--scalar-only","--ui",src.with_suffix(""),"--out-dir",d/"web",
+                  "--single-file","-o",html])
+fixtures=(src.with_suffix("")/"models.mjs").read_text()
+weights=[base64.b64decode(re.search(r'export const '+name+r'="([^"]+)"',fixtures)[1],validate=True)
+         for name in ["mlp","hybrid"]]
+reference=[]
+for i,args_in in enumerate([(.37,-.25,256,0,11),(.37,-.25,256,0,12),(0,0,16,.05,11),
+                           (-1.8,1.2,4096,.5,11),(1.8,-1.2,64,.12,11),(1,-1,1024,0,11)]):
+    raw=struct.pack("<5dII",*args_in,*map(len,weights))+b"".join(weights)
+    f=d/(str(i)+".in")
+    f.write_bytes(raw)
+    p=subprocess.run(list(map(str,[native,f,"-",d/"out.bin","-",0,42,0,0,0,240,16777216,6])),
+                     capture_output=True,timeout=15,check=True)
+    values=struct.unpack("<30d",(d/"out.bin").read_bytes())
+    assert values[4]==4*args_in[2] and values[5]==2 and values[6]>0
+    assert all(0<=x<=1 for x in values[:4]) and all(-1<=x<=1 for x in values[8:16])
+    reference.append(dict(args=args_in,native=values,trace=json.loads(p.stderr)))
+report=dict(html_sha256=checksum(html),build=json.loads(info),native_build=cpu,web_build=wasm,
+            reference=reference,limit=CONFIG["limits"]["browser_probability"])
+(d/"reference.json").write_text(json.dumps(report))
+raw,meta=sample(["node",Path(__file__).with_suffix(".mjs"),d,*args.browsers],timeout=185)
+report.update(checks=json.loads(raw),driver=meta)
+(d/"hybrid.json").write_text(json.dumps(report,indent=2)+"\n")
+print(report["html_sha256"],report["checks"])
