@@ -1,0 +1,20 @@
+// Optional devicec kernel. One invocation per 8x8 tile. ORing XORs detects
+// any changed bit, including changes in partial tiles at image boundaries.
+fn kernel(p:ReadU32,src:ReadU32,base:ReadU32,out:WriteU32) {
+    let i:u32=global_id();
+    if i<len(out) {
+        let ty:u32=udiv0(i,p[4]);
+        let tx:u32=i-ty*p[4];
+        let mut changed:u32=0;
+        for row in 0..8 {
+            for col in 0..8 {
+                let x:u32=tx*8+col;
+                let y:u32=ty*8+row;
+                if x<p[0] && y<p[1] {
+                    changed=changed|(src[y*p[2]+x]^base[y*p[3]+x]);
+                }
+            }
+        }
+        out[i]=changed;
+    }
+}

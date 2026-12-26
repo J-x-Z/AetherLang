@@ -1,0 +1,666 @@
+// ADL1: independent TX/RX state per resource. The only optional native
+// functions are codecs. The host owns serialization, transport and leases.
+use alloc::alloc_zeroed;
+extern "C" {
+    fn free(p:*void);
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+    fn memmove(dst:*void,src:*void,n:usize)->*void;
+    fn memset(dst:*void,c:i32,n:usize)->*void;
+    fn memcmp(a:*void,b:*void,n:usize)->i32;
+    fn adelta_codec_caps()->u32;
+    fn adelta_codec_pack(codec:u32,src:*u8,n:u32,dst:*u8)->u32;
+    fn adelta_codec_unpack(codec:u32,src:*u8,n:u32,dst:*u8,expected:u32)->i32;
+}
+
+pub const ADELTA_OK:i32=0;
+pub const ADELTA_INVALID:i32=-1;
+pub const ADELTA_BOUNDS:i32=-2;
+pub const ADELTA_BUDGET:i32=-3;
+pub const ADELTA_NOMEM:i32=-4;
+pub const ADELTA_STATE:i32=-5;
+pub const ADELTA_STALE:i32=-6;
+pub const ADELTA_FORMAT:i32=-7;
+pub const ADELTA_UNAVAILABLE:i32=-8;
+pub const ADELTA_CORRUPT:i32=-9;
+pub const ADELTA_TX:u32=1;
+pub const ADELTA_RX:u32=2;
+pub const ADELTA_DESKTOP:u32=0;
+pub const ADELTA_EDITOR:u32=1;
+pub const ADELTA_TERMINAL:u32=2;
+pub const ADELTA_BROWSER:u32=3;
+pub const ADELTA_VIDEO:u32=4;
+pub const ADELTA_GAME:u32=5;
+pub const ADELTA_WINDOWS:u32=6;
+pub const ADELTA_HIDPI:u32=7;
+pub const ADELTA_REMOTE:u32=8;
+pub const ADELTA_SHARE:u32=1;
+pub const ADELTA_LZ4:u32=2;
+pub const ADELTA_ZSTD:u32=4;
+pub const ADELTA_ONLY_SHARED:u32=8;
+pub const ADELTA_KEY:u32=1;
+pub const ADELTA_SHARED:u32=2;
+pub const ADELTA_DAMAGE:u32=4;
+pub const ADELTA_PLAIN:u32=8;
+pub const ADELTA_FULL:u32=1;
+pub const ADELTA_PATCH:u32=2;
+pub const ADELTA_REPEAT:u32=3;
+pub const ADELTA_REF:u32=4;
+pub const ADELTA_RAW:u32=0;
+pub const ADELTA_CODEC_LZ4:u32=1;
+pub const ADELTA_CODEC_ZSTD:u32=2;
+pub const ADELTA_HEADER:u32=112;
+pub const ADELTA_MAX_DAMAGE:u32=256;
+pub const ADELTA_ROUTE_CPU:i32=0;
+pub const ADELTA_ROUTE_SHARED:i32=1;
+pub const ADELTA_ROUTE_GPU:i32=2;
+pub const ADELTA_ROUTE_VIDEO:i32=3;
+pub const ADELTA_READY:u32=1;
+pub const ADELTA_GPU_DIFF:u32=2;
+pub const ADELTA_HW_VIDEO:u32=4;
+const AD_MAGIC:u32=827081793; // little endian "ADL1"
+
+pub struct ADeltaConfig {
+    pub session:u64,pub object:u64,pub generation:u64,pub budget:u64,
+    pub width:u32,pub height:u32,pub tile:u32,pub scene:u32,
+    pub mbps:u32,pub caps:u32,pub role:u32,pub scale:u32
+}
+pub struct ADeltaPolicy {
+    pub tile:u32,pub scroll_limit:u32,pub dense_percent:u32,pub compression_floor:u32,
+    pub mbps:u32,pub preferred:u32
+}
+pub struct ADeltaView {
+    pub pixels:*u32,pub words:u64,pub resource:u64,pub generation:u64,pub offset:u32,pub pitch:u32
+}
+pub struct ADeltaFrame {pub sequence:u64,pub flags:u32,pub scroll_y:i32}
+pub struct ADeltaRect {pub x:u32,pub y:u32,pub w:u32,pub h:u32}
+pub struct ADeltaPacket {pub data:*u8,pub bytes:u64}
+pub struct ADeltaStats {
+    pub sequence:u64,pub base:u64,pub raw_bytes:u64,pub wire_bytes:u64,
+    pub copied_bytes:u64,pub compared_bytes:u64,pub resident_bytes:u64,
+    pub mode:u32,pub codec:u32,pub rects:u32,pub copies:u32,
+    pub scroll_y:i32,pub attempted_codec:u32
+}
+pub struct ADeltaOffer {
+    pub available:u32,pub changed_permille:u32,
+    pub cpu_us:u64,pub gpu_us:u64,pub video_us:u64,pub video_bytes:u64
+}
+
+struct ADHeader {
+    magic:u32,header:u32,mode:u32,codec:u32,width:u32,height:u32,
+    tile:u32,rects:u32,scroll:i32,raw:u32,packed:u32,reserved:u32,
+    session:u64,object:u64,generation:u64,sequence:u64,base:u64,
+    resource:u64,lease:u64,checksum:u64
+}
+pub struct ADelta {
+    cfg:ADeltaConfig,policy:ADeltaPolicy,head:ADHeader,outbox:ADHeader,work:ADeltaStats,last:ADeltaStats,
+    mapped:ADeltaView,issued:u64,resident:u64,
+    history:*u32,raw:*u8,compressed:*u8,dirty:*u8,
+    bytes:u32,cols:u32,tiles:u32,pending:u32,cooldown:u32
+}
+
+#[no_mangle]
+pub fn adelta_abi()->u32 {1}
+#[no_mangle]
+pub fn adelta_capabilities()->u32 {ADELTA_SHARE | ADELTA_ONLY_SHARED | adelta_codec_caps()}
+
+fn ad_valid(c:*ADeltaConfig)->bool {
+    c!=0 as *ADeltaConfig && c.session!=0 && c.object!=0 && c.generation!=0 &&
+    c.width!=0 && c.width<=16384 && c.height!=0 && c.height<=16384 &&
+    c.width*c.height<=16777216 && (c.tile==0 || c.tile==16 || c.tile==32 ||
+    c.tile==64 || c.tile==128) && c.scene<=8 && c.mbps<=1000000 &&
+    (c.caps<8 || c.caps==9) && (c.role==1 || c.role==2) && (c.scale==1 || c.scale==2)
+}
+
+// Scene priors control the maximum work spent on a sparse update. Explicit
+// tile and link hints override defaults. Speeds are decimal megabits/s.
+#[no_mangle]
+pub fn adelta_policy(c:*ADeltaConfig,out:*ADeltaPolicy)->i32 {
+    if !ad_valid(c) || out==0 as *ADeltaPolicy {return ADELTA_INVALID;}
+    let mut tile:u32=32;
+    let mut scroll:u32=0;
+    let mut dense:u32=82;
+    let mut floor:u32=2048;
+    let mut rate:u32=1000;
+    if c.scene==ADELTA_EDITOR {tile=16;scroll=48;dense=85;floor=512;}
+    if c.scene==ADELTA_TERMINAL {tile=16;scroll=32;dense=90;floor=256;}
+    if c.scene==ADELTA_BROWSER {scroll=128;dense=76;floor=1024;}
+    if c.scene==ADELTA_VIDEO {tile=64;dense=32;floor=32768;rate=2500;}
+    if c.scene==ADELTA_GAME {tile=64;dense=24;floor=65536;rate=5000;}
+    if c.scene==ADELTA_WINDOWS {scroll=32;dense=68;floor=4096;}
+    if c.scene==ADELTA_HIDPI {tile=64;scroll=64;dense=60;floor=8192;rate=2000;}
+    if c.scene==ADELTA_REMOTE {tile=16;scroll=128;dense=96;floor=128;rate=12;}
+    out.tile=if c.tile==0 {tile*c.scale} else {c.tile};
+    out.scroll_limit=scroll*c.scale;
+    if out.scroll_limit>c.height/2 {out.scroll_limit=c.height/2;}
+    out.dense_percent=dense;
+    out.compression_floor=floor;
+    out.mbps=if c.mbps==0 {rate} else {c.mbps};
+    out.preferred=ADELTA_RAW;
+    if (c.caps & ADELTA_ZSTD)!=0 && out.mbps<=180 {out.preferred=ADELTA_CODEC_ZSTD;}
+    else if (c.caps & ADELTA_LZ4)!=0 && out.mbps<6400 {out.preferred=ADELTA_CODEC_LZ4;}
+    else if (c.caps & ADELTA_ZSTD)!=0 && out.mbps<1600 {out.preferred=ADELTA_CODEC_ZSTD;}
+    0
+}
+
+// Compare measured or host-estimated costs, including transfer of changed
+// pixels. Video is opt-in and only eligible for dense game/video workloads.
+#[no_mangle]
+pub fn adelta_route(c:*ADeltaConfig,o:*ADeltaOffer)->i32 {
+    if !ad_valid(c) || o==0 as *ADeltaOffer || o.available>7 || o.changed_permille>1000 ||
+       o.cpu_us>1000000000 || o.gpu_us>1000000000 || o.video_us>1000000000 ||
+       o.video_bytes>1073741824 {return ADELTA_INVALID;}
+    if (o.available & ADELTA_READY)!=0 && (c.caps & ADELTA_SHARE)!=0 {return ADELTA_ROUTE_SHARED;}
+    if (c.caps & ADELTA_ONLY_SHARED)!=0 {return ADELTA_UNAVAILABLE;}
+    let mut policy:ADeltaPolicy=ADeltaPolicy{tile:0,scroll_limit:0,dense_percent:0,compression_floor:0,mbps:0,preferred:0};
+    adelta_policy(c,&mut policy as *ADeltaPolicy);
+    let rate:u64=policy.mbps as u64;
+    let wire:u64=(c.width as u64)*(c.height as u64)*32*(o.changed_permille as u64)/(1000*rate);
+    let mut best:i32=ADELTA_ROUTE_CPU;
+    let mut cost:u64=o.cpu_us+wire;
+    if (o.available & ADELTA_GPU_DIFF)!=0 && o.gpu_us<o.cpu_us {
+        best=ADELTA_ROUTE_GPU;cost=o.gpu_us+wire;
+    }
+    if (o.available & ADELTA_HW_VIDEO)!=0 && o.video_bytes!=0 &&
+       (c.scene==ADELTA_VIDEO || c.scene==ADELTA_GAME) &&
+       o.changed_permille>=policy.dense_percent*10 && o.video_us+o.video_bytes*8/rate<cost {
+        return ADELTA_ROUTE_VIDEO;
+    }
+    best
+}
+
+fn ad_tiles(c:*ADeltaConfig,tile:u32)->u32 {
+    ((c.width+tile-1)/tile)*((c.height+tile-1)/tile)
+}
+#[no_mangle]
+pub fn adelta_required(c:*ADeltaConfig)->u64 {
+    let mut policy:ADeltaPolicy=ADeltaPolicy{tile:0,scroll_limit:0,dense_percent:0,compression_floor:0,mbps:0,preferred:0};
+    if adelta_policy(c,&mut policy as *ADeltaPolicy)!=0 {return 0;}
+    let mut bytes:u64=size_of(ADelta) as u64;
+    if (c.caps & ADELTA_ONLY_SHARED)!=0 {return bytes;}
+    let frame:u64=(c.width*c.height*4) as u64;
+    bytes+=frame;
+    if c.role==ADELTA_TX {bytes+=frame+112+(ad_tiles(c,policy.tile) as u64);}
+    if (c.caps & 6)!=0 {bytes+=frame+112;}
+    bytes
+}
+#[no_mangle]
+pub fn adelta_drop(p:*ADelta) {
+    if p!=0 as *ADelta {
+        free(p.history as *void);free(p.raw as *void);free(p.compressed as *void);
+        free(p.dirty as *void);free(p as *void);
+    }
+}
+#[no_mangle]
+pub fn adelta_new(c:*ADeltaConfig,out:**ADelta)->i32 {
+    if out==0 as **ADelta {return ADELTA_INVALID;}
+    *out=0 as *ADelta;
+    let size:u64=adelta_required(c);
+    if size==0 {return ADELTA_INVALID;}
+    let mut magic:u32=AD_MAGIC;
+    let endian:*u8=&mut magic as *u32 as *u8;
+    if endian[0]!=65 || size_of(ADHeader)!=112 || size_of(usize)!=8 ||
+       (c.caps & adelta_capabilities())!=c.caps {return ADELTA_UNAVAILABLE;}
+    if size>c.budget {return ADELTA_BUDGET;}
+    let p:*ADelta=alloc_zeroed(1,size_of(ADelta) as u64) as *ADelta;
+    if p==0 as *ADelta {return ADELTA_NOMEM;}
+    p.cfg=*c;p.resident=size;
+    adelta_policy(c,&mut p.policy as *ADeltaPolicy);
+    p.bytes=c.width*c.height*4;
+    p.cols=(c.width+p.policy.tile-1)/p.policy.tile;
+    p.tiles=ad_tiles(c,p.policy.tile);
+    if (c.caps & ADELTA_ONLY_SHARED)==0 {
+        p.history=alloc_zeroed(1,p.bytes as u64) as *u32;
+        if c.role==ADELTA_TX {
+            p.raw=alloc_zeroed(1,(p.bytes+112) as u64) as *u8;
+            p.dirty=alloc_zeroed(1,p.tiles as u64) as *u8;
+        }
+        if (c.caps & 6)!=0 {p.compressed=alloc_zeroed(1,(p.bytes+112) as u64) as *u8;}
+        if p.history==0 as *u32 || (c.role==ADELTA_TX && (p.raw==0 as *u8 || p.dirty==0 as *u8)) ||
+           ((c.caps & 6)!=0 && p.compressed==0 as *u8) {adelta_drop(p);return ADELTA_NOMEM;}
+    }
+    *out=p;
+    0
+}
+
+// Only the declared span is addressable. A descriptor never conveys access
+// rights. Native code must retain a real mapping for the full borrowed lifetime.
+fn ad_view_ok(p:*ADelta,v:*ADeltaView)->bool {
+    if v==0 as *ADeltaView || v.pixels==0 as *u32 || v.pitch<p.cfg.width {return false;}
+    let address:u64=v.pixels as usize as u64;
+    let end:u64=(v.offset as u64)+((p.cfg.height-1) as u64)*(v.pitch as u64)+(p.cfg.width as u64);
+    (address & 3)==0 && end<=v.words && end<=(((0-1) as u64)-address)/4
+}
+fn ad_row(v:*ADeltaView,y:u32)->*u32 {
+    v.pixels+(v.offset as u64)+(y as u64)*(v.pitch as u64)
+}
+fn ad_rect_ok(p:*ADelta,r:*ADeltaRect)->bool {
+    r.x<p.cfg.width && r.y<p.cfg.height && r.w!=0 && r.h!=0 &&
+    r.w<=p.cfg.width-r.x && r.h<=p.cfg.height-r.y
+}
+fn ad_dirty(p:*ADelta,rects:*ADeltaRect,n:u32)->i32 {
+    if n>ADELTA_MAX_DAMAGE || (n!=0 && rects==0 as *ADeltaRect) {return ADELTA_INVALID;}
+    memset(p.dirty as *void,0,p.tiles as usize);
+    let tile:u32=p.policy.tile;
+    let mut i:u32=0;
+    while i<n {
+        let r:*ADeltaRect=&mut rects[i] as *ADeltaRect;
+        if !ad_rect_ok(p,r) {return ADELTA_BOUNDS;}
+        let x:u32=r.x/tile;
+        let end:u32=(r.x+r.w-1)/tile;
+        let mut y:u32=r.y/tile;
+        while y<=(r.y+r.h-1)/tile {
+            memset((p.dirty+y*p.cols+x) as *void,1,(end+1-x) as usize);
+            y+=1;
+        }
+        i+=1;
+    }
+    0
+}
+
+// Non-cryptographic transport error check. Read even unaligned input via
+// memcpy. No digest is ever used as proof of identical pixel content.
+fn ad_hash(initial:u64,data:*u8,n:u32)->u64 {
+    let mut sum:u64=initial;
+    let mut i:u32=0;
+    let mut word:u64=0;
+    while i+8<=n {
+        memcpy(&mut word as *u64 as *void,(data+i) as *void,8);
+        sum=(sum ^ word)*1099511628211;
+        i+=8;
+    }
+    while i<n {sum=(sum ^ (data[i] as u64))*1099511628211;i+=1;}
+    sum
+}
+fn ad_checksum(h:*ADHeader,data:*u8)->u64 {
+    let a:u64=ad_hash(1469598103934665603,h as *u8,104);
+    ad_hash(a,data,h.packed)
+}
+fn ad_equal(p:*ADelta,a:*u32,b:*u32,w:u32)->bool {
+    p.work.compared_bytes+=(w*4) as u64;
+    memcmp(a as *void,b as *void,(w*4) as usize)==0
+}
+fn ad_copy(p:*ADelta,dst:*u8,src:*u8,n:u32) {
+    memcpy(dst as *void,src as *void,n as usize);
+    p.work.copies+=1;
+    p.work.copied_bytes+=n as u64;
+}
+fn ad_pack(p:*ADelta,v:*ADeltaView,dst:*u8,x:u32,y:u32,w:u32,h:u32) {
+    if w==v.pitch {
+        ad_copy(p,dst,ad_row(v,y) as *u8,w*h*4);
+        return;
+    }
+    let mut i:u32=0;
+    while i<h {
+        ad_copy(p,dst+i*w*4,(ad_row(v,y+i)+x) as *u8,w*4);
+        i+=1;
+    }
+}
+fn ad_full(p:*ADelta,v:*ADeltaView) {
+    p.head.mode=ADELTA_FULL;p.head.base=0;p.head.scroll=0;p.head.rects=0;
+    p.head.raw=p.bytes;
+    ad_pack(p,v,p.raw+112,0,0,p.cfg.width,p.cfg.height);
+}
+
+// Positive shift means new[y] = old[y + shift]. Probes rank candidates
+// only. Afterwards every overlapping tile is compared against that base.
+fn ad_magnitude(shift:i32)->u32 {
+    if shift<0 {return (0-shift) as u32;}
+    shift as u32
+}
+fn ad_score(p:*ADelta,v:*ADeltaView,shift:i32)->u32 {
+    let w:u32=p.cfg.width;
+    let h:u32=p.cfg.height-ad_magnitude(shift);
+    let top:u32=if shift<0 {ad_magnitude(shift)} else {0};
+    let span:u32=if w<16 {w} else {16};
+    let mut score:u32=0;
+    let mut i:u32=0;
+    while i<8 {
+        let y:u32=top+((2*i+1)*h)/16;
+        let x:u32=((i*5)%8)*(w-span)/7;
+        let row:u32=((y as i32)+shift) as u32;
+        if ad_equal(p,ad_row(v,y)+x,p.history+row*w+x,span) {score+=1;}
+        i+=1;
+    }
+    score
+}
+fn ad_scroll(p:*ADelta,v:*ADeltaView)->i32 {
+    let limit:u32=p.policy.scroll_limit;
+    if limit==0 {return 0;}
+    let mut best:u32=ad_score(p,v,0);
+    let mut shift:i32=0;
+    if best>=7 {return 0;}
+    let mut n:i32=1;
+    while n<=limit as i32 {
+        let up:u32=ad_score(p,v,n);
+        if up>best && up>=5 {best=up;shift=n;}
+        if best==8 {return shift;}
+        let down:u32=ad_score(p,v,0-n);
+        if down>best && down>=5 {best=down;shift=0-n;}
+        if best==8 {return shift;}
+        n+=1;
+    }
+    shift
+}
+
+// Clip a dirty tile to its exact change bounds. Once an interval is known,
+// only differences outside that interval can enlarge it horizontally.
+fn ad_diff(p:*ADelta,v:*ADeltaView,r:*ADeltaRect)->bool {
+    let mut left:u32=r.w;
+    let mut right:u32=0;
+    let mut top:u32=r.h;
+    let mut bottom:u32=0;
+    let mut i:u32=0;
+    while i<r.h {
+        let y:u32=r.y+i;
+        let row:u32=((y as i32)+p.head.scroll) as u32;
+        let a:*u32=ad_row(v,y)+r.x;
+        let b:*u32=p.history+row*p.cfg.width+r.x;
+        if !ad_equal(p,a,b,r.w) {
+            if top==r.h {top=i;}
+            bottom=i+1;
+            let mut x:u32=0;
+            while x<left {
+                p.work.compared_bytes+=4;
+                if a[x]!=b[x] {left=x;break;}
+                x+=1;
+            }
+            x=r.w;
+            while x>right {
+                p.work.compared_bytes+=4;
+                if a[x-1]!=b[x-1] {right=x;break;}
+                x-=1;
+            }
+        }
+        i+=1;
+    }
+    if right==0 {return false;}
+    r.x+=left;r.y+=top;r.w=right-left;r.h=bottom-top;
+    true
+}
+fn ad_patch(p:*ADelta,v:*ADeltaView,shift:i32,trusted:bool) {
+    let width:u32=p.cfg.width;
+    let height:u32=p.cfg.height;
+    let tile:u32=p.policy.tile;
+    let cap:u32=((p.bytes as u64)*(p.policy.dense_percent as u64)/100) as u32;
+    let lines:u32=ad_magnitude(shift);
+    let top:u32=if shift<0 {lines} else {0};
+    let limit:u32=if shift>0 {height-lines} else {height};
+    p.head.mode=ADELTA_PATCH;p.head.base=p.last.sequence;p.head.scroll=shift;
+    p.head.raw=lines*width*4;
+    if lines!=0 {
+        if p.head.raw>=cap {ad_full(p,v);return;}
+        let start:u32=if shift>0 {limit} else {0};
+        ad_pack(p,v,p.raw+112,0,start,width,lines);
+    }
+    let mut i:u32=0;
+    while i<p.tiles {
+        let index:u32=i;
+        i+=1;
+        if trusted && p.dirty[index]==0 {continue;}
+        let x:u32=(index%p.cols)*tile;
+        let mut y:u32=(index/p.cols)*tile;
+        let mut end:u32=y+tile;
+        if y<top {y=top;}
+        if end>limit {end=limit;}
+        if y>=end {continue;}
+        let w:u32=if x+tile>width {width-x} else {tile};
+        let mut r:ADeltaRect=ADeltaRect{x:x,y:y,w:w,h:end-y};
+        if !ad_diff(p,v,&mut r as *ADeltaRect) {continue;}
+        let size:u32=16+r.w*r.h*4;
+        if p.head.raw+size>=cap {ad_full(p,v);return;}
+        let dst:*u8=p.raw+112+p.head.raw;
+        memcpy(dst as *void,&mut r as *ADeltaRect as *void,16);
+        ad_pack(p,v,dst+16,r.x,r.y,r.w,r.h);
+        p.head.rects+=1;p.head.raw+=size;
+    }
+    if p.head.raw==0 {p.head.mode=ADELTA_REPEAT;}
+}
+
+fn ad_begin(p:*ADelta)->*ADHeader {
+    let h:*ADHeader=&mut p.head as *ADHeader;
+    memset(h as *void,0,112);
+    memset(&mut p.work as *ADeltaStats as *void,0,size_of(ADeltaStats));
+    h
+}
+fn ad_record(p:*ADelta,out:*ADeltaStats) {
+    let h:*ADHeader=&mut p.head as *ADHeader;
+    p.work.sequence=h.sequence;p.work.base=h.base;
+    p.work.raw_bytes=h.raw as u64;p.work.wire_bytes=(h.packed+112) as u64;
+    p.work.mode=h.mode;p.work.codec=h.codec;
+    p.work.rects=h.rects;p.work.scroll_y=h.scroll;p.work.resident_bytes=p.resident;
+    if out!=0 as *ADeltaStats {*out=p.work;}
+}
+
+// Only use compression when measured savings repay a conservative speed
+// prior. Back off after an incompressible frame. No codec is mandatory.
+fn ad_packet(p:*ADelta,flags:u32)->*u8 {
+    let h:*ADHeader=&mut p.head as *ADHeader;
+    h.packed=h.raw;
+    if h.raw==0 {return &mut p.outbox as *ADHeader as *u8;}
+    let codec:u32=p.policy.preferred;
+    if codec==0 || (flags & ADELTA_PLAIN)!=0 || h.raw<p.policy.compression_floor {return p.raw;}
+    if p.cooldown!=0 {p.cooldown-=1;return p.raw;}
+    p.work.attempted_codec=codec;
+    let n:u32=adelta_codec_pack(codec,p.raw+112,h.raw,p.compressed+112);
+    let speed:u64=if codec==ADELTA_CODEC_LZ4 {6400} else {1600};
+    if n>0 && n<h.raw && ((h.raw-n) as u64)*speed>(h.raw as u64)*(p.policy.mbps as u64) {
+        h.codec=codec;h.packed=n;
+        return p.compressed;
+    }
+    p.cooldown=3;
+    p.raw
+}
+
+#[no_mangle]
+pub fn adelta_encode(p:*ADelta,f:*ADeltaFrame,v:*ADeltaView,rects:*ADeltaRect,n:u32,
+                     packet:*ADeltaPacket,stats:*ADeltaStats)->i32 {
+    if p==0 as *ADelta || f==0 as *ADeltaFrame || packet==0 as *ADeltaPacket ||
+       p.cfg.role!=ADELTA_TX || f.flags>15 {return ADELTA_INVALID;}
+    if p.pending!=0 {return ADELTA_STATE;}
+    if f.sequence<=p.issued {return ADELTA_STALE;}
+    if !ad_view_ok(p,v) || f.scroll_y<=0-(p.cfg.height as i32) ||
+       f.scroll_y>=p.cfg.height as i32 {return ADELTA_BOUNDS;}
+    let lease_view:bool=(f.flags & ADELTA_SHARED)!=0;
+    let damage:bool=(f.flags & ADELTA_DAMAGE)!=0;
+    if (!damage && n!=0) || (damage && f.scroll_y!=0) ||
+       (lease_view && (damage || f.scroll_y!=0)) {return ADELTA_INVALID;}
+    if lease_view {
+        if (p.cfg.caps & ADELTA_SHARE)==0 {return ADELTA_UNAVAILABLE;}
+        if v.resource==0 || v.generation==0 {return ADELTA_STALE;}
+    } else {
+        if (p.cfg.caps & ADELTA_ONLY_SHARED)!=0 {return ADELTA_UNAVAILABLE;}
+        if damage && n!=0 {
+            let status:i32=ad_dirty(p,rects,n);
+            if status!=0 {return status;}
+        }
+    }
+    let h:*ADHeader=ad_begin(p);
+    h.magic=AD_MAGIC;h.header=112;h.tile=p.policy.tile;
+    h.width=p.cfg.width;h.height=p.cfg.height;
+    h.session=p.cfg.session;h.object=p.cfg.object;h.generation=p.cfg.generation;
+    h.sequence=f.sequence;
+    if lease_view {
+        h.mode=ADELTA_REF;h.resource=v.resource;h.lease=v.generation;
+    } else if (f.flags & ADELTA_KEY)!=0 || p.last.sequence==0 || p.last.mode==ADELTA_REF {
+        ad_full(p,v);
+    } else if (damage && n==0) || (!damage && v.pitch==h.width &&
+               ad_equal(p,ad_row(v,0),p.history,p.bytes/4)) {
+        h.mode=ADELTA_REPEAT;h.base=p.last.sequence;
+    } else if !damage && f.scroll_y==0 && (p.cfg.scene==ADELTA_VIDEO || p.cfg.scene==ADELTA_GAME)
+              && ad_score(p,v,0)<=1 {
+        ad_full(p,v);
+    } else {
+        let mut shift:i32=f.scroll_y;
+        if !damage && shift==0 {shift=ad_scroll(p,v);}
+        ad_patch(p,v,shift,damage);
+    }
+    let data:*u8=ad_packet(p,f.flags);
+    h.checksum=ad_checksum(h,data+112);
+    memcpy(data as *void,h as *void,112);
+    packet.data=data;packet.bytes=(112+h.packed) as u64;
+    p.issued=h.sequence;p.pending=1;
+    ad_record(p,stats);
+    0
+}
+
+// The stream is a prefix of newly exposed rows then canonical tile order,
+// at most one nonempty rectangle per tile. Validation never writes history.
+fn ad_stream(p:*ADelta,data:*u8)->bool {
+    let h:*ADHeader=&mut p.head as *ADHeader;
+    let lines:u32=ad_magnitude(h.scroll);
+    let top:u32=if h.scroll<0 {lines} else {0};
+    let limit:u32=if h.scroll>0 {h.height-lines} else {h.height};
+    let mut pos:u32=lines*h.width*4;
+    let mut i:u32=0;
+    let mut next:u32=0;
+    let mut r:ADeltaRect=ADeltaRect{x:0,y:0,w:0,h:0};
+    while i<h.rects {
+        if pos+16>h.raw {return false;}
+        memcpy(&mut r as *ADeltaRect as *void,(data+pos) as *void,16);
+        if !ad_rect_ok(p,&mut r as *ADeltaRect) || r.y<top || r.y+r.h>limit ||
+           r.x/h.tile!=(r.x+r.w-1)/h.tile || r.y/h.tile!=(r.y+r.h-1)/h.tile {return false;}
+        let tile:u32=(r.y/h.tile)*p.cols+r.x/h.tile;
+        if tile<next {return false;}
+        next=tile+1;
+        pos+=16+r.w*r.h*4;
+        if pos>h.raw {return false;}
+        i+=1;
+    }
+    pos==h.raw
+}
+fn ad_apply(p:*ADelta,data:*u8) {
+    let h:*ADHeader=&mut p.head as *ADHeader;
+    let pixels:*u8=p.history as *u8;
+    if h.mode==ADELTA_FULL {ad_copy(p,pixels,data,p.bytes);return;}
+    if h.mode!=ADELTA_PATCH {return;}
+    let strip:u32=ad_magnitude(h.scroll)*h.width*4;
+    if strip!=0 {
+        let keep:u32=p.bytes-strip;
+        if h.scroll>0 {
+            memmove(pixels as *void,(pixels+strip) as *void,keep as usize);
+            ad_copy(p,pixels+keep,data,strip);
+        } else {
+            memmove((pixels+strip) as *void,pixels as *void,keep as usize);
+            ad_copy(p,pixels,data,strip);
+        }
+        p.work.copies+=1;p.work.copied_bytes+=keep as u64;
+    }
+    let mut pos:u32=strip;
+    let mut i:u32=0;
+    let mut r:ADeltaRect=ADeltaRect{x:0,y:0,w:0,h:0};
+    while i<h.rects {
+        memcpy(&mut r as *ADeltaRect as *void,(data+pos) as *void,16);
+        pos+=16;
+        let mut row:u32=0;
+        while row<r.h {
+            ad_copy(p,pixels+((r.y+row)*h.width+r.x)*4,data+pos,r.w*4);
+            pos+=r.w*4;
+            row+=1;
+        }
+        i+=1;
+    }
+}
+
+#[no_mangle]
+pub fn adelta_finish(p:*ADelta,sequence:u64,accepted:u32)->i32 {
+    if p==0 as *ADelta || p.cfg.role!=ADELTA_TX || accepted>1 {return ADELTA_INVALID;}
+    if p.pending==0 {return ADELTA_STATE;}
+    if sequence!=p.head.sequence {return ADELTA_STALE;}
+    if accepted!=0 {
+        if p.head.raw!=0 {
+            if p.head.mode==ADELTA_PATCH && !ad_stream(p,p.raw+112) {return ADELTA_FORMAT;}
+            ad_apply(p,p.raw+112);
+        }
+        p.last=p.work;
+    }
+    p.pending=0;
+    0
+}
+
+fn ad_validate(p:*ADelta,n:u64,lease_view:*ADeltaView)->i32 {
+    let h:*ADHeader=&mut p.head as *ADHeader;
+    if h.magic!=AD_MAGIC || h.header!=112 || h.reserved!=0 || h.width!=p.cfg.width ||
+       h.height!=p.cfg.height || h.tile!=p.policy.tile || h.raw>p.bytes || h.packed>h.raw ||
+       n!=(h.packed as u64)+112 || h.mode<1 || h.mode>4 {return ADELTA_FORMAT;}
+    if h.session!=p.cfg.session || h.object!=p.cfg.object || h.generation!=p.cfg.generation ||
+       h.sequence<=p.last.sequence {return ADELTA_STALE;}
+    if h.codec==0 {
+        if h.packed!=h.raw {return ADELTA_FORMAT;}
+    } else {
+        if h.packed==0 || h.packed>=h.raw {return ADELTA_FORMAT;}
+        if h.codec>2 || (h.codec==1 && (p.cfg.caps & ADELTA_LZ4)==0) ||
+           (h.codec==2 && (p.cfg.caps & ADELTA_ZSTD)==0) {return ADELTA_UNAVAILABLE;}
+    }
+    if h.mode==ADELTA_PATCH || h.mode==ADELTA_REPEAT {
+        if h.base==0 || h.base!=p.last.sequence || p.last.mode==ADELTA_REF {return ADELTA_STALE;}
+    } else if h.base!=0 {return ADELTA_FORMAT;}
+    if h.mode!=ADELTA_PATCH && (h.rects!=0 || h.scroll!=0) {return ADELTA_FORMAT;}
+    if h.mode==ADELTA_REF {
+        if h.raw!=0 || h.resource==0 || h.lease==0 {return ADELTA_FORMAT;}
+        if (p.cfg.caps & ADELTA_SHARE)==0 {return ADELTA_UNAVAILABLE;}
+        if !ad_view_ok(p,lease_view) {return ADELTA_BOUNDS;}
+        if h.resource!=lease_view.resource || h.lease!=lease_view.generation {return ADELTA_STALE;}
+    } else {
+        if (p.cfg.caps & ADELTA_ONLY_SHARED)!=0 {return ADELTA_UNAVAILABLE;}
+        if h.resource!=0 || h.lease!=0 {return ADELTA_FORMAT;}
+        if h.mode==ADELTA_FULL && h.raw!=p.bytes {return ADELTA_FORMAT;}
+        if h.mode==ADELTA_REPEAT && h.raw!=0 {return ADELTA_FORMAT;}
+        if h.mode==ADELTA_PATCH && (h.raw==0 || h.raw>=p.bytes || h.rects>p.tiles ||
+            h.scroll<=0-(h.height as i32) || h.scroll>=h.height as i32) {return ADELTA_FORMAT;}
+    }
+    0
+}
+
+#[no_mangle]
+pub fn adelta_decode(p:*ADelta,packet:*ADeltaPacket,lease_view:*ADeltaView,stats:*ADeltaStats)->i32 {
+    if p==0 as *ADelta || packet==0 as *ADeltaPacket || packet.data==0 as *u8 ||
+       p.cfg.role!=ADELTA_RX {return ADELTA_INVALID;}
+    let address:u64=packet.data as usize as u64;
+    let base:u64=p.history as usize as u64;
+    if packet.bytes<112 || packet.bytes>(p.bytes as u64)+112 ||
+       address>((0-1) as u64)-packet.bytes ||
+       (base!=0 && address<base+(p.bytes as u64) && address+packet.bytes>base) {return ADELTA_BOUNDS;}
+    let h:*ADHeader=ad_begin(p);
+    memcpy(h as *void,packet.data as *void,112);
+    let status:i32=ad_validate(p,packet.bytes,lease_view);
+    if status!=0 {return status;}
+    let mut data:*u8=packet.data+112;
+    if ad_checksum(h,data)!=h.checksum {return ADELTA_CORRUPT;}
+    if h.codec!=0 {
+        if adelta_codec_unpack(h.codec,data,h.packed,p.compressed,h.raw)!=1 {return ADELTA_CORRUPT;}
+        data=p.compressed;
+    }
+    if h.mode==ADELTA_PATCH && !ad_stream(p,data) {return ADELTA_FORMAT;}
+    // No allocation, callbacks or fallible operations past this point.
+    if h.mode==ADELTA_REF {p.mapped=*lease_view;}
+    else {
+        ad_apply(p,data);
+        p.mapped=ADeltaView{pixels:p.history,words:(p.bytes/4) as u64,resource:0,
+                            generation:0,offset:0,pitch:p.cfg.width};
+    }
+    ad_record(p,stats);
+    p.last=p.work;
+    0
+}
+
+#[no_mangle]
+pub fn adelta_view(p:*ADelta,out:*ADeltaView)->i32 {
+    if p==0 as *ADelta || out==0 as *ADeltaView || p.cfg.role!=ADELTA_RX {return ADELTA_INVALID;}
+    if p.mapped.pixels==0 as *u32 {return ADELTA_STATE;}
+    *out=p.mapped;
+    0
+}
+#[no_mangle]
+pub fn adelta_release_shared(p:*ADelta)->i32 {
+    if p==0 as *ADelta || p.cfg.role!=ADELTA_RX {return ADELTA_INVALID;}
+    if p.last.mode!=ADELTA_REF || p.mapped.pixels==0 as *u32 {return ADELTA_STATE;}
+    memset(&mut p.mapped as *ADeltaView as *void,0,size_of(ADeltaView));
+    0
+}
+#[no_mangle]
+pub fn adelta_stats(p:*ADelta,out:*ADeltaStats)->i32 {
+    if p==0 as *ADelta || out==0 as *ADeltaStats {return ADELTA_INVALID;}
+    if p.last.sequence==0 {return ADELTA_STATE;}
+    *out=p.last;
+    0
+}
