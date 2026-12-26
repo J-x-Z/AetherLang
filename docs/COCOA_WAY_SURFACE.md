@@ -30,6 +30,21 @@ target_link_libraries(host PRIVATE AetherSurface::wayland_protocol
   AetherSurface::input AetherSurface::delta)
 ~~~
 
+生成器保留每个接口内独立的请求、事件操作码和版本门限。先用 `wayland check` 确认 `unresolved_references` 为零，升级协议时可用 `wayland compat old.xml new.xml`。以下两个例子在主机上真实建立客户端和服务端对象表，无需运行桌面环境。
+
+~~~sh
+c++ -std=c++17 -O2 -UNDEBUG -I "$SDK/include" -I "$SDK/protocols/wayland" \
+  "$SDK/examples/wayland.cpp" "$SDK/lib/libaether_wayland_protocol.a" \
+  "$SDK/lib/libaether_wayland.a" -o sync-cpp
+./sync-cpp
+cc -std=c11 -I "$SDK/include" -c "$SDK/protocols/wayland/protocol.c" -o registry.o
+"$AETHC" build "$SDK/examples/wayland.aeth" -I "$SDK/protocols/wayland" \
+  --sysroot "$SDK" --backend llvm --link-object registry.o -o sync-aether
+./sync-aether
+~~~
+
+`examples/wayland.rs` 还会收发一个自定义扩展的共享图像消息，运行这个示例时须在四份 XML 后追加 `examples/paint.xml` 再生成协议表。它在内存中验证绑定，实际 FD 和共享内存往返另见 WAYLAND_RS。生成器由 Aether 实现，XML 语法解析使用 Expat，运行时不需要 libwayland。与 [wayland-rs 扫描器](https://docs.rs/wayland-scanner/latest/wayland_scanner/) 和 [Rust 后端](https://docs.rs/wayland-backend/latest/wayland_backend/) 的互操作发生在线协议层。[Smithay 合成器](https://smithay.github.io/smithay/smithay/wayland/index.html) 中的桌面策略仍由宿主维护。
+
 ## 接入顺序
 
 1. 每条连接单独创建对象表并串行操作。按 [Wayland 线格式](https://wayland.freedesktop.org/docs/book/Protocol.html) 将本机字节序消息和有序 FD 队列配对。`wayland check` 可以检查含外部引用的片段，生成时须补齐依赖。使用 [核心协议](https://wayland.freedesktop.org/docs/html/apa.html) 规定的版本门限、销毁与 delete_id 确认。生成器处理线格式及对象寿命，窗口角色、配置确认和权限由宿主实现。

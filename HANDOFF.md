@@ -4,6 +4,16 @@
 
 本机日常终端可直接运行 `aethc`、`aethc-native`、`jxz` 和 `jxz-native`。工具链安装在外置卷 `/Volumes/WINDOWS/work/aetherlang-toolchain`。
 
+## 0.4 LLVM 日用 · 2026-12-26
+
+优先级已调整。沿用下节工程盘目录，`L=$G/llvm-modern`。本机现有 21.1.8、22.1.8、23.1.2 保留，23.1.8 来自上游正式版对应的 Homebrew arm64 瓶，下载目录 `$L/upstream`。下一步在独立前缀验证 Rust Seed 的 LLVM、原生编译器和 JXZ 的真实 Clang，再做三版本对照与两条自举链。旧 SDK 继续可用。图形、系统和 Surface 的日用合包按此切换，暂不发布。
+
+## 0.4 Surface 与传输 · 2026-12-26
+
+分支 `work/aetherlang-04`，接续 `dd6bc88`。独立 SDK `005a091`，安装与工具选择 `54ead91`，三条 VirtIO 通道 `17e9442`，Windows 交叉链接 `0ebd0c5`，只读 MCP `319c50e`，XML 绑定名校验 `0592fb8`。外置目录沿用下节的 D。执行 `. "$D/work/graphics-04/env.sh"` 后用 `python3 -B scripts/build_surface.py --compiler "$AETHC" --out "$NEW"` 构建独立包，`python3 -B tests/surface/check.py --sdk "$NEW" --compiler "$AETHC" --work-dir "$OTHER" --quick` 复验。两个目录均须为新路径。见[接入说明](docs/COCOA_WAY_SURFACE.md)。
+
+验证数据在 `$G/surface`，含 `wl/names2`、`third/combined-codecs`、`lanes/accept`、`wayland-rs/sdk-check`、`windows`。固定消息和有序批处理 `9823227` 实测在 `wl/words1`。Linux ARM64 和 x86_64 两种后端的 SDK 在 `ports` 下，QEMU TCG 中以 libwayland 互验，两个角色各 64 帧。Cocoa-Way 早期四库包固定在 `$D/surface-macos-arm64-e1c54d6`，勿覆盖。0.3.3 保持原路径，0.4 未正式发布。
+
 ## 0.4 图形与系统增量 · 2026-12-26
 
 可直接接入的 macOS arm64 Systems SDK 固定在 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/engineering-04-20261226/systems-macos-arm64-acce1c0`。Systems / AQ ABI 1，sdk.json SHA-256 `61c96ef84d2fb4f631647e9c6e2b01c7aaa2a8bab8fec93174e2c216a830c077`。用 `python3 -B "$S/verify.py" --native --sha256 "$SHA"` 核对。只需输入队列可仅链接 `lib/libaether_queue.a`。保持 `AQ_CAP_WRITE_U64` 和原先的前缀及中断语义。已由 19 份头文件生成真实链接客户程序，178 个外部入口全部可解析。旧版 a374320 仅供输入队列原对照，缺少 ag_pace_* 及部分独立示例模块，请新集成使用 acce1c0。

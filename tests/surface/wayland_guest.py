@@ -10,6 +10,52 @@ from scanner import HERE, ARCH, ROOT, INIT, SOURCES, libs, boot, checksum
 from cross_hosted import language_flags
 
 
+def sdk_clients(a,work,run,cc,files):
+    # Use the exact installed headers, generated routes and archives. Each
+    # program exercises its own success conditions inside the Linux guest.
+    sdk=a.sdk
+    include=["-I",sdk/"protocols"]
+    libraries=("surface_plan","surface","input","commit","delta","wayland_protocol","wayland",
+               "transport","protocol_io","protocol","region","ir","pool","transfer")
+    link=[sdk/"lib"/("libaether_"+name+".a") for name in libraries]
+    tests={name:sdk/"examples"/(name+".c")
+           for name in ("surface","plan","input","delta","transport","routes")}
+    tests["adapters"]=HERE/"transport_adapters.c"
+    # The ordinary peer test uses the five-document bundle. Exercise the
+    # shipped four-document registry separately with a core-only consumer.
+    tests["sync"]=work/"sync.c"
+    tests["sync"].write_text("""#include "wayland/protocol.h"
+#include "asys_ir.h"
+#include "acommit.h"
+#include <assert.h>
+int main(void) {
+    const AWSchema *p=awp_wayland_schema();
+    assert(asys_abi()==ASYS_ABI && asc_abi()==ASC_ABI && aw_abi()==AW_ABI);
+    AWConnection *c=aw_open(p,AW_CLIENT,8), *s=aw_open(p,AW_SERVER,8);
+    AWRef ref,b;
+    assert(!aw_import(c,2,"wl_surface",4,&ref) && !aw_import(s,2,"wl_surface",4,&b));
+    const uint32_t r[]={0,16,640,16};
+    const AWWordSpan batch[]={{AWP_wayland_wl_surface_request_damage_buffer,4,r},
+                             {AWP_wayland_wl_surface_request_commit,0,0}};
+    uint8_t bytes[32];
+    AWOutput out={.data=bytes,.capacity=sizeof bytes};
+    assert(!aw_encode_words(c,p,&ref,batch,2,&out) && out.size==32);
+    AWEvent e;
+    assert(!aw_decode(s,bytes,32,0,0,&e) && e.size==24 && e.args[2].value==640);
+    assert(!aw_decode(s,bytes+24,8,0,0,&e) && e.index==batch[1].index);
+    aw_close(c);
+    aw_close(s);
+    return 0;
+}
+""")
+    for name,src in tests.items():
+        binary=work/("sdk-"+name)
+        extra=["-I",sdk/"protocols/routes"] if name=="routes" else []
+        run(*cc,*include,*extra,"-Wall","-Wextra","-Werror","-s",src,*link,"-lm","-lrt","-o",binary)
+        files["bin/"+binary.name]=binary
+    return list(tests)
+
+
 def exercise(a):
     arch=a.arch
     target=ARCH[arch][0]
@@ -35,7 +81,8 @@ def exercise(a):
     run(a.tool,"wayland","generate",*SOURCES,"--out",gen)
     files=libs(arch,a.reference,["libwayland-client.so.0","libwayland-server.so.0","libffi.so.8"])
     shared=list(files.values())
-    cc=[zig,"cc","-target",ztarget,"-std=c11","-O2","-UNDEBUG","-I",native,"-I",gen]
+    base_cc=[zig,"cc","-target",ztarget,"-std=c11","-O2","-UNDEBUG","-I",native]
+    cc=[*base_cc,"-I",gen]
     objects=[]
     units=[HERE/name for name in ("wayland_linux.c","reference_client.c","reference_server.c")]
     units.append(gen/"protocol.c")
@@ -67,11 +114,20 @@ def exercise(a):
         run(*cc,"-s",*objects,*inputs,*shared,"-o",work/binary)
         files["bin/"+binary]=work/binary
         script+=f"echo BEGIN-{backend}\n/bin/{binary}\n"
+    samples=[]
+    if a.sdk:
+        samples=sdk_clients(a,work,run,base_cc,files)
+        for name in samples:
+            args=" 8" if name=="transport" else ""
+            script+=f"/bin/sdk-{name}{args}\necho PASS-{name}\n"
     script+="echo AETHER-LINUX-PASS\n"
     digests={k:checksum(v) for k,v in files.items()}
     report=boot(arch,a.assets,work,files,script.encode(),150)
     lines=report.pop("console")
     report["binaries"]=digests
+    if a.sdk:
+        assert all("PASS-"+name in lines for name in samples)
+        report.update(sdk=checksum(a.sdk/"sdk.json"),samples=samples)
     report["exchanges"]={}
     for backend in backends:
         first=lines.index("BEGIN-"+backend)+1
