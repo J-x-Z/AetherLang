@@ -67,3 +67,20 @@ python3 -B tests/systems/windows_arm.py --compiler "$AETHC" --work-dir "$out/che
 `0xaa64`、外部调用重定位、反向误发 `0x8664` 的拒绝和原文件保留，同时复查
 Windows x64 与 Linux ARM64 的 ABI 区别。结果写入 `windows_arm.json`，
 详细命令与反汇编保存在 `commands.json`。
+
+## Windows Systems SDK 链接验收
+
+在仓库根目录设置 `SDK` 为 ARM64 或 x64 的 Systems SDK 根目录，确保
+`zig` 和 `llvm-readobj` 在 PATH 中。每份 SDK 使用一个新的空目录。
+
+~~~sh
+python3 -B tests/systems/windows_link.py --sdk "$SDK" --work-dir "$(mktemp -d)"
+~~~
+
+脚本按 `sdk.json` 核对头文件、静态库摘要和 COFF 成员，使用包内头文件编译
+[客户端](../tests/systems/windows_client.c)，检查六种设备和全部队列接口的对象
+重定位，整库链接后核对 PE32+ 架构、入口、Windows 事件与 CRT 导入。输出目录有
+`windows_client.exe`、`source/`、`windows_link.json` 和 `commands.json`。
+脚本不会启动 EXE。以后在相应 Windows 主机上运行时，客户端还会断言 split/packed
+写入、失败回滚、共享视图、事件合并与超时，并要求 POSIX 套接字转接返回
+`AP_UNSUPPORTED`。成功时退出码为 0，最后一行含 `"windows_client":"passed"`。
