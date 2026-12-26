@@ -1,0 +1,81 @@
+// Convert an AVD1 command doorbell to a host-approved, immutable graphics
+// plan. The guest supplies resource indices, never native objects, shaders
+// or visibility promises. One authorization covers one exact dispatch.
+use sys_wire::*;
+use sys_view::ASView;
+use gfx_packet::*;
+use sys_device_model::AVMessage;
+use alloc::alloc_zeroed;
+extern "C" {
+    fn asdev_read_view(d:*void,r:*void,object:u64,generation:u64,alignment:u32,sync:u32,
+                       m:*AVMessage,out:*ASView)->i32;
+    fn asdev_finish(d:*void,ticket:u64,commit:u32,value:u64)->i32;
+    fn asys_release(r:*void,v:*ASView,next:u32,sync:u32)->i32;
+    fn ag_cmd_replay(src:*u8,n:u64,options:u32,out:**void)->i32;
+    fn ag_cmd_count(plan:*void)->u32;
+    fn ag_cmd_get(plan:*void,index:u32,params:*u32,n:u32,c:*AGCmd)->i32;
+    fn ag_cmd_drop(plan:*void);
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+    fn free(p:*void);
+}
+pub struct AVRoute {
+    pub pipeline:u32,pub block:u32,pub source:u32,pub base:u32,pub target:u32,pub pixels:u32
+}
+fn av_check_plan(plan:*void,routes:*AVRoute,n:u32,queue:u32)->bool {
+    if ag_cmd_count(plan)!=n*3 {return false;}
+    let mut c:AGCmd=AGCmd{op:0,flags:0,a:0,b:0,c:0,d:0,e:0,f:0};
+    let mut i:u32=0;
+    // (BIND, DISPATCH, BARRIER)* BIND, DISPATCH, SUBMIT.
+    // Side effects stay in program order. No inferred descriptor aliases.
+    while i<n*3 {
+        if ag_cmd_get(plan,i,0 as *u32,0,&mut c as *AGCmd)!=0 || c.flags!=0 || c.f!=0 {return false;}
+        let job:*AVRoute=routes+(i/3);
+        if i%3==1 {
+            if c.op!=AG_CMD_DISPATCH || c.a!=job.block || c.b!=job.source || c.c!=job.base ||
+               c.d!=job.target || c.e!=job.pixels || c.e==0 {return false;}
+        } else {
+            if c.b!=0 || c.c!=0 || c.d!=0 || c.e!=0 {return false;}
+            if i%3==0 {
+                if c.op!=AG_CMD_BIND || c.a!=job.pipeline {return false;}
+            } else if i+1==n*3 {
+                if c.op!=AG_CMD_SUBMIT || c.a!=queue {return false;}
+            } else if c.op!=AG_CMD_BARRIER || c.a!=0 {return false;}
+        }
+        i+=1;
+    }
+    true
+}
+#[no_mangle]
+pub fn asdev_gpu_take(d:*void,r:*void,object:u64,generation:u64,sync:u32,routes:*AVRoute,n:u32,
+                     queue:u32,message:*AVMessage,out:**void)->i32 {
+    if out==0 as **void {return AS_INVALID;}
+    *out=0 as *void;
+    if message==0 as *AVMessage || routes==0 as *AVRoute || n==0 || n>64 {return AS_INVALID;}
+    let mut req:AVMessage=AVMessage{value:0,offset:0,length:0,ticket:0};
+    let mut v:ASView=ASView{object:0,generation:0,lease:0,serial:0,offset:0,bytes:0,address:0,
+                             host:0 as *u8,domain:0,rights:0};
+    let mut rc:i32=asdev_read_view(d,r,object,generation,4,sync,&mut req as *AVMessage,&mut v as *ASView);
+    if rc!=0 {return rc;}
+    // Snapshot a bounded control stream, never the image. Decode after the
+    // mapping is released. Reject dynamic argument tables in guest packets.
+    let mut copy:*u8=0 as *u8;
+    if v.bytes!=24+96*(n as u64) {rc=AS_RANGE;}
+    else {
+        copy=alloc_zeroed(v.bytes,1) as *u8;
+        if copy==0 as *u8 {rc=AS_NOMEM;}
+        else {memcpy(copy as *void,v.host as *void,v.bytes as usize);}
+    }
+    let end:i32=asys_release(r,&v as *ASView,0,0);
+    if end!=0 {rc=end;}
+    let mut plan:*void=0 as *void;
+    if rc==0 {
+        if sys_get(copy+16,4,0)!=0 || ag_cmd_replay(copy,v.bytes,0,&mut plan as **void)!=0 {rc=AS_FORMAT;}
+        else if !av_check_plan(plan,routes,n,queue) {rc=AS_PERMISSION;}
+    }
+    free(copy as *void);
+    if rc!=0 {
+        if plan!=0 as *void {ag_cmd_drop(plan);}
+        asdev_finish(d,req.ticket,0,0);return rc;
+    }
+    *message=req;*out=plan;0
+}

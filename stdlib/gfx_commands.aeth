@@ -7,26 +7,7 @@ extern "C" {
     fn memcmp(a:*void,b:*void,n:usize)->i32;
 }
 
-pub const AG_CMD_BIND:u32=1;
-pub const AG_CMD_DESCRIPTOR:u32=2;
-pub const AG_CMD_STATE:u32=3;
-pub const AG_CMD_BARRIER:u32=4;
-pub const AG_CMD_DISPATCH:u32=5;
-pub const AG_CMD_SUBMIT:u32=6;
-pub const AG_CMD_CLEAR:u32=7;
-pub const AG_CMD_COPY:u32=8;
-pub const AG_CMD_BEGIN:u32=9;
-pub const AG_CMD_END:u32=10;
-pub const AG_CMD_DRAW:u32=11;
-pub const AG_CMD_QUERY:u32=12;
-pub const AG_CMD_ATOMIC:u32=13;
-pub const AG_CMD_EXTERNAL:u32=14;
-pub const AG_CMD_VARIANT:u32=15;
-
-pub const AG_CMD_LOCAL:u32=1;
-pub const AG_CMD_OPAQUE:u32=2;
-pub const AG_CMD_PARAM:u32=4;
-
+pub use gfx_packet::*;
 pub const AG_CMD_OPTIMIZE:u32=1;
 
 pub const AG_CMD_INVALID:i32=-1;
@@ -51,10 +32,6 @@ pub const AG_CMD_FALLBACK:u32=10;
 const CMD_LIMIT:u32=65536;
 const CMD_NONE:u32=4294967295;
 
-@repr(C)
-pub struct AGCmd {
-    pub op:u32,pub flags:u32,pub a:u32,pub b:u32,pub c:u32,pub d:u32,pub e:u32,pub f:u32
-}
 pub struct AGCmdPlan {
     refs:u32,options:u32,inputs:u32,count:u32,submits:u32,parameters:u32,patches:u32,
     code:*AGCmd,origin:*u32,reason:*u32,patch:*u32,

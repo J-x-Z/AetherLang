@@ -1,0 +1,13 @@
+// Value layouts only. Linking a client does not duplicate the region owner.
+pub struct ASMapping {
+    pub object:u64,pub generation:u64,pub bytes:u64,pub guest:u64,pub device:u64,pub gpu:u64,
+    pub rights:u32,pub flags:u32
+}
+pub struct ASView {
+    pub object:u64,pub generation:u64,pub lease:u64,pub serial:u64,pub offset:u64,pub bytes:u64,pub address:u64,
+    pub host:*u8,pub domain:u32,pub rights:u32
+}
+pub struct ASRegionStats {
+    pub owner_changes:u64,pub acquisitions:u64,pub bytes_viewed:u64,pub rejections:u64,pub serial:u64,
+    pub owner:u32,pub borrowed:u32
+}

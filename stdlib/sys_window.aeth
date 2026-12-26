@@ -1,0 +1,32 @@
+// Device messages hold only a relative span. The trusted VMM provides the
+// identity and generation from its own table, independent of guest bytes.
+use sys_wire::*;
+use sys_view::ASView;
+use sys_device_model::AVMessage;
+extern "C" {
+    fn asdev_take(d:*void,m:*AVMessage)->i32;
+    fn asdev_finish(d:*void,ticket:u64,commit:u32,value:u64)->i32;
+    fn asys_acquire(r:*void,owner:u32,rights:u32,at:u64,n:u64,alignment:u32,sync:u32,out:*ASView)->i32;
+    fn asys_release(r:*void,v:*ASView,next:u32,sync:u32)->i32;
+}
+#[no_mangle]
+pub fn asdev_read_view(d:*void,r:*void,object:u64,generation:u64,alignment:u32,sync:u32,
+                       m:*AVMessage,out:*ASView)->i32 {
+    if m==0 as *AVMessage || out==0 as *ASView || object==0 || generation==0 {return AS_INVALID;}
+    let mut req:AVMessage=AVMessage{value:0,offset:0,length:0,ticket:0};
+    let rc:i32=asdev_take(d,&mut req as *AVMessage);
+    if rc!=0 {return rc;}
+    let mut v:ASView=ASView{object:0,generation:0,lease:0,serial:0,offset:0,bytes:0,address:0,
+                             host:0 as *u8,domain:0,rights:0};
+    let mut code:i32=asys_acquire(r,0,1,req.offset,req.length,alignment,sync,&mut v as *ASView);
+    if code==0 {
+        if v.object==object && v.generation==generation {
+            *m=req;*out=v;return 0;
+        }
+        // The view is read-only and ownership stays with the host.
+        asys_release(r,&v as *ASView,0,0);
+        code=AS_STALE;
+    }
+    asdev_finish(d,req.ticket,0,0);
+    code
+}

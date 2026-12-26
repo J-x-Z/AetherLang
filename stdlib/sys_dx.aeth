@@ -1,6 +1,8 @@
 // One compute-only command list transaction. Work on a private state image
 // until every transition, binding, dispatch and submission has been checked.
 use alloc::alloc_zeroed;
+use gfx_packet::{AG_CMD_BIND,AG_CMD_BARRIER,AG_CMD_DISPATCH,AG_CMD_SUBMIT};
+pub use gfx_packet::AGCmd as ADXPacket;
 extern "C" {
     fn free(p:*void);
     fn memcpy(dst:*void,src:*void,n:usize)->*void;
@@ -27,7 +29,6 @@ pub const ADX_EXECUTE:u32=8;
 pub const ADX_NATIVE:u32=9;
 pub struct ADXResource {pub words:u32,pub state:u32,pub pending_uav:u32}
 pub struct ADXOp {pub op:u32,pub a:u32,pub b:u32,pub c:u32,pub d:u32,pub e:u32}
-pub struct ADXPacket {pub op:u32,pub flags:u32,pub a:u32,pub b:u32,pub c:u32,pub d:u32,pub e:u32,pub f:u32}
 pub struct ADXReport {
     pub at:u32,pub packets:u32,pub dispatches:u32,pub binds:u32,
     pub elided:u32,pub barriers:u32,pub variants:u32,pub submits:u32
@@ -73,7 +74,7 @@ fn transition(s:*DXState,r:*ADXOp)->i32 {
     // The target barrier covers the full compute queue. Adjacent resource
     // transitions still update their states even when one barrier suffices.
     if s.stats.packets!=0 && s.output[s.stats.packets-1].op==4 {s.stats.elided+=1;}
-    else {emit(s,4,0,0,0,0,0,0);s.stats.barriers+=1;}
+    else {emit(s,AG_CMD_BARRIER,0,0,0,0,0,0);s.stats.barriers+=1;}
     0
 }
 fn dispatch(s:*DXState,r:*ADXOp)->i32 {
@@ -94,10 +95,10 @@ fn dispatch(s:*DXState,r:*ADXOp)->i32 {
     let mut pipeline:u32=ps.a;
     if ps.c!=ADX_NONE && params[ps.d]==ps.e {pipeline=ps.c;s.stats.variants+=1;}
     if s.bound!=pipeline {
-        emit(s,1,0,pipeline,0,0,0,0);
+        emit(s,AG_CMD_BIND,0,pipeline,0,0,0,0);
         s.bound=pipeline;s.stats.binds+=1;
     } else {s.stats.elided+=1;}
-    emit(s,5,0,s.block,a,b,s.dst,n);
+    emit(s,AG_CMD_DISPATCH,0,s.block,a,b,s.dst,n);
     s.views[s.dst].pending_uav=1;
     s.stats.dispatches+=1;s.work=true;
     0
@@ -133,7 +134,7 @@ fn lower_one(s:*DXState,r:*ADXOp)->i32 {
     } else if r.op==ADX_EXECUTE {
         if r.b>1 || r.a!=0 {return ADX_FALLBACK;}
         if !s.work {return ADX_STATE;}
-        emit(s,6,r.b,r.a,0,0,0,0);
+        emit(s,AG_CMD_SUBMIT,r.b,r.a,0,0,0,0);
         clear_bindings(s);
         s.stats.submits+=1;
     } else {return ADX_FALLBACK;}
