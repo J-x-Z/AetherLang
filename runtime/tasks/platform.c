@@ -134,8 +134,8 @@ void at_net_close(void *ctx) {
     free(n);
 }
 
-void *at_net_open(uint32_t port,uint32_t limit) {
-    if (port>65535 || !limit || limit>MAX_PEERS) return NULL;
+static struct net *net_new(uint32_t limit) {
+    if (!limit || limit>MAX_PEERS) return NULL;
     struct net *n=calloc(1,sizeof(*n));
     if (!n) return NULL;
     n->limit=limit;
@@ -146,11 +146,29 @@ void *at_net_open(uint32_t port,uint32_t limit) {
     if (WSAStartup(MAKEWORD(2,2),&data)) {free(n);return NULL;}
 #else
     n->notify[0]=n->notify[1]=-1;
-    if (pipe(n->notify)) goto fail;
+    if (pipe(n->notify)) {at_net_close(n);return NULL;}
     for (int j=0;j<2;j++) {
-        if (fcntl(n->notify[j],F_SETFL,O_NONBLOCK) || fcntl(n->notify[j],F_SETFD,FD_CLOEXEC)) goto fail;
+        if (fcntl(n->notify[j],F_SETFL,O_NONBLOCK) || fcntl(n->notify[j],F_SETFD,FD_CLOEXEC)) {
+            at_net_close(n);
+            return NULL;
+        }
     }
 #endif
+    return n;
+}
+
+static struct sockaddr_in local_addr(uint32_t port) {
+    struct sockaddr_in addr;
+    memset(&addr,0,sizeof(addr));
+    addr.sin_family=AF_INET;
+    addr.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+    addr.sin_port=htons((uint16_t)port);
+    return addr;
+}
+void *at_net_open(uint32_t port,uint32_t limit) {
+    if (port>65535) return NULL;
+    struct net *n=net_new(limit);
+    if (!n) return NULL;
     n->listener=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
     if (n->listener==BAD_SOCKET || !nonblocking(n->listener)) goto fail;
     int one=1;
@@ -161,11 +179,7 @@ void *at_net_open(uint32_t port,uint32_t limit) {
     if (setsockopt(n->listener,SOL_SOCKET,SO_REUSEADDR,&one,sizeof(one))) goto fail;
     socklen_t size=sizeof(struct sockaddr_in);
 #endif
-    struct sockaddr_in addr;
-    memset(&addr,0,sizeof(addr));
-    addr.sin_family=AF_INET;
-    addr.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
-    addr.sin_port=htons((uint16_t)port);
+    struct sockaddr_in addr=local_addr(port);
     if (bind(n->listener,(struct sockaddr *)&addr,sizeof(addr)) || listen(n->listener,(int)limit)
         || getsockname(n->listener,(struct sockaddr *)&addr,&size)) goto fail;
     n->port=ntohs(addr.sin_port);
@@ -174,10 +188,46 @@ fail:
     at_net_close(n);
     return NULL;
 }
+/* Connection completion is signalled by writability OR error. The caller
+ * remains responsible for its deadline, polling and closing the handle. */
+void *at_net_dial(uint32_t port) {
+    if (!port || port>65535) return NULL;
+    struct net *n=net_new(1);
+    if (!n) return NULL;
+    n->port=port;
+    endpoint fd=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
+    n->peers[0]=fd;
+    if (fd==BAD_SOCKET || !nonblocking(fd)) {at_net_close(n);return NULL;}
+    struct sockaddr_in addr=local_addr(port);
+    if (connect(fd,(struct sockaddr *)&addr,sizeof(addr))) {
+        int e=net_error();
+#ifdef _WIN32
+        if (e==WSAEWOULDBLOCK || e==WSAEINPROGRESS) return n;
+#else
+        if (e==EINPROGRESS || e==EINTR) return n;
+#endif
+        at_net_close(n);
+        return NULL;
+    }
+    return n;
+}
+
+int32_t at_dial_status(void *ctx) {
+    struct net *n=ctx;
+    if (!n || n->listener!=BAD_SOCKET || n->peers[0]==BAD_SOCKET) return -1;
+    int error=0;
+#ifdef _WIN32
+    int length=sizeof(error);
+#else
+    socklen_t length=sizeof(error);
+#endif
+    return getsockopt(n->peers[0],SOL_SOCKET,SO_ERROR,(char *)&error,&length) || error ? -1 : 0;
+}
+
 uint32_t at_port(void *ctx) {return ((struct net *)ctx)->port;}
 int32_t at_accept(void *ctx,uint32_t i) {
     struct net *n=ctx;
-    if (i>=n->limit || n->peers[i]!=BAD_SOCKET) return -1;
+    if (i>=n->limit || n->listener==BAD_SOCKET || n->peers[i]!=BAD_SOCKET) return -1;
     endpoint fd=accept(n->listener,NULL,NULL);
     if (fd==BAD_SOCKET) {
         int e=net_error();
@@ -221,6 +271,7 @@ int32_t at_poll(void *ctx,uint8_t *want,uint32_t size,uint32_t admit,int32_t wai
     poll_item fds[MAX_PEERS+2];
     int indices[MAX_PEERS+2],count=0;
     if (admit) {
+        if (n->listener==BAD_SOCKET) return -1;
         indices[count]=-1;
         fds[count++]=(poll_item){n->listener,POLLIN,0};
     }
@@ -263,6 +314,8 @@ int32_t at_poll(void *ctx,uint8_t *want,uint32_t size,uint32_t admit,int32_t wai
     return incoming;
 }
 
+
+#ifndef AETHER_TASK_NET_ONLY
 struct worker_arg {void *app;uint32_t id;};
 struct group {
     uint32_t launched;
@@ -368,3 +421,4 @@ void at_join_free(void *ctx) {
 #endif
     free(g);
 }
+#endif

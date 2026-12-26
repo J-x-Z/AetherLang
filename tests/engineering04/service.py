@@ -9,6 +9,7 @@ from pathlib import Path
 import signal
 import socket
 import subprocess
+import sys
 import time
 from measure import ROOT,build,checksum,sample
 
@@ -194,6 +195,85 @@ def verify(exe,models):
     return record
 
 
+def verify_client(exe,models,client):
+    checks=[]
+    def call(name,port,msg,status=0,timeout=6000):
+        line=msg if isinstance(msg,str) else json.dumps(msg)
+        p=subprocess.run([client,str(port),line,str(timeout)],text=True,capture_output=True,timeout=8)
+        assert p.returncode==status and not p.stderr,(name,p.returncode,p.stdout,p.stderr)
+        checks.append(name)
+        return [json.loads(s) for s in p.stdout.splitlines()]
+
+    server=Local(exe,models)
+    port=server.info["port"]
+    try:
+        assert call("stats",port,{"op":"status"})[0]["epoch"]==server.info["epoch"]
+        for op in ("infer","simulate"):
+            msg={"op":op,"x":BATCH}
+            queued,done=call(op,port,msg)
+            expected=server.exchange(msg)
+            assert queued["id"]==done["id"] and expected["p"]==done["p"] and expected["z"]==done["z"]
+        assert call("switch",port,{"op":"switch","version":2})[0]["status"]=="switched"
+        assert call("version",port,{"op":"infer","x":ROW})[1]["version"]==2
+        job=server.submit(delay_ms=1200)
+        ticket={k:job[2][k] for k in ("id","slot","epoch")}
+        assert call("cancel",port,{"op":"cancel",**ticket})[0]["status"]=="cancelling"
+        server.finish(job,"cancelled")
+        assert call("stale",port,{"op":"cancel",**ticket},2)[0]["status"]=="stale"
+        assert call("invalid",port,{"op":"infer","x":[]},2)[0]["status"]=="invalid"
+        delayed={"op":"infer","x":ROW,"delay_ms":1000}
+        assert call("server timeout",port,dict(delayed,timeout_ms=5),2)[1]["status"]=="timeout"
+        call("client timeout",port,delayed,75,50)
+        assert call("stop",port,{"op":"stop"})[0]["status"]=="draining"
+        server.stop(False)
+    finally:
+        server.kill()
+    # Darwin leaves a SYN unanswered on a bound socket before listen().
+    # Test the client deadline there and genuine ECONNREFUSED after close.
+    with socket.socket() as closed:
+        closed.bind(("127.0.0.1",0))
+        port=closed.getsockname()[1]
+        if sys.platform=="darwin":
+            assert not call("connect timeout",port,"{}",75,80)
+        for name,msg in [("two requests","{}\n{}"),("missing brace","{"),("array","[]"),
+                         ("duplicate key",'{"op":"stop","op":"stop"}'),("oversize"," "*2048)]:
+            assert not call(name,port,msg,64)
+        assert not call("bad port",65536,"{}",64)
+    assert not call("connection refused",port,"{}",69)
+    ack=b'{"status":"queued","id":7,"slot":0,"epoch":32,"version":1}\n'
+    done=b'{"status":"ok","id":7,"version":1,"width":1,"completed":1,"p":[0.25],"z":[0.5]}\n'
+    for name,reply,status in [
+        ("fragmented",ack+done,0),("missing result",ack,65),
+        ("missing newline",ack+done[:-1],65),("extra frame",ack+done+done,65),
+        ("mismatched id",ack+done.replace(b'"id":7',b'"id":8'),65),
+        ("mismatched model",ack+done.replace(b'"version":1',b'"version":2'),65),
+        ("invalid probability",ack+done.replace(b"0.25",b"1.5"),65),
+        ("missing feature",ack+done.replace(b"[0.5]",b"[]"),65),
+        ("duplicate ack",ack+ack,65),("bad JSON",b"bad\n",65),
+        ("too long",b"x"*4096+b"\n",65),("empty",b"",65)]:
+        with socket.socket() as peer:
+            peer.bind(("127.0.0.1",0))
+            peer.listen()
+            peer.settimeout(4)
+            with subprocess.Popen([client,str(peer.getsockname()[1]),'{"op":"infer","x":[[0,1]]}'],
+                                  stdout=subprocess.PIPE,stderr=subprocess.PIPE) as proc:
+                sock,_=peer.accept()
+                with sock,sock.makefile("rb") as f:
+                    assert f.readline()==b'{"op":"infer","x":[[0,1]]}\n'
+                    if name=="fragmented":
+                        for j in range(0,len(reply),7):
+                            sock.sendall(reply[j:j+7])
+                            time.sleep(.001)
+                    else:
+                        sock.sendall(reply)
+                output,error=proc.communicate(timeout=5)
+                assert proc.returncode==status and not error,(name,output,error,proc.returncode)
+                if status==0:
+                    assert output==ack+done
+                checks.append(name)
+    return checks
+
+
 def soak(exe,models,out,seconds):
     import psutil
     log=out/"resident.jsonl"
@@ -281,6 +361,11 @@ def main(args):
                                env=dict(os.environ,AETHC=str(compiler),AETHER_BACKEND=args.backend))
         meta.update(sha256=checksum(exe),bytes=exe.stat().st_size,backend=args.backend)
         meta["verification"]=verify(exe,models)
+        client=out/"query"
+        _,meta["client_build"]=sample(["sh",ROOT/"scripts/build_inference.sh","--client",client],
+                                      env=dict(os.environ,AETHC=str(compiler),AETHER_BACKEND=args.backend))
+        meta["client_sha256"]=checksum(client)
+        meta["client_checks"]=verify_client(exe,models,client)
         (out/"service.json").write_text(json.dumps(meta,indent=2)+"\n")
         print(exe.name,args.backend,"overload, cancellation, timeout, restart passed",flush=True)
     if args.soak_seconds:

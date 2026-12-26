@@ -115,11 +115,16 @@ def exercise(args):
     result["education"]=edu["total"]
     server=work/"inference"
     call("build server","sh",root/"scripts/build_inference.sh",server)
+    query=work/"query"
+    call("build client","sh",root/"scripts/build_inference.sh","--client",query)
     process=Local(server,models)
     try:
         first=process.exchange({"op":"infer","x":ROW})
         second=process.exchange({"op":"simulate","x":ROW})
         assert first["status"]==second["status"]=="ok" and first["p"]!=second["p"]
+        ack,reply=map(json.loads,call("native client",query,str(process.info["port"]),
+                                      json.dumps({"op":"simulate","x":ROW})).splitlines())
+        assert ack["id"]==reply["id"] and reply["p"]==second["p"] and reply["z"]==second["z"]
         future=process.submit(delay_ms=800)
         assert process.cancel(future[2])=="cancelling"
         process.finish(future,"cancelled")

@@ -161,14 +161,15 @@ class Test:
         assert "Link with a target SDK" in self.run(*base,"-o",old,expect=None)
         assert old.read_text()=="old output"
 
-    def service(self,target):
+    def service(self,target,entry):
         zig=[self.zig,"cc","-target",target.replace("-pc","").replace("-unknown","")]
-        shim=target+"-io.o"
-        self.run(*zig,"-std=c11","-O2","-Wall","-Wextra","-Werror",
+        shim=target+"-"+entry+"-io.o"
+        flags=["-DAETHER_TASK_NET_ONLY"] if entry=="client" else []
+        self.run(*zig,*flags,"-std=c11","-O2","-Wall","-Wextra","-Werror",
                  "-c",ROOT/"runtime/tasks/platform.c","-o",shim)
         for backend in ("llvm","c"):
-            stem=target+"-service-"+backend
-            flags=[self.compiler,ROOT/"examples/inference/server.aeth","--sysroot",ROOT,
+            stem=target+"-"+entry+"-"+backend
+            flags=[self.compiler,ROOT/f"examples/inference/{entry}.aeth","--sysroot",ROOT,
                    "--target",target,"--backend",backend,"-O2"]
             obj=stem+".o"
             if backend=="c":
@@ -180,7 +181,8 @@ class Test:
             libs=["-lws2_32","-lshell32","-lbcrypt"] if target==WIN else ["-lpthread"]
             self.run(*zig,"-s",obj,shim,*libs,"-lm","-o",img)
             if target==WIN:
-                inspect_pe(img,{"WSAPoll","bind","listen","accept","GetTickCount64"})
+                net={"connect","getsockopt"} if entry=="client" else {"bind","listen","accept"}
+                inspect_pe(img,{"WSAPoll","GetTickCount64"}|net)
             else:
                 head=img.read_bytes()[:64]
                 assert head[:4]==b"\x7fELF" and head[18]==(183 if target==ARM else 62)
@@ -200,7 +202,8 @@ if __name__=="__main__":
     for target in (WIN,X64,ARM):
         t.adapters(target)
         if t.zig:
-            t.service(target)
+            t.service(target,"server")
+            t.service(target,"client")
     (t.work/"cross.json").write_text(json.dumps(t.records,indent=2)+"\n")
     print(len(t.records["steps"]),"commands",len(t.records["abi_guests"]),"QEMU ABI runs",
-          len(t.records["images"]),"service links, no hosted OS execution")
+          len(t.records["images"]),"service/client links, no hosted OS execution")

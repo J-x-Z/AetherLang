@@ -4,11 +4,21 @@
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P)
 : "${AETHC:=aethc-native}" "${CC:=cc}" "${AETHER_BACKEND:=llvm}"
-out=${1:?usage: build_inference.sh NEW_OUTPUT_FILE}
+entry=server
+if [ "${1:-}" = --client ]; then entry=client; shift; fi
+if [ "$#" -ne 1 ] || [ -z "$1" ]; then
+    echo 'usage: build_inference.sh [--client] NEW_OUTPUT_FILE' >&2
+    exit 64
+fi
+out=$1
 dir=$(dirname "$out")
 mkdir -p "$dir"
 stage=$(mktemp -d "$dir/.service.XXXXXX")
 trap 'rm -f "$stage/platform.o"; rmdir "$stage"' EXIT
-"$CC" -std=c11 -Wall -Wextra -Werror -O2 -pthread -c "$root/runtime/tasks/platform.c" -o "$stage/platform.o"
-"$AETHC" build "$root/examples/inference/server.aeth" --sysroot "$root" --backend "$AETHER_BACKEND" -O2 \
-    --link-object "$stage/platform.o" -l pthread -o "$out"
+set -- -pthread
+if [ "$entry" = client ]; then set -- -DAETHER_TASK_NET_ONLY; fi
+"$CC" -std=c11 -Wall -Wextra -Werror -O2 "$@" -c "$root/runtime/tasks/platform.c" -o "$stage/platform.o"
+set -- -l pthread
+if [ "$entry" = client ]; then set --; fi
+"$AETHC" build "$root/examples/inference/$entry.aeth" --sysroot "$root" --backend "$AETHER_BACKEND" -O2 \
+    --link-object "$stage/platform.o" "$@" -o "$out"

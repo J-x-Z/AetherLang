@@ -1,0 +1,34 @@
+// Clock, nonblocking TCP loopback, and wake handles. A pure client can
+// link runtime/tasks/platform.c built with -DAETHER_TASK_NET_ONLY.
+// Except net_wake, serialize operations on the thread owning the handle.
+extern "C" {
+    fn at_namespace()->u64;
+    fn at_millis()->u64;
+    fn at_net_open(port:u32,limit:u32)->*void;
+    fn at_net_close(net:*void);
+    fn at_port(net:*void)->u32;
+    fn at_accept(net:*void,slot:u32)->i32;
+    fn at_disconnect(net:*void,slot:u32);
+    fn at_transfer(net:*void,slot:u32,buf:*u8,len:u32,write_side:u32)->i32;
+    fn at_wake(net:*void);
+    fn at_poll(net:*void,want:*u8,count:u32,admit:u32,wait_ms:i32)->i32;
+    fn at_net_dial(port:u32)->*void;
+    fn at_dial_status(net:*void)->i32;
+}
+pub fn task_namespace()->u64 {at_namespace()}
+pub fn task_now()->u64 {at_millis()}
+pub fn net_loopback(port:u32,limit:u32)->*void {at_net_open(port,limit)}
+pub fn net_close(net:*void) {at_net_close(net);}
+pub fn net_port(net:*void)->u32 {at_port(net)}
+pub fn net_accept(net:*void,slot:u32)->i32 {at_accept(net,slot)}
+pub fn net_disconnect(net:*void,slot:u32) {at_disconnect(net,slot);}
+pub fn net_recv(net:*void,slot:u32,buf:*u8,len:u32)->i32 {at_transfer(net,slot,buf,len,0)}
+pub fn net_send(net:*void,slot:u32,buf:*u8,len:u32)->i32 {at_transfer(net,slot,buf,len,1)}
+pub fn net_wake(net:*void) {at_wake(net);}
+pub fn net_poll(net:*void,want:*u8,count:u32,admit:bool,wait_ms:i32)->i32 {
+    at_poll(net,want,count,admit as u32,wait_ms)
+}
+// Start connecting on slot zero. Once writable, check the saved error
+// before sending. Close even if the connection fails or the timer wins.
+pub fn net_dial(port:u32)->*void {at_net_dial(port)}
+pub fn net_connected(net:*void)->bool {at_dial_status(net)==0}

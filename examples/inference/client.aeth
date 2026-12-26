@@ -1,0 +1,160 @@
+// One full-duplex request. Keep the write side open while awaiting the
+// result. A queued acknowledgment is observable immediately for cancellation.
+use task_net::*;
+use json::*;
+use bytes::Bytes;
+use result::Result;
+extern "C" {
+    fn strlen(p:*u8)->usize;
+    fn memcmp(a:*void,b:*void,n:usize)->i32;
+    fn memcpy(out:*void,p:*void,n:usize)->*void;
+    fn fflush(file:*void)->i32;
+}
+struct Reply {id:u64,rows:u64,version:u64,ended:bool,exit_code:i32,used:u32,line:[u8;4096]}
+fn number(s:*u8,max:u32)->u32 {
+    let mut i:u32=0;
+    let mut n:u32=0;
+    while s[i]!=0 {
+        if i>=5 || s[i]<48 || s[i]>57 {return 0;}
+        n=n*10+(s[i] as u32)-48;
+        if n>max {return 0;}
+        i+=1;
+    }
+    n
+}
+fn equal(v:Bytes,text:*u8)->bool {
+    let n:usize=strlen(text);
+    v.len==n as u64 && memcmp(v.data as *void,text as *void,n)==0
+}
+fn check_output(r:*Reply,root:*JsonValue)->Result<(),i32>{
+    let count:u64=json_u64(json_get(root,"completed"))?;
+    let version:u64=json_u64(json_get(root,"version"))?;
+    let width:u64=json_u64(json_get(root,"width"))?;
+    if count!=r.rows || width==0 || width>4 || version!=r.version {return Result::Err(1);}
+    let p:*JsonValue=json_get(root,"p");
+    let z:*JsonValue=json_get(root,"z");
+    if json_kind(p)!=JSON_ARRAY || json_kind(z)!=JSON_ARRAY ||
+       p.count as u64!=count || z.count as u64!=width*count {return Result::Err(1);}
+    let mut i:u32=0;
+    while i<p.count {
+        let v:f64=json_f64(json_at(p,i))?;
+        if !(v>=0.0 && v<=1.0) {return Result::Err(1);}
+        i+=1;
+    }
+    i=0;
+    while i<z.count {json_f64(json_at(z,i))?;i+=1;}
+    Result::Ok(())
+}
+fn accept(r:*Reply,root:*JsonValue)->Result<(),i32>{
+    let status:Bytes=json_text(json_get(root,"status"))?;
+    if equal(status,"queued"){
+        if r.id!=0 {return Result::Err(1);}
+        let ticket:u64=json_u64(json_get(root,"id"))?;
+        let slot:u64=json_u64(json_get(root,"slot"))?;
+        let epoch:u64=json_u64(json_get(root,"epoch"))?;
+        let version:u64=json_u64(json_get(root,"version"))?;
+        if ticket==0 || slot>=32 || epoch==0 || version==0 || version>2 ||
+           r.rows==0 || r.rows>16 {return Result::Err(1);}
+        r.id=ticket;r.version=version;
+        return Result::Ok(());
+    }
+    if r.id!=0{
+        let ticket:u64=json_u64(json_get(root,"id"))?;
+        if ticket!=r.id {return Result::Err(1);}
+        if !equal(status,"ok") && !equal(status,"timeout") && !equal(status,"cancelled") &&
+           !equal(status,"failed") {return Result::Err(1);}
+        if equal(status,"ok") {check_output(r,root)?;} else {r.exit_code=2;}
+    }else if equal(status,"invalid") || equal(status,"busy") || equal(status,"stale") ||
+             equal(status,"stopping") || equal(status,"too_large"){
+        r.exit_code=2;
+    }else if !equal(status,"stats") && !equal(status,"switched") &&
+             !equal(status,"cancelling") && !equal(status,"draining"){
+        return Result::Err(1);
+    }
+    r.ended=true;
+    Result::Ok(())
+}
+fn consume(r:*Reply,chunk:*u8,n:u32)->bool{
+    let mut i:u32=0;
+    while i<n {
+        let byte:u8=chunk[i];i+=1;
+        if r.ended || byte==0 {return false;}
+        if byte!=10 {
+            if r.used==4095 {return false;}
+            r.line[r.used]=byte;r.used+=1;
+        }else{
+            let line:*u8=&mut r.line[0] as *u8;
+            line[r.used]=0;
+            let doc:*JsonDoc=match json_parse(line,r.used as u64) {
+                Result::Err(_)=>{return false;},Result::Ok(v)=>v
+            };
+            let ok:bool=match accept(r,doc.root){Result::Ok(_)=>true,Result::Err(_)=>false};
+            json_free(doc);
+            if !ok || puts(line)<0 || fflush(0 as *void)!=0 {return false;}
+            r.used=0;
+        }
+    }
+    return true;
+}
+fn exchange(net:*void,request:*u8,n:u32,rows:u64,deadline:u64)->i32 {
+    let mut offset:u32=0;
+    let mut connected:bool=false;
+    let mut watch:u8=0;
+    let mut reply:Reply=Reply{id:0,rows:rows,version:0,ended:false,exit_code:0,used:0,line:[0;4096]};
+    let mut chunk:[u8;512]=[0;512];
+    loop {
+        let now:u64=task_now();
+        if now>=deadline {return 75;}
+        watch=if offset<n {2} else {1};
+        if net_poll(net,&mut watch as *u8,1,false,(deadline-now) as i32)<0 {return 74;}
+        if watch==0 {continue;}
+        if !connected {
+            if (watch&2)==0 || !net_connected(net) {return 69;}
+            connected=true;
+        }
+        if offset<n {
+            if (watch&4)!=0 {return 74;}
+            let written:i32=net_send(net,0,request+offset,n-offset);
+            if written== -2 {continue;}
+            if written<=0 {return 74;}
+            offset+=written as u32;
+        }else{
+            // HUP may arrive with the last bytes. Drain before accepting EOF.
+            let received:i32=net_recv(net,0,&mut chunk[0] as *u8,512);
+            if received== -2 {if (watch&4)!=0 {return 74;}continue;}
+            if received<0 {return 74;}
+            if received==0 {
+                if !reply.ended || reply.used!=0 {return 65;}
+                return reply.exit_code;
+            }
+            if !consume(&mut reply as *Reply,&chunk[0] as *u8,received as u32) {return 65;}
+        }
+    }
+}
+fn main(argc:i32,args:**u8)->i32{
+    if argc<3 || argc>4 {puts("query PORT JSON [TIMEOUT_MS]");return 64;}
+    let port:u32=number(args[1],65535);
+    let wait:u32=if argc==4 {number(args[3],30000)} else {6000};
+    let text:*u8=args[2];
+    let size:u64=strlen(text) as u64;
+    if port==0 || wait==0 || size==0 || size>=2048 {return 64;}
+    let mut i:u64=0;
+    while i<size {if text[i]==10 || text[i]==13 {return 64;}i+=1;}
+    let doc:*JsonDoc=match json_parse(text,size){
+        Result::Ok(v)=>v,Result::Err(_)=>{return 64;}
+    };
+    let ok:bool=json_kind(doc.root)==JSON_OBJECT;
+    let x:*JsonValue=json_get(doc.root,"x");
+    let rows:u64=if json_kind(x)==JSON_ARRAY{x.count as u64}else{0};
+    json_free(doc);
+    if !ok {return 64;}
+    let mut request:[u8;2048]=[0;2048];
+    memcpy(&mut request[0] as *u8 as *void,text as *void,size as usize);
+    request[size]=10;
+    let deadline:u64=task_now()+(wait as u64);
+    let net:*void=net_dial(port);
+    if net==0 as *void {return 69;}
+    let status:i32=exchange(net,&mut request[0] as *u8,(size+1) as u32,rows,deadline);
+    net_close(net);
+    return status;
+}
