@@ -2,7 +2,7 @@
 """Prepare and cross-link the Aether-written compiler for Windows x64; never run it."""
 import argparse,hashlib,json,os,re,shutil,struct,subprocess,tempfile
 from pathlib import Path
-from windows_support import inspect_pe
+from windows_support import inspect_pe, language_flags
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--compiler',required=True,type=Path,help='Existing native Aether-built seed')
 p.add_argument('--work-dir',required=True,type=Path)
@@ -72,7 +72,7 @@ for backend in ['c','llvm']:
  run('Aether emits '+backend,[seed,selected/'aethc.aeth',*target,'--emit-'+backend,'-o',emitted])
  for level in [0,2]:
   binary=w/f'aethc-{backend}-O{level}.exe'
-  run(f'cross link {backend} O{level}',[a.zig,'cc','-target','x86_64-windows-gnu',f'-O{level}',emitted,'-lbcrypt','-lshell32','-o',binary]);products.append(inspect_pe(binary, {'CreateProcessW','GetCommandLineW','MoveFileExW','_errno'}))
+  run(f'cross link {backend} O{level}',[a.zig,'cc','-target','x86_64-windows-gnu',f'-O{level}',*language_flags(backend),emitted,'-lbcrypt','-lshell32','-o',binary]);products.append(inspect_pe(binary, {'CreateProcessW','GetCommandLineW','MoveFileExW','_errno'}))
 # Compare the actual Aether-emitted foreign records to the target SDK definitions.
 s=(w/'compiler.c').read_text();m=re.search(r'extern int32_t CreateProcessW\(([^;]+)\);',s);assert m
 names=re.findall(r'(a\d+_s\d+)\*',m.group(1));assert len(names)==2

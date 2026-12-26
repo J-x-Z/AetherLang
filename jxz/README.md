@@ -156,7 +156,8 @@ Use the same triple to clean that directory. Omitting the flag or passing
 `--target native` selects the host output. `run` and `test` use the host.
 
 For cross builds the compiler emits an LLVM object by default, or C source
-with `AETHER_BACKEND=c`. JXZ runs `zig cc` for the selected target, stripping
+with `AETHER_BACKEND=c`. C compilation uses `-std=c11 -fno-fast-math -ffp-contract=off`
+as in native builds. JXZ runs `zig cc` for the selected target, stripping
 symbols to keep a single executable. Set `ZIG` to the Zig executable path if
 needed. Analysis uses the same compiler target and requires no Zig installation.
 Cross builds accept source dependencies and reject `link_objects` in the

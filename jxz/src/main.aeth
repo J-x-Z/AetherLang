@@ -38,7 +38,7 @@ fn print_help() {
     puts("jxz equiv int|field|rational|poly|tensor|histogram|unitary|process|channel ...");
     puts("AETHC selects the compiler; AETHER_BACKEND overrides its backend (llvm or c).\0" as *u8);
     puts("Targets: native, x86_64-w64-windows-gnu, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu.");
-    puts("Hosted cross builds require the Rust seed and zig cc. ZIG selects the Zig executable.");
+    puts("Hosted cross links use zig cc. AETHC selects the self-hosted compiler or the seed. ZIG selects Zig.");
     puts("Resolution: --locked requires an unchanged lock, --offline forbids downloads, --frozen combines both.");
     puts("Use with fetch, build, run (before --), test, check, symbols or lsp. Enable optional dependencies with --features=a,b.");
     puts("jxz build -g creates a native debug program in the target's .jxz-debug directory");

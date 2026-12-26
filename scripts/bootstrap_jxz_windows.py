@@ -2,7 +2,7 @@
 """Cross-link the native Aether JXZ Windows host. No Windows/Wine execution."""
 import argparse, hashlib, json, os, re, shutil, subprocess, tempfile
 from pathlib import Path
-from windows_support import inspect_pe
+from windows_support import inspect_pe, language_flags
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--compiler',required=True,type=Path);p.add_argument('--work-dir',required=True,type=Path)
 p.add_argument('--jxz-source',type=Path);p.add_argument('--stdlib',type=Path);p.add_argument('--host-source',type=Path);p.add_argument('--zig',default='zig')
@@ -25,7 +25,7 @@ run('check Windows JXZ',[seed,'check',source/'main.aeth',*target]);products=[]
 for backend in ['c','llvm']:
  emitted=w/('jxz.c' if backend=='c' else 'jxz.ll');run('emit '+backend,[seed,source/'main.aeth',*target,'--emit-'+backend,'-o',emitted])
  for opt in [0,2]:
-  out=w/f'jxz-{backend}-O{opt}.exe';run(f'cross link {backend} O{opt}',[a.zig,'cc','-target','x86_64-windows-gnu',f'-O{opt}',emitted,'-lbcrypt','-lshell32','-o',out]);products.append(inspect_pe(out,{'CreateProcessW','FindFirstFileW','GetCommandLineW','CreateHardLinkW','_errno'}))
+  out=w/f'jxz-{backend}-O{opt}.exe';run(f'cross link {backend} O{opt}',[a.zig,'cc','-target','x86_64-windows-gnu',f'-O{opt}',*language_flags(backend),emitted,'-lbcrypt','-lshell32','-o',out]);products.append(inspect_pe(out,{'CreateProcessW','FindFirstFileW','GetCommandLineW','CreateHardLinkW','_errno'}))
 # Actual generated foreign-record offsets are checked against the target SDK.
 s=(w/'jxz.c').read_text();m=re.search(r'extern void\* FindFirstFileW\(([^;]+)\);',s);assert m
 name=re.findall(r'(a\d+_s\d+)\*',m.group(1))[-1];block=re.search(r'struct '+name+r' \{.*?\};',s,re.S).group(0)

@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -61,6 +62,41 @@ def verify(root, jxz, environment):
             assert (directory / ".jxz-outputs").read_text() == name + "\n"
             assert not (directory / ".jxz-build").exists()
             print(f"{backend}: linked and inspected {triple}")
+
+    # Exercise a toolchain whose default contracts across C temporaries.
+    # Inspect the ARM64 instructions of the actual JXZ-emitted translation
+    # unit with its actual flags. The normal link still has to succeed.
+    (root / "main.aeth").write_text("""
+#[no_mangle]
+fn multiply(x:f64,y:f64,z:f64)->f64{return x*y-z;}
+fn main(argc:i32,argv:**u8)->i32{
+ let one:f64=argc as f64;
+ let delta:f64=one/134217728.0;
+ return if multiply(one+delta,one-delta,one)==0.0{0}else{1};
+}
+""")
+    wrapper = root / "contracting zig"
+    wrapper.write_text("""#!/usr/bin/env python3
+import os, subprocess, sys
+cmd=[os.environ['REAL_ZIG'], 'cc', '-ffp-contract=fast', *sys.argv[2:]]
+index=cmd.index('-o')
+assert any(x.endswith('.c') for x in cmd)
+asm=cmd[:index]+cmd[index+2:]
+asm=[x for x in asm if x not in ('-lm','-s')]
+subprocess.run([*asm,'-S','-o',os.environ['INSPECT']],check=True)
+os.execvp(cmd[0],cmd)
+""")
+    wrapper.chmod(0o755)
+    triple = "aarch64-unknown-linux-gnu"
+    asm = root / "rounding.s"
+    run("build", "--release", "--target", triple, AETHER_BACKEND="c",
+        ZIG=str(wrapper), REAL_ZIG=environment.get("ZIG", "zig"), INSPECT=str(asm))
+    code = asm.read_bytes()
+    assert re.search(rb"(?m)^\s*fmul\s+d", code) and re.search(rb"(?m)^\s*fsub\s+d", code)
+    assert not re.search(rb"(?m)^\s*fn?m(?:add|sub)\s+d", code), "C target contracted multiply-subtract"
+    inspect_program(output / triple / "tool", 183)
+    print("ARM64 C target preserved separate multiply and subtract")
+    (root / "main.aeth").write_text("use mathlib::answer; fn main()->i32 { answer()-42 }")
 
     # Simulate a linker writing an incomplete file and returning its own code.
     triple = "x86_64-w64-windows-gnu"
