@@ -13,7 +13,7 @@ pub fn ba_register(name:*u8)->*u8{
  return 0 as *u8;
 }
 fn ba_x86(ctx:*BootContext)->bool{
- if ctx.bare.machine!=0{return ctx.bare.machine==EM_X86_64;}
+ if ctx.target.machine!=0{return ctx.target.machine==EM_X86_64;}
  if ctx.web{return false;}if platform_windows(){return true;}
  let info:*u8=boot_host_info(ctx);if ctx.failed{return false;}
  if strcmp(info,"Darwin")==0{return strcmp(info+1024,"x86_64")==0;}
@@ -118,7 +118,7 @@ pub fn ba_naked(ctx:*BootContext,item:*BootNode)->bool{
     item.ty.kind!=BY_VOID || (!ctx.no_main && strcmp(item.name,"main")==0){
   boot_diagnostic(ctx,item.token,"E2402","naked requires a native, non-generic, parameterless void function without contracts");return false;
  }
- if ctx.bare.machine==0 && !ba_x86(ctx){
+ if ctx.target.machine==0 && !ba_x86(ctx){
   let info:*u8=boot_host_info(ctx);if ctx.failed{return false;}
   if !(strcmp(info,"Darwin")==0 && strcmp(info+1024,"arm64")==0) &&
      !(strcmp(info,"Linux")==0 && strcmp(info+260,"aarch64")==0){

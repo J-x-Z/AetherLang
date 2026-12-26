@@ -115,7 +115,7 @@ fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regul
     target_seen=true;
     if strcmp(target,"native")==0 {continue;}
     if strcmp(target,"web")==0 {ctx.web=true;continue;}
-    if !boot_target(ctx,target) {return boot_arguments_error(ctx,"supported cross targets are x86_64-unknown-none and aarch64-unknown-none");}
+    if !boot_target(ctx,target) {return boot_arguments_error(ctx,"supported cross targets are listed in --help");}
     continue;
    }
    if strcmp(arg,"-q")==0 || strcmp(arg,"--quiet")==0 {continue;}
@@ -198,12 +198,12 @@ fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regul
    cmd.input=arg;
   }
  }
- if ctx.emit_units && (cmd.output==0 as *u8 || ctx.bare.machine!=0 || ctx.web) {
-  return boot_arguments_error(ctx,"--emit-units requires a hosted target and explicit -o output");
+ if ctx.emit_units && (cmd.output==0 as *u8 || ctx.target.machine!=0 || ctx.web) {
+  return boot_arguments_error(ctx,"--emit-units requires a native hosted target and explicit -o output");
  }
  if ctx.debug_c {
   if cmd.strip{return boot_arguments_error(ctx,"-g conflicts with --strip");}
-  if cmd.check || cmd.lsp || ctx.web || ctx.bare.machine!=0 {
+  if cmd.check || cmd.lsp || ctx.web || ctx.target.machine!=0 {
    return boot_arguments_error(ctx,"-g requires hosted C code generation");
   }
   if backend==2 || format==2 || (backend==0 && format!=1 && (native || regular || format==3)) {
@@ -211,7 +211,7 @@ fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regul
   }
  }
  if cmd.strip {
-  if cmd.check || cmd.lsp || format!=0 || ctx.web || ctx.bare.machine!=0 || (!native && !regular) {
+  if cmd.check || cmd.lsp || format!=0 || ctx.web || ctx.target.machine!=0 || (!native && !regular) {
    return boot_arguments_error(ctx,"--strip requires a hosted executable build");
   }
   let host:*u8=boot_host_info(ctx);
@@ -223,7 +223,11 @@ fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regul
  if ctx.web && (cmd.lsp || cmd.symbols || backend==2 || (!cmd.check && format!=1)) {
   return boot_arguments_error(ctx,"Web supports check or --emit-c. Use scripts/aether-web.py for a browser bundle.");
  }
- if ctx.bare.machine!=0 && (cmd.lsp || cmd.symbols || backend==1 || format==1 || (!cmd.check && format!=2 && format!=3)) {
+ if ctx.target.system!=BT_FREESTANDING && ctx.target.machine!=0 &&
+    (cmd.lsp || cmd.symbols || (!cmd.check && format==0)) {
+  return boot_arguments_error(ctx,"hosted cross target supports check, --emit-c, --emit-llvm or --emit-obj. Link with a target SDK.");
+ }
+ if ctx.target.system==BT_FREESTANDING && (cmd.lsp || cmd.symbols || backend==1 || format==1 || (!cmd.check && format!=2 && format!=3)) {
   return boot_arguments_error(ctx,"bare-metal target supports LLVM check, --emit-llvm or --emit-obj");
  }
  if cmd.lsp{
@@ -239,7 +243,7 @@ fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regul
  }
  if format==1 && backend==2 || format==2 && backend==1 {return boot_arguments_error(ctx,"output format conflicts with selected backend");}
  if ctx.web {backend=1;}
- cmd.llvm=ctx.bare.machine!=0 || format==2 || (cmd.native && backend!=1) || (cmd.check && (backend==2 || (check_command && backend==0)));
+ cmd.llvm=ctx.target.system==BT_FREESTANDING || format==2 || (cmd.native && backend!=1) || (cmd.check && (backend==2 || (check_command && backend==0)));
  }
  let paths:*u8=platform_env(ctx,"AETHER_PATH");
  if paths!=0 as *u8 {
@@ -347,6 +351,7 @@ fn boot_compiler_entry(argc:i32,argv:**u8,regular:bool)->i32 {
  if argc==2 && (strcmp(argv[1],"--help")==0 || strcmp(argv[1],"-h")==0){
   printf("Usage: aethc [build|check|proof-ir] SOURCE [-I DIR] [--backend llvm|c] [-O0..3] [--strip] [--fold-identities] [-o FILE]\n");
   printf("       [--emit-c|--emit-llvm|--emit-obj|--emit-units] [--target native|web|x86_64-unknown-none|aarch64-unknown-none] [--link-object FILE] [-l LIB] [--cc CC]\n");
+  printf("       [--target x86_64-pc-windows-gnu|x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu for check or emission]\n");
   printf("       [-g for hosted --backend c or --emit-c, incompatible with --strip]\n");
   printf("       [--max-modules N] [--max-depth N] [--source-mib N] [--arena-mib N]\n");return 0;
  }
@@ -359,7 +364,7 @@ fn boot_compiler_entry(argc:i32,argv:**u8,regular:bool)->i32 {
  let mut ok:bool=cmd!=0 as *BootCommand && boot_parse_command(ctx,cmd,argc,argv,regular);
  if ok&&cmd.lsp{let status:i32=boot_lsp(ctx);boot_context_free(ctx);return status;}
  if ok {ok=boot_project(ctx,cmd.input);}
- if ok && ctx.bare.machine!=0 && !ctx.no_std {ok=boot_arguments_error(ctx,"bare-metal target requires a root #![no_std]");}
+ if ok && ctx.target.system==BT_FREESTANDING && !ctx.no_std {ok=boot_arguments_error(ctx,"bare-metal target requires a root #![no_std]");}
  if ok {ctx.index_patterns=cmd.symbols;ok=boot_check(ctx);}
  if ok && ctx.web {ok=web_check(ctx);}
  if ok && ctx.uses_errno {ok=boot_errno_target(ctx);}

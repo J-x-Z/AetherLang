@@ -62,7 +62,7 @@ pub fn boot_checked_ir(ctx:*BootContext,llvm:bool,optimize:*u8)->bool{
  if out==0 as *LspBuffer{boot_error(ctx,0 as *BootToken,"cannot allocate checked IR stream");return false;}
  ls_text(out,"{\"format\":\"aether.checked.1\",\"compiler\":");ls_cstring(out,boot_version());
  let mut host:*u8=boot_host_info(ctx);
- if ctx.bare.machine!=0{host=ctx.bare.argument;}
+ if ctx.target.machine!=0{host=ctx.target.argument;}
  if ctx.web{host="wasm32";}
  if ctx.failed||host==0 as *u8{ls_buffer_free(out);return false;}
  ls_text(out,",\"target\":");ls_cstring(out,host);

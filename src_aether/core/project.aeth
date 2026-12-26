@@ -1,4 +1,5 @@
 use host_platform::*;
+use host_posix::boot_windows_abi;
 // Native source graph loading. Imports precede declarations; imported files are
 // read, lexed and parsed by this compiler, never concatenated by an external tool.
 use model::*;
@@ -49,7 +50,7 @@ fn boot_project_candidate_at(ctx:*BootContext,directory:*u8,name:*u8)->*u8 {
 // The Windows sysroot can be an ordinary source checkout. Select its adapters
 // for transitive imports too, without changing application-local lookup.
 fn boot_project_candidate(ctx:*BootContext,directory:*u8,name:*u8)->*u8 {
- if platform_windows() {
+ if boot_windows_abi(ctx) {
   let len:u64=(strlen(directory) as u64);
   if len>=7 && strcmp(directory+(len-7),"/stdlib")==0 {
    let mut root:*BootRoot=ctx.roots;

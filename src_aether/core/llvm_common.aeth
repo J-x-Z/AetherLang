@@ -1,14 +1,14 @@
 use model::*;
 use native_abi::{boot_abi_needed,ABI_WIN64};
-use host_platform::platform_windows;
+use host_posix::boot_windows_abi;
 use runtime::*;
 use memory_volatile::{vm_function,vm_access};
 extern "C" {fn strtod(text:*u8,end:**u8)->f64;}
 // Direct opaque-pointer LLVM IR utilities. No LLVM/Rust emitter is invoked.
 pub fn ll_text(ctx:*BootContext,text:*u8){fputs(text,ctx.output);}
 pub fn ll_definition_attrs(ctx:*BootContext){
- if ctx.bare.machine!=0{ll_text(ctx," noredzone");}
- if ctx.bare.machine==EM_AARCH64{ll_text(ctx," \"target-features\"=\"+strict-align\"");}
+ if ctx.target.system==BT_FREESTANDING{ll_text(ctx," noredzone");}
+ if ctx.target.system==BT_FREESTANDING && ctx.target.machine==EM_AARCH64{ll_text(ctx," \"target-features\"=\"+strict-align\"");}
 }
 pub fn ll_return_void(ctx:*BootContext){
  if (ctx.function.flags&BF_INTERRUPT)!=0 {
@@ -44,10 +44,10 @@ pub fn ll_function(ctx:*BootContext,node:*BootNode){
 }
 pub fn ll_attr(ctx:*BootContext,ty:*BootType){
  // Generic AAPCS64 leaves upper bits unspecified, including i1.
- if ctx.bare.machine==EM_AARCH64{return;}
+ if ctx.aapcs{return;}
  if ty.kind==BY_BOOL{ll_text(ctx,"zeroext ");return;}
  // Win64 leaves integer bits above a narrow parameter or result unspecified.
- if platform_windows() && ctx.bare.machine==0{return;}
+ if boot_windows_abi(ctx){return;}
  if ty.kind==BY_U8||ty.kind==BY_U16{ll_text(ctx,"zeroext ");}
  if ty.kind==BY_I8||ty.kind==BY_I16{ll_text(ctx,"signext ");}
 }

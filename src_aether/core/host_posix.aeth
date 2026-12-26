@@ -1,15 +1,28 @@
 // Native target identity and errno ABI, shared by both platform modules.
-use model::*;use runtime::*;use host_platform::platform_info;
+use model::*;use runtime::*;use host_platform::{platform_info,platform_windows};
 use host_libc::boot_linux_errno;
 pub fn boot_host_info(ctx:*BootContext)->*u8{if ctx.host_info==0 as *u8{ctx.host_info=platform_info(ctx);}return ctx.host_info;}
+pub fn boot_windows_abi(ctx:*BootContext)->bool {
+ if ctx.target.machine!=0 {return ctx.target.system==BT_WINDOWS_GNU;}
+ return !ctx.web && platform_windows();
+}
+pub fn boot_aapcs(ctx:*BootContext)->bool {
+ if ctx.target.machine!=0{return ctx.target.machine==EM_AARCH64;}
+ if ctx.web || platform_windows(){return false;}
+ let info:*u8=boot_host_info(ctx);
+ return !ctx.failed && strcmp(info,"Linux")==0 && strcmp(info+260,"aarch64")==0;
+}
 pub fn boot_errno_target(ctx:*BootContext)->bool {
- if ctx.bare.machine!=0{boot_error(ctx,ctx.cursor,"errno is a hosted intrinsic and has no bare-metal accessor");return false;}
+ if ctx.target.system==BT_FREESTANDING{boot_error(ctx,ctx.cursor,"errno is a hosted intrinsic and has no bare-metal accessor");return false;}
  if ctx.errno_name!=0 as *u8 {return true;}
- let info:*u8=boot_host_info(ctx);if ctx.failed{return false;}
- if strcmp(info,"Darwin")==0 {ctx.errno_name="__error";}
- else if strcmp(info,"Linux")==0 {ctx.errno_name=boot_linux_errno();}
- else if strcmp(info,"Windows")==0{ctx.errno_name="_errno";}
- else {boot_error(ctx,ctx.cursor,"unsupported native errno ABI");return false;}
+ if boot_windows_abi(ctx){ctx.errno_name="_errno";}
+ else if ctx.target.system==BT_LINUX_GNU {ctx.errno_name="__errno_location";}
+ else {
+  let info:*u8=boot_host_info(ctx);if ctx.failed{return false;}
+  if strcmp(info,"Darwin")==0 {ctx.errno_name="__error";}
+  else if strcmp(info,"Linux")==0 {ctx.errno_name=boot_linux_errno();}
+  else {boot_error(ctx,ctx.cursor,"unsupported native errno ABI");return false;}
+ }
  let mut item:*BootNode=ctx.program.body;
  while item!=0 as *BootNode {
   if boot_c_symbol(item) && strcmp(item.name,ctx.errno_name)==0 {

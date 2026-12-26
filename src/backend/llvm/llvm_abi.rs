@@ -248,6 +248,14 @@ impl LLVMCodeGen {
                     alignment(index, *align);
                     index += 1;
                 }
+                AbiValue::Coerce(_) if ForeignAbiTarget::for_triple(&self.target_triple) == ForeignAbiTarget::Aapcs64
+                                      && self.homogeneous_float(semantic).is_some() => {
+                    // Generic AAPCS64 rounds HFA stack slots up to eight bytes.
+                    // Only declarations and calls have parameter attributes.
+                    let kind = LLVMGetEnumAttributeKindForName(c"alignstack".as_ptr(), 10);
+                    attach(index, LLVMCreateEnumAttribute(self.context, kind, 8));
+                    index += 1;
+                }
                 _ => { extend(index, semantic); index += 1; }
             }
         }

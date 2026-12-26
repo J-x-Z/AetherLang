@@ -170,6 +170,8 @@ class Session:
 
     def kernel(self):
         self.suite("assembly","--cross")
+        zig=["--zig",self.args.zig] if self.args.zig else []
+        self.suite("cross_hosted","--seed",self.seed,"--qemu",*zig)
         self.suite("bootstrap_kernel_target","--qemu","--arm-qemu","--seed",self.seed)
         self.call("guest-debug",*self.py,ROOT/"tests/debug04.py","--compiler",self.compiler,
                   "--work",self.out/"guest-debug","--report",self.out/"guest.json","--emulated")
@@ -222,6 +224,7 @@ def main():
     for opt in ("compiler","seed","jxz","libcrypto","openssl","out","plugins"):
         p.add_argument("--"+opt,type=Path)
     p.add_argument("--seed-backend",choices=["c","llvm"],help="seed backend to build or use for the first stage")
+    p.add_argument("--zig",help="kernel profile also cross-links the inference service using this Zig executable")
     names=["chromium","firefox","webkit"]
     p.add_argument("--browsers",nargs="+",choices=names,default=names)
     p.add_argument("--require-gpu",choices=names)

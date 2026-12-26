@@ -46,11 +46,12 @@ if 'llvm' in a.backends:
   r=run(label+'/explicit boundary',[compiler,source,'--backend','llvm','--emit-obj','-o',work/(label+'.o')],True)
   assert 'foreign vector ABI' in r.stderr
  if a.selfhost:
-  # Hosted cross-linking still belongs to the seed. Use the native driver's
-  # neutral IR and select each hosted target at the external assembler step.
+  # Retain the neutral embedding path and test explicit target lowering separately.
   neutral=work/'vectors.ll'
   run('emit neutral vectors',[compiler,root/'values.aeth','--backend','llvm','--emit-llvm','-O0','-o',neutral])
   assert '<4 x float>' in neutral.read_text() and 'align 1' in neutral.read_text()
+  for target in ['x86_64-unknown-linux-gnu','aarch64-unknown-linux-gnu','x86_64-pc-windows-gnu']:
+   run('self-hosted vector object/'+target,[compiler,root/'values.aeth','--target',target,'--backend','llvm','--emit-obj','-O2','-o',work/('self-'+target+'.o')])
  for target in ['x86_64-unknown-linux-gnu','aarch64-unknown-linux-gnu']:
   args=([cc,'--target='+target,'-c',neutral] if a.selfhost else
         [compiler,root/'values.aeth','--backend','llvm','--emit-obj','--target',target])
