@@ -31,6 +31,43 @@ def object_schema(properties):
     return {"type": "object", "properties": properties, "required": list(properties)}
 
 
+PROFILE_GOALS = ["performance", "low-latency", "balanced", "energy-saving",
+                 "background", "battery-powered", "headless"]
+
+
+def systems_output(name):
+    text = {"type": "string"}
+    number = {"type": "integer", "minimum": 0}
+    optional_number = {"type": ["integer", "null"], "minimum": 0}
+    origin = {"enum": ["local", "external", "synthetic"]}
+    if name == "vdevice_check":
+        fields = {"abi": {"const": 1}, "name": text, "version": number,
+                  "registers": number, "layout": text}
+    elif name == "protocol_check":
+        fields = {"protocol": text, "id": number, "first": number, "version": number,
+                  "messages": number, "features": number}
+    elif name == "profile_analyze":
+        counts = {"type": "array", "items": number, "minItems": 16, "maxItems": 16}
+        hot = object_schema({"source": number, "key": number, "hits": number})
+        fields = {"abi": {"const": 1}, "origin": origin, "workload": number, "window_ns": number,
+                  "events": number, "dropped": number, "filtered": number, "counts": counts,
+                  "sampled": counts, "exit_path": hot, "device_register": hot, "memory_page": hot,
+                  "cpu_bp": optional_number, "gpu_bp": optional_number, "hints": number,
+                  "recommendations": {"type": "array", "items": text}}
+    else:
+        fields = {"abi": {"const": 1}, "origin": origin, "workload": number,
+                  "goal": {"enum": PROFILE_GOALS}, "basis": {"enum": ["model", "meter", "synthetic-nj"]},
+                  "id": number, "score": number, "eligible": number, "batch": number, "threads": number,
+                  "gpu_percent": number, "depth": number, "wait": {"enum": ["poll", "event"]},
+                  "per_job_ns": number, "p50_ns": number, "p95_ns": number, "p99_ns": number,
+                  "model_points_per_job": optional_number, "meter_nj_per_job": optional_number}
+    success = object_schema(fields)
+    if name == "profile_select":
+        # Only synthetic trials with an explicit energy value include this field.
+        success["properties"]["fixture_nj_per_job"] = number
+    return {"type": "object", "oneOf": [success, object_schema({"error": text})]}
+
+
 def output_schema(name):
     text = {"type": "string"}
     number = {"type": "integer", "minimum": 0}
@@ -81,11 +118,11 @@ def output_schema(name):
                        "then": {"required": success}, "else": {"required": ["diagnostics"]}}]}
 
 
-def tool(name, description, properties, required=()):
+def tool(name, description, properties, required=(), output=None):
     return {"name": name, "description": description,
             "inputSchema": {"type": "object", "properties": properties,
                             "required": list(required), "additionalProperties": False},
-            "outputSchema": output_schema(name),
+            "outputSchema": output or output_schema(name),
             "annotations": {"readOnlyHint": True, "openWorldHint": False}}
 
 
@@ -110,6 +147,23 @@ GRAPHICS_PLAN = tool(
      "mode": {**string("Execution grouping policy.", 8), "enum": ["auto", "fused", "separate"],
               "default": "auto"},
      "budget": integer("Transient bytes, zero for unlimited.", 0, 2**64-1, default=0)})
+
+
+def systems_tool(name, description, suffix, properties=None, required=()):
+    inputs = {"file": string(f"Project-relative {suffix} file."), **(properties or {})}
+    return tool(name, description, inputs, ["file", *required], output=systems_output(name))
+
+
+SYSTEMS_TOOLS = {item["name"]: item for item in (
+    systems_tool("vdevice_check", "Validate a device schema and report register count and layout.", ".json"),
+    systems_tool("protocol_check", "Validate a protocol schema and report versions and features.", ".ap"),
+    systems_tool("profile_analyze", "Summarize a saved AVP1 event capture. No live collection.", ".avp",
+                 {"windowNs": integer("Event grouping window in nanoseconds.", 0, 10**18-1, default=250000)}),
+    systems_tool("profile_select", "Rank saved AVT1 trials for a goal without applying the policy.", ".avt",
+                 {"goal": {**string("Scheduling objective.", 32), "enum": PROFILE_GOALS},
+                  "basis": {**string("Use model points or metering. Omit to honor the trial file.", 5),
+                            "enum": ["model", "meter"]}}, ["goal"]),
+)}
 
 
 def arguments_for(schema, arguments):
@@ -163,6 +217,8 @@ class Session:
         self.tools = dict(TOOLS)
         if getattr(project, "graphics", None):
             self.tools["graphics_plan"] = GRAPHICS_PLAN
+        if getattr(project, "systems", None):
+            self.tools.update(SYSTEMS_TOOLS)
         self.phase = "new"
 
     def dispatch(self, message):
@@ -214,7 +270,12 @@ class Session:
                 return error(request_id, -32602, "Expected an arguments object.")
             try:
                 values = arguments_for(self.tools[name]["inputSchema"], arguments)
-                result = tool_result(self.project.call(name, values))
+                data = self.project.call(name, values)
+                if name in SYSTEMS_TOOLS:
+                    required = self.tools[name]["outputSchema"]["oneOf"][0]["required"]
+                    if not all(key in data for key in required):
+                        raise ValueError(f"Incomplete {name} response.")
+                result = tool_result(data)
             except (ValueError, OSError) as exc:
                 result = tool_result({"error": str(exc)[:2048]}, failed=True)
             except Exception as exc:
@@ -268,6 +329,7 @@ def main():
     parser.add_argument("--entry", help="Default entry relative to the project directory")
     parser.add_argument("--compiler", default=default_command("aethc"), help="Compiler executable (default: bundled aethc or PATH)")
     parser.add_argument("--jxz", default=default_command("jxz"), help="JXZ executable (default: bundled jxz or PATH)")
+    parser.add_argument("--systems-sdk", type=Path, help="Trusted absolute Systems SDK root for read-only queries")
     graphics = parser.add_mutually_exclusive_group()
     graphics.add_argument("--graphics", help="Trusted aether-graphics executable for graphics_plan")
     graphics.add_argument("--no-graphics", action="store_true", help="Disable the optional graphics_plan tool")
@@ -282,7 +344,8 @@ def main():
     from queries import Project
 
     try:
-        project = Project(args.root, args.compiler, args.entry, jxz=args.jxz, graphics=args.graphics)
+        project = Project(args.root, args.compiler, args.entry, jxz=args.jxz, graphics=args.graphics,
+                          systems_sdk=args.systems_sdk)
     except (ValueError, OSError) as exc:
         parser.exit(2, f"{parser.prog}: {exc}\n")
     try:

@@ -3,7 +3,9 @@
 The local stdio server lets a client type-check a saved Aether project, find a
 declaration or its uses, and search symbols by name. It works with Core
 (`.aeth`) and Script (`.ath`) and uses the selected compiler's semantic
-analysis. Python 3.9 or newer is sufficient. The server uses the standard
+analysis. Optional SDK tools plan image pipelines, validate device and protocol
+schemas, and summarize stored events and scheduling trials. Python 3.9 or newer
+is sufficient for the adapter. The server uses the standard
 library. It implements the 2025-11-25 and 2025-06-18 MCP protocols.
 
 ## Start a server
@@ -45,7 +47,7 @@ sources, module paths and manifests are visible on the next call.
 
 ## Make a query
 
-The four source tools take an optional `entry`. The graphics planner takes only the arguments below.
+Only the four source tools accept an optional `entry`.
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
@@ -54,10 +56,14 @@ The four source tools take an optional `entry`. The graphics planner takes only 
 | `aether_definition` | `file`, `line`, `character` | Resolved `symbol`, or `null` when there is no indexed occurrence at the position |
 | `aether_references` | Same position, optional `offset`, `limit` | Selected symbol and a page of distinct reference locations, excluding its declaration |
 | `graphics_plan` (optional) | `srcWidth`, `srcHeight`, `width`, `height`, `ops`, `mode`, `budget` | Image passes, dispatch groups, byte offsets and transient storage estimate |
+| `vdevice_check` (optional) | `file` ending in `.json` | Device name, version, register count and layout ID |
+| `protocol_check` (optional) | `file` ending in `.ap` | Protocol ID, version range, message count and feature mask |
+| `profile_analyze` (optional) | `file` ending in `.avp`, optional `windowNs` | Event counts, sampling coverage, hot paths and recommendations |
+| `profile_select` (optional) | `file` ending in `.avt`, `goal`, optional `basis` | Eligible count, selected recipe, latency and cost basis |
 
 The server discovers `aether-graphics` beside a bundle manifest. In a source checkout, pass
 `--graphics /absolute/path/to/aether-graphics` at server startup. Use `--no-graphics` to
-advertise only the four source tools, even in a full SDK. A client cannot choose an executable,
+disable this planner even in a full SDK. A client cannot choose an executable,
 pass a path or request device execution through `graphics_plan`. For example,
 `graphics_plan({"width":1920,"height":1080,"ops":73,"mode":"fused"})` returns a
 [graphics plan](GFX_TOOLS.md) without reading a project entry. This query has a 5-second
@@ -84,6 +90,29 @@ error such as an invalid path, a split surrogate pair or an unavailable
 driver returns `isError:true`. Requests have a 256 KiB line limit. Each
 source analysis has a 60-second time budget and a 32 MiB compiler stdout limit.
 
-The adapter runs compiler analysis commands and doesn't execute project
-programs. Normal protocol operations and tool results follow the
+## Query a Systems SDK
+
+Pass `--systems-sdk /absolute/path/to/systems-sdk` at server startup to enable all
+four Systems tools. The adapter requires the trusted native `aether-vdevice`,
+`aether-protocol` and `aether-profile` executables in that SDK's `bin/` directory
+(with `.exe` on Windows). Without this option they are absent from `tools/list`.
+
+Supply a saved, project-relative regular file. Absolute paths, parent traversal and
+links resolving outside the project are rejected. The limits are 8 MiB for device
+JSON, 256 KiB for protocol schemas, 64 MiB for event captures and 12,432 bytes for
+trial tables. Each query has a 5-second deadline and a 64 KiB stdout cap. The client
+cannot request generation, collect live data, run a workload or apply a policy.
+
+For example, use `profile_analyze({"file":"traces/queue.avp","windowNs":250000})`
+to count opportunities within 250,000 ns, the default window. Then query
+`profile_select({"file":"traces/queue.avt","goal":"balanced"})`. Available goals
+are `performance`, `low-latency`, `balanced`, `energy-saving`, `background`,
+`battery-powered` and `headless`. Omit `basis` to use the trial table's basis, or
+set it to `model` or `meter`. Model points and synthetic energy values
+(`synthetic-nj`) are distinct from metered energy. A request for metering fails
+when there is no eligible measurement. The adapter returns the native tool's JSON
+in `structuredContent` and reports invalid inputs with `isError:true`.
+
+The adapter doesn't execute project programs. Normal protocol operations and
+tool results follow the
 [MCP tool specification](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).

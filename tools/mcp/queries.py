@@ -160,14 +160,36 @@ def display_text(key, value, limit):
     return {key: value[:limit], key + "Truncated": True}
 
 
+# Fixed commands and the native readers' size limits. A request supplies
+# neither an executable nor a subcommand.
+SYSTEMS_QUERIES = {
+    "vdevice_check": ("vdevice", "check", ".json", 8 * 1024 * 1024),
+    "protocol_check": ("protocol", "check", ".ap", 256 * 1024),
+    "profile_analyze": ("profile", "analyze", ".avp", 64 * 1024 * 1024),
+    "profile_select": ("profile", "select", ".avt", 12432),
+}
+
+
+def systems_drivers(sdk):
+    if sdk is None:
+        return {}
+    root = Path(sdk)
+    if not root.is_absolute():
+        raise ValueError("Use an absolute path to a trusted Systems SDK.")
+    suffix = ".exe" if os.name == "nt" else ""
+    return {name: executable(root / "bin" / ("aether-" + name + suffix))
+            for name in ("vdevice", "protocol", "profile")}
+
+
 class Project:
-    def __init__(self, root, compiler="aethc", entry=None, jxz="jxz", graphics=None):
+    def __init__(self, root, compiler="aethc", entry=None, jxz="jxz", graphics=None, systems_sdk=None):
         self.root = Path(root).resolve(strict=True)
         if not self.root.is_dir():
             raise ValueError("Project root must be a directory.")
         self.compiler = executable(compiler)
         self.jxz = jxz
         self.graphics = executable(graphics) if graphics is not None else None
+        self.systems = systems_drivers(systems_sdk)
         self.entry = entry
         self.env = {**os.environ, "AETHC": self.compiler}
         status, version, _ = invoke([self.compiler, "--version"], self.root, self.env, 4096)
@@ -203,7 +225,47 @@ class Project:
             raise ValueError("Invalid graphics planner response.")
         return result
 
+    def systems_query(self, name, args):
+        if not self.systems:
+            raise ValueError("Systems queries are disabled.")
+        tool, verb, suffix, limit = SYSTEMS_QUERIES[name]
+        driver = self.systems[tool]
+        path = Path(args["file"])
+        if path.anchor or ".." in path.parts or ":" in str(path) or path.suffix != suffix:
+            raise ValueError(f"Use a project-relative {suffix} path.")
+        try:
+            path = (self.root / path).resolve(strict=True)
+            valid = path.is_relative_to(self.root) and path.suffix == suffix and path.is_file()
+            size = path.stat().st_size if valid else None
+        except (OSError, RuntimeError):
+            size = None
+        if size is None:
+            raise ValueError(f"Expected an existing {suffix} file inside the project.")
+        if size > limit:
+            raise ValueError(f"The {suffix} file exceeds {limit} bytes.")
+
+        argv = [driver, verb, str(path)]
+        if verb == "analyze":
+            argv.extend(["--window-ns", str(args["windowNs"])])
+        elif verb == "select":
+            argv.append(args["goal"])
+            if "basis" in args:
+                argv.append("--" + args["basis"])
+        status, stdout, stderr = invoke(argv, Path(driver).parent, self.env, 65536, timeout=5)
+        if status:
+            message = (stderr or stdout).decode("utf-8", errors="replace").strip()
+            if verb == "check":
+                # Both schema tools prefix diagnostics with a possibly truncated absolute path.
+                message = message.partition(str(path))[2].lstrip(": ")
+            raise ValueError(message[:512] or f"{name} failed.")
+        result = json.loads(stdout)
+        if not isinstance(result, dict) or "error" in result:
+            raise ValueError(f"Invalid {name} response.")
+        return result
+
     def call(self, name, args):
+        if name in SYSTEMS_QUERIES:
+            return self.systems_query(name, args)
         if name == "graphics_plan":
             return self.graphics_plan(args)
         cmd = "check" if name == "aether_check" else "symbols"
