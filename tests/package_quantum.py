@@ -31,7 +31,10 @@ def verify(directory, work, require_assets, device):
         assets = directory / "runtime/device"
         provider = "metal.dylib" if backend == "metal" else ("vulkan.dll" if suffix else "vulkan.so")
         check((assets / provider).is_file(), f"missing {provider}")
-        for name in ("vqpu", "pauli", "sample", "parity", "born", "branch", "statevector"):
+        kernels = ["vqpu", "pauli", "sample", "parity", "born", "branch", "statevector"]
+        if tuple(map(int, meta["version"].split(".")[:2])) >= (0, 4):
+            kernels.append("qlayer")
+        for name in kernels:
             adk = assets / f"{name}-{backend}.adk"
             with adk.open("rb") as f:
                 check(f.read(4) == b"ADK1", f"invalid {adk}")

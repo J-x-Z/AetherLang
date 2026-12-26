@@ -1,0 +1,26 @@
+// Optional synchronous adapter. One compute submission per batch. No
+// implicit fallback and no device use in later JVP or reverse sweeps.
+use autodiff::Tape;
+use autodiff_quantum_batch::{ad_ql_stage,ad_ql_finish};
+use quantum_layer_device::*;
+use tensor::Tensor;
+use result::Result;
+
+fn dispatch(d:*QLDevice,x:*f64)->i32 {
+    let b:*QLBatch=d.batch;
+    let n:u32=b.rows*b.params;
+    let staged:i32=ql_device_upload(d,x,n,x+n,b.rows*b.wires);
+    if staged!=0 {return staged;}
+    let submit:i32=ql_device_submit(d);
+    if submit!=0 {return submit;}
+    let wait:i32=ql_device_wait(d);
+    if wait!=0 {return wait;}
+    ql_device_read(d,b.scratch,b.outputs)
+}
+
+pub fn ad_quantum_device(t:*Tape,source:u64,d:*QLDevice)->Result<u64,i32> {
+    if d==0 as *QLDevice || d.phase!=0 {return Result::Err(QLD_STATE);}
+    let mut tmp:*Tensor=ad_ql_stage(t,source,d.batch)?;
+    let rc:i32=dispatch(d,tmp.storage.data);
+    ad_ql_finish(t,source,d.batch,&mut tmp as **Tensor,rc)
+}

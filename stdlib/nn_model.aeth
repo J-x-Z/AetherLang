@@ -151,7 +151,7 @@ fn nn_sample(y:NNSpan,s:*NNSampling)->Result<(),i32> {
     Result::Ok(())
 }
 
-fn nn_classify(score:f64,label:u32)->Result<NNResult,i32> {
+pub fn nn_classify(score:f64,label:u32)->Result<NNResult,i32> {
     let mut a:[f64;2]=[0.0,score];
     let pair:NNSpan=nn_span(&mut a[0] as *f64,2);
     let loss:f64=nn_softmax_loss(pair,2,label,pair)?;

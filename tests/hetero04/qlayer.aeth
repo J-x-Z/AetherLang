@@ -1,6 +1,9 @@
 // The driver shim measures the real event wait and can reject a dispatch
 // before it reaches the driver. Every reported successful row ran on device.
 use result::Result;
+use tensor::*;
+use autodiff::*;
+use autodiff_quantum_device::ad_quantum_device;
 use vec::{Vec,vec_free};
 use binary_io::read_path_bytes;
 use quantum::*;
@@ -221,16 +224,36 @@ fn guard(s:*DeviceSession)->Result<(),i32> {
     if s.queue.used!=base {return Result::Err(90);}
     b=ql_device_bind(s,l.unitary,2,true,BUDGET)?;
     ql_close(l);
-    ok(ql_device_upload(b,a,8,v,4))?;
+    let t:*Tape=ad_new()?;
+    let dims:[u64;2]=[2,7];
+    let zeros:*Tensor=tensor_zeros(2,&dims[0] as *u64)?;
+    let source:u64=ad_variable(t,zeros)?;
+    tensor_free(zeros);
+    let y:u64=ad_quantum_device(t,source,b)?;
+    let mark:u64=ad_mark(t);
     let prior:u64=s.queue.submitted;
     vqb_fail_after(1,COMPUTE_DEVICE);
-    if ql_device_submit(b)!=COMPUTE_DEVICE || !s.lost || s.native_error!= -811 ||
+    let code:i32=match ad_quantum_device(t,source,b){Result::Ok(_)=>0,Result::Err(e)=>e};
+    if code!=COMPUTE_DEVICE || ad_mark(t)!=mark || !s.lost || s.native_error!= -811 ||
        s.queue.submitted!=prior || ql_device_read(b,out,14)!=QLD_STATE ||
        ql_device_upload(b,a,8,v,4)!=COMPUTE_DEVICE {return Result::Err(91);}
     ok(ql_device_close(&mut b as **QLDevice))?;
     ok(ql_device_close(&mut b as **QLDevice))?;
     if s.queue.used!=base {return Result::Err(92);}
-    printf("guards rollback=1 staged=1 busy=1 stamp=1 norm=1 unchanged=1 reset=1 injected_loss=1 retained=0\n");
+    // No replay on the lost device. Even after closing, a previous zero-angle
+    // readout differentiates to [0,0,0,0,1,1,1] in each row.
+    let sum:u64=ad_sum(t,y)?;
+    ad_backward(t,sum)?;
+    let grad:*Tensor=ad_gradient(t,source)?;
+    j=0;
+    while j<14 {
+        let want:f64=if j%7<4 {0.0}else{1.0};
+        if grad.storage.data[j]!=want {return Result::Err(93);}
+        j+=1;
+    }
+    ad_free(t);
+    if s.queue.submitted!=prior {return Result::Err(94);}
+    printf("guards detached=1 graph_atomic=1 rollback=1 staged=1 busy=1 stamp=1 norm=1 unchanged=1 reset=1 injected_loss=1 retained=0\n");
     Result::Ok(())
 }
 

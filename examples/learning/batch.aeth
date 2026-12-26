@@ -1,0 +1,183 @@
+// Optional full-batch trainer. The ordinary train.aeth path requires no loader.
+// Keep the model, projection, optimizer, data and checkpoint identical across
+// runs. Only the RY/CX simulation and local Jacobian change precision.
+use autodiff::*;
+use autodiff_quantum_batch::ad_quantum_batch;
+use autodiff_quantum_device::ad_quantum_device;
+use quantum_layer_device::*;
+use tensor::*;
+use device::*;
+use compute::*;
+use nn::*;
+use nn_model::*;
+use nn_training::*;
+use nn_format::ANM_FP64;
+use nn_io::nn_save;
+use samples::*;
+use result::Result;
+use vec::{Vec,vec_free};
+use parse_int::parse_bounded_i64;
+use binary_io::read_path_bytes;
+use posix_clock::{posix_monotonic_clock,posix_monotonic_ns};
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn strcmp(x:*u8,y:*u8)->i32;
+}
+
+const BUDGET:u64=33554432;
+
+fn zero_rows(r:u32,c:u32)->Result<*Tensor,i32> {
+    // Temporaries are copied by ad_variable after projection/initialization.
+    let shape:[u64;2]=[r as u64,c as u64];
+    tensor_zeros(2,&shape[0] as *u64)
+}
+
+fn project(t:*Tape,d:NNData,m:*NNModel,x:*Tensor)->Result<u64,i32> {
+    let mut i:u32=0;
+    let n:u32=m.width+m.params.len;
+    while i<d.rows {
+        nn_angles(nn_span(d.x.data+2*i,2),nn_span(x.storage.data+n*i,m.width))?;
+        i+=1;
+    }
+    ad_variable(t,x)
+}
+
+fn forward(t:*Tape,d:NNData,m:*NNModel,cpu:*QLBatch,gpu:*QLDevice,shared_id:*u64)->Result<u64,i32> {
+    let n:u32=m.width+m.params.len;
+    let x:*Tensor=zero_rows(d.rows,n)?;
+    let encoded:Result<u64,i32>=project(t,d,m,x);
+    tensor_free(x);
+    let rows:u64=encoded?;
+    let p:*Tensor=zero_rows(1,n)?;
+    let mut j:u32=0;
+    while j<m.params.len {p.storage.data[m.width+j]=m.params.values[j];j+=1;}
+    let weights:Result<u64,i32>=ad_variable(t,p);
+    tensor_free(p);
+    let id:u64=weights?;
+    *shared_id=id;
+    // Broadcast the single parameter row. The reverse sweep sums the
+    // per-row contributions once, including the head weights and bias.
+    let joined:u64=ad_add(t,rows,id)?;
+    if gpu!=0 as *QLDevice {return ad_quantum_device(t,joined,gpu);}
+    ad_quantum_batch(t,joined,cpu)
+}
+
+fn backward(t:*Tape,m:*NNModel,d:NNData,h:NNUpdate,params:u64,y:u64,seed:*Tensor)->Result<NNMetrics,i32> {
+    let scores:*Tensor=ad_value(t,y)?;
+    let mut stats:NNMetrics=nn_metric();
+    let mut i:u32=0;
+    while i<d.rows {
+        let label:u32=d.labels[i];
+        let pred:NNResult=nn_classify(scores.storage.data[i],label)?;
+        seed.storage.data[i]=(pred.probability-(label as f64))/(d.rows as f64);
+        stats.loss+=pred.loss;
+        if (pred.logit>=0.0)==(label==1) {stats.correct+=1;}
+        stats.count+=1;
+        i+=1;
+    }
+    ad_vjp(t,y,seed,false)?;
+    let grad:*Tensor=ad_gradient(t,params)?;
+    let values:NNSpan=nn_span(grad.storage.data+m.width,m.params.len);
+    if !nn_finite(stats.loss) {return Result::Err(NN_NUMBER);}
+    stats.norm=nn_step(&mut m.params as *NNParameters,&mut m.opt as *NNOptimizer,values,
+                       h.kind,h.rate,h.decay,h.clip)?;
+    Result::Ok(stats)
+}
+fn update(t:*Tape,m:*NNModel,d:NNData,h:NNUpdate,cpu:*QLBatch,gpu:*QLDevice)->Result<NNMetrics,i32> {
+    let mut params:u64=0;
+    let y:u64=forward(t,d,m,cpu,gpu,&mut params as *u64)?;
+    let seed:*Tensor=zero_rows(d.rows,1)?;
+    let r:Result<NNMetrics,i32>=backward(t,m,d,h,params,y,seed);
+    tensor_free(seed);
+    r
+}
+
+fn fit(m:*NNModel,d:NNData,epochs:u32,out:*u8,cpu:*QLBatch,gpu:*QLDevice)->Result<(),i32> {
+    let h:NNUpdate=NNUpdate{kind:NN_ADAMW,rate:0.025,decay:0.001,clip:2.0};
+    let mut order:[u32;128]=[0;128];
+    let mut i:u32=0;
+    while i<d.rows {order[i]=i;i+=1;}
+    let clock:i32=posix_monotonic_clock()?;
+    i=0;
+    while i<epochs {
+        let begin:u64=posix_monotonic_ns(clock)?;
+        let r:NNMetrics=if cpu==0 as *QLBatch && gpu==0 as *QLDevice {
+            nn_batch(m,d,&order[0] as *u32,d.rows,h)?
+        } else {
+            let t:*Tape=ad_new()?;
+            let step:Result<NNMetrics,i32>=update(t,m,d,h,cpu,gpu);
+            ad_free(t);
+            step?
+        };
+        m.epoch+=1;
+        let elapsed:u64=posix_monotonic_ns(clock)?-begin;
+        printf("{\"epoch\":%llu,\"loss\":%.17g,\"correct\":%u,\"norm\":%.17g,\"fit_ns\":%llu}\n",
+               m.epoch,r.loss/(r.count as f64),r.correct,r.norm,elapsed);
+        i+=1;
+    }
+    if gpu!=0 as *QLDevice {
+        let s:*DeviceSession=gpu.session;
+        printf("{\"device\":%d,\"compute\":%llu,\"transfers\":%llu,\"up\":%llu,\"down\":%llu,\"peak\":%llu}\n",
+               s.queue.backend,s.passes,s.transfer_submits,s.uploaded,s.downloaded,s.queue.peak);
+    }
+    let bytes:u64=nn_save(m,out,ANM_FP64,true)?;
+    printf("{\"bytes\":%llu,\"width\":%u,\"rows\":%u,\"steps\":%llu}\n",bytes,m.width,d.rows,m.opt.step);
+    Result::Ok(())
+}
+
+fn execute(m:*NNModel,backend:i32,epochs:u32,args:**u8)->Result<(),i32> {
+    let mut buf:Samples=samples();
+    let d:NNData=generate(m.dataset,0,&mut buf as *Samples)?;
+    if !nn_data_valid(d,m) || d.rows!=128 || d.columns!=2 || m.params.len!=3*m.width+1 {return Result::Err(NN_SHAPE);}
+    if backend==0 {return fit(m,d,epochs,args[5],0 as *QLBatch,0 as *QLDevice);}
+    if backend==COMPUTE_CPU {
+        let mut b:*QLBatch=ql_batch_new(m.layer.unitary,d.rows,true,BUDGET)?;
+        let result:Result<(),i32>=fit(m,d,epochs,args[5],b,0 as *QLDevice);
+        ql_batch_close(&mut b as **QLBatch);
+        return result;
+    }
+    let mut data:Vec<u8>=read_path_bytes(args[7],16777296)?;
+    let opened:Result<*DeviceSession,i32>=device_open(1,backend,args[6],BUDGET,data.data,data.len);
+    vec_free(&mut data as *Vec<u8>);
+    let s:*DeviceSession=opened?;
+    let mut gpu:*QLDevice=match ql_device_bind(s,m.layer.unitary,d.rows,true,BUDGET) {
+        Result::Ok(v)=>v,Result::Err(e)=>{device_close(s);return Result::Err(e);}
+    };
+    let r:Result<(),i32>=fit(m,d,epochs,args[5],0 as *QLBatch,gpu);
+    let status:i32=ql_device_close(&mut gpu as **QLDevice);
+    device_close(s);
+    if status!=0 {return Result::Err(status);}
+    r
+}
+
+fn bounded(s:*u8,n:i64)->Result<u32,i32> {
+    let mut v:i64=0;
+    if !parse_bounded_i64(s,n,&mut v as *i64) || v<1 {return Result::Err(64);}
+    Result::Ok(v as u32)
+}
+fn run(argc:i32,args:**u8)->Result<(),i32> {
+    if argc!=6 && argc!=8 {return Result::Err(64);}
+    let mut target:i32=0;
+    if argc==6 && strcmp(args[1],"fp64")==0 {target=0;}
+    else if argc==6 && strcmp(args[1],"cpu")==0 {target=COMPUTE_CPU;}
+    else if argc==8 && strcmp(args[1],"metal")==0 {target=COMPUTE_METAL;}
+    else if argc==8 && strcmp(args[1],"vulkan")==0 {target=COMPUTE_VULKAN;}
+    else {return Result::Err(64);}
+    let task:u32=bounded(args[2],2)?;
+    let width:u32=bounded(args[3],12)?;
+    let epochs:u32=bounded(args[4],512)?;
+    let m:*NNModel=nn_open(NN_HYBRID,width,11)?;
+    m.dataset=task;
+    let r:Result<(),i32>=execute(m,target,epochs,args);
+    nn_close(m);
+    r
+}
+fn main(argc:i32,args:**u8)->i32 {
+    match run(argc,args) {
+        Result::Ok(_)=>0,
+        Result::Err(e)=>{
+            if e==64 {puts("batch fp64|cpu|metal|vulkan TASK(1..2) Q(1..12) EPOCHS(1..512) CHECKPOINT [PROVIDER QLAYER_ADK]");}
+            printf("batch error=%d\n",e);e
+        }
+    }
+}

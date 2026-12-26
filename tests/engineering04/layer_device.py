@@ -1,7 +1,9 @@
 """Real RY/CX batch tests. The default needs no GPU, provider or Python packages."""
 import argparse
 import ctypes as c
+import hashlib
 import json
+import struct
 import math
 import os
 from pathlib import Path
@@ -88,11 +90,11 @@ def metrics(raw, backend):
             samples.append(v)
             case["trials"].append(v)
         elif line.startswith("guards "):
-            require(v == dict(rollback=1, staged=1, busy=1, stamp=1, norm=1, unchanged=1,
+            require(v == dict(detached=1,graph_atomic=1,rollback=1, staged=1, busy=1, stamp=1, norm=1, unchanged=1,
                               reset=1, injected_loss=1, retained=0), line)
             report["guards"] = v
         elif line.startswith("close "):
-            require(v["completed"]==v["submissions"]==sum(t["submits"] for t in samples)+2
+            require(v["completed"]==v["submissions"]==sum(t["submits"] for t in samples)+3
                     and v["failed"]==0, v)
             report["close"] = v
         else:
@@ -164,6 +166,77 @@ def device(tools, report):
         entry = metrics(text,kind)
         report["runs"][backend] = dict(entry,program=checksum(exe))
         print(tools.device,backend,entry["device"],entry["checked_values"],entry["maxima"])
+    return image
+
+
+def checkpoint(path, q, task, epochs):
+    buf = path.read_bytes()
+    require(buf[:4]==b"ANM1" and hashlib.sha256(buf[:-32]).digest()==buf[-32:], path)
+    u32 = lambda k: struct.unpack_from("<I",buf,k)[0]
+    require((u32(8),u32(16),u32(20),u32(28),u32(40),u32(44)) ==
+            (len(buf),3,q,1,1,1+(task<<16)), path)
+    count = 3*q+1
+    payload = 64+48*u32(32)
+    opt = payload+8*count
+    require(u32(36)==count and opt+64+16*count==len(buf), path)
+    require(struct.unpack_from("<Q",buf,48)[0]==epochs==struct.unpack_from("<Q",buf,opt)[0], path)
+    weights = struct.unpack_from(f"<{count}d",buf,payload)
+    moments = struct.unpack_from(f"<{2*count}d",buf,opt+32)
+    require(all(math.isfinite(x) for x in weights+moments), path)
+    return buf[:payload]+buf[opt:opt+32], weights, moments
+
+
+def training(tools, report, image):
+    # A fixed workload for numerical integration. Never compare speed across
+    # CPU64 and FP32 or select hyperparameters from these checkpoints.
+    root = tools.sysroot
+    args = tools.args
+    backend = args.backends[0]
+    epochs = SAMPLES+1
+    batch, scalar = tools.out/"batch", tools.out/"train"
+    tools.build(root/"examples/learning/batch.aeth",batch,backend)
+    tools.build(root/"examples/learning/train.aeth",scalar,backend,link=False)
+    extra = [tools.provider, image] if tools.device else []
+    report["training"] = []
+    for task, q in ((1,12),(2,8)):
+        runs = {}
+        for mode in ("fp64","cpu",*([tools.device] if tools.device else [])):
+            file = tools.out/f"task{task}-{mode}.anm"
+            result = tools.run([batch,mode,task,q,epochs,file,*(extra if mode==tools.device else [])])
+            points = [json.loads(z) for z in result.splitlines()]
+            require(points[-1]["steps"]==epochs and points[-1]["rows"]==128, points[-1])
+            curve = points[:epochs]
+            require([p["epoch"] for p in curve]==list(range(1,epochs+1)), curve)
+            head, w, m = checkpoint(file,q,task,epochs)
+            if mode=="fp64":
+                original, baseline, a, b = head, curve, w, m
+            require(head==original, "model schema, optimizer or RNG drift")
+            errors = dict(weights=max(abs(i-j) for i,j in zip(w,a)),
+                          moments=max(abs(i-j) for i,j in zip(m,b)),
+                          **{k:max(abs(i[k]-j[k]) for i,j in zip(curve,baseline)) for k in ("loss","norm")})
+            require(all(0<=v<TOL for v in errors.values()),(mode,errors))
+            score = json.loads(tools.run([scalar,"score",file,0,0,11,1]).splitlines()[-1])
+            require(score["n"]==128 and score["dataset"]==task and score["measurement"]=="exact",score)
+            require(abs(score["loss"]-runs.get("fp64",dict(score=score))["score"]["loss"])<TOL,score)
+            row = dict(curve=curve,sha256=checksum(file),errors=errors,score=score)
+            if mode==tools.device:
+                require(points[-2]["compute"]==epochs,points)
+                row["queue"] = points[-2]
+            runs[mode] = row
+        # Resume the accelerated checkpoint with the unchanged 16-row trainer.
+        mode = tools.device or "cpu"
+        continued = tools.out/f"task{task}-resume.anm"
+        raw = tools.run([scalar,"resume",task,tools.out/f"task{task}-{mode}.anm",1,continued])
+        last = json.loads(raw.splitlines()[-1])
+        require(last["epoch"]==epochs+1 and last["steps"]==epochs+8 and last["width"]==q,last)
+        report["training"].append(dict(q=q,task=task,seed=11,backend=backend,runs=runs,resumed=last))
+    # The original model must survive selection of an unavailable backend.
+    old = checksum(continued)
+    tools.run([batch,"unknown",1,4,1,continued],status=64)
+    if tools.device:
+        tools.run([batch,tools.device,1,4,1,continued,tools.out/"absent",extra[1]],
+                  status=10)
+    require(checksum(continued)==old, "rejected fit replaced the checkpoint")
 
 
 def main():
@@ -177,10 +250,11 @@ def main():
                   device=args.device,precision="FP32",reference="complex FP64",host_threads=1,
                   tolerance=TOL,warmups=WARMUPS,samples=SAMPLES,
                   timing="alternating CPU/device; GPU includes pack/upload/submit/wait/read/validate; host includes pack/validate")
-    if args.device:
-        device(tools, report)
-    else:
+    image = device(tools, report) if args.device else None
+    if not args.device:
         host(tools, report)
+    if os.name!="nt":  # The example currently uses POSIX monotonic clocks and file publication.
+        training(tools, report, image)
     (tools.out/"layer.json").write_text(json.dumps(report,indent=2,allow_nan=False)+"\n")
     print("layer04 passed",tools.out/"layer.json")
 

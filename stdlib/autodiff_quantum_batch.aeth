@@ -1,0 +1,90 @@
+// Real, deterministic RY/CX batches with a differentiable affine Z head.
+// Input [rows, slots+wires+1]: angles, coefficients, bias. The simulation
+// and its local derivatives are FP32; the head, tape and sums are FP64.
+// Rounding is not differentiated. No device or session is held by the tape.
+use autodiff::*;
+use quantum_layer_batch::*;
+use tensor::*;
+use tensor_accum::ta_finite;
+use result::Result;
+
+// Internal staging is also used by the optional device adapter. Reuse the
+// local Jacobian allocation for disjoint arrays of angles and coefficients.
+pub fn ad_ql_stage(t:*Tape,source:u64,b:*QLBatch)->Result<*Tensor,i32> {
+    if t==0 as *Tape || b==0 as *QLBatch || !b.reverse {return Result::Err(QLD_STATE);}
+    let input:*Tensor=ad_value(t,source)?;
+    let width:u32=b.params+b.wires+1;
+    if input.rank!=2 || input.shape[0]!=(b.rows as u64) || input.shape[1]!=(width as u64) {
+        return Result::Err(TENSOR_SHAPE);
+    }
+    let shape:[u64;3]=[b.rows as u64,1,width as u64];
+    let tmp:*Tensor=tensor_zeros(3,&shape[0] as *u64)?;
+    let x:*f64=tmp.storage.data;
+    let w:*f64=x+b.rows*b.params;
+    let mut i:u32=0;
+    while i<b.rows {
+        let r:*f64=input.storage.data+width*i;
+        if !ta_finite(r[width-1]) {tensor_free(tmp);return Result::Err(QLD_NUMERIC);}
+        let mut j:u32=0;
+        while j<b.params {x[i*b.params+j]=r[j];j+=1;}
+        j=0;
+        while j<b.wires {w[i*b.wires+j]=r[b.params+j];j+=1;}
+        i+=1;
+    }
+    Result::Ok(tmp)
+}
+
+fn linearize(t:*Tape,source:u64,b:*QLBatch,jac:*Tensor,y:*Tensor)->Result<u64,i32> {
+    let input:*Tensor=ad_value(t,source)?;
+    let width:u32=b.params+b.wires+1;
+    if !b.reverse || input.rank!=2 || input.shape[0]!=(b.rows as u64) || input.shape[1]!=(width as u64) ||
+       jac.rank!=3 || jac.offset!=0 || jac.shape[0]!=input.shape[0] || jac.shape[1]!=1 ||
+       jac.shape[2]!=input.shape[1] || jac.strides[0]!=input.shape[1] || jac.strides[2]!=1 {
+        return Result::Err(TENSOR_SHAPE);
+    }
+    let mut i:u32=0;
+    while i<b.rows {
+        let z:*f32=b.scratch+i*width;
+        let r:*f64=input.storage.data+i*width;
+        let d:*f64=jac.storage.data+i*width;
+        let mut score:f64=r[width-1];
+        let mut j:u32=0;
+        while j<b.params {d[j]=z[b.wires+1+j] as f64;j+=1;}
+        j=0;
+        while j<b.wires {
+            d[b.params+j]=z[j] as f64;
+            score+=r[b.params+j]*d[b.params+j];
+            j+=1;
+        }
+        if !ta_finite(score) {return Result::Err(QLD_NUMERIC);}
+        y.storage.data[i]=score;
+        d[width-1]=1.0;
+        i+=1;
+    }
+    ad_linearized_rows(t,source,y,jac)
+}
+
+// Consume exactly the temporary returned by ad_ql_stage on both paths.
+pub fn ad_ql_finish(t:*Tape,source:u64,b:*QLBatch,owner:**Tensor,status:i32)->Result<u64,i32> {
+    if owner==0 as **Tensor || *owner==0 as *Tensor {return Result::Err(QLD_STATE);}
+    let tmp:*Tensor=*owner;
+    *owner=0 as *Tensor;
+    if t==0 as *Tape || b==0 as *QLBatch {tensor_free(tmp);return Result::Err(QLD_STATE);}
+    if status!=0 {tensor_free(tmp);return Result::Err(status);}
+    let shape:[u64;2]=[b.rows as u64,1];
+    let value:*Tensor=match tensor_zeros(2,&shape[0] as *u64) {
+        Result::Ok(v)=>v,Result::Err(e)=>{tensor_free(tmp);return Result::Err(e);}
+    };
+    let answer:Result<u64,i32>=linearize(t,source,b,tmp,value);
+    tensor_free(tmp);
+    tensor_free(value);
+    answer
+}
+
+pub fn ad_quantum_batch(t:*Tape,source:u64,b:*QLBatch)->Result<u64,i32> {
+    let mut tmp:*Tensor=ad_ql_stage(t,source,b)?;
+    let x:*f64=tmp.storage.data;
+    let n:u32=b.rows*b.params;
+    let rc:i32=ql_batch_run(b,x,n,x+n,b.rows*b.wires,b.scratch,b.outputs);
+    ad_ql_finish(t,source,b,&mut tmp as **Tensor,rc)
+}
