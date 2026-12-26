@@ -1,0 +1,1 @@
+enum E{F(f64)} fn f(n:E)->i32{match n{E::F(0.0)=>1,_=>0}}fn main(){}

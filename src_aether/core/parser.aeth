@@ -906,14 +906,47 @@ fn boot_p_interface(ctx:*BootContext)->*BootNode{
  while !ctx.failed&&boot_p_kind(ctx)!=125{let method:*BootNode=boot_p_function(ctx,true);if ctx.failed{return 0 as *BootNode;}if tail==0 as *BootNode{node.body=method;ty.fields=method;}else{tail.next=method;}tail=method;}
  ctx.impl_target=saved;if !boot_p_expect(ctx,125,"expected '}' after interface"){return 0 as *BootNode;}return node;
 }
+fn boot_p_pattern_integer(ctx:*BootContext)->*BootNode{
+ let token:*BootToken=ctx.cursor;
+ let negative:bool=boot_p_take(ctx,45);
+ if boot_p_kind(ctx)==BT_FLOAT{
+  boot_diagnostic(ctx,ctx.cursor,"E2104","floating-point patterns require an explicit guard");return 0 as *BootNode;
+ }
+ if boot_p_kind(ctx)!=BT_INT{boot_error(ctx,ctx.cursor,"expected integer literal in pattern");return 0 as *BootNode;}
+ let value:*BootNode=boot_p_primary(ctx);
+ if ctx.failed||!negative{return value;}
+ let signed:*BootNode=boot_node(ctx,BN_UNARY,token);
+ if !ctx.failed{signed.op=45;signed.left=value;}
+ return signed;
+}
 fn boot_p_pattern(ctx:*BootContext,depth:i32)->*BootNode{
  if depth>256{boot_error(ctx,ctx.cursor,"pattern nesting exceeds 256");return 0 as *BootNode;}
  let token:*BootToken=ctx.cursor;let pattern:*BootNode=boot_node(ctx,BN_PATTERN,token);if ctx.failed{return pattern;}
  if boot_p_word(ctx,"_"){boot_p_advance(ctx);pattern.op=PM_WILD;return pattern;}
- let value:*BootNode=boot_p_primary(ctx);if ctx.failed{return 0 as *BootNode;}
- if value.kind==BN_INT||value.kind==BN_BOOL||(value.kind==BN_UNARY&&value.op==45&&value.left.kind==BN_INT){
-  pattern.op=PM_LITERAL;pattern.left=value;return pattern;
+ if boot_p_take(ctx,40){
+  let first:*BootNode=boot_p_pattern(ctx,depth+1);if ctx.failed{return 0 as *BootNode;}
+  if !boot_p_take(ctx,44){
+   if !boot_p_expect(ctx,41,"expected ')' after pattern"){return 0 as *BootNode;}
+   return first;
+  }
+  pattern.op=PM_TUPLE;pattern.params=first;let mut tail:*BootNode=first;
+  while !ctx.failed&&boot_p_kind(ctx)!=41{
+   let child:*BootNode=boot_p_pattern(ctx,depth+1);if ctx.failed{return 0 as *BootNode;}
+   tail.next=child;tail=child;if !boot_p_take(ctx,44){break;}
+  }
+  if !boot_p_expect(ctx,41,"expected ')' after tuple pattern"){return 0 as *BootNode;}
+  return pattern;
  }
+ if boot_p_kind(ctx)==BT_INT||boot_p_kind(ctx)==45||boot_p_kind(ctx)==BT_FLOAT{
+  pattern.op=PM_LITERAL;pattern.left=boot_p_pattern_integer(ctx);
+  if boot_p_take(ctx,BT_RANGE){
+   pattern.op=PM_RANGE;if boot_p_take(ctx,61){pattern.op=PM_CLOSED;}
+   pattern.right=boot_p_pattern_integer(ctx);
+  }
+  return pattern;
+ }
+ let value:*BootNode=boot_p_primary(ctx);if ctx.failed{return 0 as *BootNode;}
+ if value.kind==BN_BOOL{pattern.op=PM_LITERAL;pattern.left=value;return pattern;}
  if value.kind==BN_IDENT&&value.lookup==0 as *BootModule&&boot_p_kind(ctx)!=40{pattern.op=PM_BIND;pattern.name=value.name;return pattern;}
  if value.kind!=BN_ENUM_VALUE&&value.kind!=BN_IDENT{boot_error(ctx,token,"pattern requires a literal, binding, wildcard or enum variant");return 0 as *BootNode;}
  pattern.op=PM_VARIANT;pattern.name=value.name;pattern.ty=value.ty;

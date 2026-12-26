@@ -1650,6 +1650,26 @@ impl Parser {
         result
     }
 
+    fn pattern_integer(&mut self) -> Result<Literal> {
+        let start = self.current().span;
+        let negative = self.consume(&TokenKind::Minus);
+        let token = self.current().clone();
+        if matches!(token.kind, TokenKind::FloatLit(_)) {
+            return Err(Error::Semantic {
+                code: "E2104", message: "floating-point patterns require an explicit guard".into(),
+                span: token.span,
+            });
+        }
+        let TokenKind::IntLit(value) = token.kind else {
+            return Err(Error::Expected("integer literal in pattern".into(), token.span));
+        };
+        self.advance();
+        let value = if negative {
+            value.checked_neg().ok_or_else(|| Error::Expected("representable integer literal".into(), start))?
+        } else { value };
+        Ok(Literal::Int(value, start.merge(&token.span)))
+    }
+
     fn parse_pattern_inner(&mut self) -> Result<Pattern> {
         let token = self.current().clone();
 
@@ -1712,19 +1732,28 @@ impl Parser {
                     }
                 }
             }
-            TokenKind::IntLit(n) => {
+            TokenKind::LParen => {
                 self.advance();
-                Ok(Pattern::Literal(Literal::Int(*n, token.span)))
-            }
-            TokenKind::Minus => {
-                self.advance();
-                let magnitude = self.current().clone();
-                if let TokenKind::IntLit(value) = magnitude.kind {
-                    self.advance();
-                    Ok(Pattern::Literal(Literal::Int(-value, token.span.merge(&magnitude.span))))
-                } else {
-                    Err(Error::Expected("integer literal after '-' in pattern".into(), magnitude.span))
+                let first = self.parse_pattern()?;
+                if !self.consume(&TokenKind::Comma) {
+                    self.expect(TokenKind::RParen)?;
+                    return Ok(first);
                 }
+                let mut elements = vec![first];
+                while !self.check(&TokenKind::RParen) {
+                    elements.push(self.parse_pattern()?);
+                    if !self.consume(&TokenKind::Comma) { break; }
+                }
+                let end = self.expect(TokenKind::RParen)?.span;
+                Ok(Pattern::Tuple { elements, span: token.span.merge(&end) })
+            }
+            TokenKind::IntLit(_) | TokenKind::Minus | TokenKind::FloatLit(_) => {
+                let start = self.pattern_integer()?;
+                if !self.consume(&TokenKind::DotDot) { return Ok(Pattern::Literal(start)); }
+                let inclusive = self.consume(&TokenKind::Eq);
+                let end = self.pattern_integer()?;
+                let span = token.span.merge(&end.span());
+                Ok(Pattern::Range { start, end, inclusive, span })
             }
             TokenKind::StringLit(s) => {
                 self.advance();

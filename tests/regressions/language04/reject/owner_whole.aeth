@@ -1,0 +1,1 @@
+struct Ticket{id:i32}@drop fn release(t:own Ticket){}fn f(t:own Ticket)->i32{match t{x=>x.id}}fn main(){}

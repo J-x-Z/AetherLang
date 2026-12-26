@@ -1,0 +1,83 @@
+use option::Option;
+use result::Result;
+extern "C"{fn puts(text:*u8)->i32;}
+enum Cell<T>{Pair((T,bool)),Other(i8),Empty}
+static mut subjects:i32=0;
+static mut guards:i32=0;
+
+fn source(value:u8,flag:bool)->Cell<u8>{
+ subjects+=1;
+ Cell::Pair((value,flag))
+}
+fn test(value:u8)->bool{guards+=1;value==200}
+fn split(cell:Cell<u8>)->i32{
+ match cell{
+  Cell::Pair((0..64,_))=>1,
+  Cell::Pair((x,true)) if test(x)=>2,
+  Cell::Pair((64..=191,true))=>3,
+  Cell::Pair((192..=255,true))=>4,
+  Cell::Pair((64..=255,false))=>5,
+  Cell::Other(-128..0)=>6,
+  Cell::Other(0..=127)=>7,
+  Cell::Empty=>8,
+ }
+}
+fn generic<T>(cell:Cell<T>,fallback:T)->T{
+ match cell{
+  Cell::Pair((x,true))=>x,
+  Cell::Pair((_,false))=>fallback,
+  Cell::Other(_)=>fallback,
+  Cell::Empty=>fallback,
+ }
+}
+fn pair(value:(Option<Result<(i32,bool),i32>>,i32))->i32{
+ match value{
+  (Option::Some(Result::Ok((x,true))),n)=>x+n,
+  (Option::Some(Result::Ok((_,false))),_)=>1,
+  (Option::Some(Result::Err(e)),_)=>e,
+  (Option::None,n)=>n,
+ }
+}
+fn borrowed(value:(&i32,bool))->i32{
+ match value{(p,true) if *p>0=>*p,(_,false)=>0,_=>-1}
+}
+fn single(value:(i32,))->i32{match value{((0),)=>3,(x,)=>x}}
+fn signed(value:i64)->i32{
+ match value{
+  -9223372036854775808..-1=>10,
+  -1..=0=>11,
+  1..=9223372036854775807=>12,
+ }
+}
+fn unsigned(value:u64)->i32{
+ match value{
+  9223372036854775808..18446744073709551615=>13,
+  18446744073709551615..=18446744073709551615=>14,
+  -0..9223372036854775808=>15,
+ }
+}
+fn main()->i32{
+ let mut i:i32=0;
+ while i<256{
+  let yes:i32=split(source(i as u8,true));
+  let no:i32=split(source(i as u8,false));
+  if i<64{if yes!=1||no!=1{return 1;}}
+  else{
+   if no!=5{return 2;}
+   if i==200{if yes!=2{return 3;}}
+   else if i<192{if yes!=3{return 4;}}
+   else if yes!=4{return 5;}
+  }
+  i+=1;
+ }
+ if subjects!=512||guards!=192{return 6;}
+ if split(Cell::Other(-128))!=6||split(Cell::Other(127))!=7||split(Cell::Empty)!=8{return 7;}
+ if generic(Cell::Pair((42,true)),3 as i32)!=42||generic(Cell::Pair((4,false)),81 as u64)!=81{return 8;}
+ if pair((Option::Some(Result::Ok((40,true))),2))!=42{return 9;}
+ if pair((Option::Some(Result::Err(19)),0))!=19||pair((Option::None,3))!=3{return 10;}
+ let n:i32=12;
+ if borrowed((&n,true))!=12||borrowed((&n,false))!=0||single((0,))!=3||single((5,))!=5{return 11;}
+ if signed(-9223372036854775808)!=10||signed(-2)!=10||signed(-1)!=11||signed(0)!=11||signed(1)!=12||signed(9223372036854775807)!=12{return 12;}
+ if unsigned(0)!=15||unsigned(9223372036854775807)!=15||unsigned(9223372036854775808)!=13||unsigned(18446744073709551614)!=13||unsigned(18446744073709551615)!=14{return 13;}
+ puts("pattern-values=ok");return 0;
+}

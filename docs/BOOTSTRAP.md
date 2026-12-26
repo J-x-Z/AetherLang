@@ -185,15 +185,17 @@ python3 tests/bootstrap_constants.py --compiler "$WORK/core-stage4" \
 ```
 
 Generic payload enums use a real tag and union payload in both emitters.
-`match` checks variant identity, payload arity, guarded arms, binding scope and
-exhaustiveness; a guard does not establish coverage. Nested variant patterns
-and integer/boolean literals use the same typed payloads as expressions. Coverage
-keeps correlations between payload columns, so `Bits(true, _)` plus
-`Bits(_, true)` still needs a case for `(false, false)`. Open integer domains
-require a binding or wildcard fallback. The subject is evaluated once; nested
-payloads and guards are evaluated only after their enclosing patterns match.
-String, character, floating-point, tuple and range patterns are not yet part of
-this self-hosted subset. Pattern depth and coverage work have diagnostic limits.
+`match` checks nested variants, nonempty tuples, integer and boolean literals,
+bounded integer ranges, guards and binding scope. The subject is evaluated once.
+Only a matching tag exposes its payload. A failed guard preserves its writes
+and moves but contributes no static coverage. Correlated columns matter.
+`Bits(true, _)` and `Bits(_, true)` still miss `Bits(false, false)`.
+Overlapping ranges may jointly cover a domain or make a later arm unreachable.
+Both endpoints must fit the subject type. Use `0..=255` for all of `u8`.
+For floats, use explicit guards. Under strict floating-point semantics,
+`x!=x` selects NaN and `x==0.0` selects both signed zeros. Direct float,
+string and character patterns remain unavailable. See [pattern semantics
+and differential tests](LANGUAGE04.md) for ownership and coverage limits.
 
 ```sh
 python3 tests/bootstrap_patterns.py --compiler "$WORK/core-stage4" \

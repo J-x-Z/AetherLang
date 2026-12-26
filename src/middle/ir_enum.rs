@@ -131,6 +131,7 @@ impl IRGenerator {
             .get(name)
             .and_then(|fields| fields.get(index))
             .map(|(_, t)| t.clone())
+            .or_else(|| self.tuple_fields(name)?.get(index).map(|(_, t)| t.clone()))
             .ok_or_else(|| Error::CodeGen(format!("missing aggregate field {}:{}", name, index)))?;
         let dest = self.alloc_register();
         self.emit_current_with_type(
@@ -229,6 +230,22 @@ impl IRGenerator {
         }
         self.construct_enum_values(definition, variant, values)
     }
+    fn pattern_fields(
+        &mut self, fields: &[ast::Pattern], storage: Value, ty: &IRType,
+        matched: BlockId, miss: BlockId,
+    ) -> Result<()> {
+        if fields.is_empty() {
+            self.set_terminator_current(Terminator::Jump { target: matched });
+        }
+        for (i, pattern) in fields.iter().enumerate() {
+            let (field, field_ty) = self.aggregate_field(storage.clone(), ty, i)?;
+            let value = self.load_address(field, field_ty.clone());
+            let next = if i + 1 == fields.len() { matched } else { self.add_block("pattern_field") };
+            self.pattern_branch(pattern, value, &field_ty, next, miss)?;
+            if i + 1 < fields.len() { self.current_block = next; }
+        }
+        Ok(())
+    }
     fn pattern_branch(
         &mut self,
         pattern: &ast::Pattern,
@@ -267,6 +284,30 @@ impl IRGenerator {
                     then_target: matched,
                     else_target: miss,
                 });
+            }
+            ast::Pattern::Range { start, end, inclusive, .. } => {
+                let mut compare = |op, literal| {
+                    let literal = self.generate_literal(literal);
+                    let right = self.coerce_value(literal, ty);
+                    let dest = self.alloc_register();
+                    self.emit_current_with_type(
+                        Instruction::BinOp { dest, op, left: value.clone(), right }, IRType::Bool,
+                    );
+                    Value::Register(dest)
+                };
+                let left = compare(IRBinOp::Ge, start);
+                let right = compare(if *inclusive { IRBinOp::Le } else { IRBinOp::Lt }, end);
+                let dest = self.alloc_register();
+                self.emit_current_with_type(
+                    Instruction::BinOp { dest, op: IRBinOp::And, left, right }, IRType::Bool,
+                );
+                self.set_terminator_current(Terminator::Branch {
+                    cond: Value::Register(dest), then_target: matched, else_target: miss,
+                });
+            }
+            ast::Pattern::Tuple { elements, .. } => {
+                let storage = self.allocate_local(ty, Some(value));
+                self.pattern_fields(elements, storage, ty, matched, miss)?;
             }
             ast::Pattern::Variant {
                 variant, fields, ..
@@ -311,20 +352,7 @@ impl IRGenerator {
                     self.current_block = payload_block;
                     let (payload, payload_ty) =
                         self.enum_payload_place(storage, &definition, index)?;
-                    for (i, pattern) in fields.iter().enumerate() {
-                        let (field, field_ty) =
-                            self.aggregate_field(payload.clone(), &payload_ty, i)?;
-                        let value = self.load_address(field, field_ty.clone());
-                        let next = if i + 1 == fields.len() {
-                            matched
-                        } else {
-                            self.add_block("enum_pattern_field")
-                        };
-                        self.pattern_branch(pattern, value, &field_ty, next, miss)?;
-                        if i + 1 < fields.len() {
-                            self.current_block = next;
-                        }
-                    }
+                    self.pattern_fields(fields, payload, &payload_ty, matched, miss)?;
                 }
             }
             ast::Pattern::Struct { fields, .. } => {
@@ -358,7 +386,6 @@ impl IRGenerator {
                     }
                 }
             }
-            _ => return Err(Error::CodeGen("unsupported pattern representation".into())),
         }
         Ok(())
     }

@@ -37,6 +37,8 @@ mod host;
 mod owned;
 #[path = "semantic_enums.rs"]
 mod enums;
+#[path = "semantic_patterns.rs"]
+mod patterns;
 #[path = "semantic_memory.rs"]
 mod memory;
 #[path = "semantic_simd.rs"]
@@ -1692,23 +1694,7 @@ impl SemanticAnalyzer {
         for arm in arms {
             self.symbols.enter_scope();
             let arm_result = (|| {
-                match &arm.pattern {
-                    Pattern::Wildcard { .. } => {}
-                    Pattern::Binding { name, mutable, span } => {
-                        self.symbols.define(Symbol { name: name.name.clone(), kind: SymbolKind::Variable,
-                            ty: scrutinee.clone(), span: *span, mutable: *mutable })?;
-                    }
-                    Pattern::Literal(literal) => {
-                        if matches!(literal, Literal::String(_, _) | Literal::Float(_, _)) {
-                            return Err(Error::Expected("integer, bool, or char match pattern".into(), literal.span()));
-                        }
-                        self.check_expected_expr(&Expr::Literal(literal.clone()), &scrutinee)?;
-                    }
-                    Pattern::Variant { .. } => {
-                        self.bind_pattern(&arm.pattern, &scrutinee)?;
-                    }
-                    _ => return Err(Error::Expected("scalar or enum variant pattern".into(), arm.span)),
-                }
+                self.bind_pattern(&arm.pattern, &scrutinee)?;
                 if let Some(guard) = &arm.guard { self.check_expected_expr(guard, &ResolvedType::BOOL)?; }
                 if let Some(expected) = expected { self.check_expected_expr(&arm.body, expected) }
                 else { self.check_expr(&arm.body) }
@@ -1725,8 +1711,8 @@ impl SemanticAnalyzer {
                 result = left;
             }
         }
-        if scrutinee != ResolvedType::NEVER && !self.match_exhaustive(&scrutinee, arms) {
-            return Err(Error::Expected("exhaustive match: add an unguarded wildcard or binding arm".into(), span));
+        if scrutinee != ResolvedType::NEVER {
+            self.check_coverage(&scrutinee, arms, span)?;
         }
         Ok(result)
     }

@@ -73,6 +73,11 @@ impl SemanticAnalyzer {
         self.owner_payload_contains(ty, &mut HashSet::new(), |t| matches!(t, ResolvedType::Pointer(_)))
     }
 
+    pub(super) fn has_exclusive_payload(&self, ty: &ResolvedType) -> bool {
+        self.owner_payload_contains(ty, &mut HashSet::new(),
+            |field| matches!(field, ResolvedType::Reference { mutable: true, .. }))
+    }
+
     fn owner_payload_contains(&self, ty: &ResolvedType, seen: &mut HashSet<String>, test: fn(&ResolvedType) -> bool) -> bool {
         if test(ty) { return true; }
         match ty {

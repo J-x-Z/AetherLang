@@ -1,0 +1,1 @@
+fn f(n:bool)->i32{let mut x:i32=1;let y:i32=0;let mut p:&i32=&y;match n{true if {p=&x; false}=>0,_=>{x=2;*p}}}fn main(){}

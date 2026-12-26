@@ -1,0 +1,1 @@
+use option::Option;struct Ticket{id:i32}@drop fn release(t:own Ticket){}fn f(t:Option<own Ticket>)->i32{match t{Option::Some(x) if x.id==1=>1,_=>0}}fn main(){}

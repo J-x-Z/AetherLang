@@ -1,0 +1,4 @@
+struct Ticket{id:i32}
+@drop fn release(t:own Ticket){}
+fn f(pair:(own Ticket,bool))->i32{match pair{(x,true)=>x.id,_=>0}}
+fn main(){}

@@ -1,0 +1,40 @@
+extern "C"{fn puts(text:*u8)->i32;}
+struct Ticket{id:i32}
+static mut dropped:i32=0;
+@drop fn release(t:own Ticket){dropped+=t.id;}
+fn discard(t:own Ticket)->bool{false}
+fn consumed(value:bool)->i32{
+ let t:own Ticket=unsafe{Ticket{id:3} as own Ticket};
+ match value{true if discard(t)=>1,_=>2}
+}
+fn outer_borrow(value:bool)->i32{
+ let mut x:i32=40;
+ let y:&i32=&x;
+ match value{true if {let z:i32=2;z>0}=>*y,_=>0}
+}
+fn inner_borrow(value:bool)->i32{
+ let mut x:i32=41;
+ match (&x,value){(y,true) if {let z:i32=2;z>0}=>*y,_=>0}
+}
+fn shortened(value:bool)->i32{
+ let mut x:i32=1;
+ let y:&i32=&x;
+ match value{true if {let z:i32=*y;x=42;z>0}=>x,_=>0}
+}
+fn retry(value:bool)->i32{
+ let mut x:i32=1;
+ match &mut x{y if {*y+=2;value}=>*y,z=>{*z+=4;*z}}
+}
+fn end_loan(value:bool)->i32{
+ let mut x:i32=1;
+ match (&x,value){(_,true) if {x=42;false}=>0,(_,_)=>x}
+}
+fn main()->i32{
+ if consumed(true)!=2||dropped!=3||consumed(false)!=2||dropped!=6{return 1;}
+ if outer_borrow(true)!=40||outer_borrow(false)!=0{return 2;}
+ if inner_borrow(true)!=41||inner_borrow(false)!=0{return 3;}
+ if shortened(true)!=42||shortened(false)!=0{return 4;}
+ if retry(true)!=3||retry(false)!=7{return 5;}
+ if end_loan(true)!=42||end_loan(false)!=1{return 6;}
+ puts("pattern-guards=ok");return 0;
+}

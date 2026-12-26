@@ -664,6 +664,8 @@ pub enum Pattern {
     Binding { name: Ident, mutable: bool, span: Span },
     /// Literal
     Literal(Literal),
+    /// Two bounded integer endpoints. The lower bound is always included.
+    Range { start: Literal, end: Literal, inclusive: bool, span: Span },
     /// Struct pattern
     Struct {
         name: Ident,

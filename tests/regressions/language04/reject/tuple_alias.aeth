@@ -1,0 +1,6 @@
+fn f()->i32{
+ let mut x:i32=0;
+ let pair:(&i32,bool)=(&x,true);
+ match pair{(y,true)=>{x=2;*y},_=>0}
+}
+fn main(){}

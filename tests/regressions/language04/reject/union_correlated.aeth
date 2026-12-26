@@ -1,0 +1,1 @@
+enum E{P(bool,bool),Done} fn f(n:E)->i32{match n{E::P(true,_)=>1,E::P(false,_)=>2,E::P(_,true)=>3,E::Done=>0}}fn main(){}

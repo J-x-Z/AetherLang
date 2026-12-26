@@ -95,7 +95,43 @@ impl SemanticAnalyzer {
                 mutable: *mutable,
             }),
             Pattern::Literal(literal) => {
+                if !matches!(literal, Literal::Int(..) | Literal::Bool(..)) {
+                    return Err(Error::semantic_expected("E2104", "integer or bool pattern", literal.span()));
+                }
                 self.check_expected_expr(&Expr::Literal(literal.clone()), expected)?;
+                Ok(())
+            }
+            Pattern::Range { start, end, inclusive, span } => {
+                let (Literal::Int(lo, _), Literal::Int(hi, _)) = (start, end) else {
+                    return Err(Error::semantic_expected("E2104", "integer pattern bounds", *span));
+                };
+                if !Self::is_integer(expected) {
+                    return Err(Error::semantic_expected("E2104", "integer scrutinee for range pattern", *span));
+                }
+                for endpoint in [start, end] {
+                    self.check_expected_expr(&Expr::Literal(endpoint.clone()), expected)?;
+                }
+                if lo > hi || (lo == hi && !inclusive) {
+                    return Err(Error::semantic_expected("E2104", "non-empty integer pattern range", *span));
+                }
+                Ok(())
+            }
+            Pattern::Tuple { elements, span } => {
+                let ResolvedType::Tuple(types) = expected else {
+                    return Err(Error::semantic_expected("E2104", "tuple scrutinee for tuple pattern", *span));
+                };
+                if elements.len() != types.len() {
+                    return Err(Error::semantic_expected("E2104", "matching tuple pattern arity", *span));
+                }
+                if self.has_exclusive_payload(expected) {
+                    return Err(Error::Semantic {
+                        code: "E2302", span: *span,
+                        message: "tuple patterns cannot project exclusive reference payloads".into(),
+                    });
+                }
+                for (element, ty) in elements.iter().zip(types) {
+                    self.bind_pattern(element, ty)?;
+                }
                 Ok(())
             }
             Pattern::Variant {
@@ -146,63 +182,9 @@ impl SemanticAnalyzer {
             }
             _ => Err(Error::semantic_expected(
                 "E2104",
-                "literal, binding, wildcard, or enum variant pattern",
+                "literal, range, binding, wildcard, tuple, or enum variant pattern",
                 pattern_span(pattern),
             )),
-        }
-    }
-    /// Pattern-matrix specialization keeps correlations between payload
-    /// columns. Checking each nested variant independently would incorrectly
-    /// accept Pair(true, _) | Pair(_, true), which misses Pair(false, false).
-    pub(super) fn match_exhaustive(&self, ty: &ResolvedType, arms: &[MatchArm]) -> bool {
-        let rows = arms
-            .iter()
-            .filter(|arm| arm.guard.is_none())
-            .map(|arm| vec![Some(&arm.pattern)])
-            .collect::<Vec<_>>();
-        self.exhaustive_matrix(&rows, std::slice::from_ref(ty))
-    }
-    fn exhaustive_matrix(&self, rows: &[Vec<Option<&Pattern>>], types: &[ResolvedType]) -> bool {
-        if types.is_empty() {
-            return !rows.is_empty();
-        }
-        if rows
-            .iter()
-            .any(|row| row.iter().all(|pattern| pattern.is_none_or(irrefutable)))
-        {
-            return true;
-        }
-        let wildcard = |pattern: Option<&Pattern>| pattern.is_none_or(irrefutable);
-        match &types[0] {
-            ResolvedType::Enum { name } => {
-                let Some(variants) = self.facts.enum_variants.get(name) else { return false; };
-                variants.iter().all(|(name, payload)| {
-                    let specialized = rows.iter().filter_map(|row| {
-                        let mut fields = if wildcard(row[0]) { vec![None; payload.len()] }
-                        else if let Some(Pattern::Variant { variant, fields, .. }) = row[0] {
-                            if variant.name != *name { return None; }
-                            fields.iter().map(Some).collect()
-                        } else { return None; };
-                        fields.extend_from_slice(&row[1..]);
-                        Some(fields)
-                    }).collect::<Vec<_>>();
-                    let mut remaining = payload.clone(); remaining.extend_from_slice(&types[1..]);
-                    self.exhaustive_matrix(&specialized, &remaining)
-                })
-            }
-            ty if *ty == ResolvedType::BOOL => [false, true].iter().all(|value| {
-                let specialized = rows.iter().filter(|row| {
-                    wildcard(row[0]) || matches!(row[0], Some(Pattern::Literal(Literal::Bool(found, _))) if found == value)
-                }).map(|row| row[1..].to_vec()).collect::<Vec<_>>();
-                self.exhaustive_matrix(&specialized, &types[1..])
-            }),
-            _ => {
-                // Scalar literal lists do not establish coverage of an open
-                // domain; an unguarded wildcard/binding must cover the rest.
-                let defaults = rows.iter().filter(|row| wildcard(row[0]))
-                    .map(|row| row[1..].to_vec()).collect::<Vec<_>>();
-                self.exhaustive_matrix(&defaults, &types[1..])
-            }
         }
     }
     pub(super) fn check_try(&mut self, expr: &Expr, span: Span) -> Result<ResolvedType> {
@@ -232,6 +214,7 @@ fn pattern_span(pattern: &Pattern) -> Span {
     match pattern {
         Pattern::Wildcard { span }
         | Pattern::Binding { span, .. }
+        | Pattern::Range { span, .. }
         | Pattern::Struct { span, .. }
         | Pattern::Tuple { span, .. }
         | Pattern::Variant { span, .. } => *span,

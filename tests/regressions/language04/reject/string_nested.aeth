@@ -1,0 +1,1 @@
+enum E{F(*u8)} fn f(n:E)->i32{match n{E::F("no")=>1,_=>0}}fn main(){}

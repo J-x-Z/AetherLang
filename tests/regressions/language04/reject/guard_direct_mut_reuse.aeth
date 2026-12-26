@@ -1,0 +1,1 @@
+fn f(n:bool)->i32{let mut x:i32=1;let mut w:i32=1; let mut copy:&mut i32=&mut w;match &mut x{y if {copy=y; false}=>0,z=>{*copy=1;*z}}}fn main(){}

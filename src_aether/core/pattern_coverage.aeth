@@ -1,0 +1,162 @@
+use model::*;
+use runtime::*;
+use pattern_model::*;
+
+// One row per unguarded arm. Constructor expansion keeps the remaining
+// columns together so coverage of (true,_) and (_,true) still has a hole.
+struct PmColumn{pattern:*BootNode,next:*PmColumn}
+struct PmRow{columns:*PmColumn,next:*PmRow}
+struct PmType{ty:*BootType,next:*PmType}
+struct PmBudget{remaining:u64,token:*BootToken}
+struct PmInterval{lo:u64,hi:u64}
+
+fn pm_column(ctx:*BootContext,pattern:*BootNode)->*PmColumn{
+ let col:*PmColumn=boot_alloc(ctx,size_of(PmColumn) as u64) as *PmColumn;
+ if col!=0 as *PmColumn{col.pattern=pattern;}return col;
+}
+fn pm_type(ctx:*BootContext,ty:*BootType)->*PmType{
+ let col:*PmType=boot_alloc(ctx,size_of(PmType) as u64) as *PmType;
+ if col!=0 as *PmType{col.ty=ty;}return col;
+}
+fn pm_row(ctx:*BootContext,columns:*PmColumn,next:*PmRow)->*PmRow{
+ let row:*PmRow=boot_alloc(ctx,size_of(PmRow) as u64) as *PmRow;
+ if row!=0 as *PmRow{row.columns=columns;row.next=next;}return row;
+}
+fn pm_charge(ctx:*BootContext,budget:*PmBudget,count:u64,depth:i32)->bool{
+ if ctx.failed{return false;}
+ if count>budget.remaining||depth>256{
+  boot_diagnostic(ctx,budget.token,"E2104","pattern coverage complexity exceeds limit");return false;
+ }
+ budget.remaining-=count;return true;
+}
+
+// Called only after checking the type and non-emptiness of both bounds.
+fn pm_bounds(head:*BootNode,ty:*BootType)->PmInterval{
+ if pm_irrefutable(head){return PmInterval{lo:0,hi:pm_mask(ty)};}
+ let lo:u64=pm_order(ty,head.value);
+ if head.op==PM_LITERAL{return PmInterval{lo:lo,hi:lo};}
+ let mut hi:u64=pm_order(ty,head.right.value);
+ if head.op==PM_RANGE{hi-=1;}
+ return PmInterval{lo:lo,hi:hi};
+}
+fn pm_matches(pattern:*BootNode,variant:*BootNode)->bool{
+ if pm_irrefutable(pattern){return true;}
+ if variant==0 as *BootNode{return pattern.op==PM_TUPLE;}
+ return pattern.op==PM_VARIANT&&pattern.decl==variant;
+}
+fn pm_expand(ctx:*BootContext,row:*PmColumn,fields:*BootNode)->*PmColumn{
+ let mut child:*BootNode=0 as *BootNode;
+ if !pm_irrefutable(row.pattern){child=row.pattern.params;}
+ let mut field:*BootNode=fields;
+ let mut first:*PmColumn=0 as *PmColumn;let mut tail:*PmColumn=0 as *PmColumn;
+ while field!=0 as *BootNode{
+  let col:*PmColumn=pm_column(ctx,child);if ctx.failed{return 0 as *PmColumn;}
+  if tail==0 as *PmColumn{first=col;}else{tail.next=col;}tail=col;
+  if child!=0 as *BootNode{child=child.next;}
+  field=field.next;
+ }
+ if tail==0 as *PmColumn{return row.next;}
+ tail.next=row.next;return first;
+}
+fn pm_constructor(ctx:*BootContext,rows:*PmRow,query:*PmColumn,types:*PmType,width:u64,budget:*PmBudget,depth:i32,variant:*BootNode)->bool{
+ if !pm_charge(ctx,budget,1,depth)||!pm_matches(query.pattern,variant){return false;}
+ let mut fields:*BootNode=types.ty.fields;if variant!=0 as *BootNode{fields=variant.params;}
+ let mut size:u64=width-1;
+ let mut field:*BootNode=fields;
+ while field!=0 as *BootNode{size+=1;field=field.next;}
+ if !pm_charge(ctx,budget,size,depth){return false;}
+ let mut selected:*PmRow=0 as *PmRow;let mut row:*PmRow=rows;
+ while row!=0 as *PmRow{
+  if !pm_charge(ctx,budget,1,depth){return false;}
+  if pm_matches(row.columns.pattern,variant){
+   if !pm_charge(ctx,budget,size,depth){return false;}
+   selected=pm_row(ctx,pm_expand(ctx,row.columns,fields),selected);
+  }
+  row=row.next;
+ }
+ let mut first:*PmType=0 as *PmType;let mut tail:*PmType=0 as *PmType;
+ field=fields;
+ while field!=0 as *BootNode{
+  let col:*PmType=pm_type(ctx,field.ty);if ctx.failed{return false;}
+  if tail==0 as *PmType{first=col;}else{tail.next=col;}tail=col;field=field.next;
+ }
+ if tail==0 as *PmType{first=types.next;}else{tail.next=types.next;}
+ return pm_useful(ctx,selected,pm_expand(ctx,query,fields),first,size,budget,depth+1);
+}
+
+// Does any value in query remain after removing all prior unguarded rows?
+fn pm_useful(ctx:*BootContext,rows:*PmRow,query:*PmColumn,types:*PmType,width:u64,budget:*PmBudget,depth:i32)->bool{
+ if !pm_charge(ctx,budget,1,depth){return false;}
+ if rows==0 as *PmRow{return true;}
+ if types==0 as *PmType{return false;}
+ let mut row:*PmRow=rows;let mut skip:bool=true;let mut covered:bool=false;
+ while row!=0 as *PmRow{
+  if !pm_charge(ctx,budget,width,depth){return false;}
+  if !pm_irrefutable(row.columns.pattern){skip=false;}
+  let mut col:*PmColumn=row.columns;
+  while col!=0 as *PmColumn&&pm_irrefutable(col.pattern){col=col.next;}
+  if col==0 as *PmColumn{covered=true;}
+  row=row.next;
+ }
+ if covered{return false;}
+ if skip{
+  let mut tails:*PmRow=0 as *PmRow;row=rows;
+  while row!=0 as *PmRow&&!ctx.failed{tails=pm_row(ctx,row.columns.next,tails);row=row.next;}
+  return pm_useful(ctx,tails,query.next,types.next,width-1,budget,depth+1);
+ }
+ let ty:*BootType=types.ty;
+ if ty.kind==BY_ENUM{
+  let mut variant:*BootNode=ty.fields;
+  while variant!=0 as *BootNode&&!ctx.failed{
+   if pm_constructor(ctx,rows,query,types,width,budget,depth,variant){return true;}
+   variant=variant.next;
+  }
+  return false;
+ }
+ if ty.kind==BY_STRUCT&&ty.is_tuple{
+  return pm_constructor(ctx,rows,query,types,width,budget,depth,0 as *BootNode);
+ }
+ if ty.kind!=BY_BOOL&&(ty.kind<BY_I8||ty.kind>BY_U64){return true;}
+ // The selected tails change only at interval boundaries. Never form
+ // max + 1, and never enumerate every element of a wide integer range.
+ let interval:PmInterval=pm_bounds(query.pattern,ty);
+ let mut lo:u64=interval.lo;
+ while !ctx.failed{
+  let mut stop:u64=interval.hi;let mut selected:*PmRow=0 as *PmRow;row=rows;
+  while row!=0 as *PmRow{
+   if !pm_charge(ctx,budget,width,depth){return false;}
+   let old:PmInterval=pm_bounds(row.columns.pattern,ty);
+   if old.lo>lo{if old.lo-1<stop{stop=old.lo-1;}}
+   else if lo<=old.hi{
+    if old.hi<stop{stop=old.hi;}
+    selected=pm_row(ctx,row.columns.next,selected);
+   }
+   row=row.next;
+  }
+  if pm_useful(ctx,selected,query.next,types.next,width-1,budget,depth+1){return true;}
+  if stop==interval.hi{return false;}
+  lo=stop+1;
+ }
+ return false;
+}
+pub fn pm_exhaustive(ctx:*BootContext,ty:*BootType,arms:*BootNode)->bool{
+ let mut rows:*PmRow=0 as *PmRow;let mut arm:*BootNode=arms;
+ let types:*PmType=pm_type(ctx,ty);
+ let mut budget:PmBudget=PmBudget{remaining:1000000,token:ctx.cursor};
+ if arms!=0 as *BootNode{budget.token=arms.token;}
+ while arm!=0 as *BootNode&&!ctx.failed{
+  let query:*PmColumn=pm_column(ctx,arm.left);
+  if !pm_useful(ctx,rows,query,types,1,&mut budget as *PmBudget,0){
+   if ctx.failed{return false;}
+   let mut reason:*u8="unreachable match arm";
+   if rows!=0 as *PmRow&&pm_irrefutable(rows.columns.pattern){reason="unreachable match arm after wildcard or binding";}
+   else if arm.left.op==PM_VARIANT{reason="unreachable match arm with duplicate enum pattern coverage";}
+   boot_diagnostic(ctx,arm.token,"E2104",reason);return false;
+  }
+  // A guard can fail. Even a guarded wildcard contributes no coverage.
+  if arm.right==0 as *BootNode{rows=pm_row(ctx,query,rows);}
+  arm=arm.next;
+ }
+ let remaining:bool=pm_useful(ctx,rows,pm_column(ctx,0 as *BootNode),types,1,&mut budget as *PmBudget,0);
+ return !ctx.failed&&!remaining;
+}

@@ -1,0 +1,27 @@
+use option::Option;
+use result::Result;
+extern "C"{fn puts(text:*u8)->i32;}
+struct Ticket{id:i32}
+static mut order:i64=0;
+@drop fn release(t:own Ticket){order=order*10+t.id as i64;}
+fn ticket(id:i32)->own Ticket{unsafe{Ticket{id:id} as own Ticket}}
+fn take(t:own Ticket)->i32{t.id}
+fn inspect(t:Option<own Ticket>)->i32{
+ match t{Option::Some(x)=>take(x),Option::None=>0}
+}
+fn ignored(t:Result<own Ticket,i32>)->i32{
+ match t{Result::Err(-2..=2)=>-1,Result::Err(e)=>e,Result::Ok(_)=>10}
+}
+fn early(t:Result<own Ticket,i32>)->i32{
+ let outer:own Ticket=ticket(4);
+ match t{Result::Ok(x)=>{return x.id;},Result::Err(e)=>e}
+}
+fn main()->i32{
+ if inspect(Option::Some(ticket(1)))!=1||order!=1{return 1;}
+ if inspect(Option::None)!=0||order!=1{return 2;}
+ if ignored(Result::Ok(ticket(2)))!=10||order!=12{return 3;}
+ if ignored(Result::Err(0))!= -1||ignored(Result::Err(7))!=7||order!=12{return 4;}
+ if early(Result::Ok(ticket(3)))!=3||order!=1234{return 5;}
+ if early(Result::Err(99))!=99||order!=12344{return 6;}
+ puts("pattern-ownership=ok");return 0;
+}

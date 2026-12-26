@@ -1,0 +1,5 @@
+struct Ticket{id:i32}
+@drop fn release(t:own Ticket){}
+fn discard(t:own Ticket)->bool{false}
+fn f(t:own Ticket,n:bool)->i32{match n{true if discard(t)=>1,_=>t.id}}
+fn main(){}

@@ -669,7 +669,7 @@ impl<'a> Flow<'a> {
                     && Self::overlap(&loan.target.path, &address.place.path)
                     && (write || loan.mutable)
                 {
-                    return Err(self.error("non-overlapping function argument borrows", span));
+                    return Err(self.error("non-overlapping temporary borrows", span));
                 }
             }
         }
@@ -1690,21 +1690,65 @@ impl<'a> Flow<'a> {
                 }
             }
             Expr::Match { expr, arms, .. } => {
-                let Some(scrutinee) = self.condition(expr, live)? else {
+                // The scrutinee and each guard may themselves contain blocks.
+                // Keep outer loans used by later arms live through those blocks,
+                // even when the current pattern shadows their source names.
+                let mut last_use = HashMap::new();
+                let mut last_binding = None;
+                for (index, arm) in arms.iter().enumerate() {
+                    let mut used = HashSet::new();
+                    if arm_names(arm, &mut used) { last_binding = Some(index); }
+                    for name in used {
+                        if self.binding(&name).is_some() { last_use.insert(name, index); }
+                    }
+                }
+                let mut needed = live.clone();
+                needed.extend(last_use.keys().cloned());
+                let Some(scrutinee) = self.condition(expr, &needed)? else {
                     return Ok(None);
                 };
-                let before = self.state.clone();
+                let mut unmatched = self.state.clone();
                 let mut states = vec![];
                 let mut result: Option<Value> = None;
-                for arm in arms {
-                    self.state = before.clone();
+                for (index, arm) in arms.iter().enumerate() {
+                    self.state = unmatched.clone();
+                    if arm.guard.is_some() {
+                        needed.retain(|name| live.contains(name) || last_use.get(name).is_some_and(|i| *i > index));
+                        self.protected_live.push(needed.iter().filter_map(|n| self.binding(n)).collect());
+                    }
                     self.scopes.push(HashMap::new());
                     self.bind_pattern(&arm.pattern, &scrutinee)?;
                     if let Some(guard) = &arm.guard {
-                        if self.condition(guard, live)?.is_none() {
+                        let mut guard_live = needed.clone();
+                        expression_names(&arm.body, &mut guard_live);
+                        let temporaries = self.temporary_loans.len();
+                        if last_binding.is_some_and(|last| last > index) {
+                            // A failed guard may expose the same temporary to
+                            // another arm. A direct binding already holds the
+                            // loan and permits accesses through that binding.
+                            if let Pattern::Binding { name, .. } = &arm.pattern {
+                                guard_live.insert(name.name.clone());
+                            } else {
+                                self.hold_temporary(&scrutinee, expr.span())?;
+                            }
+                        }
+                        let evaluated = self.condition(guard, &guard_live)?;
+                        self.temporary_loans.truncate(temporaries);
+                        self.protected_live.pop();
+                        if evaluated.is_none() {
                             self.end_scope();
                             continue;
                         }
+                        // On a structural mismatch the guard did not run. On
+                        // a false guard its moves and writes remain in effect,
+                        // but this arm's pattern bindings have gone out of scope.
+                        let mut failed = self.state.clone();
+                        for id in self.scopes.last().unwrap().values() { failed.slots.remove(id); }
+                        unmatched = if enums::irrefutable(&arm.pattern) {
+                            failed
+                        } else {
+                            Self::merge(&[unmatched, failed])
+                        };
                     }
                     if let Some(value) = self.expr(&arm.body, consume, live)? {
                         self.consume_owned_value(&value);
@@ -1940,6 +1984,16 @@ impl<'a> Flow<'a> {
             Pattern::Binding { name, mutable, .. } => {
                 let id = self.declare(name, value.ty.clone(), Some(value.clone()));
                 self.bindings[id].mutable = *mutable;
+            }
+            Pattern::Tuple { elements, .. } => {
+                if let ResolvedType::Tuple(types) = &value.ty {
+                    for (index, (pattern, ty)) in elements.iter().zip(types).enumerate() {
+                        let field = self.project_value(
+                            value, &[Projection::Index(Some(index as i64))], ty.clone(),
+                        );
+                        self.bind_pattern(pattern, &field)?;
+                    }
+                }
             }
             Pattern::Variant {
                 variant, fields, ..
@@ -2344,6 +2398,16 @@ fn pattern_names(pattern: &Pattern, names: &mut HashSet<String>) {
         _ => {}
     }
 }
+fn arm_names(arm: &MatchArm, names: &mut HashSet<String>) -> bool {
+    let mut used = HashSet::new();
+    if let Some(guard) = &arm.guard { expression_names(guard, &mut used); }
+    expression_names(&arm.body, &mut used);
+    let mut bound = HashSet::new();
+    pattern_names(&arm.pattern, &mut bound);
+    used.retain(|name| !bound.contains(name));
+    names.extend(used);
+    !bound.is_empty()
+}
 fn expression_names(expression: &Expr, names: &mut HashSet<String>) {
     match expression {
         Expr::Ident(name) => {
@@ -2410,17 +2474,7 @@ fn expression_names(expression: &Expr, names: &mut HashSet<String>) {
         }
         Expr::Match { expr, arms, .. } => {
             expression_names(expr, names);
-            for arm in arms {
-                let mut used = HashSet::new();
-                if let Some(guard) = &arm.guard {
-                    expression_names(guard, &mut used);
-                }
-                expression_names(&arm.body, &mut used);
-                let mut bound = HashSet::new();
-                pattern_names(&arm.pattern, &mut bound);
-                used.retain(|name| !bound.contains(name));
-                names.extend(used);
-            }
+            for arm in arms { arm_names(arm, names); }
         }
         Expr::StructLit { fields, .. } => {
             for (_, expr) in fields {
