@@ -31,21 +31,23 @@ pub fn boot_tool_path(ctx:*BootContext,path:*u8)->*u8 {
  }
  return normalized;
 }
-// The host PE/Mach-O verifier is deliberately independent of the cross target.
-fn boot_cross_object(ctx:*BootContext,path:*u8)->bool {
+// One set of table bounds and ISA checks for clean builds and cached units.
+use native_image::{image_valid,IMAGE_MACH,IMAGE_COFF,IMAGE_ELF};
+fn boot_valid_image(ctx:*BootContext,path:*u8,object:bool)->bool {
+ let mut format:i32=IMAGE_ELF;
+ if ctx.target.machine==0 {
+  if platform_windows(){return platform_valid_windows(path,object);}
+  let host:*u8=boot_host_info(ctx);
+  if ctx.failed{return false;}
+  if strcmp(host,"Darwin")==0 {format=IMAGE_MACH;}
+  else if strcmp(host,"Linux")!=0{return false;}
+ }else if ctx.target.system==BT_WINDOWS_GNU {format=IMAGE_COFF;}
  let file:*void=fopen(path,"rb");if file==0 as *void{return false;}
- let mut h:[u8;64]=[0;64];
- let count:u64=fread(&mut h[0] as *u8 as *void,1,64,file);
+ let mut h:[u8;64]=[0;64];let data:*u8=&mut h[0] as *u8;
+ let ok:bool=fread(data as *void,1,64,file)==64 && fseek(file,0,2)==0;
+ let length:i64=if ok{ftell(file)}else{-1};
  let status:i32=fclose(file);
- if count!=64 || status!=0{return false;}
- if ctx.target.system==BT_WINDOWS_GNU {
-  // AMD64 COFF relocatable with sections, no optional PE header or image flags.
-  return h[0]==100 && h[1]==134 && (h[2]!=0 || h[3]!=0) &&
-         h[16]==0 && h[17]==0 && (h[18]&2)==0 && (h[19]&32)==0;
- }
- return h[0]==127 && h[1]==69 && h[2]==76 && h[3]==70
-  && h[4]==2 && h[5]==1 && h[6]==1 && h[16]==1 && h[17]==0
-  && h[18]==ctx.target.machine && h[19]==0 && h[20]==1 && h[52]==64 && h[53]==0;
+ return status==0 && length>=64 && image_valid(data,length as u64,format,ctx.code_machine,object);
 }
 // Avoid recording the temporary translation unit's random directory as the
 // compilation unit. The #line paths of the actual source modules stay intact.
@@ -103,7 +105,7 @@ pub fn boot_native_publish(ctx:*BootContext,options:*BootCommand,source:*u8,stag
  args[n]="-o";n=n+1;args[n]=boot_tool_path(ctx,stage);n=n+1;args[n]=0 as *u8;
  let mut ok:bool=!ctx.failed && platform_run_tool(args);
  if ok{
-  if ctx.target.machine!=0{ok=boot_cross_object(ctx,stage);}else{ok=platform_valid_image(stage,options.object);}
+  ok=boot_valid_image(ctx,stage,options.object);
   if !ok{boot_error(ctx,ctx.cursor,"host compiler produced an invalid native output");}
  }
  if ok && !options.object && access(stage,1)!=0 {ok=false;perror("aether-core: output is not executable");}

@@ -1,0 +1,43 @@
+// Structural checks before publishing a linker result or caching an object.
+// The caller supplies the first 64 bytes and the measured file length. The
+// linker/loader still owns relocations, segments and executable semantics.
+pub const IMAGE_ELF:i32=1;
+pub const IMAGE_MACH:i32=2;
+pub const IMAGE_COFF:i32=3;
+pub const IMAGE_AMD64:u8=62;
+pub const IMAGE_ARM64:u8=183;
+
+fn le16(b:*u8)->u64 { (b[0] as u64) | ((b[1] as u64)<<8) }
+fn le32(b:*u8)->u64 { le16(b) | (le16(b+2)<<16) }
+fn le64(b:*u8)->u64 { le32(b) | (le32(b+4)<<32) }
+
+fn table(size:u64,offset:u64,count:u64,entry:u64)->bool {
+    offset>=64 && offset<=size && count>0 && count<=(size-offset)/entry
+}
+
+pub fn image_valid(h:*u8,size:u64,format:i32,machine:u8,object:bool)->bool {
+    if h==0 as *u8 || size<64 || (machine!=IMAGE_AMD64 && machine!=IMAGE_ARM64){return false;}
+    if format==IMAGE_MACH {
+        let cpu:u64=if machine==IMAGE_ARM64 {16777228} else {16777223};
+        let kind:u64=if object {1} else {2};
+        if le32(h)!=4277009103 || le32(h+4)!=cpu || le32(h+12)!=kind{return false;}
+        let commands:u64=le32(h+16);let area:u64=le32(h+20);
+        return commands>0 && commands<=area/8 && area<=size-32 &&
+            le32(h+36)>=8 && le32(h+36)<=area;
+    }
+    if format==IMAGE_COFF {
+        let sections:u64=le16(h+2);
+        return object && machine==IMAGE_AMD64 && le16(h)==34404 && sections>0 &&
+            le16(h+16)==0 && (le16(h+18)&8194)==0 && sections<=(size-20)/40;
+    }
+    if format!=IMAGE_ELF || le32(h)!=1179403647 || h[4]!=2 || h[5]!=1 || h[6]!=1 ||
+       le16(h+18)!=(machine as u64) || le32(h+20)!=1 || le16(h+52)!=64{return false;}
+    let kind:u64=le16(h+16);
+    if object {
+        // A zero e_shnum on extended-numbering objects stores the actual
+        // count in section zero. Require that section to be present.
+        let count:u64=le16(h+60);
+        return kind==1 && le16(h+58)==64 && table(size,le64(h+40),if count==0{1}else{count},64);
+    }
+    return (kind==2 || kind==3) && le16(h+54)==56 && table(size,le64(h+32),le16(h+56),56);
+}

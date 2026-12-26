@@ -15,6 +15,8 @@ a=p.parse_args();repo=Path(__file__).resolve().parent.parent;base=a.work_dir.res
 work=Path(tempfile.mkdtemp(prefix='run-',dir=base));(base/'latest.json').write_text(json.dumps({'run_dir':str(work),'results':str(work/'results.json')},indent=2))
 snapshot=work/'source'
 if a.seed:shutil.copytree(a.core_source or repo/'src_aether/core',snapshot)
+if a.seed and not (snapshot/'native_image.aeth').exists():
+ shutil.copyfile(repo/'stdlib/native_image.aeth', snapshot/'native_image.aeth')
 compiler_input=(a.seed or a.compiler).resolve()
 (work/'compiler.json').write_text(json.dumps({'mode':'seed' if a.seed else 'compiler','path':str(compiler_input),'sha256':hashlib.sha256(compiler_input.read_bytes()).hexdigest(),'sanitized_compiler':str(a.sanitized_compiler.resolve()) if a.sanitized_compiler else None},indent=2))
 fixtures=work/'fixtures'

@@ -50,6 +50,29 @@ run('independent native object', [cc, '-c', foreign, '-o', obj])
 mapping = ['--module', 'package='+str(module)]
 
 
+def wrong_machine(data):
+    image=bytearray(data)
+    if image[:4]==b'\x7fELF':
+        assert image[18] in (62,183)
+        image[18]=62 if image[18]==183 else 183
+    else:
+        assert image[:4]==b'\xcf\xfa\xed\xfe' and image[4] in (7,12)
+        image[4]=12 if image[4]==7 else 7
+    return image
+
+# Simulate an accidentally configured cross tool. A successful exit and a
+# non-empty -o are insufficient both for -c and for final publication.
+other=case/'wrong tool'
+other.write_text("""#!/bin/sh
+set -eu
+while [ "$1" != "-o" ]; do shift; done
+cp "$IMAGE" "$2"
+chmod +x "$2"
+""")
+other.chmod(0o755)
+fixture=case/'mistargeted output'
+
+
 def repeat_link(backend, strip):
     """The private stage path must never be part of the final image identity."""
     name = 'program'
@@ -105,6 +128,15 @@ for backend in ('llvm', 'c'):
     run(backend+'/empty object rejected', [compiler, '--emit-obj','--backend',backend,*mapping,
         '-o',product,'--',src.name],1,env={**env,'CC':str(shutil.which('true'))})
     assert product.read_bytes()==saved
+    for disposition, output, original, flags in [
+            ("object",product,saved,["--emit-obj"]), ("program",executable,old,["build"])]:
+        for reason,bad in [("wrong CPU",wrong_machine(original)),("truncated tables",original[:64])]:
+            fixture.write_bytes(bad)
+            process=run(f"{backend}/{disposition} {reason}", [compiler,*flags,*mapping,
+                "--backend",backend,"-o",output,"--",src.name],1,
+                env={**env,"CC":str(other),"IMAGE":str(fixture)})
+            assert 'invalid native output' in process.stderr
+            assert output.read_bytes()==original and not list(case.glob("*.tmp.*"))
     # Never open the generated unit at the requested output path.
     for name in ('unit.c', '_unit.ll'):
         run(backend+'/source basename collision', [compiler, 'build', *mapping, '--backend', backend,
@@ -127,7 +159,7 @@ wait_obj = case/'wait.o'
 generation = case/'interrupted-driver'
 run('compile interrupted wait implementation',[cc,'-c',wait_source,'-o',wait_obj])
 run('link interrupted compiler generation',[compiler,'build',root/'src_aether/core/main.aeth',
-    '--backend','llvm','--link-object',wait_obj,'-o',generation])
+    '--sysroot',root,'--backend','llvm','--link-object',wait_obj,'-o',generation])
 simple = case/'wait-main.aeth'
 simple.write_text('fn main()->i32{return 23;}')
 wait_result = case/'wait-result'

@@ -156,6 +156,21 @@ fn main()->i32{
     reject("unsupported-dry-run",tool,contains=b"code generation options")
     wrapper('if [ "$1" = "-O0" ] && [ "$3" = "-x" ];then printf "successful but invalid fake object data" > "$8";exit 0;fi')
     reject("garbage-object",tool)
+    # Wrong-target objects must be rejected before they can replace a slot.
+    # Linking would reject them too, which would hide an already damaged cache.
+    keep={file:checksum(file) for file in cache.glob("u*.o")}
+    bad=d/"wrong.o"
+    wrapper('if [ "$1" = "-O0" ] && [ "$3" = "-x" ];then cp "$BAD" "$8";exit 0;fi')
+    image=bytearray((project/"foreign.o").read_bytes())
+    if image[:4]==b"\x7fELF":
+        image[18]=183 if image[18]==62 else 62
+    else:
+        assert image[:4]==b"\xcf\xfa\xed\xfe"
+        image[4]=7 if image[4]==12 else 12
+    for name,payload in (("wrong-isa",image),("short-object", (project/"foreign.o").read_bytes()[:64])):
+        bad.write_bytes(payload)
+        reject(name,{**tool,"BAD":str(bad)})
+        assert keep=={file:checksum(file) for file in cache.glob("u*.o")},name
     wrapper('if [ "$1" = "-O0" ] && [ "$3" != "-x" ];then for x;do last="$x";done; printf "bad link\\n" > "$last"; chmod +x "$last";exit 0;fi')
     reject("garbage-link",tool)
     reject("seed-does-not-emit-units",{"AETHC":"/usr/bin/true"})

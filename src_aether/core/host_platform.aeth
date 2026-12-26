@@ -43,23 +43,6 @@ pub fn platform_run_tool(args:**u8)->bool {
  if waited<0 {perror("aether-core: waitpid");return false;}
  return waited==child && status==0;
 }
-pub fn platform_valid_image(path:*u8,object:bool)->bool {
- let file:*void=fopen(path,"rb");
- if file==0 as *void {return false;}
- let mut header:[u8;20]=[0;20];
- let data:*u8=&mut header[0] as *u8;
- let read:u64=fread(data as *void,1,20,file);
- let closed:i32=fclose(file);
- if read!=20 || closed!=0 {return false;}
- if header[0]==127 && header[1]==69 && header[2]==76 && header[3]==70 {
-  if header[4]!=2 || header[5]!=1 || header[6]!=1 || header[17]!=0 {return false;}
-  if object {return header[16]==1;}
-  return header[16]==2 || header[16]==3;
- }
- if header[0]!=207 || header[1]!=250 || header[2]!=237 || header[3]!=254 {return false;}
- if header[13]!=0 || header[14]!=0 || header[15]!=0 {return false;}
- if object {return header[12]==1;}
- return header[12]==2;
-}
+pub fn platform_valid_windows(path:*u8,object:bool)->bool {return false;}
 
 pub fn platform_errno()->i32{return __errno_get();}

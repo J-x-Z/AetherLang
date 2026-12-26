@@ -22,7 +22,13 @@ python3 tests/bootstrap_core.py --compiler /path/to/aethc --work-dir /external/w
 ```
 
 Use `--backend c` for a C-only seed. The runner copies the Core source files
-verbatim into its work directory and builds stage1 from the real entry
+and `stdlib/native_image.aeth` verbatim into its work directory. A manual build
+from the checkout uses `--sysroot /path/to/AetherLang` to resolve the latter.
+It is the same small format, CPU and table-size checker used by the JXZ
+incremental publisher. It catches mistargeted or truncated tool output before
+replacement. The loader remains responsible for executable semantics.
+
+The runner builds stage1 from the real entry
 `src_aether/core/main.aeth`. Each Aether compiler then finds, opens, lexes and
 parses its own module graph to generate stages2, 3 and 4. No source concatenation,
 Python import expansion, or generated front-end shim is involved. Clang compiles

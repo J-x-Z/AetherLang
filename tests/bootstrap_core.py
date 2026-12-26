@@ -89,6 +89,7 @@ def run(name, command, expected=0, timeout=120, **options):
 
 
 paths = sorted((root / 'src_aether' / 'core').glob('*.aeth'))
+paths.append(root/'stdlib/native_image.aeth')
 source_tree = work / 'core-source'
 source_tree.mkdir(exist_ok=True)
 # File copies only: the compiler itself finds, reads and resolves every import.

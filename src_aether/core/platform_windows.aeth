@@ -14,7 +14,7 @@ pub fn platform_absolute(path:*u8)->*u8{return win_absolute(path);}
 pub fn platform_run_tool(args:**u8)->bool{
  let ok:bool=win_run_tool(args);if !ok{let message:*u8="aether-core: host compiler could not start, wait, or complete successfully\n";write(2,message,(strlen(message) as u64));}return ok;
 }
-pub fn platform_valid_image(path:*u8,object:bool)->bool{return win_valid_image(path,object);}
+pub fn platform_valid_windows(path:*u8,object:bool)->bool{return win_valid_image(path,object);}
 extern "C"{fn perror(text:*u8);}
 
 pub fn platform_errno()->i32{return *_errno();}

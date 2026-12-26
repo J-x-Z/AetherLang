@@ -149,19 +149,24 @@ pub fn host_compile_finish(handle:*void)->bool {
 }
 
 extern "C" {fn fclose(f:*void)->i32;}
-// Do not cache an empty/truncated compiler output or publish text left by a
-// successful wrapper. The host linker remains responsible for object semantics.
+use native_image::{image_valid,IMAGE_MACH,IMAGE_ELF,IMAGE_AMD64,IMAGE_ARM64};
+// Validate the same format, ISA and table extents as the full native driver.
 pub fn host_build_image(path:*u8,object:bool)->bool {
     if host_symbolic(path){return false;}
+    let mut id:[u8;2048]=[0;2048];let info:*u8=&mut id[0] as *u8;
+    if uname(info as *void)!=0{return false;}
+    let darwin:bool=strcmp(info,"Darwin")==0;
+    if !darwin && strcmp(info,"Linux")!=0{return false;}
+    let name:*u8=if darwin{info+1024}else{info+260};
+    let mut machine:u8=IMAGE_AMD64;
+    if strcmp(name,"arm64")==0 || strcmp(name,"aarch64")==0{machine=IMAGE_ARM64;}
+    else if strcmp(name,"x86_64")!=0{return false;}
     let file:*void=fopen(path,"rb");if file==0 as *void{return false;}
-    let mut head:[u8;32]=[0;32];let b:*u8=&mut head[0] as *u8;
-    let n:u64=fread(b as *void,1,32,file);
-    if fclose(file)!=0 || n!=32{return false;}
-    if b[0]==127 && b[1]==69 && b[2]==76 && b[3]==70 && b[4]==2 && b[5]==1 && b[6]==1 && b[17]==0 {
-        return if object {b[16]==1} else {b[16]==2 || b[16]==3};
-    }
-    b[0]==207 && b[1]==250 && b[2]==237 && b[3]==254 && b[12]==(if object {1 as u8} else {2 as u8}) &&
-        b[13]==0 && b[14]==0 && b[15]==0
+    let mut head:[u8;64]=[0;64];let b:*u8=&mut head[0] as *u8;
+    let ok:bool=fread(b as *void,1,64,file)==64 && fseek(file,0,2)==0;
+    let length:i64=if ok{ftell(file)}else{-1};
+    return fclose(file)==0 && length>=64 &&
+        image_valid(b,length as u64,if darwin{IMAGE_MACH}else{IMAGE_ELF},machine,object);
 }
 
 pub fn host_verify(argc:i32,argv:**u8)->i32 {

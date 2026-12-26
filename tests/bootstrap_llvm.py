@@ -27,6 +27,7 @@ records = []
 source = w / 'core-source'
 source.mkdir(exist_ok=True)
 files = sorted((root / 'src_aether/core').glob('*.aeth'))
+files.append(root/'stdlib/native_image.aeth')
 for file in files:
     shutil.copyfile(file, source / file.name)
 entry = source / 'main.aeth'
