@@ -28,7 +28,6 @@ pub enum TokenKind {
     And, Or, Not, True, False,
     
     // Metaprogramming
-    Comptime, // @comptime
 
     // Literals
     Identifier(String),

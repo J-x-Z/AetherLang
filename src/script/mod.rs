@@ -3,5 +3,5 @@ pub mod token;
 pub mod ast;
 pub mod parser;
 pub mod transpiler;
-pub mod engine;
-pub mod ffi;
+#[cfg(test)]
+mod ffi;

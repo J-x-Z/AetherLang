@@ -7,6 +7,7 @@ pub struct Lexer {
     line: usize,
     col: usize,
     indent_stack: Vec<usize>,
+    grouping: Vec<(char, Span)>,
     pending_dedents: usize, // Number of DEDENT tokens waiting to be emitted
     at_line_start: bool,    // True if we are at the start of a line (before any non-whitespace)
 }
@@ -18,18 +19,15 @@ impl Lexer {
             pos: 0,
             line: 1,
             col: 1,
-            indent_stack: vec![0], // Initial indentation level is 0
+            indent_stack: vec![0],
+            grouping: Vec::new(),
             pending_dedents: 0,
             at_line_start: true,
         }
     }
 
-    fn current_char(&self) -> Option<char> {
-        if self.pos < self.input.len() {
-            Some(self.input[self.pos])
-        } else {
-            None
-        }
+    fn peek(&self) -> Option<char> {
+        self.input.get(self.pos).copied()
     }
 
     fn advance(&mut self) -> Option<char> {
@@ -49,35 +47,6 @@ impl Lexer {
         }
     }
 
-    fn peek(&self) -> Option<char> {
-        self.current_char()
-    }
-    
-    fn peek_next(&self) -> Option<char> {
-        if self.pos + 1 < self.input.len() {
-            Some(self.input[self.pos + 1])
-        } else {
-            None
-        }
-    }
-
-    /// Calculate indentation level of the current line.
-    /// Returns indentation width (spaces). Assumes spaces for now. Todo: Handle tabs.
-    fn calculate_indentation(&mut self) -> usize {
-        let mut indent = 0;
-        let mut p = self.pos;
-        
-        while p < self.input.len() {
-            match self.input[p] {
-                ' ' => indent += 1,
-                '\t' => indent += 4, // Assume 4 spaces for tab
-                _ => break,
-            }
-            p += 1;
-        }
-        indent
-    }
-    
     fn skip_whitespace_and_comments(&mut self) {
         while let Some(c) = self.peek() {
             match c {
@@ -107,91 +76,87 @@ impl Lexer {
         }
     }
 
-    pub fn next_token(&mut self) -> Token {
-        // Debug
-        // println!("next_token: start={:?}, pending={}, stack={:?}", self.at_line_start, self.pending_dedents, self.indent_stack);
+    fn delimiter(&mut self, ch: char) -> Token {
+        let span = Span::new(self.pos, self.pos + 1, self.line, self.col);
+        self.advance();
+        let kind = match ch {
+            '(' | '[' if self.grouping.len() >= 256 =>
+                TokenKind::Invalid("Script grouping depth exceeds 256 levels".into()),
+            '(' | '[' => {
+                self.grouping.push((ch, span));
+                if ch == '(' { TokenKind::LParen } else { TokenKind::LBracket }
+            }
+            _ => match (self.grouping.pop(), ch) {
+                (Some(('(', _)), ')') => TokenKind::RParen,
+                (Some(('[', _)), ']') => TokenKind::RBracket,
+                _ => TokenKind::Invalid("unmatched Script closing delimiter".into()),
+            }
+        };
+        Token { kind, span }
+    }
 
-        // 1. Handle pending DEDENTS
+    pub fn next_token(&mut self) -> Token {
         if self.pending_dedents > 0 {
             self.pending_dedents -= 1;
             return self.make_token(TokenKind::Dedent);
         }
-
-        // 2. Handle Indentation at line start
-        // 2. Handle Indentation at line start
-        if self.at_line_start {
-            loop {
-                let _start_indent_pos = self.pos;
-                let mut current_indent = 0;
-                while let Some(c) = self.peek() {
-                    match c {
-                        ' ' => { current_indent += 1; self.advance(); }
-                        '\t' => { current_indent += 4; self.advance(); }
-                        _ => break,
-                    }
+        // Indentation belongs to the first non-comment token of a logical
+        // line. Blank lines (including CRLF) and continuations have no level.
+        loop {
+            let start = self.pos;
+            let indent = self.at_line_start && self.grouping.is_empty();
+            self.skip_whitespace_and_comments();
+            if self.peek().is_none() {
+                if let Some((_, span)) = self.grouping.first().copied() {
+                    self.grouping.clear();
+                    return Token { kind: TokenKind::Invalid("unclosed Script grouping".into()), span };
                 }
-                
-                match self.peek() {
-                    Some('\n') => {
-                        self.advance();
-                        self.at_line_start = true;
-                        continue; // Empty line, retry next line
-                    }
-                    Some('#') => {
-                         while let Some(c) = self.peek() {
-                            if c == '\n' { break; }
-                            self.advance();
-                         }
-                         if let Some('\n') = self.peek() {
-                             self.advance();
-                             self.at_line_start = true;
-                             continue;
-                         }
-                         // EOF after comment
-                    }
-                    None => break, // EOF, let the main logic handle dedents
-                    Some(_) => {
-                        // Found code! current_indent is valid.
-                        self.at_line_start = false; // We have processed indentation for this line
-                        
-                        let last_indent = *self.indent_stack.last().unwrap();
-                        
-                        if current_indent > last_indent {
-                            self.indent_stack.push(current_indent);
-                            return self.make_token(TokenKind::Indent);
-                        } else if current_indent < last_indent {
-                            while self.indent_stack.len() > 1 && current_indent < *self.indent_stack.last().unwrap() {
-                                self.indent_stack.pop();
-                                self.pending_dedents += 1;
-                            }
-                            
-                            if current_indent != *self.indent_stack.last().unwrap() {
-                                return self.make_token(TokenKind::Invalid("indentation does not match an enclosing block".into()));
-                            }
-                            
-                            if self.pending_dedents > 0 {
-                                self.pending_dedents -= 1;
-                                return self.make_token(TokenKind::Dedent);
-                            }
-                        }
-                        // If equal, just proceed to tokenize the code
-                        break;
-                    }
+                if self.indent_stack.len() > 1 {
+                    self.indent_stack.pop();
+                    return self.make_token(TokenKind::Dedent);
                 }
+                return self.make_token(TokenKind::Eof);
             }
-        }
-        
-        self.skip_whitespace_and_comments();
-
-        match self.peek() {
-            Some('\n') => {
+            if self.peek() == Some('\n') {
+                let span = Span::new(self.pos, self.pos + 1, self.line, self.col);
                 self.advance();
-                self.at_line_start = true;
-                self.make_token(TokenKind::Newline)
+                if indent || !self.grouping.is_empty() { continue; }
+                return Token { kind: TokenKind::Newline, span };
             }
+            self.at_line_start = false;
+            if indent {
+                let prefix = &self.input[start..self.pos];
+                if let Some(offset) = prefix.iter().position(|&c| c == '\t') {
+                    let span = Span::new(start + offset, start + offset + 1, self.line, offset + 1);
+                    return Token { span, kind: TokenKind::Invalid("Script indentation must use spaces, not tabs".into()) };
+                }
+                let width = prefix.iter().take_while(|&&c| c == ' ').count();
+                let level = *self.indent_stack.last().unwrap();
+                if width > level {
+                    if self.indent_stack.len() > 256 {
+                        return self.make_token(TokenKind::Invalid("Script indentation depth exceeds 256 levels".into()));
+                    }
+                    self.indent_stack.push(width);
+                    return self.make_token(TokenKind::Indent);
+                }
+                if width < level {
+                    while width < *self.indent_stack.last().unwrap() {
+                        self.indent_stack.pop();
+                        self.pending_dedents += 1;
+                    }
+                    if width != *self.indent_stack.last().unwrap() {
+                        return self.make_token(TokenKind::Invalid("indentation does not match an enclosing block".into()));
+                    }
+                    self.pending_dedents -= 1;
+                    return self.make_token(TokenKind::Dedent);
+                }
+            }
+            break;
+        }
+        match self.peek() {
             Some(c) if c.is_alphabetic() || c == '_' || c == '@' => self.identifier_or_keyword(),
             Some(c) if c.is_ascii_digit() => self.number(),
-            Some('"') => self.string(),
+            Some(quote @ ('"' | '\'')) => self.string(quote),
             Some('+') => { self.advance(); self.update_or_operator(CompoundOp::Add, TokenKind::Plus) }
             Some('-') => {
                 self.advance();
@@ -228,10 +193,7 @@ impl Lexer {
             Some(':') => { self.advance(); self.make_token(TokenKind::Colon) }
             Some(',') => { self.advance(); self.make_token(TokenKind::Comma) }
             Some('.') => { self.advance(); self.make_token(TokenKind::Dot) }
-            Some('(') => { self.advance(); self.make_token(TokenKind::LParen) }
-            Some(')') => { self.advance(); self.make_token(TokenKind::RParen) }
-            Some('[') => { self.advance(); self.make_token(TokenKind::LBracket) }
-            Some(']') => { self.advance(); self.make_token(TokenKind::RBracket) }
+            Some(c @ ('(' | ')' | '[' | ']')) => self.delimiter(c),
             Some('{') => { self.advance(); self.make_token(TokenKind::LBrace) }
             Some('}') => { self.advance(); self.make_token(TokenKind::RBrace) }
             Some('=') => {
@@ -243,16 +205,7 @@ impl Lexer {
                     self.make_token(TokenKind::Eq)
                 }
             }
-                    None => {
-                        // println!("EOF hit. Stack: {:?}", self.indent_stack);
-                         // EOF. Must emit residual DEDENTs if stack > 0 (actually > 1, 0 is base)
-                         if self.indent_stack.len() > 1 {
-                             self.indent_stack.pop();
-                             self.make_token(TokenKind::Dedent)
-                         } else {
-                             self.make_token(TokenKind::Eof)
-                         }
-                    }
+            None => unreachable!("end of input checked before token dispatch"),
             Some(c) => {
                 self.advance();
                 self.make_token(TokenKind::Unknown(c))
@@ -294,7 +247,7 @@ impl Lexer {
             "continue" => TokenKind::Continue,
             "and" => TokenKind::And, "or" => TokenKind::Or, "not" => TokenKind::Not,
             "True" | "true" => TokenKind::True, "False" | "false" => TokenKind::False,
-            "@comptime" => TokenKind::Comptime,
+            "@comptime" => TokenKind::Invalid("Script @comptime execution is not supported".into()),
             _ => TokenKind::Identifier(text),
         };
 
@@ -317,7 +270,7 @@ impl Lexer {
         let span = Span::new(start, self.pos, self.line, col);
         Token { kind, span }
     }
-    fn string(&mut self) -> Token {
+    fn string(&mut self, quote: char) -> Token {
         let start = self.pos;
         let line = self.line;
         let column = self.col;
@@ -325,7 +278,7 @@ impl Lexer {
         let mut text = String::new();
         let mut terminated = false;
         while let Some(c) = self.peek() {
-            if c == '"' { self.advance(); terminated = true; break; }
+            if c == quote { self.advance(); terminated = true; break; }
             if matches!(c, '\n' | '\r') { break; }
             let escape_start = self.pos;
             let escape_column = self.col;
@@ -341,7 +294,7 @@ impl Lexer {
                         while let Some(c) = self.peek() {
                             if matches!(c, '\n' | '\r') { break; }
                             self.advance();
-                            if c == '"' { break; }
+                            if c == quote { break; }
                             if c == '\\' && !matches!(self.peek(), None | Some('\n' | '\r')) { self.advance(); }
                         }
                         return Token { kind: TokenKind::Invalid(message.into()), span };
@@ -355,9 +308,6 @@ impl Lexer {
     }
 
     fn make_token(&self, kind: TokenKind) -> Token {
-        // Simplified span for single-char or zero-width tokens for now
-        // Real logic should track start position more carefully
-        Span::new(self.pos, self.pos, self.line, self.col);
         Token { kind, span: Span::new(self.pos, self.pos, self.line, self.col) } 
     }
 }

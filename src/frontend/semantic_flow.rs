@@ -2623,7 +2623,6 @@ fn expression_names(expression: &Expr, names: &mut HashSet<String>) {
 mod tests {
     use super::*;
     use crate::frontend::{lexer::Lexer, parser::Parser};
-    use std::hash::{Hash, Hasher};
     fn check(source: &str) -> Result<()> {
         let program = Parser::new(Lexer::new(source, 0)).parse_program()?;
         SemanticAnalyzer::new().analyze(&program)

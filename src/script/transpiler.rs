@@ -157,7 +157,6 @@ impl Transpiler {
     }
 
     fn function(&mut self, function: &FunctionDef) -> Result<()> {
-        if function.is_comptime { return Err("Script @comptime execution is not implemented".into()); }
         self.source_line = function.span.line;
         self.current_async=function.is_async;
         self.async_declarations.clear();
@@ -170,7 +169,7 @@ impl Transpiler {
             if !matches!(ty.as_str(),"i8"|"u8"|"i16"|"u16"|"i32"|"u32"|"i64"|"u64"|"isize"|"usize"|"bool") {
                 return Err("const parameters require integer or bool types".into());
             }
-            if self.const_parameters.insert(parameter.name.clone(),ty.clone()).is_some() {return Err(format!("duplicate const parameter '{}'",parameter.name));}
+            if self.const_parameters.insert(parameter.name.clone(),ty.clone()).is_some() {return Err(format!("line {}:{}: duplicate const parameter '{}'",parameter.span.line,parameter.span.column,parameter.name));}
             self.assigned.insert(parameter.name.clone());
             generic_parameters.push(format!("const {}: {}",parameter.name,ty));
         }
@@ -181,14 +180,14 @@ impl Transpiler {
         let mut parameters = Vec::new();
         let mut copies = Vec::new();
         for param in &function.params {
-            let hint = param.type_hint.as_ref().ok_or_else(|| format!("Script parameter '{}' needs a type annotation", param.name))?;
+            let hint = param.type_hint.as_ref().ok_or_else(|| format!("line {}:{}: Script parameter '{}' needs a type annotation", param.span.line, param.span.column, param.name))?;
             let mut ty = Self::map_type(hint)?;
             if let ScriptType::Callable {core,..} = &mut ty {
                 let name=self.fresh_name("callback_type");
                 *core=Some(name.clone());generic_parameters.push(name);
             }
             if self.const_parameters.contains_key(&param.name) || self.locals.insert(param.name.clone(), ty.clone()).is_some() {
-                return Err(format!("duplicate parameter '{}'", param.name));
+                return Err(format!("line {}:{}: duplicate parameter '{}'", param.span.line, param.span.column, param.name));
             }
             self.assigned.insert(param.name.clone());
             let internal = self.fresh_name("arg");

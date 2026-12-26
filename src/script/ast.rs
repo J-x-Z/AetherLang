@@ -35,7 +35,6 @@ pub struct FunctionDef {
     pub const_params: Vec<Param>,
     pub return_type: Option<TypeHint>,
     pub body: Vec<Stmt>,
-    pub is_comptime: bool,
     pub is_async: bool,
     pub span: Span,
 }

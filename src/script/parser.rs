@@ -112,7 +112,7 @@ impl Parser {
     fn parse_stmt_inner(&mut self) -> Result<Stmt, String> {
         match self.peek().kind {
             TokenKind::From => self.parse_core_import(),
-            TokenKind::Def | TokenKind::Comptime | TokenKind::Async => self.parse_function_def(),
+            TokenKind::Def | TokenKind::Async => self.parse_function_def(),
             TokenKind::If => self.parse_if(),
             TokenKind::While => self.parse_while(),
             TokenKind::For => self.parse_for(),
@@ -157,12 +157,6 @@ impl Parser {
 
     fn parse_function_def(&mut self) -> Result<Stmt, String> {
         let is_async=self.match_kind(TokenKind::Async);
-        let is_comptime = if self.peek().kind == TokenKind::Comptime {
-            self.advance();
-            true
-        } else {
-            false
-        };
         
         let start_span = self.peek().span;
         self.consume(TokenKind::Def, "Expected 'def'")?;
@@ -212,7 +206,6 @@ impl Parser {
             const_params,
             return_type,
             body,
-            is_comptime,
             is_async,
             span: start_span,
         }))
@@ -616,6 +609,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reject_comptime_instead_of_emitting_an_empty_program() {
+        for sep in [" ", "\n"] {
+            let src = format!("@comptime{sep}def gen():\n    pass\n");
+            let error = Parser::new(&src).parse().unwrap_err();
+            assert!(error.contains("line 1:1") && error.contains("@comptime"), "{error}");
+        }
+    }
+
+    #[test]
     fn test_parse_simple_func() {
         let input = "
 def main(args: List[String]) -> int:
@@ -637,8 +639,8 @@ def main(args: List[String]) -> int:
                 assert_eq!(f.body.len(), 2);
                 match &f.body[0] {
                     Stmt::Expr(Expr::Call { func, args, .. }) => {
-                        // Check func name 'print'
-                        // Check args "Hello"
+                        assert!(matches!(&**func, Expr::Identifier { name, .. } if name == "print"));
+                        assert!(matches!(&args[..], [Expr::String { value, .. }] if value == "Hello"));
                     }
                     _ => panic!("Expected Expr Stmt"),
                 }

@@ -51,6 +51,7 @@ pub struct Session {
 }
 
 impl Session {
+    #[cfg(test)]
     pub fn parse(path: &Path, source: String, search: ModuleSearch, overlays: HashMap<PathBuf, String>) -> Result<Self, Diagnostic> {
         Self::parse_for_target(path, source, search, overlays, "native", true)
     }
@@ -95,7 +96,6 @@ impl Session {
         diagnostic.location = error.span().and_then(|span| location(resolver, map, span, None));
         diagnostic
     }
-    pub fn location(&self, span: Span) -> Option<Location> { location(&self.resolver, self.script_map.as_ref(), span, None) }
     pub(super) fn indexed_location(&self, span: Span, lines: &LineIndex) -> Option<Location> {
         location(&self.resolver, self.script_map.as_ref(), span, Some(lines))
     }

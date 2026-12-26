@@ -24,10 +24,12 @@ use dynamic::DynamicObject;
 use constants::*;
 use crate::types::PointerWidth;
 
+#[cfg(test)]
 pub fn specialize(program: Program) -> Result<Program> {
     specialize_for_width(program, PointerWidth::default())
 }
 
+#[cfg(test)]
 pub fn specialize_for_width(program: Program, width: PointerWidth) -> Result<Program> {
     specialize_with_templates(program, width, None)
 }
