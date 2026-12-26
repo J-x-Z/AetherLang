@@ -45,7 +45,7 @@ sh scripts/build_inference.sh --client "$OUT/query"
 
 ## 库接口与并发约束
 
-[task_net](../stdlib/task_net.aeth) 的 `net_dial` 只连接到本机。对槽 0 等待可写后调用一次 `net_connected` 检查连接结果，所有路径都须 `net_close`。`net_poll` 的兴趣位 1、2 表示可读和可写，结果位 4 表示出错或挂断。`net_recv` 和 `net_send` 返回 -2 时等待下一轮。只需网络与时钟时使用 `-DAETHER_TASK_NET_ONLY` 编译宿主文件。POSIX 走 poll 和非阻塞管道通知。Windows 使用 WinSock、WSAPoll 和有界超时回退，链接 `ws2_32`。这轮实际运行了 macOS。Linux 两种架构与 Windows x64 均验证生成和链接。
+[task_net](../stdlib/task_net.aeth) 的 `net_dial` 只连接到本机。对槽 0 等待可写后调用一次 `net_connected` 检查连接结果，所有路径都须 `net_close`。`net_poll` 的兴趣位 1、2 表示可读和可写，结果位 4 表示出错或挂断。`net_recv` 和 `net_send` 返回 -2 时等待下一轮。只需网络与时钟时使用 `-DAETHER_TASK_NET_ONLY` 编译宿主文件。POSIX 走 poll 和非阻塞管道通知。Windows 使用 WinSock、WSAPoll 和有界超时回退，链接 `ws2_32`。这轮在 macOS 实机和 Linux 两种架构的 QEMU 客户机中实跑。Windows x64 验证到生成和链接。
 
 [task_host](../stdlib/task_host.aeth) 继续导出网络接口，并提供线程组、互斥锁和条件变量。程序定义 `#[no_mangle] fn aether_task_worker(ctx:*void,id:u32)`。必须在同一锁下检查谓词并循环等待，启动部分失败也必须通知和汇合已启动线程。任务队列与[有界 FIFO](../stdlib/bounded_channel.aeth)由一个线程独占，或由调用者使用同一把锁串行化。通道只传递可复制的值，满和空均返回显式错误，关闭后可读完余项。
 
@@ -60,3 +60,33 @@ python3 -B scripts/engineering04.py long --compiler "$AETHC" --out "$OUT/long"
 ```
 
 短测有确定性队列、满载、慢连接、错误输入、切换、控制信号、重启及 31 项 macOS 客户端检查。长测额外需要 psutil，记录服务 RSS、打开的描述符、各状态计数和逐次延迟。首轮 3600.016 秒驻留在 M4 上提交 63,445 项，全部到达终态并释放。62,401 次普通推理及模拟的回环延迟 p50/p95/p99 为 655/1375/1493 微秒，采样 RSS 峰值 2,293,760 字节，描述符 6 个。该轮为双工作线程 CPU FP64 服务，使用独立 Python 驱动发请求，无 GPU 分配。新客户端另做短测。
+
+第二轮在 M4 上连续运行 3,600.003 秒，接收、结束、回收均为 62,153。61,131 条普通请求的 p50/p95/p99 为 1,007/1,228/1,337 微秒，RSS 峰值 2,342,912 字节，描述符 6 个。独立的[受保护服务驻留测试](PROTECTED_RELEASES.md#受保护的本机推理)使用另一进程。两个结果都包含客户端和本地调度开销，不能把差值归因于加密。
+
+## 离线 Linux 客户机
+
+`linux` 使用已安装的 QEMU TCG、Clang 和 Zig，依次启动 x86-64 与 ARM64，每次 768 MiB、两个虚拟 CPU。客户机只用内存文件系统和回环网络。启动器不挂载宿主目录，不附加磁盘。下面是本次使用的[Debian 13 内核](https://packages.debian.org/trixie/linux-image-cloud-amd64)、[ARM64 内核](https://packages.debian.org/trixie/linux-image-cloud-arm64)、[静态 BusyBox](https://packages.debian.org/trixie/busybox-static) 和 libc6。六个摘要来自已通过 [Debian 签名](https://ftp-master.debian.org/keys.html)校验的 13.8 软件包索引。测试不联网，首次准备可在另一台机器完成。
+
+```sh
+set -eu
+G="$OUT/linux-inputs"
+mkdir -p "$G"
+while read -r arch sha url; do
+    file="$G/${url##*/}"
+    test -f "$file" || curl --fail --location "$url" -o "$file"
+    printf '%s  %s\n' "$sha" "$file" | shasum -a 256 -c -
+    mkdir -p "$G/$arch"
+    case "$file" in
+        */linux-image-*) part=./boot ;;
+        *) part=./usr ;;
+    esac
+    bsdtar -xOf "$file" data.tar.xz | bsdtar -xf - -C "$G/$arch" "$part"
+done <tests/engineering04/linux_packages.tsv
+export AETHER_DEBUG_CC="${AETHER_DEBUG_CC:-$(command -v clang)}"
+python3 -B scripts/engineering04.py linux --compiler "$AETHC" --jxz "$JXZ" \
+  --linux-dir "$G" --zig zig --out "$OUT/guests"
+```
+
+也可指定已有的受信任文件树。每个架构目录含 `boot/vmlinuz*` 一个内核、`usr/bin/busybox` 和 `usr/lib/{x86_64,aarch64}-linux-gnu` 下对应的 glibc 与动态加载器。单独重放某个架构可以用 `python3 -B tests/engineering04/linux_guest.py --arches arm64`，它接受 `--compiler`、`--work-dir` 和 `--linux-dir`。
+
+宿主交叉链接编译器、JXZ 和训练及服务程序。客户机从源码重新生成编译器的 C 和 JXZ 的 LLVM IR，显式目标与宿主交叉结果逐字节相同，原生 IR 的三元组保留未指定 libc 的语义。运行 `jxz workspace --all check --frozen`，训练、保存并载入两种模型，同架构 C 与 LLVM 的模型文件逐字节相同。两个后端交换客户端与服务端，验证批量预测、强制模拟、版本切换、错误输入、超时、取消及过期票据。四个进程各接收五项，均到达终态且释放。概率和特征与独立 FP64 参考的最大绝对误差为 5.56×10⁻¹⁷ 以内。客户机内没有 Clang，未进行本机最终链接。该测试不代表物理 Linux 机器的速度。

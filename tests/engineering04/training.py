@@ -60,6 +60,34 @@ def unpack(path):
                 dataset=schema>>16,checkpoint=saved,epoch=epoch,order=order)
 
 
+def reference_forward(path,x,y):
+    """Direct real-valued simulator independent of Aether kernels, one input."""
+    data=unpack(path)
+    w=data["width"]
+    p=data["weights"]
+    if data["kind"]==1:
+        z=[math.tanh(x*p[i]+y*p[w+i]+p[2*w+i]) for i in range(w)]
+    else:
+        assert data["kind"]==3 and w==4
+        state=[1.]+[0.]*15
+        rotations=[1.35*(x*math.cos(i*math.pi/w)+y*math.sin(i*math.pi/w)) for i in range(w)]
+        rotations+=p[:2*w]
+        for d in range(3):
+            for control,target in ([],[(0,1),(1,2),(2,3)],[(3,2),(2,1),(1,0)])[d]:
+                state=[state[j^(((j>>control)&1)<<target)] for j in range(16)]
+            for i in range(w):
+                a=rotations[d*w+i]*.5
+                c,s=math.cos(a),math.sin(a)
+                for j in range(16):
+                    k=j|(1<<i)
+                    if j!=k:
+                        u,v=state[j],state[k]
+                        state[j],state[k]=c*u-s*v,s*u+c*v
+        z=[sum(v*v*(-1 if j&(1<<i) else 1) for j,v in enumerate(state)) for i in range(w)]
+    score=sum(a*b for a,b in zip(z,p[-1-w:-1]))+p[-1]
+    return 1/(1+math.exp(-score)),z
+
+
 def must_fail(args):
     r=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=5)
     assert 0<r.returncode<128 and "error" in json.loads(r.stdout),(args,r.returncode,r.stderr[:100])

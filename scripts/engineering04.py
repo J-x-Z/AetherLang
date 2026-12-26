@@ -20,7 +20,7 @@ import time
 
 ROOT=Path(__file__).resolve().parents[1]
 SUITES=ROOT/"tests/engineering04"
-PROFILES=("cpu","full","web","device","long","scale","crypto","references","quality","kernel")
+PROFILES=("cpu","full","web","device","long","scale","crypto","references","quality","kernel","linux")
 
 
 def digest(path):
@@ -208,6 +208,10 @@ class Session:
         self.call("guest-debug",*self.py,ROOT/"tests/debug04.py","--compiler",self.compiler,
                   "--work",self.out/"guest-debug","--report",self.out/"guest.json","--emulated")
 
+    def linux(self):
+        self.suite("linux_guest","--linux-dir",self.args.linux_dir.resolve(),
+                   "--zig",self.args.zig or "zig",timeout=1200)
+
     def web(self):
         browsers=["--browsers",*self.args.browsers]
         self.suite("bb84","--web",*browsers)
@@ -258,11 +262,14 @@ def main():
     p.add_argument("--seed-backend",choices=["c","llvm"],help="seed backend to build or use for the first stage")
     p.add_argument("--reference-compiler",type=Path,help="quality profile only, alternate with this self-hosted compiler")
     p.add_argument("--max-slowdown",type=float,help="maximum median candidate/reference wall-time ratio in quality")
-    p.add_argument("--zig",help="kernel profile also cross-links the inference service using this Zig executable")
+    p.add_argument("--linux-dir",type=Path,help="verified offline amd64 and arm64 kernel, BusyBox and libc trees")
+    p.add_argument("--zig",help="Zig executable for the Linux guest and kernel cross-link tests")
     names=["chromium","firefox","webkit"]
     p.add_argument("--browsers",nargs="+",choices=names,default=names)
     p.add_argument("--require-gpu",choices=names)
     a=p.parse_args()
+    if a.profile=="linux" and (not a.linux_dir or not a.linux_dir.is_dir()):
+        p.error("linux requires --linux-dir with the offline guest files")
     if not __debug__:
         p.error("run tests without -O")
     if sys.version_info<(3,11):
