@@ -177,6 +177,30 @@ def main():
             "unexpected clip or padding change")
     report["samples"]["cpp_dynamic"] = damage
     report["cpp_in_manifest"] = "examples/graphics/host.cpp" in manifest["files"]
+    require(report["cpp_in_manifest"] and "examples/graphics/adaptive.cpp" in manifest["files"],
+            "C++ samples are missing from the SDK receipt")
+    if vk:
+        for name, entry in coverage["libraries"].items():
+            require(not entry["other_declarations_without_symbols"], "undelivered exports in " + name)
+
+    run(*cpp, "-DAG_WITH_METAL", samples/"adaptive.cpp", *link, "-o", out/"adaptive")
+    cache = out/"profiles"
+    cache.mkdir()
+    calibrated = {}
+    for scene in ("full", "damage"):
+        def launch():
+            return json.loads(run(out/"adaptive", sdk, cache, scene, dynamic=True))
+        cold = launch()
+        require(not cold["restored"] and cold["verified"] == 1920*1080 and cold["eligible"] == 8,
+                "expected eight verified CPU and Metal configurations")
+        require(launch() == dict(cold,restored=True), "a second process did not reuse the same recipe")
+        calibrated[scene] = cold
+        if scene == "full":
+            profile, = cache.glob("*.agt")
+            profile.write_bytes(profile.read_bytes()[:-1])
+            require(not launch()["restored"] and launch()["restored"], "stale profile was not replaced")
+    require(len(list(cache.glob("*.agt"))) == 2, "full and damage keys collided")
+    report["samples"]["adaptive"] = calibrated
     report["cpp_sha256"] = digest(samples / "host.cpp")
 
     run(rust, "--edition=2021", "-D", "warnings", samples / "metal.rs", "-o", out / "rust-host",

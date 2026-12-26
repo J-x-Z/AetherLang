@@ -40,6 +40,23 @@ clang++ -O2 -std=c++17 -I "$inc" "$ex/host.cpp" \
 "$out/damage"
 ~~~
 
+## 跨进程选择执行方案
+
+`adaptive.cpp` 从 960×540 BGRA 输入生成 1920×1080 输出。先用 CPU 分段计算
+参考帧，再让 Aether 图形库按每个方案 15 个样本的 P95 选择。程序只在
+`ag_equiv_compare` 核对全部像素后保存配置。重复运行同一命令会复用档案。
+损伤模式单独校准 240×135 像素区域。目录由当前用户独占，首轮校准安排在
+呈现循环之外。去掉 `-DAG_WITH_METAL` 可只用 CPU。
+
+~~~sh
+mkdir -p "$out/cache"
+clang++ -O2 -std=c++17 -DAG_WITH_METAL -I "$inc" "$ex/adaptive.cpp" \
+  "$lib/libaether_graphics.dylib" -Xlinker -rpath -Xlinker "$lib" -o "$out/adaptive"
+for mode in full damage full damage; do
+  "$out/adaptive" "$PKG" "$out/cache" "$mode"
+done
+~~~
+
 ## Rust
 
 `metal.rs` 使用同目录的 `ag_metal.rs`。传入预生成的 `example.metal`，

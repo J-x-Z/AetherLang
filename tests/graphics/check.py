@@ -124,6 +124,8 @@ def main():
         test("rotation", *source)
     else:
         record("rotation", "skipped", reason="enable separately with --rotation")
+    if args.hardware in ("metal","both"):
+        test("hosts", "--sdk", sdk)
     report["status"] = "passed"
     record("complete", "passed")
     print(out / "check.json")
