@@ -1,0 +1,312 @@
+// AWT1 input shared with the browser. The local timing shim delegates every
+// call to the real provider. One plan, one workspace and one queue at a time.
+use alloc::alloc_zeroed;
+use result::Result;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+use json::{JsonDoc,json_parse,json_free};
+use parse_int::parse_bounded_i64;
+use web::*;
+use web_task::{WebTask,wq_open};
+use quantum::*;
+use quantum_pauli::PauliTerm;
+use qisa::*;
+use statevector::*;
+use statevector_device::*;
+use device::*;
+use compute::*;
+use vq_device::*;
+use vq_observe::*;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn memcpy(dst:*void,src:*void,bytes:usize)->*void;
+    fn free(p:*void);
+    fn fabs(x:f64)->f64;
+    fn sqrt(x:f64)->f64;
+    fn hetero_time()->u64;
+    fn vqb_waited()->u64;
+    fn vqb_peak_rss()->u64;
+}
+const H_BUDGET:u64=268435456;
+
+fn task(path:*u8)->Result<WebTask,i32> {
+    let mut data:Vec<u8>=read_path_bytes(path,65536)?;
+    let doc:*JsonDoc=json_parse(data.data,data.len)?;
+    let mut r:WebRequest=WebRequest{input:data.data,prior:0 as *u8,output:0 as *u8,
+          length:data.len as u32,previous:0,capacity:0,op:0,seed:0,tick:0,first:0,items:0,
+          budget:H_BUDGET as u32,written:0,saved:0};
+    let request:Result<WebTask,i32>=wq_open(&mut r as *WebRequest,doc.root);
+    json_free(doc);vec_free(&mut data as *Vec<u8>);
+    let t:WebTask=request?;
+    if t.bits!=32 || t.mode!=0 || t.output!=0 || t.n<6 || t.batch>8 ||
+       t.state_bytes>67108864 || t.axis!=t.n-1 || t.depth==0 {
+        qisa_free(t.image);return Result::Err(Q_INVALID);
+    }
+    Result::Ok(t)
+}
+fn open_metal(provider:*u8,kernel:*u8)->Result<*DeviceSession,i32> {
+    let begin:u64=hetero_time();
+    let mut data:Vec<u8>=read_path_bytes(kernel,16777296)?;
+    let loaded:u64=hetero_time();
+    let opened:Result<*DeviceSession,i32>=device_open(731,COMPUTE_METAL,provider,H_BUDGET,data.data,data.len);
+    let ready:u64=hetero_time();
+    vec_free(&mut data as *Vec<u8>);
+    let s:*DeviceSession=opened?;
+    let caps:ComputeDeviceCaps=compute_device_caps(s.queue);
+    printf("open layout=%u read_ns=%llu open_ns=%llu unified=%u fp64=%u device_id=%llu max_buffer=%llu device=%s\n",
+           s.header.layout,loaded-begin,ready-loaded,caps.unified_memory,caps.fp64,caps.device_id,
+           caps.max_buffer_bytes,&caps.name[0] as *u8);
+    Result::Ok(s)
+}
+struct Mark {up:u64,down:u64,submits:u64,passes:u64,syncs:u64,transfers:u64,staged:u64,waited:u64}
+fn mark(s:*DeviceSession)->Mark {
+    if s==0 as *DeviceSession {
+        return Mark{up:0,down:0,submits:0,passes:0,syncs:0,transfers:0,staged:0,waited:0};
+    }
+    Mark{up:s.uploaded,down:s.downloaded,submits:s.queue.submitted,passes:s.passes,
+         syncs:s.syncs,transfers:s.transfer_submits,staged:s.transfer_bytes,waited:vqb_waited()}
+}
+fn metrics(s:*DeviceSession,a:Mark) {
+    let b:Mark=mark(s);
+    let peak:u64=if s==0 as *DeviceSession {0} else {s.queue.peak};
+    printf(" up=%llu down=%llu submits=%llu passes=%llu syncs=%llu transfers=%llu staged=%llu waited_ns=%llu device_peak=%llu\n",
+       b.up-a.up,b.down-a.down,b.submits-a.submits,b.passes-a.passes,b.syncs-a.syncs,
+       b.transfers-a.transfers,b.staged-a.staged,b.waited-a.waited,peak);
+}
+
+// Compare every amplitude after a real readback. Run this outside timing.
+// Hold a single FP64 oracle, even for the largest independent batch.
+fn compare(c:*Circuit,p:*SVPlan,h:*SVHost)->Result<(),i32> {
+    let oracle:*QuantumState=quantum_state_new(c.qubits,22)?;
+    let mut item:u32=0;
+    let stripes:u32=qmask(p.plan[1]);
+    while item<p.batch {
+        let mut k:u64=0;
+        while k<oracle.length {oracle.amplitudes[k]=q_complex(0.0,0.0);k+=1;}
+        oracle.amplitudes[item].re=1.0;
+        k=0;
+        while k<c.gates.len {
+            if quantum_apply(oracle,c.gates.data[k])!=0 {return Result::Err(80);}
+            k+=1;
+        }
+        let z:f64=quantum_expect(oracle,c.qubits-1,0)?;
+        let mut real:f64=0.0;let mut imag:f64=0.0;let mut norm:f64=0.0;
+        let mut max2:f64=0.0;let mut l2:f64=0.0;
+        k=0;
+        while k<oracle.length {
+            let off:u64=2*((item as u64)*oracle.length+k);
+            let a:Complex64=oracle.amplitudes[k];
+            let b:Complex64=q_complex(h.psi[off] as f64,h.psi[off+1] as f64);
+            let delta:f64=q_abs2(q_sub(a,b));
+            if delta>max2 {max2=delta;}
+            l2+=delta;
+            let inner:Complex64=q_mul(q_conj(a),b);
+            real+=inner.re;imag+=inner.im;norm+=q_abs2(b);k+=1;
+        }
+        let mut low:f64=0.0;let mut high:f64=0.0;
+        let mut j:u32=0;
+        while j<stripes {
+            let off:u32=2*(item*stripes+j);
+            low+=h.partial[off] as f64;high+=h.partial[off+1] as f64;j+=1;
+        }
+        let fidelity:f64=(real*real+imag*imag)/norm;
+        printf("row item=%u p0=%.17g p1=%.17g ones=%llu z64=%.17g norm=%.17g fidelity=%.17g max_abs=%.17g l2=%.17g\n",
+               item,low,high,h.hist[2*item+1],z,norm,fidelity,sqrt(max2),sqrt(l2));
+        if !(fabs(norm-1.0)<0.00001 && fabs(low-high-z)<0.000005 && fabs(fidelity-1.0)<0.00000001 &&
+             l2<0.000000000025 && h.hist[2*item]+h.hist[2*item+1]==(p.shots as u64)) {
+            return Result::Err(Q_NUMERIC);
+        }
+        item+=1;
+    }
+    quantum_state_free(oracle);
+    Result::Ok(())
+}
+
+fn trial(b:*SVBinding,p:*SVPlan,h:*SVHost,copy:*f32,full:bool,iteration:u32)->i32 {
+    let gpu:bool=b!=0 as *SVBinding;
+    let s:*DeviceSession=if gpu {b.session} else {0 as *DeviceSession};
+    let prior:Mark=mark(s);
+    let begin:u64=hetero_time();
+    let mut launched:u64=begin;
+    if gpu {
+        let rc:i32=sv_submit(b);launched=hetero_time();
+        if rc!=0 {return rc;}
+        let wait:i32=sv_wait(b);if wait!=0 {return wait;}
+    } else {
+        let rc:i32=sv_cpu(p,h);if rc!=0 {return rc;}
+    }
+    let done:u64=hetero_time();
+    if gpu {
+        let read:i32=sv_read(b,h,false);if read!=0 {return read;}
+    }
+    let compact:u64=hetero_time();
+    if full {
+        if gpu {let read:i32=sv_read(b,h,true);if read!=0 {return read;}}
+        else {memcpy(copy as *void,h.psi as *void,((p.elements as u64)*4) as usize);}
+    }
+    let copied:u64=hetero_time();
+    let sample:i32=sv_sample(p,h);
+    let end:u64=hetero_time();
+    if sample!=0 {return sample;}
+    printf("trial full=%u iteration=%u ns=%llu launch_ns=%llu compute_or_wait_ns=%llu partial_ns=%llu copy_ns=%llu sample_ns=%llu",
+           full as u32,iteration,end-begin,launched-begin,done-launched,compact-done,copied-compact,end-copied);
+    metrics(s,prior);
+    return 0;
+}
+fn samples(t:WebTask,c:*Circuit,s:*DeviceSession,repeats:u32)->Result<(),i32> {
+    let device:bool=s!=0 as *DeviceSession;
+    let started:u64=hetero_time();
+    let p:*SVPlan=sv_compile_f32(c,t.batch,t.axis,t.shots,t.seed)?;
+    let planned:u64=hetero_time();
+    let h:*SVHost=sv_host(p,H_BUDGET)?;
+    let mut copy:*f32=0 as *f32;
+    if !device {
+        copy=alloc_zeroed(p.elements as u64,4) as *f32;
+        if copy==0 as *f32 {return Result::Err(Q_ALLOC);}
+    }
+    let ready:u64=hetero_time();
+    let mut binding:*SVBinding=0 as *SVBinding;
+    let mut idle:u64=0;
+    if device {
+        idle=s.queue.used;binding=sv_bind(s,p)?;
+        if sv_submit(binding)!=COMPUTE_ARGUMENT {return Result::Err(81);}
+    }
+    let bound:u64=hetero_time();
+    let prior:Mark=mark(s);
+    if device {let rc:i32=sv_upload(binding,h);if rc!=0 {return Result::Err(rc);}}
+    let uploaded:u64=hetero_time();
+    printf("plan n=%u batch=%u gates=%u groups=%u host_bytes=%llu raw=%llu compile_ns=%llu host_ns=%llu bind_ns=%llu upload_ns=%llu",
+        p.n,p.batch,p.gates,p.groups,p.host_bytes,4*(p.elements as u64),planned-started,ready-planned,bound-ready,uploaded-bound);
+    metrics(s,prior);
+    let mut i:u32=0;
+    while i<=repeats {
+        // Alternate order to avoid assigning every first run to one output mode.
+        let reverse:bool=(i&1)!=0;
+        let first:i32=trial(binding,p,h,copy,reverse,i);
+        if first!=0 {return Result::Err(first);}
+        let next:i32=trial(binding,p,h,copy,!reverse,i);
+        if next!=0 {return Result::Err(next);}
+        i+=1;
+    }
+    let check:u64=hetero_time();
+    compare(c,p,h)?;
+    if !device {
+        let mut j:u32=0;
+        while j<p.elements {if copy[j]!=h.psi[j] {return Result::Err(82);}j+=1;}
+    }
+    printf("audit compare_ns=%llu\n",hetero_time()-check);
+    free(copy as *void);
+    if device {
+        let rc:i32=sv_release(binding);if rc!=0 {return Result::Err(rc);}
+        if s.queue.used!=idle || s.queue.failed!=0 || s.queue.submitted!=s.queue.completed {
+            return Result::Err(83);
+        }
+    }
+    sv_host_free(h);sv_free(p);
+    Result::Ok(())
+}
+
+// A read-only resident Z observation, then the parameter-shift pair on
+// the existing vQPU replay. This path returns no amplitude data.
+fn replay(s:*DeviceSession,c:*Circuit,pauli:*u8,repeats:u32)->Result<(),i32> {
+    let idle:u64=s.queue.used;
+    let mut data:Vec<u8>=read_path_bytes(pauli,16777296)?;
+    let began:u64=hetero_time();
+    let a:Mark=mark(s);
+    let p:*VQDObserver=vqd_observer_new(s,c.qubits,1,data.data,data.len)?;
+    vec_free(&mut data as *Vec<u8>);
+    let observer:u64=hetero_time();
+    let r:*VQDReplay=vqd_replay_new(s,37,c)?;
+    let last:u32=r.count-1;
+    let ready:u64=hetero_time();
+    printf("setup observer_ns=%llu replay_ns=%llu",observer-began,ready-observer);metrics(s,a);
+    let term:PauliTerm=PauliTerm{x:0,z:(1 as u64)<<((c.qubits-1) as u64),weight:1.0};
+    let z:*PauliTerm=&term as *PauliTerm;
+    let mut i:u32=0;
+    while i<=repeats {
+        let stats:Mark=mark(s);
+        let begin:u64=hetero_time();
+        let v:*VQD=vqd_replay_run(r,c,r.count,0.0)?;
+        let evolved:u64=hetero_time();
+        let value:f64=vqd_observe_terms(p,v,0,z,1,0 as *f64,0)?;
+        let measured:u64=hetero_time();
+        printf("evolve iteration=%u value=%.17g ns=%llu eval_ns=%llu observe_ns=%llu",
+               i,value,measured-begin,evolved-begin,measured-evolved);metrics(s,stats);
+        let left:Mark=mark(s);
+        let t0:u64=hetero_time();
+        let again:f64=vqd_observe_terms(p,v,0,z,1,0 as *f64,0)?;
+        let t1:u64=hetero_time();
+        if fabs(again-value)>0.000001 {return Result::Err(84);}
+        printf("observe iteration=%u value=%.17g ns=%llu",i,again,t1-t0);metrics(s,left);
+        let pair:Mark=mark(s);
+        let t2:u64=hetero_time();
+        let plus:*VQD=vqd_replay_run(r,c,last,1.5707963267948966)?;
+        let high:f64=vqd_observe_terms(p,plus,0,z,1,0 as *f64,0)?;
+        let minus:*VQD=vqd_replay_run(r,c,last,-1.5707963267948966)?;
+        let low:f64=vqd_observe_terms(p,minus,0,z,1,0 as *f64,0)?;
+        let t3:u64=hetero_time();
+        printf("derivative iteration=%u value=%.17g ns=%llu",i,0.5*(high-low),t3-t2);metrics(s,pair);
+        i+=1;
+    }
+    vqd_replay_free(r);
+    if vqd_observer_free(p)!=0 || s.queue.used!=idle || s.queue.failed!=0 ||
+       s.queue.completed!=s.queue.submitted {return Result::Err(85);}
+    Result::Ok(())
+}
+fn dense(c:*Circuit,repeats:u32)->Result<(),i32> {
+    let mut i:u32=0;
+    while i<=repeats {
+        let start:u64=hetero_time();
+        let psi:*QuantumState=quantum_simulate(c,22)?;
+        let evolved:u64=hetero_time();
+        let v:f64=quantum_expect(psi,c.qubits-1,0)?;
+        let observed:u64=hetero_time();
+        let again:f64=quantum_expect(psi,c.qubits-1,0)?;
+        let checked:u64=hetero_time();
+        if v!=again {return Result::Err(86);}
+        quantum_state_free(psi);
+        let begin:u64=hetero_time();
+        let derivative:f64=quantum_gradient(c,c.gates.len-1,c.qubits-1,0,22)?;
+        let end:u64=hetero_time();
+        printf("evolve iteration=%u value=%.17g ns=%llu eval_ns=%llu observe_ns=%llu\n",
+               i,v,observed-start,evolved-start,observed-evolved);
+        printf("observe iteration=%u value=%.17g ns=%llu\n",i,again,checked-observed);
+        printf("derivative iteration=%u value=%.17g ns=%llu\n",i,derivative,end-begin);
+        i+=1;
+    }
+    Result::Ok(())
+}
+fn run(argc:i32,argv:**u8)->Result<i32,i32> {
+    let mut count:i64=0;
+    if !parse_bounded_i64(argv[2],31,&mut count as *i64) || count<1 {return Result::Err(Q_INVALID);}
+    let repeats:u32=count as u32;
+    let begin:u64=hetero_time();
+    let t:WebTask=task(argv[1])?;
+    let mut pc:u32=0;
+    let c:*Circuit=qisa_unitary_prefix(t.image,&mut pc as *u32)?;
+    qisa_free(t.image);
+    printf("task lower_ns=%llu\n",hetero_time()-begin);
+    let metal:bool=argc==7;
+    if metal {
+        let device:*DeviceSession=open_metal(argv[3],argv[4])?;
+        let status:Result<(),i32>=samples(t,c,device,repeats);
+        device_close(device);status?;
+        if t.batch==1 {
+            let s:*DeviceSession=open_metal(argv[3],argv[5])?;
+            let measured:Result<(),i32>=replay(s,c,argv[6],repeats);
+            device_close(s);measured?;
+        }
+    } else {
+        samples(t,c,0 as *DeviceSession,repeats)?;
+        if t.batch==1 {dense(c,repeats)?;}
+    }
+    quantum_free(c);
+    printf("end peak_rss=%llu\n",vqb_peak_rss());
+    Result::Ok(0)
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=3 && argc!=7 {return 2;}
+    match run(argc,argv) {
+        Result::Ok(v)=>v,Result::Err(e)=>{printf("failure code=%d\n",e);e},
+    }
+}

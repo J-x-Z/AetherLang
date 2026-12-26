@@ -144,14 +144,21 @@ async function choose(core,variant,info,opts) {
   if(cold && (opts.latencyMs<=16 || work*reuse<4000000))return cpuOnly("avoid cold adapter latency");
   const {small,large}=await calibrate(core,info.budget);
   const scale=Math.max(0,(work-small.work)/(large.work-small.work));
-  const read=info.output===0?Math.min(info.batch*8192,info.stateBytes):info.stateBytes;
+  // sv_compile_f32 returns two FP32 masses per 64-lane stripe. Full
+  // states and checkpoints include those masses as well as amplitudes.
+  let stripes=1;
+  while(stripes<1024 && 128*stripes<2**info.qubits && 2*stripes*info.batch<=65535)stripes*=2;
+  const read=8*stripes*info.batch+(info.output===0?0:info.stateBytes);
   const upload=opts.previous?.length && !gpu.holds(opts.previous) ? info.stateBytes : 0;
   const shots=info.batch*info.shots/1e6;
   const cpuMs=small.cpuMs+Math.max(.001,large.cpuMs-small.cpuMs)*scale+shots;
   // Use the absolute cost at scale when the two measurements are tied.
   // A tiny or negative timing delta must never imply infinite throughput.
+  // The mapped range is copied out before unmap, then copied into
+  // aw_prior for reduction and validation. Keep read as the API byte
+  // count, but account for both copies in the transfer-time estimate.
   const gpuMs=small.gpuMs+Math.max(large.gpuMs*.25,large.gpuMs-small.gpuMs)*scale+
-    .004*Math.max(0,info.depth-large.depth)+(read+upload)/(4*MB)+shots;
+    .004*Math.max(0,info.depth-large.depth)+(2*read+upload)/(4*MB)+shots;
   const parallelMs=parallelOK?cpuMs/lanes+.1+(pool.length?0:4/reuse):null;
   const cost={cpuMs,gpuMs,parallelMs,work,read,upload,cold};
   if(parallelOK && parallelMs<Math.min(cpuMs,gpuMs))
