@@ -1,0 +1,7 @@
+fn reserve(v:i32)->i32{v+1}
+pub interface Source{
+ type Item;
+ fn read(self:&Self)->Self::Item;
+ fn reserve_one(self:&Self,n:i32)->i32{reserve(n)}
+}
+pub fn first<T:Source>(x:&T)->T::Item{x.read()}

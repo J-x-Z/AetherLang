@@ -8,6 +8,12 @@ use interface_bounds::*;
 pub fn boot_infer_type(ctx:*BootContext,formal:*BootType,actual:*BootType,bindings:*BootTypeBinding,token:*BootToken,depth:i32)->bool{
  if ctx.failed{return false;}if depth>256{boot_error(ctx,token,"generic inference nesting exceeds 256");return false;}
  if formal.kind==BY_ALIAS{return boot_infer_type(ctx,formal.inner,actual,bindings,token,depth+1);}
+ if formal.kind==BY_PARAMETER&&formal.base!=0 as *BootType{
+  // The projected type is not injective. Defer it until the receiver is known.
+  let value:*BootType=boot_substitute_type(ctx,formal,bindings,depth+1,token);if ctx.failed{return false;}
+  if value==formal||value==actual{return true;}
+  boot_diagnostic(ctx,token,"E2100","associated type mismatch");return false;
+ }
  if formal.kind==BY_PARAMETER||formal.kind==BY_CONST_PARAMETER{
   if formal.kind==BY_CONST_PARAMETER&&(actual.kind!=BY_CONST_VALUE||actual.inner!=formal.inner){boot_error(ctx,token,"const argument type mismatch");return false;}
   let mut binding:*BootTypeBinding=bindings;
@@ -70,7 +76,12 @@ pub fn boot_clone_node(ctx:*BootContext,source:*BootNode,bindings:*BootTypeBindi
 pub fn boot_function_instance(ctx:*BootContext,source:*BootNode,bindings:*BootTypeBinding,token:*BootToken)->*BootNode{
  let mut args:*BootTypeArgument=0 as *BootTypeArgument;let mut tail:*BootTypeArgument=0 as *BootTypeArgument;let mut binding:*BootTypeBinding=bindings;
  while binding!=(0 as *BootTypeBinding){
-  if !boot_type_concrete(binding.actual,0){boot_error(ctx,token,"cannot infer all generic type arguments");return 0 as *BootNode;}
+  if !boot_type_concrete(binding.actual,0){
+   if binding.formal.kind==BY_PARAMETER&&binding.formal.fields!=0 as *BootNode{
+    boot_diagnostic(ctx,token,"E2100","cannot infer a generic receiver from its associated type");
+   }else{boot_error(ctx,token,"cannot infer all generic type arguments");}
+   return 0 as *BootNode;
+  }
   if !ib_satisfies(ctx,binding,token){return 0 as *BootNode;}
   let arg:*BootTypeArgument=boot_type_argument(ctx,binding.actual);if ctx.failed{return 0 as *BootNode;}
   if tail==(0 as *BootTypeArgument){args=arg;}else{tail.next=arg;}tail=arg;binding=binding.next;

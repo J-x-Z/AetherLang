@@ -6,7 +6,37 @@ ROOT = REPO / "tests/regressions/language04/interfaces"
 STATIC = "interface I{fn make(n:i32)->Self;}struct A{x:i32}"
 CLONE = "interface I{fn clone(self:&Self)->Self;}struct A{x:i32}"
 DYNAMIC = "fn use_dyn(a:&A)->&dyn I{a as &dyn I}"
+SOURCE = "interface I{type Value;fn get(self:&Self)->Self::Value;}struct S{x:i32}"
+IMPL = "impl I for S{type Value=i32;fn get(self:&Self)->Self::Value{self.x}}"
+SECOND = "interface J{type Value;}impl J for S{type Value=bool;}"
 REJECT = {
+    "associated_absent": (SOURCE+"impl I for S{fn get(self:&Self)->i32{self.x}}", "E2104"),
+    "associated_extra": (SOURCE+IMPL.replace("type Value", "type Unknown=bool;type Value"), "E2104"),
+    "associated_twice": (SOURCE+IMPL.replace("type Value", "type Value=bool;type Value"), "E2003"),
+    "associated_declared_twice": ("interface I{type Value;type Value;}", "E2003"),
+    "associated_undeclared": ("interface I{fn get(self:&Self)->Self::Value;}", "E2104"),
+    "associated_undeclared_impl": (SOURCE+IMPL.replace("Self::Value", "Self::Missing"), "E2104"),
+    "associated_unknown": (SOURCE+IMPL.replace("=i32", "=Unknown"), "E2002"),
+    "associated_interface": ("interface I{type X;}struct S{x:i32}impl I for S{type X=I;}", "E2002"),
+    "associated_type_mismatch": (SOURCE+IMPL.replace("Self::Value", "u8").replace("self.x", "1"), "E2100"),
+    "associated_const_mismatch": ("struct Batch<T,const N:usize>{data:[T;N]}"
+        "interface I{type Value;fn get(self:&Self)->Batch<Self::Value,2>;}"
+        "struct S{x:i32}impl I for S{type Value=u8;fn get(self:&Self)->Batch<u8,3>{Batch{data:[7;3]}}}", "E2100"),
+    "associated_ambiguous": (SOURCE+IMPL+SECOND+"fn f<T:I+J>(x:&T)->T::Value{x.get()}", "E2104"),
+    "associated_ambiguous_local": (SOURCE+IMPL+SECOND+"fn f<T:I+J>(x:&T){let y:T::Value=1;}", "E2104"),
+    "associated_unbounded": ("fn f<T>(x:&T)->T::Value{1}", "E2104"),
+    "associated_wrong_bound": (SOURCE+IMPL+"fn f<T:I>(x:&T)->T::Unknown{x.get()}", "E2104"),
+    "associated_unresolved_generic": ("trait I{type A;fn f(self:&Self)->Missing<Self::A>;}", "E2002"),
+    "associated_unused_default": ("trait I{type X;fn f(self:&Self){let y:Self::Missing=1;}}", "E2104"),
+    "associated_unused_template": ("trait I{type X;}fn unused<T:I>(x:&T){let y:T::Missing=1;}", "E2104"),
+    "associated_wrong_result": (SOURCE+IMPL+"fn f<T:I>(x:&T)->T::Value{x.get()}fn v(s:S)->u8{f(&s)}", "E2100"),
+    "associated_wrong_argument": (SOURCE+IMPL+"fn f<T:I>(x:&T,n:T::Value){}fn v(s:S){f(&s,true);}", "E2100"),
+    "associated_dyn": (SOURCE+IMPL+"fn v(s:&S)->&dyn I{s as &dyn I}", "E2407"),
+    "associated_inherent": ("struct S{x:i32}impl S{type Value=i32;}", "E2104"),
+    "associated_cycle": ("trait I{type A;type B;}struct S{x:i32}impl I for S{type A=Self::B;type B=Self::A;}", "E2104"),
+    "associated_array_cycle": ("trait I{type A;}struct S{x:i32}impl I for S{type A=[Self::A;2];}", "E2104"),
+    "associated_noninjective": (SOURCE+IMPL+"fn f<T:I>(x:T::Value)->T::Value{x}fn g()->i32{f(42)}", "E2100"),
+    "alias_conflict": ("trait I{}struct S{x:i32}type Alias=S;impl I for S{}impl I for Alias{}", "E2003"),
     "default_override": ("interface I{fn get(self:&Self)->i32{1}}struct S{x:i32}"
                          "impl I for S{fn get(self:&Self)->u8{2}}", "E2100"),
     "default_conflict": ("interface I{fn get(self:&Self)->i32{1}}trait J{fn get(self:&Self)->i32{2}}"
@@ -47,13 +77,25 @@ REJECT = {
 
 def main():
     suite = Matrix(options(__doc__))
+    packages = ROOT / "packages"
+    for entry in ("consumer.aeth", "reject.aeth"):
+        suite.modules[packages / entry] = {
+            "core_api": packages / "contract/lib.aeth",
+            "api_alias": packages / "contract/lib.aeth",
+            "data_pack": packages / "provider/lib.aeth",
+            "data_alias": packages / "provider/lib.aeth",
+            "shadow_pack": packages / "other/lib.aeth",
+        }
     positives = [(REPO / "tests/regressions/interfaces/positive.aeth", ""),
                  (REPO / "tests/regressions/dynamic/borrowed.aeth", ""),
+                 (packages / "consumer.aeth", ""),
+                 (ROOT / "associated.aeth", "associated=ok\n"),
+                 (ROOT / "projected.aeth", "projected=ok\n"),
                  (ROOT / "modules/main.aeth", ""),
                  (ROOT / "defaults.aeth", "defaults=ok\n"),
                  (ROOT / "bounds.aeth", "bounds=ok\n"),
                  (ROOT / "static.aeth", "static-interfaces=ok\n")]
-    negatives = []
+    negatives = [(packages / "reject.aeth", "E2104", "E2104", "")]
     for name, (source, code) in REJECT.items():
         path = suite.work / f"{name}.aeth"
         path.write_text(source + "fn main(){}\n")

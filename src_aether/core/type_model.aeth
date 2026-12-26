@@ -1,5 +1,6 @@
 use model::*;
 use runtime::*;
+use interface_types::*;
 use memory_volatile::vm_indirect;
 use const_eval::*;
 use tuple_model::*;
@@ -202,8 +203,25 @@ pub fn boot_type_bindings(ctx:*BootContext,parameters:*BootNode)->*BootTypeBindi
   binding.formal=parameter.ty;if tail==(0 as *BootTypeBinding){result=binding;}else{tail.next=binding;}tail=binding;parameter=parameter.next;
  }return result;
 }
+fn boot_project_type(ctx:*BootContext,ty:*BootType,bindings:*BootTypeBinding,depth:i32,token:*BootToken)->*BootType{
+ let mut receiver:*BootTypeBinding=bindings;
+ while receiver!=0 as *BootTypeBinding&&receiver.formal!=ty.base{receiver=receiver.next;}
+ if receiver==0 as *BootTypeBinding||receiver.actual==0 as *BootType{return ty;}
+ let contract:*BootType=ia_contract(ctx,ty,token);if ctx.failed{return 0 as *BootType;}
+ let mut implementation:*BootDynImplementation=ctx.dynamic_impls;
+ while implementation!=0 as *BootDynImplementation&&!ctx.failed{
+  if boot_normal_type(ctx,implementation.contract,depth+1,token)==contract&&
+     boot_normal_type(ctx,implementation.target,depth+1,token)==receiver.actual{
+   let value:*BootNode=ia_find(implementation.associated,ty.name);
+   if value!=0 as *BootNode{return boot_normal_type(ctx,value.ty,depth+1,token);}
+  }
+  implementation=implementation.next;
+ }
+ boot_diagnostic(ctx,token,"E2104","no implementation supplies the projected associated type");return 0 as *BootType;
+}
 pub fn boot_substitute_type(ctx:*BootContext,ty:*BootType,bindings:*BootTypeBinding,depth:i32,token:*BootToken)->*BootType{
  if ctx.failed||ty==(0 as *BootType){return ty;}if depth>256{boot_error(ctx,token,"generic type nesting exceeds 256");return 0 as *BootType;}
+ if ty.kind==BY_PARAMETER&&ty.base!=0 as *BootType{return boot_project_type(ctx,ty,bindings,depth,token);}
  if ty.kind==BY_PARAMETER||ty.kind==BY_CONST_PARAMETER{let mut binding:*BootTypeBinding=bindings;while binding!=(0 as *BootTypeBinding){if binding.formal==ty&&binding.actual!=(0 as *BootType){return binding.actual;}binding=binding.next;}return ty;}
  if ty.kind==BY_ALIAS{return boot_substitute_type(ctx,ty.inner,bindings,depth+1,token);}
  if ty.kind==BY_STRUCT&&ty.is_tuple{
@@ -233,6 +251,7 @@ pub fn boot_substitute_type(ctx:*BootContext,ty:*BootType,bindings:*BootTypeBind
 }
 fn boot_expand_type(ctx:*BootContext,ty:*BootType,depth:i32,token:*BootToken)->*BootType{
  let base:*BootType=ty.base;
+ if base.kind==BY_STRUCT&&!base.complete{boot_diagnostic(ctx,token,"E2002","type arguments require a defined generic type");return 0 as *BootType;}
  if base.kind!=BY_TEMPLATE||!base.complete{boot_error(ctx,token,"type arguments require a defined generic type");return 0 as *BootType;}
  let mut parameter:*BootNode=base.parameters;let mut actual:*BootTypeArgument=ty.arguments;
  let mut arguments:*BootTypeArgument=0 as *BootTypeArgument;let mut tail:*BootTypeArgument=0 as *BootTypeArgument;let mut concrete:bool=true;

@@ -224,6 +224,9 @@ pub struct Variant {
 pub struct ImplBlock {
     pub target: Ident,
     pub interface: Option<Ident>,
+    pub associated_types: Vec<(Ident, Type)>,
+    /// Requirements specialized with the same Self and associated types as the methods.
+    pub requirements: Vec<FunctionSig>,
     pub methods: Vec<Function>,
     pub span: Span,
 }
@@ -240,6 +243,8 @@ pub struct InterfaceDef {
     pub default_methods: Vec<Function>,
     /// Associated types
     pub associated_types: Vec<AssociatedType>,
+    /// Template heads validated but left abstract until an impl supplies Self.
+    pub abstract_templates: Vec<String>,
     /// Supertraits (traits this trait extends)
     pub supertraits: Vec<Type>,
     pub span: Span,

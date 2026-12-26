@@ -1,0 +1,41 @@
+extern "C"{fn puts(s:*u8)->i32;}
+struct Batch<T,const N:usize>{data:[T;N]}
+interface Grid{
+ type Cell;
+ type Value;
+ fn get(self:&Self)->Self::Cell;
+ fn prefix(self:&Self)->Batch<Self::Cell,2>{
+  return Batch{data:[self.get(),self.get()]};
+ }
+ fn capture(self:&Self)->Self::Cell{
+  let f:_=||->Self::Cell{self.get()};
+  return f();
+ }
+}
+struct Pixel{n:u8}
+impl Grid for Pixel{
+ type Cell=Self::Value;
+ type Value=u8;
+ fn get(self:&Self)->Self::Cell{self.n}
+}
+fn sample<T:Grid,const R:usize,const C:usize>(
+ grid:&T,data:[T::Cell;R*C],rows:[u8;R],columns:[u8;C]
+)->T::Cell{
+ return data[R*C-1];
+}
+fn fallback<T:Grid>(value:T::Cell,grid:&T)->T::Cell{return value;}
+async fn suspended<T:Grid>(grid:T)->T::Cell{
+ let saved:T::Cell=grid.get();
+ await yield_now();
+ return saved;
+}
+fn main()->i32{
+ let grid:Pixel=Pixel{n:41};
+ let prefix:Batch<u8,2>=grid.prefix();
+ if prefix.data[0]!=41||grid.capture()!=41{return 1;}
+ if sample(&grid,[42;6],[0;2],[0;3])!=42||fallback(7,&grid)!=7{return 2;}
+ let mut task:_=suspended(grid);
+ match task.poll(){Pending()=>{},_=>{return 3;}}
+ match task.poll(){Ready(41)=>{},_=>{return 4;}}
+ puts("projected=ok");return 0;
+}

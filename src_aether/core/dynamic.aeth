@@ -4,6 +4,7 @@ use type_model::*;
 use enum_model::*;
 use specialize::boot_clone_node;
 use methods::boot_method_register;
+use interface_types::*;
 // Borrowed dynamic objects are opaque, closed-world enums. Each variant stores
 // precisely one checked reference; the existing emitters supply tag + union.
 fn dy_name(ctx:*BootContext,id:i32)->*u8{return boot_numbered_name(ctx,"@dynamic_",id as u64);}
@@ -46,16 +47,42 @@ fn dy_object_safe(ctx:*BootContext,contract:*BootType,required:*BootNode)->bool{
  }
  return true;
 }
-fn dy_signature(ctx:*BootContext,contract:*BootType,required:*BootNode,method:*BootNode,target:*BootType)->bool{
- let mut binding:BootTypeBinding=BootTypeBinding{formal:contract.inner,actual:target,next:0 as *BootTypeBinding};
+fn dy_bindings(ctx:*BootContext,implementation:*BootDynImplementation)->*BootTypeBinding{
+ let contract:*BootType=implementation.contract;
+ let self_binding:*BootTypeBinding=boot_alloc(ctx,size_of(BootTypeBinding) as u64) as *BootTypeBinding;
+ if ctx.failed{return 0 as *BootTypeBinding;}
+ self_binding.formal=contract.inner;self_binding.actual=implementation.target;
+ let mut item:*BootNode=implementation.associated;
+ while item!=0 as *BootNode{
+  if ia_find(contract.parameters,item.name)==0 as *BootNode{
+   boot_diagnostic(ctx,item.token,"E2104","associated type is not declared by the interface");return 0 as *BootTypeBinding;
+  }
+  item.ty=boot_normal_type(ctx,item.ty,0,item.token);if ctx.failed{return 0 as *BootTypeBinding;}
+  if item.ty.kind==BY_INTERFACE||(item.ty.kind==BY_STRUCT&&!item.ty.complete){
+   boot_diagnostic(ctx,item.token,"E2002","associated type requires a defined value type");return 0 as *BootTypeBinding;
+  }
+  item=item.next;
+ }
+ self_binding.next=boot_type_bindings(ctx,contract.parameters);if ctx.failed{return 0 as *BootTypeBinding;}
+ let mut binding:*BootTypeBinding=self_binding.next;
+ while binding!=0 as *BootTypeBinding{
+  item=ia_find(implementation.associated,binding.formal.name);
+  if item==0 as *BootNode{
+   boot_diagnostic(ctx,implementation.token,"E2104","implementation is missing an associated type");return 0 as *BootTypeBinding;
+  }
+  binding.actual=item.ty;binding=binding.next;
+ }
+ return self_binding;
+}
+fn dy_signature(ctx:*BootContext,required:*BootNode,method:*BootNode,bindings:*BootTypeBinding)->bool{
  let mut expected:*BootNode=required.params;let mut actual:*BootNode=method.params;
  while expected!=0 as *BootNode&&actual!=0 as *BootNode{
-  let ty:*BootType=boot_substitute_type(ctx,expected.ty,&mut binding as *BootTypeBinding,0,expected.token);
+  let ty:*BootType=boot_substitute_type(ctx,expected.ty,bindings,0,expected.token);
   if ctx.failed{return false;}
   if actual.ty!=ty{boot_diagnostic(ctx,actual.token,"E2100","interface method parameter type mismatch");return false;}
   expected=expected.next;actual=actual.next;
  }
- let result:*BootType=boot_substitute_type(ctx,required.ty,&mut binding as *BootTypeBinding,0,required.token);
+ let result:*BootType=boot_substitute_type(ctx,required.ty,bindings,0,required.token);
  if ctx.failed{return false;}
  if expected!=0 as *BootNode||actual!=0 as *BootNode||method.ty!=result||method.generics!=0 as *BootNode{
   boot_diagnostic(ctx,method.token,"E2100","interface method signature mismatch");return false;
@@ -105,15 +132,15 @@ pub fn boot_dynamic_check(ctx:*BootContext)->bool{
   implementation.contract=boot_normal_type(ctx,implementation.contract,0,implementation.token);implementation.target=boot_normal_type(ctx,implementation.target,0,implementation.token);
   if ctx.failed{return false;}if implementation.contract.kind!=BY_INTERFACE||implementation.target.kind!=BY_STRUCT||implementation.target.is_tuple{boot_error(ctx,implementation.token,"interface impl requires a concrete nominal record");return false;}
   let mut prior:*BootDynImplementation=implementation.next;while prior!=0 as *BootDynImplementation{if boot_normal_type(ctx,prior.contract,0,prior.token)==implementation.contract&&boot_normal_type(ctx,prior.target,0,prior.token)==implementation.target{boot_diagnostic(ctx,implementation.token,"E2003","duplicate interface implementation");return false;}prior=prior.next;}
+  let bindings:*BootTypeBinding=dy_bindings(ctx,implementation);if ctx.failed{return false;}
   let mut required:*BootNode=implementation.contract.fields;
   while required!=0 as *BootNode{
    let mut method:*BootNode=dy_method(implementation.methods,required.name);
    if method==0 as *BootNode&&required.body!=0 as *BootNode{
-    let mut binding:BootTypeBinding=BootTypeBinding{formal:implementation.contract.inner,actual:implementation.target,next:0 as *BootTypeBinding};
-    method=dy_inherit(ctx,implementation,required,&mut binding as *BootTypeBinding);if ctx.failed{return false;}
+    method=dy_inherit(ctx,implementation,required,bindings);if ctx.failed{return false;}
    }
    if method==0 as *BootNode{boot_diagnostic(ctx,implementation.token,"E2104","interface implementation is missing a method");return false;}
-   if !dy_signature(ctx,implementation.contract,required,method,implementation.target){return false;}required=required.next;
+   if !dy_signature(ctx,required,method,bindings){return false;}required=required.next;
   }
   let mut method:*BootNode=implementation.methods;while method!=0 as *BootNode{if dy_method(implementation.contract.fields,method.name)==0 as *BootNode{let mut requirement:*BootNode=implementation.contract.fields;let mut found:bool=false;while requirement!=0 as *BootNode{if strcmp(requirement.name,method.name)==0{found=true;}requirement=requirement.next;}if !found{boot_diagnostic(ctx,method.token,"E2104","method is not declared by the interface");return false;}}method=method.next;}
   implementation=implementation.next;
@@ -122,6 +149,9 @@ pub fn boot_dynamic_check(ctx:*BootContext)->bool{
  while ty!=0 as *BootType&&!ctx.failed{
   if ty.dynamic_contract!=0 as *BootType&&!ty.complete{
    ty.dynamic_contract=boot_normal_type(ctx,ty.dynamic_contract,0,ctx.cursor);if ctx.failed{return false;}if ty.dynamic_contract.kind!=BY_INTERFACE{boot_error(ctx,ctx.cursor,"dyn requires an interface type");return false;}
+   if ty.dynamic_contract.parameters!=0 as *BootNode{
+    boot_diagnostic(ctx,ctx.cursor,"E2407","dynamic interface cannot leave associated types unspecified");return false;
+   }
    implementation=ctx.dynamic_impls;let mut tail:*BootNode=0 as *BootNode;let mut tag:i64=0;
    while implementation!=0 as *BootDynImplementation{
     if implementation.contract==ty.dynamic_contract{

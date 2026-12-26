@@ -1,0 +1,7 @@
+use api_alias::{first,Source};
+use shadow_pack as shadow;
+fn read<T:Source>(x:&T)->T::Item{first(x)}
+fn main()->i32{
+ let b:shadow::Sample=shadow::sample();
+ return read(&b);
+}

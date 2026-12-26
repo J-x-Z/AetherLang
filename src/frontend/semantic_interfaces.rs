@@ -2,11 +2,19 @@
 use super::*;
 
 impl SemanticAnalyzer {
-    fn interface_signature(&mut self, signature: &FunctionSig, target: &ResolvedType) -> Result<(Vec<ResolvedType>, ResolvedType)> {
+    fn interface_signature(&mut self, signature: &FunctionSig, target: &ResolvedType, abstract_def: Option<&InterfaceDef>) -> Result<(Vec<ResolvedType>, ResolvedType)> {
         self.symbols.enter_scope();
         let result = (|| {
             self.symbols.define(Symbol { name: "Self".into(), kind: SymbolKind::TypeAlias { target: target.clone() },
                 ty: target.clone(), span: signature.span, mutable: false })?;
+            if let Some(def) = abstract_def {
+                let aliases = def.associated_types.iter().map(|a| format!("Self::{}", a.name.name))
+                    .chain(def.abstract_templates.iter().cloned());
+                for name in aliases {
+                    self.symbols.define(Symbol { name: name.clone(), kind: SymbolKind::TypeParam,
+                        ty: ResolvedType::GenericParam(name), span: signature.span, mutable: false })?;
+                }
+            }
             let mut names = HashSet::new();
             for parameter in &signature.params {
                 if !names.insert(&parameter.name.name) { return Err(Error::DuplicateDefinition { name: parameter.name.name.clone(), span: parameter.span }); }
@@ -41,9 +49,9 @@ impl SemanticAnalyzer {
                 || self.interfaces.contains_key(&definition.name.name) {
                 return Err(Error::DuplicateDefinition { name: definition.name.name.clone(), span: definition.span });
             }
-            if !definition.type_params.is_empty() || !definition.associated_types.is_empty()
+            if !definition.type_params.is_empty()
                 || !definition.supertraits.is_empty() {
-                return Err(Error::semantic_expected("E2104", "non-generic interface; associated types, supertraits and generic interfaces are not implemented", definition.span));
+                return Err(Error::semantic_expected("E2104", "non-generic interface; supertraits and generic interfaces are not implemented", definition.span));
             }
             let mut names = HashSet::new();
             for signature in &definition.methods {
@@ -52,7 +60,7 @@ impl SemanticAnalyzer {
                 }
                 // Unused declarations must be valid too. Self is an abstract
                 // nominal placeholder until each concrete implementation below.
-                self.interface_signature(signature, &ResolvedType::GenericParam("Self".into()))?;
+                self.interface_signature(signature, &ResolvedType::GenericParam("Self".into()), Some(definition))?;
             }
             self.interfaces.insert(definition.name.name.clone(), definition.clone());
         }
@@ -80,10 +88,12 @@ impl SemanticAnalyzer {
                     return Err(Error::semantic_expected("E2104", format!("method declared by interface '{}'; '{}' belongs in an inherent impl", interface.name, method.name.name), method.span));
                 }
             }
-            for required in &definition.methods {
+            for (_, value) in &block.associated_types { self.resolve_type(value)?; }
+            let required_methods = if block.requirements.is_empty() { &definition.methods } else { &block.requirements };
+            for required in required_methods {
                 let implementation = block.methods.iter().find(|method| method.name.name == required.name.name)
                     .ok_or_else(|| Error::semantic_expected("E2104", format!("implementation of required method '{}::{}'", interface.name, required.name.name), block.span))?;
-                let (params, ret) = self.interface_signature(required, &target)?;
+                let (params, ret) = self.interface_signature(required, &target, None)?;
                 let symbol = format!("{}::{}", block.target.name, required.name.name);
                 let actual = &self.facts.method_signatures[&symbol];
                 let expected_type = ResolvedType::Function { params, ret: Box::new(ret) };

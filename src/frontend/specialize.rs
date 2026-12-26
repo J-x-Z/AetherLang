@@ -175,6 +175,10 @@ impl Specializer {
                 }
             }
         }
+        this.validate_interfaces(program)?;
+        for f in this.functions.values() {
+            this.validate_projections(f)?;
+        }
         // Low-level operations use the same canonical signature inventory as
         // checking/lowering, so generic inference can consume their results.
         for name in crate::intrinsics::memory_names() {
@@ -241,16 +245,7 @@ impl Specializer {
                     self.enums.insert(d.name.name.clone(), d.clone());
                 }
                 Item::Interface(d) | Item::Trait(d) => {
-                    // Interfaces are type declarations too: normalize their
-                    // parameter/result types just as concrete impl signatures.
-                    for method in &mut d.methods {
-                        for parameter in &mut method.params {
-                            parameter.ty = self.ty(&parameter.ty, &Bindings::new())?;
-                        }
-                        if let Some(result) = &mut method.ret_type {
-                            *result = self.ty(result, &Bindings::new())?;
-                        }
-                    }
+                    self.abstract_interface(d)?;
                 }
                 Item::Union(d) => {
                     for field in &mut d.fields {
@@ -308,8 +303,14 @@ impl Specializer {
                     self.globals.insert(d.name.name.clone(), d.ty.clone());
                 }
                 Item::Impl(d) => {
-                    let mut implementation = Bindings::new();
-                    implementation.insert("Self".into(), named(&d.target.name, d.target.span));
+                    let implementation = self.implementation_bindings(&d.target, &d.associated_types)?;
+                    for (name, value) in &mut d.associated_types {
+                        *value = implementation[&format!("Self::{}", name.name)].clone();
+                    }
+                    if let Some(contract) = d.interface.as_ref().and_then(|id| self.dynamic_interfaces.get(&id.name)) {
+                        d.requirements = contract.methods.clone();
+                        self.interface_requirements(&mut d.requirements, &implementation)?;
+                    }
                     for f in &mut d.methods {
                         if !f.type_params.is_empty() || !f.generic_params.is_empty() {
                             return Err(problem(
@@ -318,6 +319,11 @@ impl Specializer {
                             ));
                         }
                         self.signature(f, &implementation)?;
+                        let receiver = nominal_name(&implementation["Self"]).unwrap_or(&d.target.name);
+                        self.closure_method_signatures.insert(
+                            (receiver.to_owned(), f.name.name.clone()),
+                            self.signatures[&f.name.name].clone(),
+                        );
                     }
                 }
                 _ => {}
@@ -328,11 +334,11 @@ impl Specializer {
         while index < self.output.len() {
             let mut item = self.output[index].clone();
             match &mut item {
-                Item::Function(f) => self.function_body(f)?,
+                Item::Function(f) => self.function_body(f, &[])?,
                 Item::Impl(d) => {
                     self.closure_impl_type = Some(named(&d.target.name, d.target.span));
                     for f in &mut d.methods {
-                        self.function_body(f)?;
+                        self.function_body(f, &d.associated_types)?;
                     }
                     self.closure_impl_type = None;
                 }
@@ -378,7 +384,7 @@ impl Specializer {
         Ok(())
     }
 
-    fn function_body(&mut self, f: &mut Function) -> Result<()> {
+    fn function_body(&mut self, f: &mut Function, associated: &[(Ident, Type)]) -> Result<()> {
         if self.dynamic_functions.contains(&f.name.name) {return Ok(());}
         self.current_owner = self.module_owners.get(&f.span).copied().unwrap_or(0);
         self.local_names.clear();
@@ -387,7 +393,10 @@ impl Specializer {
             .get(&f.name.name)
             .cloned()
             .unwrap_or_default();
-        if let Some(ty) = &self.closure_impl_type {self.bindings.insert("Self".into(),ty.clone());}
+        if let Some(ty) = &self.closure_impl_type {
+            self.bindings.insert("Self".into(),ty.clone());
+            for (id, ty) in associated { self.bindings.insert(format!("Self::{}", id.name), ty.clone()); }
+        }
         self.locals = self.globals.clone();
         for p in &f.params {
             self.reject_const_shadow(&p.name)?;
@@ -445,6 +454,8 @@ impl Specializer {
                 }
                 if let Some(t) = bindings.get(n) {
                     t.clone()
+                } else if n.split_once("::").is_some_and(|(base, _)| bindings.contains_key(base)) {
+                    return Err(Error::semantic_expected("E2104", format!("one declared associated type for '{n}'"), *s));
                 } else if let Some(alias) = self.aliases.get(n).cloned() {
                     if !alias.type_params.is_empty() {
                         return Err(problem(
@@ -473,11 +484,11 @@ impl Specializer {
             Type::Generic(n, args, s) => {
                 let arguments = args.iter().cloned().map(GenericArg::Type).collect::<Vec<_>>();
                 let arguments = self.resolve_arguments(n, &arguments, bindings, *s)?;
-                self.instantiate_type(n, arguments, *s)?
+                self.interface_application(n, arguments, *s, bindings)?
             }
             Type::GenericWithArgs { name, args, span } => {
                 let arguments = self.resolve_arguments(name, args, bindings, *span)?;
-                self.instantiate_type(name, arguments, *span)?
+                self.interface_application(name, arguments, *span, bindings)?
             }
             Type::Pointer(t, s) => Type::Pointer(Box::new(self.ty(t, bindings)?), *s),
             Type::Ref {
@@ -758,7 +769,7 @@ impl Specializer {
             }
             Expr::Path { segments, .. } => {
                 if let Some(first) = segments.first_mut() {
-                    if first.name == "Self" {if let Some(Type::Named(name,_))=self.bindings.get("Self") {first.name=name.clone();}}
+                    self.resolve_method_target(first)?;
                 }
                 if segments.len() == 2 && self.enums.contains_key(&segments[0].name) {
                     let (ty, _) = self.enum_constructor(segments, &mut [], expected, span)?;
@@ -770,7 +781,7 @@ impl Specializer {
             Expr::Call { func, args, .. } => {
                 if let Expr::Path { segments, .. } = func.as_mut() {
                     if let Some(first) = segments.first_mut() {
-                        if first.name == "Self" {if let Some(Type::Named(name,_))=self.bindings.get("Self") {first.name=name.clone();}}
+                        self.resolve_method_target(first)?;
                     }
                     if segments.len() == 2 && self.enums.contains_key(&segments[0].name) {
                         return self
@@ -1514,6 +1525,7 @@ impl Specializer {
                     }
                 } else {
                     bindings.insert(name.clone(), actual);
+                    self.bind_projections(name, bindings, span)?;
                 }
                 return Ok(());
             }
@@ -1694,7 +1706,11 @@ fn type_key(ty: &Type) -> String {
 }
 fn has_unbound(ty: &Type, params: &[Ident], bindings: &Bindings) -> bool {
     match ty {
-        Type::Named(n, _) => (params.iter().any(|p| p.name == *n) && !bindings.contains_key(n)) || (bindings.const_types.contains_key(n) && !bindings.constants.contains_key(n)),
+        Type::Named(n, _) => {
+            let base = n.split_once("::").map_or(n.as_str(), |(base, _)| base);
+            (params.iter().any(|p| p.name == base) && !bindings.contains_key(n))
+                || (bindings.const_types.contains_key(n) && !bindings.constants.contains_key(n))
+        }
         Type::ArrayExpr { elem, size, .. } => has_unbound(elem, params, bindings) || const_unbound(size, bindings),
         Type::Generic(_, ts, _) | Type::Tuple(ts, _) => {
             ts.iter().any(|t| has_unbound(t, params, bindings))

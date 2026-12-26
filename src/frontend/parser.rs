@@ -1907,14 +1907,25 @@ impl Parser {
         })
     }
 
+    fn parse_impl_name(&mut self) -> Result<Ident> {
+        let mut id = self.parse_ident()?;
+        while self.consume(&TokenKind::ColonColon) {
+            let member = self.parse_ident()?;
+            id.name.push_str("::");
+            id.name.push_str(&member.name);
+            id.span = id.span.merge(&member.span);
+        }
+        Ok(id)
+    }
+
     fn parse_impl(&mut self) -> Result<ImplBlock> {
         let start = self.current().span;
         self.expect(TokenKind::Impl)?;
 
-        let first = self.parse_ident()?;
+        let first = self.parse_impl_name()?;
 
         let (interface, target) = if self.consume(&TokenKind::For) {
-            (Some(first), self.parse_ident()?)
+            (Some(first), self.parse_impl_name()?)
         } else {
             (None, first)
         };
@@ -1922,7 +1933,19 @@ impl Parser {
         self.expect(TokenKind::LBrace)?;
 
         let mut methods = Vec::new();
+        let mut associated_types = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
+            if self.consume(&TokenKind::Type) {
+                let name = self.parse_ident()?;
+                if interface.is_none() {
+                    return Err(Error::semantic_expected("E2104", "an interface impl for an associated type", name.span));
+                }
+                self.expect(TokenKind::Eq)?;
+                let ty = self.parse_type()?;
+                self.expect(TokenKind::Semicolon)?;
+                associated_types.push((name, ty));
+                continue;
+            }
             let method = self.parse_function()?;
             if method.generic_params.iter().any(|p| matches!(p, GenericParam::Bound { .. })) {
                 return Err(Error::semantic_expected("E2104", "interface bounds on a free function", method.span));
@@ -1935,6 +1958,8 @@ impl Parser {
         Ok(ImplBlock {
             target,
             interface,
+            associated_types,
+            requirements: Vec::new(),
             methods,
             span: start.merge(&self.tokens[self.pos.saturating_sub(1)].span),
         })
@@ -1952,7 +1977,14 @@ impl Parser {
         self.expect(TokenKind::LBrace)?;
         let mut methods = Vec::new();
         let mut default_methods = Vec::new();
+        let mut associated_types = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
+            if self.consume(&TokenKind::Type) {
+                let name = self.parse_ident()?;
+                self.expect(TokenKind::Semicolon)?;
+                associated_types.push(AssociatedType { span: name.span, name, default_ty: None, bounds: Vec::new() });
+                continue;
+            }
             let signature = self.parse_fn_sig()?;
             if self.check(&TokenKind::LBrace) {
                 let body = self.parse_block()?;
@@ -1977,7 +2009,8 @@ impl Parser {
         self.expect(TokenKind::RBrace)?;
         Ok(InterfaceDef {
             name, type_params, methods, default_methods,
-            associated_types: Vec::new(),
+            associated_types,
+            abstract_templates: Vec::new(),
             supertraits: Vec::new(),
             span: start.merge(&self.tokens[self.pos.saturating_sub(1)].span),
             is_pub: false,

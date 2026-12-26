@@ -1,6 +1,7 @@
 use model::*;
 use runtime::*;
 use type_model::*;
+use interface_types::*;
 
 // Check the declaration even when no specialization is requested.
 pub fn ib_validate(ctx:*BootContext,parameter:*BootType)->bool{
@@ -17,6 +18,11 @@ pub fn ib_validate(ctx:*BootContext,parameter:*BootType)->bool{
    prior=prior.next;
   }
   bound=bound.next;
+ }
+ let mut use_site:*BootNode=parameter.fields;
+ while use_site!=0 as *BootNode{
+  if ia_contract(ctx,use_site.ty,use_site.token)==0 as *BootType{return false;}
+  use_site=use_site.next;
  }
  return true;
 }

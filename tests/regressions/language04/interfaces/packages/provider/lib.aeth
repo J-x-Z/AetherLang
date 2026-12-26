@@ -1,0 +1,8 @@
+use core_api as api;
+pub struct Sample{x:i32}
+pub type PublicSample=Sample;
+impl api::Source for PublicSample{
+ type Item=i32;
+ pub fn read(self:&Self)->Self::Item{self.x}
+}
+pub fn sample()->Sample{Sample{x:41}}

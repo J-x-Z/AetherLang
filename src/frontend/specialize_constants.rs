@@ -7,6 +7,8 @@ use std::ops::{Deref, DerefMut};
 #[derive(Clone, Default)]
 pub(super) struct Bindings {
     types: HashMap<String, Type>,
+    pub bounds: HashMap<String, Vec<Ident>>,
+    pub abstract_templates: Option<std::cell::RefCell<HashSet<String>>>,
     pub constants: HashMap<String, BoundConstant>,
     pub const_types: HashMap<String, Type>,
 }
@@ -25,8 +27,10 @@ impl Bindings {
                     span: name.span,
                 });
             }
-            if let GenericParam::Const { name, ty } = parameter {
-                result.const_types.insert(name.name, *ty);
+            match parameter {
+                GenericParam::Const { name, ty } => { result.const_types.insert(name.name, *ty); }
+                GenericParam::Bound { name, bounds } => { result.bounds.insert(name.name, bounds); }
+                _ => {}
             }
         }
         Ok(result)

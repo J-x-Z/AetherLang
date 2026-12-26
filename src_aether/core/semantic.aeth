@@ -695,6 +695,15 @@ fn boot_check_entry(ctx:*BootContext,item:*BootNode)->bool {
 pub fn boot_check(ctx:*BootContext)->bool {
  if ctx.failed || ctx.program==(0 as *BootNode) { return false; }
  if !boot_normalize(ctx)||!boot_dynamic_check(ctx)||!boot_methods_check(ctx){return false;}
+ let mut implementation:*BootDynImplementation=ctx.dynamic_impls;
+ while implementation!=0 as *BootDynImplementation{
+  let mut member:*BootNode=implementation.associated;
+  while member!=0 as *BootNode{
+   if !boot_type_valid(ctx,member.ty,member.token,true){return false;}
+   member=member.next;
+  }
+  implementation=implementation.next;
+ }
  // Register all declarations before any body, allowing forward calls/types.
  let mut item:*BootNode=ctx.program.body;
  while item!=(0 as *BootNode) && !ctx.failed {
@@ -893,6 +902,10 @@ fn boot_check_generic_call(ctx:*BootContext,node:*BootNode,function:*BootNode,ex
  let instance:*BootNode=boot_function_instance(ctx,function,bindings,node.token);
  // Direct match and ? need concrete payload layouts before lowering projections.
  if ctx.failed || !boot_type_valid(ctx,instance.ty,node.token,true){return 0 as *BootNode;}
+ if function.ty.kind==BY_PARAMETER&&function.ty.base!=0 as *BootType&&expected!=0 as *BootType&&
+    expected.kind!=BY_INFER&&boot_type_concrete(expected,0)&&instance.ty!=expected&&instance.ty.kind!=BY_NEVER{
+  boot_diagnostic(ctx,node.token,"E2100","associated result type mismatch");return 0 as *BootNode;
+ }
  return instance;
 }
 

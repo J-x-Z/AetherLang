@@ -1,0 +1,8 @@
+pub struct Sample{x:i32}
+pub fn sample()->Sample{Sample{x:1}}
+// Same names and layout as the provider. This interface has a different identity.
+pub interface Source{type Item;fn read(self:&Self)->Self::Item;}
+impl Source for Sample{
+ type Item=i32;
+ pub fn read(self:&Self)->i32{self.x}
+}

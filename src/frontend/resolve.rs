@@ -390,7 +390,8 @@ impl Rewriter<'_> {
     fn ty(&mut self, ty: &mut Type) -> Result<()> {
         match ty {
             Type::Dyn(n, _) => { if !self.type_locals.contains(n) { self.name(n); } },
-            Type::Named(n, _) => if !self.type_locals.contains(n) && !self.const_locals.contains(n) { self.name(n); },
+            Type::Named(n, _) => if !self.type_locals.contains(n) && !self.const_locals.contains(n)
+                && !n.split_once("::").is_some_and(|(base, _)| self.type_locals.contains(base)) { self.name(n); },
             Type::Generic(n, args, _) => { if !self.type_locals.contains(n) { self.name(n); } for ty in args { self.ty(ty)?; } }
             Type::GenericWithArgs { name, args, .. } => { if !self.type_locals.contains(name) { self.name(name); } for arg in args { match arg { GenericArg::Type(t) => self.ty(t)?, GenericArg::Const(e) => self.expr(e)? } } }
             Type::Pointer(t, _) | Type::Slice(t, _) | Type::Volatile(t, _) => self.ty(t)?,
@@ -469,7 +470,12 @@ impl Rewriter<'_> {
             Item::Function(f) => self.function(f, true)?,
             Item::Struct(s) => { self.generic_types(&mut s.generic_params)?; self.ident(&mut s.name); for f in &mut s.fields { self.ty(&mut f.ty)?; } for i in &mut s.invariants { self.expr(&mut i.condition)?; } }
             Item::Enum(e) => { self.generic_types(&mut e.generic_params)?; self.ident(&mut e.name); for v in &mut e.variants { for t in &mut v.fields { self.ty(t)?; } } }
-            Item::Impl(i) => { self.ident(&mut i.target); if let Some(t) = &mut i.interface { self.ident(t); } for f in &mut i.methods { self.function(f, false)?; } }
+            Item::Impl(i) => {
+                self.ident(&mut i.target);
+                if let Some(t) = &mut i.interface { self.ident(t); }
+                for (_, ty) in &mut i.associated_types { self.ty(ty)?; }
+                for f in &mut i.methods { self.function(f, false)?; }
+            }
             Item::Const(c) => { self.ident(&mut c.name); if let Some(t) = &mut c.ty { self.ty(t)?; } self.expr(&mut c.value)?; }
             Item::Static(s) => { self.ident(&mut s.name); self.ty(&mut s.ty)?; if let Some(e) = &mut s.value { self.expr(e)?; } }
             Item::TypeAlias(t) => { self.ident(&mut t.name); self.ty(&mut t.ty)?; }

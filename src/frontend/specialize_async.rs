@@ -1328,7 +1328,7 @@ fn replace_expr(
         &mut |b| replace_block(b, types, exprs, chunks),
     )
 }
-fn walk_block(block: &mut Block, visit: &mut impl FnMut(&mut Expr) -> Result<()>) -> Result<()> {
+pub(super) fn walk_block(block: &mut Block, visit: &mut impl FnMut(&mut Expr) -> Result<()>) -> Result<()> {
     for s in &mut block.stmts {
         let e = match s {
             Stmt::Expr(e) | Stmt::Semi(e) => Some(e),

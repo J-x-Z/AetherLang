@@ -32,6 +32,7 @@ class Matrix:
         self.drivers = {"seed": args.seed.resolve(), "native": args.compiler.resolve()}
         self.cc = args.cc
         self.sanitize = args.sanitize
+        self.modules = {}
         self.env = dict(os.environ, TMPDIR=str(self.work), UBSAN_OPTIONS="halt_on_error=1",
                         ASAN_OPTIONS="detect_stack_use_after_return=1")
         self.report = dict(commands=[], files={}, compilers={str(p): digest(p) for p in self.drivers.values()})
@@ -51,11 +52,18 @@ class Matrix:
             raise RuntimeError(f"{args} output mismatch at {pos}\n{result.stderr[:800]}")
         return result
 
+    def flags(self, path):
+        flags = [path, "--sysroot", REPO]
+        for name, source in self.modules.get(path, {}).items():
+            self.report["files"][str(source)] = digest(source)
+            flags.extend(["--module", f"{name}={source}"])
+        return flags
+
     def positive(self, path, expected):
         print(f"Run {path.name}", flush=True)
         self.report["files"][str(path)] = digest(path)
         for name, driver in self.drivers.items():
-            flags = [path, "--sysroot", REPO]
+            flags = self.flags(path)
             self.run("check", [driver, "check", *flags])
             for backend, suffix in (("c", "c"), ("llvm", "ll")):
                 stem = f"{path.stem}-{name}-{backend}"
@@ -78,7 +86,7 @@ class Matrix:
     def negative(self, path, seed, native, message):
         self.report["files"][str(path)] = digest(path)
         for name, driver in self.drivers.items():
-            flags = [path, "--sysroot", REPO, "--error-format", "json"]
+            flags = [*self.flags(path), "--error-format", "json"]
             out = self.work / f"rejected-{name}"
             marker = b"previous artifact\n"
             for stage in ("check", "c", "llvm"):

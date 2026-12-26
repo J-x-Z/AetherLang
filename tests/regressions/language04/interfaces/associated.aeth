@@ -1,0 +1,41 @@
+extern "C"{fn puts(s:*u8)->i32;}
+struct Box<T>{value:T}
+interface Source{
+ fn read(self:&Self)->Self::Item;
+ type Item;
+ fn duplicate(self:&Self)->(Self::Item,Self::Item){
+  let first:Self::Item=self.read();
+  return (first,self.read());
+ }
+ fn boxed(self:&Self)->Box<Self::Item>{
+  return Box{value:self.read()};
+ }
+}
+struct Token{x:i32}
+struct Flag{x:bool}
+impl Source for Token{
+ fn read(self:&Self)->Self::Item{self.x}
+ type Item=i32;
+}
+impl Source for Flag{
+ type Item=bool;
+ fn read(self:&Self)->bool{self.x}
+}
+fn read<T:Source>(x:&T)->T::Item{
+ let pair:(T::Item,T::Item)=x.duplicate();
+ return pair.0;
+}
+fn box_value<T:Source>(x:&T)->Box<T::Item>{x.boxed()}
+fn choose<T:Source>(x:&T,other:T::Item,select:bool)->T::Item{
+ if select{return read(x);}
+ return other;
+}
+fn main()->i32{
+ let a:Token=Token{x:41};
+ let b:Flag=Flag{x:true};
+ if choose(&a,42,false)!=42||choose(&a,42,true)!=41{return 1;}
+ if !read(&b)||!box_value(&b).value{return 2;}
+ let boxed:Box<i32>=box_value(&a);
+ if boxed.value!=41{return 3;}
+ puts("associated=ok");return 0;
+}

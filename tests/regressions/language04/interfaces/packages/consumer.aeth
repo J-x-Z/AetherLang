@@ -1,0 +1,11 @@
+use api_alias::{first,Source};
+use data_pack::sample;
+use data_alias::PublicSample;
+use shadow_pack as shadow;
+fn read<T:Source>(x:&T)->T::Item{first(x)}
+fn main()->i32{
+ let a:PublicSample=sample();
+ let b:shadow::Sample=shadow::sample();
+ if a.reserve_one(read(&a))!=42||b.x!=1{return 1;}
+ return 0;
+}
