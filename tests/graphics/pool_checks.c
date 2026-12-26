@@ -261,4 +261,44 @@ static void pace(void) {
         OK(ag_pace_destroy(s));
     }
 }
-int main(void) {lifetimes();pace();oracle();return 0;}
+static void stage_and_time_bounds(void) {
+    void *p=ag_pool_new(arena,64,64,3,99);
+    uint64_t a,b,t,e[6];
+    CHECK(p);
+    OK(ag_pool_alloc(p,12,16,1,&a));
+    OK(ag_pool_alloc(p,16,16,1,&b));
+    uint8_t *source=arena+ag_pool_offset(p,a),*target=arena+ag_pool_offset(p,b);
+    *source=42;*target=17;
+    CHECK(ag_pool_stage(p,b,source+11,2)==AG_POOL_INVALID);
+    CHECK(ag_pool_stage(p,b,source+12,1)==AG_POOL_INVALID);
+    OK(ag_pool_prepare(p,&a,1,1,7,&t));
+    CHECK(ag_pool_stage(p,b,source,1)==AG_POOL_BUSY);
+    OK(ag_pool_commit(p,t));
+    OK(ag_pool_submit(p,a,2,5));
+    OK(ag_pool_complete(p,1,7));
+    CHECK(ag_pool_stage(p,b,source,1)==AG_POOL_BUSY);
+    CHECK(*target==17 && !ag_pool_stat(p,AG_POOL_COPIES));
+    OK(ag_pool_complete(p,2,5));
+    OK(ag_pool_stage(p,b,source,1));
+    CHECK(*target==42 && ag_pool_stat(p,AG_POOL_COPIES)==1);
+    OK(ag_pool_retire(p,a));
+    CHECK(ag_pool_stage(p,b,source,1)==AG_POOL_INVALID);
+    OK(ag_pool_retire(p,b));
+    OK(ag_pool_destroy(p));
+
+    void *s=ag_pace_new(1,1);
+    OK(ag_pace_window(s,0,AG_PACE_LOW_LATENCY,10,10,0));
+    CHECK(ag_pace_offer(s,0,1,0,MAX,1)==-1);
+    OK(ag_pace_offer(s,0,1,MAX-11,0,1));
+    CHECK(ag_pace_poll(s,MAX-11,e)==AG_PACE_SUBMIT);
+    OK(ag_pace_finish(s,e[4],MAX-11,0));
+    OK(ag_pace_offer(s,0,2,MAX-10,0,1));
+    CHECK(ag_pace_poll(s,MAX-10,e)==AG_PACE_WAIT && e[3]==MAX-1);
+    CHECK(ag_pace_poll(s,MAX-1,e)==AG_PACE_SUBMIT);
+    OK(ag_pace_finish(s,e[4],MAX-1,0));
+    OK(ag_pace_offer(s,0,3,MAX-1,0,1));
+    CHECK(ag_pace_poll(s,MAX-1,e)==AG_PACE_DROP && !e[4]);
+    CHECK(ag_pace_poll(s,MAX-1,e)==AG_PACE_IDLE);
+    OK(ag_pace_destroy(s));
+}
+int main(void) {lifetimes();pace();stage_and_time_bounds();oracle();return 0;}

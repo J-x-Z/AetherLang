@@ -29,6 +29,8 @@ uint64_t ag_pool_size(void *pool, uint64_t handle);
 uint64_t ag_pool_frame(void *pool, uint64_t handle);
 uint8_t *ag_pool_map(void *pool, uint64_t handle); /* exclusive CPU access */
 int32_t ag_pool_unmap(void *pool, uint64_t handle);
+/* External data must be readable. An arena source must belong entirely to
+ * one current lease, with no prepared batch or incomplete device work. */
 int32_t ag_pool_stage(void *pool, uint64_t handle, uint8_t *data, uint64_t bytes);
 int32_t ag_pool_retain(void *pool, uint64_t handle); /* external lifetime pin */
 int32_t ag_pool_release(void *pool, uint64_t handle);
@@ -62,7 +64,8 @@ int32_t ag_pace_offer(void *scheduler, uint32_t window, uint64_t frame,
 int32_t ag_pace_input(void *scheduler, uint32_t window, uint64_t time);
 /* Returns action or negative error. out6 = window, frame, deadline, wake,
  * ticket, oldest input timestamp. UINT64_MAX wake means wait for an event.
- * Only SUBMIT reserves a flight. Finish exactly once, including errors. */
+ * UINT64_MAX is reserved on all time inputs. An unrepresentable refresh
+ * time drops the offer. Only SUBMIT reserves a flight. Finish exactly once. */
 int32_t ag_pace_poll(void *scheduler, uint64_t now, uint64_t *out6);
 int32_t ag_pace_finish(void *scheduler, uint64_t ticket, uint64_t done, int32_t error);
 uint32_t ag_pace_depth(void *scheduler, uint32_t window);

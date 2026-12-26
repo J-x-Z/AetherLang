@@ -255,6 +255,21 @@ pub fn ag_pool_stage(raw:*void,h:u64,data:*u8,bytes:u64)->i32 {
     if i==0 {return AG_POOL_STALE;}
     if data==0 as *u8 || bytes==0 || bytes>p.nodes[i].bytes ||
        bytes>NO_GAP-p.stats[AG_POOL_COPIED_BYTES] {return AG_POOL_INVALID;}
+    // An alias into the arena must be readable for the whole copy. A
+    // pointer to an earlier generation is not a fence completion event.
+    let src:u64=data as u64;
+    let lo:u64=p.base as u64;
+    if bytes>((~(0 as usize)) as u64)-src {return AG_POOL_INVALID;}
+    if src<lo+p.span && lo<src+bytes {
+        if src<lo || src+bytes>lo+p.span {return AG_POOL_INVALID;}
+        let begin:u64=src-lo;
+        let mut j:u32=p.head;
+        while j!=0 && p.nodes[j].offset+p.nodes[j].bytes<=begin {j=p.nodes[j].next;}
+        if j==0 {return AG_POOL_INVALID;}
+        let r:*Lease=&p.nodes[j] as *Lease;
+        if begin<r.offset || begin+bytes>r.offset+r.bytes {return AG_POOL_INVALID;}
+        if r.retired || r.prepared || outstanding(p,r) {return AG_POOL_BUSY;}
+    }
     let dst:*u8=ag_pool_map(raw,h);
     if dst==0 as *u8 {return AG_POOL_BUSY;}
     memmove(dst as *void,data as *void,bytes as usize);
