@@ -19,11 +19,26 @@ static void validate(const char *path, int ok) {
     memset(&record, 0x55, sizeof record);
     old = record;
     int rc = asc_decode(src, (uint32_t)n, &record);
+    ASCCommit staging;
+    ASCChannel q={UINT64_C(0x876543210abcdef1),0};
+    ASCReceipt receipt={11,12,13};
     if (!ok) {
         assert(rc < 0 && memcmp(&old, &record, sizeof old)==0);
+        assert(asc_prepare(&q,src,(uint32_t)n,&staging,&receipt)==rc && !q.last);
+        assert(receipt.session==11 && receipt.previous==12 && receipt.serial==13);
         return;
     }
     assert(rc==0 && record.serial && n==72+16*record.damage_count);
+    q.session=record.session;
+    assert(!asc_prepare(&q,src,(uint32_t)n,&staging,&receipt) && !q.last);
+    assert(!memcmp(&staging,&record,n));
+    ASCReceipt retry;
+    assert(!asc_prepare(&q,src,(uint32_t)n,&staging,&retry) && !q.last);
+    assert(!asc_finish(&q,&retry) && q.last==record.serial);
+    assert(asc_finish(&q,&receipt)==ASC_ORDER);
+    assert(asc_prepare(&q,src,(uint32_t)n,&staging,&retry)==ASC_ORDER);
+    q.session=record.session^1;
+    assert(asc_finish(&q,&receipt)==ASC_STALE && q.last==record.serial);
     ASCChannel ch = {record.session, 0};
     assert(!asc_check(&ch, &record) && !ch.last);
     assert(!asc_accept(&ch, &record) && ch.last==record.serial);
@@ -39,6 +54,7 @@ static void validate(const char *path, int ok) {
     for (size_t i=0; i<n; ++i) {
         old=record;
         assert(asc_decode(src,(uint32_t)i,&old)<0 && !memcmp(&old,&record,sizeof old));
+        assert(asc_prepare(&ch,src,(uint32_t)i,&staging,&receipt)==ASC_FORMAT);
     }
     assert(!asc_encode(&record,(uint8_t *)&record,sizeof record,&written));
     assert(!asc_decode((uint8_t *)&record,written,&record));

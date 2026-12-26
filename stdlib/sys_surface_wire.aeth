@@ -21,6 +21,8 @@ pub struct ASCCommit {
 }
 @repr(C)
 pub struct ASCChannel {pub session:u64,pub last:u64}
+@repr(C)
+pub struct ASCReceipt {pub session:u64,pub previous:u64,pub serial:u64}
 
 #[no_mangle]
 pub fn asc_abi()->u32 {1}
@@ -105,4 +107,35 @@ pub fn asc_accept(ch:*ASCChannel,c:*ASCCommit)->i32 {
     let rc:i32=asc_check(ch,c);
     if rc==0 {ch.last=c.serial;}
     rc
+}
+fn overlaps(p:*void,n:u64,q:*void,m:u64)->bool {
+    let a:u64=p as u64;let b:u64=q as u64;
+    if a<=b {return b-a<n;}
+    a-b<m
+}
+// A successful prepare grants no rights. Only a locally authorized queue
+// owner may advance the channel, after reserving space for the whole commit.
+#[no_mangle]
+pub fn asc_prepare(ch:*ASCChannel,src:*u8,n:u32,slot:*ASCCommit,out:*ASCReceipt)->i32 {
+    if ch==0 as *ASCChannel || src==0 as *u8 || slot==0 as *ASCCommit || out==0 as *ASCReceipt {
+        return ASC_INVALID;
+    }
+    if n<72 || n>1096 || ((n-72)&15)!=0 {return ASC_FORMAT;}
+    if overlaps(ch as *void,16,slot as *void,1096) || overlaps(ch as *void,16,out as *void,24) ||
+       overlaps(slot as *void,1096,out as *void,24) {return ASC_INVALID;}
+    memmove(slot as *void,src as *void,n as usize);
+    convert(slot as *u8,n);
+    if slot.damage_count!=(n-72)/16 {return ASC_FORMAT;}
+    let rc:i32=asc_check(ch,slot);
+    if rc!=0 {return rc;}
+    *out=ASCReceipt{session:ch.session,previous:ch.last,serial:slot.serial};
+    0
+}
+#[no_mangle]
+pub fn asc_finish(ch:*ASCChannel,r:*ASCReceipt)->i32 {
+    if ch==0 as *ASCChannel || r==0 as *ASCReceipt {return ASC_INVALID;}
+    if ch.session==0 || ch.session!=r.session {return ASC_STALE;}
+    if ch.last!=r.previous || ch.last>=r.serial {return ASC_ORDER;}
+    ch.last=r.serial;
+    0
 }

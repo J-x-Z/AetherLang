@@ -22,6 +22,7 @@ typedef struct {
     ASCDamage damage[ASC_MAX_RECTS];
 } ASCCommit;
 typedef struct { uint64_t session,last; } ASCChannel;
+typedef struct { uint64_t session,previous,serial; } ASCReceipt;
 
 /* Failure leaves output and channel unchanged. Only damage[0..damage_count)
  * is meaningful. Encoding and decoding support overlapping src and dst.
@@ -34,6 +35,16 @@ int32_t asc_decode(const uint8_t *src, uint32_t bytes, ASCCommit *out);
  * never after backpressure or a failed resource lookup. Initialize as {session,0}. */
 int32_t asc_check(const ASCChannel *, const ASCCommit *);
 int32_t asc_accept(ASCChannel *, const ASCCommit *);
+
+/* Single-pass admission into a private, unpublished queue slot. On failure
+ * the slot is scratch and must be discarded. The channel and receipt stay
+ * unchanged. Use separate storage for the channel, receipt and slot. Keep
+ * the slot immutable after prepare, authorize it locally, then finish once
+ * the operation cannot fail. Backpressure just discards the receipt. These
+ * are local records, not rights or data to accept from a remote peer. */
+int32_t asc_prepare(const ASCChannel *, const uint8_t *src, uint32_t bytes,
+                    ASCCommit *slot, ASCReceipt *);
+int32_t asc_finish(ASCChannel *, const ASCReceipt *);
 
 #ifdef __cplusplus
 }
