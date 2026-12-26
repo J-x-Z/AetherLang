@@ -1,0 +1,8 @@
+# Complete APR1 frames on an existing VirtIO port. Pixels travel separately
+# as ADL1 packets. No shared mapping is claimed between the two processes.
+transport surface 826495809
+policy fixed virtio
+local 64 0
+peer 64 0
+price 1 0
+route virtio 0 1152 0 0 0 0 0 0 0 0 0 0
