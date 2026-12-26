@@ -131,3 +131,29 @@ python3 -B scripts/aether-web.py examples/web/hybrid.aeth --compiler "$AETHC" \
 构建网页还需带 wasm32 的 Clang 和 wasm-ld。打开 `compare.html` 即可离线输入或选点。公开示例只内嵌种子 11 的合成双月训练点及两个只读模型。图形为 SVG，计算为单线程标量 WASM。可以实时切换独立采样（操作码 0）与四位联合采样（操作码 2）。原生与 WASM 对照覆盖 268 次调用，最大差 2.23×10⁻¹⁶ 以内，拒绝 26 个非法请求。页面没有持续动画。公开模型校验脚本默认只比对，更新夹具需显式写入。
 
 可选的本机测试使用 [Web Crypto](https://www.w3.org/TR/webcrypto/) 的 [AES-GCM 解密](https://developer.mozilla.org/en-US/docs/Web/API/SubtleCrypto/decrypt)。只接受用户提供的 32 字节原始测试密钥、12 字节 IV、密文及其末尾的 16 字节标签，无附加数据，明文为任务 1 的四线混合 ANM1。密钥和 IV 由外部提供方管理，同一把密钥下不可重复使用 IV。缺少安全上下文或认证失败时不能加载。页面不处理 CMS、不验证发布者、不持久化密钥，浏览器对临时副本的擦除没有保证。正式加密发行使用原生流程。
+
+## 可选的批量量子训练
+
+[批量训练器](../examples/learning/batch.aeth)使用同一套模型、数据生成器、损失、AdamW 和 ANM1。每轮用 128 个样本做一次更新。下例在 macOS 的仓库根执行，`C` 指向 0.4 开发编译器，`OUT` 指向新建的绝对路径。在 Linux 上给第一个 `build` 追加 `-l dl`。
+
+```sh
+clang -std=c11 -O2 -c runtime/compute/loader.c -o "$OUT/loader.o"
+"$C" build examples/learning/batch.aeth --sysroot "$PWD" --backend llvm -O2 \
+  --link-object "$OUT/loader.o" -o "$OUT/batch"
+"$C" build examples/learning/train.aeth --sysroot "$PWD" --backend llvm -O2 -o "$OUT/train"
+"$OUT/batch" fp64 1 12 7 "$OUT/ref.anm"
+"$OUT/batch" cpu 1 12 7 "$OUT/cpu.anm"
+"$OUT/train" score "$OUT/cpu.anm" 0 0 11 1
+"$OUT/train" resume 1 "$OUT/cpu.anm" 1 "$OUT/resumed.anm"
+```
+
+`fp64` 用复数精确态算法，`cpu` 使用实数 FP32，均不打开设备插件。基础训练器 `train.aeth` 可完全省去动态加载器。在包含 Metal 的开发包中设置 `KIT` 为编译器所在目录后可运行以下命令。Vulkan 需要相应的供应库和 `qlayer-vulkan.adk`。要求设备时加载失败即返回错误。
+
+```sh
+"$OUT/batch" metal 1 12 7 "$OUT/metal.anm" \
+  "$KIT/runtime/device/metal.dylib" "$KIT/runtime/device/qlayer-metal.adk"
+```
+
+`ad_quantum_batch` 与 `ad_quantum_device` 的每行输入为角度槽、每线一个 Z 权重和一个偏置。输出是一列分类分数。模拟与局部导数为 FP32，头、归约、磁带与优化器为 FP64，求导不包含舍入操作。`ad_linearized_rows` 只保存独立样本的对角块，128 行、每行 73 个输入和 1 个输出时，导数数据从 1,196,032 B 降为 9,344 B。关闭设备会话后仍能计算 JVP 与 VJP。共享权重通过广播反传求和，不对含噪或含测量反馈的线路使用本核。
+
+在 [M4 测试](HETERO04.md)中，LLVM 宿主对任务 1 的 12 线和任务 2 的 8 线各训练 7 轮，种子 11。对照 FP64，CPU FP32、Metal 和 Vulkan 的最大权重误差低于 3.31×10⁻⁷，优化器矩误差低于 6.76×10⁻⁹。两项独立测试集分别命中 60/128 和 104/128。切回标量训练器后，第 8 轮使用原来的八个小批次，优化步从 7 到 15。这个短实验用于核对混合精度、保存与续训。上文固定五个种子的对照实验决定模型推荐。
