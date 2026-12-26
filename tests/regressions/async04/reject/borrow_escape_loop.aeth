@@ -1,0 +1,10 @@
+fn main(){
+ let mut x:i32=0;
+ let mut r:&i32=&x;
+ while x<2{
+  let y:i32=0;
+  r=&y;
+  continue;
+ }
+ let result:i32=*r;
+}

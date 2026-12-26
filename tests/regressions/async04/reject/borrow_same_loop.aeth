@@ -1,0 +1,10 @@
+fn main(){
+ let mut x:i32=0;
+ let mut i:i32=0;
+ while i<2{
+  let loan:&mut i32=&mut x;
+  x+=1;
+  *loan+=1;
+  i+=1;
+ }
+}

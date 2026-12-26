@@ -72,14 +72,19 @@ pub fn br_expire(state:*BootBorrowState){
  let mut p:*BootBorrowEnv=state.env;while p!=0 as *BootBorrowEnv{
   if br_contains(p.binding.ty,0){
    let mut live:*BootBorrowUse=state.live;let mut used:bool=false;
-   while live!=0 as *BootBorrowUse{if br_used(live.node,p.binding){used=true;}live=live.next;}
+   // A loop back edge retains uses of outer bindings. Declarations inside
+   // its body are fresh each iteration and cannot be live at the header.
+   while live!=0 as *BootBorrowUse{
+    if live.depth>=p.depth&&br_used(live.node,p.binding){used=true;break;}
+    live=live.next;
+   }
    if !used{p.origins=0 as *BootBorrowOrigin;}
   }p=p.next;
  }
 }
 pub fn br_live(state:*BootBorrowState,node:*BootNode)->*BootBorrowUse{
  let p:*BootBorrowUse=boot_alloc(state.ctx,size_of(BootBorrowUse) as u64) as *BootBorrowUse;
- if p!=0 as *BootBorrowUse{p.node=node;p.next=state.live;state.live=p;}return p;
+ if p!=0 as *BootBorrowUse{p.node=node;p.depth=state.depth;p.next=state.live;state.live=p;}return p;
 }
 pub fn br_summary(state:*BootBorrowState,function:*BootNode)->*BootBorrowSummary{
  let mut p:*BootBorrowSummary=state.summaries;while p!=0 as *BootBorrowSummary{if p.function==function{return p;}p=p.next;}return 0 as *BootBorrowSummary;
