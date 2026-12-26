@@ -1,0 +1,212 @@
+// Route declarations are data only. Resource selectors must resolve to
+// unconditional, unsigned fields in the protocol IR before code emission.
+use schema::{eq,read_limit};
+use pir::*;
+use sys_protocol::{AP_MIN_FRAME,AP_MAX_FRAME};
+use sys_transport::*;
+use alloc::alloc_zeroed;
+extern "C" {
+    fn free(p:*void);
+    fn snprintf(dst:*u8,n:usize,fmt:*u8,...)->i32;
+    fn write(fd:i32,data:*u8,n:u64)->i64;
+}
+
+pub struct ATRBinding {
+    pub id:*u8,pub generation:*u8,pub required:u32,pub nullable:u32,
+    pub low:ATransportPlan,pub high:ATransportPlan
+}
+pub struct ATRConfig {
+    pub local:ATransportOffer,pub peer:ATransportOffer,
+    pub uses:u32,pub energy:u32,pub fixed:u32,pub path:u32,
+    pub count:u32,pub line:u32,pub routes:[ATransportRoute;32],
+    pub bindings:[ATRBinding;128]
+}
+pub fn atr_report(path:*u8,line:u32,msg:*u8)->i32 {
+    let mut buf:[u8;768]=[0;768];
+    let out:*u8=&mut buf[0] as *u8;
+    let n:i32=snprintf(out,768,"aether-transport: %.400s:%u: %.300s\n",path,line,msg);
+    if n>0 && n<768 {write(2,out,n as u64);}
+    1
+}
+pub fn path_name(p:u32)->*u8 {
+    if p==ATR_DIRECT {return "direct";}
+    if p==ATR_REFERENCE {return "reference";}
+    if p==ATR_SHARED {return "shared";}
+    if p==ATR_RING {return "ring";}
+    if p==ATR_UNIX {return "unix";}
+    if p==ATR_MACH {return "mach";}
+    if p==ATR_VIRTIO {return "virtio";}
+    if p==ATR_VSOCK {return "vsock";}
+    if p==ATR_TCP {return "tcp";}
+    if p==ATR_QUIC {return "quic";}
+    if p==ATR_STREAM {return "stream";}
+    "none"
+}
+fn path_number(name:*u8)->u32 {
+    let mut i:u32=1;
+    while i<=11 {if eq(name,path_name(i)) {return i;} i+=1;}
+    0
+}
+fn number(word:*u8,max:u64,out:*u64)->bool {
+    let mut n:u64=0;
+    let mut i:u32=0;
+    while word[i]!=0 {
+        if i>=20 || word[i]<48 || word[i]>57 {return false;}
+        let d:u64=(word[i]-48) as u64;
+        if d>max || n>(max-d)/10 {return false;}
+        n=n*10+d;i+=1;
+    }
+    *out=n;
+    i!=0
+}
+fn u32_value(word:*u8,max:u32,out:*u32)->bool {
+    let mut n:u64=0;
+    if !number(word,max as u64,&mut n as *u64) {return false;}
+    *out=n as u32;true
+}
+fn offer(t:**u8,out:*ATransportOffer)->bool {
+    out.modes=atr_bit(ATR_STAGE);out.kinds=atr_bit(ATR_BUFFER);
+    u32_value(t[1],2047,&mut out.paths as *u32) && out.paths!=0 &&
+    u32_value(t[2],255,&mut out.features as *u32)
+}
+fn resource(p:*ProtocolIR,c:*ATRConfig,t:**u8)->bool {
+    let mut i:u32=0;
+    while i<p.nm && !eq(p.msgs[i].name,t[1]) {i+=1;}
+    if i==p.nm || eq(t[2],t[3]) {return false;}
+    let m:*PIRMessage=&mut p.msgs[i] as *PIRMessage;
+    let b:*ATRBinding=&mut c.bindings[i] as *ATRBinding;
+    if b.id!=0 as *u8 {return false;}
+    let mut j:u32=0;
+    while j<m.count {
+        let a:*PIRArg=&mut p.args[m.first+j] as *PIRArg;
+        if a.since==m.since && a.code==PIR_UINT {
+            if eq(a.name,t[2]) && a.width==8 {b.id=a.name;}
+            if eq(a.name,t[3]) && (a.width==4 || a.width==8) {b.generation=a.name;}
+        }
+        j+=1;
+    }
+    if t[4]!=0 as *u8 {b.nullable=1;}
+    b.required=ATR_SAME_OBJECT;
+    b.id!=0 as *u8 && b.generation!=0 as *u8
+}
+fn route(c:*ATRConfig,t:**u8)->bool {
+    if c.count==32 {return false;}
+    let r:*ATransportRoute=&mut c.routes[c.count] as *ATransportRoute;
+    r.path=path_number(t[1]);r.mode=ATR_STAGE;r.kinds=atr_bit(ATR_BUFFER);
+    if r.path==0 || !u32_value(t[2],255,&mut r.required as *u32) ||
+       !number(t[3],AP_MAX_FRAME as u64,&mut r.limit as *u64) ||
+       (r.limit!=0 && r.limit<(AP_MIN_FRAME as u64)) ||
+       !number(t[4],18446744073709551615,&mut r.setup_ns as *u64) {return false;}
+    let mut i:u32=0;
+    while i<9 {
+        if !u32_value(t[5+i],4294967295,&mut r.cost[i] as *u32) {return false;}
+        i+=1;
+    }
+    c.count+=1;true
+}
+fn parse(p:*ProtocolIR,c:*ATRConfig,text:*u8,n:u32)->*u8 {
+    let mut pos:u32=0;
+    let mut state:u32=0;
+    while pos<n {
+        c.line+=1;
+        let start:u32=pos;
+        while pos<n && text[pos]!=10 {
+            if text[pos]==0 {return "embedded NUL";}
+            if pos-start>=512 {return "line longer than 512 bytes";}
+            pos+=1;
+        }
+        text[pos]=0;pos+=1;
+        let mut words:[*u8;14]=[0 as *u8;14];
+        let t:**u8=&mut words[0] as **u8;
+        let mut i:u32=start;
+        let mut k:u32=0;
+        while text[i]!=0 {
+            let ch:u8=text[i];
+            if ch==35 {text[i]=0;break;}
+            if ch==32 || ch==9 || ch==13 {text[i]=0;}
+            else if i==start || text[i-1]==0 {
+                if k==14 {return "too many columns";}
+                t[k]=text+i;k+=1;
+            }
+            i+=1;
+        }
+        if k==0 {continue;}
+        if state==0 {
+            let mut id:u32=0;
+            if k!=3 || !eq(t[0],"transport") || !eq(t[1],p.name) ||
+               !u32_value(t[2],4294967295,&mut id as *u32) || id!=p.id {
+                return "expected transport NAME ID matching the schema";
+            }
+        } else if state==1 {
+            if k<2 || k>3 || !eq(t[0],"policy") {return "expected policy dynamic or policy fixed [PATH]";}
+            if eq(t[1],"fixed") {
+                c.fixed=1;
+                if k==3 {c.path=path_number(t[2]);if c.path==0 {return "unknown fixed path";}}
+            } else if !eq(t[1],"dynamic") || k!=2 {return "invalid selection policy";}
+        } else if state==2 {
+            if k!=3 || !eq(t[0],"local") || !offer(t,&mut c.local as *ATransportOffer) {return "invalid local PATHS FEATURES";}
+        } else if state==3 {
+            if k!=3 || !eq(t[0],"peer") || !offer(t,&mut c.peer as *ATransportOffer) {return "invalid peer PATHS FEATURES";}
+        } else if state==4 {
+            if k!=3 || !eq(t[0],"price") || !u32_value(t[1],4294967295,&mut c.uses as *u32) ||
+               c.uses==0 || !u32_value(t[2],4294967295,&mut c.energy as *u32) {return "invalid price USES ENERGY_WEIGHT";}
+        } else if eq(t[0],"resource") {
+            if (k!=4 && !(k==5 && eq(t[4],"optional"))) || !resource(p,c,t) {return "resource requires one unique message and unconditional u64 ID and u32/u64 generation fields [optional]";}
+        } else if eq(t[0],"route") {
+            if k!=14 || !route(c,t) {return "invalid route PATH FEATURES LIMIT SETUP and nine costs (at most 32 routes)";}
+        } else {return "expected resource or route";}
+        state+=1;
+    }
+    if c.count==0 {return "missing route declarations";}
+    0 as *u8
+}
+pub fn drop_routes(c:*ATRConfig) {free(c as *void)}
+pub fn load_routes(path:*u8,p:*ProtocolIR)->*ATRConfig {
+    let mut n:u32=0;
+    let text:*u8=read_limit(path,65536,&mut n as *u32);
+    if text==0 as *u8 {atr_report(path,0,"cannot read policy (maximum 64 KiB)");return 0 as *ATRConfig;}
+    let c:*ATRConfig=alloc_zeroed(1,size_of(ATRConfig) as u64) as *ATRConfig;
+    if c==0 as *ATRConfig {free(text as *void);atr_report(path,0,"out of memory");return c;}
+    let reason:*u8=parse(p,c,text,n);
+    free(text as *void);
+    if reason!=0 as *u8 {atr_report(path,c.line,reason);drop_routes(c);return 0 as *ATRConfig;}
+    c
+}
+
+// Evaluate both limits of each message. The dynamic policy may legitimately
+// reject long tails. Fixed selection must cover the entire declared range.
+pub fn compile_routes(path:*u8,p:*ProtocolIR,c:*ATRConfig)->i32 {
+    let mut i:u32=0;
+    while i<p.nm {
+        let m:*PIRMessage=&mut p.msgs[i] as *PIRMessage;
+        let b:*ATRBinding=&mut c.bindings[i] as *ATRBinding;
+        if (m.flags&PIR_EXTERNAL)!=0 {b.required|=ATR_SAME_OBJECT;}
+        let mut original:[u32;32]=[0;32];
+        let mut j:u32=0;
+        while j<c.count {
+            original[j]=c.routes[j].required;
+            c.routes[j].required|=b.required;
+            j+=1;
+        }
+        let mut request:ATransportRequest=ATransportRequest{bytes:(p.header+m.minimum) as u64,changed:0,encoded:0,
+            kind:ATR_BUFFER,uses:c.uses,fixed_path:c.path,fixed_mode:ATR_STAGE,energy_weight:c.energy,reserved:0};
+        let a:*ATransportOffer=&mut c.local as *ATransportOffer;
+        let peer:*ATransportOffer=&mut c.peer as *ATransportOffer;
+        let r:*ATransportRoute=&mut c.routes[0] as *ATransportRoute;
+        let low:i32=atr_compile(a,peer,&mut request as *ATransportRequest,r,c.count,&mut b.low as *ATransportPlan);
+        request.bytes=(p.header+m.maximum) as u64;
+        let high:i32=atr_compile(a,peer,&mut request as *ATransportRequest,r,c.count,&mut b.high as *ATransportPlan);
+        j=0;
+        while j<c.count {c.routes[j].required=original[j];j+=1;}
+        if low!=0 || (c.fixed!=0 && high!=0) {
+            let failed:*ATransportPlan=if low!=0 {&mut b.low as *ATransportPlan} else {&mut b.high as *ATransportPlan};
+            let mut msg:[u8;256]=[0;256];
+            let out:*u8=&mut msg[0] as *u8;
+            let n:u32=if low!=0 {p.header+m.minimum} else {p.header+m.maximum};
+            snprintf(out,256,"no route for %s at %u bytes (first rejection mask %u)",m.name,n,failed.rejected[0]);
+            return atr_report(path,c.line,out);
+        }
+        i+=1;
+    }
+    0
+}

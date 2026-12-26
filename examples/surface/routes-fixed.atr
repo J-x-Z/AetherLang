@@ -1,0 +1,12 @@
+# Cost inputs illustrate selection. Calibrate them for the target host.
+transport surface 826495809
+policy fixed
+# Paths 24 = ring + Unix, feature 2 = independently resolvable object.
+local 24 2
+peer 24 2
+# Expected uses, energy weight in ns per microjoule.
+price 8 100
+resource commit buffer_id buffer_generation optional
+# Path, features, byte limit, setup ns, then the nine ATransportRoute costs.
+route ring 0 256 80 4 12 0 0 5 8 0 0 4
+route unix 0 1152 0 8 0 100 0 100 12 0 32 7

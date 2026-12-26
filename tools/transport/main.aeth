@@ -1,0 +1,66 @@
+// Standalone APR1 transport compiler. Reuse the protocol tool's schema,
+// protocol IR and typed C codec. No runtime template or subprocess.
+use schema::*;
+use pir::*;
+use emit_c::emit_c;
+use atr_config::*;
+use atr_emit::{route_header,route_json};
+extern "C" {
+    fn fopen(path:*u8,mode:*u8)->*void;fn ferror(f:*void)->i32;fn fclose(f:*void)->i32;
+    fn mkdir(path:*u8,mode:u32)->i32;fn remove(path:*u8)->i32;fn rmdir(path:*u8)->i32;
+    fn snprintf(dst:*u8,n:usize,fmt:*u8,...)->i32;fn printf(fmt:*u8,...)->i32;
+}
+fn name(i:u32)->*u8 {
+    if i==0 {return "protocol.h";}
+    if i==1 {return "transport.h";}
+    "transport.json"
+}
+fn generate(s:*ProtoSchema,p:*ProtocolIR,c:*ATRConfig,path:*u8)->i32 {
+    if mkdir(path,448)!=0 {return atr_report(path,0,"output must be a new directory with an existing parent");}
+    let mut buf:[u8;4096]=[0;4096];
+    let file:*u8=&mut buf[0] as *u8;
+    let mut i:u32=0;
+    while i<3 {
+        let n:i32=snprintf(file,4096,"%s/%s",path,name(i));
+        if n<=0 || n>=4096 {break;}
+        let f:*void=fopen(file,"wb");
+        if f==0 as *void {break;}
+        if i==0 {emit_c(f,s);}
+        else if i==1 {route_header(f,p,c);}
+        else {route_json(f,p,c);}
+        let failed:i32=ferror(f);
+        if fclose(f)!=0 || failed!=0 {remove(file);break;}
+        i+=1;
+    }
+    if i==3 {return 0;}
+    while i>0 {i-=1;snprintf(file,4096,"%s/%s",path,name(i));remove(file);}
+    rmdir(path);
+    atr_report(path,0,"cannot write transport package")
+}
+fn help()->i32 {
+    printf("%s","aether-transport check SCHEMA.ap ROUTES.atr\n");
+    printf("%s","aether-transport generate SCHEMA.ap ROUTES.atr --out NEW_DIR\n");
+    2
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc==2 && eq(argv[1],"--version") {printf("%s","aether-transport 1 (APR1, transport ABI 1)\n");return 0;}
+    if argc==2 && eq(argv[1],"--help") {help();return 0;}
+    let emit:bool=argc==6 && eq(argv[1],"generate") && eq(argv[4],"--out");
+    if !emit && !(argc==4 && eq(argv[1],"check")) {return help();}
+    let s:*ProtoSchema=load_schema(argv[2]);
+    if s==0 as *ProtoSchema {return 1;}
+    let p:*ProtocolIR=pir_apr(s);
+    if p==0 as *ProtocolIR {drop_schema(s);return atr_report(argv[2],0,"out of memory for protocol IR");}
+    let c:*ATRConfig=load_routes(argv[3],p);
+    let mut rc:i32=1;
+    if c!=0 as *ATRConfig {
+        rc=compile_routes(argv[3],p,c);
+        if rc==0 && emit {rc=generate(s,p,c,argv[5]);}
+        if rc==0 {
+            printf("{\"protocol\":\"%s\",\"id\":%u,\"messages\":%u,\"routes\":%u,\"fixed\":%u}\n",
+                   p.name,p.id,p.nm,c.count,c.fixed);
+        }
+        drop_routes(c);
+    }
+    pir_drop(p);drop_schema(s);rc
+}

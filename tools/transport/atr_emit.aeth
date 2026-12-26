@@ -1,0 +1,194 @@
+// Emit bounded per-message specializations and an inspectable route report.
+// Only validated schema symbols and integers become C tokens.
+use atr_config::*;
+use pir::*;
+use sys_transport::*;
+extern "C" {fn fprintf(f:*void,fmt:*u8,...)->i32;}
+
+fn policy(c:*ATRConfig)->*u8 {if c.fixed!=0 {return "fixed";} "dynamic"}
+fn comma(i:u32)->*u8 {if i==0 {return "";} ","}
+fn vector(f:*void,v:*u32,count:u32) {
+    let mut i:u32=0;
+    while i<count {fprintf(f,"%s%u",comma(i),v[i]);i+=1;}
+}
+fn estimates(f:*void,b:*ATransportPlan,n:u32) {
+    fprintf(f,"{\"bytes\":%u,\"path\":\"%s\",\"total_ns\":%llu,\"energy_nj\":%llu,\"rejected\":[",
+            n,path_name(b.path),b.total_ns,b.energy_nj);
+    vector(f,&mut b.rejected[0] as *u32,b.count);
+    fprintf(f,"%s","]}");
+}
+pub fn route_json(f:*void,p:*ProtocolIR,c:*ATRConfig) {
+    fprintf(f,"{\"schema\":\"aether.transport.v1\",\"wire\":\"APR1\",\"protocol\":\"%s\",\"id\":%u,",p.name,p.id);
+    fprintf(f,"\"version\":%u,\"features\":%llu,\"kind\":\"buffer\",\"mode\":\"stage\",",p.version,p.features);
+    fprintf(f,"\"policy\":\"%s\",\"pin\":\"%s\",\"uses\":%u,\"energy_weight\":%u,",
+            policy(c),path_name(c.path),c.uses,c.energy);
+    fprintf(f,"\"local\":{\"paths\":%u,\"features\":%u},\"peer\":{\"paths\":%u,\"features\":%u},\n",
+            c.local.paths,c.local.features,c.peer.paths,c.peer.features);
+    fprintf(f,"%s","\"routes\":[");
+    let mut i:u32=0;
+    while i<c.count {
+        let r:*ATransportRoute=&mut c.routes[i] as *ATransportRoute;
+        fprintf(f,"%s\n{\"path\":\"%s\",\"required\":%u,\"limit\":%llu,\"setup_ns\":%llu,\"cost\":[",
+                comma(i),path_name(r.path),r.required,r.limit,r.setup_ns);
+        vector(f,&mut r.cost[0] as *u32,9);
+        fprintf(f,"%s","]}");i+=1;
+    }
+    fprintf(f,"%s","],\n\"messages\":[");i=0;
+    while i<p.nm {
+        let m:*PIRMessage=&mut p.msgs[i] as *PIRMessage;
+        let b:*ATRBinding=&mut c.bindings[i] as *ATRBinding;
+        fprintf(f,"%s\n{\"name\":\"%s\",\"id\":%u,\"since\":%u,\"features\":%llu,\"required\":%u,",
+                comma(i),m.name,m.opcode,m.since,m.features,b.required);
+        if b.id!=0 as *u8 {fprintf(f,"\"resource\":{\"id\":\"%s\",\"generation\":\"%s\",\"optional\":%u},",b.id,b.generation,b.nullable);}
+        if c.fixed!=0 {fprintf(f,"\"selected\":%u,",b.high.index);}
+        fprintf(f,"%s","\"minimum\":");estimates(f,&mut b.low as *ATransportPlan,p.header+m.minimum);
+        fprintf(f,"%s",",\"maximum\":");estimates(f,&mut b.high as *ATransportPlan,p.header+m.maximum);
+        fprintf(f,"%s","}");i+=1;
+    }
+    fprintf(f,"%s","]}\n");
+}
+fn emit_route(f:*void,r:*ATransportRoute,required:u32) {
+    fprintf(f,"    {%uu,ATR_STAGE,ATR_BIT(ATR_BUFFER),%uu,UINT64_C(%llu),UINT64_C(%llu),{",
+            r.path,r.required|required,r.limit,r.setup_ns);
+    vector(f,&mut r.cost[0] as *u32,9);
+    fprintf(f,"%s","},0}");
+}
+fn emit_table(f:*void,p:*ProtocolIR,c:*ATRConfig,required:u32) {
+    let mut i:u32=0;
+    while i<p.nm && c.bindings[i].required!=required {i+=1;}
+    if i==p.nm {return;}
+    fprintf(f,"\nstatic const ATransportRoute at_%s_rows_%u[]={\n",p.name,required);
+    i=0;
+    while i<c.count {emit_route(f,&mut c.routes[i] as *ATransportRoute,required);fprintf(f,"%s",",\n");i+=1;}
+    fprintf(f,"%s","};\n");
+}
+fn emit_state(f:*void,s:*u8,c:*ATRConfig) {
+    fprintf(f,"%s","/* One zero-initialized transmitter and stable frame per ordered channel.\n");
+    fprintf(f,"%s"," * Do not mutate either while pending. An interrupted stream must finish\n");
+    fprintf(f,"%s"," * this frame or be torn down before its storage may be reused. */\n");
+    fprintf(f,"%s","typedef struct {\n");
+    fprintf(f,"%s","    ATransport *transport;\n");
+    fprintf(f,"%s","    ATransportOffer local, peer;\n");
+    fprintf(f,"%s","    APProfile profile;\n");
+    fprintf(f,"%s","    ATransportPlan plan;\n");
+    fprintf(f,"%s","    ATransportRef resource;\n");
+    fprintf(f,"%s","    uint8_t *frame;\n");
+    fprintf(f,"%s","    uint32_t capacity, owner, message, size, route, pending, busy;\n");
+    fprintf(f,"%s","    int32_t status, apr_status;\n");
+    fprintf(f,"} at_%s_tx;\n",s);
+    fprintf(f,"%s","\n");
+    fprintf(f,"static inline int32_t at_%s_protocol_error(at_%s_tx *t, int32_t rc) {\n",s,s);
+    fprintf(f,"%s","    t->apr_status=rc;\n");
+    fprintf(f,"%s","    t->status=rc==AP_BOUNDS?ATR_BOUNDS:rc==AP_ALIAS?ATR_ALIAS:ATR_FORMAT;\n");
+    fprintf(f,"%s","    return t->status;\n");
+    fprintf(f,"%s","}\n");
+    fprintf(f,"static inline int32_t at_%s_init(at_%s_tx *t, ATransport *ctx, uint32_t owner,\n",s,s);
+    fprintf(f,"%s","        const APProfile *profile, const ATransportOffer *local, const ATransportOffer *peer,\n");
+    fprintf(f,"%s","        uint8_t *storage, uint32_t capacity) {\n");
+    fprintf(f,"%s","    if (!t || !ctx || !owner || !profile || !local || !peer || !storage) return ATR_INVALID;\n");
+    fprintf(f,"%s","    if (t->pending || t->busy) return ATR_BUSY;\n");
+    fprintf(f,"    APProfile base=ap_%s_profile(), agreed, offered=*profile;\n",s);
+    fprintf(f,"%s","    ATransportOffer l=*local, r=*peer;\n");
+    fprintf(f,"%s","    memset(t,0,sizeof *t); t->route=UINT32_MAX;\n");
+    fprintf(f,"%s","    if (l.paths>2047 || r.paths>2047 || l.modes>511 || r.modes>511 ||\n");
+    fprintf(f,"%s","        l.kinds>4095 || r.kinds>4095 || l.features>255 || r.features>255)\n");
+    fprintf(f,"%s","        return t->status=ATR_INVALID;\n");
+    fprintf(f,"%s","    if (capacity<AP_MIN_FRAME) return t->status=ATR_BOUNDS;\n");
+    fprintf(f,"%s","    int32_t rc=ap_negotiate(&base,&offered,&agreed);\n");
+    fprintf(f,"    if (rc) return at_%s_protocol_error(t,rc);\n",s);
+    fprintf(f,"    if (agreed.version!=offered.version) return at_%s_protocol_error(t,AP_VERSION);\n",s);
+    fprintf(f,"    if (agreed.features!=offered.features) return at_%s_protocol_error(t,AP_FEATURE);\n",s);
+    fprintf(f,"    l.paths&=%uu; r.paths&=%uu;\n",c.local.paths,c.peer.paths);
+    fprintf(f,"    l.features&=%uu; r.features&=%uu;\n",c.local.features,c.peer.features);
+    fprintf(f,"%s","    t->local=l; t->peer=r; t->profile=agreed; t->transport=ctx;\n");
+    fprintf(f,"%s","    t->frame=storage; t->capacity=capacity; t->owner=owner;\n");
+    fprintf(f,"%s","    return ATR_OK;\n");
+    fprintf(f,"%s","}\n");
+    fprintf(f,"%s","\n");
+    fprintf(f,"static inline int32_t at_%s_lookup(at_%s_tx *t) {\n",s,s);
+    fprintf(f,"%s","    ATransportDesc desc;\n");
+    fprintf(f,"%s","    int32_t rc=atr_lookup(t->transport,t->resource,&desc);\n");
+    fprintf(f,"%s","    if (rc) return rc;\n");
+    fprintf(f,"%s","    return desc.owner==t->owner && (desc.rights&ATR_READ)?ATR_OK:ATR_DENIED;\n");
+    fprintf(f,"%s","}\n");
+    fprintf(f,"static inline int32_t at_%s_retry(at_%s_tx *t) {\n",s,s);
+    fprintf(f,"%s","    if (!t || !t->pending) return ATR_INVALID;\n");
+    fprintf(f,"%s","    if (t->busy) return ATR_BUSY;\n");
+    fprintf(f,"%s","    if (t->status<0) return t->status;\n");
+    fprintf(f,"%s","    if (t->resource.id) {\n");
+    fprintf(f,"        int32_t rc=at_%s_lookup(t);\n",s);
+    fprintf(f,"%s","        if (rc) return t->status=rc;\n");
+    fprintf(f,"%s","    }\n");
+    fprintf(f,"%s","    t->busy=1;\n");
+    fprintf(f,"%s","    t->status=atr_send(t->transport,&t->plan,t->frame,t->size);\n");
+    fprintf(f,"%s","    t->busy=0;\n");
+    fprintf(f,"%s","    if (!t->status) t->pending=0;\n");
+    fprintf(f,"%s","    return t->status;\n");
+    fprintf(f,"%s","}\n");
+    fprintf(f,"%s","\n");
+    fprintf(f,"static inline int32_t at_%s_detail_select(at_%s_tx *t, const APMessage *spec, uint32_t tail,\n",s,s);
+    fprintf(f,"%s","        ATransportRef key, uint32_t tracked, const ATransportRoute *routes, uint32_t count,\n");
+    fprintf(f,"%s","        uint32_t fixed_path, uint32_t fixed_index) {\n");
+    fprintf(f,"%s","    if (!t || !t->transport || !spec || !routes || !count) return ATR_INVALID;\n");
+    fprintf(f,"%s","    if (t->pending || t->busy) return ATR_BUSY;\n");
+    fprintf(f,"%s","    t->size=0; t->apr_status=AP_OK; t->message=spec->id;\n");
+    fprintf(f,"%s","    t->resource=key; t->route=UINT32_MAX;\n");
+    fprintf(f,"%s","    memset(&t->plan,0,sizeof t->plan);\n");
+    fprintf(f,"%s","    uint32_t bytes=0;\n");
+    fprintf(f,"%s","    int32_t rc=ap_measure(&t->profile,spec,tail,&bytes);\n");
+    fprintf(f,"    if (rc) return at_%s_protocol_error(t,rc);\n",s);
+    fprintf(f,"%s","    if (bytes>t->capacity) return t->status=ATR_BOUNDS;\n");
+    fprintf(f,"%s","    if (tracked) {\n");
+    fprintf(f,"%s","        if (!key.id || !key.generation) return t->status=ATR_INVALID;\n");
+    fprintf(f,"        rc=at_%s_lookup(t);\n",s);
+    fprintf(f,"%s","        if (rc) return t->status=rc;\n");
+    fprintf(f,"%s","    }\n");
+    fprintf(f,"    ATransportRequest request={bytes,0,0,ATR_BUFFER,%uu,fixed_path,ATR_STAGE,%uu,0};\n",c.uses,c.energy);
+    fprintf(f,"%s","    rc=atr_select(t->transport,&t->local,&t->peer,&request,routes,count,&t->plan);\n");
+    fprintf(f,"%s","    if (!rc) t->route=fixed_path?fixed_index:t->plan.index;\n");
+    fprintf(f,"%s","    return t->status=rc;\n");
+    fprintf(f,"%s","}\n");
+}
+fn emit_sender(f:*void,p:*ProtocolIR,c:*ATRConfig,i:u32) {
+    let m:*PIRMessage=&mut p.msgs[i] as *PIRMessage;
+    let b:*ATRBinding=&mut c.bindings[i] as *ATRBinding;
+    let n:*u8=p.name;
+    let tail:bool=p.args[m.first+m.count-1].code==PIR_BYTES;
+    fprintf(f,"\nstatic inline int32_t at_%s_send_%s(at_%s_tx *t, const APMeta *meta,\n",n,m.name,n);
+    fprintf(f,"        const ap_%s_msg_%s *value",n,m.name);
+    if tail {fprintf(f,"%s",", const uint8_t *tail, uint32_t length");}
+    fprintf(f,"%s",") {\n    if (!t || !meta || !value) return ATR_INVALID;\n    if (t->pending || t->busy) return ATR_BUSY;\n");
+    let mut tracked:*u8="0";
+    if b.id!=0 as *u8 {
+        tracked=if b.nullable!=0 {"key.id || key.generation"} else {"1"};
+        fprintf(f,"    ATransportRef key={value->f_%s,value->f_%s};\n",b.id,b.generation);
+    } else {fprintf(f,"%s","    ATransportRef key={0,0};\n");}
+    let len:*u8=if tail {"length"} else {"0"};
+    let data:*u8=if tail {"tail"} else {"NULL"};
+    if c.fixed!=0 {
+        fprintf(f,"%s","    static const ATransportRoute row=\n");
+        emit_route(f,&mut c.routes[b.high.index] as *ATransportRoute,b.required);
+        fprintf(f,"%s",";\n");
+    }
+    fprintf(f,"    int32_t rc=at_%s_detail_select(t,ap_%s_spec_%s(),%s,key,%s,",n,n,m.name,len,tracked);
+    if c.fixed!=0 {
+        fprintf(f,"&row,1,%u,%u);\n",b.high.path,b.high.index);
+    } else {
+        fprintf(f,"at_%s_rows_%u,%u,0,0);\n",n,b.required,c.count);
+    }
+    fprintf(f,"%s","    if (rc) return rc;\n");
+    fprintf(f,"    rc=ap_%s_encode_%s(&t->profile,meta,value,%s,%s,t->frame,t->capacity,&t->size);\n",n,m.name,data,len);
+    fprintf(f,"    if (rc) return at_%s_protocol_error(t,rc);\n",n);
+    fprintf(f,"    t->pending=1;\n    return at_%s_retry(t);\n}\n",n);
+}
+pub fn route_header(f:*void,p:*ProtocolIR,c:*ATRConfig) {
+    fprintf(f,"/* Generated APR1 %s dispatch. Link transport, protocol_io and protocol. */\n",policy(c));
+    fprintf(f,"#ifndef AT_%s_TRANSPORT_H\n#define AT_%s_TRANSPORT_H\n",p.name,p.name);
+    fprintf(f,"%s","#include <string.h>\n#include \"protocol.h\"\n#include \"atransport_apr.h\"\n\n");
+    fprintf(f,"#define AT_%s_FIXED %uu\n",p.name,c.fixed);
+    if c.fixed==0 {emit_table(f,p,c,0);emit_table(f,p,c,ATR_SAME_OBJECT);}
+    emit_state(f,p.name,c);
+    let mut i:u32=0;
+    while i<p.nm {emit_sender(f,p,c,i);i+=1;}
+    fprintf(f,"%s","#endif\n");
+}
