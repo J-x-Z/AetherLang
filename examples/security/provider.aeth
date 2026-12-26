@@ -1,0 +1,56 @@
+// OpenSSL provider example. Private inputs on stdin only.
+use provider_io::*;
+use crypto_provider::*;
+use result::Result;
+use asset_profile::{ASSET_MAX_BYTES,ASSET_MAX_ENVELOPE};
+use sha256::sha256_hex;
+
+extern "C" {
+    fn printf(format:*u8,...)->i32;
+    fn strcmp(a:*u8,b:*u8)->i32;
+}
+fn show(digest:AssetDigest) {
+    let h:[u8;65]=sha256_hex(digest.bytes);
+    printf("%s\n",&h[0] as *u8);
+}
+fn run(argc:i32,a:**u8)->Result<(),i32> {
+    if argc==2 && strcmp(a[1],"probe")==0 {
+        let c:Capabilities=crypto_probe();
+        printf("{\"random\":%d,\"ed25519\":%d,\"ml_dsa65\":%d,\"ml_kem768\":%d,\"gcm\":%d}\n",
+               c.random as i32,c.ed25519 as i32,c.ml_dsa65 as i32,c.ml_kem768 as i32,c.gcm as i32);
+        return Result::Ok(());
+    }
+    if argc==3 && strcmp(a[1],"key-id")==0 {
+        let k:own ProviderKey=public_key(a[2])?;
+        show(crypto_key_id(&k)?);
+        return Result::Ok(());
+    }
+    if argc==3 && strcmp(a[1],"hash")==0 {
+        let f:own Loaded=load_file(a[2],ASSET_MAX_ENVELOPE)?;
+        show(crypto_digest(view(&f))?);
+        return Result::Ok(());
+    }
+    if argc==4 && strcmp(a[1],"sign")==0 {
+        let s:own ProviderKey=pipe_key()?;
+        let m:own Loaded=load_file(a[2],ASSET_MAX_ENVELOPE)?;
+        return write_file(a[3],crypto_sign(&s,view(&m))?);
+    }
+    if argc==5 && strcmp(a[1],"verify")==0 {
+        let pk:own ProviderKey=public_key(a[2])?;
+        let m:own Loaded=load_file(a[3],ASSET_MAX_ENVELOPE)?;
+        let sig:own Loaded=load_file(a[4],8192)?;
+        if !crypto_verify(&pk,view(&m),AssetSignature{algorithm:pk.algorithm,data:view(&sig)}) {
+            return Result::Err(CRYPTO_REJECT);
+        }
+        return Result::Ok(());
+    }
+    if argc==5 && strcmp(a[1],"seal")==0 {
+        let cert:own Loaded=load_file(a[2],65536)?;
+        let plain:own Loaded=load_file(a[3],ASSET_MAX_BYTES)?;
+        return write_file(a[4],crypto_seal(view(&cert),view(&plain))?);
+    }
+    Result::Err(2)
+}
+fn main(argc:i32,a:**u8)->i32 {
+    match run(argc,a) {Result::Ok(_)=>0,Result::Err(code)=>code}
+}

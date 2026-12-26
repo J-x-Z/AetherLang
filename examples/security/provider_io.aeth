@@ -1,0 +1,52 @@
+// Keep file ownership out of the cryptographic API. This example reads a
+// single bounded DER identity from a binary pipe, never from argv or env.
+use crypto_provider::*;
+use bytes::Bytes;
+use stdio_binary::fdopen_binary_read;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+use result::Result;
+use artifact_io::artifact_publish;
+
+extern "C" {
+    fn fread(p:*void,size:usize,count:usize,file:*void)->usize;
+    fn ferror(file:*void)->i32;
+    fn fclose(file:*void)->i32;
+}
+
+pub struct Loaded {storage:Vec<u8>}
+@drop
+fn discard(f:own Loaded) {
+    let mut v:Vec<u8>=unsafe {f.storage};
+    crypto_clean(Bytes{data:v.data,len:v.len});
+    vec_free(&mut v as *Vec<u8>);
+}
+pub fn load_file(path:*u8,max:u64)->Result<own Loaded,i32> {
+    let v:Vec<u8>=read_path_bytes(path,max)?;
+    let file:own Loaded=unsafe {Loaded{storage:v} as own Loaded};
+    Result::Ok(file)
+}
+pub fn view(f:&own Loaded)->Bytes {
+    unsafe {Bytes{data:f.storage.data,len:f.storage.len}}
+}
+pub fn write_file(path:*u8,v:Vec<u8>)->Result<(),i32> {
+    let file:own Loaded=unsafe {Loaded{storage:v} as own Loaded};
+    artifact_publish(path,view(&file))
+}
+pub fn public_key(path:*u8)->Result<own ProviderKey,i32> {
+    let file:own Loaded=load_file(path,16384)?;
+    crypto_import_der(view(&file),false)
+}
+pub fn pipe_key()->Result<own ProviderKey,i32> {
+    let file:*void=fdopen_binary_read(0);
+    if file==0 as *void {return Result::Err(CRYPTO_PROFILE);}
+    let mut key:[u8;16385]=[0;16385];
+    let p:*u8=&mut key[0] as *u8;
+    let n:usize=fread(p as *void,1,16385,file);
+    let failed:bool=ferror(file)!=0;
+    if fclose(file)!=0 || failed {
+        crypto_clean(Bytes{data:p,len:16385});
+        return Result::Err(CRYPTO_PROFILE);
+    }
+    crypto_import_der(Bytes{data:p,len:n as u64},true)
+}

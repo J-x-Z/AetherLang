@@ -1,0 +1,217 @@
+// Optional OpenSSL 3+ provider binding. No algorithm implementation, key
+// generation, persistence or fallback inside the language. DER imports are
+// for disposable identities. A service may instead borrow a provider handle.
+use c_abi::CLong;
+use result::Result;
+use bytes::Bytes;
+use vec::{Vec,vec_new,vec_reserve,vec_free};
+use asset_profile::{asset_content_length,ASSET_MAX_BYTES,ASSET_MAX_ENVELOPE};
+use secure_asset::with_verified_asset;
+
+pub const ALG_ED25519:u32=1;
+pub const ALG_ML_DSA65:u32=2;
+pub const ALG_ML_KEM768:u32=3;
+pub const CRYPTO_PROFILE:i32=61;
+pub const CRYPTO_MEMORY:i32=62;
+pub const CRYPTO_UNAVAILABLE:i32=63;
+pub const CRYPTO_REJECT:i32=64;
+pub struct Capabilities {random:bool,ed25519:bool,ml_dsa65:bool,ml_kem768:bool,gcm:bool}
+pub struct ProviderKey {key:*void,algorithm:u32,private_key:bool}
+pub struct AssetDigest {bytes:[u8;32]}
+pub struct AssetSignature {algorithm:u32,data:Bytes}
+pub struct EncryptedAsset {data:Bytes}
+extern "C" {
+    fn OPENSSL_cleanse(ptr:*void,n:u64);
+    fn CRYPTO_memcmp(a:*void,b:*void,n:usize)->i32;
+    fn RAND_bytes(ptr:*u8,count:i32)->i32;
+    fn EVP_Q_digest(ctx:*void,algorithm:*u8,props:*u8,data:*void,n:usize,
+                    out:*u8,len:*usize)->i32;
+    fn EVP_SIGNATURE_fetch(ctx:*void,name:*u8,props:*u8)->*void;
+    fn EVP_SIGNATURE_free(s:*void);
+    fn EVP_KEM_fetch(ctx:*void,name:*u8,props:*u8)->*void;
+    fn EVP_KEM_free(s:*void);
+    fn EVP_CIPHER_fetch(ctx:*void,name:*u8,props:*u8)->*void;
+    fn EVP_CIPHER_free(s:*void);
+    fn d2i_AutoPrivateKey(out:*void,cursor:**u8,n:CLong)->*void;
+    fn d2i_PUBKEY(out:*void,cursor:**u8,n:CLong)->*void;
+    fn i2d_PUBKEY(key:*void,out:**u8)->i32;
+    fn EVP_PKEY_free(key:*void);
+    fn EVP_PKEY_up_ref(key:*void)->i32;
+    fn EVP_PKEY_is_a(key:*void,kind:*u8)->i32;
+    fn EVP_MD_CTX_new()->*void;
+    fn EVP_MD_CTX_free(ctx:*void);
+    fn EVP_DigestSignInit(ctx:*void,pctx:*void,md:*void,engine:*void,key:*void)->i32;
+    fn EVP_DigestSign(ctx:*void,sig:*u8,n:*usize,bytes:*u8,len:usize)->i32;
+    fn EVP_DigestVerifyInit(ctx:*void,pctx:*void,md:*void,engine:*void,key:*void)->i32;
+    fn EVP_DigestVerify(ctx:*void,sig:*u8,n:usize,bytes:*u8,len:usize)->i32;
+    fn d2i_X509(out:*void,cursor:**u8,n:CLong)->*void;
+    fn X509_free(cert:*void);
+    fn X509_get0_pubkey(cert:*void)->*void;
+    fn OPENSSL_sk_new_null()->*void;
+    fn OPENSSL_sk_push(stack:*void,cert:*void)->i32;
+    fn OPENSSL_sk_free(stack:*void);
+    fn BIO_new_mem_buf(data:*void,n:i32)->*void;
+    fn BIO_free(bio:*void)->i32;
+    fn EVP_aes_256_gcm()->*void;
+    fn CMS_encrypt(certs:*void,input:*void,cipher:*void,flags:u32)->*void;
+    fn CMS_ContentInfo_free(info:*void);
+    fn i2d_CMS_ContentInfo(info:*void,out:**u8)->i32;
+    fn ERR_clear_error();
+}
+
+pub fn crypto_clean(bytes:Bytes) {
+    if bytes.data!=0 as *u8 && bytes.len!=0 {OPENSSL_cleanse(bytes.data as *void,bytes.len);}
+}
+pub fn crypto_random(out:Bytes)->Result<(),i32> {
+    if out.data==0 as *u8 || out.len==0 || out.len>2147483647 {return Result::Err(CRYPTO_PROFILE);}
+    if RAND_bytes(out.data,out.len as i32)!=1 {crypto_clean(out);return Result::Err(CRYPTO_UNAVAILABLE);}
+    Result::Ok(())
+}
+// Fetching is only discovery. A positive CMS capability requires an actual
+// seal and authenticated open on the selected recipient and provider.
+pub fn crypto_probe()->Capabilities {
+    let null:*void=0 as *void;
+    let prop:*u8=0 as *u8;
+    let ed:*void=EVP_SIGNATURE_fetch(null,"ED25519",prop);
+    let dsa:*void=EVP_SIGNATURE_fetch(null,"ML-DSA-65",prop);
+    let kem:*void=EVP_KEM_fetch(null,"ML-KEM-768",prop);
+    let gcm:*void=EVP_CIPHER_fetch(null,"AES-256-GCM",prop);
+    let mut tmp:[u8;16]=[0;16];
+    let bytes:Bytes=Bytes{data:&mut tmp[0] as *u8,len:16};
+    let rng:bool=match crypto_random(bytes) {Result::Ok(_)=>true,Result::Err(_)=>false};
+    crypto_clean(bytes);
+    let caps:Capabilities=Capabilities{random:rng,ed25519:ed!=null,ml_dsa65:dsa!=null,ml_kem768:kem!=null,gcm:gcm!=null};
+    EVP_SIGNATURE_free(ed);EVP_SIGNATURE_free(dsa);EVP_KEM_free(kem);EVP_CIPHER_free(gcm);
+    ERR_clear_error();
+    caps
+}
+pub fn crypto_digest(bytes:Bytes)->Result<AssetDigest,i32> {
+    if (bytes.data==0 as *u8 && bytes.len!=0) || bytes.len>((-1 as usize) as u64) {return Result::Err(CRYPTO_PROFILE);}
+    let mut n:usize=0;
+    let mut digest:AssetDigest=AssetDigest{bytes:[0;32]};
+    if EVP_Q_digest(0 as *void,"SHA256",0 as *u8,bytes.data as *void,bytes.len as usize,
+                    &mut digest.bytes[0] as *u8,&mut n as *usize)!=1 || n!=32 {
+        return Result::Err(CRYPTO_UNAVAILABLE);
+    }
+    Result::Ok(digest)
+}
+pub fn crypto_equal(a:AssetDigest,b:AssetDigest)->bool {
+    CRYPTO_memcmp(&a.bytes[0] as *u8 as *void,&b.bytes[0] as *u8 as *void,32)==0
+}
+fn key_kind(key:*void)->u32 {
+    if key==0 as *void {return 0;}
+    if EVP_PKEY_is_a(key,"ED25519")==1 {return ALG_ED25519;}
+    if EVP_PKEY_is_a(key,"ML-DSA-65")==1 {return ALG_ML_DSA65;}
+    if EVP_PKEY_is_a(key,"ML-KEM-768")==1 {return ALG_ML_KEM768;}
+    0
+}
+@drop
+fn crypto_release(k:own ProviderKey) {unsafe {EVP_PKEY_free(k.key);}}
+
+// Take one additional reference. The original is still owned by the caller.
+pub fn crypto_retain(key:*void,private_key:bool)->Result<own ProviderKey,i32> {
+    let algorithm:u32=key_kind(key);
+    if algorithm==0 || EVP_PKEY_up_ref(key)!=1 {return Result::Err(CRYPTO_PROFILE);}
+    let handle:own ProviderKey=unsafe {ProviderKey{key:key,algorithm:algorithm,private_key:private_key} as own ProviderKey};
+    Result::Ok(handle)
+}
+
+// Writable private DER is consumed even on a failed import. Public input
+// must be an exact SubjectPublicKeyInfo object, not an arbitrary text file.
+pub fn crypto_import_der(input:Bytes,private_key:bool)->Result<own ProviderKey,i32> {
+    let mut cursor:*u8=input.data;
+    let mut key:*void=0 as *void;
+    if input.data!=0 as *u8 && input.len!=0 && input.len<=16384 {
+        if private_key {key=d2i_AutoPrivateKey(0 as *void,&mut cursor as **u8,input.len as CLong);}
+        else {key=d2i_PUBKEY(0 as *void,&mut cursor as **u8,input.len as CLong);}
+    }
+    if private_key {crypto_clean(input);}
+    let algorithm:u32=key_kind(key);
+    if algorithm==0 || cursor!=input.data+input.len {
+        EVP_PKEY_free(key);ERR_clear_error();return Result::Err(CRYPTO_PROFILE);
+    }
+    let handle:own ProviderKey=unsafe {ProviderKey{key:key,algorithm:algorithm,private_key:private_key} as own ProviderKey};
+    Result::Ok(handle)
+}
+pub fn crypto_key_id(k:&own ProviderKey)->Result<AssetDigest,i32> {
+    let mut buf:[u8;8192]=[0;8192];
+    let mut cursor:*u8=&mut buf[0] as *u8;
+    let n:i32=i2d_PUBKEY(unsafe {k.key},0 as **u8);
+    if n<=0 || n>8192 || i2d_PUBKEY(unsafe {k.key},&mut cursor as **u8)!=n {return Result::Err(CRYPTO_PROFILE);}
+    crypto_digest(Bytes{data:&buf[0] as *u8,len:n as u64})
+}
+fn signature_algorithm(alg:u32)->bool {alg==ALG_ED25519 || alg==ALG_ML_DSA65}
+
+pub fn crypto_sign(k:&own ProviderKey,message:Bytes)->Result<Vec<u8>,i32> {
+    if !k.private_key || !signature_algorithm(k.algorithm) ||
+       (message.len>0 && message.data==0 as *u8) || message.len>ASSET_MAX_ENVELOPE {
+        return Result::Err(CRYPTO_PROFILE);
+    }
+    let ctx:*void=EVP_MD_CTX_new();
+    let nil:*void=0 as *void;
+    if ctx==nil {return Result::Err(CRYPTO_MEMORY);}
+    let mut sig:Vec<u8>=vec_new();
+    let mut n:usize=0;
+    let ok:bool=EVP_DigestSignInit(ctx,nil,nil,nil,unsafe {k.key})==1 &&
+        EVP_DigestSign(ctx,0 as *u8,&mut n as *usize,message.data,message.len as usize)==1 &&
+        n>0 && n<=8192 && vec_reserve(&mut sig as *Vec<u8>,n as u64) &&
+        EVP_DigestSign(ctx,sig.data,&mut n as *usize,message.data,message.len as usize)==1;
+    EVP_MD_CTX_free(ctx);
+    if !ok || n==0 || n as u64>sig.capacity {
+        vec_free(&mut sig as *Vec<u8>);ERR_clear_error();return Result::Err(CRYPTO_UNAVAILABLE);
+    }
+    sig.len=n as u64;
+    Result::Ok(sig)
+}
+pub fn crypto_verify(k:&own ProviderKey,message:Bytes,sig:AssetSignature)->bool {
+    if !signature_algorithm(k.algorithm) || k.algorithm!=sig.algorithm ||
+       sig.data.data==0 as *u8 || sig.data.len==0 || sig.data.len>8192 ||
+       (message.len>0 && message.data==0 as *u8) || message.len>ASSET_MAX_ENVELOPE {return false;}
+    let nil:*void=0 as *void;
+    let ctx:*void=EVP_MD_CTX_new();
+    if ctx==nil {return false;}
+    let ok:bool=EVP_DigestVerifyInit(ctx,nil,nil,nil,unsafe {k.key})==1 &&
+        EVP_DigestVerify(ctx,sig.data.data,sig.data.len as usize,message.data,message.len as usize)==1;
+    EVP_MD_CTX_free(ctx);
+    if !ok {ERR_clear_error();}
+    ok
+}
+fn cms_encode(info:*void,len:u64)->Result<Vec<u8>,i32> {
+    if info==0 as *void {return Result::Err(CRYPTO_UNAVAILABLE);}
+    let n:i32=i2d_CMS_ContentInfo(info,0 as **u8);
+    if n<=0 || n as u64>ASSET_MAX_ENVELOPE {return Result::Err(CRYPTO_PROFILE);}
+    let mut out:Vec<u8>=vec_new();
+    if !vec_reserve(&mut out as *Vec<u8>,n as u64) {return Result::Err(CRYPTO_MEMORY);}
+    let mut cursor:*u8=out.data;
+    if i2d_CMS_ContentInfo(info,&mut cursor as **u8)!=n || asset_content_length(out.data,n as u64)!=len {
+        vec_free(&mut out as *Vec<u8>);return Result::Err(CRYPTO_PROFILE);
+    }
+    out.len=n as u64;
+    Result::Ok(out)
+}
+// The DER certificate must have been authenticated by the caller. The
+// provider owns KEM, wrap, CEK generation, nonces, AEAD and CMS encoding.
+pub fn crypto_seal(cert:Bytes,plain:Bytes)->Result<Vec<u8>,i32> {
+    if cert.data==0 as *u8 || cert.len==0 || cert.len>65536 ||
+       plain.data==0 as *u8 || plain.len==0 || plain.len>ASSET_MAX_BYTES {return Result::Err(CRYPTO_PROFILE);}
+    let nil:*void=0 as *void;
+    let mut cursor:*u8=cert.data;
+    let x:*void=d2i_X509(nil,&mut cursor as **u8,cert.len as CLong);
+    if x==nil || cursor!=cert.data+cert.len || key_kind(X509_get0_pubkey(x))!=ALG_ML_KEM768 {
+        X509_free(x);ERR_clear_error();return Result::Err(CRYPTO_PROFILE);
+    }
+    let stack:*void=OPENSSL_sk_new_null();
+    let src:*void=BIO_new_mem_buf(plain.data as *void,plain.len as i32);
+    let mut info:*void=nil;
+    if stack!=nil && src!=nil && OPENSSL_sk_push(stack,x)==1 {
+        info=CMS_encrypt(stack,src,EVP_aes_256_gcm(),128);
+    }
+    let result:Result<Vec<u8>,i32>=cms_encode(info,plain.len);
+    CMS_ContentInfo_free(info);BIO_free(src);OPENSSL_sk_free(stack);X509_free(x);ERR_clear_error();
+    result
+}
+
+pub fn crypto_open<V,C>(k:&own ProviderKey,asset:EncryptedAsset,verify:&mut V,consume:&mut C)->Result<i32,i32> {
+    if k.algorithm!=ALG_ML_KEM768 || !k.private_key {return Result::Err(CRYPTO_PROFILE);}
+    with_verified_asset(asset.data.data,asset.data.len,unsafe {k.key},verify,consume)
+}
