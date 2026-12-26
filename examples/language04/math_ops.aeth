@@ -1,0 +1,96 @@
+// Host buffers stay on the CPU. The only narrowing conversion is tv_copy to f32.
+// A borrowed view never outlives its backing array.
+use tensor_numeric::*;
+use dense_layout::{ dense_layout, DENSE_SHAPE };
+use complex::complex_make;
+use tensor::*;
+use autodiff::*;
+use result::Result;
+extern "C" { fn printf(format: *u8, ...) -> i32; }
+
+pub struct MathStep {
+    original: f64, copy: f64, aliased: f64, product: [f64; 2],
+    loss: f64, dw: [f64; 3], db: f64, accumulated: f64, readonly: i32, bad_step: i32
+}
+
+fn matrix(data: *f64, rows: u64, cols: u64) -> Result<TensorView, i32> {
+    let shape: [u64; 2] = [rows, cols];
+    tv_host(data as *void, rows * cols, TV_F64, dense_layout(2, &shape[0] as *u64, 8)?, true)
+}
+
+// ad_variable snapshots the input. Both success and failure release the temporary.
+fn variable(t: *Tape, data: *f64, rows: u64, cols: u64) -> Result<u64, i32> {
+    let shape: [u64; 2] = [rows, cols];
+    let input: *Tensor = tensor_from_data(2, &shape[0] as *u64, data)?;
+    let node: Result<u64, i32> = ad_variable(t, input);
+    tensor_free(input);
+    node
+}
+
+fn calculate(t: *Tape, first: f64, freeze_bias: bool) -> Result<MathStep, i32> {
+    let mut data: [f64; 6] = [first, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let mut weights: [f64; 3] = [1.0, 2.0, -1.0];
+    let mut bias: f64 = 0.5;
+    let mut y: [f64; 2] = [0.0; 2];
+    let x: TensorView = matrix(&mut data[0] as *f64, 2, 3)?;
+
+    // Transpose and keep alternating rows. Logical order is [first,4,3,6].
+    let columns: TensorView = tv_slice(tv_swap(x, 0, 1)?, 0, 0, 3, 2)?;
+    let mut packed: [f32; 4] = [0.0; 4];
+    let shape: [u64; 2] = [2, 2];
+    let copy: TensorView = tv_host(&mut packed[0] as *f32 as *void, 4, TV_F32,
+        dense_layout(2, &shape[0] as *u64, 4)?, true)?;
+    tv_copy(copy, columns)?;
+    tv_set(columns, 0, complex_make(2.0, 0.0))?;
+    if packed[1] != 4.0 || packed[2] != 3.0 || packed[3] != 6.0 { return Result::Err(50); }
+
+    let out: TensorView = matrix(&mut y[0] as *f64, 2, 1)?;
+    tv_matmul(out, x, matrix(&mut weights[0] as *f64, 3, 1)?)?;
+    let b: TensorView = matrix(&mut bias as *f64, 1, 1)?;
+    let expanded: TensorView = tv_expand(b, 2, &out.layout.shape[0] as *u64)?;
+    let readonly: i32 = match tv_set(expanded, 1, complex_make(7.0, 0.0)) {
+        Result::Err(e) => e, Result::Ok(_) => 0
+    };
+    let bad_step: i32 = match tv_slice(x, 0, 0, 2, 0) {
+        Result::Err(e) => e, Result::Ok(_) => 0
+    };
+    if readonly != TV_READONLY || bad_step != DENSE_SHAPE || bias != 0.5 { return Result::Err(51); }
+
+    // The tape owns its values, gradients and intermediates. No view escapes.
+    let a: u64 = variable(t, &data[0] as *f64, 2, 3)?;
+    let w: u64 = variable(t, &weights[0] as *f64, 3, 1)?;
+    let p: u64 = variable(t, &bias as *f64, 1, 1)?;
+    let offset: u64 = if freeze_bias { ad_stop_gradient(t, p)? } else { p };
+    let fitted: u64 = ad_add(t, ad_matmul(t, a, w)?, offset)?;
+    let loss: u64 = ad_sum(t, fitted)?;
+    ad_backward(t, loss)?;
+    // A unit cotangent with accumulate=true retains previous leaf gradients.
+    ad_vjp(t, loss, 0 as *Tensor, true)?;
+    let accumulated: f64 = tensor_get(ad_gradient(t, w)?, 0)?;
+    ad_backward(t, loss)?;
+    let grad: *Tensor = ad_gradient(t, w)?;
+    let answer: MathStep = MathStep {
+        original: first, copy: packed[0] as f64, aliased: data[0], product: y,
+        loss: tensor_get(ad_value(t, loss)?, 0)?,
+        dw: [tensor_get(grad, 0)?, tensor_get(grad, 1)?, tensor_get(grad, 2)?],
+        db: tensor_get(ad_gradient(t, p)?, 0)?, accumulated: accumulated, readonly: readonly, bad_step: bad_step
+    };
+    Result::Ok(answer)
+}
+
+pub fn math_step(first: f64, freeze_bias: bool) -> Result<MathStep, i32> {
+    let tape: *Tape = ad_new()?;
+    let answer: Result<MathStep, i32> = calculate(tape, first, freeze_bias);
+    ad_free(tape);
+    answer
+}
+
+pub fn show_math(answer: Result<MathStep, i32>) -> i32 {
+    let a: MathStep = match answer { Result::Ok(v) => v, Result::Err(e) => { return e; } };
+    printf("{\"original\":%.17g,\"copy_f32\":%.17g,\"aliased\":%.17g,\"product\":[%.17g,%.17g],",
+        a.original, a.copy, a.aliased, a.product[0], a.product[1]);
+    printf("\"accumulated_dw0\":%.17g,", a.accumulated);
+    printf("\"loss\":%.17g,\"dw\":[%.17g,%.17g,%.17g],\"db\":%.17g,\"readonly\":%d,\"bad_step\":%d}\n",
+        a.loss, a.dw[0], a.dw[1], a.dw[2], a.db, a.readonly, a.bad_step);
+    0
+}

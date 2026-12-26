@@ -1,0 +1,9 @@
+from math_ops import MathStep, math_step, show_math
+from result import Result
+
+def main():
+    # The second run freezes only the bias. Both share the same CPU kernels.
+    code = show_math(math_step(16777217.0, False))
+    if code != 0:
+        return code
+    return show_math(math_step(16777217.0, True))

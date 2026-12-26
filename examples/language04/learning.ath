@@ -1,0 +1,10 @@
+from learning_ops import learning_step
+from nn_model import NN_MLP, NN_HYBRID, NN_FROZEN
+
+def main():
+    kinds = [NN_MLP, NN_HYBRID, NN_FROZEN]
+    for i in range(3):
+        code = learning_step(kinds[i], 11)
+        if code != 0:
+            return code
+    return 0

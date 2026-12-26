@@ -1,0 +1,8 @@
+use circuit_ops::{ BellPlan, bell, sample_bell, show_bell };
+
+fn main() -> i32 {
+    let plan: BellPlan = bell(1.0471975511965976);
+    let code: i32 = show_bell(sample_bell(plan, 11, 64));
+    if code != 0 { return code; }
+    show_bell(sample_bell(plan, 42, 64))
+}

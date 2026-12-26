@@ -1,0 +1,8 @@
+use math_ops::{ math_step, show_math };
+
+fn main() -> i32 {
+    // 2^24 + 1 rounds down in f32. The second run stops the bias gradient.
+    let code: i32 = show_math(math_step(16777217.0, false));
+    if code != 0 { return code; }
+    show_math(math_step(16777217.0, true))
+}

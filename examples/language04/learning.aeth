@@ -1,0 +1,11 @@
+use learning_ops::learning_step;
+use nn_model::{ NN_MLP, NN_HYBRID, NN_FROZEN };
+
+fn main() -> i32 {
+    let kinds: [u32; 3] = [NN_MLP, NN_HYBRID, NN_FROZEN];
+    for i in 0..3 {
+        let code: i32 = learning_step(kinds[i], 11);
+        if code != 0 { return code; }
+    }
+    0
+}

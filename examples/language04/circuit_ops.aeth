@@ -1,0 +1,134 @@
+// A circuit is data. The simulation owns the state and returns classical values.
+// Bit q0 is the low bit of the basis index.
+use quantum::*;
+use quantum_transform::{ QUnitary, qu_literal, qu_controlled, qu_adjoint, qu_apply, qu_free };
+use quantum_density::{ QDensity, qd_from_dense, qd_expect, qd_pauli, qd_measure, qd_apply, qd_free };
+use quantum_pauli::PauliTerm;
+use nn::{ NNRandom, nn_random, nn_unit };
+use result::Result;
+extern "C" { fn printf(format: *u8, ...) -> i32; }
+
+pub struct BellPlan { h: QuantumGate, cx: QuantumGate, ry: QuantumGate }
+pub struct BellSample {
+    shots: u32, ones: u32, stream: u64, peak: u64, rotated: f64, restored: f64,
+    xx: f64, z: f64, bit: u32, peer: f64, corrected: f64
+}
+
+pub fn bell(angle: f64) -> BellPlan {
+    BellPlan {
+        h: QuantumGate { kind: Q_H, target: 0, control: 0, angle: 0.0 },
+        cx: QuantumGate { kind: Q_CX, target: 1, control: 0, angle: 0.0 },
+        ry: QuantumGate { kind: Q_RY, target: 1, control: 0, angle: angle }
+    }
+}
+
+// Attach a coherent control to Ry on q1, active only when q0 is one.
+fn controlled(g: QuantumGate) -> Result<*QUnitary, i32> {
+    let c: *Circuit = quantum_new(2)?;
+    let code: i32 = quantum_gate(c, g.kind, g.target, g.control, g.angle);
+    let made: Result<*QUnitary, i32> = if code == 0 { qu_literal(c) } else { Result::Err(code) };
+    quantum_free(c);
+    let turn: *QUnitary = made?;
+    let answer: Result<*QUnitary, i32> = qu_controlled(turn, 0, 1);
+    qu_free(turn);
+    answer
+}
+
+// Read P(01) between U and U†. Reading a probability does not collapse the pair.
+fn rotate(state: *QuantumState, u: *QUnitary) -> Result<f64, i32> {
+    let code: i32 = qu_apply(u, 0 as *f64, 0, state);
+    if code != 0 { return Result::Err(code); }
+    let p: f64 = quantum_probability(state, 1)?;
+    // In the inactive q0=0 subspace the target must remain zero.
+    let inactive: f64 = quantum_probability(state, 2)?;
+    if inactive>0.000000000001 { return Result::Err(52); }
+    let inverse: *QUnitary = qu_adjoint(u)?;
+    let undo: i32 = qu_apply(inverse, 0 as *f64, 0, state);
+    qu_free(inverse);
+    if undo != 0 { return Result::Err(undo); }
+    Result::Ok(p)
+}
+
+fn shot(d: *QDensity, rng: *NNRandom, log: *BellSample) -> Result<(), i32> {
+    let xx: f64 = qd_pauli(d, PauliTerm { x: 3, z: 0, weight: 1.0 })?;
+    let z: f64 = qd_expect(d, 0, 0)?;
+    let mut bit: u32 = 0;
+    let code: i32 = qd_measure(d, 0, nn_unit(rng), false, &mut bit as *u32);
+    if code != 0 { return Result::Err(code); }
+    let peer: f64 = qd_expect(d, 1, 0)?;
+    // Classical feedback happens after projection. Leave the measured q0 alone.
+    if bit == 1 {
+        let flip: i32 = qd_apply(d, QuantumGate { kind: Q_X, target: 1, control: 0, angle: 0.0 });
+        if flip != 0 { return Result::Err(flip); }
+    }
+    let corrected: f64 = qd_expect(d, 1, 0)?;
+    let mut second: u32 = 1;
+    let read: i32 = qd_measure(d, 1, nn_unit(rng), false, &mut second as *u32);
+    if read != 0 { return Result::Err(read); }
+    let sign: f64 = if bit == 0 { 1.0 } else { -1.0 };
+    let retained: f64 = qd_expect(d, 0, 0)?;
+    if second != 0 || sign * peer<0.999999999 || sign * retained<0.999999999 {
+        return Result::Err(50);
+    }
+    if log.shots == 0 {
+        log.xx = xx; log.z = z; log.bit = bit; log.peer = peer; log.corrected = corrected;
+    }
+    log.shots += 1;
+    log.ones += bit;
+    Result::Ok(())
+}
+
+fn execute(plan: BellPlan, live: *QuantumLease, seed: u64, shots: u32) -> Result<BellSample, i32> {
+    let state: *QuantumState = live.state;
+    let h: i32 = quantum_apply(state, plan.h);
+    if h != 0 { return Result::Err(h); }
+    let cx: i32 = quantum_apply(state, plan.cx);
+    if cx != 0 { return Result::Err(cx); }
+    let u: *QUnitary = controlled(plan.ry)?;
+    let rotated: Result<f64, i32> = rotate(state, u);
+    qu_free(u);
+    let mut log: BellSample = BellSample {
+        shots: 0, ones: 0, stream: 0, peak: 0, rotated: rotated?, restored: quantum_probability(state, 1)?,
+        xx: 0.0, z: 0.0, bit: 0, peer: 0.0, corrected: 0.0
+    };
+    let mut rng: NNRandom = nn_random(seed);
+    while log.shots<shots {
+        // Each shot starts from the same prepared state, never the previous collapse.
+        let d: *QDensity = qd_from_dense(live.pool, state)?;
+        let result: Result<(), i32> = shot(d, &mut rng as *NNRandom, &mut log as *BellSample);
+        qd_free(d);
+        result?;
+    }
+    log.stream = rng.state;
+    log.peak = live.pool.peak_bytes;
+    Result::Ok(log)
+}
+
+pub fn sample_bell(plan: BellPlan, seed: u64, shots: u32) -> Result<BellSample, i32> {
+    if shots == 0 || shots>4096 { return Result::Err(1); }
+    // 64 B state vector + 512 B density and scratch. Metadata is separate.
+    let pool: *QuantumPool = quantum_pool_new(576, 2, 2)?;
+    let result: Result<BellSample, i32> = match quantum_pool_state(pool, 2) {
+        Result::Ok(live) => {
+            let sample: Result<BellSample, i32> = execute(plan, live, seed, shots);
+            quantum_lease_free(live);
+            sample
+        },
+        Result::Err(e) => Result::Err(e)
+    };
+    let clean: bool = pool.used_bytes == 0 && pool.live_states == 0;
+    quantum_pool_close(pool);
+    if !clean { return Result::Err(51); }
+    result
+}
+
+pub fn show_bell(result: Result<BellSample, i32>) -> i32 {
+    let r: BellSample = match result { Result::Ok(v) => v, Result::Err(e) => { return e; } };
+    printf("{\"rotated_p01\":%.17g,\"restored_p01\":%.17g,\"xx\":%.17g,\"z0\":%.17g,",
+        r.rotated, r.restored, r.xx, r.z);
+    printf("\"bit\":%u,\"z1_measured\":%.17g,\"z1_corrected\":%.17g,",
+        r.bit, r.peer, r.corrected);
+    printf("\"shots\":%u,\"ones\":%u,\"stream\":%llu,\"pool_peak\":%llu}\n",
+        r.shots, r.ones, r.stream, r.peak);
+    0
+}

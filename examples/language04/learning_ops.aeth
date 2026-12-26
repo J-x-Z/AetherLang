@@ -1,0 +1,52 @@
+// One FP64 minibatch, two labelled rows. The MLP and hybrid each register
+// 13 scalar parameters in nn_open. NN_FROZEN trains only the five head values.
+use nn::*;
+use nn_model::*;
+use result::Result;
+extern "C" { fn printf(format: *u8, ...) -> i32; }
+
+fn update(model: *NNModel) -> Result<(), i32> {
+    if model.params.len != 13 || !nn_check(&model.params as *NNParameters) {
+        return Result::Err(NN_SHAPE);
+    }
+    let data: [f64; 4] = [0.37, -0.25, -0.6, 0.42];
+    let x: NNSpan = nn_span(&data[0] as *f64, 2);
+    let y: NNSpan = nn_span(&data[2] as *f64, 2);
+    let mut features: [f64; 4] = [0.0; 4];
+    let z: NNSpan = nn_span(&mut features[0] as *f64, model.width);
+    let mut grad: [f64; 13] = [0.0; 13];
+    let g: NNSpan = nn_span(&mut grad[0] as *f64, 13);
+
+    // nn_evaluate writes the per-example gradient. Accumulation is explicit.
+    // A null sampling policy requests exact expectations for the quantum layer.
+    let a: NNResult = nn_evaluate(model, x, 1, z, g, 0 as *NNSampling)?;
+    let mut mean: [f64; 13] = grad;
+    let b: NNResult = nn_evaluate(model, y, 0, z, g, 0 as *NNSampling)?;
+    for i in 0..13 { mean[i] = (mean[i] + grad[i]) * 0.5; }
+    let first: f64 = model.params.values[0];
+    let norm: f64 = nn_step(&mut model.params as *NNParameters, &mut model.opt as *NNOptimizer,
+        nn_span(&mean[0] as *f64, 13), NN_SGD, 0.05, 0.0, 10.0)?;
+
+    // Inference needs no labels, gradient buffer or sampling stream.
+    let after_x: NNResult = nn_predict(model, x, z)?;
+    let after_y: NNResult = nn_predict(model, y, z)?;
+    if model.opt.step != 1 { return Result::Err(NN_STATE); }
+    printf("{\"kind\":%u,\"blocks\":%u,\"parameters\":%u,\"trainable\":%u,",
+        model.kind, model.params.count, model.params.len, nn_trainable(model));
+    printf("\"before\":[%.17g,%.17g],\"loss\":%.17g,\"norm\":%.17g,",
+        a.probability, b.probability, (a.loss + b.loss) * 0.5, norm);
+    printf("\"first\":[%.17g,%.17g,%.17g],\"after\":[%.17g,%.17g],\"steps\":%llu}\n",
+        first, mean[0], model.params.values[0], after_x.probability, after_y.probability, model.opt.step);
+    Result::Ok(())
+}
+
+pub fn learning_step(kind: u32, seed: u64) -> i32 {
+    if kind != NN_MLP && kind != NN_HYBRID && kind != NN_FROZEN { return NN_SHAPE; }
+    let width: u32 = if kind == NN_MLP { 3 } else { 4 };
+    let model: *NNModel = match nn_open(kind, width, seed) {
+        Result::Ok(m) => m, Result::Err(e) => { return e; }
+    };
+    let run: Result<(), i32> = update(model);
+    nn_close(model);
+    match run { Result::Ok(_) => 0, Result::Err(e) => e }
+}
