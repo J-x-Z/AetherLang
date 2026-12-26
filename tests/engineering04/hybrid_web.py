@@ -1,6 +1,7 @@
 """One package hash, no cross-origin isolation, no service, no network."""
 import argparse
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,8 @@ from training import CONFIG
 a=argparse.ArgumentParser(description=__doc__)
 a.add_argument("--compiler",type=Path,required=True)
 a.add_argument("--work-dir",type=Path,required=True)
+a.add_argument("--async-report",type=Path,action="append",default=[],
+               help="cross-check a locker.json result for the same public model and inputs")
 a.add_argument("--browsers",nargs="+",choices=["chromium","firefox","webkit"],default=[])
 args=a.parse_args()
 d=args.work_dir.resolve()
@@ -48,6 +51,16 @@ for i,args_in in enumerate(cases*2):
 report=dict(html_sha256=checksum(html),compiler_sha256=checksum(args.compiler),
             build=json.loads(info),native_build=cpu,web_build=wasm,
             reference=reference,limit=CONFIG["limits"]["browser_probability"])
+report["async"]=[]
+for result in args.async_report:
+    rows=json.loads(result.read_text())["async"]
+    assert {str(r["build"]["opt"]) for r in rows}=={"0","2"}
+    for row in rows:
+        assert row["public_sha256"]==hashlib.sha256(weights[1]).hexdigest()
+        assert row["xy"]==list(cases[0][:2])
+        assert abs(row["probability"]-reference[0]["native"][1])<=report["limit"]
+        report["async"].append(dict(backend=row["build"]["backend"],opt=row["build"]["opt"],
+                                    probability=row["probability"],report_sha256=checksum(result)))
 (d/"reference.json").write_text(json.dumps(report))
 raw,meta=sample(["node",Path(__file__).with_suffix(".mjs"),d,*args.browsers],timeout=185)
 report.update(checks=json.loads(raw),driver=meta)

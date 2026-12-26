@@ -6,7 +6,7 @@ import {pathToFileURL} from "node:url";
 const [root,...engines]=process.argv.slice(2);
 const read=name=>fs.readFileSync(path.join(root,name));
 const url=name=>pathToFileURL(path.join(root,name)).href;
-const {reference,limit}=JSON.parse(read("reference.json"));
+const {reference,limit,async: protectedRuns=[]}=JSON.parse(read("reference.json"));
 const {openModule}=await import(url("web/core.mjs"));
 const app=await openModule(read("web/scalar.wasm"),{budget:16*1048576});
 const report={node:process.version,imports:app.meta.imports,maxAbs:0,cases:0,rejected:0,offline:[]};
@@ -21,7 +21,12 @@ function call(i){
   const input=read(i+".in");
   const result=app.invoke(input,{op:reference[i].op,capacity:240});
   assert.equal(result.output.length,240);assert.equal(result.checkpoint.length,0);
-  compare(new Float64Array(result.output.buffer,result.output.byteOffset,30),reference[i].native);
+  const values=new Float64Array(result.output.buffer,result.output.byteOffset,30);
+  compare(values,reference[i].native);
+  if (i===0 && !report.protectedDeltas) {
+    report.protectedDeltas=protectedRuns.map(r=>Math.abs(r.probability-values[1]));
+    assert(report.protectedDeltas.every(e=>e<=limit));
+  }
   assert.equal(app.memory().live,0);
   report.cases++;
 }

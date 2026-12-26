@@ -2,6 +2,17 @@ use nn_model::NNModel;
 use nn::{NNParameters,NNOptimizer};
 use crypto_provider::crypto_clean;
 use bytes::Bytes;
+use parse_int::parse_bounded_i64;
+use result::Result;
+
+// Both inference entry points accept positive SQLite identities and floors.
+pub fn positive(s:*u8)->Result<u64,i32> {
+    let mut value:i64=0;
+    if !parse_bounded_i64(s,9223372036854775807,&mut value as *i64) || value<=0 {
+        return Result::Err(64);
+    }
+    Result::Ok(value as u64)
+}
 
 // Clear the two explicit stores. Internal arithmetic temporaries, allocator
 // copies, OS swap and the address space of a running process are outside it.

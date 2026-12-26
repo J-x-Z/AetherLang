@@ -1,25 +1,17 @@
 // This executable has no plain model path. The listening socket is created
 // only after validation of the two release identities and all worker copies.
 use provider_io::{pipe_key,public_key};
-use protected_model::clean_model;
+use protected_model::{clean_model,positive};
 use asset_store::{ReleaseVersions,store_read_pair};
 use asset_release::{ReleaseId,ASSET_MODEL};
 use crypto_provider::{ProviderKey,crypto_clean};
 use bytes::Bytes;
 use result::Result;
-use parse_int::parse_bounded_i64;
 use workers::*;
 use protocol::Server;
 use reactor::serve_loopback;
 use nn::NN_FORMAT;
 
-fn positive(s:*u8)->Result<u64,i32> {
-    let mut value:i64=0;
-    if !parse_bounded_i64(s,9223372036854775807,&mut value as *i64) || value<=0 {
-        return Result::Err(64);
-    }
-    Result::Ok(value as u64)
-}
 fn decode(e:*Engine,slot:u32,p:*u8,n:u64)->i32 {
     // A training checkpoint is never a deployment. The full ANM decoder
     // independently validates header fields, digest, lengths and parameters.

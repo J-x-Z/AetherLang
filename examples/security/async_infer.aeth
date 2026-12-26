@@ -1,0 +1,116 @@
+// One local POSIX request. Recipient DER arrives on stdin. Coordinates are
+// signed thousandths. Only the decoded model lives across a suspension point.
+use result::Result;
+use parse_int::parse_bounded_i64;
+use posix_clock::{posix_monotonic_clock,posix_monotonic_ns};
+use provider_io::{public_key,pipe_key};
+use protected_model::{positive,clean_model};
+use asset_store::store_read;
+use asset_release::{ReleaseId,ASSET_MODEL};
+use crypto_provider::ProviderKey;
+use nn::{NN_FORMAT,NN_SHAPE,nn_span};
+use nn_format::anm_decode;
+use nn_model::{NNModel,NNResult,NN_HYBRID,nn_predict,nn_close};
+extern "C" {fn printf(format:*u8,...)->i32;}
+
+struct Deployment {model:*NNModel,generation:u64}
+struct Request {x:f64,y:f64,count:u32}
+// Single request, one thread. Count construction and cleanup on every exit.
+static mut decoded:i32=0;
+static mut released:i32=0;
+fn dispose(m:*NNModel) {
+    if m!=0 as *NNModel {clean_model(m);nn_close(m);released+=1;}
+}
+@drop
+fn close_deployment(d:own Deployment) {unsafe {dispose(d.model);}}
+
+// The authenticated byte view expires at callback return. Decode into owned
+// storage here, and do not publish it if a later store operation fails.
+fn decode(p:*u8,n:u64,slot:**NNModel)->i32 {
+    if n<96 || p[40]!=0 || slot[0]!=0 as *NNModel {return NN_FORMAT;}
+    let model:*NNModel=match anm_decode(p,n,false) {
+        Result::Ok(m)=>m, Result::Err(e)=>{return e;}
+    };
+    slot[0]=model;
+    decoded+=1;
+    if model.kind!=NN_HYBRID || model.width!=4 || model.inputs!=2 ||
+       model.dataset!=1 || !model.readonly {return NN_SHAPE;}
+    0
+}
+fn load(a:**u8)->Result<own Deployment,i32> {
+    let floor:ReleaseId=ReleaseId{id:positive(a[3])?,kind:ASSET_MODEL,generation:positive(a[4])?};
+    let publisher:own ProviderKey=public_key(a[2])?;
+    let key:own ProviderKey=pipe_key()?;
+    let mut model:*NNModel=0 as *NNModel;
+    let slot:**NNModel=&mut model as **NNModel;
+    let mut consume:_=|p:*u8,n:u64|decode(p,n,slot);
+    let generation:u64=match store_read(a[1],floor,&publisher,&key,&mut consume) {
+        Result::Ok(g)=>g,
+        Result::Err(e)=>{dispose(model);return Result::Err(e);}
+    };
+    if model==0 as *NNModel {return Result::Err(NN_FORMAT);}
+    let d:own Deployment=unsafe {Deployment{model:model,generation:generation} as own Deployment};
+    Result::Ok(d)
+}
+
+fn score(d:&own Deployment,r:Request)->Result<f64,i32> {
+    let row:[f64;2]=[r.x,r.y];
+    let mut z:[f64;4]=[0.0;4];
+    let model:*NNModel=unsafe {d.model};
+    let y:NNResult=nn_predict(model,nn_span(&row[0] as *f64,r.count),nn_span(&mut z[0] as *f64,4))?;
+    Result::Ok(y.probability)
+}
+async fn infer(d:own Deployment,r:Request)->Result<f64,i32> {
+    await yield_now();
+    let p:f64=score(&d,r)?;
+    await yield_now();
+    return Result::Ok(p);
+}
+fn coordinate(s:*u8)->Result<f64,i32> {
+    let mut m:i64=0;
+    if !parse_bounded_i64(s,4000,&mut m as *i64) {return Result::Err(64);}
+    Result::Ok((m as f64)/1000.0)
+}
+fn budget(s:*u8)->Result<u64,i32> {
+    let mut n:i64=0;
+    if !parse_bounded_i64(s,9223372036854775807,&mut n as *i64) || n<0 {return Result::Err(64);}
+    Result::Ok(n as u64)
+}
+fn run(argc:i32,a:**u8)->Result<(),i32> {
+    if argc!=8 && argc!=9 {return Result::Err(64);}
+    let timeout:u64=budget(a[5])?;
+    let limit:u64=budget(a[6])?;
+    let row:Request=Request{x:coordinate(a[7])?,y:if argc==9 {coordinate(a[8])?} else {0.0},
+        count:(argc-7) as u32};
+    let d:own Deployment=load(a)?;
+    let generation:u64=d.generation;
+    let clock:i32=posix_monotonic_clock()?;
+    let start:u64=posix_monotonic_ns(clock)?;
+    let mut task:_=infer(d,row);
+    let mut polls:u64=0;
+    // Cooperative deadline. It cannot interrupt a running nn_predict.
+    loop {
+        if polls>=limit || posix_monotonic_ns(clock)?-start>=timeout {
+            task.cancel();
+            return Result::Err(75);
+        }
+        polls+=1;
+        match task.poll() {
+            Pending()=>{},
+            Finished()=>{return Result::Err(70);},
+            Ready(result)=>{
+                let p:f64=result?;
+                if posix_monotonic_ns(clock)?-start>=timeout {return Result::Err(75);}
+                if decoded!=1 || released!=1 {return Result::Err(70);}
+                printf("{\"generation\":%llu,\"polls\":%llu,\"released\":%d,\"probability\":%.17g}\n",
+                       generation,polls,released,p);
+                return Result::Ok(());
+            }
+        }
+    }
+}
+fn main(argc:i32,a:**u8)->i32 {
+    let code:i32=match run(argc,a) {Result::Ok(_)=>0,Result::Err(e)=>e};
+    if decoded!=released || decoded>1 {return 70;}
+    code
+}

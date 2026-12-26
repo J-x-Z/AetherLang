@@ -3,10 +3,12 @@ No private fixtures, external services, non-loopback network or SDK keys.
 """
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import base64
 import json
 import math
 import os
 from pathlib import Path
+import re
 import select
 import sqlite3
 import subprocess
@@ -99,6 +101,45 @@ def exercise(r,a,exe,peer,server):
                                   cipher_bytes=cmd[-1].stat().st_size,decoded=actual,
                                   abs_error=abs(actual["probability"]-expected),first=timing[0],
                                   process_and_load=timing[1:]))
+    # Reuse only the public fixture from the UI, never export local models
+    # or provider identities to the Web host. Match hybrid_web case zero.
+    text=(ROOT/"examples/web/hybrid/models.mjs").read_text()
+    public=w/"public.anm"
+    public.write_bytes(base64.b64decode(re.search(r'export const hybrid="([^"]+)"',text)[1],validate=True))
+    public_db=w/"public.sqlite"
+    install=list(signed(12,2,1,public))
+    install[5]=public_db
+    locker(*install,key=private)
+    expected=reference_forward(public,.37,-.25)[0]
+    report["async"]=[]
+    for opt in (0,2):
+        task=w/f"async-{opt}"
+        build_info=build(a.compiler,ROOT/"examples/security/async_infer.aeth",task,a.backend,opt,
+                         extra=("--link-object",a.libcrypto.resolve(),"-l","sqlite3"))
+        cases=[]
+        def request(label,code,*,path=db,id=12,floor=1,polls=3,ns=5000000000,row=(370,-250),key=private):
+            out=r.call(task,path,"issuer.pub",id,floor,ns,polls,*row,data=key,code=code)
+            cases.append([label,code])
+            if code:
+                assert not out,label
+                return
+            result=json.loads(out)
+            assert result["generation"]==1 and result["polls"]==3 and result["released"]==1
+            return result["probability"]
+        p=request("public model",0,path=public_db)
+        assert abs(p-expected)<2e-12
+        assert abs(request("local model",0,row=(375,-250))-predict(data["hybrid"]))<2e-12
+        request("immediate deadline",75,ns=0)
+        for i in range(3):
+            request("cancel after %d polls"%i,75,polls=i)
+        request("early return from nn_predict",42,row=(370,))
+        request("wrong schema after decode",40,id=15)
+        request("checkpoint as deployment",67,id=13)
+        request("below floor",67,floor=2)
+        request("wrong recipient",65,key=private2)
+        request("outside domain",64,row=(4001,0))
+        report["async"].append(dict(build=build_info,cases=cases,public_sha256=checksum(public),
+                                    xy=[.37,-.25],probability=p,reference=expected))
     checks=[]
     boots=[]
     def startup(new=False,ids=("15","1","12","1")):
