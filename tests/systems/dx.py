@@ -200,27 +200,53 @@ def main():
             continue
         binary=out/("run-"+device)
         extra=["-I",a.vk_include] if device=="vulkan" and a.vk_include else []
+        if device=="metal":
+            extra=["-DDX_COMPARE_DRAIN"]
         runtime=systems/"lib/libaether_dx.a" if systems else work/"sys_dx.o"
         run(*cc,"-DDX_"+device.upper(),"-I",sdk/"include",*extra,example/"run.c",runtime,
             "-L",sdk/"lib","-laether_graphics","-Wl,-rpath,"+str(sdk/"lib"),"-o",binary)
         log=out/(device+".log")
         text=run(binary,*(work/(n+"."+ext) for n in ("mix","spec","clamp")),str(trials),diagnostics=log)
-        rows=[]
+        lines=log.read_text().splitlines()
+        # Older packaged examples predate the encoding marker and always drain.
+        markers=[s.split("|",1)[1] for s in lines if s.startswith("metal-encoding|")]
+        assert not markers or (device=="metal" and markers in (["drain"],["segmented"]))
+        encoding=markers[0] if markers else "drain"
+        rows,drains=[],[]
         for values in csv.reader(io.StringIO(text)):
             assert len(values)==len(FIELDS)
             row={k:v if k in ("device","checksum") else int(v) for k,v in zip(FIELDS,values)}
-            assert row["device"]==device and row["dispatches"]==4 and row["wall_ns"]>0
+            paired=row["device"]=="metal-drain"
+            assert (paired and encoding=="segmented") or row["device"]==device
+            assert row["dispatches"]==4 and row["wall_ns"]>0 and row["gpu_ns"]>=0
             opt=row["optimized"]
+            assert opt in (0,1) and row["specialized"] in (0,1)
             assert row["logical_submits"]==(1 if opt else 3) and row["commands"]==(11 if opt else 13)
-            assert row["physical_submits"]==(4 if device=="metal" else row["logical_submits"])
+            drain=paired or (device=="metal" and encoding=="drain")
+            assert row["physical_submits"]==(4 if drain else row["logical_submits"])
             assert digests.setdefault(row["trial"],row["checksum"])==row["checksum"]
-            rows.append(row)
+            (drains if paired else rows).append(row)
         assert len(rows)==4*trials
         samples.extend(rows)
-        info,=[s for s in log.read_text().splitlines() if s.startswith(device+"|")]
+        info,=[s for s in lines if s.startswith(device+"|")]
         _,gpu,build,pipelines,hits,plans=info.split("|")
         report["hardware"][device]=dict(gpu=gpu,prepare_ns=int(build),pipeline_builds=int(pipelines),
             pipeline_hits=int(hits),plan_hits=int(plans),summary=gpu_summary(rows,trials))
+        if device=="metal":
+            report["hardware"][device]["encoding"]=encoding
+        if encoding=="segmented":
+            assert len(drains)==len(rows)
+            report["hardware"][device]["drain_summary"]=gpu_summary(drains,trials)
+            with (out/"metal-drain.csv").open("w",newline="") as f:
+                writer=csv.DictWriter(f,fieldnames=FIELDS)
+                writer.writeheader()
+                writer.writerows(drains)
+            probe=out/"metal-barrier"
+            run(*cc,"-fobjc-arc","-I",sdk/"include",HERE.parent/"graphics/metal_barrier.m",
+                "-L",sdk/"lib","-laether_graphics","-Wl,-rpath,"+str(sdk/"lib"),
+                "-framework","Metal","-framework","Foundation","-framework","IOSurface","-o",probe)
+            report["hardware"][device]["barrier_checks"]=run(probe,sdk/"kernels/example.metal")
+            print("metal-drain",gpu,len(drains),"verified controls",flush=True)
         print(device,gpu,len(rows),"verified plans",flush=True)
     if samples:
         with (out/"samples.csv").open("w",newline="") as f:

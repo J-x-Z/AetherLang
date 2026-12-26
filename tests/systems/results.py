@@ -6,6 +6,7 @@ import hashlib
 import json
 import struct
 from collections import defaultdict
+from functools import lru_cache
 from itertools import product
 from pathlib import Path
 
@@ -173,6 +174,7 @@ def profiles():
     return results
 
 
+@lru_cache(maxsize=31)
 def dx_checksum(trial):
     # examples/systems/dx/workflow.h uses uint32 arithmetic and a uint64 rolling hash.
     phase = trial+1
@@ -185,18 +187,32 @@ def dx_checksum(trial):
     return f"{total:016x}"
 
 
-def dx():
-    data = report("dx/dx.json")
+def dx(folder="dx", segmented=False):
+    data = report(folder+"/dx.json")
     assert data["backends"]["c"] == data["backends"]["llvm"]
     assert data["backends"]["llvm"]["fallbacks"] == 35
     assert data["trials"] == 31 and data["warmups"] == 1 and data["count"] == 65543
-    keys = product(("metal", "vulkan"), (0, 1), (0, 1))
-    timings = groups(records("dx/samples.csv"), "device specialized optimized", keys, 31)
+    assert "metal" in data["hardware"]
+    devices = tuple(data["hardware"])
+    assert set(devices)==({"metal"} if folder=="dx-pilot" else {"metal","vulkan"})
+    keys = product(devices, (0, 1), (0, 1))
+    timings = groups(records(folder+"/samples.csv"), "device specialized optimized", keys, 31)
+    metal = data["hardware"]["metal"]
+    encoding = metal.get("encoding", "drain")  # Original reports predate the marker.
+    assert encoding in ("drain", "segmented"), encoding
+    assert (encoding=="segmented")==segmented
+    if folder=="dx-segmented":
+        assert "RAW/WAR/WAW" in metal["barrier_checks"]
+    assert ("drain_summary" in metal) == (encoding == "segmented")
+    if encoding == "segmented":
+        controls = product(("metal-drain",), (0, 1), (0, 1))
+        timings.update(groups(records(folder+"/metal-drain.csv"), "device specialized optimized", controls, 31))
     hashes = [dx_checksum(i) for i in range(31)]
     result = {}
     for (dev, spec, opt), samples in timings.items():
         submits = 1 if opt else 3
-        physical = 4 if dev == "metal" else submits
+        drain = dev == "metal-drain" or (dev == "metal" and encoding == "drain")
+        physical = 4 if drain else submits
         stats = dict(specialized=spec, optimized=opt, physical_submits=physical)
         for r in samples:
             assert r["dispatches"] == 4 and r["logical_submits"] == submits and r["commands"] == 13-2*opt
@@ -206,7 +222,8 @@ def dx():
             values = [r[key] for r in samples if r[key]]
             stats[key+"_n"] = len(values)
             stats.update({key+"_"+p: x for p, x in pct(values).items()})
-        assert stats in data["hardware"][dev]["summary"]
+        summary = metal["drain_summary"] if dev == "metal-drain" else data["hardware"][dev]["summary"]
+        assert stats in summary
         result[f"{dev}/specialized={spec}/optimized={opt}"] = [stats["wall_ns_p50"], stats["gpu_ns_p50"]]
     return dict(verified_trials=len(hashes), median_wall_gpu_ns=result)
 
@@ -366,7 +383,8 @@ def main():
     if not __debug__:
         parser.error("verification requires assertions")
     summary = dict(queue=queues(), device_median_ns_per_access=devices(), ir_protocol=ir_and_protocol(),
-                   profile=profiles(), dx=dx(), blocks_median_ns_per_word=blocks(), vector=vector(), lto=lto())
+                   profile=profiles(), dx=dx(), dx_pilot=dx("dx-pilot",True),
+                   dx_segmented=dx("dx-segmented",True), blocks_median_ns_per_word=blocks(), vector=vector(), lto=lto())
     host = report("queue/queue.json")
     assert host["cpu"] == report("lto/results.json")["cpu"] == report("vector/vector.json")["processor"]
     assert host["compiler_sha256"] == report("dx/dx.json")["compiler_sha256"] == report("vector/vector.json")["compiler_sha256"]

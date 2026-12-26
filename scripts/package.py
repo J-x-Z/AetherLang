@@ -59,7 +59,8 @@ systems_inputs = ('tools/systems', 'tools/dx', 'tools/protocol', 'tools/profile'
                   'examples/systems', 'docs/SYS*.md', 'docs/COCOA_WAY_SYSTEMS.md', 'docs/MCP.md',
                   'docs/results/systems04', 'scripts/build_systems.py', 'scripts/verify_systems.py',
                   'scripts/systems_lto*.py',
-                  'tests/systems', 'tests/mcp_systems.py', 'tests/mcp_protocol.py', 'tests/graphics/sdk_manifest.py',
+                  'tests/systems', 'tests/mcp_systems.py', 'tests/mcp_protocol.py',
+                  'tests/graphics/sdk_manifest.py', 'tests/graphics/metal_barrier.m',
                   'tests/engineering04/linux_guest.py', 'tests/engineering04/cross_hosted.py',
                   'tests/regressions/bootstrap/native_abi/values.aeth', 'stdlib/native_cc.flags',
                   'src_aether/core', 'LICENSE')

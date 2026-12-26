@@ -67,6 +67,7 @@ _Static_assert(sizeof(AGMeta) == 32, "devicec metadata ABI");
     dispatch_group_t ready;
     ag_metal_timing timing;
     uint64_t submitTime;
+    int32_t recordingError;
     BOOL reserved, submitted;
     char message[1024];
 }
@@ -356,7 +357,7 @@ static int32_t register_buffer(AGMetalContext *ctx, id<MTLBuffer> native,
                                BOOL imported, ag_metal_buffer **out) {
     if (native.device != ctx->device) return AG_METAL_ARGUMENT;
     if (native.storageMode != MTLStorageModeShared ||
-        native.hazardTrackingMode == MTLHazardTrackingModeUntracked ||
+        native.hazardTrackingMode != MTLHazardTrackingModeTracked ||
         !native.contents || ((uintptr_t)native.contents & 3) || !native.length ||
         (native.length & 3)) return AG_METAL_UNSUPPORTED;
     @synchronized (ctx) {
@@ -480,6 +481,24 @@ int32_t ag_metal_begin(ag_metal_context *c, ag_metal_frame **out) {
     }
 }
 
+int32_t ag_metal_buffer_barrier(ag_metal_frame *f) {
+    if (!f) return AG_METAL_ARGUMENT;
+    @autoreleasepool {
+        AGMetalFrame *frame = AG_HANDLE(AGMetalFrame, f);
+        if (frame->submitted) return AG_METAL_STATE;
+        if (frame->recordingError) return frame->recordingError;
+        // Metal ignores memoryBarrierWithScope: on serial compute encoders.
+        // End this pass instead. All resources are directly bound and tracked,
+        // so the next pass observes RAW, WAR and WAW dependencies. Keep the
+        // same command, buffer leases and per-dispatch metadata until completion.
+        if (frame->timing.dispatches && frame->encoder) {
+            [frame->encoder endEncoding];
+            frame->encoder = nil;
+        }
+        return AG_METAL_OK;
+    }
+}
+
 static int32_t validate_view(AGMetalContext *ctx, ag_metal_view view) {
     AGMetalBuffer *b = AG_HANDLE(AGMetalBuffer, view.buffer);
     if (!b || b->owner != ctx) return AG_METAL_ARGUMENT;
@@ -499,6 +518,7 @@ int32_t ag_metal_dispatch(ag_metal_frame *f, ag_metal_pipeline *k,
         AGMetalContext *ctx = frame->owner;
         AGMetalPipeline *kernel = AG_HANDLE(AGMetalPipeline, k);
         if (frame->submitted) return AG_METAL_STATE;
+        if (frame->recordingError) return frame->recordingError;
         if (kernel->owner != ctx) return AG_METAL_ARGUMENT;
         int32_t status = ag_metal_pipeline_poll(k, NULL);
         if (status) return status;
@@ -512,6 +532,15 @@ int32_t ag_metal_dispatch(ag_metal_frame *f, ag_metal_pipeline *k,
             if (status) return status;
             if (i < 2 && views[i].buffer == out.buffer &&
                 overlaps(views[i].offset, views[i].count, out.offset, out.count)) return AG_METAL_ALIAS;
+        }
+        // Allocate only for a validated dispatch, at most one pass per
+        // dispatch. Never submit a truncated frame if encoder creation fails.
+        if (!frame->encoder) {
+            frame->encoder = [frame->command computeCommandEncoderWithDispatchType:MTLDispatchTypeSerial];
+            if (!frame->encoder) {
+                frame->recordingError = AG_METAL_DEVICE;
+                return frame->recordingError;
+            }
         }
         @synchronized (ctx) {
             for (unsigned i = 0; i < 3; ++i) {
@@ -585,6 +614,7 @@ int32_t ag_metal_submit(ag_metal_frame *f, ag_metal_callback callback, void *use
     @autoreleasepool {
         AGMetalFrame *frame = AG_HANDLE(AGMetalFrame, f);
         if (frame->submitted || !frame->timing.dispatches) return AG_METAL_STATE;
+        if (frame->recordingError) return frame->recordingError;
         [frame->encoder endEncoding];
         frame->encoder = nil;
         id<MTLCommandBuffer> command = frame->command;
@@ -619,7 +649,7 @@ int32_t ag_metal_submit(ag_metal_frame *f, ag_metal_callback callback, void *use
 static int32_t frame_result(ag_metal_frame *f, ag_metal_timing *out, dispatch_time_t until) {
     if (!f) return AG_METAL_ARGUMENT;
     AGMetalFrame *frame = AG_HANDLE(AGMetalFrame, f);
-    if (!frame->submitted) return AG_METAL_STATE;
+    if (!frame->submitted) return frame->recordingError ? frame->recordingError : AG_METAL_STATE;
     if (notifying != f && dispatch_group_wait(frame->ready, until)) return AG_METAL_PENDING;
     if (out) *out = frame->timing;
     return frame->timing.status;

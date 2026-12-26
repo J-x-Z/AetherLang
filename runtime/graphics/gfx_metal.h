@@ -11,6 +11,7 @@ extern "C" {
 #define AG_METAL_PARAMS 32u
 #define AG_METAL_MAX_DISPATCHES 256u
 #define AG_METAL_MAX_CONSTANTS 32u
+#define AG_METAL_HAS_BUFFER_BARRIER 1u
 
 typedef struct ag_metal_context ag_metal_context;
 typedef struct ag_metal_pipeline ag_metal_pipeline;
@@ -101,7 +102,7 @@ uint64_t ag_metal_length(ag_metal_buffer *b);
 int32_t ag_metal_read(ag_metal_buffer *b, uint64_t offset, void *dst, uint64_t bytes);
 int32_t ag_metal_write(ag_metal_buffer *b, uint64_t offset, const void *src, uint64_t bytes);
 
-/* One host encoder per frame. A begin reserves an in-flight slot. Each dispatch
+/* One recording thread per frame. A begin reserves an in-flight slot. Each dispatch
    copies 32 u32 parameters, then binds three views and a separate fault record.
    Full groups are issued. The kernel must guard the tail. Submit once. */
 int32_t ag_metal_begin(ag_metal_context *c, ag_metal_frame **out);
@@ -109,6 +110,12 @@ int32_t ag_metal_dispatch(ag_metal_frame *f, ag_metal_pipeline *k,
                           const uint32_t params[AG_METAL_PARAMS],
                           ag_metal_view src, ag_metal_view base, ag_metal_view out,
                           uint32_t pixels, uint32_t group);
+/* Separate compute passes on the same command buffer. Metal tracks read/write
+   dependencies on the bound buffers. No CPU wait, submission or lease release.
+   Empty/repeated barriers coalesce. Failure to create a subsequent encoder
+   aborts recording: release the frame without submitting any prefix.
+   Host-visible completion still requires submit and a successful completion. */
+int32_t ag_metal_buffer_barrier(ag_metal_frame *f);
 int32_t ag_metal_submit(ag_metal_frame *f, ag_metal_callback callback, void *user);
 int32_t ag_metal_poll(ag_metal_frame *f, ag_metal_timing *out);
 int32_t ag_metal_wait(ag_metal_frame *f, ag_metal_timing *out);

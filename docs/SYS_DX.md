@@ -18,6 +18,21 @@
 
 `adx_next` 只处理到第一个 EXECUTE，返回原命令长度 span。遇到 `ADX_FALLBACK` 时由宿主处理该原始列表，完成同步并刷新资源表后继续。状态冲突和缺失屏障是错误。已提交的操作失败后不能自动重放。转换后的记录可复制到 [AGCmd](../runtime/graphics/gfx_commands.h)，经 `ag_cmd_cached` 分析。仅无外部等待、可见栅栏或其他隐式副作用的边界可标记为可合批。
 
+## Metal 缓冲区屏障
+
+[Metal ABI 1](../runtime/graphics/gfx_metal.h) 增加 `ag_metal_buffer_barrier(frame)` 和
+`AG_METAL_HAS_BUFFER_BARRIER`，原有结构体布局不变。屏障结束当前串行计算段。
+下一次有效调度在同一个 [MTLCommandBuffer](https://developer.apple.com/documentation/metal/mtlcommandbuffer)
+内开启新段。空屏障和连续屏障不创建新段，单帧最多 256 次调度。只有 `AG_CMD_SUBMIT`
+会提交并等待。保留外部可观察的提交边界。
+
+直接绑定的共享 MTLBuffer 必须启用 [Metal 依赖跟踪](https://developer.apple.com/documentation/metal/mtlhazardtrackingmode/tracked)。
+同一缓冲区上的写后读、读后写和写后写由 Metal 排序。重复导入同一个原生缓冲区
+共用使用计数。一个调度内，输出仍不可与输入重叠。禁止外部别名、未跟踪资源、
+跨队列未同步访问和录制期间修改宿主映射。屏障既不解锁映射，也不通知 CPU。
+检查提交和完成状态后再读取结果。无法创建后续编码器时，释放该帧，已录制的前缀
+无法提交。设备故障按整帧的调度顺序报告首个失败编号，丢弃整帧输出。
+
 ## 构建与验证
 
 ~~~sh
@@ -34,4 +49,15 @@ python3 -B tests/systems/dx.py --compiler "$AETHC" --graphics-sdk "$GRAPHICS_SDK
 
 另有 `kernel` 和 `core` 输出，分别为检查后的设备源码与宿主 Aether 映射。测试默认不要求图形包或 GPU。指定图形包会复用其 devicec 复编比较，选择 `--hardware metal|vulkan|both` 后运行 [宿主示例](../examples/systems/dx/run.c)。有 glslc 时独立编译原 HLSL 作为语法与资源布局对照，执行的是经过 Aether 设备检查的生成代码。Vulkan 需要 glslc 和 Vulkan 头，可用 `--vk-include` 指定。独立 spirv-val 可用时追加验证。
 
-完整测试输出 dx.json 和 samples.csv。各变体预热一次，轮转测 31 轮。每轮 4 次调度、每次 65543 个元素，参数与图像载荷常驻，计时包含命令展开、编码、提交和等待，排除准备管线、更新输入和逐元素验证。记录逻辑与实际提交次数。Vulkan 通过已有回放器发出屏障。Metal 示例在显式屏障处保守提交并等待，不会因合并逻辑边界就省去实际提交。统计 P50/P95/P99 使用最近秩，忽略不可用的 GPU 时间。MoltenVK 与 Metal 可运行在同一块 Apple GPU，结果不代表 Windows 原生执行。
+完整测试输出 `dx.json` 和 `samples.csv`。各变体预热一次，轮转测 31 轮。每轮 4 次调度、每次 65543 个元素。端到端计时包含命令展开、编码、提交和等待，排除准备管线、更新输入和逐元素验证。GPU 时间累加该计划中各次提交的 GPU 时长。统计 P50/P95/P99 使用最近秩，忽略不可用的 GPU 时间。Vulkan 通过已有回放器发出屏障。MoltenVK 与 Metal 可运行在同一块 Apple GPU，结果不代表 Windows 原生执行。
+
+仅测 Metal 可用 `--hardware metal`，可选 `--systems-sdk "$SYSTEMS_SDK"` 从包内取翻译器、静态库及示例。
+新版示例和图形包配套时，`hardware.metal.encoding` 为 `segmented`。同一输入配对轮换
+同步提交路径，单独写入 `metal-drain.csv` 和 `hardware.metal.drain_summary`。
+脚本核对提交、完成、调度次数和每个中间结果，并运行[分段回归](../tests/graphics/metal_barrier.m)。
+旧示例或旧头文件走 `drain` 路径。原始历史报告缺少编码标记时按 `drain` 复算。
+
+| 示例计划 | 逻辑提交 | Metal 分段提交 | Metal 同步对照 |
+|---|---:|---:|---:|
+| 保留三个列表边界 | 3 | 3 | 4 |
+| 合并局部边界 | 1 | 1 | 4 |

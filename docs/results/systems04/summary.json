@@ -62,6 +62,96 @@
     },
     "verified_trials": 31
   },
+  "dx_pilot": {
+    "median_wall_gpu_ns": {
+      "metal-drain/specialized=0/optimized=0": [
+        820167,
+        55831
+      ],
+      "metal-drain/specialized=0/optimized=1": [
+        820208,
+        55665
+      ],
+      "metal-drain/specialized=1/optimized=0": [
+        820875,
+        56790
+      ],
+      "metal-drain/specialized=1/optimized=1": [
+        818416,
+        56791
+      ],
+      "metal/specialized=0/optimized=0": [
+        609583,
+        44832
+      ],
+      "metal/specialized=0/optimized=1": [
+        249083,
+        39291
+      ],
+      "metal/specialized=1/optimized=0": [
+        604209,
+        46207
+      ],
+      "metal/specialized=1/optimized=1": [
+        254250,
+        40791
+      ]
+    },
+    "verified_trials": 31
+  },
+  "dx_segmented": {
+    "median_wall_gpu_ns": {
+      "metal-drain/specialized=0/optimized=0": [
+        880250,
+        58499
+      ],
+      "metal-drain/specialized=0/optimized=1": [
+        891958,
+        58582
+      ],
+      "metal-drain/specialized=1/optimized=0": [
+        893125,
+        59665
+      ],
+      "metal-drain/specialized=1/optimized=1": [
+        891875,
+        59790
+      ],
+      "metal/specialized=0/optimized=0": [
+        654958,
+        46873
+      ],
+      "metal/specialized=0/optimized=1": [
+        265667,
+        41041
+      ],
+      "metal/specialized=1/optimized=0": [
+        676667,
+        49040
+      ],
+      "metal/specialized=1/optimized=1": [
+        272000,
+        42708
+      ],
+      "vulkan/specialized=0/optimized=0": [
+        475958,
+        89084
+      ],
+      "vulkan/specialized=0/optimized=1": [
+        332917,
+        57584
+      ],
+      "vulkan/specialized=1/optimized=0": [
+        478666,
+        91249
+      ],
+      "vulkan/specialized=1/optimized=1": [
+        336958,
+        58916
+      ]
+    },
+    "verified_trials": 31
+  },
   "host": {
     "cc": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
     "compiler": "aethc 0.4.0-dev (self-hosted)",
@@ -340,6 +430,10 @@
     "blocks/timing-c.csv": 36,
     "blocks/timing-llvm.csv": 36,
     "device/mmio.csv": 186,
+    "dx-pilot/metal-drain.csv": 124,
+    "dx-pilot/samples.csv": 124,
+    "dx-segmented/metal-drain.csv": 124,
+    "dx-segmented/samples.csv": 248,
     "dx/samples.csv": 248,
     "lto/native/baseline.csv": 91,
     "lto/native/native.csv": 91,
@@ -354,6 +448,12 @@
     "blocks/timing-llvm.csv": "2f20327af7ddd4bbae3721cdd4608ec2caf193aabc65ccb304c050ebc91645fd",
     "device/device.json": "f149e276fe24ba777b9855c8220163d1dde358b3c82348b737e90065c82b04b9",
     "device/mmio.csv": "5eb2d09e0399d00adeca96d8a20ac83cc828ed90b9e79f3f038d0b9e1824ed1e",
+    "dx-pilot/dx.json": "9109afb6970249f9a3ebf96a3f242706a6880393a553758848d70677d7d84514",
+    "dx-pilot/metal-drain.csv": "66674499192d54c602af7a1e11b3846e865c78d2d48601ca5c770d172b9c2003",
+    "dx-pilot/samples.csv": "501f7734bdd65d766c544cf5352aba95ddd71fea73dcb2e283a60d56cd010539",
+    "dx-segmented/dx.json": "52eebd6f7d587cd2f8e844432fdaa3e64263a309153e5db3f5c1366faa280f76",
+    "dx-segmented/metal-drain.csv": "0828b2f5b8d4b5ede05a6d4f39c92705b069d14de190485d16d1efdafa0d9e6d",
+    "dx-segmented/samples.csv": "eb9785ed330816b7e67ed5f85c06319a6a0e0cadfd1adcc93c4b9613fc40c7cd",
     "dx/dx.json": "fb2dd75fbf848586fde969379506ae520cd505581f302023862ef05333adfcc0",
     "dx/samples.csv": "6d01a6b2f5fb2ad384f404927b8b2b291ff0ebe984e20350e46876748b94578a",
     "ir/ir.json": "710692777f4fe90c6017bdc6cff723b057087c5e1f6e2ca956468aca864c37b7",
@@ -377,7 +477,7 @@
     "vector/vector.csv": "9c58583f89eb2139735f638c7a2d2259607814643012d945798d64e3b626f0e4",
     "vector/vector.json": "fb2908d3f621488f4bedda36cb8835214898d46a0c130ea2475d68af3f1b248c"
   },
-  "timing_rows": 3866,
+  "timing_rows": 4486,
   "vector": {
     "large_generic_over_auto": {
       "c/affine32": 3.6348,

@@ -1,0 +1,448 @@
+{
+  "backends": {
+    "llvm": {
+      "commands": "DX command states, missing barriers, variant guards, command boundaries and rollback passed",
+      "fallbacks": 35,
+      "programs": {
+        "mix": {
+          "meta": {
+            "status": "ok",
+            "abi": 1,
+            "target": "check",
+            "group": [
+              64,
+              1,
+              1
+            ],
+            "srvs": 2,
+            "layout": 17203,
+            "specialized_word": -1,
+            "default": 0,
+            "folded": 2,
+            "b0": [
+              "count",
+              "gain",
+              "bias",
+              "mask"
+            ]
+          },
+          "outputs": {
+            "kernel": "4cf40f043df7a21bf346f7c4762daf0cc20e8d2cabd8362f35c06956b1888a9b",
+            "core": "4160790f7203dea7b0c7f40ca1a6a9a606fb98244631d6846de1e79130476e9c",
+            "vulkan": "2cf93eef63910e53ac9b82bf1d97a3d8a54bcd0001441fef98bce8b47489928c",
+            "metal": "3db884bb42642fbe5d90f810a6e7845e39763d3fd4aac181e64245eee6af0584",
+            "spv": "2054f882d290d25fe4189affb062369454f61fd29d7a29df46203971fd230065"
+          },
+          "cpu": "mode=0 lengths=9 bounds=checked"
+        },
+        "spec": {
+          "meta": {
+            "status": "ok",
+            "abi": 1,
+            "target": "check",
+            "group": [
+              64,
+              1,
+              1
+            ],
+            "srvs": 2,
+            "layout": 17203,
+            "specialized_word": 1,
+            "default": 3,
+            "folded": 2,
+            "b0": [
+              "count",
+              "gain",
+              "bias",
+              "mask"
+            ]
+          },
+          "outputs": {
+            "kernel": "9ae12e9a416fafb35fd732d44aa6fd1cbd2a06273f30e16f2e59eabb24d92975",
+            "core": "fa73a3a18df8dd900647a92f0b7319961feb06b20d62b9beceacc40a7e68fa51",
+            "vulkan": "aa41a4d8527a54657f07c7d9a3fab837b4f27e0a45185af27f31feb6a77607c3",
+            "metal": "d59272e03685ae3aa304456e7b4e72e1254fc0e6337bd04d0dd84971f3c53dbd",
+            "spv": "5d55b3509788448d151a2333397917891c08bfc71cc7afe07b5c3d684e285d37"
+          },
+          "cpu": "mode=1 lengths=9 bounds=checked"
+        },
+        "clamp": {
+          "meta": {
+            "status": "ok",
+            "abi": 1,
+            "target": "check",
+            "group": [
+              64,
+              1,
+              1
+            ],
+            "srvs": 1,
+            "layout": 17203,
+            "specialized_word": -1,
+            "default": 0,
+            "folded": 0,
+            "b0": [
+              "count",
+              "ceiling"
+            ]
+          },
+          "outputs": {
+            "kernel": "7b4b9336409df197554eedbcb07f0a416e410dea89867778fc803c4b9fb4aeec",
+            "core": "d7a85ce366f9dd31f303df9f402d9910e08c48b475f035cd09fc4901e7846c87",
+            "vulkan": "d935b133630996ca6cea56cee9daa77d476430482ac7fa53503573435ca5a2bb",
+            "metal": "c27dc985857f69f17a551df8aa4d1c466542cdda44e2f82fde9b5b92ffd20cd1",
+            "spv": "82c2327b4e758a14d6f7eb9ee690211a8bfc27c1f17c365c32ad4ed3d91868b8"
+          },
+          "cpu": "mode=2 lengths=9 bounds=checked"
+        },
+        "extra": {
+          "meta": {
+            "status": "ok",
+            "abi": 1,
+            "target": "check",
+            "group": [
+              64,
+              1,
+              1
+            ],
+            "srvs": 2,
+            "layout": 17203,
+            "specialized_word": -1,
+            "default": 0,
+            "folded": 1,
+            "b0": [
+              "count"
+            ]
+          },
+          "outputs": {
+            "kernel": "15388e432a0b713ba3e7ef6eb673a17369556c518d87aed7c9e2195107366eed",
+            "core": "ed108b8af5b33762a86f5b435d8b1f380bddc0ae70d2c7012c2072063da4d491",
+            "vulkan": "3286dcacbf12a4901674771565b3da22094e5c9132bc27f3ee8851c2ba032830",
+            "metal": "7261751003723663929e6a82bf9a458138a2ef5d3e066b60487b6772084ae532",
+            "spv": "70d1fd7bd0bcee43f23a51bcf2d8bb6a38bf650c7d40ab9498487f177944c637"
+          },
+          "cpu": "mode=3 lengths=9 bounds=checked"
+        }
+      }
+    },
+    "c": {
+      "commands": "DX command states, missing barriers, variant guards, command boundaries and rollback passed",
+      "fallbacks": 35,
+      "programs": {
+        "mix": {
+          "meta": {
+            "status": "ok",
+            "abi": 1,
+            "target": "check",
+            "group": [
+              64,
+              1,
+              1
+            ],
+            "srvs": 2,
+            "layout": 17203,
+            "specialized_word": -1,
+            "default": 0,
+            "folded": 2,
+            "b0": [
+              "count",
+              "gain",
+              "bias",
+              "mask"
+            ]
+          },
+          "outputs": {
+            "kernel": "4cf40f043df7a21bf346f7c4762daf0cc20e8d2cabd8362f35c06956b1888a9b",
+            "core": "4160790f7203dea7b0c7f40ca1a6a9a606fb98244631d6846de1e79130476e9c",
+            "vulkan": "2cf93eef63910e53ac9b82bf1d97a3d8a54bcd0001441fef98bce8b47489928c",
+            "metal": "3db884bb42642fbe5d90f810a6e7845e39763d3fd4aac181e64245eee6af0584",
+            "spv": "2054f882d290d25fe4189affb062369454f61fd29d7a29df46203971fd230065"
+          },
+          "cpu": "mode=0 lengths=9 bounds=checked"
+        },
+        "spec": {
+          "meta": {
+            "status": "ok",
+            "abi": 1,
+            "target": "check",
+            "group": [
+              64,
+              1,
+              1
+            ],
+            "srvs": 2,
+            "layout": 17203,
+            "specialized_word": 1,
+            "default": 3,
+            "folded": 2,
+            "b0": [
+              "count",
+              "gain",
+              "bias",
+              "mask"
+            ]
+          },
+          "outputs": {
+            "kernel": "9ae12e9a416fafb35fd732d44aa6fd1cbd2a06273f30e16f2e59eabb24d92975",
+            "core": "fa73a3a18df8dd900647a92f0b7319961feb06b20d62b9beceacc40a7e68fa51",
+            "vulkan": "aa41a4d8527a54657f07c7d9a3fab837b4f27e0a45185af27f31feb6a77607c3",
+            "metal": "d59272e03685ae3aa304456e7b4e72e1254fc0e6337bd04d0dd84971f3c53dbd",
+            "spv": "5d55b3509788448d151a2333397917891c08bfc71cc7afe07b5c3d684e285d37"
+          },
+          "cpu": "mode=1 lengths=9 bounds=checked"
+        },
+        "clamp": {
+          "meta": {
+            "status": "ok",
+            "abi": 1,
+            "target": "check",
+            "group": [
+              64,
+              1,
+              1
+            ],
+            "srvs": 1,
+            "layout": 17203,
+            "specialized_word": -1,
+            "default": 0,
+            "folded": 0,
+            "b0": [
+              "count",
+              "ceiling"
+            ]
+          },
+          "outputs": {
+            "kernel": "7b4b9336409df197554eedbcb07f0a416e410dea89867778fc803c4b9fb4aeec",
+            "core": "d7a85ce366f9dd31f303df9f402d9910e08c48b475f035cd09fc4901e7846c87",
+            "vulkan": "d935b133630996ca6cea56cee9daa77d476430482ac7fa53503573435ca5a2bb",
+            "metal": "c27dc985857f69f17a551df8aa4d1c466542cdda44e2f82fde9b5b92ffd20cd1",
+            "spv": "82c2327b4e758a14d6f7eb9ee690211a8bfc27c1f17c365c32ad4ed3d91868b8"
+          },
+          "cpu": "mode=2 lengths=9 bounds=checked"
+        },
+        "extra": {
+          "meta": {
+            "status": "ok",
+            "abi": 1,
+            "target": "check",
+            "group": [
+              64,
+              1,
+              1
+            ],
+            "srvs": 2,
+            "layout": 17203,
+            "specialized_word": -1,
+            "default": 0,
+            "folded": 1,
+            "b0": [
+              "count"
+            ]
+          },
+          "outputs": {
+            "kernel": "15388e432a0b713ba3e7ef6eb673a17369556c518d87aed7c9e2195107366eed",
+            "core": "ed108b8af5b33762a86f5b435d8b1f380bddc0ae70d2c7012c2072063da4d491",
+            "vulkan": "3286dcacbf12a4901674771565b3da22094e5c9132bc27f3ee8851c2ba032830",
+            "metal": "7261751003723663929e6a82bf9a458138a2ef5d3e066b60487b6772084ae532",
+            "spv": "70d1fd7bd0bcee43f23a51bcf2d8bb6a38bf650c7d40ab9498487f177944c637"
+          },
+          "cpu": "mode=3 lengths=9 bounds=checked"
+        }
+      }
+    }
+  },
+  "hardware": {
+    "metal": {
+      "gpu": "Apple M4",
+      "prepare_ns": 1278334,
+      "pipeline_builds": 3,
+      "pipeline_hits": 3,
+      "plan_hits": 4,
+      "summary": [
+        {
+          "specialized": 0,
+          "optimized": 0,
+          "physical_submits": 3,
+          "wall_ns_n": 31,
+          "wall_ns_p50": 654958,
+          "wall_ns_p95": 1393167,
+          "wall_ns_p99": 1435166,
+          "gpu_ns_n": 31,
+          "gpu_ns_p50": 46873,
+          "gpu_ns_p95": 50041,
+          "gpu_ns_p99": 66248
+        },
+        {
+          "specialized": 0,
+          "optimized": 1,
+          "physical_submits": 1,
+          "wall_ns_n": 31,
+          "wall_ns_p50": 265667,
+          "wall_ns_p95": 415125,
+          "wall_ns_p99": 439375,
+          "gpu_ns_n": 31,
+          "gpu_ns_p50": 41041,
+          "gpu_ns_p95": 42958,
+          "gpu_ns_p99": 42958
+        },
+        {
+          "specialized": 1,
+          "optimized": 0,
+          "physical_submits": 3,
+          "wall_ns_n": 31,
+          "wall_ns_p50": 676667,
+          "wall_ns_p95": 1901500,
+          "wall_ns_p99": 2058083,
+          "gpu_ns_n": 31,
+          "gpu_ns_p50": 49040,
+          "gpu_ns_p95": 57498,
+          "gpu_ns_p99": 66540
+        },
+        {
+          "specialized": 1,
+          "optimized": 1,
+          "physical_submits": 1,
+          "wall_ns_n": 31,
+          "wall_ns_p50": 272000,
+          "wall_ns_p95": 517500,
+          "wall_ns_p99": 627000,
+          "gpu_ns_n": 31,
+          "gpu_ns_p50": 42708,
+          "gpu_ns_p95": 44374,
+          "gpu_ns_p99": 44541
+        }
+      ],
+      "encoding": "segmented",
+      "drain_summary": [
+        {
+          "specialized": 0,
+          "optimized": 0,
+          "physical_submits": 4,
+          "wall_ns_n": 31,
+          "wall_ns_p50": 880250,
+          "wall_ns_p95": 1153500,
+          "wall_ns_p99": 1737375,
+          "gpu_ns_n": 31,
+          "gpu_ns_p50": 58499,
+          "gpu_ns_p95": 66706,
+          "gpu_ns_p99": 75415
+        },
+        {
+          "specialized": 0,
+          "optimized": 1,
+          "physical_submits": 4,
+          "wall_ns_n": 31,
+          "wall_ns_p50": 891958,
+          "wall_ns_p95": 1266458,
+          "wall_ns_p99": 1526292,
+          "gpu_ns_n": 31,
+          "gpu_ns_p50": 58582,
+          "gpu_ns_p95": 63914,
+          "gpu_ns_p99": 86248
+        },
+        {
+          "specialized": 1,
+          "optimized": 0,
+          "physical_submits": 4,
+          "wall_ns_n": 31,
+          "wall_ns_p50": 893125,
+          "wall_ns_p95": 1611667,
+          "wall_ns_p99": 2060708,
+          "gpu_ns_n": 31,
+          "gpu_ns_p50": 59665,
+          "gpu_ns_p95": 66915,
+          "gpu_ns_p99": 76164
+        },
+        {
+          "specialized": 1,
+          "optimized": 1,
+          "physical_submits": 4,
+          "wall_ns_n": 31,
+          "wall_ns_p50": 891875,
+          "wall_ns_p95": 989875,
+          "wall_ns_p99": 2023125,
+          "gpu_ns_n": 31,
+          "gpu_ns_p50": 59790,
+          "gpu_ns_p95": 62956,
+          "gpu_ns_p99": 67456
+        }
+      ],
+      "barrier_checks": "Metal segmented passes: RAW/WAR/WAW, leases, alias, bound and dispatch-2 fault passed"
+    },
+    "vulkan": {
+      "gpu": "Apple M4",
+      "prepare_ns": 54855792,
+      "pipeline_builds": 3,
+      "pipeline_hits": 0,
+      "plan_hits": 4,
+      "summary": [
+        {
+          "specialized": 0,
+          "optimized": 0,
+          "physical_submits": 3,
+          "wall_ns_n": 31,
+          "wall_ns_p50": 475958,
+          "wall_ns_p95": 858416,
+          "wall_ns_p99": 930375,
+          "gpu_ns_n": 31,
+          "gpu_ns_p50": 89084,
+          "gpu_ns_p95": 197792,
+          "gpu_ns_p99": 209042
+        },
+        {
+          "specialized": 0,
+          "optimized": 1,
+          "physical_submits": 1,
+          "wall_ns_n": 31,
+          "wall_ns_p50": 332917,
+          "wall_ns_p95": 831458,
+          "wall_ns_p99": 1253417,
+          "gpu_ns_n": 31,
+          "gpu_ns_p50": 57584,
+          "gpu_ns_p95": 86958,
+          "gpu_ns_p99": 97375
+        },
+        {
+          "specialized": 1,
+          "optimized": 0,
+          "physical_submits": 3,
+          "wall_ns_n": 31,
+          "wall_ns_p50": 478666,
+          "wall_ns_p95": 866208,
+          "wall_ns_p99": 1653041,
+          "gpu_ns_n": 31,
+          "gpu_ns_p50": 91249,
+          "gpu_ns_p95": 217500,
+          "gpu_ns_p99": 1126292
+        },
+        {
+          "specialized": 1,
+          "optimized": 1,
+          "physical_submits": 1,
+          "wall_ns_n": 31,
+          "wall_ns_p50": 336958,
+          "wall_ns_p95": 692375,
+          "wall_ns_p99": 744208,
+          "gpu_ns_n": 31,
+          "gpu_ns_p50": 58916,
+          "gpu_ns_p95": 94750,
+          "gpu_ns_p99": 106416
+        }
+      ]
+    }
+  },
+  "hlsl_validation": {
+    "mix.hlsl": "8bd8f7285ca10f2678a0e7a3471f10ea78121a86ac9b0338f45c68cb3591b889",
+    "clamp.hlsl": "a5d757da60e9f7ba0970d8c2753a506216fb7494cb4ebdbc6fd93cebb43f3fd1",
+    "dx_extra.hlsl": "dcd81c5547bb7258d83d7725719be22cc3aadd7dea045c6ba00fcb3da0dbfb4c"
+  },
+  "trials": 31,
+  "spirv_val": false,
+  "count": 65543,
+  "warmups": 1,
+  "timing": "resident four-dispatch plan; expand/encode/submit/wait; nearest rank; zero GPU samples omitted",
+  "compiler": "aethc 0.4.0-dev (self-hosted)",
+  "compiler_sha256": "6cf5752d289658e4f0586684ddaf029359b2f7a173bfd1efebebe89970db4483",
+  "graphics_sdk": "00b038fd52c7c0346840e8cdee33a22e6c41bfe91c9468a6b1b4e922416017ff",
+  "glslc": "shaderc v2026.4 unknown hash, 2026-09-11\nspirv-tools v2026.4 v2022.4-1347-gef96ed76\nglslang 11.1.0-1566-ge1b562a8\n\nTarget: SPIR-V 1.0"
+}

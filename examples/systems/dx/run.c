@@ -20,6 +20,11 @@ typedef ag_metal_pipeline Pipeline;
 #define release ag_metal_release
 #define contents ag_metal_contents
 #define allocate ag_metal_alloc
+#if defined(AG_METAL_HAS_BUFFER_BARRIER) && AG_METAL_HAS_BUFFER_BARRIER
+#define DX_SEGMENTED 1
+#else
+#define DX_SEGMENTED 0
+#endif
 #elif defined(DX_VULKAN)
 #include "gfx_replay.h"
 typedef ag_vk_view View;
@@ -41,6 +46,9 @@ typedef struct {
     Pipeline *kernels[PIPES];
     View views[VIEWS];
     uint32_t blocks[BLOCKS][32];
+#ifdef DX_METAL
+    unsigned drain;
+#endif
 } Host;
 typedef struct {
     uint64_t gpu,wall;
@@ -99,8 +107,9 @@ static AGCmdPlan *lower(AGCmdCache *cache,unsigned specialize,unsigned optimize)
     return plan;
 }
 #ifdef DX_METAL
-/* This SDK exposes a serial encoder, no user buffer-barrier primitive.
- * Drain prior work for an explicit barrier, retaining the logical binding. */
+/* A barrier separates tracked compute passes without making results visible
+ * to the host. Only the remaining SUBMIT operations commit command buffers.
+ * Keep the old synchronous path for earlier SDKs and paired measurements. */
 static void encode(Host *h,AGCmdPlan *plan,Timing *t) {
     AGCmd cmds[CAPACITY];
     OK(ag_cmd_expand(plan,NULL,0,cmds,CAPACITY));
@@ -116,10 +125,23 @@ static void encode(Host *h,AGCmdPlan *plan,Timing *t) {
             if (!frame) OK(ag_metal_begin(h->ctx,&frame));
             OK(ag_metal_dispatch(frame,bound,h->blocks[c.a],h->views[c.b],h->views[c.c],h->views[c.d],c.e,64));
         } else if (c.op==AG_CMD_BARRIER || c.op==AG_CMD_SUBMIT) {
+#if DX_SEGMENTED
+            if (c.op==AG_CMD_BARRIER && !h->drain) {
+                if (frame) OK(ag_metal_buffer_barrier(frame));
+                continue;
+            }
+#endif
             if (frame) {
                 ag_metal_timing result;
                 OK(ag_metal_submit(frame,NULL,NULL));
-                OK(ag_metal_wait(frame,&result));
+                int status=ag_metal_wait(frame,&result);
+                if (status) {
+                    fprintf(stderr,"dx: Metal completion %d: %s\n",status,ag_metal_frame_error(frame));
+                    release(frame);
+                    exit(1); /* discard all results, never retry a submitted plan */
+                }
+                REQUIRE(!result.fault && result.metadata_bytes==result.dispatches*32u &&
+                        result.parameter_bytes==result.dispatches*AG_METAL_PARAMS*sizeof(uint32_t));
                 t->submissions++; t->dispatches+=result.dispatches;
                 t->gpu+=result.gpu_ns;t->gpu_samples+=result.gpu_ns!=0;
                 release(frame);frame=NULL;
@@ -154,10 +176,24 @@ static void execute(Host *h,AGCmdPlan *plan,unsigned variant,unsigned round) {
         v[BG][i]=i*0x9e3779b9u^round;
     }
     Timing t={0};
+    const char *label=API;
+#ifdef DX_METAL
+    ag_metal_stats before,after;
+    OK(ag_metal_get_stats(h->ctx,&before));
+    if (DX_SEGMENTED && h->drain) label="metal-drain";
+#endif
     uint64_t begin=now();
     encode(h,plan,&t);
     t.wall=now()-begin;
     REQUIRE(t.dispatches==4);
+#ifdef DX_METAL
+    OK(ag_metal_get_stats(h->ctx,&after));
+    REQUIRE(!after.in_flight && after.failures==before.failures);
+    REQUIRE(after.submissions-before.submissions==t.submissions &&
+            after.completions-before.completions==t.submissions &&
+            after.dispatches-before.dispatches==t.dispatches);
+    REQUIRE(t.submissions==(h->drain?4u:ag_cmd_submits(plan)));
+#endif
     uint64_t checksum=0;
     for (unsigned i=0;i<COUNT;i++) {
         uint32_t a=i*0xa83d4c95u+round, b=i*0x9e3779b9u^round;
@@ -171,7 +207,7 @@ static void execute(Host *h,AGCmdPlan *plan,unsigned variant,unsigned round) {
     for (unsigned i=COUNT;i<WORDS;i++)
         for (unsigned j=0;j<VIEWS;j++) REQUIRE(v[j][i]==0xa5a5a5a5);
     if (round) printf("%s,%u,%u,%u,%u,%u,%u,%u,%" PRIu64 ",%" PRIu64 ",%016" PRIx64 "\n",
-        API,round-1,variant/2,variant%2,ag_cmd_count(plan),ag_cmd_submits(plan),t.submissions,t.dispatches,
+        label,round-1,variant/2,variant%2,ag_cmd_count(plan),ag_cmd_submits(plan),t.submissions,t.dispatches,
         t.wall,t.gpu_samples==t.submissions?t.gpu:0,checksum);
 }
 int main(int argc,char **argv) {
@@ -181,6 +217,8 @@ int main(int argc,char **argv) {
     memcpy(h.blocks,constants,sizeof(constants));
 #ifdef DX_METAL
     OK(ag_metal_open(NULL,NULL,8,4,&h.ctx));
+    h.drain=!DX_SEGMENTED;
+    fprintf(stderr,"metal-encoding|%s\n",DX_SEGMENTED?"segmented":"drain");
     ag_metal_caps caps;
     OK(ag_metal_get_caps(h.ctx,&caps));
 #else
@@ -203,7 +241,15 @@ int main(int argc,char **argv) {
     for (int round=0;round<=trials;round++) {
         for (unsigned i=0;i<4;i++) {
             unsigned variant=(round+i)%4;
+#if defined(DX_METAL) && DX_SEGMENTED && defined(DX_COMPARE_DRAIN)
+            /* Alternate which encoding runs first for the same inputs. */
+            for (unsigned j=0;j<2;j++) {
+                h.drain=(round+variant+j)&1u;
+                execute(&h,plan[variant],variant,round);
+            }
+#else
             execute(&h,plan[variant],variant,round);
+#endif
         }
     }
     unsigned hits=0;
