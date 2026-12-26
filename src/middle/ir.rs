@@ -386,7 +386,15 @@ pub fn render_asm_template(template: &str, operands: &[IRAsmOperand], c_syntax: 
     let mut input_index = output_count;
     let mut mapping = Vec::new();
     for operand in operands {
-        if operand.output.is_some() { mapping.push(output_index); output_index += 1; }
+        if operand.output.is_some() {
+            mapping.push(output_index);
+            output_index += 1;
+            // LLVM represents inout as an output plus a separately numbered
+            // input tied to it. GNU C's +constraint hides that input.
+            if !c_syntax && matches!(operand.kind, IRAsmOperandKind::InOut) {
+                input_index += 1;
+            }
+        }
         else if matches!(operand.kind, IRAsmOperandKind::Input) { mapping.push(input_index); input_index += 1; }
     }
     let mut chars = template.chars().peekable();

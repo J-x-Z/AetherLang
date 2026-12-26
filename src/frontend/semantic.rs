@@ -1460,6 +1460,12 @@ impl SemanticAnalyzer {
                 if self.unsafe_depth==0 {return Err(Error::semantic_expected("E2401","unsafe block for inline assembly",*span));}
                 let mut diverges=false;
                 for operand in operands {
+                    // One option becomes one constraint. Do not let embedded
+                    // delimiters change its operand count or break a CString.
+                    if operand.options.is_empty() || operand.options.bytes().any(|b|
+                        !b.is_ascii_graphic() || matches!(b, b'"' | b'\\' | b',' | b':')) {
+                        return Err(Error::semantic_expected("E2401","one nonempty assembly constraint",*span));
+                    }
                     if let Some(expr)=&operand.expr {
                         let ty=self.check_expr(expr)?;
                         diverges |= ty==ResolvedType::NEVER;

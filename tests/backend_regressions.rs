@@ -53,11 +53,13 @@ fn native_inline_assembly_uses_typed_places_and_source_operand_order() {
     let assembly = r#"
         asm!("add $0, $0, #5", inout("r") value);
         asm!("add $1, $0, #3", in("r") input, out("r") output);
+        asm!("add $0, $0, $1", inout("r") value, in("r") input);
     "#;
     #[cfg(target_arch = "x86_64")]
     let assembly = r#"
         asm!("addq $$5, $0", inout("r") value);
         asm!("movq $0, $1\naddq $$3, $1", in("r") input, out("r") output);
+        asm!("addq $1, $0", inout("r") value, in("r") input);
     "#;
     let source = format!(r#"
         fn main() -> i32 {{
@@ -65,7 +67,7 @@ fn native_inline_assembly_uses_typed_places_and_source_operand_order() {
             let input: i64 = 7;
             let output: i64;
             unsafe {{ {assembly} asm!("nop", clobber("memory")); }}
-            if value != 15 || output != 10 {{ return 1; }}
+            if value != 22 || output != 10 {{ return 1; }}
             return 0;
         }}
     "#);
