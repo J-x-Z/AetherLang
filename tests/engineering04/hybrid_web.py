@@ -3,13 +3,12 @@ import argparse
 import base64
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import struct
 import subprocess
 import sys
-from measure import ROOT,checksum,sample
+from measure import ROOT,checksum,sample,sdk_environment
 from training import CONFIG
 
 a=argparse.ArgumentParser(description=__doc__)
@@ -19,15 +18,18 @@ a.add_argument("--async-report",type=Path,action="append",default=[],
                help="cross-check a locker.json result for the same public model and inputs")
 a.add_argument("--browsers",nargs="+",choices=["chromium","firefox","webkit"],default=[])
 args=a.parse_args()
+if not __debug__:
+    a.error("Run without Python -O to check the model and results")
+args.compiler=args.compiler.resolve(strict=True)
 d=args.work_dir.resolve()
 d.mkdir(parents=True,exist_ok=True)
 src=ROOT/"examples/web/hybrid.aeth"
 html=d/"compare.html"
 native=d/"reference"
 bundle=[sys.executable,"-B",ROOT/"scripts/aether-web.py",src,"--compiler",args.compiler]
-_,cpu=sample([*bundle,"--target","native","-o",native])
+_,cpu=sample([*bundle,"--target","native","-o",native],env=sdk_environment())
 info,wasm=sample([*bundle,"--scalar-only","--ui",src.with_suffix(""),"--out-dir",d/"web",
-                  "--single-file","-o",html])
+                  "--single-file","-o",html],env=sdk_environment())
 fixtures=(src.with_suffix("")/"models.mjs").read_text()
 weights=[base64.b64decode(re.search(r'export const '+name+r'="([^"]+)"',fixtures)[1],validate=True)
          for name in ["mlp","hybrid"]]

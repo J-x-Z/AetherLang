@@ -14,6 +14,11 @@ def checksum(p):
     return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
 
+def sdk_environment():
+    # AETHER_PATH takes precedence over --sysroot on both front ends.
+    return dict(os.environ, AETHER_PATH=str(ROOT / "stdlib"))
+
+
 def sample(command, *, cwd=None, env=None, timeout=120, accepted=(0,), stdin=None):
     system=platform.system()
     cmd=list(map(str,command))
@@ -45,7 +50,9 @@ def sample(command, *, cwd=None, env=None, timeout=120, accepted=(0,), stdin=Non
 
 
 def build(compiler,source,out,backend="llvm",opt="2",extra=()):
+    # A Path strips a leading './'. Execute the same file we fingerprint.
+    compiler=Path(compiler).resolve(strict=True)
     options=[compiler,"build",source,"--sysroot",ROOT,"--backend",backend,"-O"+str(opt),*extra,"-o",out]
-    _,info=sample(options)
+    _,info=sample(options,env=sdk_environment())
     return dict(**info,compiler=checksum(compiler),source=checksum(source),sha256=checksum(out),
                 bytes=out.stat().st_size,backend=backend,opt=str(opt))

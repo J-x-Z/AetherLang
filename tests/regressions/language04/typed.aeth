@@ -17,6 +17,12 @@ fn sample<T:Grid,const R:usize,const C:usize>(
 }
 fn fallback<T:Grid>(value:T::Cell,grid:&T)->T::Cell{return value;}
 
+fn offset(ok:bool)->i32{
+ let base:i32=if ok{11}else{31};
+ let add:_=|x:i32|x+base;
+ add(1)
+}
+
 // Keep an owner live while a closure suspends with a projected value.
 struct Ticket{code:i32}
 static mut drops:i32=0;
@@ -62,6 +68,7 @@ fn main()->i32{
  if drops!=2{return 10;}
  stop.cancel();
  if drops!=3{return 11;}
+ if offset(true)!=12||offset(false)!=32{return 16;}
 
  let mut choice:_=choose(Group::Pair((false,true)),false);
  match choice.poll(){Pending()=>{},_=>{return 12;}}

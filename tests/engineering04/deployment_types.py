@@ -7,8 +7,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from measure import ROOT, sdk_environment
 
-ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "examples/security/async_infer.aeth"
 
 
@@ -77,7 +77,7 @@ def run(args):
         row = report["cases"][name] = {}
         for role, tool in tools.items():
             cmd = [tool, "check", case, "--sysroot", ROOT, "-I", SOURCE.parent, "--error-format", "json"]
-            p = subprocess.run(cmd, cwd=work, timeout=30, text=True, capture_output=True)
+            p = subprocess.run(cmd, cwd=work, timeout=30, text=True, capture_output=True, env=sdk_environment())
             assert p.returncode == int(bool(anchors)), (cmd, p)
             row[role] = dict(status=p.returncode)
             if not anchors:

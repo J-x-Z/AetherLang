@@ -197,15 +197,34 @@ def exercise(args):
         # Use only installed sources, scripts, and tools. Ignore inherited
         # Python module paths. Neither keys nor temporary identities survive.
         demo=work/"protected"
+        # A relative compiler must win over a stale PATH, even when Path()
+        # has dropped the leading './'. Also exercise stdlib isolation.
+        shadow=work/"stale SDK"
+        shadow.mkdir()
+        driver=shadow/"aethc-native"
+        driver.write_text("#!/bin/sh\nexit 78\n")
+        driver.chmod(0o700)
+        (shadow/"result.aeth").write_text("obsolete result module\n")
+        isolated=dict(env,PATH=str(shadow)+os.pathsep+env["PATH"],AETHER_PATH=str(shadow))
         call("installed protected service",sys.executable,"-E","-s","-B",root/"tests/engineering04/locker.py",
-             "--compiler",compiler,"--jxz",jxz,"--openssl",args.openssl.resolve(strict=True),
-             "--libcrypto",args.libcrypto.resolve(strict=True),"--work-dir",demo)
+             "--compiler","./aethc-native","--jxz",jxz,"--openssl",args.openssl.resolve(strict=True),
+             "--libcrypto",args.libcrypto.resolve(strict=True),"--work-dir",demo,cwd=root,local=isolated)
         checks=json.loads((demo/"locker.json").read_bytes())
+        assert all(r["build"]["compiler"]==result["compiler"] for r in checks["async"])
         assert {v["asset"] for v in checks["loads"]}=={"file","mlp","hybrid","circuit","checkpoint"}
         assert checks["snapshot"]=={"pair":[1,1],"subsequent_read":2,"wal_restart":[2,2]}
         assert not any(p.is_dir() for p in demo.iterdir())
         result["protected"]=dict(provider=checks["runtime"],loads=len(checks["loads"]),
                                  rejected=len(checks["rejections"]),sha256=checksum(demo/"locker.json"))
+        llvm=root/"llvm/bin"
+        if (llvm/"wasm-ld").is_file() and (llvm/"clang").is_file() and shutil.which("node",path=env["PATH"]):
+            isolated.update(AETHER_WEB_CC=str(llvm/"clang"),AETHER_WEB_LD=str(llvm/"wasm-ld"))
+            call("installed public Web parity",sys.executable,"-E","-s","-B",root/"tests/engineering04/hybrid_web.py",
+                 "--compiler","./aethc-native","--async-report",demo/"locker.json","--work-dir",work/"web",
+                 cwd=root,local=isolated)
+            web=json.loads((work/"web/hybrid.json").read_bytes())
+            assert web["compiler_sha256"]==result["compiler"] and len(web["checks"]["protectedDeltas"])==2
+            result["web"]=web["checks"]
     result["status"]="passed"
     (out/"smoke.json").write_text(json.dumps(result,indent=2)+"\n")
     print(f"SDK {version} passed {len(result['steps'])} steps, cold/warm/edited workspace, "

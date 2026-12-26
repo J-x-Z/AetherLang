@@ -14,7 +14,7 @@ import sqlite3
 import subprocess
 import tempfile
 import time
-from measure import ROOT, build, checksum, sample
+from measure import ROOT, build, checksum, sample, sdk_environment
 from provider import Rig, options, prepare, vectors
 from training import reference_forward
 from service import Local, soak_running
@@ -382,7 +382,7 @@ if __name__=="__main__":
                  extra=("--link-object",args.libcrypto.resolve(),"-l","sqlite3"))
     server=work/"secure-infer"
     _,srvmeta=sample(["sh",ROOT/"scripts/build_inference.sh","--protected",args.libcrypto.resolve(),server],
-                     env=dict(os.environ,AETHC=str(args.compiler.resolve()),AETHER_BACKEND=args.backend))
+                     env=dict(sdk_environment(),AETHC=str(args.compiler.resolve()),AETHER_BACKEND=args.backend))
     with tempfile.TemporaryDirectory(dir=work) as d:
         rig=Rig(Path(d),args.openssl.resolve(),program)
         vectors(rig)
