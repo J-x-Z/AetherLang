@@ -15,11 +15,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 EXAMPLE = ROOT / "examples/systems/dx"
-MIX = EXAMPLE / "mix.hlsl"
-CLAMP = EXAMPLE / "clamp.hlsl"
 EXTRA = HERE / "dx_extra.hlsl"
-PROGRAMS = [("mix", MIX, []), ("spec", MIX, ["--specialize", "gain", "3"]),
-            ("clamp", CLAMP, []), ("extra", EXTRA, [])]
 FIELDS = "device trial specialized optimized commands logical_submits physical_submits dispatches wall_ns gpu_ns checksum".split()
 
 
@@ -27,8 +23,8 @@ def sha(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-def fallback_tests(run, tool, work):
-    src = MIX.read_text()
+def fallback_tests(run, tool, work, mix):
+    src = mix.read_text()
     # No output should be replaced when a shader must remain on its original backend.
     bad = [
         ("64, 1, 1", "32, 2, 1"), ("register(b0)", "register(b1)"),
@@ -91,10 +87,15 @@ def main():
     p.add_argument("--cc", default=os.environ.get("CC", "clang"))
     p.add_argument("--work-dir", type=Path, required=True)
     p.add_argument("--graphics-sdk", "--sdk", type=Path)
+    p.add_argument("--systems-sdk",type=Path,help="exercise the packaged DirectX translator and archive")
     p.add_argument("--hardware", choices=["none", "metal", "vulkan", "both"], default="none")
-    p.add_argument("--vk-include", type=Path, default=Path("/opt/homebrew/include") if sys.platform=="darwin" else None)
+    p.add_argument("--vk-include", "--vulkan-include", type=Path, default=Path("/opt/homebrew/include") if sys.platform=="darwin" else None)
     p.add_argument("--quick", action="store_true")
     a = p.parse_args()
+    systems=a.systems_sdk.resolve(strict=True) if a.systems_sdk else None
+    example=systems/"examples/dx" if systems else EXAMPLE
+    mix,clamp=example/"mix.hlsl",example/"clamp.hlsl"
+    programs=[("mix",mix,[]),("spec",mix,["--specialize","gain","3"]),("clamp",clamp,[]),("extra",EXTRA,[])]
     if not __debug__:
         p.error("checks require assertions")
     shaderc, validator = shutil.which("glslc"), shutil.which("spirv-val")
@@ -130,10 +131,10 @@ def main():
     if sdk:
         report["graphics_sdk"] = sha(sdk/"sdk.json")
     cc = [a.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
-          "-I", ROOT / "runtime/systems", "-I", EXAMPLE]
+          "-I", systems/"include" if systems else ROOT/"runtime/systems", "-I", example]
     if shaderc:
         report["glslc"] = run(shaderc, "--version")
-        for path in (MIX, CLAMP, EXTRA):
+        for path in (mix,clamp,EXTRA):
             # Compile the original HLSL independently. These bindings use a
             # normal uniform buffer and are not submitted through the AG ABI.
             result = out / (path.stem+".reference.spv")
@@ -142,16 +143,20 @@ def main():
                 "b0","0","0","t0","0","1","t1","0","2","u0","0","3",path,"-o",result)
             report["hlsl_validation"][path.name] = sha(result)
     reference = None
-    for backend in ("llvm", "c"):
+    for backend in (("sdk",) if systems else ("llvm","c")):
         work = out/backend
         work.mkdir()
-        tool, obj = work/"aether-dx", work/"sys_dx.o"
-        flags = ["--sysroot", ROOT, "--backend", backend, "-O2"]
-        run(compiler, "build", ROOT/"tools/dx/main.aeth", *flags, "-I", ROOT/"src_aether/core", "-o", tool)
-        run(compiler, "build", ROOT/"stdlib/sys_dx.aeth", *flags, "--emit-obj", "-o", obj)
+        flags = ["--sysroot", ROOT, "--backend", "llvm" if systems else backend, "-O2"]
+        if systems:
+            tool,obj=systems/"bin/aether-dx",systems/"lib/libaether_dx.a"
+            report["systems_sdk"]=sha(systems/"sdk.json")
+        else:
+            tool, obj = work/"aether-dx", work/"sys_dx.o"
+            run(compiler, "build", ROOT/"tools/dx/main.aeth", *flags, "-I", ROOT/"src_aether/core", "-o", tool)
+            run(compiler, "build", ROOT/"stdlib/sys_dx.aeth", *flags, "--emit-obj", "-o", obj)
         run(*cc, HERE/"dx_commands.c", obj, "-o", work/"states")
-        checks = dict(commands=run(work/"states"), fallbacks=fallback_tests(run, tool, work), programs={})
-        for i,(name,src,special) in enumerate(PROGRAMS):
+        checks = dict(commands=run(work/"states"), fallbacks=fallback_tests(run, tool, work,mix), programs={})
+        for i,(name,src,special) in enumerate(programs):
             meta = json.loads(run(tool,"check",src,*special))
             assert meta["group"]==[64,1,1] and meta["layout"]==17203
             assert meta["specialized_word"]==(1 if i==1 else -1)
@@ -187,7 +192,7 @@ def main():
         print(backend,checks["commands"],"fallbacks",checks["fallbacks"],flush=True)
     # The shader sources and SPIR-V are byte-identical across the two tools.
     # Execute one copy of the pair on each selected physical backend.
-    work=out/"llvm"
+    work=out/("sdk" if systems else "llvm")
     samples=[]
     digests={}
     for device,ext in (("metal","metal"),("vulkan","spv")):
@@ -195,7 +200,8 @@ def main():
             continue
         binary=out/("run-"+device)
         extra=["-I",a.vk_include] if device=="vulkan" and a.vk_include else []
-        run(*cc,"-DDX_"+device.upper(),"-I",sdk/"include",*extra,EXAMPLE/"run.c",work/"sys_dx.o",
+        runtime=systems/"lib/libaether_dx.a" if systems else work/"sys_dx.o"
+        run(*cc,"-DDX_"+device.upper(),"-I",sdk/"include",*extra,example/"run.c",runtime,
             "-L",sdk/"lib","-laether_graphics","-Wl,-rpath,"+str(sdk/"lib"),"-o",binary)
         log=out/(device+".log")
         text=run(binary,*(work/(n+"."+ext) for n in ("mix","spec","clamp")),str(trials),diagnostics=log)

@@ -43,7 +43,10 @@ def build(t, zig, target):
     client("ir", TESTS / "ir.c", "ir region pool")
     client("region", EXAMPLES / "region.c", "region pool")
     client("device", TESTS / "device.c", "devices device")
+    client("endpoint", t.sdk / "examples/doorbell.c", "endpoint devices device region commands pool")
+    client("vector", t.sdk / "examples/vector.c", "vector")
     client("queue", TESTS / "queue.c", "queue")
+    client("input", TESTS / "queue_input.c", "queue", "1 65568")
     client("schedule", TESTS / "queue_schedule.c", "queue", "256")
     client("threads", TESTS / "queue_threads.c", "queue", "2048")
     client("protocol", TESTS / "protocol.c", "protocol_io protocol",
@@ -70,6 +73,10 @@ def verify(lines, target, names):
     assert region["two_processes"] == 1 and region["bytes"] == 4096 and region["transfers"] == 3
     device = results["device"]
     assert device["models"] == 6 and device["dispatchers"] == 2 and device["mmio"]
+    assert results["endpoint"] == dict(backend="plan",pixels=0,command_bytes=120,fence=12345,gpu_ns=0)
+    assert len(results["input"])==12
+    assert all(int(v.split(",")[4])==65568 for v in results["input"])
+    assert results["vector"][0].startswith("5 queue entries -> 40 bytes, path ")
     assert results["queue"][0].startswith("queue wire,") and results["queue"][0].endswith("passed")
     assert results["threads"][:2] == ["fifo=SPSC producers=1 verified=2048",
                                        "fifo=MPSC producers=4 verified=8192"]

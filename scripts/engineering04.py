@@ -20,7 +20,7 @@ import time
 
 ROOT=Path(__file__).resolve().parents[1]
 SUITES=ROOT/"tests/engineering04"
-PROFILES=("cpu","full","web","device","graphics","long","scale","crypto","references","quality","kernel","linux")
+PROFILES=("cpu","full","web","device","graphics","systems","long","scale","crypto","references","quality","kernel","linux")
 
 
 def digest(path):
@@ -248,6 +248,17 @@ class Session:
                   "--devicec",devicec,"--hardware",self.args.hardware,"--work-dir",self.out/"regression",
                   *(["--rotation"] if self.args.rotation else []),timeout=1800)
 
+    def systems(self):
+        options=[]
+        for name,path in (("systems",self.args.systems_sdk),("graphics",self.args.graphics_sdk)):
+            sibling=self.compiler.parent/name
+            if not path and (sibling/"sdk.json").is_file():
+                path=sibling
+            if path:
+                options.extend(["--sdk" if name=="systems" else "--graphics-sdk",path.resolve(strict=True)])
+        self.call("systems",*self.py,ROOT/"tests/systems/check.py","--compiler",self.compiler,
+                  "--work-dir",self.out/"regression","--hardware",self.args.hardware,*options,timeout=1800)
+
     def device(self):
         if sys.platform!="darwin":
             raise RuntimeError("the native device profile requires a real Metal device on macOS")
@@ -303,11 +314,17 @@ def main():
     p.add_argument("--browsers",nargs="+",choices=names,default=names)
     p.add_argument("--require-gpu",choices=names)
     p.add_argument("--hardware",choices=["none","metal","vulkan","both"],default="none",
-                   help="graphics profile only, real hardware backends")
+                   help="real hardware backends for graphics or systems")
+    p.add_argument("--systems-sdk",type=Path,help="host SDK for the systems profile")
+    p.add_argument("--graphics-sdk",type=Path,help="graphics SDK used by the systems profile")
     p.add_argument("--rotation",action="store_true",help="also run two 3,000-frame Metal rotation workloads")
     a=p.parse_args()
-    if a.profile!="graphics" and (a.hardware!="none" or a.rotation):
-        p.error("--hardware and --rotation require the graphics profile")
+    if a.profile not in ("graphics","systems") and a.hardware!="none":
+        p.error("--hardware requires graphics or systems")
+    if a.profile!="graphics" and a.rotation:
+        p.error("--rotation requires graphics")
+    if a.profile!="systems" and (a.systems_sdk or a.graphics_sdk):
+        p.error("--systems-sdk and --graphics-sdk require systems")
     if a.profile=="crypto" or a.openssl or a.libcrypto:
         if a.profile not in ("crypto","long"):
             p.error("OpenSSL options require crypto or long")

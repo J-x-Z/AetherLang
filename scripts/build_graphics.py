@@ -50,7 +50,7 @@ def build(a, stage, tmp):
                                         ("include", "lib", "kernels", "bin", "examples/graphics")]
     for folder in (inc, lib, kernels, tools, samples):
         folder.mkdir(parents=True)
-    env = dict(os.environ, TMPDIR=str(tmp))
+    env = dict(os.environ, TMPDIR=str(tmp), ZERO_AR_DATE="1")
     times = {}
 
     def run(*args):

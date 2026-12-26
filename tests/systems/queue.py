@@ -48,20 +48,24 @@ def summarize(lines, backend, trials, requests):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--compiler", default=os.environ.get("AETHC", "aethc-native"))
+    p.add_argument("--sdk",type=Path,help="link the existing queue archive, without invoking an Aether compiler")
     p.add_argument("--work-dir", required=True, type=Path)
     p.add_argument("--cc", default=os.environ.get("CC", "clang"))
     p.add_argument("--backend", choices=["llvm", "c", "both"], default="both")
     p.add_argument("--quick", action="store_true", help="small correctness run, no timings")
     args = p.parse_args()
-    compiler = shutil.which(args.compiler)
-    if not compiler:
+    sdk=args.sdk.resolve(strict=True) if args.sdk else None
+    compiler = None if sdk else shutil.which(args.compiler)
+    if not sdk and not compiler:
         p.error("missing compiler")
     out = args.work_dir.resolve()
+    if sdk and (sdk==out or sdk in out.parents):
+        p.error("use an output directory outside the SDK")
     out.mkdir(parents=True, exist_ok=True)
     if any(out.iterdir()):
         p.error("provide an empty output directory")
     report = dict(machine=platform.machine(), system=platform.platform(), backends={},
-                  compiler_sha256=hashlib.sha256(Path(compiler).read_bytes()).hexdigest(),
+                  compiler_sha256=hashlib.sha256(Path(compiler).read_bytes()).hexdigest() if compiler else None,
                   quick=args.quick, commands=[])
     env = dict(os.environ, TMPDIR=str(out))
 
@@ -71,7 +75,7 @@ def main():
                                 check=True, timeout=120)
         return result.stdout.strip()
 
-    report["compiler"] = run(compiler, "--version")
+    report["compiler"] = run(compiler, "--version") if compiler else None
     report["cc"] = run(args.cc, "--version").splitlines()[0]
     if APPLE:
         report["cpu"] = run("sysctl", "-n", "machdep.cpu.brand_string")
@@ -79,20 +83,26 @@ def main():
         wall_clock="CLOCK_UPTIME_RAW" if APPLE else "CLOCK_MONOTONIC",
         measure="one thread, submit + read + complete one 8-byte record, resident RAM, no OS wakeup",
         summary="nearest-rank over trial mean ns/request; 12 cases rotate; c-direct supports only the fixture")
-    cc = [args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-I", NATIVE, "-pthread"]
-    run(*cc, "-c", NATIVE / "queue_wait.c", "-o", out / "queue_wait.o")
+    cc = [args.cc, "-std=c11", "-O2","-UNDEBUG", "-Wall", "-Wextra", "-Werror",
+          "-I", sdk/"include" if sdk else NATIVE, "-pthread"]
+    if not sdk:
+        run(*cc, "-c", NATIVE / "queue_wait.c", "-o", out / "queue_wait.o")
     raw, writes, reference = [], [], None
-    for backend in (("llvm", "c") if args.backend == "both" else (args.backend,)):
+    backends=("llvm", "c") if args.backend=="both" else (args.backend,)
+    for backend in (("sdk",) if sdk else backends):
         work = out / backend
         work.mkdir()
         obj, lib = work / "queue.o", work / "libasys_queue.a"
-        run(compiler, "build", ROOT / "stdlib/sys_queue.aeth", "--sysroot", ROOT,
-            "--backend", backend, "-O2", "--emit-obj", "-o", obj)
-        ar = ["libtool", "-static", "-o"] if APPLE else ["ar", "rcs"]
-        run(*ar, lib, obj, out / "queue_wait.o")
+        if sdk:
+            lib=sdk/"lib/libaether_queue.a"
+        else:
+            run(compiler, "build", ROOT / "stdlib/sys_queue.aeth", "--sysroot", ROOT,
+                "--backend", backend, "-O2", "--emit-obj", "-o", obj)
+            ar = ["libtool", "-static", "-o"] if APPLE else ["ar", "rcs"]
+            run(*ar, lib, obj, out / "queue_wait.o")
         checks = {}
         for name, src, count in (
-            ("example", ROOT / "examples/systems/queue.c", []),
+            ("example", sdk/"examples/queue.c" if sdk else ROOT / "examples/systems/queue.c", []),
             ("wire", HERE / "queue.c", []),
             ("schedule", HERE / "queue_schedule.c", ["256" if args.quick else "32768"]),
             ("threads", HERE / "queue_threads.c", ["2048" if args.quick else "65552"]),
