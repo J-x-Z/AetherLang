@@ -1,0 +1,41 @@
+# SurfaceCommitV1 is the exact APR1 event body starting at byte 56.
+# Resources and access rights are registered by an independent transport.
+protocol surface 826495809 1 1
+feature feedback 1
+message commit 1 event 1 0
+field session u64 1
+field serial u64 1
+field surface_id u64 1
+field buffer_id u64 1
+field generation u32 1
+field buffer_generation u32 1
+field logical_width u32 1
+field logical_height u32 1
+field pixel_width u32 1
+field pixel_height u32 1
+field scale_120 u32 1
+field transform u32 1
+field damage_count u32 1
+field flags u32 1
+bytes damage 1024
+end
+
+# A presentation timestamp never authorizes reuse of a buffer.
+message presented 2 event 1 1
+field session u64 1
+field serial u64 1
+field commit_serial u64 1
+field surface_id u64 1
+field generation u32 1
+field refresh_ns u32 1
+field presented_ns u64 1
+end
+message release 3 event 1 1
+field session u64 1
+field serial u64 1
+field commit_serial u64 1
+field buffer_id u64 1
+field buffer_generation u32 1
+field fence_slot u32 1
+field timeline_value u64 1
+end
