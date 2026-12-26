@@ -1,0 +1,83 @@
+"""Replay the same AWT1 files on two native test binaries, alternating order."""
+import argparse
+import json
+from pathlib import Path
+import statistics
+import subprocess
+import sys
+import time
+
+from hetero04 import MIB, check, digest, headroom, parse, save, task
+
+
+def deep(n):
+    # Like tests/web/workloads.cjs at depth 248, ending on a rotation so
+    # that the native derivative fixture still has a differentiable gate.
+    job = task(n,1)
+    gates = job["program"]["gates"]
+    for j in range(247-len(gates)):
+        q = (j*5+1)%n
+        if j%4 == 3:
+            gates.append(dict(op="cx" if j%8==3 else "cz",q=[q,n-1-q]))
+        else:
+            gates.append(dict(op=["rx","rz","ry"][j%4],q=[q],angle=(j%19-9)*.237))
+    gates.append(dict(op="ry",q=[n-1],angle=-.219))
+    return dict(id=f"deep-{n}",task=job)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--run-dir",required=True,type=Path,help="passing tests/hetero04.py directory")
+    p.add_argument("--before",required=True,type=Path,help="same native.aeth built with the earlier library")
+    p.add_argument("--work-dir",required=True,type=Path)
+    args = p.parse_args()
+    out = args.work_dir.resolve()
+    out.mkdir(parents=True,exist_ok=True)
+    if any(out.iterdir()):
+        p.error("choose an empty --work-dir")
+    root = args.run_dir.resolve()
+    run = json.loads((root/"hetero04.json").read_text())
+    programs = dict(before=args.before.resolve(),after=root/"native")
+    check(run["status"]=="passed" and digest(programs["after"])==run["build"]["native"]["sha256"],
+          "unverified candidate binary")
+    cases = json.loads((root/"cases.json").read_text())
+    if max(job["n"] for job in cases) >= 20:
+        if sys.platform in ("darwin","linux"):
+            check(headroom()[1]>=1024*MIB,"insufficient physical headroom")
+        cases.extend([deep(14),deep(18)])
+    report = dict(status="running",samples=3,warmup=1,order=["before","after","after","before"],
+                  sha256={k:digest(v) for k,v in programs.items()},rows=[],medians={})
+    try:
+        for job in cases:
+            name = job["id"]
+            path = out/(name+".json")
+            path.write_text(json.dumps(job["task"],separators=(",",":")))
+            ref = None
+            times = {k:[] for k in programs}
+            for key in report["order"]:
+                cmd = [str(programs[key]),str(path),str(report["samples"])]
+                start = time.monotonic()
+                proc = subprocess.run(cmd,capture_output=True,text=True,timeout=180)
+                report["rows"].append(dict(id=name,binary=key,command=cmd,seconds=time.monotonic()-start,
+                                           stdout=proc.stdout,stderr=proc.stderr,status=proc.returncode))
+                check(proc.returncode==0,(name,key,proc.returncode,proc.stdout[-400:]))
+                records = [parse(s) for s in proc.stdout.splitlines()]
+                rows = [r for tag,r in records if tag=="row"]
+                check(len(rows)==job["task"]["batch"] and (ref is None or ref==rows), (name,key,rows,ref))
+                ref = rows
+                series = [r["ns"] for tag,r in records if tag=="trial" and not r["full"] and r["iteration"]]
+                check(len(series)==report["samples"] and min(series)>0,series)
+                times[key].extend(series)
+            a,b = [statistics.median(times[k]) for k in ("before","after")]
+            report["medians"][name] = dict(before_ns=a,after_ns=b,ratio=a/b)
+            print(name,a,b,round(a/b,3),flush=True)
+        report["status"]="passed"
+    except Exception as e:
+        report.update(status="failed",error=str(e))
+        raise
+    finally:
+        save(out/"pair.json",report)
+
+
+if __name__=="__main__":
+    main()
