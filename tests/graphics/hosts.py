@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Run the macOS graphics SDK as a native client, with no source-tree imports."""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,15 +9,12 @@ import re
 import shutil
 import subprocess
 import sys
+from sdk_manifest import digest, verify_sdk
 
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
-
-
-def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def fields(line):
@@ -81,12 +77,8 @@ def main():
     image = lib / "libaether_graphics.dylib"
     molten = lib / "libMoltenVK.dylib"
     metadata = sdk / "sdk.json"
-    manifest = json.loads(metadata.read_text(encoding="utf-8"))
-    require(manifest["abi"] == 1 and "metal" in manifest["devices"], "expected a Metal SDK with ABI 1")
+    manifest = verify_sdk(sdk, "metal")
     vk = "vulkan" in manifest["devices"]
-    for name, expected in manifest["files"].items():
-        path = (sdk / name).resolve(strict=True)
-        require(sdk in path.parents and digest(path) == expected, f"SDK manifest mismatch {name}")
     report = {"sdk_sha256": digest(metadata), "verified_files": len(manifest["files"]),
               "backend": manifest["backend"], "devices": manifest["devices"], "arch": platform.machine(),
               "samples": {}, "loaded": {}}

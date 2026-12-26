@@ -23,7 +23,8 @@ records = []
 optional_tools = ('aethc-c', 'aethc-core', 'aethc-native', 'jxz-c', 'jxz-native', 'jxz-native-c',
                   'devicec', 'aether-device', 'qisac', 'vqrun', 'vqsample', 'vqobserve', 'qresume',
                   'aq-broker', 'aqprobe', 'aether-qplugins', 'aether-qplugins-sdk', 'aether-equiv',
-                  'aether-schedule', 'aether-verify')
+                  'aether-schedule', 'aether-verify', 'aether04', 'aether-graphics',
+                  'graphics/bin/aether-graphics', 'graphics/bin/devicec')
 
 def package(version, tools=None):
     base = work / version
@@ -31,7 +32,11 @@ def package(version, tools=None):
     artifacts = []
     for name in tools or ('aethc', 'jxz', *optional_tools):
         path = base / name
-        path.write_text(f'#!/bin/sh\necho {version}\n')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if name == 'aether04':
+            shutil.copy2(root/'scripts/aether04', path)
+        else:
+            path.write_text(f'#!/bin/sh\necho {version}\n')
         path.chmod(0o755)
         artifacts.append(dict(name=name, sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
     if tools is None:
@@ -57,6 +62,12 @@ def check(version):
     assert subprocess.check_output([prefix / 'bin/aethc'], text=True).strip() == version
     assert subprocess.check_output([prefix / 'bin/jxz'], text=True).strip() == version
     assert (prefix / 'bin/stdlib/vec.aeth').read_text() == version
+    if (prefix/'bin/aether04').exists():
+        selector = work/'select kit'
+        if not selector.is_symlink():
+            selector.symlink_to('prefix Ω/bin/aether04')
+        assert Path(subprocess.check_output([selector, '--bin'], text=True).strip()) == (prefix/'bin').resolve()
+        assert subprocess.check_output([selector, 'aether-graphics'], text=True).strip() == version
 
 one, two = package('one'), package('two')
 invoke('install', one, extra=['--manifest-sha256', hashlib.sha256((one/'manifest.json').read_bytes()).hexdigest()])

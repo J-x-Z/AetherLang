@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import time
+from sdk_manifest import verify_sdk
 
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parents[1]
@@ -74,6 +75,17 @@ def main():
             verify=lambda data: data["cases"] == cases and data["words"] > 0)
         run(name+"-policy", *PY, TESTS/"policy.py", package/"lib"/LIB)
 
+    def manifest(package, hardware):
+        try:
+            kit = verify_sdk(package, hardware)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            record("sdk-manifest", "failed", reason=str(error))
+            raise SystemExit(str(error)) from error
+        record("sdk-manifest", "passed", verified=len(kit["files"]), devices=kit["devices"])
+
+    if sdk:
+        manifest(sdk, args.hardware)
+
     source = []
     if args.compiler:
         compiler, devicec = [Path(shutil.which(v) or v).resolve() for v in (args.compiler, args.devicec)]
@@ -87,17 +99,20 @@ def main():
             hardware = args.hardware if backend == "llvm" and not sdk else "none"
             run("build-"+backend, *PY, ROOT/"scripts/build_graphics.py", *source, "--out", package,
                 "--backend", backend, "--opt", 2, "--hardware", hardware)
-            image("image-"+backend, package, 128)
+            manifest(package, hardware)
+            image("image-"+backend, package, 136)
         if not sdk:
             sdk = out/"sdk-llvm"
     else:
         record("source", "skipped", reason="SDK-only smoke test")
 
     if args.sdk:
+        run("sdk-devicec", sdk/"bin/devicec", "core", sdk/"kernels/gfx_image.aeth", out/"map.aeth",
+            verify=lambda data: data["target"] == 5 and data["buffers"] == 4)
         run("sdk-plan", sdk/"bin/aether-graphics", "plan", "--width", 64, "--height", 32,
             "--ops", 73, "--mode", "fused", "--json",
             verify=lambda data: data["steps"] == 1 and data["bytes"] == 0 and data["passes"] == 3)
-        image("sdk-image", sdk, 18)
+        image("sdk-image", sdk, 136)
         for name in ("graph", "commands"):
             binary = out/("sdk-"+name)
             run("link-"+name, os.getenv("CC", "clang"), "-std=c11", "-I", sdk/"include",
@@ -116,10 +131,12 @@ def main():
             record(target+"-source", "skipped", reason="testing packaged backend")
         if target == "vulkan":
             test("replay", "--sdk", sdk)
+        if target == "metal":
+            test("present", "--sdk", sdk)
         kernels = sdk/"kernels"
         run("gpu-image-"+target, *PY, TESTS/"gpu_image.py", sdk/"lib"/LIB, target,
             kernels/("gfx_image."+ext), "--tile", kernels/("gfx_tile."+ext),
-            "--cases", 128 if source else 18)
+            "--cases", 136)
     if args.rotation:
         test("rotation", *source)
     else:

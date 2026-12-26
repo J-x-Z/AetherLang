@@ -20,7 +20,7 @@ import time
 
 ROOT=Path(__file__).resolve().parents[1]
 SUITES=ROOT/"tests/engineering04"
-PROFILES=("cpu","full","web","device","long","scale","crypto","references","quality","kernel","linux")
+PROFILES=("cpu","full","web","device","graphics","long","scale","crypto","references","quality","kernel","linux")
 
 
 def digest(path):
@@ -240,6 +240,14 @@ class Session:
             raise RuntimeError(f"cannot collect offline pages: {e}") from e
         print("Offline", self.out/"offline/index.html", flush=True)
 
+    def graphics(self):
+        devicec=self.out/"devicec"
+        self.call("devicec",self.compiler,"build",ROOT/"src_aether/core/devicec.aeth",
+                  "--sysroot",ROOT,"--backend","llvm","-O2","-o",devicec)
+        self.call("graphics",*self.py,ROOT/"tests/graphics/check.py","--compiler",self.compiler,
+                  "--devicec",devicec,"--hardware",self.args.hardware,"--work-dir",self.out/"regression",
+                  *(["--rotation"] if self.args.rotation else []),timeout=1800)
+
     def device(self):
         if sys.platform!="darwin":
             raise RuntimeError("the native device profile requires a real Metal device on macOS")
@@ -294,7 +302,12 @@ def main():
     names=["chromium","firefox","webkit"]
     p.add_argument("--browsers",nargs="+",choices=names,default=names)
     p.add_argument("--require-gpu",choices=names)
+    p.add_argument("--hardware",choices=["none","metal","vulkan","both"],default="none",
+                   help="graphics profile only, real hardware backends")
+    p.add_argument("--rotation",action="store_true",help="also run two 3,000-frame Metal rotation workloads")
     a=p.parse_args()
+    if a.profile!="graphics" and (a.hardware!="none" or a.rotation):
+        p.error("--hardware and --rotation require the graphics profile")
     if a.profile=="crypto" or a.openssl or a.libcrypto:
         if a.profile not in ("crypto","long"):
             p.error("OpenSSL options require crypto or long")

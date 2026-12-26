@@ -152,7 +152,7 @@ def main():
     p.add_argument("target",choices=("metal","vulkan"))
     p.add_argument("shader",type=Path)
     p.add_argument("--tile",type=Path)
-    p.add_argument("--cases",type=int,default=128)
+    p.add_argument("--cases",type=int,default=136)
     args=p.parse_args()
     lib=openlib(args.lib)
     gpu=Device(lib,args.target,args.shader)

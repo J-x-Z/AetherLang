@@ -39,5 +39,6 @@ sh "$root/jxz/build.sh" "$out/bin/jxz"
 for part in device qisa qhost; do
     sh "$root/scripts/build_$part.sh" "$out/bin"
 done
+"$AETHC" build "$root/tools/graphics/main.aeth" --sysroot "$root" --backend llvm -O2 -o "$out/bin/aether-graphics"
 "$out/bin/jxz" --version
 echo "Self-hosted C and LLVM fixed point verified. Add $out/bin to PATH for this shell."

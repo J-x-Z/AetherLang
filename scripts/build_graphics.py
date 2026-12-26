@@ -68,9 +68,12 @@ def build(a, stage, tmp):
     flags = ["--sysroot", ROOT, "--backend", a.backend, "-O" + a.opt]
     cc = [os.environ.get("CC", "clang"), "-std=c11", "-O2", "-fPIC", "-Wall", "-Wextra", "-Werror"]
     objects, ld = [], []
+    # Keep device compilation available to a host without an Aether checkout.
+    shutil.copy2(a.devicec, tools/"devicec")
     shaders = {}
     for name in ("gfx_image", "gfx_tile"):
         source = DEVICE / (name + ".aeth")
+        shutil.copyfile(source, kernels / source.name)
         if metal:
             shaders[name + ".metal"] = emit("metal", source, kernels / (name + ".metal"))
         if vk:
@@ -92,8 +95,9 @@ def build(a, stage, tmp):
 
     if metal:
         cc += ["-DAG_WITH_METAL"]
-        for name in ["metal.m", "metal_surface.m"]:
+        for name in ["metal.m", "metal_surface.m", "present.m"]:
             native(name, "-fobjc-arc", "-fblocks")
+        shaders["gfx_present.metal"] = emit("metal-render", DEVICE / "gfx_image.aeth", kernels / "gfx_present.metal")
         ld += ["-framework", "Metal", "-framework", "Foundation", "-framework", "IOSurface"]
         shaders["example.metal"] = emit("metal", ROOT / "examples/graphics/metal.aeth", kernels / "example.metal")
     if vk:
@@ -119,9 +123,10 @@ def build(a, stage, tmp):
     for f in [*sorted(NATIVE.glob("*.h")), NATIVE / "module.modulemap"]:
         shutil.copyfile(f, inc / f.name)
     for f in sorted((ROOT / "examples/graphics").iterdir()):
-        if f.suffix in (".swift", ".rs", ".c", ".cpp", ".aeth"):
+        if f.suffix in (".swift", ".rs", ".c", ".cpp", ".aeth", ".m"):
             shutil.copyfile(f, samples / f.name)
     shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE")
+    shutil.copyfile(ROOT / "docs/GFX_SDK.md", stage / "README.md")
     config = dict(abi=1, compiler=run(a.compiler, "--version"), cc=run(cc[0], "--version").splitlines()[0],
                   backend=a.backend, opt=int(a.opt), system=platform.system(), arch=platform.machine(),
                   devices=["cpu"] + (["metal"] if metal else []) + (["vulkan"] if vk else []),

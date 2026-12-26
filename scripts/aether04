@@ -1,0 +1,38 @@
+#!/bin/sh
+# Select a single installed 0.4 kit for this invocation and its child tools.
+set -eu
+path=$0
+case "$path" in */*) ;; *) path=$(command -v "$path");; esac
+while [ -L "$path" ]; do
+    link=$(readlink "$path")
+    case "$link" in /*) path=$link;; *) path=$(dirname "$path")/$link;; esac
+done
+dir=$(CDPATH= cd -- "$(dirname "$path")" && pwd -P)
+export PATH="$dir:$PATH"
+case "${1-}" in
+    --bin|--prefix) printf '%s\n' "$dir"; exit 0 ;;
+    --graphics-sdk)
+        if [ ! -r "$dir/graphics/sdk.json" ]; then
+            echo 'aether04: graphics SDK not bundled' >&2
+            exit 1
+        fi
+        printf '%s\n' "$dir/graphics"
+        exit 0 ;;
+    ''|-h|--help)
+        "$dir/aethc-native" --version
+        printf '%s\n' 'Usage: aether04 TOOL [arguments...]' \
+            '       aether04 build|check SOURCE [arguments...]' \
+            '       aether04 --bin | --graphics-sdk | --version' \
+            'Examples: aether04 jxz-native --help' \
+            '          aether04 aether-graphics plan --ops 105 --mode fused --json'
+        exit 0 ;;
+    build|check|--version) exec "$dir/aethc-native" "$@" ;;
+    */*|aether04) echo 'aether04: expected the name of an installed tool' >&2; exit 2 ;;
+esac
+tool=$dir/$1
+if [ ! -f "$tool" ] || [ ! -x "$tool" ]; then
+    printf 'aether04: tool not installed: %s\n' "$1" >&2
+    exit 127
+fi
+shift
+exec "$tool" "$@"
