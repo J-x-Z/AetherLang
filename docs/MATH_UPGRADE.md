@@ -25,7 +25,7 @@ sh tests/native_math.sh full  "$WORK/math-full"
 
 ## 直接使用
 
-只构建工具时无需测试依赖。已有验收目录可以直接使用其 `sdk/bin`，省去重复构建。这个开发目录引用种子和源码标准库，移动仓库后需要重新生成。不会切换用户原有的安装。
+只构建工具时无需测试依赖。已有验收目录可以直接使用其 `sdk/bin`，省去重复构建。本地开发目录的 `bin/aethc` 指向同目录的 `aethc-native`，构建后无需保留种子。源码标准库和可选检查器仍链接到仓库，移动仓库后需要重新生成。POSIX 发行包的 `aethc` 仍为 Rust 种子。仅有 C 后端种子时，给下方构建命令加上 `AETHER_SEED_BACKEND=c`。不会切换用户原有的安装。
 
 ~~~sh
 sh scripts/build_native_sdk.sh "$WORK/math-sdk"

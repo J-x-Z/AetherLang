@@ -4,6 +4,10 @@ import os
 import sys
 from pathlib import Path
 
+if sys.version_info < (3,10):
+    raise SystemExit("jxz verify requires Python 3.10 or newer. "
+                     "Put it first on PATH or set AETHER_PYTHON for the SDK launcher.")
+
 sys.dont_write_bytecode=True
 HERE=Path(__file__).resolve().parent
 sys.path[0:0]=[str(HERE)]

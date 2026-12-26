@@ -106,7 +106,17 @@ class Session:
             self.call("jxz","sh","jxz/build.sh",self.jxz)
         else:
             self.jxz=self.compiler.with_name("jxz")
-        self.env["PATH"]=os.pathsep.join((str(self.jxz.parent),str(self.compiler.parent),self.env["PATH"]))
+        # Source companions use /usr/bin/env python3. A versioned invocation
+        # must not silently switch back to an older system interpreter.
+        path=os.pathsep.join((str(self.jxz.parent),str(self.compiler.parent),self.env["PATH"]))
+        # Do not move an entire Python or Homebrew bin directory ahead of
+        # the development tools. It might contain another aethc or JXZ.
+        if shutil.which("python3", path=path) != sys.executable:
+            shim=self.out/"python-bin"
+            shim.mkdir()
+            (shim/"python3").symlink_to(sys.executable)
+            path=str(shim)+os.pathsep+path
+        self.env["PATH"]=path
         for name,path in (("compiler",self.compiler),("jxz",self.jxz),("seed",self.seed)):
             if path:
                 self.report["tools"][name]=dict(path=str(path),sha256=digest(path))

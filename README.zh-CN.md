@@ -172,14 +172,16 @@ aethc-native build "$src/shot_parity.ath" -O2 -o parity
 
 ## 从源码构建
 
-从本分支构建数学与量子工具时，可以直接用带 LLVM 的 0.3.0 种子、Clang 和 POSIX shell。下面的命令在新目录中完成两代自举，随后直接执行本机量子模拟。构建和运行这条路径都不需要 Python。
+在 macOS 或 Linux 上使用[指定的 Rust 工具链](rust-toolchain.toml)、Clang 和 POSIX shell。下面从同一份源码构建只含 C 后端的种子，随后由自举编译器生成 LLVM IR，核对两代输出并运行量子模拟。此路径无需 Python 或 LLVM 开发包。请使用新的 SDK 目录。
 
 ```sh
-mkdir -p target
-sh scripts/build_native_sdk.sh "$PWD/target/math-sdk"
-export PATH="$PWD/target/math-sdk/bin:$PATH"
-aether-qplugins run native examples/math/native.json --binary "$PWD/target/math-sdk/counts.u64"
-od -An -t u8 "$PWD/target/math-sdk/counts.u64"
+sh scripts/build.sh c
+build="$(cd "${CARGO_TARGET_DIR:-target}" && pwd -P)"
+AETHC_SEED="$build/release/aethc" AETHER_SEED_BACKEND=c \
+  sh scripts/build_native_sdk.sh "$build/math-sdk"
+export PATH="$build/math-sdk/bin:$PATH"
+aether-qplugins run native examples/math/native.json --binary "$build/math-sdk/counts.u64"
+od -An -t u8 "$build/math-sdk/counts.u64"
 ```
 
 0.3.3 发行包也包含这些原生命令。请参阅[数学示例、等价验证和调度实测](docs/MATH_UPGRADE.md)。官方安装脚本、MCP 和部分外部 SDK 仍需 Python。

@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
+from types import SimpleNamespace
 
 root = Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory(prefix='aether-build-paths-') as directory:
@@ -41,6 +43,36 @@ exit 42
             # A child working outside the repository can use both exported paths.
             subprocess.run(['sh', '-c', 'test -d "$1" && touch "$2/child-file"',
                             'probe', str(target), str(tmp)], cwd=work, check=True)
+    if sys.version_info >= (3, 11):
+        import engineering04
+        # No new compiler build. Exercise PATH selection using pre-existing
+        # tool paths, even if a different python3 is beside those tools.
+        (tools / 'python3').write_text('#!/bin/sh\nexit 42\n')
+        (tools / 'python3').chmod(0o755)
+        engineering04.ROOT = work
+        session = engineering04.Session(SimpleNamespace(
+            profile='cpu', out=work/'checks Ω', compiler=tools/'rustc', jxz=tools/'cargo',
+            seed=None, seed_backend=None))
+        session.prepare()
+        verifier = root/'tools/verify/aether-verify'
+        subprocess.run([verifier, '--help'], env=session.env, capture_output=True,
+                       check=True, timeout=10)
+        old = subprocess.run([sys.executable, '-B', '-c',
+                              'import runpy,sys; sys.version_info=(3,9); runpy.run_path(sys.argv[1])',
+                              verifier], capture_output=True, text=True, timeout=10)
+        assert old.returncode and 'Python 3.10' in old.stderr and 'Traceback' not in old.stderr, old
+
+        # Stop at the initial seed invocation. The local SDK launchers are
+        # already in place, so check them without rebuilding a compiler.
+        sdk = work/'dev kit'
+        local = dict(env, AETHC_SEED=str(tools/'cargo'), AETHER_PYTHON=sys.executable)
+        setup = subprocess.run(['sh', root/'scripts/build_native_sdk.sh', sdk],
+                               cwd=work, env=local, capture_output=True, timeout=10)
+        assert setup.returncode == 42, setup
+        assert (sdk/'bin/aethc').readlink() == Path('aethc-native')
+        subprocess.run([sdk/'bin/aether-verify', '--help'], env=local, cwd=work,
+                       check=True, capture_output=True, timeout=10)
+
     # Simulate both platforms, including an existing fallback, without
     # loading a test dylib or changing the parent process's loader state.
     rust = work / 'rust lib'

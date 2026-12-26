@@ -205,16 +205,20 @@ different limits. An unavailable GPU returns an error. [Simulator selection and 
 
 ## Build from source
 
-With an existing LLVM-enabled 0.3.0 seed, Clang and a POSIX shell, build two
-generations of the compiler and run a feedback circuit locally. Neither this
-build nor the simulation needs Python. Use a fresh output directory.
+Start on macOS or Linux with the [pinned Rust toolchain](rust-toolchain.toml),
+Clang and a POSIX shell. Build a C-only seed from this checkout. The self-host
+then emits LLVM IR, checks two generations of output and runs a local quantum
+simulation. This path needs neither Python nor an LLVM development kit.
+Use a fresh SDK directory.
 
 ```sh
-mkdir -p target
-sh scripts/build_native_sdk.sh "$PWD/target/math-sdk"
-export PATH="$PWD/target/math-sdk/bin:$PATH"
-aether-qplugins run native examples/math/native.json --binary "$PWD/target/math-sdk/counts.u64"
-od -An -t u8 "$PWD/target/math-sdk/counts.u64"
+sh scripts/build.sh c
+build="$(cd "${CARGO_TARGET_DIR:-target}" && pwd -P)"
+AETHC_SEED="$build/release/aethc" AETHER_SEED_BACKEND=c \
+  sh scripts/build_native_sdk.sh "$build/math-sdk"
+export PATH="$build/math-sdk/bin:$PATH"
+aether-qplugins run native examples/math/native.json --binary "$build/math-sdk/counts.u64"
+od -An -t u8 "$build/math-sdk/counts.u64"
 ```
 
 The 0.3.3 archives also include these commands. See the

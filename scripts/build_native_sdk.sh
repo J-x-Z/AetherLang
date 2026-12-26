@@ -1,6 +1,6 @@
 #!/bin/sh
-# Local POSIX development SDK. The seed and standard library remain linked
-# to their original locations. Never replace a released SDK in place.
+# Local POSIX development SDK. Only stdlib and the optional verifier
+# reference the checkout. Never replace a released SDK in place.
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P)
 seed=$(command -v "${AETHC_SEED:-aethc}")
@@ -11,9 +11,13 @@ out=$(CDPATH= cd -- "$1" && pwd -P)
 cd "$out"
 mkdir bin bootstrap tmp
 export TMPDIR="$out/tmp" CLANG_MODULE_CACHE_PATH="$out/tmp/modules"
-ln -s "$seed" bin/aethc
+# Normal JXZ builds invoke aethc. Keep them independent of the seed.
+ln -s aethc-native bin/aethc
 ln -s "$root/stdlib" bin/stdlib
-ln -s "$root/tools/verify/aether-verify" bin/aether-verify
+# Match the installed kit's isolated launcher and AETHER_PYTHON override.
+mkdir bin/tools
+ln -s "$root/tools/verify" bin/tools/verify
+cp "$root/scripts/aether-verify" bin/aether-verify
 src=$root/src_aether/core/aethc.aeth
 case "${AETHER_SEED_BACKEND:-llvm}" in
     c|llvm) ;;
