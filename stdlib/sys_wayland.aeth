@@ -323,6 +323,77 @@ fn sendable(c:*AWConnection,m:*AWMessage,r:*AWRef,count:u32)->i32 {
     if m.since>r.version {return AW_VERSION;}
     0
 }
+fn word_aliases(r:*AWRef,items:*AWWordSpan,count:u32,out:*AWOutput,n:u32)->bool {
+    let dst:*u8=out.data;
+    let meta:*u8=out as *u8;
+    let size:u32=size_of(AWOutput) as u32;
+    let list:u32=count*(size_of(AWWordSpan) as u32);
+    intersects(dst,n,meta,size) || intersects(dst,n,r as *u8,16) ||
+        intersects(meta,size,r as *u8,16) || intersects(dst,n,items as *u8,list) ||
+        intersects(meta,size,items as *u8,list)
+}
+fn finish_words(c:*AWConnection,out:*AWOutput,count:u32,n:u32)->i32 {
+    out.size=n;out.fd_count=0;
+    c.counters.sent+=count as u64;c.counters.bytes_out+=n as u64;
+    0
+}
+// The two adjacent ABI 1 u32 fields are compared in native order. Use
+// memcpy rather than requiring a u64-aligned span or a particular byte order.
+fn span_key(s:*AWWordSpan)->u64 {
+    let mut key:u64=0;
+    memcpy(&mut key as *u64 as *void,s as *void,8);
+    key
+}
+fn write_run(dst:*u8,id:u32,opcode:u32,items:*AWWordSpan,count:u32,bytes:u32) {
+    let tag:u32=((8+bytes)<<16)|opcode;
+    let mut i:u32=0;
+    while i<count {
+        let p:*u8=dst+i*(8+bytes);
+        put_word(p,id);put_word(p+4,tag);
+        if bytes!=0 {memcpy((p+8) as *void,items[i].values as *void,bytes as usize);}
+        i+=1;
+    }
+}
+// The generator's AW_WORDS proof excludes object transitions and variable
+// data. Check the common descriptor once. On any mismatch, return zero
+// before writing and let ordinary validation choose the exact error.
+fn word_run(c:*AWConnection,p:*AWSchema,r:*AWRef,items:*AWWordSpan,count:u32,out:*AWOutput)->u32 {
+    let key:u64=span_key(items);
+    if items[0].index>=p.messages || key!=span_key(items+(count-1)) {return 0;}
+    let m:*AWMessage=&mut p.message_table[items[0].index] as *AWMessage;
+    if sendable(c,m,r,items[0].count)!=0 || !word_layout(m) {return 0;}
+    let bytes:u32=m.min_body;
+    let n:u32=(bytes+8)*count;
+    if n>out.capacity || word_aliases(r,items,count,out,n) {return 0;}
+    let mut i:u32=0;
+    if bytes==0 {
+        while i<count {
+            if span_key(items+i)!=key {return 0;}
+            i+=1;
+        }
+    } else {
+        // A source of B bytes intersects [D,D+N) iff its start lies in
+        // [D-(B-1),D+N). Unsigned differences handle either pointer order.
+        let pad:u64=(bytes-1) as u64;
+        let dst:u64=(out.data as u64)-pad;let limit:u64=(n as u64)+pad;
+        let meta:u64=(out as u64)-pad;let size:u64=(size_of(AWOutput) as u64)+pad;
+        while i<count {
+            let src:u64=items[i].values as u64;
+            if span_key(items+i)!=key || src==0 || src-dst<limit || src-meta<size {return 0;}
+            i+=1;
+        }
+    }
+    // All fixed-size messages in the core schema take zero through five
+    // words. Constant sizes let the backend inline unaligned copies.
+    if bytes==12 {write_run(out.data,r.id,m.opcode,items,count,12);}
+    else if bytes==16 {write_run(out.data,r.id,m.opcode,items,count,16);}
+    else if bytes==8 {write_run(out.data,r.id,m.opcode,items,count,8);}
+    else if bytes==4 {write_run(out.data,r.id,m.opcode,items,count,4);}
+    else if bytes==0 {write_run(out.data,r.id,m.opcode,items,count,0);}
+    else if bytes==20 {write_run(out.data,r.id,m.opcode,items,count,20);}
+    else {write_run(out.data,r.id,m.opcode,items,count,bytes);}
+    n
+}
 // One sender lookup. Preflight every frame and input range before touching
 // the destination. Every item keeps its own header, boundary and ordinal.
 #[no_mangle]
@@ -334,6 +405,10 @@ pub fn aw_encode_words(c:*AWConnection,p:*AWSchema,r:*AWRef,items:*AWWordSpan,co
     if p!=c.protocol {return AW_TYPE;}
     let found:i32=check_ref(c,r);
     if found!=0 {return found;}
+    if count>1 {
+        let bytes:u32=word_run(c,p,r,items,count,out);
+        if bytes!=0 {return finish_words(c,out,count,bytes);}
+    }
     let mut n:u32=0;let mut i:u32=0;
     while i<count {
         let item:*AWWordSpan=&mut items[i] as *AWWordSpan;
@@ -349,10 +424,7 @@ pub fn aw_encode_words(c:*AWConnection,p:*AWSchema,r:*AWRef,items:*AWWordSpan,co
     let dst:*u8=out.data;
     let meta:*u8=out as *u8;
     let size:u32=size_of(AWOutput) as u32;
-    let list:u32=count*(size_of(AWWordSpan) as u32);
-    if intersects(dst,n,meta,size) || intersects(dst,n,r as *u8,16) ||
-        intersects(meta,size,r as *u8,16) || intersects(dst,n,items as *u8,list) ||
-        intersects(meta,size,items as *u8,list) {return AW_ALIAS;}
+    if word_aliases(r,items,count,out,n) {return AW_ALIAS;}
     i=0;
     while i<count {
         let src:*u8=items[i].values as *u8;
@@ -369,9 +441,7 @@ pub fn aw_encode_words(c:*AWConnection,p:*AWSchema,r:*AWRef,items:*AWWordSpan,co
         if bytes!=0 {memcpy((dst+at+8) as *void,item.values as *void,bytes as usize);}
         at+=bytes+8;i+=1;
     }
-    out.size=n;out.fd_count=0;
-    c.counters.sent+=count as u64;c.counters.bytes_out+=n as u64;
-    0
+    finish_words(c,out,count,n)
 }
 #[no_mangle]
 pub fn aw_encode(c:*AWConnection,p:*AWSchema,index:u32,r:*AWRef,args:*AWArg,count:u32,out:*AWOutput)->i32 {
