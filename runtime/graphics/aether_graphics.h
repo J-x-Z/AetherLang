@@ -10,6 +10,7 @@
 #include "gfx_policy.h"
 #if defined(__APPLE__)
 #include "gfx_metal.h"
+#include "gfx_present.h"
 #endif
 /* Include gfx_vulkan.h explicitly with your Vulkan development headers. */
 #endif
