@@ -12,6 +12,14 @@ python3 -B tests/engineering04/quality.py \
   --reference-compiler "$REFERENCE" --opt "$LLVM_PREFIX/bin/opt"
 ```
 
+The combined `python3 -B scripts/engineering04.py quality` profile accepts the
+same reference and ratio. For the local 0.4 comparison the reference is
+the native compiler from `70280e7`. Run with `--reference-compiler "$REFERENCE"
+--max-slowdown 1.20`. The limit was set on the separate calibration input
+(seed 20261225, 2,048 terms). The measured gate uses seed 20261226. Both
+operations must independently stay within the limit. It is a local
+regression threshold, not a cross-machine performance guarantee.
+
 - `--reference-compiler` is optional. With it, the runner alternates the two
   compilers on the same generated input. Add `--max-slowdown FACTOR` to fail
   when either candidate/reference median exceeds that factor. Without a

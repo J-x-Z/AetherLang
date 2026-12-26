@@ -8,6 +8,7 @@ Each invocation writes a fresh, private run directory and a replay log.
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -167,7 +168,12 @@ class Session:
                        self.args.plugins.resolve(),"--plugins","stim","aer","--clang",shutil.which("clang"))
 
     def quality(self):
-        self.suite("quality","--seed-compiler",self.seed)
+        compare=[]
+        if self.args.reference_compiler:
+            compare=["--reference-compiler",self.args.reference_compiler.resolve(strict=True)]
+            if self.args.max_slowdown is not None:
+                compare+=["--max-slowdown",self.args.max_slowdown]
+        self.suite("quality","--seed-compiler",self.seed,*compare)
         self.suite("profile04","--revision",self.report.get("head","archive"),alias="profile")
         for test in ("language_memory","async_combinations"):
             self.suite(test,"--seed",self.seed,"--sanitize",timeout=2400)
@@ -237,6 +243,8 @@ def main():
     for opt in ("compiler","seed","jxz","libcrypto","openssl","out","plugins"):
         p.add_argument("--"+opt,type=Path)
     p.add_argument("--seed-backend",choices=["c","llvm"],help="seed backend to build or use for the first stage")
+    p.add_argument("--reference-compiler",type=Path,help="quality profile only, alternate with this self-hosted compiler")
+    p.add_argument("--max-slowdown",type=float,help="maximum median candidate/reference wall-time ratio in quality")
     p.add_argument("--zig",help="kernel profile also cross-links the inference service using this Zig executable")
     names=["chromium","firefox","webkit"]
     p.add_argument("--browsers",nargs="+",choices=names,default=names)
@@ -248,6 +256,10 @@ def main():
         p.error("use Python 3.11 or later")
     if a.require_gpu and a.require_gpu not in a.browsers:
         p.error("required GPU engine must be among the selected browsers")
+    if a.max_slowdown is not None and (not a.reference_compiler or not math.isfinite(a.max_slowdown) or a.max_slowdown<=0):
+        p.error("--max-slowdown needs a positive finite ratio and --reference-compiler")
+    if a.reference_compiler and a.profile!="quality":
+        p.error("--reference-compiler requires the quality profile")
     s=Session(a)
     try:
         s.prepare()
