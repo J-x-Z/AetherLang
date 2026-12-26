@@ -1,0 +1,31 @@
+// Build beside protocol.aeth and link the generated protocol.c object only.
+// sys_wayland supplies the native wire runtime for an Aether application.
+use sys_wayland::*;
+use protocol::*;
+
+fn exchange(c:*AWConnection,s:*AWConnection)->i32 {
+    let mut bytes:[u8;128]=[0;128];
+    let mut out:AWOutput=aw_output(&mut bytes[0] as *u8,128);
+    let mut display:AWRef=aw_empty_ref();
+    if aw_lookup(c,1,&mut display as *AWRef)!=0 {return 2;}
+    if awp_wl_display_request_sync(c,&display as *AWRef,&mut out as *AWOutput,2)!=0 {return 3;}
+    let mut event:AWEvent=aw_event();
+    if aw_decode(s,out.data,out.size,0 as *i32,0,&mut event as *AWEvent)!=0 ||
+        event.index!=awp_id_wl_display_request_sync || event.args[0].value!=2 {return 4;}
+    let mut callback:AWRef=aw_empty_ref();
+    if aw_lookup(s,2,&mut callback as *AWRef)!=0 {return 5;}
+    if awp_wl_callback_event_done(s,&callback as *AWRef,&mut out as *AWOutput,71)!=0 {return 6;}
+    if aw_decode(c,out.data,out.size,0 as *i32,0,&mut event as *AWEvent)!=0 ||
+        event.index!=awp_id_wl_callback_event_done || event.args[0].value!=71 {return 7;}
+    if awp_wl_display_request_sync(c,&display as *AWRef,&mut out as *AWOutput,2)!=AW_OBJECT {return 8;}
+    if awp_wl_display_event_delete_id(s,&display as *AWRef,&mut out as *AWOutput,2)!=0 {return 9;}
+    if aw_decode(c,out.data,out.size,0 as *i32,0,&mut event as *AWEvent)!=0 {return 10;}
+    if awp_wl_display_request_sync(c,&display as *AWRef,&mut out as *AWOutput,2)!=0 {return 11;}
+    0
+}
+fn main()->i32 {
+    let c:*AWConnection=awp_open(AW_CLIENT,8);
+    let s:*AWConnection=awp_open(AW_SERVER,8);
+    let rc:i32=exchange(c,s);
+    aw_close(c);aw_close(s);rc
+}

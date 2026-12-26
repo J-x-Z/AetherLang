@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="paint">
+  <description summary="Minimal extension for importing a shared image">
+    Build this together with wayland.xml. The fd is transported out of band.
+  </description>
+  <interface name="ap_paint" version="2">
+    <enum name="options" bitfield="true">
+      <entry name="opaque" value="1"/>
+      <entry name="linear" value="0x2" since="2"/>
+    </enum>
+    <enum name="error"><entry name="bad_stride" value="1"/></enum>
+    <request name="import">
+      <arg name="surface" type="object" interface="wl_surface" allow-null="true"/>
+      <arg name="buffer" type="new_id" interface="ap_image"/>
+      <arg name="storage" type="fd"/>
+      <arg name="label" type="string" allow-null="true"/>
+      <arg name="profile" type="array"/>
+      <arg name="scale" type="fixed"/>
+      <arg name="origin" type="int"/>
+      <arg name="flags" type="uint" enum="options"/>
+    </request>
+    <request name="destroy" type="destructor"/>
+    <event name="image">
+      <arg name="buffer" type="new_id" interface="ap_image"/>
+    </event>
+    <request name="tint" since="2">
+      <arg name="rgba" type="uint"/>
+    </request>
+    <event name="failed" since="2">
+      <arg name="code" type="uint" enum="error"/>
+      <arg name="reason" type="string"/>
+    </event>
+  </interface>
+  <interface name="ap_image" version="1">
+    <request name="destroy" type="destructor"/>
+    <event name="presented">
+      <arg name="time" type="uint"/>
+    </event>
+    <event name="feedback" type="destructor">
+      <arg name="region" type="array"/>
+    </event>
+  </interface>
+</protocol>

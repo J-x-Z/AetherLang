@@ -1,0 +1,149 @@
+// Extended protocol compiler. The smaller main.aeth target needs no Expat.
+use ap_cli::run_apr;
+use pir::*;
+use schema::*;
+use wl_front::*;
+use wl_emit::*;
+extern "C" {
+    fn fopen(path:*u8,mode:*u8)->*void;fn ferror(f:*void)->i32;fn fclose(f:*void)->i32;
+    fn fprintf(f:*void,fmt:*u8,...)->i32;fn printf(fmt:*u8,...)->i32;
+    fn mkdir(path:*u8,mode:u32)->i32;fn remove(path:*u8)->i32;fn rmdir(path:*u8)->i32;
+    fn snprintf(dst:*u8,n:usize,fmt:*u8,...)->i32;
+}
+fn part(i:u32)->*u8 {
+    if i==0 {return "protocol.ir.json";}if i==1 {return "protocol.h";}
+    if i==2 {return "protocol.c";}if i==3 {return "protocol.hpp";}
+    if i==4 {return "protocol.aeth";}if i==5 {return "protocol.rs";}
+    if i==6 {return "module.modulemap";}if i==7 {return "Protocol.swift";}
+    "fixtures.json"
+}
+fn publish(path:*u8,p:*ProtocolIR)->i32 {
+    if mkdir(path,448)!=0 {return report(path,0,"output must be a new directory with an existing parent");}
+    let mut buf:[u8;4096]=[0;4096];
+    let file:*u8=&mut buf[0] as *u8;let mut i:u32=0;
+    while i<9 {
+        let n:i32=snprintf(file,4096,"%s/%s",path,part(i));
+        if n<=0 || n>=4096 {break;}
+        let f:*void=fopen(file,"wb");
+        if f==0 as *void {break;}
+        if i==0 {pir_json(f,p);}
+        else if i==1 {wl_header(f,p);}
+        else if i==2 {wl_c(f,p);}
+        else if i==3 {wl_cpp(f,p);}
+        else if i==4 {wl_aether(f,p);}
+        else if i==5 {wl_rust(f,p);}
+        else if i==6 {fprintf(f,"module CAW_%s { header \"protocol.h\" export * }\n",p.name);}
+        else if i==7 {wl_swift(f,p);}
+        else {wl_vectors(f,p);}
+        let failed:i32=ferror(f);
+        if fclose(f)!=0 || failed!=0 {remove(file);break;}
+        i+=1;
+    }
+    if i==9 {return 0;}
+    while i>0 {i-=1;snprintf(file,4096,"%s/%s",path,part(i));remove(file);}
+    rmdir(path);report(path,0,"cannot write bindings")
+}
+fn same_args(a:*ProtocolIR,m:*PIRMessage,b:*ProtocolIR,r:*PIRMessage)->bool {
+    if !eq(m.name,r.name) || m.since!=r.since || m.flags!=r.flags || m.count!=r.count {return false;}
+    let mut j:u32=0;
+    while j<m.count {
+        let x:*PIRArg=&mut a.args[m.first+j] as *PIRArg;
+        let y:*PIRArg=&mut b.args[r.first+j] as *PIRArg;
+        if x.code!=y.code || x.nullable!=y.nullable || !eq(x.iface,y.iface) ||
+           !eq(x.name,y.name) || !eq(x.enumeration,y.enumeration) {return false;}
+        j+=1;
+    }
+    true
+}
+fn compatible_wl(a:*ProtocolIR,b:*ProtocolIR)->*u8 {
+    if !eq(a.name,b.name) {return "protocol name changed";}
+    let mut i:u32=0;
+    while i<a.ni {
+        let x:*PIRInterface=&mut a.faces[i] as *PIRInterface;
+        let idx:u32=pir_find(b,x.name);
+        if idx==PIR_DYNAMIC {return "removed interface";}
+        let y:*PIRInterface=&mut b.faces[idx] as *PIRInterface;
+        if y.version<x.version || y.requests<x.requests || y.events<x.events {return "interface shrank";}
+        let mut j:u32=y.first;
+        while j<y.first+y.count {
+            let r:*PIRMessage=&mut b.msgs[j] as *PIRMessage;
+            let mut k:u32=x.first;
+            while k<x.first+x.count && (a.msgs[k].kind!=r.kind || a.msgs[k].opcode!=r.opcode) {k+=1;}
+            if k==x.first+x.count {
+                if r.since<=x.version {return "new opcode without a version gate";}
+            } else if !same_args(a,&mut a.msgs[k] as *PIRMessage,b,r) {return "opcode or arguments changed";}
+            j+=1;
+        }
+        i+=1;
+    }
+    i=0;
+    while i<a.ne {
+        let x:*PIREnum=&mut a.enums[i] as *PIREnum;
+        let owner:u32=pir_find(b,a.faces[x.owner].name);
+        let mut k:u32=0;
+        while k<b.ne && (b.enums[k].owner!=owner || !eq(b.enums[k].name,x.name)) {k+=1;}
+        if k==b.ne || x.bits!=b.enums[k].bits || x.since!=b.enums[k].since {return "enum changed";}
+        let y:*PIREnum=&mut b.enums[k] as *PIREnum;
+        let mut j:u32=x.first;
+        while j<x.first+x.count {
+            let v:*PIREntry=&mut a.entries[j] as *PIREntry;
+            let mut r:u32=y.first;
+            while r<y.first+y.count && !eq(b.entries[r].name,v.name) {r+=1;}
+            if r==y.first+y.count || b.entries[r].value!=v.value || b.entries[r].since!=v.since {return "enum entry changed";}
+            j+=1;
+        }
+        i+=1;
+    }
+    0 as *u8
+}
+fn front(argc:i32,argv:**u8,x:*WLFront)->i32 {
+    let emit:bool=eq(argv[2],"generate");
+    let compare:bool=eq(argv[2],"compat");
+    if !emit && !compare && !eq(argv[2],"check") {return 2;}
+    if emit && (argc<6 || !eq(argv[argc-2],"--out")) {return 2;}
+    if compare && argc!=5 {return 2;}
+    let limit:i32=if emit {argc-2} else if compare {4} else {argc};
+    if limit-3>128 {return report(argv[3],0,"at most 128 XML documents in one bundle");}
+    let mut i:i32=3;
+    while i<limit {
+        if wl_read(x,argv[i])!=0 {return 1;}
+        i+=1;
+    }
+    let why:*u8=wl_resolve(x,emit);
+    if why!=0 as *u8 {return report(argv[3],0,why);}
+    let p:*ProtocolIR=x.ir;
+    if compare {
+        let y:*WLFront=wl_front();
+        if y==0 as *WLFront {return 1;}
+        let mut rc:i32=wl_read(y,argv[4]);
+        if rc==0 {
+            let mut issue:*u8=wl_resolve(y,false);
+            if issue==0 as *u8 {issue=compatible_wl(p,y.ir);}
+            if issue!=0 as *u8 {rc=report(argv[4],0,issue);}
+        }
+        wl_drop(y);
+        if rc==0 {printf("%s","{\"compatible\":true}\n");}
+        return rc;
+    }
+    if emit && publish(argv[argc-1],p)!=0 {return 1;}
+    printf("{\"wire\":\"wayland\",\"name\":\"%s\",\"interfaces\":%u,\"messages\":%u,\"arguments\":%u,",
+           p.name,p.ni,p.nm,p.na);
+    printf("\"enums\":%u,\"entries\":%u,\"unresolved_references\":%u}\n",p.ne,p.nv,x.unresolved);
+    0
+}
+fn help() {
+    printf("%s","aether-protocol wayland check FILE.xml [DEPENDENCY.xml ...]\n");
+    printf("%s","aether-protocol wayland generate FILE.xml [DEPENDENCY.xml ...] --out NEW_DIR\n");
+    printf("%s","aether-protocol wayland compat OLD.xml NEW.xml\n");
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc==2 && eq(argv[1],"--version") {printf("%s","aether-protocol 1 (APR1, Wayland XML, Protocol IR 1)\n");return 0;}
+    if argc==2 && eq(argv[1],"--help") {help();}
+    if argc<2 || !eq(argv[1],"wayland") {return run_apr(argc,argv);}
+    if argc<4 {help();if argc==3 && eq(argv[2],"--help") {return 0;}return 2;}
+    let x:*WLFront=wl_front();
+    if x==0 as *WLFront {return 1;}
+    let rc:i32=front(argc,argv,x);wl_drop(x);
+    if rc==2 {help();}
+    rc
+}

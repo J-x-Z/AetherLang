@@ -1,0 +1,267 @@
+use pir::*;
+use schema::*;
+use sys_protocol::*;
+extern "C" {
+    fn fprintf(f:*void,fmt:*u8,...)->i32;
+}
+fn direction(m:*PIRMessage)->*u8 {if m.kind==AP_REQUEST {return "request";} "event"}
+fn comma(i:u32)->*u8 {if i==0 {return "";} ","}
+fn print_name(f:*void,p:*ProtocolIR,m:*PIRMessage) {
+    fprintf(f,"%s_%s_%s",p.faces[m.owner].name,direction(m),m.name);
+}
+// The dispatch vector makes lookup independent of XML interleaving.
+pub fn wl_c(f:*void,p:*ProtocolIR) {
+    fprintf(f,"%s","#include \"protocol.h\"\nstatic const AWField fields[] = {\n");
+    if p.na==0 {fprintf(f,"%s","{0,0,0,0,0,0}\n");}
+    let mut i:u32=0;
+    while i<p.na {
+        let a:*PIRArg=&mut p.args[i] as *PIRArg;
+        let target:u32=if a.iface[0]==0 {PIR_DYNAMIC} else {pir_find(p,a.iface)};
+        fprintf(f,"{\"%s\",\"%s\",%uu,%uu,%uu,%uu},\n",a.name,a.enumeration,a.code,a.nullable,target,a.offset);
+        i+=1;
+    }
+    fprintf(f,"%s","};\nstatic const AWMessage messages[] = {\n");
+    if p.nm==0 {fprintf(f,"%s","{0,0,0,0,0,0,0,0,0,0,0}\n");}
+    i=0;
+    while i<p.nm {
+        let m:*PIRMessage=&mut p.msgs[i] as *PIRMessage;
+        fprintf(f,"{\"%s\",%uu,%uu,%uu,%uu,%uu,%uu,%uu,%uu,%uu,%uu},\n",m.name,m.owner,m.kind,m.opcode,
+                m.since,m.deprecated,m.flags,m.first,m.count,m.fds,m.minimum);
+        i+=1;
+    }
+    fprintf(f,"%s","};\nstatic const AWInterface interfaces[] = {\n");
+    i=0;
+    while i<p.ni {
+        let x:*PIRInterface=&mut p.faces[i] as *PIRInterface;
+        fprintf(f,"{\"%s\",%uu,%uu,%uu,%uu,%uu},\n",x.name,x.version,x.first,x.requests,x.first+x.requests,x.events);
+        i+=1;
+    }
+    fprintf(f,"%s","};\nstatic const uint32_t dispatch[] = {\n");
+    if p.nm==0 {fprintf(f,"%s","0");}
+    i=0;
+    while i<p.ni {
+        let x:*PIRInterface=&mut p.faces[i] as *PIRInterface;
+        let mut kind:u32=AP_REQUEST;
+        while kind<=AP_EVENT {
+            let mut j:u32=x.first;
+            while j<x.first+x.count {
+                if p.msgs[j].kind==kind {fprintf(f,"%uu,",j);}
+                j+=1;
+            }
+            kind+=2;
+        }
+        fprintf(f,"%s","\n");i+=1;
+    }
+    fprintf(f,"};\nstatic const AWSchema schema={AW_ABI,%uu,%uu,%uu,interfaces,messages,fields,dispatch};\n",p.ni,p.nm,p.na);
+    fprintf(f,"const AWSchema *awp_%s_schema(void) {return &schema;}\n",p.name);
+}
+fn ctype(a:*PIRArg)->*u8 {
+    if a.code==PIR_INT || a.code==PIR_FIXED || a.code==PIR_FD {return "int32_t";}
+    if a.code==PIR_OBJECT {return "AWRef";}
+    if a.code==PIR_STRING || a.code==PIR_ARRAY {return "AWBytes";}
+    if a.code==PIR_NEW_ID && a.iface[0]==0 {return "AWBind";}
+    "uint32_t"
+}
+fn wrap(a:*PIRArg)->*u8 {
+    if a.code==PIR_OBJECT {return "aw_reference";}
+    if a.code==PIR_STRING || a.code==PIR_ARRAY {return "aw_slice";}
+    if a.code==PIR_NEW_ID && a.iface[0]==0 {return "aw_binding";}
+    "aw_scalar"
+}
+fn inline_encoder(f:*void,p:*ProtocolIR,i:u32) {
+    let m:*PIRMessage=&mut p.msgs[i] as *PIRMessage;
+    fprintf(f,"static inline int32_t awp_%s_",p.name);print_name(f,p,m);
+    fprintf(f,"%s","(AWConnection *c,const AWRef *from,AWOutput *out");
+    let mut j:u32=0;
+    while j<m.count {
+        let a:*PIRArg=&mut p.args[m.first+j] as *PIRArg;
+        fprintf(f,",%s v_%s",ctype(a),a.name);
+        j+=1;
+    }
+    fprintf(f,"%s",") {\n");
+    if m.count!=0 {
+        fprintf(f,"%s","    const AWArg a[]={");j=0;
+        while j<m.count {
+            let a:*PIRArg=&mut p.args[m.first+j] as *PIRArg;
+            fprintf(f,"%s%s(v_%s)",comma(j),wrap(a),a.name);j+=1;
+        }
+        fprintf(f,"%s","};\n");
+    }
+    fprintf(f,"    return aw_encode(c,awp_%s_schema(),%uu,from,%s,%uu,out);\n}\n",
+            p.name,i,if m.count==0 {"0"} else {"a"},m.count);
+}
+pub fn wl_header(f:*void,p:*ProtocolIR) {
+    fprintf(f,"%s","#pragma once\n#include \"awayland.h\"\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n");
+    fprintf(f,"const AWSchema *awp_%s_schema(void);\n",p.name);
+    let mut i:u32=0;
+    while i<p.ni {
+        fprintf(f,"#define AWP_%s_interface_%s %uu\n",p.name,p.faces[i].name,i);
+        i+=1;
+    }
+    i=0;
+    while i<p.ne {
+        let e:*PIREnum=&mut p.enums[i] as *PIREnum;let mut j:u32=0;
+        while j<e.count {
+            let v:*PIREntry=&mut p.entries[e.first+j] as *PIREntry;
+            fprintf(f,"#define AWP_%s_enum_%s_%s_%s UINT32_C(%u)\n",p.name,p.faces[e.owner].name,e.name,v.name,v.value);
+            j+=1;
+        }
+        i+=1;
+    }
+    i=0;
+    while i<p.nm {
+        let m:*PIRMessage=&mut p.msgs[i] as *PIRMessage;
+        fprintf(f,"#define AWP_%s_",p.name);print_name(f,p,m);fprintf(f," %uu\n",i);
+        inline_encoder(f,p,i);i+=1;
+    }
+    fprintf(f,"%s","typedef struct {\n    void *user;\n");i=0;
+    while i<p.nm {
+        fprintf(f,"%s","    int32_t (*on_");print_name(f,p,&mut p.msgs[i] as *PIRMessage);
+        fprintf(f,"%s",")(void *,const AWEvent *);\n");i+=1;
+    }
+    fprintf(f,"} awp_%s_handlers;\n",p.name);
+    fprintf(f,"static inline int32_t awp_%s_dispatch(void *opaque,const AWEvent *e) {\n",p.name);
+    fprintf(f,"    awp_%s_handlers *h=(awp_%s_handlers *)opaque;\n",p.name,p.name);
+    fprintf(f,"    const AWSchema *p=awp_%s_schema();\n",p.name);
+    fprintf(f,"%s","    if(!h||!e||e->index>=p->messages||e->message!=&p->message_table[e->index]) return AW_TYPE;\n");
+    fprintf(f,"%s","    switch(e->index) {\n");i=0;
+    while i<p.nm {
+        let m:*PIRMessage=&mut p.msgs[i] as *PIRMessage;
+        fprintf(f,"    case %uu: return h->on_",i);print_name(f,p,m);fprintf(f,"%s"," ? h->on_");print_name(f,p,m);
+        fprintf(f,"%s","(h->user,e) : AW_TYPE;\n");i+=1;
+    }
+    fprintf(f,"%s","    default: return AW_TYPE;\n    }\n}\n#ifdef __cplusplus\n}\n#endif\n");
+}
+pub fn wl_cpp(f:*void,p:*ProtocolIR) {
+    fprintf(f,"%s","#pragma once\n#include \"protocol.h\"\n#include <memory>\n");
+    fprintf(f,"namespace awp_%s {\n",p.name);
+    fprintf(f,"%s","using Connection=std::unique_ptr<AWConnection,decltype(&aw_close)>;\n");
+    fprintf(f,"inline Connection open(uint32_t side,uint32_t n) {return Connection(aw_open(awp_%s_schema(),side,n),aw_close);}\n",p.name);
+    fprintf(f,"using Handlers=awp_%s_handlers;\n",p.name);
+    fprintf(f,"%s","enum class Message : uint32_t {\n");
+    let mut i:u32=0;
+    while i<p.nm {
+        fprintf(f,"%s","    id_");print_name(f,p,&mut p.msgs[i] as *PIRMessage);fprintf(f,"=%uu,\n",i);i+=1;
+    }
+    fprintf(f,"%s","};\n}\n");
+}
+
+fn a_type(a:*PIRArg)->*u8 {
+    if a.code==PIR_OBJECT {return "AWRef";}
+    if a.code==PIR_STRING || a.code==PIR_ARRAY || (a.code==PIR_NEW_ID && a.iface[0]==0) {return "AWArg";}
+    if a.code==PIR_INT || a.code==PIR_FIXED || a.code==PIR_FD {return "i32";}
+    "u32"
+}
+pub fn wl_aether(f:*void,p:*ProtocolIR) {
+    fprintf(f,"use sys_wayland::*;\nextern \"C\" {fn awp_%s_schema()->*AWSchema;}\n",p.name);
+    fprintf(f,"pub fn awp_schema()->*AWSchema {awp_%s_schema()}\n",p.name);
+    fprintf(f,"%s","pub fn awp_open(side:u32,capacity:u32)->*AWConnection {aw_open(awp_schema(),side,capacity)}\n");
+    let mut i:u32=0;
+    while i<p.nm {
+        let m:*PIRMessage=&mut p.msgs[i] as *PIRMessage;
+        fprintf(f,"%s","pub const awp_id_");print_name(f,p,m);fprintf(f,":u32=%u;\n",i);
+        fprintf(f,"%s","pub fn awp_");print_name(f,p,m);
+        fprintf(f,"%s","(c:*AWConnection,from:*AWRef,out:*AWOutput");
+        let mut j:u32=0;
+        while j<m.count {
+            let a:*PIRArg=&mut p.args[m.first+j] as *PIRArg;
+            fprintf(f,",v_%s:%s",a.name,a_type(a));j+=1;
+        }
+        fprintf(f,"%s",")->i32 {\n");
+        if m.count!=0 {
+            fprintf(f,"    let mut fields:[AWArg;%u]=[aw_word(0);%u];\n",m.count,m.count);j=0;
+            while j<m.count {
+                let a:*PIRArg=&mut p.args[m.first+j] as *PIRArg;
+                let mut ty:*u8=a_type(a);
+                if eq(ty,"AWRef") {fprintf(f,"    fields[%u]=aw_ref_arg(v_%s);\n",j,a.name);}
+                else if eq(ty,"AWArg") {fprintf(f,"    fields[%u]=v_%s;\n",j,a.name);}
+                else {fprintf(f,"    fields[%u]=aw_word(v_%s as u32);\n",j,a.name);}
+                j+=1;
+            }
+        }
+        fprintf(f,"    aw_encode(c,awp_schema(),%u,from,%s,%u,out)\n}\n",
+            i,if m.count==0 {"0 as *AWArg"} else {"&mut fields[0] as *AWArg"},m.count);i+=1;
+    }
+}
+pub fn wl_swift(f:*void,p:*ProtocolIR) {
+    fprintf(f,"@_exported import CAW_%s\npublic enum AWProtocol {\n",p.name);
+    fprintf(f,"    public static func open(side: UInt32, capacity: UInt32) -> OpaquePointer? { aw_open(awp_%s_schema(), side, capacity) }\n",p.name);
+    let mut i:u32=0;
+    while i<p.nm {
+        fprintf(f,"%s","    public static let id_");print_name(f,p,&mut p.msgs[i] as *PIRMessage);
+        fprintf(f,": UInt32 = %u\n",i);i+=1;
+    }
+    fprintf(f,"%s","}\n");
+}
+pub fn wl_rust(f:*void,p:*ProtocolIR) {
+    fprintf(f,"%s","#![allow(non_upper_case_globals)]\npub use aether_wayland::*;\n");
+    fprintf(f,"extern \"C\" {fn awp_%s_schema() -> *const Schema;}\n",p.name);
+    fprintf(f,"pub fn open(side:Side,capacity:u32)->Result<Connection,i32> { unsafe { Connection::open(awp_%s_schema(),side,capacity) } }\n",p.name);
+    let mut i:u32=0;
+    while i<p.nm {
+        let m:*PIRMessage=&mut p.msgs[i] as *PIRMessage;
+        fprintf(f,"%s","pub const id_");print_name(f,p,m);fprintf(f,":u32=%u;\n",i);
+        fprintf(f,"%s","pub fn send_");print_name(f,p,m);
+        fprintf(f,"%s","(c:&mut Connection,sender:Object,out:&mut [u8]");
+        let mut j:u32=0;
+        while j<m.count {
+            let a:*PIRArg=&mut p.args[m.first+j] as *PIRArg;
+            let mut ty:*u8=a_type(a);
+            if eq(ty,"AWRef") {ty=if a.nullable==0 {"Object"} else {"Option<Object>"};}
+            else if a.code==PIR_ARRAY {ty="&[u8]";}
+            else if a.code==PIR_STRING {ty=if a.nullable==0 {"&str"} else {"Option<&str>"};}
+            else if eq(ty,"AWArg") {ty="Binding<'_>";}
+            fprintf(f,",v_%s:%s",a.name,ty);j+=1;
+        }
+        fprintf(f,")->Result<Output,i32> { c.encode(%u,sender,&[",i);j=0;
+        while j<m.count {
+            let a:*PIRArg=&mut p.args[m.first+j] as *PIRArg;
+            fprintf(f,"%s",comma(j));
+            if a.code==PIR_ARRAY {fprintf(f,"Arg::Array(v_%s)",a.name);}
+            else if a.code==PIR_OBJECT || a.code==PIR_STRING {
+                let ty:*u8=if a.code==PIR_OBJECT {"Object"} else {"Text"};
+                if a.nullable==0 {fprintf(f,"Arg::%s(Some(v_%s))",ty,a.name);}
+                else {fprintf(f,"Arg::%s(v_%s)",ty,a.name);}
+            } else if a.code==PIR_NEW_ID && a.iface[0]==0 {fprintf(f,"Arg::Bind(v_%s)",a.name);}
+            else {fprintf(f,"Arg::Word(v_%s as u32)",a.name);}
+            j+=1;
+        }
+        fprintf(f,"%s","],out) }\n");i+=1;
+    }
+    i=0;
+    while i<p.ne {
+        let e:*PIREnum=&mut p.enums[i] as *PIREnum;let mut j:u32=0;
+        while j<e.count {
+            let v:*PIREntry=&mut p.entries[e.first+j] as *PIREntry;
+            fprintf(f,"pub const enum_%s_%s_%s:u32=%u;\n",p.faces[e.owner].name,e.name,v.name,v.value);
+            j+=1;
+        }
+        i+=1;
+    }
+}
+fn code(a:*PIRArg)->*u8 {
+    if a.code==PIR_INT {return "i";}if a.code==PIR_UINT {return "u";}
+    if a.code==PIR_STRING {return "s";}if a.code==PIR_FIXED {return "f";}
+    if a.code==PIR_ARRAY {return "a";}if a.code==PIR_FD {return "h";}
+    if a.code==PIR_OBJECT {return "o";}if a.iface[0]==0 {return "sun";}
+    "n"
+}
+pub fn wl_vectors(f:*void,p:*ProtocolIR) {
+    fprintf(f,"%s","{\"schema\":\"aether.wayland.fixtures.v1\",\"messages\":[\n");
+    let mut i:u32=0;
+    while i<p.nm {
+        let m:*PIRMessage=&mut p.msgs[i] as *PIRMessage;
+        fprintf(f,"%s{\"interface\":\"%s\",\"direction\":\"%s\",\"opcode\":%u,\"name\":\"%s\",\"signature\":\"",
+            comma(i),p.faces[m.owner].name,direction(m),m.opcode,m.name);
+        if m.since>1 {fprintf(f,"%u",m.since);}
+        let mut j:u32=0;
+        while j<m.count {
+            let a:*PIRArg=&mut p.args[m.first+j] as *PIRArg;
+            if a.nullable!=0 {fprintf(f,"%s","?");}
+            fprintf(f,"%s",code(a));j+=1;
+        }
+        fprintf(f,"\",\"fds\":%u,\"min_bytes\":%u,\"fixed\":%s}\n",m.fds,m.minimum+8,if (m.flags&PIR_VARIABLE)==0 {"true"} else {"false"});
+        i+=1;
+    }
+    fprintf(f,"%s","]}\n");
+}

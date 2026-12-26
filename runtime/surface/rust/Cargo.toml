@@ -1,0 +1,8 @@
+[package]
+name = "aether_wayland"
+version = "0.4.0-dev"
+edition = "2021"
+publish = false
+
+[lib]
+path = "lib.rs"
