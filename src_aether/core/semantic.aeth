@@ -68,7 +68,7 @@ fn boot_type_shape(ctx:*BootContext,ty:*BootType,token:*BootToken,abstract:bool,
  if depth>256{boot_error(ctx,token,"type validation nesting exceeds 256");return false;}
  if abstract&&boot_type_concrete(ty,0){return boot_type_valid(ctx,ty,token,true);}
  if ty.kind==BY_INTERFACE||ty.kind==BY_DYN_MARKER{boot_error(ctx,token,"interface values require &dyn or &mut dyn");return false;}
- if ty.kind==BY_INFER{boot_error(ctx,token,"inferred type is restricted to a concrete closure local");return false;}
+ if ty.kind==BY_INFER{boot_error(ctx,token,"inferred type is restricted to a local closure or async value");return false;}
  if ty.kind==BY_CONST_PARAMETER||ty.kind==BY_CONST_VALUE||ty.kind==BY_CONST_EXPR{boot_error(ctx,token,"const argument is not a value type");return false;}
  if ty.kind==BY_PARAMETER{if abstract{return true;}boot_error(ctx,token,"unresolved generic parameter");return false;}
  if ty.kind==BY_TEMPLATE{boot_error(ctx,token,"generic type requires explicit arguments or an initializer context");return false;}

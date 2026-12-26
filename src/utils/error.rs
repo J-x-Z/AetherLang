@@ -130,6 +130,20 @@ pub enum Error {
 }
 
 impl Error {
+    pub fn function_pointer_type(span: Span) -> Self {
+        Self::Semantic {
+            code: "E2403", span,
+            message: "function pointer types are not supported. Use 'let f: _ = ...' for a local closure".into(),
+        }
+    }
+
+    pub fn closure_position(span: Span) -> Self {
+        Self::Semantic {
+            code: "E2403", span,
+            message: "closure is not supported in this position. Bind it to a local with 'let f: _ = ...'".into(),
+        }
+    }
+
     pub fn semantic_expected(code: &'static str, message: impl Into<String>, span: Span) -> Self {
         Self::Semantic {code,message:format!("Expected {}",message.into()),span}
     }

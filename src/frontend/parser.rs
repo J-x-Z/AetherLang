@@ -827,8 +827,7 @@ impl Parser {
         }
 
         if self.check(&TokenKind::Fn) {
-            return Err(Error::Semantic { code: "E2403", span: self.current().span,
-                message: "function value types and closures are not implemented; use a direct named call".into() });
+            return Err(Error::function_pointer_type(self.current().span));
         }
         Err(Error::ExpectedType { span: self.current().span })
     }

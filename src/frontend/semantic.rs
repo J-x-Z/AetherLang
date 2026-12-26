@@ -1524,10 +1524,7 @@ impl SemanticAnalyzer {
                 Ok(if diverges {ResolvedType::NEVER}else{ResolvedType::UNIT})
             },
             
-            Expr::Closure { span, .. } => Err(Error::Semantic {
-                code: "E2403", span: *span,
-                message: "closures are not implemented; use a named function with explicit parameters".into(),
-            })
+            Expr::Closure { span, .. } => Err(Error::closure_position(*span)),
         }
     }
 
@@ -2109,14 +2106,11 @@ impl SemanticAnalyzer {
                     })
                 }
             }
-            Type::Function { span, .. } => Err(Error::Semantic {
-                code: "E2403", span: *span,
-                message: "function value types and closures are not implemented; use a direct named call".into(),
-            }),
+            Type::Function { span, .. } => Err(Error::function_pointer_type(*span)),
             Type::Unit(_) => Ok(ResolvedType::unit()),
             Type::Never(_) => Ok(ResolvedType::never()),
             Type::Dyn(_,span) => Err(Error::semantic_expected("E2407","dynamic interface lowering before semantic analysis",*span)),
-            Type::Infer(span) => Err(Error::Expected("concrete type annotation; placeholder '_' inference is not implemented".into(), *span)),
+            Type::Infer(span) => Err(Error::Expected("concrete type annotation. Use '_' for a local closure or async value".into(), *span)),
             // Ownership identity survives resolution; flow checks actual transfers.
             Type::Owned { inner, ownership, span } => self.resolve_owned_type(inner, *ownership, *span),
             // Volatile type (Phase 8) - resolve inner type, volatile semantics handled at IR level

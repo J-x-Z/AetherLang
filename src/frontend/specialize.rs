@@ -1189,10 +1189,7 @@ impl Specializer {
                 }
                 Ok(Some(Type::Unit(span)))
             }
-            Expr::Closure { span, .. } => Err(Error::Semantic {
-                code: "E2403", span: *span,
-                message: "closures are not implemented; use a named function with explicit parameters".into(),
-            }),
+            Expr::Closure { span, .. } => Err(Error::closure_position(*span)),
         }
     }
 

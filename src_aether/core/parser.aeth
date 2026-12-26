@@ -60,6 +60,10 @@ fn boot_p_type(ctx:*BootContext)->*BootType {
  ctx.depth=ctx.depth-1;return ty;
 }
 fn boot_p_type_inner(ctx:*BootContext)->*BootType {
+ if boot_p_word(ctx,"fn"){
+  boot_diagnostic(ctx,ctx.cursor,"E2403","function pointer types are not supported. Use 'let f: _ = ...' for a local closure");
+  return 0 as *BootType;
+ }
  if boot_p_word(ctx,"dyn"){boot_p_advance(ctx);return boot_dynamic_marker(ctx,boot_p_type(ctx));}
  if boot_p_word(ctx,"_"){boot_p_advance(ctx);return boot_type(ctx,BY_INFER);}
  if boot_p_word(ctx,"own"){boot_p_advance(ctx);let inner:*BootType=boot_p_type(ctx);if inner==0 as *BootType{return inner;}return boot_owned_type(ctx,inner);}
