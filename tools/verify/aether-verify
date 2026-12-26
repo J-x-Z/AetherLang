@@ -63,6 +63,8 @@ def analyze(args):
     command=[args.jxz,"proof-ir","--frozen"]
     if args.target:
         command.extend(["--target",args.target])
+    if args.features is not None:
+        command.append("--features="+args.features)
     if args.file:
         if args.file.startswith("-"):
             raise ValueError("ambiguous input path")
@@ -175,6 +177,7 @@ def main():
     p.add_argument("--function")
     p.add_argument("--module")
     p.add_argument("--target")
+    p.add_argument("--features",help="JXZ dependency feature list")
     p.add_argument("-O",dest="optimization",choices=list("0123"))
     p.add_argument("--all",action="store_true")
     p.add_argument("--strict",action="store_true")

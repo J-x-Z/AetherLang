@@ -1,0 +1,91 @@
+// Pure release decisions over a pinned lock or one immutable registry index.
+// Choices borrow strings from these two tables, never from a trial manifest.
+use registry::{Registry,registry_candidates};
+use registry_format::{RegistryTable,RegistryRow};
+use versions::{version_order,version_match};
+use config::{Config,Dependency,config_error};
+use host::host_os_name;
+use vec::{Vec,vec_push,vec_new,vec_free};
+extern "C" {
+    fn strcmp(a:*u8,b:*u8)->i32;fn strncmp(a:*u8,b:*u8,n:u64)->i32;fn strlen(t:*u8)->u64;
+}
+
+struct Choice {current:*u8, other:*u8}
+pub struct Solver {
+    choices:Vec<Choice>, next:u64, attempts:u64, pub conflict:bool,
+    pub os:*u8, pub target:*u8,
+}
+pub fn solver_new(target:*u8)->Solver {
+    let os:*u8=if target[0]==0 {host_os_name()} else if strcmp(target,"x86_64-w64-windows-gnu")==0 {"windows"} else {"linux"};
+    Solver{choices:vec_new(),next:0,attempts:1,conflict:false,os:os,target:target}
+}
+pub fn solver_free(s:*Solver) {vec_free(&mut s.choices as *Vec<Choice>);}
+pub fn solver_retry(s:*Solver)->bool {
+    if !s.conflict {return false;}
+    // Only a constraint conflict may try a different version. An I/O,
+    // integrity, publisher, syntax or resource failure always stops the solve.
+    while s.next>0 {
+        s.next-=1;
+        let choice:Choice=s.choices.data[s.next];
+        if choice.other!=0 as *u8 {
+            if s.attempts>=128 {config_error("jxz: release solver exhausted its 128 graph attempts");return false;}
+            s.choices.len=s.next+1;
+            s.choices.data[s.next]=Choice{current:choice.other,other:0 as *u8};
+            s.next=0;s.conflict=false;s.attempts+=1;return true;
+        }
+    }
+    false
+}
+pub fn select_version(s:*Solver,r:*Registry,dep:Dependency)->*u8 {
+    if dep.require==0 as *u8 {return dep.version;}
+    let table:*RegistryTable=registry_candidates(r,dep.package);
+    if table==0 as *RegistryTable {return 0 as *u8;}
+    let mut limit:*u8=0 as *u8;
+    if s.next<s.choices.len {limit=s.choices.data[s.next].current;}
+    let mut choice:Choice=Choice{current:0 as *u8,other:0 as *u8};
+    let mut i:u64=0;
+    while i<table.rows.len {
+        let row:RegistryRow=table.rows.data[i];i+=1;
+        if strcmp(row.a,dep.package)!=0 || (limit!=0 as *u8 && version_order(row.b,limit)>0) ||
+                version_match(dep.require,row.b)!=1 {continue;}
+        if choice.current==0 as *u8 || version_order(row.b,choice.current)>0 {
+            choice.other=choice.current;choice.current=row.b;
+        } else if choice.other==0 as *u8 || version_order(row.b,choice.other)>0 {choice.other=row.b;}
+    }
+    if choice.current==0 as *u8 {s.conflict=true;return 0 as *u8;}
+    if s.next<s.choices.len {s.choices.data[s.next]=choice;}
+    else if !vec_push(&mut s.choices as *Vec<Choice>,choice) {return 0 as *u8;}
+    s.next+=1;
+    choice.current
+}
+
+fn matches(word:*u8,n:u64,feature:*u8)->bool {
+    feature!=0 as *u8 && strlen(feature)==n && strncmp(word,feature,n)==0
+}
+// Feature selection applies only to the current package. A dependent may
+// explicitly forward a list, but cannot toggle a sibling or the root.
+pub fn features_valid(cfg:*Config,features:*u8)->bool {
+    if features==0 as *u8 {return true;}
+    if strlen(features)>4096 {return false;}
+    let mut start:u64=0;let mut i:u64=0;
+    loop {
+        while features[i]!=0 && features[i]!=44 {i+=1;}
+        let mut j:u64=0;
+        while j<cfg.dependencies.len && !matches(features+start,i-start,cfg.dependencies.data[j].feature) {j+=1;}
+        if i==start || j==cfg.dependencies.len {config_error("jxz: unknown or empty dependency feature");config_error(features);return false;}
+        if features[i]==0 {return true;}
+        i+=1;start=i;
+    }
+}
+pub fn active_dependency(s:*Solver,features:*u8,dep:Dependency)->bool {
+    if dep.target!=0 as *u8 && strcmp(dep.target,s.os)!=0 && strcmp(dep.target,s.target)!=0 {return false;}
+    if dep.feature==0 as *u8 {return true;}
+    if features==0 as *u8 {return false;}
+    let mut start:u64=0;let mut i:u64=0;
+    loop {
+        while features[i]!=0 && features[i]!=44 {i+=1;}
+        if matches(features+start,i-start,dep.feature) {return true;}
+        if features[i]==0 {return false;}
+        i+=1;start=i;
+    }
+}

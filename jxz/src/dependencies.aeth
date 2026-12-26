@@ -1,11 +1,13 @@
 use host::*;
 use policy::ResolvePolicy;
+use versions::version_match;
+use selection::{Solver,solver_new,solver_retry,solver_free,select_version,features_valid,active_dependency};
 // Local path dependency graph. Manifests own parsed strings; the final Config
 // owns copied canonical compiler arguments after this temporary graph is freed.
 use config::{Config,Dependency,config_load_at,config_free,config_path_valid,module_name_valid,config_error};
 
-use registry::{Registry,registry_native_allowed,registry_new,registry_directory,registry_finish,registry_free};
-use registry_format::registry_relative;
+use registry::{Registry,registry_native_allowed,registry_new,registry_retry,registry_directory,registry_finish,registry_free};
+use registry_format::{registry_relative,registry_version};
 use vec::{Vec,vec_new,vec_push,vec_free};
 use posix::ENOENT;
 use output::{remove_owned,marker_valid,presence};
@@ -13,11 +15,19 @@ extern "C" {
     fn malloc(size:u64)->*void; fn free(ptr:*void);
     fn strlen(text:*u8)->u64; fn strcmp(a:*u8,b:*u8)->i32;
     fn memcpy(out:*void,input:*void,count:u64)->*void;
+    fn snprintf(text:*u8,n:u64,fmt:*u8,...)->i32;
     fn perror(text:*u8); fn fclose(file:*void)->i32;
     fn fwrite(data:*void,size:u64,count:u64,file:*void)->u64;
 }
-struct Package { directory:*u8, entry:*u8, cfg:Config, state:i32 }
-struct Graph { packages:Vec<Package>, root:*u8, root_name:*u8, bytes:u64, registry:Registry }
+struct Package {
+    directory:*u8, entry:*u8, cfg:Config, state:i32,
+    unified:bool, online:bool, features:*u8, parent:*u8,
+}
+struct Edge {parent:*u8, name:*u8, entry:*u8, package:*u8, version:*u8}
+struct Graph {
+    packages:Vec<Package>, root:*u8, root_name:*u8, bytes:u64, registry:Registry,
+    solver:Solver, scoped:bool, edges:Vec<Edge>, trail:Vec<Dependency>, prior:*u8,
+}
 fn copy(text:*u8)->*u8 {
     let size:u64=strlen(text)+1;
     let out:*u8=malloc(size) as *u8;
@@ -37,7 +47,7 @@ fn canonical(directory:*u8,path:*u8)->*u8 {
     if !config_path_valid(result) { free(result as *void); return 0 as *u8; }
     return result;
 }
-fn graph_free(graph:*Graph) {
+fn graph_clear(graph:*Graph) {
     let mut i:u64=0;
     while i<graph.packages.len {
         free(graph.packages.data[i].directory as *void);
@@ -45,49 +55,129 @@ fn graph_free(graph:*Graph) {
         config_free(&mut graph.packages.data[i].cfg as *Config);
         i=i+1;
     }
+    graph.packages.len=0;graph.edges.len=0;graph.trail.len=0;graph.scoped=false;graph.prior=0 as *u8;
+}
+fn graph_free(graph:*Graph) {
+    graph_clear(graph);
+    vec_free(&mut graph.edges as *Vec<Edge>);
+    vec_free(&mut graph.trail as *Vec<Dependency>);
+    solver_free(&mut graph.solver as *Solver);
     vec_free(&mut graph.packages as *Vec<Package>);
     free(graph.root as *void);
     registry_free(&mut graph.registry as *Registry);
 }
-fn visit(graph:*Graph,parent:*u8,dependency:Dependency,depth:u64)->bool {
-    if depth>64 { config_error("jxz: dependency graph exceeds 64 levels or 1024 packages"); return false; }
-    let online:bool=dependency.version!=(0 as *u8);
-    let directory:*u8=if online { registry_directory(&mut graph.registry as *Registry,dependency.name,dependency.version) } else { canonical(parent,dependency.path) };
-    if directory==(0 as *u8) { config_error("jxz: cannot resolve dependency directory"); return false; }
-    if strcmp(directory,graph.root)==0 { config_error("jxz: dependency cycle reaches the root project"); free(directory as *void); return false; }
-    let mut i:u64=0;
-    while i<graph.packages.len {
-        let package:Package=graph.packages.data[i];
-        if strcmp(directory,package.directory)==0 {
-            free(directory as *void);
-            if strcmp(dependency.name,package.cfg.name)!=0 { config_error("jxz: dependency key must equal package.name; aliases are unsupported"); return false; }
-            if package.state==1 { config_error("jxz: dependency cycle"); config_error(package.cfg.name); return false; }
-            return true;
+fn trace_error(graph:*Graph) {
+    if graph.trail.len==0 {return;}
+    if graph.solver.conflict {
+        config_error("jxz: unsatisfied dependency constraints or conflicting exact versions");
+        if graph.prior!=0 as *u8 {
+            config_error("jxz: previously selected by");
+            let mut parent:*u8=graph.prior;let mut depth:u64=0;
+            while parent!=0 as *u8 && depth<65 {
+                config_error(parent);depth+=1;
+                let mut i:u64=0;
+                while i<graph.packages.len && strcmp(graph.packages.data[i].directory,parent)!=0 {i+=1;}
+                if i==graph.packages.len {break;}
+                parent=graph.packages.data[i].parent;
+            }
         }
-        if strcmp(dependency.name,package.cfg.name)==0 { config_error("jxz: dependency name resolves to different packages"); config_error(dependency.name); free(directory as *void); return false; }
-        i=i+1;
     }
-    if graph.packages.len>=1024 { config_error("jxz: dependency graph exceeds 1024 packages"); free(directory as *void); return false; }
-    if strcmp(dependency.name,graph.root_name)==0 { config_error("jxz: dependency name conflicts with root package"); free(directory as *void); return false; }
+    config_error("jxz: dependency chain (root to failing edge)");
+    config_error(graph.root_name);
+    let mut i:u64=0;
+    while i<graph.trail.len {
+        let dep:Dependency=graph.trail.data[i];
+        config_error(dep.name);
+        if dep.isolated {config_error(dep.package);}
+        if dep.version!=0 as *u8 {config_error(dep.version);}
+        if dep.require!=0 as *u8 {config_error(dep.require);}
+        i+=1;
+    }
+}
+fn bind_edge(graph:*Graph,parent:*u8,dep:Dependency,index:u64)->bool {
+    let pkg:Package=graph.packages.data[index];
+    if (pkg.features==0 as *u8)!=(dep.features==0 as *u8) ||
+        (pkg.features!=0 as *u8 && strcmp(pkg.features,dep.features)!=0) {
+        config_error("jxz: the same package must use the same explicit feature selection on all edges");return false;
+    }
+    if graph.edges.len>=8192 {config_error("jxz: dependency graph exceeds 8192 bindings");return false;}
+    if !dep.isolated {graph.packages.data[index].unified=true;}
+    graph.scoped=graph.scoped || dep.isolated;
+    let version:*u8=if pkg.cfg.version==0 as *u8 {"-"} else {pkg.cfg.version};
+    if !vec_push(&mut graph.edges as *Vec<Edge>,Edge{parent:parent,name:dep.name,entry:pkg.entry,package:pkg.cfg.name,version:version}) {return false;}
+    graph.trail.len-=1;
+    true
+}
+fn visit(graph:*Graph,parent:*u8,dep:Dependency,depth:u64)->bool {
+    if depth>64 {config_error("jxz: dependency graph exceeds 64 levels or 1024 packages");return false;}
+    if !vec_push(&mut graph.trail as *Vec<Dependency>,dep) {return false;}
+    let online:bool=dep.path==0 as *u8;
+    let mut version:*u8=dep.version;
+    if version!=0 as *u8 && !registry_version(version) {
+        config_error("jxz: registry versions must be exact x.y.z (use require for ranges)");return false;
+    }
+    if strcmp(dep.name,graph.root_name)==0 && !dep.isolated {
+        config_error("jxz: dependency name conflicts with root package or dependency cycle");return false;
+    }
+    let mut i:u64=0;
+    // Unaliased imports agree on a single identity. Explicit package aliases
+    // are independent variables. Both paths reuse the same physical package.
+    while online && !dep.isolated && i<graph.packages.len {
+        let pkg:Package=graph.packages.data[i];i+=1;
+        if !pkg.unified || strcmp(pkg.cfg.name,dep.package)!=0 {continue;}
+        if !pkg.online {config_error("jxz: dependency name resolves to different packages");return false;}
+        if (version!=0 as *u8 && strcmp(pkg.cfg.version,version)!=0) ||
+            (dep.require!=0 as *u8 && version_match(dep.require,pkg.cfg.version)!=1) {
+            graph.prior=pkg.directory;graph.solver.conflict=true;return false;
+        }
+        version=pkg.cfg.version;break;
+    }
+    if online && version==0 as *u8 {
+        version=select_version(&mut graph.solver as *Solver,&mut graph.registry as *Registry,dep);
+        if version==0 as *u8 {return false;}
+    }
+    let directory:*u8=if online {registry_directory(&mut graph.registry as *Registry,dep.package,version)} else {canonical(parent,dep.path)};
+    if directory==0 as *u8 {
+        if graph.registry.unavailable {graph.solver.conflict=true;}
+        else {config_error("jxz: cannot resolve dependency directory");}
+        return false;
+    }
+    if strcmp(directory,graph.root)==0 {config_error("jxz: dependency cycle reaches the root project");free(directory as *void);return false;}
+    i=0;let mut existing:u64=graph.packages.len;
+    while i<graph.packages.len {
+        let pkg:Package=graph.packages.data[i];
+        if strcmp(directory,pkg.directory)==0 {
+            if strcmp(dep.package,pkg.cfg.name)!=0 || pkg.online!=online {
+                config_error("jxz: dependency identity must equal package.name and source");free(directory as *void);return false;
+            }
+            if pkg.state==1 {config_error("jxz: dependency cycle");free(directory as *void);return false;}
+            existing=i;
+        } else if !dep.isolated && pkg.unified && strcmp(dep.package,pkg.cfg.name)==0 {
+            config_error("jxz: dependency name resolves to different packages");free(directory as *void);return false;
+        }
+        i+=1;
+    }
+    if existing<graph.packages.len {free(directory as *void);return bind_edge(graph,parent,dep,existing);}
+    if graph.packages.len>=1024 {config_error("jxz: dependency graph exceeds 1024 packages");free(directory as *void);return false;}
     let manifest:*u8=path_join(directory,"Jxz.toml");
     if manifest==(0 as *u8) { free(directory as *void); return false; }
     let mut cfg:Config=config_load_at(manifest);
     free(manifest as *void);
     if !cfg.valid { config_free(&mut cfg as *Config); free(directory as *void); return false; }
-    if !module_name_valid(cfg.name) || strcmp(cfg.name,dependency.name)!=0 {
+    if !module_name_valid(cfg.name) || strcmp(cfg.name,dep.package)!=0 || (cfg.version!=0 as *u8 && !config_path_valid(cfg.version)) {
         config_error("jxz: dependency key must equal identifier package.name"); config_free(&mut cfg as *Config); free(directory as *void); return false;
     }
     if online {
-        if cfg.link_object_count>0 && !registry_native_allowed(&mut graph.registry as *Registry,cfg.name) {
+        if cfg.link_object_count>0 && !registry_native_allowed(&mut graph.registry as *Registry,cfg.name,version) {
             config_error("jxz: registry link_objects require a trusted publisher and native:<manifest-sha256> approval");
             config_error(cfg.name);config_free(&mut cfg as *Config);free(directory as *void);return false;
         }
-        let mut safe:bool=cfg.version!=0 as *u8 && strcmp(cfg.version,dependency.version)==0 && registry_relative(cfg.src_dir);
+        let mut safe:bool=cfg.version!=0 as *u8 && strcmp(cfg.version,version)==0 && registry_relative(cfg.src_dir);
         let mut item:u64=0;
         while item<cfg.module_path_count { if !registry_relative(cfg.module_paths[item]) { safe=false; } item+=1; }
         item=0; while item<cfg.link_object_count { if !registry_relative(cfg.link_objects[item]) { safe=false; } item+=1; }
-        item=0; while item<cfg.dependencies.len { if cfg.dependencies.data[item].version==(0 as *u8) { safe=false; } item+=1; }
-        if !safe { config_error("jxz: registry package identity or paths invalid; registry dependencies must use exact online versions"); config_free(&mut cfg as *Config); free(directory as *void); return false; }
+        item=0; while item<cfg.dependencies.len { if cfg.dependencies.data[item].path!=(0 as *u8) { safe=false; } item+=1; }
+        if !safe { config_error("jxz: registry package identity or paths invalid; registry dependencies must resolve through the registry"); config_free(&mut cfg as *Config); free(directory as *void); return false; }
     }
     graph.bytes=graph.bytes+cfg.storage.len;
     if graph.bytes>16777216 { config_error("jxz: dependency manifests exceed 16 MiB total"); config_free(&mut cfg as *Config); free(directory as *void); return false; }
@@ -96,17 +186,18 @@ fn visit(graph:*Graph,parent:*u8,dependency:Dependency,depth:u64)->bool {
     if src!=(0 as *u8) { entry=canonical(src,"lib.aeth"); free(src as *void); }
     if entry==(0 as *u8) { config_error("jxz: dependency needs build.src/lib.aeth"); config_free(&mut cfg as *Config); free(directory as *void); return false; }
     let index:u64=graph.packages.len;
-    if !vec_push(&mut graph.packages as *Vec<Package>,Package{directory:directory,entry:entry,cfg:cfg,state:1}) {
+    if !vec_push(&mut graph.packages as *Vec<Package>,Package{directory:directory,entry:entry,cfg:cfg,state:1,unified:!dep.isolated,online:online,features:dep.features,parent:parent}) {
         config_free(&mut cfg as *Config); free(directory as *void); free(entry as *void); return false;
     }
+    if !features_valid(&cfg as *Config,dep.features) {return false;}
     i=0;
     while i<graph.packages.data[index].cfg.dependencies.len {
         let child:Dependency=graph.packages.data[index].cfg.dependencies.data[i];
-        if !visit(graph,directory,child,depth+1) { return false; }
+        if active_dependency(&mut graph.solver as *Solver,dep.features,child) && !visit(graph,directory,child,depth+1) {return false;}
         i=i+1;
     }
     graph.packages.data[index].state=2;
-    return true;
+    bind_edge(graph,parent,dep,index)
 }
 fn append_text(bytes:*Vec<u8>,text:*u8)->bool {
     let mut i:u64=0;
@@ -155,29 +246,72 @@ fn reject_native_inputs(cfg:*Config)->bool {
     config_error(cfg.name);
     return true;
 }
+fn add_binding(cfg:*Config,name:*u8,scope:*u8,entry:*u8)->bool {
+    let n:u64=strlen(scope);
+    let length:u64=strlen(name)+n+strlen(entry)+32;
+    if n>8192 || length>32768 {config_error("jxz: scoped module path is too long");return false;}
+    let mapping:*u8=malloc(length) as *u8;
+    if mapping==0 as *u8 {return false;}
+    let written:i32=if n==0 {snprintf(mapping,length,"%s=%s",name,entry)}
+        else {snprintf(mapping,length,"%s@%llu:%s=%s",name,n,scope,entry)};
+    if written<=0 || written as u64>=length || !vec_push(&mut cfg.resolved_modules as *Vec<*u8>,mapping) {
+        free(mapping as *void);return false;
+    }
+    true
+}
+fn edge_before(a:Edge,b:Edge)->bool {
+    let c:i32=strcmp(a.parent,b.parent);
+    c<0 || (c==0 && strcmp(a.name,b.name)<0)
+}
+fn export_scopes(graph:*Graph,cfg:*Config)->bool {
+    let mut i:u64=1;
+    while i<graph.edges.len {
+        let edge:Edge=graph.edges.data[i];let mut j:u64=i;
+        while j>0 && edge_before(edge,graph.edges.data[j-1]) {
+            graph.edges.data[j]=graph.edges.data[j-1];j-=1;
+        }
+        graph.edges.data[j]=edge;i+=1;
+    }
+    if !append_text(&mut cfg.dependency_record as *Vec<u8>,"JXZ-PATH-DEPS-2\n") {return false;}
+    i=0;
+    while i<graph.edges.len {
+        let edge:Edge=graph.edges.data[i];
+        if !add_binding(cfg,edge.name,edge.parent,edge.entry) ||
+           !append_field(&mut cfg.dependency_record as *Vec<u8>,edge.parent,9) ||
+           !append_field(&mut cfg.dependency_record as *Vec<u8>,edge.name,9) ||
+           !append_field(&mut cfg.dependency_record as *Vec<u8>,edge.package,9) ||
+           !append_field(&mut cfg.dependency_record as *Vec<u8>,edge.version,9) ||
+           !append_field(&mut cfg.dependency_record as *Vec<u8>,edge.entry,10) {return false;}
+        i+=1;
+    }
+    true
+}
 fn export_graph(graph:*Graph,cfg:*Config,native_inputs:i32)->bool {
     // Name ordering makes arguments and records independent of traversal order.
     let mut i:u64=1;
     while i<graph.packages.len {
         let value:Package=graph.packages.data[i]; let mut j:u64=i;
-        while j>0 && strcmp(graph.packages.data[j-1].cfg.name,value.cfg.name)>0 {
+        while j>0 {
+            let prior:Package=graph.packages.data[j-1];let c:i32=strcmp(prior.cfg.name,value.cfg.name);
+            if c<0 || (c==0 && strcmp(prior.directory,value.directory)<=0) {break;}
             graph.packages.data[j]=graph.packages.data[j-1]; j=j-1;
         }
         graph.packages.data[j]=value; i=i+1;
     }
-    if !append_text(&mut cfg.dependency_record as *Vec<u8>,"JXZ-PATH-DEPS-1\n") { return false; }
+    if graph.scoped {
+        if !export_scopes(graph,cfg) {return false;}
+    } else if !append_text(&mut cfg.dependency_record as *Vec<u8>,"JXZ-PATH-DEPS-1\n") { return false; }
     i=0;
     while i<graph.packages.len {
         let package:Package=graph.packages.data[i];
-        let a:u64=strlen(package.cfg.name); let b:u64=strlen(package.entry);
-        let mapping:*u8=malloc(a+b+2) as *u8;
-        if mapping==(0 as *u8) { return false; }
-        memcpy(mapping as *void,package.cfg.name as *void,a); mapping[a]=61;
-        memcpy((mapping+a+1) as *void,package.entry as *void,b+1);
-        if !vec_push(&mut cfg.resolved_modules as *Vec<*u8>,mapping) { free(mapping as *void); return false; }
-        if !append_field(&mut cfg.dependency_record as *Vec<u8>,package.cfg.name,9)
-            || !append_field(&mut cfg.dependency_record as *Vec<u8>,package.directory,9)
-            || !append_field(&mut cfg.dependency_record as *Vec<u8>,package.entry,10) { return false; }
+        if graph.scoped {
+            if !add_binding(cfg,"",package.directory,"") {return false;}
+        } else {
+            if !add_binding(cfg,package.cfg.name,"",package.entry) ||
+                !append_field(&mut cfg.dependency_record as *Vec<u8>,package.cfg.name,9) ||
+                !append_field(&mut cfg.dependency_record as *Vec<u8>,package.directory,9) ||
+                !append_field(&mut cfg.dependency_record as *Vec<u8>,package.entry,10) {return false;}
+        }
         if !append_paths(&mut cfg.resolved_paths as *Vec<*u8>,package.directory,package.cfg.module_paths,package.cfg.module_path_count,graph.root,cfg.module_paths,cfg.module_path_count) { return false; }
         if native_inputs==CROSS_LINK && reject_native_inputs(&package.cfg as *Config) { return false; }
         if native_inputs==HOST_LINK && !append_paths(&mut cfg.resolved_objects as *Vec<*u8>,package.directory,package.cfg.link_objects,package.cfg.link_object_count,graph.root,cfg.link_objects,cfg.link_object_count) { return false; }
@@ -194,13 +328,26 @@ pub fn dependencies_fetch(cfg:*Config,update:bool,policy:ResolvePolicy)->bool { 
 // files need not have been built. Their manifest syntax is still checked.
 pub fn dependencies_resolve_modules(cfg:*Config,policy:ResolvePolicy)->bool { return resolve_graph(cfg,policy,MODULES_ONLY,true,false); }
 fn resolve_graph(cfg:*Config,policy:ResolvePolicy,native_inputs:i32,readonly:bool,update:bool)->bool {
+    if !features_valid(cfg,policy.features) {return false;}
     if cfg.dependencies.len==0 && !policy.locked { return true; }
-    let mut graph:Graph=Graph{packages:vec_new(),root:realpath(".",0 as *u8),root_name:cfg.name,bytes:cfg.storage.len,registry:registry_new(readonly,update,policy)};
-    if graph.root==(0 as *u8) { return false; }
-    let mut ok:bool=true; let mut i:u64=0;
-    while i<cfg.dependencies.len {
-        if !visit(&mut graph as *Graph,graph.root,cfg.dependencies.data[i],1) { ok=false; break; }
-        i=i+1;
+    let mut graph:Graph=Graph{
+        packages:vec_new(),root:realpath(".",0 as *u8),root_name:cfg.name,bytes:cfg.storage.len,
+        registry:registry_new(readonly,update,policy),solver:solver_new(policy.target),scoped:false,
+        edges:vec_new(),trail:vec_new(),prior:0 as *u8,
+    };
+    if graph.root==0 as *u8 {graph_free(&mut graph as *Graph);return false;}
+    let mut ok:bool=true;
+    loop {
+        let mut i:u64=0;ok=true;
+        while i<cfg.dependencies.len {
+            let dep:Dependency=cfg.dependencies.data[i];i+=1;
+            if active_dependency(&mut graph.solver as *Solver,policy.features,dep) &&
+                !visit(&mut graph as *Graph,graph.root,dep,1) {ok=false;break;}
+        }
+        if ok {break;}
+        if !solver_retry(&mut graph.solver as *Solver) {trace_error(&mut graph as *Graph);break;}
+        graph_clear(&mut graph as *Graph);
+        registry_retry(&mut graph.registry as *Registry);
     }
     if ok { ok=export_graph(&mut graph as *Graph,cfg,native_inputs); }
     ok=registry_finish(&mut graph.registry as *Registry,ok);

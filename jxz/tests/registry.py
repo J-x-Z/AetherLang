@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,14 @@ def record(label, command, result, expected):
     records.append(item)
     (work / 'results.json').write_text(json.dumps({**meta, 'records': records}, indent=2) + '\n')
     return item
+
+class LoopbackRegistry(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        # The fixture never needs DNS. HTTPServer.server_bind asks a system
+        # resolver for the loopback FQDN even on an offline build worker.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name,self.server_port=self.server_address
+
 
 class RegistryTests(unittest.TestCase):
     def setUp(self):
@@ -65,7 +74,7 @@ class RegistryTests(unittest.TestCase):
                         self.wfile.write(body)
                 except (BrokenPipeError, ConnectionResetError):
                     pass
-        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.server = LoopbackRegistry(('127.0.0.1', 0), Handler)
         self.server.daemon_threads = True
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True); self.thread.start()
         self.origin = f'http://127.0.0.1:{self.server.server_port}'
@@ -115,6 +124,100 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual((result.returncode,result.stdout,result.stderr), (0,f'registry={expected}\n',''))
 
     def lock(self): return (self.project/'Jxz.lock').read_bytes()
+
+    def test_solver_backtracks_over_transitive_edges_and_freezes_the_choice(self):
+        self.package("common","1.2.0",body="pub fn value()->i32{12}")
+        self.package("common","1.10.0",body="pub fn value()->i32{110}")
+        self.package("common","2.0.0",body="pub fn value()->i32{20}")
+        self.package("other",dependencies="common={require='>=1.2.0, <1.10.0'}")
+        self.project_manifest("common={require='^1.0.0'}\nother='1.0.0'")
+        self.invoke("fetch")
+        self.assertIn("/common/1.10.0/files.jxz",self.requests)
+        self.assertIn("/common/1.2.0/files.jxz",self.requests)
+        self.assertEqual(self.requests.count("/index.jxz"),1)
+        locked=self.lock()
+        self.assertIn(b"common\t1.2.0\t",locked)
+        before=self.requests.copy()
+        self.invoke("build","--frozen");self.execute(12)
+        self.invoke("check","--frozen")
+        self.assertEqual(self.requests,before)
+        self.assertEqual(self.lock(),locked)
+        self.project_manifest("common={require='^2.0.0'}\nother='1.0.0'")
+        failure=self.invoke("update",expected=1)
+        for detail in ("previously selected","dependency chain","registry_app","other","common",">=1.2.0"):
+            self.assertIn(detail,failure.stderr)
+        self.assertEqual(self.lock(),locked)
+        self.invoke("build","--frozen",expected=1);self.execute(12)
+
+    def test_solver_changes_parent_and_orders_unsigned_components(self):
+        self.package("base","0.2.0")
+        self.package("base","0.3.0")
+        self.package("common","1.2.10",body="pub fn value()->i32{12}",
+                     dependencies="base={require='~0.2.0'}")
+        self.package("common","1.10.0",body="pub fn value()->i32{110}",
+                     dependencies="base='0.3.0'")
+        self.project_manifest("common={require='<=4294967295.0.0'}\nbase={require='^0.2.0'}")
+        self.invoke("build");self.execute(12)
+        self.assertIn(b"base\t0.2.0\t",self.lock())
+        self.assertNotIn(b"0.3.0",self.lock())
+        self.assertIn("/common/1.10.0/files.jxz",self.requests)
+        self.package("common","0.0.0")
+        self.package("common","0.0.1")
+        self.project_manifest("common={require='^0.0.0'}")
+        self.invoke("update")
+        self.assertIn(b"common\t0.0.0\t",self.lock())
+        self.assertNotIn(b"base\t",self.lock())
+
+    def test_solver_never_downgrades_after_identity_or_integrity_failure(self):
+        self.package("common","1.1.0")
+        self.package("common","1.9.0")
+        self.routes["/common/1.9.0/src/lib.aeth"]=b"pub fn value()->i32{999}"
+        self.project_manifest("common={require='^1.0.0'}")
+        self.invoke("fetch",expected=1)
+        self.assertNotIn("/common/1.1.0/files.jxz",self.requests)
+        self.assertFalse((self.project/"Jxz.lock").exists())
+        for bad in ("1.*", "^1", ">=00.0.0", "1.0.0,garbage",">3.0.0,","~4294967296.1.1",
+                    "1.0.0 || 2.0.0","1.0.0-beta",">=0.0.0,"*16+"1.0.0"):
+            self.project_manifest("common={require='"+bad+"'}")
+            before=self.requests.copy()
+            self.invoke("fetch",expected=1)
+            self.assertEqual(self.requests,before)
+
+    def test_scoped_registry_aliases_keep_two_versions_and_their_real_names(self):
+        for v in (2,10):
+            self.package("common",f"{v}.0.0",body=f"pub fn value()->i32{{{v}}}")
+            self.package("side"+str(v),body="use common;pub fn number()->i32{common::value()}",
+                         dependencies="common={package='common',require='^"+str(v)+".0.0'}")
+        self.project_manifest("left={package='side2',version='1.0.0'}\nright={package='side10',version='1.0.0'}")
+        self.source("src/main.aeth",'use left;use right;extern "C"{fn printf(format:*u8,...)->i32;}'
+                    'fn main()->i32{printf("registry=%d\\n",left::number()*10+right::number());0}')
+        self.invoke("build");self.execute(30)
+        locked=self.lock()
+        self.assertEqual([x.split(b"\t")[:2] for x in locked.splitlines()[1:3]],
+                         [[b"common",b"2.0.0"],[b"common",b"10.0.0"]])
+        self.assertNotIn(b"left\t",locked)
+        first=(self.project/"target/.jxz-dependencies").read_bytes()
+        self.assertTrue(first.startswith(b"JXZ-PATH-DEPS-2\n"))
+        self.invoke("build","--frozen");self.execute(30)
+        self.assertEqual(first,(self.project/"target/.jxz-dependencies").read_bytes())
+        self.assertEqual(locked,self.lock())
+        self.source("src/main.aeth","use common;fn main()->i32{common::value()}")
+        self.invoke("check","--frozen",expected=1)
+
+    def test_solver_checks_the_publisher_per_version_not_per_alias(self):
+        key,public=self.publisher_key()
+        digest=self.package("common","1.0.0")
+        self.package("common","2.0.0",build="link_objects=['native.o']",files={"native.o":b"not linked"})
+        self.sign_package("common",key)
+        self.sign_package("common",key,"2.0.0")
+        self.project_manifest("first={package='common',version='1.0.0'}\nsecond={package='common',require='^2.0.0'}")
+        self.publisher_policy([("first",self.origin,public,"source"),("second",self.origin,public,"source")])
+        self.invoke("fetch","--trusted",expected=1)
+        self.assertEqual(self.requests,[])
+        self.publisher_policy([("common",self.origin,public,"native:"+digest)])
+        failure=self.invoke("fetch","--trusted",expected=1)
+        self.assertIn("link_objects",failure.stderr)
+        self.assertFalse((self.project/"Jxz.lock").exists())
 
     def test_diamond_fetch_build_run_test_clean_and_offline(self):
         common = self.package(

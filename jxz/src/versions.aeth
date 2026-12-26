@@ -1,0 +1,80 @@
+// Strict release triples. No pre-release precedence or wildcard coercion.
+// Comparisons never construct 1 + UINT32_MAX, even for caret upper bounds.
+struct Version { major:u64, minor:u64, patch:u64 }
+
+fn component(cursor:**u8,value:*u64)->bool {
+    let mut p:*u8=*cursor;
+    let mut v:u64=0;
+    if p[0]<48 || p[0]>57 || (p[0]==48 && p[1]>=48 && p[1]<=57) {return false;}
+    while p[0]>=48 && p[0]<=57 {
+        v=v*10+(p[0]-48) as u64;
+        if v>4294967295 {return false;}
+        p=p+1;
+    }
+    *cursor=p;*value=v;
+    true
+}
+fn triple(cursor:**u8,out:*Version)->bool {
+    if !component(cursor,&mut out.major as *u64) || (*cursor)[0]!=46 {return false;}
+    *cursor=*cursor+1;
+    if !component(cursor,&mut out.minor as *u64) || (*cursor)[0]!=46 {return false;}
+    *cursor=*cursor+1;
+    component(cursor,&mut out.patch as *u64)
+}
+fn compare(a:Version,b:Version)->i32 {
+    if a.major!=b.major {return if a.major<b.major {-1} else {1};}
+    if a.minor!=b.minor {return if a.minor<b.minor {-1} else {1};}
+    if a.patch!=b.patch {return if a.patch<b.patch {-1} else {1};}
+    0
+}
+fn zero()->Version {Version{major:0,minor:0,patch:0}}
+
+pub fn version_valid(text:*u8)->bool {
+    let mut value:Version=zero();let mut p:*u8=text;
+    p!=0 as *u8 && triple(&mut p as **u8,&mut value as *Version) && p[0]==0
+}
+// Only called for validated index/lock rows.
+pub fn version_order(left:*u8,right:*u8)->i32 {
+    let mut a:Version=zero();let mut b:Version=zero();
+    let mut p:*u8=left;let mut q:*u8=right;
+    if !triple(&mut p as **u8,&mut a as *Version) || !triple(&mut q as **u8,&mut b as *Version) {return 0;}
+    compare(a,b)
+}
+fn spaces(cursor:*u8)->*u8 {
+    let mut p:*u8=cursor;
+    while p[0]==32 {p=p+1;}
+    p
+}
+// -1 is a syntax error, 0 a well-formed rejection, 1 a match. Validate the
+// entire conjunction, including clauses following a failed comparison.
+pub fn version_match(requirement:*u8,release:*u8)->i32 {
+    let mut candidate:Version=zero();let mut source:*u8=release;
+    if requirement==0 as *u8 || source==0 as *u8 ||
+        !triple(&mut source as **u8,&mut candidate as *Version) || source[0]!=0 {return -1;}
+    let mut p:*u8=spaces(requirement);let mut ok:bool=true;let mut clauses:i32=0;
+    loop {
+        clauses+=1;if clauses>16 {return -1;}
+        let mut op:u8=p[0];let mut inclusive:bool=false;
+        if op==60 || op==62 || op==61 || op==94 || op==126 {
+            p=p+1;
+            if (op==60 || op==62) && p[0]==61 {inclusive=true;p=p+1;}
+        } else {op=61;}
+        p=spaces(p);
+        let mut bound:Version=zero();
+        if !triple(&mut p as **u8,&mut bound as *Version) {return -1;}
+        let c:i32=compare(candidate,bound);
+        if op==61 {ok=ok && c==0;}
+        else if op==60 {ok=ok && (c<0 || (inclusive && c==0));}
+        else if op==62 {ok=ok && (c>0 || (inclusive && c==0));}
+        else {
+            ok=ok && c>=0 && candidate.major==bound.major;
+            if op==126 || bound.major==0 {ok=ok && candidate.minor==bound.minor;}
+            if op==94 && bound.major==0 && bound.minor==0 {ok=ok && c==0;}
+        }
+        p=spaces(p);
+        if p[0]==0 {break;}
+        if p[0]!=44 {return -1;}
+        p=spaces(p+1);
+    }
+    if ok {1} else {0}
+}

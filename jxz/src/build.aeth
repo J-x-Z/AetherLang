@@ -173,7 +173,16 @@ pub fn analyze_project(command:*u8, override_source:*u8, target:BuildTarget,poli
             let lsp:bool=strcmp(command,"lsp")==0;
             if !lsp {
                 if source==0 as *u8 { source=cfg.main_file; }
-                if source==0 as *u8 { owned=path_join(cfg.src_dir,"main.aeth"); source=owned; }
+                if source==0 as *u8 {
+                    owned=path_join(cfg.src_dir,"main.aeth");
+                    if owned!=0 as *u8 && access(owned,0)!=0 && host_errno()==ENOENT {
+                        let library:*u8=path_join(cfg.src_dir,"lib.aeth");
+                        if library!=0 as *u8 && access(library,0)==0 {
+                            free(owned as *void);owned=library;
+                        } else {free(library as *void);}
+                    }
+                    source=owned;
+                }
                 ok=ok && source!=0 as *u8 && compiler_option(&mut args as *CompilerArgs,"--error-format","json")
                     && compiler_option(&mut args as *CompilerArgs,"--",source);
             }

@@ -1,0 +1,70 @@
+// Dispatch through the regular JXZ binary in each selected member. This
+// keeps exec-style commands usable and locks scoped to the member project.
+use host::*;
+use config::{Config,workspace_load,config_free,config_error};
+use registry_format::registry_relative;
+use vec::{Vec,vec_new,vec_free,vec_push};
+extern "C"{
+    fn strlen(p:*u8)->u64;fn strncmp(a:*u8,b:*u8,n:u64)->i32;
+    fn strcmp(a:*u8,b:*u8)->i32;fn free(p:*void);
+}
+fn member(root:*u8,dirs:*Vec<*u8>,name:*u8)->bool {
+    if !registry_relative(name) || host_absolute(name) {return false;}
+    let path:*u8=realpath(name,0 as *u8);
+    if path==0 as *u8 {return false;}
+    let n:u64=strlen(root);
+    let mut ok:bool=strncmp(path,root,n)==0 && path[n]!=0 &&
+        (path[n]==47 || (host_windows_target() && path[n]==92));
+    let mut i:u64=0;
+    while ok && i<dirs.len {
+        if strcmp(dirs.data[i],path)==0 {ok=false;}
+        i+=1;
+    }
+    if ok {
+        let manifest:*u8=path_join(path,"Jxz.toml");
+        ok=manifest!=0 as *u8 && !host_symbolic(manifest) && access(manifest,0)==0;
+        free(manifest as *void);
+    }
+    if ok && vec_push(dirs,path) {return true;}
+    free(path as *void);
+    false
+}
+pub fn workspace_command(argc:i32,argv:**u8)->i32 {
+    if argc<4 {config_error("jxz workspace <member-path|--all> <command> [arguments]");return 2;}
+    let filter:*u8=argv[2];let all:bool=strcmp(filter,"--all")==0;let cmd:*u8=argv[3];
+    if !(strcmp(cmd,"check")==0 || strcmp(cmd,"test")==0 || strcmp(cmd,"fetch")==0 ||
+        strcmp(cmd,"build")==0 || strcmp(cmd,"update")==0 ||
+        (!all && (strcmp(cmd,"verify")==0 || strcmp(cmd,"proof-ir")==0 || strcmp(cmd,"lsp")==0 ||
+                   strcmp(cmd,"symbols")==0 || strcmp(cmd,"clean")==0 || strcmp(cmd,"run")==0))) {
+        config_error("jxz: select a single workspace member or a supported workspace command");return 2;
+    }
+    let mut cfg:Config=workspace_load();
+    let mut dirs:Vec<*u8>=vec_new();let root:*u8=realpath(".",0 as *u8);
+    let image:*u8=host_image(argv[0]);
+    let mut ok:bool=cfg.valid && root!=0 as *u8 && image!=0 as *u8;
+    let mut found:bool=all;let mut i:u64=0;
+    // Validate all boundaries before starting any child or changing directory.
+    while ok && i<cfg.member_count {
+        if strcmp(cfg.members[i],filter)==0 {found=true;}
+        ok=member(root,&mut dirs as *Vec<*u8>,cfg.members[i]);i+=1;
+    }
+    let mut status:i32=1;
+    if !ok || !found {config_error("jxz: missing, duplicate, unknown or escaping workspace member");}
+    else {
+        status=0;i=0;argv[2]=image;
+        while status==0 && i<dirs.len {
+            if all || strcmp(cfg.members[i],filter)==0 {
+                if !host_chdir(dirs.data[i]) {status=1;break;}
+                status=process_run(argv+2,0 as *u8);
+                if !host_chdir(root) {status=1;break;}
+                if status!=0 {config_error("jxz: workspace member failed");config_error(cfg.members[i]);}
+            }
+            i+=1;
+        }
+        argv[2]=filter;
+    }
+    i=0;while i<dirs.len {free(dirs.data[i] as *void);i+=1;}
+    vec_free(&mut dirs as *Vec<*u8>);free(image as *void);free(root as *void);
+    config_free(&mut cfg as *Config);
+    status
+}

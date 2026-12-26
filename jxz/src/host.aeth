@@ -4,10 +4,15 @@ pub use path::{path_join,make_directories,make_directories_result,directory_exis
 pub use fs::dir_probe;pub use binary_io::read_path_bytes;
 pub use process::{process_run,environment_get,environment_tool};
 pub use tool_path::tool_sibling;
+use tool_path::tool_executable;
+pub fn host_image(image:*u8)->*u8 {
+    match tool_executable(image) {Result::Ok(path)=>path,Result::Err(_)=>0 as *u8,}
+}
 use fd::{Descriptor,Pipe,fd_pipe,fd_close};use binary_io::fd_read_bytes;
 use process::{Command,Child,command_new,process_spawn,child_wait,child_signal,process_status_code};
 use posix::{SIGKILL,F_SETFD,FD_CLOEXEC,LOCK_EX,LOCK_NB};
 extern "C" {
+ fn uname(buffer:*void)->i32;fn strcmp(a:*u8,b:*u8)->i32;fn chdir(path:*u8)->i32;
  fn fopen(path:*u8,mode:*u8)->*void;fn fseek(file:*void,offset:i64,origin:i32)->i32;fn ftell(file:*void)->i64;
  fn remove(path:*u8)->i32;fn unlink(path:*u8)->i32;fn rmdir(path:*u8)->i32;fn mkdir(path:*u8,mode:u32)->i32;fn access(path:*u8,mode:i32)->i32;
  fn rename(old:*u8,new:*u8)->i32;fn link(old:*u8,new:*u8)->i32;fn realpath(path:*u8,out:*u8)->*u8;
@@ -77,6 +82,15 @@ pub fn host_arguments(argc:i32,argv:**u8,count:*i32)->**u8{*count=argc;return ar
 pub fn host_finish(argc:i32,argv:**u8){}
 pub fn host_description()->*u8{return "Local commands use the native POSIX host.";}
 pub fn host_windows_target()->bool { return false; }
+pub fn host_chdir(path:*u8)->bool {return chdir(path)==0;}
+pub fn host_os_name()->*u8 {
+    let mut id:[u8;2048]=[0;2048];let name:*u8=&mut id[0] as *u8;
+    if uname(name as *void)==0 {
+        if strcmp(name,"Darwin")==0 {return "macos";}
+        if strcmp(name,"Linux")==0 {return "linux";}
+    }
+    ""
+}
 pub fn host_execute(args:**u8,failure:*u8)->i32{execvp(args[0],args);let error:i32=host_errno();perror(failure);return if error==2{127}else{126};}
 pub fn host_error(message:*u8){write(2,message as *void,strlen(message));write(2,"\n" as *void,1);}
 pub fn host_regular(path:*u8,lock:*void)->bool{

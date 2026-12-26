@@ -1,9 +1,10 @@
 use secure_io::stage_bytes;
 use host::*;
 use policy::ResolvePolicy;
+use versions::version_order;
 use publisher::{publisher_load,publisher_rule};
-// Exact-version HTTP(S) registry resolution. Normal builds keep existing pins;
-// jxz update explicitly reselects hashes for the manifest's exact versions.
+// Keep a single immutable index snapshot per solve. The solver resolves ranges
+// before cache access. Every download and publisher check still uses an exact pin.
 // Read-only editor resolution requires an existing lock and verified cache.
 use registry_format::{RegistryRow,RegistryTable,registry_table_empty,registry_table_read,registry_table_parse,registry_table_free,registry_version,registry_hash,registry_url,registry_copy,registry_index_valid,registry_append};
 use registry_io::{registry_capture,registry_download,registry_url_path,registry_symlink,registry_regular,registry_transport_ready};
@@ -22,18 +23,25 @@ extern "C" {
 }
 pub struct Registry {
     pub trusted:bool, pub publishers:RegistryTable,
+    pub index:RegistryTable, pub index_origin:*u8, pub unavailable:bool,
     pub pins:RegistryTable, pub lock_snapshot:Vec<u8>, pub lock_existed:bool, pub selected:Vec<RegistryRow>, pub origin:*u8, pub cache:*u8,
     pub project_lock:*void, pub cache_lock:*void, pub initialized:bool, pub valid:bool,
     pub readonly:bool, pub offline:bool, pub update:bool, pub locked:bool,
 }
 pub fn registry_new(readonly:bool,update:bool,policy:ResolvePolicy)->Registry {
-    Registry{trusted:policy.trusted || environment_get("JXZ_TRUST")!=0 as *u8,publishers:registry_table_empty(),
+    Registry{unavailable:false,index:registry_table_empty(),index_origin:0 as *u8,trusted:policy.trusted || environment_get("JXZ_TRUST")!=0 as *u8,publishers:registry_table_empty(),
         pins:registry_table_empty(),lock_snapshot:vec_new(),lock_existed:false,selected:vec_new(),origin:0 as *u8,cache:0 as *u8,project_lock:0 as *void,cache_lock:0 as *void,initialized:false,valid:false,readonly:readonly,offline:readonly||policy.offline,update:update,locked:policy.locked}
 }
-pub fn registry_free(registry:*Registry) {
+pub fn registry_retry(registry:*Registry) {
     let mut i:u64=0; while i<registry.selected.len {
         let row:RegistryRow=registry.selected.data[i]; free(row.a as *void); free(row.b as *void); free(row.c as *void); free(row.d as *void); i+=1;
     }
+    registry.selected.len=0;registry.unavailable=false;
+}
+pub fn registry_free(registry:*Registry) {
+    registry_retry(registry);
+    registry_table_free(&mut registry.index as *RegistryTable);
+    free(registry.index_origin as *void);
     registry_table_free(&mut registry.publishers as *RegistryTable);
     vec_free(&mut registry.selected as *Vec<RegistryRow>); registry_table_free(&mut registry.pins as *RegistryTable); vec_free(&mut registry.lock_snapshot as *Vec<u8>);
     free(registry.origin as *void); free(registry.cache as *void);
@@ -45,7 +53,12 @@ fn lock_valid(table:*RegistryTable)->bool {
     while i<table.rows.len {
         let row:RegistryRow=table.rows.data[i];
         if !module_name_valid(row.a) || !registry_version(row.b) || !registry_hash(row.c) || !registry_url(row.d) { return false; }
-        let mut j:u64=0; while j<i { if strcmp(table.rows.data[j].a,row.a)==0 { return false; } j+=1; }
+        let mut j:u64=0;
+        while j<i {
+            let other:RegistryRow=table.rows.data[j];
+            if strcmp(other.a,row.a)==0 && (strcmp(other.b,row.b)==0 || strcmp(other.d,row.d)!=0) {return false;}
+            j+=1;
+        }
         i+=1;
     }
     true
@@ -122,36 +135,69 @@ fn initialize_cache(registry:*Registry)->bool {
     if !registry.offline && !registry_transport_ready(registry.cache_lock) { config_error("jxz: online registry requires curl 8.4 or newer for bounded downloads"); return false; }
     registry.valid=true; true
 }
-fn index_hash(registry:*Registry,name:*u8,version:*u8,origin:*u8)->*u8 {
-    if registry.offline { config_error("jxz: offline resolution needs a matching Jxz.lock entry"); return 0 as *u8; }
-    let temporary:*u8=path_join(registry.cache,".jxz-index-XXXXXX"); let url:*u8=registry_url_path(origin,"index.jxz");
-    if temporary==(0 as *u8) || url==(0 as *u8) { free(temporary as *void); free(url as *void); return 0 as *u8; }
-    let fd:i32=mkstemp(temporary); let created:bool=fd>=0; let mut ok:bool=created;
-    if ok { ok=close(fd)==0 && registry_download(url,temporary,"1048576",registry.cache_lock); }
-    free(url as *void); let mut hash:*u8=0 as *u8;
+fn read_index(registry:*Registry,origin:*u8)->bool {
+    if registry.index_origin!=0 as *u8 {
+        if strcmp(registry.index_origin,origin)!=0 {config_error("jxz: mixed registry indices in one solve");return false;}
+        return true;
+    }
+    if registry.offline {config_error("jxz: offline resolution needs a matching Jxz.lock entry");return false;}
+    let temporary:*u8=path_join(registry.cache,".jxz-index-XXXXXX");
+    let url:*u8=registry_url_path(origin,"index.jxz");
+    if temporary==0 as *u8 || url==0 as *u8 {free(temporary as *void);free(url as *void);return false;}
+    let fd:i32=mkstemp(temporary);let created:bool=fd>=0;
+    let mut ok:bool=created && close(fd)==0 && registry_download(url,temporary,"1048576",registry.cache_lock);
+    free(url as *void);
     if ok {
         match registry_table_read(temporary,"JXZ-REGISTRY-1",3) {
-            Result::Err(_)=>{ config_error("jxz: invalid registry index"); },
+            Result::Err(_)=>{ok=false;},
             Result::Ok(value)=>{
-                let mut table:RegistryTable=value;
-                if registry_index_valid(&mut table as *RegistryTable) {
-                    let mut i:u64=0;
-                    while i<table.rows.len { let row:RegistryRow=table.rows.data[i]; if strcmp(row.a,name)==0 && strcmp(row.b,version)==0 { hash=registry_copy(row.c); break; } i+=1; }
-                }
-                registry_table_free(&mut table as *RegistryTable);
+                registry.index=value;
+                ok=registry_index_valid(&mut registry.index as *RegistryTable);
             },
         }
     }
-    if created { remove(temporary); } free(temporary as *void);
-    if hash==(0 as *u8) { config_error("jxz: exact registry version unavailable or index invalid"); config_error(name); config_error(version); }
-    hash
+    if created {remove(temporary);}free(temporary as *void);
+    if !ok {config_error("jxz: invalid registry index or download failed");return false;}
+    registry.index_origin=registry_copy(origin);
+    registry.index_origin!=0 as *u8
 }
-pub fn registry_native_allowed(registry:*Registry,name:*u8)->bool {
+pub fn registry_candidates(registry:*Registry,name:*u8)->*RegistryTable {
+    if !initialize(registry) {return 0 as *RegistryTable;}
+    let mut source:*u8=registry.origin;let mut i:u64=0;
+    while i<registry.pins.rows.len {
+        let pin:RegistryRow=registry.pins.rows.data[i];
+        if strcmp(pin.a,name)==0 {
+            if !registry.update {return &mut registry.pins as *RegistryTable;}
+            if source==0 as *u8 {source=pin.d;}
+            break;
+        }
+        i+=1;
+    }
+    if registry.locked || registry.offline {return &mut registry.pins as *RegistryTable;}
+    if source==0 as *u8 {config_error("jxz: set JXZ_REGISTRY for a new resolution");return 0 as *RegistryTable;}
+    if registry.trusted && publisher_rule(&mut registry.publishers as *RegistryTable,name,source)==0 as *RegistryRow {
+        config_error("jxz: package and origin have no matching JXZ_TRUST rule");return 0 as *RegistryTable;
+    }
+    if !read_index(registry,source) {return 0 as *RegistryTable;}
+    &mut registry.index as *RegistryTable
+}
+fn index_hash(registry:*Registry,name:*u8,version:*u8,origin:*u8)->*u8 {
+    if !read_index(registry,origin) {return 0 as *u8;}
+    let mut i:u64=0;
+    while i<registry.index.rows.len {
+        let row:RegistryRow=registry.index.rows.data[i];
+        if strcmp(row.a,name)==0 && strcmp(row.b,version)==0 {return registry_copy(row.c);}
+        i+=1;
+    }
+    registry.unavailable=true;config_error("jxz: exact registry version unavailable or index invalid");config_error(name);config_error(version);
+    0 as *u8
+}
+pub fn registry_native_allowed(registry:*Registry,name:*u8,version:*u8)->bool {
     if !registry.trusted {return false;}
     let mut i:u64=0;
     while i<registry.selected.len {
         let pin:RegistryRow=registry.selected.data[i];
-        if strcmp(pin.a,name)==0 {
+        if strcmp(pin.a,name)==0 && strcmp(pin.b,version)==0 {
             let rule:*RegistryRow=publisher_rule(&mut registry.publishers as *RegistryTable,name,pin.d);
             return rule!=0 as *RegistryRow && strncmp(rule.d,"native:",7)==0 && strcmp(pin.c,rule.d+7)==0;
         }
@@ -165,8 +211,7 @@ pub fn registry_directory(registry:*Registry,name:*u8,version:*u8)->*u8 {
     let mut i:u64=0;
     while i<registry.selected.len {
         let row:RegistryRow=registry.selected.data[i];
-        if strcmp(row.a,name)==0 {
-            if strcmp(row.b,version)!=0 { config_error("jxz: conflicting exact versions for registry package"); config_error(name); return 0 as *u8; }
+        if strcmp(row.a,name)==0 && strcmp(row.b,version)==0 {
             let rule:*RegistryRow=publisher_rule(&mut registry.publishers as *RegistryTable,name,row.d);
             if registry.trusted && rule==0 as *RegistryRow {return 0 as *u8;}
             let key:*u8=if rule==0 as *RegistryRow {0 as *u8} else {rule.c};
@@ -175,13 +220,15 @@ pub fn registry_directory(registry:*Registry,name:*u8,version:*u8)->*u8 {
         i+=1;
     }
     let mut hash:*u8=0 as *u8; let mut source:*u8=registry.origin;
-    let mut previous:*u8=0 as *u8;
+    let mut previous:*u8=0 as *u8;let mut pinned:bool=false;
     i=0;
     while i<registry.pins.rows.len {
         let row:RegistryRow=registry.pins.rows.data[i];
         if strcmp(row.a,name)==0 {
+            pinned=true;
+            if registry.update && source==0 as *u8 {source=row.d;}
+            if strcmp(row.b,version)!=0 {i+=1;continue;}
             if !registry.update {
-                if strcmp(row.b,version)!=0 { config_error("jxz: manifest version differs from Jxz.lock; run jxz update explicitly"); return 0 as *u8; }
                 if source!=(0 as *u8) && strcmp(source,row.d)!=0 { config_error("jxz: registry origin differs from Jxz.lock; run jxz update explicitly"); return 0 as *u8; }
                 hash=registry_copy(row.c); source=row.d;
             } else {
@@ -191,6 +238,9 @@ pub fn registry_directory(registry:*Registry,name:*u8,version:*u8)->*u8 {
             break;
         }
         i+=1;
+    }
+    if pinned && !registry.update && hash==0 as *u8 {
+        config_error("jxz: manifest version differs from Jxz.lock; run jxz update explicitly");return 0 as *u8;
     }
     let mut key:*u8=0 as *u8;
     if registry.trusted {
@@ -246,7 +296,11 @@ pub fn registry_finish(registry:*Registry,success:bool)->bool {
     let mut i:u64=1;
     while i<registry.selected.len {
         let row:RegistryRow=registry.selected.data[i]; let mut j:u64=i;
-        while j>0 && strcmp(registry.selected.data[j-1].a,row.a)>0 { registry.selected.data[j]=registry.selected.data[j-1]; j-=1; }
+        while j>0 {
+            let prior:RegistryRow=registry.selected.data[j-1];let c:i32=strcmp(prior.a,row.a);
+            if c<0 || (c==0 && version_order(prior.b,row.b)<0) {break;}
+            registry.selected.data[j]=prior;j-=1;
+        }
         registry.selected.data[j]=row; i+=1;
     }
     let header:*u8=if registry.trusted {"JXZ-REGISTRY-LOCK-2"} else {"JXZ-REGISTRY-LOCK-1"};

@@ -188,3 +188,13 @@ pub fn host_read_chunk(file:*void,data:*u8,size:u64)->Result<u64,i32>{
  loop{let n:u64=fread(data as *void,1,size,file);if ferror(file)==0{return Result::Ok(n);}let e:i32=host_errno();
  if e==4{clearerr(file);if n>0{return Result::Ok(n);}}else{return Result::Err(if e==0{5}else{e});}}
 }
+
+extern "C"{fn SetCurrentDirectoryW(path:*u16)->i32;}
+pub fn host_os_name()->*u8 {return "windows";}
+pub fn host_chdir(path:*u8)->bool {
+    let wide:*u16=win_wide(path);if wide==0 as *u16{return false;}
+    let ok:i32=SetCurrentDirectoryW(wide);let error:u32=GetLastError();free(wide as *void);
+    if ok==0 {win_error_code(error);return false;}
+    true
+}
+pub fn host_image(image:*u8)->*u8 {return realpath(image,0 as *u8);}
