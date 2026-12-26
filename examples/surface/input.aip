@@ -1,0 +1,16 @@
+AIN1 1500000
+# kind    sink       reduction
+motion    pointer    latest
+relative  pointer    sum
+button    pointer    keep
+key       keyboard   keep
+touch     touch      keep
+tablet    tablet     keep
+gamepad   gamepad    keep
+scroll    pointer    sum
+gesture   gesture    keep
+text      keyboard   keep
+ime       keyboard   keep
+focus     lifecycle  keep
+cursor    pointer    keep
+frame     lifecycle  keep

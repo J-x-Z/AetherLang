@@ -1,0 +1,300 @@
+// AIN1. Ring slots contain complete events, never borrowed text or platform handles.
+use alloc::{alloc_allocate,alloc_deallocate,alloc_zeroed};
+use result::Result;
+use text::utf8_valid;
+use atomic::{atomic_load_u64_acquire,atomic_load_u64_relaxed,atomic_store_u64_release,atomic_cas_u64_relaxed,atomic_add_u64_relaxed};
+extern "C" {
+    fn free(p:*void);
+    fn memset(p:*void,c:i32,n:usize)->*void;
+}
+
+pub const AIN_ABI:u32=1;
+pub const AIN_TEXT_BYTES:u32=128;
+pub const AIN_KINDS:u32=14;
+pub const AIN_OK:i32=0;
+pub const AIN_EMPTY:i32=1;
+pub const AIN_FULL:i32=2;
+pub const AIN_BUSY:i32=3;
+pub const AIN_INVALID:i32=-1;
+pub const AIN_RANGE:i32=-2;
+pub const AIN_LIMIT:i32=-8;
+pub const AIN_FORMAT:i32=-14;
+
+pub const AIN_SERIAL:u32=1;
+pub const AIN_SPSC:u32=2;
+pub const AIN_MPSC:u32=3;
+pub const AIN_MOTION:u32=1;
+pub const AIN_RELATIVE:u32=2;
+pub const AIN_BUTTON:u32=3;
+pub const AIN_KEY:u32=4;
+pub const AIN_TOUCH:u32=5;
+pub const AIN_TABLET:u32=6;
+pub const AIN_GAMEPAD:u32=7;
+pub const AIN_SCROLL:u32=8;
+pub const AIN_GESTURE:u32=9;
+pub const AIN_TEXT:u32=10;
+pub const AIN_IME:u32=11;
+pub const AIN_FOCUS:u32=12;
+pub const AIN_CURSOR:u32=13;
+pub const AIN_FRAME:u32=14;
+
+pub const AIN_UPDATE:u32=0;
+pub const AIN_DOWN:u32=1;
+pub const AIN_UP:u32=2;
+pub const AIN_REPEAT:u32=3;
+pub const AIN_BEGIN:u32=4;
+pub const AIN_END:u32=5;
+pub const AIN_CANCEL:u32=6;
+pub const AIN_ENTER:u32=7;
+pub const AIN_LEAVE:u32=8;
+pub const AIN_PREEDIT:u32=9;
+pub const AIN_COMMIT:u32=10;
+pub const AIN_DELETE:u32=11;
+pub const AIN_DONE:u32=12;
+
+pub const AIN_MERGEABLE:u32=1;
+pub const AIN_BARRIER:u32=2;
+pub const AIN_MORE:u32=4;
+pub const AIN_KEEP:u32=0;
+pub const AIN_LATEST:u32=1;
+pub const AIN_SUM:u32=2;
+
+pub struct AINEvent {
+    pub time_ns:u64,pub surface:u64,pub generation:u64,pub device:u64,pub stream:u64,
+    pub x:i64,pub y:i64,pub z:i64,pub w:i64,
+    pub kind:u32,pub phase:u32,pub code:u32,pub modifiers:u32,pub flags:u32,pub length:u32,
+    pub text:[u8;128]
+}
+pub struct AINPacket {
+    pub event:AINEvent,pub first_ns:u64,pub sources:u32,pub route:u32
+}
+pub struct AINPlan {
+    pub window_ns:u64,pub route:[u32;15],pub mode:[u32;15]
+}
+pub struct AINBatch {pub consumed:u32,pub packets:u32,pub groups:u32,pub merged:u32}
+pub struct AINStats {
+    pub reserved_bytes:u64,pub submitted:u64,pub consumed:u64,pub packets:u64,pub merged:u64,
+    pub pressure:u64,pub contention:u64,pub capacity:u32,pub mode:u32
+}
+pub struct AINQueue {
+    write_at:u64,pressure:u64,contention:u64,pad:[u64;13],
+    read_at:u64,packets:u64,pad2:[u64;14],
+    values:*AINEvent,sequence:*u64,cap:u64,mode:u32
+}
+
+#[no_mangle]
+pub fn ain_abi()->u32 {AIN_ABI}
+#[no_mangle]
+pub fn ain_plan(plan:*AINPlan,window_ns:u64)->i32 {
+    if plan==0 as *AINPlan {return AIN_INVALID;}
+    if window_ns>1000000000 {return AIN_RANGE;}
+    memset(plan as *void,0,size_of(AINPlan));
+    plan.window_ns=window_ns;
+    let mut i:u32=1;
+    while i<=AIN_KINDS {plan.route[i]=i;i+=1;}
+    plan.mode[AIN_MOTION]=AIN_LATEST;
+    plan.mode[AIN_RELATIVE]=AIN_SUM;
+    plan.mode[AIN_SCROLL]=AIN_SUM;
+    AIN_OK
+}
+fn ain_plan_ok(plan:*AINPlan)->bool {
+    if plan==0 as *AINPlan || plan.window_ns>1000000000 || plan.route[0]!=0 || plan.mode[0]!=0 {return false;}
+    let mut i:u32=1;
+    while i<=AIN_KINDS {
+        if plan.route[i]==0 || plan.route[i]>AIN_KINDS {return false;}
+        let m:u32=plan.mode[i];
+        if m!=AIN_KEEP && !(m==AIN_LATEST && i==AIN_MOTION) &&
+           !(m==AIN_SUM && (i==AIN_RELATIVE || i==AIN_SCROLL)) {return false;}
+        i+=1;
+    }
+    true
+}
+fn ain_phase_ok(k:u32,p:u32)->bool {
+    if k==AIN_MOTION || k==AIN_RELATIVE {return p==AIN_UPDATE;}
+    if k==AIN_BUTTON || k==AIN_KEY {return p==AIN_DOWN || p==AIN_UP || (k==AIN_KEY && p==AIN_REPEAT);}
+    if k==AIN_TOUCH || k==AIN_SCROLL || k==AIN_GESTURE {
+        return p==AIN_BEGIN || p==AIN_UPDATE || p==AIN_END || p==AIN_CANCEL;
+    }
+    if k==AIN_TABLET {return p==AIN_ENTER || p==AIN_LEAVE || p==AIN_DOWN || p==AIN_UP || p==AIN_UPDATE || p==AIN_CANCEL;}
+    if k==AIN_GAMEPAD {return p==AIN_DOWN || p==AIN_UP || p==AIN_UPDATE;}
+    if k==AIN_TEXT {return p==AIN_COMMIT;}
+    if k==AIN_IME {return p==AIN_BEGIN || p==AIN_END || p==AIN_CANCEL || (p>=AIN_PREEDIT && p<=AIN_DONE);}
+    if k==AIN_FOCUS || k==AIN_CURSOR {return p==AIN_ENTER || p==AIN_LEAVE || (k==AIN_CURSOR && p==AIN_UPDATE);}
+    k==AIN_FRAME && p==AIN_DONE
+}
+#[no_mangle]
+pub fn ain_validate(e:*AINEvent)->i32 {
+    if e==0 as *AINEvent || (e.surface==0)!=(e.generation==0) || e.flags>7 ||
+       !ain_phase_ok(e.kind,e.phase) {return AIN_INVALID;}
+    if e.length>AIN_TEXT_BYTES {return AIN_RANGE;}
+    if e.length!=0 || (e.flags&AIN_MORE)!=0 {
+        if (e.phase!=AIN_COMMIT && e.phase!=AIN_PREEDIT) || e.length==0 {return AIN_INVALID;}
+        if !utf8_valid(&e.text[0] as *u8,e.length as u64) {return AIN_FORMAT;}
+    }
+    AIN_OK
+}
+fn ain_checked(events:*AINEvent,n:u32)->i32 {
+    let mut i:u32=0;
+    while i<n {
+        let status:i32=ain_validate(events+i);
+        if status!=0 {return status;}
+        i+=1;
+    }
+    AIN_OK
+}
+
+// Test representability in unsigned arithmetic before updating any component.
+fn ain_fits(a:i64,b:i64)->bool {
+    let x:u64=a as u64;
+    let y:u64=b as u64;
+    let s:u64=x+y;
+    (((x^s)&(y^s))>>63)==0
+}
+fn ain_merge(p:*AINPacket,e:*AINEvent,mode:u32,window:u64)->bool {
+    let prev:*AINEvent=&mut p.event as *AINEvent;
+    if prev.kind!=e.kind || prev.phase!=AIN_UPDATE || prev.flags!=AIN_MERGEABLE ||
+       prev.surface!=e.surface || prev.generation!=e.generation || prev.device!=e.device ||
+       prev.stream!=e.stream || prev.code!=e.code || prev.modifiers!=e.modifiers ||
+       prev.time_ns>e.time_ns || e.time_ns-p.first_ns>window {return false;}
+    if mode==AIN_SUM {
+        if !ain_fits(prev.x,e.x) || !ain_fits(prev.y,e.y) || !ain_fits(prev.z,e.z) ||
+           !ain_fits(prev.w,e.w) {return false;}
+        prev.x+=e.x;prev.y+=e.y;prev.z+=e.z;prev.w+=e.w;
+        prev.time_ns=e.time_ns;
+    } else {*prev=*e;}
+    p.sources+=1;
+    true
+}
+fn ain_emit(plan:*AINPlan,e:*AINEvent,out:*AINPacket,capacity:u32,b:*AINBatch)->bool {
+    let n:u32=b.packets;
+    let mode:u32=plan.mode[e.kind];
+    if n!=0 && mode!=AIN_KEEP && plan.window_ns!=0 && e.flags==AIN_MERGEABLE && e.phase==AIN_UPDATE &&
+       ain_merge(out+(n-1),e,mode,plan.window_ns) {
+        b.merged+=1;b.consumed+=1;return true;
+    }
+    if n==capacity {return false;}
+    let route:u32=plan.route[e.kind];
+    if n==0 || out[n-1].route!=route {b.groups+=1;}
+    let p:*AINPacket=out+n;
+    p.event=*e;p.first_ns=e.time_ns;p.sources=1;p.route=route;
+    b.packets+=1;b.consumed+=1;
+    true
+}
+fn ain_output(plan:*AINPlan,out:*AINPacket,cap:u32,b:*AINBatch)->bool {
+    if b==0 as *AINBatch {return false;}
+    memset(b as *void,0,size_of(AINBatch));
+    out!=0 as *AINPacket && cap!=0 && ain_plan_ok(plan)
+}
+#[no_mangle]
+pub fn ain_batch(plan:*AINPlan,events:*AINEvent,n:u32,out:*AINPacket,cap:u32,b:*AINBatch)->i32 {
+    if !ain_output(plan,out,cap,b) || events==0 as *AINEvent || n==0 {return AIN_INVALID;}
+    let status:i32=ain_checked(events,n);
+    if status!=0 {return status;}
+    while b.consumed<n {
+        if !ain_emit(plan,events+b.consumed,out,cap,b) {return AIN_FULL;}
+    }
+    AIN_OK
+}
+
+fn ain_free(q:*AINQueue) {
+    free(q.values as *void);free(q.sequence as *void);
+    alloc_deallocate(q as *u8);
+}
+#[no_mangle]
+pub fn ain_new(capacity:u32,mode:u32)->*AINQueue {
+    if capacity==0 || capacity>65536 || (capacity&(capacity-1))!=0 ||
+       mode<AIN_SERIAL || mode>AIN_MPSC {return 0 as *AINQueue;}
+    let q:*AINQueue=match alloc_allocate(size_of(AINQueue) as u64,128) {
+        Result::Ok(p)=>p as *AINQueue,Result::Err(_)=>{return 0 as *AINQueue;},
+    };
+    memset(q as *void,0,size_of(AINQueue));
+    q.cap=capacity as u64;q.mode=mode;
+    q.values=alloc_zeroed(q.cap,size_of(AINEvent) as u64) as *AINEvent;
+    if mode==AIN_MPSC {q.sequence=alloc_zeroed(q.cap,8) as *u64;}
+    if q.values==0 as *AINEvent || (mode==AIN_MPSC && q.sequence==0 as *u64) {
+        ain_free(q);return 0 as *AINQueue;
+    }
+    q
+}
+#[no_mangle]
+pub fn ain_drop(q:*AINQueue)->i32 {
+    if q==0 as *AINQueue {return AIN_INVALID;}
+    if q.read_at!=q.write_at {return AIN_BUSY;}
+    ain_free(q);
+    AIN_OK
+}
+#[no_mangle]
+pub fn ain_stats(q:*AINQueue,s:*AINStats)->i32 {
+    if q==0 as *AINQueue || s==0 as *AINStats {return AIN_INVALID;}
+    s.reserved_bytes=(size_of(AINQueue) as u64)+q.cap*(size_of(AINEvent) as u64);
+    if q.mode==AIN_MPSC {s.reserved_bytes+=q.cap*8;}
+    s.submitted=q.write_at;s.consumed=q.read_at;s.packets=q.packets;
+    s.merged=q.read_at-q.packets;s.pressure=q.pressure;s.contention=q.contention;
+    s.capacity=q.cap as u32;s.mode=q.mode;
+    AIN_OK
+}
+fn ain_pressure(q:*AINQueue) {
+    if q.mode==AIN_MPSC {atomic_add_u64_relaxed(&mut q.pressure as *u64,1);}
+    else {q.pressure+=1;}
+}
+#[no_mangle]
+pub fn ain_push(q:*AINQueue,events:*AINEvent,n:u32,accepted:*u32)->i32 {
+    if accepted==0 as *u32 {return AIN_INVALID;}
+    *accepted=0;
+    if q==0 as *AINQueue || events==0 as *AINEvent || n==0 {return AIN_INVALID;}
+    let serial:bool=q.mode==AIN_SERIAL;
+    let writer:*u64=&mut q.write_at as *u64;
+    let at:u64=if serial {q.write_at} else {atomic_load_u64_relaxed(writer)};
+    let tail:u64=if serial {q.read_at} else {atomic_load_u64_acquire(&q.read_at as *u64)};
+    // A competing producer can have published and drained past this stale snapshot.
+    if at<tail {atomic_add_u64_relaxed(&mut q.contention as *u64,1);return AIN_BUSY;}
+    let used:u64=at-tail;
+    if used>=q.cap {ain_pressure(q);return AIN_FULL;}
+    let count:u64=if (n as u64)<q.cap-used {n as u64} else {q.cap-used};
+    if at>18446744073709551615-count {return AIN_LIMIT;}
+    let status:i32=ain_checked(events,count as u32);
+    if status!=0 {return status;}
+    let multi:bool=q.mode==AIN_MPSC;
+    if multi && !atomic_cas_u64_relaxed(writer,at,at+count) {
+        atomic_add_u64_relaxed(&mut q.contention as *u64,1);return AIN_BUSY;
+    }
+    let mut i:u64=0;
+    while i<count {
+        q.values[(at+i)&(q.cap-1)]=events[i];
+        i+=1;
+    }
+    if multi {
+        // The first slot gates visibility of this reservation. Never skip a hole.
+        while i>0 {
+            i-=1;
+            atomic_store_u64_release(q.sequence+((at+i)&(q.cap-1)),at+i+1);
+        }
+    } else if serial {q.write_at=at+count;}
+    else {atomic_store_u64_release(writer,at+count);}
+    *accepted=count as u32;
+    if *accepted<n {ain_pressure(q);return AIN_FULL;}
+    AIN_OK
+}
+#[no_mangle]
+pub fn ain_take(q:*AINQueue,plan:*AINPlan,max_input:u32,out:*AINPacket,cap:u32,b:*AINBatch)->i32 {
+    if !ain_output(plan,out,cap,b) || q==0 as *AINQueue || max_input==0 {return AIN_INVALID;}
+    let serial:bool=q.mode==AIN_SERIAL;
+    let reader:*u64=&mut q.read_at as *u64;
+    let at:u64=if serial {q.read_at} else {atomic_load_u64_relaxed(reader)};
+    let head:u64=if serial {q.write_at} else {atomic_load_u64_acquire(&q.write_at as *u64)};
+    if at==head {return AIN_EMPTY;}
+    let mut status:i32=AIN_OK;
+    while b.consumed<max_input && (b.consumed as u64)<head-at {
+        let pos:u64=at+(b.consumed as u64);
+        let slot:u64=pos&(q.cap-1);
+        if q.mode==AIN_MPSC && atomic_load_u64_acquire(q.sequence+slot)!=pos+1 {
+            if b.consumed==0 {return AIN_BUSY;}
+            break;
+        }
+        if !ain_emit(plan,q.values+slot,out,cap,b) {status=AIN_FULL;break;}
+    }
+    q.packets+=b.packets as u64;
+    if serial {q.read_at=at+(b.consumed as u64);}
+    else {atomic_store_u64_release(reader,at+(b.consumed as u64));}
+    status
+}
