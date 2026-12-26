@@ -25,11 +25,13 @@ int main(int argc, char **argv) {
     CHECK(data && fread(data, 1, (size_t)bytes, file) == (size_t)bytes);
     fclose(file);
     ag_vk_context *c;
-    ag_vk_pipeline *k;
+    ag_vk_pipeline *k, *other;
     ag_vk_buffer *b;
-    CHECK(!ag_vk_open(NULL, 2, 2, &c));
+    CHECK(!ag_vk_open(NULL, 2, 1, &c));
     uint32_t constants[2] = {1,WORDS};
     CHECK(!ag_vk_specialize(c, data, (uint64_t)bytes, constants, 2, &k));
+    constants[0] = 0;
+    CHECK(!ag_vk_specialize(c, data, (uint64_t)bytes, constants, 2, &other));
     free(data);
     CHECK(!ag_vk_alloc(c, WORDS*3*4, &b));
     uint32_t *words = ag_vk_contents(b);
@@ -82,9 +84,26 @@ int main(int argc, char **argv) {
     CHECK(ag_vk_contents(b) == words);
     for (unsigned i = WORDS; i < WORDS*2; ++i) CHECK(words[i] == 0x12785634u);
     for (unsigned i = WORDS*2; i < WORDS*3; ++i) CHECK(words[i] == 0xabcdef00u);
+    // A tape may change pipelines without issuing a dispatch in between.
+    // Only the final binding matches block 0. Executing the first would fault.
+    ag_vk_pipeline *pipelines[] = {other, k};
+    table.pipelines = pipelines;
+    table.pipeline_count = 2;
+    AGCmd changes[] = {
+        {.op=AG_CMD_BIND}, {.op=AG_CMD_BIND, .a=1},
+        {.op=AG_CMD_DISPATCH, .d=2, .e=WORDS}, {.op=AG_CMD_SUBMIT}
+    };
+    ag_vk_replay_result changed;
+    CHECK(!replay(c, &table, changes, 4, &changed));
+    CHECK(changed.phase == AG_REPLAY_DONE && changed.dispatches == 1 && changed.pipeline_binds == 2);
+    CHECK(changed.attempts == 1 && changed.submissions == 1 && changed.completions == 1);
+    CHECK(!ag_vk_get_stats(c, &stats) && stats.submissions == 3 && !stats.in_flight);
+    CHECK(ag_vk_contents(b) == words);
+    for (unsigned i = WORDS*2; i < WORDS*3; ++i) CHECK(words[i] == 0x12785634u);
+    ag_vk_release(other);
     printf("rejected_before_submit=%zu submitted_on_rejection=0 fault_command=%u "
-           "fault_batch_dispatch=%u post_fault_submissions=%u\n",
-           count, r.command, r.fault_dispatch, r.submissions);
+           "fault_batch_dispatch=%u post_fault_submissions=%u rebinds=%u rebind_dispatches=%u\n",
+           count, r.command, r.fault_dispatch, r.submissions, changed.pipeline_binds, changed.dispatches);
     ag_vk_release(k);
     ag_vk_release(b);
     ag_vk_release(c);

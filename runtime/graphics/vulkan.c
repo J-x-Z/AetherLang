@@ -36,7 +36,7 @@ typedef struct {
     Use *uses;
     ag_vk_pipeline **pipelines;
     ag_vk_pipeline *bound;
-    uint32_t pipeline_count, barrier_start, busy;
+    uint32_t pipeline_count, pipeline_capacity, barrier_start, busy;
 } Slot;
 
 struct ag_vk_context {
@@ -67,6 +67,7 @@ struct ag_vk_pipeline {
     Object object;
     ag_vk_context *ctx;
     VkPipeline pipeline;
+    uint64_t recorded_in; /* one bit per context slot */
 };
 struct ag_vk_frame {
     Object object;
@@ -276,6 +277,7 @@ static VkResult create_slot(ag_vk_context *c, Slot *s) {
     uint32_t capacity = c->caps.max_dispatches;
     s->sets = calloc(capacity, sizeof *s->sets);
     s->uses = calloc(capacity, sizeof *s->uses);
+    s->pipeline_capacity = capacity;
     s->pipelines = calloc(capacity, sizeof *s->pipelines);
     if (!s->sets || !s->uses || !s->pipelines) return VK_ERROR_OUT_OF_HOST_MEMORY;
     VkCommandBufferAllocateInfo cmd = {.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
@@ -592,6 +594,12 @@ int32_t ag_vk_begin(ag_vk_context *c, ag_vk_frame **out) {
     return AG_VK_OK;
 }
 
+// Context access is serialized and max_frames is limited to 64. A bitmap
+// avoids scanning a growing list for every bind in a long command stream.
+static uint64_t slot_bit(const ag_vk_frame *f) {
+    return UINT64_C(1) << (f->slot - f->ctx->slots);
+}
+
 static int32_t bind_pipeline(ag_vk_frame *f, ag_vk_pipeline *k, int force) {
     if (!f || !k || k->ctx != f->ctx) return AG_VK_ARGUMENT;
     if (f->state != RECORDING) return AG_VK_STATE;
@@ -602,11 +610,19 @@ static int32_t bind_pipeline(ag_vk_frame *f, ag_vk_pipeline *k, int force) {
     }
     // Keep every distinct recorded pipeline alive even if the host evicts
     // its own handle before vkQueueSubmit.
-    uint32_t i = 0;
-    while (i < slot->pipeline_count && slot->pipelines[i] != k) ++i;
-    if (i == slot->pipeline_count) {
-        if (i >= f->ctx->caps.max_dispatches) return AG_VK_BOUNDS;
+    uint64_t bit = slot_bit(f);
+    if (!(k->recorded_in & bit)) {
+        if (slot->pipeline_count == slot->pipeline_capacity) {
+            if (slot->pipeline_capacity >= AG_VK_MAX_BOUND_PIPELINES) return AG_VK_BOUNDS;
+            uint32_t next = slot->pipeline_capacity * 2;
+            if (next > AG_VK_MAX_BOUND_PIPELINES) next = AG_VK_MAX_BOUND_PIPELINES;
+            ag_vk_pipeline **grown = realloc(slot->pipelines, next * sizeof *grown);
+            if (!grown) return AG_VK_MEMORY;
+            slot->pipelines = grown;
+            slot->pipeline_capacity = next;
+        }
         slot->pipelines[slot->pipeline_count++] = k;
+        k->recorded_in |= bit;
         ++k->object.refs;
     }
     vkCmdBindPipeline(slot->command, VK_PIPELINE_BIND_POINT_COMPUTE, k->pipeline);
@@ -733,7 +749,12 @@ static void retire(ag_vk_frame *f) {
             ag_vk_release(b);
         }
     }
-    for (uint32_t i = 0; i < slot->pipeline_count; ++i) ag_vk_release(slot->pipelines[i]);
+    uint64_t bit = slot_bit(f);
+    for (uint32_t i = 0; i < slot->pipeline_count; ++i) {
+        ag_vk_pipeline *k = slot->pipelines[i];
+        k->recorded_in &= ~bit;
+        ag_vk_release(k);
+    }
     slot->pipeline_count = 0;
     slot->bound = NULL;
     slot->barrier_start = 0;

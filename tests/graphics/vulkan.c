@@ -25,10 +25,62 @@ static uint32_t bgra(uint32_t p) {
     return (p & 0xff00ff00u) | ((p & 255u) << 16) | ((p >> 16) & 255u);
 }
 
+// Optional allocation failure test. Compile vulkan.c alone with
+// -Drealloc=ag_test_grow, then compile this file with -DAG_TEST_GROW.
+#ifdef AG_TEST_GROW
+static int reject_growth;
+void *ag_test_grow(void *pointer, size_t bytes) {
+    if (reject_growth) { reject_growth = 0; return NULL; }
+    return realloc(pointer, bytes);
+}
+#endif
+
+static void test_many_binds(ag_vk_context *c, const void *code, uint64_t size,
+                            ag_vk_buffer *buffer, uint32_t stride) {
+    // One dispatch per frame, two distinct pipelines. Share both pipelines
+    // with another recording, cancel it and drop all external handles early.
+    ag_vk_pipeline *a, *b;
+    const uint32_t constants[2] = {1, W};
+    OK(ag_vk_prepare(c, code, size, &a));
+    OK(ag_vk_specialize(c, code, size, constants, 2, &b));
+    ag_vk_view src={buffer,0,N}, dst={buffer,stride,N};
+    uint32_t params[AG_VK_PARAMS] = {1,W,H,W,W,H,W,W,0,0,W,H};
+    ag_vk_frame *f, *other;
+    OK(ag_vk_begin(c, &f));
+    OK(ag_vk_bind(f, a));
+#ifdef AG_TEST_GROW
+    reject_growth = 1;
+    CHECK(ag_vk_bind(f, b) == AG_VK_MEMORY && !reject_growth);
+    OK(ag_vk_bind(f, a)); // Dedup must still see the previous binding.
+#endif
+    OK(ag_vk_bind(f, b));
+    OK(ag_vk_bind_force(f, a));
+    OK(ag_vk_bind_force(f, b));
+    OK(ag_vk_begin(c, &other));
+    OK(ag_vk_bind(other, b));
+    OK(ag_vk_bind(other, a));
+    ag_vk_release(other);
+    OK(ag_vk_dispatch(f, NULL, params, src, src, dst, N));
+    CHECK(ag_vk_dispatch(f, NULL, params, src, src, dst, N) == AG_VK_BOUNDS);
+    ag_vk_release(a);
+    ag_vk_release(b);
+    OK(ag_vk_submit(f));
+    ag_vk_timing timing;
+    OK(ag_vk_wait(f, &timing));
+    CHECK(timing.dispatches == 1 && timing.pipeline_binds == 4);
+#ifdef AG_TEST_GROW
+    CHECK(timing.elided_pipeline_binds == 1);
+#endif
+    ag_vk_release(f);
+    const uint32_t *words = ag_vk_contents(buffer);
+    CHECK(words);
+    for (uint32_t i = 0; i < N; i++) CHECK(words[stride+i] == bgra(words[i]));
+}
+
 int main(int argc, char **argv) {
     CHECK(argc == 3 && ag_vk_abi() == AG_VK_ABI);
     ag_vk_context *host, *c;
-    OK(ag_vk_open(NULL, 2, 4, &host));
+    OK(ag_vk_open(NULL, 2, 1, &host));
     ag_vk_host native;
     OK(ag_vk_get_host(host, &native));
     OK(ag_vk_open(&native, 1, 4, &c));
@@ -133,6 +185,10 @@ int main(int argc, char **argv) {
     ag_vk_release(c);
 
     // The borrowed context must not have destroyed or unmapped the host device.
+    code = load(argv[1], &size);
+    memset(words+stride, 0, N*sizeof *words);
+    test_many_binds(host, code, size, owner, stride);
+    free(code);
     code = load(argv[2], &size);
     ag_vk_pipeline *probe;
     OK(ag_vk_prepare(host, code, size, &probe));
@@ -155,7 +211,7 @@ int main(int argc, char **argv) {
            "barriers=%u automatic_barriers=%u chain_gpu_ns=%" PRIu64 " chain_elapsed_ns=%" PRIu64 " "
            "words_per_view=%u expected_fault_dispatch=%u rows_x=%u rows_y=%u checked_id=%u "
            "partial_read_bytes=%" PRIu64 " live_bytes_after_release=%" PRIu64 " control_bytes=%" PRIu64 " "
-           "observed_pending=%u\n",
+           "observed_pending=%u distinct_binds_with_one_dispatch=2\n",
            caps.alignment_bytes, caps.timestamp_bits, caps.api, caps.driver, caps.vendor, caps.device,
            chain.dispatches, chain.pipeline_binds, chain.elided_pipeline_binds, chain.descriptor_binds,
            chain.barriers, chain.automatic_barriers, chain.gpu_ns, chain.elapsed_ns, N, fault.fault_dispatch,

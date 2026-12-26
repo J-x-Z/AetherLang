@@ -12,6 +12,7 @@ extern "C" {
 #define AG_VK_ABI 1u
 #define AG_VK_PARAMS 32u
 #define AG_VK_MAX_DISPATCHES 256u
+#define AG_VK_MAX_BOUND_PIPELINES 65536u /* distinct per recording, same ceiling as the command IR */
 #define AG_VK_MAX_CONSTANTS 32u
 
 typedef struct ag_vk_context ag_vk_context;
@@ -95,6 +96,8 @@ int32_t ag_vk_prepare(ag_vk_context *c, const void *spv, uint64_t bytes, ag_vk_p
 int32_t ag_vk_specialize(ag_vk_context *c, const void *spv, uint64_t bytes,
                          const uint32_t *values, uint32_t count, ag_vk_pipeline **out);
 int32_t ag_vk_begin(ag_vk_context *c, ag_vk_frame **out);
+/* Every distinct bound pipeline stays alive through completion or discard.
+   max_dispatches only limits dispatches. A failed bind preserves the previous binding. */
 int32_t ag_vk_bind(ag_vk_frame *f, ag_vk_pipeline *k);
 int32_t ag_vk_bind_force(ag_vk_frame *f, ag_vk_pipeline *k);
 int32_t ag_vk_barrier(ag_vk_frame *f);
