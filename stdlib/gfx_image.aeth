@@ -58,6 +58,8 @@ pub fn ag_graphics_error(status:i32)->*u8 {
     if status==AG_ALIAS {return "writable buffers overlap";}
     if status==AG_FAULT {return "device bounds fault";}
     if status==AG_FORMAT {return "incompatible pixel operations";}
+    if status==-14 {return "native graphics provider failure";}
+    if status==-15 {return "graphics provider or configuration unavailable";}
     "unknown graphics status"
 }
 fn dims(w:u32,h:u32)->bool {w!=0 && h!=0 && w<=16384 && h<=16384}

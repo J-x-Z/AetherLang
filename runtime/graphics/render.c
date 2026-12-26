@@ -167,6 +167,27 @@ static void *select_program(AGRenderer *r,const AGImageStep *s,int warm) {
         if ((!q->pipeline || q->ready) && (!victim || victim->touched>q->touched)) victim=q;
     }
     if (!v) {
+#ifdef AG_WITH_METAL
+        // A region can be hot and then disappear. Retire completed jobs on
+        // misses even when the old region will never be encoded again.
+        if (r->backend==AG_METAL && (!victim || victim->touched)) {
+            for (unsigned i=0;i<CACHE;i++) {
+                Variant *q=r->entries+i;
+                if (!q->pipeline || q->ready) continue;
+                int status=ag_metal_pipeline_poll(q->pipeline,NULL);
+                if (status==AG_METAL_PENDING) continue;
+                if (status) {
+                    r->stats.native_status=status;
+                    r->stats.compile_failures++;
+                    release(r,q->pipeline);
+                    q->pipeline=NULL;q->ready=-1;
+                } else {
+                    q->ready=1;r->stats.promoted++;
+                }
+                if (!victim || victim->touched>q->touched) victim=q;
+            }
+        }
+#endif
         if (!victim) return r->generic;
         if (victim->touched) r->stats.evicted++;
         release(r,victim->pipeline);
@@ -179,7 +200,15 @@ static void *select_program(AGRenderer *r,const AGImageStep *s,int warm) {
     if (!v->pipeline) {
         int async=!warm && r->mode==AG_ADAPTIVE;
         if (async && (r->backend!=AG_METAL || ++v->calls<r->hot)) return r->generic;
-        if (prepare(r,constants,async,&v->pipeline)) goto failed;
+        int status=prepare(r,constants,async,&v->pipeline);
+#ifdef AG_WITH_METAL
+        // A full compilation queue is transient, not a broken variant.
+        if (r->backend==AG_METAL && status==AG_METAL_BUSY) {
+            r->stats.pending++;
+            return r->generic;
+        }
+#endif
+        if (status) goto failed;
         if (!async) {
             v->ready=1;r->stats.promoted++;
             return v->pipeline;

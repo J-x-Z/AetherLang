@@ -50,6 +50,8 @@ class Device:
             assert rc==0,("shader",rc)
         self.mode=0
         self.test_guards=True
+        self.create=create
+        self.shader=shader
     def close(self):
         for renderer in self.renderers:
             self.destroy(renderer)
@@ -110,6 +112,40 @@ class Device:
             if frame: self.release(frame)
             for b in owned: self.release(b)
 
+def retire_regions(lib,gpu):
+    # Fill every renderer slot with a different one-shot asynchronous
+    # specialization. Drain the provider without looking up the old keys
+    # through the renderer. New shapes must still become eligible.
+    d,src,bg,dst=fixture(4217,12)
+    plan=P()
+    renderer=P()
+    saved=gpu.renderers[2]
+    assert not lib.ag_image_compile(c.byref(d),1,0,c.byref(plan))
+    gpu.mode=2
+    try:
+        assert not gpu.create(2,gpu.ctx,gpu.shader,len(gpu.shader),2,64,1,c.byref(renderer))
+        gpu.renderers[2]=renderer
+        for w in range(1,17):
+            d.width=w
+            assert gpu.execute(plan,d,src,bg,dst,0,1)==oracle(d,src,bg,dst)
+        sync=lib.ag_metal_specialize
+        sync.argtypes=[P,P,Q,U,P,U,c.POINTER(P)]
+        sync.restype=I
+        for w in range(1,17):
+            pipeline=P()
+            assert not sync(gpu.ctx,gpu.shader,len(gpu.shader),0,(U*2)(d.ops,w),2,c.byref(pipeline))
+            gpu.release(pipeline)
+        d.width=17
+        assert not gpu.warm(renderer,plan,c.byref(d))
+        assert gpu.execute(plan,d,src,bg,dst,0,1)==oracle(d,src,bg,dst)
+        stats=gpu.report()[2]
+        assert stats["evicted"]==1 and stats["background"]==16 and stats["specialized"]>=1,stats
+        return stats
+    finally:
+        gpu.renderers[2]=saved
+        gpu.destroy(renderer)
+        lib.ag_image_drop(plan)
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("lib",type=Path)
@@ -164,7 +200,8 @@ def main():
         assert rows[1]["specialized"]==13 and not rows[1]["generic"]
         assert rows[2]["specialized"]>=5 and rows[2]["generic"]>=4
         assert rows[2]["background"]==(2 if args.target=="metal" else 0)
-        print(json.dumps(dict(target=args.target,reference=result,variants=rows)))
+        churn=retire_regions(lib,gpu) if args.target=="metal" else None
+        print(json.dumps(dict(target=args.target,reference=result,variants=rows,churn=churn)))
     finally:
         gpu.close()
 
