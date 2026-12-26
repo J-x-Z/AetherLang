@@ -176,6 +176,7 @@ class Session:
             if self.args.max_slowdown is not None:
                 compare+=["--max-slowdown",self.args.max_slowdown]
         self.suite("quality","--seed-compiler",self.seed,*compare)
+        self.suite("bootstrap_memory","--sanitize")
         self.suite("profile04","--revision",self.report.get("head","archive"),alias="profile")
         for test in ("language_memory","async_combinations"):
             self.suite(test,"--seed",self.seed,"--sanitize",timeout=2400)

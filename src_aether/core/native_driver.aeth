@@ -114,34 +114,32 @@ pub fn boot_native_publish(ctx:*BootContext,options:*BootCommand,source:*u8,stag
  return ok;
 }
 
-// The optimizer may report success while overriding the requested target.
-// LLVM prints both target declarations before the first function definition.
-fn boot_ir_header(ctx:*BootContext,file:*void)->bool {
- let mut line:[u8;160]=[0;160];let mut n:u64=0;
- let mut triple:bool=false;let mut layout:bool=false;
- while true {
-  let ch:i32=fgetc(file);
-  if ch<0{return false;}
-  if ch==10 {
-   if n<160 {
-    if n>0 && line[n-1]==13{n-=1;}
-    line[n]=0;
-    let text:*u8=&mut line[0] as *u8;
-    if !triple && boot_matches_triple(ctx,text){triple=true;}
-    else if !layout && strcmp(text,ctx.target.layout_line)==0{layout=true;}
-    else if strncmp(text,"target ",7)==0||strncmp(text,"define ",7)==0||strncmp(text,"declare ",8)==0{return false;}
-    if triple && layout{return true;}
-   }
-   n=0;
-  }else if n<160{line[n]=ch as u8;n+=1;}
+// Validate the target declarations while copying. A later duplicate or a
+// NUL must fail the entire publication. LLVM function bodies can contain
+// long lines, so bound only our prefix and the target declarations.
+struct IrHeader {line:[u8;160],used:u64,triple:bool,layout:bool}
+fn boot_ir_line(ctx:*BootContext,h:*IrHeader)->bool {
+ let mut n:u64=h.used;h.used=0;
+ if n==0 || ctx.target.triple_line==0 as *u8{return true;}
+ if n<160{
+  if h.line[n-1]==13{n-=1;}
+  h.line[n]=0;
  }
- return false;
+ let text:*u8=&mut h.line[0] as *u8;
+ if strncmp(text,"target",6)==0 && (text[6]==32 || text[6]==9) {
+  if n>=160{return false;}
+  if !h.triple && boot_matches_triple(ctx,text){h.triple=true;return true;}
+  if !h.layout && strcmp(text,ctx.target.layout_line)==0{h.layout=true;return true;}
+  return false;
+ }
+ if (!h.triple || !h.layout) && (strncmp(text,"define ",7)==0 || strncmp(text,"declare ",8)==0){return false;}
+ return true;
 }
 
-// Clang's first comment contains the random input path. Copy the module
-// without that comment, keeping debug source records and all instructions.
-fn boot_ir_copy(input:*void,output:*void,buffer:*u8)->bool {
- if fseek(input,0,0)!=0{return false;}
+// Clang's first comment contains the random input path. Keep debug source
+// records and instructions intact. Do not publish a header-only prefix of
+// a failed read or write.
+fn boot_ir_copy(ctx:*BootContext,input:*void,output:*void,buffer:*u8)->bool {
  let prefix:*u8="; ModuleID = ";
  if fread(buffer as *void,1,13,input)!=13{return false;}
  if strncmp(buffer,prefix,13)==0 {
@@ -149,11 +147,23 @@ fn boot_ir_copy(input:*void,output:*void,buffer:*u8)->bool {
   while c>=0 && c!=10{c=fgetc(input);}
   if c<0{return false;}
  }else if fseek(input,0,0)!=0{return false;}
+ let h:*IrHeader=boot_alloc(ctx,size_of(IrHeader) as u64) as *IrHeader;
+ if h==0 as *IrHeader{return false;}
  let mut written:bool=false;
  while true {
   let n:u64=fread(buffer as *void,1,16384,input);
-  if n==0{return written && ferror(input)==0;}
-  if fwrite(buffer,1,n,output)!=n{return false;}
+  if n==0{
+   return written && ferror(input)==0 && boot_ir_line(ctx,h) &&
+          (ctx.target.triple_line==0 as *u8 || (h.triple && h.layout));
+  }
+  let mut i:u64=0;
+  while i<n {
+   let ch:u8=buffer[i];i+=1;
+   if ch==0{return false;}
+   if ch==10{if !boot_ir_line(ctx,h){return false;}}
+   else if h.used<160 && (h.used!=0 || (ch!=32 && ch!=9)){h.line[h.used]=ch;h.used+=1;}
+  }
+  if fwrite(buffer,1,n,output)!=n{boot_error(ctx,ctx.cursor,"cannot write optimized IR");return false;}
   written=true;
  }
  return false;
@@ -182,19 +192,13 @@ pub fn boot_optimize_publish(ctx:*BootContext,options:*BootCommand,source:*u8)->
  if ok{
   let output:*void=fopen(stage,"rb");
   if output==0 as *void{ok=false;}else{
-   if ctx.target.triple_line!=0 as *u8{ok=boot_ir_header(ctx,output);}else{
-    let mut byte:u8=0;let count:u64=fread(&mut byte as *u8 as *void,1,1,output);ok=count==1&&byte!=0;
-   }
-   if ok {
-    let fresh:i32=mkstemp(clean);
-    if fresh<0{ok=false;}else{
-     created=true;
-     let out:*void=fdopen(fresh,"wb");
-     if out==0 as *void{close(fresh);ok=false;}else{
-      ok=boot_ir_copy(output,out,buffer);
-      if fclose(out)!=0{ok=false;}
-     }
-     if !ok{boot_error(ctx,ctx.cursor,"cannot finalize optimized IR");}
+   let fresh:i32=mkstemp(clean);
+   if fresh<0{ok=false;boot_error(ctx,ctx.cursor,"cannot create optimized IR output");}else{
+    created=true;
+    let out:*void=fdopen(fresh,"wb");
+    if out==0 as *void{close(fresh);ok=false;boot_error(ctx,ctx.cursor,"cannot open optimized IR output");}else{
+     ok=boot_ir_copy(ctx,output,out,buffer);
+     if fclose(out)!=0{ok=false;boot_error(ctx,ctx.cursor,"cannot finalize optimized IR");}
     }
    }
    let read_error:i32=ferror(output);let close_error:i32=fclose(output);

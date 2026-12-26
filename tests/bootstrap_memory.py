@@ -141,6 +141,42 @@ tool=w/'wrong-target'
 run('mismatched-optimizer-build',[cc,wrong,'-o',tool])
 run('mismatched-host-rejected',[compiler,'build',fold,'--emit-llvm','-O2','--cc',tool,'-o',protected],status=1,diagnostic='mistargeted')
 record('mismatched-preserves-output',protected.read_bytes()==b'USER IR\n' and not list(w.glob(protected.name+'.tmp.*')))
+# Validate the entire header during publication, including split reads,
+# versions, unrelated long lines, hidden bytes and conflicting later lines.
+copier=w/'optimizer-fixture'
+copier.write_text('#!/usr/bin/env python3\nimport os, shutil, sys\n'
+                  'shutil.copyfile(os.environ["AETHER_IR_FIXTURE"], sys.argv[sys.argv.index("-o")+1])\n')
+copier.chmod(0o755)
+data=zero.read_bytes()
+triple=('target triple = "'+direct['triple']+'"').encode()
+layout=('target datalayout = "'+direct['datalayout']+'"').encode()
+bad={
+ 'binary':data.replace(triple,triple+b'\0other',1),
+ 'long-declaration':b'target triple = "'+b'x'*400+b'"\n'+data,
+ 'duplicate-late':data+b'\n'+b' '*16400+triple+b'\n',
+ 'duplicate-layout':data+b'\r\n\t'+layout+b'\r\n',
+ 'missing-layout':data.replace(layout,b'',1),
+ 'late-header':b'declare i32 @imported()\n'+data,
+}
+if direct['triple'].endswith('-apple-macosx'):
+ for i,suffix in enumerate((b'27..1',b'25.',b'26.2.3.1',b'4294967296')):
+  bad['bad-deployment-'+str(i)]=data.replace(triple,triple[:-1]+suffix+b'"',1)
+else:
+ parts=direct['triple'].split('-')
+ for i,vendor in enumerate(('', 'bad vendor')):
+  typo='-'.join([parts[0],vendor,*parts[2:]])
+  bad['bad-vendor-'+str(i)]=data.replace(direct['triple'].encode(),typo.encode(),1)
+env['AETHER_IR_FIXTURE']=str(w/'opt-input.ll')
+cmd=[compiler,'build',fold,'--emit-llvm','-O2','--cc',copier,'-o',protected]
+for name,artifact in bad.items():
+ Path(env['AETHER_IR_FIXTURE']).write_bytes(artifact)
+ run(name,cmd,status=1,diagnostic='mistargeted')
+ record(name+'-rollback',protected.read_bytes()==b'USER IR\n' and not list(w.glob(protected.name+'.tmp.*')))
+valid=b';'+b'x'*16379+b'\n'+data.replace(b'\n',b'\r\n')
+Path(env['AETHER_IR_FIXTURE']).write_bytes(valid)
+run('multibuffer-header',cmd)
+record('multibuffer-preserve',protected.read_bytes()==valid)
+del env['AETHER_IR_FIXTURE']
 if a.sanitize:
  emitted=w/'values-sanitized.c'
  run('sanitize-emit',[compiler,'build',extra/'values.aeth','--emit-c','-o',emitted])

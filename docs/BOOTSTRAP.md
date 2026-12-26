@@ -72,7 +72,10 @@ triple leaves libc unspecified. The Bionic build identifies Android. Clang can
 report an override when it adds a deployment version, vendor or libc.
 
 At `-O1` through `-O3` the driver calls Clang and checks the target header
-before publishing optimized IR. It removes Clang's temporary ModuleID comment.
+while copying the optimized IR for publication. It removes Clang's temporary
+ModuleID comment. Missing or duplicate target declarations, malformed
+deployment suffixes and NUL bytes preserve the old output. This validates
+target selection and leaves instruction validation to the selected LLVM tool.
 Explicit cross targets retain an exact triple and layout at every level.
 Old 0.3.3 native O0 modules lack both declarations.
 
