@@ -1,0 +1,39 @@
+// A value is initialized only by the selected arm. Its destination joins the
+// frame on exit, so cancellation before that edge never drops an empty slot.
+use model::*;
+use runtime::*;
+
+fn aj_dest(ctx:*BootContext,dest:*BootNode,tail:*BootNode)->*BootNode{
+ let mut result:*BootNode=tail;
+ if tail.kind!=BN_YIELD{
+  // A nested conditional or block needs its own join if it also suspends.
+  let expr:*BootNode=boot_node(ctx,BN_VALUE,tail.token);
+  result=boot_node(ctx,dest.kind,tail.token);if ctx.failed{return result;}
+  expr.body=tail;result.left=expr;
+ }
+ result.kind=dest.kind;result.flags=dest.flags&1;
+ if dest.kind==BN_LET{result.name=dest.name;result.ty=dest.ty;}
+ return result;
+}
+fn aj_tail(ctx:*BootContext,block:*BootNode,dest:*BootNode)->bool{
+ let mut prev:*BootNode=0 as *BootNode;let mut tail:*BootNode=block.body;
+ if tail!=0 as *BootNode{
+  while tail.next!=0 as *BootNode{prev=tail;tail=tail.next;}
+  if tail.kind==BN_RETURN||tail.kind==BN_BREAK||tail.kind==BN_CONTINUE||tail.kind==BN_HALT{return true;}
+  if tail.kind==BN_YIELD||((tail.flags&16)!=0&&(tail.kind==BN_IF||tail.kind==BN_BLOCK)){
+   let binding:*BootNode=aj_dest(ctx,dest,tail);if ctx.failed{return false;}
+   if prev==0 as *BootNode{block.body=binding;}else{prev.next=binding;}
+   return true;
+  }
+ }
+ boot_diagnostic(ctx,block.token,"E2406","expected a value or control transfer at the end of each suspending arm");return false;
+}
+pub fn aj_bind(ctx:*BootContext,node:*BootNode,dest:*BootNode)->bool{
+ if node.kind==BN_BLOCK{return aj_tail(ctx,node,dest);}
+ if node.kind!=BN_IF||node.third==0 as *BootNode{
+  boot_diagnostic(ctx,node.token,"E2406","expected an else arm for a suspending value");return false;
+ }
+ if !aj_tail(ctx,node.body,dest){return false;}
+ if node.third.kind==BN_BLOCK{return aj_tail(ctx,node.third,dest);}
+ node.third=aj_dest(ctx,dest,node.third);return !ctx.failed;
+}

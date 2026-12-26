@@ -108,11 +108,12 @@ impl Scanner {
             self.spec.locals.insert(p.name.name.clone(), p.ty.clone());
         }
         self.spec.return_type = f.ret_type.clone();
-        self.block(&mut f.body)
+        self.block(&mut f.body, f.ret_type.as_ref())
     }
-    fn block(&mut self, b: &mut Block) -> Result<()> {
+    fn block(&mut self, b: &mut Block, tail: Option<&Type>) -> Result<()> {
         let previous = self.spec.locals.clone();
-        for stmt in &mut b.stmts {
+        let count = b.stmts.len();
+        for (index, stmt) in b.stmts.iter_mut().enumerate() {
             match stmt {
                 Stmt::Let {
                     name, ty, value, ..
@@ -128,10 +129,11 @@ impl Scanner {
                         self.spec.locals.insert(name.name.clone(), ty.clone());
                     }
                 }
-                Stmt::Return { value: Some(e), .. } | Stmt::Expr(e) => {
+                Stmt::Return { value: Some(e), .. } => {
                     self.expr(e, self.spec.return_type.clone().as_ref(), false)?;
                 }
-                Stmt::Semi(e) => self.expr(e, None, false)?,
+                Stmt::Expr(e) if index + 1 == count => self.expr(e, tail, false)?,
+                Stmt::Expr(e) | Stmt::Semi(e) => self.expr(e, None, false)?,
                 _ => {}
             }
         }
@@ -140,6 +142,23 @@ impl Scanner {
     }
     fn expr(&mut self, e: &mut Expr, expected: Option<&Type>, awaited: bool) -> Result<()> {
         super::expressions::rotate_try(e);
+        if let Expr::Block(block) = e {
+            return self.block(block, expected);
+        }
+        if let Expr::If {
+            cond,
+            then_block,
+            else_block,
+            span,
+        } = e
+        {
+            self.expr(cond, Some(&Type::Named("bool".into(), *span)), false)?;
+            self.block(then_block, expected)?;
+            if let Some(other) = else_block {
+                self.block(other, expected)?;
+            }
+            return Ok(());
+        }
         if let Expr::Closure {
             params,
             ret_type,
@@ -247,7 +266,7 @@ impl Scanner {
         children(
             e,
             &mut |e| scanner.borrow_mut().expr(e, None, false),
-            &mut |b| scanner.borrow_mut().block(b),
+            &mut |b| scanner.borrow_mut().block(b, None),
         )
     }
 }

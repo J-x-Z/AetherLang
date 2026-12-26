@@ -13,6 +13,8 @@ mod generic;
 mod indirect;
 #[path = "async_match_control.rs"]
 mod match_control;
+#[path = "async_value.rs"]
+mod value_join;
 
 pub(super) const AWAIT: &str = "@async_await";
 #[derive(Clone)]
@@ -585,6 +587,7 @@ impl<'a> Builder<'a> {
                     self.task.function.span,
                 ));
             }
+            let join = self.value_join(&mut stmt, live)?;
             let tail = terminal && n + 1 == count && matches!(stmt, Stmt::Expr(_));
             match &mut stmt {
                 Stmt::Let { value: Some(e), .. } | Stmt::Semi(e) | Stmt::Expr(e) => {
@@ -636,7 +639,9 @@ impl<'a> Builder<'a> {
                             validate_user_expr(&mut condition, 0)?;
                             let yes = self.new_segment(live);
                             let no = self.new_segment(live);
-                            let after = self.new_segment(live);
+                            let mut joined = live.clone();
+                            joined.extend(join);
+                            let after = self.new_segment(&joined);
                             self.segments[id].outgoing = live.clone();
                             self.segments[id].exit = Exit::Branch(condition, yes, no);
                             let y = self.split_statements(
@@ -663,6 +668,7 @@ impl<'a> Builder<'a> {
                                 self.jump(arm, after);
                             }
                             flows &= y.is_some() || z.is_some();
+                            *live = joined;
                             id = after;
                             continue;
                         }
@@ -704,7 +710,9 @@ impl<'a> Builder<'a> {
                             continue;
                         }
                         Expr::Block(body) => {
-                            let after = self.new_segment(live);
+                            let mut joined = live.clone();
+                            joined.extend(join);
+                            let after = self.new_segment(&joined);
                             if let Some(last) = self.split_statements(
                                 body.stmts.clone(),
                                 id,
@@ -717,6 +725,7 @@ impl<'a> Builder<'a> {
                             } else {
                                 flows = false;
                             }
+                            *live = joined;
                             id = after;
                             continue;
                         }
@@ -1328,7 +1337,10 @@ fn replace_expr(
         &mut |b| replace_block(b, types, exprs, chunks),
     )
 }
-pub(super) fn walk_block(block: &mut Block, visit: &mut impl FnMut(&mut Expr) -> Result<()>) -> Result<()> {
+pub(super) fn walk_block(
+    block: &mut Block,
+    visit: &mut impl FnMut(&mut Expr) -> Result<()>,
+) -> Result<()> {
     for s in &mut block.stmts {
         let e = match s {
             Stmt::Expr(e) | Stmt::Semi(e) => Some(e),

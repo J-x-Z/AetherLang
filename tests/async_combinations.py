@@ -21,7 +21,7 @@ CASES = (
     "imports/call.aeth", "closures.aeth", "try_local.aeth", "script_await.ath",
     "borrow_short.aeth", "borrow_iteration.aeth", "owner_transfer.aeth",
     "arg_owner.aeth", "recursive_box.aeth", "generic_recursive.aeth",
-    "depth_limit.aeth",
+    "depth_limit.aeth", "value_join.aeth",
 )
 SMOKE = ("tail.aeth", "generic_composition.aeth", "recursive_box.aeth")
 
@@ -136,7 +136,7 @@ GROUPS = {
     ("E2100", "CORE", "conflicting generic type"): ("generic_conflict",),
     ("E2100", "CORE", "cannot infer all generic"): ("generic_noninfer",),
     ("E2100", "CORE", "condition must be bool"): ("wrong_await_condition",),
-    ("E2100", "CORE", "type mismatch"): ("wrong_await_return", "mismatch_error"),
+    ("E2100", "CORE", "type mismatch"): ("wrong_await_return", "mismatch_error", "join_type"),
     ("E2405", "CORE", "owned values cannot enter"): ("owner_result",),
     ("E2405", "E2405", "checked references"): ("ref_mut", "borrow_nested", "generic_ref"),
     ("E2405", "E2406", "checked references"): ("capture_nested_ref",),
@@ -148,6 +148,8 @@ GROUPS = {
     ("E2406", "E2406", "Result or Option"): ("mismatch_family", "non_result"),
     ("E2406", "E2406", "shadow"): ("const_shadow", "fake_yield", "shadow_box"),
     ("E2406", "E2406", "box_task"): ("box_zero", "box_nostd", "direct_cycle", "depth_forward", "depth_reverse"),
+    ("E2406", "E2406", "value or control transfer"): ("join_missing",),
+    ("E2406", "E2406", "else arm"): ("join_one_arm",),
     ("E2406", "E2406", "suspension"): ("unsafe", "contract_while", "too_many_yields"),
 }
 REJECTIONS = {name: group for group, names in GROUPS.items() for name in names}

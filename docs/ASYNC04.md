@@ -28,6 +28,7 @@ async fn visit(n:i32)->i32{
 ## 表达式、泛型与错误
 
 - [条件与参数](../tests/regressions/async04/expressions.aeth)按从左至右的顺序执行。每次回到 `while` 的条件都会重新求值。`&&` 和 `||` 跳过的操作数不会构造或轮询子任务。挂起前已求值的实参及可变全局量的读取结果保存在帧内，恢复时不会再次执行。局部赋值可使用右侧的等待结果。
+- [分支结果](../tests/regressions/async04/value_join.aeth)允许 `let x:T=if cond{await left()}else{await right()};`、有返回值的块和 `return if`。只执行选中的分支。汇合时才把结果交给后续代码，之前取消不会析构未初始化的结果。末尾可用 `return`、`break` 或 `continue` 退出，其余路径须给出相同类型的值。保留跨挂起槽的显式类型与活跃局部名互异要求。
 - [泛型任务](../tests/regressions/async04/generics.aeth)按实参和可用的结果类型实例化。类型与常量参数均可参与推导，包括定长数组的元素类型和长度。[同步泛型调用方和捕获环境](../tests/regressions/async04/generic_composition.aeth)可以组合。若上下文不足，请先把值绑定到显式类型的局部变量。
 - [异步错误传播](../tests/regressions/async04/propagate.aeth)支持 `await child()?`、`(await child())?` 和同步调用的 `?`。传播应用于一次求值得到的完成值。识别规则与同步表达式相同，要求二选一的 `Ok(value)` / `Err(error)` 或 `Some(value)` / `None`。失败分支提前完成父任务并清理活动所有者。成功类型可变，错误类型必须匹配。[不同宽度的成功和错误载荷](../tests/regressions/async04/try_width.aeth)覆盖了这一点。
 - [异步闭包](../tests/regressions/async04/closures.aeth)写成 `let f:_=async |x:i32|->i32{...};`。参数和返回值都要显式标注。捕获是定义处的只读值快照，每次直接调用 `f(1)` 都创建独立任务。不能写入捕获、捕获所有者或检查引用，也不能把闭包本身转存到其他变量。

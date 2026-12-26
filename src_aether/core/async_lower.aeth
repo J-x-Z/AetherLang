@@ -11,6 +11,7 @@ use async_indirect::*;
 use async_generic::ag_expand;
 use async_closure::ac_expand;
 use async_match_control::am_wrap;
+use async_value::aj_bind;
 use lexer::boot_lex;
 use parser::boot_parse;
 fn as_task(state:*AsyncState,function:*BootNode)->*AsyncTask{let mut task:*AsyncTask=state.tasks;while task!=0 as *AsyncTask{if task.function==function{return task;}task=task.next;}return 0 as *AsyncTask;}
@@ -89,6 +90,11 @@ fn as_steps(state:*AsyncState,first:*BootNode,entry:*AsyncPart,exit_to:*AsyncPar
      as_has_control(item,true) && !as_has_control(item,false){
    item=am_wrap(ctx,item);if ctx.failed{return false;}
   }
+  let mut joined:*BootNode=0 as *BootNode;
+  if (item.kind==BN_LET||item.kind==BN_RETURN)&&item.left!=0 as *BootNode&&item.left.kind==BN_VALUE&&as_has_control(item.left,false){
+   if item.kind==BN_LET{joined=item;}
+   let value:*BootNode=item.left.body;if !aj_bind(ctx,value,item){return false;}item=value;
+  }
   let control:bool=(item.kind==BN_IF||item.kind==BN_WHILE||item.kind==BN_BLOCK)&&as_has_control(item,break_to!=0 as *AsyncPart);
   let mut header:*AsyncPart=part;
   if control&&item.kind==BN_WHILE{
@@ -146,7 +152,12 @@ fn as_steps(state:*AsyncState,first:*BootNode,entry:*AsyncPart,exit_to:*AsyncPar
    }
    part.target=as_part(state,live);part=part.target;tail=0 as *BootNode;
   }else if control{
-   let join:*AsyncPart=as_part(state,live);
+   let mut after:*AsyncSlot=live;
+   if joined!=0 as *BootNode{
+    after=as_slot(state,live,joined.name,joined.ty,(joined.flags&1)!=0,false,joined.token);
+    if ctx.failed{return false;}
+   }
+   let join:*AsyncPart=as_part(state,after);
    if ctx.failed{return false;}
    if item.kind==BN_BLOCK{
     if (item.flags&BF_UNSAFE)!=0{boot_diagnostic(ctx,item.token,"E2406","suspending inside unsafe blocks requires an explicit safe suspension boundary");return false;}
@@ -168,7 +179,7 @@ fn as_steps(state:*AsyncState,first:*BootNode,entry:*AsyncPart,exit_to:*AsyncPar
      }
     }
    }
-   part=join;tail=0 as *BootNode;
+   part=join;live=join.incoming;tail=0 as *BootNode;
   }else if item.kind==BN_BREAK||item.kind==BN_CONTINUE{
    if break_to==0 as *AsyncPart{boot_diagnostic(ctx,item.token,"E2406","loop control requires a user loop");return false;}
    part.target=if item.kind==BN_BREAK{break_to}else{continue_to};

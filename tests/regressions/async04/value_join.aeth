@@ -1,0 +1,105 @@
+use result::Result;
+struct Lease{id:i32}
+static mut drops:i32=0;
+static mut calls:i32=0;
+fn lease(id:i32)->own Lease{unsafe{Lease{id:id} as own Lease}}
+@drop fn release(l:own Lease){drops=drops*10+l.id;}
+async fn fetch(id:i32)->Result<i32,i32>{
+ let child:own Lease=lease(id);
+ calls=calls*10+id;
+ await yield_now();
+ if id==4{return Result::Err(id);}
+ return Result::Ok(id*10);
+}
+async fn later<T>(v:T)->T{await yield_now();return v;}
+async fn run(n:i32)->Result<i32,i32>{
+ let root:own Lease=lease(9);
+ let mut a:i32=if await later(n==1){
+  let first:own Lease=lease(5);
+  await fetch(1)?
+ }else if n==2{
+  let second:own Lease=lease(6);
+  let k:i32=await fetch(2)?;
+  if k>0{await later(k+2)}else{await later(-1)}
+ }else{
+  if n==3{return Result::Ok(3);}
+  await fetch(4)?
+ };
+ a+=1;
+ let b:i32={let k:i32=await later(a);k+2};
+ return if n==1{Result::Ok(await later(b))}else{Result::Ok(b)};
+}
+async fn collect()->i32{
+ let mut i:i32=0;
+ let mut total:i32=0;
+ while i<6{
+  i+=1;
+  let k:i32=if i==2{continue;}else if i==4{break;}else{await later(i)};
+  total+=k;
+ }
+ return total;
+}
+async fn joined(b:bool)->i32{
+ let outer:own Lease=lease(7);
+ let selected:own Lease=if b{await yield_now();lease(1)}else{await yield_now();lease(2)};
+ let code:i32=if await later(b){3}else{4};
+ return selected.id+code;
+}
+fn main()->i32{
+ let mut n:i32=1;
+ while n<=4{
+  let count:i32=if n<=2{4}else if n==3{1}else{2};
+  let mut stop:i32=0;
+  while stop<=count+1{
+   drops=0;calls=0;
+   let mut t:_=run(n);
+   let mut polls:i32=0;
+   while polls<stop&&polls<count{
+    match t.poll(){Pending()=>{},_=>{return 1;}}
+    polls+=1;
+   }
+   if stop<=count{
+    t.cancel();
+   }else{
+    match t.poll(){
+     Ready(r)=>{match r{
+       Result::Ok(v)=>{if (n==1&&v!=13)||(n==2&&v!=25)||(n==3&&v!=3)||n==4{return 2;}},
+       Result::Err(4)=>{if n!=4{return 3;}},
+       _=>{return 4;}
+     }},
+     _=>{return 5;}
+    }
+   }
+   if stop==0{if drops!=0||calls!=0{return 6;}}
+   else if stop==1||n==3{if drops!=9||calls!=0{return 7;}}
+   else if n==1{if drops!=159||calls!=1{return 8;}}
+   else if n==2{if drops!=269||calls!=2{return 9;}}
+   else if drops!=49||calls!=4{return 10;}
+   stop+=1;
+  }
+  n+=1;
+ }
+ drops=0;
+ let mut before:_=joined(true);
+ match before.poll(){Pending()=>{},_=>{return 14;}}
+ before.cancel();
+ if drops!=7{return 15;}
+ drops=0;
+ let mut after:_=joined(false);
+ match after.poll(){Pending()=>{},_=>{return 16;}}
+ match after.poll(){Pending()=>{},_=>{return 17;}}
+ if drops!=0{return 18;}
+ after.cancel();
+ if drops!=27{return 19;}
+ drops=0;
+ let mut done:_=joined(true);
+ match done.poll(){Pending()=>{},_=>{return 20;}}
+ match done.poll(){Pending()=>{},_=>{return 21;}}
+ match done.poll(){Ready(4)=>{},_=>{return 22;}}
+ if drops!=17{return 23;}
+ let mut t:_=collect();
+ match t.poll(){Pending()=>{},_=>{return 11;}}
+ match t.poll(){Pending()=>{},_=>{return 12;}}
+ match t.poll(){Ready(4)=>{},_=>{return 13;}}
+ return 0;
+}

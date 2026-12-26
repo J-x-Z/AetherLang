@@ -103,11 +103,18 @@ fn ag_visit(ctx:*BootContext,targets:*AsyncTemplate,node:*BootNode,want:*BootTyp
  if node.kind==BN_BLOCK{
   let saved:*BootBinding=ctx.bindings;let mut item:*BootNode=node.body;
   while item!=0 as *BootNode&&!ctx.failed{
-   ag_visit(ctx,targets,item,0 as *BootType,false);
+   let mut tail:*BootType=0 as *BootType;
+   if item.next==0 as *BootNode&&(item.flags&16)!=0{tail=want;}
+   ag_visit(ctx,targets,item,tail,false);
    if item.kind==BN_LET{ag_bind(ctx,item);}
    item=item.next;
   }
   ctx.bindings=saved;return;
+ }
+ if node.kind==BN_VALUE{ag_visit(ctx,targets,node.body,want,false);return;}
+ if node.kind==BN_IF{
+  ag_visit(ctx,targets,node.left,boot_type(ctx,BY_BOOL),false);
+  ag_visit(ctx,targets,node.body,want,false);ag_visit(ctx,targets,node.third,want,false);return;
  }
  if node.kind==BN_AWAIT&&node.left.kind==BN_TRY{node.kind=BN_TRY;node.left.kind=BN_AWAIT;}
  if node.kind==BN_AWAIT||node.kind==BN_BLOCK_ON{
@@ -131,8 +138,9 @@ fn ag_visit(ctx:*BootContext,targets:*AsyncTemplate,node:*BootNode,want:*BootTyp
  }
  let mut hint:*BootType=0 as *BootType;
  if node.kind==BN_LET{hint=node.ty;}
- if node.kind==BN_RETURN||(node.kind==BN_EXPR&&(node.flags&16)!=0){hint=ctx.function.ty;}
- if node.kind==BN_IF||node.kind==BN_WHILE{hint=boot_type(ctx,BY_BOOL);}
+ if node.kind==BN_RETURN{hint=ctx.function.ty;}
+ if node.kind==BN_EXPR||node.kind==BN_YIELD{hint=want;}
+ if node.kind==BN_WHILE{hint=boot_type(ctx,BY_BOOL);}
  ag_visit(ctx,targets,node.left,hint,false);ag_visit(ctx,targets,node.right,0 as *BootType,false);ag_visit(ctx,targets,node.third,0 as *BootType,false);
  let mut arg:*BootNode=node.params;
  while arg!=0 as *BootNode&&!ctx.failed{ag_visit(ctx,targets,arg,0 as *BootType,false);arg=arg.next;}
@@ -166,7 +174,7 @@ pub fn ag_expand(ctx:*BootContext)->bool{
    ctx.bindings=0 as *BootBinding;ctx.function=item;ctx.module=item.owner;
    let mut param:*BootNode=item.params;
    while param!=0 as *BootNode&&!ctx.failed{ag_bind(ctx,param);param=param.next;}
-   ag_visit(ctx,targets,item.body,0 as *BootType,false);
+   ag_visit(ctx,targets,item.body,item.ty,false);
   }
   item=item.next;
  }
