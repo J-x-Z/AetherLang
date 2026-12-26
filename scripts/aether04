@@ -8,28 +8,35 @@ while [ -L "$path" ]; do
     case "$link" in /*) path=$link;; *) path=$(dirname "$path")/$link;; esac
 done
 dir=$(CDPATH= cd -- "$(dirname "$path")" && pwd -P)
+if [ -d "$dir/systems/bin" ]; then PATH="$dir/systems/bin:$PATH"; fi
 export PATH="$dir:$PATH"
 case "${1-}" in
     --bin|--prefix) printf '%s\n' "$dir"; exit 0 ;;
-    --graphics-sdk)
-        if [ ! -r "$dir/graphics/sdk.json" ]; then
-            echo 'aether04: graphics SDK not bundled' >&2
+    --graphics-sdk|--systems-sdk)
+        sdk=${1#--}
+        sdk=${sdk%-sdk}
+        if [ ! -r "$dir/$sdk/sdk.json" ]; then
+            echo "aether04: $sdk SDK not bundled" >&2
             exit 1
         fi
-        printf '%s\n' "$dir/graphics"
+        printf '%s\n' "$dir/$sdk"
         exit 0 ;;
     ''|-h|--help)
         "$dir/aethc-native" --version
         printf '%s\n' 'Usage: aether04 TOOL [arguments...]' \
             '       aether04 build|check SOURCE [arguments...]' \
-            '       aether04 --bin | --graphics-sdk | --version' \
+            '       aether04 --bin | --graphics-sdk | --systems-sdk | --version' \
             'Examples: aether04 jxz-native --help' \
+            '          aether04 aether-vdevice --help' \
             '          aether04 aether-graphics plan --ops 105 --mode fused --json'
         exit 0 ;;
     build|check|--version) exec "$dir/aethc-native" "$@" ;;
     */*|aether04) echo 'aether04: expected the name of an installed tool' >&2; exit 2 ;;
 esac
-tool=$dir/$1
+case "$1" in
+    aether-vdevice|aether-protocol|aether-profile|aether-blocks|aether-dx) tool=$dir/systems/bin/$1 ;;
+    *) tool=$dir/$1 ;;
+esac
 if [ ! -f "$tool" ] || [ ! -x "$tool" ]; then
     printf 'aether04: tool not installed: %s\n' "$1" >&2
     exit 127

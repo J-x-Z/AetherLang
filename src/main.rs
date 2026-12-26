@@ -36,7 +36,7 @@ enum ErrorFormat { Human, Json }
 
 #[derive(Parser, Debug)]
 #[command(name = "aethc", version, about = "AetherLang compiler",
-          after_help = "For graphics, use aether-graphics plan|inspect|replay or devicec core|metal|metal-render|vulkan SOURCE OUTPUT.")]
+          after_help = "For graphics, use aether-graphics plan|inspect|replay or devicec core|metal|metal-render|metal-pixel|vulkan SOURCE OUTPUT.\nSystems SDK tools: aether-vdevice, aether-protocol, aether-blocks, aether-dx, aether-profile.")]
 struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,

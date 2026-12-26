@@ -56,7 +56,9 @@ def install():
                                 "devicec", "aether-device", "qisac", "vqrun", "vqsample", "vqobserve",
                                 "qresume", "aether-equiv", "aq-broker", "aqprobe", "aether-qplugins",
                                 "aether-qplugins-sdk", "aether-schedule", "aether-verify",
-                                "aether04", "aether-graphics", "graphics/bin/aether-graphics", "graphics/bin/devicec"}
+                                "aether04", "aether-graphics", "graphics/bin/aether-graphics", "graphics/bin/devicec",
+                                "systems/bin/aether-vdevice", "systems/bin/aether-protocol", "systems/bin/aether-profile",
+                                "systems/bin/aether-blocks", "systems/bin/aether-dx"}
 
     prefix = args.prefix.resolve()
     prefix.mkdir(parents=True, exist_ok=True)

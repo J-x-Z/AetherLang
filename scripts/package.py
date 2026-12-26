@@ -23,6 +23,8 @@ p.add_argument('--bundle-vulkan', action='store_true',
                help='include a native Vulkan provider and quantum kernels (requires Vulkan headers and glslc)')
 p.add_argument('--bundle-graphics', action='store_true',
                help='include the independent graphics SDK, native CLI and MCP frame planning tool')
+p.add_argument('--bundle-systems', action='store_true',
+               help='include the native Systems SDK, model and protocol compilers, examples and tests')
 p.add_argument('--bundle-cuda', action='store_true',
                help='include the Linux CUDA driver provider and compiled PTX workgroups')
 p.add_argument('--bundle-macos-runtime', action='store_true',
@@ -52,6 +54,15 @@ graphics_inputs = ('tools/graphics', 'runtime/graphics', 'examples/graphics', 'd
                    'tests/graphics', 'tests/device_support.py', 'scripts/build_graphics.py',
                    'scripts/macos_runtime.py', 'scripts/windows_support.py', 'stdlib/native_cc.flags',
                    'tests/engineering04/linux_guest.py', 'tests/engineering04/cross_hosted.py', 'LICENSE')
+systems_inputs = ('tools/systems', 'tools/dx', 'tools/protocol', 'tools/profile', 'tools/blocks',
+                  'runtime/systems', 'runtime/graphics/gfx_pool.h', 'runtime/graphics/gfx_commands.h',
+                  'examples/systems', 'docs/SYS*.md', 'docs/COCOA_WAY_SYSTEMS.md', 'docs/MCP.md',
+                  'docs/results/systems04', 'scripts/build_systems.py', 'scripts/verify_systems.py',
+                  'scripts/systems_lto*.py',
+                  'tests/systems', 'tests/mcp_systems.py', 'tests/mcp_protocol.py', 'tests/graphics/sdk_manifest.py',
+                  'tests/engineering04/linux_guest.py', 'tests/engineering04/cross_hosted.py',
+                  'tests/regressions/bootstrap/native_abi/values.aeth', 'stdlib/native_cc.flags',
+                  'src_aether/core', 'LICENSE')
 work, out = args.work_dir.resolve(), args.output.resolve()
 out.parent.mkdir(parents=True, exist_ok=True)
 work.mkdir(parents=True, exist_ok=True)
@@ -75,7 +86,7 @@ def source_commit():
     changes = output('git', 'status', '--porcelain', '--', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml',
                      'src', 'stdlib', 'runtime', 'jxz', 'tests', 'scripts', 'install.sh', 'src_aether',
                      'tools/mcp', 'tools/quantum', 'tools/device', 'examples/vqpu', 'examples/math', 'examples/web',
-                     *graphics_inputs,
+                     *graphics_inputs, *systems_inputs,
                      'examples/security', 'docs/SECURITY.md', *INPUTS, *POSIX_CHECKS)
     if changes:
         sys.exit('Commit release inputs before packaging:\n' + changes)
@@ -217,13 +228,20 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
             opts += ['--vulkan-library', args.vulkan_library.resolve()]
         command(sys.executable, '-B', root/'scripts/build_graphics.py', *opts)
         shutil.copy2(graphics/'bin/aether-graphics', stage/'aether-graphics')
+    extras = (graphics_inputs if args.bundle_graphics else ()) + (systems_inputs if args.bundle_systems else ())
+    if extras:
         shutil.copy2(root/'scripts/aether04', stage/'aether04')
-        for name in output('git', 'ls-files', '--', *graphics_inputs).splitlines():
+        for name in output('git', 'ls-files', '--', *extras).splitlines():
             src = root/name
             if src.is_symlink() or not src.is_file():
-                raise ValueError('invalid graphics kit input ' + name)
+                raise ValueError('invalid SDK input ' + name)
             (stage/name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, stage/name)
+    if args.bundle_systems:
+        # Build only from the staged, tracked tree. A local Cargo target or a
+        # generated customer model must never be picked up by copy_tree.
+        command(sys.executable, '-B', stage/'scripts/build_systems.py', '--compiler', native,
+                '--out', stage/'systems')
     if source_commit() != commit:
         sys.exit('source identity changed during the regular compiler build')
     (work/'regular-bootstrap.json').write_text(json.dumps(regular, indent=2)+'\n')
@@ -240,6 +258,10 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
                     clang=output('clang', '--version').splitlines()[0], dynamic_dependencies=deps[1:] if sys.platform == 'darwin' else deps)
     if args.bundle_graphics:
         manifest['graphics'] = dict(abi=1, devices=['cpu', *devices], sdk='graphics/sdk.json')
+    if args.bundle_systems:
+        systems = json.loads((stage/'systems/sdk.json').read_bytes())
+        manifest['systems'] = dict(abi=systems['abi'], sdk='systems/sdk.json',
+                                   tools=systems['tools'], archives=sorted(systems['archives']))
     receipt = stage/'manifest.json'
     receipt.write_text(json.dumps(manifest, ensure_ascii=False, indent=2)+'\n')
     checksum = digest(receipt)

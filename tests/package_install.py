@@ -24,7 +24,9 @@ optional_tools = ('aethc-c', 'aethc-core', 'aethc-native', 'jxz-c', 'jxz-native'
                   'devicec', 'aether-device', 'qisac', 'vqrun', 'vqsample', 'vqobserve', 'qresume',
                   'aq-broker', 'aqprobe', 'aether-qplugins', 'aether-qplugins-sdk', 'aether-equiv',
                   'aether-schedule', 'aether-verify', 'aether04', 'aether-graphics',
-                  'graphics/bin/aether-graphics', 'graphics/bin/devicec')
+                  'graphics/bin/aether-graphics', 'graphics/bin/devicec',
+                  'systems/bin/aether-vdevice', 'systems/bin/aether-protocol', 'systems/bin/aether-profile',
+                  'systems/bin/aether-blocks', 'systems/bin/aether-dx')
 
 def package(version, tools=None):
     base = work / version
@@ -40,6 +42,10 @@ def package(version, tools=None):
         path.chmod(0o755)
         artifacts.append(dict(name=name, sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
     if tools is None:
+        for sdk in ('systems', 'graphics'):
+            name = sdk + '/sdk.json'
+            (base/name).write_text('{}')
+            artifacts.append(dict(name=name, sha256=hashlib.sha256(b'{}').hexdigest()))
         for name in ('tools/mcp/aether_mcp.py', 'tools/mcp/queries.py'):
             dest = base / name
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -68,6 +74,11 @@ def check(version):
             selector.symlink_to('prefix Ω/bin/aether04')
         assert Path(subprocess.check_output([selector, '--bin'], text=True).strip()) == (prefix/'bin').resolve()
         assert subprocess.check_output([selector, 'aether-graphics'], text=True).strip() == version
+        for sdk in ('graphics', 'systems'):
+            path = subprocess.check_output([selector, '--' + sdk + '-sdk'], text=True).strip()
+            assert Path(path) == (prefix/'bin'/sdk).resolve()
+        assert subprocess.check_output([selector, 'aether-vdevice'], text=True).strip() == version
+        assert subprocess.run([selector, 'systems/bin/aether-dx'], capture_output=True).returncode == 2
 
 one, two = package('one'), package('two')
 invoke('install', one, extra=['--manifest-sha256', hashlib.sha256((one/'manifest.json').read_bytes()).hexdigest()])
