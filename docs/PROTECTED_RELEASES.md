@@ -4,7 +4,7 @@
 
 ## 一次可重放的本地实验
 
-在仓库根或已安装的 POSIX 开发包的 `bin` 目录运行，`BIN` 指向含 `aethc-native` 和 `jxz` 的绝对目录，`O` 指向受信任的 OpenSSL 安装。Linux 可把 `LIB` 改为实际的 `libcrypto.so`，系统需提供 SQLite 3.24+ 开发库。测试夹具需 POSIX 二进制管道与 Python 3.10+。演示程序本身不调用 Python。
+在仓库根、解压后的 POSIX 开发包根目录或安装前缀的 `bin` 目录运行。`BIN` 指向含 `aethc-native`、`jxz` 和 `qisac` 的绝对目录，`OUT` 指向包外新的可写绝对路径，`O` 指向受信任的 OpenSSL 安装。Linux 可把 `LIB` 改为实际的 `libcrypto.so`，系统需提供 SQLite 3.24+ 开发库。测试夹具需 POSIX 二进制管道。先用 `python3 --version` 确认 PATH 中的默认解释器为 Python 3.10 或更新版本，安装复验和检查器会调用它。演示程序本身不调用 Python。
 
 ```sh
 LIB="$O/lib/libcrypto.dylib"
@@ -56,7 +56,7 @@ AETHC="$BIN/aethc-native" sh scripts/build_inference.sh --protected "$LIB" "$OUT
 
 两个 ID 各有代次下限。读快照不把两次独立写入变成联合发布。协调轮换时先完成两条安装，更新受信的公钥、接收者和下限，再重启服务。已有进程继续使用原模型。默认日志模式不变。对于已启用 WAL 的本地数据库，写入器请求 [SQLite 持久保留 WAL 与共享内存文件](https://www.sqlite.org/c3ref/c_fcntl_begin_atomic_write.html#sqlitefcntlpersistwal)。移动和备份时请遵守 [SQLite 的 WAL 规则](https://www.sqlite.org/wal.html#the_wal_file)。外部程序移除辅助文件后，只读客户端在某些系统会报 66，须由受信写入端恢复。
 
-完整的受保护驻留验收使用以下命令。只传其中一个 OpenSSL 选项会在构建前报错。两个选项都省略时，`long` 跑公开模型。
+开发包可在本页第一条 `locker.py` 命令末尾加 `--soak-seconds 3600`，使用新的工作目录。下面的总入口仅供源码树使用。只传其中一个 OpenSSL 选项会在构建前报错。两个选项都省略时，`long` 跑公开模型。
 
 ```sh
 python3 -B scripts/engineering04.py long --compiler "$BIN/aethc-native" --jxz "$BIN/jxz" \
@@ -67,6 +67,15 @@ python3 -B scripts/engineering04.py long --compiler "$BIN/aethc-native" --jxz "$
 
 ## 检查证据与边界
 
-在 `examples/security/gate` 中运行 `AETHC="$BIN/aethc-native" "$BIN/jxz" verify --strict` 和同环境下的 `jxz run --frozen`。三个函数实际用于 [secure_asset](../stdlib/secure_asset.aeth)。[局部检查器](VERIFY.md) 验证返回许可需要三个条件、长度受两个上界限制、成功释放后剩余计数为零。测试另外穷举全部 8 个状态组合。调用次序、外部释放结果、清理降低及加密实现仍受信，回调顺序与错误处理由 `tests/security_assets.py` 验收。
+复制到工作目录后验证和运行，以免在安装目录生成 `target`。开发包中 `aether-verify` 与 `jxz` 同目录。自建工具链可在复制前设置 `export AETHER_VERIFY="$PWD/tools/verify/aether-verify"`。
+
+```sh
+mkdir -p "$OUT"
+GATE="$(mktemp -d "$OUT/gate.XXXXXX")"
+cp -R examples/security/gate/Jxz.toml examples/security/gate/src "$GATE/"
+( cd "$GATE" && export AETHC="$BIN/aethc-native" && "$BIN/jxz" verify --strict && "$BIN/jxz" run --frozen )
+```
+
+三个函数实际用于 [secure_asset](../stdlib/secure_asset.aeth)。[局部检查器](VERIFY.md) 验证返回许可需要三个条件、长度受两个上界限制、成功释放后剩余计数为零。测试另外穷举全部 8 个状态组合。调用次序、外部释放结果、清理降低及加密实现仍受信，回调顺序与错误处理由 `tests/security_assets.py` 验收。
 
 本机 macOS arm64 使用 [RFC 8032 第一组向量](https://www.rfc-editor.org/rfc/rfc8032.html#section-7.1)、SHA-256 的 abc 向量及 OpenSSL CLI 双向互操作。CLI 复用了同一系列库。3.5.10 可发现算法并通过签名测试，实际封装失败。3.6.5 与 4.0.3 均完成签名、CMS、旧版格式互读和事务测试。4.1.1 完成签名、封装与 CLI 解密测试。四进程同代发布恰有一个成功。独立测试在真实更新写入回滚日志、尚未提交时杀死子进程，随后校验完整性并重新加载上一代。此项覆盖进程中断，断电及损坏存储介质未测。
