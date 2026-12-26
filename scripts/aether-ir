@@ -1,0 +1,153 @@
+#!/bin/sh
+# Managed, offline Direct LLVM entry. The compiler, opt and object tools all
+# come from the selected prefix. Do not silently retarget a supplied module.
+set -eu
+aether_kit=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd -P)
+. "$aether_kit/llvm-select.sh"
+fail() { printf 'aether-ir: %s\n' "$*" >&2; exit 2; }
+usage() {
+    cat <<'USAGE'
+aether-ir [--llvm 21|22|23|X.1.Y] [--llvm-prefix DIR] [--cpu NAME] COMMAND
+  verify INPUT.ll|INPUT.bc
+  build INPUT.ll|INPUT.bc -o FILE [--emit-obj|--emit-bc|--emit-llvm|--emit-asm|--exe]
+        [-O0|-O1|-O2|-O3|-Os|-Oz] [--target TRIPLE] [--pipeline PASSES]
+        [--save-temps NEW_DIR] [--remarks] [--time-passes]
+  compare BEFORE.ll AFTER.ll --function NAME [--mode auto|smt|bounded|differential] [--json]
+  inspect OBJECT
+The default is an O2 object. A custom pass pipeline is verified at every step.
+USAGE
+}
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --llvm|--llvm-prefix|--cpu)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || fail "missing $1 value"
+            case "$1" in
+                --llvm) unset AETHER_LLVM_PREFIX; export AETHER_LLVM_VERSION="$2" ;;
+                --llvm-prefix) unset AETHER_LLVM_VERSION; export AETHER_LLVM_PREFIX="$2" ;;
+                --cpu) export AETHER_LLVM_CPU="$2" ;;
+            esac
+            shift 2 ;;
+        *) break ;;
+    esac
+done
+case "${1:-}" in ''|-h|--help) usage; exit 0 ;; esac
+aether_find_llvm driver || exit 2
+bin=$AETHER_LLVM_PREFIX/bin
+cc=$aether_kit/aether-cc
+need() {
+    for util do
+        [ -x "$bin/$util" ] || fail "LLVM $AETHER_LLVM_VERSION component missing: $bin/$util"
+    done
+}
+op=$1; shift
+case "$op" in
+    --version) printf 'aether-ir 1 (LLVM %s)\n' "$AETHER_LLVM_VERSION"; exit 0 ;;
+    compare)
+        need opt
+        verifier=$aether_kit/tools/verify/llvm_translation.py
+        [ -f "$verifier" ] || verifier=$aether_kit/../tools/verify/llvm_translation.py
+        [ -f "$verifier" ] || fail 'missing translation verifier'
+        exec python3 -B "$verifier" "$@" --llvm-bin "$bin" ;;
+    inspect)
+        [ "$#" -eq 1 ] || fail 'expected one object file'
+        need llvm-size llvm-readobj llvm-objdump
+        case "$1" in /*) obj=$1 ;; *) obj=$PWD/$1 ;; esac
+        "$bin/llvm-size" "$obj"
+        "$bin/llvm-readobj" --file-headers --relocations "$obj"
+        exec "$bin/llvm-objdump" --disassemble "$obj" ;;
+    verify|build) need opt ;;
+    *) fail "unknown command $op" ;;
+esac
+[ "$#" -ge 1 ] && [ -f "$1" ] || fail 'expected an LLVM IR or bitcode file'
+case "$1" in /*) src=$1 ;; *) src=$PWD/$1 ;; esac
+shift
+if [ "$op" = verify ]; then
+    [ "$#" -eq 0 ] || fail 'verify takes a single module'
+    exec "$bin/opt" -passes=verify -verify-each -disable-output "$src"
+fi
+opt=O2; target=; pipeline=; emit=; out=; keep=; remarks=no; timing=no
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -O[0123sz]) opt=${1#-}; shift ;;
+        --emit-obj|--emit-bc|--emit-llvm|--emit-asm|--exe)
+            [ -z "$emit" ] || fail 'choose one emission mode'
+            emit=$1; shift ;;
+        --remarks) remarks=yes; shift ;;
+        --time-passes) timing=yes; shift ;;
+        -o|--target|--pipeline|--save-temps)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || fail "missing $1 value"
+            case "$1" in
+                -o) out=$2 ;;
+                --target) target=$2 ;;
+                --pipeline) pipeline=$2 ;;
+                --save-temps) keep=$2 ;;
+            esac
+            shift 2 ;;
+        *) fail "unexpected argument $1" ;;
+    esac
+done
+[ -n "$out" ] || fail '-o FILE required'
+case "$out" in /*) ;; *) out=$PWD/$out ;; esac
+if [ -d "$out" ] || [ -L "$out" ] || [ "$src" -ef "$out" ]; then fail 'invalid output or input alias'; fi
+if [ -e "$out" ] && [ ! -f "$out" ]; then fail 'expected a regular output file'; fi
+case "$target" in -*|*[!A-Za-z0-9_.-]*) fail 'invalid triple' ;; esac
+if [ "$remarks$timing" != nono ] && [ -z "$keep" ]; then fail 'diagnostics require --save-temps'; fi
+if [ -n "$keep" ]; then
+    case "$keep" in /*) ;; *) keep=$PWD/$keep ;; esac
+    mkdir -m 700 "$keep" || fail 'save directory must be new'
+fi
+stage=$(mktemp -d "$(dirname -- "$out")/.aether-ir.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+trap 'exit 1' HUP INT TERM
+work=${keep:-$stage}
+"$bin/opt" -passes=verify -verify-each -S "$src" -o "$work/source.ll"
+declared=$(sed -n 's/^target triple = "\([^"]*\)"$/\1/p' "$work/source.ll")
+if [ -n "$declared" ]; then
+    if [ -n "$target" ] && [ "$target" != "$declared" ]; then
+        fail "module declares $declared, refused override to $target"
+    fi
+    target=$declared
+fi
+set --
+if [ -n "$target" ]; then set -- -target "$target"; fi
+# Ask the chosen Clang for the precise platform layout, including the Apple
+# deployment target. Never import frontend passes into the optimization run.
+"$cc" "$@" -S -emit-llvm -x c /dev/null -o "$work/target.ll"
+layout=$(sed -n '/^target datalayout = /p' "$work/target.ll")
+present=$(sed -n '/^target datalayout = /p' "$work/source.ll")
+[ -n "$layout" ] || fail 'missing clang data layout'
+if [ -n "$present" ] && [ "$present" != "$layout" ]; then fail 'incompatible module data layout'; fi
+"$cc" "$@" -S -emit-llvm -x ir -Xclang -disable-llvm-passes "$work/source.ll" -o "$work/input.ll"
+aether_llvm_passes "$opt" "$pipeline"
+pipeline=$aether_opt_pipeline
+printf 'llvm=%s\ncpu=%s\nlevel=%s\npasses=%s\n' "$AETHER_LLVM_VERSION" "${AETHER_LLVM_CPU:-default}" "$opt" "$pipeline" >"$work/pipeline.txt"
+sed -n '/^target /p' "$work/input.ll" >>"$work/pipeline.txt"
+printf 'size_policy=%s\n' "${aether_opt_size:-none}" >>"$work/pipeline.txt"
+optimize() {
+    set -- "-passes=$pipeline" -verify-each
+    if [ -n "$aether_opt_size" ]; then
+        set -- "$@" -force-attribute=optsize
+        if [ "$aether_opt_size" = minsize ]; then set -- "$@" -force-attribute=minsize; fi
+    fi
+    if [ "$remarks" = yes ]; then set -- "$@" "-pass-remarks-output=$work/remarks.yaml"; fi
+    if [ "$timing" = yes ]; then set -- "$@" -time-passes; fi
+    if [ -n "${AETHER_LLVM_CPU:-}" ]; then set -- "$@" "-mcpu=$AETHER_LLVM_CPU"; fi
+    "$bin/opt" "$@" "$work/input.ll" -o "$work/output.bc"
+}
+if [ "$timing" = yes ]; then
+    optimize 2>"$work/timing.txt" || { cat "$work/timing.txt" >&2; exit 1; }
+else optimize; fi
+"$bin/opt" -passes=verify -S "$work/output.bc" -o "$work/output.ll"
+# Use a private *sibling* path with a fixed final basename to keep Darwin
+# signatures reproducible even when two builders target the same output.
+mkdir -m 700 "$stage/result"
+tmp=$stage/result/$(basename -- "$out")
+case "${emit:---emit-obj}" in
+    --emit-llvm) sed '1{/^; ModuleID = /d;}' "$work/output.ll" >"$tmp" ;;
+    --emit-bc) cp "$work/output.bc" "$tmp" ;;
+    --emit-asm) "$cc" "$@" "-$opt" -Xclang -disable-llvm-passes -x ir -S "$work/output.bc" -o "$tmp" ;;
+    --emit-obj) "$cc" "$@" "-$opt" -Xclang -disable-llvm-passes -x ir -c "$work/output.bc" -o "$tmp" ;;
+    --exe) "$cc" "$@" "-$opt" -Xclang -disable-llvm-passes -x ir "$work/output.bc" -o "$tmp" ;;
+esac
+[ -s "$tmp" ] || fail 'no artifact produced'
+mv -f "$tmp" "$out"

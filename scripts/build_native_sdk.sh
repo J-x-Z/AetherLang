@@ -23,7 +23,7 @@ ln -s "$root/stdlib" bin/stdlib
 mkdir bin/tools
 ln -s "$root/tools/verify" bin/tools/verify
 cp "$root/scripts/aether-verify" bin/aether-verify
-cp "$root/scripts/aether04" "$root/scripts/aether-cc" "$root/scripts/llvm-select.sh" bin/
+cp "$root/scripts/aether04" "$root/scripts/aether-cc" "$root/scripts/llvm-select.sh" "$root/scripts/aether-ir" bin/
 src=$root/src_aether/core/aethc.aeth
 case "${AETHER_SEED_BACKEND:-llvm}" in
     c|llvm) ;;

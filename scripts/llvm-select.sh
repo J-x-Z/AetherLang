@@ -102,3 +102,20 @@ aether_macos_sdk() {
     fi
     export SDKROOT
 }
+
+# LLVM 23 retired the size pipelines (llvm-project #191363). Carry their
+# semantics as attributes on functions, also when the input was handwritten.
+# Keep custom new-PM pipelines verbatim unless they ask for a retired preset.
+aether_llvm_passes() {
+    aether_opt_pipeline=${2:-"default<$1>"}
+    aether_opt_size=
+    case "$aether_opt_pipeline" in
+        'default<Os>') aether_opt_size=optsize ;;
+        'default<Oz>') aether_opt_size=minsize ;;
+        *) return 0 ;;
+    esac
+    case "${AETHER_LLVM_VERSION%%.*}" in
+        21|22) aether_opt_pipeline="forceattrs,$aether_opt_pipeline" ;;
+        *) aether_opt_pipeline='forceattrs,default<O2>' ;;
+    esac
+}

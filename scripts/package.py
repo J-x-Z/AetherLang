@@ -143,7 +143,7 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
     stage_web(root, stage, output("git", "ls-files", "--", *WEB_INPUTS).splitlines())
     stage_engineering(root, stage, output("git","ls-files","--",*INPUTS,*POSIX_CHECKS).splitlines())
     shutil.copy2(root/'install.sh', stage/'install.sh')
-    for tool in ('aether04', 'aether-cc', 'llvm-select.sh'):
+    for tool in ('aether04', 'aether-cc', 'llvm-select.sh', 'aether-ir'):
         shutil.copy2(root/'scripts'/tool, stage/tool)
     shutil.copy2(root/'tools/mcp/aether-mcp', stage/'aether-mcp')
     for path in ('tests/security_assets.py', 'tests/security_asset_contract.aeth',
