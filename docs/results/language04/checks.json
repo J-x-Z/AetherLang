@@ -1,0 +1,413 @@
+{
+  "schema": "aether.language.check.v1",
+  "source": "38887b523708d3d50dce7d9ecba237b8429d3079",
+  "command": [
+    "check",
+    "src_aether/core/aethc.aeth",
+    "--sysroot",
+    "."
+  ],
+  "kits": {
+    "before": {
+      "source": "9d7c208dc02e4b81a5854645a15c46aa964c9a9e",
+      "manifest": "3a6f8d1bb195aa6b6a79f6e7ac32844b7755b2b157eefd0dbe2db16e47d1abdc",
+      "sdk": {
+        "llvm": "23.1.8",
+        "clang": "23.1.8",
+        "target": "arm64-apple-darwin27.3.0",
+        "cpu": "default",
+        "bundled": true,
+        "lld": true
+      },
+      "tools": {
+        "aethc-native": {
+          "sha256": "8bd1d796e92d7215fdb8cf531c59f7a0ca4b1b4da5dc96c1b3192a16361d799f",
+          "bytes": 595000
+        },
+        "jxz-native": {
+          "sha256": "3c32ac15e8fac8df8e1e28bb5d926c9b1f80403f986fdfd38fa8c0a676ed03a9",
+          "bytes": 155976
+        },
+        "aethc": {
+          "sha256": "aa15e3514c3b235c723976513905deaf28e5032c7ac95e6344a1b704de123fe2",
+          "bytes": 4795616
+        }
+      }
+    },
+    "mid": {
+      "source": "a143737111542af39423167152c5dc634086b8c3",
+      "manifest": "a40a5f7d05762b080084923157b32d9f1e22addd48e1a0c2b42dbcfdc7a95166",
+      "sdk": {
+        "llvm": "23.1.8",
+        "clang": "23.1.8",
+        "target": "arm64-apple-darwin27.3.0",
+        "cpu": "default",
+        "bundled": true,
+        "lld": true
+      },
+      "tools": {
+        "aethc-native": {
+          "sha256": "d61026e3d500d2ebe1b417b0f6169a736d94e535a8cbe253013b533a7a6980af",
+          "bytes": 578792
+        },
+        "jxz-native": {
+          "sha256": "3c32ac15e8fac8df8e1e28bb5d926c9b1f80403f986fdfd38fa8c0a676ed03a9",
+          "bytes": 155976
+        },
+        "aethc": {
+          "sha256": "cf75c63eb8624f259fbb96b4ddd3410f1e4a343853392fdd9a091e706a6d4df2",
+          "bytes": 4888224
+        }
+      }
+    },
+    "after": {
+      "source": "38887b523708d3d50dce7d9ecba237b8429d3079",
+      "manifest": "be00cad5045d3db712b1d9e7943d02f8d0a861e9d2bf130e7a7a8207cc1b248e",
+      "sdk": {
+        "llvm": "23.1.8",
+        "clang": "23.1.8",
+        "target": "arm64-apple-darwin27.3.0",
+        "cpu": "default",
+        "bundled": true,
+        "lld": true
+      },
+      "tools": {
+        "aethc-native": {
+          "sha256": "3611f072118319a2591bb0879324fbc6882c0953b69428e0c2146dff9f4b95fd",
+          "bytes": 578744
+        },
+        "jxz-native": {
+          "sha256": "3c32ac15e8fac8df8e1e28bb5d926c9b1f80403f986fdfd38fa8c0a676ed03a9",
+          "bytes": 155976
+        },
+        "aethc": {
+          "sha256": "2bbd533bd1730c4d57bc3cb20f2049c3ef327fe92780f9c84b1db19090055d3a",
+          "bytes": 4905040
+        }
+      }
+    }
+  },
+  "samples": [
+    {
+      "kit": "before",
+      "round": 0,
+      "wall_ns": 291131458,
+      "cpu_ns": 280935000,
+      "peak_rss_bytes": 43565056
+    },
+    {
+      "kit": "mid",
+      "round": 0,
+      "wall_ns": 265840875,
+      "cpu_ns": 259591000,
+      "peak_rss_bytes": 43581440
+    },
+    {
+      "kit": "after",
+      "round": 0,
+      "wall_ns": 255869208,
+      "cpu_ns": 254430000,
+      "peak_rss_bytes": 43548672
+    },
+    {
+      "kit": "before",
+      "round": 1,
+      "wall_ns": 255331542,
+      "cpu_ns": 253855000,
+      "peak_rss_bytes": 43565056
+    },
+    {
+      "kit": "mid",
+      "round": 1,
+      "wall_ns": 251488583,
+      "cpu_ns": 249924000,
+      "peak_rss_bytes": 43581440
+    },
+    {
+      "kit": "after",
+      "round": 1,
+      "wall_ns": 260400958,
+      "cpu_ns": 256638000,
+      "peak_rss_bytes": 43548672
+    },
+    {
+      "kit": "after",
+      "round": 2,
+      "wall_ns": 279768542,
+      "cpu_ns": 276951000,
+      "peak_rss_bytes": 43565056
+    },
+    {
+      "kit": "mid",
+      "round": 2,
+      "wall_ns": 305605417,
+      "cpu_ns": 303192000,
+      "peak_rss_bytes": 43581440
+    },
+    {
+      "kit": "before",
+      "round": 2,
+      "wall_ns": 280451959,
+      "cpu_ns": 277433000,
+      "peak_rss_bytes": 43548672
+    },
+    {
+      "kit": "after",
+      "round": 3,
+      "wall_ns": 278894833,
+      "cpu_ns": 275690000,
+      "peak_rss_bytes": 43548672
+    },
+    {
+      "kit": "mid",
+      "round": 3,
+      "wall_ns": 287879000,
+      "cpu_ns": 286022000,
+      "peak_rss_bytes": 43581440
+    },
+    {
+      "kit": "before",
+      "round": 3,
+      "wall_ns": 277378916,
+      "cpu_ns": 275842000,
+      "peak_rss_bytes": 43548672
+    },
+    {
+      "kit": "mid",
+      "round": 4,
+      "wall_ns": 284867000,
+      "cpu_ns": 283414000,
+      "peak_rss_bytes": 43581440
+    },
+    {
+      "kit": "after",
+      "round": 4,
+      "wall_ns": 258774250,
+      "cpu_ns": 257314000,
+      "peak_rss_bytes": 43548672
+    },
+    {
+      "kit": "before",
+      "round": 4,
+      "wall_ns": 274606833,
+      "cpu_ns": 273370000,
+      "peak_rss_bytes": 43548672
+    },
+    {
+      "kit": "before",
+      "round": 5,
+      "wall_ns": 293176625,
+      "cpu_ns": 291686000,
+      "peak_rss_bytes": 43548672
+    },
+    {
+      "kit": "after",
+      "round": 5,
+      "wall_ns": 291031000,
+      "cpu_ns": 289056000,
+      "peak_rss_bytes": 43548672
+    },
+    {
+      "kit": "mid",
+      "round": 5,
+      "wall_ns": 254691458,
+      "cpu_ns": 253145000,
+      "peak_rss_bytes": 43565056
+    },
+    {
+      "kit": "after",
+      "round": 6,
+      "wall_ns": 254216333,
+      "cpu_ns": 252852000,
+      "peak_rss_bytes": 43548672
+    },
+    {
+      "kit": "before",
+      "round": 6,
+      "wall_ns": 252336667,
+      "cpu_ns": 250982000,
+      "peak_rss_bytes": 43548672
+    },
+    {
+      "kit": "mid",
+      "round": 6,
+      "wall_ns": 250599333,
+      "cpu_ns": 249098000,
+      "peak_rss_bytes": 43581440
+    },
+    {
+      "kit": "before",
+      "round": 7,
+      "wall_ns": 278590125,
+      "cpu_ns": 276913000,
+      "peak_rss_bytes": 43548672
+    },
+    {
+      "kit": "mid",
+      "round": 7,
+      "wall_ns": 279844083,
+      "cpu_ns": 277877000,
+      "peak_rss_bytes": 43581440
+    },
+    {
+      "kit": "after",
+      "round": 7,
+      "wall_ns": 299590291,
+      "cpu_ns": 296737000,
+      "peak_rss_bytes": 43548672
+    },
+    {
+      "kit": "after",
+      "round": 8,
+      "wall_ns": 289346625,
+      "cpu_ns": 287773000,
+      "peak_rss_bytes": 43532288
+    },
+    {
+      "kit": "before",
+      "round": 8,
+      "wall_ns": 283852208,
+      "cpu_ns": 282006000,
+      "peak_rss_bytes": 43548672
+    },
+    {
+      "kit": "mid",
+      "round": 8,
+      "wall_ns": 288956666,
+      "cpu_ns": 286865000,
+      "peak_rss_bytes": 43581440
+    },
+    {
+      "kit": "mid",
+      "round": 9,
+      "wall_ns": 281649500,
+      "cpu_ns": 279958000,
+      "peak_rss_bytes": 43581440
+    },
+    {
+      "kit": "after",
+      "round": 9,
+      "wall_ns": 295274959,
+      "cpu_ns": 291351000,
+      "peak_rss_bytes": 43548672
+    },
+    {
+      "kit": "before",
+      "round": 9,
+      "wall_ns": 296121666,
+      "cpu_ns": 291760000,
+      "peak_rss_bytes": 43548672
+    },
+    {
+      "kit": "mid",
+      "round": 10,
+      "wall_ns": 300673834,
+      "cpu_ns": 294362000,
+      "peak_rss_bytes": 43581440
+    },
+    {
+      "kit": "before",
+      "round": 10,
+      "wall_ns": 295721167,
+      "cpu_ns": 292978000,
+      "peak_rss_bytes": 43548672
+    },
+    {
+      "kit": "after",
+      "round": 10,
+      "wall_ns": 278150750,
+      "cpu_ns": 276506000,
+      "peak_rss_bytes": 43548672
+    },
+    {
+      "kit": "before",
+      "round": 11,
+      "wall_ns": 253217250,
+      "cpu_ns": 251771000,
+      "peak_rss_bytes": 43548672
+    },
+    {
+      "kit": "after",
+      "round": 11,
+      "wall_ns": 255221083,
+      "cpu_ns": 253766000,
+      "peak_rss_bytes": 43548672
+    },
+    {
+      "kit": "mid",
+      "round": 11,
+      "wall_ns": 270453250,
+      "cpu_ns": 268721000,
+      "peak_rss_bytes": 43581440
+    },
+    {
+      "kit": "mid",
+      "round": 12,
+      "wall_ns": 271413458,
+      "cpu_ns": 269864000,
+      "peak_rss_bytes": 43581440
+    },
+    {
+      "kit": "before",
+      "round": 12,
+      "wall_ns": 257324875,
+      "cpu_ns": 255851000,
+      "peak_rss_bytes": 43548672
+    },
+    {
+      "kit": "after",
+      "round": 12,
+      "wall_ns": 255015167,
+      "cpu_ns": 253658000,
+      "peak_rss_bytes": 43548672
+    }
+  ],
+  "design": "Warmup round 0 excluded. Each permutation of three kits appears twice, randomized in Python using Random(715). All use the same 38887b5 input.",
+  "same_program": {
+    "kit": {
+      "source": "38887b523708d3d50dce7d9ecba237b8429d3079",
+      "manifest": "be00cad5045d3db712b1d9e7943d02f8d0a861e9d2bf130e7a7a8207cc1b248e",
+      "sdk": {
+        "llvm": "23.1.8",
+        "clang": "23.1.8",
+        "target": "arm64-apple-darwin27.3.0",
+        "cpu": "default",
+        "bundled": true,
+        "lld": true
+      },
+      "tools": {
+        "aethc-native": {
+          "sha256": "3611f072118319a2591bb0879324fbc6882c0953b69428e0c2146dff9f4b95fd",
+          "bytes": 578744
+        },
+        "jxz-native": {
+          "sha256": "3c32ac15e8fac8df8e1e28bb5d926c9b1f80403f986fdfd38fa8c0a676ed03a9",
+          "bytes": 155976
+        },
+        "aethc": {
+          "sha256": "2bbd533bd1730c4d57bc3cb20f2049c3ef327fe92780f9c84b1db19090055d3a",
+          "bytes": 4905040
+        }
+      }
+    },
+    "build": {
+      "wall_ns": 765123541,
+      "cpu_ns": 655770000,
+      "peak_rss_bytes": 102957056
+    },
+    "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+    "bytes": 102872,
+    "result": {
+      "checkpoint": "dd952f574966569282640bf7745ee02898d90f5cb6a77f6a2c62fe4473dfe4a0",
+      "curve": "f0cd15c86a767d9a0287e7fbe5548e8a128a4c16e4d9c381c29027d3cd812f04",
+      "steps": 256,
+      "circuits": 4096
+    },
+    "run": {
+      "wall_ns": 266761083,
+      "cpu_ns": 14735000,
+      "peak_rss_bytes": 1769472
+    },
+    "fit_ns": 10750000
+  }
+}

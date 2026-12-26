@@ -1,0 +1,1455 @@
+{
+  "schema": "aether.language.paired.v1",
+  "host": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+  "kits": {
+    "before": {
+      "source": "9d7c208dc02e4b81a5854645a15c46aa964c9a9e",
+      "manifest": "3a6f8d1bb195aa6b6a79f6e7ac32844b7755b2b157eefd0dbe2db16e47d1abdc",
+      "sdk": {
+        "llvm": "23.1.8",
+        "clang": "23.1.8",
+        "target": "arm64-apple-darwin27.3.0",
+        "cpu": "default",
+        "bundled": true,
+        "lld": true
+      },
+      "tools": {
+        "aethc-native": {
+          "sha256": "8bd1d796e92d7215fdb8cf531c59f7a0ca4b1b4da5dc96c1b3192a16361d799f",
+          "bytes": 595000
+        },
+        "jxz-native": {
+          "sha256": "3c32ac15e8fac8df8e1e28bb5d926c9b1f80403f986fdfd38fa8c0a676ed03a9",
+          "bytes": 155976
+        },
+        "aethc": {
+          "sha256": "aa15e3514c3b235c723976513905deaf28e5032c7ac95e6344a1b704de123fe2",
+          "bytes": 4795616
+        }
+      }
+    },
+    "after": {
+      "source": "ec7bc92dbd2794ef1077655eab63270c219b9706",
+      "manifest": "a73fc0ccd4483d003979bd4ffcdaba0b2708c0b4b37eaf5eeaabb85f6c333f53",
+      "sdk": {
+        "llvm": "23.1.8",
+        "clang": "23.1.8",
+        "target": "arm64-apple-darwin27.3.0",
+        "cpu": "default",
+        "bundled": true,
+        "lld": true
+      },
+      "tools": {
+        "aethc-native": {
+          "sha256": "b4dbc72b7f2336e023cc0efbac2882c9c07727c92e8b685fc831fa34109ac32e",
+          "bytes": 578744
+        },
+        "jxz-native": {
+          "sha256": "3c32ac15e8fac8df8e1e28bb5d926c9b1f80403f986fdfd38fa8c0a676ed03a9",
+          "bytes": 155976
+        },
+        "aethc": {
+          "sha256": "2bbd533bd1730c4d57bc3cb20f2049c3ef327fe92780f9c84b1db19090055d3a",
+          "bytes": 4905040
+        }
+      }
+    }
+  },
+  "head": "ec7bc92dbd2794ef1077655eab63270c219b9706",
+  "compiler": "Homebrew clang version 23.1.8",
+  "driver": "aether-cc",
+  "driver_sha256": "5d90766cf9900575a5abc43feceaa44466f11003e031edcff15a2d1cfed4da3d",
+  "llvm": "23.1.8",
+  "cpu": "default",
+  "sdkroot": "MacOSX27.0.sdk",
+  "source": "0aa6c04bfd5ced0db4facc2e5f79691b2f6a60e92c1b77487b00a896e4ccdf70",
+  "core": "99d356c308081276c550d0d796bea0c6a7f9d9ad30c36fcb098fcd66c2efed11",
+  "samples": [
+    {
+      "pair": 0,
+      "kit": "after",
+      "startup": {
+        "wall_ns": 4565500,
+        "cpu_ns": 1635000,
+        "peak_rss_bytes": 1523712
+      },
+      "check": {
+        "wall_ns": 369243375,
+        "cpu_ns": 272783000,
+        "peak_rss_bytes": 43565056
+      },
+      "build": {
+        "wall_ns": 787547208,
+        "cpu_ns": 688663000,
+        "peak_rss_bytes": 103432192
+      },
+      "run": {
+        "wall_ns": 368943042,
+        "cpu_ns": 11564000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8581000,
+      "bytes": 102872,
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "result": {
+        "checkpoint": "dd952f574966569282640bf7745ee02898d90f5cb6a77f6a2c62fe4473dfe4a0",
+        "curve": "f0cd15c86a767d9a0287e7fbe5548e8a128a4c16e4d9c381c29027d3cd812f04",
+        "steps": 256,
+        "circuits": 4096
+      },
+      "cold": {
+        "wall_ns": 1035250291,
+        "cpu_ns": 651060000,
+        "peak_rss_bytes": 56344576,
+        "total": 10,
+        "hits": 0,
+        "compiled": 10,
+        "jobs": 2,
+        "reasons": [
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing"
+        ]
+      },
+      "warm": {
+        "wall_ns": 379921750,
+        "cpu_ns": 241890000,
+        "peak_rss_bytes": 56492032,
+        "total": 10,
+        "hits": 10,
+        "compiled": 0,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      },
+      "edit": {
+        "wall_ns": 457102167,
+        "cpu_ns": 279029000,
+        "peak_rss_bytes": 56541184,
+        "total": 10,
+        "hits": 9,
+        "compiled": 1,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "definition",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      }
+    },
+    {
+      "pair": 0,
+      "kit": "before",
+      "startup": {
+        "wall_ns": 2855667,
+        "cpu_ns": 1659000,
+        "peak_rss_bytes": 1507328
+      },
+      "check": {
+        "wall_ns": 267506250,
+        "cpu_ns": 265471000,
+        "peak_rss_bytes": 43548672
+      },
+      "build": {
+        "wall_ns": 706570291,
+        "cpu_ns": 676555000,
+        "peak_rss_bytes": 104415232
+      },
+      "run": {
+        "wall_ns": 247330750,
+        "cpu_ns": 11332000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8299000,
+      "bytes": 102872,
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "result": {
+        "checkpoint": "dd952f574966569282640bf7745ee02898d90f5cb6a77f6a2c62fe4473dfe4a0",
+        "curve": "f0cd15c86a767d9a0287e7fbe5548e8a128a4c16e4d9c381c29027d3cd812f04",
+        "steps": 256,
+        "circuits": 4096
+      },
+      "cold": {
+        "wall_ns": 788539083,
+        "cpu_ns": 636469000,
+        "peak_rss_bytes": 56229888,
+        "total": 10,
+        "hits": 0,
+        "compiled": 10,
+        "jobs": 2,
+        "reasons": [
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing"
+        ]
+      },
+      "warm": {
+        "wall_ns": 373987084,
+        "cpu_ns": 238375000,
+        "peak_rss_bytes": 56344576,
+        "total": 10,
+        "hits": 10,
+        "compiled": 0,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      },
+      "edit": {
+        "wall_ns": 467086375,
+        "cpu_ns": 283121000,
+        "peak_rss_bytes": 56377344,
+        "total": 10,
+        "hits": 9,
+        "compiled": 1,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "definition",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      }
+    },
+    {
+      "pair": 1,
+      "kit": "before",
+      "startup": {
+        "wall_ns": 3002958,
+        "cpu_ns": 1750000,
+        "peak_rss_bytes": 1507328
+      },
+      "check": {
+        "wall_ns": 266151667,
+        "cpu_ns": 264558000,
+        "peak_rss_bytes": 43548672
+      },
+      "build": {
+        "wall_ns": 707901958,
+        "cpu_ns": 681698000,
+        "peak_rss_bytes": 104677376
+      },
+      "run": {
+        "wall_ns": 248132750,
+        "cpu_ns": 11804000,
+        "peak_rss_bytes": 1785856
+      },
+      "fit_ns": 8585000,
+      "bytes": 102872,
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "result": {
+        "checkpoint": "dd952f574966569282640bf7745ee02898d90f5cb6a77f6a2c62fe4473dfe4a0",
+        "curve": "f0cd15c86a767d9a0287e7fbe5548e8a128a4c16e4d9c381c29027d3cd812f04",
+        "steps": 256,
+        "circuits": 4096
+      },
+      "cold": {
+        "wall_ns": 785386000,
+        "cpu_ns": 639049000,
+        "peak_rss_bytes": 56639488,
+        "total": 10,
+        "hits": 0,
+        "compiled": 10,
+        "jobs": 2,
+        "reasons": [
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing"
+        ]
+      },
+      "warm": {
+        "wall_ns": 375689542,
+        "cpu_ns": 235999000,
+        "peak_rss_bytes": 56590336,
+        "total": 10,
+        "hits": 10,
+        "compiled": 0,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      },
+      "edit": {
+        "wall_ns": 461540916,
+        "cpu_ns": 289261000,
+        "peak_rss_bytes": 56737792,
+        "total": 10,
+        "hits": 9,
+        "compiled": 1,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "definition",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      }
+    },
+    {
+      "pair": 1,
+      "kit": "after",
+      "startup": {
+        "wall_ns": 2743625,
+        "cpu_ns": 1625000,
+        "peak_rss_bytes": 1523712
+      },
+      "check": {
+        "wall_ns": 273240166,
+        "cpu_ns": 271616000,
+        "peak_rss_bytes": 43548672
+      },
+      "build": {
+        "wall_ns": 699502750,
+        "cpu_ns": 667914000,
+        "peak_rss_bytes": 104218624
+      },
+      "run": {
+        "wall_ns": 251806542,
+        "cpu_ns": 11622000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8514000,
+      "bytes": 102872,
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "result": {
+        "checkpoint": "dd952f574966569282640bf7745ee02898d90f5cb6a77f6a2c62fe4473dfe4a0",
+        "curve": "f0cd15c86a767d9a0287e7fbe5548e8a128a4c16e4d9c381c29027d3cd812f04",
+        "steps": 256,
+        "circuits": 4096
+      },
+      "cold": {
+        "wall_ns": 784158167,
+        "cpu_ns": 631282000,
+        "peak_rss_bytes": 56246272,
+        "total": 10,
+        "hits": 0,
+        "compiled": 10,
+        "jobs": 2,
+        "reasons": [
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing"
+        ]
+      },
+      "warm": {
+        "wall_ns": 385446792,
+        "cpu_ns": 243269000,
+        "peak_rss_bytes": 56590336,
+        "total": 10,
+        "hits": 10,
+        "compiled": 0,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      },
+      "edit": {
+        "wall_ns": 484687875,
+        "cpu_ns": 287235000,
+        "peak_rss_bytes": 56508416,
+        "total": 10,
+        "hits": 9,
+        "compiled": 1,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "definition",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      }
+    },
+    {
+      "pair": 2,
+      "kit": "after",
+      "startup": {
+        "wall_ns": 2553125,
+        "cpu_ns": 1502000,
+        "peak_rss_bytes": 1523712
+      },
+      "check": {
+        "wall_ns": 272894833,
+        "cpu_ns": 271445000,
+        "peak_rss_bytes": 43548672
+      },
+      "build": {
+        "wall_ns": 704021500,
+        "cpu_ns": 677737000,
+        "peak_rss_bytes": 103677952
+      },
+      "run": {
+        "wall_ns": 264723000,
+        "cpu_ns": 11402000,
+        "peak_rss_bytes": 1785856
+      },
+      "fit_ns": 8528000,
+      "bytes": 102872,
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "result": {
+        "checkpoint": "dd952f574966569282640bf7745ee02898d90f5cb6a77f6a2c62fe4473dfe4a0",
+        "curve": "f0cd15c86a767d9a0287e7fbe5548e8a128a4c16e4d9c381c29027d3cd812f04",
+        "steps": 256,
+        "circuits": 4096
+      },
+      "cold": {
+        "wall_ns": 785353750,
+        "cpu_ns": 640545000,
+        "peak_rss_bytes": 56803328,
+        "total": 10,
+        "hits": 0,
+        "compiled": 10,
+        "jobs": 2,
+        "reasons": [
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing"
+        ]
+      },
+      "warm": {
+        "wall_ns": 378676500,
+        "cpu_ns": 242031000,
+        "peak_rss_bytes": 56246272,
+        "total": 10,
+        "hits": 10,
+        "compiled": 0,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      },
+      "edit": {
+        "wall_ns": 458848417,
+        "cpu_ns": 282317000,
+        "peak_rss_bytes": 56590336,
+        "total": 10,
+        "hits": 9,
+        "compiled": 1,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "definition",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      }
+    },
+    {
+      "pair": 2,
+      "kit": "before",
+      "startup": {
+        "wall_ns": 2804917,
+        "cpu_ns": 1720000,
+        "peak_rss_bytes": 1507328
+      },
+      "check": {
+        "wall_ns": 263618167,
+        "cpu_ns": 261800000,
+        "peak_rss_bytes": 43532288
+      },
+      "build": {
+        "wall_ns": 697678917,
+        "cpu_ns": 671859000,
+        "peak_rss_bytes": 103628800
+      },
+      "run": {
+        "wall_ns": 253748000,
+        "cpu_ns": 11407000,
+        "peak_rss_bytes": 1785856
+      },
+      "fit_ns": 8446000,
+      "bytes": 102872,
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "result": {
+        "checkpoint": "dd952f574966569282640bf7745ee02898d90f5cb6a77f6a2c62fe4473dfe4a0",
+        "curve": "f0cd15c86a767d9a0287e7fbe5548e8a128a4c16e4d9c381c29027d3cd812f04",
+        "steps": 256,
+        "circuits": 4096
+      },
+      "cold": {
+        "wall_ns": 808406000,
+        "cpu_ns": 650828000,
+        "peak_rss_bytes": 56557568,
+        "total": 10,
+        "hits": 0,
+        "compiled": 10,
+        "jobs": 2,
+        "reasons": [
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing"
+        ]
+      },
+      "warm": {
+        "wall_ns": 379053959,
+        "cpu_ns": 244817000,
+        "peak_rss_bytes": 56492032,
+        "total": 10,
+        "hits": 10,
+        "compiled": 0,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      },
+      "edit": {
+        "wall_ns": 460666334,
+        "cpu_ns": 283437000,
+        "peak_rss_bytes": 56541184,
+        "total": 10,
+        "hits": 9,
+        "compiled": 1,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "definition",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      }
+    },
+    {
+      "pair": 3,
+      "kit": "before",
+      "startup": {
+        "wall_ns": 2778333,
+        "cpu_ns": 1566000,
+        "peak_rss_bytes": 1507328
+      },
+      "check": {
+        "wall_ns": 267110916,
+        "cpu_ns": 265360000,
+        "peak_rss_bytes": 43548672
+      },
+      "build": {
+        "wall_ns": 700728041,
+        "cpu_ns": 676445000,
+        "peak_rss_bytes": 103759872
+      },
+      "run": {
+        "wall_ns": 249957833,
+        "cpu_ns": 11569000,
+        "peak_rss_bytes": 1785856
+      },
+      "fit_ns": 8577000,
+      "bytes": 102872,
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "result": {
+        "checkpoint": "dd952f574966569282640bf7745ee02898d90f5cb6a77f6a2c62fe4473dfe4a0",
+        "curve": "f0cd15c86a767d9a0287e7fbe5548e8a128a4c16e4d9c381c29027d3cd812f04",
+        "steps": 256,
+        "circuits": 4096
+      },
+      "cold": {
+        "wall_ns": 796326875,
+        "cpu_ns": 649740000,
+        "peak_rss_bytes": 56377344,
+        "total": 10,
+        "hits": 0,
+        "compiled": 10,
+        "jobs": 2,
+        "reasons": [
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing"
+        ]
+      },
+      "warm": {
+        "wall_ns": 383542959,
+        "cpu_ns": 252984000,
+        "peak_rss_bytes": 56426496,
+        "total": 10,
+        "hits": 10,
+        "compiled": 0,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      },
+      "edit": {
+        "wall_ns": 459221000,
+        "cpu_ns": 287384000,
+        "peak_rss_bytes": 56705024,
+        "total": 10,
+        "hits": 9,
+        "compiled": 1,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "definition",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      }
+    },
+    {
+      "pair": 3,
+      "kit": "after",
+      "startup": {
+        "wall_ns": 2795167,
+        "cpu_ns": 1701000,
+        "peak_rss_bytes": 1523712
+      },
+      "check": {
+        "wall_ns": 274308792,
+        "cpu_ns": 272326000,
+        "peak_rss_bytes": 43548672
+      },
+      "build": {
+        "wall_ns": 772667875,
+        "cpu_ns": 680856000,
+        "peak_rss_bytes": 103956480
+      },
+      "run": {
+        "wall_ns": 248604542,
+        "cpu_ns": 11623000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8543000,
+      "bytes": 102872,
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "result": {
+        "checkpoint": "dd952f574966569282640bf7745ee02898d90f5cb6a77f6a2c62fe4473dfe4a0",
+        "curve": "f0cd15c86a767d9a0287e7fbe5548e8a128a4c16e4d9c381c29027d3cd812f04",
+        "steps": 256,
+        "circuits": 4096
+      },
+      "cold": {
+        "wall_ns": 784115166,
+        "cpu_ns": 633145000,
+        "peak_rss_bytes": 56442880,
+        "total": 10,
+        "hits": 0,
+        "compiled": 10,
+        "jobs": 2,
+        "reasons": [
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing"
+        ]
+      },
+      "warm": {
+        "wall_ns": 376873500,
+        "cpu_ns": 243052000,
+        "peak_rss_bytes": 56442880,
+        "total": 10,
+        "hits": 10,
+        "compiled": 0,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      },
+      "edit": {
+        "wall_ns": 475002583,
+        "cpu_ns": 295595000,
+        "peak_rss_bytes": 56197120,
+        "total": 10,
+        "hits": 9,
+        "compiled": 1,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "definition",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      }
+    },
+    {
+      "pair": 4,
+      "kit": "after",
+      "startup": {
+        "wall_ns": 3228416,
+        "cpu_ns": 2212000,
+        "peak_rss_bytes": 1523712
+      },
+      "check": {
+        "wall_ns": 270251833,
+        "cpu_ns": 268387000,
+        "peak_rss_bytes": 43565056
+      },
+      "build": {
+        "wall_ns": 700512750,
+        "cpu_ns": 671762000,
+        "peak_rss_bytes": 103923712
+      },
+      "run": {
+        "wall_ns": 250851250,
+        "cpu_ns": 11565000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8567000,
+      "bytes": 102872,
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "result": {
+        "checkpoint": "dd952f574966569282640bf7745ee02898d90f5cb6a77f6a2c62fe4473dfe4a0",
+        "curve": "f0cd15c86a767d9a0287e7fbe5548e8a128a4c16e4d9c381c29027d3cd812f04",
+        "steps": 256,
+        "circuits": 4096
+      },
+      "cold": {
+        "wall_ns": 783119583,
+        "cpu_ns": 631669000,
+        "peak_rss_bytes": 56213504,
+        "total": 10,
+        "hits": 0,
+        "compiled": 10,
+        "jobs": 2,
+        "reasons": [
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing"
+        ]
+      },
+      "warm": {
+        "wall_ns": 380368500,
+        "cpu_ns": 245653000,
+        "peak_rss_bytes": 56541184,
+        "total": 10,
+        "hits": 10,
+        "compiled": 0,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      },
+      "edit": {
+        "wall_ns": 464208542,
+        "cpu_ns": 282268000,
+        "peak_rss_bytes": 56000512,
+        "total": 10,
+        "hits": 9,
+        "compiled": 1,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "definition",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      }
+    },
+    {
+      "pair": 4,
+      "kit": "before",
+      "startup": {
+        "wall_ns": 2629417,
+        "cpu_ns": 1475000,
+        "peak_rss_bytes": 1507328
+      },
+      "check": {
+        "wall_ns": 261016209,
+        "cpu_ns": 259556000,
+        "peak_rss_bytes": 43548672
+      },
+      "build": {
+        "wall_ns": 702572667,
+        "cpu_ns": 666978000,
+        "peak_rss_bytes": 103776256
+      },
+      "run": {
+        "wall_ns": 246457791,
+        "cpu_ns": 11509000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8498000,
+      "bytes": 102872,
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "result": {
+        "checkpoint": "dd952f574966569282640bf7745ee02898d90f5cb6a77f6a2c62fe4473dfe4a0",
+        "curve": "f0cd15c86a767d9a0287e7fbe5548e8a128a4c16e4d9c381c29027d3cd812f04",
+        "steps": 256,
+        "circuits": 4096
+      },
+      "cold": {
+        "wall_ns": 799969917,
+        "cpu_ns": 651643000,
+        "peak_rss_bytes": 56737792,
+        "total": 10,
+        "hits": 0,
+        "compiled": 10,
+        "jobs": 2,
+        "reasons": [
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing"
+        ]
+      },
+      "warm": {
+        "wall_ns": 410731750,
+        "cpu_ns": 257748000,
+        "peak_rss_bytes": 56344576,
+        "total": 10,
+        "hits": 10,
+        "compiled": 0,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      },
+      "edit": {
+        "wall_ns": 458071583,
+        "cpu_ns": 279638000,
+        "peak_rss_bytes": 56475648,
+        "total": 10,
+        "hits": 9,
+        "compiled": 1,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "definition",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      }
+    },
+    {
+      "pair": 5,
+      "kit": "before",
+      "startup": {
+        "wall_ns": 2571292,
+        "cpu_ns": 1535000,
+        "peak_rss_bytes": 1507328
+      },
+      "check": {
+        "wall_ns": 269019000,
+        "cpu_ns": 267281000,
+        "peak_rss_bytes": 43548672
+      },
+      "build": {
+        "wall_ns": 704290250,
+        "cpu_ns": 669999000,
+        "peak_rss_bytes": 103694336
+      },
+      "run": {
+        "wall_ns": 247362084,
+        "cpu_ns": 11318000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8309000,
+      "bytes": 102872,
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "result": {
+        "checkpoint": "dd952f574966569282640bf7745ee02898d90f5cb6a77f6a2c62fe4473dfe4a0",
+        "curve": "f0cd15c86a767d9a0287e7fbe5548e8a128a4c16e4d9c381c29027d3cd812f04",
+        "steps": 256,
+        "circuits": 4096
+      },
+      "cold": {
+        "wall_ns": 788987375,
+        "cpu_ns": 645801000,
+        "peak_rss_bytes": 56573952,
+        "total": 10,
+        "hits": 0,
+        "compiled": 10,
+        "jobs": 2,
+        "reasons": [
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing"
+        ]
+      },
+      "warm": {
+        "wall_ns": 378434834,
+        "cpu_ns": 249571000,
+        "peak_rss_bytes": 56557568,
+        "total": 10,
+        "hits": 10,
+        "compiled": 0,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      },
+      "edit": {
+        "wall_ns": 457824541,
+        "cpu_ns": 284067000,
+        "peak_rss_bytes": 56229888,
+        "total": 10,
+        "hits": 9,
+        "compiled": 1,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "definition",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      }
+    },
+    {
+      "pair": 5,
+      "kit": "after",
+      "startup": {
+        "wall_ns": 2861334,
+        "cpu_ns": 1699000,
+        "peak_rss_bytes": 1523712
+      },
+      "check": {
+        "wall_ns": 267170000,
+        "cpu_ns": 265389000,
+        "peak_rss_bytes": 43548672
+      },
+      "build": {
+        "wall_ns": 734075792,
+        "cpu_ns": 695129000,
+        "peak_rss_bytes": 103890944
+      },
+      "run": {
+        "wall_ns": 269669708,
+        "cpu_ns": 11507000,
+        "peak_rss_bytes": 1753088
+      },
+      "fit_ns": 8412000,
+      "bytes": 102872,
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "result": {
+        "checkpoint": "dd952f574966569282640bf7745ee02898d90f5cb6a77f6a2c62fe4473dfe4a0",
+        "curve": "f0cd15c86a767d9a0287e7fbe5548e8a128a4c16e4d9c381c29027d3cd812f04",
+        "steps": 256,
+        "circuits": 4096
+      },
+      "cold": {
+        "wall_ns": 806197417,
+        "cpu_ns": 654527000,
+        "peak_rss_bytes": 56442880,
+        "total": 10,
+        "hits": 0,
+        "compiled": 10,
+        "jobs": 2,
+        "reasons": [
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing"
+        ]
+      },
+      "warm": {
+        "wall_ns": 380892291,
+        "cpu_ns": 251871000,
+        "peak_rss_bytes": 56623104,
+        "total": 10,
+        "hits": 10,
+        "compiled": 0,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      },
+      "edit": {
+        "wall_ns": 461458208,
+        "cpu_ns": 281677000,
+        "peak_rss_bytes": 56672256,
+        "total": 10,
+        "hits": 9,
+        "compiled": 1,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "definition",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      }
+    },
+    {
+      "pair": 6,
+      "kit": "after",
+      "startup": {
+        "wall_ns": 2964458,
+        "cpu_ns": 1841000,
+        "peak_rss_bytes": 1523712
+      },
+      "check": {
+        "wall_ns": 268812000,
+        "cpu_ns": 266911000,
+        "peak_rss_bytes": 43548672
+      },
+      "build": {
+        "wall_ns": 703073292,
+        "cpu_ns": 674505000,
+        "peak_rss_bytes": 104529920
+      },
+      "run": {
+        "wall_ns": 249608792,
+        "cpu_ns": 11379000,
+        "peak_rss_bytes": 1785856
+      },
+      "fit_ns": 8520000,
+      "bytes": 102872,
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "result": {
+        "checkpoint": "dd952f574966569282640bf7745ee02898d90f5cb6a77f6a2c62fe4473dfe4a0",
+        "curve": "f0cd15c86a767d9a0287e7fbe5548e8a128a4c16e4d9c381c29027d3cd812f04",
+        "steps": 256,
+        "circuits": 4096
+      },
+      "cold": {
+        "wall_ns": 804150208,
+        "cpu_ns": 642320000,
+        "peak_rss_bytes": 56492032,
+        "total": 10,
+        "hits": 0,
+        "compiled": 10,
+        "jobs": 2,
+        "reasons": [
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing"
+        ]
+      },
+      "warm": {
+        "wall_ns": 392558333,
+        "cpu_ns": 246911000,
+        "peak_rss_bytes": 56328192,
+        "total": 10,
+        "hits": 10,
+        "compiled": 0,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      },
+      "edit": {
+        "wall_ns": 483760583,
+        "cpu_ns": 300310000,
+        "peak_rss_bytes": 56377344,
+        "total": 10,
+        "hits": 9,
+        "compiled": 1,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "definition",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      }
+    },
+    {
+      "pair": 6,
+      "kit": "before",
+      "startup": {
+        "wall_ns": 3140042,
+        "cpu_ns": 2343000,
+        "peak_rss_bytes": 1507328
+      },
+      "check": {
+        "wall_ns": 274255375,
+        "cpu_ns": 272341000,
+        "peak_rss_bytes": 43565056
+      },
+      "build": {
+        "wall_ns": 921590459,
+        "cpu_ns": 709972000,
+        "peak_rss_bytes": 103956480
+      },
+      "run": {
+        "wall_ns": 249176959,
+        "cpu_ns": 11943000,
+        "peak_rss_bytes": 1785856
+      },
+      "fit_ns": 8692000,
+      "bytes": 102872,
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "result": {
+        "checkpoint": "dd952f574966569282640bf7745ee02898d90f5cb6a77f6a2c62fe4473dfe4a0",
+        "curve": "f0cd15c86a767d9a0287e7fbe5548e8a128a4c16e4d9c381c29027d3cd812f04",
+        "steps": 256,
+        "circuits": 4096
+      },
+      "cold": {
+        "wall_ns": 913843208,
+        "cpu_ns": 657306000,
+        "peak_rss_bytes": 56623104,
+        "total": 10,
+        "hits": 0,
+        "compiled": 10,
+        "jobs": 2,
+        "reasons": [
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing",
+          "missing"
+        ]
+      },
+      "warm": {
+        "wall_ns": 401075041,
+        "cpu_ns": 259565000,
+        "peak_rss_bytes": 56754176,
+        "total": 10,
+        "hits": 10,
+        "compiled": 0,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      },
+      "edit": {
+        "wall_ns": 473983208,
+        "cpu_ns": 288505000,
+        "peak_rss_bytes": 56705024,
+        "total": 10,
+        "hits": 9,
+        "compiled": 1,
+        "jobs": 2,
+        "reasons": [
+          "hit",
+          "hit",
+          "definition",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit",
+          "hit"
+        ]
+      }
+    }
+  ],
+  "paired_delta_pct": {
+    "startup": {
+      "min": -8.977,
+      "median": -2.493,
+      "max": 22.781
+    },
+    "check": {
+      "min": -1.985,
+      "median": 2.679,
+      "max": 3.538
+    },
+    "build": {
+      "min": -23.711,
+      "median": 0.30800000000000005,
+      "max": 10.266
+    },
+    "cold": {
+      "min": -12.003,
+      "median": -1.8199999999999998,
+      "max": 2.181
+    },
+    "warm": {
+      "min": -7.392,
+      "median": -0.9195000000000001,
+      "max": 2.597
+    },
+    "edit": {
+      "min": -0.395,
+      "median": 1.7015000000000002,
+      "max": 5.015
+    },
+    "run": {
+      "min": -0.541,
+      "median": 1.6320000000000001,
+      "max": 9.018
+    },
+    "fit_ns": {
+      "min": -1.979,
+      "median": 0.20800000000000002,
+      "max": 1.24
+    }
+  }
+}

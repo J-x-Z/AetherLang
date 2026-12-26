@@ -1,0 +1,1290 @@
+{
+  "attributes": "line-initial spelling counts only, not parsed usages",
+  "base": {
+    "commit": "8fa8005b43c2a0f14ea71e37db7afa6a31da796c",
+    "csv_sha256": "73cb4da149ba80ddd823c3a0e5e7df464e6f2528705858221d2b96f45b3361e3",
+    "group": {
+      "diagnostic": {
+        ".aeth": 27,
+        ".ath": 2,
+        "bytes": 4359,
+        "export_at": 0,
+        "export_hash": 16,
+        "files": 29,
+        "lines": 134,
+        "main": 29,
+        "nonblank": 134,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "examples": {
+        ".aeth": 48,
+        ".ath": 2,
+        "bytes": 79264,
+        "export_at": 0,
+        "export_hash": 11,
+        "files": 50,
+        "lines": 2076,
+        "main": 27,
+        "nonblank": 1996,
+        "repr_at": 5,
+        "repr_hash": 0
+      },
+      "jxz": {
+        ".aeth": 28,
+        "bytes": 194068,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 28,
+        "lines": 4307,
+        "main": 1,
+        "nonblank": 3927,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "legacy-example": {
+        ".aeth": 10,
+        "bytes": 5234,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 10,
+        "lines": 270,
+        "main": 10,
+        "nonblank": 230,
+        "repr_at": 0,
+        "repr_hash": 1
+      },
+      "legacy-src-lib": {
+        ".aeth": 1,
+        "bytes": 843,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 1,
+        "lines": 32,
+        "main": 0,
+        "nonblank": 27,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "root-smoke": {
+        ".aeth": 1,
+        "bytes": 31,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 1,
+        "lines": 1,
+        "main": 1,
+        "nonblank": 1,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "runtime": {
+        ".aeth": 8,
+        "bytes": 64318,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 8,
+        "lines": 1364,
+        "main": 0,
+        "nonblank": 1364,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "runtime-fault": {
+        ".aeth": 5,
+        "bytes": 2110,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 5,
+        "lines": 56,
+        "main": 5,
+        "nonblank": 56,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "src_aether": {
+        ".aeth": 66,
+        "bytes": 653401,
+        "export_at": 0,
+        "export_hash": 1,
+        "files": 66,
+        "lines": 10276,
+        "main": 4,
+        "nonblank": 10173,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "stdlib": {
+        ".aeth": 136,
+        "bytes": 854888,
+        "export_at": 0,
+        "export_hash": 3,
+        "files": 136,
+        "lines": 18716,
+        "main": 2,
+        "nonblank": 18182,
+        "repr_at": 15,
+        "repr_hash": 1
+      },
+      "tests": {
+        ".aeth": 342,
+        ".ath": 28,
+        "bytes": 724946,
+        "export_at": 11,
+        "export_hash": 96,
+        "files": 370,
+        "lines": 16279,
+        "main": 322,
+        "nonblank": 15785,
+        "repr_at": 35,
+        "repr_hash": 6
+      },
+      "tools": {
+        ".aeth": 23,
+        "bytes": 125039,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 23,
+        "lines": 2815,
+        "main": 11,
+        "nonblank": 2799,
+        "repr_at": 0,
+        "repr_hash": 0
+      }
+    },
+    "profile": {
+      "Core": {
+        ".aeth": 672,
+        "bytes": 2624042,
+        "export_at": 11,
+        "export_hash": 127,
+        "files": 672,
+        "lines": 54200,
+        "main": 381,
+        "nonblank": 52582,
+        "repr_at": 55,
+        "repr_hash": 8
+      },
+      "Device": {
+        ".aeth": 12,
+        "bytes": 65804,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 12,
+        "lines": 1407,
+        "main": 0,
+        "nonblank": 1407,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "QISA": {
+        ".aeth": 11,
+        "bytes": 5097,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 11,
+        "lines": 185,
+        "main": 0,
+        "nonblank": 185,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "Script": {
+        ".ath": 32,
+        "bytes": 13558,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 32,
+        "lines": 534,
+        "main": 31,
+        "nonblank": 500,
+        "repr_at": 0,
+        "repr_hash": 0
+      }
+    },
+    "role": {
+      "compiler": {
+        ".aeth": 66,
+        "bytes": 653401,
+        "export_at": 0,
+        "export_hash": 1,
+        "files": 66,
+        "lines": 10276,
+        "main": 4,
+        "nonblank": 10173,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "example": {
+        ".aeth": 48,
+        ".ath": 2,
+        "bytes": 79264,
+        "export_at": 0,
+        "export_hash": 11,
+        "files": 50,
+        "lines": 2076,
+        "main": 27,
+        "nonblank": 1996,
+        "repr_at": 5,
+        "repr_hash": 0
+      },
+      "excluded": {
+        ".aeth": 11,
+        "bytes": 6077,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 11,
+        "lines": 302,
+        "main": 10,
+        "nonblank": 257,
+        "repr_at": 0,
+        "repr_hash": 1
+      },
+      "negative": {
+        ".aeth": 32,
+        ".ath": 2,
+        "bytes": 6469,
+        "export_at": 0,
+        "export_hash": 16,
+        "files": 34,
+        "lines": 190,
+        "main": 34,
+        "nonblank": 190,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "product": {
+        ".aeth": 59,
+        "bytes": 383425,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 59,
+        "lines": 8486,
+        "main": 12,
+        "nonblank": 8090,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "stdlib": {
+        ".aeth": 136,
+        "bytes": 854888,
+        "export_at": 0,
+        "export_hash": 3,
+        "files": 136,
+        "lines": 18716,
+        "main": 2,
+        "nonblank": 18182,
+        "repr_at": 15,
+        "repr_hash": 1
+      },
+      "test": {
+        ".aeth": 343,
+        ".ath": 28,
+        "bytes": 724977,
+        "export_at": 11,
+        "export_hash": 96,
+        "files": 371,
+        "lines": 16280,
+        "main": 323,
+        "nonblank": 15786,
+        "repr_at": 35,
+        "repr_hash": 6
+      }
+    },
+    "total": {
+      ".aeth": 695,
+      ".ath": 32,
+      "bytes": 2708501,
+      "export_at": 11,
+      "export_hash": 127,
+      "files": 727,
+      "lines": 56326,
+      "main": 412,
+      "nonblank": 54674,
+      "repr_at": 55,
+      "repr_hash": 8
+    }
+  },
+  "base_to_revision": {
+    "added": 421,
+    "deleted": 10,
+    "modified": 92,
+    "unchanged": 625
+  },
+  "check": {
+    "compilers": {
+      "baseline": {
+        "sha256": "bd41a4c75cca8a6372e76dea7413e8cf7afeeb8534376a5d6338452e0c3b4937",
+        "version": "aethc 0.3.3 (self-hosted)"
+      },
+      "current": {
+        "sha256": "3611f072118319a2591bb0879324fbc6882c0953b69428e0c2146dff9f4b95fd",
+        "version": "aethc 0.4.0-dev (self-hosted)"
+      }
+    },
+    "samples": {
+      "examples/ai_native_test.aeth": {
+        "baseline": {
+          "column": 34,
+          "exit": 1,
+          "line": 5,
+          "status": "diagnostic"
+        },
+        "current": {
+          "column": 25,
+          "exit": 1,
+          "line": 23,
+          "status": "diagnostic"
+        },
+        "same_source_as_base": true
+      },
+      "examples/core_test.aeth": {
+        "baseline": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": true
+      },
+      "examples/effect_test.aeth": {
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": false
+      },
+      "examples/error_handling.aeth": {
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": false
+      },
+      "examples/fibonacci.aeth": {
+        "baseline": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": true
+      },
+      "examples/generics_test.aeth": {
+        "baseline": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": true
+      },
+      "examples/hello.aeth": {
+        "baseline": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": true
+      },
+      "examples/hello.ath": {
+        "baseline": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": true
+      },
+      "examples/if_else.aeth": {
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": false
+      },
+      "examples/inference/server.aeth": {
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": false
+      },
+      "examples/learning/train.aeth": {
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": false
+      },
+      "examples/ownership.aeth": {
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": false
+      },
+      "examples/quantum/debug_bell.aeth": {
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": false
+      },
+      "examples/simple.aeth": {
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": false
+      },
+      "examples/struct_kernel_test.aeth": {
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": false
+      },
+      "examples/struct_lit.aeth": {
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": false
+      },
+      "examples/struct_simple.aeth": {
+        "baseline": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": true
+      },
+      "examples/struct_test.aeth": {
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": false
+      },
+      "examples/test_print.aeth": {
+        "baseline": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": true
+      },
+      "examples/variables.aeth": {
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": false
+      },
+      "examples/vqpu/shot_parity.ath": {
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": true
+      },
+      "jxz/src/main.aeth": {
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": false
+      },
+      "src_aether/core/aethc.aeth": {
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": true
+      },
+      "tests/regressions/arena/moved.aeth": {
+        "current": {
+          "column": 28,
+          "exit": 1,
+          "line": 6,
+          "status": "expected_rejection"
+        },
+        "same_source_as_base": true
+      },
+      "tests/regressions/async04/script_await.ath": {
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": false
+      },
+      "tests/regressions/language04/memory/fields.aeth": {
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": false
+      },
+      "tests/regressions/script/bad_indent.ath": {
+        "current": {
+          "column": 3,
+          "exit": 1,
+          "line": 3,
+          "status": "expected_rejection"
+        },
+        "same_source_as_base": true
+      },
+      "tests/regressions/script/compute.ath": {
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": true
+      },
+      "tests/regressions/script/uninitialized.ath": {
+        "current": {
+          "column": 12,
+          "exit": 1,
+          "line": 4,
+          "status": "expected_rejection"
+        },
+        "same_source_as_base": true
+      },
+      "tests/regressions/script04/grouping.ath": {
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": false
+      },
+      "tools/graphics/main.aeth": {
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": false
+      },
+      "tools/protocol/driver.aeth": {
+        "current": {
+          "exit": 0,
+          "status": "accepted"
+        },
+        "same_source_as_base": false
+      }
+    }
+  },
+  "exclusions": "ignored files, other suffixes and source strings in non-Aether test drivers omitted",
+  "lines": "physical and nonblank lines, including comments",
+  "profiles": "Core/Script by extension, separating Device/QISA kernels and Composite examples",
+  "revision": {
+    "commit": "38887b523708d3d50dce7d9ecba237b8429d3079",
+    "csv_sha256": "cdc3f1d437909d06e9bf3524e235b4c25b13454c78ff4f706f25e2408af1458b",
+    "group": {
+      "diagnostic": {
+        ".aeth": 118,
+        ".ath": 2,
+        "bytes": 16095,
+        "export_at": 0,
+        "export_hash": 16,
+        "files": 120,
+        "lines": 371,
+        "main": 62,
+        "nonblank": 371,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "examples": {
+        ".aeth": 104,
+        ".ath": 6,
+        "bytes": 205409,
+        "export_at": 0,
+        "export_hash": 27,
+        "files": 110,
+        "lines": 5239,
+        "main": 66,
+        "nonblank": 5050,
+        "repr_at": 6,
+        "repr_hash": 1
+      },
+      "jxz": {
+        ".aeth": 25,
+        "bytes": 220171,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 25,
+        "lines": 4267,
+        "main": 1,
+        "nonblank": 4153,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "legacy-example": {
+        ".aeth": 1,
+        "bytes": 1010,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 1,
+        "lines": 45,
+        "main": 1,
+        "nonblank": 38,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "legacy-src-lib": {
+        ".aeth": 1,
+        "bytes": 843,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 1,
+        "lines": 32,
+        "main": 0,
+        "nonblank": 27,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "provenance": {
+        ".aeth": 3,
+        "bytes": 19035,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 3,
+        "lines": 315,
+        "main": 0,
+        "nonblank": 315,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "root-smoke": {
+        ".aeth": 1,
+        "bytes": 31,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 1,
+        "lines": 1,
+        "main": 1,
+        "nonblank": 1,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "runtime": {
+        ".aeth": 13,
+        "bytes": 77483,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 13,
+        "lines": 1734,
+        "main": 0,
+        "nonblank": 1733,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "runtime-fault": {
+        ".aeth": 7,
+        "bytes": 2514,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 7,
+        "lines": 71,
+        "main": 6,
+        "nonblank": 71,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "src_aether": {
+        ".aeth": 101,
+        "bytes": 967726,
+        "export_at": 0,
+        "export_hash": 1,
+        "files": 101,
+        "lines": 17232,
+        "main": 4,
+        "nonblank": 17040,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "stdlib": {
+        ".aeth": 216,
+        "bytes": 1660688,
+        "export_at": 0,
+        "export_hash": 349,
+        "files": 216,
+        "lines": 38325,
+        "main": 2,
+        "nonblank": 37427,
+        "repr_at": 67,
+        "repr_hash": 1
+      },
+      "tests": {
+        ".aeth": 455,
+        ".ath": 32,
+        "bytes": 1010606,
+        "export_at": 11,
+        "export_hash": 121,
+        "files": 487,
+        "lines": 23098,
+        "main": 418,
+        "nonblank": 22529,
+        "repr_at": 41,
+        "repr_hash": 6
+      },
+      "tools": {
+        ".aeth": 53,
+        "bytes": 343935,
+        "export_at": 0,
+        "export_hash": 2,
+        "files": 53,
+        "lines": 7638,
+        "main": 21,
+        "nonblank": 7593,
+        "repr_at": 0,
+        "repr_hash": 0
+      }
+    },
+    "profile": {
+      "Composite": {
+        ".aeth": 2,
+        "bytes": 512,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 2,
+        "lines": 14,
+        "main": 0,
+        "nonblank": 12,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "Core": {
+        ".aeth": 1061,
+        "bytes": 4422990,
+        "export_at": 11,
+        "export_hash": 516,
+        "files": 1061,
+        "lines": 95708,
+        "main": 543,
+        "nonblank": 93732,
+        "repr_at": 114,
+        "repr_hash": 8
+      },
+      "Device": {
+        ".aeth": 24,
+        "bytes": 80993,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 24,
+        "lines": 1835,
+        "main": 0,
+        "nonblank": 1834,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "QISA": {
+        ".aeth": 11,
+        "bytes": 5097,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 11,
+        "lines": 185,
+        "main": 0,
+        "nonblank": 185,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "Script": {
+        ".ath": 40,
+        "bytes": 15954,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 40,
+        "lines": 626,
+        "main": 39,
+        "nonblank": 585,
+        "repr_at": 0,
+        "repr_hash": 0
+      }
+    },
+    "role": {
+      "compiler": {
+        ".aeth": 101,
+        "bytes": 967726,
+        "export_at": 0,
+        "export_hash": 1,
+        "files": 101,
+        "lines": 17232,
+        "main": 4,
+        "nonblank": 17040,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "example": {
+        ".aeth": 104,
+        ".ath": 6,
+        "bytes": 205409,
+        "export_at": 0,
+        "export_hash": 27,
+        "files": 110,
+        "lines": 5239,
+        "main": 66,
+        "nonblank": 5050,
+        "repr_at": 6,
+        "repr_hash": 1
+      },
+      "excluded": {
+        ".aeth": 2,
+        "bytes": 1853,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 2,
+        "lines": 77,
+        "main": 1,
+        "nonblank": 65,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "generated": {
+        ".aeth": 3,
+        "bytes": 19035,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 3,
+        "lines": 315,
+        "main": 0,
+        "nonblank": 315,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "negative": {
+        ".aeth": 125,
+        ".ath": 2,
+        "bytes": 18609,
+        "export_at": 0,
+        "export_hash": 16,
+        "files": 127,
+        "lines": 442,
+        "main": 68,
+        "nonblank": 442,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "product": {
+        ".aeth": 91,
+        "bytes": 641589,
+        "export_at": 0,
+        "export_hash": 2,
+        "files": 91,
+        "lines": 13639,
+        "main": 22,
+        "nonblank": 13479,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "stdlib": {
+        ".aeth": 216,
+        "bytes": 1660688,
+        "export_at": 0,
+        "export_hash": 349,
+        "files": 216,
+        "lines": 38325,
+        "main": 2,
+        "nonblank": 37427,
+        "repr_at": 67,
+        "repr_hash": 1
+      },
+      "test": {
+        ".aeth": 456,
+        ".ath": 32,
+        "bytes": 1010637,
+        "export_at": 11,
+        "export_hash": 121,
+        "files": 488,
+        "lines": 23099,
+        "main": 419,
+        "nonblank": 22530,
+        "repr_at": 41,
+        "repr_hash": 6
+      }
+    },
+    "total": {
+      ".aeth": 1098,
+      ".ath": 40,
+      "bytes": 4525546,
+      "export_at": 11,
+      "export_hash": 516,
+      "files": 1138,
+      "lines": 98368,
+      "main": 582,
+      "nonblank": 96348,
+      "repr_at": 114,
+      "repr_hash": 8
+    }
+  },
+  "revision_to_worktree": {
+    "added": 0,
+    "deleted": 0,
+    "modified": 0,
+    "unchanged": 1138
+  },
+  "roles": "product=tools+jxz+runtime; compiler=src_aether; stale examples in excluded",
+  "schema": "aether.corpus.v1",
+  "scope": "Git .aeth and .ath files; no embedded strings or build outputs",
+  "source_status": [],
+  "worktree": {
+    "commit": null,
+    "csv_sha256": "cdc3f1d437909d06e9bf3524e235b4c25b13454c78ff4f706f25e2408af1458b",
+    "group": {
+      "diagnostic": {
+        ".aeth": 118,
+        ".ath": 2,
+        "bytes": 16095,
+        "export_at": 0,
+        "export_hash": 16,
+        "files": 120,
+        "lines": 371,
+        "main": 62,
+        "nonblank": 371,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "examples": {
+        ".aeth": 104,
+        ".ath": 6,
+        "bytes": 205409,
+        "export_at": 0,
+        "export_hash": 27,
+        "files": 110,
+        "lines": 5239,
+        "main": 66,
+        "nonblank": 5050,
+        "repr_at": 6,
+        "repr_hash": 1
+      },
+      "jxz": {
+        ".aeth": 25,
+        "bytes": 220171,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 25,
+        "lines": 4267,
+        "main": 1,
+        "nonblank": 4153,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "legacy-example": {
+        ".aeth": 1,
+        "bytes": 1010,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 1,
+        "lines": 45,
+        "main": 1,
+        "nonblank": 38,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "legacy-src-lib": {
+        ".aeth": 1,
+        "bytes": 843,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 1,
+        "lines": 32,
+        "main": 0,
+        "nonblank": 27,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "provenance": {
+        ".aeth": 3,
+        "bytes": 19035,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 3,
+        "lines": 315,
+        "main": 0,
+        "nonblank": 315,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "root-smoke": {
+        ".aeth": 1,
+        "bytes": 31,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 1,
+        "lines": 1,
+        "main": 1,
+        "nonblank": 1,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "runtime": {
+        ".aeth": 13,
+        "bytes": 77483,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 13,
+        "lines": 1734,
+        "main": 0,
+        "nonblank": 1733,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "runtime-fault": {
+        ".aeth": 7,
+        "bytes": 2514,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 7,
+        "lines": 71,
+        "main": 6,
+        "nonblank": 71,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "src_aether": {
+        ".aeth": 101,
+        "bytes": 967726,
+        "export_at": 0,
+        "export_hash": 1,
+        "files": 101,
+        "lines": 17232,
+        "main": 4,
+        "nonblank": 17040,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "stdlib": {
+        ".aeth": 216,
+        "bytes": 1660688,
+        "export_at": 0,
+        "export_hash": 349,
+        "files": 216,
+        "lines": 38325,
+        "main": 2,
+        "nonblank": 37427,
+        "repr_at": 67,
+        "repr_hash": 1
+      },
+      "tests": {
+        ".aeth": 455,
+        ".ath": 32,
+        "bytes": 1010606,
+        "export_at": 11,
+        "export_hash": 121,
+        "files": 487,
+        "lines": 23098,
+        "main": 418,
+        "nonblank": 22529,
+        "repr_at": 41,
+        "repr_hash": 6
+      },
+      "tools": {
+        ".aeth": 53,
+        "bytes": 343935,
+        "export_at": 0,
+        "export_hash": 2,
+        "files": 53,
+        "lines": 7638,
+        "main": 21,
+        "nonblank": 7593,
+        "repr_at": 0,
+        "repr_hash": 0
+      }
+    },
+    "head": "38887b523708d3d50dce7d9ecba237b8429d3079",
+    "profile": {
+      "Composite": {
+        ".aeth": 2,
+        "bytes": 512,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 2,
+        "lines": 14,
+        "main": 0,
+        "nonblank": 12,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "Core": {
+        ".aeth": 1061,
+        "bytes": 4422990,
+        "export_at": 11,
+        "export_hash": 516,
+        "files": 1061,
+        "lines": 95708,
+        "main": 543,
+        "nonblank": 93732,
+        "repr_at": 114,
+        "repr_hash": 8
+      },
+      "Device": {
+        ".aeth": 24,
+        "bytes": 80993,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 24,
+        "lines": 1835,
+        "main": 0,
+        "nonblank": 1834,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "QISA": {
+        ".aeth": 11,
+        "bytes": 5097,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 11,
+        "lines": 185,
+        "main": 0,
+        "nonblank": 185,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "Script": {
+        ".ath": 40,
+        "bytes": 15954,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 40,
+        "lines": 626,
+        "main": 39,
+        "nonblank": 585,
+        "repr_at": 0,
+        "repr_hash": 0
+      }
+    },
+    "role": {
+      "compiler": {
+        ".aeth": 101,
+        "bytes": 967726,
+        "export_at": 0,
+        "export_hash": 1,
+        "files": 101,
+        "lines": 17232,
+        "main": 4,
+        "nonblank": 17040,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "example": {
+        ".aeth": 104,
+        ".ath": 6,
+        "bytes": 205409,
+        "export_at": 0,
+        "export_hash": 27,
+        "files": 110,
+        "lines": 5239,
+        "main": 66,
+        "nonblank": 5050,
+        "repr_at": 6,
+        "repr_hash": 1
+      },
+      "excluded": {
+        ".aeth": 2,
+        "bytes": 1853,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 2,
+        "lines": 77,
+        "main": 1,
+        "nonblank": 65,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "generated": {
+        ".aeth": 3,
+        "bytes": 19035,
+        "export_at": 0,
+        "export_hash": 0,
+        "files": 3,
+        "lines": 315,
+        "main": 0,
+        "nonblank": 315,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "negative": {
+        ".aeth": 125,
+        ".ath": 2,
+        "bytes": 18609,
+        "export_at": 0,
+        "export_hash": 16,
+        "files": 127,
+        "lines": 442,
+        "main": 68,
+        "nonblank": 442,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "product": {
+        ".aeth": 91,
+        "bytes": 641589,
+        "export_at": 0,
+        "export_hash": 2,
+        "files": 91,
+        "lines": 13639,
+        "main": 22,
+        "nonblank": 13479,
+        "repr_at": 0,
+        "repr_hash": 0
+      },
+      "stdlib": {
+        ".aeth": 216,
+        "bytes": 1660688,
+        "export_at": 0,
+        "export_hash": 349,
+        "files": 216,
+        "lines": 38325,
+        "main": 2,
+        "nonblank": 37427,
+        "repr_at": 67,
+        "repr_hash": 1
+      },
+      "test": {
+        ".aeth": 456,
+        ".ath": 32,
+        "bytes": 1010637,
+        "export_at": 11,
+        "export_hash": 121,
+        "files": 488,
+        "lines": 23099,
+        "main": 419,
+        "nonblank": 22530,
+        "repr_at": 41,
+        "repr_hash": 6
+      }
+    },
+    "total": {
+      ".aeth": 1098,
+      ".ath": 40,
+      "bytes": 4525546,
+      "export_at": 11,
+      "export_hash": 516,
+      "files": 1138,
+      "lines": 98368,
+      "main": 582,
+      "nonblank": 96348,
+      "repr_at": 114,
+      "repr_hash": 8
+    }
+  }
+}

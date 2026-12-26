@@ -1,0 +1,1064 @@
+{
+  "schema": "aether.language.candidate.v1",
+  "pin": {
+    "added_tools": [
+      "llvm/bin/llvm-bcanalyzer"
+    ],
+    "artifacts": 1885,
+    "bootstrap": {
+      "c": {
+        "checks": 144,
+        "results": "bootstrap-c/results.json",
+        "seed": "1269fd2b1420115739d358ee408025c4340cb7e70b44dd2f9da1f421fed0306d",
+        "stage4": "75f7b513940ce5bd4887416d1f60bc5d5185dcdf8dda4a748669170e628dd12e"
+      },
+      "llvm": {
+        "checks": 144,
+        "results": "bootstrap-llvm/results.json",
+        "seed": "2bbd533bd1730c4d57bc3cb20f2049c3ef327fe92780f9c84b1db19090055d3a",
+        "stage4": "75f7b513940ce5bd4887416d1f60bc5d5185dcdf8dda4a748669170e628dd12e"
+      }
+    },
+    "changed_artifacts_vs_1d2e952": [
+      "docs/LLVM_LTO.md",
+      "llvm/bin/llvm-bcanalyzer",
+      "scripts/macos_runtime.py",
+      "scripts/systems_lto.py",
+      "systems/scripts/systems_lto.py",
+      "systems/sdk.json"
+    ],
+    "files": 2103,
+    "manifest": "be00cad5045d3db712b1d9e7943d02f8d0a861e9d2bf130e7a7a8207cc1b248e",
+    "native": {
+      "backend": "llvm",
+      "entry": "src_aether/core/aethc.aeth",
+      "executable_sha256": "3611f072118319a2591bb0879324fbc6882c0953b69428e0c2146dff9f4b95fd",
+      "fixed_point": {
+        "c": {
+          "bytes": 5919230,
+          "sha256": "b8068769a2d8bc5c30a483f960d54392b09f77efe80180f6bf81b4e72fbdc587"
+        },
+        "ll": {
+          "bytes": 7933571,
+          "sha256": "482fde419c76bb410845ae5a4ece197f7a57f9263d72d2adfaaf247c1ee122a5"
+        }
+      },
+      "seed_sha256": "75f7b513940ce5bd4887416d1f60bc5d5185dcdf8dda4a748669170e628dd12e"
+    },
+    "prior_manifest_sha256": "dc4a08b7d6054739ddc4de7bbb45dfef04edf7d5ffbbd98a308c0524c4a15660",
+    "sdks": {
+      "composite": {
+        "abi": 1,
+        "changed_vs_1d2e952": [],
+        "delta_vs_ec7bc92": [
+          "bin/aethc-native"
+        ],
+        "files": 260,
+        "manifest": "a3a1f6780eec6140e0255ea4b183d9e32dd8cc1ab9d61b0efb8f26d1df529c01"
+      },
+      "graphics": {
+        "abi": 1,
+        "changed_vs_1d2e952": [],
+        "delta_vs_ec7bc92": [],
+        "files": 45,
+        "manifest": "5dfc7c5259c257a00b9b0f87f7ddda703568f988eeff77fe070d59c33df19d85"
+      },
+      "surface": {
+        "abi": 1,
+        "changed_vs_1d2e952": [],
+        "delta_vs_ec7bc92": [],
+        "files": 134,
+        "manifest": "73a3e67daab19f25c2dcc7f3df4fc0999c2e032dd29e3e5911cf869f429c36c0"
+      },
+      "systems": {
+        "abi": 1,
+        "changed_vs_1d2e952": [
+          "scripts/systems_lto.py"
+        ],
+        "delta_vs_ec7bc92": [
+          "scripts/systems_lto.py"
+        ],
+        "files": 154,
+        "manifest": "afa1aaa94bb14897002ddca7746fa0bb32d6080babca6d707fc9d8a3c8a37b74"
+      }
+    },
+    "source": "38887b523708d3d50dce7d9ecba237b8429d3079",
+    "stdlib": 218,
+    "toolchain": {
+      "bundled": true,
+      "clang": "23.1.8",
+      "cpu": "default",
+      "lld": true,
+      "llvm": "23.1.8",
+      "target": "arm64-apple-darwin27.3.0"
+    },
+    "version": "0.4.0-dev"
+  },
+  "clean_package": {
+    "wall_s": 277.85,
+    "user_s": 104.73,
+    "system_s": 36.12,
+    "peak_rss_bytes": 2021507072,
+    "platform": "Apple M4, macOS arm64",
+    "scope": "time -l, warm external tool caches, new output directory"
+  },
+  "reuse": {
+    "source": "1d2e952117433c33f975ddce1e48b51798f392b1",
+    "manifest": "dc4a08b7d6054739ddc4de7bbb45dfef04edf7d5ffbbd98a308c0524c4a15660",
+    "native": "3611f072118319a2591bb0879324fbc6882c0953b69428e0c2146dff9f4b95fd",
+    "missing": [
+      "llvm/bin/llvm-bcanalyzer"
+    ],
+    "systems_lto": "missing matching tool in isolated kit",
+    "regular_c": {
+      "entry": "src_aether/core/aethc.aeth",
+      "seed_sha256": "75f7b513940ce5bd4887416d1f60bc5d5185dcdf8dda4a748669170e628dd12e",
+      "executable_sha256": "05ad4d7ad038b52d998e1d7a116eeaaae97cdcd6adb667f4149185b0fb313c8d",
+      "backend": "c",
+      "fixed_point": {
+        "c": {
+          "sha256": "b8068769a2d8bc5c30a483f960d54392b09f77efe80180f6bf81b4e72fbdc587",
+          "bytes": 5919230
+        },
+        "ll": {
+          "sha256": "482fde419c76bb410845ae5a4ece197f7a57f9263d72d2adfaaf247c1ee122a5",
+          "bytes": 7933571
+        }
+      }
+    },
+    "debug": {
+      "count": 37,
+      "sha256": "3611f072118319a2591bb0879324fbc6882c0953b69428e0c2146dff9f4b95fd",
+      "live": null,
+      "emulated": {
+        "target": "AArch64 QEMU virt TCG",
+        "elf": "243c5cd082a634a2d279ea6aa6c8e7a58445ef2ebb7a6e69a83d0c2aa9d938d2",
+        "source": "8b263c4ec92356fbd0a8319e4f53250cc4f5b134a1057733ac6bdc331694332f",
+        "stops": [
+          [
+            "keep",
+            3,
+            {
+              "value": 5,
+              "copy": 5
+            },
+            [
+              "main"
+            ]
+          ],
+          [
+            "offset",
+            10,
+            {
+              "input": 5,
+              "adjusted": 12
+            },
+            [
+              "outer",
+              "main"
+            ]
+          ],
+          [
+            "keep",
+            3,
+            {
+              "value": 12,
+              "copy": 12
+            },
+            [
+              "offset",
+              "outer",
+              "main"
+            ]
+          ],
+          [
+            "resume__poll",
+            7,
+            {
+              "saved": 14,
+              "resumed": 17
+            },
+            [
+              "outer",
+              "main"
+            ]
+          ]
+        ],
+        "exit_w0": 0,
+        "host_attachment": false
+      },
+      "llvm_emulated": {
+        "target": "AArch64 QEMU virt TCG",
+        "elf": "7506b7579095a40dae4bacfd846c55ed66c177d38d750e4cac9dba095e057d11",
+        "source": "1ca04c974594310dd5c93b957c7b55d263a0cc6037ff76e97deeac0f6da86fd0",
+        "stops": [
+          [
+            "keep",
+            3,
+            {
+              "value": 5,
+              "copy": 5
+            },
+            [
+              "main"
+            ]
+          ],
+          [
+            "offset",
+            10,
+            {
+              "input": 5,
+              "adjusted": 12
+            },
+            [
+              "outer",
+              "main"
+            ]
+          ],
+          [
+            "keep",
+            3,
+            {
+              "value": 12,
+              "copy": 12
+            },
+            [
+              "offset",
+              "outer",
+              "main"
+            ]
+          ],
+          [
+            "resume__poll",
+            7,
+            {
+              "saved": 14,
+              "resumed": 17
+            },
+            [
+              "outer",
+              "main"
+            ]
+          ]
+        ],
+        "exit_w0": 0,
+        "host_attachment": false
+      }
+    },
+    "graphics": {
+      "hardware": "both",
+      "checks": {
+        "sdk-manifest": "passed",
+        "source": "skipped",
+        "sdk-devicec": "passed",
+        "sdk-plan": "passed",
+        "sdk-image": "passed",
+        "sdk-image-policy": "passed",
+        "link-graph": "passed",
+        "sdk-graph": "passed",
+        "link-commands": "passed",
+        "sdk-commands": "passed",
+        "metal-source": "skipped",
+        "present": "passed",
+        "gpu-image-metal": "passed",
+        "vulkan-source": "skipped",
+        "replay": "passed",
+        "gpu-image-vulkan": "passed",
+        "rotation": "skipped",
+        "hosts": "passed",
+        "complete": "passed"
+      }
+    },
+    "surface": {
+      "hardware": "metal",
+      "manifest": "73a3e67daab19f25c2dcc7f3df4fc0999c2e032dd29e3e5911cf869f429c36c0",
+      "quick": true,
+      "tasks": [
+        "abi_inventory",
+        "standalone",
+        "wire",
+        "wayland",
+        "wayland_io",
+        "words",
+        "routes",
+        "transport",
+        "surface",
+        "input",
+        "plan",
+        "delta",
+        "delta_rows",
+        "delta_video",
+        "mcp"
+      ]
+    },
+    "composite": {
+      "competition": {
+        "candidates": 24,
+        "fp_candidates": 18,
+        "archive": "5a9056648974b6b8d2bab61e785a71ad3ba670d34a7cbe4fa2ccddaae385c572",
+        "samples": 7,
+        "profiles": 2,
+        "pinned": [
+          "metal",
+          "vulkan",
+          "isa",
+          "llvm"
+        ],
+        "successful": 9,
+        "negative": 12,
+        "placements": 3059,
+        "screened": 2676
+      },
+      "permutation": {
+        "permutations": 48,
+        "splats": 2,
+        "negative": 7,
+        "runs": {
+          "0": 5700,
+          "2": 5700,
+          "3": 5700
+        },
+        "native_endianness": "little",
+        "verified_masks": [
+          "little",
+          "big"
+        ]
+      },
+      "mcp": {
+        "defaultTools": 4,
+        "optIn": [
+          "llvm_toolchain",
+          "composite_sdk",
+          "competition_explain"
+        ],
+        "rejectedCalls": 12,
+        "manifestMismatchDetected": true
+      },
+      "client": {
+        "backend": "llvm",
+        "comparison": "bounded_verification",
+        "sdk": "a3a1f6780eec6140e0255ea4b183d9e32dd8cc1ab9d61b0efb8f26d1df529c01",
+        "files": 260,
+        "rejected": [
+          "manifest digest",
+          "changed dependency",
+          "missing dependency",
+          "symlink",
+          "tool permissions",
+          "truncated archive"
+        ]
+      },
+      "planner": {
+        "scope": "synthetic DAG costs, no hardware execution",
+        "small": {
+          "feasible": 121,
+          "fused_groups": 55,
+          "graphs": 128,
+          "infeasible": 7,
+          "parallel": 64
+        },
+        "large": {
+          "candidates": 384,
+          "cost": 2037,
+          "mean_host_ns": {
+            "beam": 1401611,
+            "fixed": 89653
+          },
+          "nodes": 128,
+          "peak": 8448,
+          "pruned": 2991,
+          "visited": 4539
+        }
+      }
+    }
+  },
+  "smoke": {
+    "source_commit": "38887b523708d3d50dce7d9ecba237b8429d3079",
+    "artifacts": 2103,
+    "manifest": "be00cad5045d3db712b1d9e7943d02f8d0a861e9d2bf130e7a7a8207cc1b248e",
+    "compiler": "3611f072118319a2591bb0879324fbc6882c0953b69428e0c2146dff9f4b95fd",
+    "jxz": "3c32ac15e8fac8df8e1e28bb5d926c9b1f80403f986fdfd38fa8c0a676ed03a9",
+    "claims": 68,
+    "closed": {
+      "status": "closed",
+      "submitted": 4,
+      "released": 4,
+      "terminal": 4,
+      "bytes": 0
+    },
+    "protected": {
+      "provider": "OpenSSL 4.0.3 29 Sep 2026",
+      "loads": 5,
+      "rejected": 31,
+      "sha256": "e2b9de1c1e2abffcd414025f2118942b37956ead41da59f5f25c6965de848e8d"
+    },
+    "web": {
+      "node": "v26.10.0",
+      "imports": [
+        "cos",
+        "sin",
+        "tanh",
+        "exp",
+        "log"
+      ],
+      "maxAbs": 2.220446049250313e-16,
+      "cases": 268,
+      "rejected": 26,
+      "offline": [],
+      "protectedDeltas": [
+        0,
+        0
+      ],
+      "memory": {
+        "pages": 32,
+        "live": 0,
+        "peak": 1065904
+      }
+    },
+    "tests": 41,
+    "compiled": [
+      10,
+      0,
+      1
+    ]
+  },
+  "daily": {
+    "commands": 26,
+    "mcp": [
+      "aether_check",
+      "aether_definition",
+      "aether_references",
+      "aether_symbols",
+      "graphics_plan",
+      "vdevice_check",
+      "protocol_check",
+      "profile_analyze",
+      "profile_select"
+    ],
+    "calls": 3
+  },
+  "systems": {
+    "hardware": "both",
+    "manifest": "afa1aaa94bb14897002ddca7746fa0bb32d6080babca6d707fc9d8a3c8a37b74",
+    "quick": null,
+    "tasks": [
+      "abi_inventory",
+      "standalone",
+      "ir",
+      "queue",
+      "vector",
+      "device",
+      "protocol",
+      "blocks",
+      "profile",
+      "endpoint",
+      "hosts",
+      "dx",
+      "mcp",
+      "results"
+    ]
+  },
+  "toolchain": {
+    "compiler": "3611f072118319a2591bb0879324fbc6882c0953b69428e0c2146dff9f4b95fd",
+    "host": "Darwin",
+    "rows": [
+      {
+        "version": "23.1.8",
+        "levels": [
+          {
+            "level": 0,
+            "sha256": "a43e2ecf5bfa612b8d69453b58f520e413c7440331e6dd555a23779422dd7608"
+          },
+          {
+            "level": 3,
+            "sha256": "8a0fd19b05b07cd12169be3d8c355f7da89f85ff90cd373aa402bed619ad4ff7"
+          }
+        ],
+        "sanitizers": [
+          "@rpath/libclang_rt.asan_osx_dynamic.dylib",
+          "@rpath/libclang_rt.ubsan_osx_dynamic.dylib"
+        ],
+        "first": {
+          "total": 3,
+          "hits": 0,
+          "compiled": 3,
+          "jobs": 2,
+          "reasons": [
+            "missing",
+            "missing",
+            "missing"
+          ]
+        },
+        "warm": {
+          "total": 3,
+          "hits": 3,
+          "compiled": 0,
+          "jobs": 2,
+          "reasons": [
+            "hit",
+            "hit",
+            "hit"
+          ]
+        },
+        "cpu": {
+          "total": 3,
+          "hits": 0,
+          "compiled": 3,
+          "jobs": 2,
+          "reasons": [
+            "options",
+            "options",
+            "options"
+          ]
+        },
+        "cpu_warm": {
+          "total": 3,
+          "hits": 3,
+          "compiled": 0,
+          "jobs": 2,
+          "reasons": [
+            "hit",
+            "hit",
+            "hit"
+          ]
+        },
+        "default_again": {
+          "total": 3,
+          "hits": 0,
+          "compiled": 3,
+          "jobs": 2,
+          "reasons": [
+            "options",
+            "options",
+            "options"
+          ]
+        }
+      }
+    ],
+    "rejections": 24
+  },
+  "lto": {
+    "cases": {
+      "c-full": {
+        "archive": "lib/libQueueKit_full.a",
+        "batch": 2003470936,
+        "build_ns": 611348667,
+        "cc": "Homebrew clang version 23.1.8",
+        "lld": "Homebrew LLD 23.1.8",
+        "llvm_version": "23.1.8",
+        "mode": "full",
+        "modules": [
+          {
+            "producer": "LLVM23.1.8",
+            "sha256": "092d868277449c529d588ce740ee3add87aa3e1482d83b75c797145493481cd1",
+            "thin_summary": false
+          }
+        ],
+        "requested": "full",
+        "retained": [],
+        "step": 2333227065,
+        "target": {
+          "datalayout": "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32",
+          "triple": "arm64-apple-macosx12.0.0"
+        }
+      },
+      "c-thin": {
+        "archive": "lib/libQueueKit_thin.a",
+        "batch": 2003470936,
+        "build_ns": 3268490292,
+        "cc": "Homebrew clang version 23.1.8",
+        "lld": "Homebrew LLD 23.1.8",
+        "llvm_version": "23.1.8",
+        "mode": "thin",
+        "modules": [
+          {
+            "producer": "LLVM23.1.8",
+            "sha256": "4cc19290b5ddb0b0d4c64673799842ba0b4d4954cb0f909116595692092163f4",
+            "thin_summary": true
+          }
+        ],
+        "requested": "thin",
+        "retained": [],
+        "step": 2333227065,
+        "target": {
+          "datalayout": "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32",
+          "triple": "arm64-apple-macosx12.0.0"
+        }
+      },
+      "cpp-full": {
+        "archive": "lib/libQueueKit_full.a",
+        "batch": 2003470936,
+        "build_ns": 563657750,
+        "cc": "Homebrew clang version 23.1.8",
+        "lld": "Homebrew LLD 23.1.8",
+        "llvm_version": "23.1.8",
+        "mode": "full",
+        "modules": [
+          {
+            "producer": "LLVM23.1.8",
+            "sha256": "092d868277449c529d588ce740ee3add87aa3e1482d83b75c797145493481cd1",
+            "thin_summary": false
+          }
+        ],
+        "requested": "full",
+        "retained": [],
+        "step": 2333227065,
+        "target": {
+          "datalayout": "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32",
+          "triple": "arm64-apple-macosx12.0.0"
+        }
+      },
+      "cpp-thin": {
+        "archive": "lib/libQueueKit_thin.a",
+        "batch": 2003470936,
+        "build_ns": 531451542,
+        "cc": "Homebrew clang version 23.1.8",
+        "lld": "Homebrew LLD 23.1.8",
+        "llvm_version": "23.1.8",
+        "mode": "thin",
+        "modules": [
+          {
+            "producer": "LLVM23.1.8",
+            "sha256": "4cc19290b5ddb0b0d4c64673799842ba0b4d4954cb0f909116595692092163f4",
+            "thin_summary": true
+          }
+        ],
+        "requested": "thin",
+        "retained": [],
+        "step": 2333227065,
+        "target": {
+          "datalayout": "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32",
+          "triple": "arm64-apple-macosx12.0.0"
+        }
+      },
+      "mixed-full": {
+        "archive": "lib/libQueueKit_full.a",
+        "build_ns": 3362237542,
+        "cc": "Homebrew clang version 23.1.8",
+        "checksum": 1393907017,
+        "lld": "Homebrew LLD 23.1.8",
+        "llvm_version": "23.1.8",
+        "mode": "full",
+        "modules": [
+          {
+            "producer": "LLVM23.1.8",
+            "sha256": "79dd9816a7c687b32ff1337ed6b6280b8d7af9b81bf4be6f5e808df0eb8e7fef",
+            "thin_summary": false
+          },
+          {
+            "producer": "LLVM23.1.8",
+            "sha256": "36dbcbc4ec1250e01b28b195214298e833325199dc9f77646926c3ce33fdd83e",
+            "thin_summary": false
+          },
+          {
+            "producer": "LLVM23.1.8",
+            "sha256": "5e127963a95da2f11cba537341b141ecb2e629fccd2f67d7642a20732a57fb92",
+            "thin_summary": false
+          }
+        ],
+        "requested": "full",
+        "retained": [
+          "aq_step",
+          "cpp_step"
+        ],
+        "rust_host": "aarch64-apple-darwin",
+        "rust_llvm_version": "23.1.5",
+        "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+        "target": {
+          "datalayout": "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32",
+          "triple": "arm64-apple-macosx12.0.0"
+        }
+      },
+      "mixed-static": {
+        "archive": "lib/libQueueKit.a",
+        "build_ns": 557777125,
+        "cc": "Homebrew clang version 23.1.8",
+        "checksum": 1393907017,
+        "llvm_version": "23.1.8",
+        "mode": "static",
+        "modules": [],
+        "requested": "static",
+        "retained": [
+          "aq_step",
+          "c_step",
+          "cpp_step"
+        ],
+        "rust_host": "aarch64-apple-darwin",
+        "rust_llvm_version": "23.1.5",
+        "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+        "target": {
+          "datalayout": "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32",
+          "triple": "arm64-apple-macosx12.0.0"
+        }
+      },
+      "mixed-thin": {
+        "archive": "lib/libQueueKit_thin.a",
+        "build_ns": 1371741792,
+        "cc": "Homebrew clang version 23.1.8",
+        "checksum": 1393907017,
+        "lld": "Homebrew LLD 23.1.8",
+        "llvm_version": "23.1.8",
+        "mode": "thin",
+        "modules": [
+          {
+            "producer": "LLVM23.1.8",
+            "sha256": "a72049d3b057a5b84dffa0cc457aa169e3780eeec10a6a90d107b7426330ad3e",
+            "thin_summary": true
+          },
+          {
+            "producer": "LLVM23.1.8",
+            "sha256": "75e2e26d308503848e366fcf732e154d99650df976fe7e0cd47f3424161d3706",
+            "thin_summary": true
+          },
+          {
+            "producer": "LLVM23.1.8",
+            "sha256": "f968f989a46365b6b99e32ecd0f58e4308ffc20fa054ec8ce58c64c7f78a168c",
+            "thin_summary": true
+          }
+        ],
+        "requested": "thin",
+        "retained": [
+          "aq_step",
+          "cpp_step"
+        ],
+        "rust_host": "aarch64-apple-darwin",
+        "rust_llvm_version": "23.1.5",
+        "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+        "target": {
+          "datalayout": "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32",
+          "triple": "arm64-apple-macosx12.0.0"
+        }
+      },
+      "rust-full": {
+        "archive": "lib/libQueueKit_full.a",
+        "batch": 2003470936,
+        "build_ns": 2641644750,
+        "cc": "Homebrew clang version 23.1.8",
+        "lld": "Homebrew LLD 23.1.8",
+        "llvm_version": "23.1.8",
+        "mode": "full",
+        "modules": [
+          {
+            "producer": "LLVM23.1.8",
+            "sha256": "79dd9816a7c687b32ff1337ed6b6280b8d7af9b81bf4be6f5e808df0eb8e7fef",
+            "thin_summary": false
+          }
+        ],
+        "requested": "full",
+        "retained": [],
+        "rust_host": "aarch64-apple-darwin",
+        "rust_llvm_version": "23.1.5",
+        "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+        "step": 2333227065,
+        "target": {
+          "datalayout": "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32",
+          "triple": "arm64-apple-macosx12.0.0"
+        }
+      },
+      "rust-thin": {
+        "archive": "lib/libQueueKit_thin.a",
+        "batch": 2003470936,
+        "build_ns": 1649996416,
+        "cc": "Homebrew clang version 23.1.8",
+        "lld": "Homebrew LLD 23.1.8",
+        "llvm_version": "23.1.8",
+        "mode": "thin",
+        "modules": [
+          {
+            "producer": "LLVM23.1.8",
+            "sha256": "a72049d3b057a5b84dffa0cc457aa169e3780eeec10a6a90d107b7426330ad3e",
+            "thin_summary": true
+          }
+        ],
+        "requested": "thin",
+        "retained": [],
+        "rust_host": "aarch64-apple-darwin",
+        "rust_llvm_version": "23.1.5",
+        "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+        "step": 2333227065,
+        "target": {
+          "datalayout": "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32",
+          "triple": "arm64-apple-macosx12.0.0"
+        }
+      },
+      "wrong-linker": {
+        "archive": "lib/libQueueKit.a",
+        "build_ns": 1469643791,
+        "cc": "Homebrew clang version 23.1.8",
+        "checksum": 1393907017,
+        "fallback": "missing matching ld64.lld for LLVM 23.1.8",
+        "llvm_version": "23.1.8",
+        "mode": "static",
+        "modules": [],
+        "requested": "thin",
+        "retained": [
+          "aq_step",
+          "c_step",
+          "cpp_step"
+        ],
+        "strict": "rejected",
+        "target": {
+          "datalayout": "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32",
+          "triple": "arm64-apple-macosx12.0.0"
+        }
+      },
+      "wrong-producer": {
+        "archive": "lib/libQueueKit.a",
+        "build_ns": 1254548208,
+        "cc": "Homebrew clang version 23.1.8",
+        "checksum": 1393907017,
+        "fallback": "foreign.bc: bitcode producer 'LLVM21.1.8' incompatible with LLVM 23",
+        "llvm_version": "23.1.8",
+        "mode": "static",
+        "modules": [],
+        "requested": "thin",
+        "retained": [
+          "aq_step",
+          "c_step",
+          "cpp_step"
+        ],
+        "strict": "rejected",
+        "target": {
+          "datalayout": "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32",
+          "triple": "arm64-apple-macosx12.0.0"
+        }
+      }
+    },
+    "llvm_version": "23.1.8",
+    "rust_llvm": "23.1.5",
+    "rust_paired": true,
+    "status": "ok"
+  },
+  "async_inference": {
+    "builds": {
+      "native-llvm": {
+        "raw_sha256": "e2b9de1c1e2abffcd414025f2118942b37956ead41da59f5f25c6965de848e8d",
+        "checks": 24,
+        "negative": 31,
+        "runtime": "OpenSSL 4.0.3 29 Sep 2026",
+        "compiler": "3611f072118319a2591bb0879324fbc6882c0953b69428e0c2146dff9f4b95fd"
+      },
+      "native-c": {
+        "raw_sha256": "ade0451b6d56ddf71890d964c9d94a843267ac1a01ed829d7aa81c3245dfe004",
+        "checks": 24,
+        "negative": 31,
+        "runtime": "OpenSSL 4.0.3 29 Sep 2026",
+        "compiler": "3611f072118319a2591bb0879324fbc6882c0953b69428e0c2146dff9f4b95fd"
+      },
+      "seed-llvm": {
+        "raw_sha256": "85e00dca8b0bf47939b0fb45673392c4c4da900ecfb4c7f783479cc66cfa163c",
+        "checks": 24,
+        "negative": 31,
+        "runtime": "OpenSSL 4.0.3 29 Sep 2026",
+        "compiler": "2bbd533bd1730c4d57bc3cb20f2049c3ef327fe92780f9c84b1db19090055d3a"
+      },
+      "seed-c": {
+        "raw_sha256": "0af68de55406b213a31ba99afd5f502c42a8227f68a76d6b101860dc8b80825e",
+        "checks": 24,
+        "negative": 31,
+        "runtime": "OpenSSL 4.0.3 29 Sep 2026",
+        "compiler": "2bbd533bd1730c4d57bc3cb20f2049c3ef327fe92780f9c84b1db19090055d3a"
+      }
+    },
+    "observations": [
+      {
+        "cases": [
+          [
+            "public model",
+            0
+          ],
+          [
+            "local model",
+            0
+          ],
+          [
+            "immediate deadline",
+            75
+          ],
+          [
+            "cancel after 0 polls",
+            75
+          ],
+          [
+            "cancel after 1 polls",
+            75
+          ],
+          [
+            "cancel after 2 polls",
+            75
+          ],
+          [
+            "early return from nn_predict",
+            42
+          ],
+          [
+            "wrong schema after decode",
+            40
+          ],
+          [
+            "checkpoint as deployment",
+            67
+          ],
+          [
+            "below floor",
+            67
+          ],
+          [
+            "wrong recipient",
+            65
+          ],
+          [
+            "outside domain",
+            64
+          ]
+        ],
+        "public_sha256": "42e49ea014f9510556f3a36b1699a3d39d663980e1fb5eeeef3ae0786ec94a94",
+        "xy": [
+          0.37,
+          -0.25
+        ],
+        "probability": 0.5852287930575958,
+        "reference": 0.5852287930575958
+      },
+      {
+        "cases": [
+          [
+            "public model",
+            0
+          ],
+          [
+            "local model",
+            0
+          ],
+          [
+            "immediate deadline",
+            75
+          ],
+          [
+            "cancel after 0 polls",
+            75
+          ],
+          [
+            "cancel after 1 polls",
+            75
+          ],
+          [
+            "cancel after 2 polls",
+            75
+          ],
+          [
+            "early return from nn_predict",
+            42
+          ],
+          [
+            "wrong schema after decode",
+            40
+          ],
+          [
+            "checkpoint as deployment",
+            67
+          ],
+          [
+            "below floor",
+            67
+          ],
+          [
+            "wrong recipient",
+            65
+          ],
+          [
+            "outside domain",
+            64
+          ]
+        ],
+        "public_sha256": "42e49ea014f9510556f3a36b1699a3d39d663980e1fb5eeeef3ae0786ec94a94",
+        "xy": [
+          0.37,
+          -0.25
+        ],
+        "probability": 0.5852287930575958,
+        "reference": 0.5852287930575958
+      }
+    ]
+  },
+  "raw_sha256": {
+    "qa-review7d/c-only/regular-bootstrap.json": "d32e696b0c206c15754fc7a1a3e07da3261f6015176372c1c7ff9905fc0d59e9",
+    "qa-review7d/guest.json": "b75ac6ebef5a22d0b8f273b3fff96ffb88b40af97e295d10d855cdfca0ab9e0d",
+    "qa-review7d/graphics/check.json": "b3b282cfd1bd3dcbee804f9e5bf312bf02ed26c651a7167d3ee0d1da4cb74e34",
+    "qa-review7d/surface/checks.json": "dfa6bd9b8c9a266cf43847778fe3aec4c84b9b89c264d8ee77a7a0f64a8a52db",
+    "qa-review7e/systems/checks.json": "cedf783edfaf126fe148c09fc1b145f62347099527c972648705f34aab3dfa4c",
+    "qa-review7d/composite/tuning/competition.json": "f443a75cb307c85d1658b35e09b2e1149ef9996847f496a10a28d0c17abb54eb",
+    "qa-review7d/composite/permutations/permutation.json": "8680f4dcb866dd002956c88d5bbf010554dd38c93db816bc9a1f608939e16164",
+    "qa-review7d/composite/queries/checked.json": "5fba720db7e2c41dc7e4a2d0617a390296a70c0e29c564ae1cb4f82b0e0355f3",
+    "qa-review7d/composite/clients/sdk-test.json": "12b1349308e7bc4fb5b89a23dd093d7fe0f073a7b5d96a140e011fcd64a8d849",
+    "qa-review7d/composite/plans/results.json": "6e9a47ea82f793b62831c31bcaaf153d1379c492254368b89e1c79f3379707af",
+    "qa-review7e/toolchains/toolchains.json": "6816fc57d8a01ad60541c62652b174f3a74024634b8c1300c7c286beedeee3c3",
+    "qa-review7e/lto/results.json": "40eeb670ba27dba3748d78f9600d029bd3c97923dc796c3e92c824ac1011e3f0",
+    "qa-review7e/daily/accept.json": "0f89a8494d4190b4aa0f36e3afc7d2e108a1dc78b993bc6718940a1c32dd11a4",
+    "qa-review7e/smoke/smoke.json": "52f1beb2de0dabf2ef4c2dbdc4d80e9b308f450aa1b059b51234d34836db8cd0"
+  },
+  "quick": {
+    "source": "38887b523708d3d50dce7d9ecba237b8429d3079",
+    "passed_wall_s": {
+      "declarations": 6.7551,
+      "type_language": 1.4795,
+      "editor_parity": 0.5588,
+      "script_parity": 6.5492,
+      "ordinary_language": 3.8352,
+      "numerical_language": 8.7404,
+      "contract_language": 9.4021,
+      "deployment_types": 1.7868
+    },
+    "sha256": "b8b633cda4ac03b13c7899510c8042b57a19e31cc4a394900a716daad9b5a531",
+    "tools": {
+      "compiler": "3611f072118319a2591bb0879324fbc6882c0953b69428e0c2146dff9f4b95fd",
+      "jxz": "3c32ac15e8fac8df8e1e28bb5d926c9b1f80403f986fdfd38fa8c0a676ed03a9",
+      "seed": "2bbd533bd1730c4d57bc3cb20f2049c3ef327fe92780f9c84b1db19090055d3a"
+    }
+  },
+  "rust_tests": {
+    "passed": 274,
+    "failed": 0,
+    "ignored": 0,
+    "raw_sha256": "1d1154c35576e3e3a631e4013f5577d3d4dd9e6d6bcf770faa1369d951efe977",
+    "context": "previous LLVM 23 Rust seed run, not re-run at packaging"
+  },
+  "installed_circuit": {
+    "backend": "llvm",
+    "level": 2,
+    "inputs": [
+      "circuit.aeth",
+      "circuit.ath"
+    ],
+    "identical": true,
+    "sha256": "a6b79127a2f87dfe2a197fbf5aa73cffaaf5bce36dd80462d5088fd415ae20b4",
+    "rows": [
+      {
+        "rotated_p01": 0.12499999999999997,
+        "restored_p01": 0,
+        "xx": 1.0000000000000002,
+        "z0": 0,
+        "bit": 1,
+        "z1_measured": -1,
+        "z1_corrected": 1,
+        "shots": 64,
+        "ones": 30,
+        "stream": 16890588589560207424,
+        "pool_peak": 576
+      },
+      {
+        "rotated_p01": 0.12499999999999997,
+        "restored_p01": 0,
+        "xx": 1.0000000000000002,
+        "z0": 0,
+        "bit": 0,
+        "z1_measured": 1,
+        "z1_corrected": 1,
+        "shots": 64,
+        "ones": 33,
+        "stream": 7370993500602300764,
+        "pool_peak": 576
+      }
+    ]
+  }
+}

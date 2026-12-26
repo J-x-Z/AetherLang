@@ -19,6 +19,8 @@ aether04 aether-mcp --root "$PWD" --systems-sdk "$(aether04 --systems-sdk)"
 
 ## 快速语言复验
 
+语言冻结建议、旧工程迁移说明、八组用例、跨语言对照及测量结果见[语言审查报告](LANGUAGE_REVIEW04.md)。本轮 macOS arm64 验收包来自 `38887b5`，使用 LLVM 23.1.8。[候选清单与实测摘要](results/language04/candidate.json)列出了各 SDK 的散列值及沿用的结果。后文的初期快照保留原版本和时间。
+
 从源码树根目录运行。`BIN` 指向与检出匹配的完整开发包，`AETHER_WORK` 是已有可写目录。使用 Python 3.11+ 和主机开发工具。绑定完整 SDK 的 Clang，避免误用其他项目设置的 C 编译器。
 
 ~~~sh

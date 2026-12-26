@@ -1,0 +1,54 @@
+{
+  "samples": [
+    {
+      "kit": "before",
+      "manifest": "3a6f8d1bb195aa6b6a79f6e7ac32844b7755b2b157eefd0dbe2db16e47d1abdc",
+      "source": "0aa6c04bfd5ced0db4facc2e5f79691b2f6a60e92c1b77487b00a896e4ccdf70",
+      "autodiff": "5a1439fde88293b6389b862559d6d1fcaba4f52104030836f0cf55f1cdbb0071",
+      "build": {
+        "wall_ns": 4038594125,
+        "cpu_ns": 678087000,
+        "peak_rss_bytes": 103383040
+      },
+      "exe": "8c52bc39ed7acf381e44ee3ce4c3e44ed7f70d97cdcc3285b9b4d6db2f7eb987",
+      "bytes": 102920,
+      "result": {
+        "checkpoint": "dd952f574966569282640bf7745ee02898d90f5cb6a77f6a2c62fe4473dfe4a0",
+        "curve": "f0cd15c86a767d9a0287e7fbe5548e8a128a4c16e4d9c381c29027d3cd812f04",
+        "steps": 256,
+        "circuits": 4096
+      },
+      "fit_ns": 8700000,
+      "run": {
+        "wall_ns": 359669625,
+        "cpu_ns": 11657000,
+        "peak_rss_bytes": 1785856
+      }
+    },
+    {
+      "kit": "after",
+      "manifest": "a73fc0ccd4483d003979bd4ffcdaba0b2708c0b4b37eaf5eeaabb85f6c333f53",
+      "source": "0aa6c04bfd5ced0db4facc2e5f79691b2f6a60e92c1b77487b00a896e4ccdf70",
+      "autodiff": "94105cef78c9e4e1c45bb6a2182ebd281accca234be5a241e4e372d5761b961e",
+      "build": {
+        "wall_ns": 882413583,
+        "cpu_ns": 690264000,
+        "peak_rss_bytes": 104087552
+      },
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "bytes": 102872,
+      "result": {
+        "checkpoint": "dd952f574966569282640bf7745ee02898d90f5cb6a77f6a2c62fe4473dfe4a0",
+        "curve": "f0cd15c86a767d9a0287e7fbe5548e8a128a4c16e4d9c381c29027d3cd812f04",
+        "steps": 256,
+        "circuits": 4096
+      },
+      "fit_ns": 8534000,
+      "run": {
+        "wall_ns": 252583167,
+        "cpu_ns": 11848000,
+        "peak_rss_bytes": 1769472
+      }
+    }
+  ]
+}

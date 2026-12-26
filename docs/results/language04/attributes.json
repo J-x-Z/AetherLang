@@ -1,0 +1,2333 @@
+{
+  "schema": "aether.language.diagnostics.v1",
+  "source": "ec7bc92dbd2794ef1077655eab63270c219b9706",
+  "columns": [
+    "native_before",
+    "seed_before",
+    "native_after",
+    "seed_after"
+  ],
+  "tuple": [
+    "exit",
+    "diagnostic_code",
+    "utf8_start",
+    "utf8_end_exclusive"
+  ],
+  "before": {
+    "native": {
+      "sha256": "8bd1d796e92d7215fdb8cf531c59f7a0ca4b1b4da5dc96c1b3192a16361d799f",
+      "version": "aethc 0.4.0-dev (self-hosted)\n"
+    },
+    "seed": {
+      "sha256": "5e2ad3fd4cb10bdfd6bfb3282217e25cf7b3a4d60ecdaa1a4f7293181c6ad497",
+      "version": "aethc 0.4.0-dev\n"
+    }
+  },
+  "after": {
+    "native": "b4dbc72b7f2336e023cc0efbac2882c9c07727c92e8b685fc831fa34109ac32e",
+    "seed": "2bbd533bd1730c4d57bc3cb20f2049c3ef327fe92780f9c84b1db19090055d3a"
+  },
+  "baseline": "Native built at 8444f08, local pre-review Rust debug build identified by digest. Neither is the release comparison.",
+  "check": [
+    "check",
+    "--error-format",
+    "json",
+    "<file>"
+  ],
+  "cases": [
+    {
+      "file": "hash.aeth",
+      "source": "#[repr(C)]\npub struct Packet {a:u8, b:u64, c:u16}\nfn main()->i32{if size_of(Packet)!=24 || align_of(Packet)!=8 || offset_of(Packet,a)!=0 || offset_of(Packet,b)!=8 || offset_of(Packet,c)!=16 {return 1;} return 0;}\n",
+      "diagnostics": [
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "file": "at.aeth",
+      "source": "@repr(C)\npub struct Packet {a:u8, b:u64, c:u16}\nfn main()->i32{if size_of(Packet)!=24 || align_of(Packet)!=8 || offset_of(Packet,a)!=0 || offset_of(Packet,b)!=8 || offset_of(Packet,c)!=16 {return 1;} return 0;}\n",
+      "diagnostics": [
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "file": "hashpack.aeth",
+      "source": "#[repr(packed)]\npub struct Packet {a:u8, b:u64, c:u16}\nfn main()->i32{if size_of(Packet)!=11 || align_of(Packet)!=1 || offset_of(Packet,a)!=0 || offset_of(Packet,b)!=1 || offset_of(Packet,c)!=9 {return 1;} return 0;}\n",
+      "diagnostics": [
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "file": "atpack.aeth",
+      "source": "@repr(packed)\npub struct Packet {a:u8, b:u64, c:u16}\nfn main()->i32{if size_of(Packet)!=11 || align_of(Packet)!=1 || offset_of(Packet,a)!=0 || offset_of(Packet,b)!=1 || offset_of(Packet,c)!=9 {return 1;} return 0;}\n",
+      "diagnostics": [
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "file": "duplicate.aeth",
+      "source": "#[repr(C)]\n#[repr(C)]\npub struct Packet {a:u8, b:u64, c:u16}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          13,
+          17
+        ],
+        [
+          1,
+          "E1000",
+          11,
+          21
+        ],
+        [
+          1,
+          "E1000",
+          13,
+          17
+        ],
+        [
+          1,
+          "E1000",
+          13,
+          17
+        ]
+      ]
+    },
+    {
+      "file": "mixed.aeth",
+      "source": "@repr(C) #[repr(C)]\npub struct Packet {a:u8, b:u64, c:u16}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          11,
+          15
+        ],
+        [
+          1,
+          "E1000",
+          9,
+          19
+        ],
+        [
+          1,
+          "E1000",
+          11,
+          15
+        ],
+        [
+          1,
+          "E1000",
+          11,
+          15
+        ]
+      ]
+    },
+    {
+      "file": "conflict.aeth",
+      "source": "#[repr(C)] @repr(packed)\npub struct Packet {a:u8, b:u64, c:u16}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          12,
+          16
+        ],
+        [
+          1,
+          "E1000",
+          11,
+          24
+        ],
+        [
+          1,
+          "E1000",
+          12,
+          16
+        ],
+        [
+          1,
+          "E1000",
+          12,
+          16
+        ]
+      ]
+    },
+    {
+      "file": "unknown_repr.aeth",
+      "source": "#[repr(nonexistent)]\npub struct Packet {a:u8, b:u64, c:u16}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          7,
+          18
+        ],
+        [
+          1,
+          "E1000",
+          0,
+          20
+        ],
+        [
+          1,
+          "E1000",
+          7,
+          18
+        ],
+        [
+          1,
+          "E1000",
+          7,
+          18
+        ]
+      ]
+    },
+    {
+      "file": "extra.aeth",
+      "source": "#[repr(C,packed)]\npub struct Packet {a:u8, b:u64, c:u16}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          8,
+          9
+        ],
+        [
+          1,
+          "E1000",
+          0,
+          17
+        ],
+        [
+          1,
+          "E1000",
+          9,
+          15
+        ],
+        [
+          1,
+          "E1000",
+          9,
+          15
+        ]
+      ]
+    },
+    {
+      "file": "trailing.aeth",
+      "source": "#[repr(C,)]\npub struct Packet {a:u8, b:u64, c:u16}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          8,
+          9
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "file": "paren.aeth",
+      "source": "#[repr((C))]\npub struct Packet {a:u8, b:u64, c:u16}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          7,
+          8
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "file": "empty.aeth",
+      "source": "#[repr()]\npub struct Packet {a:u8, b:u64, c:u16}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          7,
+          8
+        ],
+        [
+          1,
+          "E1000",
+          0,
+          9
+        ],
+        [
+          1,
+          "E1000",
+          7,
+          8
+        ],
+        [
+          1,
+          "E1000",
+          7,
+          8
+        ]
+      ]
+    },
+    {
+      "file": "string.aeth",
+      "source": "#[repr(\"C\")]\npub struct Packet {a:u8, b:u64, c:u16}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          7,
+          10
+        ],
+        [
+          1,
+          "E1000",
+          0,
+          12
+        ],
+        [
+          1,
+          "E1000",
+          7,
+          10
+        ],
+        [
+          1,
+          "E1000",
+          7,
+          10
+        ]
+      ]
+    },
+    {
+      "file": "malformed.aeth",
+      "source": "#[repr(C]\npub struct Packet {a:u8, b:u64, c:u16}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          8,
+          9
+        ],
+        [
+          1,
+          "E1000",
+          8,
+          9
+        ],
+        [
+          1,
+          "E1000",
+          8,
+          9
+        ],
+        [
+          1,
+          "E1000",
+          8,
+          9
+        ]
+      ]
+    },
+    {
+      "file": "transparent.aeth",
+      "source": "#[repr(transparent)]\npub struct Packet {a:u8, b:u64, c:u16}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          7,
+          18
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          1,
+          "E1000",
+          32,
+          38
+        ],
+        [
+          1,
+          "E1000",
+          32,
+          38
+        ]
+      ]
+    },
+    {
+      "file": "wrong_nomangle.aeth",
+      "source": "#[no_mangle]\npub struct Packet {a:u8, b:u64, c:u16}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          17,
+          23
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          1,
+          "E1000",
+          2,
+          11
+        ],
+        [
+          1,
+          "E1000",
+          2,
+          11
+        ]
+      ]
+    },
+    {
+      "file": "simd_struct.aeth",
+      "source": "@simd\npub struct Packet {a:u8, b:u64, c:u16}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          10,
+          16
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          1,
+          "E1000",
+          1,
+          5
+        ],
+        [
+          1,
+          "E1000",
+          1,
+          5
+        ]
+      ]
+    },
+    {
+      "file": "unknown_hash.aeth",
+      "source": "#[misspelled]\npub struct Packet {a:u8, b:u64, c:u16}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          2,
+          12
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          1,
+          "E1000",
+          2,
+          12
+        ],
+        [
+          1,
+          "E1000",
+          2,
+          12
+        ]
+      ]
+    },
+    {
+      "file": "unknown_at.aeth",
+      "source": "@misspelled\npub struct Packet {a:u8, b:u64, c:u16}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          1,
+          11
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          1,
+          "E1000",
+          1,
+          11
+        ],
+        [
+          1,
+          "E1000",
+          1,
+          11
+        ]
+      ]
+    },
+    {
+      "file": "fn_repr.aeth",
+      "source": "@repr(C)\npub fn demo()->i32{return 1;}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          13,
+          15
+        ],
+        [
+          1,
+          "E1000",
+          0,
+          8
+        ],
+        [
+          1,
+          "E1000",
+          1,
+          5
+        ],
+        [
+          1,
+          "E1000",
+          1,
+          5
+        ]
+      ]
+    },
+    {
+      "file": "fn_repr2.aeth",
+      "source": "#[repr(C)]\npub fn demo()->i32{return 1;}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          15,
+          17
+        ],
+        [
+          1,
+          "E1000",
+          0,
+          10
+        ],
+        [
+          1,
+          "E1000",
+          2,
+          6
+        ],
+        [
+          1,
+          "E1000",
+          2,
+          6
+        ]
+      ]
+    },
+    {
+      "file": "wrong_arg.aeth",
+      "source": "#[no_mangle(bad)]\npub fn demo()->i32{return 1;}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          11,
+          12
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          1,
+          "E1000",
+          11,
+          12
+        ],
+        [
+          1,
+          "E1000",
+          11,
+          12
+        ]
+      ]
+    },
+    {
+      "file": "wrong_arg_at.aeth",
+      "source": "@no_mangle(bad)\npub fn demo()->i32{return 1;}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          10,
+          11
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          1,
+          "E1000",
+          10,
+          11
+        ],
+        [
+          1,
+          "E1000",
+          10,
+          11
+        ]
+      ]
+    },
+    {
+      "file": "nomangle_dup.aeth",
+      "source": "#[no_mangle] @no_mangle\npub fn demo()->i32{return 1;}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "file": "volatile_dup.aeth",
+      "source": "@volatile @volatile\npub fn demo()->i32{return 1;}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          11,
+          19
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          1,
+          "E1000",
+          11,
+          19
+        ],
+        [
+          1,
+          "E1000",
+          11,
+          19
+        ]
+      ]
+    },
+    {
+      "file": "volatile_hash.aeth",
+      "source": "#[volatile]\npub fn demo()->i32{return 1;}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          2,
+          10
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "file": "drop_dup.aeth",
+      "source": "@drop @drop\npub fn demo()->i32{return 1;}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "E2405",
+          7,
+          11
+        ],
+        [
+          1,
+          "E2405",
+          12,
+          41
+        ],
+        [
+          1,
+          "E2405",
+          7,
+          11
+        ],
+        [
+          1,
+          "E2405",
+          7,
+          11
+        ]
+      ]
+    },
+    {
+      "file": "simd_dup.aeth",
+      "source": "@simd @simd\npub fn demo()->i32{return 1;}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          7,
+          11
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          1,
+          "E1000",
+          7,
+          11
+        ],
+        [
+          1,
+          "E1000",
+          7,
+          11
+        ]
+      ]
+    },
+    {
+      "file": "simd_mix.aeth",
+      "source": "@simd #[no_mangle]\npub fn demo()->i32{return 1;}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "file": "naked_hash.aeth",
+      "source": "#[naked]\npub fn demo()->i32{return 1;}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          2,
+          7
+        ],
+        [
+          1,
+          "E2402",
+          9,
+          38
+        ],
+        [
+          1,
+          "E2402",
+          13,
+          15
+        ],
+        [
+          1,
+          "E2402",
+          9,
+          38
+        ]
+      ]
+    },
+    {
+      "file": "unknown_fn.aeth",
+      "source": "#[misspelled]\npub fn demo()->i32{return 1;}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          2,
+          12
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          1,
+          "E1000",
+          2,
+          12
+        ],
+        [
+          1,
+          "E1000",
+          2,
+          12
+        ]
+      ]
+    },
+    {
+      "file": "unknown_at_fn.aeth",
+      "source": "@misspelled\npub fn demo()->i32{return 1;}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          1,
+          11
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          1,
+          "E1000",
+          1,
+          11
+        ],
+        [
+          1,
+          "E1000",
+          1,
+          11
+        ]
+      ]
+    },
+    {
+      "file": "wrong_enum.aeth",
+      "source": "#[repr(C)] enum Kind { A, B }\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          11,
+          15
+        ],
+        [
+          1,
+          "E1000",
+          0,
+          10
+        ],
+        [
+          1,
+          "E1000",
+          2,
+          6
+        ],
+        [
+          1,
+          "E1000",
+          2,
+          6
+        ]
+      ]
+    },
+    {
+      "file": "union.aeth",
+      "source": "@repr(C) pub union Word { a:u32, b:u8 }\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "file": "comments.aeth",
+      "source": "// 文本 😀\r\n#[repr( C )] /* 标注 */\r\npub struct Packet {a:u8, b:u64, c:u16} // field\r\nfn main()->i32{if size_of(Packet)!=24 || align_of(Packet)!=8 || offset_of(Packet,a)!=0 || offset_of(Packet,b)!=8 || offset_of(Packet,c)!=16 {return 1;} return 0;} // 结束\r\n",
+      "diagnostics": [
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "file": "comments_at.aeth",
+      "source": "@repr ( C ) /*keep*/ pub struct Packet {a:u8, b:u64, c:u16}\nfn main()->i32{if size_of(Packet)!=24 || align_of(Packet)!=8 || offset_of(Packet,a)!=0 || offset_of(Packet,b)!=8 || offset_of(Packet,c)!=16 {return 1;} return 0;}\n",
+      "diagnostics": [
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "file": "attr_cjk.aeth",
+      "source": "/* 注释😀 */ @repr(C) #[repr(packed)] pub struct Packet {a:u8, b:u64, c:u16}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          28,
+          32
+        ],
+        [
+          1,
+          "E1000",
+          26,
+          41
+        ],
+        [
+          1,
+          "E1000",
+          28,
+          32
+        ],
+        [
+          1,
+          "E1000",
+          28,
+          32
+        ]
+      ]
+    },
+    {
+      "file": "broken_eof.aeth",
+      "source": "#[repr(C)",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          9,
+          9
+        ],
+        [
+          1,
+          "E1000",
+          9,
+          9
+        ],
+        [
+          1,
+          "E1000",
+          9,
+          9
+        ],
+        [
+          1,
+          "E1000",
+          9,
+          9
+        ]
+      ]
+    },
+    {
+      "file": "missing_arg.aeth",
+      "source": "@repr() pub struct Packet {a:u8, b:u64, c:u16}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          6,
+          7
+        ],
+        [
+          1,
+          "E1000",
+          0,
+          7
+        ],
+        [
+          1,
+          "E1000",
+          6,
+          7
+        ],
+        [
+          1,
+          "E1000",
+          6,
+          7
+        ]
+      ]
+    },
+    {
+      "file": "unicode_emoji.aeth",
+      "source": "fn main()->i32{ /*😀*/ return missing;}\n",
+      "diagnostics": [
+        [
+          1,
+          "E2001",
+          32,
+          39
+        ],
+        [
+          1,
+          "E2001",
+          32,
+          39
+        ],
+        [
+          1,
+          "E2001",
+          32,
+          39
+        ],
+        [
+          1,
+          "E2001",
+          32,
+          39
+        ]
+      ]
+    },
+    {
+      "file": "unicode_ascii.aeth",
+      "source": "fn main()->i32{ /*xx*/ return missing;}\n",
+      "diagnostics": [
+        [
+          1,
+          "E2001",
+          30,
+          37
+        ],
+        [
+          1,
+          "E2001",
+          30,
+          37
+        ],
+        [
+          1,
+          "E2001",
+          30,
+          37
+        ],
+        [
+          1,
+          "E2001",
+          30,
+          37
+        ]
+      ]
+    },
+    {
+      "file": "unicode_cn.aeth",
+      "source": "fn main()->i32{ /*中文*/ return missing;}\n",
+      "diagnostics": [
+        [
+          1,
+          "E2001",
+          34,
+          41
+        ],
+        [
+          1,
+          "E2001",
+          34,
+          41
+        ],
+        [
+          1,
+          "E2001",
+          34,
+          41
+        ],
+        [
+          1,
+          "E2001",
+          34,
+          41
+        ]
+      ]
+    },
+    {
+      "file": "unicode_id.aeth",
+      "source": "fn main()->i32{let 名:i32=3; return 名+缺失;}\n",
+      "diagnostics": [
+        [
+          1,
+          "E2001",
+          41,
+          47
+        ],
+        [
+          1,
+          "E2001",
+          41,
+          47
+        ],
+        [
+          1,
+          "E2001",
+          41,
+          47
+        ],
+        [
+          1,
+          "E2001",
+          41,
+          47
+        ]
+      ]
+    },
+    {
+      "file": "unicode_str.aeth",
+      "source": "fn main()->i32{\r\n\tlet s:*u8=\"😀é中\"; return missing;\r\n}\r\n",
+      "diagnostics": [
+        [
+          1,
+          "E2001",
+          48,
+          55
+        ],
+        [
+          1,
+          "E2001",
+          48,
+          55
+        ],
+        [
+          1,
+          "E2001",
+          48,
+          55
+        ],
+        [
+          1,
+          "E2001",
+          48,
+          55
+        ]
+      ]
+    },
+    {
+      "file": "unicode_type.aeth",
+      "source": "fn main()->i32{let s:*u8=\"😀é中\"; return true;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          38,
+          44
+        ],
+        [
+          1,
+          "E2100",
+          45,
+          49
+        ],
+        [
+          1,
+          "E2100",
+          45,
+          49
+        ],
+        [
+          1,
+          "E2100",
+          45,
+          49
+        ]
+      ]
+    },
+    {
+      "file": "unicode_eof.aeth",
+      "source": "fn main()->i32{ /*😀*/ return 1;",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          34,
+          34
+        ],
+        [
+          1,
+          "E1000",
+          34,
+          34
+        ],
+        [
+          1,
+          "E1000",
+          34,
+          34
+        ],
+        [
+          1,
+          "E1000",
+          34,
+          34
+        ]
+      ]
+    },
+    {
+      "file": "unicode_script.ath",
+      "source": "def main() -> int:\n    name = \"😀é中\"\n    return missing\n",
+      "diagnostics": [
+        [
+          1,
+          "E2001",
+          53,
+          60
+        ],
+        [
+          1,
+          "E1101",
+          42,
+          42
+        ],
+        [
+          1,
+          "E2001",
+          53,
+          60
+        ],
+        [
+          1,
+          "E1101",
+          53,
+          60
+        ]
+      ]
+    },
+    {
+      "file": "unicode_script_inline.ath",
+      "source": "def main() -> int:\n    return len(\"😀é中\") + missing\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          30,
+          33
+        ],
+        [
+          1,
+          "E1101",
+          19,
+          19
+        ],
+        [
+          1,
+          "E2001",
+          30,
+          33
+        ],
+        [
+          1,
+          "E1101",
+          30,
+          33
+        ]
+      ]
+    },
+    {
+      "file": "unicode_script_id.ath",
+      "source": "def main() -> int:\n    名 = 3\n    return 名 + 缺失\n",
+      "diagnostics": [
+        [
+          1,
+          "E2001",
+          48,
+          54
+        ],
+        [
+          1,
+          "E1101",
+          31,
+          31
+        ],
+        [
+          1,
+          "E2001",
+          48,
+          54
+        ],
+        [
+          1,
+          "E1101",
+          48,
+          54
+        ]
+      ]
+    },
+    {
+      "file": "script.ath",
+      "source": "def answer() -> int:\n    return 7\ndef main() -> int:\n    return answer()\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          38,
+          42
+        ],
+        [
+          1,
+          "E1000",
+          38,
+          72
+        ],
+        [
+          1,
+          "E1000",
+          38,
+          42
+        ],
+        [
+          1,
+          "E1000",
+          38,
+          42
+        ]
+      ]
+    },
+    {
+      "file": "fmt_script.ath",
+      "source": "# 😀 first\r\ndef  answer() ->int:  \r\n    return  7 # 二\r\ndef main()->int:\r\n    return answer()\r\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          63,
+          67
+        ],
+        [
+          1,
+          "E1000",
+          63,
+          96
+        ],
+        [
+          1,
+          "E1000",
+          63,
+          67
+        ],
+        [
+          1,
+          "E1000",
+          63,
+          67
+        ]
+      ]
+    },
+    {
+      "file": "lsp.aeth",
+      "source": "#[repr(C)]\npub struct Packet {size:i32}\nfn main()->i32{let p:Packet=Packet{size:3};let size:i32=7;/* size 😀 */return p.size+size;}\n",
+      "diagnostics": [
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "file": "lsp_annot.aeth",
+      "source": "@repr(C)\npub struct Packet {size:i32}\nfn main()->i32{let p:Packet=Packet{size:3};let size:i32=7;/* size 😀 */return p.size+size;}\n",
+      "diagnostics": [
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "file": "lsp_cn.aeth",
+      "source": "#[repr(C)]\npub struct 包 {长度:i32}\nfn main()->i32{let 值:包=包{长度:3};let 长度:i32=7;/* 长度 😀 */return 值.长度+长度;}\n",
+      "diagnostics": [
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "file": "lsp_incomplete.aeth",
+      "source": "#[repr(C)]\npub struct Packet {size:i32}\nfn main()->i32{let p:Packet=Packet{size:3};/* 😀 */return p.;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          102,
+          103
+        ],
+        [
+          1,
+          "E1000",
+          102,
+          103
+        ],
+        [
+          1,
+          "E1000",
+          102,
+          103
+        ],
+        [
+          1,
+          "E1000",
+          102,
+          103
+        ]
+      ]
+    },
+    {
+      "file": "script_crlf.ath",
+      "source": "# 中文 😀\r\ndef  answer() ->int:  \r\n    return   7 # 二\r\ndef main() -> i32:\r\n    return 0\r\n",
+      "diagnostics": [
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "file": "script_module.ath",
+      "source": "# 中文 😀\r\ndef  answer() ->int:  \r\n    return   7 # 二\r\ndef call()->int:\r\n    return answer()\r\n",
+      "diagnostics": [
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "file": "script_id_only.ath",
+      "source": "def calc() -> int:\n    名 = 3\n    return 名 + 缺失\n",
+      "diagnostics": [
+        [
+          1,
+          "E2001",
+          48,
+          54
+        ],
+        [
+          1,
+          "E1101",
+          31,
+          31
+        ],
+        [
+          1,
+          "E2001",
+          48,
+          54
+        ],
+        [
+          1,
+          "E1101",
+          48,
+          54
+        ]
+      ]
+    },
+    {
+      "file": "script_emoji.ath",
+      "source": "def calc() -> int:\n    return missing # 😀\n",
+      "diagnostics": [
+        [
+          1,
+          "E2001",
+          30,
+          37
+        ],
+        [
+          1,
+          "E1101",
+          19,
+          19
+        ],
+        [
+          1,
+          "E2001",
+          30,
+          37
+        ],
+        [
+          1,
+          "E1101",
+          30,
+          37
+        ]
+      ]
+    },
+    {
+      "file": "script_emoji_before.ath",
+      "source": "def calc() -> int:\n    return \"😀\" + missing\n",
+      "diagnostics": [
+        [
+          1,
+          "E2001",
+          39,
+          46
+        ],
+        [
+          1,
+          "E1101",
+          19,
+          19
+        ],
+        [
+          1,
+          "E2001",
+          39,
+          46
+        ],
+        [
+          1,
+          "E1101",
+          39,
+          46
+        ]
+      ]
+    },
+    {
+      "file": "script_single_before.ath",
+      "source": "def calc() -> int:\n    return \"é中\" + missing\n",
+      "diagnostics": [
+        [
+          1,
+          "E2001",
+          40,
+          47
+        ],
+        [
+          1,
+          "E1101",
+          19,
+          19
+        ],
+        [
+          1,
+          "E2001",
+          40,
+          47
+        ],
+        [
+          1,
+          "E1101",
+          40,
+          47
+        ]
+      ]
+    },
+    {
+      "file": "script_duplicate.ath",
+      "source": "def calc(名:int, 名:int) -> int:\n    return 名\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          18,
+          21
+        ],
+        [
+          1,
+          "E1101",
+          18,
+          18
+        ],
+        [
+          1,
+          "CORE",
+          18,
+          21
+        ],
+        [
+          1,
+          "E1101",
+          18,
+          21
+        ]
+      ]
+    },
+    {
+      "file": "core_attr_fn.aeth",
+      "source": "/* 表情😀 */ #[no_mangle(foo)] pub fn answer()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          28,
+          29
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          1,
+          "E1000",
+          28,
+          29
+        ],
+        [
+          1,
+          "E1000",
+          28,
+          29
+        ]
+      ]
+    },
+    {
+      "file": "core_attr_pub.aeth",
+      "source": "#[no_mangle]\n@simd pub fn answer()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "file": "core_wrap.aeth",
+      "source": "/* 入口 😀 */ #[repr(C)]\npub struct 包 {长度:i32}\nfn main()->i32{let 值:包=包{长度:3};let 长度:i32=7;/* 长度 😀 */return 值.长度+长度;}\n",
+      "diagnostics": [
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "file": "core_sub_emoji.aeth",
+      "source": "fn main()->i32 { let s:*u8=\"𐐀\"; return 缺失; }\n",
+      "diagnostics": [
+        [
+          1,
+          "E2001",
+          42,
+          48
+        ],
+        [
+          1,
+          "E2001",
+          42,
+          48
+        ],
+        [
+          1,
+          "E2001",
+          42,
+          48
+        ],
+        [
+          1,
+          "E2001",
+          42,
+          48
+        ]
+      ]
+    },
+    {
+      "file": "core_combining.aeth",
+      "source": "fn main()->i32 { /* é😀 */ return 缺失; }\n",
+      "diagnostics": [
+        [
+          1,
+          "E2001",
+          38,
+          44
+        ],
+        [
+          1,
+          "E2001",
+          38,
+          44
+        ],
+        [
+          1,
+          "E2001",
+          38,
+          44
+        ],
+        [
+          1,
+          "E2001",
+          38,
+          44
+        ]
+      ]
+    },
+    {
+      "file": "core_unknown_attr.aeth",
+      "source": "@unknown(arg) pub fn answer()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          1,
+          8
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          1,
+          "E1000",
+          8,
+          9
+        ],
+        [
+          1,
+          "E1000",
+          8,
+          9
+        ]
+      ]
+    },
+    {
+      "file": "core_nomangle_empty.aeth",
+      "source": "#[no_mangle()] pub fn answer()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          11,
+          12
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          1,
+          "E1000",
+          11,
+          12
+        ],
+        [
+          1,
+          "E1000",
+          11,
+          12
+        ]
+      ]
+    },
+    {
+      "file": "core_vol_arg.aeth",
+      "source": "@volatile(unknown) pub fn answer()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          9,
+          10
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          1,
+          "E1000",
+          9,
+          10
+        ],
+        [
+          1,
+          "E1000",
+          9,
+          10
+        ]
+      ]
+    },
+    {
+      "file": "core_simd_arg.aeth",
+      "source": "@simd(unknown) pub fn answer()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          1,
+          "CORE",
+          5,
+          6
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          1,
+          "E1000",
+          5,
+          6
+        ],
+        [
+          1,
+          "E1000",
+          5,
+          6
+        ]
+      ]
+    },
+    {
+      "file": "core_repr_inline.aeth",
+      "source": "#[repr(C)] /* keep */ pub struct Box {item:i32}\nfn main()->i32{return 0;}\n",
+      "diagnostics": [
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          null,
+          null,
+          null
+        ]
+      ]
+    }
+  ],
+  "changed_to_accept": [
+    "trailing.aeth",
+    "paren.aeth",
+    "volatile_hash.aeth"
+  ],
+  "changed_to_reject": [
+    "transparent.aeth",
+    "wrong_nomangle.aeth",
+    "simd_struct.aeth",
+    "unknown_hash.aeth",
+    "unknown_at.aeth",
+    "wrong_arg.aeth",
+    "wrong_arg_at.aeth",
+    "volatile_dup.aeth",
+    "simd_dup.aeth",
+    "unknown_fn.aeth",
+    "unknown_at_fn.aeth",
+    "core_attr_fn.aeth",
+    "core_unknown_attr.aeth",
+    "core_nomangle_empty.aeth",
+    "core_vol_arg.aeth",
+    "core_simd_arg.aeth"
+  ],
+  "remaining_code_or_span_differences": [
+    "naked_hash.aeth",
+    "unicode_script.ath",
+    "unicode_script_inline.ath",
+    "unicode_script_id.ath",
+    "script_id_only.ath",
+    "script_emoji.ath",
+    "script_emoji_before.ath",
+    "script_single_before.ath",
+    "script_duplicate.ath"
+  ],
+  "original_export": {
+    "NEW-llvm-wrong_arg": {
+      "build": 1
+    },
+    "NEW-llvm-wrong_arg_at": {
+      "build": 1
+    },
+    "NEW-c-wrong_arg": {
+      "build": 1
+    },
+    "NEW-c-wrong_arg_at": {
+      "build": 1
+    },
+    "SEED-llvm-wrong_arg": {
+      "build": 0,
+      "symbols": [
+        "0000000000000000 T _demo",
+        "0000000000000008 T _main"
+      ]
+    },
+    "SEED-llvm-wrong_arg_at": {
+      "build": 0,
+      "symbols": [
+        "0000000000000000 T _demo",
+        "0000000000000008 T _main"
+      ]
+    },
+    "SEED-c-wrong_arg": {
+      "build": 0,
+      "symbols": [
+        "0000000000000000 T _demo",
+        "0000000000000018 T _main"
+      ]
+    },
+    "SEED-c-wrong_arg_at": {
+      "build": 0,
+      "symbols": [
+        "0000000000000000 T _demo",
+        "0000000000000018 T _main"
+      ]
+    }
+  },
+  "declarations": {
+    "before_span_fix": {
+      "tests": 47,
+      "compared": [
+        "code",
+        "start"
+      ],
+      "disagreements": [
+        "#[repr(C)] pub fn demo()->i32{1}",
+        "@repr(C) pub fn demo()->i32{1}",
+        "#[repr(C)] @repr(C) pub struct Packet{x:u8}",
+        "@repr(C) #[repr(packed)] pub struct Packet{x:u8}",
+        "#[repr(C,packed)] pub struct Packet{x:u8}",
+        "@repr((C,)) pub struct Packet{x:u8}",
+        "@repr(\"C\") pub struct Packet{x:u8}",
+        "@repr() pub struct Packet{x:u8}",
+        "#[repr(other)] pub struct Packet{x:u8}",
+        "@simd pub struct Packet{x:u8}",
+        "#[no_mangle] pub struct Packet{x:u8}",
+        "@drop pub struct Packet{x:u8}",
+        "#[volatile] pub struct Packet{x:u8}",
+        "@simd #[simd] pub fn demo()->i32{1}",
+        "@interrupt #[interrupt] pub fn demo()->i32{1}",
+        "@naked #[naked] pub fn demo()->i32{1}",
+        "@volatile #[volatile] pub fn demo()->i32{1}",
+        "@repr(transparent) union Union{x:u64}",
+        "@no_mangle const X:i32=1;",
+        "#![no_std] #![no_std] fn f(){}",
+        "#![unknown] fn f(){}",
+        "extern \"C\"{@reads static X:i32;}"
+      ],
+      "driver_sha256": {
+        "native": "d61026e3d500d2ebe1b417b0f6169a736d94e535a8cbe253013b533a7a6980af",
+        "seed": "cf75c63eb8624f259fbb96b4ddd3410f1e4a343853392fdd9a091e706a6d4df2"
+      },
+      "ir": {
+        "native": null,
+        "seed": null
+      }
+    },
+    "after_span_fix": {
+      "tests": 61,
+      "compared": [
+        "code",
+        "start",
+        "end"
+      ],
+      "disagreements": [],
+      "driver_sha256": {
+        "native": "b4dbc72b7f2336e023cc0efbac2882c9c07727c92e8b685fc831fa34109ac32e",
+        "seed": "2bbd533bd1730c4d57bc3cb20f2049c3ef327fe92780f9c84b1db19090055d3a"
+      },
+      "ir": {
+        "native": "f55823fa6286c98a0f7f058f579194835a586c810c2a278f5567e1cffcda96ba",
+        "seed": "9fe74482b2301d42558154cc3fc6f2410ac954786fcda70f9cf6b9ce5881930b"
+      }
+    }
+  }
+}

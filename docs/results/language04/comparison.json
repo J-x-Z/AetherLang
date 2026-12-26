@@ -1,0 +1,735 @@
+{
+  "schema": 1,
+  "host": [
+    "Darwin",
+    "arm64"
+  ],
+  "tools": {
+    "clang": "Homebrew clang version 23.1.8",
+    "clang++": "Homebrew clang version 23.1.8",
+    "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+    "python": "3.13.5",
+    "aethc": "aethc 0.4.0-dev (self-hosted)",
+    "compiler_sha256": "b4dbc72b7f2336e023cc0efbac2882c9c07727c92e8b685fc831fa34109ac32e",
+    "zig": "0.17.0"
+  },
+  "build": "Aether -O2, C11/C++17 -O2, Rust 2021 -O panic=abort, Python -B, Zig build-obj -O ReleaseFast -fno-compiler-rt (files)",
+  "method": {
+    "scope": "每例仅统计函数、必要声明与包装。测试输入、C 调用端、打印、断言都不计。使用 POSIX 文件接口。",
+    "lines": "非空物理行，忽略仅含花括号和分号的行。所有源片段无注释。",
+    "support_lines": "人工划分的支撑声明行，含头文件、属性、数据类型、资源包装及外部声明。包含在总行数内。",
+    "tokens": "用统一正则逐项匹配字符串、标识符、数字、组合运算符和标点。忽略空白及缩进，未使用各语言词法器。",
+    "token_regex": "\"(?:\\\\.|[^\"\\\\])*\"|[A-Za-z_][A-Za-z_0-9]*|\\d+|\\.\\.=|\\.\\.|->|::|!=|==|<=|>=|&&|\\|\\||\\+\\+|\\+=|\\S",
+    "types": "人工按显式声明槽计数，含支撑代码。一个声明有多个字段则分开数，数组与嵌套类型各按一处，排除转换、推断类型及 self。",
+    "diagnostics": "只重命名首个形参，保留原引用及行号。距离是首个错误位置到被改声明的物理行数差。Python 使用首个有效输入运行，其余为前端检查。",
+    "limits": "按源码记录可见分配、复制与阻塞点。未对运行时堆、系统缓冲、锁或机器码插桩。没有进行性能比较。"
+  },
+  "tasks": {
+    "pixel": {
+      "contract": "RGBA 与 BGRA 交换，比较返回值、逐字节输出、原地写回和越界保护字节。输入与输出仅测试同址或完全分离。",
+      "resources": "调用方持有缓冲区，每次先取一个像素再写回。函数内没有显式堆分配或同步。",
+      "reading": "Core 和 Rust 的布局属性标明 C 约定，Rust 的指针签名还区分只读输入与可写输出。",
+      "cases": 10,
+      "checked_output": [
+        [
+          3
+        ],
+        [
+          2
+        ],
+        [
+          3
+        ],
+        [
+          0
+        ],
+        [
+          -1
+        ],
+        [
+          -1
+        ],
+        [
+          -2
+        ],
+        [
+          -3
+        ],
+        [
+          -3
+        ],
+        [
+          -2
+        ]
+      ],
+      "samples": {
+        "aeth": {
+          "sha256": "bcbb9fe1455ca7c3199b163398ef99d91258fe6f1e97c14c6cf6160f1d1f8efd",
+          "lines": 11,
+          "tokens": 157,
+          "type_count": 10,
+          "types": {
+            "fields": 4,
+            "parameters": 4,
+            "nonvoid_returns": 1,
+            "locals": 1
+          },
+          "support_lines": 3,
+          "body_lines": 8,
+          "passed": [
+            "llvm",
+            "c"
+          ],
+          "driver_sha256": "44872101b0efaf2a89fb901ff48396b02a35eafe8a80f7f8d01d62381f6601b5",
+          "diagnostic": {
+            "phase": "compile",
+            "message": "unknown value name 'src'",
+            "renamed": "src",
+            "declaration_line": 5,
+            "first_use_line": 8,
+            "diagnostic_line": 8,
+            "distance_lines": 3
+          }
+        },
+        "rs": {
+          "sha256": "11848d31da5cb5c1620354a0e2e51cf16cd60f9c4e5d493ac380c345074970e2",
+          "lines": 12,
+          "tokens": 176,
+          "type_count": 9,
+          "types": {
+            "fields": 4,
+            "parameters": 4,
+            "nonvoid_returns": 1,
+            "locals": 0
+          },
+          "support_lines": 4,
+          "body_lines": 8,
+          "passed": [
+            "rustc"
+          ],
+          "driver_sha256": "44872101b0efaf2a89fb901ff48396b02a35eafe8a80f7f8d01d62381f6601b5",
+          "diagnostic": {
+            "phase": "compile",
+            "message": "E0425 cannot find value `src` in this scope",
+            "renamed": "src",
+            "declaration_line": 6,
+            "first_use_line": 9,
+            "diagnostic_line": 9,
+            "distance_lines": 3
+          }
+        },
+        "cpp": {
+          "sha256": "5f55324f9f6fe7138c7969ffdfa3c8c14f06f38a25bcdd94ae11e1d8be781f46",
+          "lines": 10,
+          "tokens": 136,
+          "type_count": 10,
+          "types": {
+            "fields": 4,
+            "parameters": 4,
+            "nonvoid_returns": 1,
+            "locals": 1
+          },
+          "support_lines": 2,
+          "body_lines": 8,
+          "passed": [
+            "clang++"
+          ],
+          "driver_sha256": "44872101b0efaf2a89fb901ff48396b02a35eafe8a80f7f8d01d62381f6601b5",
+          "diagnostic": {
+            "phase": "compile",
+            "message": "error: use of undeclared identifier 'src'",
+            "renamed": "src",
+            "declaration_line": 4,
+            "first_use_line": 7,
+            "diagnostic_line": 7,
+            "distance_lines": 3
+          }
+        }
+      }
+    },
+    "files": {
+      "contract": "依次测试成功、首个和第二个打开失败、提前返回、第二个文件 EOF 及非法模式。",
+      "columns": [
+        "return",
+        "open_attempts",
+        "opened",
+        "reads",
+        "close_order"
+      ],
+      "resources": "打开、读和关闭均为真实同步调用。用 fcntl 验证关闭。21 表示先关第二个再关第一个。未测试异常或进程终止。",
+      "reading": "Core 的 adopt 将裸句柄转成 own，Rust 用 Drop，C++ 用析构并禁复制。三者的正常返回和早退都省去手写清理分支。 Zig 在每个文件成功打开后用 defer 登记关闭，离开作用域时逆序执行。",
+      "cases": 6,
+      "checked_output": [
+        [
+          18,
+          2,
+          2,
+          2,
+          21
+        ],
+        [
+          -1,
+          1,
+          0,
+          0,
+          0
+        ],
+        [
+          -2,
+          2,
+          1,
+          0,
+          1
+        ],
+        [
+          -3,
+          2,
+          2,
+          0,
+          21
+        ],
+        [
+          -4,
+          2,
+          2,
+          2,
+          21
+        ],
+        [
+          -5,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "samples": {
+        "aeth": {
+          "sha256": "1c447642141f5ce44b8a2718a9be538b24f6693f5db894b5f2a049db4b1658f4",
+          "lines": 22,
+          "tokens": 237,
+          "type_count": 18,
+          "types": {
+            "fields": 1,
+            "parameters": 7,
+            "nonvoid_returns": 4,
+            "locals": 6
+          },
+          "support_lines": 9,
+          "body_lines": 13,
+          "passed": [
+            "llvm",
+            "c"
+          ],
+          "driver_sha256": "9eefba132346b36d17db218f5a644cc57fc092dfd0c200a416f669973cd95e1f",
+          "diagnostic": {
+            "phase": "compile",
+            "message": "unknown value name 'mode'",
+            "renamed": "mode",
+            "declaration_line": 13,
+            "first_use_line": 14,
+            "diagnostic_line": 14,
+            "distance_lines": 1
+          }
+        },
+        "rs": {
+          "sha256": "315a0c8171709c47b44d017990f5cf6ef321fedb1f8243e113fb9b1fbaeafdc2",
+          "lines": 21,
+          "tokens": 207,
+          "type_count": 9,
+          "types": {
+            "fields": 1,
+            "parameters": 5,
+            "nonvoid_returns": 3,
+            "locals": 0
+          },
+          "support_lines": 8,
+          "body_lines": 13,
+          "passed": [
+            "rustc"
+          ],
+          "driver_sha256": "9eefba132346b36d17db218f5a644cc57fc092dfd0c200a416f669973cd95e1f",
+          "diagnostic": {
+            "phase": "compile",
+            "message": "E0425 cannot find value `mode` in this scope",
+            "renamed": "mode",
+            "declaration_line": 12,
+            "first_use_line": 13,
+            "diagnostic_line": 13,
+            "distance_lines": 1
+          }
+        },
+        "cpp": {
+          "sha256": "c51d415b3e41d1a2ac142aeb12b6d16feef6067e9ac5202836a3ebcce2b5e37c",
+          "lines": 24,
+          "tokens": 213,
+          "type_count": 15,
+          "types": {
+            "fields": 1,
+            "parameters": 8,
+            "nonvoid_returns": 4,
+            "locals": 2
+          },
+          "support_lines": 11,
+          "body_lines": 13,
+          "passed": [
+            "clang++"
+          ],
+          "driver_sha256": "9eefba132346b36d17db218f5a644cc57fc092dfd0c200a416f669973cd95e1f",
+          "diagnostic": {
+            "phase": "compile",
+            "message": "error: use of undeclared identifier 'mode'",
+            "renamed": "mode",
+            "declaration_line": 15,
+            "first_use_line": 16,
+            "diagnostic_line": 16,
+            "distance_lines": 1
+          }
+        },
+        "zig": {
+          "sha256": "2ce7f49a4d49ad851ed78f1e72b07ebc30796135a92605f192b8fa05ea7ddcfb",
+          "lines": 16,
+          "tokens": 156,
+          "type_count": 8,
+          "types": {
+            "fields": 0,
+            "parameters": 5,
+            "nonvoid_returns": 3,
+            "locals": 0
+          },
+          "support_lines": 3,
+          "body_lines": 13,
+          "passed": [
+            "zig"
+          ],
+          "driver_sha256": "9eefba132346b36d17db218f5a644cc57fc092dfd0c200a416f669973cd95e1f",
+          "diagnostic": {
+            "phase": "compile",
+            "message": "use of undeclared identifier 'mode'",
+            "renamed": "mode",
+            "declaration_line": 5,
+            "first_use_line": 6,
+            "diagnostic_line": 6,
+            "distance_lines": 1
+          }
+        }
+      }
+    },
+    "ring": {
+      "inputs_head_capacity_step": [
+        [
+          3,
+          5,
+          2
+        ],
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          65535,
+          65536,
+          2147483647
+        ],
+        [
+          1,
+          0,
+          1
+        ],
+        [
+          0,
+          65537,
+          0
+        ],
+        [
+          -1,
+          2,
+          1
+        ],
+        [
+          2,
+          2,
+          1
+        ],
+        [
+          0,
+          2,
+          -1
+        ],
+        [
+          0,
+          2,
+          2147483648
+        ],
+        [
+          1,
+          7,
+          9
+        ],
+        [
+          -1,
+          0,
+          -1
+        ]
+      ],
+      "contract": "按容量、当前位置、步长的顺序检查边界。合法输入使用非负整数取余。",
+      "resources": "仅显式标量，无同步。CPython 的整数运算可能创建对象，输入和中间结果均能装入 i64。",
+      "reading": "Python 链式比较直接表达上下界，Rust 显式区间区分闭端和开端，Script 用 or 组合上下界。",
+      "cases": 11,
+      "checked_output": [
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          65534
+        ],
+        [
+          -1
+        ],
+        [
+          -1
+        ],
+        [
+          -2
+        ],
+        [
+          -2
+        ],
+        [
+          -3
+        ],
+        [
+          -3
+        ],
+        [
+          3
+        ],
+        [
+          -1
+        ]
+      ],
+      "samples": {
+        "ath": {
+          "sha256": "25cbbc5b22150707650ec26894f4030b0229263d0f1e2473637619c85bb49964",
+          "lines": 8,
+          "tokens": 62,
+          "type_count": 4,
+          "types": {
+            "fields": 0,
+            "parameters": 3,
+            "nonvoid_returns": 1,
+            "locals": 0
+          },
+          "support_lines": 0,
+          "body_lines": 8,
+          "passed": [
+            "llvm",
+            "c"
+          ],
+          "driver_sha256": "239fcf5e230f2e0dc7371f8ba4dbb988b3e226b5b423de7255647572469d59b1",
+          "diagnostic": {
+            "phase": "compile",
+            "message": "unknown value name 'head'",
+            "renamed": "head",
+            "declaration_line": 1,
+            "first_use_line": 4,
+            "diagnostic_line": 4,
+            "distance_lines": 3
+          }
+        },
+        "py": {
+          "sha256": "928de71b0bd4afa0b51397648840f7e68ace0cb291d6cb06e32573b6ab197198",
+          "lines": 8,
+          "tokens": 51,
+          "type_count": 0,
+          "types": {
+            "fields": 0,
+            "parameters": 0,
+            "nonvoid_returns": 0,
+            "locals": 0
+          },
+          "support_lines": 0,
+          "body_lines": 8,
+          "passed": [
+            "python"
+          ],
+          "driver_sha256": "6e1d14756524a44cd1bc98b615aaac9ceb15ddd0b230d01a55bbf02e2412eaa8",
+          "diagnostic": {
+            "phase": "runtime",
+            "message": "NameError: name 'head' is not defined",
+            "renamed": "head",
+            "declaration_line": 1,
+            "first_use_line": 4,
+            "diagnostic_line": 4,
+            "distance_lines": 3
+          }
+        },
+        "rs": {
+          "sha256": "d4e6fa111840725dc25380120e7a32a617e115249763169ff5d151416d2d54d1",
+          "lines": 5,
+          "tokens": 83,
+          "type_count": 4,
+          "types": {
+            "fields": 0,
+            "parameters": 3,
+            "nonvoid_returns": 1,
+            "locals": 0
+          },
+          "support_lines": 0,
+          "body_lines": 5,
+          "passed": [
+            "rustc"
+          ],
+          "driver_sha256": "495f16d9f9f43f4710ff769791a1f9acfb91b148f254a6fb5555dd65555181f8",
+          "diagnostic": {
+            "phase": "compile",
+            "message": "E0425 cannot find value `head` in this scope",
+            "renamed": "head",
+            "declaration_line": 1,
+            "first_use_line": 3,
+            "diagnostic_line": 3,
+            "distance_lines": 2
+          }
+        }
+      }
+    },
+    "transpose": {
+      "inputs": {
+        "row_major": [
+          -2147483648,
+          -7,
+          0,
+          2,
+          3,
+          2147483647
+        ],
+        "shapes": [
+          [
+            1,
+            6
+          ],
+          [
+            2,
+            3
+          ],
+          [
+            3,
+            2
+          ],
+          [
+            6,
+            1
+          ],
+          [
+            0,
+            3
+          ],
+          [
+            -1,
+            6
+          ],
+          [
+            2,
+            4
+          ],
+          [
+            7,
+            1
+          ],
+          [
+            6,
+            0
+          ],
+          [
+            1,
+            7
+          ]
+        ]
+      },
+      "contract": "对固定六个整数按行主序转置。首元素为状态，形状错误时其余六项全零。",
+      "resources": "Python 创建列表，Script 和 Rust 的固定数组按值传递和返回，可能产生复制。函数内没有显式同步。",
+      "reading": "Script 和 Rust 在签名中声明输入及输出长度。Python 依赖调用方提供六项，三者都显式验证行列。",
+      "cases": 10,
+      "checked_output": [
+        [
+          0,
+          -2147483648,
+          -7,
+          0,
+          2,
+          3,
+          2147483647
+        ],
+        [
+          0,
+          -2147483648,
+          2,
+          -7,
+          3,
+          0,
+          2147483647
+        ],
+        [
+          0,
+          -2147483648,
+          0,
+          3,
+          -7,
+          2,
+          2147483647
+        ],
+        [
+          0,
+          -2147483648,
+          -7,
+          0,
+          2,
+          3,
+          2147483647
+        ],
+        [
+          -1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          -1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          -1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          -1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          -1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          -1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "samples": {
+        "ath": {
+          "sha256": "8c7f176b8aa1c4bebbb898c986f01193e84ebd15c95bab3b24a684b179b187a6",
+          "lines": 9,
+          "tokens": 105,
+          "type_count": 4,
+          "types": {
+            "fields": 0,
+            "parameters": 3,
+            "nonvoid_returns": 1,
+            "locals": 0
+          },
+          "support_lines": 0,
+          "body_lines": 9,
+          "passed": [
+            "llvm",
+            "c"
+          ],
+          "driver_sha256": "b6407576937b86971fd4b1f21b933edb2a842701c1d5700a281cef91935920e3",
+          "diagnostic": {
+            "phase": "compile",
+            "message": "unknown value name 'data'",
+            "renamed": "data",
+            "declaration_line": 1,
+            "first_use_line": 8,
+            "diagnostic_line": 8,
+            "distance_lines": 7
+          }
+        },
+        "py": {
+          "sha256": "76bad1052e6bf4bf582d95d11ee0263067fd6d784ff630cd4e3ea0b4dac80998",
+          "lines": 9,
+          "tokens": 84,
+          "type_count": 0,
+          "types": {
+            "fields": 0,
+            "parameters": 0,
+            "nonvoid_returns": 0,
+            "locals": 0
+          },
+          "support_lines": 0,
+          "body_lines": 9,
+          "passed": [
+            "python"
+          ],
+          "driver_sha256": "e57c03c2437a3e7b965e007e03534f50c4b1571f79338573fa42ceb7a15bc012",
+          "diagnostic": {
+            "phase": "runtime",
+            "message": "NameError: name 'data' is not defined",
+            "renamed": "data",
+            "declaration_line": 1,
+            "first_use_line": 8,
+            "diagnostic_line": 8,
+            "distance_lines": 7
+          }
+        },
+        "rs": {
+          "sha256": "38f43ea7f5dcb9075b1bbf97c2eab052abe13d696caf6ed1ab1f789805cd77cf",
+          "lines": 9,
+          "tokens": 127,
+          "type_count": 4,
+          "types": {
+            "fields": 0,
+            "parameters": 3,
+            "nonvoid_returns": 1,
+            "locals": 0
+          },
+          "support_lines": 0,
+          "body_lines": 9,
+          "passed": [
+            "rustc"
+          ],
+          "driver_sha256": "97d8afa1d6ea5d8472f96f2865f9a1cb49d5de1d93abd597d64f46be9def8369",
+          "diagnostic": {
+            "phase": "compile",
+            "message": "E0425 cannot find value `data` in this scope",
+            "renamed": "data",
+            "declaration_line": 1,
+            "first_use_line": 9,
+            "diagnostic_line": 9,
+            "distance_lines": 8
+          }
+        }
+      }
+    }
+  }
+}

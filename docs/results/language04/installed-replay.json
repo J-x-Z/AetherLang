@@ -1,0 +1,398 @@
+{
+  "schema": "aether.language.replay.v1",
+  "source": "d3fe23ffffa376e1b2fffdd9c22799dbc672b33e2239b8d10a5276b7f7e980ae",
+  "reference": {
+    "checkpoint": "dd952f574966569282640bf7745ee02898d90f5cb6a77f6a2c62fe4473dfe4a0",
+    "curve": "f0cd15c86a767d9a0287e7fbe5548e8a128a4c16e4d9c381c29027d3cd812f04",
+    "steps": 256,
+    "circuits": 4096
+  },
+  "samples": [
+    {
+      "pair": 0,
+      "kit": "after",
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "run": {
+        "wall_ns": 12383458,
+        "cpu_ns": 11069000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8323000
+    },
+    {
+      "pair": 0,
+      "kit": "before",
+      "exe": "8c52bc39ed7acf381e44ee3ce4c3e44ed7f70d97cdcc3285b9b4d6db2f7eb987",
+      "run": {
+        "wall_ns": 12330209,
+        "cpu_ns": 11131000,
+        "peak_rss_bytes": 1785856
+      },
+      "fit_ns": 8470000
+    },
+    {
+      "pair": 1,
+      "kit": "before",
+      "exe": "8c52bc39ed7acf381e44ee3ce4c3e44ed7f70d97cdcc3285b9b4d6db2f7eb987",
+      "run": {
+        "wall_ns": 12756625,
+        "cpu_ns": 11304000,
+        "peak_rss_bytes": 1785856
+      },
+      "fit_ns": 8565000
+    },
+    {
+      "pair": 1,
+      "kit": "after",
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "run": {
+        "wall_ns": 12247500,
+        "cpu_ns": 11143000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8317000
+    },
+    {
+      "pair": 2,
+      "kit": "after",
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "run": {
+        "wall_ns": 12723167,
+        "cpu_ns": 11402000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8528000
+    },
+    {
+      "pair": 2,
+      "kit": "before",
+      "exe": "8c52bc39ed7acf381e44ee3ce4c3e44ed7f70d97cdcc3285b9b4d6db2f7eb987",
+      "run": {
+        "wall_ns": 12465625,
+        "cpu_ns": 11262000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8566000
+    },
+    {
+      "pair": 3,
+      "kit": "before",
+      "exe": "8c52bc39ed7acf381e44ee3ce4c3e44ed7f70d97cdcc3285b9b4d6db2f7eb987",
+      "run": {
+        "wall_ns": 12164167,
+        "cpu_ns": 11093000,
+        "peak_rss_bytes": 1753088
+      },
+      "fit_ns": 8393000
+    },
+    {
+      "pair": 3,
+      "kit": "after",
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "run": {
+        "wall_ns": 11862750,
+        "cpu_ns": 10855000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8250000
+    },
+    {
+      "pair": 4,
+      "kit": "after",
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "run": {
+        "wall_ns": 12130584,
+        "cpu_ns": 11064000,
+        "peak_rss_bytes": 1802240
+      },
+      "fit_ns": 8411000
+    },
+    {
+      "pair": 4,
+      "kit": "before",
+      "exe": "8c52bc39ed7acf381e44ee3ce4c3e44ed7f70d97cdcc3285b9b4d6db2f7eb987",
+      "run": {
+        "wall_ns": 12497166,
+        "cpu_ns": 11513000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8863000
+    },
+    {
+      "pair": 5,
+      "kit": "before",
+      "exe": "8c52bc39ed7acf381e44ee3ce4c3e44ed7f70d97cdcc3285b9b4d6db2f7eb987",
+      "run": {
+        "wall_ns": 12448708,
+        "cpu_ns": 11278000,
+        "peak_rss_bytes": 1785856
+      },
+      "fit_ns": 8696000
+    },
+    {
+      "pair": 5,
+      "kit": "after",
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "run": {
+        "wall_ns": 12468834,
+        "cpu_ns": 11524000,
+        "peak_rss_bytes": 1785856
+      },
+      "fit_ns": 8682000
+    },
+    {
+      "pair": 6,
+      "kit": "after",
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "run": {
+        "wall_ns": 12242292,
+        "cpu_ns": 11113000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8374000
+    },
+    {
+      "pair": 6,
+      "kit": "before",
+      "exe": "8c52bc39ed7acf381e44ee3ce4c3e44ed7f70d97cdcc3285b9b4d6db2f7eb987",
+      "run": {
+        "wall_ns": 12309334,
+        "cpu_ns": 11276000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8565000
+    },
+    {
+      "pair": 7,
+      "kit": "before",
+      "exe": "8c52bc39ed7acf381e44ee3ce4c3e44ed7f70d97cdcc3285b9b4d6db2f7eb987",
+      "run": {
+        "wall_ns": 12085042,
+        "cpu_ns": 10998000,
+        "peak_rss_bytes": 1753088
+      },
+      "fit_ns": 8459000
+    },
+    {
+      "pair": 7,
+      "kit": "after",
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "run": {
+        "wall_ns": 12089292,
+        "cpu_ns": 11018000,
+        "peak_rss_bytes": 1785856
+      },
+      "fit_ns": 8462000
+    },
+    {
+      "pair": 8,
+      "kit": "after",
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "run": {
+        "wall_ns": 12027125,
+        "cpu_ns": 10957000,
+        "peak_rss_bytes": 1785856
+      },
+      "fit_ns": 8470000
+    },
+    {
+      "pair": 8,
+      "kit": "before",
+      "exe": "8c52bc39ed7acf381e44ee3ce4c3e44ed7f70d97cdcc3285b9b4d6db2f7eb987",
+      "run": {
+        "wall_ns": 12110833,
+        "cpu_ns": 11042000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8485000
+    },
+    {
+      "pair": 9,
+      "kit": "before",
+      "exe": "8c52bc39ed7acf381e44ee3ce4c3e44ed7f70d97cdcc3285b9b4d6db2f7eb987",
+      "run": {
+        "wall_ns": 11740333,
+        "cpu_ns": 10737000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8355000
+    },
+    {
+      "pair": 9,
+      "kit": "after",
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "run": {
+        "wall_ns": 12221000,
+        "cpu_ns": 10986000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8501000
+    },
+    {
+      "pair": 10,
+      "kit": "after",
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "run": {
+        "wall_ns": 12181166,
+        "cpu_ns": 10962000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8410000
+    },
+    {
+      "pair": 10,
+      "kit": "before",
+      "exe": "8c52bc39ed7acf381e44ee3ce4c3e44ed7f70d97cdcc3285b9b4d6db2f7eb987",
+      "run": {
+        "wall_ns": 12138292,
+        "cpu_ns": 11046000,
+        "peak_rss_bytes": 1785856
+      },
+      "fit_ns": 8525000
+    },
+    {
+      "pair": 11,
+      "kit": "before",
+      "exe": "8c52bc39ed7acf381e44ee3ce4c3e44ed7f70d97cdcc3285b9b4d6db2f7eb987",
+      "run": {
+        "wall_ns": 12361583,
+        "cpu_ns": 11273000,
+        "peak_rss_bytes": 1785856
+      },
+      "fit_ns": 8638000
+    },
+    {
+      "pair": 11,
+      "kit": "after",
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "run": {
+        "wall_ns": 12043625,
+        "cpu_ns": 10937000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8386000
+    },
+    {
+      "pair": 12,
+      "kit": "after",
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "run": {
+        "wall_ns": 12733542,
+        "cpu_ns": 11683000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 9014000
+    },
+    {
+      "pair": 12,
+      "kit": "before",
+      "exe": "8c52bc39ed7acf381e44ee3ce4c3e44ed7f70d97cdcc3285b9b4d6db2f7eb987",
+      "run": {
+        "wall_ns": 12682542,
+        "cpu_ns": 11403000,
+        "peak_rss_bytes": 1785856
+      },
+      "fit_ns": 8587000
+    },
+    {
+      "pair": 13,
+      "kit": "before",
+      "exe": "8c52bc39ed7acf381e44ee3ce4c3e44ed7f70d97cdcc3285b9b4d6db2f7eb987",
+      "run": {
+        "wall_ns": 12101375,
+        "cpu_ns": 11146000,
+        "peak_rss_bytes": 1785856
+      },
+      "fit_ns": 8394000
+    },
+    {
+      "pair": 13,
+      "kit": "after",
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "run": {
+        "wall_ns": 12172208,
+        "cpu_ns": 11228000,
+        "peak_rss_bytes": 1802240
+      },
+      "fit_ns": 8394000
+    },
+    {
+      "pair": 14,
+      "kit": "after",
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "run": {
+        "wall_ns": 12266208,
+        "cpu_ns": 11098000,
+        "peak_rss_bytes": 1802240
+      },
+      "fit_ns": 8452000
+    },
+    {
+      "pair": 14,
+      "kit": "before",
+      "exe": "8c52bc39ed7acf381e44ee3ce4c3e44ed7f70d97cdcc3285b9b4d6db2f7eb987",
+      "run": {
+        "wall_ns": 12637041,
+        "cpu_ns": 11368000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8738000
+    },
+    {
+      "pair": 15,
+      "kit": "before",
+      "exe": "8c52bc39ed7acf381e44ee3ce4c3e44ed7f70d97cdcc3285b9b4d6db2f7eb987",
+      "run": {
+        "wall_ns": 12200000,
+        "cpu_ns": 11130000,
+        "peak_rss_bytes": 1785856
+      },
+      "fit_ns": 8554000
+    },
+    {
+      "pair": 15,
+      "kit": "after",
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "run": {
+        "wall_ns": 11972041,
+        "cpu_ns": 10843000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8349000
+    },
+    {
+      "pair": 16,
+      "kit": "after",
+      "exe": "ba285e7afd5572421bb72b409fbdc14978e7a2876758fbaa6feb1a49076159fb",
+      "run": {
+        "wall_ns": 12351959,
+        "cpu_ns": 11060000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8380000
+    },
+    {
+      "pair": 16,
+      "kit": "before",
+      "exe": "8c52bc39ed7acf381e44ee3ce4c3e44ed7f70d97cdcc3285b9b4d6db2f7eb987",
+      "run": {
+        "wall_ns": 12101958,
+        "cpu_ns": 10950000,
+        "peak_rss_bytes": 1769472
+      },
+      "fit_ns": 8411000
+    }
+  ],
+  "paired_delta_pct": {
+    "run": {
+      "min": -3.991,
+      "median": -0.255,
+      "max": 4.094
+    },
+    "fit_ns": {
+      "min": -5.1,
+      "median": -0.8965,
+      "max": 4.973
+    }
+  }
+}

@@ -1,0 +1,584 @@
+{
+  "schema": "aether.language.phase.v1",
+  "kits": {
+    "before": {
+      "source": "9d7c208dc02e4b81a5854645a15c46aa964c9a9e",
+      "manifest": "3a6f8d1bb195aa6b6a79f6e7ac32844b7755b2b157eefd0dbe2db16e47d1abdc",
+      "sdk": {
+        "llvm": "23.1.8",
+        "clang": "23.1.8",
+        "target": "arm64-apple-darwin27.3.0",
+        "cpu": "default",
+        "bundled": true,
+        "lld": true
+      },
+      "tools": {
+        "aethc-native": {
+          "sha256": "8bd1d796e92d7215fdb8cf531c59f7a0ca4b1b4da5dc96c1b3192a16361d799f",
+          "bytes": 595000
+        },
+        "jxz-native": {
+          "sha256": "3c32ac15e8fac8df8e1e28bb5d926c9b1f80403f986fdfd38fa8c0a676ed03a9",
+          "bytes": 155976
+        },
+        "aethc": {
+          "sha256": "aa15e3514c3b235c723976513905deaf28e5032c7ac95e6344a1b704de123fe2",
+          "bytes": 4795616
+        }
+      }
+    },
+    "after": {
+      "source": "ec7bc92dbd2794ef1077655eab63270c219b9706",
+      "manifest": "a73fc0ccd4483d003979bd4ffcdaba0b2708c0b4b37eaf5eeaabb85f6c333f53",
+      "sdk": {
+        "llvm": "23.1.8",
+        "clang": "23.1.8",
+        "target": "arm64-apple-darwin27.3.0",
+        "cpu": "default",
+        "bundled": true,
+        "lld": true
+      },
+      "tools": {
+        "aethc-native": {
+          "sha256": "b4dbc72b7f2336e023cc0efbac2882c9c07727c92e8b685fc831fa34109ac32e",
+          "bytes": 578744
+        },
+        "jxz-native": {
+          "sha256": "3c32ac15e8fac8df8e1e28bb5d926c9b1f80403f986fdfd38fa8c0a676ed03a9",
+          "bytes": 155976
+        },
+        "aethc": {
+          "sha256": "2bbd533bd1730c4d57bc3cb20f2049c3ef327fe92780f9c84b1db19090055d3a",
+          "bytes": 4905040
+        }
+      }
+    }
+  },
+  "llvm": "23.1.8",
+  "cc_driver": "5d90766cf9900575a5abc43feceaa44466f11003e031edcff15a2d1cfed4da3d",
+  "fit": "0aa6c04bfd5ced0db4facc2e5f79691b2f6a60e92c1b77487b00a896e4ccdf70",
+  "stdlib": "94105cef78c9e4e1c45bb6a2182ebd281accca234be5a241e4e372d5761b961e",
+  "samples": [
+    {
+      "stage": "emit",
+      "kit": "after",
+      "pair": 0,
+      "wall_ns": 58062792,
+      "cpu_ns": 40839000,
+      "peak_rss_bytes": 13795328,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "before",
+      "pair": 0,
+      "wall_ns": 54428416,
+      "cpu_ns": 39404000,
+      "peak_rss_bytes": 13811712,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "after",
+      "pair": 1,
+      "wall_ns": 54690417,
+      "cpu_ns": 39930000,
+      "peak_rss_bytes": 13811712,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "before",
+      "pair": 1,
+      "wall_ns": 55034667,
+      "cpu_ns": 39963000,
+      "peak_rss_bytes": 13778944,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "before",
+      "pair": 2,
+      "wall_ns": 53554375,
+      "cpu_ns": 38519000,
+      "peak_rss_bytes": 13795328,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "after",
+      "pair": 2,
+      "wall_ns": 53577375,
+      "cpu_ns": 38189000,
+      "peak_rss_bytes": 13811712,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "before",
+      "pair": 3,
+      "wall_ns": 57683375,
+      "cpu_ns": 42343000,
+      "peak_rss_bytes": 13811712,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "after",
+      "pair": 3,
+      "wall_ns": 60188834,
+      "cpu_ns": 44383000,
+      "peak_rss_bytes": 13811712,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "after",
+      "pair": 4,
+      "wall_ns": 64240375,
+      "cpu_ns": 48297000,
+      "peak_rss_bytes": 13811712,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "before",
+      "pair": 4,
+      "wall_ns": 53590083,
+      "cpu_ns": 38503000,
+      "peak_rss_bytes": 13795328,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "before",
+      "pair": 5,
+      "wall_ns": 53634959,
+      "cpu_ns": 38631000,
+      "peak_rss_bytes": 13795328,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "after",
+      "pair": 5,
+      "wall_ns": 53681292,
+      "cpu_ns": 38190000,
+      "peak_rss_bytes": 13795328,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "before",
+      "pair": 6,
+      "wall_ns": 53196958,
+      "cpu_ns": 38295000,
+      "peak_rss_bytes": 13795328,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "after",
+      "pair": 6,
+      "wall_ns": 56177166,
+      "cpu_ns": 40267000,
+      "peak_rss_bytes": 13811712,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "before",
+      "pair": 7,
+      "wall_ns": 53774166,
+      "cpu_ns": 38843000,
+      "peak_rss_bytes": 13795328,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "after",
+      "pair": 7,
+      "wall_ns": 55867375,
+      "cpu_ns": 40949000,
+      "peak_rss_bytes": 13811712,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "before",
+      "pair": 8,
+      "wall_ns": 53589375,
+      "cpu_ns": 38827000,
+      "peak_rss_bytes": 13795328,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "after",
+      "pair": 8,
+      "wall_ns": 55720875,
+      "cpu_ns": 40091000,
+      "peak_rss_bytes": 13811712,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "after",
+      "pair": 9,
+      "wall_ns": 58423417,
+      "cpu_ns": 43455000,
+      "peak_rss_bytes": 13795328,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "before",
+      "pair": 9,
+      "wall_ns": 55218708,
+      "cpu_ns": 40048000,
+      "peak_rss_bytes": 13811712,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "after",
+      "pair": 10,
+      "wall_ns": 53851584,
+      "cpu_ns": 38996000,
+      "peak_rss_bytes": 13811712,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "before",
+      "pair": 10,
+      "wall_ns": 53513666,
+      "cpu_ns": 38624000,
+      "peak_rss_bytes": 13795328,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "before",
+      "pair": 11,
+      "wall_ns": 53268375,
+      "cpu_ns": 38636000,
+      "peak_rss_bytes": 13795328,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "after",
+      "pair": 11,
+      "wall_ns": 53232250,
+      "cpu_ns": 38576000,
+      "peak_rss_bytes": 13795328,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "after",
+      "pair": 12,
+      "wall_ns": 53384583,
+      "cpu_ns": 38235000,
+      "peak_rss_bytes": 13811712,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "before",
+      "pair": 12,
+      "wall_ns": 53923833,
+      "cpu_ns": 38534000,
+      "peak_rss_bytes": 13795328,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "after",
+      "pair": 13,
+      "wall_ns": 53690125,
+      "cpu_ns": 38880000,
+      "peak_rss_bytes": 13795328,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "before",
+      "pair": 13,
+      "wall_ns": 56069459,
+      "cpu_ns": 39365000,
+      "peak_rss_bytes": 13811712,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "before",
+      "pair": 14,
+      "wall_ns": 57683333,
+      "cpu_ns": 37844000,
+      "peak_rss_bytes": 13811712,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "after",
+      "pair": 14,
+      "wall_ns": 54063458,
+      "cpu_ns": 38333000,
+      "peak_rss_bytes": 13811712,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "after",
+      "pair": 15,
+      "wall_ns": 58762625,
+      "cpu_ns": 37250000,
+      "peak_rss_bytes": 13795328,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "before",
+      "pair": 15,
+      "wall_ns": 52906000,
+      "cpu_ns": 38137000,
+      "peak_rss_bytes": 13795328,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "after",
+      "pair": 16,
+      "wall_ns": 98897083,
+      "cpu_ns": 37760000,
+      "peak_rss_bytes": 13795328,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "emit",
+      "kit": "before",
+      "pair": 16,
+      "wall_ns": 53940125,
+      "cpu_ns": 39042000,
+      "peak_rss_bytes": 13811712,
+      "sha256": "1acb3fd2ef54fc537b4ec2f02ed072395993542a8b79ca04832ea13b6e53a8d2",
+      "bytes": 2525356
+    },
+    {
+      "stage": "build",
+      "kit": "after",
+      "pair": 0,
+      "wall_ns": 860154792,
+      "cpu_ns": 719601000,
+      "peak_rss_bytes": 103923712,
+      "sha256": "0610f4cfbcc9f74acc0bbd85f759b0476a13b90ec1736614dbd61e61df25ea71",
+      "bytes": 102872
+    },
+    {
+      "stage": "build",
+      "kit": "before",
+      "pair": 0,
+      "wall_ns": 851039375,
+      "cpu_ns": 724384000,
+      "peak_rss_bytes": 104628224,
+      "sha256": "0610f4cfbcc9f74acc0bbd85f759b0476a13b90ec1736614dbd61e61df25ea71",
+      "bytes": 102872
+    },
+    {
+      "stage": "build",
+      "kit": "before",
+      "pair": 1,
+      "wall_ns": 755374625,
+      "cpu_ns": 722345000,
+      "peak_rss_bytes": 103759872,
+      "sha256": "0610f4cfbcc9f74acc0bbd85f759b0476a13b90ec1736614dbd61e61df25ea71",
+      "bytes": 102872
+    },
+    {
+      "stage": "build",
+      "kit": "after",
+      "pair": 1,
+      "wall_ns": 777513333,
+      "cpu_ns": 737018000,
+      "peak_rss_bytes": 103940096,
+      "sha256": "0610f4cfbcc9f74acc0bbd85f759b0476a13b90ec1736614dbd61e61df25ea71",
+      "bytes": 102872
+    },
+    {
+      "stage": "build",
+      "kit": "before",
+      "pair": 2,
+      "wall_ns": 811805417,
+      "cpu_ns": 761042000,
+      "peak_rss_bytes": 104038400,
+      "sha256": "0610f4cfbcc9f74acc0bbd85f759b0476a13b90ec1736614dbd61e61df25ea71",
+      "bytes": 102872
+    },
+    {
+      "stage": "build",
+      "kit": "after",
+      "pair": 2,
+      "wall_ns": 792406750,
+      "cpu_ns": 745788000,
+      "peak_rss_bytes": 104300544,
+      "sha256": "0610f4cfbcc9f74acc0bbd85f759b0476a13b90ec1736614dbd61e61df25ea71",
+      "bytes": 102872
+    },
+    {
+      "stage": "build",
+      "kit": "after",
+      "pair": 3,
+      "wall_ns": 771039667,
+      "cpu_ns": 728410000,
+      "peak_rss_bytes": 104054784,
+      "sha256": "0610f4cfbcc9f74acc0bbd85f759b0476a13b90ec1736614dbd61e61df25ea71",
+      "bytes": 102872
+    },
+    {
+      "stage": "build",
+      "kit": "before",
+      "pair": 3,
+      "wall_ns": 790602541,
+      "cpu_ns": 728743000,
+      "peak_rss_bytes": 103677952,
+      "sha256": "0610f4cfbcc9f74acc0bbd85f759b0476a13b90ec1736614dbd61e61df25ea71",
+      "bytes": 102872
+    },
+    {
+      "stage": "build",
+      "kit": "after",
+      "pair": 4,
+      "wall_ns": 842332958,
+      "cpu_ns": 759160000,
+      "peak_rss_bytes": 104103936,
+      "sha256": "0610f4cfbcc9f74acc0bbd85f759b0476a13b90ec1736614dbd61e61df25ea71",
+      "bytes": 102872
+    },
+    {
+      "stage": "build",
+      "kit": "before",
+      "pair": 4,
+      "wall_ns": 743460209,
+      "cpu_ns": 706121000,
+      "peak_rss_bytes": 104005632,
+      "sha256": "0610f4cfbcc9f74acc0bbd85f759b0476a13b90ec1736614dbd61e61df25ea71",
+      "bytes": 102872
+    },
+    {
+      "stage": "build",
+      "kit": "after",
+      "pair": 5,
+      "wall_ns": 745047625,
+      "cpu_ns": 708373000,
+      "peak_rss_bytes": 104546304,
+      "sha256": "0610f4cfbcc9f74acc0bbd85f759b0476a13b90ec1736614dbd61e61df25ea71",
+      "bytes": 102872
+    },
+    {
+      "stage": "build",
+      "kit": "before",
+      "pair": 5,
+      "wall_ns": 772200458,
+      "cpu_ns": 731992000,
+      "peak_rss_bytes": 103841792,
+      "sha256": "0610f4cfbcc9f74acc0bbd85f759b0476a13b90ec1736614dbd61e61df25ea71",
+      "bytes": 102872
+    },
+    {
+      "stage": "build",
+      "kit": "before",
+      "pair": 6,
+      "wall_ns": 752226083,
+      "cpu_ns": 712722000,
+      "peak_rss_bytes": 103071744,
+      "sha256": "0610f4cfbcc9f74acc0bbd85f759b0476a13b90ec1736614dbd61e61df25ea71",
+      "bytes": 102872
+    },
+    {
+      "stage": "build",
+      "kit": "after",
+      "pair": 6,
+      "wall_ns": 772832292,
+      "cpu_ns": 738647000,
+      "peak_rss_bytes": 103972864,
+      "sha256": "0610f4cfbcc9f74acc0bbd85f759b0476a13b90ec1736614dbd61e61df25ea71",
+      "bytes": 102872
+    },
+    {
+      "stage": "build",
+      "kit": "after",
+      "pair": 7,
+      "wall_ns": 739004083,
+      "cpu_ns": 696666000,
+      "peak_rss_bytes": 103612416,
+      "sha256": "0610f4cfbcc9f74acc0bbd85f759b0476a13b90ec1736614dbd61e61df25ea71",
+      "bytes": 102872
+    },
+    {
+      "stage": "build",
+      "kit": "before",
+      "pair": 7,
+      "wall_ns": 744368750,
+      "cpu_ns": 711829000,
+      "peak_rss_bytes": 104022016,
+      "sha256": "0610f4cfbcc9f74acc0bbd85f759b0476a13b90ec1736614dbd61e61df25ea71",
+      "bytes": 102872
+    },
+    {
+      "stage": "build",
+      "kit": "before",
+      "pair": 8,
+      "wall_ns": 708274416,
+      "cpu_ns": 673429000,
+      "peak_rss_bytes": 103596032,
+      "sha256": "0610f4cfbcc9f74acc0bbd85f759b0476a13b90ec1736614dbd61e61df25ea71",
+      "bytes": 102872
+    },
+    {
+      "stage": "build",
+      "kit": "after",
+      "pair": 8,
+      "wall_ns": 706063875,
+      "cpu_ns": 671302000,
+      "peak_rss_bytes": 102924288,
+      "sha256": "0610f4cfbcc9f74acc0bbd85f759b0476a13b90ec1736614dbd61e61df25ea71",
+      "bytes": 102872
+    }
+  ],
+  "source": "ec7bc92dbd2794ef1077655eab63270c219b9706"
+}
