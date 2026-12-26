@@ -10,7 +10,9 @@
 
 新增独立 macOS arm64 图形 SDK `$D/graphics-macos-arm64-0ab8dfe`，ABI 1，45 文件，sdk.json SHA-256 `3425d401ca36ca951603ba5f11192eb24d5a8e4b1fdddcf626b689cdd0681ecc`。同时使用该目录的静态库与 `kernels/gfx_present.metal`，调用 `ag_present_warm` 后用 `ag_present_pointwise(ticket)` 确认是否命中。见[带填充行距的 ABBA 对照](docs/COCOA_WAY_3.md#9-带行填充的片元对照)。原版包保留。
 
-继续 `$G/BRIEF2.md`。系统布局和共享区域 `9ff8c64`，LTO `97d727c`，队列 `39d6c14`，协议 `a4173fc`。下一步是声明式设备编译与多目标静态库。日用开发版采用独立前缀，保留 0.3.3，未推送或公开发布。Cocoa-Way 工作树保持只读。
+独立 macOS arm64 输入队列 `$D/queue-macos-arm64-3a28f79`，ABI 1，lib/libaether_queue.a SHA-256 `dde6eceb8e7dbad7be3ad924cdfe9854e22c56077bc0c96953d8543ee009213c`。`aq_capabilities() & AQ_CAP_WRITE_U64` 为 128 时可用 `aq_write_u64(q,owner,events,count,&written,&irq)`。任何返回都要处理已完成的记录数与中断，`AQ_VARIANT` 时首个异形描述符未消费。详见[输入接口](docs/SYS_QUEUE.md)。
+
+继续 `$G/BRIEF2.md`。系统布局和共享区域 `9ff8c64`，LTO `97d727c`，队列 `39d6c14` 和 `3a28f79`，协议 `a4173fc`。下一步是声明式设备编译与多目标静态库。日用开发版采用独立前缀，保留 0.3.3，未推送或公开发布。Cocoa-Way 工作树保持只读。
 
 ## 0.4.0-dev 初期本地候选 · 2026-12-26
 
