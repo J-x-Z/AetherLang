@@ -4,6 +4,8 @@
 
 ## 选择版本
 
+使用 macOS 完整开发包时，`BIN` 指向安装前缀的 `bin`。运行 `"$BIN/aether04" --toolchain` 确认版本，并将下例中的编译器和前缀分别设为 `"$BIN/aethc-native"` 和 `"$BIN/llvm"`。`llvm-bcanalyzer` 随完整驱动包提供。指定 `--llvm-bin` 后，工具只在指定目录内选择配套程序。遇到缺项时检查该目录或切换整套工具链。
+
 ~~~sh
 export AETHC="$(command -v aethc-native)"
 export AETHER_LLVM_PREFIX=/path/to/llvm/23.1.8

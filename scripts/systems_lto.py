@@ -144,7 +144,10 @@ def llvm_dir(run, cc, wanted, specified, *, need_clang=False, profile=False):
     if profile:
         names.append("llvm-profdata")
     for root in ([specified] if specified else dict.fromkeys(roots)):
-        if not all(shutil.which(str(root/s)) for s in names):
+        missing = [name for name in names if not shutil.which(str(root/name))]
+        if missing and specified:
+            raise Incompatible(f"LLVM {wanted} tools unavailable in {root}. Missing {', '.join(missing)}")
+        if missing:
             continue
         if all(matches(tool_version(run(root/s, "--version")), wanted) for s in names):
             return root

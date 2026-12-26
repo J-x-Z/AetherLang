@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 
-TOOLS = ("clang", "opt", "llvm-as", "llvm-dis", "llc", "llvm-link", "llvm-ar", "llvm-profdata",
+TOOLS = ("clang", "opt", "llvm-as", "llvm-dis", "llvm-bcanalyzer", "llc", "llvm-link", "llvm-ar", "llvm-profdata",
          "llvm-mca", "llvm-objdump", "llvm-readobj", "llvm-size", "llvm-nm", "llvm-cov")
 LINKERS = ("ld64.lld", "ld.lld", "lld-link", "wasm-ld")
 

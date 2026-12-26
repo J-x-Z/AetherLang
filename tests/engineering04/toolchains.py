@@ -92,6 +92,22 @@ def check(a):
         if a.bundled_runtime:
             if platform.system() != "Darwin":
                 raise ValueError("--bundled-runtime requires a macOS driver package")
+            # Use the actual Systems tool resolver, pinned to the relocated
+            # kit. A host installation on PATH must never fill in a missing tool.
+            from systems_lto import Commands, Incompatible, llvm_dir
+            probe = Commands(root/"lto-tools.jsonl", root)
+            tools = prefix/"bin"
+            assert llvm_dir(probe,driver,version,tools,need_clang=True,profile=True) == tools
+            incomplete = root/("incomplete "+major)
+            incomplete.mkdir()
+            for name in ("llvm-ar", "llvm-dis"):
+                (incomplete/name).symlink_to(tools/name)
+            try:
+                llvm_dir(probe,driver,version,incomplete)
+            except Incompatible as error:
+                assert "llvm-bcanalyzer" in str(error) and str(incomplete) in str(error)
+            else:
+                raise AssertionError("incomplete pinned Systems toolchain accepted")
             # A validly signed compiler-rt can still contain a placeholder
             # LC_ID_DYLIB that only fails when dyld starts an instrumented app.
             src=root/"sanity.c"
@@ -112,6 +128,8 @@ def check(a):
             run(*opts)
             assert checksum(out)==expected
             run(prefix/"bin/opt","-passes=verify","-verify-each","-disable-output",out)
+            if a.bundled_runtime:
+                assert b"<MODULE_BLOCK " in run(prefix/"bin/llvm-bcanalyzer","-dump",out)
             ll=run(prefix/"bin/llvm-dis",out,"-o","-")
             assert b'target triple = "' in ll and b'target datalayout = "' in ll
             run(driver,out,"-o",root/"answer")
