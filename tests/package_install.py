@@ -45,7 +45,7 @@ def package(version, tools=None):
             path.write_text('#!/bin/sh\n'
                 'if [ "${1-}" = probe ]; then\n'
                 '  printf "%s\\n" "${AETHC-unset}" "${AETHER_PATH-unset}" "${AETHER_DEVICEC-unset}" '
-                '"${AETHER_BACKEND-unset}" "$(command -v aethc-native)" "$(command -v aether-dx)"\n'
+                '"${WEB_COMPILER-unset}" "${AETHER_BACKEND-unset}" "$(command -v aethc-native)" "$(command -v aether-dx)"\n'
                 f'else echo {version}\nfi\n')
         elif name == 'systems/bin/aether-protocol':
             path.write_text(f'#!/bin/sh\necho systems-{version}\n')
@@ -110,13 +110,14 @@ invoke('install', one, extra=['--manifest-sha256', hashlib.sha256((one/'manifest
 check('one')
 selector = work/'select kit'
 assert Path(subprocess.check_output([selector,'--prefix'],text=True).strip()) == prefix.resolve()
-stale = dict(os.environ, AETHC='old', AETHER_PATH='old-stdlib', AETHER_DEVICEC='old-devicec', AETHER_BACKEND='c', CC='clang')
+stale = dict(os.environ, AETHC='old', AETHER_PATH='old-stdlib', AETHER_DEVICEC='old-devicec',
+             WEB_COMPILER='old-web', AETHER_BACKEND='c', CC='clang')
 for key in ('AETHER_LLVM_PREFIX','AETHER_LLVM_VERSION','AETHER_LLVM_CPU'):
     stale.pop(key,None)
-for args_,expected in [([],['unset']*3), (['--inherit-tools'],['old','old-stdlib','old-devicec'])]:
+for args_,expected in [([],['unset']*4), (['--inherit-tools'],['old','old-stdlib','old-devicec','old-web'])]:
     got = subprocess.check_output([selector,*args_,'jxz-native','probe'],text=True,env=stale).splitlines()
-    assert got[:4] == [*expected,'c']
-    assert [Path(v) for v in got[4:]] == [(prefix/'bin'/v).resolve() for v in ('aethc-native','systems/bin/aether-dx')]
+    assert got[:5] == [*expected,'c']
+    assert [Path(v) for v in got[5:]] == [(prefix/'bin'/v).resolve() for v in ('aethc-native','systems/bin/aether-dx')]
     records.append(dict(label='external-paths-'+('inherit' if args_ else 'isolate'),exit=0))
 for name in optional_tools:
     (two/name).chmod(0o644)

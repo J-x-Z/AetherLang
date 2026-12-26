@@ -21,7 +21,7 @@ import time
 ROOT=Path(__file__).resolve().parents[1]
 DRIVERS=ROOT/"scripts"
 SUITES=ROOT/"tests/engineering04"
-PROFILES=("cpu","full","web","device","graphics","systems","surface","composite","long","scale","crypto","references","quality","kernel","linux")
+PROFILES=("cpu","language","full","web","device","graphics","systems","surface","composite","long","scale","crypto","references","quality","kernel","linux")
 
 
 def digest(path):
@@ -101,7 +101,7 @@ class Session:
     def prepare(self):
         a=self.args
         self.seed=a.seed.resolve(strict=True) if a.seed else None
-        needs_seed=a.profile in ("full","quality","kernel")
+        needs_seed=a.profile in ("language","full","quality","kernel")
         backend=a.seed_backend or ("llvm" if needs_seed else "c")
         if not self.seed and (not a.compiler or needs_seed):
             self.call("seed","sh","scripts/build.sh","auto" if backend=="llvm" else backend)
@@ -162,8 +162,30 @@ class Session:
         if self.args.profile=="cpu":
             self.suite("training","--backend","c","--quick")
 
+    def language(self):
+        """Source and editor compatibility. Reuse the CPU steps inside full."""
+        seed=["--seed",self.seed]
+        fast=["--quick"] if self.args.quick else []
+        matrix=["--backends","llvm","--opts","0"] if self.args.quick else []
+        for name in ("declarations","type_language"):
+            self.suite(name,*seed,*fast)
+        self.suite("editor_parity",*seed)
+        if self.args.profile=="language":
+            self.suite("script_parity",*seed,*fast)
+        for name in ("ordinary_language","numerical_language"):
+            self.suite(name,*seed,*matrix)
+        self.suite("contract_language",*self.jargs)
+        self.suite("deployment_types",*seed)
+        if not self.args.quick:
+            self.suite("legacy_examples",*seed)
+            # Keep the Rust/C++ peer toolchains optional for a prebuilt SDK.
+            if self.args.profile=="language":
+                self.suite("control_flow",*seed)
+                self.suite("language_compare")
+
     def full(self):
         self.cpu()
+        self.language()
         for test in ("contracts","control_flow","scopes","language_memory","language_patterns",
                      "language_interfaces","async_combinations"):
             sanitize = ["--sanitize"] if test in ("language_memory","async_combinations") else []
@@ -360,7 +382,7 @@ def main():
     p.add_argument("--graphics-sdk",type=Path,help="graphics SDK used by the systems and surface profiles")
     p.add_argument("--surface-sdk",type=Path,help="host SDK for the surface profile")
     p.add_argument("--composite-sdk",type=Path,help="native SDK for the composite profile")
-    p.add_argument("--quick",action="store_true",help="short surface checks without the full resolution matrix")
+    p.add_argument("--quick",action="store_true",help="short language or surface checks without the full matrix")
     p.add_argument("--rotation",action="store_true",help="also run two 3,000-frame Metal rotation workloads")
     a=p.parse_args()
     if a.profile not in ("graphics","systems","surface","composite") and a.hardware!="none":
@@ -373,8 +395,10 @@ def main():
         p.error("--rotation requires graphics")
     if a.profile!="systems" and a.systems_sdk:
         p.error("--systems-sdk requires systems")
-    if a.profile!="surface" and (a.surface_sdk or a.quick):
-        p.error("--surface-sdk and --quick require surface")
+    if a.profile!="surface" and a.surface_sdk:
+        p.error("--surface-sdk requires surface")
+    if a.profile not in ("surface","language") and a.quick:
+        p.error("--quick requires surface or language")
     if a.profile not in ("systems","surface") and a.graphics_sdk:
         p.error("--graphics-sdk requires systems or surface")
     if a.profile=="crypto" or a.openssl or a.libcrypto:

@@ -13,7 +13,7 @@ dir=$(CDPATH= cd -- "$(dirname "$path")" && pwd -P)
 if [ "${1-}" = --inherit-tools ]; then
     shift
 else
-    unset AETHC AETHER_PATH AETHER_VERIFY AETHER_DEVICEC AETHER_DEVICE_BUILD \
+    unset AETHC WEB_COMPILER AETHER_PATH AETHER_VERIFY AETHER_DEVICEC AETHER_DEVICE_BUILD \
           AETHER_EQUIV AETHER_QISAC AETHER_SCHEDULE AETHER_VQOBSERVE AETHER_VQRUN AETHER_VQSAMPLE
 fi
 explicit=no
@@ -62,8 +62,10 @@ case "${1-}" in
         printf '%s\n' 'Usage: aether04 [--inherit-tools] [--llvm VERSION] [--llvm-prefix PATH] [--cpu CPU] TOOL [arguments...]' \
             '       aether04 build|check SOURCE [arguments...]' \
             '       aether04 --bin | --prefix | --graphics-sdk | --systems-sdk | --surface-sdk | --composite-sdk | --version | --toolchain | --llvm-version' \
-            'Use --inherit-tools to honor external AETHC, AETHER_PATH and companion tool paths.' \
+            'Use --inherit-tools to honor external AETHC, WEB_COMPILER, AETHER_PATH and companion tool paths.' \
             'Examples: aether04 jxz-native --help' \
+            '          aether04 aether-web --help' \
+            '          aether04 check "$(aether04 --bin)/examples/language04/circuit.ath"' \
             '          aether04 aether-vdevice --help' \
             '          aether04 aether-protocol wayland check wayland.xml' \
             '          aether04 aether-opt hardware-info --json' \

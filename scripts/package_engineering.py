@@ -6,6 +6,8 @@ from pathlib import Path
 # directory. No user model, generated certificate, database or key belongs here.
 INPUTS=("tools/verify","runtime/tasks","examples/verified","examples/learning",
         "examples/inference","examples/security","examples/education",
+        "examples/language04","runtime/graphics/gfx_pool.h","runtime/graphics/gfx_transfer.h",
+        "docs/LANGUAGE04.md","docs/PLAYGROUND04.md",
         "scripts/build_inference.sh","scripts/hybrid_fixture.py","docs/VERIFY.md",
         "docs/BB84.md","docs/PROTECTED_RELEASES.md","docs/TENSOR04.md",
         "docs/LEARNING04.md","docs/TASKS04.md","docs/ASYNC04.md","docs/TASK_COMPUTE04.md")
@@ -14,7 +16,9 @@ INPUTS=("tools/verify","runtime/tasks","examples/verified","examples/learning",
 # Offline POSIX kit exercises. The compiler and runtime don't import them.
 POSIX_CHECKS=tuple("tests/engineering04/"+n+".py" for n in (
     "measure","incremental","service","training","joint","shots",
-    "provider","locker","smoke","verification_cost"))+(
+    "provider","locker","hybrid_web","smoke","verification_cost","ordinary_language","numerical_language",
+    "contract_language","deployment_types","type_language"))+(
+    "tests/engineering04/hybrid_web.mjs","tests/regressions/language04/typed.aeth",
     "tests/regressions/learning04/joint.aeth","tests/regressions/learning04/shots.aeth",
     "tests/regressions/security04/pair_snapshot.aeth","tests/regressions/tasks04/queue.aeth",
     "tests/regressions/verify04/views.aeth","tests/regressions/verify04/finite.aeth")
@@ -35,7 +39,7 @@ def stage_engineering(root,stage,names,*,windows=False):
     for name in sorted(names):
         if name not in extra and not any(name==entry or name.startswith(entry+"/") for entry in INPUTS):
             continue
-        if Path(name).suffix not in {".aeth",".c",".py",".sh",".toml",".html",".css",
+        if Path(name).suffix not in {".aeth",".ath",".c",".h",".py",".sh",".toml",".html",".css",
                                       ".mjs",".md",".json"} and name!="tools/verify/aether-verify":
             continue
         path=root/name
