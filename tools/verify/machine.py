@@ -7,6 +7,7 @@ explicit cleanup edges. Fuel exhaustion is not a trap or a proof.
 from dataclasses import dataclass
 import itertools
 import operator
+import time
 from kernel import Unknown, limits, traverse
 
 
@@ -94,13 +95,16 @@ def binary(n,a,b):
 
 
 class Machine:
-    def __init__(self, ir, fuel=4096):
+    def __init__(self, ir, fuel=4096, deadline=None):
+        self.deadline=deadline
         self.funcs={f["id"]:f for f in ir["functions"]}
         self.fuel, self.depth = fuel, 0
         self.events=[]
 
     def step(self,n):
         self.fuel-=1
+        if self.deadline is not None and self.fuel%256==0 and time.monotonic()>=self.deadline:
+            raise TimeoutError("reference execution budget exhausted")
         if self.fuel<0:
             raise Unknown(n,"reference fuel exhausted")
 

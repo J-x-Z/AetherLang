@@ -144,6 +144,35 @@ def run(compiler,jxz,out):
             repro=out/(name+".aeth")
             repro.write_text(paths.split("fn main()")[0]+"fn main()->i32{"+name+"("+arg+");0}\n")
             trigger(repro,name)
+        finite=(FIXTURES/"finite.aeth").read_text()
+        main.write_text(finite)
+        def all_inputs(name,*opts,status=0):
+            return verify("--function",name,"--exhaustive",*opts,status=status)
+        small=all_inputs("folded","--certificate","small.json")
+        row=small["results"][0]
+        assert row["kind"]=="exhaustive" and small["counts"]["checked"]==0
+        assert row["domain"]["tested"]==row["domain"]["accepted"]==256
+        assert all_inputs("folded","--replay","small.json")["replayed"]
+        for opts in [("--fuel","1200","--exhaustive"),()]:
+            verify("--function","folded",*opts,"--replay","small.json",status=2)
+        receipt=app/"small.json"
+        receipt.write_bytes(receipt.read_bytes().replace(b'"accepted":256',b'"accepted":255'))
+        all_inputs("folded","--replay","small.json",status=2)
+        assert all_inputs("folded","--fuel","2",status=2)["results"][0]["incomplete_input"]==[0]
+        assert all_inputs("swap")["results"][0]["domain"]["excluded"]==4032
+        assert all_inputs("sum")["results"][0]["domain"]["accepted"]==65536
+        assert all_inputs("blocked",status=2)["results"][0]["domain"]["excluded"]==256
+        assert "65536" in all_inputs("large",status=2)["results"][0]["reason"]
+        assert verify("--function","hole","--strict",status=2)["results"][0]["kind"]=="unknown"
+        hole=all_inputs("hole",status=1)["results"][0]
+        assert hole["kind"]=="counterexample" and hole["witness"]["args"]==[117]
+        assert hole["domain"]["tested"]==118 and hole["domain"]["accepted"]==117
+        assert verify("--function","hole","--execute","[117]",status=1)["kind"]=="trap"
+        all_inputs("folded","--strict",status=2)
+        verify("--exhaustive",status=2)
+        repro=out/"finite-hole.aeth"
+        repro.write_text(finite.split("fn main()")[0]+"fn main()->i32{hole(117);0}\n")
+        trigger(repro,"hole")
     def load(name,*opts):
         return json.loads(subprocess.check_output([compiler,"proof-ir",FIXTURES/name,*opts]))
     ir=load("integers.aeth")
@@ -179,20 +208,25 @@ def run(compiler,jxz,out):
     else:
         raise AssertionError("unexpected rewrite accepted")
     sizes=[]
+    observed={}
     for b in ("c","llvm"):
         for source in sorted(FIXTURES.glob("*.aeth")):
             for flag in ([],["--fold-identities"]):
                 exe=out/"program"
                 cmd=[compiler,source,"--backend",b,*flag,"-O0","-o",exe]
                 subprocess.run(cmd,check=True,capture_output=True,timeout=30)
-                subprocess.run([exe],check=True,timeout=5)
+                executed=subprocess.run([exe],check=True,capture_output=True,timeout=5)
+                if source.name=="paired_calls.aeth":
+                    assert len(executed.stdout.splitlines())==4096
+                assert observed.setdefault(source.name,executed.stdout)==executed.stdout,(b,source.name,flag)
+                assert not executed.stderr,executed.stderr[:2048]
                 emitted=out/"emitted"
                 subprocess.run(cmd[:-1]+[emitted,"--emit-"+b],check=True,capture_output=True)
                 sizes.append(dict(backend=b,source=source.name,fold=bool(flag),executable=exe.stat().st_size,
                                   ir=emitted.stat().st_size))
             if source.name=="identity.aeth":
                 assert sizes[-1]["ir"]<sizes[-2]["ir"]
-    assert native_traps==20
+    assert native_traps==22
     data=dict(checks=records,wrap_pairs=65536,native_traps=native_traps,fifo_cases=fifo_cases,rewrite=rewrite,sizes=sizes)
     (out/"verify.json").write_text(json.dumps(data,indent=2)+"\n")
     print(len(records),"JXZ checks,",native_traps,"native traps,",fifo_cases,"FIFO cases, 65536 i8 pairs,",

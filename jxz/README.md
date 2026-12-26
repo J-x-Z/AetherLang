@@ -305,6 +305,17 @@ graph. Compilation reads the actual sources on every build. Clean removes the
 project's owned outputs. Package names are single filenames of at most 255
 bytes. JXZ reserves the `.jxz-` prefix for its records.
 
+### Local verification
+
+Use `jxz verify --strict --json` for the supported integer and array proof
+fragment. With an explicit function, `jxz verify --function NAME --exhaustive`
+runs the reference interpreter over the entire declared input domain up to
+16 bits. This mode reports returns and excluded inputs separately, and stops
+on the first trap or unknown. Inspect a witness with
+`jxz verify --function NAME --execute '[117]'`. See the [scope and worked
+examples](../docs/VERIFY.md) for certificate replay and trusted components.
+Normal builds work without the optional Python checker.
+
 ### Locked HTTP(S) packages
 
 ```toml

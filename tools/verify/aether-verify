@@ -14,7 +14,7 @@ import platform
 import shutil
 import subprocess
 import time
-from kernel import Kernel, Unknown, VERSION, traverse
+from kernel import Kernel, Unknown, VERSION, limits, traverse
 from machine import Machine, Trap, Excluded, witness
 
 
@@ -57,6 +57,68 @@ def module_name(m):
     if p.stem in ("lib","main") and p.parent.name=="src":
         return p.parent.parent.name
     return p.stem
+
+
+def exhaustive(ir,f,item,fuel,deadline):
+    """Run a complete, small typed input domain. Never infer a larger one."""
+    # Enumerate scalar bit patterns using increasing mathematical values.
+    # Last parameter (and last array element) varies fastest.
+    fields=[]
+    total=1
+    for p in f.get("args",[]):
+        array=p["t"]==14
+        count=p.get("len") if array else 1
+        scalar=p.get("inner") if array else p["t"]
+        if not (scalar in range(1,10) and isinstance(count,int) and 1<=count<=16):
+            raise Unknown(p,"expected scalar integer, bool or a small fixed array")
+        lo,hi=limits(scalar)
+        width=hi-lo+1
+        total*=width**count
+        if total>65536:
+            raise Unknown(p,"full input domain exceeds 65536 assignments")
+        fields.append(dict(name=p.get("name"),type=scalar,extent=count if array else None,
+                           min=lo,max=hi))
+    if f.get("flags",0)&2 or not f.get("body") or f.get("effects",0):
+        raise Unknown(f,"requires a concrete effect-free function")
+    if not any(n["k"]==8 and n.get("op") in (101,102,103) for n in traverse(f)):
+        raise Unknown(f,"requires a contract or invariant")
+    domain=dict(fields=fields,total=total,accepted=0,excluded=0,tested=0)
+    item["domain"]=domain
+    model=Machine(ir,fuel,deadline)
+    transcript=hashlib.sha256()
+    for number in range(total):
+        if time.monotonic()>=deadline:
+            raise TimeoutError("finite verification budget exhausted")
+        args=[]
+        remaining=number
+        for field in reversed(fields):
+            values=[]
+            for _ in range(field["extent"] or 1):
+                remaining,digit=divmod(remaining,field["max"]-field["min"]+1)
+                values.append(field["min"]+digit)
+            args.append(values[::-1] if field["extent"] else values[0])
+        args.reverse()
+        model.fuel=fuel
+        model.events.clear()
+        domain["tested"]+=1
+        try:
+            value=model.run(f,args)
+        except Excluded:
+            domain["excluded"]+=1
+            transcript.update(encode([number,"excluded"]))
+        except Trap as e:
+            item.update(kind="counterexample",witness=dict(args=args,trap=str(e),
+                        id=e.node["id"],line=e.node.get("line"),column=e.node.get("column")))
+            return
+        except Unknown:
+            item["incomplete_input"]=args
+            raise
+        else:
+            domain["accepted"]+=1
+            transcript.update(encode([number,"return",value,model.events]))
+    if not domain["accepted"]:
+        raise Unknown(f,"no input satisfies the preconditions")
+    item.update(kind="exhaustive",transcript_sha256=transcript.hexdigest())
 
 
 def analyze(args):
@@ -116,7 +178,7 @@ def analyze(args):
     if args.execute is not None:
         if len(selected)!=1 or args.certificate or args.replay:
             raise ValueError("--execute requires one function and no certificate")
-        model=Machine(ir,args.fuel)
+        model=Machine(ir,args.fuel,start+args.timeout)
         params=json.loads(args.execute)
         try:
             out={"result":model.run(selected[0][0],params),"kind":"execution"}
@@ -139,16 +201,21 @@ def analyze(args):
         check=Kernel(f,functions)
         item=dict(pos,effects=f.get("effects"),allowed=f.get("allowed"))
         try:
-            item["claims"]=check.run()
-            item["kind"]="checked"
+            if args.exhaustive:
+                exhaustive(ir,f,item,args.fuel,start+args.timeout)
+            else:
+                item["claims"]=check.run()
+                item["kind"]="checked"
         except (Unknown,RecursionError) as e:
             where=getattr(e,"node",f)
             item.update(kind="unknown",reason=str(e),at={"line":where.get("line"),"column":where.get("column")})
-            example=witness(ir,f)
+            example=None if args.exhaustive else witness(ir,f)
             if example:
                 item.update(kind="counterexample",witness=example)
         results.append(item)
     context["scope"]={"function":args.function,"module":args.module,"all":args.all}
+    if args.exhaustive:
+        context["scope"].update(method="exhaustive",fuel=args.fuel)
     report=dict(binding=context,results=results,obligations=unsafe)
     data=encode(report)
     # Replay reconstructs *every* claim from fresh compiler output. There are
@@ -166,10 +233,16 @@ def analyze(args):
     report["time_ms"]={"frontend_and_binding":round((pre-start)*1000,3),
                        "checking":round((time.monotonic()-pre)*1000,3)}
     report["counts"]={k:sum(i["kind"]==k for i in results) for k in ("checked","counterexample","unknown")}
+    if args.exhaustive:
+        report["counts"]["exhaustive"]=sum(i["kind"]=="exhaustive" for i in results)
     if args.json:
         print(json.dumps(report,ensure_ascii=False))
     else:
         for r in results:
+            if r["kind"]=="exhaustive":
+                print("{}::{}:{} exhaustive: {accepted} returns, {excluded} excluded, {total} inputs".format(
+                    r["module"],r["name"],r["line"],**r["domain"]))
+                continue
             print('{}::{}:{} {} {}'.format(r["module"],r["name"],r["line"],r["kind"],
                   r.get("witness",r.get("reason",str(len(r.get("claims",[])))+" claims"))))
         for r in unsafe:
@@ -196,6 +269,8 @@ def main():
     p.add_argument("--json",action="store_true")
     p.add_argument("--timeout",type=float,default=30)
     p.add_argument("--execute",metavar="JSON_ARGS")
+    p.add_argument("--exhaustive",action="store_true",
+                   help="enumerate a contracted function's full scalar/array domain (up to 16 total bits)")
     p.add_argument("--fuel",type=int,default=4096)
     dest=p.add_mutually_exclusive_group()
     dest.add_argument("--certificate")
@@ -204,6 +279,8 @@ def main():
     try:
         if not 0<args.timeout<=3600 or not 0<args.fuel<=1000000:
             raise ValueError("invalid time or fuel budget")
+        if args.exhaustive and (not args.function or args.all or args.execute is not None or args.strict):
+            raise ValueError("--exhaustive requires --function without --all, --execute or --strict")
         return analyze(args)
     except (OSError,ValueError,KeyError,TypeError,RecursionError,subprocess.TimeoutExpired) as e:
         if args.json:

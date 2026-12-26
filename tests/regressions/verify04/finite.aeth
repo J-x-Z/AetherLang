@@ -1,0 +1,30 @@
+// Compare local proof, exact finite checking and witness search.
+fn folded(x:u8)->u8 [ensures result==x] pure {(x^90)^90}
+fn hole(x:u8)->u8 [ensures result==x] pure {
+    let y:u16=x as u16;
+    if y*y==13689 {return x+1;}
+    x
+}
+fn swap(values:[bool;4],i:u8)->bool [requires i<4, ensures result==values[i]] pure {
+    let mut mirror:[bool;4]=values;
+    mirror[3-i]=values[i];
+    mirror[3-i]
+}
+fn blocked(x:i8)->i8 [requires x>0, requires x<0] pure {x}
+fn large(x:u32)->u32 [ensures result==x] pure {x}
+fn sum(a:u8,b:u8)->u8 [ensures result-b==a] pure {a+b}
+fn main()->i32 {
+    let mut i:u32=0;
+    while i<256 {
+        let x:u8=i as u8;
+        if folded(x)!=x {return 1;}
+        let mut j:u32=0;
+        while j<256 {
+            let y:u8=j as u8;
+            if (sum(x,y) as u32)!=((i+j)&255) {return 2;}
+            j+=1;
+        }
+        i+=1;
+    }
+    0
+}

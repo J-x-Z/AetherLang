@@ -34,6 +34,7 @@ fn print_help() {
     puts("jxz fmt [--check] [file] | jxz lint [--fix] [file] (read-only, --frozen supported)");
     puts("jxz qisa build|dump|fold-bound|run|sample|observe|schedule ...  |  jxz device file.aeth --target cpu|metal|vulkan|cuda -o artifact");
     puts("jxz verify [--function NAME] [--module MODULE] [--strict] [--json] | jxz proof-ir [--frozen]");
+    puts("jxz verify --function NAME --exhaustive [--fuel N] [--certificate FILE | --replay FILE]");
     puts("jxz asset seal|pin ...  |  jxz asset --help");
     puts("jxz equiv int|field|rational|poly|tensor|histogram|unitary|process|channel ...");
     puts("AETHC selects the compiler; AETHER_BACKEND overrides its backend (llvm or c).\0" as *u8);
