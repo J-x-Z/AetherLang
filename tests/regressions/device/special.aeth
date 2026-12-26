@@ -1,0 +1,10 @@
+// No host specialization. In particular Metal must create a function with
+// an explicit empty constant set, even though defaults exist.
+fn kernel(a:ReadF32,b:ReadF32,out:WriteF32) {
+    let id:u32=global_id();
+    let unit:u32=special_u32(0,1);
+    if id<len(out) {
+        let j:u32=udiv0(id,unit)+udiv0(91,special_u32(31,0));
+        out[id]=a[j]+b[id];
+    }
+}

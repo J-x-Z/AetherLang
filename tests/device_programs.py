@@ -32,6 +32,12 @@ for expr, message in [
     ("a[0]=2.0;", "type mismatch"),
     ("a[0]=1<<32;", "shift"),
     ("a[0]=a[0]/0;", "divisor"),
+    ("a[0]=special_u32(32,0);", "literal slot"),
+    ("a[0]=special_u32(0,b[0]);", "literal slot"),
+    ("a[0]=special_u32(1,7)+special_u32(1,8);", "conflicting defaults"),
+    ("a[0]=udiv0(1,2.0);", "u32 operands"),
+    ("if udiv0(lane(),1)==0 {barrier();}", "uniform"),
+    ("a[0]=special_u32(31,9)+special_u32(31,9);", None),
     ("atomic_add(a,0,1);", "AtomicU32"),
     ("let p:SharedU32=shared(); p[64]=1;", "outside"),
     ("let p:SharedU32=shared(); p[lane()]=1;", None),
@@ -49,10 +55,11 @@ for expr, message in [
 U, F = c.c_uint32, c.c_float
 for name, ty, buffers, groups, expected in [
     ("add", F, [[*range(129)], [*range(129)], [0]*129], 3, [2*i for i in range(129)]),
+    ("special", F, [[*range(129)], [*range(129)], [0]*129], 3, [2*i for i in range(129)]),
     ("pair", F, [[1,0,0,0], [0,0,0,-1,0,1,0,0]], 1, [0,0,0,1]),
     ("reduce", U, [[*range(129)], [0]], 3, [128]),
 ]:
-    source = Path(f"examples/device/{name}.aeth")
+    source = Path("tests/regressions/device/special.aeth" if name=="special" else f"examples/device/{name}.aeth")
     path, info = t.kernel(source, "cpu")
     arrays = [(ty*len(a))(*a) for a in buffers]
     n = len(arrays)
@@ -75,7 +82,7 @@ for name, ty, buffers, groups, expected in [
             exe = t.out / f"dispatch-{backend}"
             if name == "add":
                 t.build("tests/regressions/device/dispatch.aeth",exe,backend)
-            print(t.run([exe,t.provider,binary,args.device,name]).strip())
+            print(t.run([exe,t.provider,binary,args.device,"add" if name=="special" else name]).strip())
             if name == "pair":
                 t.run([exe,t.provider,guard,args.device,"pair"],needle="Y|0>")
                 for image in [binary,guard]:

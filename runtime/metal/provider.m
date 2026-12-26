@@ -225,6 +225,12 @@ static void *compile_program(void *raw,const void *data,uint64_t bytes,uint32_t 
         id<MTLDevice> device=(__bridge id<MTLDevice>)ctx->device;
         id<MTLLibrary> library=[device newLibraryWithSource:source options:options error:&error];
         id<MTLFunction> function=[library newFunctionWithName:@"aether_main"];
+        // An unspecialized function can expose defaults yet still be invalid
+        // as a pipeline entry. ADK1 always requests the declared defaults.
+        if (function.functionConstantsDictionary.count) {
+            function=[library newFunctionWithName:@"aether_main"
+                                   constantValues:[MTLFunctionConstantValues new] error:&error];
+        }
         id<MTLComputePipelineState> pipeline=function?[device newComputePipelineStateWithFunction:function error:&error]:nil;
         if (!pipeline || pipeline.maxTotalThreadsPerThreadgroup<64) {
             if (error) fprintf(stderr,"Metal device program: %s\n",error.localizedDescription.UTF8String);

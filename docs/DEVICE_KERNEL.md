@@ -89,3 +89,16 @@ python3 -B tests/aether_boot.py --seed "$SEED" --aether "$AETHER" --firmware "$E
 ~~~
 
 裸机 ABUS 由模拟队列供给。x86_64 UEFI 另在 Aether 源码 0a659fe 的临时副本链接 Win64 COFF 代理，通过 AGT1 版本、大小与四页内存交接。错误版本被拒绝，正确版本返回后继续 Arch 初始化。AArch64 只测 QEMU virt 裸机。以上都没有以固件驱动 GPU。
+
+## 0.4 图形映射与特化
+
+普通整数除法仍要求非零字面量。`udiv0(x,y)` 接受两个 u32，返回截断整数商，除数为零时返回零。两个参数分别只求值一次。`special_u32(slot,default)` 的两个参数必须是 u32 字面量，编号 0 到 31。同一槽的默认值须相同。该值在整个工作组内一致，可以用作分支条件。Metal 用函数常量，Vulkan 用 SPIR-V SpecId，普通 ADK、CPU 和 CUDA 源码走声明的默认值。自定义宿主要显式给 Metal 传入常量集，采用默认值时也要给空集合。Vulkan 图形适配器允许把过长的一维网格分成多行，组号按 `x + numGroupsX * y` 展平，z 必须为 1，总 lane 数须在 u32 内。
+
+~~~sh
+devicec core runtime/device/gfx_image.aeth "$OUT/map.aeth"
+aethc-native build "$OUT/map.aeth" --emit-obj --backend llvm -O2 -o "$OUT/map.o"
+~~~
+
+`core` 复用同一个类型检查和表达式树，输出可以用 C、LLVM 继续编译的普通 Core。适用于相互独立的 u32 映射。每个 lane 只能访问自己的输出或共享只读输入，宿主负责保证没有数据竞争。不接受原子操作、浮点值、工作组同步或共享存储。`cpu` 仍能作为完整 64 lane 工作组语义的对照。入口 `int32_t aether_map_v1(uint32_t **buffers, uint32_t *lengths, uint32_t count, uint32_t start, uint32_t lanes)` 使用元素数和半开全局索引区间，整个区间的结束位置可由 u32 表示。数组和各缓冲须为有效、对齐的指针，写入区不得和其他缓冲重叠。成功返回 0，参数错误返回 1，越界返回 5，失败后丢弃本轮输出。
+
+可用 `python3 -B tests/graphics/core.py --compiler "$AETHC" --work-dir "$OUT/host-map"` 验证两个后端。

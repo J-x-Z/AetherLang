@@ -10,10 +10,18 @@ pub const DC_CPU:i32=1;
 pub const DC_METAL:i32=2;
 pub const DC_VULKAN:i32=3;
 pub const DC_CUDA:i32=4;
+// Lower independent integer lanes back to ordinary Aether, for the same
+// kernel on a host CPU via either the C or the LLVM backend.
+pub const DC_MAP:i32=5;
 struct De { ir:*DcIR, text:*AsyncText, target:i32 }
 
 fn put(d:*De,s:*u8) {at_text(d.text,s);}
 fn num(d:*De,n:i32) {at_number(d.text,n);}
+fn word(d:*De,n:u32) {
+    let mut buf:[u8;32]=[0;32];
+    snprintf(&mut buf[0] as *u8,32,"%u",n);
+    put(d,&buf[0] as *u8);
+}
 fn ident(d:*De,prefix:*u8,id:i32) {put(d,prefix);num(d,id);}
 fn scalar(d:*De,ty:i32) {
     if ty==BY_F32 {put(d,"float");}
@@ -113,6 +121,13 @@ fn buffer_helpers(d:*De,n:*BootNode) {
 }
 fn access(d:*De,b:*BootNode,idx:*BootNode,val:*BootNode,op:i32) {
     let slot:i32=d.ir.facts[b.id].slot;
+    if d.target==DC_MAP {
+        if op==0 {put(d,"ad_read(");} else {put(d,"ad_write(");}
+        ident(d,"b",slot);ident(d,",n",slot);put(d,",");
+        expr(d,idx);
+        if op!=0 {put(d,",");expr(d,val);}
+        put(d,",&mut ad_fault as *i32)");return;
+    }
     access_name(d,op,slot);put(d,"(");
     if d.target!=DC_VULKAN {ident(d,"b",slot);put(d,",ad_m,");}
     expr(d,idx);
@@ -121,6 +136,16 @@ fn access(d:*De,b:*BootNode,idx:*BootNode,val:*BootNode,op:i32) {
 }
 fn call(d:*De,n:*BootNode) {
     let name:*u8=n.name;
+    if d.target==DC_MAP {
+        if dc_eq(name,"len") {ident(d,"n",d.ir.facts[n.params.id].slot);return;}
+        if dc_eq(name,"width") {put(d,"(64 as u32)");return;}
+        if dc_eq(name,"special_u32") {expr(d,n.params.next);return;}
+        if dc_eq(name,"min") || dc_eq(name,"max") {put(d,"ad_");}
+    }
+    if dc_eq(name,"special_u32") {ident(d,"ad_sc",n.params.value as i32);return;}
+    if dc_eq(name,"udiv0") {
+        put(d,"ad_udiv0(");expr(d,n.params);put(d,",");expr(d,n.params.next);put(d,")");return;
+    }
     if dc_eq(name,"width") {put(d,"64u");return;}
     if dc_eq(name,"lane") {put(d,"ad_lane");return;}
     if dc_eq(name,"group_id") {put(d,"ad_group");return;}
@@ -147,9 +172,12 @@ fn call(d:*De,n:*BootNode) {
 }
 fn expr(d:*De,n:*BootNode) {
     if d.ir.ctx.failed {return;}
+    if d.target==DC_MAP && n.ty.kind!=BY_U32 && n.ty.kind!=BY_BOOL {
+        boot_error(d.ir.ctx,n.token,"host map expressions require u32 or bool");return;
+    }
     if n.kind==BN_INT {
-        let mut buf:[u8;32]=[0;32];
-        snprintf(&mut buf[0] as *u8,32,"%uu",n.value as u32);put(d,&buf[0] as *u8);
+        if d.target==DC_MAP {put(d,"(");word(d,n.value as u32);put(d," as u32)");}
+        else {word(d,n.value as u32);put(d,"u");}
     } else if n.kind==BN_FLOAT {put(d,n.name);put(d,"f");}
     else if n.kind==BN_BOOL {if n.value==1 {put(d,"true");} else {put(d,"false");}}
     else if n.kind==BN_IDENT {ident(d,"v",n.decl.id);}
@@ -157,7 +185,10 @@ fn expr(d:*De,n:*BootNode) {
     else if n.kind==BN_INDEX {access(d,n.left,n.right,0 as *BootNode,0);}
     else if n.kind==BN_BINARY {
         put(d,"(");expr(d,n.left);put(d," ");put(d,n.token.text);put(d," ");
-        if n.op==BT_SHL || n.op==BT_SHR {put(d,"(");expr(d,n.right);put(d," & 31u)");}
+        if n.op==BT_SHL || n.op==BT_SHR {
+            put(d,"(");expr(d,n.right);
+            if d.target==DC_MAP {put(d," & 31)");} else {put(d," & 31u)");}
+        }
         else {expr(d,n.right);}
         put(d,")");
     } else if n.kind==BN_UNARY {put(d,"(");put(d,n.token.text);expr(d,n.left);put(d,")");}
@@ -201,11 +232,28 @@ fn statement(d:*De,n:*BootNode) {
         return;
     }
     if n.kind==BN_RANGE_FOR {
+        if d.target==DC_MAP {
+            ident(d,"let mut v",n.id);put(d,":u32=0;\n");
+            ident(d,"while v",n.id);put(d," < ");expr(d,n.right);put(d," {\n");
+            let mut next:*BootNode=n.body.body;
+            while next!=0 as *BootNode && !d.ir.ctx.failed {statement(d,next);next=next.next;}
+            ident(d,"v",n.id);put(d,"+=1;\n}\n");return;
+        }
         put(d,"for (uint ");ident(d,"v",n.id);put(d,"=0u; ");ident(d,"v",n.id);put(d,"<");
         expr(d,n.right);put(d,"; ++");ident(d,"v",n.id);put(d,") ");block(d,n.body);return;
     }
     if n.kind==BN_BREAK {put(d,"break;\n");return;}
     if n.kind==BN_LET || n.kind==BN_CONST {
+        if d.target==DC_MAP {
+            if n.left.kind==BN_CALL && dc_eq(n.left.name,"broadcast") {
+                boot_error(d.ir.ctx,n.token,"host map cannot broadcast between lanes");return;
+            }
+            put(d,"let ");
+            if n.flags!=0 {put(d,"mut ");}
+            ident(d,"v",n.id);
+            if n.ty.kind==BY_BOOL {put(d,":bool=");} else {put(d,":u32=");}
+            expr(d,n.left);put(d,";\n");return;
+        }
         if n.left.kind==BN_CALL && dc_eq(n.left.name,"broadcast") {
             put(d,"if(ad_lane==0u){ ad_wave=");expr(d,n.left.params);put(d,"; }\n");sync_group(d);
             ident(d,"uint v",n.id);put(d,"=ad_wave;\n");sync_group(d);return;
@@ -218,6 +266,7 @@ fn statement(d:*De,n:*BootNode) {
         if n.left.kind==BN_INDEX {access(d,n.left.left,n.left.right,n.right,1);}
         else {expr(d,n.left);put(d," = ");expr(d,n.right);}
     } else if n.kind==BN_EXPR {
+        if d.target==DC_MAP {boot_error(d.ir.ctx,n.token,"host map cannot use workgroup operations");return;}
         if dc_eq(n.left.name,"barrier") {sync_group(d);return;}
         call(d,n.left);
     } else {boot_error(d.ir.ctx,n.token,"unhandled typed device statement");return;}
@@ -233,6 +282,33 @@ fn local_storage(d:*De) {
             workgroup(d);scalar(d,dc_element(f.space));ident(d," b",f.slot);put(d,"[64];\n");
         }
         n=n.next;
+    }
+}
+fn intrinsics(d:*De) {
+    if d.ir.dynamic_division {
+        if d.target==DC_CUDA {put(d,"__attribute__((device)) ");}
+        if d.target!=DC_VULKAN {put(d,"static inline ");}
+        // Arguments are evaluated once. The divisor also remains nonzero
+        // under speculative evaluation of both arms in a shader.
+        put(d,"uint ad_udiv0(uint x,uint y){return y==0u ? 0u : x / max(y,1u);}\n");
+    }
+    let mut i:i32=0;
+    while i<32 {
+        if (d.ir.special_mask&((1 as u32)<<(i as u32)))!=0 {
+            if d.target==DC_METAL {
+                ident(d,"constant uint ad_opt",i);put(d," [[function_constant(");num(d,i);put(d,")]];\n");
+                ident(d,"constant uint ad_sc",i);ident(d," = is_function_constant_defined(ad_opt",i);
+                ident(d,") ? ad_opt",i);put(d," : ");
+            } else if d.target==DC_VULKAN {
+                put(d,"layout(constant_id=");num(d,i);ident(d,") const uint ad_sc",i);put(d," = ");
+            } else {
+                ident(d,"#define ad_sc",i);put(d," ");
+            }
+            word(d,d.ir.defaults[i]);put(d,"u");
+            if d.target==DC_METAL || d.target==DC_VULKAN {put(d,";");}
+            put(d,"\n");
+        }
+        i+=1;
     }
 }
 fn header(d:*De) {
@@ -260,6 +336,7 @@ fn header(d:*De) {
         put(d,"\n#define AD_LAYOUT ");num(d,d.ir.layout as i32);
         put(d,"\n#include \"device_cpu.h\"\n");
     }
+    intrinsics(d);
     n=d.ir.ctx.program.body;
     while n!=d.ir.entry {
         if n.kind==BN_STRUCT {
@@ -284,7 +361,9 @@ fn header(d:*De) {
 fn entry(d:*De) {
     let mut n:*BootNode=d.ir.entry.params;
     if d.target==DC_VULKAN {
-        put(d,"void main(){\nuint ad_lane=gl_LocalInvocationIndex,ad_group=gl_WorkGroupID.x,ad_global=gl_GlobalInvocationID.x;\n");
+        // A wide image can exceed the 1-D dispatch limit. Row-major group
+        // indexing preserves all existing x-only dispatches.
+        put(d,"void main(){\nuint ad_lane=gl_LocalInvocationIndex,ad_group=gl_WorkGroupID.x+gl_NumWorkGroups.x*gl_WorkGroupID.y,ad_global=ad_group*64u+ad_lane;\n");
     } else if d.target==DC_CUDA {
         put(d,"extern \"C\" __attribute__((global)) void aether_main(\n");
         while n!=0 as *BootNode {
@@ -331,10 +410,48 @@ fn entry(d:*De) {
     if d.target==DC_VULKAN {put(d,"if(ad_invalid!=0u){atomicOr(ad_fault,1u);}\n");}
     put(d,"}\n");
 }
+fn host_map(d:*De) {
+    let ir:*DcIR=d.ir;
+    if ir.shared_count!=0 {
+        boot_error(ir.ctx,ir.entry.token,"host map cannot use shared storage");return;
+    }
+    put(d,"// Generated from checked device IR. Caller supplies disjoint, live slices.\n");
+    put(d,"fn ad_read(b:*u32,n:u32,i:u32,err:*i32)->u32 {if i>=n {*err=5;return 0;} b[i]}\n");
+    put(d,"fn ad_write(b:*u32,n:u32,i:u32,v:u32,err:*i32) {if i>=n {*err=5;return;} b[i]=v;}\n");
+    put(d,"fn ad_udiv0(x:u32,y:u32)->u32 {if y==0 {return 0;} x/y}\n");
+    put(d,"fn ad_min(x:u32,y:u32)->u32 {if x<y {x}else{y}}\n");
+    put(d,"fn ad_max(x:u32,y:u32)->u32 {if x>y {x}else{y}}\n");
+    put(d,"#[no_mangle]\npub fn aether_map_v1(data:**u32,lengths:*u32,count:u32,start:u32,lanes:u32)->i32 {\n");
+    put(d,"if data==0 as **u32 || lengths==0 as *u32 || count!=");num(d,ir.buffers);
+    put(d," || start>4294967295-lanes {return 1;}\n");
+    let mut n:*BootNode=ir.entry.params;
+    while n!=0 as *BootNode {
+        let fact:DcFact=ir.facts[n.id];
+        if fact.space!=DC_READ_U && fact.space!=DC_WRITE_U {
+            boot_error(ir.ctx,n.token,"host map requires ReadU32 or WriteU32 storage");return;
+        }
+        ident(d,"let b",fact.slot);ident(d,":*u32=data[",fact.slot);put(d,"];\n");
+        ident(d,"let n",fact.slot);ident(d,":u32=lengths[",fact.slot);put(d,"];\n");
+        ident(d,"if b",fact.slot);ident(d,"==0 as *u32 || ((b",fact.slot);
+        put(d," as u64)&3)!=0 {return 1;}\n");
+        n=n.next;
+    }
+    put(d,"let mut ad_fault:i32=0;let mut ad_global:u32=start;\n");
+    put(d,"while ad_global<start+lanes {\nlet ad_lane:u32=ad_global&63;let ad_group:u32=ad_global>>6;\n");
+    n=ir.ctx.program.body;
+    while n!=ir.entry && !ir.ctx.failed {
+        if n.kind==BN_CONST {statement(d,n);}
+        n=n.next;
+    }
+    n=ir.entry.body.body;
+    while n!=0 as *BootNode && !ir.ctx.failed {statement(d,n);n=n.next;}
+    put(d,"ad_global+=1;\n}\nad_fault\n}\n");
+}
 pub fn device_emit(ir:*DcIR,target:i32)->*AsyncText {
     let text:*AsyncText=at_new(ir.ctx);
     if ir.ctx.failed {return text;}
     let mut d:De=De{ir:ir,text:text,target:target};
-    header(&mut d as *De);entry(&mut d as *De);
+    if target==DC_MAP {host_map(&mut d as *De);}
+    else {header(&mut d as *De);entry(&mut d as *De);}
     return text;
 }

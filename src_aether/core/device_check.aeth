@@ -17,7 +17,8 @@ pub const DC_ARGS:i32=7;
 pub struct DcFact { uniform:bool, space:i32, slot:i32 }
 pub struct DcIR {
     ctx:*BootContext, entry:*BootNode, facts:*DcFact, bindings:*BootBinding,
-    buffers:i32, shared_count:i32, layout:u32, loops:i32, depth:i32, iterations:u64
+    buffers:i32, shared_count:i32, layout:u32, loops:i32, depth:i32, iterations:u64,
+    special_mask:u32, defaults:[u32;32], dynamic_division:bool
 }
 pub fn dc_eq(a:*u8,b:*u8)->bool {return a!=0 as *u8 && strcmp(a,b)==0;}
 pub fn dc_space(ty:*BootType)->i32 {
@@ -117,6 +118,30 @@ fn dc_call(ir:*DcIR,n:*BootNode)->bool {
     if dc_eq(n.name,"len") {
         if !dc_argc(ir,n,1) || !dc_resolve(ir,n.params) {return false;}
         if ir.facts[n.params.id].space==0 {return dc_bad(ir,n,"len requires storage");}
+        return dc_type(ir,n,BY_U32,true);
+    }
+    if dc_eq(n.name,"special_u32") || dc_eq(n.name,"udiv0") {
+        if !dc_argc(ir,n,2) {return false;}
+        let a:*BootNode=n.params;
+        let b:*BootNode=a.next;
+        if !dc_expr(ir,a) || !dc_expr(ir,b) {return false;}
+        if a.ty.kind!=BY_U32 || b.ty.kind!=BY_U32 {return dc_bad(ir,n,"intrinsic requires two u32 operands");}
+        if dc_eq(n.name,"udiv0") {
+            ir.dynamic_division=true;
+            return dc_type(ir,n,BY_U32,ir.facts[a.id].uniform && ir.facts[b.id].uniform);
+        }
+        // One typed interface across Metal function constants, SPIR-V SpecId
+        // and native defaults. Conflicting declarations are never order-dependent.
+        if a.kind!=BN_INT || b.kind!=BN_INT || a.value>=32 {
+            return dc_bad(ir,n,"special_u32 expects a literal slot 0..31 and literal default");
+        }
+        let slot:u32=a.value as u32;
+        let bit:u32=(1 as u32)<<slot;
+        if (ir.special_mask&bit)!=0 && ir.defaults[slot]!=b.value as u32 {
+            return dc_bad(ir,n,"conflicting defaults for specialization slot");
+        }
+        ir.special_mask=ir.special_mask|bit;
+        ir.defaults[slot]=b.value as u32;
         return dc_type(ir,n,BY_U32,true);
     }
     if dc_eq(n.name,"sqrt") || dc_eq(n.name,"abs") {
