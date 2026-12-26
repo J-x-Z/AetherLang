@@ -1,6 +1,6 @@
 # CPU 上的可跟踪 MPS 与开放系统
 
-Core 标准库在主机上使用双精度复数。既可独立调用，也可显式提交到 vQPU。现有 `vq_chain`、`vq_planned`、Web 和插件的准入限制保持原样。
+Core 标准库在主机上使用双精度复数。既可独立调用，也可显式提交到 vQPU。现有 `vq_chain`、`vq_planned` 和插件保持原有准入条件。[网页接口](WEB.md#量子任务与编辑器)支持显式路由和按预算申请密度矩阵。
 
 ## 复验
 
@@ -27,6 +27,8 @@ python3 -B tests/mps04.py --compiler "$SDK/aethc" --work-dir "$WORK/mps-seed"
 - `vq_density_budgeted(image,owner,seed,budget,steps)` 使用下文的双矩阵预算，支持通道、测量和内存检查点。原 `VQ_DENSITY` 规划入口仍以 8 线为限。
 
 两套编译器的 C 和 LLVM 输出均通过四线全部 256 个 Pauli 字测量对照、32 个随机流的恢复与迁移、五类预算回滚。12 线六对 Bell 态键维达到 64，核对全部 4,096 个复振幅，池峰值 2,806,912 字节。31 线首尾 Bell 对插入 29 次路由 SWAP，池峰值 14,160 字节。九线密度矩阵含检查点的峰值为 16 MiB，施加重置通道和恢复原态后的读数分别为 1 和 257。以上均为模拟器池内用量，未包含进程和任务元数据。
+
+[`vq_sample_routed`](../stdlib/vq_sample.aeth) 在每次采样前创建一条新的精确轨迹。参数依次为实验描述、总字节数、键维上限、每次采样可用的物理操作数和谱元素数。先扣除直方图空间。任何一条轨迹超额都返回错误并销毁部分结果。采样接口使用模式号 8，与 Metal 的 6 和 Vulkan 的 7 分开。旧 `vq_sample` 的模式和值不变。`qp_density` 保留原本的 8 线限制。需要更大参考时用 `qp_density_budgeted(image,noise,bytes)` 指定两个矩阵的预算，另为短时的初态向量留出空间。
 
 ## MPS 的使用与预算
 

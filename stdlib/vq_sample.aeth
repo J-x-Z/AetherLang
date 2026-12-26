@@ -99,13 +99,24 @@ fn vq_record(h:*VQHistogram,t:*VQTask,p:*VQExperiment)->i32 {
     }
 }
 pub fn vq_sample(p:*VQExperiment,mode:u32,budget:u64)->Result<*VQHistogram,i32> {
+    return sample_impl(p,mode,budget,0,0,0);
+}
+// Sampling always starts a fresh trajectory. This entry requests exact
+// logical-wire routing. No hidden truncation, fallback or replay on failure.
+pub fn vq_sample_routed(p:*VQExperiment,budget:u64,bond:u32,trace:u32,values:u32)->Result<*VQHistogram,i32> {
+    if trace==0 {return Result::Err(Q_INVALID);}
+    return sample_impl(p,VQ_ROUTED,budget,bond,trace,values);
+}
+fn sample_impl(p:*VQExperiment,mode:u32,budget:u64,bond:u32,trace:u32,values:u32)->Result<*VQHistogram,i32> {
     let n:u32=vq_bin_count(p)?;
     let bytes:u64=((n+4) as u64)*4;
     if bytes>=budget {return Result::Err(Q_LIMIT);}
     let h:*VQHistogram=vq_histogram_new(n)?;
     while h.shots<p.shots {
         let seed:u32=((p.seed as u64)+(h.shots as u64)) as u32;
-        let t:*VQTask=match vq_planned(p.image,1,seed,budget-bytes,p.fuel,mode) {
+        let task:Result<*VQTask,i32>=if trace==0 {vq_planned(p.image,1,seed,budget-bytes,p.fuel,mode)}
+            else {vq_routed(p.image,1,seed,budget-bytes,p.fuel,bond,false,trace,values)};
+        let t:*VQTask=match task {
             Result::Ok(v)=>v,Result::Err(e)=>{vq_histogram_free(h);return Result::Err(e);},
         };
         let rc:i32=vq_record(h,t,p);

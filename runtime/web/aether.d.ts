@@ -4,7 +4,9 @@ export type Ticket<T> = Promise<T> & { readonly id: number };
 export type Gate = {op: "x"|"y"|"z"|"h"|"cx"|"cz"|"swap"|"rx"|"ry"|"rz"|"mz"|"reset";
   q: number[]; angle?: number|string; bit?: number; when?: [number,0|1]};
 export interface Task {
-  version: 1; requires: "state"|"feedback"|"density"|"stabilizer"|"mps"|"sparse";
+  version: 1; requires: "state"|"feedback"|"density"|"stabilizer"|"mps"|"mps-routed"|"sparse";
+  /** Required only for mps-routed. Exact mode refuses overflow. */
+  bond?:number;
   precision: 32|64; axis:number; batch:number; shots:number; seed:number; work:number; budget:number;
   output:"summary"|"amplitudes"|"checkpoint";
   program:{qubits:number; bits?:number; parameters?:Record<string,number>; gates:Gate[]};

@@ -86,7 +86,8 @@ pub const VQ_MPS:u32=4;
 pub const VQ_DENSITY:u32=5;
 // A routed task needs explicit trace and spectrum budgets. Legacy chain
 // selection, plugin requests and VQ_AUTO retain the bounded adjacent path.
-pub const VQ_ROUTED:u32=6;
+// Histogram mode IDs 6 and 7 already mean Metal and Vulkan respectively.
+pub const VQ_ROUTED:u32=8;
 pub const VQ_EXPLICIT:u32=0;
 pub const VQ_CLIFFORD:u32=1;
 pub const VQ_LOW_SUPPORT:u32=2;

@@ -11,7 +11,7 @@ const scratch=fs.mkdtempSync(path.join(os.tmpdir(),"aw1-"));
 const baseline=JSON.parse(fs.readFileSync("examples/web/bell.json"));
 const nativeFeedback=JSON.parse(fs.readFileSync("examples/math/native.json"));
 const file=name=>path.join(scratch,name);
-const stats={native:0,web:0,negative:0,variants:[]};
+const stats={native:0,web:0,negative:0,variants:[],mixed:[]};
 const close=(x,y,tol=1e-12)=>assert.ok(Math.abs(x-y)<=tol,"expected "+y+" got "+x);
 function ref(input,previous,tick=0,expect=true,op=0){
   fs.writeFileSync(file("in"),bytes(input));
@@ -150,6 +150,58 @@ for(const variant of ["scalar","simd"]){
   }
   const density=test({...f,requires:"density",program:baseline.program,noise:[{name:"amplitude_damping",q:0,probability:.5}]});
   diff(density.probabilities,[.5,0,.25,.25]);
+  // Stable wire IDs across SWAP routing, classical readout and feedback.
+  // Each histogram shot starts a new trajectory with counter zero.
+  const pair=(n,feedback=false)=>({...f,requires:"mps-routed",bond:2,shots:256,
+    program:{qubits:n,bits:2,gates:[flip(0,"h"),ctrl(0,n-1),mz(0,0),
+      ...(feedback?[{...flip(n-1),when:[0,1]}]:[]),mz(n-1,1)]}});
+  const damped=n=>({...f,requires:"density",program:{qubits:n,gates:[flip(0,"h"),ctrl(0,n-1)]},
+    noise:[{name:"amplitude_damping",q:0,probability:.5}]});
+  const rejects=(spec,code)=>{
+    assert.throws(()=>perform(spec),{code});
+    ref(spec,null,0,false);
+    assert.equal(core.memory().live,0);
+    stats.negative++;
+  };
+  let high=0;
+  for(let i=0;i<256;i++)high+=word(f.seed+i,0)>>>31;
+  for(const n of [2,5,16,22,31]){
+    const spec=pair(n);
+    const meta=inspect(core,bytes(spec));
+    assert.equal(meta.mode,8);
+    assert.equal(meta.stateBytes,32*(n+5)*4);
+    assert.ok(meta.peak<16*1024*1024);
+    assert.deepEqual(test(spec).counts,[256-high,0,0,high]);
+    assert.deepEqual(test(pair(n,true)).counts,[256-high,high,0,0]);
+    stats.mixed.push({variant,n,mode:meta.mode,peak:meta.peak,work:meta.work,high});
+  }
+  for(const n of [8,9,10]){
+    const spec=damped(n),meta=inspect(core,bytes(spec));
+    const probabilities=Array(2**n).fill(0);
+    probabilities[0]=.5;
+    probabilities[2**(n-1)]=probabilities[2**(n-1)+1]=.25;
+    assert.equal(meta.stateBytes,32*4**n);
+    diff(test(spec).probabilities,probabilities,1e-12);
+    stats.mixed.push({variant,n,mode:meta.mode,peak:meta.peak,work:meta.work});
+  }
+  for(const spec of [pair(31),damped(10)]){
+    const meta=inspect(core,bytes(spec));
+    rejects({...spec,work:meta.work-1},"BUDGET");
+    // Input byte length contributes to the JSON allowance. Measure with
+    // the final decimal width, then check the exact one-byte boundary.
+    const exact=inspect(core,bytes({...spec,budget:meta.peak})).peak;
+    assert.equal(inspect(core,bytes({...spec,budget:exact})).peak,exact);
+    rejects({...spec,budget:exact-1},"BUDGET");
+  }
+  for(const bond of [0,1,0xffffffff])rejects({...pair(5),bond},"BUDGET");
+  rejects({...pair(31),shots:1048576},"BUDGET");
+  rejects({...pair(5),precision:32},"UNSUPPORTED");
+  rejects({...pair(5),noise:[]},"INVALID");
+  rejects(damped(11),"BUDGET");
+  rejects(damped(22),"BUDGET");
+  const legacy={...pair(5),requires:"mps"};delete legacy.bond;
+  rejects(legacy,"UNSUPPORTED");
+  assert.deepEqual(test(pair(5)).counts,[256-high,0,0,high]);
   for(const bad of ["{",Uint8Array.of(0xff),JSON.stringify(baseline).slice(0,-1),
     '{"version":1,"version":1}',{...baseline,version:2},{...baseline,batch:4294967296},
     {...baseline,axis:2},{...baseline,shots:0},{...baseline,work:1},{...baseline,budget:1024},

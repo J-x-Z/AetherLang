@@ -55,11 +55,20 @@ fn channels(a:*QDensity,items:*JsonValue)->Result<(),i32> {
 }
 pub fn qp_density(image:*QImage,noise:*JsonValue)->Result<*QDensity,i32> {
     if image==0 as *QImage || image.header==0 as *QHeader || image.header.qubits>8 {return Result::Err(Q_LIMIT);}
-    let p:*QuantumPool=quantum_pool_new(2097152,8,1)?;
+    return qp_density_budgeted(image,noise,2097152);
+}
+// Charge both full matrices before computing the input state. The caller's
+// envelope also accounts for the temporary dense prefix and serialized reply.
+pub fn qp_density_budgeted(image:*QImage,noise:*JsonValue,storage:u64)->Result<*QDensity,i32> {
+    if image==0 as *QImage || image.header==0 as *QHeader {return Result::Err(Q_LIMIT);}
+    let n:u32=image.header.qubits;
+    let bytes:u64=qd_bytes(n);
+    if bytes==0 || bytes>Q_STORAGE_MAX || bytes>storage {return Result::Err(Q_LIMIT);}
+    let p:*QuantumPool=quantum_pool_new(bytes,n,1)?;
     let s:*QuantumState=match qp_state(image) {
         Result::Ok(v)=>v,Result::Err(e)=>{quantum_pool_close(p);return Result::Err(e);}
     };
-    let made:Result<*QDensity,i32>=qd_from_dense(p,s);
+    let made:Result<*QDensity,i32>=qd_from_dense_budgeted(p,s);
     quantum_state_free(s);
     // Storage retains a reference until qd_free, even after closing to
     // new allocations. Applying a channel only uses the precharged work bank.

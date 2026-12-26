@@ -128,7 +128,7 @@ async function offline(browser,engine) {
   }finally{await h.finish();}
 }
 
-async function isolation({needGpu}) {
+async function isolation({needGpu,pair}) {
   const {createAether,decodePlayground}=await import("./aether.js");
   const MB=1048576,editor={module:"playground",backend:"scalar",budget:32*MB,timeout:5000,queueLimit:1};
   const seen={};
@@ -219,12 +219,33 @@ async function isolation({needGpu}) {
           first:beginning.p1,restored:retry.p1,reopened:again.p1,afterLoss:"rollback",ticks:3};
       }finally{await sim.dispose();}
     }
+    const cpu=await createAether({backend:"scalar",simd:false,webgpu:false,threads:1,budget:64*MB});
+    let mixed;
+    try{
+      const estimate=await cpu.inspect(pair);
+      check(estimate.mode===8 && estimate.stateBytes===4608 && estimate.peak<pair.budget,"routed budget");
+      await denied(cpu.simulate({...pair,bond:1}),"BUDGET");
+      const wide=await cpu.simulate(pair);
+      check(wide.metrics.selected==="scalar" && !wide.metrics.fallback &&
+        wide.mode===8 && wide.counts.join()==="121,0,0,135","31-wire logical readout");
+      const density={version:1,requires:"density",batch:1,axis:0,precision:64,output:"summary",
+        shots:1,seed:731,work:536870912,budget:64*MB,noise:[{name:"amplitude_damping",q:0,probability:.5}],
+        program:{qubits:10,gates:[{op:"h",q:[0]},{op:"cx",q:[0,9]}]}};
+      await denied(cpu.inspect({...density,budget:16*MB}),"BUDGET");
+      const noisy=await cpu.simulate(density);
+      check(noisy.metrics.selected==="scalar" && !noisy.metrics.fallback && noisy.mode===5 &&
+        noisy.probabilities.length===1024 && noisy.probabilities.every((v,i)=>Math.abs(v-
+          (i===0 ? .5 : i===512||i===513 ? .25 : 0))<1e-12),"10-wire channel");
+      check(!cpu.diagnostics().gpu && !noisy.metrics.wasmLive && noisy.metrics.wasmPeak<=noisy.metrics.peakBound,
+        "no device or retained allocations");
+      mixed={counts:wide.counts,route:wide.metrics,density:noisy.metrics};
+    }finally{await cpu.dispose();}
     const memory=a.diagnostics().wasm[0];
     check(!memory.live && memory.peak<=32*MB,"allocation budget");
     await Promise.all([a.dispose(),b.dispose()]);
     check(a.diagnostics().closed && !a.diagnostics().wasm.length && !b.diagnostics().queued,"close");
     await denied(run(a,task()),"CLOSED");
-    return {checks,seen,imports:before.wasm[0].imports,memory,retired,gpu};
+    return {checks,seen,imports:before.wasm[0].imports,memory,retired,gpu,mixed};
   }finally{await Promise.all([a.dispose(),b.dispose()]);}
 }
 
@@ -250,7 +271,8 @@ async function hosted(browser,engine) {
       assert(site.hits.includes("/playground.wasm") && !site.hits.includes("/scalar.wasm"));
       await h.page.click("#close");
       await h.page.goto(site.origin+"/_empty");
-      const result=await h.page.evaluate(isolation,{needGpu:requireGpu.includes(engine)});
+      const result=await h.page.evaluate(isolation,{needGpu:requireGpu.includes(engine),
+        pair:require("../../examples/web/routed-bell.json")});
       assert.deepEqual(messages,[]);
       return {...result,requests:site.hits,visitor:plain.hits};
     }finally{await h.finish();}

@@ -1,0 +1,14 @@
+{
+  "version": 1, "requires": "mps-routed", "bond": 2, "precision": 64,
+  "shots": 256, "seed": 731, "batch": 1, "axis": 0,
+  "output": "summary", "budget": 16777216, "work": 24000000,
+  "program": {
+    "qubits": 31, "bits": 2,
+    "gates": [
+      {"op": "h", "q": [0]},
+      {"op": "cx", "q": [0, 30]},
+      {"op": "mz", "q": [0], "bit": 0},
+      {"op": "mz", "q": [30], "bit": 1}
+    ]
+  }
+}

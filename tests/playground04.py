@@ -350,6 +350,9 @@ def main():
             report["legacy"]=json.loads(run(["node","tests/web/editor.mjs",site/"playground.wasm",site/"scalar.wasm",
                                                native,out]).stdout)
             report["web"]=json.loads(run(["node","tests/playground04/protocol.mjs",out]).stdout)
+            lab=out/"lab-native"
+            run([*WEB,"examples/web/lab.aeth","--compiler",compiler,"--target","native","-o",lab])
+            report["quantum"]=json.loads(run(["node","tests/web/quantum.mjs",site,lab,out/"quantum.json"]).stdout)
             tsc=shutil.which("tsc",path=os.pathsep.join([str(Path(os.environ.get("PWROOT",ROOT))/"node_modules/.bin"),
                                                           os.environ.get("PATH","")]))
             if tsc:

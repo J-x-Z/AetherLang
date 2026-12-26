@@ -8,6 +8,9 @@ use quantum_mps_route::*;
 use qisa::*;
 use qregister::*;
 use vqpu::*;
+use vq_sample::*;
+use quantum_native::{qp_density,qp_density_budgeted};
+use json::JsonValue;
 use vq_products::*;
 use vq_migrate::*;
 extern "C" {fn printf(fmt:*u8,...)->i32;fn fabs(x:f64)->f64;}
@@ -167,7 +170,19 @@ fn high_wire()->Result<i32,i32> {
        (t.frame.bits!=0 && t.frame.bits!=1073741825) || t.frame.draws!=62 ||
        t.account.pool.used_bytes!=0 || t.account.peak>32768 {return Result::Err(45);}
     printf("task: 31 wires, swaps=29, bits=%u, peak=%llu\n",t.frame.bits,t.account.peak);
-    vq_destroy(t);qisa_free(image);quantum_free(c);
+    vq_destroy(t);
+    let exp:VQExperiment=VQExperiment{image:image,shots:256,seed:731,mask:1073741825,
+        inputs:0 as *VQInput,count:0,fuel:256};
+    if VQ_ROUTED==VQ_METAL || VQ_ROUTED==VQ_VULKAN {return Result::Err(46);}
+    match vq_sample_routed(&exp as *VQExperiment,32768,1,31,120) {
+        Result::Err(e)=>{if e!=Q_LIMIT {return Result::Err(47);}},
+        Result::Ok(v)=>{vq_histogram_free(v);return Result::Err(48);}
+    }
+    let h:*VQHistogram=vq_sample_routed(&exp as *VQExperiment,32768,2,31,120)?;
+    if h.shots!=256 || h.mode!=VQ_ROUTED || h.peak>32768 || h.length!=4 ||
+       h.counts[0]!=121 || h.counts[3]!=135 || h.counts[1]+h.counts[2]!=0 {return Result::Err(49);}
+    printf("routed histogram: 00=%u 11=%u peak=%llu\n",h.counts[0],h.counts[3],h.peak);
+    vq_histogram_free(h);qisa_free(image);quantum_free(c);
     Result::Ok(0)
 }
 
@@ -182,6 +197,12 @@ fn density()->Result<i32,i32> {
         Result::Err(e)=>e,Result::Ok(v)=>{vq_destroy(v);0},
     };
     if budget!=8388608 || too_small!=Q_LIMIT || legacy!=Q_LIMIT {return Result::Err(50);}
+    let empty:*JsonValue=0 as *JsonValue;
+    match qp_density(im,empty) {Result::Err(e) if e==Q_LIMIT=>{},_=>{return Result::Err(52);}}
+    match qp_density_budgeted(im,empty,budget-1) {Result::Err(e) if e==Q_LIMIT=>{},_=>{return Result::Err(53);}}
+    let a:*QDensity=qp_density_budgeted(im,empty,budget)?;
+    if !near(a.items[257*(a.width+1)].re,1.0) {return Result::Err(54);}
+    qd_free(a);
     let t:*VQTask=vq_density_budgeted(im,3,43,2*budget,256)?;
     let k:[f64;16]=[1.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,
                     0.0,0.0,1.0,0.0,0.0,0.0,0.0,0.0];

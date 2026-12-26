@@ -151,14 +151,19 @@ try {
 
 ## 量子任务与编辑器
 
-[AWT1 样例](../examples/web/bell.json) 与上文 SDK 的 `task` 都是 UTF-8 JSON。`version:1` 的字段封闭，`requires` 指定数学方法，`backend` 由调用方选择。`program` 经过共享的 [portable → QISA](../stdlib/quantum_portable.aeth) 验证，禁止未知指令、悬空参数、重复键、越界线号和无界循环。程序最多 64 KiB、1–22 根量子线、254 个门，单行 1–1,048,576 shots，1–1,024 个批次，总 shots 不超过 16,777,216。`budget` 和 `work` 最大各 536,870,912，实际还受实例和设备约束。这里给出本版便携格式的界限，原生后端有各自的限制。
+[AWT1 样例](../examples/web/bell.json) 与上文 SDK 的 `task` 都是 UTF-8 JSON。`version:1` 的字段封闭，`requires` 指定数学方法，`backend` 由调用方选择。`program` 经过共享的 [portable → QISA](../stdlib/quantum_portable.aeth) 验证，禁止未知指令、悬空参数、重复键、越界线号和无界循环。程序最多 64 KiB、254 个门，通常为 1–22 根量子线。显式路由的 MPS 可到 31 线，单行 1–1,048,576 shots，1–1,024 个批次，总 shots 不超过 16,777,216。`budget` 和 `work` 最大各 536,870,912，实际还受实例和设备约束。这里给出本版便携格式的界限，原生后端有各自的限制。
 
 | requires | WASM 与原生参考 | WebGPU / 并发 |
 |---|---|---|
 | `state` | FP32/FP64。H、X、Y、Z、RX、RY、RZ、CX、CZ、SWAP。支持 summary、amplitudes、checkpoint | [WGSL](../runtime/web/statevector.wgsl) 计算 FP32 初始化、门和分组归约，WASM 核对结果并执行采样。多 Worker 仅拆分独立的 summary 批次，可配合 SIMD |
 | `feedback` | `mz` 写经典 bit、`when:[bit,value]` 条件执行、reset、直方图，见[条件程序](../examples/math/native.json)中的 program | 仅 CPU，按原顺序逐次执行 |
 | `stabilizer`、`sparse`、`mps` | 共享 VQPU 采样，回归覆盖 Bell 相关性和不支持的稳定子线路拒绝，算子集由对应后端决定 | 仅 CPU，受便携任务的保守预算和各自容量限制 |
-| `density` | 至多 8q，必填 `noise`，最多 128 个通道。例 `[{"name":"amplitude_damping","q":0,"probability":0.5}]`。返回对角概率 | 仅 CPU，输出精确方法的数值结果，不进行直方图抽样 |
+| [`mps-routed`](../examples/web/routed-bell.json) | 要求正整数 `bond`。逻辑线经相邻 SWAP 重排，读出和反馈继续使用原来的线号。只做精确分解，超出键维或池预算即拒绝 | 仅 CPU，逐轨迹独立，模式号 8。原 `mps` 仍走相邻门接口 |
+| `density` | 由预算约束，当前最高 10 线。必填 `noise`，最多 128 个通道。例 `[{"name":"amplitude_damping","q":0,"probability":0.5}]`。返回对角概率 | 仅 CPU，输出精确方法的数值结果，不进行直方图抽样 |
+
+先调用 `app.inspect(task)` 查看开销。路由请求的 `stateBytes` 为单份链与分解工作区的上界，`peak` 还含试算链、重排轨迹、谱、直方图与宿主余量。密度请求的 `stateBytes` 是状态和工作矩阵总和 `32 × 4^n` 字节。0.4 同时把正性校验最多 `(d−1)d(2d−1)/6` 次矩阵元素更新计入 `work`，其中 `d=2^n`。迁移时若旧请求把工作量卡在下限，先在最大允许值下查询，再按返回的 `work` 设限。实际内存用量另见 `metrics.wasmPeak`，未包含整个浏览器进程。
+
+[三浏览器测试](../tests/playground04/browser.cjs)在无 WebGPU 的标量实例中执行跨第 0 与第 30 线的 Bell 对和 10 线振幅阻尼。前者 256 次得到 `[121,0,0,135]`，只需要键维 2。后者逐项核对 1024 个概率。两次任务结束时活动字节都为零。这个例子不需要申请 31 线稠密向量。
 
 除 `state` 外，统一要求 `precision:64, batch:1, axis:0, output:"summary"`。直方图程序填写 `program.bits`（1–16）。未提供通用物理连续测量流。`observe` 是对相邻时间步的非破坏性状态读取，返回 x、y、z、纯度与联合概率，所选线在前，配对线为最高位，选中最高位时配对线为 0。单量子位对自身取联合分布。
 

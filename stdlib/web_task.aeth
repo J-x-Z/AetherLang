@@ -5,7 +5,10 @@ use json::*;
 use result::Result;
 use quantum_portable::{qp_uint,qp_name,qp_image};
 use qisa::*;
-use vqpu::{vq_random,VQ_BLOCKS,VQ_TABLEAU,VQ_SPARSE,VQ_MPS,VQ_DENSITY};
+use vqpu::{vq_random,VQ_BLOCKS,VQ_TABLEAU,VQ_SPARSE,VQ_MPS,VQ_DENSITY,VQ_ROUTED};
+use quantum_density::qd_bytes;
+use quantum_mps::qm_bytes;
+use quantum_mps_route::qm_log_bytes;
 use sha256::*;
 extern "C" {
     fn memcpy(dest:*void,src:*void,n:usize)->*void;
@@ -26,6 +29,7 @@ pub const WQ_SNAPSHOT:u32=0x31535641;
 pub struct WebTask {
     image:*QImage,noise:*JsonValue,mode:u32,n:u32,axis:u32,shots:u32,seed:u32,draw_seed:u32,
     bits:u32,output:u32,first:u32,batch:u32,total:u32,depth:u32,
+    bond:u32,trace:u32,values:u32,storage:u64,
     state_bytes:u32,reply_bytes:u32,checkpoint_bytes:u32,peak:u32,gpu_peak:u32,work:u32,budget:u32
 }
 
@@ -35,6 +39,7 @@ fn wq_mode(v:*JsonValue)->Result<u32,i32> {
     if qp_name(v,"stabilizer") {return Result::Ok(VQ_TABLEAU);}
     if qp_name(v,"sparse") {return Result::Ok(VQ_SPARSE);}
     if qp_name(v,"mps") {return Result::Ok(VQ_MPS);}
+    if qp_name(v,"mps-routed") {return Result::Ok(VQ_ROUTED);}
     if qp_name(v,"density") {return Result::Ok(VQ_DENSITY);}
     Result::Err(WEB_UNSUPPORTED)
 }
@@ -49,7 +54,14 @@ pub fn wq_open(r:*WebRequest,root:*JsonValue)->Result<WebTask,i32> {
     let mode:u32=wq_mode(json_get(root,"requires"))?;
     let noise:*JsonValue=json_get(root,"noise");
     if (mode==VQ_DENSITY && (root.count!=12 || json_kind(noise)!=JSON_ARRAY || noise.count>128)) ||
-       (mode!=VQ_DENSITY && (root.count!=11 || noise!=0 as *JsonValue)) {return Result::Err(WEB_INVALID);}
+       (mode!=VQ_DENSITY && noise!=0 as *JsonValue) ||
+       (mode==VQ_ROUTED && root.count!=12) ||
+       (mode!=VQ_ROUTED && mode!=VQ_DENSITY && root.count!=11) {return Result::Err(WEB_INVALID);}
+    let mut bond:u32=0;
+    let mut trace:u32=0;
+    let mut values:u32=0;
+    let mut storage:u64=0;
+    if mode==VQ_ROUTED {bond=qp_uint(json_get(root,"bond"),4294967295)?;}
     let bits:u32=qp_uint(json_get(root,"precision"),64)?;
     let output:u32=wq_format(json_get(root,"output"))?;
     let shots:u32=qp_uint(json_get(root,"shots"),1048576)?;
@@ -62,7 +74,7 @@ pub fn wq_open(r:*WebRequest,root:*JsonValue)->Result<WebTask,i32> {
     let budget:u32=qp_uint(json_get(root,"budget"),536870912)?;
     let bound:u32=qp_uint(json_get(root,"work"),536870912)?;
     let program:*JsonValue=json_get(root,"program");
-    let n:u32=qp_uint(json_get(program,"qubits"),22)?;
+    let n:u32=qp_uint(json_get(program,"qubits"),if mode==VQ_ROUTED {QISA_MAX_WIRES}else{22})?;
     let gates:*JsonValue=json_get(program,"gates");
     if n==0 || shots==0 || total==0 || json_kind(gates)!=JSON_ARRAY || gates.count>254 ||
        (total as u64)*(shots as u64)>16777216 {return Result::Err(WEB_LIMIT);}
@@ -74,7 +86,11 @@ pub fn wq_open(r:*WebRequest,root:*JsonValue)->Result<WebTask,i32> {
     let batch:u32=if r.items==0 {total} else {r.items};
     if r.first>=total || batch>total-r.first || (batch!=total && (output!=0 || mode!=0)) {return Result::Err(WEB_INVALID);}
     let count:u64=(1 as u64)<<(n as u64);
-    let raw:u64=count*((bits/4) as u64)*(total as u64);
+    let mut raw:u64=count*((bits/4) as u64)*(total as u64);
+    if mode==VQ_ROUTED {
+        raw=qm_bytes(n,bond);
+        if raw==0 || raw>(budget as u64) {return Result::Err(WEB_LIMIT);}
+    }
     let mut work:u64=count*((depth+2) as u64)*(total as u64)+(total as u64)*(shots as u64);
     // Conservative allowance for the VM stack, arena, JSON tree, QISA
     // verifier, transfers, canvas, staging and partial reductions.
@@ -97,9 +113,27 @@ pub fn wq_open(r:*WebRequest,root:*JsonValue)->Result<WebTask,i32> {
             if r.op==WQ_PLAN || r.op==WQ_FINISH {peak=gpu_peak;}
         }
     } else if mode==VQ_DENSITY {
-        if n>8 {return Result::Err(WEB_LIMIT);}
-        work+=count*count*((noise.count+1) as u64);
+        storage=qd_bytes(n);
+        if storage==0 || storage>(budget as u64) {return Result::Err(WEB_LIMIT);}
+        // Bound validation as well as channel application. The storage
+        // test above precedes the cubic product so all factors fit u64.
+        let updates:u64=(count-1)*count*(2*count-1)/6;
+        work+=count*count*((noise.count+8) as u64)+updates;
         peak+=count*count*40;bytes=64+8*count;
+    } else if mode==VQ_ROUTED {
+        let classical:u32=qp_uint(json_get(program,"bits"),16)?;
+        if classical==0 {return Result::Err(WEB_INVALID);}
+        let bins:u64=(1 as u64)<<(classical as u64);
+        // No back edges. One logical instruction uses at most n physical
+        // gates. A two-site decomposition has at most 2*bond singular values.
+        // qm_bytes and the envelope above bound bond before these products.
+        trace=depth*n+1;values=trace*2*bond;
+        storage=2*raw+qm_log_bytes(n,trace,values)+4*(bins+4);
+        peak+=storage-raw+16*bins+4194304;bytes=64+8*bins;
+        let d:u64=bond as u64;
+        let per:u64=((trace+2*n+depth) as u64)*(1+(n as u64)+16*d*d*d+2*(n as u64)*d*d);
+        if per>(bound as u64)/(shots as u64) {return Result::Err(WEB_LIMIT);}
+        work=per*(shots as u64);
     } else {
         let classical:u32=qp_uint(json_get(program,"bits"),16)?;
         if classical==0 {return Result::Err(WEB_INVALID);}
@@ -114,7 +148,9 @@ pub fn wq_open(r:*WebRequest,root:*JsonValue)->Result<WebTask,i32> {
     if ((im.angles as usize)&7)!=0 {qisa_free(im);return Result::Err(WEB_CORRUPT);}
     Result::Ok(WebTask{image:im,noise:noise,mode:mode,n:n,axis:axis,shots:shots,seed:seed,draw_seed:draw_seed,
         bits:bits,output:output,first:r.first,batch:batch,total:total,depth:depth,
-        state_bytes:(count*((bits/4) as u64)*(batch as u64)) as u32,
+        bond:bond,trace:trace,values:values,storage:storage,
+        state_bytes:if mode==VQ_ROUTED {raw as u32} else if mode==VQ_DENSITY {storage as u32}
+                    else {(count*((bits/4) as u64)*(batch as u64)) as u32},
         reply_bytes:bytes as u32,checkpoint_bytes:saved as u32,
         peak:peak as u32,gpu_peak:gpu_peak as u32,work:work as u32,budget:if budget<r.budget {budget} else {r.budget}})
 }

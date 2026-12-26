@@ -6,14 +6,14 @@ use web_state::{wq_dense,wq_observe};
 use qisa::*;
 use vqpu::*;
 use vq_sample::*;
-use quantum_native::qp_density;
+use quantum_native::qp_density_budgeted;
 use quantum_density::{QDensity,qd_free};
 use json::*;
 use result::Result;
 
 fn mixed(r:*WebRequest,t:*WebTask)->Result<i32,i32> {
     if t.mode==VQ_DENSITY {
-        let a:*QDensity=qp_density(t.image,t.noise)?;
+        let a:*QDensity=qp_density_budgeted(t.image,t.noise,t.storage)?;
         let mut i:u32=0;
         while i<a.width {
             (r.output as *f64)[8+i]=a.items[i*(a.width+1)].re;
@@ -24,7 +24,12 @@ fn mixed(r:*WebRequest,t:*WebTask)->Result<i32,i32> {
     let bits:u32=t.image.header.bits;
     let plan:VQExperiment=VQExperiment{image:t.image,shots:t.shots,seed:t.draw_seed,mask:qmask(bits)-1,
         inputs:0 as *VQInput,count:0,fuel:t.image.header.count};
-    let h:*VQHistogram=vq_sample(&plan as *VQExperiment,t.mode,(t.budget as u64)-8388608)?;
+    let sampled:Result<*VQHistogram,i32>=if t.mode==VQ_ROUTED {
+        vq_sample_routed(&plan as *VQExperiment,t.storage,t.bond,t.trace,t.values)
+    }else{
+        vq_sample(&plan as *VQExperiment,t.mode,(t.budget as u64)-8388608)
+    };
+    let h:*VQHistogram=sampled?;
     if h.mode!=t.mode || h.length!=qmask(bits) || h.shots!=t.shots {
         vq_histogram_free(h);return Result::Err(WEB_CORRUPT);
     }
