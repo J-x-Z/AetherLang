@@ -41,7 +41,9 @@ def exercise(args):
         for required in ["aether-verify","tools/verify/machine.py","scripts/build_inference.sh",
                          "runtime/tasks/platform.c","examples/education/bb84_web.aeth",
                          "examples/security/locker.aeth","examples/web/hybrid/models.mjs",
-                         "docs/LEARNING04.md","docs/TASKS04.md","docs/ASYNC04.md","docs/TASK_COMPUTE04.md"]:
+                         "tests/engineering04/locker.py","tests/engineering04/provider.py",
+                         "tests/engineering04/smoke.py","tests/regressions/security04/pair_snapshot.aeth",
+                         "tests/regressions/verify04/finite.aeth","docs/LEARNING04.md","docs/TASKS04.md","docs/ASYNC04.md","docs/TASK_COMPUTE04.md"]:
             assert required in expected,required
         assert not any(n.endswith((".db",".pem",".key",".anm",".p12")) for n in expected)
         result.update(source_commit=meta["source_commit"],artifacts=len(expected),manifest=checksum(manifest))
@@ -178,6 +180,19 @@ def exercise(args):
         result["closed"]=process.stop()
     finally:
         process.kill()
+    if args.openssl:
+        # Use only installed sources, scripts, and tools. Ignore inherited
+        # Python module paths. Neither keys nor temporary identities survive.
+        demo=work/"protected"
+        call("installed protected service",sys.executable,"-E","-s","-B",root/"tests/engineering04/locker.py",
+             "--compiler",compiler,"--jxz",jxz,"--openssl",args.openssl.resolve(strict=True),
+             "--libcrypto",args.libcrypto.resolve(strict=True),"--work-dir",demo)
+        checks=json.loads((demo/"locker.json").read_bytes())
+        assert {v["asset"] for v in checks["loads"]}=={"file","mlp","hybrid","circuit","checkpoint"}
+        assert checks["snapshot"]=={"pair":[1,1],"subsequent_read":2,"wal_restart":[2,2]}
+        assert not any(p.is_dir() for p in demo.iterdir())
+        result["protected"]=dict(provider=checks["runtime"],loads=len(checks["loads"]),
+                                 rejected=len(checks["rejections"]),sha256=checksum(demo/"locker.json"))
     result["status"]="passed"
     (out/"smoke.json").write_text(json.dumps(result,indent=2)+"\n")
     print(f"SDK {version} passed {len(result['steps'])} steps, cold/warm/edited workspace, "
@@ -188,10 +203,16 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--package",type=Path)
     p.add_argument("--compiler",type=Path)
+    p.add_argument("--openssl",type=Path,help="also exercise the installed encrypted model server")
+    p.add_argument("--libcrypto",type=Path)
     p.add_argument("--jxz",type=Path)
     p.add_argument("--sysroot",type=Path,default=ROOT)
     p.add_argument("--work-dir",required=True,type=Path)
     args=p.parse_args()
+    if not __debug__:
+        p.error("Run without Python -O. Checks require assertions.")
+    if bool(args.openssl)!=bool(args.libcrypto) or (args.openssl and not args.package):
+        p.error("use --openssl and --libcrypto together with --package")
     if not args.package and not (args.compiler and args.jxz):
         p.error("pass --package or --compiler and --jxz")
     exercise(args)

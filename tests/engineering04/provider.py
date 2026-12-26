@@ -90,6 +90,8 @@ def vectors(r, *, cms_disabled=False):
     r.checks+=["CMS Aether -> CLI","fresh envelope"]
 
 def options():
+    if not __debug__:
+        raise SystemExit("Provider checks require Python assertions. Run without -O.")
     p=argparse.ArgumentParser()
     for k in ("compiler","openssl","libcrypto","work-dir"):
         p.add_argument("--"+k,required=True,type=Path)

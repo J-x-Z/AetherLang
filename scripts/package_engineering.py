@@ -11,6 +11,14 @@ INPUTS=("tools/verify","runtime/tasks","examples/verified","examples/learning",
         "docs/LEARNING04.md","docs/TASKS04.md","docs/ASYNC04.md","docs/TASK_COMPUTE04.md")
 
 
+# Keep the offline protected-release exercise usable from a relocated prefix.
+# It needs POSIX descriptors and signals. The compiler and runtime don't import it.
+POSIX_CHECKS=tuple("tests/engineering04/"+n+".py" for n in (
+    "measure","incremental","service","training","provider","locker","smoke"))+(
+    "tests/regressions/security04/pair_snapshot.aeth","tests/regressions/tasks04/queue.aeth",
+    "tests/regressions/verify04/finite.aeth")
+
+
 def stage_engineering(root,stage,names,*,windows=False):
     names=set(names)
     if "tools/verify/aether-verify" not in names:
@@ -19,8 +27,12 @@ def stage_engineering(root,stage,names,*,windows=False):
         raise ValueError("missing verification companion")
     if not {"tools/verify/kernel.py","tools/verify/machine.py"}<=names:
         raise ValueError("incomplete verification companion")
+    extra=() if windows else POSIX_CHECKS
+    missing=set(extra)-names
+    if missing:
+        raise ValueError("missing kit exercise inputs: "+", ".join(sorted(missing)))
     for name in sorted(names):
-        if not any(name==entry or name.startswith(entry+"/") for entry in INPUTS):
+        if name not in extra and not any(name==entry or name.startswith(entry+"/") for entry in INPUTS):
             continue
         if Path(name).suffix not in {".aeth",".c",".py",".sh",".toml",".html",".css",
                                       ".mjs",".md",".json"} and name!="tools/verify/aether-verify":

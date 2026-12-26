@@ -4,14 +4,16 @@
 
 ## 一次可重放的本地实验
 
-在仓库根运行，`BIN` 指向候选 SDK，`O` 指向受信任的 OpenSSL 安装。Linux 可把 `LIB` 改为实际的 `libcrypto.so`，系统需提供 SQLite 3.24+ 开发库。测试夹具需 POSIX 二进制管道与 Python 3.10+。演示程序本身不调用 Python。
+在仓库根或已安装的 POSIX 开发包的 `bin` 目录运行，`BIN` 指向含 `aethc-native` 和 `jxz` 的绝对目录，`O` 指向受信任的 OpenSSL 安装。Linux 可把 `LIB` 改为实际的 `libcrypto.so`，系统需提供 SQLite 3.24+ 开发库。测试夹具需 POSIX 二进制管道与 Python 3.10+。演示程序本身不调用 Python。
 
 ```sh
 LIB="$O/lib/libcrypto.dylib"
-python3 -B tests/engineering04/locker.py --compiler "$BIN/aethc-native" \
+python3 -E -s -B tests/engineering04/locker.py --compiler "$BIN/aethc-native" \
   --jxz "$BIN/jxz" --openssl "$O/bin/openssl" --libcrypto "$LIB" \
   --work-dir "$OUT/locker"
 ```
+
+从开发包运行时，`OUT` 应在安装目录外，测试夹具从包内读取源文件与 QISA 工具。也可用 `python3 -E -s -B "$BIN/tests/engineering04/smoke.py" --package "$BIN" --work-dir "$OUT/install" --openssl "$O/bin/openssl" --libcrypto "$LIB"` 在临时前缀重装并连同普通示例复验。运行前核对安装包来源与清单，保留 Python 断言。
 
 该命令会离线训练两个模型，生成一条实际的 QISA 线路，并创建一次性身份。可用 `--backend c` 或 `--peer /path/to/other/openssl`。保留 `provider`、`locker`、`secure-infer` 和 `locker.json`。私钥不写进文件、进程参数、记录或测试快照。清单、密文、签名和版本数据库位于测试临时目录，结束后删除。单独核实提供方可用 `tests/engineering04/provider.py`，省略 `--jxz`。对不支持 CMS ML-KEM 的 3.5.10 另加 `--expect-cms-disabled`，要求 API 和外部命令真实地封装失败。
 
