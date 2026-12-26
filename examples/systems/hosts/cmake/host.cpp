@@ -27,6 +27,8 @@ int main() {
     std::unique_ptr<void, decltype(&ag_pool_destroy)> pool(
         ag_pool_new(storage,sizeof storage,sizeof storage,4,1),ag_pool_destroy);
     if (!pool) return 5;
+    std::unique_ptr<void, decltype(&ag_pace_destroy)> pace(ag_pace_new(1,1),ag_pace_destroy);
+    if (!pace || ag_pace_window(pace.get(),0,AG_PACE_BALANCED,1,2,0)) return 8;
 
     // Exercise failure paths without submitting work to a GPU or opening a socket.
     AGCmdPlan *plan=nullptr;

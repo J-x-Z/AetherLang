@@ -80,9 +80,11 @@ def main():
     devices = [*gfx, "--hardware",a.hardware]
     if include:
         devices.extend(["--vulkan-include", include.resolve(strict=True)])
-    for name in ("ir", "queue", "vector", "device", "protocol", "blocks", "profile", "endpoint", "hosts"):
+    for name in ("abi_inventory", "standalone", "ir", "queue", "vector", "device", "protocol", "blocks", "profile", "endpoint", "hosts"):
         flags = ["--quick"] if name in ("queue","vector") else []
-        if name == "endpoint":
+        if name == "standalone":
+            flags = ["--compiler", compiler]
+        elif name == "endpoint":
             flags = devices
         elif name == "hosts":
             flags = gfx

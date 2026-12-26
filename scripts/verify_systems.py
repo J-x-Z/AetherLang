@@ -44,6 +44,10 @@ def verify_sdk(root, expected=None, native=False):
                 "rust/Cargo.toml", "rust/src/lib.rs", "examples/doorbell.c", "include/gfx_pool.h",
                 "include/gfx_commands.h", "examples/protocol/generated/layout.json", "README.md", "verify.py"}
     required.update("bin/" + name for name in tools)
+    required.update("stdlib/" + name + ".aeth" for name in (
+        "sys_device_model","sys_wire","sys_blocks_ops","sys_protocol","sys_vector","atomic","simd"))
+    if "gfx_pacing.o" not in kit["archives"]["pool"]:
+        raise ValueError("pool must provide the frame pacing interface")
     required.update("lib/libaether_" + name + ".a" for name in ARCHIVES)
     required.update("include/devices/" + name + "/device.h" for name in MODELS)
     required.update("include/asys_" + name + ".h" for name in ARCHIVES - {"commands","pool","devices","protocol_io"})

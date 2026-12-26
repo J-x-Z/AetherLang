@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import struct
 import subprocess
@@ -16,7 +17,7 @@ from verify_systems import verify_sdk
 ROOT = Path(__file__).resolve().parents[1]
 NATIVE = ROOT / "runtime/systems"
 UNITS = {
-    "ir": ("sys_ir",), "region": ("sys_region",), "pool": ("gfx_pool",),
+    "ir": ("sys_ir",), "region": ("sys_region",), "pool": ("gfx_pool","gfx_pacing"),
     "queue": ("sys_queue","queue_wait.c"), "protocol": ("sys_protocol",),
     "protocol_io": ("protocol_io.c",), "device": ("sys_device",),
     "commands": ("gfx_commands",), "endpoint": ("sys_window","sys_gpu_endpoint"),
@@ -60,6 +61,32 @@ def copy_tree(src,dst):
             target = dst/f.relative_to(src)
             target.parent.mkdir(parents=True,exist_ok=True)
             shutil.copyfile(f,target)
+
+
+def copy_manuals(stage):
+    docs=stage/"docs"
+    docs.mkdir()
+    inputs=sorted((ROOT/"docs").glob("SYS_*.md"))
+    # Repository guides also cite the source and developer regressions. Keep
+    # those references as plain text when the standalone kit lacks that file.
+    mapping=(("../examples/systems/","../examples/"),("../runtime/systems/rust/","../rust/"),
+             ("../runtime/systems/swift/","../"),("../runtime/systems/AetherSystems.cmake","../cmake/AetherSystems.cmake"),
+             ("../runtime/systems/","../include/"),("../runtime/graphics/","../include/"))
+    def replace(match):
+        label,link=match.groups()
+        if link.startswith(("https://","http://","#")):
+            return match.group()
+        for prefix,relative in mapping:
+            if link.startswith(prefix):
+                link=relative+link[len(prefix):]
+                break
+        path=link.split("#")[0]
+        if (docs/path).is_file() or (ROOT/"docs"/path) in inputs:
+            return f"[{label}]({link})"
+        return label
+    for doc in inputs:
+        text=re.sub(r"\[([^\]\n]+)\]\(([^)\n]+)\)",replace,doc.read_text())
+        (docs/doc.name).write_text(text.replace("examples/systems/","examples/"))
 
 
 def build(a,stage,tmp):
@@ -149,6 +176,9 @@ def build(a,stage,tmp):
         info=json.loads(run(host/"aether-vdevice","generate",inp,"--out",package))
         if info["abi"]!=1 or info["name"]!=name:
             raise ValueError(f"invalid device identity for {name}")
+        # Generators intentionally use private output directories. The staged
+        # copy contains only distributable examples and must allow traversal.
+        package.chmod(0o755)
         layouts[name]=info["layout"]
         unit=tmp/("avd_"+name+".aeth")
         shutil.copyfile(package/"device.aeth",unit)
@@ -156,24 +186,24 @@ def build(a,stage,tmp):
     pack("devices",built)
     schema=examples/"protocol/guest.ap"
     protocol=json.loads(run(host/"aether-protocol","generate",schema,"--out",schema.parent/"generated"))
+    (schema.parent/"generated").chmod(0o755)
     shutil.copyfile(ROOT/"LICENSE",stage/"LICENSE")
     shutil.copyfile(ROOT/"docs/SYSTEMS.md",stage/"README.md")
     shutil.copyfile(ROOT/"scripts/verify_systems.py",stage/"verify.py")
-    (stage/"docs").mkdir()
-    for doc in sorted((ROOT/"docs").glob("SYS_*.md")):
-        shutil.copyfile(doc,stage/"docs"/doc.name)
     shutil.copyfile(NATIVE/"module.modulemap",inc/"module.modulemap")
     (stage/"cmake").mkdir()
     shutil.copyfile(NATIVE/"AetherSystems.cmake",stage/"cmake/AetherSystems.cmake")
     copy_tree(NATIVE/"rust",stage/"rust")
     copy_tree(NATIVE/"swift",stage)
-    for name in ("sys_device_model","sys_wire"):
-        (stage/"stdlib").mkdir(exist_ok=True)
+    # Direct imports of generated code, queue LTO, protocol and vector clients.
+    (stage/"stdlib").mkdir()
+    for name in ("sys_device_model","sys_wire","sys_blocks_ops","sys_protocol","sys_vector","atomic","simd"):
         shutil.copyfile(ROOT/"stdlib"/(name+".aeth"),stage/"stdlib"/(name+".aeth"))
     if not cross:
         (stage/"scripts").mkdir()
         for name in ("systems_lto.py","systems_lto_ld.py"):
             shutil.copyfile(ROOT/"scripts"/name,stage/"scripts"/name)
+    copy_manuals(stage)
     config=dict(abi=1,system=system,arch=arch,target=a.target,backend=a.backend,
                 deployment_target=env.get("MACOSX_DEPLOYMENT_TARGET"),
                 compiler=run(a.compiler,"--version"),compiler_sha256=digest(a.compiler),

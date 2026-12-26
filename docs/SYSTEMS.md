@@ -31,6 +31,7 @@ The first client completes one split and one packed request. The second checks a
 | --- | --- | --- |
 | `ir` | field layout, effects, legal transformations | `asys_ir.h` |
 | `region` | leased shared regions and domain changes | `pool` |
+| `pool` | suballocation, fence retirement and frame pacing | `include/gfx_pool.h` |
 | `queue` | split and packed descriptors, batches, waits and input writes | `docs/SYS_QUEUE.md` |
 | `device`, `devices` | MMIO, PCI reads, interrupts, snapshots and six built-in models | `include/devices/*/DEVICE.md` |
 | `protocol`, `protocol_io` | typed frames, ownership and POSIX transport | `docs/SYS_PROTOCOL.md` |
@@ -52,3 +53,5 @@ python3 -B tests/systems/check.py --compiler "$AETHC" --sdk "$W/systems" --work-
 ```
 
 Use a new output directory for each build. `--backend c` selects the C backend. A cross build also takes `--target`, Zig and a cross-capable Clang. See `docs/SYS_WINDOWS_ARM.md` and `docs/SYS_LINUX.md`. A POSIX host suite needs Clang, Rust with Cargo, CMake, Python 3.11+ and Swift for the Swift clients. Choose `--hardware both --graphics-sdk PATH` on a configured Mac to check actual Metal and Vulkan work. Vulkan additionally needs its headers and glslc. Keep separate results for native devices, translated APIs, guest execution and linking.
+
+The standalone kit includes just the standard modules imported by generated code and examples. Pass `--sysroot "$S"` with a matching compiler for these clients. Use the full development kit for general programs, checkout tests and compiler changes.
