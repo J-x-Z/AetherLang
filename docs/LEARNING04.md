@@ -1,0 +1,100 @@
+# 原生训练、混合量子层与端侧推理
+
+训练器、特征层、优化器、模型读写和离线推理均在 AetherLang 程序里运行。普通示例只用 CPU 和平台 C 数学与文件接口。Python 用于可选的批量对照、外部框架和网页构建。以下命令从仓库根或 POSIX 开发包目录执行，`AETHC` 指向匹配的自举编译器，`OUT` 是新建的可写工作目录。
+
+## 从数据到测试集
+
+```sh
+mkdir -p "$OUT"
+"$AETHC" build examples/learning/train.aeth --sysroot "$PWD" --backend llvm -O2 -o "$OUT/train"
+"$AETHC" build examples/learning/deploy.aeth --sysroot "$PWD" --backend llvm -O2 -o "$OUT/deploy"
+for k in 1 2 3 4 5; do
+    "$OUT/train" fit 1 "$k" 11 32 "$OUT/$k.train" > "$OUT/$k.jsonl"
+    "$OUT/train" export "$OUT/$k.train" 1 "$OUT/$k.anm"
+    "$OUT/train" score "$OUT/$k.anm" 0 0 7114 1
+done
+"$OUT/train" score "$OUT/3.anm" 256 40000 7114 1
+"$OUT/train" resume 1 "$OUT/3.train" 8 "$OUT/resumed.train"
+"$OUT/train" fit 3 6 11 32 "$OUT/bars.train"
+"$OUT/train" fit 4 7 11 32 "$OUT/attention.train"
+```
+
+`fit TASK MODEL SEED EPOCHS FILE [BUDGET_NS]` 从头训练。`resume TASK FILE EPOCHS OUT` 追加指定轮数。`export FILE PRECISION OUT` 去掉优化器和续训状态，精度 1、2、3 分别表示 FP64、FP32、对称 INT8。`score FILE SHOTS FLIP_PPM SEED REPEATS [TRIALS]` 读取固定测试集。每次 trial 重置采样流并重放相同输入，内部 repeats 共享该采样流，默认只有一个 trial。首行含模型加载耗时，后续行只重测同一个已加载模型。计时重复不能扩大统计样本数。每个 trial 最多重复 10,000 次，所有 trial 合计也受此上限约束，trial 数最多 32。
+
+`data TASK SPLIT` 输出标签和特征。数据由[固定生成器](../examples/learning/samples.aeth)生成，不下载样本。分区 0、1、2 分别有 128 个训练样本、48 个验证样本、128 个独立测试样本。五个训练种子共享数据划分，均未搜索超参数。学习率 0.025，AdamW 权重衰减 0.001，梯度范数上限 2，批量 16，默认 32 轮。每一轮记录训练与验证损失、正确数、梯度方差和累计训练时间。主要结果使用最后一轮。
+
+| 任务 | 模型编号与形状 | 参数 |
+|---|---|---:|
+| 1 双月形、2 衰减振子相邻两次位置观测 | 1 是两输入、三隐单元、tanh 的 MLP。2 是相同角度投影的四通道正弦层 | 13 |
+| 1、2 | 3 是四线混合层，4 关闭纠缠，5 冻结同分布初始化的随机量子层 | 13，冻结后可训练 5 |
+| 3 带噪声的横条与竖条 | 6 是 5×5 输入、四个 2×2 卷积核、ReLU、平均池化与二分类头 | 25 |
+| 4 定位标记位置的符号 | 7 是短序列、二维 Q/K/V、掩码注意力与二分类头 | 15 |
+
+## 算子、求导与所有权
+
+按需导入 [nn](../stdlib/nn.aeth)、[nn_ops](../stdlib/nn_ops.aeth)、[nn_model](../stdlib/nn_model.aeth) 与 [nn_training](../stdlib/nn_training.aeth)。训练算子用 CPU FP64。支持线性层、ReLU、tanh、sigmoid、正弦、稳定 softmax 交叉熵、层归一化、训练与评估两种 Dropout、SGD、AdamW、裁剪、二维卷积池化与注意力及其反向计算。模型封装使用固定的七种结构和参数登记表，最多 12 个参数块、256 个标量。原始 `NNSpan` 由调用者持有，除接口明确许可外，输入、输出与临时区间应有效且不相交。`nn_open` 对应一次 `nn_close`。不要把同一个可变模型交给多个工作线程。
+
+[autodiff](../stdlib/autodiff.aeth) 对可微张量操作记录一个有序图。`ad_variable` 按逻辑顺序复制视图，`ad_value` 与 `ad_gradient` 只借出图内存。`ad_jvp` 写前向切向量，`ad_vjp` 传播余切向量，累积模式只保留上次反向传播的叶子梯度。前向和反向共享工作区。一个节点被多条路径引用时，反向贡献相加。`ad_stop_gradient` 切断导数。`ad_linearized` 为给定输入点记录小型稠密雅可比，适合自定义算子。`ad_mark` 和 `ad_release` 可以释放后缀再由调用方重算，释放后的借用和节点编号立即作废，编号可能被复用。最终调用 `ad_free`。复杂视图和设备张量边界见[张量规范](TENSOR04.md)。
+
+`ad_abs2_pairs` 把交错的实部和虚部看成两个实变量，针对实损失返回 `(∂L/∂x, ∂L/∂y)`。若写成复数，这是 `2 ∂L/∂conj(z)`。不假设全纯。可训练分类头、卷积和注意力使用各自的解析反向计算。量子链路实际创建图节点并执行 VJP。没有自动微分任意用户函数或自动混合精度训练的承诺。
+
+## 混合层的实验条件
+
+- [QLayer](../stdlib/quantum_layer.aeth) 从全零态开始。每线输入为弧度，示例的第 i 个输入角是 `1.35 (x₀ cos(π i/q) + x₁ sin(π i/q))`。先施加 RY 编码，随后两次按相反方向串联相邻 CNOT，每次串联后再逐线做可训练 RY。输出逐线 Pauli Z 期望，经经典线性头和 sigmoid 得到概率。对照正弦层使用 `sin(angle + a) cos(b)`。计时包括每行投影与编码。
+- 通用层 API 允许 1 至 12 线、1 至 4 层和显式状态池预算。这是局部雅可比和工作区策略，其他模拟器有独立预算。`tied` 按线跨层共享参数，参数平移逐次处理每个门的出现，再累加到同一个槽。[AD 接口](../stdlib/autodiff_quantum.aeth)可选择 `QL_SHIFT` 或 `QL_ADJOINT`。当前只对无测量、无反馈、无噪声的这类精确酉线路提供梯度。大量任务更适合直接使用现有 vQPU API。
+- 训练统一用精确期望。混合模型每个训练种子、每个数据集有 16,384 次前向线路和等量反向扫描，另有 1,536 次验证线路。冻结模型训练只需 4,096 次前向。评估时才加入逐线独立边缘采样，每线 256 shots，可再叠加 4% 对称读出翻转。一次 128 样本评估为 131,072 次抽样。没有模拟联合位串关联，也没有用这些数作为实际硬件运行成本。
+
+## 实测与推荐
+
+在 Apple M4 上用自举编译器、LLVM、`-O2`、单线程 FP64。种子 11、23、47、83、137。表中为五次训练的测试集平均准确率，时间分别为每次训练的平均更新用时，以及单进程预热一次后五次 128 样本评估的中位数再跨种子取平均。训练计时包含洗牌、前反向和优化器。生成、每轮验证、曲线输出和保存单列或计入总时间。同时间对照用每个对应种子的混合模型更新用时作为预算，在第一个达到预算的完整轮停止，实际为 2,201 至 2,643 轮。受系统负载影响，该列不要求跨主机复现相同轮次。
+
+| 模型 | 双月准确率 | 振子准确率 | 双月更新 ms | 振子更新 ms | 双月评估 µs | 振子评估 µs |
+|---|---:|---:|---:|---:|---:|---:|
+| MLP | 91.09% | 77.34% | 0.261 | 0.274 | 4.0 | 4.4 |
+| MLP 同时间 | 97.81% | 78.44% | 20.215 | 20.596 | 4.4 | 4.4 |
+| 正弦 | 90.63% | 81.56% | 0.463 | 0.484 | 7.6 | 7.6 |
+| 混合 | 94.38% | 80.00% | 20.210 | 20.591 | 60.4 | 60.6 |
+| 去掉纠缠 | 90.47% | 80.63% | 17.545 | 18.072 | 53.2 | 53.0 |
+| 冻结量子层 | 77.81% | 71.88% | 2.017 | 1.990 | 60.6 | 61.4 |
+
+同种子配对、双侧 t 区间、自由度 4。混合层相对同轮次 MLP 的差值为双月 +3.28 个百分点（95% 区间 −0.31 到 +6.87）、振子 +2.66（−8.56 到 +13.88）。相对同时间 MLP 分别为 −3.44（−12.78 到 +5.91）和 +1.56（−9.28 到 +12.41）。这里只有五个初始化，区间没有计入重新划分数据的不确定性。采样使两任务的混合准确率降到 93.59% 和 79.69%，叠加读出误差后均值相同，评估约 242 µs。最大训练进程 RSS 为 1,802,240 字节。**日用首选经典模型**。该实验未发现跨任务、等预算的稳定优势，不能据此推断物理量子加速。
+
+CNN 和注意力在各自的简单合成任务上均达到 100%，只说明这些小任务可学。独立 PyTorch FP64 重放六个模型的 32 轮更新，最大损失差 4.45×10⁻¹⁶ 以内，最大参数差 3.56×10⁻¹⁵ 以内。量子层 10 种配置、1,046 个雅可比分量，中心差分最大绝对偏差 9.68×10⁻¹¹ 以内，另有参数平移、伴随、共享参数与 PyTorch 参考的单独检查。详见 `tests/engineering04/{training,curves}.py` 和 `scripts/engineering04.py references`。基线训练只需原生工具链，独立参考需要另装 Python 依赖。
+
+## ANM1 与部署
+
+[格式读写](../stdlib/nn_format.aeth)使用小端整数和 IEEE 754。长度上限 8,192 字节。载入时先限定总长、版本和数量，再与内建结构逐块核对。拒绝多余数据、布局不匹配、非有限值及未知算子。文件不能声明宿主回调。
+
+- 64 字节头依次为四字节 `ANM1`、十一个 u32（版本 1、总长、算子集 1、模型编号、宽度、输入数、精度、块数、参数总数、是否检查点、`dataset << 16 | 1`）、两个 u64（轮数和洗牌状态，只读导出置零）。
+- 每个块的 48 字节表项为零填充的 16 字节名称、六个 u32（名称编号、元素偏移、行、列、是否训练、行主序 1）和 FP64 比例。表后紧接全部权重。INT8 逐块对称量化，范围 −127 到 127，其他精度比例为 1。
+- 可选的训练状态仅允许 FP64，含 32 字节的步数、两个衰减乘积、算法编号与版本，后接每个参数的两个 FP64 矩。继续训练需使用相同数据和超参数。
+- 末尾 32 字节为前面内容的 SHA-256。它能检出意外损坏，无法鉴别发布者。分发请按[受保护发行流程](PROTECTED_RELEASES.md)认证后才解析。`nn_load(path,false)` 丢弃优化器状态，`nn_load(path,true)` 要求有效检查点。七种结构的中途保存再续训都和连续训练得到相同权重与优化器状态。
+
+```sh
+"$OUT/train" export "$OUT/1.train" 2 "$OUT/float.anm"
+"$OUT/train" export "$OUT/1.train" 3 "$OUT/int.anm"
+"$OUT/deploy" predict "$OUT/float.anm" fp32 '{"rows":[[0.25,-0.5]]}'
+limit=$("$OUT/train" data 1 0 | LC_ALL=C awk '{for(i=2;i<=NF;i++){v=$i<0?-$i:$i;if(v>m)m=v}} END{printf "%.17g",m}')
+"$OUT/deploy" predict "$OUT/int.anm" int8 '{"rows":[[0.25,-0.5]],"calibration":'"$limit"'}'
+"$OUT/deploy" export "$OUT/float.anm" "$OUT/mlp.onnx"
+"$OUT/deploy" import "$OUT/mlp.onnx" "$OUT/roundtrip.anm"
+"$OUT/deploy" predict "$OUT/roundtrip.anm" fp32 '{"rows":[[0.25,-0.5]]}'
+"$OUT/deploy" bench "$OUT/float.anm" fp32 1500
+```
+
+文件精度与计算模式分开选择。普通 `train score` 解码到 FP64。`deploy` 的专用路径接受宽 1 到 12 的两输入 MLP，批量 1 到 128。INT8 点积用 i32 累加，非线性用 FP32，输入绝对上限只从训练集取得，返回 `clipped` 数。两任务各五个种子，FP64、FP32、INT8 权重文件分别为 392、340、301 字节。FP32 和 INT8 平均测试准确率 84.22%、84.30%，相对 FP64 最大概率差分别为 1.39×10⁻⁷ 和 0.0601 以内。两种模式各 50 轮独立计时，每轮一次预热后重复 1,500 次，128 行一批的中位时间为 1.066 和 1.679 µs，约为每秒 1.20 亿和 7,620 万行。加载、准备和 JSON 输出单列。这个微型网络上 INT8 节省空间，速度更慢，概率偏差也更大。
+
+[ONNX 入口](../stdlib/onnx_mlp.aeth)只实现 [IR](https://onnx.ai/onnx/repo-docs/IR.html) 8、标准 opset 17 的 FP32 单图，`[N,2] → MatMul → Add → Tanh → MatMul → Add → Sigmoid → [N,1]`。大小上限 65,536 字节。ONNX 不携带本地训练数据编号，导入后用 `predict` 指定输入。按数据编号生成测试集的 `bench` 只接收含该编号的原生文件。外部数据、额外节点、属性、自定义域及其他网络均拒绝。用 [ONNX Runtime](https://onnxruntime.ai/docs/api/python/api_summary.html) 复核，最大概率差小于 1.20×10⁻⁷。保留 27 种错误导入样本及旧文件完整性检查。
+
+## 离线比较页
+
+```sh
+python3 -B scripts/hybrid_fixture.py --trainer "$OUT/train"
+python3 -B scripts/aether-web.py examples/web/hybrid.aeth --compiler "$AETHC" \
+  --scalar-only --ui examples/web/hybrid --out-dir "$OUT/page" \
+  --single-file -o "$OUT/compare.html"
+```
+
+构建网页还需带 wasm32 的 Clang 和 wasm-ld。打开 `compare.html` 即可离线输入或选点。公开示例只内嵌种子 11 的合成双月训练点及两个只读模型。图形为 SVG，计算为单线程标量 WASM。原生与 WASM 重放 262 次，最大差小于 5.56×10⁻¹⁷。页面没有持续动画。公开模型校验脚本默认只比对，更新夹具需显式写入。
+
+可选的本机测试使用 [Web Crypto](https://www.w3.org/TR/webcrypto/) 的 [AES-GCM 解密](https://developer.mozilla.org/en-US/docs/Web/API/SubtleCrypto/decrypt)。只接受用户提供的 32 字节原始测试密钥、12 字节 IV、密文及其末尾的 16 字节标签，无附加数据，明文为任务 1 的四线混合 ANM1。密钥和 IV 由外部提供方管理，同一把密钥下不可重复使用 IV。缺少安全上下文或认证失败时不能加载。页面不处理 CMS、不验证发布者、不持久化密钥，浏览器对临时副本的擦除没有保证。正式加密发行使用原生流程。

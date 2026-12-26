@@ -39,7 +39,8 @@ def exercise(args):
                           if p.is_file() and p!=root/"manifest.json"}
         for required in ["aether-verify","tools/verify/machine.py","scripts/build_inference.sh",
                          "runtime/tasks/platform.c","examples/education/bb84_web.aeth",
-                         "examples/security/locker.aeth","examples/web/hybrid/models.mjs"]:
+                         "examples/security/locker.aeth","examples/web/hybrid/models.mjs",
+                         "docs/LEARNING04.md","docs/TASKS04.md","docs/ASYNC04.md","docs/TASK_COMPUTE04.md"]:
             assert required in expected,required
         assert not any(n.endswith((".db",".pem",".key",".anm",".p12")) for n in expected)
         result.update(source_commit=meta["source_commit"],artifacts=len(expected),manifest=checksum(manifest))

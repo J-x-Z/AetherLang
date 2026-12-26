@@ -7,7 +7,8 @@ from pathlib import Path
 INPUTS=("tools/verify","runtime/tasks","examples/verified","examples/learning",
         "examples/inference","examples/security","examples/education",
         "scripts/build_inference.sh","scripts/hybrid_fixture.py","docs/VERIFY.md",
-        "docs/BB84.md","docs/PROTECTED_RELEASES.md","docs/TENSOR04.md")
+        "docs/BB84.md","docs/PROTECTED_RELEASES.md","docs/TENSOR04.md",
+        "docs/LEARNING04.md","docs/TASKS04.md","docs/ASYNC04.md","docs/TASK_COMPUTE04.md")
 
 
 def stage_engineering(root,stage,names,*,windows=False):

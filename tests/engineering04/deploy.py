@@ -182,6 +182,10 @@ def run(a):
     sample([exe,"export",fp,graph])
     sample([exe,"import",graph,other])
     assert unpack(other)["weights"]==unpack(fp)["weights"]
+    # No local dataset identity in ONNX. Never guess a test/calibration split.
+    assert unpack(other)["dataset"]==0
+    for mode in ("fp32","int8"):
+        must_fail([exe,"bench",other,mode,"1"])
     for mode,obj in [("int8",{"rows":[[2,3]],"calibration":1}),("fp32",{"rows":[[1.,0]]})]:
         y=json.loads(sample([exe,"predict",other,mode,json.dumps(obj)])[0])
         assert y["clipped"]==(2 if mode=="int8" else 0)
