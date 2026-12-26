@@ -60,6 +60,7 @@ def check_registers(asm):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", default=os.environ.get("AETHC", "aethc-native"))
+    parser.add_argument("--seed", help="also check the independently implemented Rust LLVM seed")
     parser.add_argument("--work-dir", type=Path, required=True)
     parser.add_argument("--cc", default="clang")
     parser.add_argument("--zig", default="zig")
@@ -93,6 +94,18 @@ def main():
     c.run(*zig, "-std=c11", "-S", "-emit-llvm", "-O0", unit, "-o", "reference.ll")
     check_abi((c.out / "reference.ll").read_text())
     objects = {}
+    if args.seed:
+        seed = [args.seed, "build", SRC, "--sysroot", ROOT, "--backend", "llvm"]
+        c.run(*seed, "--target", ALIAS, "--emit-llvm", "-O0", "-o", "seed.ll")
+        ir = (c.out/"seed.ll").read_text()
+        assert sorted(line for line in ir.splitlines() if line.startswith("target ")) == header
+        check_abi(ir)
+        c.run(*seed, "--target", ARM, "--emit-obj", "-O2", "-o", "seed.obj")
+        path = c.out/"seed.obj"
+        machine, sections = struct.unpack_from("<HH", path.read_bytes())
+        assert machine == 0xaa64 and sections
+        check_registers(c.run("llvm-objdump", "-dr", path))
+        objects[path.name] = dict(machine=hex(machine), sections=sections, bytes=path.stat().st_size)
     for backend, compiler in [("llvm", args.cc), ("c", wrapper)]:
         for level in ("-O0", "-O2"):
             path = emit(backend + level + ".obj", "--emit-obj", "--backend", backend,

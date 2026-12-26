@@ -112,7 +112,9 @@ fn main() {
     // LLVM's target machine treats a three-part arch-os-abi as
     // arch-vendor-os, silently emitting ELF for a Windows request.
     if let Some((arch, suffix)) = cli.target.split_once('-') {
-        if matches!(suffix, "windows-gnu" | "windows-msvc" | "windows-gnullvm") {
+        if arch == "aarch64" && suffix == "w64-windows-gnu" {
+            cli.target = "aarch64-pc-windows-gnu".into();
+        } else if matches!(suffix, "windows-gnu" | "windows-msvc" | "windows-gnullvm") {
             cli.target = format!("{arch}-pc-{suffix}");
         } else if matches!(suffix, "linux-gnu" | "linux-musl") {
             cli.target = format!("{arch}-unknown-{suffix}");

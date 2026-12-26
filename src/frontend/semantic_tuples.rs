@@ -56,7 +56,7 @@ impl SemanticAnalyzer {
         }
         let Some(target) = self.llvm_abi.filter(|_| function_edge) else { return Ok(()) };
         let ty_kind = resolved.unqualified();
-        if target == ForeignAbiTarget::WindowsX86_64 && (matches!(ty_kind, ResolvedType::Array { .. }) ||
+        if target.is_windows() && (matches!(ty_kind, ResolvedType::Array { .. }) ||
             matches!(ty_kind, ResolvedType::Struct { .. } | ResolvedType::Enum { .. }) &&
                 self.win64_empty_field(ty_kind, &mut HashSet::new())) {
             return Err(Error::semantic_expected("E2407", WIN64_LAYOUT_ERROR, ty.span()));
@@ -138,20 +138,24 @@ mod tests {
 
     #[test]
     fn win64_c_boundary_rejects_nonportable_aggregate_layouts() {
-        let check = |source: &str| {
+        let check = |target: &str, source: &str| {
             let program = Parser::new(Lexer::new(source, 0)).parse_program()?;
             let mut analyzer = SemanticAnalyzer::new();
-            analyzer.select_llvm_abi("x86_64-pc-windows-gnu");
+            analyzer.select_llvm_abi(target);
             analyzer.analyze(&program)
         };
         for bad_type in ["Empty", "Outer", "Zero", "[u16;4]"] {
             let declarations = "struct Empty{} struct Outer{n:u16,e:Empty} struct Zero{n:u16,pad:[u8;0]}";
             for signature in [format!("(value:{bad_type})->i32"), format!("()->{bad_type}")] {
                 let source = format!("{declarations} extern \"C\"{{fn boundary{signature};}}");
-                assert!(matches!(check(&source), Err(Error::Semantic { code: "E2407", .. })), "{source}");
+                for target in ["x86_64-pc-windows-gnu", "aarch64-pc-windows-gnu"] {
+                    assert!(matches!(check(target, &source), Err(Error::Semantic { code: "E2407", .. })), "{target} {source}");
+                }
             }
         }
-        check("struct Empty{} struct Values{bytes:[u16;4]} extern \"C\"{fn boundary(p:*Empty,s:Values)->Values;}").unwrap();
+        for target in ["x86_64-pc-windows-gnu", "aarch64-pc-windows-gnu"] {
+            check(target, "struct Empty{} struct Values{bytes:[u16;4]} extern \"C\"{fn boundary(p:*Empty,s:Values)->Values;}").unwrap();
+        }
     }
 
     #[test]

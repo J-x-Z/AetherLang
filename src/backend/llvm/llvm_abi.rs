@@ -106,7 +106,7 @@ impl LLVMCodeGen {
             && LLVMABISizeOfType(self.target_data, native) > 2 * u64::from(LLVMPointerSize(self.target_data))
     }
 
-    unsafe fn classify_abi(&self, ty: &IRType, result: bool, c_abi: bool) -> Result<AbiValue> {
+    unsafe fn classify_abi(&self, ty: &IRType, result: bool, c_abi: bool, variadic: bool) -> Result<AbiValue> {
         let native = self.ir_type_to_llvm(ty);
         if *ty == IRType::Unit { return Ok(AbiValue::Ignore); }
         if !c_abi {
@@ -127,19 +127,26 @@ impl LLVMCodeGen {
         }
         if !matches!(ty, IRType::Array(_, _) | IRType::Struct(_)) { return Ok(AbiValue::Direct(native)); }
         if target == ForeignAbiTarget::SysvX86_64 { return self.classify_sysv(ty, result); }
+        let size = LLVMABISizeOfType(self.target_data, native);
+        if target.is_windows() && (size == 0 || matches!(ty, IRType::Array(..))) {
+            return Err(Error::CodeGen(WIN64_LAYOUT_ERROR.into()));
+        }
         if target == ForeignAbiTarget::WindowsX86_64 {
-            let size = LLVMABISizeOfType(self.target_data, native);
-            if size == 0 || matches!(ty, IRType::Array(..)) { return Err(Error::CodeGen(WIN64_LAYOUT_ERROR.into())); }
             return Ok(match size {
                 1 | 2 | 4 | 8 => AbiValue::Coerce(LLVMIntTypeInContext(self.context, (size * 8) as u32)),
                 _ => AbiValue::Indirect,
             });
         }
-        if !matches!(target, ForeignAbiTarget::DarwinAarch64 | ForeignAbiTarget::Aapcs64) { return Err(Error::CodeGen(format!("{}: '{}'", AGGREGATE_ABI_ERROR, self.target_triple))); }
-        let size = LLVMABISizeOfType(self.target_data, native);
+        if !matches!(target, ForeignAbiTarget::DarwinAarch64 | ForeignAbiTarget::Aapcs64 | ForeignAbiTarget::WindowsAarch64) {
+            return Err(Error::CodeGen(format!("{}: '{}'", AGGREGATE_ABI_ERROR, self.target_triple)));
+        }
         if size == 0 { return Ok(AbiValue::Ignore); }
-        if let Some((float, count)) = self.homogeneous_float(ty) {
-            return Ok(AbiValue::Coerce(LLVMArrayType2(float, count as u64)));
+        // Windows ARM64 passes even the named arguments of a variadic
+        // declaration via the integer rules. The result keeps its HFA ABI.
+        if result || !variadic || target != ForeignAbiTarget::WindowsAarch64 {
+            if let Some((float, count)) = self.homogeneous_float(ty) {
+                return Ok(AbiValue::Coerce(LLVMArrayType2(float, count as u64)));
+            }
         }
         if size > 16 { return Ok(AbiValue::Indirect); }
         Ok(AbiValue::Coerce(if size <= 8 {
@@ -165,13 +172,13 @@ impl LLVMCodeGen {
             let target = ForeignAbiTarget::for_triple(&self.target_triple);
             let extend_narrow_integers = c_abi && matches!(target,
                 ForeignAbiTarget::DarwinAarch64 | ForeignAbiTarget::SysvX86_64);
-            let result = (ret.clone(), self.classify_abi(ret, true, c_abi)?);
+            let result = (ret.clone(), self.classify_abi(ret, true, c_abi, variadic)?);
             let sysv = c_abi && target == ForeignAbiTarget::SysvX86_64;
             let mut gp = if matches!(result.1, AbiValue::Indirect) { 5usize } else { 6usize };
             let mut sse = 8usize;
             let mut lowered_params = Vec::new();
             for (_, ty) in params {
-                let mut lowering = self.classify_abi(ty, false, c_abi)?;
+                let mut lowering = self.classify_abi(ty, false, c_abi, variadic)?;
                 if sysv {
                     match &lowering {
                         AbiValue::Expand(parts) => {

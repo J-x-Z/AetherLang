@@ -1,9 +1,10 @@
 # Windows ARM64 交叉发射
 
-自举编译器 `aethc-native` 接受显式目标 `aarch64-pc-windows-gnu`，把
+自举编译器 `aethc-native` 和 Rust 种子 `aethc` 接受显式目标 `aarch64-pc-windows-gnu`，把
 `aarch64-w64-windows-gnu` 规范化为同一目标。支持检查、符号查询以及
 `--emit-llvm`、`--emit-c`、`--emit-obj`。输出对象使用小端 ARM64 COFF。
-最终链接由目标 SDK 完成。此处只验证交叉编译，尚未在 Windows ARM64 主机上
+最终链接由目标 SDK 完成。给 `tests/systems/windows_arm.py` 同时传入 `--seed /path/to/aethc`
+可用同一组签名、寄存器和 COFF 断言核对两种实现。尚未在 Windows ARM64 主机上
 运行产物、自举编译器或验证本机目标自动探测。
 
 ## 从源码树复验
