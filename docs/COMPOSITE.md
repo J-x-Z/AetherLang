@@ -70,3 +70,5 @@ bin/aether-opt tune examples/composite/pixels.aeth --functions swizzle \
 ~~~
 
 仓库内 `python3 -B tests/composite/permutation.py --sdk "$sdk" --work-dir "$work/perm"` 独立计算两个输入各 24 种排列、重复通道和反例，比较前后哨兵、偏移、尾部与原地写入。M4 上 LLVM 21.1.8、22.1.8、23.1.8 各自的 O0/O2/O3 均通过，每个优化等级 5700 次非空调用。大端仅验证掩码。
+
+Cocoa-Way 的独立客户端按旧、新、新、旧的次序复测原地转换。每批 64 次、每次 62500 像素，旧 AC1 与同轮 C/NEON 的批次中位数为 434125 和 248958 纳秒。两轮新 AC1 为 248875、248917 纳秒，对应 C 为 248917、249000 纳秒。新 ACB 中位耗时仍高约 1%。热缓存下两种内核已接近，未观察到稳定反超。

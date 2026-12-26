@@ -21,7 +21,9 @@ sh scripts/build.sh llvm23
 - `$L/isa/arm-one` 是 M4、ARM64 Linux TCG 的 Direct ISA 和显式向量 IR 对照。`$L/isa/x86` 区分 Rosetta 和 x86 Linux TCG。`$L/plan/verified`、`$L/device/verified`、`$L/egraph/first` 与 `$L/codegen` 保留独立穷举、设备、等式及多后端执行数据。
 - `$D/surface-macos-arm64-68ab244`、`$D/systems-macos-arm64-c761965` 独立校验及对方联测完成。`$L/surface-cross/results.json` 区分 TCG 执行与 PE 交叉链接。
 - `6418a8f` 复合调优与链接，`9598130` 独立 SDK，`71bdd1b` 只读 MCP。`$L/composite-sdk/llvm-kit4` 为联调固定包。`competition-both4` 记录 31 轮 M4 实测，`$L/profiles/composite-qgbyhioe` 覆盖客户端、规划、缓存和只读查询。复验用 `python3 -B scripts/engineering04.py composite --out "$L/profiles" --compiler "$B/aethc-native" --jxz "$B/jxz-native"`。
-- 下一步独立合包、安装和回归。第七份审查预备记录位于 `$G/review-07`，先冻结合包基线，再改前端。
+- `9d7c208` 独立合包与安装完成。包在 `$G/daily-llvm23b/aether-0.4.0-dev-macos-arm64`，清单 `3a6f8d1bb195aa6b6a79f6e7ac32844b7755b2b157eefd0dbe2db16e47d1abdc`。使用 `"$L/isolated-llvm23b Ω/bin/aether04" --toolchain` 查询两套编译器和私有 LLVM。双种子各 144 项，包外工作区 26 条命令、Metal/Vulkan 与安装后插桩通过。Windows ARM64 此次只生成目标文件。
+- `504bd8f` 字节重排，独立匹配 SDK 在 `$L/rgb/sdk-permute`，三个 LLVM 版本各 17100 次非空调用通过。M4 联合复测 AC1 在 62500 像素的批量 CPU 转换上与同轮 C/NEON 持平。复合回归在 `$G/qa-llvm23b/composite-tbu4hiau`。
+- 第七份在 `$G/review-07` 保存原始基线、对照程序及清理证据。当前原生 E2001 增加了缺失名称，四组 148 次执行和 12 次负例的结果在 `dev1/check`。接着对齐声明属性、Script 来源和编辑器。
 
 ## 0.4 Surface 与传输 · 2026-12-26
 

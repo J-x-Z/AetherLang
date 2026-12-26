@@ -20,21 +20,39 @@ def run(a):
     env.update(AETHC=str(tool), AETHER_PATH=str(ROOT / "stdlib"))
     results = []
 
-    def call(*cmd, status=0, cwd=base, error=False):
+    def call(*cmd, status=0, cwd=base, error=False, diagnostic=False):
         p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, timeout=30)
         assert p.returncode == status, (cmd, p.returncode, p.stderr[:600], p.stdout[:200])
-        if error:
+        if error or diagnostic:
             assert not p.stdout and json.loads(p.stderr)["severity"] == "error", p
             if Path(cmd[-1]).name == "over.aeth":
                 assert "incomplete lint scan" in json.loads(p.stderr)["message"]
         results.append(dict(args=[Path(x).name for x in cmd], status=status,
                             bytes=len(p.stdout), sha256=sha256(p.stdout).hexdigest()))
-        return p.stdout
+        return json.loads(p.stderr) if diagnostic else p.stdout
 
     def write(name, data):
         path = base / name
         path.write_bytes(data)
         return path
+
+    # Report the actual name and span, including after Script lowering and
+    # generic instantiation. A shortened label cannot split a UTF-8 scalar.
+    for name, program, unknown in [
+        ("value.aeth", "fn main()->i32{/* 😀 */return 缺失;}", "缺失"),
+        ("call.aeth", "fn main()->i32{return 未知();}", "未知"),
+        ("typevar.aeth", "fn f<T>(x:T)->T{absent}fn main()->i32{f(2)}", "absent"),
+        ("name.ath", "def calc() -> int:\n    名 = 3\n    return 名 + 缺失\n", "缺失"),
+        ("large.aeth", "fn main()->i32{" + "词"*99 + "}", "词"*99),
+    ]:
+        data = program.encode()
+        path = write(name, data)
+        d = call(tool, "check", "--error-format", "json", path, status=1, diagnostic=True)
+        label = unknown if len(unknown.encode()) <= 128 else "词"*42 + "..."
+        assert d["code"] == "E2001" and d["message"].endswith("'" + label + "'"), d
+        loc = d["location"]
+        assert data[loc["start"]:loc["end"]] == unknown.encode(), d
+        assert path.read_bytes() == data
 
     core = ('fn  main( )->i32{\r\n'
             'let tag:*u8="😀 let mut x";let mut   x:i32=2;   \r\n'

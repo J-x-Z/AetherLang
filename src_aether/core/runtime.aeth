@@ -34,6 +34,30 @@ pub fn boot_diagnostic(ctx:*BootContext,token:*BootToken,code:*u8,message:*u8) {
  ctx.diagnostic_code=code;
  ctx.failed=true;ctx.diagnostic_token=boot_diagnostic_source(ctx,token);ctx.diagnostic_message=message;
 }
+// Name the original identifier, including in lowered Script expressions.
+// Never expose a generated helper or copy an unbounded token into diagnostics.
+pub fn boot_name_error(ctx:*BootContext,token:*BootToken,code:*u8,message:*u8) {
+ if ctx.failed{return;}
+ let source:*BootToken=boot_diagnostic_source(ctx,token);
+ if source==0 as *BootToken || source.kind!=BT_IDENT || source.text==0 as *u8 || source.length==0 {
+  boot_diagnostic(ctx,source,code,message);return;
+ }
+ let prefix:u64=strlen(message) as u64;
+ let mut n:u64=source.length;
+ if n>128 {
+  n=128;
+  while n>0 && (source.text[n]&192)==128 {n-=1;}
+ }
+ let text:*u8=boot_alloc(ctx,prefix+n+7) as *u8;
+ if ctx.failed{return;}
+ memcpy(text as *void,message as *void,prefix as usize);
+ text[prefix]=32;text[prefix+1]=39;
+ memcpy((text+prefix+2) as *void,source.text as *void,n as usize);
+ let mut end:u64=prefix+n+2;
+ if n<source.length {text[end]=46;text[end+1]=46;text[end+2]=46;end+=3;}
+ text[end]=39;text[end+1]=0;
+ boot_diagnostic(ctx,source,code,text);
+}
 pub fn boot_alloc(ctx:*BootContext,size:u64)->*void {
  if ctx.failed {return 0 as *void;}
  // Allocate zeroed, 16-byte aligned chunks. The charge includes every slab
