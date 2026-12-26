@@ -1,0 +1,41 @@
+// Link runtime/tasks/platform.c. OS handles are owned by the thread that
+// opens them, except the documented thread-safe wake, lock and event calls.
+extern "C" {
+    fn at_namespace()->u64;
+    fn at_millis()->u64;
+    fn at_net_open(port:u32,limit:u32)->*void;
+    fn at_net_close(net:*void);
+    fn at_port(net:*void)->u32;
+    fn at_accept(net:*void,slot:u32)->i32;
+    fn at_disconnect(net:*void,slot:u32);
+    fn at_transfer(net:*void,slot:u32,buf:*u8,len:u32,write_side:u32)->i32;
+    fn at_wake(net:*void);
+    fn at_poll(net:*void,want:*u8,count:u32,admit:u32,wait_ms:i32)->i32;
+    fn at_group_new()->*void;
+    fn at_launch(group:*void,app:*void,count:u32)->i32;
+    fn at_lock(group:*void);
+    fn at_unlock(group:*void);
+    fn at_wait(group:*void);
+    fn at_notify(group:*void);
+    fn at_join_free(group:*void);
+}
+pub fn task_namespace()->u64 {at_namespace()}
+pub fn task_now()->u64 {at_millis()}
+pub fn net_loopback(port:u32,limit:u32)->*void {at_net_open(port,limit)}
+pub fn net_close(net:*void) {at_net_close(net);}
+pub fn net_port(net:*void)->u32 {at_port(net)}
+pub fn net_accept(net:*void,slot:u32)->i32 {at_accept(net,slot)}
+pub fn net_disconnect(net:*void,slot:u32) {at_disconnect(net,slot);}
+pub fn net_recv(net:*void,slot:u32,buf:*u8,len:u32)->i32 {at_transfer(net,slot,buf,len,0)}
+pub fn net_send(net:*void,slot:u32,buf:*u8,len:u32)->i32 {at_transfer(net,slot,buf,len,1)}
+pub fn net_wake(net:*void) {at_wake(net);}
+pub fn net_poll(net:*void,want:*u8,count:u32,admit:bool,wait_ms:i32)->i32 {
+    at_poll(net,want,count,admit as u32,wait_ms)
+}
+pub fn group_new()->*void {at_group_new()}
+pub fn group_launch(g:*void,ctx:*void,n:u32)->bool {at_launch(g,ctx,n)==0}
+pub fn group_enter(g:*void) {at_lock(g);}
+pub fn group_leave(g:*void) {at_unlock(g);}
+pub fn group_wait(g:*void) {at_wait(g);}
+pub fn group_notify(g:*void) {at_notify(g);}
+pub fn group_join_free(g:*void) {at_join_free(g);}

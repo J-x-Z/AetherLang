@@ -1,0 +1,180 @@
+// Bounded cooperative scheduling. One serial owner, or callers sharing a
+// lock. Workers receive immutable tickets. Cancellation is a request until
+// the last native operation acknowledges it. A canceled slot cannot be reused
+// while a worker may still own a pointer into that slot.
+use alloc::alloc_zeroed;
+use result::Result;
+extern "C" {fn free(p:*void);}
+
+pub const TASK_CPU:u32=1;
+pub const TASK_GPU:u32=2;
+pub const TASK_QUANTUM:u32=3;
+pub const TASK_IDLE:u32=0;
+pub const TASK_READY:u32=1;
+pub const TASK_RUNNING:u32=2;
+pub const TASK_OK:u32=3;
+pub const TASK_CANCELLED:u32=4;
+pub const TASK_TIMEOUT:u32=5;
+pub const TASK_ERROR:u32=6;
+pub const TASK_LOST:u32=7;
+pub const TASK_PARTIAL:u32=8;
+pub const TASK_STALE:i32=51;
+pub const TASK_FULL:i32=52;
+pub const TASK_INVALID:i32=53;
+pub const TASK_LIVE:i32=54;
+pub const TASK_EMPTY:i32=55;
+pub const TASK_CLOSED:i32=56;
+
+pub struct Ticket {epoch:u64,id:u64,slot:u32}
+pub struct TaskSpec {kind:u32,group:u64,not_before:u64,deadline:u64,bytes:u64,units:u32}
+pub struct TaskSlot {
+    id:u64,spec:TaskSpec,state:u32,requested:u32,progress:u32,
+    admitted:u64,started:u64,ended:u64
+}
+pub struct TaskQueue {
+    epoch:u64,last:u64,now:u64,limit:u64,used:u64,peak:u64,
+    capacity:u32,cursor:u32,active:u32,running:u32,closed:bool,
+    lost:u32,slots:*TaskSlot,terminal:[u64;9],rejected:u64,released:u64
+}
+pub fn task_new(epoch:u64,capacity:u32,bytes:u64)->Result<*TaskQueue,i32> {
+    if epoch==0 || capacity==0 || capacity>65536 {return Result::Err(TASK_INVALID);}
+    let q:*TaskQueue=alloc_zeroed(1,size_of(TaskQueue) as u64) as *TaskQueue;
+    if q==0 as *TaskQueue {return Result::Err(TASK_FULL);}
+    q.slots=alloc_zeroed(capacity as u64,size_of(TaskSlot) as u64) as *TaskSlot;
+    if q.slots==0 as *TaskSlot {free(q as *void);return Result::Err(TASK_FULL);}
+    q.epoch=epoch;q.capacity=capacity;q.limit=bytes;
+    Result::Ok(q)
+}
+pub fn task_drop(q:*TaskQueue)->Result<(),i32> {
+    if q==0 as *TaskQueue {return Result::Err(TASK_INVALID);}
+    if q.active!=0 || q.running!=0 || q.used!=0 {return Result::Err(TASK_LIVE);}
+    free(q.slots as *void);free(q as *void);
+    Result::Ok(())
+}
+fn tq_clock(q:*TaskQueue,t:u64) {if t>q.now {q.now=t;}}
+fn tq_end(q:*TaskQueue,a:*TaskSlot,outcome:u32) {
+    if a.state==TASK_RUNNING {q.running-=1;}
+    a.state=outcome;a.ended=q.now;
+    q.terminal[outcome]+=1;
+}
+fn tq_request(q:*TaskQueue,a:*TaskSlot,outcome:u32) {
+    if a.state==TASK_READY {tq_end(q,a,outcome);}
+    else if a.state==TASK_RUNNING && a.requested==0 {a.requested=outcome;}
+}
+fn tq_timer(q:*TaskQueue,a:*TaskSlot) {
+    if a.spec.deadline!=0 && q.now>=a.spec.deadline {tq_request(q,a,TASK_TIMEOUT);}
+}
+pub fn task_tick(q:*TaskQueue,t:u64) {
+    tq_clock(q,t);
+    let mut i:u32=0;
+    while i<q.capacity {tq_timer(q,&mut q.slots[i] as *TaskSlot);i+=1;}
+}
+pub fn task_ticket(q:*TaskQueue,slot:u32)->Ticket {
+    if slot>=q.capacity || q.slots[slot].state==TASK_IDLE {return Ticket{epoch:0,id:0,slot:0};}
+    Ticket{epoch:q.epoch,id:q.slots[slot].id,slot:slot}
+}
+pub fn task_status(q:*TaskQueue,key:Ticket)->Result<u32,i32> {
+    if key.epoch!=q.epoch || key.id==0 || key.slot>=q.capacity ||
+       q.slots[key.slot].state==TASK_IDLE || q.slots[key.slot].id!=key.id {
+        return Result::Err(TASK_STALE);
+    }
+    Result::Ok(q.slots[key.slot].state)
+}
+pub fn task_submit(q:*TaskQueue,spec:TaskSpec,t:u64)->Result<Ticket,i32> {
+    if spec.kind<TASK_CPU || spec.kind>TASK_QUANTUM || spec.group==0 || spec.units==0 {
+        return Result::Err(TASK_INVALID);
+    }
+    if q.closed || q.last==18446744073709551615 ||
+       (q.lost&((1 as u32)<<spec.kind))!=0 {return Result::Err(TASK_CLOSED);}
+    if q.active==q.capacity || spec.bytes>q.limit-q.used {
+        q.rejected+=1;return Result::Err(TASK_FULL);
+    }
+    tq_clock(q,t);
+    let mut i:u32=0;
+    while i<q.capacity && q.slots[i].state!=TASK_IDLE {i+=1;}
+    if i==q.capacity {return Result::Err(TASK_FULL);}
+    q.last+=1;q.active+=1;q.used+=spec.bytes;
+    if q.used>q.peak {q.peak=q.used;}
+    q.slots[i]=TaskSlot{id:q.last,spec:spec,state:TASK_READY,requested:0,
+                         progress:0,admitted:q.now,started:0,ended:0};
+    tq_timer(q,&mut q.slots[i] as *TaskSlot);
+    Result::Ok(task_ticket(q,i))
+}
+
+// Round-robin selection, including slots skipped while waiting for a timer.
+pub fn task_take(q:*TaskQueue,t:u64)->Result<Ticket,i32> {
+    tq_clock(q,t);
+    let mut k:u32=0;
+    while k<q.capacity {
+        let i:u32=q.cursor;q.cursor=(i+1)%q.capacity;
+        let a:*TaskSlot=&mut q.slots[i] as *TaskSlot;
+        tq_timer(q,a);
+        if a.state==TASK_READY && q.now>=a.spec.not_before {
+            a.state=TASK_RUNNING;a.started=q.now;q.running+=1;
+            return Result::Ok(task_ticket(q,i));
+        }
+        k+=1;
+    }
+    Result::Err(TASK_EMPTY)
+}
+
+pub fn task_cancel(q:*TaskQueue,key:Ticket,t:u64)->Result<(),i32> {
+    let state:u32=task_status(q,key)?;
+    tq_clock(q,t);
+    let a:*TaskSlot=&mut q.slots[key.slot] as *TaskSlot;
+    tq_timer(q,a);
+    if state>=TASK_OK || a.state>=TASK_OK || a.requested!=0 {return Result::Err(TASK_STALE);}
+    tq_request(q,a,TASK_CANCELLED);Result::Ok(())
+}
+
+// group zero is reserved for queue shutdown. Each claim ends exactly once.
+pub fn task_cancel_group(q:*TaskQueue,group:u64,t:u64) {
+    task_tick(q,t);
+    if group==0 {q.closed=true;}
+    let mut i:u32=0;
+    while i<q.capacity {
+        let a:*TaskSlot=&mut q.slots[i] as *TaskSlot;
+        if group==0 || group==a.spec.group {tq_request(q,a,TASK_CANCELLED);}
+        i+=1;
+    }
+}
+pub fn task_device_lost(q:*TaskQueue,kind:u32,t:u64)->Result<(),i32> {
+    if kind<TASK_CPU || kind>TASK_QUANTUM {return Result::Err(TASK_INVALID);}
+    q.lost=q.lost|((1 as u32)<<kind);
+    task_tick(q,t);
+    let mut i:u32=0;
+    while i<q.capacity {
+        let a:*TaskSlot=&mut q.slots[i] as *TaskSlot;
+        if a.spec.kind==kind {tq_request(q,a,TASK_LOST);}
+        i+=1;
+    }
+    Result::Ok(())
+}
+// Report irreversible work at every cooperative boundary. The supervisor
+// must not replay a measurement after losing its response.
+pub fn task_progress(q:*TaskQueue,key:Ticket,done:u32,t:u64)->Result<u32,i32> {
+    if task_status(q,key)?!=TASK_RUNNING {return Result::Err(TASK_STALE);}
+    let a:*TaskSlot=&mut q.slots[key.slot] as *TaskSlot;
+    if done<a.progress || done>a.spec.units {return Result::Err(TASK_INVALID);}
+    tq_clock(q,t);a.progress=done;tq_timer(q,a);
+    Result::Ok(a.requested)
+}
+pub fn task_finish(q:*TaskQueue,key:Ticket,done:u32,status:u32,t:u64)->Result<u32,i32> {
+    if status!=TASK_OK && status!=TASK_ERROR && status!=TASK_LOST && status!=TASK_PARTIAL {
+        return Result::Err(TASK_INVALID);
+    }
+    let request:u32=task_progress(q,key,done,t)?;
+    let a:*TaskSlot=&mut q.slots[key.slot] as *TaskSlot;
+    let mut outcome:u32=status;
+    if request!=0 {outcome=request;}
+    else if status==TASK_OK && done!=a.spec.units {outcome=TASK_PARTIAL;}
+    tq_end(q,a,outcome);
+    Result::Ok(outcome)
+}
+pub fn task_release(q:*TaskQueue,key:Ticket)->Result<TaskSlot,i32> {
+    if task_status(q,key)?<TASK_OK {return Result::Err(TASK_LIVE);}
+    let slot:TaskSlot=q.slots[key.slot];
+    q.slots[key.slot].state=TASK_IDLE;
+    q.active-=1;q.used-=slot.spec.bytes;q.released+=1;
+    Result::Ok(slot)
+}

@@ -1,0 +1,31 @@
+// Bounded FIFO of copyable values. All methods require the same external
+// synchronization when used from multiple threads. Endpoints never spin.
+use vec::{Vec,vec_new,vec_reserve,vec_free};
+use result::Result;
+pub const CHANNEL_EMPTY:i32=81;
+pub const CHANNEL_FULL:i32=82;
+pub const CHANNEL_CLOSED:i32=83;
+pub struct Channel<T> {items:Vec<T>,limit:u64,head:u64,count:u64,closed:bool}
+pub fn channel_open<T>(limit:u64)->Result<Channel<T>,i32> {
+    if limit==0 || limit>2147483647 {return Result::Err(CHANNEL_FULL);}
+    let mut v:Vec<T>=vec_new();
+    if !vec_reserve(&mut v as *Vec<T>,limit) {return Result::Err(CHANNEL_FULL);}
+    Result::Ok(Channel{items:v,limit:limit,head:0,count:0,closed:false})
+}
+pub fn channel_send<T>(c:*Channel<T>,value:T)->Result<(),i32> {
+    if c.closed {return Result::Err(CHANNEL_CLOSED);}
+    if c.count>=c.limit {return Result::Err(CHANNEL_FULL);}
+    c.items.data[(c.head+c.count)%c.limit]=value;c.count+=1;
+    Result::Ok(())
+}
+pub fn channel_receive<T>(c:*Channel<T>)->Result<T,i32> {
+    if c.count==0 {return Result::Err(if c.closed {CHANNEL_CLOSED} else {CHANNEL_EMPTY});}
+    let value:T=c.items.data[c.head];
+    c.head=(c.head+1)%c.limit;c.count-=1;
+    Result::Ok(value)
+}
+pub fn channel_close<T>(c:*Channel<T>) {c.closed=true;}
+pub fn channel_free<T>(c:*Channel<T>) {
+    c.closed=true;c.count=0;c.limit=0;
+    vec_free(&mut c.items as *Vec<T>);
+}

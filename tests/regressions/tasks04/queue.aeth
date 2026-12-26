@@ -1,0 +1,79 @@
+use result::Result;
+use bounded_channel::*;
+use task_queue::*;
+fn task(kind:u32,group:u64,delay:u64,end:u64,bytes:u64)->TaskSpec {
+    TaskSpec{kind:kind,group:group,not_before:delay,deadline:end,bytes:bytes,units:2}
+}
+fn test(q:*TaskQueue)->Result<(),i32> {
+    let first:Ticket=task_submit(q,task(TASK_CPU,1,100,150,64),0)?;
+    let second:Ticket=task_submit(q,task(TASK_GPU,2,0,150,64),0)?;
+    match task_submit(q,task(TASK_CPU,1,0,0,1),0) {Result::Err(52)=>{},_=>{return Result::Err(1);}}
+    if task_take(q,10)?.id!=second.id {return Result::Err(2);}
+    if task_finish(q,second,1,TASK_OK,15)?!=TASK_PARTIAL {return Result::Err(3);}
+    if task_release(q,second)?.progress!=1 {return Result::Err(4);}
+    let third:Ticket=task_submit(q,task(TASK_QUANTUM,3,100,300,64),21)?;
+    if third.slot!=second.slot {return Result::Err(5);}
+    match task_cancel(q,second,30) {Result::Err(51)=>{},_=>{return Result::Err(6);}}
+    match task_take(q,99) {Result::Err(55)=>{},_=>{return Result::Err(7);}}
+    if task_take(q,100)?.id!=first.id {return Result::Err(8);}
+    task_cancel_group(q,1,101);
+    match task_release(q,first) {Result::Err(54)=>{},_=>{return Result::Err(9);}}
+    if task_progress(q,first,1,103)?!=TASK_CANCELLED ||
+       task_finish(q,first,2,TASK_OK,104)?!=TASK_CANCELLED {return Result::Err(10);}
+    task_release(q,first)?;
+    let next:Ticket=task_submit(q,task(TASK_CPU,2,0,150,8),105)?;
+    if task_take(q,120)?.id!=third.id {return Result::Err(11);}
+    task_device_lost(q,TASK_QUANTUM,121)?;
+    if task_finish(q,third,1,TASK_OK,122)?!=TASK_LOST {return Result::Err(12);}
+    match task_submit(q,task(TASK_QUANTUM,1,0,0,1),123) {Result::Err(56)=>{},_=>{return Result::Err(13);}}
+    task_release(q,third)?;
+    match task_release(q,third) {Result::Err(51)=>{},_=>{return Result::Err(14);}}
+    task_tick(q,150);
+    if task_release(q,next)?.state!=TASK_TIMEOUT {return Result::Err(15);}
+    let key:Ticket=task_submit(q,task(TASK_CPU,4,0,160,32),151)?;
+    let work:Ticket=task_take(q,152)?;
+    if key.id!=work.id {return Result::Err(16);}
+    match task_progress(q,work,3,153) {Result::Err(53)=>{},_=>{return Result::Err(17);}}
+    task_progress(q,work,1,154)?;
+    match task_progress(q,work,0,155) {Result::Err(53)=>{},_=>{return Result::Err(18);}}
+    if task_finish(q,work,2,TASK_OK,160)?!=TASK_TIMEOUT {return Result::Err(19);}
+    match task_finish(q,work,2,TASK_OK,161) {Result::Err(51)=>{},_=>{return Result::Err(20);}}
+    task_release(q,work)?;
+    let mut i:u32=0;
+    while i<1000 {
+        let id:Ticket=task_submit(q,task(TASK_CPU,1,0,0,64),162)?;
+        let other:Ticket=task_submit(q,task(TASK_GPU,2,0,0,64),162)?;
+        let a:Ticket=task_take(q,162)?;
+        task_finish(q,a,2,TASK_OK,163)?;task_release(q,a)?;
+        let b:Ticket=task_take(q,163)?;
+        if a.id==b.id || id.id+other.id!=a.id+b.id {return Result::Err(22);}
+        task_finish(q,b,2,TASK_OK,164)?;task_release(q,b)?;
+        i+=1;
+    }
+    task_cancel_group(q,0,165);
+    if q.used!=0 || q.running!=0 || q.peak!=128 || q.active!=0 || q.released!=q.last ||
+       q.terminal[TASK_OK]!=2000 || q.rejected!=1 {return Result::Err(23);}
+    Result::Ok(())
+}
+fn channel()->Result<(),i32> {
+    let created:Result<Channel<u64>,i32>=channel_open(2);
+    let mut owned:Channel<u64>=created?;
+    let c:*Channel<u64>=&mut owned as *Channel<u64>;
+    match channel_receive(c) {Result::Err(81)=>{},_=>{return Result::Err(24);}}
+    channel_send(c,11)?;channel_send(c,12)?;
+    match channel_send(c,13) {Result::Err(82)=>{},_=>{return Result::Err(25);}}
+    if channel_receive(c)?!=11 {return Result::Err(26);}
+    channel_send(c,13)?;channel_close(c);
+    match channel_send(c,14) {Result::Err(83)=>{},_=>{return Result::Err(27);}}
+    if channel_receive(c)?!=12 || channel_receive(c)?!=13 {return Result::Err(28);}
+    match channel_receive(c) {Result::Err(83)=>{},_=>{return Result::Err(29);}}
+    channel_free(c);
+    Result::Ok(())
+}
+fn check()->Result<(),i32> {
+    channel()?;
+    let q:*TaskQueue=task_new(11,3,128)?;
+    test(q)?;
+    task_drop(q)
+}
+fn main()->i32 {match check() {Result::Ok(_)=>0,Result::Err(e)=>e}}

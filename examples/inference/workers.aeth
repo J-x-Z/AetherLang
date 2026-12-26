@@ -1,0 +1,115 @@
+// A single gate serializes task state transitions, never the compute path.
+// One model instance per worker. The reactor cannot touch an in-flight
+// job until task_finish publishes it under this same gate.
+use task_queue::*;
+use task_host::*;
+use nn::*;
+use nn_model::*;
+use nn_format::{anm_decode,ANM_MAX};
+use result::Result;
+extern "C" {
+    fn fopen(path:*u8,mode:*u8)->*void;
+    fn fread(p:*void,size:usize,count:usize,stream:*void)->usize;
+    fn ferror(stream:*void)->i32;
+    fn fclose(stream:*void)->i32;
+}
+pub struct Inference {
+    client:u32,version:u32,count:u32,done:u32,width:u32,
+    data:[f64;32],prob:[f64;16],features:[f64;64]
+}
+pub struct Engine {
+    queue:*TaskQueue,net:*void,gate:*void,halt:bool,
+    workers:u32,active:u32,models:[*NNModel;8],jobs:[Inference;32],
+    processed:[u64;4]
+}
+
+fn load_public(path:*u8,kind:u32)->Result<*NNModel,i32> {
+    let f:*void=fopen(path,"rb");
+    if f==0 as *void {return Result::Err(NN_FORMAT);}
+    let mut data:[u8;8193]=[0;8193];
+    let n:u64=fread(&mut data[0] as *u8 as *void,1,8193,f) as u64;
+    let error:i32=ferror(f);
+    if fclose(f)!=0 || error!=0 || n>ANM_MAX {return Result::Err(NN_FORMAT);}
+    let m:*NNModel=anm_decode(&data[0] as *u8,n,false)?;
+    if m.kind!=kind || m.width>4 || m.inputs!=2 || m.dataset!=1 {
+        nn_close(m);return Result::Err(NN_FORMAT);
+    }
+    Result::Ok(m)
+}
+pub fn open_models(e:*Engine,workers:u32,first:*u8,second:*u8)->Result<(),i32> {
+    if workers==0 || workers>4 {return Result::Err(NN_SHAPE);}
+    e.workers=workers;e.active=1;
+    let mut i:u32=0;
+    while i<workers {
+        e.models[2*i]=load_public(first,NN_MLP)?;
+        e.models[2*i+1]=load_public(second,NN_HYBRID)?;
+        i+=1;
+    }
+    Result::Ok(())
+}
+pub fn close_models(e:*Engine) {
+    let mut i:u32=0;
+    while i<8 {nn_close(e.models[i]);e.models[i]=0 as *NNModel;i+=1;}
+}
+
+fn infer_one(m:*NNModel,j:*Inference,i:u32)->i32 {
+    let row:NNSpan=nn_span(&j.data[2*i] as *f64,2);
+    let out:NNSpan=nn_span(&mut j.features[m.width*i] as *f64,m.width);
+    let value:NNResult=match nn_predict(m,row,out) {
+        Result::Ok(v)=>v,Result::Err(err)=>{return err;}
+    };
+    j.prob[i]=value.probability;
+    j.done=i+1;j.width=m.width;
+    return 0;
+}
+
+async fn predict_batch(m:*NNModel,j:*Inference)->i32 {
+    let mut i:u32=0;
+    while i<j.count {
+        await yield_now();
+        let code:i32=infer_one(m,j,i);
+        if code!=0 {return code;}
+        i+=1;
+    }
+    return 0;
+}
+
+fn compute(e:*Engine,id:u32,key:Ticket,j:*Inference)->u32 {
+    let mut work:_=predict_batch(e.models[2*id+j.version-1],j);
+    loop {
+        group_enter(e.gate);
+        let request:u32=match task_progress(e.queue,key,j.done,task_now()) {
+            Result::Ok(v)=>v,Result::Err(_)=>TASK_ERROR
+        };
+        group_leave(e.gate);
+        if request!=0 {work.cancel();return TASK_ERROR;}
+        match work.poll() {
+            Pending()=>{},
+            Ready(code)=>{if code!=0 {return TASK_ERROR;}return TASK_OK;},
+            Finished()=>{return TASK_ERROR;}
+        }
+    }
+}
+
+#[no_mangle]
+pub fn aether_task_worker(ctx:*void,id:u32) {
+    let e:*Engine=ctx as *Engine;
+    group_enter(e.gate);
+    while !e.halt {
+        match task_take(e.queue,task_now()) {
+            Result::Err(_)=>{group_wait(e.gate);},
+            Result::Ok(key)=>{
+                let j:*Inference=&mut e.jobs[key.slot] as *Inference;
+                group_leave(e.gate);
+                let outcome:u32=compute(e,id,key,j);
+                group_enter(e.gate);
+                e.processed[id]+=1;
+                match task_finish(e.queue,key,j.done,outcome,task_now()) {
+                    Result::Err(_)=>{e.halt=true;},Result::Ok(_)=>{}
+                }
+                net_wake(e.net);
+            }
+        }
+    }
+    group_leave(e.gate);
+}

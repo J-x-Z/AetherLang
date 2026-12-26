@@ -1,0 +1,192 @@
+// One bounded JSON line per connection. Data and administrative commands
+// use the same loopback-only development socket. No filenames or code.
+use json::*;
+use bytes::Bytes;
+use workers::*;
+use task_host::*;
+use task_queue::*;
+use result::Result;
+extern "C" {
+    fn snprintf(dst:*u8,n:usize,fmt:*u8,...)->i32;
+    fn strlen(s:*u8)->usize;
+    fn memcmp(x:*void,y:*void,n:usize)->i32;
+}
+pub const READING:u32=1;
+pub const ACK:u32=2;
+pub const WAITING:u32=3;
+pub const SENDING:u32=4;
+pub struct Client {
+    phase:u32,deadline:u64,ticket:Ticket,used:u32,offset:u32,size:u32,
+    input:[u8;2048],output:[u8;4096]
+}
+pub struct Server {
+    engine:Engine,shutdown:bool,stopping:u64,peers:u32,connections:u64,
+    invalid:u64,abandoned:u64,delivered:u64,clients:[Client;64]
+}
+
+fn same(s:Bytes,word:*u8)->bool {
+    let n:usize=strlen(word);
+    s.len==(n as u64) && memcmp(s.data as *void,word as *void,n)==0
+}
+fn size(c:*Client,n:i32) {
+    c.offset=0;c.phase=SENDING;c.deadline=task_now()+1500;
+    if n<=0 || n>=4096 {c.size=0;return;}
+    c.size=n as u32;
+}
+pub fn message(c:*Client,text:*u8) {
+    size(c,snprintf(&mut c.output[0] as *u8,4096,"{\"status\":\"%s\"}\n",text));
+}
+fn status(q:*TaskQueue,c:*Client,s:*Server) {
+    let n:i32=snprintf(&mut c.output[0] as *u8,4096,
+        "{\"status\":\"stats\",\"epoch\":%llu,\"version\":%u,\"active\":%u,\"running\":%u,\"bytes\":%llu,\"peak\":%llu,\"submitted\":%llu,\"reaped\":%llu,\"ok\":%llu,\"cancelled\":%llu,\"timeouts\":%llu,\"errors\":%llu,\"rejected\":%llu,\"connections\":%llu,\"bad\":%llu,\"abandoned\":%llu,\"delivered\":%llu,\"workers\":[%llu,%llu,%llu,%llu]}\n",
+        q.epoch,s.engine.active,q.active,q.running,q.used,q.peak,q.last,q.released,
+        q.terminal[TASK_OK],q.terminal[TASK_CANCELLED],q.terminal[TASK_TIMEOUT],
+        q.terminal[TASK_ERROR]+q.terminal[TASK_LOST]+q.terminal[TASK_PARTIAL],
+        q.rejected,s.connections,s.invalid,s.abandoned,s.delivered,
+        s.engine.processed[0],s.engine.processed[1],s.engine.processed[2],s.engine.processed[3]);
+    size(c,n);
+}
+
+fn schedule(e:*Engine,c:*Client,index:u32,root:*JsonValue,quantum:bool)->Result<(),i32> {
+    let x:*JsonValue=json_get(root,"x");
+    if json_kind(x)!=JSON_ARRAY || x.count==0 || x.count>16 {return Result::Err(1);}
+    let mut fields:u32=2;
+    let mut timeout:u64=1500;
+    let mut delay:u64=0;
+    let time:*JsonValue=json_get(root,"timeout_ms");
+    let wait:*JsonValue=json_get(root,"delay_ms");
+    if time!=0 as *JsonValue {timeout=json_u64(time)?;fields+=1;}
+    if wait!=0 as *JsonValue {delay=json_u64(wait)?;fields+=1;}
+    if timeout==0 || timeout>5000 || delay>5000 || root.count!=fields {return Result::Err(1);}
+    let mut data:[f64;32]=[0.0;32];
+    let mut i:u32=0;
+    while i<x.count {
+        let row:*JsonValue=json_at(x,i);
+        if json_kind(row)!=JSON_ARRAY || row.count!=2 {return Result::Err(1);}
+        let mut j:u32=0;
+        while j<2 {
+            let v:f64=json_f64(json_at(row,j))?;
+            if !(v>= -1000000.0 && v<=1000000.0) {return Result::Err(1);}
+            data[2*i+j]=v;j+=1;
+        }
+        i+=1;
+    }
+    let now:u64=task_now();
+    let version:u32=if quantum {2} else {e.active};
+    let kind:u32=if version==2 {TASK_QUANTUM} else {TASK_CPU};
+    // Reservation is charged in addition to the fixed client and job tables.
+    let charge:u64=if version==2 {4096} else {1024};
+    let spec:TaskSpec=TaskSpec{kind:kind,group:(index as u64)+1,not_before:now+delay,
+                               deadline:now+timeout,bytes:charge,units:x.count};
+    let key:Ticket=task_submit(e.queue,spec,now)?;
+    let job:*Inference=&mut e.jobs[key.slot] as *Inference;
+    job.version=version;job.client=index;job.count=x.count;job.data=data;job.done=0;job.width=0;
+    c.ticket=key;
+    let n:i32=snprintf(&mut c.output[0] as *u8,4096,
+        "{\"status\":\"queued\",\"epoch\":%llu,\"id\":%llu,\"slot\":%u,\"version\":%u}\n",
+        key.epoch,key.id,key.slot,version);
+    size(c,n);c.phase=ACK;
+    group_notify(e.gate);
+    Result::Ok(())
+}
+
+// Called under the task gate. Every branch validates its complete request
+// before changing state. Even decoder failures release the JSON document.
+fn handle(s:*Server,c:*Client,index:u32,root:*JsonValue)->Result<(),i32> {
+    if json_kind(root)!=JSON_OBJECT {return Result::Err(1);}
+    let op:Bytes=json_text(json_get(root,"op"))?;
+    let e:*Engine=&mut s.engine as *Engine;
+    let q:*TaskQueue=e.queue;
+    if same(op,"status") && root.count==1 {status(q,c,s);return Result::Ok(());}
+    if s.shutdown {message(c,"stopping");return Result::Ok(());}
+    if same(op,"infer") || same(op,"simulate") {return schedule(e,c,index,root,same(op,"simulate"));}
+    if same(op,"switch") && root.count==2 {
+        let version:u64=json_u64(json_get(root,"version"))?;
+        if version<1 || version>2 {return Result::Err(1);}
+        e.active=version as u32;message(c,"switched");return Result::Ok(());
+    }
+    if same(op,"cancel") && root.count==4 {
+        let slot:u64=json_u64(json_get(root,"slot"))?;
+        if slot>=q.capacity as u64 {return Result::Err(1);}
+        let key:Ticket=Ticket{epoch:json_u64(json_get(root,"epoch"))?,
+                              id:json_u64(json_get(root,"id"))?,slot:slot as u32};
+        match task_cancel(q,key,task_now()) {
+            Result::Ok(_)=>{message(c,"cancelling");},Result::Err(_)=>{message(c,"stale");}
+        }
+        return Result::Ok(());
+    }
+    if same(op,"stop") && root.count==1 {
+        s.shutdown=true;s.stopping=task_now();
+        message(c,"draining");
+        return Result::Ok(());
+    }
+    Result::Err(1)
+}
+pub fn dispatch(s:*Server,i:u32) {
+    let c:*Client=&mut s.clients[i] as *Client;
+    let doc:*JsonDoc=match json_parse(&c.input[0] as *u8,c.used as u64) {
+        Result::Ok(v)=>v,Result::Err(_)=>{s.invalid+=1;message(c,"invalid");return;}
+    };
+    group_enter(s.engine.gate);
+    let answer:Result<(),i32>=handle(s,c,i,doc.root);
+    group_leave(s.engine.gate);
+    json_free(doc);
+    match answer {
+        Result::Ok(_)=>{},
+        Result::Err(e)=>{
+            if e==TASK_FULL {message(c,"busy");}
+            else {s.invalid+=1;message(c,"invalid");}
+        }
+    }
+}
+
+fn vector(c:*Client,start:i32,v:*f64,n:u32)->i32 {
+    let mut k:u32=0;
+    let mut used:i32=start;
+    while k<n {
+        if used<=0 || used>=4096 {return -1;}
+        let sep:*u8=if k==0 {""} else {","};
+        let r:i32=snprintf(&mut c.output[used] as *u8,(4096-used) as usize,"%s%.17g",sep,v[k]);
+        if r<0 || r>=4096-used {return -1;}
+        used+=r;k+=1;
+    }
+    used
+}
+fn report(c:*Client,id:u64,job:*Inference,status:u32) {
+    let buf:*u8=&mut c.output[0] as *u8;
+    if status!=TASK_OK {
+        let reason:*u8=if status==TASK_CANCELLED {"cancelled"} else if status==TASK_TIMEOUT {"timeout"} else {"failed"};
+        size(c,snprintf(buf,4096,"{\"status\":\"%s\",\"id\":%llu,\"completed\":%u}\n",reason,id,job.done));
+        return;
+    }
+    let mut n:i32=snprintf(buf,4096,
+        "{\"status\":\"ok\",\"id\":%llu,\"version\":%u,\"width\":%u,\"completed\":%u,\"p\":[",
+        id,job.version,job.width,job.done);
+    n=vector(c,n,&job.prob[0] as *f64,job.done);
+    if n<=0 || n>4080 {message(c,"failed");return;}
+    n+=snprintf(buf+(n as u64),(4096-n) as usize,"],\"z\":[");
+    n=vector(c,n,&job.features[0] as *f64,job.done*job.width);
+    if n<=0 || n>4092 {message(c,"failed");return;}
+    n+=snprintf(buf+(n as u64),(4096-n) as usize,"]}\n");
+    size(c,n);
+}
+
+// Complete after sending the ticket, even if execution precedes its ACK.
+// A disconnected request must never be delivered to a new peer in its slot.
+pub fn collect(s:*Server) {
+    let q:*TaskQueue=s.engine.queue;
+    let mut i:u32=0;
+    while i<q.capacity {
+        if q.slots[i].state>=TASK_OK {
+            let job:*Inference=&s.engine.jobs[i] as *Inference;
+            let key:Ticket=task_ticket(q,i);
+            let c:*Client=&mut s.clients[job.client] as *Client;
+            let current:bool=c.ticket.id==key.id && c.ticket.epoch==key.epoch;
+            if !current || c.phase!=ACK {
+                if current && c.phase==WAITING {report(c,key.id,job,q.slots[i].state);}
+                task_release(q,key);
+            }
+        }
+        i+=1;
+    }
+}
