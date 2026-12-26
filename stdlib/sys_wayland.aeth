@@ -23,6 +23,7 @@ pub const AW_STRING:u32=4;pub const AW_OBJECT_ID:u32=5;pub const AW_NEW_ID:u32=6
 pub const AW_ARRAY:u32=7;pub const AW_FD:u32=8;
 pub const AW_DESTROY:u32=1;pub const AW_DELETE_ID:u32=2;pub const AW_ERROR:u32=4;
 pub const AW_VARIABLE:u32=8;
+pub const AW_WORDS:u32=64;pub const AW_MAX_WORD_MESSAGES:u32=256;
 
 @repr(C)
 pub struct AWField {
@@ -44,6 +45,8 @@ pub struct AWSchema {
 }
 @repr(C)
 pub struct AWRef {pub id:u32,pub generation:u32,pub iface:u32,pub version:u32}
+@repr(C)
+pub struct AWWordSpan {pub index:u32,pub count:u32,pub values:*u32}
 @repr(C)
 pub struct AWArg {pub value:u32,pub size:u32,pub data:*u8,pub version:u32,pub generation:u32}
 @repr(C)
@@ -302,6 +305,7 @@ fn aliases(p:*AWSchema,m:*AWMessage,r:*AWRef,args:*AWArg,out:*AWOutput,n:u32)->b
     let k:u32=(size_of(AWArg) as u32)*m.count;
     if intersects(q,size,data,n) || intersects(data,n,r as *u8,16) || intersects(q,size,r as *u8,16) ||
        intersects(data,n,args as *u8,k) || intersects(q,size,args as *u8,k) {return true;}
+    if (m.flags&AW_VARIABLE)==0 {return false;}
     let mut i:u32=0;
     while i<m.count {
         if variable(&mut p.field_table[m.first+i] as *AWField) &&
@@ -309,6 +313,65 @@ fn aliases(p:*AWSchema,m:*AWMessage,r:*AWRef,args:*AWArg,out:*AWOutput,n:u32)->b
         i+=1;
     }
     false
+}
+fn word_layout(m:*AWMessage)->bool {
+    m.flags==AW_WORDS && m.fds==0 && m.min_body==4*m.count
+}
+fn sendable(c:*AWConnection,m:*AWMessage,r:*AWRef,count:u32)->i32 {
+    if m.owner!=r.iface || m.count!=count || m.count>32 || m.fds>32 ||
+       (m.direction==AW_REQUEST)!=(c.side==AW_CLIENT) {return AW_TYPE;}
+    if m.since>r.version {return AW_VERSION;}
+    0
+}
+// One sender lookup. Preflight every frame and input range before touching
+// the destination. Every item keeps its own header, boundary and ordinal.
+#[no_mangle]
+pub fn aw_encode_words(c:*AWConnection,p:*AWSchema,r:*AWRef,items:*AWWordSpan,count:u32,out:*AWOutput)->i32 {
+    if c==0 as *AWConnection || out==0 as *AWOutput || out.data==0 as *u8 ||
+       items==0 as *AWWordSpan || count==0 {return AW_INVALID;}
+    if c.counters.failed!=0 {return AW_PROTOCOL;}
+    if count>AW_MAX_WORD_MESSAGES {return AW_LIMIT;}
+    if p!=c.protocol {return AW_TYPE;}
+    let found:i32=check_ref(c,r);
+    if found!=0 {return found;}
+    let mut n:u32=0;let mut i:u32=0;
+    while i<count {
+        let item:*AWWordSpan=&mut items[i] as *AWWordSpan;
+        if item.index>=p.messages {return AW_TYPE;}
+        let m:*AWMessage=&mut p.message_table[item.index] as *AWMessage;
+        let issue:i32=sendable(c,m,r,item.count);
+        if issue!=0 {return issue;}
+        if !word_layout(m) {return AW_TYPE;}
+        if item.count!=0 && item.values==0 as *u32 {return AW_INVALID;}
+        n+=8+m.min_body;i+=1;
+    }
+    if n>out.capacity {return AW_SIZE;}
+    let dst:*u8=out.data;
+    let meta:*u8=out as *u8;
+    let size:u32=size_of(AWOutput) as u32;
+    let list:u32=count*(size_of(AWWordSpan) as u32);
+    if intersects(dst,n,meta,size) || intersects(dst,n,r as *u8,16) ||
+        intersects(meta,size,r as *u8,16) || intersects(dst,n,items as *u8,list) ||
+        intersects(meta,size,items as *u8,list) {return AW_ALIAS;}
+    i=0;
+    while i<count {
+        let src:*u8=items[i].values as *u8;
+        let len:u32=items[i].count*4;
+        if intersects(dst,n,src,len) || intersects(meta,size,src,len) {return AW_ALIAS;}
+        i+=1;
+    }
+    let mut at:u32=0;i=0;
+    while i<count {
+        let item:*AWWordSpan=&mut items[i] as *AWWordSpan;
+        let m:*AWMessage=&mut p.message_table[item.index] as *AWMessage;
+        let bytes:u32=m.min_body;
+        put_word(dst+at,r.id);put_word(dst+at+4,((bytes+8)<<16)|m.opcode);
+        if bytes!=0 {memcpy((dst+at+8) as *void,item.values as *void,bytes as usize);}
+        at+=bytes+8;i+=1;
+    }
+    out.size=n;out.fd_count=0;
+    c.counters.sent+=count as u64;c.counters.bytes_out+=n as u64;
+    0
 }
 #[no_mangle]
 pub fn aw_encode(c:*AWConnection,p:*AWSchema,index:u32,r:*AWRef,args:*AWArg,count:u32,out:*AWOutput)->i32 {
@@ -319,17 +382,22 @@ pub fn aw_encode(c:*AWConnection,p:*AWSchema,index:u32,r:*AWRef,args:*AWArg,coun
     let found:i32=check_ref(c,r);
     if found!=0 {return found;}
     let m:*AWMessage=&mut p.message_table[index] as *AWMessage;
-    if m.owner!=r.iface || m.count!=count || m.count>32 || m.fds>32 ||
-       (m.direction==AW_REQUEST)!=(c.side==AW_CLIENT) {return AW_TYPE;}
-    if m.since>r.version {return AW_VERSION;}
-    let mut change:AWAction=action();let mut n:u32=0;
-    let rc:i32=check_args(c,r,m,args,false,&mut change as *AWAction,&mut n as *u32);
-    if rc!=0 {return rc;}
+    let issue:i32=sendable(c,m,r,count);
+    if issue!=0 {return issue;}
+    let words:bool=word_layout(m);
+    let mut change:AWAction=action();let mut n:u32=8+m.min_body;
+    if !words {
+        let rc:i32=check_args(c,r,m,args,false,&mut change as *AWAction,&mut n as *u32);
+        if rc!=0 {return rc;}
+    }
     if n>out.capacity {return AW_SIZE;}
     if aliases(p,m,r,args,out,n) {return AW_ALIAS;}
     let buf:*u8=out.data;
     put_word(buf,r.id);put_word(buf+4,(n<<16)|m.opcode);
     let mut cursor:u32=8;let mut i:u32=0;let mut fd:u32=0;
+    if words {
+        while i<count {put_word(buf+8+i*4,args[i].value);i+=1;}
+    }
     while i<count {
         let f:*AWField=&mut p.field_table[m.first+i] as *AWField;
         let v:*AWArg=&mut args[i] as *AWArg;
@@ -346,7 +414,7 @@ pub fn aw_encode(c:*AWConnection,p:*AWSchema,index:u32,r:*AWRef,args:*AWArg,coun
         i+=1;
     }
     out.size=n;out.fd_count=fd;
-    apply(c,m,r.id,&mut change as *AWAction,false);
+    if !words {apply(c,m,r.id,&mut change as *AWAction,false);}
     c.counters.sent+=1;c.counters.bytes_out+=n as u64;c.counters.fds_out+=fd as u64;
     0
 }
@@ -410,8 +478,20 @@ pub fn aw_decode(c:*AWConnection,src:*u8,bytes:u32,fds:*i32,fd_count:u32,out:*AW
     if n-8<m.min_body || ((m.flags&AW_VARIABLE)==0 && n-8!=m.min_body) {return AW_SIZE;}
     if n>bytes {return AW_MORE;}
     if m.fds>fd_count {return AW_FDS;}
+    // Preserve trailing descriptors, including descriptors for later frames.
+    if fd_count>1073741823 {return AW_LIMIT;}
     if intersects(src,bytes,out as *u8,size_of(AWEvent) as u32) ||
-       intersects(fds as *u8,m.fds*4,out as *u8,size_of(AWEvent) as u32) {return AW_ALIAS;}
+       intersects(fds as *u8,fd_count*4,out as *u8,size_of(AWEvent) as u32) {return AW_ALIAS;}
+    if word_layout(m) {
+        // Every possible failure was checked above. Write the event directly.
+        memset(out as *void,0,size_of(AWEvent) as usize);
+        out.message=m;out.sender=slot.obj;out.index=index;out.size=n;out.count=m.count;
+        let mut i:u32=0;
+        while i<m.count {out.args[i].value=read_word(src+8+i*4);i+=1;}
+        c.counters.received+=1;c.counters.bytes_in+=n as u64;
+        if ignored {c.counters.ignored+=1;return AW_IGNORED;}
+        return 0;
+    }
     let mut e:AWEvent=aw_event();
     e.message=m;e.sender=slot.obj;e.index=index;e.size=n;e.count=m.count;e.fd_count=m.fds;
     let body:i32=decode_body(p,m,src,n,fds,&mut e as *AWEvent);

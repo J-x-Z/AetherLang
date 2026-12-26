@@ -305,6 +305,11 @@ pub fn aw_xml_end(ctx:*void)->*u8 {
     if t==X_REQUEST || t==X_EVENT {
         let m:*PIRMessage=&mut p.msgs[p.nm-1] as *PIRMessage;
         m.maximum=if (m.flags&PIR_VARIABLE)!=0 {65524} else {m.minimum};
+        if m.flags==0 {
+            let mut i:u32=0;
+            while i<m.count && p.args[m.first+i].code<=PIR_FIXED {i+=1;}
+            if i==m.count {m.flags=PIR_WORDS;}
+        }
         if (m.flags&PIR_DELETE_ID)!=0 && (m.count!=1 || p.args[m.first].code!=PIR_UINT) {
             return "invalid wl_display.delete_id signature";
         }

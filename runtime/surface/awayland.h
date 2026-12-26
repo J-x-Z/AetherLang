@@ -21,7 +21,8 @@ enum { AW_OK=0, AW_MORE=1, AW_FDS=2, AW_IGNORED=3, AW_AGAIN=4, AW_CLOSED=5,
 enum { AW_INT=1, AW_UINT=2, AW_FIXED=3, AW_STRING=4, AW_OBJECT_ID=5,
        AW_NEW_ID=6, AW_ARRAY=7, AW_FD=8 };
 enum { AW_DESTROY=1, AW_DELETE_ID=2, AW_ERROR=4, AW_VARIABLE=8,
-       AW_CREATE=16, AW_EXTERNAL=32 };
+       AW_CREATE=16, AW_EXTERNAL=32, AW_WORDS=64 };
+#define AW_MAX_WORD_MESSAGES 256u
 
 typedef struct {
     const char *name, *enumeration;
@@ -45,6 +46,10 @@ typedef struct {
 } AWSchema;
 typedef struct AWConnection AWConnection;
 typedef struct { uint32_t id, generation, iface, version; } AWRef;
+typedef struct {
+    uint32_t index, count;
+    const uint32_t *values;
+} AWWordSpan;
 typedef struct { const uint8_t *data; uint32_t size; } AWBytes;
 typedef struct { uint32_t id, version; AWBytes name; } AWBind;
 /* Strings are UTF-8 without the final NUL in size. NULL denotes a null
@@ -103,6 +108,12 @@ int32_t aw_retire(AWConnection *, const AWRef *);
  * Use distinct storage for output, arguments and dynamic byte ranges. */
 int32_t aw_encode(AWConnection *, const AWSchema *, uint32_t message_index,
                   const AWRef *, const AWArg *, uint32_t count, AWOutput *);
+/* Encode 1..256 AW_WORDS frames for one sender. Each int, uint or fixed
+ * argument is its native 32-bit bit pattern. No allocation, no reordering.
+ * Failure leaves output and counters untouched. Each frame remains distinct.
+ * An older descriptor without the flag yields AW_TYPE. */
+int32_t aw_encode_words(AWConnection *, const AWSchema *, const AWRef *,
+                        const AWWordSpan *, uint32_t messages, AWOutput *);
 /* Decode one prefix. No progress on AW_MORE, AW_FDS or negative status.
  * AW_IGNORED consumes a late message for a retired client proxy. AW_OK and
  * AW_IGNORED set size/fd_count. Data and FDs remain borrowed from the input.

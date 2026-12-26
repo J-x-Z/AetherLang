@@ -14,6 +14,8 @@ pub const PIR_ERROR:u32=4;
 pub const PIR_VARIABLE:u32=8;
 pub const PIR_CREATE:u32=16;
 pub const PIR_EXTERNAL:u32=32;
+// Statically proven word-only Wayland message without a registry transition.
+pub const PIR_WORDS:u32=64;
 pub const PIR_INT:u32=1;
 pub const PIR_UINT:u32=2;
 pub const PIR_FIXED:u32=3;

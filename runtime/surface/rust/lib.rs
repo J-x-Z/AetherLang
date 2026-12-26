@@ -45,6 +45,23 @@ struct RawOutput {
     fd_count: u32,
     fds: [i32; 32],
 }
+/// A borrowed list of scalar argument bit patterns for a generated message.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct WordSpan<'a> {
+    index: u32,
+    count: u32,
+    values: *const u32,
+    _borrow: PhantomData<&'a [u32]>,
+}
+impl<'a> WordSpan<'a> {
+    pub fn new(index: u32, values: &'a [u32]) -> Result<Self, i32> {
+        if values.len() > 32 {
+            return Err(SIZE);
+        }
+        Ok(Self { index, count: values.len() as u32, values: values.as_ptr(), _borrow: PhantomData })
+    }
+}
 #[repr(C)]
 struct RawEvent {
     message: *const c_void,
@@ -66,6 +83,14 @@ extern "C" {
         id: u32,
         sender: *const Object,
         args: *const RawArg,
+        n: u32,
+        out: *mut RawOutput,
+    ) -> i32;
+    fn aw_encode_words(
+        c: *mut c_void,
+        p: *const Schema,
+        sender: *const Object,
+        spans: *const WordSpan<'_>,
         n: u32,
         out: *mut RawOutput,
     ) -> i32;
@@ -252,6 +277,36 @@ impl Connection {
             count: result.fd_count as usize,
             descriptors: result.fds,
         })
+    }
+    /// Encode a FIFO of scalar messages for one object. The runtime checks
+    /// all descriptors before emitting the first byte. Returns bytes used.
+    pub fn encode_words(
+        &mut self,
+        sender: Object,
+        spans: &[WordSpan<'_>],
+        out: &mut [u8],
+    ) -> Result<usize, i32> {
+        let mut result = RawOutput {
+            data: out.as_mut_ptr(),
+            capacity: size(out.len())?,
+            size: 0,
+            fd_count: 0,
+            fds: [0; 32],
+        };
+        let rc = unsafe {
+            aw_encode_words(
+                self.inner.as_ptr(),
+                self.schema,
+                &sender,
+                spans.as_ptr(),
+                size(spans.len())?,
+                &mut result,
+            )
+        };
+        if rc != 0 {
+            return Err(rc);
+        }
+        Ok(result.size as usize)
     }
     /// Consume exactly one frame. Success may still carry a discarded late event.
     /// On an incomplete frame keep both the bytes and the descriptors for retry.

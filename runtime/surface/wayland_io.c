@@ -128,6 +128,19 @@ int32_t aws_send(AWStream *s,const AWSchema *schema,uint32_t index,
     return AW_OK;
 }
 
+int32_t aws_send_words(AWStream *s,const AWSchema *schema,const AWRef *sender,
+                       const AWWordSpan *items,uint32_t count) {
+    if (!s || !schema || !sender || !items || !count) return AW_INVALID;
+    if (s->error || s->closing) return s->error?s->error:AW_CLOSED;
+    AWQueue *q=&s->out;
+    if (q->end-q->begin>AW_MAX_BYTES) return AW_AGAIN;
+    if (q->end>AW_MAX_BYTES) compact(q,s->mark);
+    AWOutput output={.data=q->data+q->end,.capacity=AW_MAX_BYTES};
+    int rc=aw_encode_words(s->conn,schema,sender,items,count,&output);
+    if (!rc) q->end+=output.size;
+    return rc;
+}
+
 static int pending(void) {return errno==EAGAIN || errno==EWOULDBLOCK;}
 int32_t aws_flush(AWStream *s) {
     if (!s) return AW_INVALID;

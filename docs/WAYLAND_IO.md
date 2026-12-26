@@ -19,6 +19,23 @@
 
 回调中的 AWEvent、动态参数和 FD 都只借到回调结束。需要长期使用时在回调内复制数据或用 F_DUPFD_CLOEXEC 复制描述符。也可直接调用 [atr_import_fd](TRANSPORT.md)，成功后传输上下文保存独立副本。回调可发送和刷新回复，递归分派返回 AW_BUSY。
 
+## 固定消息和批量编码
+
+生成器只为参数全是 int、uint、fixed 或无参数且不改变对象表的消息设置 `AW_WORDS`。删除确认、错误、析构、对象、新对象、动态数据和 FD 消息保持完整检查。旧协议表不带此标志时，逐条收发继续有效。
+
+同一发送对象可把 1 到 256 条符合条件的消息交给 `aw_encode_words` 或 `aws_send_words`。每个 `AWWordSpan` 提供生成的消息索引、参数数量和原生 32 位字数组。先核对整批的方向、版本、代次、布局、容量与别名，再顺序写入各自的消息头和参数。任一错误都不发布前缀。未协商额外的线上格式，接收方逐条解码。批次只保证本地编码或入队的原子性，断线后无法推断远端已处理多少条。
+
+~~~c
+const uint32_t rect[] = {0, 16, 640, 16};
+const AWWordSpan batch[] = {
+    {AWP_wayland_wl_surface_request_damage_buffer, 4, rect},
+    {AWP_wayland_wl_surface_request_commit, 0, NULL}
+};
+int rc = aws_send_words(stream, awp_wayland_schema(), &surface, batch, 2);
+~~~
+
+Rust 对应 `WordSpan::new` 与 `Connection::encode_words`。用 `tests/surface/words.py` 比较关闭特化、逐条特化和批量编码。它同时覆盖真实流背压、完整前缀、额外描述符、重叠存储和低版本对象。
+
 ## 边界
 
 入站字节和 SCM_RIGHTS 独立按序排队。描述符可随前一条、当前或后续消息的任意字节到达。只有解码器确认首条消息及其全部所需描述符后才一起消费，忽略的消息也会归还描述符。EOF 时遗留半包、缺少或多出描述符、控制消息截断均属于 AW_FORMAT。未知控制消息也会拒收。

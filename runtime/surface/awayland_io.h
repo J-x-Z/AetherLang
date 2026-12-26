@@ -19,6 +19,8 @@ AWStream *aws_open(AWConnection *, int fd);
  * AW_AGAIN means nothing was enqueued. Flush before retrying. */
 int32_t aws_send(AWStream *, const AWSchema *, uint32_t message_index,
                  const AWRef *, const AWArg *, uint32_t count);
+/* All-or-nothing queue admission with the same backpressure as aws_send. */
+int32_t aws_send_words(AWStream *, const AWSchema *, const AWRef *, const AWWordSpan *, uint32_t);
 /* Nonblocking. On AW_AGAIN retry flush on writable, never repeat aws_send. */
 int32_t aws_flush(AWStream *);
 /* Consume at most limit messages, counting ignored late events. A visitor

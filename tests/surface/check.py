@@ -59,6 +59,7 @@ def main():
     test("wire",*peer)
     test("wayland",*hosts,*xml)
     test("wayland_io")
+    test("words")
     test("routes")
     test("transport",*quick)
     test("surface",*quick)

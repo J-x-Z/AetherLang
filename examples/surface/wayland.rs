@@ -17,6 +17,18 @@ fn main() -> Result<(), i32> {
     assert_eq!(selected.bytes, Some(&b"ap_paint"[..]));
     assert_eq!(selected.generation, s.lookup(3)?.generation);
     let paint = c.lookup(3)?;
+    let batch = [WordSpan::new(id_ap_paint_request_tint, &[17])?,
+                 WordSpan::new(id_ap_paint_request_tint, &[42])?];
+    let saved = buf;
+    assert!(c.encode_words(paint, &batch, &mut buf[..23]).is_err());
+    assert_eq!(buf, saved);
+    let len = c.encode_words(paint, &batch, &mut buf)?;
+    assert_eq!(len, 24);
+    for (chunk, value) in buf[..len].chunks_exact(12).zip([17, 42]) {
+        let event = s.decode(chunk, &[])?;
+        assert_eq!(event.index(), id_ap_paint_request_tint);
+        assert_eq!(event.arg(0).unwrap().value, value);
+    }
     // Numeric FD stands in for an out-of-band borrow in this in-memory test.
     let frame = send_ap_paint_request_import(
         &mut c, paint, &mut buf, None, 4, 11, Some("画面"), &[0, 127, 255], 256, -3, 1,
