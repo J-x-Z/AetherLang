@@ -1,0 +1,92 @@
+use result::Result;
+enum Reply<T>{Data((T,i32)),Closed}
+struct Lease{id:i32}
+static mut trace:i32=0;
+static mut drops:i32=0;
+fn lease(id:i32)->own Lease{unsafe{Lease{id:id} as own Lease}}
+@drop fn release(t:own Lease){drops=drops*10+t.id;}
+fn stamp(n:i32)->i32{trace=trace*10+n;return n;}
+fn accepts(x:i32)->bool{stamp(2);return x>0;}
+async fn subject(n:i32)->Reply<i32>{
+ stamp(1);
+ await yield_now();
+ if n==0{return Reply::Closed;}
+ return Reply::Data((n,n+1));
+}
+async fn delayed(n:i32)->i32{stamp(3);await yield_now();return n;}
+async fn route(n:i32)->i32{
+ let root:own Lease=lease(9);
+ let mut v:i32=match await subject(n){
+   Reply::Data((x,y)) if accepts(x)=>{
+    let arm:own Lease=lease(4);
+    let r:i32=await delayed(y);
+    await yield_now();
+    x+r
+   },
+   Reply::Data((x,_))=>await delayed(x),
+   Reply::Closed=>{return 7;}
+ };
+ v+=10;
+ return match v{0..=10=>await delayed(11),_=>v};
+}
+async fn unbox(r:Result<i32,i32>)->i32{
+ return match r{Result::Ok(x)=>await delayed(x),Result::Err(code)=>code};
+}
+async fn collect()->i32{
+ let mut sum:i32=0;
+ let mut i:i32=0;
+ while i<6{
+  i+=1;
+  match i{
+   1=>await yield_now(),
+   2=>{continue;},
+   4=>{break;},
+   k=>{let n:i32=await delayed(k);sum+=n;}
+  }
+  sum+=10;
+ }
+ return sum;
+}
+fn main()->i32{
+ let mut limit:i32=0;
+ while limit<=4{
+  trace=0;drops=0;
+  let mut task:_=route(3);
+  let mut i:i32=0;
+  while i<limit&&i<3{match task.poll(){Pending()=>{},_=>{return 1;}}i+=1;}
+  if limit<=3{task.cancel();}else{
+   match task.poll(){Ready(17)=>{},_=>{return 2;}}
+   match task.poll(){Finished()=>{},_=>{return 3;}}
+  }
+  if limit==0{if drops!=0||trace!=0{return 4;}}
+  else if limit==1{if trace!=1||drops!=9{return 5;}}
+  else if trace!=123||drops!=49{return 6;}
+  limit+=1;
+ }
+ trace=0;drops=0;
+ let mut neg:_=route(-1);
+ match neg.poll(){Pending()=>{},_=>{return 7;}}
+ match neg.poll(){Pending()=>{},_=>{return 8;}}
+ match neg.poll(){Pending()=>{},_=>{return 9;}}
+ match neg.poll(){Ready(11)=>{},_=>{return 10;}}
+ if trace!=1233||drops!=9{return 11;}
+ trace=0;drops=0;
+ let mut empty:_=route(0);
+ match empty.poll(){Pending()=>{},_=>{return 12;}}
+ match empty.poll(){Ready(7)=>{},_=>{return 13;}}
+ if trace!=1||drops!=9{return 14;}
+ let val:Result<i32,i32>=Result::Ok(23);
+ let mut good:_=unbox(val);
+ match good.poll(){Pending()=>{},_=>{return 15;}}
+ match good.poll(){Ready(23)=>{},_=>{return 16;}}
+ let err:Result<i32,i32>=Result::Err(37);
+ let mut bad:_=unbox(err);
+ match bad.poll(){Ready(37)=>{},_=>{return 17;}}
+ if trace!=13{return 18;}
+ let mut t:_=collect();
+ match t.poll(){Pending()=>{},_=>{return 19;}}
+ match t.poll(){Pending()=>{},_=>{return 20;}}
+ match t.poll(){Ready(23)=>{},_=>{return 21;}}
+ if trace!=133{return 22;}
+ return 0;
+}

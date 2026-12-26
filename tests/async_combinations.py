@@ -21,7 +21,7 @@ CASES = (
     "imports/call.aeth", "closures.aeth", "try_local.aeth", "script_await.ath",
     "borrow_short.aeth", "borrow_iteration.aeth", "owner_transfer.aeth",
     "arg_owner.aeth", "recursive_box.aeth", "generic_recursive.aeth",
-    "depth_limit.aeth", "value_join.aeth",
+    "depth_limit.aeth", "value_join.aeth", "selection.aeth",
 )
 SMOKE = ("tail.aeth", "generic_composition.aeth", "recursive_box.aeth")
 
@@ -136,7 +136,11 @@ GROUPS = {
     ("E2100", "CORE", "conflicting generic type"): ("generic_conflict",),
     ("E2100", "CORE", "cannot infer all generic"): ("generic_noninfer",),
     ("E2100", "CORE", "condition must be bool"): ("wrong_await_condition",),
-    ("E2100", "CORE", "type mismatch"): ("wrong_await_return", "mismatch_error", "join_type"),
+    ("E2100", "CORE", "type mismatch"): ("wrong_await_return", "mismatch_error", "join_type", "sel_typen"),
+    ("E2104", "E2104", "non-exhaustive"): ("sel_missing",),
+    ("E2104", "E2104", "unreachable match arm"): ("sel_redundant",),
+    ("E2406", "E2406", "suspension-free match guard"): ("sel_guard",),
+    ("E2406", "E2406", "typed subject"): ("sel_ref",),
     ("E2405", "CORE", "owned values cannot enter"): ("owner_result",),
     ("E2405", "E2405", "checked references"): ("ref_mut", "borrow_nested", "generic_ref"),
     ("E2405", "E2406", "checked references"): ("capture_nested_ref",),

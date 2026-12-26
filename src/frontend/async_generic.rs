@@ -142,6 +142,16 @@ impl Scanner {
     }
     fn expr(&mut self, e: &mut Expr, expected: Option<&Type>, awaited: bool) -> Result<()> {
         super::expressions::rotate_try(e);
+        if let Expr::Match { expr, arms, .. } = e {
+            self.expr(expr, None, false)?;
+            for arm in arms {
+                if let Some(g) = &mut arm.guard {
+                    self.expr(g, Some(&Type::Named("bool".into(), arm.span)), false)?;
+                }
+                self.expr(&mut arm.body, expected, false)?;
+            }
+            return Ok(());
+        }
         if let Expr::Block(block) = e {
             return self.block(block, expected);
         }

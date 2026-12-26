@@ -10,6 +10,7 @@ pub(super) struct Inventory {
     functions: HashMap<String, Signature>,
     globals: HashMap<String, Type>,
     enums: HashMap<String, TryShape>,
+    pub(super) variants: HashMap<String, EnumDef>,
     fields: HashMap<(String, String), Type>,
 }
 impl Inventory {
@@ -38,6 +39,7 @@ impl Inventory {
                     }
                 }
                 Item::Enum(d) => {
+                    names.variants.insert(d.name.name.clone(), d.clone());
                     if let Some(shape) = TryShape::classify(
                         d.variants
                             .iter()
@@ -234,7 +236,7 @@ impl Builder<'_> {
         };
         Ok(())
     }
-    fn operand_type(&self, e: &Expr, live: &[usize], prefix: &[Stmt]) -> Option<Type> {
+    pub(super) fn operand_type(&self, e: &Expr, live: &[usize], prefix: &[Stmt]) -> Option<Type> {
         match e {
             Expr::Ident(id) => prefix
                 .iter()

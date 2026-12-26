@@ -13,6 +13,8 @@ mod generic;
 mod indirect;
 #[path = "async_match_control.rs"]
 mod match_control;
+#[path = "async_select.rs"]
+mod selection;
 #[path = "async_value.rs"]
 mod value_join;
 
@@ -51,6 +53,7 @@ enum Exit {
     Unreachable,
     Jump(usize),
     Branch(Expr, usize, usize),
+    Select(Expr, Vec<usize>),
     Suspend(Boundary, usize),
 }
 
@@ -433,6 +436,7 @@ impl<'a> Builder<'a> {
                     todo.push(if *value { *yes } else { *no });
                 }
                 Exit::Branch(_, yes, no) => todo.extend([*yes, *no]),
+                Exit::Select(_, targets) => todo.extend(targets.iter().copied()),
                 Exit::End | Exit::Unreachable => {}
             }
         }
@@ -586,6 +590,13 @@ impl<'a> Builder<'a> {
                     "at most 1024 async control-flow blocks",
                     self.task.function.span,
                 ));
+            }
+            if let Some((after, reachable)) =
+                self.select(&mut stmt, id, live, loops, terminal && n + 1 == count)?
+            {
+                id = after;
+                flows &= reachable;
+                continue;
             }
             let join = self.value_join(&mut stmt, live)?;
             let tail = terminal && n + 1 == count && matches!(stmt, Stmt::Expr(_));
@@ -1051,6 +1062,19 @@ impl<'a> Builder<'a> {
                             self.receiver,
                             2 * yes,
                             2 * no
+                        );
+                    }
+                    Exit::Select(mut selection, _) => {
+                        rewrite_expr_returns(&mut selection, self)?;
+                        let test = self.expr_name(selection);
+                        let choice = self.fresh("choice");
+                        source += &format!("let {choice}:i32={test}();\n");
+                        for index in segment.outgoing {
+                            source += &self.persist(index);
+                        }
+                        source += &format!(
+                            "unsafe{{{}.phase={choice};}}return {step}::Advance;\n",
+                            self.receiver
                         );
                     }
                     Exit::Jump(next) => {

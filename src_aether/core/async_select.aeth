@@ -1,0 +1,80 @@
+// Keep guards and pattern coverage in the ordinary matcher. It returns the
+// next phase and saves only that arm's bindings, never the whole subject.
+use model::*;
+use runtime::*;
+use type_model::*;
+use enum_model::{boot_enum_variant,boot_affine};
+use async_text::at_name;
+use pattern_model::*;
+use async_model::*;
+use async_slots::as_slot;
+use async_value::aj_bind;
+
+pub fn ax_slots(state:*AsyncState,mut live:*AsyncSlot,pattern:*BootNode,mut ty:*BootType)->*AsyncSlot{
+ let ctx:*BootContext=state.ctx;
+ if ctx.failed||pattern==0 as *BootNode{return live;}
+ ty=boot_normal_type(ctx,ty,0,pattern.token);if ctx.failed{return live;}
+ if pattern.op==PM_BIND{
+  if ty==0 as *BootType{boot_diagnostic(ctx,pattern.token,"E2406","expected a typed subject for suspending match bindings");return live;}
+  if boot_affine(ty)||boot_reference(ty){boot_diagnostic(ctx,pattern.token,"E2406","expected copyable by-value suspending match bindings");return live;}
+  return as_slot(state,live,pattern.name,ty,false,false,pattern.token);
+ }
+ let mut field:*BootNode=0 as *BootNode;
+ if ty!=0 as *BootType{
+  if pattern.op==PM_TUPLE&&ty.is_tuple{field=ty.fields;}
+  if pattern.op==PM_VARIANT&&ty.kind==BY_ENUM{
+   let variant:*BootNode=boot_enum_variant(ty,pattern.name);
+   if variant!=0 as *BootNode{field=variant.params;}
+  }
+ }
+ let mut child:*BootNode=pattern.params;
+ while child!=0 as *BootNode&&!ctx.failed{
+  let mut member:*BootType=0 as *BootType;
+  if field!=0 as *BootNode{member=field.ty;field=field.next;}
+  live=ax_slots(state,live,child,member);child=child.next;
+ }
+ return live;
+}
+
+fn ax_store(state:*AsyncState,slot:*AsyncSlot,token:*BootToken)->*BootNode{
+ let ctx:*BootContext=state.ctx;
+ let store:*BootNode=boot_node(ctx,BN_ASSIGN,token);
+ let target:*BootNode=boot_node(ctx,BN_MEMBER,token);
+ let receiver:*BootNode=boot_node(ctx,BN_IDENT,token);
+ let full:*BootNode=boot_node(ctx,BN_ENUM_VALUE,token);
+ let value:*BootNode=boot_node(ctx,BN_IDENT,token);
+ if ctx.failed{return store;}
+ receiver.name=state.task.receiver;target.left=receiver;target.name=slot.field;
+ value.name=slot.name;full.name="Full";full.ty=boot_named_type(ctx,slot.slot);full.params=value;
+ store.left=target;store.right=full;return store;
+}
+pub fn ax_body(state:*AsyncState,arm:*BootNode,dest:*BootNode,outer:*AsyncSlot,entry:*AsyncPart)->*BootNode{
+ let ctx:*BootContext=state.ctx;let token:*BootToken=arm.token;
+ let mut body:*BootNode=arm.body;
+ if body.kind!=BN_BLOCK{
+  body=boot_node(ctx,BN_BLOCK,token);if ctx.failed{return body;}body.body=arm.body;
+ }
+ if dest.kind==BN_EXPR{
+  let mut tail:*BootNode=body.body;
+  if tail!=0 as *BootNode{
+   while tail.next!=0 as *BootNode{tail=tail.next;}
+   if tail.kind==BN_YIELD||((tail.flags&16)!=0&&(tail.kind==BN_IF||tail.kind==BN_BLOCK)){
+    let sink:*BootNode=boot_node(ctx,BN_LET,token);if ctx.failed{return body;}
+    sink.ty=boot_type(ctx,BY_VOID);sink.name=at_name(ctx,"unit");
+    if !aj_bind(ctx,body,sink){return body;}
+   }
+  }
+ }else if !aj_bind(ctx,body,dest){return body;}
+ let block:*BootNode=boot_node(ctx,BN_BLOCK,token);
+ let result:*BootNode=boot_node(ctx,BN_YIELD,token);
+ let phase:*BootNode=boot_node(ctx,BN_CONST_VALUE,token);
+ if ctx.failed{return body;}
+ phase.ty=boot_type(ctx,BY_I32);phase.value=(entry.number*2) as i64;
+ result.left=phase;block.body=result;arm.body=block;
+ let mut slot:*AsyncSlot=entry.incoming;
+ while slot!=outer&&!ctx.failed{
+  let store:*BootNode=ax_store(state,slot,token);if ctx.failed{return body;}
+  store.next=block.body;block.body=store;slot=slot.outer;
+ }
+ return body;
+}

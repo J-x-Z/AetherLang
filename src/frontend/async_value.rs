@@ -2,7 +2,7 @@
 //! either arm. Only the arm taken can initialize it. No default T is needed.
 use super::*;
 
-fn bind_tail(block: &mut Block, dest: &Stmt, span: Span) -> Result<()> {
+pub(super) fn bind_tail(block: &mut Block, dest: &Stmt, span: Span) -> Result<()> {
     // The parser can keep a trailing semicolon after break/continue as
     // Empty. A discarded expression remains Semi and is not a value.
     while matches!(block.stmts.last(), Some(Stmt::Empty { .. })) {

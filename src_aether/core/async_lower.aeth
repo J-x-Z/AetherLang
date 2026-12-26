@@ -3,7 +3,8 @@
 use model::*;
 use runtime::*;
 use type_model::*;
-use borrow_model::br_contains;
+use async_slots::as_slot;
+use async_select::*;
 use async_model::*;
 use async_text::*;
 use async_expr::*;
@@ -15,14 +16,6 @@ use async_value::aj_bind;
 use lexer::boot_lex;
 use parser::boot_parse;
 fn as_task(state:*AsyncState,function:*BootNode)->*AsyncTask{let mut task:*AsyncTask=state.tasks;while task!=0 as *AsyncTask{if task.function==function{return task;}task=task.next;}return 0 as *AsyncTask;}
-fn as_slot(state:*AsyncState,outer:*AsyncSlot,name:*u8,mut ty:*BootType,mutable:bool,parameter:bool,token:*BootToken)->*AsyncSlot{
- let ctx:*BootContext=state.ctx;let mut old:*AsyncSlot=outer;while old!=0 as *AsyncSlot{if strcmp(old.name,name)==0{boot_diagnostic(ctx,token,"E2406","overlapping async bindings require distinct names");return 0 as *AsyncSlot;}old=old.outer;}
- ty=boot_normal_type(ctx,ty,0,token);if ctx.failed{return 0 as *AsyncSlot;}
- if ty==0 as *BootType||ty.kind==BY_INFER{boot_diagnostic(ctx,token,"E2406","async slots require explicit by-value types");return 0 as *AsyncSlot;}
- if br_contains(ty,0){boot_diagnostic(ctx,token,"E2405","async slots cannot hold checked references");return 0 as *AsyncSlot;}
- let slot:*AsyncSlot=boot_alloc(ctx,size_of(AsyncSlot) as u64) as *AsyncSlot;if ctx.failed{return slot;}slot.outer=outer;slot.name=name;slot.ty=ty;slot.raw=ty;if ty.kind==BY_OWN{slot.raw=ty.inner;}slot.mutable=mutable;slot.parameter=parameter;slot.field=at_name(ctx,"field");slot.slot=at_name(ctx,"slot");
- if state.task.tail==0 as *AsyncSlot{state.task.slots=slot;}else{state.task.tail.next=slot;}state.task.tail=slot;return slot;
-}
 fn as_validate(ctx:*BootContext,node:*BootNode,loops:i32)->bool{
  let mut item:*BootNode=node;while item!=0 as *BootNode&&!ctx.failed{
   if item.kind==BN_CLOSURE{item=item.next;continue;}
@@ -102,6 +95,9 @@ fn as_steps(state:*AsyncState,first:*BootNode,entry:*AsyncPart,exit_to:*AsyncPar
    header=as_part(state,live);part.target=header;part=header;tail=0 as *BootNode;
   }
   let mut prefix:AsyncPrefix=AsyncPrefix{state:state,live:live,first:0 as *BootNode,last:0 as *BootNode};
+  let select:bool=(item.kind==BN_LET||item.kind==BN_RETURN||item.kind==BN_EXPR)&&item.left!=0 as *BootNode&&item.left.kind==BN_MATCH&&as_has_control(item.left.params,false);
+  let mut subject:*BootType=0 as *BootType;
+  if select{subject=ae_type(&mut prefix as *AsyncPrefix,item.left.left);if ctx.failed{return false;}}
   ae_prepare(&mut prefix as *AsyncPrefix,item);if ctx.failed{return false;}
   if prefix.first!=0 as *BootNode{
    // The prefix owns its temporary slots. Restore them on its final edge
@@ -151,6 +147,23 @@ fn as_steps(state:*AsyncState,first:*BootNode,entry:*AsyncPart,exit_to:*AsyncPar
     live=as_slot(state,live,item.name,item.ty,(item.flags&1)!=0,false,item.token);part.output=live;
    }
    part.target=as_part(state,live);part=part.target;tail=0 as *BootNode;
+  }else if select{
+   let mut after:*AsyncSlot=live;
+   if item.kind==BN_LET{after=as_slot(state,live,item.name,item.ty,(item.flags&1)!=0,false,item.token);}
+   if ctx.failed{return false;}
+   let join:*AsyncPart=as_part(state,after);if ctx.failed{return false;}
+   part.decision=item.left;part.last=live;
+   let mut arm:*BootNode=part.decision.params;
+   while arm!=0 as *BootNode&&!ctx.failed{
+    if as_has_control(arm.right,false){boot_diagnostic(ctx,arm.token,"E2406","expected a suspension-free match guard");return false;}
+    let inner:*AsyncSlot=ax_slots(state,live,arm.left,subject);if ctx.failed{return false;}
+    let entry_arm:*AsyncPart=as_part(state,inner);if ctx.failed{return false;}
+    let body:*BootNode=ax_body(state,arm,item,live,entry_arm);if ctx.failed{return false;}
+    if !as_sequence(state,body.body,entry_arm,join,break_to,continue_to,depth){return false;}
+    arm=arm.next;
+   }
+   if !as_validate(ctx,part.decision,0){return false;}
+   part=join;live=join.incoming;tail=0 as *BootNode;
   }else if control{
    let mut after:*AsyncSlot=live;
    if joined!=0 as *BootNode{
@@ -294,6 +307,11 @@ fn as_emit(state:*AsyncState)->bool{
    as_persist_live(state,part.last);
    if part.child!=0 as *AsyncSlot{as_persist(state,part.child);as_phase(state,part.number*2+1);as_text(state,"continue;");}
    else{if part.output!=0 as *AsyncSlot{as_text(state,"unsafe{");as_field(state,part.output);as_text(state,"=");as_enum(state,part.output,"Full");as_text(state,"(());}");}as_phase(state,part.target.number*2);as_text(state,"return ");as_text(state,task.poll.name);as_text(state,"::Pending;");}
+  }else if part.decision!=0 as *BootNode{
+   let choice:*u8=at_name(ctx,"choice");as_returns(ctx,task,part.decision);
+   as_text(state,"let ");as_text(state,choice);as_text(state,":i32=");as_text(state,as_placeholder(state,part.decision,false));as_text(state,"();");
+   as_persist_live(state,part.last);
+   as_text(state,"unsafe{");as_text(state,task.receiver);as_text(state,".phase=");as_text(state,choice);as_text(state,";}continue;");
   }else if part.condition!=0 as *BootNode{
    as_returns(ctx,task,part.condition);
    as_text(state,"if ");as_text(state,as_placeholder(state,part.condition,false));as_text(state,"(){");

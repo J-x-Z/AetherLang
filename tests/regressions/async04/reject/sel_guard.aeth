@@ -1,0 +1,4 @@
+async fn later(x:i32)->i32{await yield_now();return x;}
+async fn permit(x:i32)->bool{await yield_now();return x>0;}
+async fn pick(n:i32)->i32{let y:i32=match n{v if await permit(v)=>await later(v),_=>2};return y;}
+fn main()->i32{return 0;}
