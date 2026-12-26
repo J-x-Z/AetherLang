@@ -1,0 +1,82 @@
+use result::Result;
+use quantum::*;
+use quantum_transform::*;
+use qisa::*;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn cos(x:f64)->f64;
+    fn sin(x:f64)->f64;
+    fn sqrt(x:f64)->f64;
+}
+fn check(u:*QUnitary,x:*f64,max_error:*f64)->Result<u32,i32> {
+    let lower:QDecomposition=qu_decompose(u,x,u.slots,1024)?;
+    let phase:Complex64=q_complex(cos(lower.global_phase),sin(lower.global_phase));
+    let a:*QuantumState=quantum_state_new(u.n,5)?;
+    let b:*QuantumState=quantum_state_new(u.n,5)?;
+    let mut col:u64=0;
+    while col<a.length {
+        let mut i:u64=0;
+        while i<a.length {
+            a.amplitudes[i]=q_complex(if i==col {1.0} else {0.0},0.0);
+            b.amplitudes[i]=a.amplitudes[i];i+=1;
+        }
+        if qu_apply(u,x,u.slots,a)!=0 {return Result::Err(51);}
+        i=0;
+        while i<lower.circuit.gates.len {
+            if quantum_apply(b,lower.circuit.gates.data[i])!=0 {return Result::Err(52);}
+            i+=1;
+        }
+        i=0;
+        while i<a.length {
+            let delta:f64=sqrt(q_abs2(q_sub(a.amplitudes[i],q_mul(phase,b.amplitudes[i]))));
+            if !(delta<1e-12) {return Result::Err(53);}
+            if delta>*max_error {*max_error=delta;}
+            i+=1;
+        }
+        col+=1;
+    }
+    quantum_state_free(a);quantum_state_free(b);
+    quantum_free(lower.circuit);
+    Result::Ok(col as u32)
+}
+fn run()->Result<i32,i32> {
+    let mut kind:i32=Q_H;let mut worst:f64=0.0;
+    let mut total:u32=0;let mut cases:u32=0;
+    while kind<=Q_SWAP {
+        let c:*Circuit=quantum_new(2)?;
+        quantum_gate(c,kind,1,0,0.371);
+        let image:*QImage=qisa_circuit(c)?;
+        let mut bad:u32=0;
+        if quantum_rotation(kind) {image.code[4].c=QA_NEGATE;}
+        let mut u:*QUnitary=qu_prefix(image,&mut bad as *u32)?;
+        let theta:f64=if kind==Q_RZ {6.283185307179586} else {-0.879};
+        let mut depth:u32=0;
+        while depth<3 {
+            let v:*QUnitary=qu_controlled(u,u.n,depth&1)?;
+            let inv:*QUnitary=qu_adjoint(v)?;
+            let a:u32=check(v,&theta as *f64,&mut worst as *f64)?;
+            let b:u32=check(inv,&theta as *f64,&mut worst as *f64)?;
+            total+=a+b;cases+=2;
+            qu_free(u);qu_free(inv);u=v;depth+=1;
+        }
+        match qu_decompose(u,&theta as *f64,u.slots,1) {
+            Result::Ok(_)=>{return Result::Err(54);},Result::Err(e)=>{if e!=Q_LIMIT {return Result::Err(55);}},
+        }
+        match qu_decompose(u,&theta as *f64,2,1024) {
+            Result::Ok(_)=>{return Result::Err(56);},Result::Err(e)=>{if e!=Q_INVALID {return Result::Err(57);}},
+        }
+        qu_free(u);qisa_free(image);quantum_free(c);kind+=1;
+    }
+    // A 30-control expansion must fail before enumerating 2^30 terms.
+    let c:*Circuit=quantum_new(31)?;
+    quantum_gate(c,Q_RZ,0,0,1.0);
+    let u:*QUnitary=qu_literal(c)?;
+    u.ops[0].mask=2147483646;u.ops[0].bits=2147483646;
+    match qu_decompose(u,0 as *f64,0,65536) {
+        Result::Ok(_)=>{return Result::Err(58);},Result::Err(e)=>{if e!=Q_LIMIT {return Result::Err(59);}},
+    }
+    qu_free(u);quantum_free(c);
+    printf("cases=%u columns=%u max_amplitude_error=%.17g\n",cases,total,worst);
+    Result::Ok(0)
+}
+fn main()->i32 {match run(){Result::Ok(x)=>x,Result::Err(e)=>e,}}

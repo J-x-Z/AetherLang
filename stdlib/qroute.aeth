@@ -1,0 +1,313 @@
+// Route a verified QISA image to a simulated undirected coupling graph.
+// Keep the live permutation across consecutive unitary gates. Restore the
+// declared placement at control-flow joins, effects and ownership boundaries.
+use result::Result;
+use qisa::*;
+use quantum::{Q_H,Q_CX,Q_CZ,Q_SWAP,Q_INVALID,Q_LIMIT,Q_ALLOC,Q_UNSUPPORTED};
+use alloc::alloc_zeroed;
+use vec::{Vec,vec_new,vec_push,vec_free};
+extern "C" {fn free(p:*void);}
+
+pub const QROUTE_DISCONNECTED:i32=60;
+pub struct QTopology {
+    n:u32,edges:[u32;31],placement:[u32;31],
+    one:u32,two:u32,readout:u32,reset:u32,feedback:u32
+}
+// move = 1 or 2 marks the last CX of a routing SWAP or its undo.
+// A logical SWAP is a program gate and does not change the placement.
+pub struct QRouteStep {source_pc:u32,layer:u32,start:u32,duration:u32,movement:u32}
+pub struct QRoute {
+    image:*QImage,steps:*QRouteStep,placement:[u32;31],
+    gates:u32,cx:u32,swaps:u32,depth:u32,ticks:u32
+}
+struct QRPoint {entry:u32,ready:u32,target:bool}
+struct QRWord {word:QWord,pc:u32,movement:u32}
+struct QRMove {a:u32,b:u32,pc:u32}
+struct QRBuild {
+    graph:*QTopology,limit:u32,points:*QRPoint,ready:u32,
+    place:[u32;31],logical:[u32;31],words:Vec<QRWord>,undo:Vec<QRMove>
+}
+
+pub fn qroute_topology(n:u32)->Result<QTopology,i32> {
+    if n==0 || n>QISA_MAX_WIRES {return Result::Err(Q_INVALID);}
+    let mut g:QTopology=QTopology{n:n,edges:[0;31],placement:[0;31],
+                                  one:1,two:3,readout:5,reset:5,feedback:1};
+    let mut q:u32=0;
+    while q<n {g.placement[q]=q;q+=1;}
+    Result::Ok(g)
+}
+pub fn qroute_connect(g:*QTopology,a:u32,b:u32)->i32 {
+    if g==0 as *QTopology || g.n>QISA_MAX_WIRES || a>=g.n || b>=g.n || a==b {return Q_INVALID;}
+    g.edges[a]=g.edges[a]|qmask(b);g.edges[b]=g.edges[b]|qmask(a);
+    return 0;
+}
+fn qr_duration(n:u32)->bool {n!=0 && n<=65535}
+fn qr_valid(g:*QTopology,n:u32)->bool {
+    if g==0 as *QTopology || n==0 || n>QISA_MAX_WIRES || g.n!=n ||
+       !qr_duration(g.one) || !qr_duration(g.two) || !qr_duration(g.readout) ||
+       !qr_duration(g.reset) || !qr_duration(g.feedback) {return false;}
+    let mut used:u32=0;let mut a:u32=0;
+    while a<n {
+        if g.placement[a]>=n || (used&qmask(g.placement[a]))!=0 ||
+           g.edges[a]>=qmask(n) || (g.edges[a]&qmask(a))!=0 {return false;}
+        used=used|qmask(g.placement[a]);
+        let mut b:u32=0;
+        while b<a {
+            if ((g.edges[a]&qmask(b))!=0)!=((g.edges[b]&qmask(a))!=0) {return false;}
+            b+=1;
+        }
+        a+=1;
+    }
+    return true;
+}
+pub fn qroute_free(r:*QRoute) {
+    if r!=0 as *QRoute {qisa_free(r.image);free(r.steps as *void);free(r as *void);}
+}
+fn qr_put(b:*QRBuild,w:QWord,pc:u32,movement:u32)->Result<(),i32> {
+    if b.words.len>=(b.limit as u64) {return Result::Err(Q_LIMIT);}
+    if !vec_push(&mut b.words as *Vec<QRWord>,QRWord{word:w,pc:pc,movement:movement}) {
+        return Result::Err(Q_ALLOC);
+    }
+    Result::Ok(())
+}
+fn qr_swap(b:*QRBuild,x:u32,y:u32,pc:u32,movement:u32)->Result<(),i32> {
+    qr_put(b,qword(Q_CX as u32,x,y,0),pc,0)?;
+    qr_put(b,qword(Q_CX as u32,y,x,0),pc,0)?;
+    qr_put(b,qword(Q_CX as u32,x,y,0),pc,movement)
+}
+fn qr_move(b:*QRBuild,m:QRMove,undo:bool)->Result<(),i32> {
+    if !undo && !vec_push(&mut b.undo as *Vec<QRMove>,m) {return Result::Err(Q_ALLOC);}
+    qr_swap(b,m.a,m.b,m.pc,if undo {2} else {1})?;
+    let x:u32=b.logical[m.a];let y:u32=b.logical[m.b];
+    b.place[x]=m.b;b.place[y]=m.a;b.logical[m.a]=y;b.logical[m.b]=x;
+    Result::Ok(())
+}
+fn qr_flush(b:*QRBuild)->Result<(),i32> {
+    while b.undo.len!=0 {
+        b.undo.len-=1;
+        qr_move(b,b.undo.data[b.undo.len],true)?;
+    }
+    Result::Ok(())
+}
+// Breadth first search from the target. Ties use ascending physical indices.
+// Never use a physical site belonging to an uninitialized or released wire.
+fn qr_path(b:*QRBuild,target:u32,control:u32,pc:u32)->Result<(),i32> {
+    if (b.graph.edges[target]&qmask(control))!=0 {return Result::Ok(());}
+    let mut next:[u32;31]=[0;31];let mut queue:[u32;31]=[0;31];
+    let mut seen:u32=qmask(target);queue[0]=target;
+    let mut start:u32=0;let mut end:u32=1;
+    while start<end && (seen&qmask(control))==0 {
+        let v:u32=queue[start];start+=1;
+        let links:u32=b.graph.edges[v]&b.ready&(~seen);
+        let mut q:u32=0;
+        while q<b.graph.n {
+            if (links&qmask(q))!=0 {
+                next[q]=v;seen=seen|qmask(q);queue[end]=q;end+=1;
+            }
+            q+=1;
+        }
+    }
+    if (seen&qmask(control))==0 {return Result::Err(QROUTE_DISCONNECTED);}
+    let mut from:u32=control;
+    while next[from]!=target {
+        qr_move(b,QRMove{a:from,b:next[from],pc:pc},false)?;
+        from=next[from];
+    }
+    Result::Ok(())
+}
+fn qr_gate(b:*QRBuild,w:QWord,pc:u32)->Result<(),i32> {
+    if w.op<(Q_CX as u32) {return qr_put(b,qword(w.op,b.place[w.a],0,w.c),pc,0);}
+    qr_path(b,b.place[w.a],b.place[w.b],pc)?;
+    let x:u32=b.place[w.a];let y:u32=b.place[w.b];
+    if w.op==(Q_SWAP as u32) {return qr_swap(b,x,y,pc,0);}
+    if w.op==(Q_CZ as u32) {qr_put(b,qword(Q_H as u32,x,0,0),pc,0)?;}
+    qr_put(b,qword(Q_CX as u32,x,y,0),pc,0)?;
+    if w.op==(Q_CZ as u32) {qr_put(b,qword(Q_H as u32,x,0,0),pc,0)?;}
+    Result::Ok(())
+}
+fn qr_emit(b:*QRBuild,im:*QImage,bad:*u32)->Result<(),i32> {
+    let mut pc:u32=0;
+    while pc<im.header.count {
+        *bad=pc;
+        let mut w:QWord=im.code[pc];
+        let gate:bool=w.op>=1 && w.op<=10;
+        if !gate || b.points[pc].target {qr_flush(b)?;}
+        if b.points[pc].target {b.ready=b.points[pc].ready;}
+        b.points[pc].entry=b.words.len as u32;
+        if gate {qr_gate(b,w,pc)?;}
+        else {
+            if w.op==QA_BRANCH || w.op==QA_JUMP {
+                let dest:u32=if w.op==QA_BRANCH {w.c} else {w.a};
+                // No finite static schedule for an unbounded backedge.
+                if dest<=pc {return Result::Err(Q_UNSUPPORTED);}
+                b.points[dest].target=true;b.points[dest].ready=b.ready;
+            } else if w.op==QA_WAIT {return Result::Err(Q_UNSUPPORTED);}
+            else if w.op==QA_ALLOC || w.op==QA_INIT || w.op==QA_MZ || w.op==QA_RESET ||
+                    w.op==QA_TAKE || w.op==QA_FREE {
+                w.a=b.place[w.a];
+                if w.op==QA_INIT {b.ready=b.ready|qmask(w.a);}
+                if w.op==QA_FREE {b.ready=b.ready&(~qmask(w.a));}
+            }
+            qr_put(b,w,pc,0)?;
+        }
+        pc+=1;
+    }
+    Result::Ok(())
+}
+fn qr_max(x:u32,y:u32)->u32 {if x>y {x} else {y}}
+// Earliest-start schedule of the emitted trace. For forward branches the
+// cost includes both arms, never a guessed probability or a wall-clock time.
+// Bounds are 65536 words times at most 65535 ticks per word.
+fn qr_schedule(b:*QRBuild,im:*QImage,r:*QRoute,bad:*u32)->i32 {
+    let mut layers:[u32;31]=[0;31];let mut available:[u32;31]=[0;31];
+    let mut i:u32=0;
+    while i<r.image.header.count {
+        let x:QRWord=b.words.data[i];
+        let mut w:QWord=x.word;
+        let mut duration:u32=0;
+        let gate:bool=w.op>=1 && w.op<=10;
+        if gate {
+            duration=if w.op==(Q_CX as u32) {b.graph.two} else {b.graph.one};
+        } else if w.op==QA_MZ {duration=b.graph.readout;}
+        else if w.op==QA_RESET {duration=b.graph.reset;}
+        else if w.op==QA_SET || w.op==QA_XOR || w.op==QA_BRANCH || w.op==QA_JUMP {
+            duration=b.graph.feedback;
+            if w.op==QA_BRANCH {w.c=b.points[w.c].entry;}
+            if w.op==QA_JUMP {w.a=b.points[w.a].entry;}
+        }
+        let mut step:QRouteStep=QRouteStep{source_pc:x.pc,layer:r.depth,start:r.ticks,
+                                            duration:duration,movement:x.movement};
+        if !gate || (b.points[x.pc].target && b.points[x.pc].entry==i) {
+            let mut q:u32=0;
+            if !gate {r.ticks+=duration;}
+            while q<b.graph.n {available[q]=r.ticks;layers[q]=r.depth;q+=1;}
+        }
+        if gate {
+            step.start=available[w.a];step.layer=layers[w.a]+1;
+            if w.op==(Q_CX as u32) {
+                if (b.graph.edges[w.a]&qmask(w.b))==0 {*bad=x.pc;return QROUTE_DISCONNECTED;}
+                step.start=qr_max(step.start,available[w.b]);
+                step.layer=qr_max(step.layer,layers[w.b]+1);
+                layers[w.b]=step.layer;available[w.b]=step.start+duration;
+                r.cx+=1;
+                if x.movement!=0 {r.swaps+=1;}
+            }
+            layers[w.a]=step.layer;available[w.a]=step.start+duration;
+            r.ticks=qr_max(r.ticks,available[w.a]);r.depth=qr_max(r.depth,step.layer);
+            r.gates+=1;
+        }
+        r.steps[i]=step;r.image.code[i]=w;r.image.locations[i]=im.locations[x.pc];i+=1;
+    }
+    let mut at:u32=0;
+    let rc:i32=qisa_verify(r.image,&mut at as *u32);
+    if rc!=0 {*bad=r.steps[at].source_pc;}
+    return rc;
+}
+fn qr_finish(b:*QRBuild,im:*QImage,bad:*u32)->Result<*QRoute,i32> {
+    qr_emit(b,im,bad)?;
+    let h:*QHeader=im.header;
+    let out:*QImage=qisa_new(h.qubits,h.bits,b.words.len as u32,h.constants)?;
+    let r:*QRoute=alloc_zeroed(1,size_of(QRoute) as u64) as *QRoute;
+    if r==0 as *QRoute {qisa_free(out);return Result::Err(Q_ALLOC);}
+    r.image=out;r.placement=b.graph.placement;
+    r.steps=alloc_zeroed(b.words.len,size_of(QRouteStep) as u64) as *QRouteStep;
+    if r.steps==0 as *QRouteStep {qroute_free(r);return Result::Err(Q_ALLOC);}
+    let mut i:u32=0;
+    while i<h.constants {out.angles[i]=im.angles[i];i+=1;}
+    let rc:i32=qr_schedule(b,im,r,bad);
+    if rc!=0 {qroute_free(r);return Result::Err(rc);}
+    Result::Ok(r)
+}
+pub fn qroute_compile(im:*QImage,g:*QTopology,limit:u32,bad:*u32)->Result<*QRoute,i32> {
+    let rc:i32=qisa_verify(im,bad);
+    if rc!=0 {return Result::Err(rc);}
+    if !qr_valid(g,im.header.qubits) {return Result::Err(Q_INVALID);}
+    if limit<im.header.count || limit>QISA_MAX_WORDS {return Result::Err(Q_LIMIT);}
+    let p:*QRPoint=alloc_zeroed(im.header.count as u64,size_of(QRPoint) as u64) as *QRPoint;
+    if p==0 as *QRPoint {return Result::Err(Q_ALLOC);}
+    let mut words:Vec<QRWord>=vec_new();let mut undo:Vec<QRMove>=vec_new();
+    let mut b:QRBuild=QRBuild{graph:g,limit:limit,points:p,ready:0,place:g.placement,
+                                logical:[0;31],words:words,undo:undo};
+    let mut q:u32=0;
+    while q<g.n {b.logical[b.place[q]]=q;q+=1;}
+    let result:Result<*QRoute,i32>=qr_finish(&mut b as *QRBuild,im,bad);
+    vec_free(&mut b.words as *Vec<QRWord>);vec_free(&mut b.undo as *Vec<QRMove>);free(p as *void);
+    return result;
+}
+
+// Local search over placement permutations, with deterministic pair order.
+// Score = sum of excess hops over all original two-wire instructions.
+// This ignores dynamic SWAP reuse, so it is a heuristic, not a depth bound.
+pub struct QLayoutCost {before:u32,after:u32,changes:u32}
+fn qr_place_cost(n:u32,place:*u32,weight:*u32,dist:*u32)->u32 {
+    let mut sum:u32=0;let mut i:u32=0;
+    while i<n {
+        let mut j:u32=0;
+        while j<i {
+            sum+=weight[i*n+j]*(dist[place[i]*n+place[j]]-1);
+            j+=1;
+        }
+        i+=1;
+    }
+    return sum;
+}
+pub fn qroute_layout(im:*QImage,g:*QTopology,bad:*u32)->Result<QLayoutCost,i32> {
+    let rc:i32=qisa_verify(im,bad);
+    if rc!=0 {return Result::Err(rc);}
+    let n:u32=im.header.qubits;
+    if !qr_valid(g,n) {return Result::Err(Q_INVALID);}
+    let mut dist:[u32;961]=[32;961];let mut weight:[u32;961]=[0;961];
+    let mut i:u32=0;
+    while i<n {
+        dist[i*n+i]=0;let mut j:u32=0;
+        while j<n {if (g.edges[i]&qmask(j))!=0 {dist[i*n+j]=1;}j+=1;}
+        i+=1;
+    }
+    let mut k:u32=0;
+    while k<n {
+        i=0;
+        while i<n {
+            let mut j:u32=0;
+            while j<n {
+                let value:u32=dist[i*n+k]+dist[k*n+j];
+                if value<dist[i*n+j] {dist[i*n+j]=value;}
+                j+=1;
+            }
+            i+=1;
+        }
+        k+=1;
+    }
+    i=0;
+    while i<n {if dist[i]==32 {return Result::Err(QROUTE_DISCONNECTED);}i+=1;}
+    i=0;
+    while i<im.header.count {
+        let w:QWord=im.code[i];
+        if w.op>=8 && w.op<=10 {
+            let idx:u32=if w.a>w.b {w.a*n+w.b} else {w.b*n+w.a};
+            weight[idx]+=1;
+        }
+        i+=1;
+    }
+    let mut place:[u32;31]=g.placement;
+    let start:u32=qr_place_cost(n,&place[0] as *u32,&weight[0] as *u32,&dist[0] as *u32);
+    let mut score:u32=start;let mut changes:u32=0;
+    while score!=0 && changes<n {
+        let mut best:u32=score;let mut a:u32=0;let mut b:u32=0;i=0;
+        while i<n {
+            let mut j:u32=0;
+            while j<i {
+                let old:u32=place[i];place[i]=place[j];place[j]=old;
+                let cost:u32=qr_place_cost(n,&place[0] as *u32,&weight[0] as *u32,&dist[0] as *u32);
+                place[j]=place[i];place[i]=old;
+                if cost<best {best=cost;a=i;b=j;}
+                j+=1;
+            }
+            i+=1;
+        }
+        if best==score {break;}
+        let val:u32=place[a];place[a]=place[b];place[b]=val;
+        score=best;changes+=1;
+    }
+    g.placement=place;
+    Result::Ok(QLayoutCost{before:start,after:score,changes:changes})
+}

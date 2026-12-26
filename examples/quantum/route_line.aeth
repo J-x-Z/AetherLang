@@ -1,0 +1,40 @@
+// Route a nonlocal Bell pair to a nearest-neighbor chain, then run it
+// on the existing exact-mode MPS executor using the normal QISA interface.
+use result::Result;
+use quantum::*;
+use qisa::*;
+use qroute::*;
+use vqpu::*;
+use qregister::qbank_expect;
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+fn run()->Result<i32,i32> {
+    let c:*Circuit=quantum_new(5)?;
+    if quantum_gate(c,Q_H,0,0,0.0)!=0 || quantum_gate(c,Q_CX,4,0,0.0)!=0 {return Result::Err(70);}
+    let image:*QImage=qisa_circuit(c)?;
+    quantum_free(c);
+    let mut graph:QTopology=qroute_topology(5)?;
+    let mut i:u32=1;let mut bad:u32=0;
+    while i<5 {qroute_connect(&mut graph as *QTopology,i-1,i);i+=1;}
+    let plan:*QRoute=qroute_compile(image,&graph as *QTopology,128,&mut bad as *u32)?;
+    let cost:QLayoutCost=qroute_layout(image,&mut graph as *QTopology,&mut bad as *u32)?;
+    let placed:*QRoute=qroute_compile(image,&graph as *QTopology,128,&mut bad as *u32)?;
+    qisa_free(image);
+    let task:*VQTask=vq_chain(plan.image,1,731,1048576,1024,8,false)?;
+    if vq_run(task,1024)!=VQ_YIELDED {return Result::Err(71);}
+    let z:f64=qbank_expect(task.frame.bank,4,0)?;
+    if vq_run(task,1024)!=VQ_COMPLETE {return Result::Err(72);}
+    printf("cx=%u swaps=%u depth=%u ticks=%u z4=%.17g bits=%u peak_bytes=%llu\n",
+           plan.cx,plan.swaps,plan.depth,plan.ticks,z,task.frame.bits,task.account.peak);
+    let ok:bool=(task.frame.bits==0 || task.frame.bits==17) && z<1e-12 && z> -1e-12;
+    vq_destroy(task);qroute_free(plan);
+    let fast:*VQTask=vq_chain(placed.image,2,731,1048576,1024,8,false)?;
+    if vq_run(fast,1024)!=VQ_YIELDED || vq_run(fast,1024)!=VQ_COMPLETE ||
+       cost.before!=3 || cost.after!=0 || placed.cx!=1 || placed.swaps!=0 ||
+       (fast.frame.bits!=0 && fast.frame.bits!=17) {return Result::Err(74);}
+    printf("placed_cx=%u placed_depth=%u placed_ticks=%u score_before=%u score_after=%u\n",
+           placed.cx,placed.depth,placed.ticks,cost.before,cost.after);
+    vq_destroy(fast);qroute_free(placed);
+    if !ok {return Result::Err(73);}
+    Result::Ok(0)
+}
+fn main()->i32 {match run(){Result::Ok(x)=>x,Result::Err(e)=>e,}}

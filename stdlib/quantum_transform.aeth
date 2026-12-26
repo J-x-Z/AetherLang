@@ -395,3 +395,116 @@ pub fn qu_gradient_adjoint(p:*QuantumPool,u:*QUnitary,x:*f64,count:u32,q:u32,axi
     let term:PauliTerm=PauliTerm{x:if axis==0 {0} else {bit},z:if axis==1 {0} else {bit},weight:1.0};
     qu_gradient_hamiltonian(p,u,x,count,&term as *PauliTerm,1)
 }
+
+// Explicitly bind and lower coherent controls. The represented operator is
+// exp(i * global_phase) times circuit. The phase is needed if a caller later
+// places this circuit under another coherent control. qu_circuit still rejects
+// masks, so old callers cannot accidentally lose that phase.
+pub struct QDecomposition {circuit:*Circuit,global_phase:f64}
+struct QLower {c:*Circuit,limit:u32,phase:f64}
+fn qu_put(b:*QLower,k:i32,q:u32,c:u32,theta:f64)->Result<(),i32> {
+    if b.c.gates.len>=(b.limit as u64) {return Result::Err(Q_LIMIT);}
+    let rc:i32=quantum_gate(b.c,k,q,c,theta);
+    if rc!=0 {return Result::Err(rc);}
+    Result::Ok(())
+}
+fn qu_first(mask:u64)->u32 {
+    let mut i:u32=0;
+    while (mask&qu_bit(i))==0 {i+=1;}
+    return i;
+}
+// Expand the projector onto all controls being 1 as a sum of Z products.
+// A closed Gray walk toggles one parity input between neighboring rotations.
+fn qu_mcrz(b:*QLower,q:u32,mask:u64,theta:f64)->Result<(),i32> {
+    if mask==0 {return qu_put(b,Q_RZ,q,0,theta);}
+    let mut wires:[u32;31]=[0;31];
+    let mut n:u32=0;let mut remaining:u64=mask;
+    while remaining!=0 {
+        wires[n]=qu_first(remaining);n+=1;remaining=remaining&(remaining-1);
+    }
+    let dim:u64=qu_bit(n);
+    if 2*dim>(b.limit as u64)-b.c.gates.len {return Result::Err(Q_LIMIT);}
+    let angle:f64=theta/(dim as f64);
+    if angle*(dim as f64)!=theta {return Result::Err(Q_NUMERIC);}
+    let mut i:u64=0;
+    while i<dim {
+        if i!=0 {qu_put(b,Q_CX,q,wires[qu_first(i)],0.0)?;}
+        qu_put(b,Q_RZ,q,0,if (i&1)==0 {angle} else {-angle})?;
+        i+=1;
+    }
+    qu_put(b,Q_CX,q,wires[n-1],0.0)
+}
+// Z = exp(i*pi/2) Rz(pi). The residual phase acts on the controls,
+// recursively becoming a smaller controlled phase, then one scalar.
+fn qu_mcz(b:*QLower,q:u32,mask:u64)->Result<(),i32> {
+    if (mask&(mask-1))==0 {return qu_put(b,Q_CZ,q,qu_first(mask),0.0);}
+    let mut angle:f64=3.141592653589793;
+    let mut target:u32=q;let mut rest:u64=mask;
+    loop {
+        qu_mcrz(b,target,rest,angle)?;
+        angle*=0.5;
+        if rest==0 {break;}
+        target=qu_first(rest);rest=rest&(rest-1);
+    }
+    b.phase+=angle;
+    Result::Ok(())
+}
+fn qu_mcx(b:*QLower,q:u32,mask:u64)->Result<(),i32> {
+    if (mask&(mask-1))==0 {return qu_put(b,Q_CX,q,qu_first(mask),0.0);}
+    qu_put(b,Q_H,q,0,0.0)?;
+    qu_mcz(b,q,mask)?;
+    qu_put(b,Q_H,q,0,0.0)
+}
+fn qu_flip_mask(b:*QLower,mask:u64)->Result<(),i32> {
+    let mut rest:u64=mask;
+    while rest!=0 {
+        qu_put(b,Q_X,qu_first(rest),0,0.0)?;
+        rest=rest&(rest-1);
+    }
+    Result::Ok(())
+}
+fn qu_lower_op(b:*QLower,g:QuantumGate,mask:u64,bits:u64)->Result<(),i32> {
+    let q:u32=g.target;let c:u32=g.control;
+    if mask==0 {return qu_put(b,g.kind,q,c,g.angle);}
+    let half:f64=1.5707963267948966;
+    qu_flip_mask(b,mask^bits)?;
+    if g.kind==Q_SWAP {
+        qu_put(b,Q_CX,c,q,0.0)?;
+        qu_mcx(b,q,mask|qu_bit(c))?;
+        qu_put(b,Q_CX,c,q,0.0)?;
+    } else if g.kind==Q_CX {qu_mcx(b,q,mask|qu_bit(c))?;}
+    else if g.kind==Q_CZ {qu_mcz(b,q,mask|qu_bit(c))?;}
+    else if g.kind==Q_X {qu_mcx(b,q,mask)?;}
+    else if g.kind==Q_Z {qu_mcz(b,q,mask)?;}
+    else if g.kind==Q_Y {
+        qu_put(b,Q_RZ,q,0,-half)?;
+        qu_mcx(b,q,mask)?;
+        qu_put(b,Q_RZ,q,0,half)?;
+    } else if g.kind==Q_H {
+        qu_put(b,Q_RY,q,0,-half*0.5)?;
+        qu_mcz(b,q,mask)?;
+        qu_put(b,Q_RY,q,0,half*0.5)?;
+    } else {
+        if g.kind==Q_RX {qu_put(b,Q_H,q,0,0.0)?;}
+        if g.kind==Q_RY {qu_put(b,Q_RX,q,0,half)?;}
+        qu_mcrz(b,q,mask,g.angle)?;
+        if g.kind==Q_RY {qu_put(b,Q_RX,q,0,-half)?;}
+        if g.kind==Q_RX {qu_put(b,Q_H,q,0,0.0)?;}
+    }
+    qu_flip_mask(b,mask^bits)
+}
+pub fn qu_decompose(u:*QUnitary,x:*f64,count:u32,limit:u32)->Result<QDecomposition,i32> {
+    if !qu_arguments(u,x,count) {return Result::Err(Q_INVALID);}
+    if limit==0 || limit>QISA_MAX_WORDS {return Result::Err(Q_LIMIT);}
+    let c:*Circuit=quantum_new(u.n)?;
+    let mut b:QLower=QLower{c:c,limit:limit,phase:0.0};
+    let mut i:u32=0;
+    while i<u.count {
+        let op:QOperation=u.ops[i];
+        match qu_lower_op(&mut b as *QLower,qu_bound(op,x,false),op.mask,op.bits) {
+            Result::Ok(_)=>{},Result::Err(e)=>{quantum_free(c);return Result::Err(e);},
+        }
+        i+=1;
+    }
+    Result::Ok(QDecomposition{circuit:c,global_phase:b.phase})
+}

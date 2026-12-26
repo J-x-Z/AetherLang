@@ -2,7 +2,9 @@
 // differentiation or rebinding. Preserve the original slot table for the
 // continuation and append one literal per merged rotation.
 use qisa::*;
-use quantum::{quantum_angle_valid,Q_LIMIT,Q_UNSUPPORTED};
+use quantum::{quantum_angle_valid,Q_LIMIT,Q_ALLOC,Q_UNSUPPORTED};
+use alloc::alloc_zeroed;
+extern "C" {fn free(p:*void);}
 use result::Result;
 fn mergeable(im:*QImage,pc:u32,end:u32)->bool {
     if pc+1>=end {return false;}
@@ -18,41 +20,69 @@ fn mergeable(im:*QImage,pc:u32,end:u32)->bool {
     let residual:f64=(x-(s-z))+(y-z);
     return residual==0.0;
 }
-pub fn qisa_fold_bound(im:*QImage,bad:*u32)->Result<*QImage,i32> {
-    let end:u32=qisa_prefix_end(im,bad)?;
+struct QFoldPoint {target:bool,merge:bool,dest:u32}
+fn qa_fuse(im:*QImage,end:u32,prefix:bool,map:*QFoldPoint,bad:*u32)->Result<*QImage,i32> {
     let h:*QHeader=im.header;
     let mut pc:u32=0;
-    let mut pairs:u32=0;
-    while pc<end {
-        if mergeable(im,pc,end) {pairs+=1;pc+=2;} else {pc+=1;}
-    }
-    if pairs>QISA_MAX_WORDS-h.constants {return Result::Err(Q_LIMIT);}
-    // No edge may re-enter the optimized prefix (including the second
-    // half of a pair). All later targets move by exactly the same delta.
     while pc<h.count {
         let w:QWord=im.code[pc];
-        if pairs!=0 && ((w.op==QA_BRANCH && w.c<end) || (w.op==QA_JUMP && w.a<end)) {
-            *bad=pc;return Result::Err(Q_UNSUPPORTED);
-        }
+        if w.op==QA_BRANCH {map[w.c].target=true;}
+        if w.op==QA_JUMP {map[w.a].target=true;}
         pc+=1;
+    }
+    let mut pairs:u32=0;pc=0;
+    while pc<h.count {
+        map[pc].dest=pc-pairs;
+        if mergeable(im,pc,end) && (prefix || !map[pc+1].target) {
+            map[pc].merge=true;pairs+=1;pc+=2;
+        } else {pc+=1;}
+    }
+    if pairs>QISA_MAX_WORDS-h.constants {return Result::Err(Q_LIMIT);}
+    // Retain the existing prefix adapter's stricter no-reentry contract.
+    if prefix && pairs!=0 {
+        pc=end;
+        while pc<h.count {
+            let w:QWord=im.code[pc];
+            if (w.op==QA_BRANCH && w.c<end) || (w.op==QA_JUMP && w.a<end) {
+                *bad=pc;return Result::Err(Q_UNSUPPORTED);
+            }
+            pc+=1;
+        }
     }
     let out:*QImage=qisa_new(h.qubits,h.bits,h.count-pairs,h.constants+pairs)?;
     let mut i:u32=0;
     while i<h.constants {out.angles[i]=im.angles[i];i+=1;}
-    let mut dest:u32=0;
     pc=0;
     while pc<h.count {
+        let dest:u32=map[pc].dest;
         let mut w:QWord=im.code[pc];
         out.locations[dest]=im.locations[pc];
-        if mergeable(im,pc,end) {
+        if map[pc].merge {
             out.angles[i]=qisa_gate(im,w).angle+qisa_gate(im,im.code[pc+1]).angle;
             w.c=i;i+=1;pc+=1;
-        } else if w.op==QA_BRANCH {w.c-=pairs;}
-        else if w.op==QA_JUMP {w.a-=pairs;}
-        out.code[dest]=w;
-        dest+=1;pc+=1;
+        } else if w.op==QA_BRANCH {w.c=map[w.c].dest;}
+        else if w.op==QA_JUMP {w.a=map[w.a].dest;}
+        out.code[dest]=w;pc+=1;
     }
     let status:i32=qisa_verify(out,bad);
     if status!=0 {qisa_free(out);return Result::Err(status);}
     Result::Ok(out)
+}
+fn qa_fold_map(im:*QImage,end:u32,prefix:bool,bad:*u32)->Result<*QImage,i32> {
+    let map:*QFoldPoint=alloc_zeroed(im.header.count as u64,size_of(QFoldPoint) as u64) as *QFoldPoint;
+    if map==0 as *QFoldPoint {return Result::Err(Q_ALLOC);}
+    let result:Result<*QImage,i32>=qa_fuse(im,end,prefix,map,bad);
+    free(map as *void);return result;
+}
+pub fn qisa_fold_bound(im:*QImage,bad:*u32)->Result<*QImage,i32> {
+    let end:u32=qisa_prefix_end(im,bad)?;
+    qa_fold_map(im,end,true,bad)
+}
+// Whole-program specialization, including straight-line regions of a
+// feedback program. A branch into the second rotation prohibits fusion.
+// Non-gates (MZ, RESET, YIELD, WAIT, ownership changes) always cut a pair.
+pub fn qisa_fuse_bound(im:*QImage,bad:*u32)->Result<*QImage,i32> {
+    let rc:i32=qisa_verify(im,bad);
+    if rc!=0 {return Result::Err(rc);}
+    qa_fold_map(im,im.header.count,false,bad)
 }
