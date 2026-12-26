@@ -1,8 +1,20 @@
-# AetherLang 0.3.3 · 在浏览器本机运行
+# AetherLang · 在浏览器本机运行
+
+0.3.3 桌面 SDK 和网页包沿用下方的安装与嵌入示例。`0.4.0-dev` 源码须配合同版本的自举编译器、标准库和 Web 打包脚本。请将两个版本的站点放在不同目录。
 
 **离线体验**　从构建产物里双击 `offline/mote.html`。选「月兔」或「星鳐」，固定相机，拖动旋转角。冻结模拟后，几何仍会绘制，步数与 ⟨Z⟩ 停住。`offline/lab.html` 可改线路、运行、保存和恢复。`offline/fit.html` 用五个点做拟合。这三个文件都能单独拷走。
 
 **网页分发**　把 `public/` 里的全部文件按原目录结构放到站点的 `/aether/0.3.3/`。入口为该路径下的 `index.html`，也可以只复制一个完整子目录。访客只需要支持下表基线的浏览器。目录版要通过静态 HTTP(S) 访问，直接打开多文件版 `index.html` 可能被浏览器的本地文件策略拦截。计算在访客自己的 Worker 内完成，无需 Python、LLVM、AetherLang、账号、API、插件或后端服务。
+
+## 0.4 开发版的独立离线示例
+
+下面三页分别从源码构建。`scripts/build_web.sh bundle` 仍只生成 Fit、Lab 和 Mote 三个应用。
+
+| 单文件 | 用途和限制 |
+|---|---|
+| [playground04.html](PLAYGROUND04.md#从源码构建) | 编辑多文件 Core 纯函数或单文件参数量子核。每个请求限 8,192 个 UTF-8 字节，量子核最多 22 线 |
+| [compare.html](LEARNING04.md#离线比较页) | 用单线程标量 WASM 比较公开的经典和混合模型。可选的本机解密测试不读取原生 CMS 包 |
+| [bb84.html](BB84.md#离线教学页) | 查看 BB84 选基和误码汇总。教学模拟不生成密钥，也不接入通信设备 |
 
 ## 在 FallenStar.studio 嵌入
 
@@ -37,10 +49,10 @@ aether-web "$src/lab.aeth" --ui "$src/lab" --profile quantum \
 
 ## 从干净检出构建
 
-在 0.3.3 源码根目录执行。以下使用 POSIX shell，实测宿主为 macOS arm64。准备仓库锁定的 Rust 1.100.0、宿主 C 工具链、Python 3、含 wasm32 目标的 Clang 和 `wasm-ld`。首次构建需可取得 Cargo.lock 的依赖。系统 Clang 可能没有 WebAssembly 目标，本机使用 Homebrew LLVM 21 的 clang 和 LLD 23。可通过 `CC`、`AETHER_WEB_CC`、`AETHER_WEB_LD` 分别指定。只构建原生程序无需任何 Web 工具。
+在 `0.4.0-dev` 源码根目录执行。复现 0.3.3 时请使用 `v0.3.3` 标签下的脚本和源码。以下使用 POSIX shell。准备仓库锁定的 Rust 1.100.0、宿主 C 工具链、Python 3、含 wasm32 目标的 Clang 和 `wasm-ld`。首次构建需可取得 Cargo.lock 的依赖。系统 Clang 可能没有 WebAssembly 目标。此前的 macOS arm64 构建使用 Homebrew LLVM 21 的 clang 和 LLD 23。可通过 `CC`、`AETHER_WEB_CC`、`AETHER_WEB_LD` 分别指定。只构建原生程序无需任何 Web 工具。
 
 ```sh
-out="$(mktemp -d "$PWD/aw032.XXXXXX")"
+out="$(mktemp -d "$PWD/aether-web.XXXXXX")"
 export CARGO_TARGET_DIR="$out/target" WEB_COMPILER="$out/aethc-native"
 export AETHER_WEB_CC=clang AETHER_WEB_LD=wasm-ld
 if test -x /opt/homebrew/opt/llvm@21/bin/clang; then
@@ -50,7 +62,7 @@ fi
 "$AETHER_WEB_LD" --version
 unset AETHC_SEED
 sh scripts/build_web.sh compiler "$WEB_COMPILER"
-pkg="$out/AetherLang-0.3.3"
+pkg="$out/AetherLang-web"
 sh scripts/build_web.sh bundle "$pkg"
 sh scripts/build_web.sh verify "$pkg"
 sh scripts/build_web.sh preview "$pkg" 8000
@@ -151,6 +163,8 @@ try {
 
 ## 量子任务与编辑器
 
+0.3.3 便携任务的量子线数上限为 22，`density` 最多 8 线。下表按 `0.4.0-dev` 源码说明。新增的 `mps-routed` 和扩展的 `density` 仅在 CPU 上运行。它们各自的上限不适用于实验台编辑器或原生插件。
+
 [AWT1 样例](../examples/web/bell.json) 与上文 SDK 的 `task` 都是 UTF-8 JSON。`version:1` 的字段封闭，`requires` 指定数学方法，`backend` 由调用方选择。`program` 经过共享的 [portable → QISA](../stdlib/quantum_portable.aeth) 验证，禁止未知指令、悬空参数、重复键、越界线号和无界循环。程序最多 64 KiB、254 个门，通常为 1–22 根量子线。显式路由的 MPS 可到 31 线，单行 1–1,048,576 shots，1–1,024 个批次，总 shots 不超过 16,777,216。`budget` 和 `work` 最大各 536,870,912，实际还受实例和设备约束。这里给出本版便携格式的界限，原生后端有各自的限制。
 
 | requires | WASM 与原生参考 | WebGPU / 并发 |
@@ -161,7 +175,7 @@ try {
 | [`mps-routed`](../examples/web/routed-bell.json) | 要求正整数 `bond`。逻辑线经相邻 SWAP 重排，读出和反馈继续使用原来的线号。只做精确分解，超出键维或池预算即拒绝 | 仅 CPU，逐轨迹独立，模式号 8。原 `mps` 仍走相邻门接口 |
 | `density` | 由预算约束，当前最高 10 线。必填 `noise`，最多 128 个通道。例 `[{"name":"amplitude_damping","q":0,"probability":0.5}]`。返回对角概率 | 仅 CPU，输出精确方法的数值结果，不进行直方图抽样 |
 
-先调用 `app.inspect(task)` 查看开销。路由请求的 `stateBytes` 为单份链与分解工作区的上界，`peak` 还含试算链、重排轨迹、谱、直方图与宿主余量。密度请求的 `stateBytes` 是状态和工作矩阵总和 `32 × 4^n` 字节。0.4 同时把正性校验最多 `(d−1)d(2d−1)/6` 次矩阵元素更新计入 `work`，其中 `d=2^n`。迁移时若旧请求把工作量卡在下限，先在最大允许值下查询，再按返回的 `work` 设限。实际内存用量另见 `metrics.wasmPeak`，未包含整个浏览器进程。
+开发版先调用 `app.inspect(task)` 查看开销。路由请求的 `stateBytes` 为单份链与分解工作区的上界，`peak` 还含试算链、重排轨迹、谱、直方图与宿主余量。密度请求的 `stateBytes` 是状态和工作矩阵总和 `32 × 4^n` 字节。0.4 同时把正性校验最多 `(d−1)d(2d−1)/6` 次矩阵元素更新计入 `work`，其中 `d=2^n`。迁移时若旧请求把工作量卡在下限，先在最大允许值下查询，再按返回的 `work` 设限。实际内存用量另见 `metrics.wasmPeak`，未包含整个浏览器进程。
 
 [三浏览器测试](../tests/playground04/browser.cjs)在无 WebGPU 的标量实例中执行跨第 0 与第 30 线的 Bell 对和 10 线振幅阻尼。前者 256 次得到 `[121,0,0,135]`，只需要键维 2。后者逐项核对 1024 个概率。两次任务结束时活动字节都为零。这个例子不需要申请 31 线稠密向量。
 
@@ -188,7 +202,7 @@ fn kernel() {
 
 实验台保留直接传入无参数内核的入口，编译到 `suspend()` 前的酉线路，之后仅允许清理。输出为可检查、可导出的便携任务。0.4 开发树另有[Core 工作台](PLAYGROUND04.md)，支持经典纯函数、带角度参数的单个量子核和多文件显式导入。每次请求最多 8,192 字节，编译 Worker 预算最多 32 MiB、5 秒，禁用可选宿主授权。源码留在本机。普通应用可省略 `--playground` 以排除编译器。带编辑器的目录版首次使用时才加载 `playground.wasm`，单文件版预先内嵌。
 
-发布后加入源码树的[独立开发台](../tools/web-studio/README.md)还可以把普通 Core 和 Script 源码在浏览器内编译、链接到 AW1 标量模块并执行。开发台按需加载自举前端与 Clang，使用独立静态目录。v0.3.2 的网页 ZIP 和三个离线页面保持原有大小。
+v0.3.2 发布后加入源码树的[独立开发台](../tools/web-studio/README.md)还可以把普通 Core 和 Script 源码在浏览器内编译、链接到 AW1 标量模块并执行。开发台按需加载自举前端与 Clang，使用独立静态目录。v0.3.2 的网页 ZIP 和三个离线页面保持原有大小。
 
 ### Mote 的同步与渲染
 

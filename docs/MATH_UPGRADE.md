@@ -1,10 +1,12 @@
 # 数学、量子与异构调度验收
 
-0.3.1 的各平台发行包包含原生请求、等价检查与状态向量调度，可直接从[安装示例](../README.zh-CN.md)开始。下文保留各轮实测的版本和环境。原生运行无需 Python。macOS 和 Linux 的安装器、MCP、部分外部 SDK 及历史测试仍使用 Python。
+自 0.3.1 起，桌面发行包包含原生请求、等价检查与状态向量调度。使用 0.3.3 可从[安装示例](../README.zh-CN.md)开始。下文保留各轮实测的版本和环境。原生运行无需 Python。macOS 和 Linux 的安装器、MCP、部分外部 SDK 及历史测试仍使用 Python。
+
+`0.4.0-dev` 的[张量与线性求解](TENSOR04.md)、[训练和推理](LEARNING04.md)、[编译与推理性能](PROFILE04.md)和[异构计算](HETERO04.md)各有独立复验入口。下文 `native_math.sh` 的历史测量未覆盖这些新增接口。
 
 ## 在一个新目录复现
 
-macOS 或 glibc Linux 需要一个可运行的 0.3.0 或 0.3.1 种子编译器（含 LLVM 后端）、Clang、系统 C 开发文件和 POSIX shell。测试断言另外使用 Git、jq、shasum 和常见系统工具。从源码仓库根目录执行，`$WORK` 应指向已有的可写目录。选择 quick 或 full 之一。这里用外置工作卷举例。
+在 macOS 或 glibc Linux 上，用 `AETHC_SEED` 指定与检出版本匹配、含 LLVM 后端的种子编译器，默认从 `PATH` 查找 `aethc`。另备 Clang、系统 C 开发文件和 POSIX shell。测试断言另外使用 Git、jq、shasum 和常见系统工具。从源码仓库根目录执行，`$WORK` 应指向已有的可写目录。选择 quick 或 full 之一。这里用外置工作卷举例。
 
 ~~~sh
 export WORK=/Volumes/WINDOWS/work/aetherlang-upgrade-work
@@ -200,7 +202,7 @@ AETHER_BIN="$WORK/math-posix" FV_WORKFLOW="$WORK/math-package-run" \
 - 原 6q 程序含 113 门和 64 个 Z 观测量。计时排除会话创建和预言机编译。完整复验使用 CPU FP64 和 Metal FP32，Metal 共提交 320 次，最大观测误差 7.75×10⁻⁷ 以内，队列退出时保留 0 字节。比较的是不同精度的完整模拟。整数计时只覆盖局部读数。以上数据都没有进入同精度调度器。
 - SHA-256 的 abc 向量分别通过原生实现和 OpenSSL。Ed25519 的 RFC 8032 向量使用 OpenSSL 4.0.3 FFI，拒绝 3 个无效输入，未知摘要算法保留错误码 71。16 个模拟快照可被复制。密钥、签名和归属仍须在外部管理。
 
-### 当前交付边界
+### 该轮交付边界
 
 Plyra 可以继续用编译后的原生扩展，或用小端二进制接口接收本地状态、计数和小密度矩阵。FileVeil 可以消费独立的 LLVM IR、AQI、预期输出、计时、约束和反例。下游应核对发行身份和签名链，语义通过本身不能证明编号仍可恢复。
 

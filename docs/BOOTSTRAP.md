@@ -1,5 +1,8 @@
 # Self-hosted compiler
 
+This page follows the `0.4.0-dev` source tree. Use a seed and standard library
+from the same checkout. For the 0.3.3 SDK, use this guide at tag `v0.3.3`.
+
 The regular entry `src_aether/core/aethc.aeth` reads Core and Script sources,
 checks them, and emits LLVM IR or C11. The lexer, parser, type checking,
 lowering, code generation and build driver are written in Aether. The regular
@@ -58,7 +61,10 @@ Native build defaults to direct LLVM IR and Clang. Select `--backend c` to
 compile generated C11. Set `CC` to one compiler executable. The driver passes
 arguments directly, checks child termination and native output type, and
 publishes only after a successful build. Existing executables survive a failed
-link. The hosted driver checks Linux ELF64 and macOS Mach-O64 outputs.
+link. The hosted driver checks ELF64 on Linux, Mach-O64 on macOS and
+PE or COFF on Windows. It stages native builds in a private directory on the
+destination filesystem. On macOS the linker sees the final basename, keeping
+the random directory name out of the signing identifier.
 Bare `input.aeth -o output.c` retains the source-emission interface used by
 the preceding bootstrap generation. `-I`, exact module bindings, `AETHER_PATH`,
 and the installed standard library are supported. Directory roots never expose
@@ -261,9 +267,11 @@ The drivers select it for integral handler units. In a mixed unit only the
 handler carries this restriction, preserving the normal floating-point ABI
 for other functions. The handler retains the address of the incoming frame
 through its final compiler memory barrier to keep stores visible to IRET.
-A concrete `@interrupt` function returns void and receives
-a pointer to a five-u64 CPU frame, with an optional u64 hardware error code.
-Handlers use integer and pointer operations and typed memory intrinsics.
+`@interrupt` requires `#![no_std]` on `x86_64-unknown-none`. A concrete
+handler returns void and receives a pointer to five unpacked `u64` frame
+fields, with an optional `u64` hardware error code. Handlers use integer
+and pointer operations and typed memory intrinsics. Calls to ordinary
+functions, inline assembly and suspension are rejected.
 Their LLVM interrupt calling convention preserves the interrupted context.
 QEMU runs the same Aether periodic timer and ordinary worker compiled by the
 seed and the self-host at O0 and O2. Both compilers now accept `@naked` on parameterless void functions with
@@ -297,7 +305,7 @@ The self-hosted compiler implements a subset of the primary compiler. Its data
 model covers the supported 64-bit hosts and these two freestanding targets.
 Clang performs optimization and instruction selection.
 
-In the 0.4 candidate, the native loader uses an explicit depth-first stack.
+In `0.4.0-dev`, the native loader uses an explicit depth-first stack.
 Defaults are 4096 modules (including inline modules), depth 256, 64 MiB of
 input and 768 MiB for the zeroed chunk arena. The arena includes headers and
 unused tails. It is released on success and failure. It is separate from host
@@ -305,8 +313,9 @@ toolchain memory. To restore the 0.3.3 limits pass
 `--max-modules 256 --max-depth 64 --source-mib 32 --arena-mib 512` to the
 self-hosted compiler or its LSP. Maximum accepted values are 65536, 1024,
 512 and 4096 respectively. A larger cap reserves no memory up front.
-Use tree nesting is independently bounded at 128. Syntax and AST depth remain bounded. Output is written to a temporary sibling and atomically renamed; failed
-compilation leaves an existing output intact. Output may not replace the
+Nesting of `use` groups is independently bounded at 128. Syntax and AST depth
+remain bounded. The driver atomically renames the staged file after success.
+Failed compilation leaves an existing output intact. Output may not replace the
 entry source or any imported source, including canonical path aliases. Handles and raw pointers in compiled programs have explicit
 lifetimes. Values explicitly declared with `own T` can use a typed `@drop` destructor for scope exits, errors and cancellation.
 
@@ -408,7 +417,12 @@ with every feature of the primary compiler.
 
 ## Checked references and methods
 
-The self-hosted compiler gives `&T` and `&mut T` distinct type identities. Convert an address used by a manual C interface explicitly, for example `&mut n as *i32`. Passing an exclusive reference to a checked reference parameter reborrows it. A binding, assignment or return that transfers the reference checks subsequent uses. The compiler traces function result origins and releases loans after their last use. Loans currently use the root storage identity, so simultaneous mutable loans of disjoint fields can be rejected. Shared references can be copied through records, arrays, tuples, enum payloads, nested references and closure captures. Aggregate values retain the union of their referenced storage origins; this is conservative across fields and branches. Borrowing an aggregate keeps both its own storage and embedded targets alive. Reference-valued blocks are checked at their exit. Exclusive-reference aggregate payloads and projected replacement of reference fields remain diagnosed until precise per-field moves are available.
+The self-hosted compiler gives `&T` and `&mut T` distinct type identities. Convert an address used by a manual C interface explicitly, for example `&mut n as *i32`. Passing an exclusive reference to a checked reference parameter reborrows it. A binding, assignment or return that transfers the reference checks subsequent uses. The compiler traces function result origins and releases loans after their last use. For ordinary aggregates, loans use the root storage identity, so simultaneous mutable loans of disjoint fields can be rejected. Shared references can be copied through records, arrays, tuples, enum payloads, nested references and closure captures. Aggregate values retain the union of their referenced storage origins across fields and branches. Borrowing an aggregate keeps both its own storage and embedded targets alive. Reference-valued blocks are checked at their exit. Exclusive-reference aggregate payloads and projected replacement of reference fields remain diagnosed until precise per-field moves are available.
+
+A checked reference requires tracked, aligned storage. Copy a potentially
+unaligned packed field into an aligned local before borrowing it. By-value
+arguments and results of `extern "C"` or `#[no_mangle]` functions cannot
+contain checked references, even inside records. See [borrowing and the C ABI](LANGUAGE04.md#内存所有权与-c-接口).
 
 Inherent implementations can define associated functions, shared and mutable methods, and methods on generic records. Static and instance calls enter the same checked function path. Script can call typed Core methods. The regressions include an actual Vec-backed statistics module, private methods, references returned by methods, and a side-effecting receiver evaluated once.
 
@@ -422,9 +436,19 @@ Core keeps `own T` distinct from the plain nominal record `T`. Adopting or relea
 
 Declare one internal `@drop fn release(value: own T)` per canonical type. In 0.4.0-dev a nominal struct family can declare one unconditional destructor over all its type and constant parameters, in declaration order. The self-host materializes concrete destructors on the ordinary body worklist, including owners introduced by another destructor. Concrete overlaps, bounds on the destructor, contracts and duplicate markers are rejected. See [nested cleanup](../tests/regressions/bootstrap/owned/generic.aeth) and [the owned vector](../stdlib/owned_vec.aeth). Exposing a checked borrow of an owner as a pointer requires `unsafe` and the exact payload type. Both emitters consume the same lowered cleanup statements: reverse declaration order at scope exit, return, break, continue and `?`. A transferred value is skipped, and the destructor's own parameter is exempt. Call transfers commit only after every argument has evaluated, so an early return from a later argument still cleans the caller's live resource. An explicit close that returns an error can release the payload with an unsafe cast and report the result.
 
-An internal `Some(own T)/None` or `Ok(own T)/Err(E)` enum moves as one value. E must be owner-free and reference-free. Unguarded matches and synchronous `?` transfer its payload. Scope cleanup checks the actual success tag, in either declaration order. A field read from a temporary owner keeps the owner live through the full expression, including nested calls and propagation. The field cannot be borrowed or assigned. A discarded owner or owned result lives to the end of its statement. Other nested ownership and foreign ABI transfers remain unsupported in Core. Owned value blocks and call-argument temporaries preserve moves and cleanup. Arguments are evaluated and saved in order: if a later argument replaces a consumed source binding, the call still receives the original value; if it exits early, the saved owners are destroyed. Access to a raw-pointer field of an owned resource remains an explicit unsafe operation. These restrictions preserve existing manual ABI behavior while the projection-aware ownership surface grows.
+An internal `Some(own T)/None` or `Ok(own T)/Err(E)` enum moves as one value. E must be owner-free and reference-free. Unguarded matches and synchronous `?` transfer its payload. Scope cleanup checks the actual success tag, in either declaration order. A field read from a temporary owner keeps the owner live through the full expression, including nested calls and propagation. The field cannot be borrowed or assigned. A discarded owner or owned result lives to the end of its statement. Ordinary aggregates with nested owners and transfers of ownership through the C ABI remain unsupported. Owned value blocks and call-argument temporaries preserve moves and cleanup. Arguments are evaluated and saved in order. If a later argument replaces a consumed source binding, the call still receives the original value. If it exits early, the saved owners are destroyed. Access to a raw-pointer field of an owned resource remains an explicit unsafe operation. These restrictions preserve existing manual ABI behavior while the projection-aware ownership surface grows.
 
 `tests/core_owned.py` compares shared rejection cases with the primary compiler and executes actual descriptor closure, heap release, conditional transfers, early exits and packed payloads through C and LLVM at O0/O2 and with ASan/UBSan.
+
+A [local owner group](LANGUAGE04.md#局部资源组与部分移动) is a special case.
+Initialize `let mut r:own Pair` directly with a matching unpacked record
+literal. The record can contain direct owners and optional numeric or Boolean
+fields. Each initializer becomes an independent local. Borrowing `r.right`
+allows moving `r.left`. Refill an owner slot only after its previous value has
+moved on every incoming path. Cleanup follows reverse initializer order,
+including after a refill. The group has no aggregate address or destructor.
+It cannot be moved as a whole, passed, returned, captured or stored in a
+task frame. See [field moves and cleanup](../tests/regressions/language04/memory/fields.aeth).
 
 ### Captured closures in Core and Script
 
@@ -515,7 +539,7 @@ platform signatures; freestanding explicit declarations retain their chosen
 ABI. Raw pointer pointee spellings may differ across a C boundary, while scalar
 width, return and variadic mismatches are rejected.
 
-In 0.4-dev the seed and native compiler share [the C ABI table](../src/host_abi.def).
+In `0.4.0-dev` the seed and native compiler share [the C ABI table](../src/host_abi.def).
 Its fixed entries cover 103 shared names and six Windows CRT names. The
 `win:` entries select the declarations for the compilation target, including
 `_wfopen` and the 64-bit seek and tell APIs. They leave other targets free to
@@ -560,12 +584,18 @@ owners; cancellation after suspension also releases a stored child.
 This surface is cooperative and single-threaded, without an implicit executor.
 Core accepts type and const-generic async constructors, typed local async
 closures with immutable value captures, and Result or Option propagation.
-Conditions, short-circuit operators, named call arguments and return values
-can contain awaits. A local `let r:&T=&x;` over an immutable copyable frame
-binding can be used after suspension. Each resume borrows the restored value
-again. No address is saved in the frame. Other checked loans must end before
-suspension. Async declaration contracts, explicit effect bounds and
-suspending loops with invariants remain unsupported.
+Conditions, short-circuit operators and return values can contain awaits.
+A suspending `if`, `match` or value block can supply an argument to a named
+call with a known by-value parameter type. Earlier arguments are saved once.
+Only the selected arm runs. Match guards must be synchronous and bindings
+carried into a suspending arm must be copyable values.
+
+For `let r:&T=&x;`, each resume can borrow the restored `x` again if `x` is
+an immutable, copyable local or by-value parameter. The frame stores no
+address for `r`. This exception excludes mutable loans, field projections
+and borrowed owners. Other checked loans must end before suspension. Async
+declaration contracts, explicit effect bounds, suspension inside `unsafe`
+and suspending loops with invariants remain unsupported.
 
 Each function allows 64 static suspension points and 1024 control-flow
 blocks. Inline child paths are acyclic and contain at most 32 frames.

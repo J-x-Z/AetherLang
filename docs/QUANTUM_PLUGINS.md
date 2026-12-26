@@ -4,7 +4,7 @@
 
 ## 本地原生请求
 
-0.3.1 发行包已提供原生请求入口。在解压目录执行 `aether-qplugins run native examples/math/native.json --binary counts.u64` 即可。外部 SDK 客户端仅随 macOS 和 Linux 包提供。
+自 0.3.1 起，桌面包提供原生请求入口。使用 0.3.3 时在解压目录执行 `aether-qplugins run native examples/math/native.json --binary counts.u64` 即可。外部 SDK 客户端仅随 macOS 和 Linux 包提供。
 
 在 macOS 或 Linux 源码目录可运行以下命令自行构建。只需已有的 Aether 编译器、C 工具链和 sh。请求和输出均可放在含空格的目录中。
 
@@ -24,7 +24,9 @@ od -An -t u8 "$OUT/counts.u64"
 | `aether.image.v1` | 无 | 经过校验的 AQI1，至多 31 根线，可交给 `jxz qisa` |
 | `aether.state.v1` | 无 | 仅酉门，至多 22q，按幅度索引排列的实部和虚部 f64 对 |
 | `aether.density.v1` | 可选 `channels` | 酉门之后按序应用至多 128 个振幅或相位阻尼通道，至多 8q，行主序复数矩阵 |
-| `aether.measure.v1` | `shots` 1 到 1048576，`seed` 可选，默认 1 | 按位串整数值排列的 u64 计数。反馈至多 16 个经典位，计算工作量另有限制 |
+| `aether.measure.v1` | `shots` 1 到 1048576，`seed` 可选，默认 1 | 至多 22q，按位串整数值排列的 u64 计数。反馈至多 16 个经典位，计算工作量另有限制 |
+
+`0.4.0-dev` 保留上表的请求格式和上限。更宽的密度矩阵与非相邻门 MPS 需另用[原生 vQPU 入口](QUANTUM04.md#接入-qisa-任务)或[浏览器任务](WEB.md#量子任务与编辑器)。31 线是 AQI1 映像的上限，各执行器仍须单独检查预算。
 
 `program` 包含 `qubits`、有序 `gates` 和可选的 `parameters`、`bits`。见[反馈示例](../examples/math/native.json)。位 0 为最低位。门为 h、x、y、z、rx、ry、rz、cx、cz、swap、mz、reset。双线顺序为控制位、目标位。旋转的 `angle` 为弧度或指向 `parameters` 的参数名 p0 至 p999。每个声明的经典位由 mz 写一次。普通酉门可带 `"when":[位号,值]`。未指定结果位时，结束时按线号读出全部量子位。阻尼条目含 `name`（amplitude_damping 或 phase_damping）、`q` 和 `probability`。
 
@@ -82,4 +84,6 @@ python3 -B scripts/qplugins.py --env "$QENV" run stim "$OUT/request.json" --bina
 {"extension":"pennylane.gradient.v1","wire":0,"program":{"qubits":2,"parameters":{"p0":0.43,"p1":-0.85},"gates":[{"op":"ry","q":[0],"angle":"p0"},{"op":"rx","q":[1],"angle":"p1"},{"op":"cx","q":[0,1]},{"op":"ry","q":[0],"angle":"p0"}]}}
 ~~~
 
-aer.qasm3.v1 接受 program 或 text。仅允许标准头、stdgates.inc、一个 q 数组、可选 c 数组、十种基础门及 s、sdg、十进制角、单线测量和重置、单比特控制单门。按规范换行。导出后通过 SDK 导入并要求语义对象一致。参数名、符号表达式、循环、其他 include、复合门、定时、别名和任意宿主调用均拒绝。空白、注释和自定义名称没有往返保真承诺。QIR 仅接受幺正电路再追加末态测量，检查 PyQIR 模块、版本和入口，未提交硬件。Aether 的 AQI1 指令映像与 QIR 互相独立。
+aer.qasm3.v1 接受 program 或 text。仅允许标准头、stdgates.inc、一个 q 数组、可选 c 数组、十种基础门及 s、sdg、十进制角、单线测量和重置、单比特控制单门。按规范换行。导出后通过 SDK 导入并要求语义对象一致。参数名、符号表达式、循环、其他 include、复合门、定时、别名和任意宿主调用均拒绝。空白、注释和自定义名称没有往返保真承诺。`qdk.qir.v1` 仅接受幺正电路再追加末态测量，生成 QIR 1.0 Base，检查 PyQIR 模块、版本和入口，未提交硬件。
+
+`0.4.0-dev` 另有[原生 OpenQASM 与 QIR 工具](QISA04.md#openqasm-与-qir-边界)，无需启动插件。原生读写器支持 OpenQASM 3.0 子集。`qir_write` 从已绑定的 AQI1 映像单向导出 QIR 2.0 Base 或 Adaptive 文本。Adaptive 可保留前向反馈和复位，仍不支持循环或动态分配。

@@ -10,6 +10,8 @@ AETHC="$SEED" sh scripts/build_qisa.sh "$OUT/qisa"
 python3 -B tests/vqpu.py --compiler "$SEED" --selfhost "$NATIVE" --work-dir "$OUT/cpu"
 ~~~
 
+0.3.3 与 `0.4.0-dev` 沿用 AQI1 格式。开发版的 [QISA 工具](QISA04.md)支持受限的 OpenQASM 3.0 读写、已绑定程序的 QIR 2.0 文本导出和本地模拟器单步。拓扑路由支持前向分支，拒绝回边和外部等待。本工具不提供通用 QIR 导入器，导出成功也无法保证目标设备接收。
+
 ## 源码和映像
 
 入口为 kernel，f64 参数在生成映像时绑定。qalloc 或 qreg 分配唯一逻辑身份，init 恰好一次，take 更新代际。控制门用控制线在前的顺序。mz 产生经典 Bit，if 仅读已定义的 Bit，wait 在指定通道挂起，suspend 在下一条指令前让出。分支汇合必须保持相同生命周期。量子位经 reset 恢复零态后才能 qfree。测量、复位、外部请求及经典条件是可观察边界。例子见 [含相位的隐形传态](../examples/vqpu/teleport.aeth) 和 [按消息选择测量基](../examples/vqpu/bell_service.aeth)。
@@ -42,7 +44,9 @@ python3 -B tests/vqpu.py --compiler "$SEED" --selfhost "$NATIVE" --work-dir "$OU
 | VQ_MPS | 旧 QISA 入口键维 1–32。单线门与相邻 CX、CZ、SWAP。QR 移动正交中心，局部复 Jacobi SVD 分解两线张量 | qm_dense 使用池的稠密上限，qm_from_dense 至多 11 线且需容纳中间完整键。非相邻操作提前拒绝 |
 | VQ_ROUTED | 显式 `vq_routed`，自适应键维、非相邻门、逐步谱和逻辑线映射。QISA 至多 31 线，独立 `qm_run_new` 至多 256 线 | 逻辑序观测、测量、重置、内存检查点。精确态可在挂起时迁出，发生截断后拒绝无损迁移 |
 
-0.4 新增的两个 CPU 入口和[按预算执行示例](QUANTUM04.md#接入-qisa-任务)只对本机显式调用生效。自动选择、已有插件和 Web 准入规则不变。
+`0.4.0-dev` 新增两种须显式选择的原生入口 [`vq_routed` 和 `vq_density_budgeted`](QUANTUM04.md#接入-qisa-任务)。`VQ_AUTO` 与[插件](QUANTUM_PLUGINS.md)仍用原有准入规则。开发版的 [Web 任务](WEB.md#量子任务与编辑器)单独支持精确路由 MPS 和至多 10 线的密度矩阵，均受内存和工作量限制。原生密度矩阵的 12 线是存储上限，本轮最大实测为 10 线。
+
+在同一队列中提交 QISA 和矩阵乘法的示例见[计算任务与票据](TASK_COMPUTE04.md)。`task_compute_submit_qisa` 使用 CPU 参考执行器，只有 `TASK_OK` 表示完整成功。
 
 通过 quantum_engine_pool 给独立紧凑引擎授权，普通 quantum_pool_new 的 24 线限制不变。所有状态、工作区和副本占用同一策略下的字节和对象额度，peak_bytes 不包括小型句柄、堆管理和进程 RSS。释放池所有者后禁止新分配，已有对象仍可读和释放。任务内的紧凑表示把所有已初始化线视作一个保守联合块。部分移交会失败。禁止根据幅度大小猜测可分性，不提供任意纯态到 tableau 的自动识别。独立导出接口创建副本。任务整体迁移见下文。
 
@@ -90,7 +94,7 @@ qu_gradient_adjoint 用两份状态反向传播 Pauli 观测量，累加同槽�
 
 ## 0.3 参数扫描与可观测量
 
-将 0.3.0 安装目录加入 `PATH`，在源码根目录或已安装的包目录执行以下命令。默认 CPU 执行不依赖 GPU。GPU 命令需要对应提供方和驱动。
+以下命令从 0.3.0 起可用。将对应版本的工具目录加入 `PATH`，在源码根目录或已安装的包目录执行。默认 CPU 执行不依赖 GPU。GPU 命令需要对应提供方和驱动。
 
 ~~~sh
 work=$(mktemp -d)

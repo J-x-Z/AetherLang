@@ -1,6 +1,7 @@
-# Protecting packages and data with AetherLang 0.3.3
+# Protecting packages and data with AetherLang
 
-Choose the check that matches the boundary you control.
+The registry and single-asset workflows below apply to the 0.3.3 desktop
+SDK and `0.4.0-dev`. Choose the check that matches the boundary you control.
 
 | Goal | Tool | What to protect separately |
 | --- | --- | --- |
@@ -8,6 +9,16 @@ Choose the check that matches the boundary you control.
 | Authenticate registry packages | `JXZ_TRUST` and `jxz fetch --trusted` | Distribute the publisher keys and policy outside the downloaded project. |
 | Limit private names in a binary | `jxz build --release --strip` | Keep unstripped builds private. String literals and exported names can be recovered. |
 | Protect data at rest and in transit | `jxz asset seal` plus an independent content pin | Authenticate the recipient certificate. Keep the recipient key outside the application. |
+
+For `0.4.0-dev`, see [protected models, checkpoints and QISA files](PROTECTED_RELEASES.md)
+for the separate signed inventory and SQLite store. The POSIX exercise links
+libcrypto and SQLite. Keep a trusted minimum generation outside the store if
+the database can be restored from an older backup. The example verifies
+models at startup. Its loopback service has no client authentication.
+
+The [offline comparison page](LEARNING04.md#离线比较页) uses public models.
+Its optional Web Crypto test accepts a separate test key and ciphertext.
+It cannot open CMS files or verify the publisher.
 
 ## Pin a registry publisher
 

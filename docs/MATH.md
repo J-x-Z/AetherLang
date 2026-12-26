@@ -1,4 +1,8 @@
-# Mathematical domains, CPU tensors and reverse-mode differentiation
+# Mathematical domains, CPU tensors and automatic differentiation
+
+The basic FP64 `Tensor` and `ad_backward` APIs are available in 0.3.3.
+For the `0.4.0-dev` additions below, use the compiler and standard library
+from the same checkout.
 
 ## Where operations execute
 
@@ -11,7 +15,7 @@
 | Device buffers and sparse matrices | `compute_types`, `compute`, `compute_sparse` | Explicit f32 storage. Host CSR multiplication and provider GEMM have distinct entry points. |
 | Programs with observations or classical control | Core kernel to QISA. The separate workgroup compiler emits ADK1 for accelerators. | CPU reference uses f64. Metal and Vulkan vQPU states use paired f32 with f32 reductions. Selecting those paths explicitly accepts that conversion. |
 
-All three dense layouts count strides in elements and align broadcasting at the last axis. The common layout checker prices storage by element size before allocation. A tensor operation remains a library call in Core. No new primitive IR type or compiler flag is required.
+Dense tensor layouts count strides in elements and align broadcasting at the last axis. The common layout checker prices storage by element size before allocation. A tensor operation remains a library call in Core. No new primitive IR type or compiler flag is required.
 
 ## Choosing a domain
 
@@ -25,10 +29,10 @@ For [the network example](../examples/math/network.aeth), a rank-three COPY tens
 
 ## Real CPU tensors
 
-The supported numerical path is `stdlib/tensor.aeth` plus `stdlib/autodiff.aeth`.
+The CPU examples use `stdlib/tensor.aeth` and `stdlib/autodiff.aeth`.
 All shape handling, indexing, allocation ownership, matrix multiplication and
 reverse propagation execute as Aether code. Scalar `tanh` uses the host math
-library. This is a bounded CPU implementation, not JAX API or GPU compatibility.
+library. Queue operations have separate entry points.
 
 `Tensor` holds f64 elements with rank 0 through 4. Shapes, strides and offsets
 are checked before allocation or view construction; shape products cannot wrap.
@@ -44,6 +48,12 @@ Broadcasting uses zero strides to reuse input storage and allocates only the
 output tensor. Call `tensor_same_shape` first if an application requires exact
 shape equality. Negative strides, arbitrary ranks, BLAS and GPU execution
 remain outside this API.
+
+In `0.4.0-dev`, `tensor_bmm` accepts ranks 2 through 4 and broadcasts batch
+axes from the right. The result owns FP64 storage. `tensor_numeric::TensorView`
+borrows FP32, FP64 or complex host storage. Keep its owner alive. Queue buffers
+remain FP32 and transfers are explicit. See [tensor layouts, precision and
+solvers](TENSOR04.md) for stride, aliasing and accumulator limits.
 
 Every successful tensor constructor, clone, transpose or slice returns one
 owning `*Tensor` handle. Call `tensor_free` exactly once per handle. A view retains
@@ -71,8 +81,15 @@ over expanded axes into the original input shapes. For `sum(x + bias)` with
 `x` shaped `[batch, features]` and `bias` shaped `[features]`, each bias
 gradient is `batch`, including zero when the batch is empty. Invalid node IDs
 return error 10; a non-scalar loss returns 11. Failed recording leaves the
-previous tape intact. There is no automatic tape retention across backward or
-higher-order differentiation.
+previous tape intact. The tape can be reused until `ad_free`.
+
+In `0.4.0-dev`, `ad_bmm` records batched multiplication. Use `ad_jvp` for
+forward tangents and `ad_vjp` for reverse products. Both use the same gradient
+storage, so copy results you need before another sweep. `ad_release` removes
+a suffix. `ad_checkpoint` replaces a supported pure suffix with a replayable
+node. Both invalidate the removed IDs and borrowed handles. Use the new ID
+returned by `ad_checkpoint`. See [checkpoint examples and limits](LEARNING04.md#用检查点换取较低的内存峰值).
+The tape provides first derivatives only.
 
 Migration: the former generic `Tensor<T, const N>`/`Vector` declarations and
 scalar `Value` tape were not an executable equivalent of these guarantees.
@@ -124,5 +141,6 @@ python3 tests/ffi_modules.py --compiler "$AETHC" --work-dir "$WORK/native-sdks" 
 ```
 
 CUDA-Q uses its own SDK backend. Aether's Metal compute interface runs a Metal
-kernel directly. Shared operator scheduling, quantum circuits on Metal and
-Adreno execution are tracked in T21–T24.
+kernel directly. See the [earlier device measurements](VQPU_UPGRADE.md)
+and the `0.4.0-dev` [CPU, Metal and Vulkan comparisons](HETERO04.md) for
+workloads, precision and host timing boundaries.

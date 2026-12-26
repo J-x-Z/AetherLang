@@ -1,10 +1,12 @@
 # AetherLang 能力与验收入口
 
-两种源文件进入相同的语义检查和 IR。当前源码的增量验证见[升级报告](UPGRADE.md)。`tests/core_owned.py` 对照两套编译器的 `Option` 和 `Result` 所有权与同步传播。`tests/arena.py`、`tests/spatial.py` 覆盖固定容量帧内存、槽位代号、刚体变换和三维事件回放。
+本页区分 0.3.3 发行版、`0.4.0-dev` 源码和各提交的历史实测。开发版示例使用同一检出的编译器与标准库。语言迁移见[迁移说明](MIGRATION.md)，编译器回归见[质量检查](QUALITY04.md)。
 
-当前开发分支的 [vQPU、GPU 设备内核与裸机代理实测](VQPU_UPGRADE.md) 单独记录了 22 位正式验收、24–28 位压力测试、六类插件和异机限制。编程接口见 [QISA 与执行器](VQPU.md) 和[设备与内核](DEVICE_KERNEL.md)。
+两种源文件进入相同的语义检查和 IR。早期增量验证见[升级报告](UPGRADE.md)。`tests/core_owned.py` 对照两套编译器的 `Option` 和 `Result` 所有权与同步传播。`tests/arena.py`、`tests/spatial.py` 覆盖固定容量帧内存、槽位代号、刚体变换和三维事件回放。
 
-下表记录本地主线基础冻结至 `f84e9d4` 的实测能力。双宿主基础包也固定于 `f84e9d4`，Shell 联验包固定于 `423e664`。任务状态见[主线任务](../MAINLINE_TASKS.md)。
+此前的 [vQPU、GPU 设备内核与裸机代理实测](VQPU_UPGRADE.md) 单独记录了 22 位正式验收、24–28 位压力测试、六类插件和异机限制。编程接口见 [QISA 与执行器](VQPU.md) 和[设备与内核](DEVICE_KERNEL.md)。
+
+下表以 `f84e9d4` 的本地主线实测为基础，另注明开发版增量。双宿主基础包也固定于 `f84e9d4`，Shell 联验包固定于 `423e664`。任务状态见[主线任务](../MAINLINE_TASKS.md)。
 
 | 能力 | 语法与检查 | 生成、链接和执行 | 可复现入口 |
 | --- | --- | --- | --- |
@@ -23,16 +25,25 @@
 
 整数运行时加、减、乘依目标位宽回绕，移位量按位宽取模；整除以零和有符号最小值除以 −1 产生 trap。浮点值按其声明精度计算，显式转换为整数时截断并饱和，NaN 转为零。短路运算仅在需要时求右值。函数实参从左至右求值，复合赋值先确定目标和旧值，再求一次右值。未初始化读取、借用局部值越过有效期和隐式复制 owner 均有检查。裸指针程序自行维护地址的有效性。Result 的 `?` 在 Err 路径提前返回，并清理已经获得的拥有资源。模块名按作用域解析，重名局部优先于导出的全局名。相关正反例见 `tests/{backend_regressions.rs,semantic_values.py,owned_cleanup.rs,aggregate_abi.py,interfaces_methods.py}`。
 
-目标相关符号在选定目标下检查。例如元组按值穿越 C ABI 报 E2404，嵌套聚合承载 owner 报 E2405，不支持的目标聚合 ABI 报 E2407。`a18bc69` 补上 errno 的目标检查，wasm32 使用无宿主 libc 的 errno 入口会报 E2407，原生调用约定或符号种类不符报 E2202。覆盖 Windows 与 Android 等交叉目标的检查或对象生成各有独立记录，见 `tests/platform_intrinsics.py`。
+目标相关符号在选定目标下检查。例如元组按值穿越 C ABI 报 E2404，不支持的嵌套所有权报 E2405，不支持的目标聚合 ABI 报 E2407。`a18bc69` 补上 errno 的目标检查，wasm32 使用无宿主 libc 的 errno 入口会报 E2407，原生调用约定或符号种类不符报 E2202。覆盖 Windows 与 Android 等交叉目标的检查或对象生成各有独立记录，见 `tests/platform_intrinsics.py`。
 
 ### 高级语义增量
 
+0.4 开发版可将显式声明的[局部资源组](LANGUAGE04.md#局部资源组与部分移动)拆成独立字段，分别检查借用、移动和补回，按初始化列表逆序清理。整组不能按值传递、取址或存入异步帧。普通聚合仍不支持任意部分移动。[引用与 C 接口](LANGUAGE04.md#内存所有权与-c-接口)说明了未对齐字段、裸指针和跨 ABI 的限制。
+
 0.4 开发版支持在嵌套枚举和非空元组中组合整数范围与守卫。两套编译器检查多列穷尽性、联合冗余以及守卫失败后仍然生效的移动和借用。规则、边界与有限域差分入口见[模式匹配](LANGUAGE04.md)和 `tests/language_patterns.py`。
 
-`451e2f8` 的捕获闭包支持静态调用与组合，`66ccafc` 支持常量泛型。闭世界借用接口 `&dyn` / `&mut dyn` 在 `e08aa2a` 运行时分派，不透明标签与有效载荷留在 Aether 内。`0d06551` 的具体 async 任务持有帧，显式 poll 能得到 Pending、Ready、Finished，取消会释放活跃子任务及资源。0.2.0 支持在语句块、if/else 分支和 while/loop 循环体内挂起。条件按源程序顺序求值，继续或退出循环会清理离开作用域的资源。0.4 开发版支持类型与常量泛型任务、捕获值快照的异步闭包、条件与实参中的等待，以及 Result 和 Option 的错误传播。递归环须显式使用宿主分配的 `box_task`。不可变按值绑定的直接共享借用可在恢复时重新建立，带所有者的局部移动仍受控制流限制。详见[异步语义与差分测试](ASYNC04.md)。运行例与拒绝用例见 `tests/{closure_values,dynamic_values,async_runtime,array_repeat}.py`。
+`451e2f8` 的捕获闭包支持静态调用与组合，`66ccafc` 支持常量泛型。闭世界借用接口 `&dyn` / `&mut dyn` 在 `e08aa2a` 运行时分派，不透明标签与有效载荷留在 Aether 内。`0d06551` 的具体 async 任务持有帧，显式 poll 能得到 Pending、Ready、Finished，取消会释放活跃子任务及资源。0.2.0 支持在语句块、if/else 分支和 while/loop 循环体内挂起。条件按源程序顺序求值，继续或退出循环会清理离开作用域的资源。运行例与拒绝用例见 `tests/{closure_values,dynamic_values,async_runtime,array_repeat}.py`。
+
+0.4 开发版的[协作式任务](ASYNC04.md)支持类型与常量泛型、捕获值快照的异步闭包、`Result` 和 `Option` 传播。条件和选中的 `if` 或 `match` 分支可以包含 `await`。具名调用的按值形参类型已知时，实参也可使用含 `await` 的分支。守卫须同步。恢复时可重新借用任务内不可变、可复制的局部值或按值参数，不能跨挂起点保存可变借用。递归环须显式使用宿主分配的 `box_task`。
 
 公开基础库按实际消费者分组。字节、文本、持有键的 Map 使用 `tests/text_map.py`，Vec、Option 和 Result 使用 `tests/{vec_alignment,vec32,generic_runtime}.py`；作用域包装见 `tests/owned_allocations.py`。文件、io、path、fd、process 与二进制接口由 `tests/{runtime_foundation,process_runtime}.py` 和 JXZ 验证；分配器、TOML 子集、标量图见 `tests/legacy_runtime.py`。LLVM/JNI/OpenBLAS 与硬件 SDK 各有宿主或设备依赖，见 `tests/ffi_modules.py` 及升级报告。仓库里的早期生成 `.c`、smoke/test 文件不作为公开标准库接口。
 
-各平台测量和版本变更见[升级报告](UPGRADE.md)。
+### 0.4 开发版的运行与验收入口
+
+- [编辑器与源码调试](EDITOR04.md)覆盖包内导航、符号索引、格式化与 LLDB。
+- [张量与精度](TENSOR04.md)、[训练与推理](LEARNING04.md)和[异构计算实测](HETERO04.md)分别说明存储、求导与设备执行条件。
+- [QISA 工具](QISA04.md)和[量子模拟](QUANTUM04.md)说明格式互操作、路由、单步和预算。[计算任务](TASK_COMPUTE04.md)与[本机推理服务](TASKS04.md)分别给出取消和回收规则。
+- [浏览器指南](WEB.md)列出离线示例及构建入口。[受保护的模型与线路](PROTECTED_RELEASES.md)使用独立的原生加载流程。
 
 0.4 开发版的种子和自举编译器均支持 `x86_64-unknown-none` 和 `aarch64-unknown-none` 的 C、LLVM 对象输出。x86-64 的普通函数也禁用 red zone。AArch64 使用严格对齐。QEMU 覆盖两端的聚合 ABI，以及 x86-64 的寄存器、端口、定时器、软件中断和带错误码的异常返回。编译选项和验收边界见[自举说明](BOOTSTRAP.md#bare-metal-c-and-llvm)。
