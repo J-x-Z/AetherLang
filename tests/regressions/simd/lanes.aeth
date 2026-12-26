@@ -1,0 +1,34 @@
+use simd::*;
+enum Value { Empty, Lanes(i64x2) }
+fn increment(p:*i64)->i64{let n:i64=*p;*p=n+1;return n;}
+fn get(v:Value)->i64x2 {
+    return match v {Value::Empty=>i64x2_splat(0), Value::Lanes(pair)=>pair};
+}
+fn main()->i32 {
+    let mut seq:i64=-2;
+    let v:i64x2=i64x2_new(increment(&mut seq as *i64),increment(&mut seq as *i64));
+    if seq!=0 || i64x2_extract(v,0)!=-2 || i64x2_extract(v,1)!=-1{return 1;}
+    let once:i64x2=i64x2_splat(increment(&mut seq as *i64));
+    if seq!=1 || i64x2_any(once){return 2;}
+    if !i64x2_all(i64x2_lt(v,once)) || i64x2_any(i64x2_ge(v,once)){return 3;}
+    if !i64x2_any(i64x2_new(0,-1)) || i64x2_all(i64x2_new(0,-1)){return 4;}
+    let limit:i64=9223372036854775807;
+    let mut pair:i64x2=i64x2_new(limit,1);
+    if i64x2_sum(pair)!=(-limit-1){return 5;}
+    pair+=i64x2_splat(1);
+    pair*=i64x2_splat(-1);
+    if !i64x2_all(i64x2_eq(pair,i64x2_new(-limit-1,-2))){return 6;}
+    if !i64x2_all(i64x2_eq(get(Value::Lanes(pair)),pair)) || size_of(Value)!=(32 as usize){return 7;}
+    let mut bytes:[u8;18]=[77;18];
+    unsafe {
+        let p:*i64=(&mut bytes[1] as *u8) as *i64;
+        i64x2_store(p,pair);
+        if !i64x2_all(i64x2_eq(i64x2_load(p),pair)){return 8;}
+    }
+    if bytes[0]!=(77 as u8) || bytes[17]!=(77 as u8){return 9;}
+    let f:f64x2=f64x2_new(-0.0,0.0);
+    let nan:f64x2=f/f;
+    if !i64x2_all(f64x2_eq(f,-f)) || !i64x2_all(f64x2_ne(nan,nan)){return 10;}
+    if i64x2_any(f64x2_le(nan,f)) || i64x2_any(f64x2_ge(f,nan)){return 11;}
+    return 0;
+}

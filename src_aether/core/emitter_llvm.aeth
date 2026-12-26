@@ -126,6 +126,7 @@ fn ll_storage(ctx:*BootContext,item:*BootNode){
 pub fn boot_llvm_supported(ctx:*BootContext)->bool {
  let mut item:*BootNode=ctx.program.body;
  while item!=0 as *BootNode {
+  if item.kind==BN_FN && !boot_abi_vectors(ctx,item){return false;}
   if item.kind==BN_FN && boot_abi_needed(item) && !boot_abi_target(ctx,item){return false;}
   item=item.next;
  }

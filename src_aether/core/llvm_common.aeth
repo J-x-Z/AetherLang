@@ -22,6 +22,7 @@ pub fn ll_type(ctx:*BootContext,ty:*BootType){
  if ty.kind==BY_OWN{ll_type(ctx,ty.inner);return;}
  if ty.kind==BY_VOID {ll_text(ctx,"{}");return;}
  if boot_indirect(ty) {ll_text(ctx,"ptr");return;}
+ if ty.kind==BY_VECTOR{fprintf(ctx.output,"<%llu x ",ty.extent);ll_type(ctx,ty.inner);ll_text(ctx,">");return;}
  if ty.kind==BY_ARRAY{fprintf(ctx.output,"[%llu x ",ty.extent);ll_type(ctx,ty.inner);ll_text(ctx,"]");return;}
  if ty.kind==BY_STRUCT||ty.kind==BY_ENUM {fprintf(ctx.output,"%%a%d_s%d",ctx.c_namespace,ty.id);return;}
  if ty.kind==BY_F32 {ll_text(ctx,"float");return;}if ty.kind==BY_F64 {ll_text(ctx,"double");return;}

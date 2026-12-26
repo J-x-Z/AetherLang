@@ -619,14 +619,14 @@ pub fn boot_parse(ctx:*BootContext)->bool {
  let mut tail:*BootNode=0 as *BootNode;
  while !ctx.failed && boot_p_kind(ctx)!=BT_EOF {
   let mut node:*BootNode=0 as *BootNode;
-  let mut interrupt:bool=false;let mut packed:bool=false;let mut repr:bool=false;let mut destructor:bool=false;let mut exported:bool=false;let mut volatility:bool=false;
+  let mut interrupt:bool=false;let mut packed:bool=false;let mut repr:bool=false;let mut destructor:bool=false;let mut simd:bool=false;let mut exported:bool=false;let mut volatility:bool=false;
   while boot_p_kind(ctx)==64||boot_p_kind(ctx)==35{
    let bracket:bool=boot_p_take(ctx,35);
    if bracket {
     let inner:bool=boot_p_take(ctx,33);
     if !boot_p_expect(ctx,91,"expected '[' after '#'"){return false;}
     if inner {
-     if interrupt || volatility || exported || destructor || repr || ctx.module!=ctx.root_module || tail!=0 as *BootNode{
+     if interrupt || volatility || exported || destructor || simd || repr || ctx.module!=ctx.root_module || tail!=0 as *BootNode{
       boot_error(ctx,ctx.cursor,"root inner attributes must precede declarations");return false;
      }
      if boot_p_word(ctx,"no_std"){
@@ -654,6 +654,9 @@ pub fn boot_parse(ctx:*BootContext)->bool {
    }else if boot_p_word(ctx,"volatile"){
     if volatility{boot_error(ctx,ctx.cursor,"duplicate volatile attribute");return false;}
     boot_p_advance(ctx);volatility=true;
+   }else if boot_p_word(ctx,"simd"){
+    if simd{boot_error(ctx,ctx.cursor,"duplicate @simd annotation");return false;}
+    boot_p_advance(ctx);simd=true;
    }else if boot_p_word(ctx,"drop"){
     if destructor{boot_diagnostic(ctx,ctx.cursor,"E2405","duplicate @drop annotation");return false;}
     boot_p_advance(ctx);destructor=true;
@@ -661,19 +664,19 @@ pub fn boot_parse(ctx:*BootContext)->bool {
    else{boot_error(ctx,ctx.cursor,"expected @drop, @repr(C) or @repr(packed)");return false;}
    if bracket && !boot_p_expect(ctx,93,"expected ']' after declaration attribute"){return false;}
   }
-  if boot_p_kind(ctx)==BT_EOF{if interrupt||volatility||exported||repr||destructor{boot_error(ctx,ctx.cursor,"attribute requires a declaration");return false;}break;}
+  if boot_p_kind(ctx)==BT_EOF{if interrupt||volatility||exported||repr||destructor||simd{boot_error(ctx,ctx.cursor,"attribute requires a declaration");return false;}break;}
   let mut public:bool=false;
   if boot_p_word(ctx,"pub") {public=true;boot_p_advance(ctx);}
   if interrupt && !boot_p_word(ctx,"fn"){boot_error(ctx,ctx.cursor,"interrupt requires a function definition");return false;}
   if repr && !boot_p_word(ctx,"struct") && !boot_p_word(ctx,"union"){boot_error(ctx,ctx.cursor,"repr requires a struct or union");return false;}
   if boot_p_word(ctx,"impl"){
-   if volatility||exported||public||destructor{boot_error(ctx,ctx.cursor,"visibility belongs to each inherent method");return false;}
+   if volatility||exported||public||destructor||simd{boot_error(ctx,ctx.cursor,"visibility belongs to each inherent method");return false;}
    node=boot_p_impl(ctx);if ctx.failed{return false;}
    if node!=0 as *BootNode{if tail==0 as *BootNode{program.body=node;}else{tail.next=node;}tail=node;while tail.next!=0 as *BootNode{tail=tail.next;}}
    continue;
   }
   if boot_p_word(ctx,"extern") {
-   if volatility || public || exported || destructor {boot_error(ctx,ctx.cursor,"extern declarations are already public and cannot declare destructors");return false;}
+   if volatility || public || exported || destructor || simd {boot_error(ctx,ctx.cursor,"extern declarations are already public and cannot declare destructors");return false;}
    boot_p_advance(ctx);
    if boot_p_kind(ctx)!=BT_STRING {boot_error(ctx,ctx.cursor,"expected foreign ABI string \"C\"");return false;}
    if ctx.cursor.length!=1 || strcmp(ctx.cursor.text,"C")!=0 {boot_error(ctx,ctx.cursor,"Core supports only extern \"C\"");return false;}
@@ -712,6 +715,8 @@ pub fn boot_parse(ctx:*BootContext)->bool {
     node.flags=node.flags|BF_EXPORT;
    }
    if volatility{if node.kind!=BN_FN{boot_error(ctx,node.token,"volatile requires a function definition");return false;}node.flags=node.flags|BF_VOLATILE;}
+   // Same as the seed, @simd is an optional function hint, never fast-math.
+   if simd&&node.kind!=BN_FN{boot_error(ctx,node.token,"@simd requires a function");return false;}
    if destructor{if node.kind!=BN_FN{boot_error(ctx,node.token,"@drop requires a function");return false;}node.flags=node.flags|BF_DROP;}
    if public {
     node.flags=node.flags|8;

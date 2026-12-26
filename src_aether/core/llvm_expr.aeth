@@ -1,4 +1,5 @@
 use model::*;
+use vector::*;
 use native_abi::boot_abi_needed;
 use llvm_native::ll_native_call;
 use emitter::boot_storage_name;
@@ -57,6 +58,7 @@ fn ll_literal_expr(ctx:*BootContext,node:*BootNode)->i32{
  ll_text(ctx,", ");ll_type(ctx,node.ty);ll_text(ctx," ");ll_literal(ctx,node,node.ty);ll_text(ctx,"\n");return id;
 }
 fn ll_expr_inner(ctx:*BootContext,node:*BootNode)->i32{
+ if node.kind==BN_VECTOR{return ll_vector(ctx,node);}
  if node.kind==BN_MEMORY{return ll_memory(ctx,node);}
  if node.kind==BN_ENUM_VALUE{return ll_enum_value(ctx,node);}
  if node.kind==BN_ENUM_TAG{
@@ -137,8 +139,8 @@ fn ll_expr_inner(ctx:*BootContext,node:*BootNode)->i32{
  if node.kind==BN_UNARY{
   let value:i32=ll_expr(ctx,node.left);ll_begin(ctx,id);
   if node.op==45{
-   if ll_float(node.ty){ll_text(ctx,"fneg ");ll_value(ctx,node.ty,value);}
-   else{ll_text(ctx,"sub ");ll_type(ctx,node.ty);fprintf(ctx.output," 0, %%r%d",value);}
+   if ll_float(node.ty)||bv_float(node.ty){ll_text(ctx,"fneg ");ll_value(ctx,node.ty,value);}
+   else{ll_text(ctx,"sub ");ll_type(ctx,node.ty);fprintf(ctx.output," zeroinitializer, %%r%d",value);}
   }else{ll_text(ctx,"xor ");ll_value(ctx,node.ty,value);if node.op==33{ll_text(ctx,", true");}else{ll_text(ctx,", -1");}}
   ll_text(ctx,"\n");return id;
  }
@@ -202,13 +204,15 @@ fn ll_binary(ctx:*BootContext,node:*BootNode)->i32{
  let b:i32=ll_expr(ctx,node.right);return ll_binary_values(ctx,node,a,b);
 }
 pub fn ll_binary_values(ctx:*BootContext,node:*BootNode,a:i32,right:i32)->i32{
- let op:i32=node.op;let ty:*BootType=node.left.ty;let id:i32=ll_id(ctx);let mut b:i32=right;
+ let op:i32=node.op;let mut ty:*BootType=node.aux;
+ if node.kind!=BN_VECTOR{ty=node.left.ty;}
+ let id:i32=ll_id(ctx);let mut b:i32=right;
  if boot_indirect(ty)&&(op==43||op==45){
   b=ll_cast(ctx,b,node.right.ty,boot_type(ctx,BY_I64));
   if op==45{let negative:i32=ll_id(ctx);ll_begin(ctx,negative);fprintf(ctx.output,"sub i64 0, %%r%d\n",b);b=negative;}
   ll_begin(ctx,id);ll_text(ctx,"getelementptr ");ll_type(ctx,ty.inner);fprintf(ctx.output,", ptr %%r%d, i64 %%r%d\n",a,b);return id;
  }
- let float:bool=ll_float(ty);let signed:bool=ll_signed(ty);
+ let float:bool=ll_float(ty)||bv_float(ty);let signed:bool=ll_signed(ty)||ty.kind==BY_VECTOR;
  if !float&&(op==47||op==37){ll_division_guard(ctx,ty,a,b);}
  if op==BT_SHL||op==BT_SHR{
   let masked:i32=ll_id(ctx);ll_begin(ctx,masked);ll_text(ctx,"and ");ll_value(ctx,ty,b);fprintf(ctx.output,", %d\n",ll_bits(ty)-1);b=masked;
@@ -333,4 +337,57 @@ fn ll_memory(ctx:*BootContext,node:*BootNode)->i32 {
  ll_value(ctx,node.aux,node.params.next.llvm_value);ll_text(ctx,", ");ll_value(ctx,node.aux,node.params.next.next.llvm_value);
  fprintf(ctx.output," %s %s, align %d\n",success,failure,alignment);
  ll_begin(ctx,id);ll_text(ctx,"extractvalue { ");ll_type(ctx,node.aux);fprintf(ctx.output,", i1 } %%r%d, 1\n",pair);return id;
+}
+
+// Extract and fold in source order. In particular floating sums cannot be
+// reassociated, integer addition has no nsw and all/any test nonzero lanes.
+fn ll_vector_fold(ctx:*BootContext,node:*BootNode)->i32{
+ let ty:*BootType=node.aux;let mut i:u64=0;let mut total:i32=0;
+ while i<ty.extent{
+  let mut part:i32=ll_id(ctx);ll_begin(ctx,part);ll_text(ctx,"extractelement ");
+  ll_value(ctx,ty,node.params.llvm_value);fprintf(ctx.output,", i32 %llu\n",i);
+  if node.op!=BV_SUM{
+   let test:i32=ll_id(ctx);ll_begin(ctx,test);ll_text(ctx,"icmp ne ");ll_value(ctx,ty.inner,part);ll_text(ctx,", 0\n");part=test;
+  }
+  if i==0{total=part;}else{
+   let next:i32=ll_id(ctx);ll_begin(ctx,next);
+   if node.op==BV_ANY{ll_text(ctx,"or ");}else if node.op==BV_ALL{ll_text(ctx,"and ");}
+   else if bv_float(ty){ll_text(ctx,"fadd ");}else{ll_text(ctx,"add ");}
+   ll_value(ctx,node.ty,total);fprintf(ctx.output,", %%r%d\n",part);total=next;
+  }
+  i+=1;
+ }
+ return total;
+}
+fn ll_vector(ctx:*BootContext,node:*BootNode)->i32{
+ let ty:*BootType=node.aux;let op:i32=node.op;let mut arg:*BootNode=node.params;
+ while arg!=0 as *BootNode{arg.llvm_value=ll_expr(ctx,arg);arg=arg.next;}
+ let a:i32=node.params.llvm_value;
+ if op==BV_NEW || op==BV_SPLAT{
+  let mut v:i32=0;let mut lane:u64=0;arg=node.params;
+  while lane<ty.extent{
+   let next:i32=ll_id(ctx);ll_begin(ctx,next);ll_text(ctx,"insertelement ");ll_type(ctx,ty);
+   if lane==0{ll_text(ctx," zeroinitializer, ");}else{fprintf(ctx.output," %%r%d, ",v);}
+   ll_value(ctx,ty.inner,arg.llvm_value);fprintf(ctx.output,", i32 %llu\n",lane);
+   if op==BV_NEW{arg=arg.next;}lane+=1;v=next;
+  }
+  return v;
+ }
+ if op==BV_LOAD{
+  let v:i32=ll_id(ctx);ll_begin(ctx,v);ll_text(ctx,"load ");ll_type(ctx,ty);fprintf(ctx.output,", ptr %%r%d, align 1\n",a);return v;
+ }
+ if op==BV_SUM || op==BV_ALL || op==BV_ANY{return ll_vector_fold(ctx,node);}
+ let b:i32=node.params.next.llvm_value;
+ if op==BV_STORE{
+  ll_text(ctx,"  store ");ll_value(ctx,ty,b);fprintf(ctx.output,", ptr %%r%d, align 1\n",a);return ll_unit(ctx);
+ }
+ if op==BV_EXTRACT{
+  ll_array_bound(ctx,b,ty.extent);
+  let value:i32=ll_id(ctx);ll_begin(ctx,value);ll_text(ctx,"extractelement ");ll_value(ctx,ty,a);
+  fprintf(ctx.output,", i64 %%r%d\n",b);return value;
+ }
+ let result:i32=ll_binary_values(ctx,node,a,b);
+ if bv_arithmetic(op,ty){return result;}
+ let mask:i32=ll_id(ctx);ll_begin(ctx,mask);
+ fprintf(ctx.output,"sext <%llu x i1> %%r%d to ",ty.extent,result);ll_type(ctx,node.ty);ll_text(ctx,"\n");return mask;
 }

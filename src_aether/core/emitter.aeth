@@ -1,4 +1,5 @@
 use model::*;
+use vector::*;
 use const_eval::ce_decode_float;
 use runtime::*;
 use memory::bm_c_order;
@@ -61,6 +62,7 @@ fn boot_c_type(ctx:*BootContext,ty:*BootType) {
  if ty.kind==BY_OWN{boot_c_type(ctx,ty.inner);return;}
  if boot_indirect(ty) {if ty.inner.kind==BY_VOID{boot_c_text(ctx,"void");}else{boot_c_type(ctx,ty.inner);}boot_c_text(ctx,"*");return;}
  if ty.kind==BY_STRUCT||ty.kind==BY_ENUM {boot_c_private(ctx,"s");boot_c_number(ctx,ty.id);return;}
+ if ty.kind==BY_VECTOR {boot_c_private(ctx,"v");boot_c_number(ctx,ty.id);return;}
  if ty.kind==BY_ARRAY {boot_c_private(ctx,"a");boot_c_number(ctx,ty.id);return;}
  if ty.kind==BY_VOID {boot_c_private(ctx,"unit");return;}
  if ty.kind==BY_BOOL {boot_c_text(ctx,"bool");return;}
@@ -169,6 +171,7 @@ fn boot_emit_place(ctx:*BootContext,node:*BootNode) {
 }
 fn boot_emit_expr(ctx:*BootContext,node:*BootNode) {
  if ctx.failed||node==0 as *BootNode{return;}
+ if node.kind==BN_VECTOR{boot_c_vector(ctx,node);return;}
  if node.kind==BN_MEMORY{boot_c_memory(ctx,node);return;}
  if node.kind==BN_ENUM_VALUE{
   let mut arg:*BootNode=node.params;while arg!=0 as *BootNode{boot_emit_expr(ctx,arg);arg=arg.next;}
@@ -233,7 +236,9 @@ fn boot_emit_expr(ctx:*BootContext,node:*BootNode) {
  }
  if node.kind==BN_UNARY {
   boot_emit_expr(ctx,node.left);boot_c_decl(ctx,node);
-  if node.op==45&&boot_c_integer(node.ty) {
+  if node.ty.kind==BY_VECTOR&&!bv_float(node.ty){
+   boot_c_vector_cast(ctx,node.ty,false);boot_c_text(ctx,"(-");boot_c_vector_cast(ctx,node.ty,true);boot_c_temp(ctx,node.left);boot_c_text(ctx,")");
+  }else if node.op==45&&boot_c_integer(node.ty) {
    boot_c_text(ctx,"(");boot_c_type(ctx,node.ty);boot_c_text(ctx,")(0ULL-(uint64_t)");boot_c_temp(ctx,node.left);boot_c_text(ctx,")");
   }else{boot_c_op(ctx,node.op);boot_c_temp(ctx,node.left);}
   boot_c_text(ctx,";\n");return;
@@ -273,6 +278,7 @@ fn boot_emit_expr(ctx:*BootContext,node:*BootNode) {
  boot_error(ctx,node.token,"unsupported expression in C emitter");
 }
 fn boot_emit_binary_value(ctx:*BootContext,node:*BootNode){
+  if node.left.ty.kind==BY_VECTOR{boot_c_vector_binary(ctx,node,node.left,node.right);return;}
   if boot_indirect(node.left.ty)&&node.left.ty.inner.kind==BY_VOID&&(node.op==43||node.op==45){boot_c_temp(ctx,node.left);boot_c_text(ctx,";\n");return;}
   let integer:bool=boot_c_integer(node.left.ty);
   if integer&&(node.op==43||node.op==45||node.op==42||node.op==BT_SHL) {
@@ -444,6 +450,7 @@ pub fn boot_emit(ctx:*BootContext)->bool {
  if ctx.web {boot_c_text(ctx,"_Static_assert(sizeof(void *) == 4, \"Web requires wasm32\");\n");}
  if ctx.uses_errno {boot_c_text(ctx,"#include <errno.h>\n");}
  boot_c_text(ctx,"/* Aether Core compiler output. */\n#include <stdint.h>\n#include <stdbool.h>\n#include <stddef.h>\n");
+ boot_c_vectors(ctx);
  boot_c_text(ctx,"typedef struct {} ");boot_c_private(ctx,"unit");boot_c_text(ctx,";\n");
  boot_c_text(ctx,"static int64_t ");boot_c_private(ctx,"sdiv(");boot_c_text(ctx,"int64_t a,int64_t b,unsigned bits,int rem){if(!b)__builtin_trap();int64_t m=bits==64?INT64_MIN:-(INT64_C(1)<<(bits-1));if(a==m&&b==-1)__builtin_trap();return rem?a%b:a/b;}\n");
  boot_c_text(ctx,"static uint64_t ");boot_c_private(ctx,"udiv(");boot_c_text(ctx,"uint64_t a,uint64_t b,unsigned bits,int rem){(void)bits;if(!b)__builtin_trap();return rem?a%b:a/b;}\n");
@@ -527,4 +534,74 @@ fn boot_c_memory(ctx:*BootContext,node:*BootNode) {
 fn boot_c_volatile_place(ctx:*BootContext,node:*BootNode){
  boot_c_text(ctx,"((volatile struct __attribute__((packed)) { ");boot_c_type(ctx,node.ty);
  boot_c_text(ctx," value; }*)");boot_c_place(ctx,node);boot_c_text(ctx,")->value");
+}
+
+// GCC/Clang vector extensions use signed masks. Do integer arithmetic on
+// equal-width unsigned vectors to guarantee modulo behavior with -O2/UBSan.
+fn boot_c_vectors(ctx:*BootContext) {
+ let mut ty:*BootType=ctx.types;
+ while ty!=0 as *BootType{
+  if ty.kind==BY_VECTOR{
+   boot_c_text(ctx,"typedef ");boot_c_type(ctx,ty.inner);boot_c_text(ctx," ");boot_c_type(ctx,ty);
+   boot_c_text(ctx," __attribute__((vector_size(16),aligned(16)));\n");
+   if !bv_float(ty){
+    if ty.extent==4{boot_c_text(ctx,"typedef uint32_t ");}else{boot_c_text(ctx,"typedef uint64_t ");}
+    boot_c_private(ctx,"uv");boot_c_number(ctx,ty.id);boot_c_text(ctx," __attribute__((vector_size(16),aligned(16)));\n");
+   }
+  }
+  ty=ty.next;
+ }
+}
+fn boot_c_vector_cast(ctx:*BootContext,ty:*BootType,unsigned:bool){
+ boot_c_text(ctx,"(");
+ if unsigned{boot_c_private(ctx,"uv");boot_c_number(ctx,ty.id);}else{boot_c_type(ctx,ty);}
+ boot_c_text(ctx,")");
+}
+fn boot_c_vector_binary(ctx:*BootContext,node:*BootNode,a:*BootNode,b:*BootNode){
+ let wrap:bool=bv_arithmetic(node.op,a.ty)&&!bv_float(a.ty);
+ boot_c_vector_cast(ctx,node.ty,false);boot_c_text(ctx,"(");
+ if wrap{boot_c_vector_cast(ctx,a.ty,true);}boot_c_temp(ctx,a);boot_c_op(ctx,node.op);
+ if wrap{boot_c_vector_cast(ctx,a.ty,true);}boot_c_temp(ctx,b);boot_c_text(ctx,");\n");
+}
+fn boot_c_vector(ctx:*BootContext,node:*BootNode){
+ let ty:*BootType=node.aux;let op:i32=node.op;
+ let mut arg:*BootNode=node.params;
+ while arg!=0 as *BootNode{boot_emit_expr(ctx,arg);arg=arg.next;}
+ if ctx.failed{return;}
+ arg=node.params;
+ if op==BV_STORE{
+  boot_c_text(ctx,"__builtin_memcpy(");boot_c_temp(ctx,arg);boot_c_text(ctx,",&");boot_c_temp(ctx,arg.next);
+  boot_c_text(ctx,",16);\n");boot_c_decl(ctx,node);boot_c_text(ctx,"{};\n");return;
+ }
+ if op==BV_EXTRACT{
+  boot_c_text(ctx,"if(");boot_c_temp(ctx,arg.next);fprintf(ctx.output,">=%llu)__builtin_trap();\n",ty.extent);
+ }
+ boot_c_decl(ctx,node);
+ if op==BV_LOAD{
+  boot_c_text(ctx,"{0};\n__builtin_memcpy(&");boot_c_temp(ctx,node);boot_c_text(ctx,",");boot_c_temp(ctx,arg);
+  boot_c_text(ctx,",16);\n");return;
+ }
+ if op==BV_EXTRACT{
+  boot_c_temp(ctx,arg);boot_c_text(ctx,"[");boot_c_temp(ctx,arg.next);boot_c_text(ctx,"];\n");return;
+ }
+ let mut i:u64=0;
+ if op==BV_NEW || op==BV_SPLAT{
+  boot_c_text(ctx,"{");
+  while i<ty.extent{
+   if i!=0{boot_c_text(ctx,",");}boot_c_temp(ctx,arg);if op==BV_NEW{arg=arg.next;}i+=1;
+  }
+  boot_c_text(ctx,"};\n");return;
+ }
+ if op==BV_SUM || op==BV_ALL || op==BV_ANY{
+  boot_c_vector_cast(ctx,node.ty,false);boot_c_text(ctx,"(");
+  while i<ty.extent{
+   if i!=0{if op==BV_SUM{boot_c_text(ctx,"+");}else if op==BV_ALL{boot_c_text(ctx,"&&");}else{boot_c_text(ctx,"||");}}
+   if op==BV_SUM&&!bv_float(ty){
+    if ty.extent==4{boot_c_text(ctx,"(uint32_t)");}else{boot_c_text(ctx,"(uint64_t)");}
+   }
+   boot_c_temp(ctx,arg);fprintf(ctx.output,"[%llu]",i);i+=1;
+  }
+  boot_c_text(ctx,");\n");return;
+ }
+ boot_c_vector_binary(ctx,node,arg,arg.next);
 }

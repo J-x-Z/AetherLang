@@ -2,7 +2,7 @@
 """Native SIMD semantics, unaligned memory, lane traps, and explicit foreign ABI scope."""
 import argparse,json,os,platform,subprocess
 from pathlib import Path
-p=argparse.ArgumentParser(description=__doc__);p.add_argument('--compiler',type=Path,required=True);p.add_argument('--work-dir',type=Path,required=True);p.add_argument('--backends',nargs='+',default=['c','llvm']);a=p.parse_args()
+p=argparse.ArgumentParser(description=__doc__);p.add_argument('--compiler',type=Path,required=True);p.add_argument('--work-dir',type=Path,required=True);p.add_argument('--backends',nargs='+',default=['c','llvm']);p.add_argument('--selfhost',action='store_true');a=p.parse_args()
 root=Path(__file__).resolve().parent/'regressions/simd';work=a.work_dir.resolve();work.mkdir(parents=True,exist_ok=True);compiler=a.compiler.resolve();env={**os.environ,'TMPDIR':str(work)};records=[];cc=os.environ.get('CC','clang')
 def run(label,cmd,fail=False):
  r=subprocess.run(list(map(str,cmd)),text=True,capture_output=True,env=env,timeout=40)
@@ -10,7 +10,7 @@ def run(label,cmd,fail=False):
  assert (r.returncode!=0 if fail else r.returncode==0),f'{label}: {r.returncode}\n{r.stderr}'
  return r
 obj=work/'abi.o';run('C ABI companion',[cc,'-O2','-c',root/'abi.c','-o',obj])
-for name in ['values','abi']:
+for name in ['values','lanes','abi']:
  source=root/(name+'.aeth');run(name+'/check',[compiler,'check',source,'--backend','c'])
  for backend in a.backends:
   if name=='abi' and backend=='llvm' and not(platform.system()=='Darwin' and platform.machine()=='arm64'):
@@ -45,6 +45,14 @@ if 'llvm' in a.backends:
   source=work/(label+'.aeth');source.write_text(text)
   r=run(label+'/explicit boundary',[compiler,source,'--backend','llvm','--emit-obj','-o',work/(label+'.o')],True)
   assert 'foreign vector ABI' in r.stderr
+ if a.selfhost:
+  # Hosted cross-linking still belongs to the seed. Use the native driver's
+  # neutral IR and select each hosted target at the external assembler step.
+  neutral=work/'vectors.ll'
+  run('emit neutral vectors',[compiler,root/'values.aeth','--backend','llvm','--emit-llvm','-O0','-o',neutral])
+  assert '<4 x float>' in neutral.read_text() and 'align 1' in neutral.read_text()
  for target in ['x86_64-unknown-linux-gnu','aarch64-unknown-linux-gnu']:
-  run('internal vector cross object/'+target,[compiler,root/'values.aeth','--backend','llvm','--emit-obj','--target',target,'-O2','-o',work/(target+'.o')])
+  args=([cc,'--target='+target,'-c',neutral] if a.selfhost else
+        [compiler,root/'values.aeth','--backend','llvm','--emit-obj','--target',target])
+  run('internal vector cross object/'+target,[*args,'-O2','-o',work/(target+'.o')])
 print(f'{len(records)} SIMD checks passed; evidence: {work / "results.json"}')

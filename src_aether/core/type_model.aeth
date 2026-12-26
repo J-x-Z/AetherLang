@@ -1,5 +1,6 @@
 use model::*;
 use runtime::*;
+use vector::*;
 use interface_types::*;
 use memory_volatile::vm_indirect;
 use const_eval::*;
@@ -21,7 +22,7 @@ pub fn boot_primitive_type(ctx:*BootContext,name:*u8)->*BootType {
  if strcmp(name,"u64")==0 || strcmp(name,"usize")==0 {return boot_type(ctx,BY_U64);}
  if strcmp(name,"f32")==0 {return boot_type(ctx,BY_F32);}
  if strcmp(name,"f64")==0 {return boot_type(ctx,BY_F64);}
- return 0 as *BootType;
+ return bv_type(ctx,name);
 }
 pub fn boot_array_type(ctx:*BootContext,inner:*BootType,count:u64)->*BootType {
  let mut ty:*BootType=ctx.types;
@@ -118,7 +119,7 @@ pub fn boot_layout(ctx:*BootContext,ty:*BootType,depth:i32,token:*BootToken)->bo
   if payload_size>limit-prefix-alignment{boot_error(ctx,token,"enum object exceeds signed address space");return false;}
   size=prefix+payload_size;size=size+(alignment-size%alignment)%alignment;
   ty.extent=payload_size/payload_align;ty.inner=boot_type(ctx,BY_U8);
-  if payload_align==2{ty.inner=boot_type(ctx,BY_U16);}if payload_align==4{ty.inner=boot_type(ctx,BY_U32);}if payload_align==8{ty.inner=boot_type(ctx,BY_U64);}
+  if payload_align==2{ty.inner=boot_type(ctx,BY_U16);}if payload_align==4{ty.inner=boot_type(ctx,BY_U32);}if payload_align==8{ty.inner=boot_type(ctx,BY_U64);}if payload_align==16{ty.inner=bv_vector(ctx,BY_I32);}
  }
  ty.layout_size=size;ty.layout_align=alignment;return true;
 }

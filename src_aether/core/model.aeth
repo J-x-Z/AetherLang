@@ -131,6 +131,7 @@ pub struct BootTypeBinding{formal:*BootType,actual:*BootType,next:*BootTypeBindi
 pub struct BootInstance{source:*BootNode,arguments:*BootTypeArgument,function:*BootNode,next:*BootInstance}
 
 pub const BN_MEMORY:i32=59;
+pub const BY_VECTOR:i32=30; pub const BN_VECTOR:i32=60;
 
 pub const BF_VOLATILE:i32=4194304;
 pub const BF_INTERRUPT:i32=8388608;
