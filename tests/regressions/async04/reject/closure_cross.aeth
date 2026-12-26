@@ -1,0 +1,6 @@
+async fn f(n:i32)->i32{
+ let add:_=|x:i32|->i32{x+n};
+ await yield_now();
+ return add(1);
+}
+fn main(){}

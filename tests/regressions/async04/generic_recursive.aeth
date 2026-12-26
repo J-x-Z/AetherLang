@@ -1,0 +1,13 @@
+extern "C"{fn malloc(n:usize)->*void;fn free(p:*void);}
+async fn relay<T>(x:T,n:i32)->T{
+ if n==0{return x;}
+ await yield_now();
+ return await box_task(relay(x,n-1));
+}
+fn main()->i32{
+ let mut x:_=relay(41,2);
+ match x.poll(){Pending()=>{},_=>{return 1;}}
+ match x.poll(){Pending()=>{},_=>{return 2;}}
+ match x.poll(){Ready(41)=>{},_=>{return 3;}}
+ return 0;
+}

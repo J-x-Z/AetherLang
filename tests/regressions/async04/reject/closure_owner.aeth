@@ -1,0 +1,1 @@
+struct Ticket{id:i32}@drop fn release(t:own Ticket){}fn main(){let n:own Ticket=unsafe{Ticket{id:7} as own Ticket};let f:_=async ||->i32{await yield_now();return n.id;};let mut t:_=f();t.cancel();}

@@ -1,0 +1,7 @@
+async fn parent()->i32{
+ let poll:_=||->i32{await yield_now();return 3;};
+ let value:i32=poll();
+ await yield_now();
+ return value;
+}
+fn main(){}

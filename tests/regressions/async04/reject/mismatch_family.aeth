@@ -1,0 +1,1 @@
+use result::Result;use option::Option;async fn n()->Option<i32>{await yield_now();return Option::Some(3);}async fn f()->Result<i32,i32>{let x:i32=await n()?;return Result::Ok(x);}fn main(){}

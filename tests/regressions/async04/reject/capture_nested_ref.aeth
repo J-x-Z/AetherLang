@@ -1,0 +1,1 @@
+struct View{x:&i32}fn main(){let n:i32=7;let v:View=View{x:&n};let f:_=async ||->i32{await yield_now();return *v.x;};let mut t:_=f();t.cancel();}

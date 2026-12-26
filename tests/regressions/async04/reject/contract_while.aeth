@@ -1,0 +1,1 @@
+async fn job()->i32{let mut n:i32=0;while [invariant n>=0] n<2{await yield_now();n+=1;}return n;}fn main(){}

@@ -1,0 +1,23 @@
+use result::Result;
+async fn query(n:i32)->Result<bool,i32>{
+ await yield_now();
+ if n<0{return Result::Err(n);}
+ return Result::Ok(n==0);
+}
+async fn relay(n:i32)->Result<i32,i32>{
+ if await query(n)?{return Result::Ok(1);}
+ return Result::Ok(0);
+}
+fn main()->i32{
+ let mut i:i32=-1;
+ while i<=1{
+  let mut t:_=relay(i);
+  match t.poll(){Pending()=>{},_=>{return 1;}}
+  match t.poll(){
+   Ready(v)=>{match v{Result::Ok(n)=>{if i<0||n!=1-i{return 2;}},Result::Err(e)=>{if i>=0||e!=i{return 3;}}}},
+   _=>{return 4;}
+  }
+  i+=1;
+ }
+ return 0;
+}

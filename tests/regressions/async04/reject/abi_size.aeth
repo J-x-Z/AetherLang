@@ -1,0 +1,6 @@
+extern "C"{fn malloc(n:u8)->*void;}
+async fn f(n:i32)->i32{
+ if n==0{return n;}
+ return await box_task(f(n-1));
+}
+fn main(){}

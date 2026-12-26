@@ -1,0 +1,129 @@
+// A local async closure snapshots a concrete, immutable environment at its
+// definition. Reuse the ordinary free-variable walker (including patterns,
+// shadowing and owner checks), then pass that environment by value to a
+// generated async constructor. No stack address is captured by a task.
+use model::*;
+use runtime::*;
+use type_model::*;
+use closures::boot_closure_prepare;
+use borrow_model::br_contains;
+use async_text::at_name;
+use pattern_model::PM_BIND;
+
+fn ac_marker(n:*BootNode)->bool{
+ return n!=0 as *BootNode&&n.kind==BN_CALL&&n.name!=0 as *u8&&strcmp(n.name,"@async_closure")==0;
+}
+pub fn ac_needed(first:*BootNode)->bool{
+ let mut n:*BootNode=first;
+ while n!=0 as *BootNode{
+  if ac_marker(n)||ac_needed(n.left)||ac_needed(n.right)||ac_needed(n.third)||ac_needed(n.params)||ac_needed(n.body){return true;}
+  n=n.next;
+ }
+ return false;
+}
+fn ac_bind(ctx:*BootContext,n:*BootNode){
+ let b:*BootBinding=boot_alloc(ctx,size_of(BootBinding) as u64) as *BootBinding;if ctx.failed{return;}
+ b.node=n;b.name=n.name;b.next=ctx.bindings;ctx.bindings=b;
+}
+fn ac_shadow(ctx:*BootContext,n:*BootNode){
+ let local:*BootNode=boot_node(ctx,BN_PARAM,n.token);if ctx.failed{return;}
+ local.name=n.name;local.ty=boot_type(ctx,BY_INFER);ac_bind(ctx,local);
+}
+fn ac_pattern(ctx:*BootContext,pattern:*BootNode){
+ let mut n:*BootNode=pattern;
+ while n!=0 as *BootNode&&!ctx.failed{
+  if n.kind==BN_PATTERN&&n.op==PM_BIND{ac_shadow(ctx,n);}
+  ac_pattern(ctx,n.params);n=n.next;
+ }
+}
+fn ac_target(ctx:*BootContext,n:*BootNode)->*BootNode{
+ if n.name==0 as *u8||n.lookup!=0 as *BootModule{return 0 as *BootNode;}
+ let mut b:*BootBinding=ctx.bindings;
+ while b!=0 as *BootBinding{
+  if strcmp(b.name,n.name)==0{
+   if b.node.kind==BN_LET&&b.node.ty!=0 as *BootType&&b.node.ty.callable!=0 as *BootNode&&(b.node.ty.callable.flags&BF_ASYNC)!=0{return b.node.ty.callable;}
+   break;
+  }
+  b=b.next;
+ }
+ return 0 as *BootNode;
+}
+fn ac_rename(first:*BootNode,environment:*BootNode){
+ let mut n:*BootNode=first;
+ while n!=0 as *BootNode{
+  if n.kind==BN_IDENT&&n.decl==environment{n.name=environment.name;n.ty=environment.ty;}
+  ac_rename(n.left,environment);ac_rename(n.right,environment);ac_rename(n.third,environment);
+  ac_rename(n.body,environment);ac_rename(n.params,environment);n=n.next;
+ }
+}
+fn ac_lift(ctx:*BootContext,n:*BootNode){
+ let closure:*BootNode=n.left.params;
+ if n.ty==0 as *BootType||n.ty.kind!=BY_INFER||closure.ty==0 as *BootType||closure.ty.kind==BY_INFER||ctx.function.generics!=0 as *BootNode{
+  boot_diagnostic(ctx,n.token,"E2406","async closures require a local let name:_ and explicit result type in a concrete function");return;
+ }
+ let task:*BootNode=boot_closure_prepare(ctx,closure);if ctx.failed{return;}
+ let environment:*BootNode=task.params;
+ if environment.ty.kind==BY_MUTREF||br_contains(closure.ty,0){
+  boot_diagnostic(ctx,n.token,"E2406","async closure captures must be immutable copies without checked references");return;
+ }
+ let mut field:*BootNode=closure.ty.fields;
+ while field!=0 as *BootNode{
+  if field.ty==0 as *BootType||field.ty.kind==BY_INFER||!boot_type_concrete(field.ty,0)||field.ty.callable!=0 as *BootNode{
+   boot_diagnostic(ctx,field.token,"E2406","async closure captures require explicit concrete value types");return;
+  }
+  field=field.next;
+ }
+ task.name=at_name(ctx,"closure");task.flags=BF_ASYNC;
+ environment.name=at_name(ctx,"captures");environment.flags=0;environment.ty=closure.ty;
+ ac_rename(task.body,environment);
+ n.ty=closure.ty;n.left=closure;
+}
+fn ac_visit(ctx:*BootContext,first:*BootNode){
+ let mut n:*BootNode=first;
+ while n!=0 as *BootNode&&!ctx.failed{
+  if n.kind==BN_BLOCK{
+   let saved:*BootBinding=ctx.bindings;ac_visit(ctx,n.body);ctx.bindings=saved;
+  }else if n.kind==BN_LET{
+   if ac_marker(n.left){ac_lift(ctx,n);}else{ac_visit(ctx,n.left);}
+   if !ctx.failed{ac_bind(ctx,n);}
+  }else if n.kind==BN_ARM{
+   let saved:*BootBinding=ctx.bindings;ac_pattern(ctx,n.left);
+   ac_visit(ctx,n.right);ac_visit(ctx,n.body);ctx.bindings=saved;
+  }else if n.kind==BN_CLOSURE||n.kind==BN_RANGE_FOR{
+   let saved:*BootBinding=ctx.bindings;
+   if n.kind==BN_CLOSURE{
+    let mut p:*BootNode=n.params;while p!=0 as *BootNode{ac_bind(ctx,p);p=p.next;}
+   }else{ac_visit(ctx,n.left);ac_visit(ctx,n.right);ac_shadow(ctx,n);}
+   ac_visit(ctx,n.body);ctx.bindings=saved;
+  }else if ac_marker(n){
+   boot_diagnostic(ctx,n.token,"E2406","bind an async closure to a local before calling it");
+  }else if n.kind==BN_CALL&&n.left!=0 as *BootNode&&n.left.kind==BN_IDENT{
+   let target:*BootNode=ac_target(ctx,n.left);ac_visit(ctx,n.params);
+   if target!=0 as *BootNode&&!ctx.failed{
+    let captures:*BootNode=n.left;let id:*BootNode=boot_node(ctx,BN_IDENT,n.token);if ctx.failed{return;}
+    id.name=target.name;n.name=id.name;n.left=id;captures.next=n.params;n.params=captures;
+   }
+  }else if n.kind==BN_IDENT&&ac_target(ctx,n)!=0 as *BootNode{
+   boot_diagnostic(ctx,n.token,"E2406","an async closure is a local direct-call value; invoke it to obtain a task");
+  }else{
+   ac_visit(ctx,n.left);ac_visit(ctx,n.right);ac_visit(ctx,n.third);ac_visit(ctx,n.params);ac_visit(ctx,n.body);
+  }
+  n=n.next;
+ }
+}
+pub fn ac_expand(ctx:*BootContext)->bool{
+ if !ac_needed(ctx.program.body){return true;}
+ if !boot_normalize(ctx){return false;}
+ let saved:*BootModule=ctx.module;let active:*BootNode=ctx.function;let locals:*BootBinding=ctx.bindings;
+ let mut item:*BootNode=ctx.program.body;
+ while item!=0 as *BootNode&&!ctx.failed{
+  if item.kind==BN_FN&&item.generics==0 as *BootNode&&item.body!=0 as *BootNode&&ac_needed(item.body){
+   ctx.bindings=0 as *BootBinding;ctx.function=item;ctx.module=item.owner;
+   let mut param:*BootNode=item.params;
+   while param!=0 as *BootNode&&!ctx.failed{ac_bind(ctx,param);param=param.next;}
+   ac_visit(ctx,item.body);
+  }
+  item=item.next;
+ }
+ ctx.bindings=locals;ctx.function=active;ctx.module=saved;return !ctx.failed;
+}

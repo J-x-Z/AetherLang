@@ -1,0 +1,23 @@
+struct Guard{id:i32}
+static mut drops:i32=0;
+fn guard(id:i32)->own Guard{unsafe{Guard{id:id} as own Guard}}
+@drop fn release(g:own Guard){drops=drops*10+g.id;}
+fn consume(t:own Guard,n:i32)->i32{return t.id+n;}
+async fn value(t:own Guard)->i32{await yield_now();return t.id;}
+async fn relay()->i32{
+ let parent:own Guard=guard(1);
+ return consume(guard(2),await value(guard(3)))+parent.id;
+}
+fn main()->i32{
+ let mut task:_=relay();
+ match task.poll(){Pending()=>{},_=>{return 1;}}
+ if drops!=0{return 2;}
+ match task.poll(){Ready(6)=>{},_=>{return 3;}}
+ if drops!=321{return 4;}
+ drops=0;
+ let mut stop:_=relay();
+ match stop.poll(){Pending()=>{},_=>{return 5;}}
+ stop.cancel();
+ if drops!=321{return 6;}
+ return 0;
+}

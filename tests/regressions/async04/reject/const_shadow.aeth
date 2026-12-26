@@ -1,0 +1,1 @@
+async fn f<const N:usize>(x:[i32;N])->usize{let N:usize=42;await yield_now();return N;}fn main(){let xs:[i32;1]=[1];let mut t:_=f(xs);t.cancel();}

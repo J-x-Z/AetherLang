@@ -16,3 +16,4 @@ pub fn at_name(ctx:*BootContext,prefix:*u8)->*u8{
   if !collision{return name;}
  }
 }
+pub fn at_alias(state:*AsyncState,ty:*BootType)->*u8{let name:*u8=at_name(state.ctx,"type");let alias:*BootType=boot_named_type(state.ctx,name);if !state.ctx.failed{alias.kind=BY_ALIAS;alias.inner=ty;alias.complete=true;}return name;}

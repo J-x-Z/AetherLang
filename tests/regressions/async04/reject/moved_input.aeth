@@ -1,0 +1,8 @@
+struct Guard{id:i32}
+@drop fn release(item:own Guard){}
+async fn child(item:own Guard)->i32{await yield_now();return item.id;}
+async fn parent(item:own Guard)->i32{
+ let n:i32=await child(item);
+ return n+item.id;
+}
+fn main(){}

@@ -1,0 +1,1 @@
+async fn n()->i32{await yield_now();return 3;}async fn f()->i32{return unsafe{await n()};}fn main(){}

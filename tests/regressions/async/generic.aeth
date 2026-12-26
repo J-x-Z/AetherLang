@@ -1,0 +1,1 @@
+async fn f<T>(x:T)->T{await yield_now();return x;}fn main(){}

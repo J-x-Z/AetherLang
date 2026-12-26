@@ -1,0 +1,7 @@
+async fn value()->i32{await yield_now();42}
+fn main()->i32{
+ let mut z:_=value();
+ match z.poll(){Pending()=>{},_=>{return 1;}}
+ match z.poll(){Ready(42)=>{},_=>{return 2;}}
+ return 0;
+}

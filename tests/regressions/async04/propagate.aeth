@@ -1,0 +1,54 @@
+use result::Result;
+use option::Option;
+struct Ticket{id:i32}
+static mut order:i32=0;
+fn own_one(id:i32)->own Ticket{unsafe{Ticket{id:id} as own Ticket}}
+@drop fn release(t:own Ticket){order=order*10+t.id;}
+async fn child(n:i32,err:bool)->Result<i32,i32>{
+ let t:own Ticket=own_one(n);
+ await yield_now();
+ if err{return Result::Err(t.id);}
+ return Result::Ok(t.id+1);
+}
+fn get(n:i32)->Result<i32,i32>{if n==4{return Result::Err(7);}return Result::Ok(n);}
+async fn parent(i:i32)->Result<i32,i32>{
+ let a:own Ticket=own_one(1);
+ let x:i32=await child(2,i==2)?;
+ let y:i32=(await child(3,i==3))?;
+ let z:i32=get(i)?;
+ return Result::Ok(x+y+z);
+}
+async fn maybe(n:i32)->Option<i32>{await yield_now();if n==0{return Option::None;}return Option::Some(n);}
+async fn plus(n:i32)->Option<i32>{return Option::Some((await maybe(n))?+1);}
+fn main()->i32{
+ let mut i:i32=1;
+ while i<=4{
+  order=0;
+  let mut t:_=parent(i);
+  match t.poll(){Pending()=>{},_=>{return 1;}}
+  if i!=2{match t.poll(){Pending()=>{},_=>{return 2;}}}
+  match t.poll(){Ready(r)=>{match r{
+   Result::Err(v)=>{if ((i==2||i==3)&&i==v)||(i==4&&v==7){}else{return 3;}},
+   Result::Ok(v)=>{if i!=1||v!=8{return 4;}}
+  }},_=>{return 5;}}
+  if (i==2&&order!=21)||(i!=2&&order!=231){return 6;}
+  match t.poll(){Finished()=>{},_=>{return 7;}}
+  i+=1;
+ }
+ order=0;
+ let mut first:_=parent(1);
+ match first.poll(){Pending()=>{},_=>{return 8;}}
+ first.cancel();if order!=21{return 9;}
+ order=0;
+ let mut second:_=parent(1);
+ match second.poll(){Pending()=>{},_=>{return 10;}}
+ match second.poll(){Pending()=>{},_=>{return 11;}}
+ second.cancel();if order!=231{return 12;}
+ let mut none:_=plus(0);
+ match none.poll(){Pending()=>{},_=>{return 13;}}
+ match none.poll(){Ready(value)=>{match value{Option::None=>{},_=>{return 14;}}},_=>{return 15;}}
+ let mut some:_=plus(5);
+ match some.poll(){Pending()=>{},_=>{return 16;}}
+ match some.poll(){Ready(value)=>{match value{Option::Some(6)=>{},_=>{return 17;}}},_=>{return 18;}}
+ return 0;
+}

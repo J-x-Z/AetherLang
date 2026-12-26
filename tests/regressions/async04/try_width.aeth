@@ -1,0 +1,19 @@
+use result::Result;
+async fn test(n:u8)->Result<u8,i64>{
+ await yield_now();
+ if n==0{return Result::Err(5000000001);}
+ return Result::Ok(n);
+}
+async fn parent(n:u8)->Result<i32,i64>{
+ let x:u8=await test(n)?;
+ return Result::Ok(1000+x as i32);
+}
+fn main()->i32{
+ let mut t:_=parent(0);
+ match t.poll(){Pending()=>{},_=>{return 1;}}
+ match t.poll(){Ready(r)=>{match r{Result::Err(5000000001)=>{},_=>{return 2;}}},_=>{return 3;}}
+ let mut s:_=parent(3);
+ match s.poll(){Pending()=>{},_=>{return 4;}}
+ match s.poll(){Ready(r)=>{match r{Result::Ok(1003)=>{},_=>{return 5;}}},_=>{return 6;}}
+ return 0;
+}

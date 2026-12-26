@@ -1,0 +1,14 @@
+use result::Result;
+async fn get()->Result<i32,i32>{
+ let f:_=|x:Result<i32,i32>|->Result<i32,i32>{return Result::Ok(x?+1);};
+ let x:Result<i32,i32>=Result::Ok(3);
+ let y:Result<i32,i32>=f(x);
+ await yield_now();
+ return y;
+}
+fn main()->i32{
+ let mut x:_=get();
+ match x.poll(){Pending()=>{},_=>{return 1;}}
+ match x.poll(){Ready(r)=>{match r{Result::Ok(4)=>{},_=>{return 2;}}},_=>{return 3;}}
+ return 0;
+}

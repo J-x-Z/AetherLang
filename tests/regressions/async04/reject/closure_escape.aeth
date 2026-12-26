@@ -1,0 +1,1 @@
+fn main(){let f:_=async ||->i32{await yield_now();return 7;};let g:_=f;let mut t:_=g();t.cancel();}

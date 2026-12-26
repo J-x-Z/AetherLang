@@ -464,16 +464,19 @@ original checks. A task dropped before its first poll releases its captured
 owners; cancellation after suspension also releases a stored child.
 
 This surface is cooperative and single-threaded, without an implicit executor.
-Async functions are concrete and non-generic, with at most 64 suspension
-points and an acyclic child-frame graph of depth at most 32. Direct await
-statements and local await initializers can suspend inside ordinary blocks,
-`if`/`else`, `while` and `loop`. Branch conditions run once per decision.
-Loop exits and cancellation release the live owners in those scopes.
-Checked references cannot survive suspension. Await in a condition or a
-call argument, async closures, effect
-contracts on async declarations and async `?` propagation are diagnosed; use an
-explicit Result match/return. Ordinary suspension-free blocks still support
-loops, borrowed interfaces, closures and const-generic algorithms.
+Core accepts type and const-generic async constructors, typed local async
+closures with immutable value captures, and Result or Option propagation.
+Conditions, short-circuit operators, named call arguments and return values
+can contain awaits. A loan can end before a suspension. Checked references
+cannot survive one. Async declaration contracts, explicit effect bounds and
+suspending loops with invariants remain unsupported.
+
+Each function allows 64 static suspension points and 1024 control-flow
+blocks. Inline child paths are acyclic and contain at most 32 frames.
+Recursive paths require an explicit `await box_task(child(...))` edge on
+each cycle. This hosted allocation traps on allocation failure or a 33rd
+indirect edge. See [async semantics and differential tests](ASYNC04.md)
+for examples, cancellation behavior and remaining restrictions.
 
 `tests/bootstrap_async.py` runs the shared Core/Script workloads through the
 self-hosted C and LLVM backends at O0/O2 and with ASan/UBSan. It also verifies

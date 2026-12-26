@@ -18,7 +18,7 @@ def run(label,cmd,expected=0,diagnostic=None):
  assert r.returncode==expected,f'{label}: {r.returncode}\n{r.stdout}\n{r.stderr}'
  if diagnostic: assert diagnostic in r.stderr,f'{label}: {r.stderr}'
  return r
-cases=['basic.aeth','combined.aeth','resources.aeth','interleave.aeth','modules.aeth','basic.ath','modules.ath','compositions.ath','aliases.ath','control_flow.aeth','control_flow.ath','match_control.aeth']
+cases=['basic.aeth','combined.aeth','resources.aeth','interleave.aeth','modules.aeth','basic.ath','modules.ath','compositions.ath','aliases.ath','control_flow.aeth','control_flow.ath','match_control.aeth','generic.aeth','nested_argument.aeth','await_condition.aeth']
 for case in cases:
  run(f'{case}/check',[compiler,'check',root/case,'--sysroot',repo])
  for backend in a.backends:
@@ -35,10 +35,10 @@ if not a.no_sanitize:
 negatives={
  'outside.aeth':('fn main(){await yield_now();}','E2406'),
  'native_export.aeth':('#[no_mangle] async fn exported()->i32{return 7;}fn main(){}','E2406'),
- 'generic.aeth':('async fn f<T>(x:T)->T{await yield_now();return x;}fn main(){}','E2406'),
+ 'generic_conflict.aeth':('async fn same<T>(x:T,y:T)->T{await yield_now();return x;} async fn parent()->i32{let z:i32=await same(true,7);return z;} fn main(){}','E2100'),
  'recursive.aeth':('async fn f()->i32{let x:i32=await f();return x;}fn main(){}','E2406'),
  'condition.aeth':('async fn f(){if await yield_now() {}}fn main(){}','E2406'),
- 'nested_argument.aeth':('async fn f(x:i32)->i32{return x;}async fn g(){let x:i32=await f(await f(1));}fn main(){}','E2406'),
+ 'nested_bad_child.aeth':('fn child(x:i32)->i32{x} async fn parent(){let x:i32=await f(await child(1));} async fn f(n:i32)->i32{return n;} fn main(){}','E2406'),
  'not_future.aeth':('fn f()->i32{1}async fn g()->i32{let x:i32=await f();return x;}fn main(){}','E2406'),
  'uninitialized.aeth':('async fn f(){let x:i32;await yield_now();}fn main(){}','E2406'),
  'reference.aeth':('async fn f(x:&i32)->i32{await yield_now();return *x;}fn main(){}','E2405'),

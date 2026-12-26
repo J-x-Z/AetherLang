@@ -1,0 +1,16 @@
+fn sum(a:&i32,b:i32)->i32{return *a+b;}
+async fn relay(x:i32)->i32{
+ let mut local:i32=x;
+ let r:&mut i32=&mut local;
+ *r+=1;
+ let value:i32=*r;
+ await yield_now();
+ let final_view:&i32=&local;
+ return sum(final_view,value);
+}
+fn main()->i32{
+ let mut t:_=relay(4);
+ match t.poll(){Pending()=>{},_=>{return 1;}}
+ match t.poll(){Ready(10)=>{},_=>{return 2;}}
+ return 0;
+}

@@ -1,0 +1,1 @@
+fn add(x:&i32,y:i32)->i32{*x+y}async fn f()->i32{await yield_now();return 4;}async fn g()->i32{let x:i32=2;return add(&x,await f());}fn main(){}

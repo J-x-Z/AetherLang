@@ -1,0 +1,1 @@
+async fn bare<T>(){await yield_now();} fn main(){let mut t:_=bare();t.cancel();}

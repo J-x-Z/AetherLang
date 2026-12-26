@@ -1,0 +1,3 @@
+async fn a(n:i32)->i32{return await b(n);}
+async fn b(n:i32)->i32{return await a(n);}
+fn main(){}

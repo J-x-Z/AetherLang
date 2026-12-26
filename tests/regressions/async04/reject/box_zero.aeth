@@ -1,0 +1,1 @@
+async fn f(){await box_task();}fn main(){}

@@ -1,0 +1,1 @@
+struct G{x:i32}@drop fn drop_g(x:own G){}async fn child(x:own G,y:own G){await yield_now();}async fn f(x:own G){await child(x,x);}fn main(){}

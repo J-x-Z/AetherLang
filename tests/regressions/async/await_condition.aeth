@@ -1,0 +1,1 @@
+async fn ok()->bool{return true;}async fn f(){if await ok(){return;}}fn main(){}

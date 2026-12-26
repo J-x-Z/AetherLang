@@ -1,0 +1,43 @@
+struct Guard{id:i32}
+static mut drops:i32=0;
+static mut live:i32=0;
+fn guard(id:i32)->own Guard{live+=1;unsafe{Guard{id:id} as own Guard}}
+@drop fn release(g:own Guard){drops=drops*10+g.id;live-=1;}
+async fn visit(n:i32)->i32{
+ let g:own Guard=guard(n);
+ await yield_now();
+ if n==1{return g.id;}
+ let sum:i32=await box_task(visit(n-1));
+ return sum+g.id;
+}
+fn main()->i32{
+ let mut task:_=visit(4);
+ let mut n:i32=0;
+ while n<4{
+  match task.poll(){Pending()=>{},_=>{return 1;}}
+  n+=1;
+  if live!=n{return 2;}
+ }
+ match task.poll(){Ready(10)=>{},_=>{return 3;}}
+ if drops!=1234||live!=0{return 4;}
+ match task.poll(){Finished()=>{},_=>{return 5;}}
+ // Cancel both before entry and with every possible active child.
+ let mut depth:i32=0;
+ while depth<=5{
+  drops=0;
+  let mut stop:_=visit(5);
+  let mut count:i32=0;
+  while count<depth{
+   match stop.poll(){Pending()=>{},_=>{return 6;}}
+   count+=1;
+  }
+  if live!=depth{return 7;}
+  stop.cancel();
+  let mut expected:i32=0;
+  let mut id:i32=6-depth;
+  while id<=5{expected=expected*10+id;id+=1;}
+  if drops!=expected||live!=0{return 8;}
+  depth+=1;
+ }
+ return 0;
+}

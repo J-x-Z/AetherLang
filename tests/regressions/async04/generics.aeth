@@ -1,0 +1,27 @@
+use result::Result;
+async fn identity<T>(x:T)->T{await yield_now();return x;}
+async fn chain<T>(x:T)->T{let n:T=await identity(x);return await identity(n);}
+async fn first<T,const N:usize>(xs:[T;N])->T{await yield_now();return xs[0];}
+async fn wrap<T>(v:T)->Result<T,i32>{let y:T=await chain(v);return Result::Ok(y);}
+async fn run()->Result<i32,i32>{
+ let x:i32=await identity(3);
+ let b:bool=await identity(true);
+ let array:[i32;3]=[8,9,10];
+ let head:i32=await first(array);
+ let value:i32=await wrap(x)?;
+ if b{return Result::Ok(head+value);}
+ return Result::Err(9);
+}
+fn main()->i32{
+ let mut t:_=run();
+ let mut n:i32=0;
+ loop{
+  match t.poll(){Pending()=>{n+=1;},Ready(value)=>{match value{Result::Ok(11)=>{},_=>{return 1;}}break;},_=>{return 2;}}
+ }
+ if n!=5{return 3;}
+ let mut separate:_=chain(11 as i64);
+ match separate.poll(){Pending()=>{},_=>{return 4;}}
+ match separate.poll(){Pending()=>{},_=>{return 5;}}
+ match separate.poll(){Ready(11)=>{},_=>{return 6;}}
+ return 0;
+}

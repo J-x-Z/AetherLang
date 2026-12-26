@@ -1,0 +1,13 @@
+use secondary::id;
+use secondary::run;
+async fn parent()->i32{
+ let first:i32=await run(3);
+ return await id(first);
+}
+fn main()->i32{
+ let mut task:_=parent();
+ match task.poll(){Pending()=>{},_=>{return 1;}}
+ match task.poll(){Pending()=>{},_=>{return 2;}}
+ match task.poll(){Ready(3)=>{},_=>{return 3;}}
+ return 0;
+}

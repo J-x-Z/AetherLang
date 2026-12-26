@@ -1,0 +1,1 @@
+async fn child()->i32{await yield_now();return 3;}async fn g()->i32{let box_task:i32=1;return await box_task(child());}fn main(){}

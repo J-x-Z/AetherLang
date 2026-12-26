@@ -1,0 +1,17 @@
+async def delayed(n: int) -> int:
+    await yield_now()
+    return n + 1
+async def under(n: int) -> bool:
+    await yield_now()
+    return n < 2
+def plus(a: int, b: int) -> int:
+    return a + b
+async def go() -> int:
+    i = 0
+    while await under(i):
+        i += 1
+    if await under(1):
+        return plus(await delayed(i), await delayed(await delayed(2)))
+    return 0
+def main():
+    return block_on(go()) - 7

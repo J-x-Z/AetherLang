@@ -31,7 +31,7 @@ pub fn specialize_for_width(program: Program, width: PointerWidth) -> Result<Pro
 }
 
 pub(super) fn specialize_with_templates(program: Program, width: PointerWidth, templates: Option<&mut Vec<Item>>) -> Result<Program> {
-    let program = async_tasks::lower(program)?;
+    let program = async_tasks::lower(program, width)?;
     Specializer::new(&program, width)?.run(program, templates)
 }
 

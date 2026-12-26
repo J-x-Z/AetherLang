@@ -1,0 +1,8 @@
+async fn visit(n:i32)->i32{
+ if n==0{return 0;}
+ return await box_task(visit(n-1));
+}
+fn main()->i32{
+ let mut t:_=visit(33);
+ match t.poll(){Ready(0)=>{return 9;},_=>{return 8;}}
+}

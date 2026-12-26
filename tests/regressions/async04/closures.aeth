@@ -1,0 +1,30 @@
+struct Offset{value:i32}
+static mut trace:i32=0;
+async fn nested(x:i32)->i32{
+ let base:Offset=Offset{value:7};
+ let sub:_=async |y:i32|->i32{trace+=1;await yield_now();return x+y+base.value;};
+ await yield_now();
+ return await sub(3);
+}
+fn main()->i32{
+ let mut bias:i32=9;
+ let add:_=async |x:i32|->i32{await yield_now();return x+bias;};
+ bias=99;
+ let mut a:_=add(1);
+ let mut b:_=add(2);
+ match a.poll(){Pending()=>{},_=>{return 1;}}
+ match b.poll(){Pending()=>{},_=>{return 2;}}
+ b.cancel();
+ match a.poll(){Ready(10)=>{},_=>{return 3;}}
+ let mut parent:_=nested(2);
+ match parent.poll(){Pending()=>{},_=>{return 4;}}
+ if trace!=0{return 5;}
+ match parent.poll(){Pending()=>{},_=>{return 6;}}
+ if trace!=1{return 7;}
+ match parent.poll(){Ready(12)=>{},_=>{return 8;}}
+ let zero:_=async ||->i32{await yield_now();42};
+ let mut z:_=zero();
+ match z.poll(){Pending()=>{},_=>{return 9;}}
+ match z.poll(){Ready(42)=>{},_=>{return 10;}}
+ return 0;
+}

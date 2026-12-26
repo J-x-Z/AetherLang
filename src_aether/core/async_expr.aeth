@@ -1,0 +1,278 @@
+// Lift suspension points into the existing statement dispatcher. A prefix lives
+// only until the original expression has consumed its temporaries. No call,
+// load of mutable storage or short-circuited operand is moved past an await.
+use model::*;
+use runtime::*;
+use type_model::*;
+use borrow_model::br_contains;
+use async_model::*;
+use async_text::at_name;
+use async_indirect::ai_child;
+use enum_model::{BootTryShape,boot_try_shape};
+use pattern_model::{PM_BIND,PM_VARIANT};
+
+pub struct AsyncPrefix { state:*AsyncState, live:*AsyncSlot, first:*BootNode, last:*BootNode }
+pub struct AsyncEnd { part:*AsyncPart, tail:*BootNode }
+
+fn ae_id(ctx:*BootContext,token:*BootToken,name:*u8)->*BootNode {
+ let id:*BootNode=boot_node(ctx,BN_IDENT,token);if !ctx.failed{id.name=name;}return id;
+}
+fn ae_append(prefix:*AsyncPrefix,node:*BootNode){
+ if prefix.last==0 as *BootNode{prefix.first=node;}else{prefix.last.next=node;}
+ prefix.last=node;
+}
+fn ae_has(node:*BootNode)->bool{
+ let mut item:*BootNode=node;
+ while item!=0 as *BootNode{if ae_one(item){return true;}item=item.next;}
+ return false;
+}
+fn ae_one(node:*BootNode)->bool{
+ if node==0 as *BootNode||node.kind==BN_CLOSURE{return false;}
+ return node.kind==BN_AWAIT||ae_has(node.left)||ae_has(node.right)||ae_has(node.third)||ae_has(node.params)||ae_has(node.body);
+}
+fn ae_decl(ctx:*BootContext,node:*BootNode)->*BootNode{
+ if node.kind!=BN_CALL||node.name==0 as *u8||(node.left!=0 as *BootNode&&node.left.kind!=BN_IDENT){return 0 as *BootNode;}
+ return boot_lookup(ctx,node.name,node.lookup,node.token);
+}
+fn ae_type(prefix:*AsyncPrefix,node:*BootNode)->*BootType{
+ let state:*AsyncState=prefix.state;let ctx:*BootContext=state.ctx;
+ if node==0 as *BootNode||ctx.failed{return 0 as *BootType;}
+ if node.kind==BN_AWAIT{
+  let call:*BootNode=ai_child(ctx,node.left);let decl:*BootNode=ae_decl(ctx,call);
+  let mut task:*AsyncTask=state.tasks;
+  while task!=0 as *AsyncTask{if task.function==decl{return task.output;}task=task.next;}
+  boot_diagnostic(ctx,node.token,"E2406","await in a value expression requires an async function returning a value");return 0 as *BootType;
+ }
+ if node.kind==BN_IDENT{
+  let mut slot:*AsyncSlot=prefix.live;
+  while slot!=0 as *AsyncSlot{if strcmp(slot.name,node.name)==0{return slot.ty;}slot=slot.outer;}
+  let mut temp:*BootNode=prefix.first;
+  while temp!=0 as *BootNode{if temp.kind==BN_LET&&strcmp(temp.name,node.name)==0{return temp.ty;}temp=temp.next;}
+  let decl:*BootNode=boot_lookup(ctx,node.name,node.lookup,node.token);
+  if decl!=0 as *BootNode{return decl.ty;}
+ }
+ if node.kind==BN_CALL{
+  let decl:*BootNode=ae_decl(ctx,node);
+  if decl!=0 as *BootNode&&decl.generics==0 as *BootNode{return decl.ty;}
+ }
+ if node.kind==BN_BOOL{return boot_type(ctx,BY_BOOL);}
+ if node.kind==BN_BINARY{
+  if node.op==BT_AND||node.op==BT_OR||node.op==BT_EQ||node.op==BT_NE||node.op==BT_LE||node.op==BT_GE||node.op==60||node.op==62{return boot_type(ctx,BY_BOOL);}
+  let lhs:*BootType=ae_type(prefix,node.left);if lhs!=0 as *BootType{return lhs;}
+  return ae_type(prefix,node.right);
+ }
+ if node.kind==BN_INDEX||node.kind==BN_MEMBER{
+  let mut base:*BootType=ae_type(prefix,node.left);
+  if base!=0 as *BootType{
+   if node.kind==BN_INDEX{return base.inner;}
+   while base!=0 as *BootType&&(boot_indirect(base)||base.kind==BY_OWN){base=base.inner;}
+   if base!=0 as *BootType{
+    let mut field:*BootNode=base.fields;while field!=0 as *BootNode{if strcmp(field.name,node.name)==0{return field.ty;}field=field.next;}
+   }
+  }
+ }
+ return node.ty;
+}
+fn ae_save(prefix:*AsyncPrefix,node:*BootNode,hint:*BootType,mutable:bool)->*BootNode{
+ let ctx:*BootContext=prefix.state.ctx;let mut ty:*BootType=hint;
+ if ty==0 as *BootType||!boot_type_concrete(ty,0){ty=ae_type(prefix,node);}
+ if ctx.failed{return node;}
+ if ty==0 as *BootType||ty.kind==BY_VOID||ty.kind==BY_INFER||!boot_type_concrete(ty,0){
+  boot_diagnostic(ctx,node.token,"E2406","an expression retained across await needs a by-value type; bind it to a typed local first");return node;
+ }
+ if br_contains(ty,0){
+  boot_diagnostic(ctx,node.token,"E2405","a by-value operand before a later suspension cannot contain checked references");return node;
+ }
+ let local:*BootNode=boot_node(ctx,BN_LET,node.token);if ctx.failed{return node;}
+ local.name=at_name(ctx,"operand");local.ty=ty;local.left=node;if mutable{local.flags=1;}
+ ae_append(prefix,local);return ae_id(ctx,node.token,local.name);
+}
+fn ae_stable(node:*BootNode)->bool{
+ return node.kind==BN_BOOL||node.kind==BN_INT||node.kind==BN_FLOAT||node.kind==BN_STRING||node.kind==BN_CONST_VALUE||node.kind==BN_UNIT;
+}
+// Evaluate each nonliteral operand preceding a suspension exactly once. Even
+// a scalar global or local may change when a child is polled.
+fn ae_operands(prefix:*AsyncPrefix,node:*BootNode){
+ let ctx:*BootContext=prefix.state.ctx;let decl:*BootNode=ae_decl(ctx,node);
+ let mut formal:*BootNode=0 as *BootNode;
+ if decl!=0 as *BootNode&&decl.kind==BN_FN{formal=decl.params;}
+ let mut item:*BootNode=node.params;let mut prior:*BootNode=0 as *BootNode;
+ let mut last:*BootNode=0 as *BootNode;
+ while item!=0 as *BootNode{if ae_one(item){last=item;}item=item.next;}
+ item=node.params;
+ while item!=0 as *BootNode&&last!=0 as *BootNode&&!ctx.failed{
+  let next:*BootNode=item.next;item.next=0 as *BootNode;
+  if item==last{last=0 as *BootNode;}
+  let mut value:*BootNode=ae_lift(prefix,item,false);
+  if last!=0 as *BootNode&&!ae_stable(item)&&item.kind!=BN_AWAIT{
+   let mut hint:*BootType=0 as *BootType;if formal!=0 as *BootNode{hint=formal.ty;}
+   value=ae_save(prefix,value,hint,false);
+  }
+  if ctx.failed{return;}
+  if prior==0 as *BootNode{node.params=value;}else{prior.next=value;}
+  value.next=next;prior=value;item=next;if formal!=0 as *BootNode{formal=formal.next;}
+ }
+}
+fn ae_short(prefix:*AsyncPrefix,node:*BootNode)->*BootNode{
+ let ctx:*BootContext=prefix.state.ctx;
+ let test:*BootNode=ae_save(prefix,node.left,boot_type(ctx,BY_BOOL),true);
+ let branch:*BootNode=boot_node(ctx,BN_IF,node.token);
+ let block:*BootNode=boot_node(ctx,BN_BLOCK,node.token);
+ let assign:*BootNode=boot_node(ctx,BN_ASSIGN,node.token);
+ if ctx.failed{return node;}
+ branch.left=ae_id(ctx,node.token,test.name);
+ if node.op==BT_OR{
+  let negated:*BootNode=boot_node(ctx,BN_UNARY,node.token);if ctx.failed{return node;}
+  negated.op=33;negated.left=branch.left;branch.left=negated;
+ }
+ branch.body=block;block.body=assign;assign.left=ae_id(ctx,node.token,test.name);assign.right=node.right;
+ ae_append(prefix,branch);return test;
+}
+fn ae_lift(prefix:*AsyncPrefix,node:*BootNode,direct:bool)->*BootNode{
+ let ctx:*BootContext=prefix.state.ctx;
+ if ctx.failed||!ae_one(node){return node;}
+ if node.kind==BN_AWAIT{
+  if node.left.kind==BN_CALL{ae_operands(prefix,ai_child(ctx,node.left));}
+  if direct{return node;}
+  return ae_save(prefix,node,0 as *BootType,false);
+ }
+ if node.kind==BN_BINARY{
+  node.left=ae_lift(prefix,node.left,false);
+  if ae_one(node.right){
+   if node.op==BT_AND||node.op==BT_OR{return ae_short(prefix,node);}
+   if !ae_stable(node.left){node.left=ae_save(prefix,node.left,0 as *BootType,false);}
+   node.right=ae_lift(prefix,node.right,false);
+  }
+ }else if node.kind==BN_CALL||node.kind==BN_ENUM_VALUE||node.kind==BN_TUPLE||node.kind==BN_ARRAY{
+  if node.kind==BN_CALL&&node.left!=0 as *BootNode&&node.left.kind!=BN_IDENT{
+   boot_diagnostic(ctx,node.token,"E2406","await in arguments requires a named callee");return node;
+  }
+  ae_operands(prefix,node);
+ }else if node.kind==BN_CAST||node.kind==BN_UNARY||node.kind==BN_MEMBER||node.kind==BN_MATCH{
+  node.left=ae_lift(prefix,node.left,false);
+ }
+ return node;
+}
+pub fn ae_prepare(prefix:*AsyncPrefix,item:*BootNode){
+ if item.kind==BN_ASSIGN{
+  if ae_one(item.right){
+   if item.left.kind!=BN_IDENT{boot_diagnostic(prefix.state.ctx,item.token,"E2406","await assignment requires a direct local");return;}
+   item.right=ae_lift(prefix,item.right,false);
+  }
+ }else if item.kind==BN_LET||item.kind==BN_EXPR||item.kind==BN_RETURN||item.kind==BN_IF||item.kind==BN_WHILE{
+  item.left=ae_lift(prefix,item.left,item.kind==BN_LET||item.kind==BN_EXPR);
+ }
+}
+
+// Use the same structural propagation families as synchronous '?'. The
+// failure arm is an ordinary source return, rewritten to Ready by as_returns.
+// Matching once keeps evaluation, cleanup and error payload type checking in
+// the normal semantic path. No generated user expression is made unsafe.
+fn ae_arm(ctx:*BootContext,token:*BootToken,variant:*u8,name:*u8)->*BootNode{
+ let arm:*BootNode=boot_node(ctx,BN_ARM,token);let pat:*BootNode=boot_node(ctx,BN_PATTERN,token);
+ if ctx.failed{return arm;}
+ pat.op=PM_VARIANT;pat.name=variant;arm.left=pat;
+ if name!=0 as *u8{
+  let binding:*BootNode=boot_node(ctx,BN_PATTERN,token);if ctx.failed{return arm;}
+  binding.op=PM_BIND;binding.name=name;pat.params=binding;
+ }
+ return arm;
+}
+fn ae_try(state:*AsyncState,node:*BootNode){
+ let ctx:*BootContext=state.ctx;let token:*BootToken=node.token;
+ let shape:BootTryShape=boot_try_shape(state.task.output);
+ if shape.success==0 as *BootNode{boot_diagnostic(ctx,token,"E2406","? requires an async Result or Option return type");return;}
+ if node.left.kind==BN_AWAIT{
+  let call:*BootNode=ai_child(ctx,node.left.left);if ctx.failed{return;}
+  let decl:*BootNode=ae_decl(ctx,call);let mut child:*AsyncTask=state.tasks;
+  while child!=0 as *AsyncTask&&child.function!=decl{child=child.next;}
+  if child!=0 as *AsyncTask{
+   let input:BootTryShape=boot_try_shape(child.output);
+   if input.success==0 as *BootNode||strcmp(input.success.name,shape.success.name)!=0{
+    boot_diagnostic(ctx,token,"E2406","? needs the same Result or Option family as its async return");return;
+   }
+  }
+ }
+ let payload:*u8=at_name(ctx,"ok");let mut error:*u8=0 as *u8;
+ if shape.failure.params!=0 as *BootNode{error=at_name(ctx,"err");}
+ let ok:*BootNode=ae_arm(ctx,token,shape.success.name,payload);
+ let fail:*BootNode=ae_arm(ctx,token,shape.failure.name,error);
+ let yielded:*BootNode=boot_node(ctx,BN_YIELD,token);let block:*BootNode=boot_node(ctx,BN_BLOCK,token);
+ let ret:*BootNode=boot_node(ctx,BN_RETURN,token);let value:*BootNode=boot_node(ctx,BN_ENUM_VALUE,token);
+ if ctx.failed{return;}
+ ok.body=yielded;yielded.left=ae_id(ctx,token,payload);
+ fail.body=block;block.body=ret;ret.left=value;value.name=shape.failure.name;value.ty=state.task.output;
+ if error!=0 as *u8{value.params=ae_id(ctx,token,error);}
+ node.kind=BN_MATCH;node.params=ok;ok.next=fail;
+}
+pub fn ae_propagation(state:*AsyncState,first:*BootNode){
+ let mut n:*BootNode=first;
+ while n!=0 as *BootNode&&!state.ctx.failed{
+  if n.kind!=BN_CLOSURE{
+   // The prefix parser consumes postfix '?'. Both await child()? and
+   // (await child())? propagate the completed value, never the frame.
+   if n.kind==BN_AWAIT&&n.left.kind==BN_TRY{
+    n.kind=BN_TRY;n.left.kind=BN_AWAIT;
+   }
+   ae_propagation(state,n.left);ae_propagation(state,n.right);ae_propagation(state,n.third);
+   ae_propagation(state,n.params);ae_propagation(state,n.body);
+   if n.kind==BN_TRY&&!state.ctx.failed{ae_try(state,n);}
+  }
+  n=n.next;
+ }
+}
+
+// A reference or closure used entirely in one source chunk has no frame slot.
+// Treat control transfers conservatively, including their nested lexical uses.
+fn ae_mentions(first:*BootNode,name:*u8)->bool{
+ let mut item:*BootNode=first;
+ while item!=0 as *BootNode{
+  if (item.kind==BN_IDENT&&item.name!=0 as *u8&&strcmp(item.name,name)==0)
+    ||ae_mentions(item.left,name)||ae_mentions(item.right,name)||ae_mentions(item.third,name)
+    ||ae_mentions(item.params,name)||ae_mentions(item.body,name){return true;}
+  item=item.next;
+ }
+ return false;
+}
+pub fn ae_stack_local(local:*BootNode,next:*BootNode,in_loop:bool)->bool{
+ if !boot_reference(local.ty)&&(local.left==0 as *BootNode||local.left.kind!=BN_CLOSURE){return false;}
+ let mut item:*BootNode=next;
+ while item!=0 as *BootNode{
+  if ae_one(item)||item.kind==BN_BREAK||item.kind==BN_CONTINUE
+   ||(in_loop&&(item.kind==BN_IF||item.kind==BN_BLOCK||(item.kind==BN_EXPR&&item.left.kind==BN_MATCH))){
+   return !ae_mentions(item,local.name);
+  }
+  item=item.next;
+ }
+ return true;
+}
+// Incoming edges share their slot chains. Copy only the path to an input
+// moved to a child, so the prior edge still restores that input exactly once.
+fn ae_remove(ctx:*BootContext,head:*AsyncSlot,stop:*AsyncSlot)->*AsyncSlot{
+ if head==stop{return stop.outer;}
+ let mut first:*AsyncSlot=0 as *AsyncSlot;let mut last:*AsyncSlot=0 as *AsyncSlot;
+ let mut old:*AsyncSlot=head;
+ while old!=stop{
+  let copy:*AsyncSlot=boot_alloc(ctx,size_of(AsyncSlot) as u64) as *AsyncSlot;
+  if ctx.failed{return head;}
+  memcpy(copy as *void,old as *void,size_of(AsyncSlot) as usize);
+  if last==0 as *AsyncSlot{first=copy;}else{last.outer=copy;}
+  last=copy;old=old.outer;
+ }
+ last.outer=stop.outer;
+ return first;
+}
+pub fn ae_transfer(ctx:*BootContext,mut live:*AsyncSlot,stmt:*BootNode,next:*BootNode,call:*BootNode,child:*BootNode)->*AsyncSlot{
+ let mut arg:*BootNode=call.params;let mut formal:*BootNode=child.params;
+ while arg!=0 as *BootNode&&formal!=0 as *BootNode&&!ctx.failed{
+  if formal.ty.kind==BY_OWN&&arg.kind==BN_IDENT&&(stmt.kind!=BN_LET||strcmp(stmt.name,arg.name)!=0)&&!ae_mentions(next,arg.name){
+   let mut slot:*AsyncSlot=live;
+   while slot!=0 as *AsyncSlot{
+    if slot.ty.kind==BY_OWN&&strcmp(slot.name,arg.name)==0{live=ae_remove(ctx,live,slot);break;}
+    slot=slot.outer;
+   }
+  }
+  arg=arg.next;formal=formal.next;
+ }
+ return live;
+}

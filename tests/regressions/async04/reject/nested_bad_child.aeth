@@ -1,0 +1,1 @@
+fn child(x:i32)->i32{x} async fn parent(){let x:i32=await f(await child(1));} async fn f(n:i32)->i32{return n;} fn main(){}

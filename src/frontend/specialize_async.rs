@@ -3,6 +3,14 @@
 //! generated frame transfers are unsafe. Empty/Full slots never fabricate T.
 use super::*;
 use crate::frontend::{lexer::Lexer, parser::Parser};
+#[path = "async_closure.rs"]
+mod async_closure;
+#[path = "async_expr.rs"]
+mod expressions;
+#[path = "async_generic.rs"]
+mod generic;
+#[path = "async_indirect.rs"]
+mod indirect;
 #[path = "async_match_control.rs"]
 mod match_control;
 
@@ -25,6 +33,7 @@ struct Slot {
     owned: bool,
 }
 struct Boundary {
+    boxer: Option<String>,
     expression: Expr,
     output: Option<usize>,
     child: Option<(Task, usize)>,
@@ -66,7 +75,22 @@ fn asynchronous(f: &Function) -> bool {
 
 /// Run after name resolution, before generic expansion. Every emitted function
 /// is ordinary Aether AST and shares both existing backends and ownership flow.
-pub(super) fn lower(mut program: Program) -> Result<Program> {
+pub(super) fn lower(mut program: Program, width: PointerWidth) -> Result<Program> {
+    for item in &program.items {
+        if let Item::Function(f) = item {
+            if asynchronous(f)
+                && (f.name.name == "main"
+                    || !f.contracts.is_empty()
+                    || f.effects.is_pure
+                    || !f.effects.effects.is_empty()
+                    || f.annotations.iter().any(|a| a.name.name != "async"))
+            {
+                return Err(invalid("async functions require an ordinary internal name and no contracts, effect declarations or native entry attributes", f.span));
+            }
+        }
+    }
+    generic::expand(&mut program, width)?;
+    async_closure::expand(&mut program)?;
     let mut tasks = HashMap::new();
     let mut occupied = program.reserved_symbols.clone();
     for item in &program.items {
@@ -88,25 +112,6 @@ pub(super) fn lower(mut program: Program) -> Result<Program> {
         let Item::Function(f) = item else { continue };
         if !asynchronous(f) {
             continue;
-        }
-        if f.name.name == "main" {
-            return Err(invalid(
-                "ordinary synchronous main; drive async tasks explicitly with poll",
-                f.span,
-            ));
-        }
-        if !f.type_params.is_empty() || !f.generic_params.is_empty() {
-            return Err(invalid(
-                "non-generic async function in the current concrete-frame implementation",
-                f.span,
-            ));
-        }
-        if !f.contracts.is_empty()
-            || f.effects.is_pure
-            || !f.effects.effects.is_empty()
-            || f.annotations.iter().any(|a| a.name.name != "async")
-        {
-            return Err(invalid("async functions cannot carry contracts, effect declarations or native entry attributes; effects belong to generated polling",f.span));
         }
         let frame = loop {
             let n = format!("__aeth_async_frame_{serial}");
@@ -133,51 +138,9 @@ pub(super) fn lower(mut program: Program) -> Result<Program> {
     if tasks.is_empty() {
         return Ok(program);
     }
-    // Direct child construction gives an acyclic, statically sized frame graph.
-    fn visit(
-        name: &str,
-        tasks: &HashMap<String, Task>,
-        active: &mut HashSet<String>,
-        done: &mut HashSet<String>,
-    ) -> Result<()> {
-        if done.contains(name) {
-            return Ok(());
-        }
-        if !active.insert(name.into()) {
-            return Err(invalid(
-                "recursive async frames require an indirection and are not implemented",
-                tasks[name].function.span,
-            ));
-        }
-        if active.len() > 32 {
-            return Err(invalid(
-                "async nesting depth at most 32",
-                tasks[name].function.span,
-            ));
-        }
-        let mut f = tasks[name].function.clone();
-        let mut calls = Vec::new();
-        walk_block(&mut f.body, &mut |e| {
-            if let Some(Expr::Call { func, .. }) = await_value(e) {
-                if let Expr::Ident(n) = &**func {
-                    if tasks.contains_key(&n.name) {
-                        calls.push(n.name.clone());
-                    }
-                }
-            }
-            Ok(())
-        })?;
-        for child in calls {
-            visit(&child, tasks, active, done)?;
-        }
-        active.remove(name);
-        done.insert(name.into());
-        Ok(())
-    }
-    let mut done = HashSet::new();
-    for name in tasks.keys() {
-        visit(name, &tasks, &mut HashSet::new(), &mut done)?;
-    }
+    let heap = indirect::graph(&tasks)?
+        .map(|span| indirect::Hosted::new(&program, width, span))
+        .transpose()?;
     let aliases: HashMap<_, _> = program
         .items
         .iter()
@@ -189,12 +152,13 @@ pub(super) fn lower(mut program: Program) -> Result<Program> {
             }
         })
         .collect();
+    let inventory = expressions::Inventory::new(&program, heap);
     let mut output = Vec::new();
     for item in std::mem::take(&mut program.items) {
         if let Item::Function(f) = &item {
             if let Some(task) = tasks.get(&f.name.name) {
                 let owner = program.module_owners.get(&f.span).copied().unwrap_or(0);
-                let mut builder = Builder::new(task.clone(), &tasks, &aliases, serial)?;
+                let mut builder = Builder::new(task.clone(), &tasks, &aliases, &inventory, serial)?;
                 serial += 1;
                 let items = builder.generate()?;
                 for i in &items {
@@ -271,6 +235,8 @@ struct Builder<'a> {
     task: Task,
     tasks: &'a HashMap<String, Task>,
     aliases: &'a HashMap<String, TypeAliasDef>,
+    inventory: &'a expressions::Inventory,
+    boxes: String,
     slots: Vec<Slot>,
     segments: Vec<Segment>,
     types: HashMap<String, Type>,
@@ -287,6 +253,7 @@ impl<'a> Builder<'a> {
         task: Task,
         tasks: &'a HashMap<String, Task>,
         aliases: &'a HashMap<String, TypeAliasDef>,
+        inventory: &'a expressions::Inventory,
         serial: usize,
     ) -> Result<Self> {
         let mut names = HashSet::new();
@@ -340,6 +307,8 @@ impl<'a> Builder<'a> {
             task,
             tasks,
             aliases,
+            inventory,
+            boxes: String::new(),
             slots: vec![],
             segments: vec![],
             types: HashMap::new(),
@@ -351,6 +320,12 @@ impl<'a> Builder<'a> {
             used: names,
             suspensions: 0,
         })
+    }
+    // The parser starts generated items at file+1. Reserve the base file
+    // for lowering-only nodes, disjoint from user expression fact keys.
+    fn synthetic_span(&mut self) -> Span {
+        self.seq += 1;
+        Span::new(self.seq, self.seq, self.file)
     }
     fn fresh(&mut self, kind: &str) -> String {
         loop {
@@ -428,7 +403,8 @@ impl<'a> Builder<'a> {
         Ok(index)
     }
     fn split(&mut self) -> Result<()> {
-        let f = self.task.function.clone();
+        let mut f = self.task.function.clone();
+        self.propagate(&mut f.body)?;
         let mut active = Vec::new();
         for param in f.params {
             if param.ownership != Ownership::Own {
@@ -440,13 +416,15 @@ impl<'a> Builder<'a> {
             active.push(self.slot(&active, param.name.name, param.ty, param.mutable)?);
         }
         let start = self.new_segment(&active);
-        self.split_statements(f.body.stmts, start, &mut active, None, true)?;
+        self.split_statements(f.body.stmts, start, &mut active, None, true, true)?;
         // A loop without a reachable break has no fallthrough. Do not demand a
         // spurious return at an unreachable join, but still check its source AST.
         let mut reachable = vec![false; self.segments.len()];
         let mut todo = vec![start];
         while let Some(id) = todo.pop() {
-            if std::mem::replace(&mut reachable[id], true) { continue; }
+            if std::mem::replace(&mut reachable[id], true) {
+                continue;
+            }
             match &self.segments[id].exit {
                 Exit::Jump(to) | Exit::Suspend(_, to) => todo.push(*to),
                 Exit::Branch(Expr::Literal(Literal::Bool(value, _)), yes, no) => {
@@ -504,8 +482,26 @@ impl<'a> Builder<'a> {
             }
             _ => None,
         };
-        let child = if matches!(&expression,Expr::Call{func,args,..} if args.is_empty()&&matches!(&**func,Expr::Ident(n) if n.name=="yield_now"))
+        let boxed = indirect::boxed(&expression);
+        if boxed {
+            if live.iter().any(|&i| self.slots[i].name == "box_task") {
+                return Err(invalid(
+                    "box_task is shadowed by a local binding",
+                    expression.span(),
+                ));
+            }
+            expression = indirect::child(&mut expression)?.clone();
+        }
+        let mut boxer = None;
+        let child = if !boxed
+            && matches!(&expression,Expr::Call{func,args,..} if args.is_empty()&&matches!(&**func,Expr::Ident(n) if n.name=="yield_now"))
         {
+            if live.iter().any(|&i| self.slots[i].name == "yield_now") {
+                return Err(invalid(
+                    "yield_now is shadowed by a local binding",
+                    expression.span(),
+                ));
+            }
             None
         } else {
             let Expr::Call { func, .. } = &expression else {
@@ -526,12 +522,19 @@ impl<'a> Builder<'a> {
                     expression.span(),
                 )
             })?;
+            let storage = if boxed {
+                let (wrapper, constructor) = self.make_box(&child, expression.span())?;
+                boxer = Some(constructor);
+                wrapper
+            } else {
+                child.frame.clone()
+            };
             let hidden = self.fresh("child");
             let index = self.slot(
                 live,
                 hidden,
                 Type::Owned {
-                    inner: Box::new(Type::Named(child.frame.clone(), expression.span())),
+                    inner: Box::new(Type::Named(storage, expression.span())),
                     ownership: Ownership::Own,
                     span: expression.span(),
                 },
@@ -547,6 +550,7 @@ impl<'a> Builder<'a> {
         self.segments[from].outgoing = outgoing;
         self.segments[from].exit = Exit::Suspend(
             Boundary {
+                boxer,
                 expression,
                 output,
                 child,
@@ -561,12 +565,14 @@ impl<'a> Builder<'a> {
     // drops its owned locals and cancellation sees only initialized frame slots.
     fn split_statements(
         &mut self,
-        stmts: Vec<Stmt>,
+        mut stmts: Vec<Stmt>,
         mut id: usize,
         live: &mut Vec<usize>,
         loops: Option<(usize, usize)>,
         terminal: bool,
+        root: bool,
     ) -> Result<Option<usize>> {
+        let uses = expressions::Uses::scan(&mut stmts, loops.is_some())?;
         let mut flows = true;
         let count = stmts.len();
         for (n, mut stmt) in stmts.into_iter().enumerate() {
@@ -579,55 +585,26 @@ impl<'a> Builder<'a> {
                     self.task.function.span,
                 ));
             }
+            let tail = terminal && n + 1 == count && matches!(stmt, Stmt::Expr(_));
+            match &mut stmt {
+                Stmt::Let { value: Some(e), .. } | Stmt::Semi(e) | Stmt::Expr(e) => {
+                    id = self.prefix(e, !tail, id, live, loops)?;
+                }
+                Stmt::Return { value: Some(e), .. } => {
+                    id = self.prefix(e, false, id, live, loops)?
+                }
+                _ => {}
+            }
             let expr = match &stmt {
                 Stmt::Let { value: Some(e), .. } | Stmt::Semi(e) | Stmt::Expr(e) => Some(e),
                 _ => None,
             };
             if let Some(expr) = expr.and_then(await_value) {
+                if root {
+                    uses.transfer(self, n, &stmt, expr, live);
+                }
                 id = self.suspend(&stmt, expr.clone(), live, id)?;
                 continue;
-            }
-            // Assign only after the child is Ready. In particular an old owner remains
-            // live while the child is Pending and is dropped by ordinary assignment.
-            if let Some(Expr::Binary {
-                left,
-                op: BinOp::Assign,
-                right,
-                span,
-            }) = expr
-            {
-                if let (Expr::Ident(target), Some(awaited)) = (&**left, await_value(right)) {
-                    let ty = live
-                        .iter()
-                        .rev()
-                        .map(|&i| &self.slots[i])
-                        .find(|slot| slot.name == target.name)
-                        .ok_or_else(|| {
-                            invalid("an initialized local for await assignment", target.span)
-                        })?
-                        .ty
-                        .clone();
-                    let temp = Ident {
-                        name: self.fresh("awaited"),
-                        span: *span,
-                    };
-                    let binding = Stmt::Let {
-                        name: temp.clone(),
-                        mutable: false,
-                        ty: Some(ty),
-                        value: None,
-                        span: *span,
-                    };
-                    id = self.suspend(&binding, awaited.clone(), live, id)?;
-                    live.pop();
-                    self.segments[id].statements.push(Stmt::Semi(Expr::Binary {
-                        left: left.clone(),
-                        op: BinOp::Assign,
-                        right: Box::new(Expr::Ident(temp)),
-                        span: *span,
-                    }));
-                    continue;
-                }
             }
             if let Some((again, after)) = loops {
                 if matches!(stmt, Stmt::Break { .. } | Stmt::Continue { .. }) {
@@ -655,6 +632,7 @@ impl<'a> Builder<'a> {
                             ..
                         } => {
                             let mut condition = (**cond).clone();
+                            id = self.prefix(&mut condition, false, id, live, loops)?;
                             validate_user_expr(&mut condition, 0)?;
                             let yes = self.new_segment(live);
                             let no = self.new_segment(live);
@@ -667,6 +645,7 @@ impl<'a> Builder<'a> {
                                 &mut live.clone(),
                                 loops,
                                 tail,
+                                false,
                             )?;
                             let z = if let Some(other) = else_block {
                                 self.split_statements(
@@ -675,6 +654,7 @@ impl<'a> Builder<'a> {
                                     &mut live.clone(),
                                     loops,
                                     tail,
+                                    false,
                                 )?
                             } else {
                                 Some(no)
@@ -687,6 +667,13 @@ impl<'a> Builder<'a> {
                             continue;
                         }
                         Expr::While { body, .. } | Expr::Loop { body, .. } if nested_await(e)? => {
+                            if matches!(e, Expr::While { invariants, .. } if !invariants.is_empty())
+                            {
+                                return Err(invalid(
+                                    "loop invariants cannot span an async suspension",
+                                    e.span(),
+                                ));
+                            }
                             let cond = self.new_segment(live);
                             let enter = self.new_segment(live);
                             let after = self.new_segment(live);
@@ -696,9 +683,10 @@ impl<'a> Builder<'a> {
                             } = e
                             {
                                 let mut test = (**expression).clone();
+                                let last = self.prefix(&mut test, false, cond, live, loops)?;
                                 validate_user_expr(&mut test, 0)?;
-                                self.segments[cond].outgoing = live.clone();
-                                self.segments[cond].exit = Exit::Branch(test, enter, after);
+                                self.segments[last].outgoing = live.clone();
+                                self.segments[last].exit = Exit::Branch(test, enter, after);
                             } else {
                                 self.jump(cond, enter);
                             }
@@ -707,6 +695,7 @@ impl<'a> Builder<'a> {
                                 enter,
                                 &mut live.clone(),
                                 Some((cond, after)),
+                                false,
                                 false,
                             )? {
                                 self.jump(last, cond);
@@ -722,6 +711,7 @@ impl<'a> Builder<'a> {
                                 &mut live.clone(),
                                 loops,
                                 tail,
+                                false,
                             )? {
                                 self.jump(last, after);
                             } else {
@@ -745,12 +735,19 @@ impl<'a> Builder<'a> {
                 let (Some(ty), Some(_)) = (ty, value) else {
                     return Err(invalid("initialized, explicitly typed async locals", *span));
                 };
-                live.push(self.slot(live, name.name.clone(), ty.clone(), *mutable)?);
+                let stack =
+                    matches!(ty, Type::Ref { .. }) || matches!(value, Some(Expr::Closure { .. }));
+                if !stack || !uses.in_chunk(n, &name.name) {
+                    live.push(self.slot(live, name.name.clone(), ty.clone(), *mutable)?);
+                }
             }
             let returns = matches!(stmt, Stmt::Return { .. });
             if terminal && n + 1 == count && matches!(stmt, Stmt::Expr(_)) {
                 if let Stmt::Expr(value) = stmt {
-                    let span = value.span();
+                    // The generated return block is Never. Giving it the
+                    // value's span overwrites that value's semantic type and
+                    // can turn a reachable poll into an IR unreachable.
+                    let span = self.synthetic_span();
                     self.segments[id].statements.push(Stmt::Return {
                         value: Some(value),
                         span,
@@ -782,12 +779,13 @@ impl<'a> Builder<'a> {
         };
         let raw_type = self.type_name(s.raw);
         let mutable = if s.mutable { "mut " } else { "" };
+        let frame = &self.task.frame;
         let (name, field, slot, poll) = (&s.name, &s.field, &s.slot, &self.task.poll);
         format!(
             "let {mutable}{name}: {ty} = unsafe {{
                 let {raw}: {raw_type} = match {recv}.{field} {{
                     {slot}::Full(value) => value,
-                    {slot}::Empty => {{ return {poll}::Finished; }},
+                    {slot}::Empty => {{ return {frame}_Step::Stop({poll}::Finished); }},
                 }};
                 {recv}.{field} = {slot}::Empty;
                 {value}
@@ -810,12 +808,12 @@ impl<'a> Builder<'a> {
         let out = self.type_name(self.task.output.clone());
         let value = self.expr_name(expr);
         let result = self.fresh("result");
-        let (receiver, poll) = (&self.receiver, &self.task.poll);
+        let (receiver, poll, frame) = (&self.receiver, &self.task.poll, &self.task.frame);
         let source = format!(
             "fn temp() {{
                 let {result}: {out} = {value}();
                 unsafe {{ {receiver}.phase = -1; }}
-                return {poll}::Ready({result});
+                return {frame}_Step::Stop({poll}::Ready({result}));
             }}"
         );
         let mut f = self.parse(&source)?.remove(0);
@@ -856,10 +854,25 @@ impl<'a> Builder<'a> {
         self.chunks.insert(name.clone(), statements);
         Ok(format!("{name}();\n"))
     }
+    // Isolate the owner cleanup of one phase from all other phases. In a
+    // single giant poll body every early return used to expand drop checks
+    // for every child ever declared in that function.
+    fn phase(&self, dispatch: &mut String, n: usize) -> String {
+        let (frame, receiver) = (&self.task.frame, &self.receiver);
+        *dispatch += &format!(
+            "if {receiver}.phase=={n}{{
+              match {frame}_phase_{n}({receiver}){{
+                {frame}_Step::Advance=>{{continue;}},
+                {frame}_Step::Stop(answer)=>{{return answer;}}
+              }}
+            }}\n"
+        );
+        format!("fn {frame}_phase_{n}({receiver}:&mut own {frame})->{frame}_Step{{\n")
+    }
     fn generate(&mut self) -> Result<Vec<Item>> {
         self.split()?;
         let f = self.task.function.clone();
-        let mut source = String::new();
+        let mut source = std::mem::take(&mut self.boxes);
         for slot in self.slots.clone() {
             let raw = self.type_name(slot.raw);
             source += &format!("enum {}{{Empty,Full({raw})}}\n", slot.slot);
@@ -869,6 +882,9 @@ impl<'a> Builder<'a> {
             "enum {}{{Pending,Ready({output}),Finished}}\n@async_frame struct {}{{phase:i32,",
             self.task.poll, self.task.frame
         );
+        if self.inventory.heap.is_some() {
+            source += "depth:u32,";
+        }
         for slot in &self.slots {
             source += &format!("{}:{},", slot.field, slot.slot);
         }
@@ -886,6 +902,9 @@ impl<'a> Builder<'a> {
             self.task.frame,
             self.task.frame
         );
+        if self.inventory.heap.is_some() {
+            source += "depth:0,";
+        }
         for (index, s) in self.slots.clone().iter().enumerate() {
             let value = if index < f.params.len() {
                 let value = if s.owned {
@@ -913,7 +932,9 @@ impl<'a> Builder<'a> {
         }
         source += "}}\n";
         let (frame, receiver, poll) = (&self.task.frame, &self.receiver, &self.task.poll);
-        source += &format!(
+        let step = format!("{frame}_Step");
+        source += &format!("enum {step}{{Advance,Stop({poll})}}\n");
+        let mut dispatch = format!(
             "impl {frame} {{
                 pub fn cancel(self: own {frame}) {{}}
                 pub fn is_finished(self: &own {frame}) -> bool {{ self.phase < 0 }}
@@ -924,7 +945,7 @@ impl<'a> Builder<'a> {
         // A Ready child advances in this same call. Pending saves the child once
         // and returns, retaining the parent's values in their existing slots.
         for (number, segment) in std::mem::take(&mut self.segments).into_iter().enumerate() {
-            source += &format!("if {}.phase=={}{{\n", self.receiver, number * 2);
+            source += &self.phase(&mut dispatch, number * 2);
             for index in segment.incoming {
                 source += &self.restore(index);
             }
@@ -937,7 +958,17 @@ impl<'a> Builder<'a> {
                     let mut expression = boundary.expression.clone();
                     rewrite_expr_returns(&mut expression, self)?;
                     let expression = self.expr_name(expression);
-                    source += &format!("let mut {name}:{ty}={expression}();\n");
+                    if let Some(allocator) = &boundary.boxer {
+                        source += &format!(
+                            "let mut {name}:{ty}={allocator}({expression}(),{}.depth);\n",
+                            self.receiver
+                        );
+                    } else {
+                        source += &format!("let mut {name}:{ty}={expression}();\n");
+                        if self.inventory.heap.is_some() {
+                            source += &format!("unsafe{{{name}.depth={}.depth;}}\n", self.receiver);
+                        }
+                    }
                 }
                 for index in segment.outgoing {
                     source += &self.persist(index);
@@ -945,7 +976,7 @@ impl<'a> Builder<'a> {
                 if let Some((_, index)) = &boundary.child {
                     source += &self.persist(*index);
                     source += &format!(
-                        "unsafe{{{}.phase={};}}continue;\n",
+                        "unsafe{{{}.phase={};}}return {step}::Advance;\n",
                         self.receiver,
                         number * 2 + 1
                     );
@@ -958,7 +989,7 @@ impl<'a> Builder<'a> {
                         );
                     }
                     source += &format!(
-                        "unsafe{{{}.phase={};}}return {}::Pending;\n",
+                        "unsafe{{{}.phase={};}}return {step}::Stop({}::Pending);\n",
                         self.receiver,
                         next * 2,
                         self.task.poll
@@ -966,13 +997,13 @@ impl<'a> Builder<'a> {
                 }
                 source += "}\n";
                 if let Some((child, index)) = boundary.child {
-                    source += &format!("if {}.phase=={}{{", self.receiver, number * 2 + 1);
+                    source += &self.phase(&mut dispatch, number * 2 + 1);
                     source += &self.restore(index);
                     let name = self.slots[index].name.clone();
                     source += &format!("match {name}.poll(){{{}::Pending=>{{", child.poll);
                     source += &self.persist(index);
                     source += &format!(
-                        "return {}::Pending;}},{}::Ready(value)=>{{",
+                        "return {step}::Stop({}::Pending);}},{}::Ready(value)=>{{",
                         self.task.poll, child.poll
                     );
                     if let Some(index) = boundary.output {
@@ -989,10 +1020,10 @@ impl<'a> Builder<'a> {
                          }},
                          {child_poll}::Finished => {{
                              unsafe {{ {receiver}.phase = -1; }}
-                             return {poll}::Finished;
+                             return {step}::Stop({poll}::Finished);
                          }},
                          }}
-                         continue;
+                         return {step}::Advance;
                          }}\n"
                     );
                 }
@@ -1007,7 +1038,7 @@ impl<'a> Builder<'a> {
                             source += &self.persist(index);
                         }
                         source += &format!(
-                            "unsafe{{{}.phase=if {choice}{{{}}}else{{{}}};}}continue;\n",
+                            "unsafe{{{}.phase=if {choice}{{{}}}else{{{}}};}}return {step}::Advance;\n",
                             self.receiver,
                             2 * yes,
                             2 * no
@@ -1017,11 +1048,14 @@ impl<'a> Builder<'a> {
                         for index in segment.outgoing {
                             source += &self.persist(index);
                         }
-                        source +=
-                            &format!("unsafe{{{}.phase={};}}continue;\n", self.receiver, 2 * next);
+                        source += &format!(
+                            "unsafe{{{}.phase={};}}return {step}::Advance;\n",
+                            self.receiver,
+                            2 * next
+                        );
                     }
                     Exit::Unreachable => {
-                        source += &format!("return {}::Finished;\n", self.task.poll);
+                        source += &format!("return {step}::Stop({}::Finished);\n", self.task.poll);
                     }
                     Exit::End => {}
                     Exit::Suspend(..) => unreachable!(),
@@ -1029,7 +1063,8 @@ impl<'a> Builder<'a> {
                 source += "}\n";
             }
         }
-        source += &format!("return {}::Finished;}}}}}}", self.task.poll);
+        dispatch += &format!("return {}::Finished;}}}}}}", self.task.poll);
+        source += &dispatch;
         let mut items = self.parse(&source)?;
         // Keep the public constructor anchored at its source definition. Frame
         // shape diagnostics then point at the async function, not a virtual file.
@@ -1122,12 +1157,15 @@ fn validate_user_block(block: &mut Block, depth: usize) -> Result<()> {
 fn validate_user_expr(e: &mut Expr, depth: usize) -> Result<()> {
     if await_value(e).is_some() {
         return Err(invalid(
-            "await in statement position, a local initializer or a direct local assignment",
+            "await at a supported async suspension point",
             e.span(),
         ));
     }
     if matches!(e, Expr::Try { .. }) {
-        return Err(invalid("explicit Result match/return in async functions; async '?' propagation is not implemented",e.span()));
+        return Err(invalid(
+            "a supported Result or Option propagation expression",
+            e.span(),
+        ));
     }
     match e {
         Expr::Loop { body, .. } => validate_user_block(body, depth + 1),
@@ -1142,7 +1180,7 @@ fn validate_user_expr(e: &mut Expr, depth: usize) -> Result<()> {
         Expr::Closure { .. } => walk(e, &mut |child| {
             if await_value(child).is_some() {
                 Err(invalid(
-                    "async closures are not implemented; use an async function",
+                    "await in an async closure or async function",
                     child.span(),
                 ))
             } else {
@@ -1396,7 +1434,15 @@ fn children(
                 block(b)?;
             }
         }
-        Expr::While { cond, body, .. } => {
+        Expr::While {
+            cond,
+            invariants,
+            body,
+            ..
+        } => {
+            for clause in invariants {
+                expr(&mut clause.condition)?;
+            }
             expr(cond)?;
             block(body)?;
         }

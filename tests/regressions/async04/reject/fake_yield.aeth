@@ -1,0 +1,1 @@
+async fn parent()->i32{let yield_now:i32=1;await yield_now();return yield_now;}fn main(){}

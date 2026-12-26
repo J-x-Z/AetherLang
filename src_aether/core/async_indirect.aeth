@@ -1,0 +1,52 @@
+// An explicit box_task edge stores one child behind a single heap pointer.
+// The generated wrapper owns the allocation for every Pending poll. On Ready,
+// cancellation or a parent drop its destructor takes the child back exactly
+// once and frees the allocation. The raw storage never reaches source code.
+use model::*;
+use runtime::*;
+use type_model::*;
+use async_model::*;
+use async_text::*;
+
+pub fn ai_child(ctx:*BootContext,call:*BootNode)->*BootNode{
+ if call.kind!=BN_CALL||call.name==0 as *u8||call.lookup!=0 as *BootModule||strcmp(call.name,"box_task")!=0{return call;}
+ if boot_lookup(ctx,call.name,call.lookup,call.token)!=0 as *BootNode{return call;}
+ if call.params==0 as *BootNode||call.params.next!=0 as *BootNode||call.params.kind!=BN_CALL{
+  boot_diagnostic(ctx,call.token,"E2406","box_task requires one fresh async constructor");return call;
+ }
+ return call.params;
+}
+pub fn ai_new(state:*AsyncState,task:*AsyncTask,token:*BootToken)->*AsyncBox{
+ let ctx:*BootContext=state.ctx;
+ if ctx.no_std||ctx.web{
+  boot_diagnostic(ctx,token,"E2406","box_task requires hosted native allocation");return 0 as *AsyncBox;
+ }
+ let allocate:*BootNode=boot_lookup(ctx,"malloc",0 as *BootModule,token);
+ let release:*BootNode=boot_lookup(ctx,"free",0 as *BootModule,token);
+ if (allocate!=0 as *BootNode&&(allocate.flags&2)==0)||(release!=0 as *BootNode&&((release.flags&2)==0||release.params==0 as *BootNode))||boot_lookup(ctx,"assert",0 as *BootModule,token)!=0 as *BootNode{
+  boot_diagnostic(ctx,token,"E2406","box_task requires the hosted malloc/free functions and assert");return 0 as *AsyncBox;
+ }
+ let box:*AsyncBox=boot_alloc(ctx,size_of(AsyncBox) as u64) as *AsyncBox;if ctx.failed{return box;}
+ state.indirect=true;box.task=task;box.wrapper=boot_named_type(ctx,at_name(ctx,"indirect"));
+ box.constructor=at_name(ctx,"box");box.free_type=boot_ptr_type(ctx,boot_type(ctx,BY_U8));
+ if release!=0 as *BootNode{box.free_type=release.params.ty;}
+ return box;
+}
+pub fn ai_emit(state:*AsyncState,box:*AsyncBox){
+ let ctx:*BootContext=state.ctx;let out:*AsyncText=state.text;
+ let name:*u8=box.wrapper.name;let frame:*u8=at_alias(state,box.task.frame);
+ let poll:*u8=at_alias(state,box.task.poll);let released:*u8=at_alias(state,box.free_type);
+ at_text(out,"struct ");at_text(out,name);at_text(out,"{p:*");at_text(out,frame);at_text(out,"}\n");
+ at_text(out,"fn ");at_text(out,box.constructor);at_text(out,"(mut child:own ");at_text(out,frame);
+ at_text(out,",depth:u32)->own ");at_text(out,name);at_text(out,"{unsafe{assert(depth<32);child.depth=depth+1;let p:*");
+ at_text(out,frame);at_text(out,"=malloc(size_of(");at_text(out,frame);at_text(out,")) as *");at_text(out,frame);
+ at_text(out,";assert(p!=(0 as *");at_text(out,frame);at_text(out,"));*p=child as ");at_text(out,frame);
+ at_text(out,";return ");at_text(out,name);at_text(out,"{p:p} as own ");at_text(out,name);at_text(out,";}}\n");
+ at_text(out,"@drop fn ");at_text(out,at_name(ctx,"unbox"));at_text(out,"(b:own ");at_text(out,name);
+ at_text(out,"){unsafe{let child:own ");at_text(out,frame);at_text(out,"=(*b.p) as own ");at_text(out,frame);
+ at_text(out,";free(b.p as ");at_text(out,released);at_text(out,");}}\n");
+ at_text(out,"impl ");at_text(out,name);at_text(out,"{pub fn poll(self:&mut own Self)->");at_text(out,poll);
+ at_text(out,"{unsafe{let mut child:own ");at_text(out,frame);at_text(out,"=(*self.p) as own ");at_text(out,frame);
+ at_text(out,";let answer:");at_text(out,poll);at_text(out,"=child.poll();*self.p=child as ");at_text(out,frame);
+ at_text(out,";return answer;}}}\n");
+}

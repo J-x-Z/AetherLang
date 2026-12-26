@@ -1,0 +1,1 @@
+fn child()->i32{1}async fn f()->i32{return await box_task(child());}fn main(){}

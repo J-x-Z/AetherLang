@@ -1,0 +1,34 @@
+// Both synchronous and asynchronous generic callers instantiate the same
+// child with distinct primitive and aggregate payloads.
+struct Wrapper<T>{item:T}
+async fn id<T>(x:T)->T{await yield_now();return x;}
+async fn captured<T>(x:T)->T{
+ let run:_=async ||->T{return await id(x);};
+ return await run();
+}
+fn join<T>(v:T)->T{
+ let mut t:_=captured(v);
+ loop{match t.poll(){Ready(value)=>{return value;},_=>{}}}
+}
+fn relay<T>(x:T)->T{return join(x);}
+async fn paired<T>(x:T)->Wrapper<T>{
+ let w:Wrapper<T>=Wrapper{item:x};
+ let y:Wrapper<T>=await id(w);
+ return y;
+}
+async fn wide()->i64{
+ let big:i64=await id(5000000001);
+ return await id(await id(big));
+}
+fn main()->i32{
+ if !relay(true){return 1;}
+ if relay(9 as i32)!=9{return 2;}
+ let mut first:_=paired(23 as i32);
+ match first.poll(){Pending()=>{},_=>{return 3;}}
+ match first.poll(){Ready(v)=>{if v.item!=23{return 4;}},_=>{return 5;}}
+ let mut second:_=wide();
+ let mut n:i32=0;
+ while n<3{match second.poll(){Pending()=>{},_=>{return 6;}}n+=1;}
+ match second.poll(){Ready(5000000001)=>{},_=>{return 7;}}
+ return 0;
+}

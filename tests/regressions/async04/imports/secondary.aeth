@@ -1,0 +1,2 @@
+pub async fn id<T>(x:T)->T{await yield_now();return x;}
+pub async fn run<T>(x:T)->T{return await id(x);}
