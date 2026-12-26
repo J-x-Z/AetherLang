@@ -1,6 +1,6 @@
 # Cocoa-Way 3.0 图形接入指南
 
-范围是 AetherLang 0.4 的独立组件。Cocoa-Way 部分依据 G2 历史实验代码和运行记录，只读核查，没有改工作树、启动该项目的 VM 或改变现有测试。以下测量来自独立宿主。
+范围是 AetherLang 0.4 的独立组件。Cocoa-Way 部分依据 G2 实验及联调团队提供的记录，只读核查。除第 10 节明确标出的下游数据，测量来自 AetherLang 的独立宿主。
 
 ## 1. 可直接使用的部分
 
@@ -97,3 +97,58 @@ run019 的新旧池可并存到 1,449 帧后清理。50 MiB 回收方案成立�
 的 `gfx_present.metal`、`gfx_image.metal`，第三个参数是单用 `devicec metal-render`
 从 `gfx_image.aeth` 生成的基线。两份 MSL 均用 `ag_present_warm` 预热，使用相同
 `AG_READ_BGRA | AG_OPAQUE_INPUT`，不必改动已有的提交逻辑。
+
+## 10. 真实宿主对照和编码成本
+
+Cocoa-Way 团队在独立工作树中测试了 `9b1ec0e`，通过 `AG_PRESENT_ABI 1`
+借用真实 CAMetalLayer、BGRA8 纹理和宿主命令缓冲。macOS 返回的 managed
+纹理只用作 GPU 颜色附件，CPU 不读其副本。源缓冲仍要求 shared。默认纹理、
+private 和真实 drawable 在 M4 的 Metal 验证层上分别对照全图读回，合计
+6,220,800 像素。旧版本曾在 warm 时返回 -15。
+
+- 下游离屏 ABBA/BAAB 每侧 302 帧。原生和 SDK 都直接绘制。1080p XRGB 的 GPU
+  中位数分别为 164.375 和 164.166 µs。带填充的 2× Gamma² 分别为 109.749 和
+  102.708 µs。64 行更新的两种负载均相差不到 1 µs。
+- 下游 `p034–p037` 在四次独立离线 VZ 启动中运行 Arch Linux ARM64 的 vkcube，
+  经 Venus 和 MoltenVK 输出到同一 1080p、75 Hz 显示环境。顺序为原生、SDK、SDK、
+  原生。共 5,796 帧，每帧比对 9 行，640 次合成按键。计时从预定发送时刻到
+  CAMetalDrawable.presentedTime。没有测量显示器物理扫描或人的按键动作。
+- 每侧 2,882 条有效编码样本，SDK 的编码 P50 多 7.125 µs。整帧 P95、P99 基本
+  持平，SDK 最大值较高。单独的 `p033` 在第 1,256 帧、第 144 次刺激时因两种
+  行哈希交替提前结束，原因未定。此前还有一次旧版 managed 预热被拒及一次 60 Hz
+  刺激与 75 Hz 不匹配。本表只统计四次完整运行。
+
+| 路径 | 编码 P50 µs | 按键到呈现 P50 ms | P95 | P99 | 最大值 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 手写原生 | 15.583 | 31.812 | 37.917 | 38.516 | 39.350 |
+| SDK 9b1ec0e | 22.708 | 31.909 | 37.908 | 38.490 | 47.221 |
+
+针对编码开销，新适配器每个 owner 在创建时分配一份 pass 描述符。逐次更新加载方式和
+颜色附件，创建 encoder 后立即清空纹理引用。完成票据的寿命仍独立于槽，旧票据可以
+在槽复用后读取。AG_FULL 不分配新票据。保持单一编码 owner，跨线程只做受支持的完成
+通知和票据查询。
+
+独立宿主按相同 MSL、相同点映射、相同命令及回调对照新旧 adapter。
+[原始样本](results/graphics04/encode.csv)每侧每种负载 302 次，两个入口各用独立
+ObjC 类名并链接同一份图形库。只测 `ag_present_encode` 调用，准备命令、提交和等待
+另存为完整路径时序。下表单位为微秒。节省取同轮两侧差值的中位数。
+
+| 负载 | 编码 P50 旧 → 新 | P95 | P99 | 配对节省 |
+| --- | ---: | ---: | ---: | ---: |
+| XRGB | 6.041 → 5.667 | 11.834 → 11.000 | 17.583 → 22.750 | 0.334 |
+| 2× Gamma² | 6.750 → 6.125 | 9.208 → 8.542 | 11.833 → 11.084 | 0.500 |
+| 局部 64 行 | 6.292 → 5.750 | 8.417 → 7.417 | 11.792 → 10.834 | 0.541 |
+
+XRGB 的 P99 上升，结果无法解释下游全部编码差值。新适配器尚未经上述四次 VZ
+序列复测。下游记录保留在其工作区的 `metal-9b1ec0e-abba.json` 和
+`present-9b1ec0e-p034-p037.json`。不随包复制对方日志。
+
+~~~sh
+w=$(mktemp -d)
+git show 9b1ec0e:runtime/graphics/present.m > "$w/previous.m"
+python3 -B tests/graphics/encode_pair.py --sdk "$PKG" \
+  --previous "$w/previous.m" --work-dir "$w/comparison"
+python3 -B tests/graphics/encode_pair.py --summarize docs/results/graphics04/encode.csv
+~~~
+
+系统队列、设备和共享区域接入详见[系统指南](COCOA_WAY_SYSTEMS.md)。

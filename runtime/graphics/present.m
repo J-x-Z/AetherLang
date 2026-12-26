@@ -19,6 +19,8 @@ _Static_assert(sizeof(AGPassMeta)==32, "devicec AdMeta");
     uint32_t keys[2][4], formats, capacity;
     BOOL hasPoint, point[2];
     id<MTLBuffer> records[AG_PRESENT_MAX_SLOTS];
+    MTLRenderPassDescriptor *pass;
+    MTLRenderPassColorAttachmentDescriptor *color;
     uint64_t busy;
 }
 @end
@@ -114,6 +116,12 @@ int32_t ag_present_new(void *device, const void *msl, uint64_t bytes, uint32_t s
             if (p->generic[i]) p->formats |= 1u<<i;
         }
         if (!p->formats) return AG_UNAVAILABLE;
+        // One host encoding owner. The command takes a snapshot at encoder
+        // creation. Never retain its drawable in the reusable descriptor.
+        p->pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        p->color = p->pass.colorAttachments[0];
+        if (!p->color) return AG_OOM;
+        p->color.storeAction = MTLStoreActionStore;
         p->capacity = slots;
         for (uint32_t i=0; i<slots; i++) {
             p->records[i] = [native newBufferWithLength:sizeof(AGPassMeta) options:MTLResourceStorageModeShared];
@@ -149,7 +157,8 @@ static BOOL gpuAttachment(MTLStorageMode mode) {
 }
 
 static int32_t prepare(AGPassOwner *p, const AGImage *plan, const AGImageDesc *d,
-                       id<MTLTexture> t, AGImageStep *s, unsigned *index, uint32_t key[4]) {
+                       id<MTLTexture> t, AGImageStep *s, unsigned *index, uint32_t key[4],
+                       IOSurfaceRef *attachment) {
     if (!plan || !d || ![t conformsToProtocol:@protocol(MTLTexture)]) return AG_INVALID;
     if (ag_image_steps(plan)!=1 || ag_image_bytes(plan)) return AG_UNAVAILABLE;
     int32_t rc = ag_image_step(plan,d,0,s);
@@ -161,12 +170,15 @@ static int32_t prepare(AGPassOwner *p, const AGImage *plan, const AGImageDesc *d
         !gpuAttachment(t.storageMode))
         return AG_UNAVAILABLE;
     if (t.width!=d->dw || t.height!=d->dh) return AG_BOUNDS;
-    if (t.pixelFormat==MTLPixelFormatRGBA8Unorm) *index = 0;
-    else if (t.pixelFormat==MTLPixelFormatBGRA8Unorm) *index = 1;
+    MTLPixelFormat fmt = t.pixelFormat;
+    if (fmt==MTLPixelFormatRGBA8Unorm) *index = 0;
+    else if (fmt==MTLPixelFormatBGRA8Unorm) *index = 1;
     else return AG_FORMAT;
     if (!p->generic[*index]) return AG_UNAVAILABLE;
-    if (t.iosurface && (t.iosurfacePlane || IOSurfaceGetPlaneCount(t.iosurface)>1))
+    IOSurfaceRef surface = t.iosurface;
+    if (surface && (t.iosurfacePlane || IOSurfaceGetPlaneCount(surface)>1))
         return AG_UNAVAILABLE;
+    if (attachment) *attachment = surface;
     if ((d->ops & AG_ENCODE_YUV) || ((d->ops & AG_STORE_BGRA) && !*index)) return AG_FORMAT;
     if (!s->lanes) return AG_PRESENT_IDLE;
     // The planner can cancel READ_BGRA + STORE_BGRA. Recover the physical
@@ -187,7 +199,7 @@ int32_t ag_present_warm(AGPresent *handle, const AGImage *plan, const AGImageDes
         AGImageStep s;
         uint32_t key[4];
         unsigned i;
-        int32_t rc = prepare(p,plan,d,(__bridge id<MTLTexture>)texture,&s,&i,key);
+        int32_t rc = prepare(p,plan,d,(__bridge id<MTLTexture>)texture,&s,&i,key,NULL);
         if (rc) return rc;
         if (p->warm[i] && !memcmp(p->keys[i],key,sizeof key)) return 0;
         // For a point map the validated destination rectangle maps into
@@ -209,18 +221,20 @@ int32_t ag_present_warm(AGPresent *handle, const AGImage *plan, const AGImageDes
     }
 }
 
-static int32_t check_view(AGPassOwner *p, AGPresentView v, uint32_t words, id<MTLTexture> t) {
+static int32_t check_view(AGPassOwner *p, AGPresentView v, uint32_t words,
+                          id<MTLBuffer> target, IOSurfaceRef surface) {
     id<MTLBuffer> b = (__bridge id<MTLBuffer>)v.buffer;
     if (![b conformsToProtocol:@protocol(MTLBuffer)] || b.device!=p->device) return AG_INVALID;
     if (b.storageMode!=MTLStorageModeShared || b.hazardTrackingMode==MTLHazardTrackingModeUntracked ||
-        b.heap || !b.contents) return AG_UNAVAILABLE;
-    if (words>v.count || (uint64_t)v.offset+v.count>b.length/4) return AG_BOUNDS;
-    if (t.buffer==b) return AG_ALIAS;
-    IOSurfaceRef surface = t.iosurface;
+        b.heap) return AG_UNAVAILABLE;
+    uintptr_t x = (uintptr_t)b.contents;
+    if (!x) return AG_UNAVAILABLE;
+    uint64_t length = b.length;
+    if (words>v.count || (uint64_t)v.offset+v.count>length/4) return AG_BOUNDS;
+    if (target==b) return AG_ALIAS;
     if (surface) {
         uintptr_t a = (uintptr_t)IOSurfaceGetBaseAddress(surface);
-        uintptr_t x = (uintptr_t)b.contents;
-        if (a && (a<=x ? x-a<IOSurfaceGetAllocSize(surface) : a-x<b.length)) return AG_ALIAS;
+        if (a && (a<=x ? x-a<IOSurfaceGetAllocSize(surface) : a-x<length)) return AG_ALIAS;
     }
     return 0;
 }
@@ -241,32 +255,35 @@ int32_t ag_present_encode(AGPresent *handle, void *command, void *texture,
         AGImageStep s;
         uint32_t key[4];
         unsigned i;
-        int32_t rc = prepare(p,plan,d,t,&s,&i,key);
+        IOSurfaceRef surface = NULL;
+        int32_t rc = prepare(p,plan,d,t,&s,&i,key,&surface);
         if (rc) return rc;
-        rc = check_view(p,source,s.source_words,t);
+        id<MTLBuffer> target = t.buffer;
+        rc = check_view(p,source,s.source_words,target,surface);
         if (rc) return rc;
         if (s.base_words) {
-            rc = check_view(p,base,s.base_words,t);
+            rc = check_view(p,base,s.base_words,target,surface);
             if (rc) return rc;
         } else base = source;
         // Linear texture aliases can be hidden behind a second buffer object.
-        if (t.buffer) return AG_UNAVAILABLE;
+        if (target) return AG_UNAVAILABLE;
         BOOL specialized = p->warm[i] && !memcmp(p->keys[i],key,sizeof key);
         BOOL point = specialized && p->point[i];
         id<MTLRenderPipelineState> state = specialized ? p->warm[i] : p->generic[i];
 
-        AGPassReceipt *ticket = [AGPassReceipt new];
-        if (!ticket) return AG_OOM;
+        AGPassReceipt *ticket;
         @synchronized (p) {
             uint32_t slot = 0;
             while (slot<p->capacity && (p->busy & (UINT64_C(1)<<slot))) slot++;
             if (slot==p->capacity) return AG_FULL;
+            ticket = [AGPassReceipt new];
+            if (!ticket) return AG_OOM;
             p->busy |= UINT64_C(1)<<slot;
             ticket->slot = slot;
             ticket->owner = p;
         }
         ticket->result = (AGPresentResult){AG_PRESENT_PENDING, 0, s.lanes, 1u<<i,
-                                            t.iosurface!=NULL, specialized, specialized?key[2]:0, 0};
+                                            surface!=NULL, specialized, specialized?key[2]:0, 0};
         ticket->pointwise = point;
         id<MTLBuffer> metadata = point ? nil : p->records[ticket->slot];
         if (!point) {
@@ -274,14 +291,13 @@ int32_t ag_present_encode(AGPresent *handle, void *command, void *texture,
             memcpy(metadata.contents,&meta,sizeof meta);
         }
 
-        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-        pass.colorAttachments[0].texture = t;
+        p->color.texture = t;
         // A successful full-screen triangle overwrites every channel. A fault
         // invalidates the whole frame, including any discarded fragments.
         BOOL full = !d->x && !d->y && d->width==d->dw && d->height==d->dh;
-        pass.colorAttachments[0].loadAction = full ? MTLLoadActionDontCare : MTLLoadActionLoad;
-        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-        id<MTLRenderCommandEncoder> encoder = [cb renderCommandEncoderWithDescriptor:pass];
+        p->color.loadAction = full ? MTLLoadActionDontCare : MTLLoadActionLoad;
+        id<MTLRenderCommandEncoder> encoder = [cb renderCommandEncoderWithDescriptor:p->pass];
+        p->color.texture = nil;
         if (!encoder) { [ticket retire]; return AG_NATIVE; }
         [encoder setRenderPipelineState:state];
         [encoder setScissorRect:(MTLScissorRect){d->x,d->y,d->width,d->height}];

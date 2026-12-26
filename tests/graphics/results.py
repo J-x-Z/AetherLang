@@ -6,6 +6,7 @@ import gzip
 import json
 import hashlib
 from benchmark import summarize, quantiles
+from encode_pair import summarize as encoder_summary
 
 DATA = Path(__file__).resolve().parents[2]/"docs/results/graphics04"
 
@@ -75,6 +76,9 @@ def check():
     for group, timing in paired.items():
         assert len(timing)==302 and all(min(t)>0 for t in timing)
         print(*group, *(quantiles(list(ns)) for ns in zip(*timing)))
+    enc = read("encode.json")
+    assert enc["csv_sha256"] == hashlib.sha256((DATA/"encode.csv").read_bytes().replace(b"\r\n",b"\n")).hexdigest()
+    assert enc["results"] == encoder_summary(DATA/"encode.csv")
     print("M4 graphics data verified")
 
 

@@ -101,7 +101,8 @@ def main():
         ("example", dict(iosurface=True, drawn=620, preserved=231, checked=851, fault=0)),
         ("test", dict(formats=3, checked=6688, drawn=2796, preserved=3892, specialized=7,
                       generic_fallback=7, replica2=5, full=836, fault=77, alias_rejected=True,
-                      point_maps=2, metadata_bytes=64, in_flight=0, guards=25)),
+                      point_maps=2, metadata_bytes=64, in_flight=0, guards=25,
+                      rotated=836, retained_receipt=True)),
     ):
         for key, value in expected.items():
             if report[name][key] != value:

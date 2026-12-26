@@ -15,8 +15,22 @@
 #define REQUIRE(X) do { if (!(X)) { fprintf(stderr,"attachment:%d %s %s\n", __LINE__, #X, ag_present_error()); exit(1); } } while (0)
 #define NATIVE(X) ((__bridge void *)(X))
 enum { W=1920,H=1080,N=W*H, SAMPLES=101, PAIRED=302, WARM=6 };
-typedef struct { uint64_t wall, cpu, gpu; } Sample;
+typedef struct { uint64_t wall, cpu, gpu, encode; } Sample;
 static uint64_t now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+
+// For the adapter-only comparison, compile the previous implementation under
+// separate ObjC class names and C symbols. Both sides use identical shaders.
+#ifdef AG_COMPARE_ENCODERS
+#define PREVIOUS(name) previous_##name
+extern __typeof__(ag_present_new) previous_new;
+extern __typeof__(ag_present_warm) previous_warm;
+extern __typeof__(ag_present_encode) previous_encode;
+extern __typeof__(ag_present_poll) previous_poll;
+extern __typeof__(ag_present_pointwise) previous_pointwise;
+extern __typeof__(ag_present_release) previous_release;
+#else
+#define PREVIOUS(name) ag_present_##name
+#endif
 
 // XRGB8888 is little-endian B G R X. The high byte is not alpha.
 static uint32_t expected(uint32_t v, int twice) {
@@ -94,7 +108,7 @@ static void scene(id<MTLCommandQueue> queue, AGPresent *pass, AGPresent *control
     REQUIRE(!ag_image_compile(&d,AG_FUSED,0,&image));
     REQUIRE(ag_image_steps(image)==1 && !ag_image_step(image,&d,0,&step));
     REQUIRE(!ag_present_warm(pass,image,&d,NATIVE(tex)));
-    if(control) REQUIRE(!ag_present_warm(control,image,&d,NATIVE(tex)));
+    if(control) REQUIRE(!PREVIOUS(warm)(control,image,&d,NATIVE(tex)));
     uint32_t constants[]={step.p[0],W,twice?2:0};
     MTLFunctionConstantValues *values=[MTLFunctionConstantValues new];
     [values setConstantValues:constants type:MTLDataTypeUInt withRange:NSMakeRange(0,3)];
@@ -117,9 +131,16 @@ static void scene(id<MTLCommandQueue> queue, AGPresent *pass, AGPresent *control
         id<MTLCommandBuffer> cb=[queue commandBuffer];
         REQUIRE(cb);
         AGPresentTicket *ticket=NULL;
+        uint64_t encode=0;
         if(direct || control){
-            REQUIRE(!ag_present_encode(direct?pass:control,NATIVE(cb),NATIVE(tex),image,&d,input,(AGPresentView){0},
-                                       AG_PRESENT_BETWEEN_ENCODERS,&ticket));
+#ifdef AG_COMPARE_ENCODERS
+            encode=now();
+#endif
+            REQUIRE(!(direct?ag_present_encode:PREVIOUS(encode))(direct?pass:control,NATIVE(cb),NATIVE(tex),
+                    image,&d,input,(AGPresentView){0},AG_PRESENT_BETWEEN_ENCODERS,&ticket));
+#ifdef AG_COMPARE_ENCODERS
+            encode=now()-encode;
+#endif
         } else {
             memcpy(meta.contents,limits,sizeof limits);
             id<MTLComputeCommandEncoder> co=[cb computeCommandEncoder];
@@ -144,10 +165,14 @@ static void scene(id<MTLCommandQueue> queue, AGPresent *pass, AGPresent *control
         REQUIRE(cb.status==MTLCommandBufferStatusCompleted);
         if(direct || control) {
             AGPresentResult result;
-            REQUIRE(!ag_present_poll(ticket,&result) && result.pixels==step.lanes &&
+            REQUIRE(!(direct?ag_present_poll:PREVIOUS(poll))(ticket,&result) && result.pixels==step.lanes &&
                     result.specialized && result.replica==(unsigned)twice*2 && result.iosurface);
+#ifdef AG_COMPARE_ENCODERS
+            REQUIRE((direct?ag_present_pointwise:PREVIOUS(pointwise))(ticket)==1);
+#else
             if(control) REQUIRE(ag_present_pointwise(ticket)==direct);
-            ag_present_release(ticket);
+#endif
+            (direct?ag_present_release:PREVIOUS(release))(ticket);
         } else REQUIRE(!*(uint32_t *)meta.contents);
         uint64_t wall=now()-start;
         cpu=clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)-cpu;
@@ -156,14 +181,20 @@ static void scene(id<MTLCommandQueue> queue, AGPresent *pass, AGPresent *control
             check(surface,words,&d,twice);
             if(control) REQUIRE(words[marker]==0x63774d31u);
         }
-        if(r>=0 && r<count) samples[direct][r]=(Sample){wall,cpu,dt>0?(uint64_t)(dt*1e9):0};
+        if(r>=0 && r<count) samples[direct][r]=(Sample){wall,cpu,dt>0?(uint64_t)(dt*1e9):0,encode};
     }
     for(int r=0;r<count;r++) for(int j=0;j<2;j++) {
         Sample s=samples[j][r];
+#ifdef AG_COMPARE_ENCODERS
+        printf("%s,%s,%d,%u,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 "\n",
+               damage?"damage":(twice?"hidpi":"xrgb"),j?"reuse":"previous",
+               r,step.lanes,s.encode,s.wall,s.cpu,s.gpu);
+#else
         printf("%s,%s,%d,%u,%u,%u,%" PRIu64 ",%" PRIu64 ",%" PRIu64 "\n",
                damage?"damage":(twice?"hidpi":"xrgb"),
                control?(j?"point":"checked"):(j?"draw":"compute-blit"),
                r,step.lanes,(control||j)?0:N*4,(control||j)?0:step.lanes*4,s.wall,s.cpu,s.gpu);
+#endif
     }
     ag_image_drop(image);
     CFRelease(surface);
@@ -182,14 +213,19 @@ int main(int argc,char **argv) {
         AGPresent *control=NULL;
         if(argc==4) {
             NSData *baseline=[NSData dataWithContentsOfFile:@(argv[3])];
-            REQUIRE(baseline && !ag_present_new(NATIVE(dev),baseline.bytes,baseline.length,1,&control));
+            REQUIRE(baseline && !PREVIOUS(new)(NATIVE(dev),baseline.bytes,baseline.length,1,&control));
         }
         id<MTLLibrary> lib=[dev newLibraryWithSource:text options:nil error:NULL];
         REQUIRE(lib);
+#ifdef AG_COMPARE_ENCODERS
+        REQUIRE(control);
+        puts("case,path,trial,pixels,encode,wall,cpu,gpu");
+#else
         puts("case,path,trial,pixels,temp_bytes,blit_bytes,wall,cpu,gpu");
+#endif
         for(unsigned i=0;i<3;i++) @autoreleasepool { scene(q,pass,control,lib,i!=0,i==2); }
         ag_present_release(pass);
-        ag_present_release(control);
+        PREVIOUS(release)(control);
     }
     return 0;
 }

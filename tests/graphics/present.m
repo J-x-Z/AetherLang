@@ -257,6 +257,44 @@ static void full_and_lifetime(id<MTLCommandQueue> q, AGPresent *p) {
     checks += W*H;
     damage += W*H;
 
+    // Rotation reuses one pass descriptor. Never use its previous texture
+    // or full-screen load action for the next partial update. A retained
+    // receipt is still immutable after the completion frees its slot.
+    AGPresentTicket *old, *partial, *reuse;
+    AGPresentResult before, later;
+    id<MTLTexture> other = texture(q.device,MTLPixelFormatRGBA8Unorm,W,MTLTextureUsageRenderTarget);
+    for (unsigned i=0;i<W*H;i++) actual[i]=0x174da53cu;
+    [other replaceRegion:MTLRegionMake2D(0,0,W,H) mipmapLevel:0 withBytes:actual bytesPerRow:W*4];
+    cb = [q commandBuffer];
+    OK(ag_present_encode(p,NATIVE(cb),NATIVE(t),plan,&d,src,none,ready,&old));
+    d.x=3; d.y=2; d.width=9; d.height=7;
+    OK(ag_present_encode(p,NATIVE(cb),NATIVE(other),plan,&d,src,none,ready,&partial));
+    [cb commit];
+    [cb waitUntilCompleted];
+    OK(ag_present_poll(old,&before));
+    OK(ag_present_poll(partial,&later));
+    CHECK(before.pixels==W*H && later.pixels==9*7);
+    ag_present_release(partial);
+    [other getBytes:actual bytesPerRow:W*4 fromRegion:MTLRegionMake2D(0,0,W,H) mipmapLevel:0];
+    for (unsigned i=0;i<W*H;i++) {
+        unsigned x=i%W,y=i/W;
+        CHECK(actual[i]==((x>=3 && x<12 && y>=2 && y<9) ? pixels[i] : 0x174da53cu));
+    }
+    cb = [q commandBuffer];
+    OK(ag_present_encode(p,NATIVE(cb),NATIVE(t),plan,&d,src,none,ready,&reuse));
+    CHECK(ag_present_poll(reuse,&later)==AG_PRESENT_PENDING);
+    OK(ag_present_poll(old,&later));
+    CHECK(later.pixels==W*H && later.format==before.format);
+    [cb commit];
+    [cb waitUntilCompleted];
+    OK(ag_present_poll(reuse,&later));
+    CHECK(later.pixels==9*7);
+    OK(ag_present_poll(old,&later));
+    CHECK(later.pixels==W*H && !later.fault);
+    ag_present_release(old);
+    ag_present_release(reuse);
+    d.x=d.y=0; d.width=W; d.height=H;
+
     AGPresent *fault;
     OK(ag_present_new(NATIVE(q.device),fault_shader,sizeof fault_shader-1,1,&fault));
     cb = [q commandBuffer];
@@ -303,6 +341,7 @@ int main(int argc, char **argv) {
         NSDictionary *data = @{@"device":device.name, @"registry_id":@(caps.registry_id),
             @"formats":@(caps.formats), @"unified":@(caps.unified), @"metadata_bytes":@(caps.metadata_bytes),
             @"checked":@(checks), @"drawn":@(damage), @"preserved":@(checks-damage), @"guards":@(guards),
+            @"rotated":@(W*H), @"retained_receipt":@YES,
             @"point_maps":@(pointmaps),
             @"specialized":@(specialized), @"generic_fallback":@(generic), @"replica2":@(doubled),
             @"full":@(W*H), @"in_flight":@(caps.in_flight), @"fault":@77, @"alias_rejected":@YES};
