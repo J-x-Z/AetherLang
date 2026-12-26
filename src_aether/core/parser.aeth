@@ -48,7 +48,7 @@ pub fn boot_p_reserved(text:*u8)->bool {
 }
 fn boot_p_name(ctx:*BootContext)->*BootToken {
  let token:*BootToken=ctx.cursor;
- if boot_p_kind(ctx)!=BT_IDENT {boot_error(ctx,token,"expected identifier");return 0 as *BootToken;}
+ if boot_p_kind(ctx)!=BT_IDENT {boot_diagnostic(ctx,token,"E1000","expected identifier");return 0 as *BootToken;}
  if boot_p_reserved(token.text) {boot_error(ctx,token,"keyword cannot be used as an identifier");return 0 as *BootToken;}
  boot_p_advance(ctx);return token;
 }
@@ -475,7 +475,7 @@ fn boot_p_block(ctx:*BootContext)->*BootNode {
  let node:*BootNode=boot_node(ctx,BN_BLOCK,token);
  let mut tail:*BootNode=0 as *BootNode;
  while !ctx.failed && boot_p_kind(ctx)!=125 {
-  if boot_p_kind(ctx)==BT_EOF {boot_error(ctx,ctx.cursor,"unterminated block");break;}
+  if boot_p_kind(ctx)==BT_EOF {boot_diagnostic(ctx,ctx.cursor,"E1000","unterminated block");break;}
   if boot_p_take(ctx,59) {continue;}
   let statement:*BootNode=boot_p_statement(ctx);
   if statement==0 as *BootNode {break;}
@@ -621,6 +621,103 @@ fn boot_p_static(ctx:*BootContext,foreign:bool)->*BootNode {
  if !boot_p_expect(ctx,59,"expected ';' after static declaration"){return 0 as *BootNode;}
  return node;
 }
+// Keep the marker tokens until we have seen the declaration kind. Tokens
+// refer to the original source, including when @ and #[...] are mixed.
+// Only the validated flags are copied into the AST.
+struct BootDeclAttrs {
+ flags:i32,simd:bool,packed:bool,transparent:bool,
+ layout:*BootToken,first:*BootToken,function_only:*BootToken
+}
+fn boot_p_attr_error(ctx:*BootContext,at:*BootToken,message:*u8)->bool {
+ boot_diagnostic(ctx,at,"E1000",message);return false;
+}
+fn boot_p_attributes(ctx:*BootContext,a:*BootDeclAttrs,allow_inner:bool)->bool {
+ while boot_p_kind(ctx)==64||boot_p_kind(ctx)==35 {
+  let bracket:bool=boot_p_take(ctx,35);
+  if bracket {
+   let bang:*BootToken=ctx.cursor;
+   let inner:bool=boot_p_take(ctx,33);
+   if inner && (!allow_inner || a.first!=0 as *BootToken || a.layout!=0 as *BootToken){
+    return boot_p_attr_error(ctx,bang,"root inner attributes must precede declarations");
+   }
+   if !boot_p_take(ctx,91){return boot_p_attr_error(ctx,ctx.cursor,"expected '[' after '#'");}
+   if inner {
+    if boot_p_word(ctx,"no_std"){
+     if ctx.no_std{return boot_p_attr_error(ctx,ctx.cursor,"duplicate no_std attribute");}
+     ctx.no_std=true;
+    }else if boot_p_word(ctx,"no_main"){
+     if ctx.no_main{return boot_p_attr_error(ctx,ctx.cursor,"duplicate no_main attribute");}
+     ctx.no_main=true;
+    }else{return boot_p_attr_error(ctx,ctx.cursor,"expected no_main or no_std inner attribute");}
+    boot_p_advance(ctx);
+    if !boot_p_take(ctx,93){return boot_p_attr_error(ctx,ctx.cursor,"expected ']' after inner attribute");}
+    continue;
+   }
+  }else{boot_p_advance(ctx);}
+  let attribute:*BootToken=ctx.cursor;
+  if boot_p_word(ctx,"repr"){
+   if a.layout!=0 as *BootToken{return boot_p_attr_error(ctx,attribute,"duplicate record representation");}
+   a.layout=attribute;boot_p_advance(ctx);
+   if !boot_p_take(ctx,40){return boot_p_attr_error(ctx,attribute,"repr requires one representation");}
+   // Grouping and an optional trailing comma apply to a single name.
+   let mut groups:u64=0;
+   while boot_p_take(ctx,40){groups+=1;}
+   a.packed=boot_p_word(ctx,"packed");
+   a.transparent=boot_p_word(ctx,"transparent");
+   if !a.packed && !a.transparent && !boot_p_word(ctx,"C"){
+    return boot_p_attr_error(ctx,ctx.cursor,"unknown record representation");
+   }
+   boot_p_advance(ctx);
+   while groups>0 {
+    if !boot_p_take(ctx,41){return boot_p_attr_error(ctx,ctx.cursor,"expected ')' around representation");}
+    groups-=1;
+   }
+   boot_p_take(ctx,44);
+   if !boot_p_take(ctx,41){return boot_p_attr_error(ctx,ctx.cursor,"expected ')' after representation");}
+  }else{
+   if a.first==0 as *BootToken{a.first=attribute;}
+   let mut flag:i32=0;
+   if boot_p_word(ctx,"no_mangle"){flag=BF_EXPORT;}
+   else if boot_p_word(ctx,"naked"){flag=BF_NAKED;}
+   else if boot_p_word(ctx,"interrupt"){flag=BF_INTERRUPT;}
+   else if boot_p_word(ctx,"volatile"){flag=BF_VOLATILE;}
+   else if boot_p_word(ctx,"drop"){flag=BF_DROP;}
+   let simd:bool=boot_p_word(ctx,"simd");
+   boot_p_advance(ctx);
+   let code:*u8=if flag==BF_DROP{"E2405"}else{"E1000"};
+   if boot_p_kind(ctx)==40{
+    boot_diagnostic(ctx,ctx.cursor,code,"this attribute does not take arguments");return false;
+   }
+   if flag==0 && !simd{boot_name_error(ctx,attribute,"E1000","unknown declaration attribute");return false;}
+   // A bare export is idempotent. @simd remains a hint, never fast-math.
+   if flag!=BF_EXPORT {
+    if a.function_only==0 as *BootToken{a.function_only=attribute;}
+    if (flag==0 && a.simd) || (a.flags&flag)!=0{
+     boot_name_error(ctx,attribute,code,"duplicate declaration attribute");return false;
+    }
+   }
+   if flag==0{a.simd=true;}
+   a.flags=a.flags|flag;
+  }
+  if bracket && !boot_p_take(ctx,93){return boot_p_attr_error(ctx,ctx.cursor,"expected ']' after declaration attribute");}
+ }
+ return true;
+}
+fn boot_p_attr_target(ctx:*BootContext,a:*BootDeclAttrs)->bool {
+ if a.layout!=0 as *BootToken && !boot_p_word(ctx,"struct"){
+  if !boot_p_word(ctx,"union"){return boot_p_attr_error(ctx,a.layout,"repr requires a struct or union");}
+  if a.transparent{return boot_p_attr_error(ctx,a.layout,"repr(transparent) requires a struct with exactly one field");}
+ }
+ if a.first==0 as *BootToken || boot_p_word(ctx,"fn"){return true;}
+ let global:bool=boot_p_word(ctx,"static");
+ let bad:*BootToken=if global{a.function_only}else{a.first};
+ if bad==0 as *BootToken{return true;}
+ if strcmp(bad.text,"no_mangle")==0{return boot_p_attr_error(ctx,bad,"no_mangle requires a function or static definition");}
+ if strcmp(bad.text,"drop")==0{boot_diagnostic(ctx,bad,"E2405","@drop requires a function definition");}
+ else if global{boot_diagnostic(ctx,bad,"E2202","only #[no_mangle] is supported on static definitions");}
+ else{boot_name_error(ctx,bad,"E1000","expected a function for attribute");}
+ return false;
+}
 pub fn boot_parse(ctx:*BootContext)->bool {
  ctx.cursor=ctx.tokens;ctx.depth=0;
  let program:*BootNode=boot_node(ctx,BN_PROGRAM,ctx.cursor);
@@ -629,98 +726,44 @@ pub fn boot_parse(ctx:*BootContext)->bool {
  let mut tail:*BootNode=0 as *BootNode;
  while !ctx.failed && boot_p_kind(ctx)!=BT_EOF {
   let mut node:*BootNode=0 as *BootNode;
-  let mut naked:bool=false;let mut interrupt:bool=false;let mut packed:bool=false;let mut repr:bool=false;let mut destructor:bool=false;let mut simd:bool=false;let mut exported:bool=false;let mut volatility:bool=false;
-  let mut transparent:bool=false;
-  while boot_p_kind(ctx)==64||boot_p_kind(ctx)==35{
-   let bracket:bool=boot_p_take(ctx,35);
-   if bracket {
-    let inner:bool=boot_p_take(ctx,33);
-    if !boot_p_expect(ctx,91,"expected '[' after '#'"){return false;}
-    if inner {
-     if naked || interrupt || volatility || exported || destructor || simd || repr || ctx.module!=ctx.root_module || tail!=0 as *BootNode{
-      boot_error(ctx,ctx.cursor,"root inner attributes must precede declarations");return false;
-     }
-     if boot_p_word(ctx,"no_std"){
-      if ctx.no_std{boot_error(ctx,ctx.cursor,"duplicate no_std attribute");return false;}ctx.no_std=true;
-     }else if boot_p_word(ctx,"no_main"){
-      if ctx.no_main{boot_error(ctx,ctx.cursor,"duplicate no_main attribute");return false;}ctx.no_main=true;
-     }else{boot_error(ctx,ctx.cursor,"expected no_main or no_std inner attribute");return false;}
-     boot_p_advance(ctx);if !boot_p_expect(ctx,93,"expected ']' after inner attribute"){return false;}continue;
-    }
-   }else{boot_p_advance(ctx);}
-   // Both spellings must set the same layout and export flags. Keep the
-   // seed's existing grouping and optional trailing comma on a single name.
-   let attribute:*BootToken=ctx.cursor;
-   if boot_p_word(ctx,"repr"){
-    if repr{boot_error(ctx,ctx.cursor,"duplicate record representation");return false;}
-    boot_p_advance(ctx);if !boot_p_expect(ctx,40,"expected '(' after repr"){return false;}
-    let mut groups:u64=0;
-    while boot_p_take(ctx,40){groups+=1;}
-    packed=boot_p_word(ctx,"packed");
-    transparent=boot_p_word(ctx,"transparent");
-    if !packed && !transparent && !boot_p_word(ctx,"C"){boot_error(ctx,ctx.cursor,"unknown record representation");return false;}
-    boot_p_advance(ctx);
-    while groups>0{if !boot_p_expect(ctx,41,"expected ')' around representation"){return false;}groups-=1;}
-    boot_p_take(ctx,44);
-    if !boot_p_expect(ctx,41,"expected ')' after representation"){return false;}repr=true;
-   }else if boot_p_word(ctx,"no_mangle"){
-    boot_p_advance(ctx);exported=true;
-   }else if boot_p_word(ctx,"naked"){
-    if naked{boot_error(ctx,ctx.cursor,"duplicate naked attribute");return false;}
-    boot_p_advance(ctx);naked=true;
-   }else if boot_p_word(ctx,"interrupt"){
-    if interrupt{boot_error(ctx,ctx.cursor,"duplicate interrupt attribute");return false;}
-    boot_p_advance(ctx);interrupt=true;
-   }else if boot_p_word(ctx,"volatile"){
-    if volatility{boot_error(ctx,ctx.cursor,"duplicate volatile attribute");return false;}
-    boot_p_advance(ctx);volatility=true;
-   }else if boot_p_word(ctx,"simd"){
-    if simd{boot_error(ctx,ctx.cursor,"duplicate @simd annotation");return false;}
-    boot_p_advance(ctx);simd=true;
-   }else if boot_p_word(ctx,"drop"){
-    if destructor{boot_diagnostic(ctx,ctx.cursor,"E2405","duplicate @drop annotation");return false;}
-    boot_p_advance(ctx);destructor=true;
-   }
-   else{boot_name_error(ctx,attribute,"E1000","unknown declaration attribute");return false;}
-   if boot_p_kind(ctx)==40 {
-    boot_diagnostic(ctx,ctx.cursor,if strcmp(attribute.text,"drop")==0{"E2405"}else{"E1000"},"this attribute does not take arguments");return false;
-   }
-   if bracket && !boot_p_expect(ctx,93,"expected ']' after declaration attribute"){return false;}
-  }
-  if boot_p_kind(ctx)==BT_EOF{if naked||interrupt||volatility||exported||repr||destructor||simd{boot_error(ctx,ctx.cursor,"attribute requires a declaration");return false;}break;}
-  let mut public:bool=false;
-  if boot_p_word(ctx,"pub") {public=true;boot_p_advance(ctx);}
-  if naked && !boot_p_word(ctx,"fn"){boot_error(ctx,ctx.cursor,"naked requires a function definition");return false;}
-  if interrupt && !boot_p_word(ctx,"fn"){boot_error(ctx,ctx.cursor,"interrupt requires a function definition");return false;}
-  if repr && !boot_p_word(ctx,"struct") && !boot_p_word(ctx,"union"){boot_error(ctx,ctx.cursor,"repr requires a struct or union");return false;}
-  if (volatility||exported||destructor||simd)&&boot_p_word(ctx,"async"){
-   boot_error(ctx,ctx.cursor,"declaration attributes require an ordinary function");return false;
-  }
+  let mut attrs:BootDeclAttrs=BootDeclAttrs{flags:0,simd:false,packed:false,transparent:false,
+   layout:0 as *BootToken,first:0 as *BootToken,function_only:0 as *BootToken};
+  if !boot_p_attributes(ctx,&mut attrs as *BootDeclAttrs,ctx.module==ctx.root_module && tail==0 as *BootNode){return false;}
+  if boot_p_kind(ctx)==BT_EOF && attrs.first==0 as *BootToken && attrs.layout==0 as *BootToken{break;}
+  let public:bool=boot_p_word(ctx,"pub");
+  if public{boot_p_advance(ctx);}
+  if !boot_p_attr_target(ctx,&mut attrs as *BootDeclAttrs){return false;}
   if boot_p_word(ctx,"impl"){
-   if volatility||exported||public||destructor||simd{boot_error(ctx,ctx.cursor,"visibility belongs to each inherent method");return false;}
+   if public{boot_error(ctx,ctx.cursor,"visibility belongs to each inherent method");return false;}
    node=boot_p_impl(ctx);if ctx.failed{return false;}
    if node!=0 as *BootNode{if tail==0 as *BootNode{program.body=node;}else{tail.next=node;}tail=node;while tail.next!=0 as *BootNode{tail=tail.next;}}
    continue;
   }
   if boot_p_word(ctx,"extern") {
-   if volatility || public || exported || destructor || simd {boot_error(ctx,ctx.cursor,"extern declarations are already public and cannot declare destructors");return false;}
+   if public {boot_error(ctx,ctx.cursor,"extern declarations are already public and cannot declare destructors");return false;}
    boot_p_advance(ctx);
    if boot_p_kind(ctx)!=BT_STRING {boot_error(ctx,ctx.cursor,"expected foreign ABI string \"C\"");return false;}
    if ctx.cursor.length!=1 || strcmp(ctx.cursor.text,"C")!=0 {boot_error(ctx,ctx.cursor,"Core supports only extern \"C\"");return false;}
    boot_p_advance(ctx);
    if !boot_p_expect(ctx,123,"expected '{' after foreign ABI") {return false;}
    while !ctx.failed && boot_p_kind(ctx)!=125 {
-    let mut annotated:bool=false;let mut mask:i32=0;
+    let mut effect_token:*BootToken=0 as *BootToken;let mut mask:i32=0;
     while boot_p_take(ctx,64){
-     if boot_p_kind(ctx)!=BT_IDENT{boot_error(ctx,ctx.cursor,"expected a foreign effect annotation");return false;}
+     if boot_p_kind(ctx)!=BT_IDENT{return boot_p_attr_error(ctx,ctx.cursor,"expected a foreign effect annotation");}
+     if effect_token==0 as *BootToken{effect_token=ctx.cursor;}
      let effect_bits:i32=boot_effect_name(ctx.cursor.text);
-     if effect_bits<0{boot_name_error(ctx,ctx.cursor,"E1000","unknown foreign effect annotation");return false;}
-     annotated=true;mask=mask|effect_bits;boot_p_advance(ctx);
-     if boot_p_kind(ctx)==40{boot_diagnostic(ctx,ctx.cursor,"E1000","this attribute does not take arguments");return false;}
+     if effect_bits<0{
+      let code:*u8=if boot_p_word(ctx,"drop"){"E2405"}else{"E1000"};
+      boot_name_error(ctx,ctx.cursor,code,"unknown foreign effect annotation");return false;
+     }
+     mask=mask|effect_bits;boot_p_advance(ctx);
+     if boot_p_kind(ctx)==40{return boot_p_attr_error(ctx,ctx.cursor,"this attribute does not take arguments");}
     }
-    if boot_p_word(ctx,"static"){
-     if annotated{boot_error(ctx,ctx.cursor,"effect annotation requires a function");return false;}node=boot_p_static(ctx,true);
-    }else{node=boot_p_function(ctx,true);if node!=0 as *BootNode && annotated{node.effect_explicit=true;node.effect_limit=node.effect_limit|mask;}}
+    if effect_token!=0 as *BootToken && !boot_p_word(ctx,"fn"){
+     return boot_p_attr_error(ctx,effect_token,"effect annotation requires a function");
+    }
+    if boot_p_word(ctx,"static"){node=boot_p_static(ctx,true);}
+    else{node=boot_p_function(ctx,true);if node!=0 as *BootNode && effect_token!=0 as *BootToken{node.effect_explicit=true;node.effect_limit=node.effect_limit|mask;}}
     if node==0 as *BootNode {return false;}
     if tail==0 as *BootNode {program.body=node;} else {tail.next=node;}
     tail=node;
@@ -729,7 +772,7 @@ pub fn boot_parse(ctx:*BootContext)->bool {
   } else {
    if boot_p_word(ctx,"async"){boot_p_advance(ctx);node=boot_p_function(ctx,false);if !ctx.failed{if node.left!=0 as *BootNode{boot_error(ctx,node.token,"async contracts need a completion policy");return false;}node.flags=node.flags|BF_ASYNC;}}
    else if boot_p_word(ctx,"fn") {node=boot_p_function(ctx,false);}
-   else if boot_p_word(ctx,"struct") || boot_p_word(ctx,"union") {node=boot_p_struct(ctx,packed,transparent);}
+   else if boot_p_word(ctx,"struct") || boot_p_word(ctx,"union") {node=boot_p_struct(ctx,attrs.packed,attrs.transparent);}
    else if boot_p_word(ctx,"enum") {node=boot_p_enum(ctx);}
    else if boot_p_word(ctx,"interface")||boot_p_word(ctx,"trait"){node=boot_p_interface(ctx);}
    else if boot_p_word(ctx,"static") {node=boot_p_static(ctx,false);}
@@ -737,19 +780,10 @@ pub fn boot_parse(ctx:*BootContext)->bool {
    else if boot_p_word(ctx,"type") {node=boot_p_alias(ctx);}
    else {boot_error(ctx,ctx.cursor,"expected fn, struct, const or extern \"C\"; construct outside Core v1");return false;}
    if node==0 as *BootNode {return false;}
-   if interrupt{node.flags=node.flags|BF_INTERRUPT;}
-   if naked{
-    node.flags=node.flags|BF_NAKED;
-    if public && ctx.no_main && ctx.module==ctx.root_module{exported=true;}
-   }
-   if exported {
-    if node.kind!=BN_FN && node.kind!=BN_STATIC{boot_error(ctx,node.token,"no_mangle requires a function or static definition");return false;}
+   node.flags=node.flags|attrs.flags;
+   if (attrs.flags&BF_NAKED)!=0 && public && ctx.no_main && ctx.module==ctx.root_module{
     node.flags=node.flags|BF_EXPORT;
    }
-   if volatility{if node.kind!=BN_FN{boot_error(ctx,node.token,"volatile requires a function definition");return false;}node.flags=node.flags|BF_VOLATILE;}
-   // Same as the seed, @simd is an optional function hint, never fast-math.
-   if simd&&node.kind!=BN_FN{boot_error(ctx,node.token,"@simd requires a function");return false;}
-   if destructor{if node.kind!=BN_FN{boot_error(ctx,node.token,"@drop requires a function");return false;}node.flags=node.flags|BF_DROP;}
    if public {
     node.flags=node.flags|8;
     if node.kind==BN_INTERFACE{

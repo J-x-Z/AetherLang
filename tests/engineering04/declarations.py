@@ -58,6 +58,34 @@ def invalid():
     yield 'extern "C"{@unknown fn foreign();}'
     yield 'extern "C"{@reads static X:i32;}'
     yield 'extern "C"{@pure(bad) fn foreign();}'
+    yield 'extern "C"{@drop fn foreign();}'
+    yield 'extern "C"{@pure @reads static X:i32;}'
+    yield '@repr struct Packet{x:u8}'
+    yield '#[repr] pub struct Packet{x:u8}'
+    yield '#[repr(C) pub struct Packet{x:u8}'
+    yield '@unknown(arg) fn demo(){}'
+    yield '@simd async fn demo(){}'
+    yield '@no_mangle #[interrupt] static X:i32=0;'
+    yield '@drop static X:i32=0;'
+    yield '#[naked] static X:i32=0;'
+    yield '@volatile static X:i32=0;'
+    yield '#![no_main] #![no_main] fn f(){}'
+    yield '@simd #![no_main] fn f(){}'
+    yield 'fn f(){} #![no_std] fn g(){}'
+
+
+# Anchor representative misuse to the spelling that needs fixing. Do not
+# accept a false agreement where both parsers highlight the declaration.
+ANCHORS = {
+    '#[repr(C)] pub fn demo()->i32{1}': ('E1000', 'repr'),
+    '@repr(C) #[repr(packed)] pub struct Packet{x:u8}': ('E1000', 'repr'),
+    '#[repr(other)] pub struct Packet{x:u8}': ('E1000', 'other'),
+    '#[no_mangle] pub struct Packet{x:u8}': ('E1000', 'no_mangle'),
+    '@drop pub struct Packet{x:u8}': ('E2405', 'drop'),
+    '@no_mangle #[interrupt] static X:i32=0;': ('E2202', 'interrupt'),
+    'extern "C"{@pure @reads static X:i32;}': ('E1000', 'pure'),
+    '#![no_main] #![no_main] fn f(){}': ('E1000', 'no_main'),
+}
 
 
 def run(a):
@@ -84,6 +112,24 @@ def run(a):
             if not compiler:
                 continue
             result = report[kind] = dict(sha256=checksum(compiler), rejected=[], builds=[])
+            # Under no_main, an explicit export is the portable contract. Check
+            # the symbol and the naked attribute, not just parser acceptance.
+            entry = root / "entry.aeth"
+            entry.write_text('#![no_std]\n#![no_main]\n'
+                             '#[naked] @no_mangle pub fn raw_entry(){unsafe{asm!("ret");}}\n')
+            ir = root / f'{kind}-entry.ll'
+            sample([compiler, "build", entry, "--sysroot", ROOT, "--target", "x86_64-unknown-none",
+                    "--backend", "llvm", "-O0", "--emit-llvm", "-o", ir])
+            text = ir.read_text()
+            definition = re.search(r"(?m)^define void @raw_entry\(\) ([^{\n]+)\{", text)
+            assert definition, text
+            attrs = definition[1].strip()
+            if attrs.startswith('#'):
+                group = re.search(r"(?m)^attributes " + re.escape(attrs) + r" = \{([^}]+)\}", text)
+                assert group, text
+                attrs = group[1]
+            assert "naked" in attrs.split(), attrs
+            result['entry_ir'] = checksum(ir)
             for src in (original, pretty):
                 for backend in ("llvm", "c"):
                     for opt in (["0"] if a.quick else ["0", "2"]):
@@ -94,23 +140,35 @@ def run(a):
                         assert re.search(r"(?m)\bT _?read_packet$", symbols), symbols
                         result['builds'].append(dict(id=exe.name, build=info))
             source = root / "invalid.aeth"
+            prefix = '/* 😀 */ '
+            checked = set()
             for i, text in enumerate(invalid()):
-                source.write_text('/* 😀 */ '+text+'\n')
+                source.write_bytes((prefix+text+'\n').encode())
                 p = subprocess.run([compiler, "check", source, "--sysroot", ROOT, "--error-format", "json"],
                                    capture_output=True, timeout=15)
                 assert p.returncode == 1 and not p.stdout, (kind, text, p)
                 error = json.loads(p.stderr)
                 loc = error['location']
                 assert 0 <= loc['start'] < loc['end'] <= source.stat().st_size, (kind, text, error)
-                result["rejected"].append(dict(text=text, code=error["code"], start=loc["start"]))
+                if text in ANCHORS:
+                    code, token = ANCHORS[text]
+                    start = len((prefix+text[:text.rindex(token)]).encode())
+                    assert (error["code"], loc["start"], loc["end"]) == (
+                        code, start, start+len(token.encode())), (kind, text, error)
+                    checked.add(text)
+                result["rejected"].append(dict(text=text, code=error["code"], start=loc["start"], end=loc["end"]))
                 if 'no_mangle(' in text:
                     for backend in ('llvm', 'c'):
                         obj = root / f'invalid-{kind}-{backend}-{i}.o'
                         sample([compiler, "build", source, "--sysroot", ROOT, "--backend", backend,
                                 "--emit-obj", "-o", obj], accepted=(1,))
                         assert not obj.exists(), (text, obj)
+            assert checked == ANCHORS.keys(), ANCHORS.keys()-checked
             print(kind, len(result["builds"]), "layout executables,", len(result["rejected"]), "rejected")
     (out / "declarations.json").write_text(json.dumps(report, indent=2) + "\n")
+    if a.seed:
+        for native, seed in zip(report["native"]["rejected"], report["seed"]["rejected"], strict=True):
+            assert native == seed, (native, seed)
 
 
 if __name__ == "__main__":

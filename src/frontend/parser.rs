@@ -392,17 +392,24 @@ impl Parser {
     fn record_repr(kind: Option<&TokenKind>, attributes: &[Annotation]) -> Result<Option<Repr>> {
         let mut representations = attributes.iter().filter(|a| a.name.name == "repr");
         let Some(first) = representations.next() else { return Ok(None) };
+        // Point at the offending identifier, independent of bracket spelling.
+        let invalid = |at: &Ident, message: &str| Error::Semantic {
+            code: "E1000", span: at.span, message: message.into(),
+        };
         if let Some(other) = representations.next() {
-            return Err(Error::Expected("duplicate record representation".into(), other.span));
+            return Err(invalid(&other.name, "duplicate record representation"));
         }
         if !matches!(kind, Some(TokenKind::Struct | TokenKind::Union)) {
-            return Err(Error::Expected("repr requires a struct or union".into(), first.span));
+            return Err(invalid(&first.name, "repr requires a struct or union"));
         }
         match first.args.as_slice() {
             [Expr::Ident(name)] if name.name == "C" => Ok(Some(Repr::C)),
             [Expr::Ident(name)] if name.name == "packed" => Ok(Some(Repr::Packed)),
             [Expr::Ident(name)] if name.name == "transparent" && matches!(kind, Some(TokenKind::Struct)) => Ok(Some(Repr::Transparent)),
-            _ => Err(Error::Expected("unknown record representation".into(), first.span)),
+            [Expr::Ident(name)] if name.name == "transparent" =>
+                Err(invalid(&first.name, "repr(transparent) requires a struct with exactly one field")),
+            [Expr::Ident(name)] => Err(invalid(name, "unknown record representation")),
+            _ => Err(invalid(&first.name, "repr requires one representation")),
         }
     }
 
@@ -431,7 +438,10 @@ impl Parser {
             }
             if !matches!(kind, Some(TokenKind::Fn)) {
                 if matches!(kind, Some(TokenKind::Static)) && name != "drop" {
-                    return Err(Error::semantic_expected("E2202", "only #[no_mangle] is supported on static definitions", a.name.span));
+                    return Err(Error::Semantic {
+                        code: "E2202", message: "only #[no_mangle] is supported on static definitions".into(),
+                        span: a.name.span,
+                    });
                 }
                 return Err(error(format!("@{name} requires a function definition")));
             }
@@ -664,6 +674,10 @@ impl Parser {
             for _ in 0..groups { self.expect(TokenKind::RParen)?; }
             self.consume(&TokenKind::Comma);
             self.expect(TokenKind::RParen)?;
+        } else if name.name == "repr" {
+            return Err(Error::Semantic {
+                code: "E1000", message: "repr requires one representation".into(), span: name.span,
+            });
         }
         if bracket { self.expect(TokenKind::RBracket)?; }
 
@@ -2276,8 +2290,11 @@ impl Parser {
             }
             annotations.push(a);
         }
-        if !annotations.is_empty() && !self.check(&TokenKind::Fn) {
-            return Err(Error::Expected("effect annotation requires a function".into(), start));
+        if let Some(effect) = annotations.first().filter(|_| !self.check(&TokenKind::Fn)) {
+            return Err(Error::Semantic {
+                code: "E1000", message: "effect annotation requires a function".into(),
+                span: effect.name.span,
+            });
         }
 
         match self.current_kind() {
