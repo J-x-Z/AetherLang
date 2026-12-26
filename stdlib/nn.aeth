@@ -1,0 +1,251 @@
+// Small, optional CPU neural operators. Storage belongs to the caller.
+// Shape is explicit. Operators require non-overlapping input/output ranges
+// except when documented. A span is valid for len initialized scalars.
+use result::Result;
+use tensor::*;
+extern "C" {
+    fn sqrt(x:f64)->f64;
+    fn exp(x:f64)->f64;
+    fn log(x:f64)->f64;
+    @pure fn tanh(x:f64)->f64;
+    fn sin(x:f64)->f64;
+}
+
+pub const NN_SHAPE:i32=40;
+pub const NN_NUMBER:i32=41;
+pub const NN_STATE:i32=42;
+pub const NN_LIMIT:i32=43;
+pub const NN_FORMAT:i32=44;
+pub const NN_SGD:u32=1;
+pub const NN_ADAMW:u32=2;
+pub const NN_RELU:u32=1;
+pub const NN_TANH:u32=2;
+pub const NN_SIGMOID:u32=3;
+pub const NN_SIN:u32=4;
+
+pub struct NNSpan {data:*f64,len:u32}
+pub fn nn_span(data:*f64,n:u32)->NNSpan {NNSpan{data:data,len:n}}
+pub fn nn_finite(x:f64)->bool {x<=1.7976931348623157e308 && x>= -1.7976931348623157e308}
+pub fn nn_valid(a:NNSpan)->bool {
+    if a.len>0 && a.data==0 as *f64 {return false;}
+    let mut i:u32=0;
+    while i<a.len {if !nn_finite(a.data[i]) {return false;}i+=1;}
+    true
+}
+
+// Deterministic training and sampling stream only. No system entropy.
+pub struct NNRandom {state:u64}
+pub fn nn_random(seed:u64)->NNRandom {NNRandom{state:if seed==0 {1} else {seed}}}
+pub fn nn_unit(r:*NNRandom)->f64 {
+    let mut x:u64=r.state;
+    x=x^(x>>12);x=x^(x<<25);x=x^(x>>27);
+    r.state=x;
+    (((x*2685821657736338717)>>11) as f64)/9007199254740992.0
+}
+pub fn nn_shuffle(r:*NNRandom,order:*u32,n:u32)->Result<(),i32> {
+    if order==0 as *u32 && n!=0 {return Result::Err(NN_SHAPE);}
+    let mut i:u32=0;
+    while i<n {order[i]=i;i+=1;}
+    while i>1 {
+        let j:u32=(nn_unit(r)*(i as f64)) as u32;
+        i-=1;
+        let swap:u32=order[i];order[i]=order[j];order[j]=swap;
+    }
+    Result::Ok(())
+}
+
+pub fn nn_linear(input:*Tensor,weight:*Tensor,bias:*Tensor)->Result<*Tensor,i32> {
+    if input==0 as *Tensor || weight==0 as *Tensor || bias==0 as *Tensor ||
+       input.rank!=2 || weight.rank!=2 || bias.rank!=1 || bias.len!=weight.shape[1] {
+        return Result::Err(NN_SHAPE);
+    }
+    let product:*Tensor=tensor_matmul(input,weight)?;
+    let output:Result<*Tensor,i32>=tensor_add(product,bias);
+    tensor_free(product);
+    output
+}
+pub fn nn_sigmoid(x:f64)->f64 {
+    if x>=0.0 {return 1.0/(1.0+exp(-x));}
+    let a:f64=exp(x);
+    a/(1.0+a)
+}
+pub fn nn_activate(input:NNSpan,output:NNSpan,kind:u32)->Result<(),i32> {
+    if output.len!=input.len || output.data==0 as *f64 || kind<1 || kind>4 {return Result::Err(NN_SHAPE);}
+    if !nn_valid(input) {return Result::Err(NN_NUMBER);}
+    let mut i:u32=0;
+    while i<input.len {
+        let x:f64=input.data[i];
+        output.data[i]=if kind==NN_RELU {if x>0.0 {x} else {0.0}}
+            else if kind==NN_TANH {tanh(x)}
+            else if kind==NN_SIGMOID {nn_sigmoid(x)}
+            else {sin(x)};
+        i+=1;
+    }
+    Result::Ok(())
+}
+
+// Return logsumexp - target, without taking log of a rounded probability.
+// Only the prefix [0,valid) participates. The remainder is exactly zero.
+// An in-place probability buffer may alias the full input span.
+pub fn nn_softmax_loss(logits:NNSpan,valid:u32,target:u32,prob:NNSpan)->Result<f64,i32> {
+    if logits.data==0 as *f64 || prob.data==0 as *f64 || prob.len!=logits.len ||
+       valid==0 || valid>logits.len || target>=valid {return Result::Err(NN_SHAPE);}
+    let mut top:f64=logits.data[0];
+    let mut i:u32=0;
+    while i<valid {
+        let z:f64=logits.data[i];
+        if !nn_finite(z) {return Result::Err(NN_NUMBER);}
+        if z>top {top=z;}
+        i+=1;
+    }
+    let gap:f64=top-logits.data[target];
+    if !nn_finite(gap) {return Result::Err(NN_NUMBER);}
+    let mut sum:f64=0.0;
+    i=0;
+    while i<valid {let e:f64=exp(logits.data[i]-top);prob.data[i]=e;sum+=e;i+=1;}
+    while i<logits.len {prob.data[i]=0.0;i+=1;}
+    i=0;
+    while i<valid {prob.data[i]/=sum;i+=1;}
+    Result::Ok(gap+log(sum))
+}
+pub fn nn_layer_norm(x:NNSpan,out:NNSpan,epsilon:f64)->Result<(),i32> {
+    if x.len==0 || out.len!=x.len || out.data==0 as *f64 ||
+       !(epsilon>0.0 && nn_finite(epsilon)) {return Result::Err(NN_SHAPE);}
+    if !nn_valid(x) {return Result::Err(NN_NUMBER);}
+    let mut mean:f64=0.0;
+    let mut moment:f64=0.0;
+    let mut i:u32=0;
+    while i<x.len {
+        let d:f64=x.data[i]-mean;
+        mean+=d/((i+1) as f64);
+        moment+=d*(x.data[i]-mean);
+        i+=1;
+    }
+    let denom:f64=sqrt(moment/(x.len as f64)+epsilon);
+    if !nn_finite(denom) || denom<=0.0 {return Result::Err(NN_NUMBER);}
+    i=0;
+    while i<x.len {out.data[i]=(x.data[i]-mean)/denom;i+=1;}
+    Result::Ok(())
+}
+// Inverted dropout. The saved scale mask is also the diagonal pullback.
+// Evaluation passes through without consuming random draws.
+pub fn nn_dropout(x:NNSpan,out:NNSpan,mask:NNSpan,p:f64,train:bool,r:*NNRandom)->Result<(),i32> {
+    if !(p>=0.0 && p<1.0) || x.len!=out.len || mask.len!=x.len ||
+       out.data==0 as *f64 || mask.data==0 as *f64 || mask.data==x.data || mask.data==out.data ||
+       (train && r==0 as *NNRandom) {return Result::Err(NN_SHAPE);}
+    if !nn_valid(x) {return Result::Err(NN_NUMBER);}
+    let mut i:u32=0;
+    while i<x.len {
+        let mult:f64=if !train {1.0} else if nn_unit(r)<p {0.0} else {1.0/(1.0-p)};
+        mask.data[i]=mult;out.data[i]=x.data[i]*mult;i+=1;
+    }
+    if !nn_valid(out) {return Result::Err(NN_NUMBER);}
+    Result::Ok(())
+}
+
+// Row-major, versioned blocks. A name ID has one meaning in its model schema.
+// The bounded registry is for the portable examples. Tensor has no such limit.
+pub struct NNBlock {name:u32,offset:u32,rows:u32,cols:u32,train:bool}
+pub struct NNParameters {
+    count:u32,len:u32,blocks:[NNBlock;12],values:[f64;256]
+}
+pub struct NNOptimizer {
+    step:u64,b1:f64,b2:f64,first:[f64;256],second:[f64;256]
+}
+pub fn nn_parameters()->NNParameters {
+    let blank:NNBlock=NNBlock{name:0,offset:0,rows:0,cols:0,train:false};
+    NNParameters{count:0,len:0,blocks:[blank;12],values:[0.0;256]}
+}
+pub fn nn_optimizer()->NNOptimizer {
+    NNOptimizer{step:0,b1:1.0,b2:1.0,first:[0.0;256],second:[0.0;256]}
+}
+pub fn nn_register(p:*NNParameters,name:u32,rows:u32,cols:u32,train:bool)->Result<u32,i32> {
+    if p==0 as *NNParameters || name==0 || p.count>=12 || p.len>=256 || rows==0 ||
+       cols==0 || rows>(256-p.len)/cols {return Result::Err(NN_LIMIT);}
+    let mut i:u32=0;
+    while i<p.count {if p.blocks[i].name==name {return Result::Err(NN_STATE);}i+=1;}
+    let offset:u32=p.len;
+    p.blocks[p.count]=NNBlock{name:name,offset:offset,rows:rows,cols:cols,train:train};
+    p.count+=1;
+    p.len+=rows*cols;
+    Result::Ok(offset)
+}
+
+pub fn nn_check(p:*NNParameters)->bool {
+    if p==0 as *NNParameters || p.count==0 || p.count>12 || p.len>256 {return false;}
+    let mut i:u32=0;
+    let mut used:u32=0;
+    while i<p.count {
+        let b:NNBlock=p.blocks[i];
+        if b.name==0 || b.offset!=used || b.rows==0 || b.cols==0 || b.rows>(256-used)/b.cols {return false;}
+        let mut j:u32=0;
+        while j<i {if p.blocks[j].name==b.name {return false;}j+=1;}
+        used+=b.rows*b.cols;i+=1;
+    }
+    used==p.len
+}
+pub fn nn_init(p:*NNParameters,index:u32,gain:f64,r:*NNRandom)->Result<(),i32> {
+    if !nn_check(p) || index>=p.count || r==0 as *NNRandom ||
+       !(gain>=0.0 && gain<=1000000.0) {return Result::Err(NN_STATE);}
+    let field:NNBlock=p.blocks[index];
+    let limit:f64=gain*sqrt(6.0/((field.rows+field.cols) as f64));
+    let mut i:u32=0;
+    while i<field.rows*field.cols {
+        p.values[field.offset+i]=(nn_unit(r)*2.0-1.0)*limit;
+        i+=1;
+    }
+    Result::Ok(())
+}
+
+// Clip a full batch by its global L2 norm. Accumulate updates in a private
+// copy until all values, moments and bias corrections are known to be valid.
+pub fn nn_step(p:*NNParameters,state:*NNOptimizer,gradient:NNSpan,kind:u32,
+               rate:f64,decay:f64,clip:f64)->Result<f64,i32> {
+    if !nn_check(p) || state==0 as *NNOptimizer || gradient.len!=p.len ||
+       !nn_valid(gradient) || (kind!=NN_SGD && kind!=NN_ADAMW) ||
+       !(rate>0.0 && rate<=10.0 && decay>=0.0 && decay<=1.0 && clip>0.0 && clip<=1e20) ||
+       state.step==18446744073709551615 {return Result::Err(NN_STATE);}
+    let mut norm:f64=0.0;
+    let mut k:u32=0;
+    while k<p.count {
+        let b:NNBlock=p.blocks[k];
+        if b.train {
+            let mut i:u32=b.offset;
+            while i<b.offset+b.rows*b.cols {
+                norm+=gradient.data[i]*gradient.data[i];i+=1;
+            }
+        }
+        k+=1;
+    }
+    if !nn_finite(norm) {return Result::Err(NN_NUMBER);}
+    norm=sqrt(norm);
+    let factor:f64=if norm>clip {clip/norm} else {1.0};
+    let mut next:NNOptimizer=*state;
+    let mut value:[f64;256]=p.values;
+    next.step+=1;
+    if kind==NN_ADAMW {next.b1*=0.9;next.b2*=0.999;}
+    k=0;
+    while k<p.count {
+        let b:NNBlock=p.blocks[k];
+        if b.train {
+            let mut i:u32=b.offset;
+            while i<b.offset+b.rows*b.cols {
+                let g:f64=gradient.data[i]*factor;
+                let mut d:f64=g;
+                if kind==NN_ADAMW {
+                    next.first[i]=0.9*state.first[i]+0.1*g;
+                    next.second[i]=0.999*state.second[i]+0.001*g*g;
+                    d=(next.first[i]/(1.0-next.b1))/(sqrt(next.second[i]/(1.0-next.b2))+1e-8);
+                }
+                value[i]=value[i]*(1.0-rate*decay)-rate*d;
+                if !nn_finite(value[i]) || !nn_finite(next.first[i]) || !nn_finite(next.second[i]) ||
+                   next.second[i]<0.0 {return Result::Err(NN_NUMBER);}
+                i+=1;
+            }
+        }
+        k+=1;
+    }
+    *state=next;
+    p.values=value;
+    Result::Ok(norm)
+}

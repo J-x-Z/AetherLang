@@ -1,0 +1,126 @@
+use nn::*;
+use nn_model::*;
+use nn_ops::*;
+use tensor::*;
+use result::Result;
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+
+fn near(a:f64,b:f64)->bool {a-b<2e-8 && b-a<2e-8}
+fn ops()->Result<(),i32> {
+    let mut a:[f64;4]=[10000.0,10000.0,-10000.0,1e300];
+    let x:NNSpan=nn_span(&mut a[0] as *f64,4);
+    let loss:f64=nn_softmax_loss(x,3,2,x)?;
+    if !near(loss,20000.69314718056) || a[3]!=0.0 || a[0]!=0.5 || a[1]!=0.5 {return Result::Err(90);}
+    match nn_softmax_loss(x,0,0,x) {Result::Ok(_)=>{return Result::Err(91);},Result::Err(_)=>{}}
+    a=[1.0,1.0,3.0,3.0];
+    nn_layer_norm(x,x,1e-12)?;
+    if !near(a[0],-1.0) || !near(a[3],1.0) {return Result::Err(92);}
+    nn_activate(x,x,NN_RELU)?;
+    let mut mask:[f64;4]=[2.0;4];
+    let mut rng:NNRandom=nn_random(435);
+    let scale:NNSpan=nn_span(&mut mask[0] as *f64,4);
+    nn_dropout(x,x,scale,0.5,false,&mut rng as *NNRandom)?;
+    if mask[0]!=1.0 || rng.state!=435 || a[0]!=0.0 || !near(a[2],1.0) {return Result::Err(93);}
+    nn_dropout(x,x,scale,0.5,true,&mut rng as *NNRandom)?;
+    if rng.state==435 || !near(a[2],mask[2]) || !near(a[3],mask[3]) {return Result::Err(94);}
+    let shape:[u64;2]=[2,2];
+    let plain:[f64;4]=[1.0,2.0,3.0,4.0];
+    let v:*Tensor=tensor_from_data(2,&shape[0] as *u64,&plain[0] as *f64)?;
+    let b:*Tensor=tensor_from_data(1,&shape[0] as *u64,&plain[0] as *f64)?;
+    let y:*Tensor=nn_linear(v,v,b)?;
+    if tensor_get(y,0)?!=8.0 || tensor_get(y,3)?!=24.0 {return Result::Err(95);}
+    tensor_free(v);tensor_free(b);tensor_free(y);
+    let mut p:NNParameters=nn_parameters();
+    let mut s:NNOptimizer=nn_optimizer();
+    nn_register(&mut p as *NNParameters,1,1,2,true)?;
+    match nn_register(&mut p as *NNParameters,1,1,2,true) {Result::Ok(_)=>{return Result::Err(96);},Result::Err(_)=>{}}
+    let mut g:[f64;2]=[3.0,4.0];
+    let grad:NNSpan=nn_span(&mut g[0] as *f64,2);
+    let norm:f64=nn_step(&mut p as *NNParameters,&mut s as *NNOptimizer,grad,NN_SGD,1.0,0.0,1.0)?;
+    if norm!=5.0 || !near(p.values[0],-0.6) || !near(p.values[1],-0.8) {return Result::Err(97);}
+    g[1]=1e300;
+    match nn_step(&mut p as *NNParameters,&mut s as *NNOptimizer,grad,NN_ADAMW,0.1,0.01,1.0) {
+        Result::Ok(_)=>{return Result::Err(98);},Result::Err(_)=>{}
+    }
+    if s.step!=1 || !near(p.values[0],-0.6) {return Result::Err(99);}
+    Result::Ok(())
+}
+
+fn mask_test()->Result<(),i32> {
+    let q:[f64;6]=[1.0,1.0,1.0,1.0,1.0,1.0];
+    let k:[f64;6]=[2.0,2.0,1000.0,1.0,1000.0,1000.0];
+    let v:[f64;6]=[4.0,6.0,-5.0,7.0,99.0,99.0];
+    let lengths:[u32;2]=[3,1];
+    let mut y:[f64;6]=[1.0;6];
+    let mut p:[f64;18]=[1.0;18];
+    let a:NNAttention=NNAttention{batch:2,tokens:3,width:1,causal:true,lengths:&lengths[0] as *u32,
+        query:nn_span(&q[0] as *f64,6),key:nn_span(&k[0] as *f64,6),value:nn_span(&v[0] as *f64,6),
+        prob:nn_span(&mut p[0] as *f64,18),context:nn_span(&mut y[0] as *f64,6)};
+    nn_attention(&a as *NNAttention)?;
+    if y[0]!=4.0 || y[1]!=5.0 || y[2]!=-5.0 || y[3]!=7.0 || y[4]!=0.0 || y[5]!=0.0 {return Result::Err(100);}
+    let mut dq:[f64;6]=[1.0;6];
+    let mut dk:[f64;6]=[1.0;6];
+    let mut dv:[f64;6]=[1.0;6];
+    nn_attention_vjp(&a as *NNAttention,nn_span(&q[0] as *f64,6),
+        nn_span(&mut dq[0] as *f64,6),nn_span(&mut dk[0] as *f64,6),nn_span(&mut dv[0] as *f64,6))?;
+    if dq[4]!=0.0 || dk[4]!=0.0 || dv[5]!=0.0 || dv[3]!=1.0 ||
+       dk[0]!= -0.5 || dk[1]!=0.5 || dv[0]!=1.5 {return Result::Err(101);}
+    Result::Ok(())
+}
+fn vector(x:*f64,n:u32) {
+    let mut i:u32=0;
+    while i<n {printf(" %.17g",x[i]);i+=1;}
+    puts("");
+}
+fn test(m:*NNModel)->Result<(),i32> {
+    let mut a:[f64;25]=[0.0;25];
+    let mut i:u32=0;
+    while i<m.inputs {a[i]=((i*13+5)%23) as f64/8.0-1.1;i+=1;}
+    let x:NNSpan=nn_span(&a[0] as *f64,m.inputs);
+    let mut z:[f64;12]=[0.0;12];
+    let features:NNSpan=nn_span(&mut z[0] as *f64,m.width);
+    let mut grad:[f64;256]=[0.0;256];
+    let g:NNSpan=nn_span(&mut grad[0] as *f64,m.params.len);
+    let baseline:NNResult=nn_evaluate(m,x,1,features,g,0 as *NNSampling)?;
+    printf("%u %u %.17g %.17g\n",m.kind,m.width,baseline.logit,baseline.loss);
+    vector(x.data,x.len);vector(&m.params.values[0] as *f64,m.params.len);vector(g.data,g.len);
+    let step:f64=1e-5;
+    i=0;
+    while i<g.len {
+        if m.kind!=NN_FROZEN || i>=2*m.width {
+            let value:f64=m.params.values[i];
+            m.params.values[i]=value+step;
+            let hi:NNResult=nn_predict(m,x,features)?;
+            m.params.values[i]=value-step;
+            let lo:NNResult=nn_predict(m,x,features)?;
+            m.params.values[i]=value;
+            let slope:f64=((hi.loss-hi.logit)-(lo.loss-lo.logit))/(2.0*step);
+            if !near(grad[i],slope) {printf("grad %u %.17g %.17g\n",i,grad[i],slope);return Result::Err(102);}
+        } else if grad[i]!=0.0 {return Result::Err(103);}
+        i+=1;
+    }
+    nn_step(&mut m.params as *NNParameters,&mut m.opt as *NNOptimizer,g,NN_ADAMW,0.02,0.01,2.0)?;
+    vector(&m.params.values[0] as *f64,m.params.len);
+    if nn_is_quantum(m.kind) {
+        let mut shots:NNSampling=NNSampling{shots:16,flip:0.025,rng:nn_random(123),draws:0};
+        match nn_evaluate(m,x,1,features,g,&mut shots as *NNSampling) {
+            Result::Ok(_)=>{return Result::Err(104);},Result::Err(_)=>{}
+        }
+        if shots.draws!=0 {return Result::Err(105);}
+    }
+    Result::Ok(())
+}
+fn run()->Result<(),i32> {
+    ops()?;mask_test()?;
+    let mut k:u32=1;
+    while k<=7 {
+        let w:u32=if k==NN_MLP {3} else if k==NN_SEQUENCE {2} else {4};
+        let m:*NNModel=nn_open(k,w,123)?;
+        let ok:Result<(),i32>=test(m);
+        nn_close(m);
+        ok?;
+        k+=1;
+    }
+    Result::Ok(())
+}
+fn main()->i32 {match run() {Result::Ok(_)=>0,Result::Err(e)=>e}}

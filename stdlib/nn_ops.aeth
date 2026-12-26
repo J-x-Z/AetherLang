@@ -1,0 +1,165 @@
+// Portable training primitives. Scratch is supplied by the caller so that
+// native workers and single-threaded WASM obey the same memory bounds.
+use nn::*;
+use result::Result;
+extern "C" {fn sqrt(x:f64)->f64;}
+
+// One square image, one input plane, valid 2x2 cross-correlation with
+// independent biases, ReLU and non-overlapping 2x2 average pooling.
+// Filter-major outputs [channel, pooled row, pooled column].
+// With an upstream seed, accumulate parameter gradients into dw and db.
+pub fn nn_conv_pool(x:NNSpan,side:u32,filters:NNSpan,bias:NNSpan,out:NNSpan,
+                    seed:NNSpan,dw:NNSpan,db:NNSpan)->Result<(),i32> {
+    if side<3 || side>1023 || side%2!=1 || x.len!=side*side || bias.len==0 ||
+       bias.len>1024 || filters.len!=bias.len*4 {return Result::Err(NN_SHAPE);}
+    let size:u32=side/2;
+    let back:bool=seed.len!=0;
+    if out.len!=size*size*bias.len || out.data==0 as *f64 ||
+       (back && (seed.len!=out.len || dw.len!=filters.len || db.len!=bias.len)) {
+        return Result::Err(NN_SHAPE);
+    }
+    if !nn_valid(x) || !nn_valid(filters) || !nn_valid(bias) ||
+       (back && (!nn_valid(seed) || !nn_valid(dw) || !nn_valid(db))) {
+        return Result::Err(NN_NUMBER);
+    }
+    let mut i:u32=0;
+    while i<out.len {out.data[i]=0.0;i+=1;}
+    let mut f:u32=0;
+    while f<bias.len {
+        let mut row:u32=0;
+        while row+1<side {
+            let mut col:u32=0;
+            while col+1<side {
+                let index:u32=(f*size+row/2)*size+col/2;
+                let mut z:f64=bias.data[f];
+                let mut k:u32=0;
+                while k<4 {
+                    z+=x.data[(row+k/2)*side+col+k%2]*filters.data[4*f+k];
+                    k+=1;
+                }
+                if !nn_finite(z) {return Result::Err(NN_NUMBER);}
+                if z>0.0 {
+                    out.data[index]+=z*0.25;
+                    if back {
+                        let d:f64=seed.data[index]*0.25;
+                        db.data[f]+=d;
+                        k=0;
+                        while k<4 {
+                            dw.data[4*f+k]+=x.data[(row+k/2)*side+col+k%2]*d;
+                            k+=1;
+                        }
+                    }
+                }
+                col+=1;
+            }
+            row+=1;
+        }
+        f+=1;
+    }
+    if !nn_valid(out) || (back && (!nn_valid(dw) || !nn_valid(db))) {return Result::Err(NN_NUMBER);}
+    Result::Ok(())
+}
+
+// Contiguous [batch,time,width] Q,K,V. lengths holds one valid prefix per
+// batch element. Padded queries and keys have zero output and gradient.
+pub struct NNAttention {
+    batch:u32,tokens:u32,width:u32,causal:bool,lengths:*u32,
+    query:NNSpan,key:NNSpan,value:NNSpan,prob:NNSpan,context:NNSpan
+}
+fn attn_shape(a:*NNAttention)->bool {
+    if a==0 as *NNAttention || a.lengths==0 as *u32 || a.batch==0 || a.batch>1024 ||
+       a.tokens==0 || a.tokens>1024 || a.width==0 || a.width>1024 {return false;}
+    let count:u32=a.batch*a.tokens*a.width;
+    if a.query.len!=count || a.key.len!=count || a.value.len!=count ||
+       a.prob.len!=a.batch*a.tokens*a.tokens || a.prob.data==0 as *f64 ||
+       a.context.len!=count || a.context.data==0 as *f64 {return false;}
+    let mut i:u32=0;
+    while i<a.batch {if a.lengths[i]>a.tokens {return false;}i+=1;}
+    true
+}
+fn attn_count(a:*NNAttention,b:u32,t:u32)->u32 {
+    if t>=a.lengths[b] {return 0;}
+    if a.causal {return t+1;}
+    a.lengths[b]
+}
+pub fn nn_attention(a:*NNAttention)->Result<(),i32> {
+    if !attn_shape(a) {return Result::Err(NN_SHAPE);}
+    if !nn_valid(a.query) || !nn_valid(a.key) || !nn_valid(a.value) {return Result::Err(NN_NUMBER);}
+    let scale:f64=1.0/sqrt(a.width as f64);
+    let mut r:u32=0;
+    while r<a.batch*a.tokens {
+        let base:u32=(r/a.tokens)*a.tokens;
+        let valid:u32=attn_count(a,r/a.tokens,r%a.tokens);
+        let p:*f64=a.prob.data+(r*a.tokens) as u64;
+        let mut k:u32=0;
+        while k<a.tokens {
+            let mut dot:f64=0.0;
+            if k<valid {
+                let mut h:u32=0;
+                while h<a.width {
+                    dot+=a.query.data[r*a.width+h]*a.key.data[(base+k)*a.width+h];
+                    h+=1;
+                }
+            }
+            p[k]=dot*scale;
+            k+=1;
+        }
+        if valid!=0 {nn_softmax_loss(nn_span(p,a.tokens),valid,0,nn_span(p,a.tokens))?;}
+        let mut h:u32=0;
+        while h<a.width {
+            let mut sum:f64=0.0;
+            k=0;
+            while k<valid {
+                sum+=p[k]*a.value.data[(base+k)*a.width+h];k+=1;
+            }
+            if !nn_finite(sum) {return Result::Err(NN_NUMBER);}
+            a.context.data[r*a.width+h]=sum;
+            h+=1;
+        }
+        r+=1;
+    }
+    Result::Ok(())
+}
+
+// Requires unchanged forward inputs and buffers. Overwrites dq/dk/dv.
+// dscore_ij = P_ij * dot(dcontext_i, V_j - context_i).
+pub fn nn_attention_vjp(a:*NNAttention,seed:NNSpan,dq:NNSpan,dk:NNSpan,dv:NNSpan)->Result<(),i32> {
+    if !attn_shape(a) || a.context.len!=seed.len || dq.len!=seed.len || dk.len!=seed.len ||
+       dv.len!=seed.len || dq.data==0 as *f64 || dk.data==0 as *f64 || dv.data==0 as *f64 {
+        return Result::Err(NN_SHAPE);
+    }
+    if !nn_valid(seed) || !nn_valid(a.prob) || !nn_valid(a.context) {return Result::Err(NN_NUMBER);}
+    let mut i:u32=0;
+    while i<seed.len {dq.data[i]=0.0;dk.data[i]=0.0;dv.data[i]=0.0;i+=1;}
+    let scale:f64=1.0/sqrt(a.width as f64);
+    let mut r:u32=0;
+    while r<a.batch*a.tokens {
+        let base:u32=(r/a.tokens)*a.tokens;
+        let valid:u32=attn_count(a,r/a.tokens,r%a.tokens);
+        let mut k:u32=0;
+        while k<valid {
+            let p:f64=a.prob.data[r*a.tokens+k];
+            let mut h:u32=0;
+            let mut sum:f64=0.0;
+            while h<a.width {
+                let x:u32=r*a.width+h;
+                let y:u32=(base+k)*a.width+h;
+                sum+=seed.data[x]*(a.value.data[y]-a.context.data[x]);
+                dv.data[y]+=p*seed.data[x];
+                h+=1;
+            }
+            let d:f64=sum*p*scale;
+            h=0;
+            while h<a.width {
+                let x:u32=r*a.width+h;
+                let y:u32=(base+k)*a.width+h;
+                dq.data[x]+=d*a.key.data[y];dk.data[y]+=d*a.query.data[x];
+                h+=1;
+            }
+            k+=1;
+        }
+        r+=1;
+    }
+    if !nn_valid(dq) || !nn_valid(dk) || !nn_valid(dv) {return Result::Err(NN_NUMBER);}
+    Result::Ok(())
+}

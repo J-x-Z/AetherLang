@@ -1,0 +1,283 @@
+// Reference classifiers using the public operators. All seven schemas share
+// the same registered head, evaluation, training, persistence and deployment.
+use nn::*;
+use nn_ops::*;
+use quantum_layer::*;
+use autodiff::*;
+use autodiff_quantum::ad_quantum;
+use tensor::*;
+use result::Result;
+use alloc::alloc_zeroed;
+extern "C" {
+    fn free(p:*void);
+    fn cos(x:f64)->f64;
+    fn sin(x:f64)->f64;
+    @pure fn tanh(x:f64)->f64;
+}
+pub const NN_MLP:u32=1;
+pub const NN_SINE_LAYER:u32=2;
+pub const NN_HYBRID:u32=3;
+pub const NN_PRODUCT:u32=4;
+pub const NN_FROZEN:u32=5;
+pub const NN_IMAGE:u32=6;
+pub const NN_SEQUENCE:u32=7;
+
+pub struct NNModel {
+    kind:u32,width:u32,inputs:u32,readonly:bool,epoch:u64,
+    params:NNParameters,opt:NNOptimizer,order:NNRandom,layer:QLayer
+}
+pub struct NNResult {logit:f64,probability:f64,loss:f64}
+pub struct NNSampling {shots:u32,flip:f64,rng:NNRandom,draws:u64}
+
+pub fn nn_is_quantum(kind:u32)->bool {kind>=NN_HYBRID && kind<=NN_FROZEN}
+
+fn nn_schema(m:*NNModel,r:*NNRandom)->Result<(),i32> {
+    let p:*NNParameters=&mut m.params as *NNParameters;
+    let w:u32=m.width;
+    if w==0 || w>12 || m.kind==0 || m.kind>NN_SEQUENCE {return Result::Err(NN_SHAPE);}
+    m.inputs=2;
+    if m.kind==NN_MLP {
+        nn_register(p,1,2,w,true)?;
+        nn_register(p,2,1,w,true)?;
+        nn_init(p,0,1.0,r)?;
+    } else if m.kind==NN_IMAGE {
+        m.inputs=25;
+        nn_register(p,4,w,4,true)?;
+        nn_register(p,5,1,w,true)?;
+        nn_init(p,0,1.0,r)?;
+    } else if m.kind==NN_SEQUENCE {
+        if w!=2 {return Result::Err(NN_SHAPE);}
+        m.inputs=8;
+        let mut i:u32=0;
+        while i<3 {
+            nn_register(p,6+i,2,2,true)?;nn_init(p,i,1.0,r)?;i+=1;
+        }
+    } else {
+        nn_register(p,3,2,w,m.kind!=NN_FROZEN)?;
+        nn_init(p,0,1.0,r)?;
+        if nn_is_quantum(m.kind) {m.layer=ql_new(w,2,m.kind!=NN_PRODUCT,false,262144)?;}
+    }
+    nn_register(p,9,1,w,true)?;
+    nn_register(p,10,1,1,true)?;
+    nn_init(p,p.count-2,1.0,r)?;
+    Result::Ok(())
+}
+
+pub fn nn_close(m:*NNModel) {
+    if m==0 as *NNModel {return;}
+    if nn_is_quantum(m.kind) {ql_close(&mut m.layer as *QLayer);}
+    free(m as *void);
+}
+pub fn nn_open(kind:u32,width:u32,seed:u64)->Result<*NNModel,i32> {
+    let m:*NNModel=alloc_zeroed(1,size_of(NNModel) as u64) as *NNModel;
+    if m==0 as *NNModel {return Result::Err(TENSOR_ALLOC);}
+    m.kind=kind;m.width=width;m.opt=nn_optimizer();m.params=nn_parameters();
+    m.order=nn_random(seed^137290504691);
+    let mut rng:NNRandom=nn_random(seed);
+    match nn_schema(m,&mut rng as *NNRandom) {
+        Result::Ok(_)=>{},Result::Err(e)=>{nn_close(m);return Result::Err(e);}
+    }
+    Result::Ok(m)
+}
+pub fn nn_trainable(m:*NNModel)->u32 {
+    let mut total:u32=0;
+    let mut i:u32=0;
+    while i<m.params.count {
+        let b:NNBlock=m.params.blocks[i];
+        if b.train {total+=b.rows*b.cols;}
+        i+=1;
+    }
+    total
+}
+
+// Shared fixed projection uses all input features in radians. This cost is
+// included on every call, including frozen and finite-shot evaluation.
+pub fn nn_angles(x:NNSpan,out:NNSpan)->Result<(),i32> {
+    if out.len==0 || out.len>12 || out.data==0 as *f64 || x.len!=2 || !nn_valid(x) {
+        return Result::Err(NN_SHAPE);
+    }
+    let mut i:u32=0;
+    while i<out.len {
+        let a:f64=3.141592653589793*(i as f64)/(out.len as f64);
+        out.data[i]=1.35*(x.data[0]*cos(a)+x.data[1]*sin(a));i+=1;
+    }
+    if !nn_valid(out) {return Result::Err(NN_NUMBER);}
+    Result::Ok(())
+}
+fn nn_sample(y:NNSpan,s:*NNSampling)->Result<(),i32> {
+    if s==0 as *NNSampling {return Result::Ok(());}
+    if s.shots==0 || s.shots>1048576 || !(s.flip>=0.0 && s.flip<=1.0) ||
+       s.draws>18446744073709551615-(s.shots as u64)*(y.len as u64) {return Result::Err(NN_STATE);}
+    let mut i:u32=0;
+    while i<y.len {
+        // Independent Bernoulli experiments on each Z marginal. This does
+        // not simulate shared joint outcomes or differentiable noise.
+        let p:f64=0.5*(1.0+(1.0-2.0*s.flip)*y.data[i]);
+        let mut count:u32=0;
+        let mut r:u32=0;
+        while r<s.shots {if nn_unit(&mut s.rng as *NNRandom)<p {count+=1;}r+=1;}
+        y.data[i]=2.0*(count as f64)/(s.shots as f64)-1.0;
+        i+=1;
+    }
+    s.draws+=(s.shots as u64)*(y.len as u64);
+    Result::Ok(())
+}
+
+fn nn_head(m:*NNModel,z:NNSpan,label:u32,grad:NNSpan,dz:*f64)->Result<NNResult,i32> {
+    let k:u32=m.params.len-1;
+    let offset:u32=k-m.width;
+    let mut score:f64=m.params.values[k];
+    let mut i:u32=0;
+    while i<m.width {score+=m.params.values[offset+i]*z.data[i];i+=1;}
+    let mut a:[f64;2]=[0.0,score];
+    let pair:NNSpan=nn_span(&mut a[0] as *f64,2);
+    let loss:f64=nn_softmax_loss(pair,2,label,pair)?;
+    if grad.len!=0 {
+        let d:f64=a[1]-(label as f64);
+        i=0;
+        while i<m.width {
+            grad.data[offset+i]=d*z.data[i];
+            dz[i]=d*m.params.values[offset+i];i+=1;
+        }
+        grad.data[k]=d;
+    }
+    Result::Ok(NNResult{logit:score,probability:a[1],loss:loss})
+}
+
+fn nn_q_train(t:*Tape,m:*NNModel,u:*f64,z:NNSpan,label:u32,grad:NNSpan)->Result<NNResult,i32> {
+    let n:u64=3*(m.width as u64);
+    let x:*Tensor=tensor_from_data(1,&n as *u64,u)?;
+    let source:Result<u64,i32>=ad_variable(t,x);
+    tensor_free(x);
+    let input:u64=source?;
+    let op:u64=ad_quantum(t,input,&mut m.layer as *QLayer,QL_ADJOINT)?;
+    let value:*Tensor=ad_value(t,op)?;
+    let mut i:u32=0;
+    while i<m.width {z.data[i]=value.storage.data[i];i+=1;}
+    let mut dz:[f64;12]=[0.0;12];
+    let result:NNResult=nn_head(m,z,label,grad,&mut dz[0] as *f64)?;
+    let width:u64=m.width as u64;
+    let seed:*Tensor=tensor_from_data(1,&width as *u64,&dz[0] as *f64)?;
+    let sweep:Result<(),i32>=ad_vjp(t,op,seed,false);
+    tensor_free(seed);
+    sweep?;
+    let g:*Tensor=ad_gradient(t,input)?;
+    i=0;
+    while i<2*m.width {grad.data[i]=g.storage.data[m.width+i];i+=1;}
+    Result::Ok(result)
+}
+
+fn nn_image(m:*NNModel,x:NNSpan,z:NNSpan,label:u32,grad:NNSpan)->Result<NNResult,i32> {
+    let w:u32=m.width;
+    let weights:NNSpan=nn_span(&m.params.values[0] as *f64,4*w);
+    let bias:NNSpan=nn_span(&m.params.values[4*w] as *f64,w);
+    let mut pooled:[f64;48]=[0.0;48];
+    let out:NNSpan=nn_span(&mut pooled[0] as *f64,4*w);
+    let empty:NNSpan=nn_span(0 as *f64,0);
+    nn_conv_pool(x,5,weights,bias,out,empty,empty,empty)?;
+    let mut i:u32=0;
+    while i<w {
+        z.data[i]=0.25*(pooled[4*i]+pooled[4*i+1]+pooled[4*i+2]+pooled[4*i+3]);i+=1;
+    }
+    let mut dz:[f64;12]=[0.0;12];
+    let result:NNResult=nn_head(m,z,label,grad,&mut dz[0] as *f64)?;
+    if grad.len!=0 {
+        let mut ds:[f64;48]=[0.0;48];
+        i=0;
+        while i<w*4 {ds[i]=0.25*dz[i/4];i+=1;}
+        nn_conv_pool(x,5,weights,bias,out,nn_span(&ds[0] as *f64,w*4),
+                     nn_span(grad.data,4*w),nn_span(grad.data+(4*w) as u64,w))?;
+    }
+    Result::Ok(result)
+}
+
+fn nn_sequence(m:*NNModel,x:NNSpan,z:NNSpan,label:u32,grad:NNSpan)->Result<NNResult,i32> {
+    let mut qkv:[f64;24]=[0.0;24];
+    let mut i:u32=0;
+    while i<24 {
+        let pos:u32=(i%8)/2;
+        let offset:u32=4*(i/8)+i%2;
+        qkv[i]=x.data[2*pos]*m.params.values[offset]+x.data[2*pos+1]*m.params.values[offset+2];
+        i+=1;
+    }
+    let mut p:[f64;16]=[0.0;16];
+    let mut h:[f64;8]=[0.0;8];
+    let t:u32=4;
+    let mut a:NNAttention=NNAttention{batch:1,tokens:t,width:2,causal:true,lengths:&t as *u32,
+        query:nn_span(&qkv[0] as *f64,8),key:nn_span(&qkv[8] as *f64,8),value:nn_span(&qkv[16] as *f64,8),
+        prob:nn_span(&mut p[0] as *f64,16),context:nn_span(&mut h[0] as *f64,8)};
+    nn_attention(&mut a as *NNAttention)?;
+    z.data[0]=h[6];z.data[1]=h[7];
+    let mut dz:[f64;8]=[0.0;8];
+    let result:NNResult=nn_head(m,z,label,grad,&mut dz[6] as *f64)?;
+    if grad.len!=0 {
+        let mut dqkv:[f64;24]=[0.0;24];
+        nn_attention_vjp(&a as *NNAttention,nn_span(&dz[0] as *f64,8),
+            nn_span(&mut dqkv[0] as *f64,8),nn_span(&mut dqkv[8] as *f64,8),nn_span(&mut dqkv[16] as *f64,8))?;
+        i=0;
+        while i<24 {
+            let pos:u32=(i%8)/2;
+            let offset:u32=4*(i/8)+i%2;
+            grad.data[offset]+=x.data[2*pos]*dqkv[i];
+            grad.data[offset+2]+=x.data[2*pos+1]*dqkv[i];
+            i+=1;
+        }
+    }
+    Result::Ok(result)
+}
+
+// If grad.len is zero, do not allocate a tape. With a gradient buffer,
+// return the per-example gradient, never an implicit minibatch sum.
+pub fn nn_evaluate(m:*NNModel,x:NNSpan,label:u32,z:NNSpan,grad:NNSpan,s:*NNSampling)->Result<NNResult,i32> {
+    if m==0 as *NNModel || m.width==0 || m.width>12 || x.len!=m.inputs || !nn_valid(x) ||
+       label>1 || z.len!=m.width || z.data==0 as *f64 || m.kind<1 || m.kind>NN_SEQUENCE ||
+       (grad.len!=0 && (grad.data==0 as *f64 || grad.len!=m.params.len || m.readonly || s!=0 as *NNSampling)) ||
+       (s!=0 as *NNSampling && !nn_is_quantum(m.kind)) {return Result::Err(NN_STATE);}
+    let mut i:u32=0;
+    while i<grad.len {grad.data[i]=0.0;i+=1;}
+    if m.kind==NN_IMAGE {return nn_image(m,x,z,label,grad);}
+    if m.kind==NN_SEQUENCE {return nn_sequence(m,x,z,label,grad);}
+    let w:u32=m.width;
+    let p:*f64=&m.params.values[0] as *f64;
+    let mut u:[f64;36]=[0.0;36];
+    if m.kind==NN_MLP {
+        i=0;
+        while i<w {z.data[i]=tanh(x.data[0]*p[i]+x.data[1]*p[w+i]+p[2*w+i]);i+=1;}
+    } else {
+        nn_angles(x,nn_span(&mut u[0] as *f64,w))?;
+        if m.kind==NN_SINE_LAYER {
+            i=0;
+            while i<w {z.data[i]=sin(u[i]+p[i])*cos(p[w+i]);i+=1;}
+        } else {
+            i=0;
+            while i<2*w {u[w+i]=p[i];i+=1;}
+            if grad.len!=0 && m.kind!=NN_FROZEN {
+                let t:*Tape=ad_new()?;
+                let result:Result<NNResult,i32>=nn_q_train(t,m,&u[0] as *f64,z,label,grad);
+                ad_free(t);
+                return result;
+            }
+            ql_eval(&mut m.layer as *QLayer,&u[0] as *f64,3*w,z.data,w,0 as *f64,0,QL_FORWARD)?;
+            nn_sample(z,s)?;
+        }
+    }
+    let mut dz:[f64;12]=[0.0;12];
+    let result:NNResult=nn_head(m,z,label,grad,&mut dz[0] as *f64)?;
+    if grad.len!=0 {
+        i=0;
+        while i<w {
+            if m.kind==NN_MLP {
+                let d:f64=dz[i]*(1.0-z.data[i]*z.data[i]);
+                grad.data[i]=x.data[0]*d;grad.data[w+i]=x.data[1]*d;grad.data[2*w+i]=d;
+            } else if m.kind==NN_SINE_LAYER {
+                grad.data[i]=dz[i]*cos(u[i]+p[i])*cos(p[w+i]);
+                grad.data[w+i]= -dz[i]*sin(u[i]+p[i])*sin(p[w+i]);
+            }
+            i+=1;
+        }
+    }
+    Result::Ok(result)
+}
+pub fn nn_predict(m:*NNModel,x:NNSpan,z:NNSpan)->Result<NNResult,i32> {
+    nn_evaluate(m,x,0,z,nn_span(0 as *f64,0),0 as *NNSampling)
+}
