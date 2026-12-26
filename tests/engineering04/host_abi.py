@@ -47,6 +47,17 @@ def run(args):
         for label, decl in fixed.items():
             check(label, decl, False)
         check("freestanding", fixed["memset-count"], True, prefix="#![no_std]\n")
+        for name, bad in {
+            "errno": "fn _errno()->i32;",
+            "doserrno": "fn _set_doserrno(code:u64)->i32;",
+            "wide": "fn _wfopen(path:*u16)->*void;",
+            "fd": "fn _fdopen(fd:i64,mode:*u8)->*void;",
+            "seek": "fn _fseeki64(f:*void,off:i32,mode:i32)->i32;",
+            "tell": "fn _ftelli64(f:*void)->i32;",
+        }.items():
+            # A user shim can have the same name on a different target.
+            check("ucrt-"+name, bad, False, win)
+            check("shim-"+name, bad, True, linux)
         for target, width in ((linux, 64), (win, 32)):
             for bits in (64, 32):
                 for label, decl in (

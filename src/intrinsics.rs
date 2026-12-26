@@ -2,7 +2,7 @@
 use crate::types::{PrimitiveType as P, ResolvedType as T};
 #[path = "host_builtins.rs"]
 mod host;
-pub use host::{host_builtin, host_builtin_names, host_c_signature, header_rule, HostBuiltin, NumberConversion};
+pub use host::{host_builtin, host_builtin_names, host_c_signature, header_rule, windows_target, HostBuiltin, NumberConversion};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemoryKind {

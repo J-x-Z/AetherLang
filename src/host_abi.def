@@ -75,3 +75,12 @@ npnnf fread fwrite
 ???f getline
 ????f getdelim
 ? tmpnam tmpnam_r ctermid qsort bsearch strtold div ldiv lldiv atexit at_quick_exit posix_memalign mblen mbtowc wctomb mbstowcs wcstombs
+
+# UCRT declarations included by stdio.h / stdlib.h only on Windows.
+# The wide strings in _wfopen are const UTF-16 inputs.
+win:p _errno
+win:iL _set_doserrno
+win:fpp _wfopen
+win:fic _fdopen
+win:ifqi _fseeki64
+win:qf _ftelli64

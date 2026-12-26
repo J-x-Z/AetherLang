@@ -161,6 +161,27 @@ class Test:
         assert "Link with a target SDK" in self.run(*base,"-o",old,expect=None)
         assert old.read_text()=="old output"
 
+    def ucrt(self):
+        # The overlay uses FILE*, 64-bit offsets, UTF-16 and unsigned long
+        # together. Re-declaring these SDK functions with opaque pointers
+        # instead of using the CRT declarations causes hard C errors.
+        src=self.work/"ucrt.aeth"
+        src.write_text('use windows_api::{fopen,fdopen,fseek,ftell,close,win_error_code};\n'
+                       'extern "C"{fn fclose(f:*void)->i32;}\n'
+                       'fn main()->i32{\n'
+                       ' let file:*void=fopen("missing","rb");\n'
+                       ' if file!=0 as *void{fseek(file,0,0);ftell(file);fclose(file);}\n'
+                       ' let f:*void=fdopen(0,"rb");if f!=0 as *void{fclose(f);}\n'
+                       ' win_error_code(2);return __errno_get();}\n')
+        for name,compiler in [("self",self.compiler),("seed",self.seed)]:
+            if not compiler:
+                continue
+            source=self.work/("ucrt-"+name+".c")
+            self.run(compiler,"build",src,"--sysroot",ROOT,"--target",WIN,
+                     "--backend","c","--emit-c","-o",source)
+            self.run(self.zig,"cc","-target","x86_64-windows-gnu","-std=c11","-Werror",
+                     "-ffp-contract=off","-c",source,"-o",source.with_suffix(".obj"))
+
     def service(self,target,entry):
         zig=[self.zig,"cc","-target",target.replace("-pc","").replace("-unknown","")]
         shim=target+"-"+entry+"-io.o"
@@ -197,6 +218,8 @@ if __name__=="__main__":
     parser.add_argument("--qemu",action="store_true")
     parser.add_argument("--zig",help="Also link the service on all three targets")
     t=Test(parser.parse_args())
+    if t.zig:
+        t.ucrt()
     for target in (WIN,X64,ARM):
         t.abi(target)
     for target in (WIN,X64,ARM):

@@ -3,10 +3,11 @@
 use model::*;
 use runtime::*;
 use host_headers::hc_rule;
+use host_posix::boot_windows_abi;
 
 pub fn hc_declaration(ctx:*BootContext,item:*BootNode)->*u8 {
  if ctx.no_std || ctx.web || (item.flags&2)==0{return 0 as *u8;}
- return hc_rule(item.name);
+ return hc_rule(item.name,boot_windows_abi(ctx));
 }
 pub fn hc_conversion(rule:*u8)->bool {
  return rule!=0 as *u8 && rule[1]==99 && rule[2]==101;

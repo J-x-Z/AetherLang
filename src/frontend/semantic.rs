@@ -228,7 +228,7 @@ impl SemanticAnalyzer {
             declared_types: HashMap::new(),
             type_aliases: HashMap::new(),
             constant_defs: HashMap::new(),
-            facts: SemanticFacts { pointer_width, c_long_bits: Some(if cfg!(windows) { 32 } else { (pointer_width.bytes() * 8) as u8 }), ..SemanticFacts::default() },
+            facts: SemanticFacts { pointer_width, windows_crt: cfg!(windows), c_long_bits: Some(if cfg!(windows) { 32 } else { (pointer_width.bytes() * 8) as u8 }), ..SemanticFacts::default() },
             foreign_signatures: HashMap::new(),
             foreign_uses: HashMap::new(),
             foreign_types: HashMap::new(),
@@ -248,6 +248,7 @@ impl SemanticAnalyzer {
             let triple: target_lexicon::Triple = target.parse().map_err(|e| format!("invalid target: {e}"))?;
             analyzer.facts.c_long_bits = triple.data_model().ok().map(|model| model.long_size().bits());
         }
+        analyzer.facts.windows_crt = crate::intrinsics::windows_target(target);
         analyzer.system_target = target.into();
         Ok(analyzer)
     }

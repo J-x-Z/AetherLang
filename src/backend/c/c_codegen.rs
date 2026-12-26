@@ -1211,9 +1211,10 @@ impl CCodeGen {
         // foreign function receives a prototype, including its variadic marker.
         let mut declared = HashSet::new();
         self.headers.clear();
+        let windows = crate::intrinsics::windows_target(&self.target_triple);
         for ext in &module.externs {
             if !module.no_std {
-                if let Some(rule) = crate::intrinsics::header_rule(&ext.name) {
+                if let Some(rule) = crate::intrinsics::header_rule(&ext.name, windows) {
                     self.headers.insert(ext.name.clone(), HeaderCall::declaration(ext, rule));
                 }
             }

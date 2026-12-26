@@ -36,7 +36,7 @@ fn hb_slot(ctx:*BootContext,code:u8)->*BootType {
  return bytes;
 }
 fn hb_external(ctx:*BootContext,name:*u8,token:*BootToken)->*BootNode {
- let rule:*u8=hc_rule(name);
+ let rule:*u8=hc_rule(name,boot_windows_abi(ctx));
  if rule==0 as *u8 || rule[0]==63{return 0 as *BootNode;}
  let f:*BootNode=boot_node(ctx,BN_FN,token);if ctx.failed{return 0 as *BootNode;}
  f.name=name;f.ty=hb_slot(ctx,rule[0]);f.op=hb_id(name);

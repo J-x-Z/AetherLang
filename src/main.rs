@@ -231,8 +231,7 @@ fn module_search(cli: &Cli) -> Result<ModuleSearch, String> {
 
 fn search_paths(cli: &Cli) -> Result<ModuleSearch, String> {
     let mut paths = ModuleSearch::default();
-    let windows = cli.target.split('-').any(|part| part == "windows")
-        || (cli.target == "native" && cfg!(windows));
+    let windows = intrinsics::windows_target(&cli.target);
     // An explicit stdlib path must select the same adapters as --sysroot.
     // Do not search arbitrary application subdirectories named windows.
     let mut add_library = |library: PathBuf| {

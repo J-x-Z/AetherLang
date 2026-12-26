@@ -100,9 +100,14 @@ impl HostBuiltin {
     }
 }
 
+/// Use the requested target for both module overlays and CRT declarations.
+pub fn windows_target(target: &str) -> bool {
+    (target == "native" && cfg!(windows)) || target.split('-').any(|part| part == "windows")
+}
+
 /// The standalone compiler consumes the same table via scripts/host_headers.py.
 /// Lookup is also used by C codegen for the fixed char* and FILE* positions.
-pub fn header_rule(name: &str) -> Option<&'static str> {
+pub fn header_rule(name: &str, windows: bool) -> Option<&'static str> {
     use std::collections::HashMap;
     use std::sync::OnceLock;
     static RULES: OnceLock<HashMap<&str, &str>> = OnceLock::new();
@@ -117,13 +122,16 @@ pub fn header_rule(name: &str) -> Option<&'static str> {
             }
         }
         rules
-    }).get(name).copied()
+    }).get(name).copied().and_then(|rule| match rule.strip_prefix("win:") {
+        Some(signature) => windows.then_some(signature),
+        None => Some(rule),
+    })
 }
 
 /// Fixed C names are ABI contracts in hosted programs. Aliases such as
 /// print and alloc are language functions and have no C header entry.
-pub fn host_c_signature(name: &str, width: PointerWidth, long_bits: Option<u8>) -> Option<(Vec<T>, T, bool)> {
-    let rule = header_rule(name)?;
+pub fn host_c_signature(name: &str, width: PointerWidth, long_bits: Option<u8>, windows: bool) -> Option<(Vec<T>, T, bool)> {
+    let rule = header_rule(name, windows)?;
     if rule.contains('?') { return None; }
     let slot = |kind| Some(match kind {
         b'c' | b's' | b'p' | b'f' => T::Pointer(Box::new(T::U8)),
@@ -150,7 +158,7 @@ pub enum NumberConversion { Float, Double, Long, ULong, LongLong, ULongLong }
 
 impl NumberConversion {
     pub fn lookup(name: &str) -> Option<Self> {
-        Some(match header_rule(name)? {
+        Some(match header_rule(name, false)? {
             "rce" => Self::Float, "dce" => Self::Double,
             "lcei" => Self::Long, "Lcei" => Self::ULong,
             "qcei" => Self::LongLong, "Qcei" => Self::ULongLong,
