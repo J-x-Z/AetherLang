@@ -50,3 +50,14 @@ casefile=../../../tests/regressions/verify04/finite.aeth
 - 直接执行、穷举的 65,536 对 i8 输入、原生差分、浮点误差和统计试验分开报告。没有外部求解器。unsafe 需要调用者保证地址、对齐、初始化、别名和释放，FFI 还需要匹配 ABI、效果及外部实现。源解析、类型检查、IR 投影、清理展开、Python 解释器、Clang/LLVM、系统、驱动和硬件仍受信。
 
 [测试](../tests/engineering04/verify.py) 从正确源码生成错误版本和无法判定版本，另用独立样本检查分支合并、数组别名与归纳时的状态更新。十一个反例各自生成可执行源码，在 C 和 LLVM 的 O2 下分别触发 trap。数值容差、统计置信区间不会转换成 `checked`。本设计参考 [Rattle 研究预览](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle) 的契约与[信任模型](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md)。参考版本固定为 3237c149，仓库采用 [Apache-2.0](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/LICENSE)。Aether 的检查器独立实现，未引入该项目的证明或工具链。
+
+## 比较普通检查和验证耗时
+
+在源码或解开的 POSIX 开发包根目录运行。`BIN` 指向自举编译器和 JXZ 所在目录。这里只用 Python 标准库。`scripts/engineering04.py references` 也包含这项对照。
+
+```sh
+python3 -B tests/engineering04/verification_cost.py \
+  --compiler "$BIN/aethc-native" --jxz "$BIN/jxz" --work-dir "$OUT/proof-timing"
+```
+
+程序复制三包工作区，先生成证书，再预热一轮、轮换顺序运行八轮。每轮分四个独立进程运行 `check --frozen`、`proof-ir --frozen`、`verify --strict` 及严格重放。它核对独立导出的 IR 摘要，并检查每次返回的依赖、声明和义务与首份证书一致。`verification-cost.json` 保留进程总时间、可用时的最大驻留内存及验证器内部计时。`median_added_ms` 是同轮相对普通类型检查的耗时差中位数，包含进程启动与摘要计算。重放会重新导出 IR 并从头核对证明。这里没有测量关闭运行时断言的程序。

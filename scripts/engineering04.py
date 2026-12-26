@@ -164,6 +164,7 @@ class Session:
         self.suite("playground04","--backends","llvm","c")
 
     def references(self):
+        self.suite("verification_cost",*self.jargs)
         self.suite("gradients","--reference","torch")
         self.suite("operators","--reference")
         self.suite("tensor04","--legacy")
