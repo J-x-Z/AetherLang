@@ -4,6 +4,7 @@ use host_platform::*;
 use model::*;
 use runtime::*;
 use host_posix::boot_host_info;
+use debug_dsym::*;
 // Explicit LP64 little-endian targets. Match the selected Clang layout
 // exactly, even when a tool returns success after overriding --target.
 pub fn boot_target(ctx:*BootContext,name:*u8)->bool {
@@ -53,15 +54,37 @@ fn boot_bare_object(ctx:*BootContext,path:*u8)->bool {
   && h[4]==2 && h[5]==1 && h[6]==1 && h[16]==1 && h[17]==0
   && h[18]==ctx.bare.machine && h[19]==0 && h[20]==1 && h[52]==64 && h[53]==0;
 }
+// Avoid recording the temporary translation unit's random directory as the
+// compilation unit. The #line paths of the actual source modules stay intact.
+fn boot_debug_prefix(ctx:*BootContext,source:*u8)->*u8 {
+ let length:u64=strlen(source) as u64;
+ let mut i:u64=0;
+ while i<length {if source[i]==61{return 0 as *u8;}i+=1;}
+ let path:*u8=boot_alloc(ctx,length+64) as *u8;
+ if !ctx.failed {snprintf(path,length+64,"-fdebug-prefix-map=%s=<aether-input>",source);}
+ return path;
+}
 pub fn boot_native_publish(ctx:*BootContext,options:*BootCommand,source:*u8,stage:*u8)->bool {
- let args:**u8=boot_alloc(ctx,((options.object_count as u64)+(options.library_count as u64)+16)*(size_of(*u8) as u64)) as **u8;
+ let args:**u8=boot_alloc(ctx,((options.object_count as u64)+(options.library_count as u64)+20)*(size_of(*u8) as u64)) as **u8;
  if ctx.failed {return false;}
  let mut cc:*u8=options.cc;if cc==0 as *u8{cc=platform_env(ctx,"CC");}let mut n:i32=0;
  if cc!=0 as *u8 && cc[0]!=0 {args[n]=cc;}else{args[n]="clang";}
- n=n+1;if ctx.bare.machine!=0{args[n]=ctx.bare.argument;n=n+1;}args[n]=options.optimize;n=n+1;args[n]="-x";n=n+1;
+ n=n+1;if ctx.bare.machine!=0{args[n]=ctx.bare.argument;n=n+1;}args[n]=options.optimize;n=n+1;
+ let input:*u8=boot_tool_path(ctx,source);if ctx.failed{return false;}
+ let mut debug:*DebugDarwin=0 as *DebugDarwin;
+ if ctx.debug_c {
+  args[n]="-g";n+=1;args[n]="-fno-omit-frame-pointer";n+=1;args[n]="-fno-optimize-sibling-calls";n+=1;
+  let map:*u8=boot_debug_prefix(ctx,input);if ctx.failed{return false;}
+  if map!=0 as *u8 {args[n]=map;n+=1;}
+  if !options.object {
+   let host:*u8=boot_host_info(ctx);if ctx.failed{return false;}
+   if strcmp(host,"Darwin")==0{debug=debug_darwin_prepare(ctx,stage,options.output);if ctx.failed{return false;}}
+  }
+ }
+ args[n]="-x";n=n+1;
  if options.llvm {args[n]="ir";}else{args[n]="c";}n=n+1;
  if !options.llvm {args[n]="-std=c11";n=n+1;}
- args[n]=boot_tool_path(ctx,source);n=n+1;
+ args[n]=input;n=n+1;
  if options.object_count>0 {args[n]="-x";n=n+1;args[n]="none";n=n+1;}
  if options.object {args[n]="-c";n=n+1;}
  let mut i:i32=0;
@@ -86,6 +109,7 @@ pub fn boot_native_publish(ctx:*BootContext,options:*BootCommand,source:*u8,stag
   if !ok{boot_error(ctx,ctx.cursor,"host compiler produced an invalid native output");}
  }
  if ok && !options.object && access(stage,1)!=0 {ok=false;perror("aether-core: output is not executable");}
+ if debug!=0 as *DebugDarwin {return debug_darwin_finish(ctx,debug,ok);}
  if ok && rename(stage,options.output)!=0 {ok=false;perror("aether-core: replace output");}
  return ok;
 }

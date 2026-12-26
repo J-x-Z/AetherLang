@@ -1,0 +1,115 @@
+// C line directives for the self-hosted compiler. Async and other lowering
+// passes may lex helper code using the current user's path. Only tokens from
+// a loaded module can identify an actual source line. Generic clones retain
+// their token identity even when the instantiation is in another module.
+use model::*;
+use runtime::*;
+
+struct DebugMap { tokens:**BootToken, mask:u64, path:*u8, line:i32 }
+
+fn debug_slot(map:*DebugMap,token:*BootToken)->u64 {
+ let mut slot:u64=((token as u64)/16)&map.mask;
+ while map.tokens[slot]!=0 as *BootToken && map.tokens[slot]!=token {
+  slot=(slot+1)&map.mask;
+ }
+ return slot;
+}
+pub fn debug_prepare(ctx:*BootContext)->bool {
+ let map:*DebugMap=boot_alloc(ctx,size_of(DebugMap) as u64) as *DebugMap;
+ if ctx.failed{return false;}
+ let mut count:u64=0;
+ let mut module:*BootModule=ctx.modules;
+ while module!=0 as *BootModule {
+  let mut token:*BootToken=module.tokens;
+  while token!=0 as *BootToken {count+=1;token=token.next;}
+  module=module.next;
+ }
+ let mut capacity:u64=64;
+ while capacity<count*2 {capacity*=2;}
+ map.mask=capacity-1;
+ map.tokens=boot_alloc(ctx,capacity*(size_of(*BootToken) as u64)) as **BootToken;
+ if ctx.failed{return false;}
+ module=ctx.modules;
+ while module!=0 as *BootModule {
+  let mut token:*BootToken=module.tokens;
+  while token!=0 as *BootToken {map.tokens[debug_slot(map,token)]=token;token=token.next;}
+  module=module.next;
+ }
+ ctx.debug_map=map as *void;
+ return true;
+}
+fn debug_path(out:*void,path:*u8) {
+ fputc(34,out);
+ let mut i:u64=0;
+ while path[i]!=0 {
+  let byte:u8=path[i];i+=1;
+  // Avoid quote termination, trigraphs, and physical line splicing.
+  if byte<32 || byte==34 || byte==63 || byte==92 || byte==127 {
+   fprintf(out,"\\%03o",byte as u32);
+  }else{fputc(byte as i32,out);}
+ }
+ fputc(34,out);
+}
+pub fn debug_location(ctx:*BootContext,node:*BootNode) {
+ if !ctx.debug_c{return;}
+ let map:*DebugMap=ctx.debug_map as *DebugMap;
+ let mut token:*BootToken=0 as *BootToken;
+ if node!=0 as *BootNode {token=node.token;}
+ if token==0 as *BootToken || token.path==0 as *u8 || token.line<1 || map.tokens[debug_slot(map,token)]!=token {
+  if map.path!=0 as *u8 || map.line==0 {fputs("\n#line 1 \"<aether-generated>\"\n",ctx.output);}
+  map.path=0 as *u8;map.line=1;return;
+ }
+ if map.path==token.path && map.line==token.line{return;}
+ fprintf(ctx.output,"\n#line %d ",token.line);
+ debug_path(ctx.output,token.path);
+ fputc(10,ctx.output);
+ map.path=token.path;map.line=token.line;
+}
+// Several generated C statements can implement a single source expression.
+// Reset the virtual line on every newline so their temporaries cannot acquire
+// unrelated source lines (including blank lines and comments).
+pub fn debug_text(ctx:*BootContext,text:*u8) {
+ let map:*DebugMap=ctx.debug_map as *DebugMap;
+ if map.path==0 as *u8 {fputs(text,ctx.output);return;}
+ let mut i:u64=0;
+ while text[i]!=0 {
+  let byte:u8=text[i];i+=1;
+  if byte==10 {fprintf(ctx.output,"\n#line %d\n",map.line);}
+  else{fputc(byte as i32,ctx.output);}
+ }
+}
+// The original unique prefix survives shadowing, macro names, and separate
+// generic instantiations. Never alter foreign symbols or public storage ABI.
+fn debug_name(node:*BootNode)->*u8 {
+ let mut name:*u8=node.name;
+ if node.kind==BN_FN && node.token!=0 as *BootToken && node.token.kind==BT_IDENT
+    && strcmp(node.token.text,"fn")==0 && node.token.next!=0 as *BootToken && node.token.next.kind==BT_IDENT {
+  name=node.token.next.text;
+ }
+ return name;
+}
+fn debug_identifier(ctx:*BootContext,name:*u8) {
+ if name==0 as *u8 || name[0]==0 {return;}
+ let mut i:u64=0;
+ while name[i]!=0 {
+  let c:u8=name[i];i+=1;
+  if c!=95 && !(c>=48 && c<=57) && !(c>=65 && c<=90) && !(c>=97 && c<=122){return;}
+ }
+ fprintf(ctx.output,"__%s",name);
+}
+pub fn debug_suffix(ctx:*BootContext,node:*BootNode) {
+ if !ctx.debug_c{return;}
+ let name:*u8=debug_name(node);
+ // Distinguish poll methods from different tasks even in the same module.
+ if node.kind==BN_FN && node.aux!=0 as *BootType && node.aux.async_frame &&
+    name!=0 as *u8 && strcmp(name,"poll")==0 {
+  let mut item:*BootNode=ctx.program.body;
+  while item!=0 as *BootNode {
+   if item.kind==BN_FN && item.ty!=0 as *BootType && item.ty.kind==BY_OWN && item.ty.inner==node.aux {
+    debug_identifier(ctx,debug_name(item));break;
+   }
+   item=item.next;
+  }
+ }
+ debug_identifier(ctx,name);
+}
