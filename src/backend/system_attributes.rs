@@ -22,6 +22,12 @@ pub(crate) fn bare_aarch64(target: &str) -> bool {
             && t.operating_system == OperatingSystem::None_)
 }
 
+/// Aether IR multiply and add are distinct, rounded operations. Some
+/// drivers enable cross-statement contraction even without fast math.
+pub(crate) fn c_language_flags(command: &mut std::process::Command) {
+    command.args(["-fno-fast-math", "-ffp-contract=off"]);
+}
+
 pub(crate) fn c_machine_flags(command: &mut std::process::Command, target: &str, module: &IRModule) {
     if module.no_std {
         command.arg("-ffreestanding");

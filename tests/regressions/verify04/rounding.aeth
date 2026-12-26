@@ -1,0 +1,13 @@
+// Separate binary operations round twice. A contracted multiply-subtract
+// produces -2^-54 or -2^-26 for argv[0] alone. Keep the input dynamic.
+fn main(argc:i32,argv:**u8)->i32 {
+    let one:f64=argc as f64;
+    let delta:f64=one/134217728.0;
+    let r:f64=(one+delta)*(one-delta)-one;
+    if r!=0.0 {return 1;}
+    let one32:f32=argc as f32;
+    let delta32:f32=one32/8192.0;
+    let r32:f32=(one32+delta32)*(one32-delta32)-one32;
+    if r32!=0.0 {return 2;}
+    0
+}

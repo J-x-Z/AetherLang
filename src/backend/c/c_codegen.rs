@@ -1333,19 +1333,17 @@ impl CCodeGen {
 
     /// Compile C source to object file using clang/gcc
     fn compile_c_to_object(&self, c_source: &str, module: &IRModule) -> Result<Vec<u8>> {
-        // Write C source to temp file
-        let temp_dir = std::env::temp_dir();
-        let c_file = temp_dir.join("aether_temp.c");
-        let obj_file = temp_dir.join("aether_temp.o");
-        
-        fs::write(&c_file, c_source).map_err(|e| Error::Io(e.to_string()))?;
-        
+        let input = crate::driver_output::OutputFile::temporary("c", c_source.as_bytes())
+            .map_err(Error::Io)?;
+        let obj_file = input.path.with_extension("o");
+
         // Try clang first, then gcc
         let compilers = ["clang", "gcc", "cc"];
         let mut last_error = String::new();
         
         for compiler in &compilers {
             let mut command = Command::new(compiler);
+            crate::backend::system_attributes::c_language_flags(&mut command);
             crate::backend::system_attributes::c_machine_flags(&mut command, &self.target_triple, module);
             if crate::backend::system_attributes::bare_x86_64(&self.target_triple)
                 || crate::backend::system_attributes::bare_aarch64(&self.target_triple) {
@@ -1353,20 +1351,12 @@ impl CCodeGen {
             }
             let result = command.args(&["-c", "-o"])
                 .arg(&obj_file)
-                .arg(&c_file)
+                .arg(&input.path)
                 .output();
             
             match result {
                 Ok(output) if output.status.success() => {
-                    // Read object file
-                    let obj_bytes = fs::read(&obj_file)
-                        .map_err(|e| Error::Io(e.to_string()))?;
-                    
-                    // Cleanup
-                    let _ = fs::remove_file(&c_file);
-                    let _ = fs::remove_file(&obj_file);
-                    
-                    return Ok(obj_bytes);
+                    return fs::read(&obj_file).map_err(|e| Error::Io(e.to_string()));
                 }
                 Ok(output) => {
                     last_error = String::from_utf8_lossy(&output.stderr).to_string();
@@ -1376,9 +1366,6 @@ impl CCodeGen {
                 }
             }
         }
-        
-        // Cleanup on failure
-        let _ = fs::remove_file(&c_file);
         
         Err(Error::CodeGen(format!("Failed to compile C code: {}", last_error)))
     }
@@ -1423,6 +1410,18 @@ mod tests {
         let ir_module = compile_to_ir(source);
         let mut codegen = CCodeGen::new("x86_64-pc-windows-msvc");
         codegen.generate_source(&ir_module).unwrap()
+    }
+
+    #[test]
+    fn parallel_c_objects_remain_distinct() {
+        let workers = (0..4).map(|id| std::thread::spawn(move || {
+            let ir = compile_to_ir("fn main()->i32 { 0 }");
+            let src = format!("const char marker_{id}[] = \"object_fixture_{id}\";");
+            let object = CCodeGen::new("native").compile_c_to_object(&src, &ir).unwrap();
+            let marker = format!("object_fixture_{id}");
+            assert!(object.windows(marker.len()).any(|w| w == marker.as_bytes()));
+        })).collect::<Vec<_>>();
+        for worker in workers { worker.join().unwrap(); }
     }
 
     #[test]

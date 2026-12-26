@@ -1,6 +1,8 @@
 """Literal conditions in value, loop, tail and ownership contexts."""
 import argparse
 import json
+import os
+import shlex
 from pathlib import Path
 from measure import ROOT,sample,checksum
 
@@ -9,6 +11,14 @@ def run(a):
     out=a.work_dir.resolve()
     out.mkdir(exist_ok=True,parents=True)
     cases=[]
+    # Simulate a C toolchain that contracts across statements by default.
+    # Verify the explicit option even on hosts with no FMA instructions.
+    cc=out/"contracting-cc"
+    if os.name=="posix":
+        cc.write_text("#!/bin/sh\n"
+                      "case \" $* \" in *' -ffp-contract=off '*) ;; *) exit 52;; esac\n"
+                      "exec "+shlex.quote(os.environ.get("CC","clang"))+" -ffp-contract=fast \"$@\"\n")
+        cc.chmod(0o755)
     invalid={
         "no-return":"if false {return 2;}",
         "unselected-return":"if false {return true;} if true {return 2;}",
@@ -27,13 +37,14 @@ def run(a):
         def run(args,rc=0):
             stdout,m=sample([driver,*args,"--sysroot",ROOT],accepted=(rc,))
             cases.append(dict(command=list(map(str,args)),compiler=checksum(driver),**m))
-        for name in ("bootstrap/literal_control_flow","verify04/literal_exits","verify04/numeric_context"):
+        for name in ("bootstrap/literal_control_flow","verify04/literal_exits","verify04/numeric_context","verify04/rounding"):
             src=ROOT/("tests/regressions/"+name+".aeth")
             run(["check",src])
             for backend in ("llvm","c"):
                 for opt in ("-O0","-O2"):
                     exe=out/(src.stem+"-"+driver.name+"-"+backend+opt)
-                    run(["build",src,"--backend",backend,opt,"-o",exe])
+                    opts=["--cc",cc] if os.name=="posix" and src.stem=="rounding" and backend=="c" else []
+                    run(["build",src,"--backend",backend,opt,*opts,"-o",exe])
                     stdout,m=sample([exe])
                     assert stdout==b""
                     cases.append(dict(executable=checksum(exe),**m))
@@ -42,7 +53,7 @@ def run(a):
             path.write_text("fn main()->i32{"+body+"}")
             run(["check",path],1)
     (out/"literal.json").write_text(json.dumps(cases,indent=2)+"\n")
-    print(len(cases),"literal branch checks")
+    print(len(cases),"branch and FP checks")
 
 
 if __name__=="__main__":

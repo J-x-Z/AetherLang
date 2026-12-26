@@ -28,6 +28,15 @@ impl OutputFile {
         Err(format!("cannot allocate a unique output temporary for {}", destination.display()))
     }
 
+    /// Place intermediates in a private directory, including any compiler
+    /// side files. Drop removes the entire directory on every return path.
+    pub fn temporary(extension: &str, data: &[u8]) -> Result<Self, String> {
+        let path = std::env::temp_dir().join("unit").with_extension(extension);
+        let staged = Self::new(&path)?;
+        fs::write(&staged.path, data).map_err(|e| format!("writing compiler temporary: {e}"))?;
+        Ok(staged)
+    }
+
     pub fn publish(self, destination: &Path) -> Result<(), String> {
         let metadata = fs::symlink_metadata(&self.path)
             .map_err(|e| format!("reading completed output {}: {e}", destination.display()))?;
@@ -53,4 +62,17 @@ pub fn write(destination: &Path, bytes: &[u8]) -> Result<(), String> {
     file.write_all(bytes).map_err(|e| format!("writing {}: {e}", destination.display()))?;
     drop(file);
     staged.publish(destination)
+}
+
+#[test]
+fn intermediates_are_private_and_remove_side_outputs() {
+    let a = OutputFile::temporary("c", b"first").unwrap();
+    let b = OutputFile::temporary("c", b"second").unwrap();
+    assert_ne!(a.directory, b.directory);
+    assert_eq!(a.path.file_name(), b.path.file_name());
+    let object = a.path.with_extension("o");
+    fs::write(&object, b"partial output").unwrap();
+    drop(a);
+    assert!(!object.parent().unwrap().exists());
+    assert_eq!(fs::read(&b.path).unwrap(), b"second");
 }

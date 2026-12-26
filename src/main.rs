@@ -19,7 +19,7 @@ mod script;
 mod driver_output;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use std::{fs, path::{Path, PathBuf}, process::{self, Command}, sync::atomic::{AtomicU64, Ordering}};
+use std::{fs, path::{Path, PathBuf}, process::{self, Command}};
 use frontend::{resolve::{ModuleSearch, Resolver}, session::{Session, Diagnostic}};
 use middle::{ir_gen::IRGenerator, optimize::Optimizer, ir_printer::print_ir};
 use backend::CCodeGen;
@@ -182,7 +182,7 @@ fn run(cli: &Cli) -> Result<(), Diagnostic> {
         let c = CCodeGen::new(&target.triple).generate_source(&ir).map_err(|e| e.to_string())?;
         if cli.emit_c { write(&output, c.as_bytes())?; }
         else {
-            let temp = Temporary::new("c", c.as_bytes())?;
+            let temp = OutputFile::temporary("c", c.as_bytes())?;
             native_compile(cli, &target, &temp.path, &output, cli.emit_obj, &ir)?;
         }
     } else {
@@ -197,7 +197,7 @@ fn run(cli: &Cli) -> Result<(), Diagnostic> {
                 let bytes = codegen.generate(&ir).map_err(|e| e.to_string())?;
                 if cli.emit_obj { write(&output, &bytes)?; }
                 else {
-                    let temp = Temporary::new("o", &bytes)?;
+                    let temp = OutputFile::temporary("o", &bytes)?;
                     native_compile(cli, &target, &temp.path, &output, false, &ir)?;
                 }
             }
@@ -294,27 +294,6 @@ fn protect_sources(resolver: &Resolver, output: &Path) -> Result<(), String> {
     Ok(())
 }
 
-static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
-struct Temporary { path: PathBuf }
-impl Temporary {
-    fn new(extension: &str, bytes: &[u8]) -> Result<Self, String> {
-        use std::io::Write;
-        for _ in 0..100 {
-            let path = std::env::temp_dir().join(format!("aethc-{}-{}.{}", process::id(), NEXT_TEMP.fetch_add(1, Ordering::Relaxed), extension));
-            let mut options = fs::OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
-            match options.open(&path) {
-                Ok(mut f) => { let temporary = Self { path }; f.write_all(bytes).map_err(|e| e.to_string())?; return Ok(temporary); }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(format!("creating compiler temporary file: {e}")),
-            }
-        }
-        Err("cannot allocate a unique compiler temporary file".into())
-    }
-}
-impl Drop for Temporary { fn drop(&mut self) { let _ = fs::remove_file(&self.path); } }
-
 fn native_compile(cli: &Cli, target: &EffectiveTarget, input: &Path, output: &Path, object: bool, ir: &middle::ir::IRModule) -> Result<(), String> {
     let staged = OutputFile::new(output)?;
     let compilers = if let Some(cc) = cli.cc.clone().or_else(|| std::env::var_os("CC").map(PathBuf::from)) { vec![cc] }
@@ -322,6 +301,9 @@ fn native_compile(cli: &Cli, target: &EffectiveTarget, input: &Path, output: &Pa
     for compiler in &compilers {
         let mut command = Command::new(compiler);
         command.arg(format!("-O{}", cli.opt_level));
+        if matches!(cli.backend, Backend::C) {
+            backend::system_attributes::c_language_flags(&mut command);
+        }
         backend::system_attributes::c_machine_flags(&mut command, &target.triple, ir);
         if target.pass_target { command.arg(format!("--target={}", target.triple)); }
         if let Some(version) = &target.macos_deployment {
