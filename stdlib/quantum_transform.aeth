@@ -31,7 +31,7 @@ fn qu_targets(g:QuantumGate)->u64 {
     if g.kind>=Q_CX {return qu_bit(g.target)|qu_bit(g.control);}
     return qu_bit(g.target);
 }
-fn qu_valid(u:*QUnitary)->bool {
+pub fn qu_valid(u:*QUnitary)->bool {
     if u==0 as *QUnitary || u.n==0 || u.n>QISA_MAX_WIRES || u.slots>65536 || u.count>65536 ||
        (u.count!=0 && u.ops==0 as *QOperation) {return false;}
     let mut i:u32=0;

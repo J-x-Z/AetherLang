@@ -156,6 +156,7 @@ class Session:
             self.suite("service","--models",self.out/"training","--backend",backend,alias="service-"+backend)
         self.suite("bb84","--backends","llvm","c")
         self.suite("mps04","--legacy")
+        self.suite("layer_device","--sanitize")
         self.suite("qisa04","--backends","llvm","c","--clang",shutil.which("clang"))
         self.suite("task_compute04","--backends","llvm","c","--sanitize",alias="tasks-sanitized")
         self.suite("playground04","--backends","llvm","c")
@@ -228,6 +229,7 @@ class Session:
                   "runtime/metal/bridge.m","-framework","Foundation","-framework","Metal","-o",provider)
         self.suite("task_compute04","--metal","--sanitize","--backends","llvm","c")
         self.suite("tensor04","--metal-provider",provider)
+        self.suite("layer_device","--device","metal","--provider",provider,"--backends","llvm","c")
         self.suite("hetero04","--provider",provider,"--metal","--widths",6,12,16,20,22,"--samples",5)
 
     def long(self):

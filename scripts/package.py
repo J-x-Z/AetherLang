@@ -193,7 +193,7 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
     if args.bundle_vulkan:
         devices.append('vulkan')
     for device in devices:
-        for kernel in ('vqpu', 'pauli', 'sample', 'parity', 'born', 'branch', 'statevector'):
+        for kernel in ('vqpu', 'pauli', 'sample', 'parity', 'born', 'branch', 'statevector', 'qlayer'):
             command(stage/'aether-device', assets/f'{kernel}.aeth',
                     '--devicec', stage/'devicec', '--target', device, '--cache', work/'device-cache',
                     '-o', assets/f'{kernel}-{device}.adk')

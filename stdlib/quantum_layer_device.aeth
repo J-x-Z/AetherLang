@@ -1,0 +1,142 @@
+// Explicit FP32 batches on a trusted runtime/device/qlayer.aeth session.
+// The caller serializes access and keeps the session open until close.
+// Copy the topology at bind time. The original CPU layer may then be freed.
+use device::*;
+use compute::*;
+use result::Result;
+use quantum_transform::QUnitary;
+pub use quantum_layer_batch::*;
+
+extern "C" {
+    fn calloc(n:usize,size:usize)->*void;
+    fn free(p:*void);
+}
+const STAGED:i32=1;
+const RUNNING:i32=2;
+const FINISHED:i32=3;
+pub struct QLDevice {
+    session:*DeviceSession, keys:[DeviceKey;6], used:u32, phase:i32, serial:u32,
+    pub batch:*QLBatch, pub host_bytes:u64, pub device_bytes:u64, stamps:*u32
+}
+// A pending event must be drained. Reset invalidates all old keys. Releasing
+// a stale handle cannot free any storage in the next session generation.
+pub fn ql_device_close(owner:**QLDevice)->i32 {
+    if owner==0 as **QLDevice || *owner==0 as *QLDevice {return 0;}
+    let b:*QLDevice=*owner;
+    if b.session.command!=0 as *void {return COMPUTE_BUSY;}
+    let mut status:i32=0;
+    while b.used!=0 {
+        let rc:i32=device_free(b.session,b.keys[b.used-1]);
+        if rc==COMPUTE_BUSY {return rc;}
+        if rc!=0 && status==0 {status=rc;}
+        b.used-=1;
+    }
+    ql_batch_close(&mut b.batch as **QLBatch);
+    free(b as *void);
+    *owner=0 as *QLDevice;
+    status
+}
+fn buffer(b:*QLDevice,kind:u32,count:u32)->Result<(),i32> {
+    b.keys[b.used]=device_alloc(b.session,kind,count)?;
+    b.used+=1;
+    Result::Ok(())
+}
+fn bind(b:*QLDevice,words:u32,state:u32,other:u32)->Result<(),i32> {
+    buffer(b,DEV_U32,words)?;
+    buffer(b,DEV_F32,b.batch.inputs)?;
+    buffer(b,DEV_F32,state)?;
+    buffer(b,DEV_F32,other)?;
+    buffer(b,DEV_F32,b.batch.outputs)?;
+    buffer(b,DEV_U32,b.batch.rows)?;
+    let rc:i32=device_upload(b.session,b.keys[0],0,words,(&b.batch.plan[0] as *u32) as *void);
+    if rc!=0 {return Result::Err(rc);}
+    let init:i32=device_upload(b.session,b.keys[5],0,b.batch.rows,b.stamps as *void);
+    if init!=0 {return Result::Err(init);}
+    Result::Ok(())
+}
+
+// Counts are bounded before arithmetic. Even 65535 * 4096 fits u32.
+// Charge the provider for actual allocations, including any alignment.
+pub fn ql_device_bind(s:*DeviceSession,u:*QUnitary,rows:u32,reverse:bool,host_limit:u64)->Result<*QLDevice,i32> {
+    if s==0 as *DeviceSession || u==0 as *QUnitary || rows==0 || rows>65535 {return Result::Err(COMPUTE_ARGUMENT);}
+    if s.lost {return Result::Err(COMPUTE_DEVICE);}
+    if s.command!=0 as *void {return Result::Err(COMPUTE_BUSY);}
+    if s.header.count!=6 || s.header.layout!=0x422213 || s.header.shared_count!=1 {return Result::Err(DEV_IMAGE);}
+    let base:u64=(size_of(QLDevice) as u64)+4*(rows as u64);
+    if base>host_limit {return Result::Err(COMPUTE_BUDGET);}
+    let mut batch:*QLBatch=ql_batch_new(u,rows,reverse,host_limit-base)?;
+    let words:u32=6+4*batch.gates;
+    let size:u32=rows*(1<<batch.wires);
+    let other:u32=if reverse {size} else {1};
+    let bytes:u64=4*((words+batch.inputs+size+other+batch.outputs+rows) as u64);
+    if bytes>s.queue.limit-s.queue.used {
+        ql_batch_close(&mut batch as **QLBatch);
+        return Result::Err(COMPUTE_BUDGET);
+    }
+    let mut b:*QLDevice=calloc(1,base as usize) as *QLDevice;
+    if b==0 as *QLDevice {
+        ql_batch_close(&mut batch as **QLBatch);
+        return Result::Err(COMPUTE_ALLOCATION);
+    }
+    b.session=s;b.batch=batch;b.host_bytes=base+batch.host_bytes;b.device_bytes=bytes;
+    b.stamps=(b+1) as *u32;
+    b.serial=2147483648;
+    match bind(b,words,size,other) {
+        Result::Ok(_)=>Result::Ok(b),
+        Result::Err(e)=>{ql_device_close(&mut b as **QLDevice);Result::Err(e)}
+    }
+}
+
+// Inputs are row-major angles [rows,params] and, for a VJP, independent
+// cotangents [rows,wires]. Replacing an invalid batch cannot submit the old
+// parameters. Once submitted, a batch may be waited and read exactly once.
+pub fn ql_device_upload(b:*QLDevice,x:*f64,n:u32,w:*f64,m:u32)->i32 {
+    if b==0 as *QLDevice {return COMPUTE_ARGUMENT;}
+    if b.phase==RUNNING {return COMPUTE_BUSY;}
+    b.phase=0;
+    if b.session.lost {return COMPUTE_DEVICE;}
+    if b.session.epoch!=b.keys[0].epoch {return DEV_STALE;}
+    if b.serial==4294967295 {return QLD_STATE;}
+    let checked:i32=ql_batch_pack(b.batch,x,n,w,m);
+    if checked!=0 {return checked;}
+    b.serial+=1;
+    let rc:i32=device_upload(b.session,b.keys[1],0,b.batch.inputs,b.batch.packed as *void);
+    if rc!=0 {return rc;}
+    let updated:i32=device_upload(b.session,b.keys[0],5,1,(&b.serial as *u32) as *void);
+    if updated==0 {b.phase=STAGED;}
+    updated
+}
+pub fn ql_device_submit(b:*QLDevice)->i32 {
+    if b==0 as *QLDevice {return COMPUTE_ARGUMENT;}
+    if b.phase==RUNNING {return COMPUTE_BUSY;}
+    if b.phase!=STAGED {return QLD_STATE;}
+    b.phase=0;
+    let rc:i32=device_submit(b.session,&b.keys[0] as *DeviceKey,6,b.batch.rows,1);
+    if rc==0 {b.phase=RUNNING;}
+    rc
+}
+pub fn ql_device_wait(b:*QLDevice)->i32 {
+    if b==0 as *QLDevice || b.phase!=RUNNING {return QLD_STATE;}
+    let rc:i32=device_wait(b.session);
+    if rc==COMPUTE_BUSY {return rc;}
+    b.phase=if rc==0 {FINISHED} else {0};
+    rc
+}
+
+// Interleaved row [Z0, ..., Z(q-1), squared norm, dL/dslot0, ...].
+// Validate the whole result before the caller sees even the first row.
+pub fn ql_device_read(b:*QLDevice,out:*f32,n:u32)->i32 {
+    if b==0 as *QLDevice || b.phase!=FINISHED {return QLD_STATE;}
+    if out==0 as *f32 || n!=b.batch.outputs {return COMPUTE_SHAPE;}
+    b.phase=0;
+    let stamp:i32=device_read(b.session,b.keys[5],0,b.batch.rows,b.stamps as *void);
+    if stamp!=0 {return stamp;}
+    let mut i:u32=0;
+    while i<b.batch.rows {
+        if b.stamps[i]!=(b.serial^i) {return COMPUTE_EXECUTION;}
+        i+=1;
+    }
+    let rc:i32=device_read(b.session,b.keys[4],0,n,b.batch.scratch as *void);
+    if rc!=0 {return rc;}
+    ql_batch_result(b.batch,out,n)
+}

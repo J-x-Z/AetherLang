@@ -1,0 +1,263 @@
+// Reusable FP32 batches for real parameterized RY/CX layers. A batch owns
+// its topology and buffers. Serialize calls, never copy or mutate the owner.
+// The CPU path needs no device runtime or provider.
+use compute_types::*;
+use result::Result;
+use quantum::{Q_CX,Q_RY};
+use quantum_transform::{QUnitary,QOperation,qu_valid};
+use tensor_accum::ta_finite;
+
+extern "C" {
+    fn calloc(n:usize,size:usize)->*void;
+    fn free(p:*void);
+    fn cos(x:f64)->f64;
+    fn sin(x:f64)->f64;
+    fn fabs(x:f64)->f64;
+}
+pub const QLD_UNSUPPORTED:i32=41;
+pub const QLD_NUMERIC:i32=42;
+pub const QLD_STATE:i32=43;
+
+pub struct QLBatch {
+    pub rows:u32, pub wires:u32, pub params:u32, pub gates:u32, pub reverse:bool,
+    pub inputs:u32, pub outputs:u32, pub host_bytes:u64, limit:u64,
+    plan:[u32;422], packed:*f32, scratch:*f32, work:*f32
+}
+pub fn ql_batch_close(owner:**QLBatch) {
+    if owner==0 as **QLBatch || *owner==0 as *QLBatch {return;}
+    let b:*QLBatch=*owner;
+    free(b.work as *void);
+    free(b.packed as *void);
+    free(b as *void);
+    *owner=0 as *QLBatch;
+}
+
+// 6 header words followed by four words per gate. The device sets header
+// word 5 to the dispatch serial. QUnitary is no longer borrowed after new.
+fn topology(b:*QLBatch,u:*QUnitary)->Result<(),i32> {
+    b.plan[0]=1<<u.n;b.plan[1]=u.n;b.plan[2]=u.slots;b.plan[3]=u.count;
+    if b.reverse {b.plan[4]=1;}
+    let mut j:u32=0;
+    while j<u.count {
+        let op:QOperation=u.ops[j];
+        let k:u32=6+j*4;
+        if op.mask!=0 {return Result::Err(QLD_UNSUPPORTED);}
+        b.plan[k]=1<<op.gate.target;
+        if op.gate.kind==Q_CX {
+            b.plan[k+1]=1<<op.gate.control;
+        } else if op.gate.kind==Q_RY && op.slot>=0 {
+            b.plan[k+2]=op.slot as u32;
+            if op.negative {b.plan[k+3]=1;}
+        } else {return Result::Err(QLD_UNSUPPORTED);}
+        j+=1;
+    }
+    Result::Ok(())
+}
+
+pub fn ql_batch_new(u:*QUnitary,rows:u32,reverse:bool,host_limit:u64)->Result<*QLBatch,i32> {
+    if u==0 as *QUnitary || rows==0 || rows>65535 {return Result::Err(COMPUTE_ARGUMENT);}
+    if u.n==0 || u.n>12 || u.slots==0 || u.slots>60 || u.count==0 || u.count>104 {return Result::Err(QLD_UNSUPPORTED);}
+    if !qu_valid(u) {return Result::Err(COMPUTE_ARGUMENT);}
+    let inputs:u32=rows*(2*u.slots+if reverse {u.n} else {0});
+    let outputs:u32=rows*(u.n+1+if reverse {u.slots} else {0});
+    let host:u64=(size_of(QLBatch) as u64)+4*((inputs+outputs) as u64);
+    if host>host_limit {return Result::Err(COMPUTE_BUDGET);}
+    let b:*QLBatch=calloc(1,size_of(QLBatch) as usize) as *QLBatch;
+    if b==0 as *QLBatch {return Result::Err(COMPUTE_ALLOCATION);}
+    b.rows=rows;b.wires=u.n;b.params=u.slots;b.gates=u.count;b.reverse=reverse;
+    b.inputs=inputs;b.outputs=outputs;b.host_bytes=host;b.limit=host_limit;
+    match topology(b,u) {
+        Result::Ok(_)=>{},
+        Result::Err(e)=>{free(b as *void);return Result::Err(e);}
+    }
+    b.packed=calloc((inputs+outputs) as usize,4) as *f32;
+    if b.packed==0 as *f32 {free(b as *void);return Result::Err(COMPUTE_ALLOCATION);}
+    b.scratch=b.packed+inputs;
+    Result::Ok(b)
+}
+
+// Shared host staging for CPU and device. Compute the coefficients once
+// per slot (not per occurrence) and round them once to FP32.
+pub fn ql_batch_pack(b:*QLBatch,x:*f64,n:u32,w:*f64,m:u32)->i32 {
+    if b==0 as *QLBatch {return COMPUTE_ARGUMENT;}
+    if x==0 as *f64 || n!=b.rows*b.params {return COMPUTE_SHAPE;}
+    if b.reverse {
+        if w==0 as *f64 || m!=b.rows*b.wires {return COMPUTE_SHAPE;}
+    } else if w!=0 as *f64 || m!=0 {return COMPUTE_SHAPE;}
+    let mut row:u32=0;
+    let mut k:u32=0;
+    while row<b.rows {
+        let mut i:u32=0;
+        while i<b.params {
+            let a:f64=x[row*b.params+i];
+            if !ta_finite(a) {return QLD_NUMERIC;}
+            b.packed[k]=cos(a*0.5) as f32;
+            b.packed[k+1]=sin(a*0.5) as f32;
+            k+=2;i+=1;
+        }
+        if b.reverse {
+            // Leave headroom for coherent contributions from repeated uses.
+            let mut magnitude:f64=0.0;
+            i=0;
+            while i<b.wires {
+                let v:f64=w[row*b.wires+i];
+                magnitude+=fabs(v);
+                if !ta_finite(v) || magnitude>3.4e38/(4.0*(b.gates as f64)) {return QLD_NUMERIC;}
+                b.packed[k]=v as f32;
+                if v!=0.0 && b.packed[k]==0.0 {return QLD_NUMERIC;}
+                k+=1;i+=1;
+            }
+        }
+        row+=1;
+    }
+    0
+}
+
+// Interleaved row [Z0, ..., Z(q-1), squared norm, dL/dslot0, ...].
+// Validate the whole result before the caller sees even the first row.
+pub fn ql_batch_result(b:*QLBatch,out:*f32,n:u32)->i32 {
+    if b==0 as *QLBatch || out==0 as *f32 || n!=b.outputs {return COMPUTE_SHAPE;}
+    let width:u32=n/b.rows;
+    let mut i:u32=0;
+    while i<n {
+        let v:f64=b.scratch[i] as f64;
+        if !ta_finite(v) {return QLD_NUMERIC;}
+        if i%width<b.wires && fabs(v)>1.00005 {return QLD_NUMERIC;}
+        if i%width==b.wires && fabs(v-1.0)>0.00005 {return QLD_NUMERIC;}
+        i+=1;
+    }
+    i=0;
+    while i<n {out[i]=b.scratch[i];i+=1;}
+    0
+}
+
+// Match the device reduction order. Keep 64 partials in the reusable work
+// allocation, so the additional memory is independent of the batch length.
+fn fold64(sums:*f32)->f32 {
+    let mut half:u32=32;
+    while half!=0 {
+        let mut i:u32=0;
+        while i<half {
+            sums[i]=sums[i]+sums[i+half];
+            sums[i+half]=0.0;
+            i+=1;
+        }
+        half=half>>1;
+    }
+    let v:f32=sums[0];
+    sums[0]=0.0;
+    v
+}
+
+fn walk(b:*QLBatch,data:*f32,output:*f32,sums:*f32,backward:bool) {
+    let size:u32=b.plan[0];
+    let psi:*f32=b.work;
+    let adj:*f32=psi+size;
+    let mut step:u32=0;
+    while step<b.gates {
+        let at:u32=6+4*(if backward {b.gates-1-step}else{step});
+        let target:u32=b.plan[at];
+        let control:u32=b.plan[at+1];
+        let slot:u32=b.plan[at+2];
+        let negative:bool=b.plan[at+3]!=0;
+        let c:f32=data[2*slot];
+        let mut s:f32=data[2*slot+1];
+        if negative!=backward {s=0.0-s;}
+        let mut k:u32=0;
+        while k<(size>>1) {
+            let i:u32=k+(k&(~(target-1)));
+            let j:u32=i+target;
+            if (i&control)==control {
+                let a:f32=psi[i];
+                let d:f32=psi[j];
+                if control==0 {
+                    psi[i]=c*a-s*d;
+                    psi[j]=s*a+c*d;
+                    if backward {
+                        let x:f32=adj[i];
+                        let y:f32=adj[j];
+                        sums[k&63]=sums[k&63]+(y*a-x*d);
+                        adj[i]=c*x-s*y;
+                        adj[j]=s*x+c*y;
+                    }
+                } else {
+                    psi[i]=d;
+                    psi[j]=a;
+                    if backward {
+                        let x:f32=adj[i];
+                        adj[i]=adj[j];
+                        adj[j]=x;
+                    }
+                }
+            }
+            k+=1;
+        }
+        if backward && control==0 {
+            let v:f32=fold64(sums);
+            let dest:u32=b.wires+1+slot;
+            if negative {output[dest]=output[dest]-v;}
+            else {output[dest]=output[dest]+v;}
+        }
+        step+=1;
+    }
+}
+fn execute_row(b:*QLBatch,data:*f32,output:*f32,sums:*f32) {
+    let size:u32=b.plan[0];
+    let psi:*f32=b.work;
+    let mut i:u32=1;
+    psi[0]=1.0;
+    while i<size {psi[i]=0.0;i+=1;}
+    walk(b,data,output,sums,false);
+    let mut bit:u32=0;
+    while bit<=b.wires {
+        i=0;
+        while i<size {
+            let a:f32=psi[i];
+            if (i&(1<<bit))==0 {sums[i&63]=sums[i&63]+a*a;}
+            else {sums[i&63]=sums[i&63]-a*a;}
+            i+=1;
+        }
+        output[bit]=fold64(sums);
+        bit+=1;
+    }
+    if !b.reverse {return;}
+    i=0;
+    while i<b.params {output[b.wires+1+i]=0.0;i+=1;}
+    i=0;
+    while i<size {
+        let mut weight:f32=0.0;
+        bit=0;
+        while bit<b.wires {
+            let w:f32=data[2*b.params+bit];
+            if (i&(1<<bit))==0 {weight=weight+w;}else{weight=weight-w;}
+            bit+=1;
+        }
+        psi[size+i]=weight*psi[i];
+        i+=1;
+    }
+    walk(b,data,output,sums,true);
+}
+
+// Explicit CPU execution. A forward-only call must pass null and zero for
+// w,m. All counts are in elements. No caller output is changed on error.
+pub fn ql_batch_run(b:*QLBatch,x:*f64,n:u32,w:*f64,m:u32,out:*f32,len:u32)->i32 {
+    if b==0 as *QLBatch || out==0 as *f32 || len!=b.outputs {return COMPUTE_SHAPE;}
+    let rc:i32=ql_batch_pack(b,x,n,w,m);
+    if rc!=0 {return rc;}
+    let working:u32=b.plan[0]*(if b.reverse {2}else{1});
+    if b.work==0 as *f32 {
+        let bytes:u64=4*((working+64) as u64);
+        if bytes>b.limit-b.host_bytes {return COMPUTE_BUDGET;}
+        b.work=calloc((working+64) as usize,4) as *f32;
+        if b.work==0 as *f32 {return COMPUTE_ALLOCATION;}
+        b.host_bytes+=bytes;
+    }
+    let mut row:u32=0;
+    let input:u32=b.inputs/b.rows;
+    let width:u32=b.outputs/b.rows;
+    while row<b.rows {
+        execute_row(b,b.packed+input*row,b.scratch+width*row,b.work+working);
+        row+=1;
+    }
+    ql_batch_result(b,out,len)
+}

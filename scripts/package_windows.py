@@ -198,6 +198,8 @@ def build_quantum(stage):
     kernels = ['vqpu', 'pauli', 'sample', 'parity', 'born', 'branch']
     if 'aether-schedule' in entries:
         kernels.append('statevector')
+    if (source/'runtime/device/qlayer.aeth').exists():
+        kernels.append('qlayer')
     for kernel in kernels:
         run(kernel+'-vulkan', [*pack, f'runtime/device/{kernel}.aeth',
                               '--devicec', devicec, '--target', 'vulkan', '--cache', work/'adk',

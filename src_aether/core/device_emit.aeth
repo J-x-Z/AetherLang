@@ -191,7 +191,7 @@ fn statement(d:*De,n:*BootNode) {
     put(d,"// line ");num(d,n.token.line);put(d,"\n");
     if n.kind==BN_IF {
         // Binary expressions already carry parentheses in this emitter.
-        if d.target==DC_CUDA && n.left.kind==BN_BINARY {put(d,"if ");expr(d,n.left);put(d," ");}
+        if n.left.kind==BN_BINARY {put(d,"if ");expr(d,n.left);put(d," ");}
         else {put(d,"if (");expr(d,n.left);put(d,") ");}
         block(d,n.body);
         if n.third!=0 as *BootNode {

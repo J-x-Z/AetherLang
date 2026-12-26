@@ -1,0 +1,138 @@
+// No loader, GPU or Python needed. Exact one-wire identities exercise a
+// negated slot, mutable input, shape/budget checks and independent lifetime.
+use result::Result;
+use compute_types::*;
+use quantum::*;
+use quantum_transform::QUnitary;
+use quantum_layer::*;
+use quantum_layer_batch::*;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn sin(x:f64)->f64;
+    fn cos(x:f64)->f64;
+    fn fabs(x:f64)->f64;
+    fn sqrt(x:f64)->f64;
+}
+const LIMIT:u64=1048576;
+fn rejected(u:*QUnitary,rows:u32,budget:u64)->i32 {
+    match ql_batch_new(u,rows,true,budget) {
+        Result::Ok(p)=>{
+            let mut b:*QLBatch=p;
+            ql_batch_close(&mut b as **QLBatch);
+            0
+        },
+        Result::Err(e)=>e
+    }
+}
+
+// Non-adjacent addresses and repeated parameters at the largest local shape.
+// Compare every FP32 row with the independent complex FP64 simulator.
+fn high(tied:bool)->Result<(),i32> {
+    let mut l:QLayer=ql_new(12,4,true,tied,LIMIT)?;
+    let mut b:*QLBatch=ql_batch_new(l.unitary,3,true,LIMIT)?;
+    let p:u32=b.params;
+    let mut a:[f64;180]=[0.0;180];
+    let mut w:[f64;36]=[0.0;36];
+    let mut out:[f32;219]=[0.0;219];
+    let mut y:[f64;12]=[0.0;12];
+    let mut g:[f64;60]=[0.0;60];
+    let mut i:u32=0;
+    while i<3*p {a[i]=(((i*373+17)%997) as f64-498.0)/159.0;i+=1;}
+    i=0;
+    while i<36 {w[i]=(((i*317+51)%491) as f64-245.0)/2940.0;i+=1;}
+    let code:i32=ql_batch_run(b,&a[0] as *f64,3*p,&w[0] as *f64,36,&mut out[0] as *f32,b.outputs);
+    if code!=0 {return Result::Err(code);}
+    let mut row:u32=0;
+    while row<3 {
+        ql_vjp(&mut l as *QLayer,&a[row*p] as *f64,p,&w[12*row] as *f64,12,&mut y[0] as *f64,&mut g[0] as *f64)?;
+        i=0;
+        while i<13+p {
+            let want:f64=if i<12 {y[i]}else if i==12 {1.0}else{g[i-13]};
+            if !(fabs((out[row*(13+p)+i] as f64)-want)<0.00002) {return Result::Err(63);}
+            i+=1;
+        }
+        row+=1;
+    }
+    ql_batch_close(&mut b as **QLBatch);
+    ql_close(&mut l as *QLayer);
+    Result::Ok(())
+}
+
+fn test()->Result<(),i32> {
+    let mut layer:QLayer=ql_new(1,1,false,false,LIMIT)?;
+    let u:*QUnitary=layer.unitary;
+    if rejected(u,0,LIMIT)!=COMPUTE_ARGUMENT || rejected(u,65536,LIMIT)!=COMPUTE_ARGUMENT ||
+       rejected(u,2,1)!=COMPUTE_BUDGET {return Result::Err(50);}
+    u.ops[0].slot=2;
+    if rejected(u,2,LIMIT)!=COMPUTE_ARGUMENT {return Result::Err(51);}
+    u.ops[0].slot= -1;
+    if rejected(u,2,LIMIT)!=QLD_UNSUPPORTED {return Result::Err(52);}
+    u.ops[0].slot=0;u.ops[0].gate.kind=Q_RX;
+    if rejected(u,2,LIMIT)!=QLD_UNSUPPORTED {return Result::Err(53);}
+    u.ops[0].gate.kind=Q_RY;u.ops[0].negative=true;
+    let mut host:*QLBatch=ql_batch_new(u,2,true,LIMIT)?;
+    let mut small:*QLBatch=ql_batch_new(u,2,true,host.host_bytes+271)?;
+    let mut forward:*QLBatch=ql_batch_new(u,2,false,LIMIT)?;
+    ql_close(&mut layer as *QLayer);
+    let mut angles:[f64;4]=[0.3,0.7,0.2,0.5];
+    let mut weights:[f64;2]=[0.9,-0.7];
+    let mut output:[f32;8]=[37.0;8];
+    let a:*f64=&mut angles[0] as *f64;
+    let w:*f64=&mut weights[0] as *f64;
+    let out:*f32=&mut output[0] as *f32;
+    let none:*f64=0 as *f64;
+    if ql_batch_run(small,a,4,w,2,out,8)!=COMPUTE_BUDGET ||
+       ql_batch_run(host,a,3,w,2,out,8)!=COMPUTE_SHAPE ||
+       ql_batch_run(host,a,4,w,1,out,8)!=COMPUTE_SHAPE ||
+       ql_batch_run(host,a,4,w,2,out,7)!=COMPUTE_SHAPE ||
+       ql_batch_run(forward,a,4,w,2,out,4)!=COMPUTE_SHAPE {return Result::Err(54);}
+    ql_batch_close(&mut small as **QLBatch);
+    a[3]=sqrt(-1.0);
+    if ql_batch_run(host,a,4,w,2,out,8)!=QLD_NUMERIC {return Result::Err(55);}
+    a[3]=0.5;
+    w[1]=1e40;
+    if ql_batch_run(host,a,4,w,2,out,8)!=QLD_NUMERIC {return Result::Err(56);}
+    w[1]=1e-80;
+    if ql_batch_run(host,a,4,w,2,out,8)!=QLD_NUMERIC {return Result::Err(57);}
+    w[1]= -0.7;
+    let mut j:u32=0;
+    while j<8 {if out[j]!=37.0 {return Result::Err(58);}j+=1;}
+    let charge:u64=host.host_bytes;
+    let mut t:u32=0;
+    let mut worst:f64=0.0;
+    while t<64 {
+        a[0]=(t as f64)*0.13;
+        a[3]=0.5-(t as f64)*0.09;
+        w[0]=((t as f64)-32.0)/32.0;
+        if ql_batch_run(host,a,4,w,2,out,8)!=0 || host.host_bytes!=charge+272 {return Result::Err(59);}
+        j=0;
+        while j<2 {
+            let v:f64=a[2*j+1]-a[2*j];
+            let g:f64=w[j]*sin(v);
+            let exact:[f64;4]=[cos(v),1.0,g,-g];
+            let mut k:u32=0;
+            while k<4 {
+                let delta:f64=fabs((out[4*j+k] as f64)-exact[k]);
+                if !(delta<0.000002) {return Result::Err(60);}
+                if delta>worst {worst=delta;}
+                k+=1;
+            }
+            j+=1;
+        }
+        if ql_batch_run(forward,a,4,none,0,out,4)!=0 ||
+           fabs((out[0] as f64)-cos(a[1]-a[0]))>0.000002 ||
+           fabs((out[2] as f64)-cos(a[3]-a[2]))>0.000002 {return Result::Err(61);}
+        t+=1;
+    }
+    ql_batch_close(&mut host as **QLBatch);
+    ql_batch_close(&mut host as **QLBatch);
+    ql_batch_close(&mut forward as **QLBatch);
+    if host!=0 as *QLBatch || forward!=0 as *QLBatch || small!=0 as *QLBatch {return Result::Err(62);}
+    high(false)?;
+    high(true)?;
+    printf("analytic batches=%u rows=2 max_abs=%.17g guards=1\n",t,worst);
+    Result::Ok(())
+}
+fn main()->i32 {
+    match test(){Result::Ok(_)=>0,Result::Err(e)=>{printf("error code=%d\n",e);e}}
+}

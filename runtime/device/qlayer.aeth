@@ -1,0 +1,139 @@
+// One 64-lane workgroup per independent, real RY/CX circuit. No inter-group
+// dependence or host round trip between gates. Row layout: Z[wire], norm,
+// then (only in reverse mode) a weighted derivative for every parameter slot.
+fn kernel(plan:ReadU32, data:ReadF32, psi:WriteF32, adj:WriteF32, answer:WriteF32, stamp:WriteU32) {
+    let block:SharedF32=shared();
+    let row:u32=group_id();
+    let me:u32=lane();
+    let size:u32=plan[0];
+    let q:u32=plan[1];
+    let params:u32=plan[2];
+    let count:u32=plan[3];
+    let rev:u32=plan[4];
+    let start:u32=size*row;
+    let input:u32=(2*params+rev*q)*row;
+    let result:u32=(q+1+rev*params)*row;
+    let tiles:u32=(size+63)>>6;
+    let pairs:u32=(size+127)>>7;
+    for tile in 0..min(tiles,64) {
+        let k:u32=64*tile+me;
+        if k<size {
+            psi[start+k]=0.0;
+            if k==0 {psi[start+k]=1.0;}
+        }
+    }
+    if me<rev*params {answer[result+q+1+me]=0.0;}
+    barrier();
+    for step in 0..min(count,104) {
+        let gate:u32=6+step*4;
+        let target:u32=plan[gate];
+        let control:u32=plan[gate+1];
+        let at:u32=input+2*plan[gate+2];
+        let c:f32=data[at];
+        let mut s:f32=data[at+1];
+        if plan[gate+3]!=0 {s=0.0-s;}
+        for tile in 0..min(pairs,32) {
+            let k:u32=64*tile+me;
+            let i:u32=k+(k&(~(target-1)));
+            if k<(size>>1) && (i&control)==control {
+                let j:u32=start+i;
+                let a:f32=psi[j];
+                let b:f32=psi[j+target];
+                if control==0 {
+                    psi[j]=c*a-s*b;
+                    psi[j+target]=s*a+c*b;
+                } else {
+                    psi[j]=b;
+                    psi[j+target]=a;
+                }
+            }
+        }
+        barrier();
+    }
+    // The extra mask 1<<q is outside every basis index and measures norm.
+    for bit in 0..min(q+1,13) {
+        let mut sum:f32=0.0;
+        for tile in 0..min(tiles,64) {
+            let k:u32=64*tile+me;
+            if k<size {
+                let a:f32=psi[start+k];
+                if (k&(1<<bit))==0 {sum=sum+a*a;} else {sum=sum-a*a;}
+            }
+        }
+        block[me]=sum;
+        barrier();
+        for level in 0..6 {
+            let half:u32=32>>level;
+            if me<half {block[me]=block[me]+block[me+half];}
+            barrier();
+        }
+        if me==0 {answer[result+bit]=block[0];}
+        barrier();
+    }
+    if rev==1 {
+        // Adjoint seed (sum w_i Z_i)|psi>. RY and CX need only real lanes.
+        for tile in 0..min(tiles,64) {
+            let k:u32=64*tile+me;
+            if k<size {
+                let mut weight:f32=0.0;
+                for bit in 0..min(q,12) {
+                    let w:f32=data[input+2*params+bit];
+                    if (k&(1<<bit))==0 {weight=weight+w;} else {weight=weight-w;}
+                }
+                adj[start+k]=weight*psi[start+k];
+            }
+        }
+        barrier();
+        for step in 0..min(count,104) {
+            let gate:u32=6+(count-1-step)*4;
+            let target:u32=plan[gate];
+            let control:u32=plan[gate+1];
+            let slot:u32=plan[gate+2];
+            let at:u32=input+2*slot;
+            let c:f32=data[at];
+            let mut s:f32=data[at+1];
+            if plan[gate+3]!=0 {s=0.0-s;}
+            let mut grad:f32=0.0;
+            for tile in 0..min(pairs,32) {
+                let k:u32=64*tile+me;
+                let i:u32=k+(k&(~(target-1)));
+                if k<(size>>1) && (i&control)==control {
+                    let j:u32=start+i;
+                    let a:f32=psi[j];
+                    let b:f32=psi[j+target];
+                    let x:f32=adj[j];
+                    let y:f32=adj[j+target];
+                    if control==0 {
+                        // 2 <adj | (dRY RY^-1) psi> at the output of this gate.
+                        grad=grad+(y*a-x*b);
+                        psi[j]=c*a+s*b;
+                        psi[j+target]=c*b-s*a;
+                        adj[j]=c*x+s*y;
+                        adj[j+target]=c*y-s*x;
+                    } else {
+                        psi[j]=b;
+                        psi[j+target]=a;
+                        adj[j]=y;
+                        adj[j+target]=x;
+                    }
+                }
+            }
+            if control==0 {
+                block[me]=grad;
+                barrier();
+                for level in 0..6 {
+                    let half:u32=32>>level;
+                    if me<half {block[me]=block[me]+block[me+half];}
+                    barrier();
+                }
+                if me==0 {
+                    let out:u32=result+q+1+slot;
+                    if plan[gate+3]==0 {answer[out]=answer[out]+block[0];}
+                    else {answer[out]=answer[out]-block[0];}
+                }
+            }
+            barrier();
+        }
+    }
+    if me==0 {stamp[row]=plan[5]^row;}
+}

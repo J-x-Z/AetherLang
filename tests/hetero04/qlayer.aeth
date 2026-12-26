@@ -1,0 +1,270 @@
+// The driver shim measures the real event wait and can reject a dispatch
+// before it reaches the driver. Every reported successful row ran on device.
+use result::Result;
+use vec::{Vec,vec_free};
+use binary_io::read_path_bytes;
+use quantum::*;
+use quantum_layer::*;
+use quantum_layer_device::*;
+use compute::*;
+use device::*;
+use tensor_accum::ta_finite;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn fabs(x:f64)->f64;
+    fn sqrt(x:f64)->f64;
+    fn hetero_time()->u64;
+    fn vqb_waited()->u64;
+    fn vqb_peak_rss()->u64;
+    fn vqb_fail_after(n:u32,code:i32);
+}
+const BUDGET:u64=33554432;
+fn ok(code:i32)->Result<(),i32>{
+    if code!=0 {return Result::Err(code);}
+    Result::Ok(())
+}
+fn session(provider:*u8,image:*u8,backend:i32)->Result<*DeviceSession,i32>{
+    let start:u64=hetero_time();
+    let mut data:Vec<u8>=read_path_bytes(image,16777296)?;
+    let read:u64=hetero_time();
+    let opened:Result<*DeviceSession,i32>=device_open(942,backend,provider,BUDGET,data.data,data.len);
+    vec_free(&mut data as *Vec<u8>);
+    let s:*DeviceSession=opened?;
+    let caps:ComputeDeviceCaps=compute_device_caps(s.queue);
+    printf("open backend=%d layout=%u read_ns=%llu compile_ns=%llu device_id=%llu unified=%u device=%s\n",
+        s.queue.backend,s.header.layout,read-start,hetero_time()-read,caps.device_id,caps.unified_memory,&caps.name[0] as *u8);
+    Result::Ok(s)
+}
+fn compare(s:*DeviceSession,l:*QLayer,b:*QLDevice,host:*QLBatch,reps:u32)->Result<(),i32>{
+    if b.batch.rows>256 {return Result::Err(71);}
+    let p:u32=b.batch.params;
+    let q:u32=b.batch.wires;
+    let count:u32=b.batch.rows;
+    let n:u32=p*count;
+    let m:u32=q*count;
+    let width:u32=b.batch.outputs/count;
+    let mut angles:[f64;15360]=[0.0;15360];
+    let mut weights:[f64;3072]=[0.0;3072];
+    let mut expected:[f64;18688]=[0.0;18688];
+    let mut measured:[f32;18688]=[0.0;18688];
+    let mut local:[f32;18688]=[0.0;18688];
+    let scalar:*f32=&mut local[0] as *f32;
+    let x:*f64=&mut angles[0] as *f64;
+    let w:*f64=&mut weights[0] as *f64;
+    let cpu:*f64=&mut expected[0] as *f64;
+    let gpu:*f32=&mut measured[0] as *f32;
+    let mut i:u32=0;
+    while i<m {
+        w[i]=(((i*317+51)%491) as f64-245.0)/(245.0*(q as f64));
+        i+=1;
+    }
+    let mut t:u32=0;
+    while t<=reps {
+        i=0;
+        while i<n {
+            x[i]=(((i*373+t*59+17)%997) as f64-498.0)/159.0;
+            i+=1;
+        }
+        let before:u64=hetero_time();
+        let mut row:u32=0;
+        while row<count {
+            let a:*f64=x+row*p;
+            let y:*f64=cpu+row*width;
+            if b.batch.reverse {ql_vjp(l,a,p,w+row*q,q,y,y+q+1)?;}
+            else {ql_eval(l,a,p,y,q,0 as *f64,0,QL_FORWARD)?;}
+            y[q]=1.0;
+            row+=1;
+        }
+        let done:u64=hetero_time();
+        let weights_in:*f64=if host.reverse {w}else{0 as *f64};
+        let nw:u32=if host.reverse {m}else{0};
+        let mut scalar_ns:u64=0;
+        if t%2==0 {
+            let started:u64=hetero_time();
+            ok(ql_batch_run(host,x,n,weights_in,nw,scalar,host.outputs))?;
+            scalar_ns=hetero_time()-started;
+        }
+        let wait:u64=vqb_waited();
+        let up:u64=s.uploaded;let down:u64=s.downloaded;
+        let passes:u64=s.passes;let submits:u64=s.queue.submitted;
+        let transfers:u64=s.transfer_submits;let syncs:u64=s.syncs;
+        let begin:u64=hetero_time();
+        ok(ql_device_upload(b,x,n,weights_in,nw))?;
+        let staged:u64=hetero_time();
+        ok(ql_device_submit(b))?;
+        let sent:u64=hetero_time();
+        ok(ql_device_wait(b))?;
+        let waited:u64=hetero_time();
+        ok(ql_device_read(b,gpu,b.batch.outputs))?;
+        let end:u64=hetero_time();
+        if t%2==1 {
+            let started:u64=hetero_time();
+            ok(ql_batch_run(host,x,n,weights_in,nw,scalar,host.outputs))?;
+            scalar_ns=hetero_time()-started;
+        }
+        let mut local_error:f64=0.0;let mut cross:f64=0.0;
+        let mut z:f64=0.0;let mut g:f64=0.0;let mut norm:f64=0.0;let mut square:f64=0.0;
+        i=0;
+        while i<b.batch.outputs {
+            let delta:f64=fabs((gpu[i] as f64)-cpu[i]);
+            let local_delta:f64=fabs((scalar[i] as f64)-cpu[i]);
+            let diff:f64=fabs((gpu[i] as f64)-(scalar[i] as f64));
+            if local_delta>local_error {local_error=local_delta;}
+            if diff>cross {cross=diff;}
+            if !ta_finite(local_delta) || !ta_finite(delta) {return Result::Err(72);}
+            if i%width==q {if delta>norm {norm=delta;}}
+            else if i%width<q {if delta>z {z=delta;}}
+            else if delta>g {g=delta;}
+            square+=delta*delta;
+            i+=1;
+        }
+        printf("trial iteration=%u cpu_ns=%llu total_ns=%llu pack_ns=%llu submit_ns=%llu wait_ns=%llu read_ns=%llu driver_ns=%llu",
+            t,done-before,end-begin,staged-begin,sent-staged,waited-sent,end-waited,vqb_waited()-wait);
+        printf(" scalar_ns=%llu cpu32_host=%llu cpu32_error=%.17g cross=%.17g",scalar_ns,host.host_bytes,local_error,cross);
+        printf(" up=%llu down=%llu submits=%llu transfers=%llu syncs=%llu passes=%llu peak=%llu z=%.17g norm=%.17g grad=%.17g rms=%.17g\n",
+            s.uploaded-up,s.downloaded-down,s.queue.submitted-submits,s.transfer_submits-transfers,s.syncs-syncs,s.passes-passes,
+            s.queue.peak,z,norm,g,sqrt(square/(b.batch.outputs as f64)));
+        if local_error>0.00002 || z>0.00002 || g>0.00002 || norm>0.00002 {return Result::Err(73);}
+        if s.passes-passes!=1 || s.queue.submitted-submits!=1+s.transfer_submits-transfers ||
+           s.uploaded-up!=4*((b.batch.inputs+1) as u64) || s.downloaded-down!=4*((b.batch.outputs+count) as u64) {return Result::Err(74);}
+        t+=1;
+    }
+    Result::Ok(())
+}
+fn exercise(s:*DeviceSession,q:u32,rows:u32,depth:u32,tied:bool,entangle:bool,rev:bool,reps:u32)->Result<(),i32>{
+    let before:u64=hetero_time();
+    let mut layer:QLayer=ql_new(q,depth,entangle,tied,BUDGET)?;
+    let l:*QLayer=&mut layer as *QLayer;
+    let planned:u64=hetero_time();
+    let baseline:u64=s.queue.used;
+    let up:u64=s.uploaded;
+    let mut b:*QLDevice=match ql_device_bind(s,l.unitary,rows,rev,BUDGET) {
+        Result::Ok(v)=>v,Result::Err(e)=>{ql_close(l);return Result::Err(e);}
+    };
+    printf("case q=%u rows=%u depth=%u tied=%u entangle=%u vjp=%u params=%u gates=%u values=%u cpu_plan_ns=%llu bind_ns=%llu initial_up=%llu host=%llu raw=%llu charged=%llu\n",
+        q,rows,depth,tied as u32,entangle as u32,rev as u32,b.batch.params,b.batch.gates,b.batch.outputs,planned-before,hetero_time()-planned,
+        s.uploaded-up,b.host_bytes,b.device_bytes,s.queue.used-baseline);
+    let result:Result<(),i32>=match ql_batch_new(l.unitary,rows,rev,BUDGET) {
+        Result::Ok(raw)=>{
+            let mut host:*QLBatch=raw;
+            let checked:Result<(),i32>=compare(s,l,b,host,reps);
+            ql_batch_close(&mut host as **QLBatch);
+            checked
+        },
+        Result::Err(e)=>Result::Err(e)
+    };
+    ql_close(l);
+    ok(ql_device_close(&mut b as **QLDevice))?;
+    if s.queue.used!=baseline || b!=0 as *QLDevice {return Result::Err(75);}
+    result
+}
+
+
+// Reserve eleven of sixteen device slots, so the sixth buffer cannot be
+// created. The first five bindings must be rolled back, even on failure.
+fn rollback(s:*DeviceSession,l:*QLayer)->Result<(),i32> {
+    let base:u64=s.queue.used;
+    let one:DeviceKey=device_alloc(s,DEV_U32,1)?;
+    let mut held:[DeviceKey;11]=[one;11];
+    let mut i:u32=1;
+    while i<11 {held[i]=device_alloc(s,DEV_U32,1)?;i+=1;}
+    let used:u64=s.queue.used;
+    let code:i32=match ql_device_bind(s,l.unitary,2,true,BUDGET) {
+        Result::Ok(_)=>0,Result::Err(e)=>e
+    };
+    if code!=COMPUTE_BUDGET || s.queue.used!=used {return Result::Err(81);}
+    i=0;
+    while i<11 {ok(device_free(s,held[i]))?;i+=1;}
+    if s.queue.used!=base {return Result::Err(82);}
+    Result::Ok(())
+}
+
+fn guard(s:*DeviceSession)->Result<(),i32> {
+    let base:u64=s.queue.used;
+    let mut layer:QLayer=ql_new(2,1,true,false,BUDGET)?;
+    let l:*QLayer=&mut layer as *QLayer;
+    rollback(s,l)?;
+    let mut b:*QLDevice=ql_device_bind(s,l.unitary,2,true,BUDGET)?;
+    let x:[f64;8]=[0.6;8];
+    let w:[f64;4]=[0.25;4];
+    let a:*f64=&x[0] as *f64;
+    let v:*f64=&w[0] as *f64;
+    let mut dest:[f32;14]=[97.0;14];
+    let out:*f32=&mut dest[0] as *f32;
+    ok(ql_device_upload(b,a,8,v,4))?;
+    if ql_device_upload(b,a,7,v,4)!=COMPUTE_SHAPE || ql_device_submit(b)!=QLD_STATE {return Result::Err(83);}
+    ok(ql_device_upload(b,a,8,v,4))?;
+    ok(ql_device_submit(b))?;
+    if ql_device_submit(b)!=COMPUTE_BUSY || ql_device_read(b,out,14)!=QLD_STATE ||
+       ql_device_close(&mut b as **QLDevice)!=COMPUTE_BUSY || ql_device_upload(b,a,8,v,4)!=COMPUTE_BUSY ||
+       device_reset(s)!=COMPUTE_BUSY {return Result::Err(84);}
+    ok(ql_device_wait(b))?;
+    if ql_device_wait(b)!=QLD_STATE || ql_device_read(b,out,13)!=COMPUTE_SHAPE {return Result::Err(85);}
+    // Destroy row 1's completion stamp after execution. No partial publish.
+    let zero:u32=0;
+    ok(device_upload(s,b.keys[5],1,1,(&zero as *u32) as *void))?;
+    if ql_device_read(b,out,14)!=COMPUTE_EXECUTION || ql_device_read(b,out,14)!=QLD_STATE {return Result::Err(86);}
+    ok(ql_device_upload(b,a,8,v,4))?;
+    ok(ql_device_submit(b))?;
+    ok(ql_device_wait(b))?;
+    // Same failure policy when the last row has norm zero.
+    ok(device_upload(s,b.keys[4],9,1,(&zero as *u32) as *void))?;
+    if ql_device_read(b,out,14)!=QLD_NUMERIC {return Result::Err(87);}
+    let mut j:u32=0;
+    while j<14 {if out[j]!=97.0 {return Result::Err(88);}j+=1;}
+    ok(ql_device_upload(b,a,8,v,4))?;
+    ok(device_reset(s))?;
+    let fresh:DeviceKey=device_alloc(s,DEV_U32,1)?;
+    if ql_device_submit(b)!=DEV_STALE || ql_device_upload(b,a,8,v,4)!=DEV_STALE ||
+       ql_device_close(&mut b as **QLDevice)!=DEV_STALE || b!=0 as *QLDevice {return Result::Err(89);}
+    ok(device_free(s,fresh))?;
+    if s.queue.used!=base {return Result::Err(90);}
+    b=ql_device_bind(s,l.unitary,2,true,BUDGET)?;
+    ql_close(l);
+    ok(ql_device_upload(b,a,8,v,4))?;
+    let prior:u64=s.queue.submitted;
+    vqb_fail_after(1,COMPUTE_DEVICE);
+    if ql_device_submit(b)!=COMPUTE_DEVICE || !s.lost || s.native_error!= -811 ||
+       s.queue.submitted!=prior || ql_device_read(b,out,14)!=QLD_STATE ||
+       ql_device_upload(b,a,8,v,4)!=COMPUTE_DEVICE {return Result::Err(91);}
+    ok(ql_device_close(&mut b as **QLDevice))?;
+    ok(ql_device_close(&mut b as **QLDevice))?;
+    if s.queue.used!=base {return Result::Err(92);}
+    printf("guards rollback=1 staged=1 busy=1 stamp=1 norm=1 unchanged=1 reset=1 injected_loss=1 retained=0\n");
+    Result::Ok(())
+}
+
+fn run(s:*DeviceSession)->Result<(),i32>{
+    exercise(s,1,2,1,false,false,true,6)?;
+    exercise(s,2,1,1,false,false,true,6)?;
+    exercise(s,4,64,2,true,true,true,6)?;
+    exercise(s,4,256,2,false,true,true,6)?;
+    exercise(s,6,64,1,false,true,false,6)?;
+    exercise(s,6,256,4,true,false,true,6)?;
+    exercise(s,8,1,2,true,true,true,6)?;
+    exercise(s,8,16,2,true,true,true,6)?;
+    exercise(s,8,64,2,true,true,true,6)?;
+    exercise(s,8,256,2,true,true,true,6)?;
+    exercise(s,8,256,2,true,true,false,6)?;
+    exercise(s,10,256,2,false,true,true,6)?;
+    exercise(s,12,1,4,false,true,true,6)?;
+    exercise(s,12,4,4,false,true,true,6)?;
+    exercise(s,12,16,4,false,true,true,6)?;
+    exercise(s,12,64,4,false,true,true,6)?;
+    exercise(s,12,128,4,false,true,true,6)?;
+    exercise(s,12,128,4,false,true,false,6)?;
+    exercise(s,12,128,4,true,true,true,6)?;
+    guard(s)
+}
+fn main(argc:i32,argv:**u8)->i32{
+    if argc!=4{return 2;}
+    let backend:i32=if *argv[3]==51 {COMPUTE_VULKAN}else{COMPUTE_METAL};
+    let s:*DeviceSession=match session(argv[1],argv[2],backend){
+        Result::Ok(v)=>v,Result::Err(e)=>{printf("open error=%d\n",e);return e;}
+    };
+    let result:Result<(),i32>=run(s);
+    printf("close submissions=%llu completed=%llu failed=%llu peak_rss=%llu\n",
+        s.queue.submitted,s.queue.completed,s.queue.failed,vqb_peak_rss());
+    device_close(s);
+    match result{Result::Ok(_)=>0,Result::Err(e)=>{printf("error code=%d\n",e);e}}
+}
