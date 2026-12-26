@@ -266,9 +266,22 @@ pub fn qu_apply(u:*QUnitary,x:*f64,count:u32,state:*QuantumState)->i32 {
 pub struct QReadout {lease:*QuantumLease,total:f64}
 pub fn qu_readout(p:*QuantumPool,u:*QUnitary,x:*f64,count:u32)->Result<QReadout,i32> {
     if !qu_arguments(u,x,count) {return Result::Err(Q_INVALID);}
+    qu_read_at(p,u,x,u.count,0.0)
+}
+// Shift exactly one parameter occurrence. This two-eigenvalue rule is
+// deliberately unavailable for masked rotations. The extra gate also
+// handles angles too large for x + pi/2 to be represented exactly.
+pub fn qu_readout_shift(p:*QuantumPool,u:*QUnitary,x:*f64,count:u32,at:u32,plus:bool)->Result<QReadout,i32> {
+    if !qu_arguments(u,x,count) || at>=u.count {return Result::Err(Q_INVALID);}
+    let op:QOperation=u.ops[at];
+    if op.slot<0 || op.mask!=0 || op.gate.kind!=Q_RY {return Result::Err(Q_UNSUPPORTED);}
+    let half:f64=1.5707963267948966192;
+    qu_read_at(p,u,x,at,if plus!=op.negative {half} else {-half})
+}
+fn qu_read_at(p:*QuantumPool,u:*QUnitary,x:*f64,at:u32,delta:f64)->Result<QReadout,i32> {
     let lease:*QuantumLease=quantum_pool_state(p,u.n)?;
     let s:*QuantumState=lease.state;
-    let rc:i32=qu_apply_at(u,x,s,u.count,0.0);
+    let rc:i32=qu_apply_at(u,x,s,at,delta);
     if rc!=0 {quantum_lease_free(lease);return Result::Err(rc);}
     let mut sum:PauliSum=PauliSum{sum:0.0,correction:0.0};
     let mut last:f64=0.0;

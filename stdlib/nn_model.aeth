@@ -3,7 +3,8 @@
 use nn::*;
 use nn_ops::*;
 use quantum_layer::*;
-use quantum_transform::{QUnitary,QReadout,qu_draw,qu_readout_close};
+use quantum_transform::{QUnitary,QReadout,qu_readout_close};
+use nn_readout::{NNPrefix,nn_z_base};
 use autodiff::*;
 use autodiff_quantum::{ADReadout,ad_quantum,ad_quantum_linear};
 use tensor::*;
@@ -111,27 +112,10 @@ fn nn_sampling_valid(s:*NNSampling,groups:u32)->bool {
 }
 fn nn_joint_read(layer:*QLayer,u:*f64,y:NNSpan,s:*NNSampling)->Result<(),i32> {
     let mut r:QReadout=ql_readout(layer,u,3*y.len,y.len)?;
-    let mut count:[u32;12]=[0;12];
-    let mut rng:NNRandom=s.rng;
-    let mut shot:u32=0;
-    while shot<s.shots {
-        let word:u64=match qu_draw(&r as *QReadout,nn_unit(&mut rng as *NNRandom)) {
-            Result::Ok(v)=>v,
-            Result::Err(e)=>{qu_readout_close(&mut r as *QReadout);return Result::Err(e);}
-        };
-        // Consume a variate even when flip=0 to pair noisy and ideal runs.
-        let mut i:u32=0;
-        while i<y.len {
-            let bit:bool=(word&((1 as u64)<<(i as u64)))!=0;
-            if bit==(nn_unit(&mut rng as *NNRandom)<s.flip) {count[i]+=1;}
-            i+=1;
-        }
-        shot+=1;
-    }
+    let draw:Result<NNPrefix,i32>=nn_z_base(&r as *QReadout,s.shots,s.flip,&mut s.rng as *NNRandom,y);
     qu_readout_close(&mut r as *QReadout);
-    let mut i:u32=0;
-    while i<y.len {y.data[i]=2.0*(count[i] as f64)/(s.shots as f64)-1.0;i+=1;}
-    s.rng=rng;s.draws+=s.shots as u64;
+    draw?;
+    s.draws+=s.shots as u64;
     Result::Ok(())
 }
 fn nn_sample(y:NNSpan,s:*NNSampling)->Result<(),i32> {
@@ -158,16 +142,23 @@ pub fn nn_classify(score:f64,label:u32)->Result<NNResult,i32> {
     Result::Ok(NNResult{logit:score,probability:a[1],loss:loss})
 }
 
-fn nn_head(m:*NNModel,z:NNSpan,label:u32,grad:NNSpan,dz:*f64)->Result<NNResult,i32> {
+pub fn nn_classify_features(m:*NNModel,z:NNSpan,label:u32)->Result<NNResult,i32> {
+    if m==0 as *NNModel || m.width==0 || m.width>12 || z.len!=m.width || z.data==0 as *f64 ||
+       m.params.len<=m.width || m.params.len>256 || label>1 {return Result::Err(NN_SHAPE);}
     let k:u32=m.params.len-1;
     let offset:u32=k-m.width;
     let mut score:f64=m.params.values[k];
     let mut i:u32=0;
     while i<m.width {score+=m.params.values[offset+i]*z.data[i];i+=1;}
-    let result:NNResult=nn_classify(score,label)?;
+    nn_classify(score,label)
+}
+fn nn_head(m:*NNModel,z:NNSpan,label:u32,grad:NNSpan,dz:*f64)->Result<NNResult,i32> {
+    let result:NNResult=nn_classify_features(m,z,label)?;
     if grad.len!=0 {
+        let k:u32=m.params.len-1;
+        let offset:u32=k-m.width;
+        let mut i:u32=0;
         let d:f64=result.probability-(label as f64);
-        i=0;
         while i<m.width {
             grad.data[offset+i]=d*z.data[i];
             dz[i]=d*m.params.values[offset+i];i+=1;

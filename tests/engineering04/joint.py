@@ -9,7 +9,7 @@ from measure import ROOT,build,checksum,sample
 from training import CONFIG,Sequence,must_fail,statistic,unpack
 
 
-def oracle(q,theta,x,y,rng,flip,entangle=True,shots=256):
+def amplitudes(q,theta,x,y,entangle=True):
     # Real product state followed by basis permutations and local RY.
     psi=[1.]
     for j in range(q):
@@ -27,6 +27,11 @@ def oracle(q,theta,x,y,rng,flip,entangle=True,shots=256):
             psi=[c*v+(s if b&(1<<j) else -s)*psi[b^(1<<j)] for b,v in enumerate(psi)]
     total=math.fsum(v*v for v in psi)
     assert abs(total-1)<1e-12
+    return psi
+
+
+def oracle(q,theta,x,y,rng,flip,entangle=True,shots=256):
+    psi=amplitudes(q,theta,x,y,entangle)
     cumulative=[]
     mass=0.
     for v in psi:

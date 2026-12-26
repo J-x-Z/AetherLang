@@ -1,0 +1,91 @@
+// A stochastic gradient of E[BCE(head(mean of K joint Z words), label)].
+// Differentiating the K-fold product law selects one word at a time.
+// Symmetry gives K equal terms. Shift a single RY occurrence in the last
+// word and share the other K-1 draws between all evaluations. This is NOT
+// a pathwise derivative of a measurement, or BCE of an exact expectation.
+use nn::*;
+use nn_model::*;
+use nn_readout::*;
+use quantum::{Q_RY,Q_CX};
+use quantum_transform::{QOperation,QReadout,QUnitary,qu_valid,qu_readout_shift,qu_readout_close};
+use quantum_layer::{QLayer,ql_readout};
+use result::Result;
+
+pub struct NNShotGradient {score:NNResult,z:[f64;12],grad:[f64;37]}
+
+fn shift_loss(m:*NNModel,x:*f64,prefix:*NNPrefix,rng:*NNRandom,label:u32,at:u32,plus:bool)->Result<f64,i32> {
+    let layer:*QLayer=&mut m.layer as *QLayer;
+    let mut r:QReadout=qu_readout_shift(layer.pool,layer.unitary,x,3*m.width,at,plus)?;
+    layer.circuits+=1;layer.applications+=1;
+    let mut tmp:[f64;12]=[0.0;12];
+    let z:NNSpan=nn_span(&mut tmp[0] as *f64,m.width);
+    let status:Result<(),i32>=nn_z_last(&r as *QReadout,prefix,rng,z);
+    qu_readout_close(&mut r as *QReadout);
+    status?;
+    let result:NNResult=nn_classify_features(m,z,label)?;
+    Result::Ok(result.loss)
+}
+
+// Validate the entire plan, including all counters, before the first draw.
+fn training_pairs(m:*NNModel,s:*NNSampling)->Result<u64,i32> {
+    if m==0 as *NNModel || m.readonly || !nn_is_quantum(m.kind) || m.inputs!=2 ||
+       m.width==0 || m.width>12 || m.params.len!=3*m.width+1 || !nn_check(&m.params as *NNParameters) ||
+       !nn_valid(nn_span(&m.params.values[0] as *f64,m.params.len)) ||
+       s==0 as *NNSampling || s.rng.state==0 || s.shots==0 || s.shots>1048576 ||
+       !(s.flip>=0.0 && s.flip<=1.0) {return Result::Err(NN_STATE);}
+    let u:*QUnitary=m.layer.unitary;
+    if !qu_valid(u) || u.n!=m.width || u.slots!=3*m.width || u.count>104 {return Result::Err(NN_STATE);}
+    let mut pairs:u64=0;
+    let mut i:u32=0;
+    while i<u.count {
+        let op:QOperation=u.ops[i];
+        if op.mask!=0 || (op.gate.kind!=Q_RY && op.gate.kind!=Q_CX) {return Result::Err(NN_STATE);}
+        if op.slot>=(m.width as i64) && m.kind!=NN_FROZEN {pairs+=1;}
+        i+=1;
+    }
+    let room:u64=18446744073709551615-2*pairs;
+    if s.draws>room-(s.shots as u64) || m.layer.circuits>=room || m.layer.applications>=room {
+        return Result::Err(NN_LIMIT);
+    }
+    Result::Ok(pairs)
+}
+
+// Exactly K + 2 * trainable occurrences words. The RNG and draw count
+// commit only on success. Work counters still reflect completed circuits.
+pub fn nn_shot_gradient(m:*NNModel,x:NNSpan,label:u32,s:*NNSampling)->Result<NNShotGradient,i32> {
+    if label>1 {return Result::Err(NN_SHAPE);}
+    let pairs:u64=training_pairs(m,s)?;
+    let w:u32=m.width;
+    let mut values:[f64;36]=[0.0;36];
+    let a:*f64=&mut values[0] as *f64;
+    nn_angles(x,nn_span(a,w))?;
+    let mut i:u32=0;
+    while i<2*w {values[w+i]=m.params.values[i];i+=1;}
+    let mut rng:NNRandom=s.rng;
+    let mut features:[f64;12]=[0.0;12];
+    let z:NNSpan=nn_span(&mut features[0] as *f64,w);
+    let mut r:QReadout=ql_readout(&mut m.layer as *QLayer,a,3*w,w)?;
+    let base:Result<NNPrefix,i32>=nn_z_base(&r as *QReadout,s.shots,s.flip,&mut rng as *NNRandom,z);
+    qu_readout_close(&mut r as *QReadout);
+    let prefix:NNPrefix=base?;
+    let result:NNResult=nn_classify_features(m,z,label)?;
+    let mut grad:[f64;37]=[0.0;37];
+    let d:f64=result.probability-(label as f64);
+    grad[3*w]=d;
+    i=0;
+    while i<w {grad[2*w+i]=d*features[i];i+=1;}
+    let u:*QUnitary=m.layer.unitary;
+    i=0;
+    while pairs!=0 && i<u.count {
+        let slot:i64=u.ops[i].slot;
+        if slot>=(w as i64) {
+            let hi:f64=shift_loss(m,a,&prefix as *NNPrefix,&mut rng as *NNRandom,label,i,true)?;
+            let lo:f64=shift_loss(m,a,&prefix as *NNPrefix,&mut rng as *NNRandom,label,i,false)?;
+            grad[(slot as u32)-w]+=0.5*(s.shots as f64)*(hi-lo);
+        }
+        i+=1;
+    }
+    if !nn_valid(nn_span(&grad[0] as *f64,m.params.len)) {return Result::Err(NN_NUMBER);}
+    s.rng=rng;s.draws+=(s.shots as u64)+2*pairs;
+    Result::Ok(NNShotGradient{score:result,z:features,grad:grad})
+}

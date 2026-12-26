@@ -2,6 +2,7 @@
 // Each update is atomic with respect to weights and optimizer moments.
 use nn::*;
 use nn_model::*;
+use nn_shots::{NNShotGradient,nn_shot_gradient};
 use result::Result;
 
 pub struct NNData {rows:u32,columns:u32,x:NNSpan,labels:*u32}
@@ -22,8 +23,17 @@ pub fn nn_batch(m:*NNModel,d:NNData,order:*u32,n:u32,h:NNUpdate)->Result<NNMetri
     nn_batch_mode(m,d,order,n,h,true)
 }
 pub fn nn_batch_mode(m:*NNModel,d:NNData,order:*u32,n:u32,h:NNUpdate,linear:bool)->Result<NNMetrics,i32> {
+    update_batch(m,d,order,n,h,linear,0 as *NNSampling)
+}
+pub fn nn_batch_joint(m:*NNModel,d:NNData,order:*u32,n:u32,h:NNUpdate,s:*NNSampling)->Result<NNMetrics,i32> {
+    if s==0 as *NNSampling {return Result::Err(NN_STATE);}
+    update_batch(m,d,order,n,h,false,s)
+}
+fn update_batch(m:*NNModel,d:NNData,order:*u32,n:u32,h:NNUpdate,linear:bool,s:*NNSampling)->Result<NNMetrics,i32> {
     if !nn_data_valid(d,m) || n==0 || n>d.rows || order==0 as *u32 || m.readonly ||
        !nn_check(&m.params as *NNParameters) {return Result::Err(NN_STATE);}
+    let mut stream:NNSampling=NNSampling{shots:0,flip:0.0,rng:nn_random(1),draws:0};
+    if s!=0 as *NNSampling {stream=*s;}
     let mut avg:[f64;256]=[0.0;256];
     let mut grad:[f64;256]=[0.0;256];
     let mut z:[f64;12]=[0.0;12];
@@ -35,7 +45,14 @@ pub fn nn_batch_mode(m:*NNModel,d:NNData,order:*u32,n:u32,h:NNUpdate,linear:bool
         let row:u32=order[k];
         if row>=d.rows {return Result::Err(NN_SHAPE);}
         let x:NNSpan=nn_span(d.x.data+((row*d.columns) as u64),d.columns);
-        let y:NNResult=nn_evaluate_mode(m,x,d.labels[row],out,g,0 as *NNSampling,linear)?;
+        let y:NNResult=if s==0 as *NNSampling {
+            nn_evaluate_mode(m,x,d.labels[row],out,g,0 as *NNSampling,linear)?
+        } else {
+            let sample:NNShotGradient=nn_shot_gradient(m,x,d.labels[row],&mut stream as *NNSampling)?;
+            let mut j:u32=0;
+            while j<g.len {grad[j]=sample.grad[j];j+=1;}
+            sample.score
+        };
         nn_account(&mut r as *NNMetrics,y,d.labels[row]);
         let mut i:u32=0;
         while i<g.len {
@@ -51,6 +68,7 @@ pub fn nn_batch_mode(m:*NNModel,d:NNData,order:*u32,n:u32,h:NNUpdate,linear:bool
     if !nn_finite(r.variance) || !nn_finite(r.loss) {return Result::Err(NN_NUMBER);}
     r.norm=nn_step(&mut m.params as *NNParameters,&mut m.opt as *NNOptimizer,
                    nn_span(&avg[0] as *f64,g.len),h.kind,h.rate,h.decay,h.clip)?;
+    if s!=0 as *NNSampling {*s=stream;}
     Result::Ok(r)
 }
 pub fn nn_score(m:*NNModel,d:NNData,sampling:*NNSampling)->Result<NNMetrics,i32> {

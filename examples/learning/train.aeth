@@ -28,9 +28,13 @@ fn compatible(kind:u32,task:u32)->bool {
     if task==4 {return kind==NN_SEQUENCE;}
     (task==1 || task==2) && kind>=NN_MLP && kind<=NN_FROZEN
 }
-fn train(m:*NNModel,task:u32,limit:u32,budget:u64,out:*u8,linear:bool)->Result<(),i32> {
+fn train(m:*NNModel,task:u32,limit:u32,budget:u64,out:*u8,linear:bool,k:u32,ppm:u32)->Result<(),i32> {
     if !compatible(m.kind,task) || limit==0 || limit>65536 || m.readonly ||
        (m.dataset!=0 && m.dataset!=task) {return Result::Err(NN_STATE);}
+    if k>1048576 || ppm>1000000 || (k!=0 && (!nn_is_quantum(m.kind) || !linear || budget!=0)) {
+        return Result::Err(NN_STATE);
+    }
+    let mut stream:NNSampling=NNSampling{shots:k,flip:(ppm as f64)/1000000.0,rng:nn_random(1),draws:0};
     m.dataset=task;
     let clock:i32=posix_monotonic_clock()?;
     let start:u64=posix_monotonic_ns(clock)?;
@@ -48,12 +52,19 @@ fn train(m:*NNModel,task:u32,limit:u32,budget:u64,out:*u8,linear:bool)->Result<(
     while epoch<limit {
         let begin:u64=posix_monotonic_ns(clock)?;
         nn_shuffle(&mut m.order as *NNRandom,&mut order[0] as *u32,train.rows)?;
+        // Derive a separate, reproducible readout stream from the saved
+        // shuffle state. Sampling never advances the data-order generator.
+        if k!=0 {stream.rng=nn_random((m.order.state*11400714819323198485)^15111065706836454659^m.epoch);}
         let mut j:u32=0;
         let mut loss:f64=0.0;
         let mut variance:f64=0.0;
         let mut correct:u32=0;
         while j<train.rows {
-            let stats:NNMetrics=nn_batch_mode(m,train,&order[j] as *u32,16,h,linear)?;
+            let stats:NNMetrics=if k==0 {
+                nn_batch_mode(m,train,&order[j] as *u32,16,h,linear)?
+            } else {
+                nn_batch_joint(m,train,&order[j] as *u32,16,h,&mut stream as *NNSampling)?
+            };
             loss+=stats.loss;variance+=stats.variance;correct+=stats.correct;
             j+=stats.count;
         }
@@ -73,20 +84,20 @@ fn train(m:*NNModel,task:u32,limit:u32,budget:u64,out:*u8,linear:bool)->Result<(
     let bytes:u64=nn_save(m,out,ANM_FP64,true)?;
     let saved:u64=posix_monotonic_ns(clock)?;
     let peak:u64=if nn_is_quantum(m.kind) {m.layer.pool.peak_bytes} else {0};
-    printf("{\"type\":\"summary\",\"dataset\":%u,\"kind\":%u,\"width\":%u,\"params\":%u,\"trainable\":%u,\"epoch\":%llu,\"steps\":%llu,\"fit_ns\":%llu,\"validation_ns\":%llu,\"total_ns\":%llu,\"save_ns\":%llu,\"bytes\":%llu,\"circuits\":%llu,\"reverses\":%llu,\"validation_circuits\":%llu,\"pool_bytes\":%llu}\n",
+    printf("{\"type\":\"summary\",\"dataset\":%u,\"kind\":%u,\"width\":%u,\"params\":%u,\"trainable\":%u,\"epoch\":%llu,\"steps\":%llu,\"fit_ns\":%llu,\"validation_ns\":%llu,\"total_ns\":%llu,\"save_ns\":%llu,\"bytes\":%llu,\"circuits\":%llu,\"reverses\":%llu,\"validation_circuits\":%llu,\"pool_bytes\":%llu,\"joint_shots\":%u,\"flip_ppm\":%u,\"training_words\":%llu}\n",
            task,m.kind,m.width,m.params.len,nn_trainable(m),m.epoch,m.opt.step,fit_ns,valid_ns,stopped-start,saved-stopped,bytes,
-           trained,m.layer.reverses,evaluated,peak);
+           trained,m.layer.reverses,evaluated,peak,k,ppm,stream.draws);
     Result::Ok(())
 }
-fn fit(kind:u32,seed:u64,task:u32,epochs:u32,budget:u64,out:*u8,linear:bool)->Result<(),i32> {
+fn fit(kind:u32,seed:u64,task:u32,epochs:u32,budget:u64,out:*u8,linear:bool,k:u32,ppm:u32)->Result<(),i32> {
     let w:u32=if kind==NN_MLP {3} else if kind==NN_SEQUENCE {2} else {4};
     let m:*NNModel=nn_open(kind,w,seed)?;
-    let r:Result<(),i32>=train(m,task,epochs,budget,out,linear);
+    let r:Result<(),i32>=train(m,task,epochs,budget,out,linear,k,ppm);
     nn_close(m);r
 }
-fn resume(task:u32,path:*u8,epochs:u32,out:*u8,linear:bool)->Result<(),i32> {
+fn resume(task:u32,path:*u8,epochs:u32,out:*u8,linear:bool,k:u32,ppm:u32)->Result<(),i32> {
     let m:*NNModel=nn_load(path,true)?;
-    let r:Result<(),i32>=train(m,task,epochs,0,out,linear);
+    let r:Result<(),i32>=train(m,task,epochs,0,out,linear,k,ppm);
     nn_close(m);r
 }
 fn export_file(path:*u8,precision:u32,out:*u8)->Result<(),i32> {
@@ -154,14 +165,24 @@ fn print_input(task:u32,split:u32)->Result<(),i32> {
     Result::Ok(())
 }
 fn run(argc:i32,a:**u8)->Result<(),i32> {
+    if argc==10 && strcmp(a[1],"fit")==0 && strcmp(a[7],"--joint-train")==0 {
+        let k:u32=small(a[8])?;
+        if k==0 {return Result::Err(64);}
+        return fit(small(a[3])?,number(a[4])?,small(a[2])?,small(a[5])?,0,a[6],true,k,small(a[9])?);
+    }
+    if argc==9 && strcmp(a[1],"resume")==0 && strcmp(a[6],"--joint-train")==0 {
+        let k:u32=small(a[7])?;
+        if k==0 {return Result::Err(64);}
+        return resume(small(a[2])?,a[3],small(a[4])?,a[5],true,k,small(a[8])?);
+    }
     if argc>=7 && argc<=9 && strcmp(a[1],"fit")==0 {
         let dense:bool=argc>=8 && strcmp(a[argc-1],"--full-jacobian")==0;
         if argc==9 && !dense {return Result::Err(64);}
         let budget:u64=if argc==9 || (argc==8 && !dense) {number(a[7])?} else {0};
-        return fit(small(a[3])?,number(a[4])?,small(a[2])?,small(a[5])?,budget,a[6],!dense);
+        return fit(small(a[3])?,number(a[4])?,small(a[2])?,small(a[5])?,budget,a[6],!dense,0,0);
     }
     if (argc==6 || (argc==7 && strcmp(a[6],"--full-jacobian")==0)) && strcmp(a[1],"resume")==0 {
-        return resume(small(a[2])?,a[3],small(a[4])?,a[5],argc==6);
+        return resume(small(a[2])?,a[3],small(a[4])?,a[5],argc==6,0,0);
     }
     if argc==5 && strcmp(a[1],"export")==0 {return export_file(a[2],small(a[3])?,a[4]);}
     if argc>=7 && argc<=9 && strcmp(a[1],"score")==0 {
@@ -171,12 +192,17 @@ fn run(argc:i32,a:**u8)->Result<(),i32> {
         return score(a[2],small(a[3])?,small(a[4])?,number(a[5])?,small(a[6])?,trials,joint);
     }
     if argc==4 && strcmp(a[1],"data")==0 {return print_input(small(a[2])?,small(a[3])?);}
-    puts("train fit TASK MODEL SEED EPOCHS CHECKPOINT [BUDGET_NS] [--full-jacobian]");
-    puts("train resume TASK CHECKPOINT EPOCHS OUT [--full-jacobian] | export INPUT PRECISION OUT");
-    puts("train score INPUT SHOTS FLIP_PPM SEED REPEATS [TRIALS] [--joint] | data TASK SPLIT");
     Result::Err(64)
 }
+fn usage() {
+    puts("train fit TASK MODEL SEED EPOCHS CHECKPOINT [BUDGET_NS] [--full-jacobian]");
+    puts("train resume TASK CHECKPOINT EPOCHS OUT [--full-jacobian] | export INPUT PRECISION OUT");
+    puts("Or append --joint-train SHOTS FLIP_PPM to fit/resume a quantum model without a budget or --full-jacobian.");
+    puts("train score INPUT SHOTS FLIP_PPM SEED REPEATS [TRIALS] [--joint] | data TASK SPLIT");
+}
 fn main(argc:i32,a:**u8)->i32 {
+    if argc==1 {usage();return 64;}
+    if argc==2 && (strcmp(a[1],"--help")==0 || strcmp(a[1],"-h")==0) {usage();return 0;}
     match run(argc,a) {
         Result::Ok(_)=>0,
         Result::Err(e)=>{printf("{\"error\":%d}\n",e);e}

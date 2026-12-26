@@ -1,0 +1,64 @@
+// A sufficient statistic for K-1 joint terminal Z samples. Keep zero
+// counts, not a simulator state or a list of independent marginals.
+use nn::*;
+use quantum::{QuantumLease,QuantumState};
+use quantum_transform::{QReadout,qu_draw};
+use result::Result;
+
+pub struct NNPrefix {width:u32, shots:u32, flip:f64, zeros:[u32;12]}
+
+fn word(table:*QReadout,width:u32,flip:f64,rng:*NNRandom)->Result<u64,i32> {
+    let mut bits:u64=qu_draw(table,nn_unit(rng))?;
+    let mut j:u32=0;
+    while j<width {
+        // Consume one draw even at flip=0 to pair ideal and noisy trials.
+        if nn_unit(rng)<flip {bits=bits^((1 as u64)<<(j as u64));}
+        j+=1;
+    }
+    Result::Ok(bits)
+}
+
+fn compatible(table:*QReadout,q:u32,k:u32,flip:f64,rng:*NNRandom)->bool {
+    q>0 && q<=12 && k>0 && k<=1048576 && flip>=0.0 && flip<=1.0 &&
+    rng!=0 as *NNRandom && table!=0 as *QReadout &&
+    table.lease!=0 as *QuantumLease && table.lease.state!=0 as *QuantumState &&
+    table.lease.state.qubits==q
+}
+
+// Draw a single final word from this table, conditionally on the prefix.
+// The same prefix can be reused for either sign of a shifted circuit.
+pub fn nn_z_last(table:*QReadout,p:*NNPrefix,rng:*NNRandom,y:NNSpan)->Result<(),i32> {
+    if p==0 as *NNPrefix || y.len!=p.width || y.data==0 as *f64 ||
+       !compatible(table,p.width,p.shots,p.flip,rng) {return Result::Err(NN_STATE);}
+    let mut j:u32=0;
+    while j<p.width {if p.zeros[j]>=p.shots {return Result::Err(NN_STATE);}j+=1;}
+    let mut next:NNRandom=*rng;
+    let bits:u64=word(table,p.width,p.flip,&mut next as *NNRandom)?;
+    j=0;
+    while j<p.width {
+        let zeros:u32=p.zeros[j]+if (bits&((1 as u64)<<(j as u64)))==0 {1} else {0};
+        y.data[j]=2.0*(zeros as f64)/(p.shots as f64)-1.0;
+        j+=1;
+    }
+    *rng=next;
+    Result::Ok(())
+}
+
+pub fn nn_z_base(table:*QReadout,shots:u32,flip:f64,rng:*NNRandom,y:NNSpan)->Result<NNPrefix,i32> {
+    if !compatible(table,y.len,shots,flip,rng) || y.data==0 as *f64 {return Result::Err(NN_STATE);}
+    let mut p:NNPrefix=NNPrefix{width:y.len,shots:shots,flip:flip,zeros:[0;12]};
+    let mut next:NNRandom=*rng;
+    let mut i:u32=1;
+    while i<shots {
+        let b:u64=word(table,y.len,flip,&mut next as *NNRandom)?;
+        let mut j:u32=0;
+        while j<y.len {
+            if (b&((1 as u64)<<(j as u64)))==0 {p.zeros[j]+=1;}
+            j+=1;
+        }
+        i+=1;
+    }
+    nn_z_last(table,&p as *NNPrefix,&mut next as *NNRandom,y)?;
+    *rng=next;
+    Result::Ok(p)
+}

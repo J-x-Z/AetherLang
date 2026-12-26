@@ -1,0 +1,122 @@
+use nn::*;
+use nn_model::*;
+use nn_shots::*;
+use nn_training::*;
+use quantum_transform::{QReadout,QUnitary,qu_readout_shift};
+use quantum::Q_RY;
+use result::Result;
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+
+fn draw(q:u32,k:u32,ppm:u32,kind:u32,tied:bool,repeats:u32)->Result<(),i32>{
+    let m:*NNModel=nn_open(kind,q,11)?;
+    let unit:*QUnitary=m.layer.unitary;
+    if tied {
+        unit.ops[unit.count-1].slot=(2*q-1) as i64;
+        unit.ops[unit.count-1].negative=true;
+    }
+    let mut t:u32=0;
+    let mut s:NNSampling=NNSampling{shots:k,flip:(ppm as f64)/1000000.0,rng:nn_random(23),draws:0};
+    let x:[f64;2]=[0.37,-0.25];
+    while t<repeats {
+        let g:NNShotGradient=nn_shot_gradient(m,nn_span(&x[0] as *f64,2),t%2,&mut s as *NNSampling)?;
+        if m.layer.pool.used_bytes!=0 || m.layer.pool.live_states!=0 {return Result::Err(21);}
+        printf("%u %u %u %u %u %u %llu %llu %llu %.17g %.17g",q,k,ppm,kind,tied as u32,t,
+               s.rng.state,s.draws,m.layer.circuits,g.score.logit,g.score.loss);
+        let mut i:u32=0;
+        while i<m.params.len {printf(" %.17g",m.params.values[i]);i+=1;}
+        i=0;
+        while i<q {printf(" %.17g",g.z[i]);i+=1;}
+        i=0;
+        while i<m.params.len {printf(" %.17g",g.grad[i]);i+=1;}
+        printf("\n");
+        t+=1;
+    }
+    nn_close(m);
+    Result::Ok(())
+}
+
+fn invalid(m:*NNModel,s:*NNSampling,x:NNSpan)->bool {
+    let before:NNSampling=*s;
+    let steps:u64=m.layer.circuits;
+    match nn_shot_gradient(m,x,0,s){
+        Result::Ok(_)=>{return false;},Result::Err(_)=>{}
+    }
+    s.draws==before.draws && s.rng.state==before.rng.state && steps==m.layer.circuits &&
+    m.layer.pool.live_states==0 && m.layer.pool.used_bytes==0
+}
+
+fn rollback(m:*NNModel)->Result<(),i32>{
+    let values:[f64;4]=[0.2,0.4,0.1,0.5];
+    let labels:[u32;2]=[0,1];
+    let a:NNSpan=nn_span(&values[0] as *f64,2);
+    let d:NNData=NNData{rows:2,columns:2,x:nn_span(&values[0] as *f64,4),labels:&labels[0] as *u32};
+    let mut h:NNUpdate=NNUpdate{kind:NN_ADAMW,rate:0.025,decay:0.001,clip:2.0};
+    let mut order:[u32;2]=[0,1];
+    let o:*u32=&mut order[0] as *u32;
+    let mut stream:NNSampling=NNSampling{shots:3,flip:0.04,rng:nn_random(17),draws:0};
+    let s:*NNSampling=&mut stream as *NNSampling;
+    s.shots=0;
+    if !invalid(m,s,a){return Result::Err(22);}
+    s.shots=1048577;
+    if !invalid(m,s,a){return Result::Err(23);}
+    s.shots=3;s.flip=1.1;
+    if !invalid(m,s,a){return Result::Err(24);}
+    s.flip=0.04;s.draws=18446744073709551605;
+    if !invalid(m,s,a){return Result::Err(25);}
+    s.draws=0;m.readonly=true;
+    if !invalid(m,s,a){return Result::Err(26);}
+    m.readonly=false;
+    let u:*QUnitary=m.layer.unitary;
+    let angles:[f64;6]=[0.0;6];
+    let last:u32=u.count-1;
+    if u.ops[last].gate.kind!=Q_RY || u.ops[last].gate.target!=1 {return Result::Err(27);}
+    u.ops[last].mask=1;
+    if !invalid(m,s,a){return Result::Err(28);}
+    match qu_readout_shift(m.layer.pool,u,&angles[0] as *f64,6,last,true){
+        Result::Ok(_)=>{return Result::Err(29);},Result::Err(_)=>{}
+    }
+    u.ops[last].mask=0;
+    for bad in 0..3 {
+        let at:u32=if bad==0 {2} else if bad==1 {u.count} else {4294967295};
+        match qu_readout_shift(m.layer.pool,u,&angles[0] as *f64,6,at,false){
+            Result::Ok(_)=>{return Result::Err(30);},Result::Err(_)=>{}
+        }
+    }
+    nn_batch_joint(m,d,o,2,h,s)?;
+    let p:NNParameters=m.params;
+    let opt:NNOptimizer=m.opt;
+    let saved:NNSampling=*s;
+    if opt.step!=1 || saved.draws!=22 || m.layer.circuits!=18 {return Result::Err(31);}
+    // Fail after one complete example and after both examples respectively.
+    order[1]=2;
+    match nn_batch_joint(m,d,o,2,h,s){Result::Ok(_)=>{return Result::Err(32);},Result::Err(_)=>{}}
+    order[1]=1;h.rate= -1.0;
+    match nn_batch_joint(m,d,o,2,h,s){Result::Ok(_)=>{return Result::Err(33);},Result::Err(_)=>{}}
+    if s.draws!=saved.draws || s.rng.state!=saved.rng.state || m.opt.step!=opt.step ||
+       m.opt.b1!=opt.b1 || m.opt.b2!=opt.b2 || m.layer.circuits!=45 || m.layer.pool.used_bytes!=0 {
+        return Result::Err(34);
+    }
+    let mut j:u32=0;
+    while j<p.len {
+        if p.values[j]!=m.params.values[j] || opt.first[j]!=m.opt.first[j] || opt.second[j]!=m.opt.second[j] {
+            return Result::Err(35);
+        }
+        j+=1;
+    }
+    Result::Ok(())
+}
+fn run()->Result<(),i32>{
+    let m:*NNModel=nn_open(NN_HYBRID,2,11)?;
+    rollback(m)?;
+    nn_close(m);
+    draw(1,1,0,NN_HYBRID,false,24)?;
+    draw(1,3,40000,NN_HYBRID,false,24)?;
+    draw(2,2,0,NN_HYBRID,false,24)?;
+    draw(2,3,40000,NN_HYBRID,true,24)?;
+    draw(2,3,1000000,NN_PRODUCT,false,24)?;
+    draw(2,3,500000,NN_FROZEN,false,24)?;
+    draw(4,256,40000,NN_HYBRID,false,12)?;
+    draw(12,16,0,NN_HYBRID,true,2)?;
+    Result::Ok(())
+}
+fn main()->i32{match run(){Result::Ok(_)=>0,Result::Err(e)=>e}}

@@ -152,6 +152,7 @@ class Session:
         self.suite("checkpoint","--seed",self.seed,"--sanitize")
         self.suite("training")
         self.suite("joint","--models",self.out/"training")
+        self.suite("shots","--models",self.out/"training","--seed",self.seed,"--sanitize")
         self.suite("deploy","--models",self.out/"training")
         for backend in ("llvm","c"):
             self.suite("service","--models",self.out/"training","--backend",backend,alias="service-"+backend)
