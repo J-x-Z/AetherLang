@@ -1,0 +1,143 @@
+// The graphics pool owns placement, retirement, generation and GPU fences.
+// Bind a live lease once for exclusive cross-domain, externally synchronized
+// transfers. Domain addresses are opaque integers, never host pointers.
+use sys_wire::*;
+use alloc::alloc_zeroed;
+use mmio::{read_barrier,write_barrier};
+extern "C" {
+    fn free(p:*void);
+    fn ag_pool_offset(p:*void,h:u64)->u64;
+    fn ag_pool_size(p:*void,h:u64)->u64;
+    fn ag_pool_map(p:*void,h:u64)->*u8;
+    fn ag_pool_unmap(p:*void,h:u64)->i32;
+}
+pub struct ASMapping {
+    pub object:u64,pub generation:u64,pub bytes:u64,pub guest:u64,pub device:u64,pub gpu:u64,
+    pub rights:u32,pub flags:u32
+}
+pub struct ASView {
+    pub object:u64,pub generation:u64,pub lease:u64,pub serial:u64,pub offset:u64,pub bytes:u64,pub address:u64,
+    pub host:*u8,pub domain:u32,pub rights:u32
+}
+pub struct ASRegionStats {
+    pub owner_changes:u64,pub acquisitions:u64,pub bytes_viewed:u64,pub rejections:u64,pub serial:u64,
+    pub owner:u32,pub borrowed:u32
+}
+pub struct ASRegion {
+    pool:*void,base:*u8,lease:u64,offset:u64,size:u64,layout:ASMapping,stats:ASRegionStats,current:ASView
+}
+fn rights(m:*ASMapping,owner:u32)->u32 {(m.rights>>(owner*2))&3}
+fn domain(m:*ASMapping,id:u32)->u64 {
+    if id==1 {return m.guest;}
+    if id==2 {return m.device;}
+    if id==3 {return m.gpu;}
+    0
+}
+#[no_mangle]
+pub fn asys_region_abi()->u32 {1}
+#[no_mangle]
+pub fn asys_region_open(pool:*void,lease:u64,m:*ASMapping,owner:u32,out:**ASRegion)->i32 {
+    if out==0 as **ASRegion {return AS_INVALID;}
+    *out=0 as *ASRegion;
+    if pool==0 as *void || m==0 as *ASMapping || owner>3 || m.object==0 || m.generation==0 ||
+       m.bytes==0 || m.rights>255 || m.flags>1 {return AS_INVALID;}
+    if rights(m,owner)==0 {return AS_PERMISSION;}
+    let at:u64=ag_pool_offset(pool,lease);
+    let bytes:u64=ag_pool_size(pool,lease);
+    if at==AS_MAX || bytes==0 {return AS_STALE;}
+    if at>m.bytes || bytes>m.bytes-at {return AS_RANGE;}
+    let mut i:u32=1;
+    while i<4 {
+        if rights(m,i)!=0 && domain(m,i)>AS_MAX-(m.bytes-1) {return AS_RANGE;}
+        i+=1;
+    }
+    let r:*ASRegion=alloc_zeroed(1,size_of(ASRegion) as u64) as *ASRegion;
+    if r==0 as *ASRegion {return AS_NOMEM;}
+    r.base=ag_pool_map(pool,lease);
+    if r.base==0 as *u8 {free(r as *void);return AS_BUSY;}
+    r.pool=pool;r.lease=lease;r.offset=at;r.size=bytes;r.layout=*m;r.stats.owner=owner;
+    *out=r;0
+}
+#[no_mangle]
+pub fn asys_region_close(r:*ASRegion)->i32 {
+    if r==0 as *ASRegion {return AS_INVALID;}
+    if r.stats.borrowed!=0 {return AS_BUSY;}
+    if ag_pool_unmap(r.pool,r.lease)!=0 {return AS_STATE;}
+    free(r as *void);0
+}
+#[no_mangle]
+pub fn asys_region_stats(r:*ASRegion,out:*ASRegionStats)->i32 {
+    if r==0 as *ASRegion || out==0 as *ASRegionStats {return AS_INVALID;}
+    *out=r.stats;0
+}
+fn deny(r:*ASRegion,code:i32)->i32 {
+    if r.stats.rejections<AS_MAX {r.stats.rejections+=1;}
+    code
+}
+#[no_mangle]
+pub fn asys_acquire(r:*ASRegion,id:u32,mode:u32,start:u64,n:u64,a:u32,sync:u32,out:*ASView)->i32 {
+    if r==0 as *ASRegion || out==0 as *ASView || id>3 || mode==0 || mode>3 || sync>1 {return AS_INVALID;}
+    if r.stats.borrowed!=0 {return deny(r,AS_BUSY);}
+    let m:*ASMapping=&mut r.layout as *ASMapping;
+    if id!=r.stats.owner || (rights(m,id)&mode)!=mode {return deny(r,AS_PERMISSION);}
+    if n==0 || start>r.size || n>r.size-start || r.stats.serial==AS_MAX {return deny(r,AS_RANGE);}
+    if m.flags==0 && sync==0 {return deny(r,AS_SYNC);}
+    let off:u64=r.offset+start;
+    let mut addr:u64=domain(m,id)+off;
+    let mut p:*u8=0 as *u8;
+    if id==0 {p=r.base+start;addr=0;}
+    let aligned:u64=if id==0 {p as u64} else {addr};
+    if !sys_pow2(a as u64) || (aligned&((a as u64)-1))!=0 {return deny(r,AS_ALIGN);}
+    read_barrier();
+    r.stats.serial+=1;r.stats.acquisitions+=1;r.stats.borrowed=1;
+    if r.stats.bytes_viewed>AS_MAX-n {r.stats.bytes_viewed=AS_MAX;} else {r.stats.bytes_viewed+=n;}
+    r.current=ASView{object:m.object,generation:m.generation,lease:r.lease,serial:r.stats.serial,offset:off,
+        bytes:n,address:addr,host:p,domain:id,rights:mode};
+    *out=r.current;0
+}
+#[no_mangle]
+pub fn asys_release(r:*ASRegion,v:*ASView,next:u32,sync:u32)->i32 {
+    if r==0 as *ASRegion || v==0 as *ASView || next>3 || (sync&(~(6 as u32)))!=0 {return AS_INVALID;}
+    let q:ASView=r.current;
+    if r.stats.borrowed==0 || v.object!=q.object || v.generation!=q.generation || v.lease!=q.lease ||
+       v.serial!=q.serial || v.offset!=q.offset || v.bytes!=q.bytes || v.address!=q.address ||
+       v.host!=q.host || v.domain!=q.domain || v.rights!=q.rights {return deny(r,AS_STALE);}
+    if rights(&mut r.layout as *ASMapping,next)==0 {return deny(r,AS_PERMISSION);}
+    if (q.domain!=0 && (sync&2)==0) || (r.layout.flags==0 && (q.rights&2)!=0 && (sync&4)==0) {
+        return deny(r,AS_SYNC);
+    }
+    write_barrier();
+    if r.stats.owner!=next {r.stats.owner_changes+=1;}
+    r.stats.owner=next;r.stats.borrowed=0;0
+}
+pub struct ASWindow {
+    pub window:u64,pub base_budget:u64,pub overlap_budget:u64,pub dedicated_size:u64,
+    pub alignment:u32,pub max_overlap:u32
+}
+pub struct ASRequest {
+    pub mapped:u64,pub reserved:u64,pub request:u64,pub eligible:u32,pub overlapping:u32
+}
+pub struct ASDecision {pub projected:u64,pub extra:u64,pub rounded:u64,pub action:u32,pub reserved:u32}
+#[no_mangle]
+pub fn asys_admit(w:*ASWindow,r:*ASRequest,out:*ASDecision)->i32 {
+    if w==0 as *ASWindow || r==0 as *ASRequest || out==0 as *ASDecision || !sys_pow2(w.alignment as u64) ||
+       w.base_budget==0 || w.base_budget>w.overlap_budget || w.overlap_budget>w.window ||
+       r.request==0 || r.eligible>1 || r.overlapping>w.max_overlap {return AS_INVALID;}
+    let a:u64=w.alignment as u64;
+    if ((r.mapped|r.reserved)&(a-1))!=0 {return AS_ALIGN;}
+    if r.mapped>AS_MAX-r.reserved || r.request>AS_MAX-(a-1) {return AS_RANGE;}
+    let live:u64=r.mapped+r.reserved;
+    let charge:u64=sys_align(r.request,a);
+    if live>AS_MAX-charge {return AS_RANGE;}
+    let sum:u64=live+charge;
+    let mut action:u32=0;
+    let mut extra:u64=0;
+    if sum>w.base_budget {
+        extra=sum-w.base_budget;
+        if sum>w.window {action=3;}
+        else if sum<=w.overlap_budget && r.eligible==1 && r.request==w.dedicated_size &&
+                r.overlapping<w.max_overlap {action=1;}
+        else {action=2;}
+    }
+    *out=ASDecision{projected:sum,extra:extra,rounded:charge,action:action,reserved:0};0
+}

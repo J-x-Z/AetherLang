@@ -1,0 +1,265 @@
+// Fixed-layout binary fields, address space and effect semantics for devices.
+// Byte streams are never cast to packed pointers, even on tolerant hosts.
+use atomic::*;
+use mmio::*;
+extern "C" {fn memset(p:*void,x:i32,n:usize)->*void;}
+
+use sys_wire::*;
+#[no_mangle]
+pub fn asys_abi()->u32 {1}
+#[no_mangle]
+pub fn asys_error(code:i32)->*u8 {
+    if code==0 {return "ok";}
+    if code==AS_INVALID {return "invalid argument";}
+    if code==AS_RANGE {return "out of range";}
+    if code==AS_ALIGN {return "invalid alignment";}
+    if code==AS_PERMISSION {return "access denied";}
+    if code==AS_STALE {return "stale generation";}
+    if code==AS_BUSY {return "resource in use";}
+    if code==AS_NOMEM {return "allocation failed";}
+    if code==AS_LIMIT {return "budget exceeded";}
+    if code==AS_SYNC {return "missing synchronization";}
+    if code==AS_VERSION {return "incompatible schema";}
+    if code==AS_STATE {return "invalid device state";}
+    if code==AS_EMPTY {return "empty";}
+    if code==AS_FULL {return "backpressure";}
+    if code==AS_FORMAT {return "invalid encoding";}
+    "unknown systems status"
+}
+pub struct ASField {
+    pub offset:u64, pub width:u32, pub align:u32, pub shift:u32, pub bits:u32, pub endian:u32, pub is_signed:u32
+}
+fn field_ok(f:*ASField,p:*u8,n:u64)->i32 {
+    if f==0 as *ASField || p==0 as *u8 || !sys_width(f.width) || f.endian>1 || f.is_signed>1 ||
+       f.bits==0 || f.bits>f.width*8 || f.shift>f.width*8-f.bits {return AS_INVALID;}
+    if f.offset>n || (f.width as u64)>n-f.offset || (p as u64)>AS_MAX-n {return AS_RANGE;}
+    if !sys_pow2(f.align as u64) || (((p as u64)+f.offset)&((f.align as u64)-1))!=0 {return AS_ALIGN;}
+    0
+}
+fn extend(f:*ASField,x:u64)->u64 {
+    let mask:u64=sys_mask(f.bits);
+    let v:u64=x&mask;
+    if f.is_signed==1 && v>(mask>>1) {return v|(~mask);}
+    v
+}
+#[no_mangle]
+pub fn asys_field_read(f:*ASField,p:*u8,n:u64,out:*u64)->i32 {
+    if out==0 as *u64 {return AS_INVALID;}
+    let rc:i32=field_ok(f,p,n);
+    if rc!=0 {return rc;}
+    *out=extend(f,sys_get(p+f.offset,f.width,f.endian)>>(f.shift as u64));0
+}
+#[no_mangle]
+pub fn asys_field_write(f:*ASField,p:*u8,n:u64,x:u64)->i32 {
+    let rc:i32=field_ok(f,p,n);
+    if rc!=0 {return rc;}
+    if extend(f,x)!=x {return AS_RANGE;}
+    let off:u64=f.shift as u64;
+    let mask:u64=sys_mask(f.bits)<<off;
+    let old:u64=sys_get(p+f.offset,f.width,f.endian);
+    sys_put(p+f.offset,f.width,f.endian,(old&(~mask))|((x<<off)&mask));0
+}
+
+pub struct ASPart {pub bytes:u64,pub offset:u64,pub align:u32,pub isolation:u32}
+pub struct ASPlacement {
+    pub offset:u64,pub bytes:u64,pub charge:u64,pub host_offset:u64,pub host_bytes:u64,
+    pub guest_offset:u64,pub guest_bytes:u64
+}
+pub struct ASLayout {
+    pub used:u64,pub padding:u64,pub host_bytes:u64,pub guest_bytes:u64,
+    pub shared_lines:u32,pub shared_host_pages:u32
+}
+fn layout_pass(v:*ASPart,count:u32,h:u64,g:u64,line:u64,budget:u64,out:*ASPlacement,summary:*ASLayout)->i32 {
+    let mut at:u64=0;
+    let mut last:u64=0;
+    let mut total:u64=0;
+    let mut lines:u32=0;
+    let mut pages:u32=0;
+    let largest:u64=if h>g {h} else {g};
+    let mut i:u32=0;
+    while i<count {
+        let q:ASPart=v[i];
+        let mut a:u64=q.align as u64;
+        if !sys_pow2(a) || q.bytes==0 || q.isolation>7 {return AS_INVALID;}
+        let mut end_align:u64=1;
+        if (q.isolation&1)!=0 {end_align=line;}
+        if (q.isolation&2)!=0 && h>end_align {end_align=h;}
+        if (q.isolation&4)!=0 && g>end_align {end_align=g;}
+        if end_align>a {a=end_align;}
+        if at>AS_MAX-(a-1) {return AS_RANGE;}
+        let off:u64=if q.offset==AS_MAX {sys_align(at,a)} else {q.offset};
+        if off<at || q.bytes>AS_MAX-off {return AS_RANGE;}
+        if (off&(a-1))!=0 {return AS_ALIGN;}
+        let end:u64=off+q.bytes;
+        if end>AS_MAX-(largest-1) {return AS_RANGE;}
+        at=sys_align(end,end_align);
+        if budget!=0 && at>budget {return AS_LIMIT;}
+        if i>0 {
+            if (last-1)/line==off/line {lines+=1;}
+            if (last-1)/h==off/h {pages+=1;}
+        }
+        last=end;total+=q.bytes;
+        if out!=0 as *ASPlacement {
+            let hp:u64=off&(~(h-1));
+            let gp:u64=off&(~(g-1));
+            out[i]=ASPlacement{offset:off,bytes:q.bytes,charge:at-off,host_offset:hp,
+                host_bytes:sys_align(end,h)-hp,guest_offset:gp,guest_bytes:sys_align(end,g)-gp};
+        }
+        i+=1;
+    }
+    if at>AS_MAX-(largest-1) {return AS_RANGE;}
+    if summary!=0 as *ASLayout {
+        *summary=ASLayout{used:at,padding:at-total,host_bytes:sys_align(at,h),guest_bytes:sys_align(at,g),
+            shared_lines:lines,shared_host_pages:pages};
+    }
+    0
+}
+#[no_mangle]
+pub fn asys_layout(v:*ASPart,count:u32,h:u32,g:u32,line:u32,budget:u64,out:*ASPlacement,summary:*ASLayout)->i32 {
+    if v==0 as *ASPart || count==0 || count>65536 || summary==0 as *ASLayout ||
+       !sys_pow2(h as u64) || !sys_pow2(g as u64) || !sys_pow2(line as u64) ||
+       line>h || line>g || line<4 {return AS_INVALID;}
+    let rc:i32=layout_pass(v,count,h as u64,g as u64,line as u64,budget,0 as *ASPlacement,0 as *ASLayout);
+    if rc!=0 {return rc;}
+    layout_pass(v,count,h as u64,g as u64,line as u64,budget,out,summary)
+}
+
+pub const AS_PRIVATE:u32=0;
+pub const AS_SHARED:u32=1;
+pub const AS_MMIO:u32=2;
+pub const AS_DMA:u32=3;
+pub const AS_LOAD:u32=1;
+pub const AS_STORE:u32=2;
+pub const AS_FILL:u32=3;
+pub const AS_ALOAD:u32=4;
+pub const AS_ASTORE:u32=5;
+pub const AS_ADD:u32=6;
+pub const AS_FENCE:u32=7;
+pub const AS_SIGNAL:u32=8;
+pub struct ASBinding {pub data:*u8,pub bytes:u64,pub space:u32,pub rights:u32}
+pub struct ASOp {
+    pub offset:u64,pub value:u64,pub opcode:u32,pub binding:u32,pub width:u32,
+    pub order:u32,pub result:u32,pub reserved:u32
+}
+pub struct ASResult {pub registers:[u64;32],pub events:u64,pub executed:u32,pub discarded:u32,pub coalesced:u32,pub observed:u32}
+
+fn op_check(b:*ASBinding,count:u32,op:*ASOp)->i32 {
+    let k:u32=op.opcode;
+    if op.reserved!=0 || k==0 || k>AS_SIGNAL || op.result>=32 || op.order>4 {return AS_INVALID;}
+    if k>=AS_FENCE {
+        if op.width!=0 || op.binding!=0 || op.offset!=0 || op.result!=0 {return AS_INVALID;}
+        if k==AS_FENCE && (op.order==0 || op.value!=0) {return AS_INVALID;}
+        if k==AS_SIGNAL && (op.order!=0 || op.value>63) {return AS_INVALID;}
+        return 0;
+    }
+    if op.binding>=count {return AS_RANGE;}
+    let v:ASBinding=b[op.binding];
+    if v.data==0 as *u8 || v.space>AS_DMA || v.rights==0 || v.rights>3 {return AS_INVALID;}
+    if op.width==0 || op.offset>v.bytes || (op.width as u64)>v.bytes-op.offset ||
+       (v.data as u64)>AS_MAX-v.bytes {return AS_RANGE;}
+    let rights:u32=if k==AS_LOAD || k==AS_ALOAD {1} else if k==AS_ADD {3} else {2};
+    if (v.rights&rights)!=rights {return AS_PERMISSION;}
+    if k==AS_FILL {
+        if v.space==AS_MMIO || op.order!=0 || op.value>255 {return AS_INVALID;}
+        return 0;
+    }
+    if !sys_width(op.width) {return AS_INVALID;}
+    if k>=AS_ALOAD {
+        if v.space==AS_MMIO || op.width!=4 {return AS_INVALID;}
+        if (k==AS_ALOAD && (op.order==2 || op.order==3)) ||
+           (k==AS_ASTORE && (op.order==1 || op.order==3)) {return AS_INVALID;}
+    } else if op.order!=0 {return AS_INVALID;}
+    if (v.space==AS_MMIO || k>=AS_ALOAD) && (((v.data as u64)+op.offset)&((op.width as u64)-1))!=0 {
+        return AS_ALIGN;
+    }
+    if k!=AS_ALOAD && k!=AS_LOAD && op.value>sys_mask(op.width*8) {return AS_RANGE;}
+    0
+}
+fn bus_read(p:*u8,w:u32)->u64 {
+    if w==1 {return mmio_read_u8(p) as u64;}
+    if w==2 {return mmio_read_u16(p as *u16) as u64;}
+    if w==4 {return mmio_read_u32(p as *u32) as u64;}
+    mmio_read_u64(p as *u64)
+}
+fn bus_write(p:*u8,w:u32,x:u64) {
+    if w==1 {mmio_write_u8(p,x as u8);}
+    else if w==2 {mmio_write_u16(p as *u16,x as u16);}
+    else if w==4 {mmio_write_u32(p as *u32,x as u32);}
+    else {mmio_write_u64(p as *u64,x);}
+}
+fn bus_atomic(ptr:*u32,k:u32,ord:u32,v:u32)->u32 {
+    if k==AS_ALOAD {
+        if ord==0 {return atomic_load_u32_relaxed(ptr);}
+        if ord==1 {return atomic_load_u32_acquire(ptr);}
+        return atomic_load_u32(ptr);
+    }
+    if k==AS_ASTORE {
+        if ord==0 {atomic_store_u32_relaxed(ptr,v);}
+        else if ord==2 {atomic_store_u32_release(ptr,v);}
+        else {atomic_store_u32(ptr,v);}
+        return 0;
+    }
+    if ord==0 {return atomic_add_u32_relaxed(ptr,v);}
+    if ord==1 {return atomic_add_u32_acquire(ptr,v);}
+    if ord==2 {return atomic_add_u32_release(ptr,v);}
+    if ord==3 {return atomic_add_u32_acq_rel(ptr,v);}
+    atomic_add_u32(ptr,v)
+}
+fn apply_op(b:*ASBinding,op:*ASOp,r:*ASResult) {
+    let k:u32=op.opcode;
+    r.executed+=1;
+    if k==AS_FENCE {
+        if op.order==1 {read_barrier();} else if op.order==2 {write_barrier();} else {memory_barrier();}
+        r.observed+=1;return;
+    }
+    if k==AS_SIGNAL {
+        r.events=r.events|((1 as u64)<<op.value);r.observed+=1;return;
+    }
+    let p:*u8=b[op.binding].data+op.offset;
+    let bus:bool=b[op.binding].space==AS_MMIO;
+    if b[op.binding].space!=AS_PRIVATE || k>=AS_ALOAD {r.observed+=1;}
+    if k==AS_LOAD {
+        if bus {r.registers[op.result]=bus_read(p,op.width);}
+        else {r.registers[op.result]=sys_get(p,op.width,0);}
+    } else if k==AS_STORE {
+        if bus {bus_write(p,op.width,op.value);}
+        else {sys_put(p,op.width,0,op.value);}
+    } else if k==AS_FILL {memset(p as *void,op.value as i32,op.width as usize);}
+    else {
+        let old:u32=bus_atomic(p as *u32,k,op.order,op.value as u32);
+        if k!=AS_ASTORE {r.registers[op.result]=old as u64;}
+    }
+}
+#[no_mangle]
+pub fn asys_execute(b:*ASBinding,count:u32,ops:*ASOp,n:u32,opt:u32,r:*ASResult)->i32 {
+    if b==0 as *ASBinding || count==0 || count>65536 || ops==0 as *ASOp || n==0 || n>1048576 ||
+       r==0 as *ASResult || opt>1 {return AS_INVALID;}
+    let mut i:u32=0;
+    while i<n {
+        let rc:i32=op_check(b,count,&ops[i] as *ASOp);
+        if rc!=0 {return rc;}
+        i+=1;
+    }
+    memset(r as *void,0,size_of(ASResult));
+    i=0;
+    while i<n {
+        let mut v:ASOp=ops[i];
+        i+=1;
+        // A proof requires one private binding and consecutive operations.
+        // No searching past unknown aliases, other reads or observation points.
+        if opt==1 && (v.opcode==AS_STORE || v.opcode==AS_FILL) && b[v.binding].space==AS_PRIVATE {
+            while i<n && ops[i].binding==v.binding && ops[i].opcode==v.opcode {
+                let next:ASOp=ops[i];
+                if v.offset==next.offset && v.width==next.width {
+                    v=next;r.discarded+=1;
+                } else if v.opcode==AS_FILL && v.value==next.value && v.offset+(v.width as u64)==next.offset &&
+                          v.width<=4294967295-next.width {
+                    v.width+=next.width;r.coalesced+=1;
+                } else {break;}
+                i+=1;
+            }
+        }
+        apply_op(b,&mut v as *ASOp,r);
+    }
+    0
+}

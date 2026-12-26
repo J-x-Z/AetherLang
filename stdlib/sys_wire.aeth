@@ -1,0 +1,39 @@
+// Byte-order and integer primitives shared by the ABI and generated devices.
+pub const AS_INVALID:i32=-1;
+pub const AS_RANGE:i32=-2;
+pub const AS_ALIGN:i32=-3;
+pub const AS_PERMISSION:i32=-4;
+pub const AS_STALE:i32=-5;
+pub const AS_BUSY:i32=-6;
+pub const AS_NOMEM:i32=-7;
+pub const AS_LIMIT:i32=-8;
+pub const AS_SYNC:i32=-9;
+pub const AS_VERSION:i32=-10;
+pub const AS_STATE:i32=-11;
+pub const AS_EMPTY:i32=-12;
+pub const AS_FULL:i32=-13;
+pub const AS_FORMAT:i32=-14;
+pub const AS_MAX:u64=18446744073709551615;
+pub fn sys_pow2(x:u64)->bool {x>0 && (x&(x-1))==0}
+pub fn sys_align(x:u64,a:u64)->u64 {(x+(a-1))&(~(a-1))}
+pub fn sys_width(w:u32)->bool {w==1 || w==2 || w==4 || w==8}
+pub fn sys_mask(bits:u32)->u64 {
+    if bits==64 {return AS_MAX;}
+    ((1 as u64)<<(bits as u64))-1
+}
+pub fn sys_get(p:*u8,n:u32,be:u32)->u64 {
+    let mut x:u64=0;
+    let mut i:u32=0;
+    while i<n {
+        let j:u32=if be==1 {i} else {n-1-i};
+        x=(x<<8)|(p[j] as u64);i+=1;
+    }
+    x
+}
+pub fn sys_put(p:*u8,n:u32,be:u32,x:u64) {
+    let mut i:u32=0;
+    while i<n {
+        let j:u32=if be==1 {n-1-i} else {i};
+        p[j]=(x>>((i*8) as u64)) as u8;i+=1;
+    }
+}
