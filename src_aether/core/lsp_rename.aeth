@@ -1,0 +1,279 @@
+// Rename is a preview over the compiler's open-root dependency graphs.
+// Name lookup is replayed on private overlays before returning any edits.
+use model::*;
+use runtime::*;
+use host_platform::*;
+use parser::boot_p_reserved;
+use lsp_model::*;
+use lsp_buffer::*;
+use lsp_analysis::*;
+use lsp_index::*;
+use lsp_json::*;
+use lsp_edits::*;
+
+struct LrSite {
+    start:u64,length:u64,line:i32,column:i32,after:i32,range:LspRange,
+    replace:bool,seen:bool,next:*LrSite
+}
+struct LrFile {
+    path:*u8,source:*u8,length:u64,first:*LrSite,edits:u64,next:*LrFile
+}
+struct LrPlan {
+    arena:*BootContext,files:*LrFile,roots:*LspPath,total:u64,proposed:u64,count:u64,
+    name:*u8,path:*u8,line:i32,column:i32,kind:i32,definition:*LrSite
+}
+fn lr_name(node:*LspJson)->bool {
+    if node==0 as *LspJson || node.kind!=LJ_STRING || node.length==0 {return false;}
+    let mut i:u64=0;
+    while i<node.length {
+        let c:u8=node.text[i];
+        if !((c>=65 && c<=90)||(c>=97 && c<=122)||c==95||(i>0 && c>=48 && c<=57)) {return false;}
+        i+=1;
+    }
+    return !boot_p_reserved(node.text);
+}
+// Compare exact bytes rather than relying on a didSave notification.
+fn lr_saved(file:*LrFile)->bool {
+    let stream:*void=fopen(file.path,"rb");
+    if stream==0 as *void {return false;}
+    let mut block:[u8;4096]=[0;4096];let mut at:u64=0;let mut ok:bool=true;
+    loop {
+        let n:u64=fread((&mut block[0] as *u8) as *void,1,4096,stream);
+        if n>file.length-at || (n>0 && memcmp((&block[0] as *u8) as *void,(file.source+at) as *void,n)!=0) {
+            ok=false;break;
+        }
+        at+=n;if n<4096 {break;}
+    }
+    let failed:i32=ferror(stream);let closed:i32=fclose(stream);
+    return ok && failed==0 && closed==0 && at==file.length;
+}
+fn lr_file(plan:*LrPlan,path:*u8)->*LrFile {
+    let mut file:*LrFile=plan.files;
+    while file!=0 as *LrFile {
+        if strcmp(file.path,path)==0 {return file;}
+        file=file.next;
+    }
+    return 0 as *LrFile;
+}
+fn lr_record(plan:*LrPlan,ctx:*BootContext,token:*BootToken)->bool {
+    let arena:*BootContext=plan.arena;let module:*BootModule=ls_module(ctx,token.path);
+    if module==0 as *BootModule || token.line<=0 || token.column<=0 {return false;}
+    let mut file:*LrFile=lr_file(plan,token.path);
+    if file==0 as *LrFile {
+        if module.length>16777216-plan.total {return false;}
+        plan.total+=module.length;
+        file=boot_alloc(arena,size_of(LrFile) as u64) as *LrFile;
+        if arena.failed {return false;}
+        file.path=boot_copy(arena,token.path,strlen(token.path) as u64);
+        file.source=boot_copy(arena,module.source,module.length);
+        if arena.failed {return false;}
+        file.length=module.length;file.next=plan.files;plan.files=file;
+    }
+    let span:LspSourceSpan=ls_source_span(ctx,token);
+    if span.end>file.length || span.end-span.start!=token.length ||
+       memcmp((file.source+span.start) as *void,token.text as *void,token.length)!=0 {return false;}
+    let mut prior:*LrSite=0 as *LrSite;let mut next:*LrSite=file.first;
+    while next!=0 as *LrSite && next.start<span.start {prior=next;next=next.next;}
+    if next!=0 as *LrSite && next.start==span.start {return next.length==token.length;}
+    if plan.count>=4096 {return false;}
+    let site:*LrSite=boot_alloc(arena,size_of(LrSite) as u64) as *LrSite;
+    if arena.failed {return false;}
+    site.start=span.start;site.length=token.length;site.line=token.line;site.column=token.column;
+    site.range=span.range;site.replace=strcmp(token.text,plan.name)==0;site.next=next;
+    if site.replace {file.edits+=1;}
+    if prior==0 as *LrSite {file.first=site;}else {prior.next=site;}
+    if token.line==plan.line && token.column==plan.column && strcmp(token.path,plan.path)==0 {
+        plan.definition=site;
+    }
+    plan.count+=1;return true;
+}
+fn lr_target(plan:*LrPlan,decl:*BootNode,column:i32)->bool {
+    let original:*BootNode=ls_original(decl);
+    if original==0 as *BootNode || original.kind!=plan.kind {return false;}
+    let token:*BootToken=ls_name_token(original);
+    return token!=0 as *BootToken && token.line==plan.line && token.column==column &&
+           strcmp(token.path,plan.path)==0;
+}
+fn lr_select(plan:*LrPlan,hit:*LspOccurrence)->bool {
+    if hit==0 as *LspOccurrence {return false;}
+    let decl:*BootNode=ls_original(hit.decl);let token:*BootToken=ls_name_token(decl);
+    if token==0 as *BootToken || strcmp(hit.token.text,token.text)!=0 {return false;}
+    let kind:i32=decl.kind;
+    if kind!=BN_FN && kind!=BN_CONST && kind!=BN_STATIC && kind!=BN_PARAM && kind!=BN_LET && kind!=BN_FIELD {
+        return false;
+    }
+    // An externally linked name or generated method can have consumers
+    // outside the indexed source graph.
+    if decl.name==0 as *u8 || decl.name[0]==64 || (kind==BN_FN && strcmp(token.text,"main")==0) ||
+       ((kind==BN_FN || kind==BN_STATIC) && (decl.flags&(2|BF_EXPORT))!=0) {return false;}
+    plan.path=boot_copy(plan.arena,token.path,strlen(token.path) as u64);
+    plan.name=boot_copy(plan.arena,token.text,token.length);
+    plan.kind=kind;plan.line=token.line;plan.column=token.column;
+    return !plan.arena.failed;
+}
+fn lr_collect(plan:*LrPlan,ctx:*BootContext,path:*u8,index:*LspIndex)->bool {
+    if ctx.failed || index==0 as *LspIndex || index.truncated {return false;}
+    if ls_module(ctx,plan.path)==0 as *BootModule {return true;}
+    let root:*LspPath=boot_alloc(plan.arena,size_of(LspPath) as u64) as *LspPath;
+    if root==0 as *LspPath {return false;}
+    root.path=path;root.next=plan.roots;plan.roots=root;
+    let mut m:*BootModule=ctx.modules;
+    while m!=0 as *BootModule {
+        let mut entry:*BootImport=m.imports;
+        while entry!=0 as *BootImport {
+            // An explicit alias with the original spelling cannot be
+            // distinguished from an unaliased use by spelling alone.
+            if entry.symbol!=0 as *u8 && entry.alias!=entry.symbol && strcmp(entry.alias,plan.name)==0 &&
+               lr_target(plan,boot_public_item(ctx,entry.target,entry.symbol,entry.token),plan.column) {
+                return false;
+            }
+            entry=entry.next;
+        }
+        m=m.next;
+    }
+    let mut item:*LspOccurrence=index.first;
+    while item!=0 as *LspOccurrence {
+        if lr_target(plan,item.decl,plan.column) && !lr_record(plan,ctx,item.token) {return false;}
+        item=item.next;
+    }
+    return !ctx.failed;
+}
+fn lr_overlay(plan:*LrPlan,file:*LrFile,name:*LspJson,shadow:*LspServer)->bool {
+    let mut size:u64=file.length;let mut delta:i32=0;let mut line:i32=0;
+    let mut site:*LrSite=file.first;
+    while site!=0 as *LrSite {
+        if site.line!=line {delta=0;line=site.line;}
+        site.after=site.column+delta;
+        if site.replace {
+            size=size-site.length+name.length;if size>16777216 {return false;}
+            delta+=(name.length as i32)-(site.length as i32);
+        }
+        site=site.next;
+    }
+    if file.edits==0 {return true;}
+    if size>16777216-plan.proposed {return false;}
+    plan.proposed+=size;
+    let overlay:*BootOverlay=boot_alloc(plan.arena,size_of(BootOverlay) as u64) as *BootOverlay;
+    if overlay==0 as *BootOverlay {return false;}
+    overlay.path=file.path;overlay.length=size;
+    overlay.text=boot_alloc(plan.arena,size+1) as *u8;
+    if overlay.text==0 as *u8 {return false;}
+    let mut cursor:u64=0;let mut written:u64=0;site=file.first;
+    while site!=0 as *LrSite {
+        if site.replace {
+            if site.start<cursor {return false;}
+            let n:u64=site.start-cursor;
+            memcpy((overlay.text+written) as *void,(file.source+cursor) as *void,n as usize);written+=n;
+            memcpy((overlay.text+written) as *void,name.text as *void,name.length as usize);written+=name.length;
+            cursor=site.start+site.length;
+        }
+        site=site.next;
+    }
+    memcpy((overlay.text+written) as *void,(file.source+cursor) as *void,(file.length-cursor) as usize);
+    overlay.next=shadow.documents;shadow.documents=overlay;return true;
+}
+// Check both directions. A disappeared use and a newly captured use can
+// each leave the program well typed, even with an unchanged reference count.
+fn lr_rebound(plan:*LrPlan,ctx:*BootContext)->bool {
+    if ctx==0 as *BootContext || ctx.failed {return false;}
+    let index:*LspIndex=ls_editor_index(ctx,ctx);
+    if ctx.failed || index==0 as *LspIndex || index.truncated {return false;}
+    let mut item:*LspOccurrence=index.first;
+    while item!=0 as *LspOccurrence {
+        if lr_target(plan,item.decl,plan.definition.after) {
+            let file:*LrFile=lr_file(plan,item.token.path);
+            if file==0 as *LrFile {return false;}
+            let mut site:*LrSite=file.first;
+            while site!=0 as *LrSite && (site.line!=item.token.line || site.after!=item.token.column) {
+                site=site.next;
+            }
+            if site==0 as *LrSite {return false;}
+            site.seen=true;
+        }
+        item=item.next;
+    }
+    return true;
+}
+fn lr_emit(plan:*LrPlan,server:*LspServer,out:*LspBuffer,name:*LspJson) {
+    ls_edits_begin(server,out);let mut file:*LrFile=plan.files;let mut first:bool=true;
+    while file!=0 as *LrFile {
+        if file.edits!=0 {
+            if !first {ls_char(out,44);}first=false;ls_edits_file(server,out,file.path);
+            let mut site:*LrSite=file.first;let mut comma:bool=false;
+            while site!=0 as *LrSite {
+                if site.replace {
+                    if comma {ls_char(out,44);}comma=true;ls_edit(out,site.range,name.text,name.length);
+                }
+                site=site.next;
+            }
+            ls_edits_close_file(server,out);
+        }
+        file=file.next;
+    }
+    ls_edits_end(server,out);
+}
+pub fn ls_rename(server:*LspServer,arena:*BootContext,out:*LspBuffer,params:*LspJson,
+                 path:*u8,prepare:bool)->*u8 {
+    let name:*LspJson=ls_get(params,"newName");
+    if !prepare && !lr_name(name) {return "expected a non-reserved identifier";}
+    let position:*LspJson=ls_get(params,"position");
+    let line:i64=ls_integer(ls_get(position,"line"),-1);
+    let column:i64=ls_integer(ls_get(position,"character"),-1);
+    let plan:*LrPlan=boot_alloc(arena,size_of(LrPlan) as u64) as *LrPlan;
+    if plan==0 as *LrPlan {return "rename budget exceeded";}plan.arena=arena;
+    let initial:*BootContext=ls_analyze(server,path);
+    if initial==0 as *BootContext || initial.failed {boot_context_free(initial);return "fix diagnostics before renaming";}
+    let index:*LspIndex=ls_editor_index(initial,initial);
+    if initial.failed || index==0 as *LspIndex {boot_context_free(initial);return "cannot index source";}
+    let hit:*LspOccurrence=ls_at(initial,index,path,line,column);
+    if !lr_select(plan,hit) {
+        boot_context_free(initial);
+        if prepare {ls_text(out,"null");return 0 as *u8;}
+        return "select a supported declaration or its unaliased use";
+    }
+    let range:LspRange=ls_token_range(initial,hit.token);
+    let collected:bool=lr_collect(plan,initial,path,index);boot_context_free(initial);
+    if !collected {return "incomplete or ambiguous symbol index";}
+    let mut doc:*BootOverlay=server.documents;
+    while doc!=0 as *BootOverlay {
+        if strcmp(doc.path,path)!=0 {
+            let other:*BootContext=ls_analyze(server,doc.path);
+            let ok:bool=other!=0 as *BootContext && !other.failed &&
+                lr_collect(plan,other,doc.path,ls_editor_index(other,other));
+            boot_context_free(other);if !ok {return "fix diagnostics in open roots before renaming";}
+        }
+        doc=doc.next;
+    }
+    if plan.definition==0 as *LrSite {return "missing declaration in the source index";}
+    let mut shadow:LspServer=*server;
+    let mut file:*LrFile=plan.files;
+    while file!=0 as *LrFile {
+        if !lr_saved(file) {return "save all affected documents before renaming";}
+        if !prepare && !lr_overlay(plan,file,name,&mut shadow as *LspServer) {return "rename exceeds edit budget";}
+        file=file.next;
+    }
+    if prepare {
+        ls_text(out,"{\"range\":");ls_range(out,range);ls_text(out,",\"placeholder\":");
+        ls_cstring(out,plan.name);ls_char(out,125);return 0 as *u8;
+    }
+    let mut root:*LspPath=plan.roots;
+    while root!=0 as *LspPath {
+        let ctx:*BootContext=ls_analyze(&mut shadow as *LspServer,root.path);
+        let ok:bool=lr_rebound(plan,ctx);boot_context_free(ctx);
+        if !ok {return "rename conflicts with an existing name or would change bindings";}
+        root=root.next;
+    }
+    file=plan.files;
+    while file!=0 as *LrFile {
+        let mut site:*LrSite=file.first;
+        while site!=0 as *LrSite {
+            if !site.seen {return "rename would lose an existing reference";}
+            site=site.next;
+        }
+        if !lr_saved(file) {return "source changed while preparing the rename";}
+        file=file.next;
+    }
+    lr_emit(plan,server,out,name);
+    if out.failed {return "rename response exceeds the message limit";}
+    return 0 as *u8;
+}

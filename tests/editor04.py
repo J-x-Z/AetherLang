@@ -86,8 +86,9 @@ class Suite:
         self.files[p] = value.encode()
         return p
 
-    def session(self, name, *messages, errors=0):
-        init = request(1, "initialize", dict(rootUri=self.root.as_uri()))
+    def session(self, name, *messages, errors=0, versioned=False):
+        caps = dict(workspace=dict(workspaceEdit=dict(documentChanges=versioned)))
+        init = request(1, "initialize", dict(rootUri=self.root.as_uri(), capabilities=caps))
         stream = [init, *messages, request(999, "shutdown"), dict(jsonrpc="2.0", method="exit")]
         raw = b"".join(map(frame, stream))
         cmd = [str(self.compiler), "lsp", *self.flags]
@@ -151,6 +152,113 @@ def navigation(s):
     assert by[2]["result"]["uri"] == s.old.as_uri()
 
 
+def byte_offset(text, pos):
+    line, col = pos["line"], pos["character"]
+    lines = text.split("\n")
+    assert 0 <= line < len(lines) and col >= 0
+    raw = lines[line].encode("utf-16-le")
+    assert 2*col <= len(raw)
+    prefix = raw[:2*col].decode("utf-16-le")
+    return sum(len(x)+1 for x in lines[:line]) + len(prefix)
+
+
+def apply(text, edits):
+    ranges = [(byte_offset(text, edit["range"]["start"]), byte_offset(text, edit["range"]["end"]),
+               edit["newText"]) for edit in edits]
+    limit = len(text)
+    for start, end, value in sorted(ranges, reverse=True):
+        assert 0 <= start <= end <= limit
+        text = text[:start] + value + text[end:]
+        limit = start
+    return text
+
+
+def rename(s):
+    source = ("use alpha::{answer, another}; use beta as second; use facade as api;\r\n"
+              'fn main()->i32{let text:*u8="😀 answer";return answer(1)+answer(2)'
+              "+second::answer(3)+api::public_answer(4);}\r\n// answer\r\n")
+    p = s.file("app/rename.aeth", source)
+    q = s.file("other/main.aeth", "use alpha::answer as local; fn main()->i32{return local(3);}\n")
+    by, diagnostics = s.session("rename-export", opened(p, version=7), opened(q, version=4),
+        query(2, "prepareRename", p, "answer(1)"), query(3, "rename", p, "answer(1)", newName="compute_result"),
+        query(4, "definition", p, "answer(1)"), query(5, "rename", q, "local(3)", newName="run"),
+        query(6, "prepareRename", q, "local(3)"), versioned=True)
+    assert by[1]["result"]["capabilities"]["renameProvider"]["prepareProvider"]
+    assert not any(d["diagnostics"] for d in diagnostics), diagnostics
+    assert by[2]["result"] == dict(placeholder="answer", range=dict(
+        start=position(source, source.index("answer(1)")), end=position(source, source.index("answer(1)")+6)))
+    assert by[4]["result"]["uri"] == s.old.as_uri()
+    assert by[5]["error"]["code"] == -32803 and by[6]["result"] is None
+    changes = {r["textDocument"]["uri"]: r for r in by[3]["result"]["documentChanges"]}
+    assert set(changes) == {f.as_uri() for f in (p, q, s.old, s.facade)}, changes
+    expected = {
+        p: source.replace("{answer,", "{compute_result,").replace("return answer(1)+answer(2)",
+                                                                  "return compute_result(1)+compute_result(2)"),
+        q: q.read_text().replace("::answer as", "::compute_result as"),
+        s.old: s.old.read_text().replace("fn answer(", "fn compute_result("),
+        s.facade: s.facade.read_text().replace("{answer as", "{compute_result as"),
+    }
+    copies = {}
+    for f, result in expected.items():
+        change = changes[f.as_uri()]
+        assert change["textDocument"]["version"] == {p: 7, q: 4}.get(f)
+        edited = apply(s.files[f].decode(), change["edits"])
+        assert edited == result, (f, edited, result)
+        copies[f] = s.file("edited/" + str(f.relative_to(s.root)), edited)
+    # Independently replay the client's changes through the real CLI resolver.
+    flags = [flag.replace(str(s.old), str(copies[s.old])).replace(str(s.facade), str(copies[s.facade]))
+             for flag in s.flags]
+    for entry in (p, q):
+        subprocess.run([s.compiler, "check", copies[entry], *flags], check=True, capture_output=True, timeout=20)
+    invalid = ["another", "fn", "1bad", "bad.name", "a\x00b", "new value"]
+    by, _ = s.session("rename-invalid", opened(p),
+        *[query(10+i, "rename", p, "answer(1)", newName=name) for i, name in enumerate(invalid)],
+        query(20, "rename", p, "main()", newName="helper"),
+        query(21, "rename", p, "answer(1)", newName="valid"))
+    assert all(by[k]["error"]["code"] == -32803 for k in [*range(10, 10+len(invalid)), 20]), by
+    assert len(by[21]["result"]["changes"]) == 3
+    dirty = s.old.read_text().replace("+7", "+70")
+    save_notice = dict(method="textDocument/didSave", params=dict(textDocument=dict(uri=s.old.as_uri())))
+    close = dict(method="textDocument/didClose", params=dict(textDocument=dict(uri=s.old.as_uri())))
+    by, _ = s.session("rename-unsaved", opened(p), opened(s.old), changed(s.old, dirty), save_notice,
+        query(2, "rename", p, "answer(1)", newName="valid"), close,
+        query(3, "rename", p, "answer(1)", newName="valid"),
+        changed(p, source+"// dirty\n"), query(4, "rename", p, "answer(1)", newName="valid"),
+        query(5, "prepareRename", p, "answer(1)"))
+    for key in (2, 4, 5):
+        assert by[key]["error"]["code"] == -32803 and "save" in by[key]["error"]["message"], by
+    assert len(by[3]["result"]["changes"]) == 3
+    local = s.file("app/local.aeth", "fn main()->i32{let x:i32=1;{let x:i32=2;x;}return x;}")
+    by, _ = s.session("rename-shadow", opened(local),
+        query(2, "rename", local, "x:i32=2", newName="nested"))
+    edited = apply(local.read_text(), by[2]["result"]["changes"][local.as_uri()])
+    assert edited == "fn main()->i32{let x:i32=1;{let nested:i32=2;nested;}return x;}"
+    # The modified source remains valid even when a previously unrelated
+    # reference would be captured by an inner binding. Both directions matter.
+    for index, (outer, inner) in enumerate([("x", "y"), ("y", "x")]):
+        capture = s.file(f"app/capture{index}.aeth",
+            f"fn f()->i32{{let {outer}:i32=1;{{let {inner}:i32=2;return x+y;}}}}")
+        by, notes = s.session(f"rename-capture{index}", opened(capture),
+            query(2, "rename", capture, "x:i32", newName="y"))
+        assert not any(d["diagnostics"] for d in notes), notes
+        assert by[2]["error"]["code"] == -32803, by
+    generic = s.file("app/generic.aeth", "pub fn identity<T>(a:T)->T{return a;}\n"
+                     "fn main()->i32{return identity(3)+identity(4);}")
+    by, notes = s.session("rename-generic", opened(generic),
+        query(2, "rename", generic, "identity(3)", newName="pass_through"))
+    assert not any(d["diagnostics"] for d in notes), notes
+    edits = by[2]["result"]["changes"][generic.as_uri()]
+    assert len(edits) == 3 and apply(generic.read_text(), edits) == generic.read_text().replace("identity", "pass_through")
+    field = s.file("app/fields.aeth", "struct P{x:i32} struct Q{x:i32}\n"
+                   "fn main()->i32{let p:P=P{x:1};let q:Q=Q{x:2};return p.x+q.x;}")
+    by, notes = s.session("rename-field", opened(field), query(2, "rename", field, "x+q", newName="left"))
+    assert not any(d["diagnostics"] for d in notes), notes
+    edits = by[2]["result"]["changes"][field.as_uri()]
+    assert apply(field.read_text(), edits) == (
+        "struct P{left:i32} struct Q{x:i32}\n"
+        "fn main()->i32{let p:P=P{left:1};let q:Q=Q{x:2};return p.left+q.x;}")
+
+
 def main():
     if not __debug__:
         raise SystemExit("Run without Python -O to enable differential checks")
@@ -160,6 +268,7 @@ def main():
     args = parser.parse_args()
     suite = Suite(args.compiler, args.work_dir)
     navigation(suite)
+    rename(suite)
     suite.results["passed"] = len(suite.results["checks"])
     suite.report.write_text(json.dumps(suite.results, indent=2) + "\n")
     print(f"{suite.results['passed']} editor sessions passed. {suite.report}")

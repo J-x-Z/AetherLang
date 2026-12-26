@@ -1,0 +1,30 @@
+// Express edits using the capability the client advertised. Versioned edits
+// carry the visible document version. Closed files use a null version.
+use model::*;
+use lsp_model::*;
+use lsp_vfs::*;
+use lsp_buffer::*;
+use lsp_analysis::*;
+
+pub fn ls_edits_begin(server:*LspServer,out:*LspBuffer) {
+    if server.versioned_edits {ls_text(out,"{\"documentChanges\":[");}
+    else {ls_text(out,"{\"changes\":{");}
+}
+pub fn ls_edits_file(server:*LspServer,out:*LspBuffer,path:*u8) {
+    if server.versioned_edits {
+        let doc:*BootOverlay=ls_document(server,path);
+        ls_text(out,"{\"textDocument\":{\"uri\":");ls_uri(out,path);ls_text(out,",\"version\":");
+        if doc==0 as *BootOverlay {ls_text(out,"null");}else {ls_number(out,doc.version);}
+        ls_text(out,"},\"edits\":[");
+    }else {ls_uri(out,path);ls_text(out,":[");}
+}
+pub fn ls_edit(out:*LspBuffer,range:LspRange,text:*u8,length:u64) {
+    ls_text(out,"{\"range\":");ls_range(out,range);ls_text(out,",\"newText\":");
+    ls_string(out,text,length);ls_char(out,125);
+}
+pub fn ls_edits_close_file(server:*LspServer,out:*LspBuffer) {
+    ls_char(out,93);if server.versioned_edits {ls_char(out,125);}
+}
+pub fn ls_edits_end(server:*LspServer,out:*LspBuffer) {
+    if server.versioned_edits {ls_text(out,"]}");}else {ls_text(out,"}}");}
+}
