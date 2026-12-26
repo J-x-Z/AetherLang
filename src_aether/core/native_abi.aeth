@@ -20,13 +20,8 @@ pub fn boot_abi_needed(fn_node:*BootNode)->bool{
 pub fn boot_abi_target(ctx:*BootContext,node:*BootNode)->bool{
  if ctx.native_abi!=0{return true;}
  if boot_windows_abi(ctx){ctx.native_abi=ABI_WIN64;return true;}
- if ctx.aapcs || ctx.target.machine==EM_AARCH64{ctx.native_abi=1;return true;}
- if ctx.target.machine==EM_X86_64{ctx.native_abi=2;return true;}
- let info:*u8=boot_host_info(ctx);if ctx.failed{return false;}
- if strcmp(info,"Darwin")==0{
-  if strcmp(info+1024,"arm64")==0{ctx.native_abi=1;}
-  if strcmp(info+1024,"x86_64")==0{ctx.native_abi=2;}
- }else if strcmp(info,"Linux")==0 && strcmp(info+260,"x86_64")==0{ctx.native_abi=2;}
+ if ctx.code_machine==EM_AARCH64{ctx.native_abi=1;return true;}
+ if ctx.code_machine==EM_X86_64{ctx.native_abi=2;return true;}
  if ctx.native_abi==0{boot_error(ctx,node.token,"native aggregate ABI requires AAPCS64, Apple arm64, SysV x86_64 or Windows x64");return false;}
  return true;
 }

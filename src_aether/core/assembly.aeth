@@ -2,8 +2,6 @@
 // emitting either dialect. Never copy a constraint into the output unvalidated.
 use runtime::*;
 use model::*;
-use host_posix::boot_host_info;
-use host_platform::platform_windows;
 
 pub fn ba_register(name:*u8)->*u8{
  if strcmp(name,"a")==0{return "{ax}";}if strcmp(name,"b")==0{return "{bx}";}
@@ -11,13 +9,6 @@ pub fn ba_register(name:*u8)->*u8{
  if strcmp(name,"S")==0{return "{si}";}if strcmp(name,"D")==0{return "{di}";}
  if strcmp(name,"r")==0{return "r";}
  return 0 as *u8;
-}
-fn ba_x86(ctx:*BootContext)->bool{
- if ctx.target.machine!=0{return ctx.target.machine==EM_X86_64;}
- if ctx.web{return false;}if platform_windows(){return true;}
- let info:*u8=boot_host_info(ctx);if ctx.failed{return false;}
- if strcmp(info,"Darwin")==0{return strcmp(info+1024,"x86_64")==0;}
- return strcmp(info,"Linux")==0 && strcmp(info+260,"x86_64")==0;
 }
 pub fn ba_output(node:*BootNode)->*BootNode{
  let mut p:*BootNode=node.params;
@@ -37,7 +28,7 @@ pub fn ba_validate(ctx:*BootContext,node:*BootNode)->bool{
    if strcmp(p.name,"memory")!=0 && strcmp(p.name,"cc")!=0{boot_error(ctx,p.token,"supported clobbers are memory and cc");return false;}
   }else{
    if ba_register(p.name)==0 as *u8{boot_error(ctx,p.token,"unsupported assembly register constraint");return false;}
-   if strcmp(p.name,"r")!=0&&!ba_x86(ctx){boot_error(ctx,p.token,"fixed register constraint requires x86-64 target");return false;}
+   if strcmp(p.name,"r")!=0&&ctx.code_machine!=EM_X86_64{boot_error(ctx,p.token,"fixed register constraint requires x86-64 target");return false;}
   }
   let mut q:*BootNode=node.params;
   while q!=p{
@@ -48,7 +39,9 @@ pub fn ba_validate(ctx:*BootContext,node:*BootNode)->bool{
   }
   p=p.next;
  }
- return ba_template(ctx,node,0);
+ let mut cursor:usize=0;
+ while ba_next(ctx,node,&mut cursor as *usize,false)!=0{}
+ return !ctx.failed;
 }
 // GNU C hides the input half of +r. In LLVM that tied input occupies a
 // position in the input list. All outputs precede all inputs in both dialects.
@@ -65,32 +58,43 @@ fn ba_index(node:*BootNode,requested:i32,llvm:bool)->i32{
  }
  return -1;
 }
-// 0 validates, 1 extended C, 2 LLVM, 3 basic C (naked, no % placeholders).
+// One parser for check, C and LLVM. 0 is end, 1..255 are literal bytes,
+// and 256+ encodes a validated operand. No host I/O during semantic checks.
+fn ba_next(ctx:*BootContext,node:*BootNode,cursor:*usize,llvm:bool)->i32{
+ let text:*u8=node.name;let mut i:usize=*cursor;
+ let c:i32=text[i] as i32;
+ if c==0{return 0;}
+ i+=1;
+ if c!=36{*cursor=i;return c;}
+ if text[i]==36 as u8{*cursor=i+1;return 36;}
+ let start:usize=i;let mut n:i32=0;
+ while text[i]>=48 as u8 && text[i]<=57 as u8{
+  if n>=30{boot_error(ctx,node.token,"assembly operand index out of range");return 0;}
+  n=n*10+(text[i] as i32)-48;i+=1;
+ }
+ if i==start{boot_error(ctx,node.token,"escape assembly literal '$' as '$$'");return 0;}
+ let mapped:i32=ba_index(node,n,llvm);
+ if mapped<0{boot_error(ctx,node.token,"assembly operand index out of range");return 0;}
+ *cursor=i;
+ return mapped+256;
+}
+// 1 extended C, 2 LLVM, 3 basic C (naked, no % placeholders).
 pub fn ba_template(ctx:*BootContext,node:*BootNode,mode:i32)->bool{
- let text:*u8=node.name;let mut i:usize=0;
- if mode!=0{fputc(34,ctx.output);}
- while text[i]!=(0 as u8){
-  let c:i32=text[i] as i32;i+=1;
-  if c==36{
-   if text[i]==36 as u8{
-    i+=1;if mode==1||mode==3{fputc(36,ctx.output);}else if mode==2{fputs("$$",ctx.output);}
-    continue;
-   }
-   let start:usize=i;let mut n:i32=0;
-   while text[i]>=48 as u8 && text[i]<=57 as u8{
-    if n>=30{boot_error(ctx,node.token,"assembly operand index out of range");return false;}
-    n=n*10+(text[i] as i32)-48;i+=1;
-   }
-   if i==start{boot_error(ctx,node.token,"escape assembly literal '$' as '$$'");return false;}
-   let mapped:i32=ba_index(node,n,mode==2);
-   if mapped<0{boot_error(ctx,node.token,"assembly operand index out of range");return false;}
-   if mode==1{fprintf(ctx.output,"%%%d",mapped);}else if mode==2{fprintf(ctx.output,"$%d",mapped);}
+ let mut i:usize=0;
+ fputc(34,ctx.output);
+ loop {
+  let c:i32=ba_next(ctx,node,&mut i as *usize,mode==2);
+  if c==0{break;}
+  if c>=256{
+   if mode==1{fprintf(ctx.output,"%%%d",c-256);}else if mode==2{fprintf(ctx.output,"$%d",c-256);}
+  }else if c==36{
+   if mode==2{fputs("$$",ctx.output);}else{fputc(36,ctx.output);}
   }else if mode==1||mode==3{
    if c==37&&mode==1{fputs("%%",ctx.output);}else{fprintf(ctx.output,"\\%03o",c as u32);}
-  }else if mode==2{fprintf(ctx.output,"\\%02X",c as u32);}
+  }else{fprintf(ctx.output,"\\%02X",c as u32);}
  }
- if mode!=0{fputc(34,ctx.output);}
- return true;
+ fputc(34,ctx.output);
+ return !ctx.failed;
 }
 
 // Checked before lowering: no captures, locals, hidden return, stack, or ABI
@@ -118,12 +122,8 @@ pub fn ba_naked(ctx:*BootContext,item:*BootNode)->bool{
     item.ty.kind!=BY_VOID || (!ctx.no_main && strcmp(item.name,"main")==0){
   boot_diagnostic(ctx,item.token,"E2402","naked requires a native, non-generic, parameterless void function without contracts");return false;
  }
- if ctx.target.machine==0 && !ba_x86(ctx){
-  let info:*u8=boot_host_info(ctx);if ctx.failed{return false;}
-  if !(strcmp(info,"Darwin")==0 && strcmp(info+1024,"arm64")==0) &&
-     !(strcmp(info,"Linux")==0 && strcmp(info+260,"aarch64")==0){
-   boot_diagnostic(ctx,item.token,"E2402","naked requires x86-64 or AArch64");return false;
-  }
+ if ctx.code_machine!=EM_X86_64 && ctx.code_machine!=EM_AARCH64 {
+  boot_diagnostic(ctx,item.token,"E2402","naked requires x86-64 or AArch64");return false;
  }
  return ba_naked_body(ctx,item.body);
 }

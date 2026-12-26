@@ -6,11 +6,22 @@ pub fn boot_windows_abi(ctx:*BootContext)->bool {
  if ctx.target.machine!=0 {return ctx.target.system==BT_WINDOWS_GNU;}
  return !ctx.web && platform_windows();
 }
-pub fn boot_aapcs(ctx:*BootContext)->bool {
- if ctx.target.machine!=0{return ctx.target.machine==EM_AARCH64;}
- if ctx.web || platform_windows(){return false;}
- let info:*u8=boot_host_info(ctx);
- return !ctx.failed && strcmp(info,"Linux")==0 && strcmp(info+260,"aarch64")==0;
+// Resolve the native ISA only on the file-backed driver/LSP path. Semantic
+// rules shared by the browser must not call uname or reach a native emitter.
+pub fn boot_prepare_target(ctx:*BootContext)->bool {
+ if ctx.web{return true;}
+ ctx.code_machine=ctx.target.machine;
+ if ctx.code_machine!=0 {ctx.aapcs=ctx.code_machine==EM_AARCH64;return true;}
+ if platform_windows(){ctx.code_machine=EM_X86_64;return true;}
+ let info:*u8=boot_host_info(ctx);if ctx.failed{return false;}
+ if strcmp(info,"Darwin")==0 {
+  if strcmp(info+1024,"arm64")==0{ctx.code_machine=EM_AARCH64;}
+  if strcmp(info+1024,"x86_64")==0{ctx.code_machine=EM_X86_64;}
+ }else if strcmp(info,"Linux")==0 {
+  if strcmp(info+260,"aarch64")==0{ctx.code_machine=EM_AARCH64;ctx.aapcs=true;}
+  if strcmp(info+260,"x86_64")==0{ctx.code_machine=EM_X86_64;}
+ }
+ return true;
 }
 pub fn boot_errno_target(ctx:*BootContext)->bool {
  if ctx.target.system==BT_FREESTANDING{boot_error(ctx,ctx.cursor,"errno is a hosted intrinsic and has no bare-metal accessor");return false;}

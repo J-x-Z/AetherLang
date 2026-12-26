@@ -89,6 +89,19 @@ fn main()->i32{{return check(13,29);}}
         r=run("x86 register on ARM",[cc,"check",io,"--sysroot",args.sysroot.resolve(),"--backend","llvm",
                                        "--target","aarch64-unknown-none"],True)
         assert "fixed register constraint requires x86-64" in r.stderr
+    if not args.seed:
+        # Exercise the shared frontend even on CI without a WASM toolchain.
+        # A semantic check must not pull uname or host stdio into the editor.
+        out=work/"editor.c"
+        flags=["--sysroot",args.sysroot.resolve(),"--target","web","--backend","c","--emit-c","-o",out]
+        run("Web compiler stays portable",[cc,"build",ROOT/"src_aether/core/web_playground.aeth",*flags])
+        text=out.read_text()
+        assert "aether_run(" in text and "uname(" not in text
+        previous=checksum(out)
+        source=work/"web-assembly.aeth"
+        source.write_text('#![no_main]\n#[no_mangle] fn aether_run(x:*u8)->i32{unsafe{asm!("nop");}return 0;}\n')
+        result=run("Web user assembly remains forbidden",[cc,"build",source,*flags],True)
+        assert "Web assembly is not supported" in result.stderr and checksum(out)==previous
     invalid={
         "unsafe":'fn bad(){asm!("nop");}',
         "empty":'@naked fn bad(){}',

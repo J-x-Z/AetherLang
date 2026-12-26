@@ -1,5 +1,5 @@
 use host_platform::*;
-use host_posix::boot_windows_abi;
+use host_posix::{boot_windows_abi,boot_prepare_target};
 // Native source graph loading. Imports precede declarations; imported files are
 // read, lexed and parsed by this compiler, never concatenated by an external tool.
 use model::*;
@@ -317,6 +317,7 @@ fn boot_project_load(ctx:*BootContext,path:*u8)->*BootModule {
  return root;
 }
 pub fn boot_project(ctx:*BootContext,path:*u8)->bool {
+ if !boot_prepare_target(ctx){return false;}
  let canonical:*u8=boot_source_realpath(ctx,path);if canonical==(0 as *u8) {boot_error(ctx,0 as *BootToken,"cannot resolve input source");return false;}
  let owned:*u8=boot_copy(ctx,canonical,(strlen(canonical) as u64));free(canonical as *void);if owned==(0 as *u8) {return false;}
  let root:*BootModule=boot_project_load(ctx,owned);if root==(0 as *BootModule) {return false;}
