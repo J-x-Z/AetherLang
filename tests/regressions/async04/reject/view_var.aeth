@@ -1,0 +1,1 @@
+async fn f()->i32{let mut x:i32=1;let q:&i32=&x;await yield_now();x=3;return *q;}fn main(){}

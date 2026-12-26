@@ -9,7 +9,7 @@ def run(command,status=0,stdout=None):
  records.append(dict(command=command,status=r.returncode,expected=status,stdout=r.stdout,stderr=r.stderr));(work/'results.json').write_text(json.dumps(dict(compiler_sha256=hashlib.sha256(a.compiler.read_bytes()).hexdigest(),seed_sha256=hashlib.sha256(a.seed.read_bytes()).hexdigest(),checks=records),indent=2));assert r.returncode==status,records[-1]
  if stdout is not None:assert r.stdout==stdout and not r.stderr,records[-1]
  return r
-for name in ['basic.aeth','combined.aeth','resources.aeth','interleave.aeth','modules.aeth','basic.ath','modules.ath','compositions.ath','aliases.ath','control_flow.aeth','control_flow.ath','match_control.aeth','generic.aeth','nested_argument.aeth','await_condition.aeth']:
+for name in ['basic.aeth','combined.aeth','resources.aeth','interleave.aeth','modules.aeth','basic.ath','modules.ath','compositions.ath','aliases.ath','control_flow.aeth','control_flow.ath','match_control.aeth','generic.aeth','nested_argument.aeth','await_condition.aeth','reference_local.aeth']:
  source=fixtures/name;run([a.seed,'check',source,'-I',repo/'stdlib']);run([a.compiler,'check',source,'-I',repo/'stdlib'])
  for backend in ['c','llvm']:
   emitted=work/(name+('.c' if backend=='c' else '.ll'));run([a.compiler,source,'-I',repo/'stdlib','--emit-'+backend,'-o',emitted])
@@ -25,7 +25,7 @@ negative={
  'not_future.aeth':'fn f()->i32{1}async fn g()->i32{let x:i32=await f();return x;}fn main(){}',
  'uninitialized.aeth':'async fn f(){let x:i32;await yield_now();}fn main(){}',
  'reference.aeth':'async fn f(x:&i32)->i32{await yield_now();return *x;}fn main(){}',
- 'reference_local.aeth':'async fn f()->i32{let x:i32=2;let r:&i32=&x;await yield_now();return *r;}fn main(){}',
+ 'reference_write.aeth':'async fn f()->i32{let mut x:i32=2;let r:&i32=&x;await yield_now();x=5;return *r;}fn main(){}',
  'unsafe_payload.aeth':'struct H{p:*u8}async fn f(h:own H)->*u8{let p:*u8=h.p;await yield_now();return p;}fn main(){}',
  'moved_task.aeth':'async fn f(){await yield_now();}fn main(){let mut x:_=f();x.cancel();x.poll();}',
  'immutable.aeth':'async fn f(){await yield_now();}fn main(){let x:_=f();x.poll();}',

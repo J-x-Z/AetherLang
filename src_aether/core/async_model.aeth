@@ -1,7 +1,7 @@
 use model::*;
 pub struct AsyncText{ctx:*BootContext,data:*u8,length:u64,capacity:u64}
 // outer follows lexical lifetime; next enumerates every physical frame field.
-pub struct AsyncSlot{name:*u8,field:*u8,slot:*u8,ty:*BootType,raw:*BootType,mutable:bool,parameter:bool,outer:*AsyncSlot,next:*AsyncSlot}
+pub struct AsyncSlot{name:*u8,view:*u8,field:*u8,slot:*u8,ty:*BootType,raw:*BootType,mutable:bool,parameter:bool,outer:*AsyncSlot,next:*AsyncSlot}
 pub struct AsyncBox{task:*AsyncTask,wrapper:*BootType,constructor:*u8,free_type:*BootType}
 pub struct AsyncPart{indirect:*AsyncBox,number:i32,statements:*BootNode,incoming:*AsyncSlot,last:*AsyncSlot,output:*AsyncSlot,child:*AsyncSlot,awaited:*BootNode,decision:*BootNode,condition:*BootNode,target:*AsyncPart,alternative:*AsyncPart,next:*AsyncPart}
 pub struct AsyncReplace{name:*u8,node:*BootNode,chunk:bool,next:*AsyncReplace}

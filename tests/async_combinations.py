@@ -19,11 +19,11 @@ CASES = (
     "tail.aeth", "expressions.aeth", "propagate.aeth", "try_width.aeth",
     "try_condition.aeth", "generics.aeth", "generic_composition.aeth",
     "imports/call.aeth", "closures.aeth", "try_local.aeth", "script_await.ath",
-    "borrow_short.aeth", "borrow_iteration.aeth", "owner_transfer.aeth",
+    "borrow_short.aeth", "borrow_iteration.aeth", "reborrow.aeth", "owner_transfer.aeth",
     "arg_owner.aeth", "recursive_box.aeth", "generic_recursive.aeth",
     "depth_limit.aeth", "value_join.aeth", "selection.aeth", "branch_args.aeth",
 )
-SMOKE = ("tail.aeth", "generic_composition.aeth", "recursive_box.aeth")
+SMOKE = ("tail.aeth", "generic_composition.aeth", "recursive_box.aeth", "reborrow.aeth")
 
 
 def oracle(op, left, right, fail, cancel):
@@ -142,7 +142,12 @@ GROUPS = {
     ("E2406", "E2406", "suspension-free match guard"): ("sel_guard", "arg_guard"),
     ("E2406", "E2406", "typed subject"): ("sel_ref",),
     ("E2405", "E2405", "owned values cannot enter"): ("owner_result",),
-    ("E2405", "E2405", "checked references"): ("ref_mut", "borrow_nested", "generic_ref", "arg_reference"),
+    ("E2405", "E2405", "checked references"): (
+        "ref_mut", "borrow_nested", "generic_ref", "arg_reference",
+        "view_var", "view_rebind", "view_field", "view_owner", "view_again"),
+    ("E2302", "E2302", "checked reference"): ("view_return",),
+    ("E2405", "E2405", "raw address conversion"): (
+        "view_direct", "view_ptr", "view_nested", "view_arg", "view_retptr", "view_arm", "view_guard"),
     ("E2405", "E2406", "checked references"): ("capture_nested_ref",),
     ("E2406", "CORE", "closure capture requires copyable"): ("closure_owner",),
     ("E2406", "CORE", "await requires an async function"): ("closure_sync", "sync_closure_await"),

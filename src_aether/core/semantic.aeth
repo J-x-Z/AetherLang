@@ -427,6 +427,10 @@ fn boot_check_expr_inner(ctx:*BootContext,node:*BootNode,expected:*BootType)->*B
    if ctx.unsafe_depth==0{boot_error(ctx,node.token,"adopting or releasing an owned resource requires unsafe");return 0 as *BootType;}return target;
   }
   if boot_reference(source)&&target.kind==BY_PTR{
+   if ctx.unsafe_depth==0&&ctx.function!=0 as *BootNode&&ctx.function.aux!=0 as *BootType&&ctx.function.aux.async_frame{
+    boot_diagnostic(ctx,node.token,"E2405","raw address conversion in an async task requires unsafe; do not retain a poll-local address");
+    return 0 as *BootType;
+   }
    if source.inner.kind==BY_OWN {
     if ctx.unsafe_depth==0 || source.inner.inner!=target.inner || source.volatile_access!=target.volatile_access {
      boot_diagnostic(ctx,node.token,"E2405","exposing a borrowed owner requires unsafe and the exact payload pointer type");

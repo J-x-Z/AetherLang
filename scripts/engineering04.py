@@ -140,7 +140,8 @@ class Session:
         self.cpu()
         for test in ("contracts","control_flow","scopes","language_memory","language_patterns",
                      "language_interfaces","async_combinations"):
-            self.suite(test,"--seed",self.seed,timeout=2400)
+            sanitize = ["--sanitize"] if test in ("language_memory","async_combinations") else []
+            self.suite(test,"--seed",self.seed,*sanitize,timeout=2400)
         for test in ("verify","workspace","incremental"):
             self.suite(test,*self.jargs,*(["--seed",self.seed] if test=="workspace" else []))
         for test in ("graph","units","editor04","stdlib_surface"):

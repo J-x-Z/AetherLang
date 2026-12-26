@@ -181,6 +181,8 @@ pub struct SemanticAnalyzer {
     // AI-Native extensions
     current_return: Option<ResolvedType>,
     current_function_name: Option<String>,
+    async_frames: HashSet<String>,
+    in_poll: bool,
     current_module: usize,
     module_owners: HashMap<Span, usize>,
     interfaces: HashMap<String, InterfaceDef>,
@@ -217,6 +219,8 @@ impl SemanticAnalyzer {
             errors: Vec::new(),
             current_return: None,
             current_function_name: None,
+            async_frames: HashSet::new(),
+            in_poll: false,
             current_module: 0,
             module_owners: HashMap::new(),
             interfaces: HashMap::new(),
@@ -300,7 +304,12 @@ impl SemanticAnalyzer {
         // forward and pointer-recursive structs without accepting invented types.
         for item in &program.items {
             let declaration = match item {
-                Item::Struct(def) => Some((&def.name, ResolvedType::Struct { name: def.name.name.clone(), fields: StructFields::default() })),
+                Item::Struct(def) => {
+                    if def.annotations.iter().any(|a| a.name.name == "async_frame") {
+                        self.async_frames.insert(def.name.name.clone());
+                    }
+                    Some((&def.name, ResolvedType::Struct { name: def.name.name.clone(), fields: StructFields::default() }))
+                }
                 Item::Enum(def) => Some((&def.name, ResolvedType::Enum { name: def.name.name.clone() })),
                 Item::Union(def) => Some((&def.name, ResolvedType::Struct { name: def.name.name.clone(), fields: StructFields::default() })),
                 Item::Const(definition) => { self.constant_defs.insert(definition.name.name.clone(), definition.clone()); None }
@@ -836,7 +845,9 @@ impl SemanticAnalyzer {
         let previous=self.current_function_name.replace(func.name.name.clone());
         let previous_module = self.current_module;
         self.current_module = self.module_owners.get(&func.span).copied().unwrap_or(0);
+        let previous_poll = std::mem::replace(&mut self.in_poll, false);
         let result=self.check_function_inner(func);
+        self.in_poll = previous_poll;
         self.current_function_name=previous;
         self.current_module = previous_module;
         result
@@ -849,6 +860,12 @@ impl SemanticAnalyzer {
         for param in &func.params {
             if crate::intrinsics::is_reserved(&param.name.name){return Err(Error::Expected("non-reserved parameter name".into(),param.name.span));}
             let ty = self.resolve_type(&param.ty)?;
+            if let ResolvedType::Reference { inner, .. } = &ty {
+                if let ResolvedType::Owned(payload) = inner.as_ref() {
+                    self.in_poll |= matches!(payload.as_ref(), ResolvedType::Struct { name, .. }
+                        if self.async_frames.contains(name));
+                }
+            }
             self.symbols.define(Symbol {
                 name: param.name.name.clone(),
                 kind: SymbolKind::Param { ownership: param.ownership },
@@ -1430,6 +1447,11 @@ impl SemanticAnalyzer {
                     
                     // Reference to Pointer (same inner type or compatible)
                     (ResolvedType::Reference { inner, .. }, ResolvedType::Pointer(ptr_inner)) => {
+                        // A restored binding is a new place. Raw addresses,
+                        // unlike checked views, cannot be rebuilt at resume.
+                        if self.in_poll && self.unsafe_depth == 0 {
+                            return Err(Error::semantic_expected("E2405", "unsafe for raw address conversion in an async task; do not retain a poll-local address", *span));
+                        }
                         if let ResolvedType::Owned(payload) = inner.unqualified() {
                             if self.unsafe_depth == 0 {
                                 return Err(Error::semantic_expected("E2405", "unsafe block to expose an owned resource as a raw pointer", *span));

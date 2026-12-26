@@ -31,6 +31,9 @@ struct Slot {
     name: String,
     slot: String,
     field: String,
+    // Recreate a local shared borrow from an earlier immutable binding
+    // on every resume. The recipe has no backing field in the task.
+    view: Option<String>,
     ty: Type,
     raw: Type,
     mutable: bool,
@@ -414,6 +417,7 @@ impl<'a> Builder<'a> {
             name,
             slot,
             field,
+            view: None,
             ty,
             raw,
             mutable,
@@ -421,6 +425,18 @@ impl<'a> Builder<'a> {
         });
         Ok(index)
     }
+    fn shared_view(&self, live: &[usize], ty: &Type, value: Option<&Expr>) -> Option<String> {
+        if !matches!(ty, Type::Ref { mutable: false, .. }) { return None; }
+        let Expr::Ref { mutable: false, expr, .. } = value? else { return None };
+        let Expr::Ident(root) = expr.as_ref() else { return None };
+        let base = live.iter().rev().map(|&i| &self.slots[i])
+            .find(|s| s.name == root.name)?;
+        if base.view.is_some() || base.owned || base.mutable || matches!(base.ty, Type::Ref { .. }) {
+            return None;
+        }
+        Some(base.name.clone())
+    }
+
     fn split(&mut self) -> Result<()> {
         let mut f = self.task.function.clone();
         self.propagate(&mut f.body)?;
@@ -772,7 +788,11 @@ impl<'a> Builder<'a> {
                 let stack =
                     matches!(ty, Type::Ref { .. }) || matches!(value, Some(Expr::Closure { .. }));
                 if !stack || !uses.in_chunk(n, &name.name) {
-                    live.push(self.slot(live, name.name.clone(), ty.clone(), *mutable)?);
+                    let index = self.slot(live, name.name.clone(), ty.clone(), *mutable)?;
+                    if !*mutable {
+                        self.slots[index].view = self.shared_view(live, &self.slots[index].ty, value.as_ref());
+                    }
+                    live.push(index);
                 }
             }
             let returns = matches!(stmt, Stmt::Return { .. });
@@ -804,6 +824,9 @@ impl<'a> Builder<'a> {
     fn restore(&mut self, index: usize) -> String {
         let s = self.slots[index].clone();
         let ty = self.type_name(s.ty.clone());
+        if let Some(root) = s.view {
+            return format!("let {}:{ty}=&{root};\n", s.name);
+        }
         let raw = self.fresh("restored");
         let recv = self.receiver.clone();
         let value = if s.owned {
@@ -827,6 +850,7 @@ impl<'a> Builder<'a> {
         )
     }
     fn persist(&mut self, index: usize) -> String {
+        if self.slots[index].view.is_some() { return String::new(); }
         let s = self.slots[index].clone();
         let value = if s.owned {
             format!("{} as {}", s.name, self.type_name(s.raw))
@@ -907,7 +931,7 @@ impl<'a> Builder<'a> {
         self.split()?;
         let f = self.task.function.clone();
         let mut source = std::mem::take(&mut self.boxes);
-        for slot in self.slots.clone() {
+        for slot in self.slots.clone().into_iter().filter(|s| s.view.is_none()) {
             let raw = self.type_name(slot.raw);
             source += &format!("enum {}{{Empty,Full({raw})}}\n", slot.slot);
         }
@@ -919,7 +943,7 @@ impl<'a> Builder<'a> {
         if self.inventory.heap.is_some() {
             source += "depth:u32,";
         }
-        for slot in &self.slots {
+        for slot in self.slots.iter().filter(|s| s.view.is_none()) {
             source += &format!("{}:{},", slot.field, slot.slot);
         }
         source += "}\n";
@@ -940,6 +964,7 @@ impl<'a> Builder<'a> {
             source += "depth:0,";
         }
         for (index, s) in self.slots.clone().iter().enumerate() {
+            if s.view.is_some() { continue; }
             let value = if index < f.params.len() {
                 let value = if s.owned {
                     format!("{} as {}", s.name, self.type_name(s.raw.clone()))

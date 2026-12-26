@@ -1,0 +1,1 @@
+struct N{a:i32}async fn f(x:own N)->i32{let q:&own N=&x;await yield_now();return q.a;}fn main(){}

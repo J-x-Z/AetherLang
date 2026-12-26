@@ -7,7 +7,7 @@ use enum_model::{boot_enum_variant,boot_affine};
 use async_text::at_name;
 use pattern_model::*;
 use async_model::*;
-use async_slots::as_slot;
+use async_slots::{as_slot,as_frame_store};
 use async_value::aj_bind;
 
 pub fn ax_slots(state:*AsyncState,mut live:*AsyncSlot,pattern:*BootNode,mut ty:*BootType)->*AsyncSlot{
@@ -46,7 +46,7 @@ fn ax_store(state:*AsyncState,slot:*AsyncSlot,token:*BootToken)->*BootNode{
  if ctx.failed{return store;}
  receiver.name=state.task.receiver;target.left=receiver;target.name=slot.field;
  value.name=slot.name;full.name="Full";full.ty=boot_named_type(ctx,slot.slot);full.params=value;
- store.left=target;store.right=full;return store;
+ store.left=target;store.right=full;return as_frame_store(ctx,store);
 }
 pub fn ax_body(state:*AsyncState,arm:*BootNode,dest:*BootNode,outer:*AsyncSlot,entry:*AsyncPart)->*BootNode{
  let ctx:*BootContext=state.ctx;let token:*BootToken=arm.token;

@@ -561,8 +561,10 @@ This surface is cooperative and single-threaded, without an implicit executor.
 Core accepts type and const-generic async constructors, typed local async
 closures with immutable value captures, and Result or Option propagation.
 Conditions, short-circuit operators, named call arguments and return values
-can contain awaits. A loan can end before a suspension. Checked references
-cannot survive one. Async declaration contracts, explicit effect bounds and
+can contain awaits. A local `let r:&T=&x;` over an immutable copyable frame
+binding can be used after suspension. Each resume borrows the restored value
+again. No address is saved in the frame. Other checked loans must end before
+suspension. Async declaration contracts, explicit effect bounds and
 suspending loops with invariants remain unsupported.
 
 Each function allows 64 static suspension points and 1024 control-flow

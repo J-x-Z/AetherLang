@@ -3,7 +3,7 @@
 use model::*;
 use runtime::*;
 use type_model::*;
-use async_slots::as_slot;
+use async_slots::{as_slot,as_local,as_frame_store};
 use async_select::*;
 use async_model::*;
 use async_text::*;
@@ -201,7 +201,7 @@ fn as_steps(state:*AsyncState,first:*BootNode,entry:*AsyncPart,exit_to:*AsyncPar
   }else{
    if !as_validate(ctx,item,0){return false;}
    if item.kind==BN_LET&&!ae_stack_local(item,next,break_to!=0 as *AsyncPart){
-    live=as_slot(state,live,item.name,item.ty,(item.flags&1)!=0,false,item.token);
+    live=as_local(state,live,item);
    }
    if tail==0 as *BootNode{part.statements=item;}else{tail.next=item;}tail=item;
    if (boot_flow(item)&1)==0&&next==0 as *BootNode{return !ctx.failed;}
@@ -220,9 +220,14 @@ fn as_text(state:*AsyncState,text:*u8){at_text(state.text,text);}
 fn as_field(state:*AsyncState,slot:*AsyncSlot){as_text(state,state.task.receiver);as_text(state,".");as_text(state,slot.field);}
 fn as_enum(state:*AsyncState,slot:*AsyncSlot,variant:*u8){as_text(state,slot.slot);as_text(state,"::");as_text(state,variant);}
 fn as_restore(state:*AsyncState,slot:*AsyncSlot){
+ if slot.view!=0 as *u8{
+  as_text(state,"let ");as_text(state,slot.name);as_text(state,":");as_text(state,at_alias(state,slot.ty));
+  as_text(state,"=&");as_text(state,slot.view);as_text(state,";\n");return;
+ }
  let raw:*u8=at_name(state.ctx,"raw");as_text(state,"let ");if slot.mutable{as_text(state,"mut ");}as_text(state,slot.name);as_text(state,":");as_text(state,at_alias(state,slot.ty));as_text(state,"=unsafe{let ");as_text(state,raw);as_text(state,":");as_text(state,at_alias(state,slot.raw));as_text(state,"=match ");as_field(state,slot);as_text(state,"{");as_enum(state,slot,"Full");as_text(state,"(value)=>value,");as_enum(state,slot,"Empty");as_text(state,"=>{return ");as_text(state,state.task.poll.name);as_text(state,"::Finished;}};");as_field(state,slot);as_text(state,"=");as_enum(state,slot,"Empty");as_text(state,";");as_text(state,raw);if slot.ty.kind==BY_OWN{as_text(state," as ");as_text(state,at_alias(state,slot.ty));}as_text(state,"};\n");
 }
 fn as_persist(state:*AsyncState,slot:*AsyncSlot){
+ if slot.view!=0 as *u8{return;}
  as_text(state,"unsafe{");as_field(state,slot);as_text(state,"=");as_enum(state,slot,"Full");as_text(state,"(");as_text(state,slot.name);if slot.ty.kind==BY_OWN{as_text(state," as ");as_text(state,at_alias(state,slot.raw));}as_text(state,");}\n");
 }
 fn as_restore_live(state:*AsyncState,head:*AsyncSlot){
@@ -249,10 +254,7 @@ fn as_ready_return(ctx:*BootContext,task:*AsyncTask,node:*BootNode){
  let binding:*BootNode=boot_node(ctx,BN_LET,token);let phase:*BootNode=boot_node(ctx,BN_ASSIGN,token);let target:*BootNode=boot_node(ctx,BN_MEMBER,token);let receiver:*BootNode=boot_node(ctx,BN_IDENT,token);let number:*BootNode=boot_node(ctx,BN_CONST_VALUE,token);let returned:*BootNode=boot_node(ctx,BN_RETURN,token);let result:*BootNode=boot_node(ctx,BN_ENUM_VALUE,token);let reference:*BootNode=boot_node(ctx,BN_IDENT,token);if ctx.failed{return;}
  binding.name=at_name(ctx,"returned");binding.ty=task.output;binding.left=value;if value==0 as *BootNode{binding.left=boot_node(ctx,BN_UNIT,token);}
  receiver.name=task.receiver;target.left=receiver;target.name="phase";phase.left=target;phase.right=number;number.ty=boot_type(ctx,BY_I32);number.value=-1;
- // Only the generated store is privileged. The user's return operand is
- // evaluated in its original context and must retain its unsafe checks.
- let store:*BootNode=boot_node(ctx,BN_BLOCK,token);if ctx.failed{return;}
- store.flags=BF_UNSAFE;store.body=phase;
+ let store:*BootNode=as_frame_store(ctx,phase);if ctx.failed{return;}
  reference.name=binding.name;result.name="Ready";result.ty=task.poll;result.params=reference;returned.left=result;binding.next=store;store.next=returned;
  node.kind=BN_BLOCK;node.left=0 as *BootNode;node.body=binding;node.next=next;
 }

@@ -1,0 +1,70 @@
+struct Pair{a:i32,b:i32}
+struct Token{id:i32}
+static mut released:i32=0;
+@drop fn free_token(n:own Token){released=10*released+n.id;}
+fn get(n:i32)->own Token{unsafe{Token{id:n} as own Token}}
+fn sum(p:&Pair)->i32{p.a+p.b}
+async fn step<T>(item:T)->T{
+    let taken:&T=&item;
+    await yield_now();
+    return *taken;
+}
+async fn compute(base:i32)->i32{
+    let first:own Token=get(1);
+    let p:Pair=Pair{a:base,b:base+1};
+    let view:&Pair=&p;
+    let initial:i32=sum(view);
+    let n:i32=await step(initial);
+    let q:&i32=&n;
+    let mut i:i32=0;
+    let mut out:i32=0;
+    while i<2{
+        let round:i32=i+*q;
+        let local:&i32=&round;
+        await yield_now();
+        out+=*local+view.a;
+        i+=1;
+    }
+    let last:own Token=get(2);
+    await yield_now();
+    return out+sum(view)+*q;
+}
+type View=&i32;
+async fn input(n:i32,p:*i32)->i32{
+    let v:View=&n;
+    let mut local:i32=5;
+    let saved:i32=unsafe{let temp:*i32=&mut local as *i32;*temp};
+    await yield_now();
+    return *v+*p+saved;
+}
+fn main()->i32{
+    let mut t:_=compute(3);
+    match t.poll(){Pending()=>{},_=>{return 1;}}
+    let mut moved:_=t;
+    let mut i:i32=1;
+    while i<4{
+        match moved.poll(){Pending()=>{},_=>{return 2;}}
+        i+=1;
+    }
+    match moved.poll(){Ready(35)=>{},_=>{return 3;}}
+    if released!=21{return 4;}
+    let mut k:i32=0;
+    while k<=4{
+        released=0;
+        let mut stop:_=compute(9);
+        let mut j:i32=0;
+        while j<k{
+            match stop.poll(){Pending()=>{},_=>{return 5;}}
+            j+=1;
+        }
+        stop.cancel();
+        if (k==0&&released!=0)||(k>0&&k<4&&released!=1)||(k==4&&released!=21){return 6;}
+        k+=1;
+    }
+    let mut x:i32=4;
+    let mut batch:_=input(6,&mut x as *i32);
+    match batch.poll(){Pending()=>{},_=>{return 7;}}
+    x=10;
+    match batch.poll(){Ready(21)=>{},_=>{return 8;}}
+    0
+}

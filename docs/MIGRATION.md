@@ -2,6 +2,16 @@
 
 > **Purpose**: Guide for migrating existing C/Rust codebases to AetherLang
 
+## Async addresses in 0.4 development builds
+
+Use `let r:&T=&x;` on an immutable copyable value in the task to read it across
+`await`. The compiler borrows a freshly restored value on each resume. Do not
+compare or retain its address across polls. A direct conversion from a checked
+reference to a raw pointer in the body of a task now requires `unsafe`. Keep
+such a temporary inside one synchronous operation. For buffers with a longer
+lifetime, pass an externally managed pointer by value and keep its backing
+storage valid through cancellation or completion.
+
 ## Resource fields in 0.4 development builds
 
 Use a typed local group for independent handles, for example

@@ -1,0 +1,8 @@
+// The old rejection now recreates r when f resumes.
+async fn f()->i32{let x:i32=2;let r:&i32=&x;await yield_now();return *r;}
+fn main()->i32{
+    let mut job:_=f();
+    match job.poll(){Pending()=>{},_=>{return 1;}}
+    match job.poll(){Ready(2)=>{},_=>{return 2;}}
+    0
+}
