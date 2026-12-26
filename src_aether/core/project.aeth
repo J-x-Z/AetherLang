@@ -98,7 +98,7 @@ pub fn boot_project_root(ctx:*BootContext,path:*u8)->bool {
 fn boot_project_read(ctx:*BootContext,module:*BootModule,token:*BootToken)->bool {
  let snapshot:*BootOverlay=boot_overlay(ctx,module.path);
  if snapshot!=0 as *BootOverlay{
-  if snapshot.length>33554432-ctx.source_total{boot_error(ctx,token,"source graph must be at most 32 MiB");return false;}
+  if snapshot.length>ctx.budget.bytes-ctx.source_total{boot_error(ctx,token,"source graph exceeds --source-mib");return false;}
   module.length=snapshot.length;module.source=boot_copy(ctx,snapshot.text,snapshot.length);
   if ctx.failed{return false;}ctx.source_total=ctx.source_total+module.length;return true;
  }
@@ -106,7 +106,7 @@ fn boot_project_read(ctx:*BootContext,module:*BootModule,token:*BootToken)->bool
  let file:*void=fopen(module.path,"rb");if file==(0 as *void) {boot_error(ctx,token,"cannot open module source");return false;}
  if fseek(file,0,2)!=0 {fclose(file);boot_error(ctx,token,"cannot seek module source");return false;}
  let measured:i64=ftell(file);
- if measured<0 || measured>33554432 || (measured as u64)>33554432-ctx.source_total {fclose(file);boot_error(ctx,token,"source graph must be at most 32 MiB");return false;}
+ if measured<0 || (measured as u64)>ctx.budget.bytes-ctx.source_total {fclose(file);boot_error(ctx,token,"source graph exceeds --source-mib");return false;}
  if fseek(file,0,0)!=0 {fclose(file);boot_error(ctx,token,"cannot rewind module source");return false;}
  module.length=measured as u64;module.source=boot_alloc(ctx,module.length+1) as *u8;
  if module.source==(0 as *u8) {fclose(file);return false;}
@@ -117,121 +117,181 @@ fn boot_project_read(ctx:*BootContext,module:*BootModule,token:*BootToken)->bool
 fn boot_project_context(ctx:*BootContext,module:*BootModule) {
  ctx.module=module;ctx.path=module.path;ctx.source=module.source;ctx.length=module.length;ctx.tokens=module.tokens;
 }
-fn boot_project_load(ctx:*BootContext,path:*u8,depth:i32,token:*BootToken)->*BootModule {
- if depth>64 {boot_error(ctx,token,"module import depth exceeds 64");return 0 as *BootModule;}
+// Each input owns one continuation. Newly discovered imports finish before
+// their parent is parsed. A visiting node is a cycle, a finished one is shared.
+struct LoadFrame {
+ parent:*LoadFrame,module:*BootModule,depth:i32,script:bool,declaring:bool,
+ current:*BootToken,previous:*BootToken,braces:i32,pending:*BootModule
+}
+fn boot_room(ctx:*BootContext,depth:i32,token:*BootToken)->bool {
+ if depth>ctx.budget.depth {boot_error(ctx,token,"module import depth exceeds --max-depth");return false;}
+ if ctx.module_count>=ctx.budget.modules {boot_error(ctx,token,"source graph exceeds --max-modules");return false;}
+ return true;
+}
+fn boot_register(ctx:*BootContext,path:*u8)->*BootModule {
+ let m:*BootModule=boot_alloc(ctx,size_of(BootModule) as u64) as *BootModule;
+ if ctx.failed{return m;}
+ ctx.module_count+=1;m.id=ctx.module_count;m.path=path;m.state=1;
+ if ctx.modules==0 as *BootModule{ctx.modules=m;ctx.root_module=m;}else{ctx.modules_tail.next=m;}
+ ctx.modules_tail=m;return m;
+}
+fn boot_open(ctx:*BootContext,path:*u8,depth:i32,token:*BootToken)->*BootModule {
  let mut found:*BootModule=ctx.modules;
- while found!=(0 as *BootModule) {
-  if !found.inline_module && strcmp(found.path,path)==0 {if found.state==1 {boot_error(ctx,token,"cyclic module import");return 0 as *BootModule;}return found;}
+ while found!=0 as *BootModule {
+  if !found.inline_module && strcmp(found.path,path)==0 {
+   if found.state==1 {boot_error(ctx,token,"cyclic module import");return 0 as *BootModule;}
+   return found;
+  }
   found=found.next;
  }
- if ctx.module_count>=256 {boot_error(ctx,token,"source graph exceeds 256 modules");return 0 as *BootModule;}
- let module:*BootModule=boot_alloc(ctx,size_of(BootModule) as u64) as *BootModule;if module==(0 as *BootModule) {return module;}
- module.path=path;module.state=1;ctx.module_count=ctx.module_count+1;module.id=ctx.module_count;
- let mut length:u64=(strlen(path) as u64);while length>0 && path[length-1]!=47 {length=length-1;}
- if length>1 {length=length-1;}module.directory=boot_copy(ctx,path,length);
- if ctx.modules==(0 as *BootModule) {ctx.modules=module;ctx.root_module=module;}else{ctx.modules_tail.next=module;}ctx.modules_tail=module;
- if !boot_project_read(ctx,module,token) {return 0 as *BootModule;}
- boot_project_context(ctx,module);
- let script:bool=boot_script_path(path);
- if script{if !boot_script_lex(ctx){return 0 as *BootModule;}}else{if !boot_lex(ctx){return 0 as *BootModule;}}module.tokens=ctx.tokens;
- return boot_expand_module(ctx,module,script,depth);
+ if !boot_room(ctx,depth,token){return 0 as *BootModule;}
+ let m:*BootModule=boot_register(ctx,path);if ctx.failed{return 0 as *BootModule;}
+ let mut n:u64=strlen(path) as u64;while n>0 && !platform_slash(path[n-1]){n-=1;}
+ if n>1 {n-=1;}m.directory=boot_copy(ctx,path,n);
+ if ctx.failed || !boot_project_read(ctx,m,token){return 0 as *BootModule;}
+ boot_project_context(ctx,m);
+ if boot_script_path(path){if !boot_script_lex(ctx){return 0 as *BootModule;}}
+ else if !boot_lex(ctx){return 0 as *BootModule;}
+ m.tokens=ctx.tokens;return m;
 }
-fn boot_declare_modules(ctx:*BootContext,module:*BootModule,depth:i32)->bool{
- let mut current:*BootToken=module.tokens;let mut previous:*BootToken=0 as *BootToken;let mut braces:i32=0;
- while current.kind!=BT_EOF && !ctx.failed{
-  let mut keyword:*BootToken=current;let public:bool=boot_project_word(current,"pub");
-  if public{keyword=current.next;}
-  if braces!=0 || !boot_project_word(keyword,"mod"){
-   if current.kind==123{braces=braces+1;}else if current.kind==125 && braces>0{braces=braces-1;}
-   previous=current;current=current.next;continue;
-  }
-  let origin:*BootToken=keyword;let name:*BootToken=keyword.next;
-  if !boot_project_name(ctx,name){return false;}
-  let mut child:*BootModule=0 as *BootModule;let mut next:*BootToken=name.next;
-  if next.kind==59{
-   let path:*u8=boot_project_find(ctx,module,name.text,origin);if ctx.failed{return false;}
-   child=boot_project_load(ctx,path,depth+1,origin);if ctx.failed{return false;}next=next.next;
-  }else if next.kind==123{
-   let mut binding:*BootMappedModule=ctx.mapped;while binding!=0 as *BootMappedModule{
-    if strcmp(binding.name,name.text)==0{boot_error(ctx,name,"explicit module conflicts with inline module");return false;}binding=binding.next;
-   }
-   if depth>=64 || ctx.module_count>=256{boot_error(ctx,name,"module graph limit exceeded");return false;}
-   let start:*BootToken=next.next;let mut end:*BootToken=start;let mut nesting:i32=1;
-   while end.kind!=BT_EOF{
-    if end.kind==123{nesting=nesting+1;}else if end.kind==125{nesting=nesting-1;if nesting==0{break;}}
-    end=end.next;
-   }
-   if end.kind!=125{boot_error(ctx,origin,"unterminated inline module");return false;}
-   next=end.next;end.kind=BT_EOF;end.next=0 as *BootToken;
-   child=boot_alloc(ctx,size_of(BootModule) as u64) as *BootModule;if ctx.failed{return false;}
-   ctx.module_count=ctx.module_count+1;child.id=ctx.module_count;child.inline_module=true;child.path=module.path;child.directory=module.directory;
-   child.source=module.source;child.length=module.length;child.tokens=start;child.state=1;
-   ctx.modules_tail.next=child;ctx.modules_tail=child;boot_project_context(ctx,child);
-   child=boot_expand_module(ctx,child,false,depth+1);if ctx.failed{return false;}
-  }else{boot_error(ctx,next,"expected ';' or an inline module body");return false;}
-  boot_project_context(ctx,module);
-  if !boot_project_import(ctx,module,child,name.text,0 as *u8,false,public,origin){return false;}
-  if previous==0 as *BootToken{module.tokens=next;}else{previous.next=next;}current=next;
+fn boot_frame(ctx:*BootContext,parent:*LoadFrame,m:*BootModule)->*LoadFrame{
+ let f:*LoadFrame=boot_alloc(ctx,size_of(LoadFrame) as u64) as *LoadFrame;
+ if !ctx.failed{
+  f.parent=parent;f.module=m;f.current=m.tokens;
+  f.script=!m.inline_module&&boot_script_path(m.path);f.declaring=!f.script;
+  if parent!=0 as *LoadFrame{f.depth=parent.depth+1;}
  }
- return !ctx.failed;
+ return f;
 }
-fn boot_expand_module(ctx:*BootContext,module:*BootModule,script:bool,depth:i32)->*BootModule {
- if !script && !boot_declare_modules(ctx,module,depth){return 0 as *BootModule;}
- let mut cursor:*BootToken=module.tokens;let mut previous_token:*BootToken=0 as *BootToken;let mut braces:i32=0;
- while cursor.kind!=BT_EOF {
-  let public:bool=braces==0 && boot_project_word(cursor,"pub") && boot_project_word(cursor.next,"use");
-  if public{cursor=cursor.next;}
-  if braces!=0||!boot_project_word(cursor,"use"){
-   if cursor.kind==123||(script&&cursor.kind==BS_INDENT){braces=braces+1;}else{if (cursor.kind==125||(script&&cursor.kind==BS_DEDENT))&&braces>0{braces=braces-1;}}
-   previous_token=cursor;cursor=cursor.next;continue;
+fn boot_skip(f:*LoadFrame,next:*BootToken){
+ if f.previous==0 as *BootToken{f.module.tokens=next;}else{f.previous.next=next;}
+ f.current=next;
+}
+fn boot_declaration(ctx:*BootContext,f:*LoadFrame,origin:*BootToken,public:bool)->*BootModule{
+ let m:*BootModule=f.module;let name:*BootToken=origin.next;
+ if !boot_project_name(ctx,name){return 0 as *BootModule;}
+ let mut child:*BootModule=0 as *BootModule;let mut next:*BootToken=name.next;
+ if next.kind==59{
+  let path:*u8=boot_project_find(ctx,m,name.text,origin);if ctx.failed{return 0 as *BootModule;}
+  child=boot_open(ctx,path,f.depth+1,origin);if ctx.failed{return 0 as *BootModule;}next=next.next;
+ }else if next.kind==123{
+  let mut binding:*BootMappedModule=ctx.mapped;
+  while binding!=0 as *BootMappedModule{
+   if strcmp(binding.name,name.text)==0{boot_error(ctx,name,"explicit module conflicts with inline module");return 0 as *BootModule;}
+   binding=binding.next;
   }
-  let original:*BootToken=cursor;cursor=cursor.next;
-  if !boot_project_name(ctx,cursor){return 0 as *BootModule;}
-  let name:*u8=cursor.text;cursor=cursor.next;
-  let mut selected:bool=false;let mut grouped:bool=false;
-  if cursor.kind==58{
-   selected=true;cursor=cursor.next;if cursor.kind!=58{boot_error(ctx,cursor,"expected :: in import");return 0 as *BootModule;}cursor=cursor.next;
-   if cursor.kind==123{grouped=true;cursor=cursor.next;}
+  if !boot_room(ctx,f.depth+1,name){return 0 as *BootModule;}
+  let start:*BootToken=next.next;let mut end:*BootToken=start;let mut nesting:i32=1;
+  while end.kind!=BT_EOF{
+   if end.kind==123{nesting+=1;}else if end.kind==125{nesting-=1;if nesting==0{break;}}
+   end=end.next;
   }
-  let mut target:*BootModule=boot_child_module(module,name,false);
+  if end.kind!=125{boot_error(ctx,origin,"unterminated inline module");return 0 as *BootModule;}
+  next=end.next;end.kind=BT_EOF;end.next=0 as *BootToken;
+  child=boot_register(ctx,m.path);if ctx.failed{return 0 as *BootModule;}
+  child.inline_module=true;child.directory=m.directory;child.source=m.source;child.length=m.length;child.tokens=start;
+ }else{boot_error(ctx,next,"expected ';' or an inline module body");return 0 as *BootModule;}
+ if !boot_project_import(ctx,m,child,name.text,0 as *u8,false,public,origin){return 0 as *BootModule;}
+ boot_skip(f,next);return child;
+}
+
+// The same path and visibility checks apply at every level of a use tree.
+// Bound syntax nesting separately from the number of files in the graph.
+fn boot_use_list(ctx:*BootContext,m:*BootModule,base:*BootModule,name:*u8,
+                 start:*BootToken,public:bool,origin:*BootToken,level:i32)->*BootToken{
+ if level>128{boot_error(ctx,start,"use tree nesting exceeds 128");return 0 as *BootToken;}
+ let mut cur:*BootToken=start;let grouped:bool=cur.kind==123;if grouped{cur=cur.next;}
+ loop {
+  if grouped&&cur.kind==125{return cur.next;}
+  if cur.kind==BT_IDENT&&cur.next.kind==58 {
+   let part:*BootToken=cur;let child:*BootModule=boot_child_module(base,part.text,true);
+   if child==0 as *BootModule{boot_error(ctx,cur,"unknown or private nested module");return 0 as *BootToken;}
+   if cur.next.next.kind!=58{boot_error(ctx,cur.next,"expected :: after module");return 0 as *BootToken;}
+   cur=boot_use_list(ctx,m,child,part.text,cur.next.next.next,public,origin,level+1);
+   if ctx.failed{return 0 as *BootToken;}
+  }else{
+   let mut alias:*u8=name;let mut symbol:*u8=0 as *u8;let wildcard:bool=cur.kind==42;
+   if !wildcard{
+    if !boot_project_name(ctx,cur){return 0 as *BootToken;}
+    symbol=cur.text;alias=symbol;
+   }
+   cur=cur.next;
+   if boot_project_word(cur,"as"){
+    if wildcard{boot_error(ctx,cur,"wildcard import cannot have an alias");return 0 as *BootToken;}
+    cur=cur.next;if !boot_project_name(ctx,cur){return 0 as *BootToken;}
+    alias=cur.text;cur=cur.next;
+   }
+   if !boot_project_import(ctx,m,base,alias,symbol,wildcard,public,origin){return 0 as *BootToken;}
+  }
+  if !grouped{return cur;}
+  if cur.kind==125{return cur.next;}
+  if cur.kind!=44{boot_error(ctx,cur,"expected ',' or '}' after grouped import");return 0 as *BootToken;}
+  cur=cur.next;
+ }
+}
+fn boot_use(ctx:*BootContext,f:*LoadFrame,origin:*BootToken,public:bool)->*BootModule{
+ let m:*BootModule=f.module;let first:*BootToken=origin.next;
+ if !boot_project_name(ctx,first){return 0 as *BootModule;}
+ let name:*u8=first.text;let mut cur:*BootToken=first.next;
+ if cur.kind==58 && cur.next.kind!=58 {boot_error(ctx,cur,"expected :: in import");return 0 as *BootModule;}
+ let mut target:*BootModule=f.pending;
+ if target==0 as *BootModule{
+  target=boot_child_module(m,name,false);
   if target==0 as *BootModule{
-   let target_path:*u8=boot_project_find(ctx,module,name,original);if ctx.failed{return 0 as *BootModule;}
-   target=boot_project_load(ctx,target_path,depth+1,original);if ctx.failed{return 0 as *BootModule;}
+   let path:*u8=boot_project_find(ctx,m,name,origin);if ctx.failed{return 0 as *BootModule;}
+   target=boot_open(ctx,path,f.depth+1,origin);if ctx.failed{return 0 as *BootModule;}
+   if target.state==1{f.pending=target;return target;}
   }
-  while selected && !grouped && cursor.kind==BT_IDENT && cursor.next.kind==58{
-   target=boot_child_module(target,cursor.text,true);if target==0 as *BootModule{boot_error(ctx,cursor,"unknown or private nested module");return 0 as *BootModule;}
-   cursor=cursor.next;if cursor.next.kind!=58{boot_error(ctx,cursor,"expected :: after module");return 0 as *BootModule;}cursor=cursor.next.next;
-   if cursor.kind==123{grouped=true;cursor=cursor.next;}
-  }
-  boot_project_context(ctx,module);ctx.cursor=original;
-  let mut complete:bool=false;
-  while !complete{
-   if grouped&&cursor.kind==125{cursor=cursor.next;break;}
-   let mut alias:*u8=name;let mut symbol:*u8=0 as *u8;let mut wildcard:bool=false;
-   if selected{
-    if cursor.kind==42{wildcard=true;cursor=cursor.next;}
-    else{if !boot_project_name(ctx,cursor){return 0 as *BootModule;}symbol=cursor.text;alias=symbol;cursor=cursor.next;}
-   }
-   if boot_project_word(cursor,"as"){
-    if wildcard{boot_error(ctx,cursor,"wildcard import cannot have an alias");return 0 as *BootModule;}
-    cursor=cursor.next;if !boot_project_name(ctx,cursor){return 0 as *BootModule;}alias=cursor.text;cursor=cursor.next;
-   }
-   if !boot_project_import(ctx,module,target,alias,symbol,wildcard,public,original){return 0 as *BootModule;}
-   if !grouped{complete=true;}else{
-    if cursor.kind==44{cursor=cursor.next;}
-    else{if cursor.kind==125{cursor=cursor.next;complete=true;}else{boot_error(ctx,cursor,"expected ',' or '}' after grouped import");return 0 as *BootModule;}}
-   }
-  }
-  if cursor.kind==59{cursor=cursor.next;}
-  if previous_token==(0 as *BootToken){module.tokens=cursor;}else{previous_token.next=cursor;}
  }
- ctx.tokens=module.tokens;ctx.cursor=module.tokens;
- if script{if !boot_script_parse(ctx){return 0 as *BootModule;}}else{if !boot_parse(ctx){return 0 as *BootModule;}}module.items=ctx.program.body;module.state=2;return module;
+ f.pending=0 as *BootModule;
+ if cur.kind==58{
+  cur=boot_use_list(ctx,m,target,name,cur.next.next,public,origin,0);if ctx.failed{return 0 as *BootModule;}
+ }else{
+  let mut alias:*u8=name;
+  if boot_project_word(cur,"as"){
+   cur=cur.next;if !boot_project_name(ctx,cur){return 0 as *BootModule;}
+   alias=cur.text;cur=cur.next;
+  }
+  if !boot_project_import(ctx,m,target,alias,0 as *u8,false,public,origin){return 0 as *BootModule;}
+ }
+ if cur.kind==59{cur=cur.next;}
+ boot_skip(f,cur);return 0 as *BootModule;
+}
+fn boot_project_load(ctx:*BootContext,path:*u8)->*BootModule {
+ let root:*BootModule=boot_open(ctx,path,0,0 as *BootToken);
+ if ctx.failed{return 0 as *BootModule;}
+ let mut f:*LoadFrame=boot_frame(ctx,0 as *LoadFrame,root);
+ while f!=0 as *LoadFrame && !ctx.failed{
+  let m:*BootModule=f.module;boot_project_context(ctx,m);
+  let cur:*BootToken=f.current;ctx.cursor=cur;
+  if cur.kind==BT_EOF{
+   if f.declaring{f.declaring=false;f.current=m.tokens;f.previous=0 as *BootToken;f.braces=0;continue;}
+   ctx.cursor=m.tokens;
+   if f.script{if !boot_script_parse(ctx){return 0 as *BootModule;}}
+   else if !boot_parse(ctx){return 0 as *BootModule;}
+   m.items=ctx.program.body;m.state=2;f=f.parent;continue;
+  }
+  let public:bool=f.braces==0&&boot_project_word(cur,"pub");
+  let mut keyword:*BootToken=cur;if public{keyword=cur.next;}
+  let mut pending:*BootModule=0 as *BootModule;
+  if f.braces==0&&f.declaring&&boot_project_word(keyword,"mod"){
+   pending=boot_declaration(ctx,f,keyword,public);
+  }else if f.braces==0&&!f.declaring&&boot_project_word(keyword,"use"){
+   pending=boot_use(ctx,f,keyword,public);
+  }else{
+   if cur.kind==123||(f.script&&cur.kind==BS_INDENT){f.braces+=1;}
+   else if (cur.kind==125||(f.script&&cur.kind==BS_DEDENT))&&f.braces>0{f.braces-=1;}
+   f.previous=cur;f.current=cur.next;
+  }
+  if pending!=0 as *BootModule&&pending.state==1&&!ctx.failed{f=boot_frame(ctx,f,pending);}
+ }
+ if ctx.failed{return 0 as *BootModule;}
+ return root;
 }
 pub fn boot_project(ctx:*BootContext,path:*u8)->bool {
  let canonical:*u8=boot_source_realpath(ctx,path);if canonical==(0 as *u8) {boot_error(ctx,0 as *BootToken,"cannot resolve input source");return false;}
  let owned:*u8=boot_copy(ctx,canonical,(strlen(canonical) as u64));free(canonical as *void);if owned==(0 as *u8) {return false;}
- let root:*BootModule=boot_project_load(ctx,owned,0,0 as *BootToken);if root==(0 as *BootModule) {return false;}
+ let root:*BootModule=boot_project_load(ctx,owned);if root==(0 as *BootModule) {return false;}
  boot_project_context(ctx,root);ctx.cursor=root.tokens;
  let program:*BootNode=boot_node(ctx,BN_PROGRAM,root.tokens);if program==(0 as *BootNode) {return false;}
  let mut module:*BootModule=ctx.modules;let mut tail:*BootNode=0 as *BootNode;

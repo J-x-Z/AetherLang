@@ -8,7 +8,7 @@ use lsp_utf16::*;
 use lsp_vfs::*;
 pub fn ls_analyze(server:*LspServer,path:*u8)->*BootContext{
  let ctx:*BootContext=boot_context_new(0 as *u8,0,path);if ctx==0 as *BootContext{return ctx;}
- ctx.quiet=true;ctx.index_patterns=true;ctx.overlays=server.documents;ctx.roots=server.config.roots;ctx.mapped=server.config.mapped;
+ ctx.budget=server.config.budget;ctx.quiet=true;ctx.index_patterns=true;ctx.overlays=server.documents;ctx.roots=server.config.roots;ctx.mapped=server.config.mapped;
  if boot_project(ctx,path){boot_check(ctx);}return ctx;
 }
 pub fn ls_module(ctx:*BootContext,path:*u8)->*BootModule{

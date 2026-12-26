@@ -217,15 +217,18 @@ bad = {
  'imported-syntax': ({'main.aeth':'use lib;fn main(){}','lib.aeth':'\npub fn broken( {'}, 'lib.aeth:2:'),
  'imported-type': ({'main.aeth':'use lib;fn main(){}','lib.aeth':'\npub fn broken()->i32{return true;}'}, 'lib.aeth:2:'),
  'unbound-module': ({'main.aeth':'fn main()->i32{return missing::value();}'}, 'unknown imported module'),
- 'module-limit': ({**{f'm{i}.aeth':'pub fn value(){}' for i in range(256)}, 'main.aeth':''.join(f'use m{i};' for i in range(256))+'fn main(){}'}, 'source graph exceeds 256 modules'),
- 'depth-limit': ({**{f'm{i}.aeth':f'use m{i+1};' for i in range(65)}, 'm65.aeth':'pub fn end(){}', 'main.aeth':'use m0;fn main(){}'}, 'module import depth exceeds 64'),
+ 'module-limit': ({**{f'm{i}.aeth':'pub fn value(){}' for i in range(256)}, 'main.aeth':''.join(f'use m{i};' for i in range(256))+'fn main(){}'}, 'source graph exceeds --max-modules'),
+ 'depth-limit': ({**{f'm{i}.aeth':f'use m{i+1};' for i in range(65)}, 'm65.aeth':'pub fn end(){}', 'main.aeth':'use m0;fn main(){}'}, 'module import depth exceeds --max-depth'),
 }
 for name, (contents, diagnostic) in bad.items():
     folder = files('reject-'+name, contents)
     output = folder / 'prior.c'
     output.write_text('USER CONTENT\n')
-    run(name+'-check-rejected', [compiler, folder / 'main.aeth', '--check'], expected=1, diagnostic=diagnostic)
-    run(name+'-emit-rejected', [compiler, folder / 'main.aeth', *emit_flags, '-o', output], expected=1, diagnostic=diagnostic)
+    limits = {'module-limit': ['--max-modules', '256'], 'depth-limit': ['--max-depth', '64']}.get(name, [])
+    if limits:
+        run(name+'-expanded-budget', [compiler, folder / 'main.aeth', '--check'])
+    run(name+'-check-rejected', [compiler, folder / 'main.aeth', '--check', *limits], expected=1, diagnostic=diagnostic)
+    run(name+'-emit-rejected', [compiler, folder / 'main.aeth', *limits, *emit_flags, '-o', output], expected=1, diagnostic=diagnostic)
     record(name+'-output-preserved', output.read_text() == 'USER CONTENT\n')
 
 trap_folder = files('container-traps', {'main.aeth':(root/'tests/regressions/bootstrap/container_traps.aeth').read_text()})

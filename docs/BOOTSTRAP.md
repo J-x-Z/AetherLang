@@ -85,7 +85,7 @@ and `use library::*;`. Flat groups such as
 `use library::{first, second as alias};` are supported. Named imports permit `library::function()`,
 `library::CONSTANT`, and `*library::Type`; selected and wildcard imports bring
 public declarations into the file's scope. A wildcard also binds its module
-name. Public re-exports preserve type identity through aliases and diamond imports. Nested import trees remain unsupported.
+name. Public re-exports preserve type identity through aliases and diamond imports. `0.4.0-dev` also handles nested groups such as `use lib::{a::{Item as T, size}, b::count};`, with the same visibility rules at every level.
 
 Each module has private functions, constants and nominal struct types; `pub`
 exports a declaration, while `extern "C"` declarations expose their ABI name.
@@ -235,10 +235,15 @@ The self-hosted compiler implements a subset of the primary compiler. Its data
 model covers the supported 64-bit hosts and this specific freestanding target.
 Clang performs optimization and instruction selection.
 
-The compiler owns an arena released on success and failure, limits input to
-32 MiB across the source graph and arena allocations to 512 MiB. Module
-loading is limited to 256 unique files and an import depth of 64; syntactic and
-actual AST depth are also bounded. Output is written to a temporary sibling and atomically renamed; failed
+In the 0.4 candidate, the native loader uses an explicit depth-first stack.
+Defaults are 4096 modules (including inline modules), depth 256, 64 MiB of
+input and 768 MiB for the zeroed chunk arena. The arena includes headers and
+unused tails. It is released on success and failure. It is separate from host
+toolchain memory. To restore the 0.3.3 limits pass
+`--max-modules 256 --max-depth 64 --source-mib 32 --arena-mib 512` to the
+self-hosted compiler or its LSP. Maximum accepted values are 65536, 1024,
+512 and 4096 respectively. A larger cap reserves no memory up front.
+Use tree nesting is independently bounded at 128. Syntax and AST depth remain bounded. Output is written to a temporary sibling and atomically renamed; failed
 compilation leaves an existing output intact. Output may not replace the
 entry source or any imported source, including canonical path aliases. Handles and raw pointers in compiled programs have explicit
 lifetimes. Values explicitly declared with `own T` can use a typed `@drop` destructor for scope exits, errors and cancellation.

@@ -1,0 +1,38 @@
+[
+  {
+    "round": 0,
+    "name": "base/bin",
+    "rss": 40878080,
+    "seconds": 0.49
+  },
+  {
+    "round": 0,
+    "name": "bin",
+    "rss": 31948800,
+    "seconds": 0.4
+  },
+  {
+    "round": 1,
+    "name": "base/bin",
+    "rss": 40779776,
+    "seconds": 0.3
+  },
+  {
+    "round": 1,
+    "name": "bin",
+    "rss": 31965184,
+    "seconds": 0.12
+  },
+  {
+    "round": 2,
+    "name": "base/bin",
+    "rss": 40861696,
+    "seconds": 0.2
+  },
+  {
+    "round": 2,
+    "name": "bin",
+    "rss": 31948800,
+    "seconds": 0.09
+  }
+]
