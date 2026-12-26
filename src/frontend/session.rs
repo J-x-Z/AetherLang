@@ -59,6 +59,7 @@ impl Session {
     pub fn parse_for_target(path: &Path, source: String, search: ModuleSearch, overlays: HashMap<PathBuf, String>, target: &str, index_templates: bool) -> Result<Self, Diagnostic> {
         let width = crate::types::PointerWidth::for_target(target).map_err(Diagnostic::from)?;
         let mut overlays=overlays;
+        let mut script_types = Default::default();
         let (core, script_map) = if path.extension().is_some_and(|x| x == "ath") {
             let mut parser = crate::script::parser::Parser::new(&source);
             let module = parser.parse().map_err(|e| script_error(path, &source, "E1100", e, parser.error_span))?;
@@ -67,7 +68,10 @@ impl Session {
             if !prelude.is_empty() {
                 let mut imported=Resolver::new(search.clone()).with_overlays(overlays.clone());
                 let imported_program=imported.resolve(path,prelude).map_err(|e|Self::make_diagnostic(&imported,None,&e))?;
-                transpiler=transpiler.with_core_imports(&imported_program,&imported.root_bindings,&requested,width).map_err(|e|script_error(path,&source,"E1101",e,None))?;
+                let (bindings, types) = imported.script_bindings(&imported_program)
+                    .map_err(|e| Self::make_diagnostic(&imported, None, &e))?;
+                script_types = types;
+                transpiler=transpiler.with_core_imports(&imported_program,&bindings,&requested,width).map_err(|e|script_error(path,&source,"E1101",e,None))?;
                 // Use exactly the declaration snapshots inspected above during
                 // final resolution, including editor overlays.
                 for file in imported.sources.into_iter().skip(1) {overlays.insert(file.path,file.text);}
@@ -77,6 +81,7 @@ impl Session {
             (core, Some(map))
         } else { (source, None) };
         let mut resolver = Resolver::new(search).with_overlays(overlays);
+        resolver.script_types = script_types;
         let program = resolver.resolve(path, core).map_err(|e| Self::make_diagnostic(&resolver, script_map.as_ref(), &e))?;
         let mut templates = Vec::new();
         let mut origins = super::specialize::Origins::default();

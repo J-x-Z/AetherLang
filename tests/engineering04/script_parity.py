@@ -136,6 +136,67 @@ def check_locations(tool, compiler, out):
     return rows
 
 
+def implicit_types(out):
+    # Only make/read_cell are in Script scope. Their Result head lives in a
+    # dependency, while the two nominal Cell payloads have identical layouts.
+    module = """use result::Result;
+pub struct Cell { n:i32 }
+pub fn make(n:i32)->Result<Cell,i32> { Result::Ok(Cell{n:n}) }
+pub fn read_cell(r:Result<Cell,i32>)->i32 {
+    match r { Result::Ok(v)=>v.n, Result::Err(e)=>e }
+}
+"""
+    for name in ("values", "second"):
+        (out / (name + ".aeth")).write_text(module)
+    (out / "__aeth_script_types.aeth").write_text("pub struct T1 { value:i32 }\n")
+    (out / "hidden.aeth").write_text("struct Secret { n:i32 }\npub fn secret()->Secret { Secret { n:1 } }\n")
+    minimal = out / "indirect.ath"
+    minimal.write_text("from values import make, read_cell\ndef main():\n    return read_cell(make(0))\n")
+    locals_ = out / "indirect_locals.ath"
+    locals_.write_text("""from second import read_cell as consume, make as other
+from values import make, read_cell
+from __aeth_script_types import T1
+
+def main():
+    __aeth_m2_Result = 1
+    __aeth_script_types = 2
+    if __aeth_m2_Result < __aeth_script_types:
+        v = make(7)
+    else:
+        v = make(0)
+    u = other(13)
+    return read_cell(v) + consume(u) - 20
+""")
+    return [(minimal, b""), (locals_, b"")]
+
+
+def reject_implicit_names(tool, compiler, out):
+    invalid = {
+        "distinct": "from second import make\nfrom values import read_cell\ndef main():\n    return read_cell(make(1))\n",
+        "private": "from hidden import Secret\ndef main():\n    return 0\n",
+        "not_reexported": "from values import Result\ndef main():\n    return 0\n",
+    }
+    if tool == "seed":
+        # Script's typed import reader must not open a private record merely
+        # because it occurs in a public signature.
+        invalid["private_result"] = "from hidden import secret\ndef main():\n    v = secret()\n    return 0\n"
+    rows = []
+    for name, source in invalid.items():
+        path = out / ("indirect-" + name + ".ath")
+        path.write_text(source)
+        p = subprocess.run([compiler, "check", path, "--sysroot", ROOT, "--backend", "c",
+                            "--error-format", "json"], capture_output=True, timeout=15)
+        assert p.returncode == 1 and not p.stdout, (tool, name, p)
+        diagnostic = json.loads(p.stderr)
+        if name == "distinct":
+            assert "type mismatch" in diagnostic["message"].lower(), (tool, diagnostic)
+        else:
+            assert "private" in diagnostic["message"] or "no public import" in diagnostic["message"], diagnostic
+            assert "__aeth_m" not in diagnostic["message"], diagnostic
+        rows.append(dict(tool=tool, name=name, code=diagnostic["code"]))
+    return rows
+
+
 def run(args):
     out = args.work_dir.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -143,12 +204,13 @@ def run(args):
     if args.seed:
         tools["seed"] = args.seed.resolve()
     matrix = [("c", 2)] if args.quick else [(b, o) for b in ("c", "llvm") for o in (0, 2)]
-    records = {"runs": [], "rejects": [], "classified": [], "locations": []}
+    records = {"runs": [], "rejects": [], "classified": [], "locations": [], "import_rejects": []}
     multiline = (FIXTURES / "grouping.ath").read_text()
     crlf = out / "换行.ath"
     crlf.write_bytes(multiline.replace("\n", "\r\n").encode())
     output = "你好，Aether! ' []\n".encode()
     examples = [(FIXTURES/"linkage.aeth", b""), (crlf, output)]
+    examples.extend(implicit_types(out))
     if not args.quick:
         extra = out / "quotes.ath"
         extra.write_text("def main():\n    print('quoted \"#\"')\n" +
@@ -171,8 +233,9 @@ def run(args):
     }
     for tool, compiler in tools.items():
         records["locations"].extend(check_locations(tool, compiler, out))
+        records["import_rejects"].extend(reject_implicit_names(tool, compiler, out))
         for f, expected in examples:
-            sample([compiler, "check", f, "--backend", "c"])
+            sample([compiler, "check", f, "--sysroot", ROOT, "--backend", "c"])
             for backend, opt in matrix:
                 exe = out / f"{tool}-{f.stem}-{backend}-{opt}"
                 meta = build(compiler, f, exe, backend, opt)
@@ -216,6 +279,7 @@ def run(args):
     (out/"script.json").write_text(json.dumps(records, indent=2, ensure_ascii=False)+"\n")
     print(len(records["runs"]), "executions,", len(records["rejects"]), "diagnostics,",
           len(records["locations"]), "CLI/LSP ranges and repairs,",
+          len(records["import_rejects"]), "type visibility and identity rejections,",
           len(records["classified"]), "full Unicode comparisons")
 
 

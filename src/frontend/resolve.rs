@@ -120,7 +120,21 @@ impl ModuleSearch {
     }
 }
 
+// The import prelude and the lowered Script root are resolved separately.
+// A module number or a mangled name from the prelude is not a stable identity.
+#[derive(PartialEq, Eq, Hash)]
+struct ScriptTypeOrigin {
+    path: PathBuf,
+    bytes: std::ops::Range<usize>,
+    spelling: String,
+    kind: std::mem::Discriminant<Item>,
+}
+
+#[derive(Default)]
+pub(super) struct ScriptTypes(HashMap<ScriptTypeOrigin, String>);
+
 pub struct Resolver {
+    pub(super) script_types: ScriptTypes,
     /// Public/imported source spellings visible in the root module.
     pub root_bindings:HashMap<String,String>,
     pub sources: Vec<SourceFile>,
@@ -139,7 +153,7 @@ pub struct Resolver {
 
 impl Resolver {
     pub fn new(search: ModuleSearch) -> Self {
-        Self { root_bindings:HashMap::new(), sources: vec![], search, loaded: HashMap::new(), loading: vec![], items: vec![], next_module: 0, module_owners: HashMap::new(), foreign_uses: HashMap::new(), entrypoint_enabled: true, overlays: HashMap::new(), namespace: "__aeth_m".into(), source_identifiers: HashSet::new() }
+        Self { script_types: ScriptTypes::default(), root_bindings:HashMap::new(), sources: vec![], search, loaded: HashMap::new(), loading: vec![], items: vec![], next_module: 0, module_owners: HashMap::new(), foreign_uses: HashMap::new(), entrypoint_enabled: true, overlays: HashMap::new(), namespace: "__aeth_m".into(), source_identifiers: HashSet::new() }
     }
 
     pub fn with_overlays(mut self, overlays: HashMap<PathBuf, String>) -> Self {
@@ -194,6 +208,66 @@ impl Resolver {
     pub fn original_name<'a>(&self, name: &'a str) -> Option<&'a str> {
         let (module, original) = name.strip_prefix(&self.namespace)?.split_once('_')?;
         if !module.is_empty() && module.bytes().all(|byte| byte.is_ascii_digit()) { Some(original) } else { None }
+    }
+
+    // Only nominal types that Core would export can be carried through a
+    // public signature. Never grant access to another module's private names.
+    fn script_type<'a>(&self, item: &'a Item) -> Result<Option<(ScriptTypeOrigin, &'a str)>> {
+        let id = match item {
+            Item::Struct(s) if s.is_pub => &s.name,
+            Item::Enum(e) => &e.name, // Enums are public in definition().
+            _ => return Ok(None),
+        };
+        let changed = || Error::ModuleError("inconsistent Script type declaration snapshot".into());
+        let source = self.sources.get(id.span.file_id).ok_or_else(changed)?;
+        let bytes = id.span.start..id.span.end;
+        let spelling = source.text.get(bytes.clone()).ok_or_else(changed)?;
+        if self.original_name(&id.name) != Some(spelling) { return Err(changed()); }
+        let origin = ScriptTypeOrigin {
+            path: source.path.clone(), bytes, spelling: spelling.into(), kind: std::mem::discriminant(item),
+        };
+        Ok(Some((origin, &id.name)))
+    }
+
+    /// Supply an internal spelling for a public dependency type when a local
+    /// declaration must name it. Qualified paths cannot be written as Script
+    /// identifiers. Keep explicit imports and re-exports canonical.
+    pub(super) fn script_bindings(&self, program: &Program) -> Result<(HashMap<String, String>, ScriptTypes)> {
+        let mut bindings = self.root_bindings.clone();
+        let visible: HashSet<_> = self.root_bindings.values().map(String::as_str).collect();
+        let mut types = ScriptTypes::default();
+        let mut next = 0;
+        for item in &program.items {
+            let Some((origin, target)) = self.script_type(item)? else { continue };
+            if visible.contains(target) { continue; }
+            let alias = loop {
+                next += 1;
+                let name = format!("__aeth_script_types::T{next}");
+                if !bindings.contains_key(&name) { break name; }
+            };
+            bindings.insert(alias.clone(), target.into());
+            if types.0.insert(origin, alias).is_some() {
+                return Err(Error::ModuleError("ambiguous Script type declaration".into()));
+            }
+        }
+        Ok((bindings, types))
+    }
+
+    fn resolved_script_types(&self) -> Result<HashMap<String, String>> {
+        let mut types = HashMap::new();
+        if self.script_types.0.is_empty() { return Ok(types); }
+        for item in &self.items {
+            let Some((origin, target)) = self.script_type(item)? else { continue };
+            if let Some(alias) = self.script_types.0.get(&origin) {
+                if types.insert(alias.clone(), target.into()).is_some() {
+                    return Err(Error::ModuleError("ambiguous Script type declaration".into()));
+                }
+            }
+        }
+        if types.len() != self.script_types.0.len() {
+            return Err(Error::ModuleError("Script type declarations changed during lowering".into()));
+        }
+        Ok(types)
     }
 
     fn resolve_once(&mut self, path: &Path, source: String) -> Result<Program> {
@@ -348,9 +422,12 @@ impl Resolver {
             qualified_names(module, child, &mut names);
         }
         if root {self.root_bindings=names.iter().map(|(name,value)|(name.clone(),value.emitted.clone())).collect();}
+        // These bindings are type-only, local to the generated Script root.
+        // Exports, source lookup and value resolution never see them.
+        let script_types = if root { self.resolved_script_types()? } else { HashMap::new() };
         for mut item in items {
             if matches!(item, Item::Use(_) | Item::Module(_)) { continue; }
-            Rewriter { names: &names, foreign_uses: &mut self.foreign_uses, modules: modules.keys().cloned().collect(), locals: HashSet::new(), type_locals: HashSet::new(), const_locals: HashSet::new(), normalize_main: root && self.entrypoint_enabled, zero_status_returns: false }.item(&mut item)?;
+            Rewriter { script_types: &script_types, names: &names, foreign_uses: &mut self.foreign_uses, modules: modules.keys().cloned().collect(), locals: HashSet::new(), type_locals: HashSet::new(), const_locals: HashSet::new(), normalize_main: root && self.entrypoint_enabled, zero_status_returns: false }.item(&mut item)?;
             match &item {
                 Item::Function(function) => { self.module_owners.insert(function.span, id); }
                 Item::Impl(block) => { for method in &block.methods { self.module_owners.insert(method.span, id); } }
@@ -430,17 +507,24 @@ fn definition(item: &Item) -> Option<(&str, bool)> {
     }
 }
 
-struct Rewriter<'a> { names: &'a HashMap<String, ResolvedName>, foreign_uses: &'a mut HashMap<Span, Span>, modules: HashSet<String>, locals: HashSet<String>, type_locals: HashSet<String>, const_locals: HashSet<String>, normalize_main: bool, zero_status_returns: bool }
+struct Rewriter<'a> { script_types: &'a HashMap<String, String>, names: &'a HashMap<String, ResolvedName>, foreign_uses: &'a mut HashMap<Span, Span>, modules: HashSet<String>, locals: HashSet<String>, type_locals: HashSet<String>, const_locals: HashSet<String>, normalize_main: bool, zero_status_returns: bool }
 impl Rewriter<'_> {
     fn name(&self, name: &mut String) { if let Some(new) = self.names.get(name) { *name = new.emitted.clone(); } }
     fn ident(&self, id: &mut Ident) { self.name(&mut id.name); }
+    fn type_name(&self, name: &mut String) {
+        if let Some(target) = self.script_types.get(name) {
+            name.clone_from(target);
+        } else {
+            self.name(name);
+        }
+    }
     fn ty(&mut self, ty: &mut Type) -> Result<()> {
         match ty {
             Type::Dyn(n, _) => { if !self.type_locals.contains(n) { self.name(n); } },
             Type::Named(n, _) => if !self.type_locals.contains(n) && !self.const_locals.contains(n)
-                && !n.split_once("::").is_some_and(|(base, _)| self.type_locals.contains(base)) { self.name(n); },
-            Type::Generic(n, args, _) => { if !self.type_locals.contains(n) { self.name(n); } for ty in args { self.ty(ty)?; } }
-            Type::GenericWithArgs { name, args, .. } => { if !self.type_locals.contains(name) { self.name(name); } for arg in args { match arg { GenericArg::Type(t) => self.ty(t)?, GenericArg::Const(e) => self.expr(e)? } } }
+                && !n.split_once("::").is_some_and(|(base, _)| self.type_locals.contains(base)) { self.type_name(n); },
+            Type::Generic(n, args, _) => { if !self.type_locals.contains(n) { self.type_name(n); } for ty in args { self.ty(ty)?; } }
+            Type::GenericWithArgs { name, args, .. } => { if !self.type_locals.contains(name) { self.type_name(name); } for arg in args { match arg { GenericArg::Type(t) => self.ty(t)?, GenericArg::Const(e) => self.expr(e)? } } }
             Type::Pointer(t, _) | Type::Slice(t, _) | Type::Volatile(t, _) => self.ty(t)?,
             Type::Ref { inner, .. } | Type::Owned { inner, .. } => self.ty(inner)?,
             Type::Array { elem, .. } => self.ty(elem)?,
@@ -635,6 +719,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn script_types_follow_declarations_across_module_order_and_namespace_changes() {
+        let dir = std::env::temp_dir().join(format!("aether-script-types-{}", std::process::id()));
+        let root = dir.join("root.ath");
+        let record = "pub struct Cell { value:i32 }";
+        let files = HashMap::from([
+            (dir.join("a.aeth"), record.to_owned()),
+            (dir.join("b.aeth"), record.to_owned()),
+            (dir.join("left.aeth"), "use a::Cell; pub fn left(x:Cell)->Cell { x }".into()),
+            (dir.join("right.aeth"), "use b::Cell; pub fn right(x:Cell)->Cell { x }".into()),
+        ]);
+        let mut prelude = Resolver::new(ModuleSearch::default()).with_overlays(files.clone());
+        let program = prelude.resolve(&root, "use left::left; use right::right;".into()).unwrap();
+        let (bindings, types) = prelude.script_bindings(&program).unwrap();
+        assert_eq!(types.0.len(), 2);
+        let cell = |resolver: &Resolver, program: &Program| {
+            program.items.iter().find_map(|item| match item {
+                Item::Struct(s) if resolver.sources[s.name.span.file_id].path == dir.join("a.aeth") => Some(s.name.clone()),
+                _ => None,
+            }).unwrap()
+        };
+        let before = cell(&prelude, &program);
+        let alias = bindings.iter().find(|(_, target)| **target == before.name).unwrap().0;
+        // The second pass reverses two byte-identical modules and forces a
+        // namespace retry. Neither file_id nor the first emitted name is stable.
+        let lowered = format!("use right::right; use left::left; fn __aeth_m_probe(x:{alias})->{alias} {{ x }}");
+        let mut resolver = Resolver::new(ModuleSearch::default()).with_overlays(files.clone());
+        resolver.script_types = types;
+        let resolved = resolver.resolve(&root, lowered.clone()).unwrap();
+        let after = cell(&resolver, &resolved);
+        assert_ne!(before.span.file_id, after.span.file_id);
+        assert_ne!(before.name, after.name);
+        assert!(!resolver.root_bindings.contains_key(alias));
+        assert!(resolved.items.iter().any(|item| matches!(item,
+            Item::Function(f) if f.name.span.file_id == 0
+                && matches!(&f.ret_type, Some(Type::Named(n, _)) if n == &after.name))));
+
+        let mut changed = files;
+        changed.get_mut(&dir.join("a.aeth")).unwrap().insert_str(0, "\n");
+        let mut replay = Resolver::new(ModuleSearch::default()).with_overlays(changed);
+        replay.script_types = prelude.script_bindings(&program).unwrap().1;
+        assert!(matches!(replay.resolve(&root, lowered),
+            Err(Error::ModuleError(message)) if message.contains("type declarations changed")));
+    }
+
+    #[test]
     fn late_namespace_collisions_replay_the_complete_overlay_snapshot() {
         let directory = std::env::temp_dir().join(format!("aether-resolver-overlay-{}", std::process::id()));
         let root = directory.join("main.aeth");
@@ -663,7 +792,7 @@ mod tests {
         let names = [("T", "__module_T"), ("N", "__module_N"), ("identity", "__module_identity"), ("Container", "__module_Container")]
             .into_iter().map(|(key, emitted)| (key.into(), ResolvedName { emitted: emitted.into(), foreign_declaration: None })).collect();
         let mut program = Parser::new(Lexer::new("fn identity<T>(value: T) -> T { value } struct Container<T, const N: usize> { value: T }", 0)).parse_program().unwrap();
-        let mut rewriter = Rewriter { names: &names, foreign_uses: &mut HashMap::new(), modules: HashSet::new(), locals: HashSet::new(), type_locals: HashSet::new(), const_locals: HashSet::new(), normalize_main: false, zero_status_returns: false };
+        let mut rewriter = Rewriter { script_types: &HashMap::new(), names: &names, foreign_uses: &mut HashMap::new(), modules: HashSet::new(), locals: HashSet::new(), type_locals: HashSet::new(), const_locals: HashSet::new(), normalize_main: false, zero_status_returns: false };
         for item in &mut program.items { rewriter.item(item).unwrap(); }
         let Item::Function(function) = &program.items[0] else { panic!("expected fn") };
         assert_eq!(function.name.name, "__module_identity");
@@ -676,7 +805,7 @@ mod tests {
     fn default_entry_normalization_does_not_change_closure_returns() {
         let mut program = Parser::new(Lexer::new("fn main() { let callback: i64 = | | { return; }; return; }", 0)).parse_program().unwrap();
         let names = HashMap::new();
-        let mut rewriter = Rewriter { names: &names, foreign_uses: &mut HashMap::new(), modules: HashSet::new(), locals: HashSet::new(), type_locals: HashSet::new(), const_locals: HashSet::new(), normalize_main: true, zero_status_returns: false };
+        let mut rewriter = Rewriter { script_types: &HashMap::new(), names: &names, foreign_uses: &mut HashMap::new(), modules: HashSet::new(), locals: HashSet::new(), type_locals: HashSet::new(), const_locals: HashSet::new(), normalize_main: true, zero_status_returns: false };
         rewriter.item(&mut program.items[0]).unwrap();
         let Item::Function(function) = &program.items[0] else { panic!("expected fn") };
         let Stmt::Let { value: Some(Expr::Closure { body, .. }), .. } = &function.body.stmts[0] else { panic!("expected closure") };

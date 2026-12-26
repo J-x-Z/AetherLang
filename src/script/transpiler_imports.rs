@@ -30,7 +30,9 @@ impl Reader<'_> {
         Ok(())
     }
     fn public_name(&self, name: &str) -> Result<String> {
-        self.names.get(name).cloned().ok_or_else(|| format!("imported API exposes private or unsupported type '{name}'").into())
+        self.names.get(name).cloned().ok_or_else(|| {
+            "imported API exposes a private or unsupported type; provide a public Core adapter".into()
+        })
     }
     fn ty(&self, ty: &core::Type, depth: usize) -> Result<ScriptType> {
         if depth > 64 {
@@ -118,12 +120,24 @@ impl ImportedApi {
                 }
             }
         }
+        // A dependency graph can contain many public record and enum types.
+        // Each is unique, unlike repeated extern declarations. Avoid a full
+        // program walk per inferred nominal binding.
+        let nominals: HashMap<_, _> = program.items.iter().filter_map(|item| match item {
+            core::Item::Struct(s) => Some((s.name.name.as_str(), item)),
+            core::Item::Enum(e) => Some((e.name.name.as_str(), item)),
+            _ => None,
+        }).collect();
         let mut result = Self::default();
         for (name, target) in bindings {
             reader.parameters.clear();
             let mut found = false;
             let inspected = (|| -> Result<()> {
-                for item in &program.items {
+                let items = match nominals.get(target.as_str()) {
+                    Some(&item) => std::slice::from_ref(item),
+                    None => program.items.as_slice(),
+                };
+                for item in items {
                     match item {
                         core::Item::Function(f) if f.name.name == *target => {
                             found = true;
