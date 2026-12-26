@@ -116,8 +116,22 @@ fn main() {
             cli.target = format!("{arch}-unknown-{suffix}");
         }
     }
-    if let Err(error) = run(&cli) {
-        match cli.error_format {
+    let format = cli.error_format;
+    // Debug visitors have large stack frames. Legal postfix chains can still
+    // reach the depth limit, and the Windows main stack can be as small as 1 MiB.
+    // Reserve address space for this invocation, never change host limits.
+    let result = if cfg!(any(debug_assertions, windows)) {
+        std::thread::Builder::new()
+            .name("aethc".into())
+            .stack_size(if cfg!(debug_assertions) { 64 << 20 } else { 8 << 20 })
+            .spawn(move || run(&cli))
+            .map_err(|err| Diagnostic::from(format!("cannot start compiler worker: {err}")))
+            .and_then(|worker| worker.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+    } else {
+        run(&cli)
+    };
+    if let Err(error) = result {
+        match format {
             ErrorFormat::Human => eprintln!("error: {}", error.render()),
             ErrorFormat::Json => eprintln!("{}", serde_json::to_string(&error).expect("serializable diagnostic")),
         }

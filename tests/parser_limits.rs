@@ -226,6 +226,38 @@ fn ordinary_expression_depth_and_wide_programs_remain_supported() {
 }
 
 #[test]
+fn full_depth_infix_and_postfix_chains_reach_codegen() {
+    let project = Project::new();
+    // 255 expression levels plus the block. Exercise evaluated, skipped, and
+    // repeated cast operands. A depth diagnostic must precede recursive passes.
+    let source = format!(
+        "fn unsafe_div(x:i32)->bool{{return 1/x==1;}}fn main()->i32{{\
+         let sum:i32={};let cast:i32=(1){};let all:bool={};\
+         if sum!=255 || cast!=1 || !all{{return 1;}}\
+         if false && unsafe_div(0){{return 2;}}return 0;}}",
+        vec!["1"; 255].join("+"),
+        " as i32".repeat(254),
+        vec!["true"; 255].join("&&"),
+    );
+    let path = project.file("at-limit.aeth", &source);
+    let result = check(&path);
+    assert_eq!(result.status.code(), Some(0), "{}", String::from_utf8_lossy(&result.stderr));
+    let excessive = project.file("over-limit.aeth", &source.replacen("=1+", "=1+1+", 1));
+    assert_limit(check(&excessive), &excessive);
+    for backend in ["c", "llvm"] {
+        if backend == "llvm" && !cfg!(any(feature = "llvm", feature = "llvm23")) {
+            continue;
+        }
+        let executable = project.0.join(format!("limit-{backend}{}", std::env::consts::EXE_SUFFIX));
+        let mut command = compiler();
+        command.arg(&path).args(["--backend", backend, "-O", "0", "-o"]).arg(&executable);
+        let result = run(command, Vec::new());
+        assert_eq!(result.status.code(), Some(0), "{backend}: {}", String::from_utf8_lossy(&result.stderr));
+        assert_eq!(run(Command::new(executable), Vec::new()).status.code(), Some(0));
+    }
+}
+
+#[test]
 fn lsp_recovers_from_a_depth_diagnostic_after_editing() {
     for (filename, excessive, repaired, code) in [
         (

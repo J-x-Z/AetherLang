@@ -542,7 +542,34 @@ impl IRGenerator {
     /// Generate IR for an expression
     fn generate_expr(&mut self, expr: &ast::Expr) -> Result<Value> {
         if self.get_current_terminator().is_some() { return Ok(Value::Unit); }
-        let value = self.generate_expr_inner(expr)?;
+        // Flat infix chains can occupy the full expression depth budget.
+        // Keep intermediate coercions, evaluation order and terminators intact.
+        let mut pending = Vec::new();
+        let mut current = expr;
+        while let Expr::Binary { left, op, right, .. } = current {
+            if op.is_assignment() {
+                break;
+            }
+            pending.push((current, *op, right.as_ref()));
+            current = left;
+        }
+        let raw = self.generate_expr_inner(current)?;
+        let mut value = self.finish_expr(current, raw)?;
+        while let Some((parent, op, right)) = pending.pop() {
+            if self.get_current_terminator().is_some() { return Ok(Value::Unit); }
+            let raw = if op.is_logical() {
+                self.generate_short_circuit(value, op, right)?
+            } else {
+                let rhs = self.generate_expr(right)?;
+                if self.get_current_terminator().is_some() { return Ok(Value::Unit); }
+                self.binary_values(op, value, rhs)?
+            };
+            value = self.finish_expr(parent, raw)?;
+        }
+        Ok(value)
+    }
+
+    fn finish_expr(&mut self, expr: &ast::Expr, value: Value) -> Result<Value> {
         if let Some(ty) = self.checked_expr_type(expr).filter(|ty|
             self.semantic_facts.as_ref().is_some_and(|facts| facts.is_affine(ty))
         ) {
@@ -609,33 +636,25 @@ impl IRGenerator {
                 } else { Err(crate::utils::Error::CodeGen("unresolved value path".into())) }
             },
             Expr::Binary { left, op, right, .. } => {
-                if matches!(op, ast::BinOp::And | ast::BinOp::Or) {
-                    return self.generate_short_circuit(left, *op, right);
-                }
-                if op.is_assignment() {
-                    // Capture the place and its old value before evaluating the RHS.
-                    let (address, ty) = self.generate_place(left)?;
-                    let old = match op {
-                        ast::BinOp::Compound(operation) => {
-                            Some((operation.binary(), self.load_address(address.clone(), ty.clone())))
-                        }
-                        _ => None,
-                    };
-                    let rhs = self.generate_expr(right)?;
-                    if self.get_current_terminator().is_some() { return Ok(Value::Unit); }
-                    let value = match old {
-                        Some((operation, old)) => self.binary_values(operation, old, rhs)?,
-                        None => self.coerce_value(rhs, &ty),
-                    };
-                    self.transfer_owned_value(&value);
-                    self.initialize_owned_place(&address);
-                    self.emit_current(Instruction::Store { ptr: address, value });
-                    return Ok(Value::Unit);
-                }
-                let lhs = self.generate_expr(left)?;
+                debug_assert!(op.is_assignment());
+                // Capture the place and its old value before evaluating the RHS.
+                let (address, ty) = self.generate_place(left)?;
+                let old = match op {
+                    ast::BinOp::Compound(operation) => {
+                        Some((operation.binary(), self.load_address(address.clone(), ty.clone())))
+                    }
+                    _ => None,
+                };
                 let rhs = self.generate_expr(right)?;
                 if self.get_current_terminator().is_some() { return Ok(Value::Unit); }
-                self.binary_values(*op, lhs, rhs)
+                let value = match old {
+                    Some((operation, old)) => self.binary_values(operation, old, rhs)?,
+                    None => self.coerce_value(rhs, &ty),
+                };
+                self.transfer_owned_value(&value);
+                self.initialize_owned_place(&address);
+                self.emit_current(Instruction::Store { ptr: address, value });
+                Ok(Value::Unit)
             }
 
             Expr::Unary { op, expr: inner, .. } => {
@@ -1259,9 +1278,7 @@ impl IRGenerator {
         value
     }
 
-    fn generate_short_circuit(&mut self, left: &Expr, op: ast::BinOp, right: &Expr) -> Result<Value> {
-        let left_value = self.generate_expr(left)?;
-        if self.get_current_terminator().is_some() { return Ok(Value::Unit); }
+    fn generate_short_circuit(&mut self, left_value: Value, op: ast::BinOp, right: &Expr) -> Result<Value> {
         let left_exit = self.current_block;
         let rhs_block = self.add_block("logical_rhs");
         let merge_block = self.add_block("logical_merge");

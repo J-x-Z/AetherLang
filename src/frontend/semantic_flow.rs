@@ -1467,6 +1467,48 @@ impl<'a> Flow<'a> {
         consume: bool,
         live: &HashSet<String>,
     ) -> Result<Option<Value>> {
+        // Keep recursive operator visits out of the large address/control-flow
+        // frame. Each operand still goes through expr for ownership tracking.
+        if let Expr::Binary { left, op, right, .. } = expression {
+            if !op.is_assignment() {
+                let Some(lhs) = self.expr(left, true, &live_before(left, right, live))? else {
+                    return Ok(None);
+                };
+                if op.is_logical() {
+                    if let Expr::Literal(Literal::Bool(value, _)) = left.as_ref() {
+                        if *value == (*op == BinOp::Or) {
+                            return Ok(Some(Value::empty(ResolvedType::BOOL)));
+                        }
+                    } else {
+                        let before = self.state.clone();
+                        self.state = if self.expr(right, true, live)?.is_some() {
+                            Self::merge(&[before, self.state.clone()])
+                        } else {
+                            before
+                        };
+                        return Ok(Some(Value::empty(ResolvedType::BOOL)));
+                    }
+                }
+                if self.expr(right, true, live)?.is_none() {
+                    return Ok(None);
+                }
+                let ty = if op.is_comparison() || op.is_logical() {
+                    ResolvedType::BOOL
+                } else {
+                    lhs.ty
+                };
+                return Ok(Some(Value::empty(ty)));
+            }
+        }
+        self.expr_other(expression, consume, live)
+    }
+
+    fn expr_other(
+        &mut self,
+        expression: &Expr,
+        consume: bool,
+        live: &HashSet<String>,
+    ) -> Result<Option<Value>> {
         let value = match expression {
             Expr::Literal(literal) => Value::empty(self.analyzer.literal_type(literal)),
             Expr::Layout { .. } => Value::empty(ResolvedType::Primitive(PrimitiveType::Usize(self.analyzer.facts.pointer_width))),
@@ -1561,8 +1603,8 @@ impl<'a> Flow<'a> {
                 op,
                 right,
                 span,
-            } if op.is_assignment() =>
-            {
+            } => {
+                debug_assert!(op.is_assignment());
                 let Some(address) = self.address(left, &live_before(left, right, live))? else {
                     return Ok(None);
                 };
@@ -1590,53 +1632,6 @@ impl<'a> Flow<'a> {
                 self.writable(&address, *span)?;
                 self.write(&address, value, true, *span)?;
                 Value::unit()
-            }
-            Expr::Binary {
-                left, op, right, ..
-            } => {
-                let skips = matches!(
-                    (op, left.as_ref()),
-                    (BinOp::And, Expr::Literal(Literal::Bool(false, _)))
-                        | (BinOp::Or, Expr::Literal(Literal::Bool(true, _)))
-                );
-                let mandatory = matches!(
-                    (op, left.as_ref()),
-                    (BinOp::And, Expr::Literal(Literal::Bool(true, _)))
-                        | (BinOp::Or, Expr::Literal(Literal::Bool(false, _)))
-                );
-                let Some(left) = self.expr(left, true, &live_before(left, right, live))? else {
-                    return Ok(None);
-                };
-                if skips {
-                    return Ok(Some(Value::empty(ResolvedType::BOOL)));
-                }
-                let before = self.state.clone();
-                let right = self.expr(right, true, live)?;
-                if matches!(op, BinOp::And | BinOp::Or) && !mandatory {
-                    self.state = if right.is_some() {
-                        Self::merge(&[before, self.state.clone()])
-                    } else {
-                        before
-                    };
-                } else if right.is_none() {
-                    return Ok(None);
-                }
-                let ty = if matches!(
-                    op,
-                    BinOp::Eq
-                        | BinOp::Ne
-                        | BinOp::Lt
-                        | BinOp::Le
-                        | BinOp::Gt
-                        | BinOp::Ge
-                        | BinOp::And
-                        | BinOp::Or
-                ) {
-                    ResolvedType::BOOL
-                } else {
-                    left.ty
-                };
-                Value::empty(ty)
             }
             Expr::Unary { expr, .. } => {
                 let Some(value) = self.expr(expr, consume, live)? else {

@@ -711,6 +711,38 @@ impl Specializer {
     }
 
     fn expr(&mut self, expr: &mut Expr, expected: Option<&Type>) -> Result<Option<Type>> {
+        if !matches!(expr, Expr::Binary { .. }) {
+            return self.non_binary_expr(expr, expected);
+        }
+
+        // An infix chain is left-deep. Propagate hints on descent, then specialize
+        // each right operand in source order, without nesting the full visitor.
+        let mut pending = Vec::new();
+        let mut current = expr;
+        let mut expected = expected.cloned();
+        let mut lhs = loop {
+            match current {
+                Expr::Binary { left, op, right, span } => {
+                    expected = self.hint(left).or_else(|| self.hint(right)).or_else(|| {
+                        if op.is_comparison() { None } else { expected }
+                    });
+                    pending.push((*op, right.as_mut(), *span));
+                    current = left.as_mut();
+                }
+                leaf => break self.non_binary_expr(leaf, expected.as_ref())?,
+            }
+        };
+        while let Some((op, right, span)) = pending.pop() {
+            let rhs = lhs.as_ref().filter(|t| !matches!(t, Type::Pointer(..) | Type::Ref { .. }));
+            self.expr(right, rhs)?;
+            if op.is_comparison() || op.is_logical() {
+                lhs = Some(named("bool", span));
+            }
+        }
+        Ok(lhs)
+    }
+
+    fn non_binary_expr(&mut self, expr: &mut Expr, expected: Option<&Type>) -> Result<Option<Type>> {
         let span = expr.span();
         if matches!(expr,Expr::Call{func,..} if matches!(&**func,Expr::Ident(name) if name.name==async_tasks::AWAIT)) {
             return Err(Error::semantic_expected("E2406", "await only at an implemented async suspension boundary", span));
@@ -872,43 +904,7 @@ impl Specializer {
                 Ok(Some(ty.clone()))
             }
             Expr::Unary { expr, .. } => self.expr(expr, expected),
-            Expr::Binary {
-                left, op, right, ..
-            } => {
-                let comparison = matches!(
-                    op,
-                    BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
-                );
-                let hint = self.hint(left).or_else(|| self.hint(right)).or_else(|| {
-                    if comparison {
-                        None
-                    } else {
-                        expected.cloned()
-                    }
-                });
-                let lhs = self.expr(left, hint.as_ref())?;
-                let rhs_expected = lhs
-                    .as_ref()
-                    .filter(|t| !matches!(t, Type::Pointer(..) | Type::Ref { .. }));
-                self.expr(right, rhs_expected)?;
-                Ok(
-                    if matches!(
-                        op,
-                        BinOp::Eq
-                            | BinOp::Ne
-                            | BinOp::Lt
-                            | BinOp::Le
-                            | BinOp::Gt
-                            | BinOp::Ge
-                            | BinOp::And
-                            | BinOp::Or
-                    ) {
-                        Some(named("bool", span))
-                    } else {
-                        lhs
-                    },
-                )
-            }
+            Expr::Binary { .. } => unreachable!("handled by expr"),
             Expr::Block(block) | Expr::Unsafe { body: block, .. } => self.block(block, expected),
             Expr::If {
                 cond,
@@ -1415,17 +1411,7 @@ impl Specializer {
                 right,
                 span,
             } => {
-                if matches!(
-                    op,
-                    BinOp::Eq
-                        | BinOp::Ne
-                        | BinOp::Lt
-                        | BinOp::Le
-                        | BinOp::Gt
-                        | BinOp::Ge
-                        | BinOp::And
-                        | BinOp::Or
-                ) {
+                if op.is_comparison() || op.is_logical() {
                     Some(named("bool", *span))
                 } else {
                     self.hint(left).or_else(|| self.hint(right))
