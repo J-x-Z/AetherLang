@@ -1,0 +1,32 @@
+// The serialized C caller owns the arena and lease. Borrow it for one CPU transfer.
+// PixelTarget's u64 handle sits between two u32 fields. Match the padding in pixels.c.
+use gfx_pool::{ ag_pool_size, ag_pool_frame, ag_pool_map, ag_pool_unmap };
+use gfx_transfer::*;
+
+@repr(C)
+pub struct PixelTarget { pub owner: u32, pub lease: u64, pub stride: u32 }
+
+#[no_mangle]
+pub fn pixels_target_size() -> u64 { size_of(PixelTarget) as u64 }
+
+// Use the pool's generation-bearing handle as the destination identity.
+// No mapped pointer escapes. The source and plan must be valid disjoint objects.
+#[no_mangle]
+pub fn pixels_convert(pool: *void, src: *AGTransferEndpoint, dst: *PixelTarget,
+    job: *AGTransferRequest, plan: *AGTransferPlan) -> i32 {
+    if pool == 0 as *void || dst == 0 as *PixelTarget { return AG_X_INVALID; }
+    let h: u64 = dst.lease;
+    let bytes: u64 = ag_pool_size(pool, h);
+    if bytes == 0 { return AG_X_STALE; }
+    let ptr: *u8 = ag_pool_map(pool, h);
+    if ptr == 0 as *u8 { return AG_X_WAIT; }
+    let target: AGTransferEndpoint = AGTransferEndpoint {
+        object: h, generation: h, bytes: bytes, offset: 0,
+        valid_through: ag_pool_frame(pool, h), required: 0, completed: 0,
+        kind: AG_X_CPU_PRIVATE, format: AG_X_BGRA, stride: dst.stride, alignment: 4,
+        access: AG_X_WRITE, state: 0, owner: dst.owner, acquired_by: 0, device: 0, mapped: ptr as *u32
+    };
+    let result: i32 = ag_transfer_cpu(src, &target as *AGTransferEndpoint, job, plan);
+    if ag_pool_unmap(pool, h) != 0 { return AG_X_INVALID; }
+    result
+}

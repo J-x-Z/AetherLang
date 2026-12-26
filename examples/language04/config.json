@@ -1,0 +1,9 @@
+{
+  "max_chars": 8,
+  "items": [
+    {"key": "图形", "count": 3},
+    {"key": "Café", "count": 7},
+    {"key": "\u56fe\u5f62", "count": 5},
+    {"key": "🧪", "count": 1}
+  ]
+}

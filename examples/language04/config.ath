@@ -1,0 +1,10 @@
+# Run with stdin redirected from config.json.
+from config_ops import config_totals
+from json import JsonInput, JsonDoc, json_free
+from json_io import json_read_fd
+
+def main():
+    data = json_read_fd(0)
+    code = config_totals(data)
+    json_free(data.doc)
+    return code

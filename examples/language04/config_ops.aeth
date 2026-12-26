@@ -1,0 +1,99 @@
+// Count nonnegative integers by exact decoded UTF-8 bytes, including embedded NUL.
+// max_chars counts Unicode scalar values. It does not normalize distinct spellings.
+use json::*;
+use bytes::{ Bytes, BYTES_MEMORY };
+use text::{ text_from_bytes, text_count, TEXT_UTF8 };
+use map::{ ByteMap, map_new, map_get, map_put, map_remove, map_free };
+use option::{ Option, option_or };
+use result::Result;
+use vec::{ Vec, vec_new, vec_push, vec_free };
+use fd::fd_write_all;
+extern "C" { fn dprintf(fd: i32, format: *u8, ...) -> i32; }
+
+fn add(row: *JsonValue, limit: u64, totals: *ByteMap) -> Result<(), i32> {
+    if json_kind(row) != JSON_OBJECT || row.count != 2 { return Result::Err(JSON_TYPE); }
+    let key: Bytes = json_text(json_get(row, "key"))?;
+    let n: i64 = json_i64(json_get(row, "count"))?;
+    let chars: u64 = text_count(text_from_bytes(key)?)?;
+    if chars == 0 || chars>limit { return Result::Err(JSON_LIMIT); }
+    let old: i64 = option_or(map_get(totals, key), 0);
+    if n<0 || n>9223372036854775807 - old { return Result::Err(JSON_RANGE); }
+    map_put(totals, key, old + n)?;
+    Result::Ok(())
+}
+
+fn byte(out: *Vec<u8>, c: u8) -> Result<(), i32> {
+    if !vec_push(out, c) { return Result::Err(BYTES_MEMORY); }
+    Result::Ok(())
+}
+
+// Iterate the original order, removing each total once. Never rely on hash order.
+fn emit(rows: *JsonValue, totals: *ByteMap, out: *Vec<u8>) -> Result<(), i32> {
+    byte(out, 123)?;
+    let mut row: *JsonValue = rows.first;
+    while row != 0 as *JsonValue {
+        let key: Bytes = json_text(json_get(row, "key"))?;
+        match map_remove(totals, key) {
+            Option::Some(n) => {
+                if out.len>1 { byte(out, 44)?; }
+                json_quote(out, key)?;
+                byte(out, 58)?;
+                json_write_u64(out, n as u64)?;
+            },
+            Option::None => {}
+        }
+        row = row.next;
+    }
+    byte(out, 125)?;
+    byte(out, 10)?;
+    match fd_write_all(1, out.data, out.len) {
+        Result::Ok(_) => Result::Ok(()), Result::Err(_) => Result::Err(JSON_IO)
+    }
+}
+
+fn summarize(root: *JsonValue, totals: *ByteMap, out: *Vec<u8>) -> Result<(), i32> {
+    let rows: *JsonValue = json_get(root, "items");
+    let limit: u64 = json_u64(json_get(root, "max_chars"))?;
+    if root.count != 2 || json_kind(rows) != JSON_ARRAY || limit == 0 { return Result::Err(JSON_TYPE); }
+    let mut row: *JsonValue = rows.first;
+    let mut index: u32 = 0;
+    while row != 0 as *JsonValue {
+        match add(row, limit, totals) {
+            Result::Ok(_) => {},
+            Result::Err(e) => {
+                dprintf(2, "items[%u] ", index);
+                return Result::Err(e);
+            }
+        }
+        index += 1;
+        row = row.next;
+    }
+    emit(rows, totals, out)
+}
+
+// Borrow the document. Finish validation and encoding before writing stdout.
+pub fn config_totals(data: JsonInput) -> i32 {
+    if data.code != 0 {
+        if data.code == JSON_IO { dprintf(2, "config read error %d\n", data.io_code); }
+        else if data.code == TEXT_UTF8 { dprintf(2, "invalid UTF-8 at byte %llu\n", data.offset); }
+        else if data.code == JSON_DUPLICATE { dprintf(2, "duplicate field at byte %llu\n", data.offset); }
+        else { dprintf(2, "JSON error %d at byte %llu\n", data.code, data.offset); }
+        return data.code;
+    }
+    let mut totals: ByteMap = map_new();
+    let mut out: Vec<u8> = vec_new();
+    let result: Result<(), i32> = summarize(data.doc.root, &mut totals as *ByteMap, &mut out as *Vec<u8>);
+    map_free(&mut totals as *ByteMap);
+    vec_free(&mut out as *Vec<u8>);
+    match result {
+        Result::Ok(_) => 0,
+        Result::Err(e) => {
+            if e == JSON_TYPE { dprintf(2, "expected positive max_chars and items with string key and integer count\n"); }
+            else if e == JSON_LIMIT { dprintf(2, "key must contain 1 to max_chars Unicode scalars\n"); }
+            else if e == JSON_RANGE { dprintf(2, "negative or overflowing count or limit\n"); }
+            else if e == JSON_IO { dprintf(2, "config output failed\n"); }
+            else { dprintf(2, "config error %d\n", e); }
+            e
+        }
+    }
+}

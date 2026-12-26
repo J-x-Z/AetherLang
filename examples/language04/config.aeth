@@ -1,0 +1,11 @@
+// Run with stdin redirected from config.json.
+use config_ops::config_totals;
+use json::{ JsonInput, json_free };
+use json_io::json_read_fd;
+
+fn main() -> i32 {
+    let data: JsonInput = json_read_fd(0);
+    let code: i32 = config_totals(data);
+    json_free(data.doc);
+    code
+}
