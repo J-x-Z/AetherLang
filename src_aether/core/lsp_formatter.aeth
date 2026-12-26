@@ -1,0 +1,162 @@
+// Token-preserving formatting. Keep physical lines and all non-whitespace
+// trivia, including nested block comments. Script indentation is semantic.
+use model::*;
+use runtime::*;
+use lsp_source::*;
+use lsp_model::*;
+use lsp_json::*;
+use lsp_vfs::*;
+use lsp_buffer::*;
+use lsp_utf16::*;
+use lsp_edits::ls_edit;
+
+struct LfState {
+    source:*u8,token:*BootToken,out:*LspBuffer,depth:i32,width:i32,
+    spaces:bool,script:bool,trim:bool
+}
+pub fn ls_option(options:*LspJson,key:*u8,fallback:bool)->bool {
+    let node:*LspJson=ls_get(options,key);
+    if node==0 as *LspJson || node.kind!=LJ_BOOL {return fallback;}
+    return strcmp(node.text,"true")==0;
+}
+fn lf_prefix(token:*BootToken)->bool {
+    if token==0 as *BootToken || token.kind!=BT_IDENT {return false;}
+    return strcmp(token.text,"return")==0 || strcmp(token.text,"if")==0 ||
+           strcmp(token.text,"while")==0 || strcmp(token.text,"match")==0 ||
+           strcmp(token.text,"as")==0 || strcmp(token.text,"in")==0;
+}
+fn lf_unary(prior:*BootToken,t:*BootToken)->bool {
+    if t.kind==33 || t.kind==126 {return true;}
+    if t.kind!=45 && t.kind!=42 && t.kind!=38 {return false;}
+    if prior==0 as *BootToken || lf_prefix(prior) {return true;}
+    return prior.kind!=BT_IDENT && prior.kind!=BT_INT && prior.kind!=BT_FLOAT &&
+           prior.kind!=BT_STRING && prior.kind!=41 && prior.kind!=93 &&
+           prior.kind!=125 && prior.kind!=63;
+}
+fn lf_space(prior:*BootToken,t:*BootToken,unary:bool,path:bool,existing:bool)->bool {
+    let x:i32=prior.kind;let y:i32=t.kind;
+    if x==38 && y==38 {return existing;}
+    if y==41 || y==93 || y==44 || y==59 || y==46 || y==58 || y==63 || y==BT_RANGE {return false;}
+    if x==40 || x==91 || x==46 || x==64 || x==35 || x==BT_RANGE || path || unary {return false;}
+    if y==125 {return x!=123;}
+    if x==44 || x==59 || x==58 || x==123 || y==123 {return true;}
+    // Single angle brackets can be either comparisons or generic delimiters.
+    if x==60 || x==62 || y==60 || y==62 {return existing;}
+    if y==40 || y==91 {
+        if lf_prefix(prior) {return true;}
+        return x!=BT_IDENT && x!=41 && x!=93 && x!=63;
+    }
+    return true;
+}
+fn lf_indent(state:*LfState) {
+    let mut levels:i32=state.depth;
+    if state.spaces {
+        let mut count:i32=levels*state.width;
+        while count>0 && !state.out.failed {ls_char(state.out,32);count-=1;}
+    } else {
+        while levels>0 && !state.out.failed {ls_char(state.out,9);levels-=1;}
+    }
+}
+fn lf_line(state:*LfState,row:i32,start:u64,end:u64)->bool {
+    let mut at:u64=start;let mut previous:*BootToken=0 as *BootToken;
+    let mut unary:bool=false;let mut path:bool=false;
+    while state.token!=0 as *BootToken && state.token.kind!=BT_EOF && state.token.line==row {
+        let token:*BootToken=state.token;
+        let first:u64=start+((token.column-1) as u64);
+        let last:u64=start+((token.end_column-1) as u64);
+        if first<at || last<first || last>end {return false;}
+        if token.kind==41 || token.kind==93 || token.kind==125 {
+            if state.depth==0 {return false;}state.depth-=1;
+        }
+        if !ls_space_only(state.source,at,first) || (state.script && previous==0 as *BootToken) {
+            ls_bytes(state.out,state.source+at,first-at);
+        } else if previous==0 as *BootToken {lf_indent(state);}
+        else if lf_space(previous,token,unary,path,first>at) {ls_char(state.out,32);}
+        ls_bytes(state.out,state.source+first,last-first);
+        if token.kind==40 || token.kind==91 || token.kind==123 {
+            if state.depth>=512 {return false;}state.depth+=1;
+        }
+        unary=lf_unary(previous,token);
+        path=token.kind==58 && previous!=0 as *BootToken && previous.kind==58;
+        previous=token;state.token=token.next;at=last;
+        if state.out.failed {return false;}
+    }
+    // Tokenless lines and comment bodies may contain significant whitespace.
+    if previous==0 as *BootToken || !state.trim || !ls_space_only(state.source,at,end) {
+        ls_bytes(state.out,state.source+at,end-at);
+    }
+    return !state.out.failed;
+}
+fn lf_render(state:*LfState,length:u64,options:*LspJson)->bool {
+    let mut at:u64=0;let mut row:i32=1;let mut eol:*u8="\n";
+    while at<length {
+        let start:u64=at;
+        while at<length && state.source[at]!=10 {at+=1;}
+        let mut end:u64=at;
+        if end>start && state.source[end-1]==13 {end-=1;if row==1 {eol="\r\n";}}
+        if !lf_line(state,row,start,end) {return false;}
+        if at<length {at+=1;ls_bytes(state.out,state.source+end,at-end);}
+        row+=1;
+    }
+    if state.depth!=0 || state.out.failed {return false;}
+    let out:*LspBuffer=state.out;
+    if ls_option(options,"trimFinalNewlines",false) {
+        while out.length>1 && out.data[out.length-1]==10 {
+            let mut next:u64=out.length-1;
+            if next>0 && out.data[next-1]==13 {next-=1;}
+            if next==0 || out.data[next-1]!=10 {break;}
+            out.length=next;out.data[next]=0;
+        }
+    }
+    if ls_option(options,"insertFinalNewline",true) && out.length>0 && out.data[out.length-1]!=10 {
+        ls_text(out,eol);
+    }
+    return !out.failed;
+}
+fn lf_equal(a:*BootToken,b:*BootToken)->bool {
+    let mut x:*BootToken=a;let mut y:*BootToken=b;
+    while x!=0 as *BootToken && y!=0 as *BootToken {
+        if x.kind!=y.kind || x.length!=y.length || (x.kind!=BT_EOF && x.line!=y.line) ||
+           memcmp(x.text as *void,y.text as *void,x.length)!=0 {return false;}
+        if x.kind==BT_EOF {return true;}
+        x=x.next;y=y.next;
+    }
+    return false;
+}
+fn lf_preview(doc:*BootOverlay,out:*LspBuffer,options:*LspJson,width:i32)->bool {
+    let source:*BootContext=boot_context_new(doc.text,doc.length,doc.path);
+    if source==0 as *BootContext {return false;}
+    let script:bool=ls_script_name(doc.path);
+    if !ls_lex_source(source,script) {boot_context_free(source);return false;}
+    let mut state:LfState=LfState{source:doc.text,token:source.tokens,out:out,depth:0,width:width,
+        spaces:ls_option(options,"insertSpaces",true),script:script,
+        trim:ls_option(options,"trimTrailingWhitespace",true)};
+    if !lf_render(&mut state as *LfState,doc.length,options) {boot_context_free(source);return false;}
+    let result:*BootContext=boot_context_new(out.data,out.length,doc.path);
+    let ok:bool=result!=0 as *BootContext && ls_lex_source(result,script) && lf_equal(source.tokens,result.tokens);
+    boot_context_free(source);boot_context_free(result);return ok;
+}
+fn lf_all(doc:*BootOverlay)->LspRange {
+    let mut row:i32=0;let mut start:u64=0;let mut i:u64=0;
+    while i<doc.length {if doc.text[i]==10 {row+=1;start=i+1;}i+=1;}
+    let mut scalars:i32=0;let mut units:i32=0;
+    ls_count_columns(doc.text,doc.length,start,doc.length,&mut scalars as *i32,&mut units as *i32);
+    LspRange{line:0,column:0,end_line:row,end_column:units}
+}
+pub fn ls_format(doc:*BootOverlay,out:*LspBuffer,options:*LspJson)->*u8 {
+    let width:i64=ls_integer(ls_get(options,"tabSize"),4);
+    if width<1 || width>16 {return "tabSize must be between 1 and 16";}
+    let formatted:*LspBuffer=ls_buffer_new();
+    if formatted==0 as *LspBuffer {return "cannot allocate formatting buffer";}
+    let ok:bool=lf_preview(doc,formatted,options,width as i32);
+    if ok {
+        ls_char(out,91);
+        if formatted.length!=doc.length || (doc.length!=0 && memcmp(doc.text as *void,formatted.data as *void,doc.length)!=0) {
+            ls_edit(out,lf_all(doc),formatted.data,formatted.length);
+        }
+        ls_char(out,93);
+    }
+    ls_buffer_free(formatted);
+    if !ok || out.failed {return "cannot safely format this document";}
+    return 0 as *u8;
+}

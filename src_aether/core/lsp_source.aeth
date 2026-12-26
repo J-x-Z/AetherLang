@@ -1,0 +1,18 @@
+// Raw source tokens retain use trees and byte columns before lowering.
+use model::*;
+use lexer::{boot_lex,boot_lex_script};
+
+pub fn ls_script_name(path:*u8)->bool {
+    let n:u64=strlen(path) as u64;
+    return n>=4 && strcmp(path+(n-4),".ath")==0;
+}
+pub fn ls_space_only(source:*u8,begin:u64,end:u64)->bool {
+    let mut i:u64=begin;
+    while i<end {if source[i]!=32 && source[i]!=9 {return false;}i+=1;}
+    return true;
+}
+pub fn ls_lex_source(ctx:*BootContext,script:bool)->bool {
+    ctx.quiet=true;ctx.budget.arena=134217728;
+    if script {return boot_lex_script(ctx);}
+    return boot_lex(ctx);
+}

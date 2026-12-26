@@ -259,6 +259,55 @@ def rename(s):
         "fn main()->i32{let p:P=P{left:1};let q:Q=Q{x:2};return p.left+q.x;}")
 
 
+def formatting(s):
+    options = dict(tabSize=2, insertSpaces=True, trimTrailingWhitespace=True, insertFinalNewline=True,
+                   trimFinalNewlines=True)
+    raw = ('fn  main( )->i32{\r\n'
+           'let   msg:*u8="/* 😀   { } */\\n";  \r\n'
+           '/* nested /* } */ { */\r\n'
+           'let value:i32=1_000+(-2);\r\n'
+           'if value>0 {\r\nreturn value;\r\n}\r\nreturn 0;\r\n}')
+    expected = ('fn main() -> i32 {\r\n'
+                '  let msg: *u8 = "/* 😀   { } */\\n";\r\n'
+                '/* nested /* } */ { */\r\n'
+                '  let value: i32 = 1_000 + (-2);\r\n'
+                '  if value>0 {\r\n    return value;\r\n  }\r\n  return 0;\r\n}\r\n')
+    cases = [("core.aeth", raw, expected),
+             ("spaces.ath", 'def  value()->int:\n    # preserve   this\n    return   1+2   ',
+              'def value() -> int:\n    # preserve   this\n    return 1 + 2\n'),
+             ("empty.aeth", "", ""),
+             ("tab.aeth", "fn main()->i32{\nreturn 1;\n}\n\n", "fn main() -> i32 {\n\treturn 1;\n}\n")]
+    root = Path(__file__).resolve().parents[1]
+    for name in ["stdlib/dense_layout.aeth", "stdlib/complex.aeth", "stdlib/tensor_accum.aeth",
+                 "tests/regressions/tensor04/core.aeth", "examples/hello.ath"]:
+        cases.append((name.replace("/", "-"), (root / name).read_bytes().decode(), None))
+    for name, source, ideal in cases:
+        path = s.file("format/" + name, source)
+        opts = {**options, "insertSpaces": name != "tab.aeth"}
+        by, _ = s.session("format-" + name, opened(path), query(2, "formatting", path, options=opts))
+        assert by[1]["result"]["capabilities"]["documentFormattingProvider"]
+        assert "result" in by[2], by
+        edits = by[2]["result"]
+        assert len(edits) <= 1
+        value = apply(source, edits)
+        assert ideal is None or value == ideal, (name, value, ideal)
+        by, _ = s.session("idempotent-" + name, opened(path), changed(path, value),
+                          query(2, "formatting", path, options=opts))
+        assert by[2]["result"] == [], (name, by[2])
+        if source:
+            formatted = s.file("formatted/" + name, value)
+            for p in (path, formatted):
+                r = subprocess.run([s.compiler, "check", p, *s.flags], capture_output=True, timeout=30)
+                assert r.returncode == 0, (name, r.stderr)
+    invalid = s.file("format/invalid.aeth", 'fn main()->i32{return "unterminated; }')
+    stale = query(4, "formatting", invalid, options=options)
+    stale["params"]["textDocument"]["version"] = 7
+    by, _ = s.session("format-invalid", opened(invalid), query(2, "formatting", invalid, options=options),
+        query(3, "formatting", invalid, options=dict(tabSize=0)), stale)
+    assert by[2]["error"]["code"] == by[3]["error"]["code"] == -32803
+    assert by[4]["error"]["code"] == -32801
+
+
 def main():
     if not __debug__:
         raise SystemExit("Run without Python -O to enable differential checks")
@@ -269,6 +318,7 @@ def main():
     suite = Suite(args.compiler, args.work_dir)
     navigation(suite)
     rename(suite)
+    formatting(suite)
     suite.results["passed"] = len(suite.results["checks"])
     suite.report.write_text(json.dumps(suite.results, indent=2) + "\n")
     print(f"{suite.results['passed']} editor sessions passed. {suite.report}")
