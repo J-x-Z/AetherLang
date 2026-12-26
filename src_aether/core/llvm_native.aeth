@@ -33,8 +33,8 @@ fn ll_native_args(ctx:*BootContext,sig:*BootNativeSignature,form:i32)->bool{
    if s.mode==ABI_SCALAR{ll_type(ctx,s.ty);if form!=0{ll_text(ctx," ");ll_attr(ctx,s.ty);}}
    else if s.mode==ABI_PARTS{
     ll_piece(ctx,s.a);ll_text(ctx," ");
-    // AAPCS64 rounds HFA stack slots to eight bytes. Darwin packs them.
-    if form!=0 && ctx.aapcs && s.a>100{ll_text(ctx,"alignstack(8) ");}
+    // Generic AAPCS64 uses alignstack(8) on HFAs. Windows and Darwin omit it.
+    if form!=0 && ctx.aapcs && ctx.target.system!=BT_WINDOWS_GNU && s.a>100{ll_text(ctx,"alignstack(8) ");}
    }
    else{ll_text(ctx,"ptr ");if s.mode==ABI_BYVAL && form!=0{ll_text(ctx,"byval(");ll_type(ctx,s.ty);ll_text(ctx,") align 8 ");}}
    if form==1{fprintf(ctx.output,"%%n%d",s.param.id);}

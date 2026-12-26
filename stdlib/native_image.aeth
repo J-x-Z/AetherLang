@@ -27,7 +27,8 @@ pub fn image_valid(h:*u8,size:u64,format:i32,machine:u8,object:bool)->bool {
     }
     if format==IMAGE_COFF {
         let sections:u64=le16(h+2);
-        return object && machine==IMAGE_AMD64 && le16(h)==34404 && sections>0 &&
+        let cpu:u64=if machine==IMAGE_ARM64 {0xaa64} else {0x8664};
+        return object && le16(h)==cpu && sections>0 &&
             le16(h+16)==0 && (le16(h+18)&8194)==0 && sections<=(size-20)/40;
     }
     if format!=IMAGE_ELF || le32(h)!=1179403647 || h[4]!=2 || h[5]!=1 || h[6]!=1 ||
