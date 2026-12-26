@@ -1,0 +1,657 @@
+{
+  "csv_rows": 964619,
+  "quantiles": {
+    "commit/c/ns": {
+      "n": 51343,
+      "p50": 83,
+      "p95": 125,
+      "p99": 125
+    },
+    "commit/llvm/ns": {
+      "n": 61284,
+      "p50": 83,
+      "p95": 125,
+      "p99": 166
+    },
+    "delta/base/desktop/total_ns": {
+      "n": 101,
+      "p50": 173500,
+      "p95": 247666,
+      "p99": 348250
+    },
+    "delta/base/desktop/wire_bytes": {
+      "n": 101,
+      "p50": 112,
+      "p95": 112,
+      "p99": 112
+    },
+    "delta/base/editor/total_ns": {
+      "n": 101,
+      "p50": 5208,
+      "p95": 14834,
+      "p99": 19666
+    },
+    "delta/base/editor/wire_bytes": {
+      "n": 101,
+      "p50": 944,
+      "p95": 944,
+      "p99": 944
+    },
+    "delta/base/game/total_ns": {
+      "n": 101,
+      "p50": 2608083,
+      "p95": 2925084,
+      "p99": 3054708
+    },
+    "delta/base/game/wire_bytes": {
+      "n": 101,
+      "p50": 8294512,
+      "p95": 8294512,
+      "p99": 8294512
+    },
+    "delta/base/video/total_ns": {
+      "n": 101,
+      "p50": 2615917,
+      "p95": 2981083,
+      "p99": 3030875
+    },
+    "delta/base/video/wire_bytes": {
+      "n": 101,
+      "p50": 8294512,
+      "p95": 8294512,
+      "p99": 8294512
+    },
+    "delta/codecs/desktop/total_ns": {
+      "n": 101,
+      "p50": 166750,
+      "p95": 255625,
+      "p99": 279083
+    },
+    "delta/codecs/desktop/wire_bytes": {
+      "n": 101,
+      "p50": 112,
+      "p95": 112,
+      "p99": 112
+    },
+    "delta/codecs/editor/total_ns": {
+      "n": 101,
+      "p50": 6541,
+      "p95": 18500,
+      "p99": 23167
+    },
+    "delta/codecs/editor/wire_bytes": {
+      "n": 101,
+      "p50": 284,
+      "p95": 406,
+      "p99": 420
+    },
+    "delta/codecs/game/total_ns": {
+      "n": 101,
+      "p50": 2652208,
+      "p95": 3892541,
+      "p99": 6103625
+    },
+    "delta/codecs/game/wire_bytes": {
+      "n": 101,
+      "p50": 8294512,
+      "p95": 8294512,
+      "p99": 8294512
+    },
+    "delta/codecs/video/total_ns": {
+      "n": 101,
+      "p50": 3699042,
+      "p95": 3965541,
+      "p99": 4237375
+    },
+    "delta/codecs/video/wire_bytes": {
+      "n": 101,
+      "p50": 865889,
+      "p95": 865891,
+      "p99": 865891
+    },
+    "input/c/raw/ns": {
+      "n": 131072,
+      "p50": 4083,
+      "p95": 9708,
+      "p99": 15334
+    },
+    "input/c/reduced/ns": {
+      "n": 131072,
+      "p50": 4917,
+      "p95": 9833,
+      "p99": 16833
+    },
+    "input/llvm/raw/ns": {
+      "n": 131072,
+      "p50": 2542,
+      "p95": 18084,
+      "p99": 31917
+    },
+    "input/llvm/reduced/ns": {
+      "n": 131072,
+      "p50": 1583,
+      "p95": 11250,
+      "p99": 25458
+    },
+    "lanes/guest_release_rtt_ns": {
+      "n": 256,
+      "p50": 2692000,
+      "p95": 2894000,
+      "p99": 3104992
+    },
+    "lanes/host_hold_ns": {
+      "n": 256,
+      "p50": 2430000,
+      "p95": 2445000,
+      "p99": 2449000
+    },
+    "lanes/host_input_rtt_ns": {
+      "n": 512,
+      "p50": 150000,
+      "p95": 236000,
+      "p99": 344000
+    },
+    "metal/encode_ns": {
+      "n": 144,
+      "p50": 10583,
+      "p95": 29541,
+      "p99": 64250
+    },
+    "metal/full_encode_ns": {
+      "n": 144,
+      "p50": 5167,
+      "p95": 22875,
+      "p99": 37000
+    },
+    "metal/paired_gpu_ns": {
+      "n": 144,
+      "p50": 78166,
+      "p95": 521416,
+      "p99": 890875
+    },
+    "metal/paired_wall_ns": {
+      "n": 144,
+      "p50": 436291,
+      "p95": 1140417,
+      "p99": 1357292
+    },
+    "metal/plan_ns": {
+      "n": 144,
+      "p50": 83,
+      "p95": 792,
+      "p99": 1041
+    },
+    "motion/current/c/1/aw_ns": {
+      "n": 200,
+      "p50": 0.835,
+      "p95": 1.25,
+      "p99": 1.455
+    },
+    "motion/current/c/1/c_ns": {
+      "n": 200,
+      "p50": 1.25,
+      "p95": 1.665,
+      "p99": 1.67
+    },
+    "motion/current/c/64/aw_ns": {
+      "n": 200,
+      "p50": 0.85609,
+      "p95": 0.92773,
+      "p99": 1.04164
+    },
+    "motion/current/c/64/c_ns": {
+      "n": 200,
+      "p50": 1.24023,
+      "p95": 1.38672,
+      "p99": 1.54297
+    },
+    "motion/current/llvm/1/aw_ns": {
+      "n": 200,
+      "p50": 0.835,
+      "p95": 0.835,
+      "p99": 0.835
+    },
+    "motion/current/llvm/1/c_ns": {
+      "n": 200,
+      "p50": 1.045,
+      "p95": 1.25,
+      "p99": 1.46
+    },
+    "motion/current/llvm/64/aw_ns": {
+      "n": 200,
+      "p50": 0.77469,
+      "p95": 0.86258,
+      "p99": 0.95047
+    },
+    "motion/current/llvm/64/c_ns": {
+      "n": 200,
+      "p50": 1.16211,
+      "p95": 1.24344,
+      "p99": 1.39977
+    },
+    "motion/old/sdk/1/aw_ns": {
+      "n": 200,
+      "p50": 4.375,
+      "p95": 4.585,
+      "p99": 4.585
+    },
+    "motion/old/sdk/1/c_ns": {
+      "n": 200,
+      "p50": 1.04,
+      "p95": 1.25,
+      "p99": 1.25
+    },
+    "motion/old/sdk/64/aw_ns": {
+      "n": 200,
+      "p50": 4.82422,
+      "p95": 5.16922,
+      "p99": 5.71938
+    },
+    "motion/old/sdk/64/c_ns": {
+      "n": 200,
+      "p50": 1.19461,
+      "p95": 1.23703,
+      "p99": 1.55273
+    },
+    "rows/c/batch/ns": {
+      "n": 200,
+      "p50": 1125,
+      "p95": 1333,
+      "p99": 1709
+    },
+    "rows/c/default/ns": {
+      "n": 200,
+      "p50": 6250,
+      "p95": 7791,
+      "p99": 13291
+    },
+    "rows/legacy/default/ns": {
+      "n": 200,
+      "p50": 6250,
+      "p95": 7708,
+      "p99": 7834
+    },
+    "rows/llvm/batch/ns": {
+      "n": 200,
+      "p50": 1125,
+      "p95": 1333,
+      "p99": 1542
+    },
+    "rows/llvm/default/ns": {
+      "n": 200,
+      "p50": 6208,
+      "p95": 7667,
+      "p99": 12875
+    },
+    "rust/rust/frame_flush_ns": {
+      "n": 384,
+      "p50": 56125,
+      "p95": 107125,
+      "p99": 150708
+    },
+    "rust/rust/sync_ns": {
+      "n": 1536,
+      "p50": 25375,
+      "p95": 44334,
+      "p99": 74375
+    },
+    "rust/sdk/frame_flush_ns": {
+      "n": 384,
+      "p50": 24459,
+      "p95": 65042,
+      "p99": 95334
+    },
+    "rust/sdk/sync_ns": {
+      "n": 1536,
+      "p50": 11458,
+      "p95": 25458,
+      "p99": 35209
+    },
+    "video/hardware/total_ns": {
+      "n": 117,
+      "p50": 2886125,
+      "p95": 4268083,
+      "p99": 5059708
+    },
+    "video/hardware/wire_bytes": {
+      "n": 117,
+      "p50": 8213,
+      "p95": 16096,
+      "p99": 17190
+    },
+    "video/lossless/total_ns": {
+      "n": 121,
+      "p50": 577333,
+      "p95": 823833,
+      "p99": 1685792
+    },
+    "video/lossless/wire_bytes": {
+      "n": 121,
+      "p50": 921712,
+      "p95": 921712,
+      "p99": 921712
+    },
+    "waypipe/lz4/dense/delta_bytes": {
+      "n": 31,
+      "p50": 921712,
+      "p95": 921712,
+      "p99": 921712
+    },
+    "waypipe/lz4/dense/forward_bytes": {
+      "n": 31,
+      "p50": 925392,
+      "p95": 925392,
+      "p99": 925392
+    },
+    "waypipe/lz4/dense/return_bytes": {
+      "n": 31,
+      "p50": 36,
+      "p95": 36,
+      "p99": 36
+    },
+    "waypipe/lz4/desktop/delta_bytes": {
+      "n": 31,
+      "p50": 112,
+      "p95": 112,
+      "p99": 112
+    },
+    "waypipe/lz4/desktop/forward_bytes": {
+      "n": 31,
+      "p50": 68,
+      "p95": 68,
+      "p99": 68
+    },
+    "waypipe/lz4/desktop/return_bytes": {
+      "n": 31,
+      "p50": 36,
+      "p95": 36,
+      "p99": 36
+    },
+    "waypipe/lz4/editor/delta_bytes": {
+      "n": 31,
+      "p50": 174,
+      "p95": 195,
+      "p99": 195
+    },
+    "waypipe/lz4/editor/forward_bytes": {
+      "n": 31,
+      "p50": 436,
+      "p95": 488,
+      "p99": 500
+    },
+    "waypipe/lz4/editor/return_bytes": {
+      "n": 31,
+      "p50": 36,
+      "p95": 36,
+      "p99": 36
+    },
+    "waypipe/lz4/scroll/delta_bytes": {
+      "n": 31,
+      "p50": 289,
+      "p95": 289,
+      "p99": 290
+    },
+    "waypipe/lz4/scroll/forward_bytes": {
+      "n": 31,
+      "p50": 48296,
+      "p95": 91336,
+      "p99": 94408
+    },
+    "waypipe/lz4/scroll/return_bytes": {
+      "n": 31,
+      "p50": 36,
+      "p95": 36,
+      "p99": 36
+    },
+    "waypipe/none/dense/delta_bytes": {
+      "n": 31,
+      "p50": 921712,
+      "p95": 921712,
+      "p99": 921712
+    },
+    "waypipe/none/dense/forward_bytes": {
+      "n": 31,
+      "p50": 921764,
+      "p95": 921764,
+      "p99": 921764
+    },
+    "waypipe/none/dense/return_bytes": {
+      "n": 31,
+      "p50": 36,
+      "p95": 36,
+      "p99": 36
+    },
+    "waypipe/none/desktop/delta_bytes": {
+      "n": 31,
+      "p50": 112,
+      "p95": 112,
+      "p99": 112
+    },
+    "waypipe/none/desktop/forward_bytes": {
+      "n": 31,
+      "p50": 68,
+      "p95": 68,
+      "p99": 68
+    },
+    "waypipe/none/desktop/return_bytes": {
+      "n": 31,
+      "p50": 36,
+      "p95": 36,
+      "p99": 36
+    },
+    "waypipe/none/editor/delta_bytes": {
+      "n": 31,
+      "p50": 944,
+      "p95": 944,
+      "p99": 944
+    },
+    "waypipe/none/editor/forward_bytes": {
+      "n": 31,
+      "p50": 1332,
+      "p95": 1716,
+      "p99": 1716
+    },
+    "waypipe/none/editor/return_bytes": {
+      "n": 31,
+      "p50": 36,
+      "p95": 36,
+      "p99": 36
+    },
+    "waypipe/none/scroll/delta_bytes": {
+      "n": 31,
+      "p50": 30832,
+      "p95": 30832,
+      "p99": 30832
+    },
+    "waypipe/none/scroll/forward_bytes": {
+      "n": 31,
+      "p50": 921764,
+      "p95": 921764,
+      "p99": 921764
+    },
+    "waypipe/none/scroll/return_bytes": {
+      "n": 31,
+      "p50": 36,
+      "p95": 36,
+      "p99": 36
+    },
+    "waypipe/zstd/dense/delta_bytes": {
+      "n": 31,
+      "p50": 788078,
+      "p95": 788162,
+      "p99": 788175
+    },
+    "waypipe/zstd/dense/forward_bytes": {
+      "n": 31,
+      "p50": 788080,
+      "p95": 788184,
+      "p99": 788208
+    },
+    "waypipe/zstd/dense/return_bytes": {
+      "n": 31,
+      "p50": 36,
+      "p95": 36,
+      "p99": 36
+    },
+    "waypipe/zstd/desktop/delta_bytes": {
+      "n": 31,
+      "p50": 112,
+      "p95": 112,
+      "p99": 112
+    },
+    "waypipe/zstd/desktop/forward_bytes": {
+      "n": 31,
+      "p50": 68,
+      "p95": 68,
+      "p99": 68
+    },
+    "waypipe/zstd/desktop/return_bytes": {
+      "n": 31,
+      "p50": 36,
+      "p95": 36,
+      "p99": 36
+    },
+    "waypipe/zstd/editor/delta_bytes": {
+      "n": 31,
+      "p50": 172,
+      "p95": 179,
+      "p99": 181
+    },
+    "waypipe/zstd/editor/forward_bytes": {
+      "n": 31,
+      "p50": 328,
+      "p95": 360,
+      "p99": 364
+    },
+    "waypipe/zstd/editor/return_bytes": {
+      "n": 31,
+      "p50": 36,
+      "p95": 36,
+      "p99": 36
+    },
+    "waypipe/zstd/scroll/delta_bytes": {
+      "n": 31,
+      "p50": 173,
+      "p95": 173,
+      "p99": 174
+    },
+    "waypipe/zstd/scroll/forward_bytes": {
+      "n": 31,
+      "p50": 13012,
+      "p95": 24572,
+      "p99": 25388
+    },
+    "waypipe/zstd/scroll/return_bytes": {
+      "n": 31,
+      "p50": 36,
+      "p95": 36,
+      "p99": 36
+    },
+    "words/c/decode-generic": {
+      "n": 240,
+      "p50": 531.25,
+      "p95": 574.219,
+      "p99": 597.656
+    },
+    "words/c/decode-scalar": {
+      "n": 240,
+      "p50": 203.125,
+      "p95": 226.562,
+      "p99": 250.0
+    },
+    "words/c/encode-batch": {
+      "n": 240,
+      "p50": 85.938,
+      "p95": 89.844,
+      "p99": 101.562
+    },
+    "words/c/encode-generic": {
+      "n": 240,
+      "p50": 304.688,
+      "p95": 328.125,
+      "p99": 332.031
+    },
+    "words/c/encode-scalar": {
+      "n": 240,
+      "p50": 156.25,
+      "p95": 175.781,
+      "p99": 187.5
+    },
+    "words/llvm/decode-generic": {
+      "n": 240,
+      "p50": 519.531,
+      "p95": 558.594,
+      "p99": 605.469
+    },
+    "words/llvm/decode-scalar": {
+      "n": 240,
+      "p50": 214.844,
+      "p95": 226.562,
+      "p99": 269.531
+    },
+    "words/llvm/encode-batch": {
+      "n": 240,
+      "p50": 82.031,
+      "p95": 89.844,
+      "p99": 105.469
+    },
+    "words/llvm/encode-generic": {
+      "n": 240,
+      "p50": 308.594,
+      "p95": 328.125,
+      "p99": 335.938
+    },
+    "words/llvm/encode-scalar": {
+      "n": 240,
+      "p50": 148.438,
+      "p95": 164.062,
+      "p99": 171.875
+    },
+    "words/sdk/decode-generic": {
+      "n": 240,
+      "p50": 558.594,
+      "p95": 1070.312,
+      "p99": 1285.156
+    },
+    "words/sdk/decode-scalar": {
+      "n": 240,
+      "p50": 222.656,
+      "p95": 464.844,
+      "p99": 640.625
+    },
+    "words/sdk/encode-batch": {
+      "n": 240,
+      "p50": 85.938,
+      "p95": 160.156,
+      "p99": 171.875
+    },
+    "words/sdk/encode-generic": {
+      "n": 240,
+      "p50": 320.312,
+      "p95": 546.875,
+      "p99": 632.812
+    },
+    "words/sdk/encode-scalar": {
+      "n": 240,
+      "p50": 152.344,
+      "p95": 304.688,
+      "p99": 343.75
+    }
+  },
+  "rates": {
+    "c": {
+      "commits_per_second": 2628677,
+      "shared_fd_MiB_per_second": 1463.39
+    },
+    "llvm": {
+      "commits_per_second": 3137679,
+      "shared_fd_MiB_per_second": 1324.39
+    }
+  },
+  "sha256": {
+    "counts.json": "7fcc50178a46fa4ba225532e6d06e96061702893e035c08481c29c01b8136585",
+    "series.json": "f01d255c67b07b978cc881543f86969cf79672d63f19b61cd3e4916e245977f0",
+    "sources.json": "79891e687f6cf33c14320bdc6a74a48cf6fcee106eec894fafb5cefd977ff5b3"
+  },
+  "source_files": 65
+}

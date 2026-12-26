@@ -1,0 +1,730 @@
+{
+  "delta": {
+    "base": {
+      "cases": 61,
+      "checks": {
+        "c": "abi=1 caps=9 random_frames=512 verified=1",
+        "llvm": "abi=1 caps=9 random_frames=512 verified=1"
+      },
+      "soak": 32768,
+      "totals": {
+        "attempts": 0,
+        "copied_bytes": 140959860000,
+        "copies": 11527914,
+        "full_bytes": 385350451200,
+        "fulls": 2236,
+        "lz4": 0,
+        "patches": 37198,
+        "raw_bytes": 32204381312,
+        "refs": 606,
+        "repeats": 606,
+        "restart": 1024,
+        "scrolls": 1212,
+        "wire_bytes": 32208933664,
+        "zstd": 0
+      },
+      "trials": 38828
+    },
+    "codecs": {
+      "cases": 61,
+      "checks": {
+        "c": "abi=1 caps=15 random_frames=512 verified=1",
+        "llvm": "abi=1 caps=15 random_frames=512 verified=1"
+      },
+      "soak": 8192,
+      "totals": {
+        "attempts": 14408,
+        "copied_bytes": 121630147872,
+        "copies": 7604874,
+        "full_bytes": 181507276800,
+        "fulls": 1468,
+        "lz4": 13646,
+        "patches": 13390,
+        "raw_bytes": 25759857536,
+        "refs": 606,
+        "repeats": 606,
+        "restart": 256,
+        "scrolls": 1212,
+        "wire_bytes": 12815976335,
+        "zstd": 606
+      },
+      "trials": 14252
+    },
+    "metal": {
+      "cpu_fallback": 1,
+      "dispatches": 16,
+      "height": 1079,
+      "patches": 12,
+      "repeats": 3,
+      "width": 1919
+    },
+    "rows": {
+      "c/batch": {
+        "copied_bytes": 49152,
+        "copies": 3,
+        "packet_bytes": 16512
+      },
+      "c/default": {
+        "copied_bytes": 49152,
+        "copies": 768,
+        "packet_bytes": 16752
+      },
+      "legacy/default": {
+        "copied_bytes": 49152,
+        "copies": 768,
+        "packet_bytes": 16752
+      },
+      "llvm/batch": {
+        "copied_bytes": 49152,
+        "copies": 3,
+        "packet_bytes": 16512
+      },
+      "llvm/default": {
+        "copied_bytes": 49152,
+        "copies": 768,
+        "packet_bytes": 16752
+      }
+    }
+  },
+  "kit": {
+    "abi": {
+      "client_passed": true,
+      "declared": 197,
+      "headers": 22
+    },
+    "compiler": "6698c86b6fc3a83515a64fd209ad9d502c646f420a8810a33dfc307e6add1e82",
+    "hardware": "metal",
+    "io": {
+      "bounded_fds": 128,
+      "fd_balance": 0,
+      "fd_byte_positions": 36,
+      "max_message_bytes": 65532,
+      "short_write_retries": 32
+    },
+    "mcp": {
+      "accepted": 6,
+      "rejected": 20,
+      "unchanged": true
+    },
+    "modules": 15,
+    "platform": [
+      "Darwin",
+      "aarch64"
+    ],
+    "quick": true,
+    "routes": {
+      "cross_process": {
+        "frame_bytes": 144,
+        "identical": true,
+        "paths": [
+          "ring",
+          "unix"
+        ],
+        "resource_bytes": 256
+      },
+      "dynamic": {
+        "binding_stale": true,
+        "fixed": 0,
+        "frame_preserved": true,
+        "max_frame": 1152,
+        "partial_bytes": 7,
+        "revoked": true
+      },
+      "fixed": {
+        "binding_stale": true,
+        "fixed": 1,
+        "frame_preserved": true,
+        "max_frame": 1152,
+        "partial_bytes": 7,
+        "revoked": true
+      },
+      "invalid_inputs": 13
+    },
+    "sdk": "847a09a1ebcec527c28cc9e42515f48212045757493108ece31b53a104f56f72",
+    "standalone": {
+      "aether": [
+        "commit-llvm",
+        "commit-c",
+        "wayland-llvm",
+        "wayland-c"
+      ],
+      "hosts": [
+        "cmake",
+        "swift-module"
+      ],
+      "rejected_packages": 4
+    },
+    "status": "passed",
+    "tasks": [
+      "abi_inventory",
+      "standalone",
+      "wire",
+      "wayland",
+      "wayland_io",
+      "words",
+      "routes",
+      "transport",
+      "surface",
+      "input",
+      "plan",
+      "delta",
+      "delta_rows",
+      "delta_video",
+      "mcp"
+    ],
+    "wayland": {
+      "hosts": [
+        "c",
+        "cpp",
+        "rust",
+        "swift"
+      ],
+      "rejections": 26,
+      "runtime": {
+        "dispatch": true,
+        "live_after_churn": 1,
+        "messages": 150000,
+        "reuse_cycles": 50000
+      },
+      "summary": {
+        "arguments": 297,
+        "entries": 278,
+        "enums": 42,
+        "interfaces": 33,
+        "messages": 189,
+        "name": "wayland",
+        "unresolved_references": 0,
+        "wire": "wayland"
+      }
+    }
+  },
+  "lanes": {
+    "acceleration": "TCG",
+    "blocked_encodes": 256,
+    "duplicate_commits_rejected": 256,
+    "frames": 256,
+    "full_frame_equivalent_bytes": 2097152,
+    "generations": 16,
+    "guest_bytes": {
+      "ctrl_rx": 26624,
+      "ctrl_tx": 35584,
+      "frames": 256,
+      "input_rx": 49152,
+      "input_tx": 49152,
+      "pixels_rx": 0,
+      "pixels_tx": 173824
+    },
+    "guest_to_host_bytes": 258560,
+    "host_bytes": {
+      "ctrl_rx": 35584,
+      "ctrl_tx": 26624,
+      "frames": 256,
+      "input_rx": 49152,
+      "input_tx": 49152,
+      "pixels_rx": 173824,
+      "pixels_tx": 0
+    },
+    "host_to_guest_bytes": 75776,
+    "image_modes": {
+      "full": 16,
+      "patch": 176,
+      "repeat": 64
+    },
+    "input_dispatches_before_release": 512,
+    "minimum_hold_us": 2000,
+    "sha256": {
+      "guest": "9993d58ca1e3d2886a69e028ec08dac7ec89c991a62963e8f500de86b1cd7672",
+      "guest_sdk": "1507bc6b1e9728539eccd4a89015bf425c2139b111332a0d2cb333d38b1b9d8d",
+      "host": "75e6eb454dfcbb0f1a23cd3fe87697f6aa238f0e241ba8bd34c763b90556de60",
+      "host_sdk": "d5189b620aaafe7d6331b477fbb514d4952e01ccc2880980a98eefb4fb8929b6",
+      "kernel": "be89d978265aed1d56dc97edb5b42d3a452e6bb3a474ec386b0e3eb76ea4a448",
+      "policy": "e85a901806b70ed88552ceb67c9b7aab28bfcea7266363df6eef4b3b148ab2ae",
+      "ramdisk": "d5c01d191320b7685151713ce48abffd3df8ed5c658daddac7c7106a6f600bfc"
+    },
+    "stale_deltas_rejected": 15,
+    "verified_pixels": 524288
+  },
+  "local": {
+    "c": {
+      "input": {
+        "mpsc-raw": {
+          "callbacks": 4383748,
+          "contention": 674632,
+          "devices": 4,
+          "elapsed_ns": 350289875,
+          "events": 16777216,
+          "merged": 0,
+          "packets": 16777216,
+          "pressure": 812732,
+          "samples": 131072,
+          "source_to_callback_ns": {
+            "p100": 13494875,
+            "p50": 4083,
+            "p95": 9708,
+            "p99": 15334
+          }
+        },
+        "mpsc-reduced": {
+          "callbacks": 4278578,
+          "contention": 632211,
+          "devices": 4,
+          "elapsed_ns": 346514875,
+          "events": 16777216,
+          "merged": 11403639,
+          "packets": 5373577,
+          "pressure": 891551,
+          "samples": 131072,
+          "source_to_callback_ns": {
+            "p100": 305875,
+            "p50": 4917,
+            "p95": 9833,
+            "p99": 16833
+          }
+        },
+        "serial-raw": {
+          "callbacks": 1081344,
+          "contention": 0,
+          "devices": 1,
+          "elapsed_ns": 63664750,
+          "events": 4194304,
+          "merged": 0,
+          "packets": 4194304,
+          "pressure": 0,
+          "samples": 32768,
+          "source_to_callback_ns": {
+            "p100": 29875,
+            "p50": 1125,
+            "p95": 1292,
+            "p99": 1375
+          }
+        },
+        "serial-reduced": {
+          "callbacks": 1081344,
+          "contention": 0,
+          "devices": 1,
+          "elapsed_ns": 56485583,
+          "events": 4194304,
+          "merged": 2850816,
+          "packets": 1343488,
+          "pressure": 0,
+          "samples": 32768,
+          "source_to_callback_ns": {
+            "p100": 28375,
+            "p50": 1125,
+            "p95": 1458,
+            "p99": 2667
+          }
+        },
+        "spsc-raw": {
+          "callbacks": 1057860,
+          "contention": 0,
+          "devices": 1,
+          "elapsed_ns": 68043000,
+          "events": 4194304,
+          "merged": 0,
+          "packets": 4194304,
+          "pressure": 26718,
+          "samples": 32768,
+          "source_to_callback_ns": {
+            "p100": 76542,
+            "p50": 375,
+            "p95": 6667,
+            "p99": 14042
+          }
+        },
+        "spsc-reduced": {
+          "callbacks": 1057883,
+          "contention": 0,
+          "devices": 1,
+          "elapsed_ns": 81709625,
+          "events": 4194304,
+          "merged": 2874967,
+          "packets": 1319337,
+          "pressure": 31319,
+          "samples": 32768,
+          "source_to_callback_ns": {
+            "p100": 74292,
+            "p50": 667,
+            "p95": 6416,
+            "p99": 13250
+          }
+        }
+      },
+      "input_checks": 414,
+      "iosurface": {
+        "bytes": 65536,
+        "copies": 0,
+        "mach_iosurface": true,
+        "wait_ns": 5573000,
+        "waits": 5
+      },
+      "plan_checks": 37488,
+      "shared_fd": {
+        "consumer_copy_bytes": 0,
+        "elapsed_ns": 21867000,
+        "maps": 256,
+        "p50_ns": 103000,
+        "p95_ns": 124000,
+        "p99_ns": 139000,
+        "payload_bytes": 262144,
+        "producer_copies": 128,
+        "producer_copy_bytes": 33554432,
+        "receive_waits": 128,
+        "rounds": 128
+      },
+      "state": {
+        "buffer_releases": 9857856,
+        "bytes_checked": 20188889088,
+        "callbacks": 78393427,
+        "cancelled": 469421,
+        "commits": 78862848,
+        "elapsed_ns": 30000963708,
+        "live_after_drain": 0,
+        "peak_frames": 48,
+        "peak_rss_bytes": 35684352,
+        "rounds": 3285952,
+        "sample_count": 51343,
+        "windows": 24
+      },
+      "state_checks": 884
+    },
+    "compiler": "29f5289741725eb11779182739c49e7269023a220a199fe8a40537c6aa912d19",
+    "host": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+    "llvm": {
+      "input": {
+        "mpsc-raw": {
+          "callbacks": 4370118,
+          "contention": 407343,
+          "devices": 4,
+          "elapsed_ns": 393740084,
+          "events": 16777216,
+          "merged": 0,
+          "packets": 16777216,
+          "pressure": 391256,
+          "samples": 131072,
+          "source_to_callback_ns": {
+            "p100": 161709,
+            "p50": 2542,
+            "p95": 18084,
+            "p99": 31917
+          }
+        },
+        "mpsc-reduced": {
+          "callbacks": 4231949,
+          "contention": 424671,
+          "devices": 4,
+          "elapsed_ns": 268737084,
+          "events": 16777216,
+          "merged": 11489820,
+          "packets": 5287396,
+          "pressure": 160277,
+          "samples": 131072,
+          "source_to_callback_ns": {
+            "p100": 194625,
+            "p50": 1583,
+            "p95": 11250,
+            "p99": 25458
+          }
+        },
+        "serial-raw": {
+          "callbacks": 1081344,
+          "contention": 0,
+          "devices": 1,
+          "elapsed_ns": 63922708,
+          "events": 4194304,
+          "merged": 0,
+          "packets": 4194304,
+          "pressure": 0,
+          "samples": 32768,
+          "source_to_callback_ns": {
+            "p100": 27208,
+            "p50": 1125,
+            "p95": 1417,
+            "p99": 1584
+          }
+        },
+        "serial-reduced": {
+          "callbacks": 1081344,
+          "contention": 0,
+          "devices": 1,
+          "elapsed_ns": 59106125,
+          "events": 4194304,
+          "merged": 2850816,
+          "packets": 1343488,
+          "pressure": 0,
+          "samples": 32768,
+          "source_to_callback_ns": {
+            "p100": 21791,
+            "p50": 1125,
+            "p95": 1667,
+            "p99": 2416
+          }
+        },
+        "spsc-raw": {
+          "callbacks": 1050756,
+          "contention": 0,
+          "devices": 1,
+          "elapsed_ns": 48520916,
+          "events": 4194304,
+          "merged": 0,
+          "packets": 4194304,
+          "pressure": 3852,
+          "samples": 32768,
+          "source_to_callback_ns": {
+            "p100": 37292,
+            "p50": 334,
+            "p95": 708,
+            "p99": 5458
+          }
+        },
+        "spsc-reduced": {
+          "callbacks": 1060003,
+          "contention": 0,
+          "devices": 1,
+          "elapsed_ns": 138229750,
+          "events": 4194304,
+          "merged": 2872267,
+          "packets": 1322037,
+          "pressure": 95483,
+          "samples": 32768,
+          "source_to_callback_ns": {
+            "p100": 173917,
+            "p50": 792,
+            "p95": 18500,
+            "p99": 40542
+          }
+        }
+      },
+      "input_checks": 414,
+      "iosurface": {
+        "bytes": 65536,
+        "copies": 0,
+        "mach_iosurface": true,
+        "wait_ns": 5257000,
+        "waits": 5
+      },
+      "plan_checks": 37488,
+      "shared_fd": {
+        "consumer_copy_bytes": 0,
+        "elapsed_ns": 24162000,
+        "maps": 256,
+        "p50_ns": 110000,
+        "p95_ns": 147000,
+        "p99_ns": 203000,
+        "payload_bytes": 262144,
+        "producer_copies": 128,
+        "producer_copy_bytes": 33554432,
+        "receive_waits": 128,
+        "rounds": 128
+      },
+      "state": {
+        "buffer_releases": 11766528,
+        "bytes_checked": 24097849344,
+        "callbacks": 93571914,
+        "cancelled": 560310,
+        "commits": 94132224,
+        "elapsed_ns": 30000592958,
+        "live_after_drain": 0,
+        "peak_frames": 48,
+        "peak_rss_bytes": 35684352,
+        "rounds": 3922176,
+        "sample_count": 61284,
+        "windows": 24
+      },
+      "state_checks": 884
+    },
+    "metal": {
+      "backend": "llvm",
+      "borrowed_commands": 192,
+      "callbacks": 216,
+      "checked_pixels": 71937591,
+      "device": "Apple M4",
+      "draw_pixels": 8476988,
+      "draws": 348,
+      "frames_per_scene": 18,
+      "hot_frames": 144,
+      "in_flight": 0,
+      "releases": 204,
+      "scenes": 12,
+      "skipped": 24
+    },
+    "scales": [
+      1,
+      2
+    ],
+    "sizes": [
+      [
+        1920,
+        1080
+      ],
+      [
+        2560,
+        1440
+      ],
+      [
+        3840,
+        2160
+      ]
+    ]
+  },
+  "rust": {
+    "crates": {
+      "wayland-backend": "0.3.17",
+      "wayland-client": "0.31.15",
+      "wayland-scanner": "0.31.11",
+      "wayland-server": "0.31.14",
+      "wayland-sys": "0.31.11"
+    },
+    "frames_per_round": 32,
+    "reverse": {
+      "fds": 32,
+      "frames": 32,
+      "received_bytes": 3488,
+      "reused": 31,
+      "sent_bytes": 5004,
+      "syncs": 67
+    },
+    "rounds": 12,
+    "syncs_per_round": 128
+  },
+  "video": {
+    "frames": 121,
+    "hardware": {
+      "alpha_fallback": 1,
+      "hardware_decoder": 1,
+      "hardware_encoder": 1,
+      "height": 360,
+      "lossless": 2,
+      "lost": 1,
+      "measured_packets": 117,
+      "measured_wire_bytes": 921675,
+      "render_verified": 119,
+      "rgb_sse": 5195628664,
+      "stale": 1,
+      "video": 117,
+      "width": 640,
+      "wire_bytes": 2765099
+    },
+    "lossless": {
+      "alpha_fallback": 0,
+      "hardware_decoder": null,
+      "hardware_encoder": null,
+      "height": 360,
+      "lossless": 121,
+      "lost": 0,
+      "measured_packets": 121,
+      "measured_wire_bytes": 111527152,
+      "render_verified": 121,
+      "rgb_sse": 0,
+      "stale": 0,
+      "video": 0,
+      "width": 640,
+      "wire_bytes": 111527152
+    },
+    "rgb_psnr_db": 30.052,
+    "software": {
+      "available": false,
+      "code": -8,
+      "stage": "encoder"
+    }
+  },
+  "wayland": {
+    "exchanges": [
+      {
+        "aether": "server",
+        "callbacks": 64,
+        "fd_transfers": 1,
+        "pixels": 131072,
+        "received": 267,
+        "releases": 64,
+        "sent": 202,
+        "shm_formats": 0,
+        "synchronizations": 2
+      },
+      {
+        "aether": "client",
+        "callbacks": 0,
+        "fd_transfers": 1,
+        "pixels": 0,
+        "received": 9,
+        "releases": 0,
+        "sent": 8,
+        "shm_formats": 2,
+        "synchronizations": 2
+      }
+    ],
+    "messages": {
+      "c": {
+        "eligible": 56,
+        "total": 127
+      },
+      "llvm": {
+        "eligible": 56,
+        "total": 127
+      },
+      "sdk": {
+        "eligible": 84,
+        "total": 181
+      }
+    },
+    "motion_table": "7d075235c70bbc4a829bc63ff13e1fb0e6bb829644a6dacd048ebddade36f014",
+    "ports": {
+      "c-arm": {
+        "emulator": "QEMU emulator version 11.1.2",
+        "kernel": "vmlinuz-6.12.117+deb13-cloud-arm64",
+        "kernel_sha256": "be89d978265aed1d56dc97edb5b42d3a452e6bb3a474ec386b0e3eb76ea4a448",
+        "sdk": "5d9ff8a2ce64de8a85fc739bf51c7d90bb8147b046457fe20701b71d46ae1959",
+        "target": "aarch64-unknown-linux-gnu"
+      },
+      "c-x64": {
+        "emulator": "QEMU emulator version 11.1.2",
+        "kernel": "vmlinuz-6.12.117+deb13-cloud-amd64",
+        "kernel_sha256": "ed8f0dbdbefe3994093937f5ee934818ae902b88cb0b6bc423811c10d55b87b0",
+        "sdk": "65e170279d96ad99df0464f9f66014e380f2be1b61214c089b16826442175e66",
+        "target": "x86_64-unknown-linux-gnu"
+      },
+      "llvm-arm": {
+        "emulator": "QEMU emulator version 11.1.2",
+        "kernel": "vmlinuz-6.12.117+deb13-cloud-arm64",
+        "kernel_sha256": "be89d978265aed1d56dc97edb5b42d3a452e6bb3a474ec386b0e3eb76ea4a448",
+        "sdk": "2f6af6322d3d7f134c79124c15eb33b3f33c939c337793bb9a8f08ecc244ce80",
+        "target": "aarch64-unknown-linux-gnu"
+      },
+      "llvm-x64": {
+        "emulator": "QEMU emulator version 11.1.2",
+        "kernel": "vmlinuz-6.12.117+deb13-cloud-amd64",
+        "kernel_sha256": "ed8f0dbdbefe3994093937f5ee934818ae902b88cb0b6bc423811c10d55b87b0",
+        "sdk": "152395b2897d7c08a940d962e3de63caa5c43da8f3d1364cf57bb98578e20944",
+        "target": "x86_64-unknown-linux-gnu"
+      }
+    },
+    "scan": {
+      "interfaces": 33,
+      "kernel_sha256": "be89d978265aed1d56dc97edb5b42d3a452e6bb3a474ec386b0e3eb76ea4a448",
+      "messages": 189,
+      "scanner": "wayland-scanner 1.23.1",
+      "target": "aarch64-unknown-linux-gnu"
+    },
+    "wire": {
+      "invalid": 29,
+      "languages": [
+        "c",
+        "cpp",
+        "aether",
+        "rust",
+        "swift"
+      ],
+      "rejected_prefixes": 2832,
+      "valid": 6
+    }
+  },
+  "waypipe": {
+    "height": 360,
+    "samples_per_case": 31,
+    "threads": 1,
+    "verified_delta_frames": 384,
+    "verified_waypipe_frames": 384,
+    "version": "waypipe 0.11.0",
+    "width": 640
+  }
+}
