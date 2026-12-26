@@ -8,6 +8,7 @@ use lsp_index::*;
 use lsp_buffer::*;
 use lsp_analysis::*;
 use lsp_utf16::*;
+use project::boot_binding;
 
 struct LcLabel {name:*u8,next:*LcLabel}
 struct LcSeen {module:*BootModule,next:*LcSeen}
@@ -71,18 +72,15 @@ fn lc_visit(list:*LcList,module:*BootModule,public_only:bool,depth:i32) {
         entry=entry.next;
     }
 }
-fn lc_import(ctx:*BootContext,source:*u8,begin:u64,name:*u8)->*BootModule {
+fn lc_import(ctx:*BootContext,module:*BootModule,source:*u8,begin:u64,name:*u8)->*BootModule {
     // A partially typed use path may have loaded its mapped package before
     // the parser can record a binding. Stay inside that selected graph.
     let mut before:u64=begin;
     while before>0 && (source[before-1]==32 || source[before-1]==9) {before-=1;}
     if before==begin || before<3 || strncmp(source+before-3,"use",3)!=0 ||
        (before>3 && lc_ident(source[before-4])) {return 0 as *BootModule;}
-    let mut binding:*BootMappedModule=ctx.mapped;
-    while binding!=0 as *BootMappedModule {
-        if strcmp(name,binding.name)==0 {return ls_module(ctx,binding.path);}
-        binding=binding.next;
-    }
+    let binding:*BootMappedModule=boot_binding(ctx,module.directory,name);
+    if binding!=0 as *BootMappedModule {return ls_module(ctx,binding.path);}
     return 0 as *BootModule;
 }
 fn lc_select(list:*LcList,ctx:*BootContext,module:*BootModule,line:i64,column:i64) {
@@ -104,7 +102,7 @@ fn lc_select(list:*LcList,ctx:*BootContext,module:*BootModule,line:i64,column:i6
         let name:*u8=boot_copy(list.arena,source+begin,stop-begin);
         if name==0 as *u8 {return;}
         current=boot_child_module(current,name,qualified);
-        if !qualified && current==0 as *BootModule {current=lc_import(ctx,source,begin,name);}
+        if !qualified && current==0 as *BootModule {current=lc_import(ctx,module,source,begin,name);}
         if current==0 as *BootModule {return;}
         qualified=true;begin=stop+2;
     }

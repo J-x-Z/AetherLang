@@ -35,6 +35,7 @@ pub struct ModuleSearch {
     // application importing that module. Keys are real parent directories.
     target_dirs: HashMap<PathBuf, PathBuf>,
     exact_modules: HashMap<String, PathBuf>,
+    scoped_modules: HashMap<PathBuf, HashMap<String, PathBuf>>,
 }
 
 impl ModuleSearch {
@@ -49,16 +50,44 @@ impl ModuleSearch {
         self.paths.push(root);
     }
 
+    fn mapped(&self, dir: &Path, name: &str) -> Option<&PathBuf> {
+        // Find the nearest package first. An empty table deliberately hides
+        // ancestor aliases from a leaf package nested inside its consumer.
+        dir.ancestors().find_map(|p| self.scoped_modules.get(p))
+            .and_then(|scope| scope.get(name)).or_else(|| self.exact_modules.get(name))
+    }
+
     pub fn add_module(&mut self, specification: &str) -> std::result::Result<(), String> {
-        let (name, filename) = specification.split_once('=')
+        let split = specification.find(['=', '@'])
             .ok_or_else(|| format!("invalid --module '{specification}'; expected NAME=FILE"))?;
+        let name = &specification[..split];
+        let value = &specification[split+1..];
+        let (modules, filename) = if specification.as_bytes()[split] == b'@' {
+            let malformed = || "invalid package scope length in --module".to_string();
+            let (width, rest) = value.split_once(':').ok_or_else(malformed)?;
+            if !width.bytes().all(|b| b.is_ascii_digit()) { return Err(malformed()); }
+            let length: usize = width.parse().map_err(|_| malformed())?;
+            if !(1..=8192).contains(&length) { return Err(malformed()); }
+            let (scope, path) = rest.split_at_checked(length).ok_or_else(malformed)?;
+            let filename = path.strip_prefix('=').ok_or_else(malformed)?;
+            let directory = std::fs::canonicalize(scope)
+                .map_err(|error| format!("cannot resolve package scope '{scope}': {error}"))?;
+            let modules = self.scoped_modules.entry(directory).or_default();
+            if name.is_empty() && filename.is_empty() {
+                if modules.insert(String::new(), PathBuf::new()).is_some() {
+                    return Err("duplicate explicit module boundary".into());
+                }
+                return Ok(());
+            }
+            (modules, filename)
+        } else { (&mut self.exact_modules, value) };
         let tokens = Lexer::new(name, 0).tokenize();
         if tokens.len() != 2 || !matches!(&tokens[0].kind, TokenKind::Ident(identifier) if identifier == name)
             || tokens[0].span.start != 0 || tokens[0].span.end != name.len()
             || !matches!(tokens[1].kind, TokenKind::Eof) {
             return Err(format!("invalid module name '{name}'; expected one language identifier"));
         }
-        if self.exact_modules.contains_key(name) { return Err(format!("duplicate explicit module '{name}'")); }
+        if modules.contains_key(name) { return Err(format!("duplicate explicit module '{name}'")); }
         if filename.is_empty() { return Err(format!("explicit module '{name}' requires a source file")); }
         let file = Path::new(filename);
         if file.extension().is_none_or(|extension| extension != "aeth") {
@@ -69,7 +98,7 @@ impl ModuleSearch {
         if !path.is_file() || path.extension().is_none_or(|extension| extension != "aeth") {
             return Err(format!("explicit module '{name}' requires an exact .aeth source file: {}", path.display()));
         }
-        self.exact_modules.insert(name.into(), path);
+        modules.insert(name.into(), path);
         Ok(())
     }
 }
@@ -203,7 +232,7 @@ impl Resolver {
     }
 
     fn find(&self, dir: &Path, name: &str) -> Result<PathBuf> {
-        if let Some(mapped) = self.search.exact_modules.get(name) {
+        if let Some(mapped) = self.search.mapped(dir, name) {
             for local in [dir.join(format!("{name}.aeth")), dir.join(name).join("mod.aeth")] {
                 let canonical = Self::source_path(&local);
                 if (local.is_file() || self.overlays.contains_key(&canonical)) && &canonical != mapped {
@@ -272,7 +301,7 @@ impl Resolver {
         for item in &items {
             if let Item::Module(module) = item {
                 let child = if let Some(body) = &module.items {
-                    if self.search.exact_modules.contains_key(&module.name.name) {
+                    if self.search.mapped(dir, &module.name.name).is_some() {
                         return Err(Error::ModuleError(format!("explicit module '{}' conflicts with inline module in {}", module.name.name, path.display())));
                     }
                     self.expand(body.clone(), path, false)?

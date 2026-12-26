@@ -64,18 +64,37 @@ fn boot_project_candidate(ctx:*BootContext,directory:*u8,name:*u8)->*u8 {
  }
  boot_project_candidate_at(ctx,directory,name)
 }
-fn boot_project_find(ctx:*BootContext,module:*BootModule,name:*u8,token:*BootToken)->*u8 {
- let mut binding:*BootMappedModule=ctx.mapped;
- while binding!=0 as *BootMappedModule {
-  if strcmp(binding.name,name)==0 {
-   let flat:*u8=boot_project_join(ctx,module.directory,name,".aeth");
-   let nested:*u8=boot_project_join(ctx,module.directory,name,"/mod.aeth");
-   let script:*u8=boot_project_join(ctx,module.directory,name,".ath");
-   if ctx.failed {return 0 as *u8;}
-   if !boot_map_compatible(ctx,script,binding.path,token) || !boot_map_compatible(ctx,flat,binding.path,token) || !boot_map_compatible(ctx,nested,binding.path,token){return 0 as *u8;}
-   return binding.path;
+// JXZ may give different packages the same import name. Pick the nearest
+// enclosing package first, then look up the name. An empty mapping marks a
+// leaf directory so it cannot inherit the parent's private dependency aliases.
+pub fn boot_binding(ctx:*BootContext,directory:*u8,name:*u8)->*BootMappedModule {
+ let mut best:u64=0;
+ let mut local:*BootMappedModule=0 as *BootMappedModule;
+ let mut global:*BootMappedModule=0 as *BootMappedModule;
+ let mut item:*BootMappedModule=ctx.mapped;
+ while item!=0 as *BootMappedModule {
+  let n:u64=item.scope_len;
+  if n==0 {
+   if strcmp(name,item.name)==0 {global=item;}
+  } else if directory!=0 as *u8 && n>=best && strncmp(directory,item.scope,n as usize)==0 &&
+     (directory[n]==0 || platform_slash(directory[n]) || platform_slash(item.scope[n-1])) {
+   if n>best {best=n;local=0 as *BootMappedModule;}
+   if strcmp(name,item.name)==0 {local=item;}
   }
-  binding=binding.next;
+  item=item.next;
+ }
+ if local!=0 as *BootMappedModule {return local;}
+ global
+}
+fn boot_project_find(ctx:*BootContext,module:*BootModule,name:*u8,token:*BootToken)->*u8 {
+ let binding:*BootMappedModule=boot_binding(ctx,module.directory,name);
+ if binding!=0 as *BootMappedModule {
+  let flat:*u8=boot_project_join(ctx,module.directory,name,".aeth");
+  let nested:*u8=boot_project_join(ctx,module.directory,name,"/mod.aeth");
+  let script:*u8=boot_project_join(ctx,module.directory,name,".ath");
+  if ctx.failed {return 0 as *u8;}
+  if !boot_map_compatible(ctx,script,binding.path,token) || !boot_map_compatible(ctx,flat,binding.path,token) || !boot_map_compatible(ctx,nested,binding.path,token){return 0 as *u8;}
+  return binding.path;
  }
  let local:*u8=boot_project_candidate(ctx,module.directory,name);if local!=(0 as *u8) || ctx.failed {return local;}
  let mut root:*BootRoot=ctx.roots;
@@ -175,10 +194,8 @@ fn boot_declaration(ctx:*BootContext,f:*LoadFrame,origin:*BootToken,public:bool)
   let path:*u8=boot_project_find(ctx,m,name.text,origin);if ctx.failed{return 0 as *BootModule;}
   child=boot_open(ctx,path,f.depth+1,origin);if ctx.failed{return 0 as *BootModule;}next=next.next;
  }else if next.kind==123{
-  let mut binding:*BootMappedModule=ctx.mapped;
-  while binding!=0 as *BootMappedModule{
-   if strcmp(binding.name,name.text)==0{boot_error(ctx,name,"explicit module conflicts with inline module");return 0 as *BootModule;}
-   binding=binding.next;
+  if boot_binding(ctx,m.directory,name.text)!=0 as *BootMappedModule {
+   boot_error(ctx,name,"explicit module conflicts with inline module");return 0 as *BootModule;
   }
   if !boot_room(ctx,f.depth+1,name){return 0 as *BootModule;}
   let start:*BootToken=next.next;let mut end:*BootToken=start;let mut nesting:i32=1;
@@ -339,30 +356,49 @@ fn boot_map_compatible(ctx:*BootContext,candidate:*u8,path:*u8,token:*BootToken)
 fn boot_aether_path(path:*u8)->bool {
  let n:u64=(strlen(path) as u64);return (n>5 && strcmp(path+(n-5),".aeth")==0)||boot_script_path(path);
 }
+// NAME=FILE stays global. NAME@<byte-count>:<directory>=FILE is scoped.
+// A byte count avoids guessing which '=' or '@' belongs to a UTF-8 path.
 pub fn boot_project_map(ctx:*BootContext,spec:*u8)->bool {
  let mut i:u64=0;
- while spec[i]!=0 && spec[i]!=61 {
+ while spec[i]!=0 && spec[i]!=61 && spec[i]!=64 {
   let ch:u8=spec[i];
   if !((ch>=65 && ch<=90)||(ch>=97 && ch<=122)||ch==95||(i>0 && ch>=48 && ch<=57)) {
    boot_error(ctx,ctx.cursor,"invalid explicit module name");return false;
   }
-  i=i+1;
+  i+=1;
  }
- if i==0 || spec[i]!=61 {boot_error(ctx,ctx.cursor,"--module requires NAME=FILE.aeth");return false;}
  let name:*u8=boot_copy(ctx,spec,i);if ctx.failed{return false;}
+ let mut scope:*u8="";
+ if spec[i]==64 {
+  i+=1;let mut n:u64=0;
+  while spec[i]>=48 && spec[i]<=57 && n<=8192 {n=n*10+(spec[i]-48) as u64;i+=1;}
+  if n==0 || n>8192 || spec[i]!=58 || n>=(strlen(spec+i+1) as u64) || spec[i+1+n]!=61 {
+   boot_error(ctx,ctx.cursor,"invalid package scope length in --module");return false;
+  }
+  let part:*u8=boot_copy(ctx,spec+i+1,n);if ctx.failed{return false;}
+  let real_scope:*u8=realpath(part,0 as *u8);
+  if real_scope==0 as *u8 {boot_error(ctx,ctx.cursor,"cannot resolve package scope");return false;}
+  scope=boot_copy(ctx,real_scope,strlen(real_scope) as u64);free(real_scope as *void);
+  if ctx.failed{return false;}i+=1+n;
+ }
+ let filename:*u8=spec+i+1;
+ if spec[i]!=61 || (name[0]==0 && (scope[0]==0 || filename[0]!=0)) {
+  boot_error(ctx,ctx.cursor,"--module requires NAME=FILE.aeth");return false;
+ }
  if boot_p_reserved(name){boot_error(ctx,ctx.cursor,"reserved explicit module name");return false;}
  let mut previous:*BootMappedModule=ctx.mapped;
  while previous!=0 as *BootMappedModule {
-  if strcmp(previous.name,name)==0 {boot_error(ctx,ctx.cursor,"duplicate explicit module");return false;}
+  if strcmp(previous.name,name)==0 && strcmp(previous.scope,scope)==0 {boot_error(ctx,ctx.cursor,"duplicate explicit module");return false;}
   previous=previous.next;
  }
- let filename:*u8=spec+i+1;
+ let binding:*BootMappedModule=boot_alloc(ctx,size_of(BootMappedModule) as u64) as *BootMappedModule;
+ if ctx.failed{return false;}
+ binding.scope=scope;binding.scope_len=strlen(scope) as u64;binding.name=name;
+ if name[0]==0 {binding.next=ctx.mapped;ctx.mapped=binding;return true;}
  if !boot_aether_path(filename){boot_error(ctx,ctx.cursor,"explicit module requires a .aeth or .ath source file");return false;}
  let real:*u8=realpath(filename,0 as *u8);
  if real==0 as *u8 {boot_error(ctx,ctx.cursor,"cannot resolve explicit module");return false;}
- let binding:*BootMappedModule=boot_alloc(ctx,size_of(BootMappedModule) as u64) as *BootMappedModule;
- if binding==0 as *BootMappedModule {free(real as *void);return false;}
  let valid:bool=boot_aether_path(real);binding.path=boot_copy(ctx,real,(strlen(real) as u64));free(real as *void);
  if !valid || ctx.failed {boot_error(ctx,ctx.cursor,"explicit module must resolve to .aeth");return false;}
- binding.name=name;binding.next=ctx.mapped;ctx.mapped=binding;return true;
+ binding.next=ctx.mapped;ctx.mapped=binding;return true;
 }

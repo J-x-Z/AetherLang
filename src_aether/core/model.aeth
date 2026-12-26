@@ -123,7 +123,7 @@ pub struct BootExport { name:*u8,item:*BootNode,next:*BootExport }
 pub struct BootModule { exports:*BootExport,has_reexports:bool,id:i32,inline_module:bool,path:*u8,directory:*u8,source:*u8,length:u64,tokens:*BootToken,items:*BootNode,imports:*BootImport,state:i32,next:*BootModule }
 pub struct BootRoot { path:*u8,next:*BootRoot }
 
-pub struct BootMappedModule { name:*u8, path:*u8, next:*BootMappedModule }
+pub struct BootMappedModule { name:*u8, path:*u8, scope:*u8, scope_len:u64, next:*BootMappedModule }
 
 pub struct BootTypeArgument{ty:*BootType,next:*BootTypeArgument}
 pub struct BootTypeBinding{formal:*BootType,actual:*BootType,next:*BootTypeBinding}
