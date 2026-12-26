@@ -1,0 +1,66 @@
+// Native C ABI. Samples use host-owned contiguous memory, never MMIO.
+// The opt-in hooks have one exact signature each. See SYS_LTO.md.
+#![no_main]
+use atomic::{atomic_add_u32_acq_rel};
+extern "C" {
+    fn aether_lto_bswap32(x:u32)->u32;
+    fn aether_lto_fma32(a:f32,b:f32,c:f32)->f32;
+    fn aether_lto_prefetch_read(p:*void);
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+    fn memset(dst:*void,byte:i32,n:usize)->*void;
+}
+#[no_mangle]
+pub fn aq_version()->u32 {1}
+#[no_mangle]
+pub fn aq_step(v:u32,op:u32)->u32 {
+    if op==17 {return ((v<<11)|(v>>21))*1664525+1013904223;}
+    if op==5 {return aether_lto_bswap32(v);}
+    return v^op;
+}
+#[no_mangle]
+pub fn aq_transform(q:*u32,n:u32,salt:u32) {
+    let mut i:u32=0;
+    while i<n {
+        q[i]=aether_lto_bswap32(q[i]^salt)+i*33;
+        i+=1;
+    }
+}
+// A probe for dead code elimination. No host in the examples calls this entry.
+#[no_mangle]
+pub fn aq_unused(v:u32)->u32 {v*37+3}
+#[no_mangle]
+pub fn aq_fused(src:*f32,dst:*f32,k:f32,n:u32) {
+    let mut i:u32=0;
+    while i<n {dst[i]=aether_lto_fma32(src[i],k,dst[i]);i+=1;}
+}
+#[no_mangle]
+pub fn aq_separate(src:*f32,dst:*f32,k:f32,n:u32) {
+    let mut i:u32=0;
+    while i<n {dst[i]=src[i]*k+dst[i];i+=1;}
+}
+#[no_mangle]
+pub fn aq_convert(src:*u32,dst:*f32,n:u32) {
+    let mut i:u32=0;
+    while i<n {dst[i]=src[i] as f32;i+=1;}
+}
+#[no_mangle]
+pub fn aq_reserve(counter:*u32,n:u32)->u32 {atomic_add_u32_acq_rel(counter,n)}
+#[no_mangle]
+pub fn aq_copy(dst:*void,src:*void,n:usize)->*void {memcpy(dst,src,n)}
+#[no_mangle]
+pub fn aq_fill(dst:*void,value:i32,n:usize)->*void {memset(dst,value,n)}
+// Only form a prefetch address when the whole index is inside the view.
+#[no_mangle]
+pub fn aq_sample(q:*u32,n:u32,distance:u32)->u32 {
+    let mut sum:u32=0;
+    let mut i:u32=0;
+    while i<n {
+        if distance!=0 && distance<n-i {
+            aether_lto_prefetch_read((q+(i+distance)) as *void);
+        }
+        sum+=q[i];
+        if n-i<=16 {return sum;}
+        i+=16;
+    }
+    return sum;
+}

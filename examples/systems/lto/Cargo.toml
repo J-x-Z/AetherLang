@@ -1,0 +1,9 @@
+[package]
+name = "queue-client"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "queue-client"
+path = "host.rs"
