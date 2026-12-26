@@ -1,0 +1,193 @@
+// Direct instruction selection for the checked AVD1 64 x 32-bit bank.
+// A function is a bounded list of typed operations with local forward edges.
+// LLVM MC supplies encodings, external branch relocation and the object format.
+use schema::{DeviceSchema,device_name};
+use direct::direct_tag;
+extern "C" {fn fprintf(f:*void,fmt:*u8,...)->i32;}
+
+pub fn arm_bank(s:*DeviceSchema)->bool {
+    s.count==64 && s.regs[0].width==4 && direct_tag(s)!=0
+}
+
+// ABI 1 little-endian AArch64 private offsets. No pointers in the prefix.
+// AVSpec(72), layout, count, lookup[16], padding, AVReg[64], serial, loan,
+// state.accepted, state.clock, state.regs[64], state.phase.
+const LAYOUT:u32=72;
+const TAG:u32=84;
+const SLOTS:u32=2232;
+const PHASE:u32=2744;
+
+const MOVZ:u32=1;
+const MOVN:u32=2;
+const MOVK:u32=3;
+const XOR_ROT:u32=4;
+const XOR_IMM:u32=5;
+const OR_SHIFT:u32=6;
+const CMP_XI:u32=7;
+const B_HS:u32=8;
+const CC_NE_X_ZERO:u32=9;
+const CC_NE_W_ZERO:u32=10;
+const B_NE:u32=11;
+const LOAD_X:u32=12;
+const LOAD_W:u32=13;
+const CMP_X:u32=14;
+const CC_EQ_W:u32=15;
+const XOR_SHIFT:u32=16;
+const CC_EQ_XI:u32=17;
+const CC_EQ_WI:u32=18;
+const ADD_XI:u32=19;
+const ZERO_W:u32=20;
+const CBZ_W:u32=21;
+const STORE_SLOT:u32=22;
+const RET:u32=23;
+const LABEL:u32=24;
+const LOAD_SLOT:u32=25;
+const STORE_W:u32=26;
+const TEST_WINDOW:u32=27;
+const MOV_W:u32=28;
+const MOV_X:u32=29;
+const TAIL_SELECTED:u32=30;
+const RANGE_ERROR:u32=31;
+const REV_W:u32=32;
+
+struct BankOp {kind:u32,a:u32,b:u32,c:u32}
+struct BankPlan {ops:[BankOp;64],count:u32,labels:u32}
+fn ins(p:*BankPlan,k:u32,a:u32,b:u32,c:u32) {
+    if p.count<64 {p.ops[p.count]=BankOp{kind:k,a:a,b:b,c:c};}
+    p.count+=1;
+    if k==LABEL {p.labels+=1;}
+}
+// Choose the cheaper zero or ones fill, including zero and all-ones constants.
+fn constant(p:*BankPlan,rd:u32,v:u64) {
+    let mut zeros:u32=0;
+    let mut ones:u32=0;
+    for i in 0..4 {
+        let half:u32=((v>>((16*i) as u64))&65535) as u32;
+        if half==0 {zeros+=1;}
+        if half==65535 {ones+=1;}
+    }
+    let fill:u32=if ones>zeros {65535} else {0};
+    let mut first:bool=true;
+    for i in 0..4 {
+        let half:u32=((v>>((16*i) as u64))&65535) as u32;
+        if half==fill && !(first && i==3) {continue;}
+        if first {
+            let k:u32=if fill==0 {MOVZ} else {MOVN};
+            ins(p,k,rd,half^fill,(16*i) as u32);
+            first=false;
+        } else {ins(p,MOVK,rd,half,(16*i) as u32);}
+    }
+}
+fn select_bank(p:*BankPlan,s:*DeviceSchema) {
+    // x0 device, x1 guest address, w2 width, w3 direction, x4 buffer.
+    // Keep them intact until all guards pass. x5..x14 are caller-saved.
+    // A validated 256-byte bank is 256-aligned. Rotate the XOR by 2 so
+    // x6[63:62] holds misalignment, [61:6] window mismatch, [5:0] slot.
+    constant(p,5,s.spec.base>>2);
+    ins(p,XOR_ROT,6,5,1);
+    constant(p,7,s.layout);
+    // A 32-bit operation clears high bits unspecified by the calling convention.
+    // (width ^ 4) | (direction >> 1) vanishes exactly on a valid pair.
+    ins(p,XOR_IMM,13,2,4);
+    ins(p,OR_SHIFT,13,13,3);
+    ins(p,CMP_XI,6,64,0);
+    ins(p,B_HS,2,0,0);
+    // Null pointers or malformed arguments reach checked selection without
+    // dereferencing either object. Conditional compares propagate failures.
+    ins(p,CMP_XI,0,0,0);
+    ins(p,CC_NE_X_ZERO,4,4,0);
+    ins(p,CC_NE_W_ZERO,13,0,0);
+    ins(p,B_NE,3,0,0);
+    ins(p,LOAD_X,8,0,LAYOUT);
+    ins(p,LOAD_W,9,0,TAG);
+    constant(p,12,direct_tag(s) as u64);
+    ins(p,LOAD_X,10,0,0);
+    ins(p,LOAD_W,11,0,PHASE);
+    ins(p,CMP_X,8,7,0);
+    ins(p,CC_EQ_W,9,12,0);
+    ins(p,XOR_SHIFT,10,10,5);
+    ins(p,CC_EQ_XI,10,0,0);
+    ins(p,CC_EQ_WI,11,2,0);
+    ins(p,B_NE,3,0,0);
+    // x13 is now free for the slots base. Clear the return register only
+    // after its final use as device pointer. Exactly one transfer per access.
+    ins(p,ADD_XI,13,0,SLOTS);
+    ins(p,ZERO_W,0,0,0);
+    ins(p,CBZ_W,3,1,0);
+    ins(p,LOAD_W,14,4,0);
+    if s.spec.endian!=0 {ins(p,REV_W,14,14,0);}
+    ins(p,STORE_SLOT,14,13,6);
+    ins(p,RET,0,0,0);
+    ins(p,LABEL,1,0,0);
+    ins(p,LOAD_SLOT,14,13,6);
+    if s.spec.endian!=0 {ins(p,REV_W,14,14,0);}
+    ins(p,STORE_W,14,4,0);
+    ins(p,RET,0,0,0);
+    // Out-of-window beats bad arguments. For misalignment *inside* the
+    // window the original address must reach the runtime, even for old tags.
+    ins(p,LABEL,2,0,0);
+    ins(p,TEST_WINDOW,6,0,0);
+    ins(p,B_NE,4,0,0);
+    ins(p,LABEL,3,0,0);
+    // AVDispatch -> asdev_selected. The two alignment bits drop on w2 copy.
+    ins(p,MOV_W,5,3,0);
+    ins(p,MOV_X,3,1,0);
+    ins(p,MOV_X,1,7,0);
+    ins(p,MOV_X,8,4,0);
+    ins(p,MOV_W,4,2,0);
+    ins(p,MOV_W,2,6,0);
+    ins(p,MOV_X,6,8,0);
+    ins(p,TAIL_SELECTED,0,0,0);
+    ins(p,LABEL,4,0,0);
+    ins(p,RANGE_ERROR,0,0,0);
+    ins(p,RET,0,0,0);
+}
+
+fn arm_mc(f:*void,p:*BankPlan,name:*u8,darwin:bool) {
+    let pre:*u8=if darwin {"_"} else {""};
+    fprintf(f,".text\n.p2align 6\n.globl %savd_%s_mmio_arm64\n",pre,name);
+    if !darwin {fprintf(f,".type avd_%s_mmio_arm64,%%function\n",name);}
+    fprintf(f,"%savd_%s_mmio_arm64:\n.cfi_startproc\n",pre,name);
+    // MC syntax by opcode. Local numeric labels allow independent generated
+    // functions to coexist. The tail branch is the only external reference.
+    let fmt:[*u8;33]=[
+        "", "\tmovz x%u, #%u, lsl #%u\n", "\tmovn x%u, #%u, lsl #%u\n",
+        "\tmovk x%u, #%u, lsl #%u\n", "\teor x%u, x%u, x%u, ror #2\n",
+        "\teor w%u, w%u, #%u\n", "\torr w%u, w%u, w%u, lsr #1\n",
+        "\tcmp x%u, #%u\n", "\tb.hs %uf\n", "\tccmp x%u, #0, #%u, ne\n",
+        "\tccmp w%u, #0, #%u, ne\n", "\tb.ne %uf\n",
+        "\tldr x%u, [x%u, #%u]\n", "\tldr w%u, [x%u, #%u]\n",
+        "\tcmp x%u, x%u\n", "\tccmp w%u, w%u, #0, eq\n",
+        "\teor x%u, x%u, x%u, lsl #2\n", "\tccmp x%u, #%u, #0, eq\n",
+        "\tccmp w%u, #%u, #0, eq\n", "\tadd x%u, x%u, #%u\n",
+        "\tmov w%u, wzr\n", "\tcbz w%u, %uf\n", "\tstr x%u, [x%u, x%u, lsl #3]\n",
+        "\tret\n", "%u:\n", "\tldr x%u, [x%u, x%u, lsl #3]\n", "\tstr w%u, [x%u, #%u]\n",
+        "\ttst x%u, #0x3fffffffffffffc0\n", "\tmov w%u, w%u\n", "\tmov x%u, x%u\n",
+        "", "\tmov w0, #-2\n", "\trev w%u, w%u\n"
+    ];
+    for i in 0..p.count {
+        let op:BankOp=p.ops[i];
+        if op.kind==TAIL_SELECTED {fprintf(f,"\tb %sasdev_selected\n",pre);}
+        else {fprintf(f,fmt[op.kind],op.a,op.b,op.c);}
+    }
+    fprintf(f,"%s",".cfi_endproc\n");
+    if !darwin {
+        fprintf(f,".size avd_%s_mmio_arm64, .-avd_%s_mmio_arm64\n",name,name);
+        fprintf(f,"%s",".section .note.GNU-stack,\"\",%progbits\n");
+    }
+}
+pub fn emit_arm_bank(f:*void,s:*DeviceSchema,darwin:bool,manifest:bool)->bool {
+    let mut plan:BankPlan=BankPlan{ops:[BankOp{kind:0,a:0,b:0,c:0};64],count:0,labels:0};
+    select_bank(&mut plan as *BankPlan,s);
+    if plan.count>64 {return false;}
+    let name:*u8=device_name(s);
+    if !manifest {arm_mc(f,&plan as *BankPlan,name,darwin);return true;}
+    let triple:*u8=if darwin {"arm64-apple-darwin"} else {"aarch64-unknown-linux-gnu"};
+    let order:*u8=if s.spec.endian==0 {"le"} else {"be"};
+    fprintf(f,"%s","{\n  \"abi\":1, \"kind\":\"function\", \"backend\":\"direct-arm64\", \"signature\":\"AVDispatch\",\n");
+    fprintf(f,"  \"target\":\"%s\", \"assembly\":\"device.s\", \"symbol\":\"avd_%s_mmio_arm64\",\n",triple,name);
+    fprintf(f,"  \"fallback\":\"asdev_selected\", \"base\":\"%016llx\", \"layout\":\"%016llx\",\n",s.spec.base,s.layout);
+    fprintf(f,"  \"tag\":%u, \"wire\":\"%s\", \"registers\":64, \"width\":4, \"instructions\":%u\n}\n",
+        direct_tag(s),order,plan.count-plan.labels);
+    true
+}

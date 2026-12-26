@@ -72,6 +72,9 @@ int main(void) {
 #ifdef AETHER_DIRECT_IR
         {avd_bank_mmio_ir,"direct_ir",d},
 #endif
+#ifdef AETHER_DIRECT_ARM64
+        {avd_bank_mmio_arm64,"direct_arm64",d},
+#endif
     };
     enum { MODES=sizeof modes/sizeof modes[0] };
     for(int r=0;r<=ROUNDS;r++)for(int i=0;i<MODES;i++) {

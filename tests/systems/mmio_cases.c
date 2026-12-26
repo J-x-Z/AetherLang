@@ -118,6 +118,12 @@ int main(void) {
     assert(avd_bank_mmio_ir(NULL,s.base-1,0,2,NULL)==AS_RANGE);
     assert(avd_bank_mmio(NULL,s.base-1,0,2,NULL)==AS_RANGE);
 #endif
+#ifdef AETHER_DIRECT_ARM64
+    check(d,avd_bank_mmio_arm64);
+    assert(avd_bank_mmio_arm64(NULL,s.base-1,0,2,NULL)==AS_RANGE);
+    assert(avd_bank_mmio_arm64(NULL,s.base+255,0,2,NULL)==AS_INVALID);
+    assert(avd_bank_mmio_arm64(NULL,s.base+256,0,2,NULL)==AS_RANGE);
+#endif
     AVSpec diff=s;
     diff.version++;
     assert(!asdev_new(&diff,regs,count,&other));
@@ -128,6 +134,11 @@ int main(void) {
     assert(avd_bank_mmio_ir(other,s.base,regs[0].width,1,p)==AS_VERSION);
     assert(avd_bank_mmio_ir(other,s.base,regs[0].width,2,p)==AS_INVALID);
     assert(avd_bank_mmio_ir(other,s.base,0,0,p)==AS_VERSION);
+#endif
+#ifdef AETHER_DIRECT_ARM64
+    assert(avd_bank_mmio_arm64(other,s.base,regs[0].width,1,p)==AS_VERSION);
+    assert(avd_bank_mmio_arm64(other,s.base,regs[0].width,2,p)==AS_INVALID);
+    assert(avd_bank_mmio_arm64(other,s.base+1,0,0,p)==AS_VERSION);
 #endif
     assert(!asdev_close(other) && !asdev_close(d));
 }

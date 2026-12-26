@@ -47,6 +47,9 @@ static void compare(AVDevice *d,CBank *b,uint64_t addr,uint32_t n,uint32_t wr) {
 #ifdef AETHER_DIRECT_IR
         avd_bank_mmio_ir,
 #endif
+#ifdef AETHER_DIRECT_ARM64
+        avd_bank_mmio_arm64,
+#endif
 #ifdef AETHER_MMIO_PEERS
         avd_cbank_mmio,mmio_rust,
 #endif

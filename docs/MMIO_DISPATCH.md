@@ -75,3 +75,55 @@ The following two series used Clang 23.1.8, `apple-m4`, O2 and the same selector
 | Legacy C | 1.0223 (0.9289–1.6060) | 1.2512 (1.0090–1.7700) | 1.7624 |
 
 The legacy C variation illustrates why ratios across separate runs should be read cautiously. The generated LLVM median was lower than Direct IR and still above both checked controls in the same run. Moving fallback setup into a cold helper gave 1.629 ns and additionally masking a power-of-two window gave 1.663 ns. Neither experiment justified a default change. Direct IR remains opt-in. Only the local macOS arm64 fixture was timed.
+
+## Optional AArch64 function
+
+For a 64-register bank of contiguous, full-mask, 32-bit RW storage, add `--direct-arm64 darwin` or `--direct-arm64 linux`. Both wire orders and per-register resets are supported. The host must be little-endian AArch64 with unaligned word accesses to ordinary memory. The generator rejects other bank shapes and unsupported targets before creating a directory. The ordinary five-file output and `--direct-ir` remain available independently. Both accelerators can be requested in the same invocation.
+
+The two extra files are `device.s` and `device.arm64.json`. The manifest identifies an ABI 1 `AVDispatch` function by its C symbol, target, checked fallback, wire shape, instruction count and assembly path. The base address and layout are 16-digit hex strings. The C and Rust declarations expose `avd_<name>_mmio_arm64`. Select the function explicitly in the host. Retain the model and the matching runtime, including `asdev_selected`. For the generated `bank.json` and the variables above, a standalone Darwin example is
+
+```sh
+"$S/bin/aether-vdevice" generate "$BANK" --out arm-bank --direct-arm64 darwin
+"$AETHC" build arm-bank/device.aeth --sysroot "$S" --backend llvm -O2 --emit-obj -o arm-model.o
+"$L/llvm-mc" -triple=arm64-apple-darwin -filetype=obj arm-bank/device.s -o bank-isa.o
+cc -std=c11 -O2 -I"$S/include" -Iarm-bank -DAETHER_DIRECT_ARM64 \
+    "$R/tests/systems/mmio_cases.c" arm-model.o bank-isa.o \
+    "$S/lib/libaether_device.a" -lm -o arm-host
+./arm-host
+```
+
+For ELF use `--direct-arm64 linux` and `-triple=aarch64-unknown-linux-gnu` with a matching Linux model, runtime and host. LLVM MC assembles the generated operations and writes the object and relocations. Aether selects the operations in `tools/systems/bank_arm64.aeth`, including the wide immediate sequence, register uses and guard order. The function uses caller-saved registers x0 through x14 with no stack frame, no literal pool and one external tail branch.
+
+The validated window starts on a 256-byte boundary. Rotating `address XOR base` right by two puts the slot in bits 0 through 5, the window mismatch in bits 6 through 61 and the two alignment bits at the top. Values below 64 satisfy both checks. On other values a mask separates addresses outside the window, which immediately return `AS_RANGE`, from misaligned addresses inside it, which still need argument and layout checks. The latter retain the original address through the tail call.
+
+For aligned in-window accesses the expression `(width XOR 4) OR (direction >> 1)` must vanish. Conditional comparisons check both pointers before loading the object, then validate its layout, actual tag, actual base and phase. A failed guard transfers the original request and its slot to `asdev_selected`. This includes a zero tag on earlier ABI 1 objects. The fast path transfers one word, zero-extending writes to the 64-bit slot and reversing the word for big-endian wire order. The interface preserves each individual call, including failed accesses and effects of mixed devices on the checked path.
+
+On a native arm64 Darwin or Linux machine, the focused replay and the eight-way measurement use
+
+```sh
+python3 -B tests/composite/mmio_arm64.py --compiler "$AETHC" --llvm-bin "$L" \
+    --work-dir "$W/arm-check"
+python3 -B tests/systems/mmio.py --compiler "$AETHC" --llvm-bin "$L" --cpu apple-m4 \
+    --work-dir "$W/arm-profile" --direct-arm64 --direct-ir --peers --previous "$W/before"
+```
+
+Use the local CPU name for a different host. The optional `--previous` directory comes from the historical replay above. The focused script also accepts `--sdk "$S"` to use an installed generator and archive. It still compiles newly generated models. In source mode it compares C and LLVM generators at base zero, a four-halfword base and a big-endian bank ending at `UINT64_MAX`. It checks the emitted Mach-O and ELF symbols, relocations and identical unrelocated text, then runs the native objects. The tests stop after a fault at each of 65 prefix lengths, compare all slots and check byte canaries. A test-only private layout override forces token collisions on real devices with different bases, read-clear, write-one-to-clear and TX/RX FIFOs. Production callers must keep the object opaque.
+
+`arm64.bin` contains the pre-link text bytes. `arm64.dis` records the instruction words and the external branch relocation. `linked.s` and `bench` retain the linked result. `samples.csv` records integer batch times. The script also records hashes, the replay command and the manifest in `mmio.json`.
+
+### Apple M4 eight-way run
+
+One additional run used the same 31-round fixture with LLVM 23.1.8, Rust 1.100.0 and `apple-m4`. The emitted little-endian function had 46 instructions and 184 text bytes. Each number below is in ns per access, computed from batch averages.
+
+| Path | Median | P95 | Observed range |
+|---|---:|---:|---:|
+| Generic | 1.9684 | 2.2392 | 1.8387–2.3785 |
+| Generated LLVM | 1.5373 | 1.7700 | 1.3924–1.9588 |
+| Generated C backend | 1.6327 | 1.8826 | 1.4896–2.4548 |
+| Direct IR | 1.6193 | 1.7662 | 1.5316–1.8082 |
+| Direct ARM64 | 1.1425 | 1.2245 | 1.0338–1.2684 |
+| Checked C | 1.2379 | 1.4095 | 1.1406–1.6060 |
+| Checked Rust | 1.2417 | 1.5354 | 1.1730–1.7471 |
+| Legacy C array | 1.1349 | 1.6479 | 0.9289–1.6804 |
+
+Direct ARM64 took less time than each checked control in 31 of 31 paired rounds. It beat the legacy C array in 13 rounds and had a slightly higher median. Earlier local instruction-selection trials measured 1.8044 ns with separate guards and 1.6632 ns with a rotated address alone. Loading the layout from a literal pool tied immediate materialization at 1.2817 ns in a separate trial. Those trials guided selection on this one input distribution. The reported run times valid alternating accesses on macOS. It leaves fault-heavy throughput, Linux execution and VM integration unmeasured. The accelerator remains opt-in.

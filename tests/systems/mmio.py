@@ -27,9 +27,14 @@ def main():
     p.add_argument("--cpu", default="native")
     p.add_argument("--source", type=Path, default=ROOT, help="optional device source snapshot")
     p.add_argument("--direct-ir", action="store_true", help="generate and compare the optional LLVM accelerator")
+    p.add_argument("--direct-arm64", action="store_true",
+                   help="assemble and time the optional AArch64 function with native LLVM MC and llvm-objcopy")
     p.add_argument("--peers", action="store_true", help="add the Aether C model and a scalar Rust control")
     p.add_argument("--previous", type=Path, help="earlier mmio.py output for ABI 1 cross-link tests")
     args = p.parse_args()
+    if args.direct_arm64 and (platform.machine().lower() not in ("aarch64", "arm64")
+                              or sys.platform not in ("darwin", "linux") or sys.byteorder != "little"):
+        p.error("--direct-arm64 requires a little-endian native arm64 Darwin or Linux host")
     args.sdk = None
     t = Check(args)
     out, src = t.out, args.source.resolve(strict=True)
@@ -70,7 +75,8 @@ os.execv(prefix[0], prefix + args)
         dict(name=f"r{i}", offset=i*4, width=4, role="storage", access="rw") for i in range(64)])
     (out/"bank.json").write_text(json.dumps(schema))
     ir_flags = ["--direct-ir"] if args.direct_ir else []
-    t.run(out/"generator", "generate", "bank.json", "--out", "bank", *ir_flags)
+    arm_flags = ["--direct-arm64", sys.platform] if args.direct_arm64 else []
+    t.run(out/"generator", "generate", "bank.json", "--out", "bank", *ir_flags, *arm_flags)
     sources = {"model": out/"bank/device.aeth", "runtime": src/"stdlib/sys_device.aeth"}
     if args.direct_ir:
         sources["direct"] = out/"bank/device.ll"
@@ -99,6 +105,24 @@ os.execv(prefix[0], prefix + args)
     if args.direct_ir:
         bench.append("-DAETHER_DIRECT_IR")
         extra.append("direct.o")
+    if args.direct_arm64:
+        asm, metadata = out/"bank/device.s", out/"bank/device.arm64.json"
+        candidate = json.loads(metadata.read_bytes())
+        assert candidate["symbol"]=="avd_bank_mmio_arm64" and candidate["abi"]==1
+        candidate["llvm_mc"] = t.run(tools/"llvm-mc", "--version").splitlines()[0]
+        t.run(tools/"llvm-mc", "-triple="+triple, "-filetype=obj", asm, "-o", "arm64.o")
+        disasm = t.run(tools/"llvm-objdump", "-dr", "arm64.o")
+        assert "asdev_selected" in disasm
+        (out/"arm64.dis").write_text(disasm)
+        section = "__TEXT,__text" if sys.platform=="darwin" else ".text"
+        t.run(tools/"llvm-objcopy", "--dump-section="+section+"=arm64.bin", "arm64.o")
+        candidate["text_bytes"] = (out/"arm64.bin").stat().st_size
+        assert candidate["text_bytes"]==candidate["instructions"]*4
+        report["arm64"] = candidate
+        report["hashes"].update({str(path): digest(path) for path in
+                                 (asm, metadata, out/"arm64.o", out/"arm64.bin")})
+        bench.append("-DAETHER_DIRECT_ARM64")
+        extra.append("arm64.o")
     if args.peers:
         (out/"cbank.json").write_text(json.dumps(dict(schema,name="cbank")))
         t.run(out/"generator", "generate", "cbank.json", "--out", "cbank")
@@ -146,6 +170,8 @@ os.execv(prefix[0], prefix + args)
     expected = {"lookup", "static", "c_bank", "c_checked"}
     if args.direct_ir:
         expected.add("direct_ir")
+    if args.direct_arm64:
+        expected.add("direct_arm64")
     if args.peers:
         expected.update(["aether_c", "rust_checked"])
     assert set(samples) == expected and all(len(x) == 31 for x in samples.values())
@@ -155,6 +181,8 @@ os.execv(prefix[0], prefix + args)
     invocations = [json.loads(line) for line in (out/"invocations.jsonl").read_text().splitlines()]
     assert len(invocations)==5+int(args.peers)
     assert all(argv[:len(command)]==command and "-O2" in argv for argv in invocations)
+    if args.direct_arm64:
+        ir_flags.append("--direct-arm64")
     if args.peers:
         ir_flags.append("--peers")
     report["replay"] = shlex.join([sys.executable, "-B", str(TESTS/"mmio.py"), "--compiler",

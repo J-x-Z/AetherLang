@@ -64,7 +64,7 @@ pub fn emit_model(f:*void,s:*DeviceSchema) {
     } else {dispatch(f,s,0,s.count);}
     fprintf(f,"%s","}\n");
 }
-pub fn emit_header(f:*void,s:*DeviceSchema,ir:bool) {
+pub fn emit_header(f:*void,s:*DeviceSchema,ir:bool,arm:bool) {
     let name:*u8=device_name(s);
     fprintf(f,"#ifndef AETHER_DEVICE_%s_H\n#define AETHER_DEVICE_%s_H\n#include \"asys_device.h\"\n",name,name);
     fprintf(f,"#define avd_%s_layout UINT64_C(%llu)\n#define avd_%s_base UINT64_C(%llu)\n",name,s.layout,name,s.spec.base);
@@ -78,9 +78,10 @@ pub fn emit_header(f:*void,s:*DeviceSchema,ir:bool) {
     fprintf(f,"int32_t avd_%s_new(AVDevice **);\n",name);
     fprintf(f,"int32_t avd_%s_mmio(AVDevice *, uint64_t, uint32_t, uint32_t, uint8_t *);\n",name);
     if ir {fprintf(f,"int32_t avd_%s_mmio_ir(AVDevice *, uint64_t, uint32_t, uint32_t, uint8_t *);\n",name);}
+    if arm {fprintf(f,"int32_t avd_%s_mmio_arm64(AVDevice *, uint64_t, uint32_t, uint32_t, uint8_t *);\n",name);}
     fprintf(f,"%s","#ifdef __cplusplus\n}\n#endif\n#endif\n");
 }
-pub fn emit_rust(f:*void,s:*DeviceSchema) {
+pub fn emit_rust(f:*void,s:*DeviceSchema,arm:bool) {
     let name:*u8=device_name(s);
     fprintf(f,"#![allow(non_upper_case_globals)]\nuse core::ffi::c_void;\npub const LAYOUT: u64 = %llu;\n",s.layout);
     let mut i:u32=0;
@@ -91,6 +92,7 @@ pub fn emit_rust(f:*void,s:*DeviceSchema) {
     }
     fprintf(f,"unsafe extern \"C\" {\n pub fn avd_%s_new(out: *mut *mut c_void) -> i32;\n",name);
     fprintf(f," pub fn avd_%s_mmio(d: *mut c_void, addr: u64, width: u32, write: u32, bytes: *mut u8) -> i32;\n",name);
+    if arm {fprintf(f," pub fn avd_%s_mmio_arm64(d: *mut c_void, addr: u64, width: u32, write: u32, bytes: *mut u8) -> i32;\n",name);}
     fprintf(f,"%s"," pub fn asdev_start(d: *mut c_void, features: u64) -> i32;\n pub fn asdev_close(d: *mut c_void) -> i32;\n}\n");
 }
 pub fn emit_fixture(f:*void,s:*DeviceSchema) {
