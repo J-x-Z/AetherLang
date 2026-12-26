@@ -8,7 +8,9 @@
 
 `work/aetherlang-04` 以 `6086afc` 续做。图形执行和打包源码 `8bd3d59`，测量与指南 `25a809c`。外置目录 `D=/Volumes/WINDOWS/work/aetherlang-upgrade-work/engineering-04-20261226`。Cocoa-Way 可只读使用 `$D/graphics-macos-arm64-8bd3d59`，其 sdk.json SHA-256 为 `204ec6b9df1abb3ae3bd6a20c9055ed68bc2a2f4f2b2dbd6b5c550084c30ca1b`。见[图形实测](docs/GFX.md)与[接入指南](docs/COCOA_WAY_3.md)。本机 `. "$D/work/graphics-04/env.sh"` 后执行 `python3 -B tests/graphics/results.py` 复核原始数据。`scripts/engineering04.py graphics --compiler "$AETHC" --jxz "$JXZ" --hardware both --rotation --out "$G/test"` 的完整记录位于 `$G/test/graphics-s2jrbm0c`。
 
-继续 `$G/BRIEF2.md`。先对系统布局、共享区域和设备生成进行两后端差分，整合队列、协议和链接工具。日用开发版采用独立前缀，保留 0.3.3，未推送或公开发布。Cocoa-Way 工作树保持只读。
+新增独立 macOS arm64 图形 SDK `$D/graphics-macos-arm64-0ab8dfe`，ABI 1，45 文件，sdk.json SHA-256 `3425d401ca36ca951603ba5f11192eb24d5a8e4b1fdddcf626b689cdd0681ecc`。同时使用该目录的静态库与 `kernels/gfx_present.metal`，调用 `ag_present_warm` 后用 `ag_present_pointwise(ticket)` 确认是否命中。见[带填充行距的 ABBA 对照](docs/COCOA_WAY_3.md#9-带行填充的片元对照)。原版包保留。
+
+继续 `$G/BRIEF2.md`。系统布局和共享区域 `9ff8c64`，LTO `97d727c`，队列 `39d6c14`，协议 `a4173fc`。下一步是声明式设备编译与多目标静态库。日用开发版采用独立前缀，保留 0.3.3，未推送或公开发布。Cocoa-Way 工作树保持只读。
 
 ## 0.4.0-dev 初期本地候选 · 2026-12-26
 
