@@ -538,6 +538,13 @@ mod tests {
     }
 
     #[test]
+    fn owner_group_declaration_alone_creates_no_storage() {
+        // Local groups are split before semantic analysis. The record must
+        // still be nameable even though it has no whole-value representation.
+        check("struct Box{value:own Handle}").unwrap();
+    }
+
+    #[test]
     fn ownership_boundaries_are_explicit() {
         for source in [
             "fn main(){let x:own Handle=Handle{raw:1} as own Handle;}",
@@ -547,7 +554,10 @@ mod tests {
             "fn main(){let x:own Handle=make(1);let y:own Handle=*(&x);}",
             "fn main(){let mut x:own Handle=make(1);x=make(2);}",
             "fn bad(flag:bool){let mut x:own Handle=make(1);if flag{consume(x);}x=make(2);}",
-            "struct Box{value:own Handle}",
+            "struct Box{value:own Handle} fn bad(x:Box){}",
+            "struct Box{value:own Handle} fn bad(x:own Box){}",
+            "struct Box{value:own Handle} fn bad(){let b:Box=Box{value:make(1)};}",
+            "struct Box{value:own Handle} struct Nested{slot:Box}",
             "enum Option{Some(own Handle),None(i32)}",
             "enum Option{Some(own Handle),None,Pending}",
             "enum Option{Some(own Handle),None} struct Nested{slot:Option}",
