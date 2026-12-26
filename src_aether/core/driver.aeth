@@ -44,7 +44,7 @@ fn boot_executable_candidate(ctx:*BootContext,path:*u8)->bool{
  let probe:*u8=boot_project_join(ctx,path,".","");if ctx.failed{return false;}
  return access(probe,1)!=0;
 }
-fn boot_default_library(ctx:*BootContext,invoked:*u8)->bool {
+fn boot_executable_dir(ctx:*BootContext,invoked:*u8)->*u8 {
  let mut has_slash:bool=false;let mut k:u64=0;
  while invoked[k]!=0 {if platform_slash(invoked[k]) {has_slash=true;}k=k+1;}
  let mut resolved:*u8=0 as *u8;
@@ -55,28 +55,44 @@ fn boot_default_library(ctx:*BootContext,invoked:*u8)->bool {
    while paths[end]!=platform_path_separator() && paths[end]!=0 {end=end+1;}
    let mut dir:*u8=".";
    if end>start {dir=boot_copy(ctx,paths+start,end-start);}
-   if ctx.failed{return false;}
+   if ctx.failed{return 0 as *u8;}
    let candidate:*u8=boot_project_join(ctx,dir,invoked,"");
-   if ctx.failed{return false;}
+   if ctx.failed{return 0 as *u8;}
    if boot_executable_candidate(ctx,candidate) {resolved=realpath(candidate,0 as *u8);}
    if paths[end]==0 {break;}end=end+1;start=end;
   }
  }
- if resolved==0 as *u8 {return true;}
+ if resolved==0 as *u8 {return resolved;}
  let mut n:u64=(strlen(resolved) as u64);
  while n>0 && resolved[n-1]!=47 {n=n-1;}
  if n>1 {n=n-1;}resolved[n]=0;
+ return resolved;
+}
+// An explicit --cc wins over CC and the driver's installer-provided sibling.
+// Bare compiler copies and independent C bootstraps still need only Clang.
+fn boot_driver_cc(ctx:*BootContext,dir:*u8)->*u8 {
+ let cc:*u8=platform_env(ctx,"CC");
+ if cc!=0 as *u8 && cc[0]!=0{return cc;}
+ if dir!=0 as *u8 && !platform_windows() {
+  let local:*u8=boot_project_join(ctx,dir,"aether-cc","");
+  if !ctx.failed && boot_executable_candidate(ctx,local){return local;}
+ }
+ return "clang";
+}
+fn boot_default_library(ctx:*BootContext,resolved:*u8)->bool {
+ if resolved==0 as *u8{return !ctx.failed;}
+ let n:u64=strlen(resolved) as u64;
  let mut ok:bool=boot_add_library(ctx,resolved,false);
  if n>=4 && strcmp(resolved+(n-4),"/bin")==0 {
   resolved[n-3]=0;if ok {ok=boot_add_library(ctx,resolved,false);}
  }
- free(resolved as *void);return ok;
+ return ok;
 }
 // Match Path::with_extension on the two source suffixes and preserve directory names.
 fn boot_default_output(ctx:*BootContext,input:*u8,format:i32)->*u8{
  let n:u64=(strlen(input) as u64);let mut slash:u64=0;let mut cut:u64=n;let mut i:u64=0;
  while i<n{if platform_slash(input[i]){slash=i+1;cut=n;}else if input[i]==46 && i>slash{cut=i;}i=i+1;}
- let mut ext:*u8=platform_executable_suffix();if format==1{ext=".c";}if format==2{ext=".ll";}if format==3{ext=".o";}
+ let mut ext:*u8=platform_executable_suffix();if format==1{ext=".c";}if format==2{ext=".ll";}if format==3{ext=".o";}if format==4{ext=".bc";}
  let suffix:u64=(strlen(ext) as u64);let out:*u8=boot_alloc(ctx,cut+suffix+1) as *u8;
  if !ctx.failed{memcpy(out as *void,input as *void,cut as usize);memcpy((out+cut) as *void,ext as *void,(suffix+1) as usize);}return out;
 }
@@ -140,12 +156,13 @@ fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regul
     if cmd.source_tool==SOURCE_FORMAT{cmd.source_tool=SOURCE_COMPARE;continue;}
     if cmd.check || native {return boot_arguments_error(ctx,"conflicting check or build command");}
     cmd.check=true;
-   } else if strcmp(arg,"--emit-c")==0 || strcmp(arg,"--emit-llvm")==0 || strcmp(arg,"--emit-obj")==0 || strcmp(arg,"--emit-units")==0 {
+   } else if strcmp(arg,"--emit-c")==0 || strcmp(arg,"--emit-llvm")==0 || strcmp(arg,"--emit-obj")==0 || strcmp(arg,"--emit-units")==0 || strcmp(arg,"--emit-bc")==0 {
     if format!=0 {return boot_arguments_error(ctx,"choose one output format");}
     format=1;
     if strcmp(arg,"--emit-llvm")==0 {format=2;}
     if strcmp(arg,"--emit-units")==0 {format=2;ctx.emit_units=true;}
     if strcmp(arg,"--emit-obj")==0 {format=3;}
+    if strcmp(arg,"--emit-bc")==0 {format=2;cmd.bitcode=true;}
    } else if arg[1]==79 {
     optimization=true;let mut level:*u8=arg+2;
     if level[0]==0 {if i>=argc{return boot_arguments_error(ctx,"-O requires a level");}level=argv[i];i=i+1;}
@@ -253,7 +270,7 @@ fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regul
  if cmd.check && (cmd.output!=0 as *u8 || format!=0 || cmd.object_count!=0) {return boot_arguments_error(ctx,"check does not produce an output");}
  if (!cmd.native || cmd.object) && (cmd.object_count!=0 || cmd.library_count!=0) {return boot_arguments_error(ctx,"link objects require an executable build");}
  if !cmd.check && cmd.output==0 as *u8 {
-  if regular{cmd.output=boot_default_output(ctx,cmd.input,format);if ctx.failed{return false;}}else if native && format==0 {cmd.output="a.out";if platform_windows(){cmd.output="a.exe";}}else{return boot_arguments_error(ctx,"generation requires -o output");}
+  if regular{cmd.output=boot_default_output(ctx,cmd.input,if cmd.bitcode{4}else{format});if ctx.failed{return false;}}else if native && format==0 {cmd.output="a.out";if platform_windows(){cmd.output="a.exe";}}else{return boot_arguments_error(ctx,"generation requires -o output");}
  }
  if format==1 && backend==2 || format==2 && backend==1 {return boot_arguments_error(ctx,"output format conflicts with selected backend");}
  if ctx.web {backend=1;}
@@ -271,8 +288,10 @@ fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regul
    if paths[end]!=0 {end=end+1;}begin=end;
   }
  }
- if sysroot!=0 as *u8 {return boot_add_library(ctx,sysroot,true);}
- return boot_default_library(ctx,argv[0]);
+ let dir:*u8=boot_executable_dir(ctx,argv[0]);
+ if !ctx.failed && cmd.cc==0 as *u8{cmd.cc=boot_driver_cc(ctx,dir);}
+ let ok:bool=!ctx.failed && (if sysroot!=0 as *u8 {boot_add_library(ctx,sysroot,true)}else{boot_default_library(ctx,dir)});
+ free(dir as *void);return ok;
 }
 
 fn boot_emit_file(ctx:*BootContext,cmd:*BootCommand)->bool {
@@ -345,7 +364,7 @@ fn boot_generate(ctx:*BootContext,cmd:*BootCommand)->bool {
  ctx.output=fdopen(fd,"wb");
  if ctx.output==0 as *void {close(fd);remove(path);return boot_arguments_error(ctx,"cannot open output stream");}
  let mut ok:bool=boot_emit_file(ctx,cmd);
- if cmd.llvm&&!ctx.emit_units&&strcmp(cmd.optimize,"-O0")!=0 {
+ if cmd.llvm&&!ctx.emit_units&&(cmd.bitcode || strcmp(cmd.optimize,"-O0")!=0) {
   if ok{ok=boot_optimize_publish(ctx,cmd,path);}remove(path);
  } else {
   if ok && rename(path,cmd.output)!=0 {ok=boot_arguments_error(ctx,"cannot replace output");}
@@ -364,7 +383,8 @@ fn boot_compiler_entry(argc:i32,argv:**u8,regular:bool)->i32 {
  if argc==2 && (strcmp(argv[1],"--version")==0 || strcmp(argv[1],"-V")==0){printf("aethc %s (self-hosted)\n",boot_version());return 0;}
  if argc==2 && (strcmp(argv[1],"--help")==0 || strcmp(argv[1],"-h")==0){
   printf("%s","Usage: aethc [build|check|proof-ir] SOURCE [-I DIR] [--backend llvm|c] [-O0..3] [--strip] [--fold-identities] [-o FILE]\n");
-  printf("%s","       [--emit-c|--emit-llvm|--emit-obj|--emit-units] [--target native|web|x86_64-unknown-none|aarch64-unknown-none] [--link-object FILE] [-l LIB] [--cc CC]\n");
+  printf("%s","       [--emit-c|--emit-llvm|--emit-bc|--emit-obj|--emit-units] [--target native|web|x86_64-unknown-none|aarch64-unknown-none] [--link-object FILE] [-l LIB] [--cc CC]\n");
+  printf("%s","       --llvm-version prints the selected Clang code generator version\n");
   printf("%s","       [--target x86_64-pc-windows-gnu|aarch64-pc-windows-gnu|x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu for check or emission]\n");
   printf("%s","       [-g for hosted C, LLVM IR and LLVM builds, incompatible with --strip and --emit-units]\n");
   printf("%s","       fmt [--check] SOURCE | lint [--fix] SOURCE (stdout only, status 2 for drift or warnings)\n");
@@ -375,6 +395,13 @@ fn boot_compiler_entry(argc:i32,argv:**u8,regular:bool)->i32 {
  }
  let ctx:*BootContext=boot_context_new(0 as *u8,0,"aether-core");
  if ctx==0 as *BootContext {return 1;}
+ if argc==2 && strcmp(argv[1],"--llvm-version")==0 {
+  let directory:*u8=boot_executable_dir(ctx,argv[0]);
+  let args:[*u8;3]=[boot_driver_cc(ctx,directory),"-dumpversion",0 as *u8];
+  let success:bool=!ctx.failed && platform_run_tool(&args[0] as **u8);
+  free(directory as *void);boot_context_free(ctx);
+  if success{return 0;}return 1;
+ }
  // All CLI diagnostics are rendered on stderr after the first failure.
  ctx.quiet=true;
  let mut scan:i32=1;let mut json_errors:bool=false;while scan<argc{if strcmp(argv[scan],"--")==0{break;}if strcmp(argv[scan],"--error-format")==0&&scan+1<argc&&strcmp(argv[scan+1],"json")==0{json_errors=true;ctx.quiet=true;}scan=scan+1;}

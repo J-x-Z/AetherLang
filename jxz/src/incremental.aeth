@@ -160,7 +160,10 @@ pub fn incremental_build(cfg:*Config,compiler:**u8,plan_slot:u64,links:*Vec<*u8>
         if !ok {host_error("jxz: check failed or no valid --emit-units stream (requires aethc-native 0.4, max 256 MiB)");}
     }else{host_error("jxz: refusing unsafe build cache");}
     if ok {
-        let mut s:Schedule=Schedule{cc:environment_tool("CC","clang"),opt:opt,directory:directory,
+        let mut local:[u8;4096]=[0;4096];
+        let sibling:*u8=tool_sibling(compiler[0],"aether-cc",&mut local[0] as *u8,4096);
+        let driver:*u8=if sibling==&mut local[0] as *u8 && !host_windows_target(){sibling}else{"clang"};
+        let mut s:Schedule=Schedule{cc:environment_tool("CC",driver),opt:opt,directory:directory,
             plan:text.data,prelude:parts.data[0].start,lock:lock,settings:settings,jobs:vec_new(),rebuilt:0};
         let mut base:UnitStamp=empty_stamp();
         ok=build_key(&mut base as *UnitStamp,cfg,compiler[0],s.cc,opt,strip,features,lock,text.data,s.prelude);

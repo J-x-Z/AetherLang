@@ -11,7 +11,7 @@ extern "C" {fn fgetc(file:*void)->i32;}
 
 pub struct BootCommand {
  input:*u8, output:*u8, lsp:bool, symbols:bool, source_tool:i32, json_errors:bool, llvm:bool, native:bool, object:bool, check:bool, strip:bool,
- optimize:*u8,cc:*u8,objects:**u8,object_count:i32,libraries:**u8,library_count:i32
+ optimize:*u8,cc:*u8,objects:**u8,object_count:i32,libraries:**u8,library_count:i32,bitcode:bool
 }
 pub fn boot_sibling(ctx:*BootContext,output:*u8)->*u8 {
  let size:u64=(strlen(output) as u64);
@@ -63,8 +63,8 @@ fn boot_debug_prefix(ctx:*BootContext,source:*u8)->*u8 {
 pub fn boot_native_publish(ctx:*BootContext,options:*BootCommand,source:*u8,stage:*u8)->bool {
  let args:**u8=boot_alloc(ctx,((options.object_count as u64)+(options.library_count as u64)+24+NATIVE_FP_COUNT)*(size_of(*u8) as u64)) as **u8;
  if ctx.failed {return false;}
- let mut cc:*u8=options.cc;if cc==0 as *u8{cc=platform_env(ctx,"CC");}let mut n:i32=0;
- if cc!=0 as *u8 && cc[0]!=0 {args[n]=cc;}else{args[n]="clang";}
+ let mut n:i32=0;
+ args[n]=options.cc;
  n=n+1;if ctx.target.machine!=0{args[n]=ctx.target.argument;n=n+1;}args[n]=options.optimize;n=n+1;
  let input:*u8=boot_tool_path(ctx,source);if ctx.failed{return false;}
  let mut debug:*DebugDarwin=0 as *DebugDarwin;
@@ -177,10 +177,30 @@ fn boot_ir_copy(ctx:*BootContext,input:*void,output:*void,buffer:*u8)->bool {
    if ch==10{if !boot_ir_line(ctx,h){return false;}}
    else if h.used<160 && (h.used!=0 || (ch!=32 && ch!=9)){h.line[h.used]=ch;h.used+=1;}
   }
-  if fwrite(buffer,1,n,output)!=n{boot_error(ctx,ctx.cursor,"cannot write optimized IR");return false;}
+  if output!=0 as *void && fwrite(buffer,1,n,output)!=n{boot_error(ctx,ctx.cursor,"cannot write optimized IR");return false;}
   written=true;
  }
  return false;
+}
+
+// Darwin can use the LLVM bitcode wrapper. Reject text output and truncated
+// headers before asking the selected reader to validate the complete module.
+fn boot_bitcode_valid(ctx:*BootContext,options:*BootCommand,stage:*u8,check:*u8,buffer:*u8)->bool {
+ let stream:*void=fopen(stage,"rb");if stream==0 as *void{return false;}
+ let header:bool=fread(buffer as *void,1,24,stream)==24;
+ if fclose(stream)!=0 || !header{return false;}
+ if !(buffer[0]==66 && buffer[1]==67 && buffer[2]==192 && buffer[3]==222) &&
+    !(buffer[0]==222 && buffer[1]==192 && buffer[2]==23 && buffer[3]==11){return false;}
+ let fd:i32=mkstemp(check);if fd<0{return false;}
+ let mut ok:bool=close(fd)==0;
+ let args:[*u8;13]=[options.cc,"-x","ir","-S","-emit-llvm","-Xclang","-disable-llvm-passes",
+    boot_tool_path(ctx,stage),"-o",boot_tool_path(ctx,check),ctx.target.argument,0 as *u8,0 as *u8];
+ if !ctx.failed && ok && platform_run_tool(&args[0] as **u8) {
+  let ir:*void=fopen(check,"rb");
+  ok=ir!=0 as *void;
+  if ok {ok=boot_ir_copy(ctx,ir,0 as *void,buffer);if fclose(ir)!=0{ok=false;}}
+ }else{ok=false;}
+ remove(check);return ok;
 }
 
 // Explicit optimized LLVM emission uses the same host compiler as native
@@ -195,13 +215,18 @@ pub fn boot_optimize_publish(ctx:*BootContext,options:*BootCommand,source:*u8)->
  let fd:i32=mkstemp(stage);
  if fd<0{boot_error(ctx,ctx.cursor,"cannot create optimized IR temporary");return false;}
  if close(fd)!=0{remove(stage);boot_error(ctx,ctx.cursor,"cannot close optimized IR temporary");return false;}
- let mut cc:*u8=options.cc;if cc==0 as *u8{cc=platform_env(ctx,"CC");}
- if cc==0 as *u8||cc[0]==0{cc="clang";}
- args[0]=cc;args[1]=options.optimize;args[2]="-x";args[3]="ir";
+ args[0]=options.cc;args[1]=options.optimize;args[2]="-x";args[3]="ir";
  args[4]="-S";args[5]="-emit-llvm";args[6]=boot_tool_path(ctx,source);
+ if options.bitcode{args[4]="-c";}
  args[7]="-o";args[8]=boot_tool_path(ctx,stage);args[9]=0 as *u8;
  if ctx.target.machine!=0{args[9]=ctx.target.argument;args[10]=0 as *u8;}
  let mut ok:bool=!ctx.failed&&platform_run_tool(args);
+ if options.bitcode {
+  ok=ok && boot_bitcode_valid(ctx,options,stage,clean,buffer);
+  if !ok {boot_error(ctx,ctx.cursor,"invalid or mistargeted LLVM bitcode");}
+  else if rename(stage,options.output)!=0 {ok=false;boot_error(ctx,ctx.cursor,"cannot replace LLVM bitcode output");}
+  if !ok {remove(stage);}return ok;
+ }
  let mut created:bool=false;
  if ok{
   let output:*void=fopen(stage,"rb");

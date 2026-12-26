@@ -16,6 +16,26 @@ else
     unset AETHC AETHER_PATH AETHER_VERIFY AETHER_DEVICEC AETHER_DEVICE_BUILD \
           AETHER_EQUIV AETHER_QISAC AETHER_SCHEDULE AETHER_VQOBSERVE AETHER_VQRUN AETHER_VQSAMPLE
 fi
+explicit=no
+has_prefix=no
+has_version=no
+while [ "$#" -gt 0 ]; do
+    case "$1" in --llvm|--llvm-prefix|--cpu) ;; *) break ;; esac
+    if [ -z "${2-}" ]; then echo "aether04: $1 requires a value" >&2; exit 2; fi
+    case "$1" in
+        --llvm)
+            if [ "$has_prefix" = no ]; then unset AETHER_LLVM_PREFIX; fi
+            has_version=yes
+            export AETHER_LLVM_VERSION=$2 ;;
+        --llvm-prefix)
+            if [ "$has_version" = no ]; then unset AETHER_LLVM_VERSION; fi
+            has_prefix=yes
+            export AETHER_LLVM_PREFIX=$2 ;;
+        --cpu) export AETHER_LLVM_CPU=$2 ;;
+    esac
+    explicit=yes
+    shift 2
+done
 if [ -d "$dir/systems/bin" ]; then PATH="$dir/systems/bin:$PATH"; fi
 if [ -d "$dir/surface/bin" ]; then PATH="$dir/surface/bin:$PATH"; fi
 export PATH="$dir:$PATH"
@@ -38,19 +58,61 @@ case "${1-}" in
         exit 0 ;;
     ''|-h|--help)
         "$dir/aethc-native" --version
-        printf '%s\n' 'Usage: aether04 [--inherit-tools] TOOL [arguments...]' \
+        printf '%s\n' 'Usage: aether04 [--inherit-tools] [--llvm VERSION] [--llvm-prefix PATH] [--cpu CPU] TOOL [arguments...]' \
             '       aether04 build|check SOURCE [arguments...]' \
-            '       aether04 --bin | --prefix | --graphics-sdk | --systems-sdk | --surface-sdk | --version' \
+            '       aether04 --bin | --prefix | --graphics-sdk | --systems-sdk | --surface-sdk | --version | --toolchain | --llvm-version' \
             'Use --inherit-tools to honor external AETHC, AETHER_PATH and companion tool paths.' \
             'Examples: aether04 jxz-native --help' \
             '          aether04 aether-vdevice --help' \
             '          aether04 aether-protocol wayland check wayland.xml' \
             '          aether04 aether-graphics plan --ops 105 --mode fused --json'
         exit 0 ;;
-    build|check|--version) exec "$dir/aethc-native" "$@" ;;
+    --version) exec "$dir/aethc-native" "$@" ;;
     */*|aether04) echo 'aether04: expected the name of an installed tool' >&2; exit 2 ;;
 esac
+# Read pins only for code generation or an explicit toolchain query. Other
+# tools (including the C bootstrap) remain usable without an LLVM SDK.
+want=no
 case "$1" in
+    --toolchain|--llvm-version|aether-ir) want=yes ;;
+    build|aethc|aethc-native|aethc-core|jxz|jxz-native)
+        if [ -n "${AETHER_LLVM_VERSION:-}${AETHER_LLVM_PREFIX:-}${AETHER_LLVM_CPU:-}" ] ||
+           [ -f .aether-llvm ] || { [ -z "${CC:-}" ] && [ -x "$dir/llvm/bin/clang" ]; }; then want=yes; fi ;;
+esac
+if [ "$want" = yes ] || [ "$explicit" = yes ]; then
+    aether_kit=$dir
+    . "$dir/llvm-select.sh"
+    aether_find_llvm driver || exit 2
+    export CC="$dir/aether-cc" AETHER_IR_CC="$dir/aether-cc"
+    export PATH="$AETHER_LLVM_PREFIX/bin:$PATH"
+    case "$1" in
+        jxz|jxz-native)
+            # These commands must follow the project-selected Clang. The
+            # Rust seed is tied to the library it was originally linked to.
+            if [ -z "${AETHC:-}" ]; then export AETHC="$dir/aethc-native"; fi ;;
+    esac
+    case "$1" in
+        --llvm-version) printf '%s\n' "$AETHER_LLVM_VERSION"; exit 0 ;;
+        --toolchain)
+            printf 'compiler=%s\nseed_llvm=%s\nllvm=%s\nprefix=%s\ntarget=%s\ncpu=%s\n' \
+                "$("$dir/aethc-native" --version)" "$("$dir/aethc" --llvm-version 2>/dev/null || printf unavailable)" \
+                "$AETHER_LLVM_VERSION" "$AETHER_LLVM_PREFIX" "$("$CC" -dumpmachine)" "${AETHER_LLVM_CPU:-default}"
+            if [ "$(uname -s)" = Darwin ]; then
+                aether_macos_sdk || exit 2
+                printf 'sdkroot=%s\n' "$SDKROOT"
+            fi
+            for name in clang llvm-config opt llvm-as llvm-dis llc llvm-link llvm-mca llvm-objdump llvm-size llvm-readobj llvm-profdata; do
+                if [ -x "$AETHER_LLVM_PREFIX/bin/$name" ]; then
+                    printf '%s=%s/bin/%s\n' "$name" "$AETHER_LLVM_PREFIX" "$name"
+                else
+                    printf '%s=unavailable\n' "$name"
+                fi
+            done
+            exit 0 ;;
+    esac
+fi
+case "$1" in
+    build|check) exec "$dir/aethc-native" "$@" ;;
     aether-protocol)
         tool=$dir/systems/bin/$1
         if [ -d "$dir/surface/bin" ]; then tool=$dir/surface/bin/$1; fi ;;
@@ -58,6 +120,7 @@ case "$1" in
     aether-vdevice|aether-profile|aether-blocks|aether-dx) tool=$dir/systems/bin/$1 ;;
     *) tool=$dir/$1 ;;
 esac
+if [ ! -f "$tool" ] && [ -x "$dir/$1" ]; then tool=$dir/$1; fi
 if [ ! -f "$tool" ] || [ ! -x "$tool" ]; then
     printf 'aether04: tool not installed: %s\n' "$1" >&2
     exit 127

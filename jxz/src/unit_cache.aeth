@@ -83,17 +83,18 @@ pub fn build_key(stamp:*UnitStamp,cfg:*Config,compiler:*u8,cc:*u8,opt:*u8,strip:
     // Include both launchers and the actual Clang driver identity (xcrun,
     // wrapper scripts). Always re-run the compiler and link from fresh inputs.
     let mut digest:Sha256=sha256_new();let state:*Sha256=&mut digest as *Sha256;
-    if !include(state,"jxz.llvm.units.1") || !include_tool(state,compiler) ||
-       !include_tool(state,cc) || !probe(state,cc,"--version",lock) ||
+    if !include(state,"jxz.llvm.units.2") || !include_tool(state,compiler) ||
+       !probe(state,compiler,"--version",lock) || !include_tool(state,cc) || !probe(state,cc,"--version",lock) ||
        !probe(state,cc,"-dumpmachine",lock) {return false;}
     stamp.tools=sha256_hex(sha256_digest(digest));
     digest=sha256_new();
     if !include(state,host_os_name()) || !include(state,opt) ||
        !include(state,if strip {"strip"} else {"symbols"}) || !include(state,features) {return false;}
-    let names:[*u8;11]=["SDKROOT","MACOSX_DEPLOYMENT_TARGET","DEVELOPER_DIR",
+    let names:[*u8;14]=["SDKROOT","MACOSX_DEPLOYMENT_TARGET","DEVELOPER_DIR",
         "COMPILER_PATH","GCC_EXEC_PREFIX","CCC_OVERRIDE_OPTIONS","CLANG_CONFIG_FILE_USER_DIR",
-        "CLANG_CONFIG_FILE_SYSTEM_DIR","AETHER_PATH","PATH","JXZ_BUILD_SALT"];
-    for i in 0..11 {if !include(state,environment_get(names[i])){return false;}}
+        "CLANG_CONFIG_FILE_SYSTEM_DIR","AETHER_PATH","PATH","JXZ_BUILD_SALT",
+        "AETHER_LLVM_PREFIX","AETHER_LLVM_VERSION","AETHER_LLVM_CPU"];
+    for i in 0..14 {if !include(state,environment_get(names[i])){return false;}}
     if !include_driver_options(state,cc,opt,lock) {
         host_error("jxz: cannot identify Clang code generation options (-###)");
         return false;

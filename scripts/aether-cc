@@ -1,0 +1,50 @@
+#!/bin/sh
+# A Clang driver for installed kits and source builds. Keep the program path
+# and every compiler argument separate, including paths containing spaces.
+set -eu
+aether_kit=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd -P)
+. "$aether_kit/llvm-select.sh"
+if [ ! -x "$aether_kit/llvm/bin/clang" ] && [ ! -e .aether-llvm ] && [ ! -L .aether-llvm ] &&
+    [ -z "${AETHER_LLVM_PREFIX:-}${AETHER_LLVM_VERSION:-}${AETHER_LLVM_CPU:-}" ]; then
+    # A standalone C bootstrap remains usable with only the host compiler.
+    if ! aether_find_llvm driver 2>/dev/null; then exec clang "$@"; fi
+else
+    aether_find_llvm driver || exit 2
+fi
+driver=$AETHER_LLVM_PREFIX/bin/clang
+case "${1-}" in
+    -dumpversion) printf '%s\n' "$AETHER_LLVM_VERSION"; exit 0 ;;
+    --version|-dumpmachine|-print-resource-dir) exec "$driver" "$@" ;;
+esac
+
+# Do not add host CPU, sysroot or system framework options to a cross build.
+target=
+next=no
+explicit_sysroot=no
+for flag in "$@"; do
+    if [ "$next" = yes ]; then target=$flag; next=no; continue; fi
+    case "$flag" in
+        -target|--target) next=yes ;;
+        --target=*|-target=*) target=${flag#*=} ;;
+        --sysroot|--sysroot=*|-isysroot*) explicit_sysroot=yes ;;
+    esac
+done
+if [ -z "$target" ] && [ "$(uname -s)" = Darwin ] && [ "$explicit_sysroot" = no ]; then
+    aether_macos_sdk || exit 2
+    set -- -isysroot "$SDKROOT" "$@"
+fi
+if [ -n "${AETHER_LLVM_CPU:-}" ]; then
+    if [ "$AETHER_LLVM_CPU" = native ] && [ -n "$target" ]; then
+        aether_llvm_error 'native CPU requires a host build'; exit 2
+    fi
+    arch=${target:-$(uname -m)}
+    case "$arch" in
+        x86_64*|amd64*|i?86*)
+            cpu=$AETHER_LLVM_CPU
+            if [ "$cpu" = generic ]; then cpu=x86-64; fi
+            set -- "-march=$cpu" "$@" ;;
+        arm64*|aarch64*) set -- "-mcpu=$AETHER_LLVM_CPU" "$@" ;;
+        *) aether_llvm_error "CPU override not supported for $arch"; exit 2 ;;
+    esac
+fi
+exec "$driver" --no-default-config "$@"

@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Run isolated project pins, version changes, JXZ stamps and atomic bitcode publication."""
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import tempfile
+from measure import ROOT, checksum
+from incremental import parse
+
+
+def check(a):
+    root = Path(tempfile.mkdtemp(prefix="LLVM kit Ω ", dir=a.work_dir.resolve()))
+    kit = root/"kit"
+    kit.mkdir()
+    for tool in ("aether04", "aether-cc", "llvm-select.sh"):
+        path = ROOT/"scripts"/tool
+        shutil.copy2(path if path.exists() else ROOT/tool, kit/tool)
+    shutil.copy2(a.compiler, kit/"aethc-native")
+    if a.jxz:
+        shutil.copy2(a.jxz, kit/"jxz-native")
+    (kit/"stdlib").symlink_to(ROOT/"stdlib", target_is_directory=True)
+    (root/"src").mkdir()
+    (root/"Jxz.toml").write_text("[package]\nname='engine'\nversion='1.0.0'\n")
+    code = root/"src/main.aeth"
+    code.write_text('use math_case::calc;\nextern "C"{ fn puts(msg:*u8)->i32; }\n'
+                    'fn main()->i32{if calc(52)!=42{return 8;}puts("42");return 0;}\n')
+    (code.parent/"math_case.aeth").write_text("pub fn calc(v:i32)->i32{v-10}\n")
+    env = {k:v for k,v in os.environ.items() if k not in ("AETHER_PATH","CC","AETHER_LLVM_CPU",
+           "AETHER_LLVM_VERSION","AETHER_LLVM_PREFIX","AETHER_IR_CC","AETHC","AETHER_BACKEND")
+           and not k.startswith("LLVM_SYS_")}
+    versions = {}
+    for prefix in a.llvm:
+        v = subprocess.check_output([prefix/"bin/clang","-dumpversion"],text=True).strip()
+        major = v.split(".")[0]
+        assert major not in versions and major in ("21","22","23")
+        env[f"LLVM_SYS_{major}1_PREFIX"] = str(prefix.resolve())
+        versions[major] = v
+    app = kit/"aether04"
+    pin = root/".aether-llvm"
+    gen = kit/"aethc-native"
+    failures = []
+    def run(*args,ok=True,extra=None):
+        proc = subprocess.run(args,cwd=root,env={**env, **(extra or {})},capture_output=True,timeout=180)
+        if bool(proc.returncode)==ok:
+            raise RuntimeError((args,proc.returncode,proc.stdout[-300:],proc.stderr[-800:]))
+        if not ok:
+            failures.append(proc.stderr.decode(errors="replace").strip()[:300])
+        return proc.stdout
+    for bad in (b"", b"23\0", b"23\r", b"21\n22", b"23\n\n", b" 23", b"-23", b"21.1", b"23.1.08",
+                b"23.1.9x", b"0"*50,b"24",b"23;touch bad",b"$(touch bad)"):
+        pin.write_bytes(bad)
+        run(app,"--llvm-version",ok=False)
+    assert not (root/"bad").exists()
+    run(app,"--llvm-prefix",root/"missing","--llvm-version",ok=False)
+    pin.unlink()
+    run(app,"--cpu","-not-a-cpu","--llvm-version",ok=False)
+    records=[]
+    def incremental(case,expect_hits,flags=()):
+        if not a.jxz:
+            return None
+        cmd=[app,*flags,"jxz-native","build","--incremental","--explain","--jobs=2"]
+        record=parse(run(*cmd,extra={"AETHER_BACKEND":"llvm"}))
+        assert record["total"] > 0 and record["hits"] == (record["total"] if expect_hits else 0), (case,record)
+        assert run(root/"target/engine")==b"42\n"
+        return record
+
+    for major, version in sorted(versions.items()):
+        pin.write_bytes((version+"\r\n").encode())
+        assert run(app,"--llvm-version").decode().strip()==version
+        assert run(gen,"--llvm-version").decode().strip()==version
+        assert run(app,"--llvm",major,"--llvm-version",extra={"AETHER_LLVM_PREFIX":"/absent"}).decode().strip()==version
+        assert run(app,"--llvm",version,"--llvm-version",extra={"AETHER_LLVM_VERSION":"42"}).decode().strip()==version
+        driver=kit/"aether-cc"
+        prefix=Path(env[f"LLVM_SYS_{major}1_PREFIX"])
+        out=root/("v"+major+".bc")
+        reject=root/"fail"
+        reject.write_text("#!/bin/sh\nexit 0\n")
+        reject.chmod(0o755)
+        data=dict(version=version,levels=[])
+        for level in ("0","3"):
+            opts=[gen,"build",code,"-O"+level,"--emit-bc","-o",out]
+            run(*opts)
+            expected=checksum(out)
+            run(*opts)
+            assert checksum(out)==expected
+            run(prefix/"bin/opt","-passes=verify","-verify-each","-disable-output",out)
+            ll=run(prefix/"bin/llvm-dis",out,"-o","-")
+            assert b'target triple = "' in ll and b'target datalayout = "' in ll
+            run(driver,out,"-o",root/"answer")
+            assert run(root/"answer")==b"42\n"
+            for bad in (["--cc",reject],["--backend","c"],["--emit-obj"]):
+                run(*opts,*bad,ok=False)
+                assert checksum(out)==expected and not list(root.glob("*.tmp.*"))
+            data["levels"].append(dict(level=int(level),sha256=expected))
+        run(*opts,"--target","x86_64-unknown-linux-gnu")
+        ll=run(prefix/"bin/llvm-dis",out,"-o","-")
+        assert b'target triple = "x86_64-unknown-linux-gnu"' in ll
+        run(*opts,"--target","x86_64-unknown-linux-gnu",extra={"AETHER_LLVM_CPU":"native"},ok=False)
+        data["first"]=incremental("version",False)
+        data["warm"]=incremental("warm",True)
+        data["cpu"]=incremental("cpu",False,["--cpu","native"])
+        data["cpu_warm"]=incremental("cpu warm",True,["--cpu","native"])
+        data["default_again"]=incremental("reset",False)
+        records.append(data)
+        print(version,"passed",flush=True)
+    pin.write_text("21.1.999999")
+    run(app,"--llvm-version",ok=False)
+    assert run(app,"--llvm",major,"--llvm-version").decode().strip()==version
+    result=dict(compiler=checksum(gen),host=platform.system(),rows=records,rejections=len(failures))
+    (a.work_dir/"toolchains.json").write_text(json.dumps(result,indent=2)+"\n")
+
+
+if __name__=="__main__":
+    cli=argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--compiler",type=Path,required=True)
+    cli.add_argument("--jxz",type=Path)
+    cli.add_argument("--llvm",type=Path,action="append",required=True)
+    cli.add_argument("--work-dir",type=Path,required=True)
+    args=cli.parse_args()
+    args.work_dir.mkdir(parents=True,exist_ok=False)
+    check(args)
