@@ -26,6 +26,12 @@ struct Exports {
     modules: HashMap<String, Exports>,
 }
 
+#[derive(Clone, Default)]
+struct PackageScope {
+    bindings: HashMap<String, PathBuf>,
+    roots: Vec<PathBuf>,
+}
+
 /// Shared command-line/editor lookup. Exact bindings do not make their source
 /// directories global search roots for unrelated modules.
 #[derive(Clone, Default)]
@@ -35,7 +41,7 @@ pub struct ModuleSearch {
     // application importing that module. Keys are real parent directories.
     target_dirs: HashMap<PathBuf, PathBuf>,
     exact_modules: HashMap<String, PathBuf>,
-    scoped_modules: HashMap<PathBuf, HashMap<String, PathBuf>>,
+    scoped_modules: HashMap<PathBuf, PackageScope>,
 }
 
 impl ModuleSearch {
@@ -50,11 +56,13 @@ impl ModuleSearch {
         self.paths.push(root);
     }
 
-    fn mapped(&self, dir: &Path, name: &str) -> Option<&PathBuf> {
+    fn package(&self, dir: &Path) -> Option<&PackageScope> {
         // Find the nearest package first. An empty table deliberately hides
         // ancestor aliases from a leaf package nested inside its consumer.
         dir.ancestors().find_map(|p| self.scoped_modules.get(p))
-            .and_then(|scope| scope.get(name)).or_else(|| self.exact_modules.get(name))
+    }
+    fn mapped(&self, dir: &Path, name: &str) -> Option<&PathBuf> {
+        self.package(dir).and_then(|s| s.bindings.get(name)).or_else(|| self.exact_modules.get(name))
     }
 
     pub fn add_module(&mut self, specification: &str) -> std::result::Result<(), String> {
@@ -72,7 +80,16 @@ impl ModuleSearch {
             let filename = path.strip_prefix('=').ok_or_else(malformed)?;
             let directory = std::fs::canonicalize(scope)
                 .map_err(|error| format!("cannot resolve package scope '{scope}': {error}"))?;
-            let modules = self.scoped_modules.entry(directory).or_default();
+            if !directory.is_dir() {return Err("package scope must be a directory".into());}
+            let package = self.scoped_modules.entry(directory).or_default();
+            if name == "+" {
+                let path = std::fs::canonicalize(filename)
+                    .map_err(|error| format!("cannot resolve scoped search path: {error}"))?;
+                if !path.is_dir() {return Err("scoped search path must be a directory".into());}
+                package.roots.push(path);
+                return Ok(());
+            }
+            let modules = &mut package.bindings;
             if name.is_empty() && filename.is_empty() {
                 if modules.insert(String::new(), PathBuf::new()).is_some() {
                     return Err("duplicate explicit module boundary".into());
@@ -243,7 +260,8 @@ impl Resolver {
         }
         let adapter = self.search.target_dirs.get(dir).map(PathBuf::as_path);
         let local = adapter.into_iter().chain(std::iter::once(dir));
-        for base in local.chain(self.search.paths.iter().map(PathBuf::as_path)) {
+        let private = self.search.package(dir).into_iter().flat_map(|s| s.roots.iter()).map(PathBuf::as_path);
+        for base in local.chain(private).chain(self.search.paths.iter().map(PathBuf::as_path)) {
             for candidate in [base.join(format!("{name}.aeth")), base.join(name).join("mod.aeth")] {
                 if candidate.is_file() || self.overlays.contains_key(&Self::source_path(&candidate)) { return Ok(candidate); }
             }

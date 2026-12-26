@@ -263,7 +263,19 @@ fn edge_before(a:Edge,b:Edge)->bool {
     let c:i32=strcmp(a.parent,b.parent);
     c<0 || (c==0 && strcmp(a.name,b.name)<0)
 }
+fn scoped_roots(cfg:*Config,directory:*u8,paths:**u8,count:u64)->bool {
+    let mut i:u64=0;
+    while i<count {
+        let dir:*u8=canonical(directory,paths[i]);
+        if dir==0 as *u8 {return false;}
+        let ok:bool=add_binding(cfg,"+",directory,dir);free(dir as *void);
+        if !ok {return false;}
+        i+=1;
+    }
+    true
+}
 fn export_scopes(graph:*Graph,cfg:*Config)->bool {
+    if !scoped_roots(cfg,graph.root,cfg.module_paths,cfg.module_path_count) {return false;}
     let mut i:u64=1;
     while i<graph.edges.len {
         let edge:Edge=graph.edges.data[i];let mut j:u64=i;
@@ -312,7 +324,9 @@ fn export_graph(graph:*Graph,cfg:*Config,native_inputs:i32)->bool {
                 !append_field(&mut cfg.dependency_record as *Vec<u8>,package.directory,9) ||
                 !append_field(&mut cfg.dependency_record as *Vec<u8>,package.entry,10) {return false;}
         }
-        if !append_paths(&mut cfg.resolved_paths as *Vec<*u8>,package.directory,package.cfg.module_paths,package.cfg.module_path_count,graph.root,cfg.module_paths,cfg.module_path_count) { return false; }
+        if graph.scoped {
+            if !scoped_roots(cfg,package.directory,package.cfg.module_paths,package.cfg.module_path_count) {return false;}
+        } else if !append_paths(&mut cfg.resolved_paths as *Vec<*u8>,package.directory,package.cfg.module_paths,package.cfg.module_path_count,graph.root,cfg.module_paths,cfg.module_path_count) { return false; }
         if native_inputs==CROSS_LINK && reject_native_inputs(&package.cfg as *Config) { return false; }
         if native_inputs==HOST_LINK && !append_paths(&mut cfg.resolved_objects as *Vec<*u8>,package.directory,package.cfg.link_objects,package.cfg.link_object_count,graph.root,cfg.link_objects,cfg.link_object_count) { return false; }
         i=i+1;
@@ -349,7 +363,7 @@ fn resolve_graph(cfg:*Config,policy:ResolvePolicy,native_inputs:i32,readonly:boo
         graph_clear(&mut graph as *Graph);
         registry_retry(&mut graph.registry as *Registry);
     }
-    if ok { ok=export_graph(&mut graph as *Graph,cfg,native_inputs); }
+    if ok {ok=export_graph(&mut graph as *Graph,cfg,native_inputs);cfg.scoped=graph.scoped;}
     ok=registry_finish(&mut graph.registry as *Registry,ok);
     graph_free(&mut graph as *Graph);
     return ok;

@@ -33,8 +33,11 @@ def run(a):
     libs=[]
     for v in (4,2):
         base="pkg=4" if v==4 else "pkg 2"
-        file(base+"/Jxz.toml",f"[package]\nname='mathx'\nversion='{v}.0.0'\n")
-        libs.append(file(base+"/src/lib.aeth",f"pub fn digit()->i32{{{v}}}\npub fn v{v}()->i32{{{v}}}\n"))
+        file(base+"/Jxz.toml",f"[package]\nname='mathx'\nversion='{v}.0.0'\n"
+              "[build]\nmodule_paths=['private libs','lower-priority']\n")
+        file(base+"/private libs/digit_impl.aeth",f"pub fn value()->i32{{{v}}}")
+        file(base+"/lower-priority/digit_impl.aeth","pub fn value()->i32{99}")
+        libs.append(file(base+"/src/lib.aeth",f"use digit_impl;pub fn digit()->i32{{digit_impl::value()}}\npub fn v{v}()->i32{{{v}}}\n"))
     platform_name={"Darwin":"macos","Linux":"linux","Windows":"windows"}[platform.system()]
     inactive="linux" if platform_name!="linux" else "windows"
     manifest=f"""[package]

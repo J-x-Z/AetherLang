@@ -97,6 +97,16 @@ fn boot_project_find(ctx:*BootContext,module:*BootModule,name:*u8,token:*BootTok
   return binding.path;
  }
  let local:*u8=boot_project_candidate(ctx,module.directory,name);if local!=(0 as *u8) || ctx.failed {return local;}
+ let search:*BootMappedModule=boot_binding(ctx,module.directory,"+");
+ if search!=0 as *BootMappedModule {
+  let mut item:*BootMappedModule=ctx.mapped;
+  while item!=0 as *BootMappedModule {
+   if item.name[0]==43 && strcmp(search.scope,item.scope)==0 {
+    let path:*u8=boot_project_candidate(ctx,item.path,name);if path!=0 as *u8 || ctx.failed{return path;}
+   }
+   item=item.next;
+  }
+ }
  let mut root:*BootRoot=ctx.roots;
  while root!=(0 as *BootRoot) {
   let path:*u8=boot_project_candidate(ctx,root.path,name);if path!=(0 as *u8) || ctx.failed {return path;}
@@ -360,6 +370,8 @@ fn boot_aether_path(path:*u8)->bool {
 // A byte count avoids guessing which '=' or '@' belongs to a UTF-8 path.
 pub fn boot_project_map(ctx:*BootContext,spec:*u8)->bool {
  let mut i:u64=0;
+ let search:bool=spec[0]==43 && spec[1]==64;
+ if search {i=1;}
  while spec[i]!=0 && spec[i]!=61 && spec[i]!=64 {
   let ch:u8=spec[i];
   if !((ch>=65 && ch<=90)||(ch>=97 && ch<=122)||ch==95||(i>0 && ch>=48 && ch<=57)) {
@@ -378,6 +390,9 @@ pub fn boot_project_map(ctx:*BootContext,spec:*u8)->bool {
   let part:*u8=boot_copy(ctx,spec+i+1,n);if ctx.failed{return false;}
   let real_scope:*u8=realpath(part,0 as *u8);
   if real_scope==0 as *u8 {boot_error(ctx,ctx.cursor,"cannot resolve package scope");return false;}
+  let folder:*void=opendir(real_scope);
+  if folder==0 as *void {free(real_scope as *void);boot_error(ctx,ctx.cursor,"package scope must be a directory");return false;}
+  closedir(folder);
   scope=boot_copy(ctx,real_scope,strlen(real_scope) as u64);free(real_scope as *void);
   if ctx.failed{return false;}i+=1+n;
  }
@@ -386,15 +401,28 @@ pub fn boot_project_map(ctx:*BootContext,spec:*u8)->bool {
   boot_error(ctx,ctx.cursor,"--module requires NAME=FILE.aeth");return false;
  }
  if boot_p_reserved(name){boot_error(ctx,ctx.cursor,"reserved explicit module name");return false;}
- let mut previous:*BootMappedModule=ctx.mapped;
+ let mut previous:*BootMappedModule=ctx.mapped;let mut tail:*BootMappedModule=0 as *BootMappedModule;
  while previous!=0 as *BootMappedModule {
-  if strcmp(previous.name,name)==0 && strcmp(previous.scope,scope)==0 {boot_error(ctx,ctx.cursor,"duplicate explicit module");return false;}
+  tail=previous;
+  if !search && strcmp(previous.name,name)==0 && strcmp(previous.scope,scope)==0 {boot_error(ctx,ctx.cursor,"duplicate explicit module");return false;}
   previous=previous.next;
  }
  let binding:*BootMappedModule=boot_alloc(ctx,size_of(BootMappedModule) as u64) as *BootMappedModule;
  if ctx.failed{return false;}
  binding.scope=scope;binding.scope_len=strlen(scope) as u64;binding.name=name;
  if name[0]==0 {binding.next=ctx.mapped;ctx.mapped=binding;return true;}
+ if search {
+  let dir:*u8=realpath(filename,0 as *u8);
+  if dir==0 as *u8 {boot_error(ctx,ctx.cursor,"cannot resolve scoped search path");return false;}
+  let folder:*void=opendir(dir);
+  if folder==0 as *void {free(dir as *void);boot_error(ctx,ctx.cursor,"scoped search path must be a directory");return false;}
+  closedir(folder);
+  binding.path=boot_copy(ctx,dir,strlen(dir) as u64);free(dir as *void);
+  if ctx.failed{return false;}
+  // Preserve manifest order within a package's private roots.
+  if tail==0 as *BootMappedModule {ctx.mapped=binding;}else{tail.next=binding;}
+  return true;
+ }
  if !boot_aether_path(filename){boot_error(ctx,ctx.cursor,"explicit module requires a .aeth or .ath source file");return false;}
  let real:*u8=realpath(filename,0 as *u8);
  if real==0 as *u8 {boot_error(ctx,ctx.cursor,"cannot resolve explicit module");return false;}
