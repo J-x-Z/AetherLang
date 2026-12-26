@@ -1945,21 +1945,38 @@ impl Parser {
         self.expect(TokenKind::Interface)?;
 
         let name = self.parse_ident()?;
+        self.parse_interface_members(start, name, Vec::new())
+    }
+
+    fn parse_interface_members(&mut self, start: Span, name: Ident, type_params: Vec<Ident>) -> Result<InterfaceDef> {
         self.expect(TokenKind::LBrace)?;
-
         let mut methods = Vec::new();
+        let mut default_methods = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
-            methods.push(self.parse_fn_sig()?);
-            self.consume(&TokenKind::Semicolon);
+            let signature = self.parse_fn_sig()?;
+            if self.check(&TokenKind::LBrace) {
+                let body = self.parse_block()?;
+                default_methods.push(Function {
+                    span: signature.span.merge(&body.span),
+                    name: signature.name.clone(),
+                    params: signature.params.clone(),
+                    ret_type: signature.ret_type.clone(),
+                    effects: signature.effects.clone(),
+                    contracts: Vec::new(),
+                    annotations: Vec::new(),
+                    generic_params: Vec::new(),
+                    type_params: Vec::new(),
+                    is_pub: false,
+                    body,
+                });
+            } else {
+                self.consume(&TokenKind::Semicolon);
+            }
+            methods.push(signature);
         }
-
         self.expect(TokenKind::RBrace)?;
-
         Ok(InterfaceDef {
-            name,
-            type_params: Vec::new(),
-            methods,
-            default_methods: Vec::new(),
+            name, type_params, methods, default_methods,
             associated_types: Vec::new(),
             supertraits: Vec::new(),
             span: start.merge(&self.tokens[self.pos.saturating_sub(1)].span),
@@ -2041,28 +2058,9 @@ impl Parser {
             Vec::new()
         };
         
-        self.expect(TokenKind::LBrace)?;
-
-        let mut methods = Vec::new();
-        while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
-            methods.push(self.parse_fn_sig()?);
-            self.consume(&TokenKind::Semicolon);
-        }
-
-        self.expect(TokenKind::RBrace)?;
-
-        Ok(InterfaceDef {
-            name,
-            type_params,
-            methods,
-            default_methods: Vec::new(),
-            associated_types: Vec::new(),
-            supertraits: Vec::new(),
-            span: start.merge(&self.tokens[self.pos.saturating_sub(1)].span),
-            is_pub: false,
-        })
+        self.parse_interface_members(start, name, type_params)
     }
-    
+
     /// Parse type alias: type Name = Type
     fn parse_type_alias(&mut self) -> Result<TypeAliasDef> {
         let start = self.current().span;

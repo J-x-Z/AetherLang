@@ -7,6 +7,12 @@ STATIC = "interface I{fn make(n:i32)->Self;}struct A{x:i32}"
 CLONE = "interface I{fn clone(self:&Self)->Self;}struct A{x:i32}"
 DYNAMIC = "fn use_dyn(a:&A)->&dyn I{a as &dyn I}"
 REJECT = {
+    "default_override": ("interface I{fn get(self:&Self)->i32{1}}struct S{x:i32}"
+                         "impl I for S{fn get(self:&Self)->u8{2}}", "E2100"),
+    "default_conflict": ("interface I{fn get(self:&Self)->i32{1}}trait J{fn get(self:&Self)->i32{2}}"
+                         "struct S{x:i32}impl I for S{}impl J for S{}", "E2003"),
+    "default_required": ("interface I{fn get(self:&Self)->i32;fn double(self:&Self)->i32{2*self.get()}}"
+                         "struct S{x:i32}impl I for S{}", "E2104"),
     "missing_bound": ("fn f<T:Missing>(x:T){}", "E2104"),
     "unused_bound": ("async fn f<T:Missing>(x:T)->i32{return 1;}", "E2104"),
     "record_bound": ("struct S{x:i32}fn f<T:S>(x:T){}", "E2104"),
@@ -43,6 +49,8 @@ def main():
     suite = Matrix(options(__doc__))
     positives = [(REPO / "tests/regressions/interfaces/positive.aeth", ""),
                  (REPO / "tests/regressions/dynamic/borrowed.aeth", ""),
+                 (ROOT / "modules/main.aeth", ""),
+                 (ROOT / "defaults.aeth", "defaults=ok\n"),
                  (ROOT / "bounds.aeth", "bounds=ok\n"),
                  (ROOT / "static.aeth", "static-interfaces=ok\n")]
     negatives = []
@@ -50,6 +58,15 @@ def main():
         path = suite.work / f"{name}.aeth"
         path.write_text(source + "fn main(){}\n")
         negatives.append((path, code, code, ""))
+    # Existing body errors carry specific seed codes and bootstrap CORE.
+    for name, body, code in (
+        ("default_effect", "fn get(self:&Self)->i32 pure{self.x}", "E2200"),
+        ("default_return", "fn get(self:&Self)->i32{true}", "E2100"),
+        ("default_mutation", "fn bump(self:&Self){self.x+=1;}", "E1000"),
+    ):
+        path = suite.work / f"{name}.aeth"
+        path.write_text("interface I{"+body+"}struct S{x:i32}impl I for S{}fn main(){}\n")
+        negatives.append((path, code, "CORE", ""))
     suite.execute(positives, negatives)
 
 

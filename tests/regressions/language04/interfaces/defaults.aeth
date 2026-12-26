@@ -1,0 +1,27 @@
+extern "C"{fn puts(s:*u8)->i32;}
+trait Score{
+ fn read(self:&Self)->i32 effect[read];
+ fn twice(self:&Self)->i32 effect[read]{self.read()*2}
+ fn total(self:&Self,bonus:i32)->i32 effect[read]{self.twice()+bonus}
+}
+interface Offset{fn shift(self:&Self)->i32{1}}
+struct Left{x:i32}
+struct Mid{x:i32}
+struct Right{x:i32}
+impl Score for Left{fn read(self:&Self)->i32{self.x}}
+impl Score for Mid{fn read(self:&Self)->i32{self.x*3}}
+impl Score for Right{
+ fn read(self:&Self)->i32{self.x}
+ fn twice(self:&Self)->i32{self.read()+6}
+}
+impl Offset for Left{}
+fn compute<T:Score>(x:&T)->i32{x.total(1)}
+fn inspect(x:&dyn Score)->i32{x.total(2)}
+fn main()->i32{
+ let a:Left=Left{x:4};
+ let b:Mid=Mid{x:6};
+ let c:Right=Right{x:8};
+ if a.shift()!=1||compute(&a)!=9||compute(&b)!=37||compute(&c)!=15{return 1;}
+ if inspect(&a as &dyn Score)!=10||inspect(&b as &dyn Score)!=38||inspect(&c as &dyn Score)!=16{return 2;}
+ puts("defaults=ok");return 0;
+}

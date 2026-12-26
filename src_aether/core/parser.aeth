@@ -530,7 +530,10 @@ fn boot_p_function(ctx:*BootContext,foreign:bool)->*BootNode {
   }
   if !boot_p_expect(ctx,93,"expected ']' after effects"){return 0 as *BootNode;}
  }
- if foreign {
+ if foreign&&ctx.impl_target!=0 as *BootType&&boot_p_kind(ctx)==123{
+  if (node.flags&4)!=0{boot_diagnostic(ctx,node.token,"E2104","interface methods cannot be variadic");return 0 as *BootNode;}
+  node.flags=0;node.body=boot_p_block(ctx);
+ }else if foreign {
   if boot_p_kind(ctx)==123 {boot_error(ctx,ctx.cursor,"foreign function requires ';', not a body");return 0 as *BootNode;}
   boot_p_take(ctx,59);
  } else {
@@ -697,7 +700,13 @@ pub fn boot_parse(ctx:*BootContext)->bool {
    }
    if volatility{if node.kind!=BN_FN{boot_error(ctx,node.token,"volatile requires a function definition");return false;}node.flags=node.flags|BF_VOLATILE;}
    if destructor{if node.kind!=BN_FN{boot_error(ctx,node.token,"@drop requires a function");return false;}node.flags=node.flags|BF_DROP;}
-   if public {node.flags=node.flags|8;}
+   if public {
+    node.flags=node.flags|8;
+    if node.kind==BN_INTERFACE{
+     let mut method:*BootNode=node.body;
+     while method!=0 as *BootNode{method.flags=method.flags|8;method=method.next;}
+    }
+   }
    if tail==0 as *BootNode {program.body=node;} else {tail.next=node;}
    tail=node;
   }

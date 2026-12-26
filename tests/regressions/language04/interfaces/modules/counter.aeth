@@ -1,0 +1,5 @@
+use reexport::Rating;
+pub struct Counter{x:i32}
+fn offset(n:i32)->i32{n-1}
+impl Rating for Counter{pub fn read(self:&Self)->i32{self.x}}
+pub fn value()->Counter{Counter{x:41}}

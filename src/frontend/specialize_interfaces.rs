@@ -1,6 +1,30 @@
 //! Nominal bounds are obligations even if a body never calls a method.
 use super::*;
 
+// Names in a default body are resolved in the declaring module before
+// copying. Concrete copies go through the ordinary method, effect, ownership
+// and receiver checks, and retain the declaration's diagnostic location.
+pub(super) fn inherit_methods(mut program: Program) -> Program {
+    let defaults: HashMap<_,_> = program.items.iter().filter_map(|item| match item {
+        Item::Interface(d) | Item::Trait(d) if !d.default_methods.is_empty() =>
+            Some((d.name.name.clone(), (d.is_pub, d.default_methods.clone()))),
+        _ => None,
+    }).collect();
+    if defaults.is_empty() { return program; }
+    for item in &mut program.items {
+        let Item::Impl(block) = item else { continue };
+        let Some(contract) = &block.interface else { continue };
+        let Some((public, methods)) = defaults.get(&contract.name) else { continue };
+        for method in methods {
+            if block.methods.iter().any(|m| m.name.name == method.name.name) { continue; }
+            let mut copy = method.clone();
+            copy.is_pub = *public;
+            block.methods.push(copy);
+        }
+    }
+    program
+}
+
 impl Specializer {
     pub(super) fn validate_bounds(&self, params: &[GenericParam]) -> Result<()> {
         for param in params {

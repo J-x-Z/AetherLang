@@ -1,0 +1,5 @@
+fn offset(n:i32)->i32{n+1}
+pub interface Policy{
+ fn read(self:&Self)->i32;
+ fn score(self:&Self)->i32{offset(self.read())}
+}

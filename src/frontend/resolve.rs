@@ -307,6 +307,9 @@ impl Resolver {
             match &item {
                 Item::Function(function) => { self.module_owners.insert(function.span, id); }
                 Item::Impl(block) => { for method in &block.methods { self.module_owners.insert(method.span, id); } }
+                Item::Interface(d) | Item::Trait(d) => {
+                    for method in &d.default_methods { self.module_owners.insert(method.span, id); }
+                }
                 _ => {},
             }
             self.items.push(item);

@@ -42,8 +42,8 @@ impl SemanticAnalyzer {
                 return Err(Error::DuplicateDefinition { name: definition.name.name.clone(), span: definition.span });
             }
             if !definition.type_params.is_empty() || !definition.associated_types.is_empty()
-                || !definition.supertraits.is_empty() || !definition.default_methods.is_empty() {
-                return Err(Error::semantic_expected("E2104", "abstract non-generic interface; default methods, associated types, supertraits and generic interfaces are not implemented", definition.span));
+                || !definition.supertraits.is_empty() {
+                return Err(Error::semantic_expected("E2104", "non-generic interface; associated types, supertraits and generic interfaces are not implemented", definition.span));
             }
             let mut names = HashSet::new();
             for signature in &definition.methods {

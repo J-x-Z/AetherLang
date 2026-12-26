@@ -42,7 +42,7 @@ pub fn boot_methods_check(ctx:*BootContext)->bool {
   if base==0 as *BootType||!base.complete||(base.kind!=BY_STRUCT&&base.kind!=BY_TEMPLATE)||base.is_enum||base.is_tuple{boot_error(ctx,item.token,"inherent impl target must be a struct");return false;}
   let mut prior:*BootNode=item.next;
   while prior!=0 as *BootNode{
-   if item.decl!=0 as *BootNode&&prior.decl!=0 as *BootNode&&boot_method_base(prior.aux)==base&&strcmp(prior.name,item.name)==0{boot_error(ctx,item.token,"duplicate inherent method on this struct");return false;}prior=prior.next;
+   if item.decl!=0 as *BootNode&&prior.decl!=0 as *BootNode&&boot_method_base(prior.aux)==base&&strcmp(prior.name,item.name)==0{boot_diagnostic(ctx,item.token,"E2003","duplicate inherent method on this struct");return false;}prior=prior.next;
   }
   if base.kind==BY_TEMPLATE{
    if target.kind!=BY_APPLICATION{boot_error(ctx,item.token,"generic impl requires the struct's type arguments");return false;}

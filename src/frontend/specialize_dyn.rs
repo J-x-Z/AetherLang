@@ -133,9 +133,8 @@ impl Specializer {
         if !declaration.type_params.is_empty()
             || !declaration.associated_types.is_empty()
             || !declaration.supertraits.is_empty()
-            || !declaration.default_methods.is_empty()
         {
-            return Err(invalid("dyn requires an abstract non-generic interface without associated types, defaults or supertraits",span));
+            return Err(invalid("dyn requires an abstract non-generic interface without associated types or supertraits",span));
         }
         for method in &declaration.methods {
             if !matches!(method.params.first().map(|p|&p.ty),Some(Type::Ref{inner,..}) if matches!(inner.as_ref(),Type::Named(n,_) if n=="Self"))

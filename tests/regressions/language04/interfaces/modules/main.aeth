@@ -1,0 +1,11 @@
+use counter::{value,Counter};
+use reexport::Rating as Score;
+fn offset(n:i32)->i32{n-2}
+fn score<T:Score>(x:&T)->i32{x.score()}
+fn main()->i32{
+ let symbol:Counter=value();
+ if score(&symbol)!=42{return 1;}
+ let selected:&dyn Score=&symbol as &dyn Score;
+ if selected.score()!=42{return 2;}
+ return 0;
+}
