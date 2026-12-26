@@ -25,7 +25,7 @@ impl Transpiler {
             .functions
             .get(name)
             .map(|(params, _)| params.clone())
-            .ok_or_else(|| format!("unknown async function '{name}'"))
+            .ok_or_else(|| format!("unknown async function '{name}'").into())
     }
     pub(super) fn register_async_imports(&mut self) {
         let mut names = self
@@ -48,7 +48,7 @@ impl Transpiler {
             return Err("a direct named async function is required".into());
         };
         if self.locals.contains_key(name) || !self.async_function(name) {
-            return Err(format!("'{name}' is not an async function"));
+            return Err(LowerError::from(format!("'{name}' is not an async function")).at(func.span()));
         }
         Ok((name, args))
     }
@@ -58,7 +58,7 @@ impl Transpiler {
         if args.len() != expected {
             return Err(format!(
                 "async function '{name}' requires {expected} arguments"
-            ));
+            ).into());
         }
         Ok(format!(
             "{}({})",

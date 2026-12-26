@@ -145,7 +145,8 @@ impl Lexer {
                         self.pending_dedents += 1;
                     }
                     if width != *self.indent_stack.last().unwrap() {
-                        return self.make_token(TokenKind::Invalid("indentation does not match an enclosing block".into()));
+                        let span = self.line_token().span;
+                        return Token { span, kind: TokenKind::Invalid("indentation does not match an enclosing block".into()) };
                     }
                     self.pending_dedents -= 1;
                     return self.make_token(TokenKind::Dedent);
@@ -153,7 +154,14 @@ impl Lexer {
             }
             break;
         }
-        match self.peek() {
+        self.line_token()
+    }
+
+    fn line_token(&mut self) -> Token {
+        // Structural tokens above are zero-width insertions. Punctuation
+        // and operators below must retain the characters they consumed.
+        let (start, column) = (self.pos, self.col);
+        let mut token = match self.peek() {
             Some(c) if c.is_alphabetic() || c == '_' || c == '@' => self.identifier_or_keyword(),
             Some(c) if c.is_ascii_digit() => self.number(),
             Some(quote @ ('"' | '\'')) => self.string(quote),
@@ -175,18 +183,19 @@ impl Lexer {
                 let first = self.advance().unwrap();
                 if first != '!' && self.peek() == Some(first) {
                     self.advance();
-                    return if first == '<' {
+                    if first == '<' {
                         self.update_or_operator(CompoundOp::Shl, TokenKind::Shl)
                     } else {
                         self.update_or_operator(CompoundOp::Shr, TokenKind::Shr)
-                    };
+                    }
+                } else {
+                    let equal = if self.peek() == Some('=') { self.advance(); true } else { false };
+                    self.make_token(match (first, equal) {
+                        ('<', false) => TokenKind::Lt, ('<', true) => TokenKind::LtEq,
+                        ('>', false) => TokenKind::Gt, ('>', true) => TokenKind::GtEq,
+                        ('!', true) => TokenKind::NotEq, _ => TokenKind::Unknown(first),
+                    })
                 }
-                let equal = if self.peek() == Some('=') { self.advance(); true } else { false };
-                self.make_token(match (first, equal) {
-                    ('<', false) => TokenKind::Lt, ('<', true) => TokenKind::LtEq,
-                    ('>', false) => TokenKind::Gt, ('>', true) => TokenKind::GtEq,
-                    ('!', true) => TokenKind::NotEq, _ => TokenKind::Unknown(first),
-                })
             }
             Some('*') => { self.advance(); self.update_or_operator(CompoundOp::Mul, TokenKind::Star) }
             Some('/') => { self.advance(); self.update_or_operator(CompoundOp::Div, TokenKind::Slash) }
@@ -210,7 +219,11 @@ impl Lexer {
                 self.advance();
                 self.make_token(TokenKind::Unknown(c))
             }
+        };
+        if token.span.start == token.span.end {
+            token.span = Span::new(start, self.pos, self.line, column);
         }
+        token
     }
 
     fn identifier_or_keyword(&mut self) -> Token {

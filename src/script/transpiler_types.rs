@@ -86,7 +86,7 @@ impl ScriptType {
                     if previous != length {
                         return Err(format!(
                             "conflicting array lengths for const parameter '{name}'"
-                        ));
+                        ).into());
                     }
                 } else {
                     bindings.insert(name.clone(), length.clone());
@@ -118,7 +118,7 @@ impl ScriptType {
                 if !names.contains(name) {
                     return Err(format!(
                         "array dimension '{name}' is not a declared const parameter"
-                    ));
+                    ).into());
                 }
             }
             element.validate_dimensions(names)?;
@@ -128,6 +128,9 @@ impl ScriptType {
 }
 impl Transpiler {
     pub(super) fn map_type(hint: &TypeHint) -> Result<ScriptType> {
+        Self::map_type_inner(hint).map_err(|error| error.at(hint.span))
+    }
+    fn map_type_inner(hint: &TypeHint) -> Result<ScriptType> {
         if matches!(hint.name.as_str(),"Dyn"|"DynMut"|"Ref"|"RefMut") && hint.generics.len()==1 {
             let inner=&hint.generics[0];
             if matches!(hint.name.as_str(),"Dyn"|"DynMut") {
@@ -176,11 +179,11 @@ impl Transpiler {
             .collect();
         for parameter in &function.params {
             if let Some(hint) = &parameter.type_hint {
-                Self::map_type(hint)?.validate_dimensions(&names)?;
+                Self::map_type(hint)?.validate_dimensions(&names).map_err(|e| e.at(hint.span))?;
             }
         }
         if let Some(hint) = &function.return_type {
-            Self::map_type(hint)?.validate_dimensions(&names)?;
+            Self::map_type(hint)?.validate_dimensions(&names).map_err(|e| e.at(hint.span))?;
         }
         Ok(())
     }
@@ -194,9 +197,9 @@ impl Transpiler {
                 Dimension::Parameter(name.clone())
             }
             _ => {
-                return Err(
-                    "repeat count must be a nonnegative integer literal or const parameter".into(),
-                )
+                return Err(LowerError::from(
+                    "repeat count must be a nonnegative integer literal or const parameter"
+                ).at(args[1].span()))
             }
         };
         Ok(ScriptType::Array(

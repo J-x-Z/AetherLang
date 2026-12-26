@@ -44,10 +44,9 @@ impl Transpiler {
         if expected.contains_callable()
             && !expected.same_callable_signature(&self.infer_type(argument)?)
         {
-            return Err(
+            return Err(LowerError::from(
                 "Callable argument/return must match its declared parameter and result types"
-                    .into(),
-            );
+            ).at(argument.span()));
         }
         Ok(())
     }
@@ -80,7 +79,7 @@ impl Transpiler {
                 "closure requires {} arguments, got {}",
                 params.len(),
                 args.len()
-            ));
+            ).into());
         }
         for (expected, argument) in params.iter().zip(args) {
             self.check_callable_argument(expected, argument)?;
@@ -108,7 +107,7 @@ impl Transpiler {
         let mut seen = HashSet::new();
         for p in params {
             if !seen.insert(p.name.clone()) {
-                return Err(format!("duplicate lambda parameter '{}'", p.name));
+                return Err(LowerError::from(format!("duplicate lambda parameter '{}'", p.name)).at(p.span));
             }
             let ty = Self::map_type(p.type_hint.as_ref().ok_or("lambda parameters need types")?)?;
             if ty.anonymous_callable() {

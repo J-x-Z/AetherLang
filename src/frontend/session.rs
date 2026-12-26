@@ -61,18 +61,18 @@ impl Session {
         let mut overlays=overlays;
         let (core, script_map) = if path.extension().is_some_and(|x| x == "ath") {
             let mut parser = crate::script::parser::Parser::new(&source);
-            let module = parser.parse().map_err(|e| script_error(path, &source, "E1100", e))?;
+            let module = parser.parse().map_err(|e| script_error(path, &source, "E1100", e, parser.error_span))?;
             let mut transpiler = crate::script::transpiler::Transpiler::new().with_source_file(&path.to_string_lossy());
             let (prelude,requested)=crate::script::transpiler::Transpiler::import_prelude(&module);
             if !prelude.is_empty() {
                 let mut imported=Resolver::new(search.clone()).with_overlays(overlays.clone());
                 let imported_program=imported.resolve(path,prelude).map_err(|e|Self::make_diagnostic(&imported,None,&e))?;
-                transpiler=transpiler.with_core_imports(&imported_program,&imported.root_bindings,&requested,width).map_err(|e|script_error(path,&source,"E1101",e))?;
+                transpiler=transpiler.with_core_imports(&imported_program,&imported.root_bindings,&requested,width).map_err(|e|script_error(path,&source,"E1101",e,None))?;
                 // Use exactly the declaration snapshots inspected above during
                 // final resolution, including editor overlays.
                 for file in imported.sources.into_iter().skip(1) {overlays.insert(file.path,file.text);}
             }
-            let core = transpiler.transpile(&module).map_err(|e| script_error(path, &source, "E1101", e))?;
+            let core = transpiler.transpile(&module).map_err(|e| script_error(path, &source, "E1101", e, transpiler.error_span))?;
             let map = SourceMap::new(source, &core, &transpiler.source_lines);
             (core, Some(map))
         } else { (source, None) };
@@ -190,8 +190,14 @@ pub fn text_location(path: &Path, text: &str, start: usize, end: usize) -> Locat
     LineIndex::new(text).location(path, text, start, end)
 }
 
-fn script_error(path: &Path, source: &str, code: &str, message: String) -> Diagnostic {
+fn script_error(path: &Path, source: &str, code: &str, message: String, span: Option<crate::script::token::Span>) -> Diagnostic {
     let mut diagnostic = Diagnostic::message(code, &message);
+    if let Some(span) = span {
+        let (start, end) = span.byte_range(source);
+        diagnostic.location = Some(text_location(path, source, start, end));
+        return diagnostic;
+    }
+    // Older parser limits and import errors only carry a textual position.
     let numbers = message.strip_prefix("line ").unwrap_or("").split(':').collect::<Vec<_>>();
     let line = numbers.first().and_then(|s| s.parse::<usize>().ok()).unwrap_or(1).max(1);
     let column = numbers.get(1).and_then(|s| s.parse::<usize>().ok()).unwrap_or(1).max(1);

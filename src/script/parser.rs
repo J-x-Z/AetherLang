@@ -9,6 +9,7 @@ pub struct Parser {
     tokens: Vec<Token>,
     pos: usize,
     limits: limits::ParseLimits,
+    pub(crate) error_span: Option<Span>,
 }
 
 impl Parser {
@@ -29,6 +30,7 @@ impl Parser {
             tokens,
             pos: 0,
             limits: limits::ParseLimits::default(),
+            error_span: None,
         }
     }
 
@@ -79,17 +81,23 @@ impl Parser {
     // --- Parsing Methods ---
 
     pub fn parse(&mut self) -> Result<ScriptModule, String> {
+        self.error_span = None;
+        for token in &self.tokens {
+            if let TokenKind::Invalid(message) = &token.kind {
+                self.error_span = Some(token.span);
+                return Err(format!("line {}:{}: {}", token.span.line, token.span.column, message));
+            }
+        }
         self.parse_inner().map_err(|message| {
             if message.starts_with("line ") { message } else {
-                format!("line {}:{}: {}", self.peek().span.line, self.peek().span.column, message)
+                let span = self.peek().span;
+                self.error_span = Some(span);
+                format!("line {}:{}: {}", span.line, span.column, message)
             }
         })
     }
 
     fn parse_inner(&mut self) -> Result<ScriptModule, String> {
-        for token in &self.tokens {
-            if let TokenKind::Invalid(message) = &token.kind { return Err(format!("line {}:{}: {}", token.span.line, token.span.column, message)); }
-        }
         let mut stmts = Vec::new();
         while self.peek().kind != TokenKind::Eof {
             // Skip newlines at top level
@@ -119,14 +127,14 @@ impl Parser {
             TokenKind::Return => self.parse_return(),
             TokenKind::Break | TokenKind::Continue => {
                 let is_break = self.peek().kind == TokenKind::Break;
-                self.advance();
+                let span = self.advance().span;
                 self.consume(TokenKind::Newline, "Expected newline after loop control")?;
-                Ok(if is_break { Stmt::Break } else { Stmt::Continue })
+                Ok(if is_break { Stmt::Break(span) } else { Stmt::Continue(span) })
             }
             TokenKind::Pass => {
-                self.advance();
+                let span = self.advance().span;
                 self.consume(TokenKind::Newline, "Expected newline after pass")?;
-                Ok(Stmt::Pass)
+                Ok(Stmt::Pass(span))
             }
             _ => self.parse_expr_stmt(),
         }
@@ -158,7 +166,6 @@ impl Parser {
     fn parse_function_def(&mut self) -> Result<Stmt, String> {
         let is_async=self.match_kind(TokenKind::Async);
         
-        let start_span = self.peek().span;
         self.consume(TokenKind::Def, "Expected 'def'")?;
         
         // Handle Identifier manually to extract name
@@ -199,7 +206,6 @@ impl Parser {
         
         let body = self.parse_block()?;
         
-        // Simplify span: just start
         Ok(Stmt::FunctionDef(FunctionDef {
             name,
             params,
@@ -207,7 +213,7 @@ impl Parser {
             return_type,
             body,
             is_async,
-            span: start_span,
+            span: name_token.span,
         }))
     }
     
@@ -362,8 +368,7 @@ impl Parser {
     }
 
     fn parse_for(&mut self) -> Result<Stmt, String> {
-        let start_span = self.peek().span;
-        self.consume(TokenKind::For, "Expected 'for'")?;
+        let span = self.consume(TokenKind::For, "Expected 'for'")?.span;
 
         // Get loop variable name
         let var_token = self.peek().clone();
@@ -382,7 +387,7 @@ impl Parser {
             var,
             iterable,
             body,
-            span: start_span,
+            span,
         }))
     }
 

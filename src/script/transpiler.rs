@@ -6,8 +6,41 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use super::ast::*;
+use super::token::Span;
 
-type Result<T> = std::result::Result<T, String>;
+// Keep the innermost failing AST node across inference, nested statements
+// and temporary lambda contexts. Render text only at the public boundary.
+#[derive(Clone, Debug)]
+struct LowerError {
+    message: String,
+    span: Option<Span>,
+}
+
+impl LowerError {
+    fn at(mut self, span: Span) -> Self {
+        self.span.get_or_insert(span);
+        self
+    }
+}
+
+impl From<String> for LowerError {
+    fn from(message: String) -> Self { Self { message, span: None } }
+}
+
+impl From<&str> for LowerError {
+    fn from(message: &str) -> Self { Self::from(message.to_owned()) }
+}
+
+impl std::fmt::Display for LowerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(span) = self.span {
+            write!(f, "line {}:{}: ", span.line, span.column)?;
+        }
+        f.write_str(&self.message)
+    }
+}
+
+type Result<T> = std::result::Result<T, LowerError>;
 #[path = "transpiler_types.rs"]
 mod types;
 #[path="transpiler_closures.rs"]
@@ -25,6 +58,7 @@ pub struct Transpiler {
     imported:ImportedApi,
     output: String,
     pub source_lines: Vec<usize>,
+    pub(crate) error_span: Option<Span>,
     source_line: usize,
     indent: usize,
     source_file: Option<String>,
@@ -45,7 +79,7 @@ pub struct Transpiler {
 
 impl Transpiler {
     pub fn new() -> Self {
-        Self { imported:ImportedApi::default(), output: String::new(), source_lines: Vec::new(), source_line: 1, indent: 0, source_file: None,
+        Self { imported:ImportedApi::default(), output: String::new(), source_lines: Vec::new(), error_span: None, source_line: 1, indent: 0, source_file: None,
             functions: HashMap::new(), locals: BTreeMap::new(), assigned: HashSet::new(),
             return_type: "void".into(), is_main: false, current_async:false, async_declarations:BTreeMap::new(), async_helpers:HashMap::new(), loop_depth: 0, temporary: 0, reserved_names: HashSet::new(), definitions: HashMap::new(), const_parameters: HashMap::new() }
     }
@@ -55,7 +89,15 @@ impl Transpiler {
         self
     }
 
-    pub fn transpile(&mut self, module: &ScriptModule) -> Result<String> {
+    pub fn transpile(&mut self, module: &ScriptModule) -> std::result::Result<String, String> {
+        self.error_span = None;
+        self.lower(module).map_err(|error| {
+            self.error_span = error.span;
+            error.to_string()
+        })
+    }
+
+    fn lower(&mut self, module: &ScriptModule) -> Result<String> {
         self.output.clear();
         self.source_lines.clear();
         self.source_line = 1;
@@ -70,18 +112,18 @@ impl Transpiler {
         for statement in &module.stmts {
             if matches!(statement,Stmt::Import(_)) {continue;}
             let Stmt::FunctionDef(function) = statement else {
-                return Err("Script top-level statements must be function definitions".into());
+                return Err(LowerError::from("Script top-level statements must be function definitions").at(statement.span()));
             };
-            Self::validate_signature(function)?;
+            Self::validate_signature(function).map_err(|e| e.at(function.span))?;
             if function.is_async {
-                if function.name=="main" || !function.const_params.is_empty(){return Err("Script async def requires a non-generic, non-main function".into());}
+                if function.name=="main" || !function.const_params.is_empty(){return Err(LowerError::from("Script async def requires a non-generic, non-main function").at(function.span));}
                 let helper=self.fresh_name("block_on");self.async_helpers.insert(function.name.clone(),helper);
             }
             self.definitions.insert(function.name.clone(),function.clone());
             let ret = if let Some(hint) = &function.return_type { Self::map_type(hint)? }
                 else if function.name == "main" { "i32".into() } else { "void".into() };
             if self.functions.insert(function.name.clone(), ret).is_some() {
-                return Err(format!("duplicate Script function '{}'", function.name));
+                return Err(LowerError::from(format!("duplicate Script function '{}'", function.name)).at(function.span));
             }
         }
         self.register_async_imports();
@@ -98,7 +140,7 @@ impl Transpiler {
         self.line("    fn printf(fmt: *u8, ...) -> i32;");
         self.line("}");
         for statement in &module.stmts {
-            if let Stmt::FunctionDef(function) = statement { self.function(function)?; }
+            if let Stmt::FunctionDef(function) = statement { self.function(function).map_err(|e| e.at(function.span))?; }
         }
         self.emit_async_helpers()?;
         Ok(std::mem::take(&mut self.output))
@@ -130,7 +172,7 @@ impl Transpiler {
                     expressions.push(&loop_.iterable); statements.extend(&loop_.body);
                 }
                 Stmt::Import(import)=>{for (_,name) in &import.names {self.reserved_names.insert(name.clone());}},
-                Stmt::Pass | Stmt::Break | Stmt::Continue => {},
+                Stmt::Pass(_) | Stmt::Break(_) | Stmt::Continue(_) => {},
             }
         }
         while let Some(expr) = expressions.pop() {
@@ -169,7 +211,9 @@ impl Transpiler {
             if !matches!(ty.as_str(),"i8"|"u8"|"i16"|"u16"|"i32"|"u32"|"i64"|"u64"|"isize"|"usize"|"bool") {
                 return Err("const parameters require integer or bool types".into());
             }
-            if self.const_parameters.insert(parameter.name.clone(),ty.clone()).is_some() {return Err(format!("line {}:{}: duplicate const parameter '{}'",parameter.span.line,parameter.span.column,parameter.name));}
+            if self.const_parameters.insert(parameter.name.clone(), ty.clone()).is_some() {
+                return Err(LowerError::from(format!("duplicate const parameter '{}'", parameter.name)).at(parameter.span));
+            }
             self.assigned.insert(parameter.name.clone());
             generic_parameters.push(format!("const {}: {}",parameter.name,ty));
         }
@@ -180,14 +224,16 @@ impl Transpiler {
         let mut parameters = Vec::new();
         let mut copies = Vec::new();
         for param in &function.params {
-            let hint = param.type_hint.as_ref().ok_or_else(|| format!("line {}:{}: Script parameter '{}' needs a type annotation", param.span.line, param.span.column, param.name))?;
+            let hint = param.type_hint.as_ref().ok_or_else(|| {
+                LowerError::from(format!("Script parameter '{}' needs a type annotation", param.name)).at(param.span)
+            })?;
             let mut ty = Self::map_type(hint)?;
             if let ScriptType::Callable {core,..} = &mut ty {
                 let name=self.fresh_name("callback_type");
                 *core=Some(name.clone());generic_parameters.push(name);
             }
             if self.const_parameters.contains_key(&param.name) || self.locals.insert(param.name.clone(), ty.clone()).is_some() {
-                return Err(format!("line {}:{}: duplicate parameter '{}'", param.span.line, param.span.column, param.name));
+                return Err(LowerError::from(format!("duplicate parameter '{}'", param.name)).at(param.span));
             }
             self.assigned.insert(param.name.clone());
             let internal = self.fresh_name("arg");
@@ -242,15 +288,9 @@ impl Transpiler {
     }
 
     fn statement(&mut self, statement: &Stmt) -> Result<()> {
-        self.source_line = match statement {
-            Stmt::Import(x)=>x.span.line, Stmt::FunctionDef(x) => x.span.line, Stmt::If(x) => x.span.line,
-            Stmt::While(x) => x.span.line, Stmt::For(x) => x.span.line,
-            Stmt::Return(x) => x.span.line, Stmt::Assign(x) => x.span.line,
-            Stmt::Expr(x) => x.span().line, _ => self.source_line,
-        };
-        self.statement_inner(statement).map_err(|message| {
-            if message.starts_with("line ") { message } else { format!("line {}: {}", self.source_line, message) }
-        })
+        let span = statement.span();
+        self.source_line = span.line;
+        self.statement_inner(statement).map_err(|error| error.at(span))
     }
 
     fn statement_inner(&mut self, statement: &Stmt) -> Result<()> {
@@ -274,10 +314,10 @@ impl Transpiler {
                 let Expr::Identifier { name, .. } = &assignment.target else {
                     return Err("Script assignment currently requires a local variable".into());
                 };
-                if self.const_parameters.contains_key(name) {return Err(format!("cannot assign to const parameter '{}'",name));}
+                if self.const_parameters.contains_key(name) {return Err(format!("cannot assign to const parameter '{}'",name).into());}
                 let value = self.expression(&assignment.value)?;
                 let ty = self.infer_type(&assignment.value)?;
-                if ty == "void" { return Err(format!("cannot assign a void result to '{}'", name)); }
+                if ty == "void" { return Err(format!("cannot assign a void result to '{}'", name).into()); }
                 let first=!self.locals.contains_key(name);
                 if self.current_async && first {
                     if self.indent == 1 {
@@ -349,7 +389,7 @@ impl Transpiler {
                 self.assigned = before;
             }
             Stmt::For(loop_) => {
-                if self.const_parameters.contains_key(&loop_.var) {return Err(format!("cannot assign to const parameter '{}'",loop_.var));}
+                if self.const_parameters.contains_key(&loop_.var) {return Err(format!("cannot assign to const parameter '{}'",loop_.var).into());}
                 let Expr::Call { func, args, .. } = &loop_.iterable else { return Err("Script for requires range(stop) or range(start, stop)".into()); };
                 if !matches!(func.as_ref(), Expr::Identifier { name, .. } if name == "range") || !(1..=2).contains(&args.len()) {
                     return Err("Script for requires range(stop) or range(start, stop)".into());
@@ -372,11 +412,11 @@ impl Transpiler {
                 self.loop_depth -= 1; self.indent -= 1; self.line("}");
                 self.assigned = before;
             }
-            Stmt::Break | Stmt::Continue => {
+            Stmt::Break(_) | Stmt::Continue(_) => {
                 if self.loop_depth == 0 { return Err("Script break/continue requires an enclosing loop".into()); }
-                self.line(if matches!(statement, Stmt::Break) { "break;" } else { "continue;" });
+                self.line(if matches!(statement, Stmt::Break(_)) { "break;" } else { "continue;" });
             }
-            Stmt::Pass => {},
+            Stmt::Pass(_) => {},
             Stmt::Import(_) => return Err("Core imports must be at Script module scope".into()),
             Stmt::FunctionDef(_) => return Err("nested Script functions are not implemented".into()),
         }
@@ -384,6 +424,10 @@ impl Transpiler {
     }
 
     fn infer_type(&self, expr: &Expr) -> Result<ScriptType> {
+        self.infer_type_inner(expr).map_err(|error| error.at(expr.diagnostic_span()))
+    }
+
+    fn infer_type_inner(&self, expr: &Expr) -> Result<ScriptType> {
         if let Some((ty,_))=self.async_expression(expr)?{return Ok(ty);}
         Ok(match expr {
             Expr::Lambda {params,ret_type,body,span} => self.lambda_parts(params,ret_type.as_ref(),body,*span)?.0,
@@ -411,7 +455,11 @@ impl Transpiler {
             Expr::List {elements,..} => {
                 let first = elements.first().ok_or("empty Script arrays need an explicit element type; use a typed Core constructor")?;
                 let ty = self.infer_type(first)?;
-                for element in &elements[1..] {if self.infer_type(element)? != ty {return Err("fixed array elements must have one type".into());}}
+                for element in &elements[1..] {
+                    if self.infer_type(element)? != ty {
+                        return Err(LowerError::from("fixed array elements must have one type").at(element.span()));
+                    }
+                }
                 ScriptType::Array(Box::new(ty),Dimension::Value(elements.len() as u64))
             }
             Expr::Index {target,..} => match self.infer_type(target)? {
@@ -423,11 +471,15 @@ impl Transpiler {
     }
 
     fn expression(&self, expr: &Expr) -> Result<String> {
+        self.expression_inner(expr).map_err(|error| error.at(expr.diagnostic_span()))
+    }
+
+    fn expression_inner(&self, expr: &Expr) -> Result<String> {
         if let Some((_,code))=self.async_expression(expr)?{return Ok(code);}
         Ok(match expr {
             Expr::Lambda {params,ret_type,body,span} => self.lambda_parts(params,ret_type.as_ref(),body,*span)?.1,
             Expr::Identifier { name, .. } => {
-                if !self.assigned.contains(name)&&!self.imported.values.contains_key(name) { return Err(format!("Script variable '{}' may be used before assignment", name)); }
+                if !self.assigned.contains(name)&&!self.imported.values.contains_key(name) { return Err(format!("Script variable '{}' may be used before assignment", name).into()); }
                 name.clone()
             }
             Expr::Integer { value, .. } => value.to_string(),
@@ -475,7 +527,7 @@ impl Transpiler {
                         _ => return Err("Script print requires a scalar value".into()),
                     }
                 } else {
-                    if !self.functions.contains_key(name) { return Err(format!("unknown Script function '{}'", name)); }
+                    if !self.functions.contains_key(name) { return Err(format!("unknown Script function '{}'", name).into()); }
                     self.check_named_callbacks(name,args)?;
                     format!("{}({})", name, values.join(", "))
                 }
@@ -507,7 +559,7 @@ mod tests {
     use super::*;
     use crate::script::parser::Parser;
 
-    fn lower(source: &str) -> Result<String> {
+    fn lower(source: &str) -> std::result::Result<String, String> {
         let module = Parser::new(source).parse()?;
         Transpiler::new().transpile(&module)
     }
@@ -566,6 +618,27 @@ mod tests {
         for line in core.lines().filter(|line| line.trim_start().starts_with("for ")) {
             let binder = line.split_whitespace().nth(1).unwrap();
             assert!(!inventory.reserved_names.contains(binder), "{line}");
+        }
+    }
+
+    #[test]
+    fn error_location_tracks_the_leaf_and_resets_on_reuse() {
+        let mut transpiler = Transpiler::new();
+        for (bad, token) in [
+            ("def calc() -> int:\n    名 = 3\n    return 名 + 缺失\n", "缺失"),
+            ("def calc() -> int:\n    return int(1 + absent)\n", "absent"),
+            ("def calc() -> int:\n    return (\n        missing * 2)\n", "missing"),
+            ("def calc() -> int:\n    f = lambda (x: int): x + unknown\n    return f(3)\n", "unknown"),
+        ] {
+            let module = Parser::new(bad).parse().unwrap();
+            let message = transpiler.transpile(&module).unwrap_err();
+            let span = transpiler.error_span.unwrap();
+            let (start, end) = span.byte_range(bad);
+            assert_eq!(&bad[start..end], token);
+            assert!(message.starts_with(&format!("line {}:{}: ", span.line, span.column)));
+            let good = Parser::new("def calc() -> int:\n    return 1\n").parse().unwrap();
+            transpiler.transpile(&good).unwrap();
+            assert_eq!(transpiler.error_span, None);
         }
     }
 

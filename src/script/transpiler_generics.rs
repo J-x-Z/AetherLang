@@ -96,7 +96,7 @@ impl Transpiler {
         if args.len() != params.len() {
             return Err(format!(
                 "wrong number of arguments to imported template '{name}'"
-            ));
+            ).into());
         }
         let mut bindings = HashMap::new();
         for (param, arg) in params.iter().zip(args) {
@@ -106,7 +106,7 @@ impl Transpiler {
             if !bindings.contains_key(variable) {
                 return Err(format!(
                     "cannot infer type parameter '{variable}' of '{name}' from its arguments"
-                ));
+                ).into());
             }
         }
         result.bind_types(&bindings)

@@ -15,10 +15,25 @@ pub enum Stmt {
     Return(ReturnStmt),
     Expr(Expr),
     Assign(AssignStmt),
-    Pass,
-    Break,
-    Continue,
-    // Add ClassDef, Import, etc. later
+    Pass(Span),
+    Break(Span),
+    Continue(Span),
+}
+
+impl Stmt {
+    pub fn span(&self) -> Span {
+        match self {
+            Self::Import(s) => s.span,
+            Self::FunctionDef(s) => s.span,
+            Self::If(s) => s.span,
+            Self::While(s) => s.span,
+            Self::For(s) => s.span,
+            Self::Return(s) => s.span,
+            Self::Expr(e) => e.span(),
+            Self::Assign(s) => s.span,
+            Self::Pass(span) | Self::Break(span) | Self::Continue(span) => *span,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -120,6 +135,13 @@ pub enum BinOp {
 pub enum UnaryOp { Neg, Not }
 
 impl Expr {
+    pub fn diagnostic_span(&self) -> Span {
+        match self {
+            Self::Call { func, .. } => func.span(),
+            _ => self.span(),
+        }
+    }
+
     pub fn span(&self) -> Span {
         match self {
             Self::Identifier { span, .. } | Self::Integer { span, .. } | Self::Boolean { span, .. }

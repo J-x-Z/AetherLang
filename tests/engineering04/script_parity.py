@@ -10,6 +10,132 @@ from measure import ROOT, build, checksum, sample
 FIXTURES = ROOT / "tests/regressions/script04"
 
 
+def marked(text):
+    """The marker identifies the failing occurrence independently of either compiler."""
+    prefix, rest = text.split("«")
+    token, suffix = rest.split("»")
+    source = prefix + token + suffix
+
+    def pos(s):
+        line = s.rsplit("\n", 1)[-1]
+        return len(s.encode()), s.count("\n") + 1, len(line) + 1, len(line.encode("utf-16-le")) // 2
+
+    start, line, column, utf16 = pos(prefix)
+    end, end_line, end_column, end_utf16 = pos(prefix + token)
+    return source, dict(start=start, end=end, line=line, column=column,
+                        end_line=end_line, end_column=end_column,
+                        utf16_column=utf16, end_utf16_column=end_utf16)
+
+
+def lsp_diagnostics(compiler, path, edits):
+    def frame(method, params=None, **extra):
+        body = json.dumps(dict(jsonrpc="2.0", method=method, params=params, **extra),
+                          ensure_ascii=False).encode()
+        return f"Content-Length: {len(body)}\r\n\r\n".encode() + body
+
+    uri = path.as_uri()
+    stream = bytearray(frame("initialize", dict(capabilities={}), id=1))
+    stream += frame("initialized", {})
+    for version, text in enumerate(edits, 1):
+        doc = dict(uri=uri, version=version)
+        if version == 1:
+            stream += frame("textDocument/didOpen", dict(textDocument=dict(**doc, languageId="aether", text=text)))
+        else:
+            stream += frame("textDocument/didChange", dict(textDocument=doc, contentChanges=[dict(text=text)]))
+    stream += frame("shutdown", id=2) + frame("exit")
+    process = subprocess.run([compiler, "lsp"], cwd=path.parent, input=bytes(stream), capture_output=True, timeout=30)
+    assert process.returncode == 0, (compiler, process.stderr[:400])
+    wire = process.stdout
+    published = []
+    replies = set()
+    while wire:
+        header, sep, wire = wire.partition(b"\r\n\r\n")
+        assert sep, (compiler, header[:200])
+        length = int(header.split(b":", 1)[1].split(b"\r\n", 1)[0])
+        message = json.loads(wire[:length])
+        wire = wire[length:]
+        assert "error" not in message, (compiler, message)
+        if "id" in message:
+            replies.add(message["id"])
+        if message.get("method") == "textDocument/publishDiagnostics":
+            params = message["params"]
+            assert params["uri"] == uri, params
+            published.append([d for d in params["diagnostics"] if d["severity"] == 1])
+    assert {1, 2} <= replies and len(published) == len(edits), (compiler, replies, len(published))
+    return published
+
+
+def check_locations(tool, compiler, out):
+    # The same spelling can occur in a string, declaration or earlier branch.
+    # A line search or a character offset interpreted as bytes must fail here.
+    cases = {
+        "name": "def calc() -> int:\n    名 = 3\n    return 名 + «缺失»\n",
+        "emoji": 'def calc() -> int:\n    return "😀缺失" + «缺失»\n',
+        "crlf": "def calc() -> int:\r\n    名 = 3\r\n    if True:\r\n        return (名 * (1 + «缺失»))\r\n    return 0\r\n",
+        "continuation": "def calc() -> int:\n    return (1 +\n            «缺失» * 2)\n",
+        "argument": "def read(x: int) -> int:\n    return x\ndef calc() -> int:\n    return read(«absent» + 1)\n",
+        "index": "def calc() -> int:\n    xs = [1, 2]\n    return xs[«missing»]\n",
+        "unary": "def calc() -> int:\n    return -«missing»\n",
+        "inference": "def calc() -> int:\n    return int(«missing»)\n",
+        "branch": "def calc(ok: bool) -> int:\n    if ok:\n        later = 3\n    return 1 + «later»\n",
+        "compound": "def calc() -> int:\n    x = 1\n    x += «缺失»\n    return x\n",
+        "target": "def calc() -> int:\n    «missing» += 1\n    return 2\n",
+        "lambda": "def calc() -> int:\n    f = lambda (x: int): x + «missing»\n    return f(2)\n",
+        "call": "def calc() -> int:\n    return 1 + «absent»(3)\n",
+        "parameter": "def calc(名: int, «名»: int) -> int:\n    return 名\n",
+        "function": "def calc() -> int:\n    return 1\ndef «calc»() -> int:\n    return 0\n",
+        "arity": "def calc() -> int:\n    «print»(1, 2)\n    return 0\n",
+        "break": "def calc() -> int:\n    «break»\n    return 0\n",
+        "for": "def calc() -> int:\n    «for» i in missing(3):\n        pass\n    return 0\n",
+    }
+    syntax = {
+        "dedent": "def calc() -> int:\n    名 = 1\n  «return» 名\n",
+        "unindented": "def calc() -> int:\n«return» 1\n",
+        "mismatch": "def calc() -> int:\n    return 3 + (4«]»\n",
+        "operator": "def calc() -> int:\n    return 3 + «*» 4\n",
+        # The seed points to the actual tab and opening delimiter. The
+        # self-host diagnoses the token after indentation or the missing close.
+        "tab": ("def calc() -> int:\n«\t»return 1\n" if tool == "seed"
+                else "def calc() -> int:\n\t«return» 1\n"),
+        "incomplete": ("def calc() -> int:\n    return 3 + «(»4\n" if tool == "seed"
+                       else "def calc() -> int:\n    return 3 + (4\n«»"),
+    }
+    clean = "def calc() -> int:\n    名 = 3\n    缺失 = 4\n    return 名 + 缺失\n"
+    overlay = out / "repaired.ath"
+    overlay.write_bytes(clean.encode())
+    sample([compiler, "check", overlay, "--backend", "c"])
+    edits, rows = [], []
+    for name, text in {**cases, **syntax}.items():
+        source, expected = marked(text)
+        path = out / ("location-" + name + ".ath")
+        path.write_bytes(source.encode())
+        p = subprocess.run([compiler, "check", path, "--backend", "c", "--error-format", "json"],
+                           capture_output=True, timeout=15)
+        assert p.returncode == 1 and not p.stdout, (tool, name, p)
+        diagnostic = json.loads(p.stderr)
+        assert diagnostic["severity"] == "error" and diagnostic["code"], diagnostic
+        if tool == "seed":
+            assert diagnostic["code"] == ("E1100" if name in syntax else "E1101"), diagnostic
+        if name == "name":
+            assert "缺失" in diagnostic["message"], diagnostic
+        loc = diagnostic["location"]
+        assert Path(loc["file"]) == path and path.read_bytes() == source.encode()
+        assert {k: loc[k] for k in expected} == expected, (tool, name, loc, expected)
+        edits.extend((source, clean))
+        rows.append(dict(tool=tool, name=name, code=diagnostic["code"], location=loc))
+    published = lsp_diagnostics(compiler, overlay, edits)
+    for i, row in enumerate(rows):
+        loc = row["location"]
+        expected = dict(start=dict(line=loc["line"] - 1, character=loc["utf16_column"]),
+                        end=dict(line=loc["end_line"] - 1, character=loc["end_utf16_column"]))
+        errors, repaired = published[2*i:2*i + 2]
+        assert len(errors) == 1 and not repaired, (row, errors, repaired)
+        assert (errors[0]["code"], errors[0]["range"]) == (row["code"], expected), (row, errors)
+        row.update(lsp=errors[0]["range"], cleared=True)
+    assert overlay.read_bytes() == clean.encode()
+    return rows
+
+
 def run(args):
     out = args.work_dir.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -17,7 +143,7 @@ def run(args):
     if args.seed:
         tools["seed"] = args.seed.resolve()
     matrix = [("c", 2)] if args.quick else [(b, o) for b in ("c", "llvm") for o in (0, 2)]
-    records = {"runs": [], "rejects": [], "classified": []}
+    records = {"runs": [], "rejects": [], "classified": [], "locations": []}
     multiline = (FIXTURES / "grouping.ath").read_text()
     crlf = out / "换行.ath"
     crlf.write_bytes(multiline.replace("\n", "\r\n").encode())
@@ -44,6 +170,7 @@ def run(args):
         "comptime": "@comptime\ndef gen():\n    pass\ndef main():\n    return 0\n",
     }
     for tool, compiler in tools.items():
+        records["locations"].extend(check_locations(tool, compiler, out))
         for f, expected in examples:
             sample([compiler, "check", f, "--backend", "c"])
             for backend, opt in matrix:
@@ -88,6 +215,7 @@ def run(args):
                                                table=checksum(table), sha256=hashlib.sha256(data).hexdigest()))
     (out/"script.json").write_text(json.dumps(records, indent=2, ensure_ascii=False)+"\n")
     print(len(records["runs"]), "executions,", len(records["rejects"]), "diagnostics,",
+          len(records["locations"]), "CLI/LSP ranges and repairs,",
           len(records["classified"]), "full Unicode comparisons")
 
 

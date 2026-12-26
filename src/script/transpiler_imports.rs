@@ -30,7 +30,7 @@ impl Reader<'_> {
         Ok(())
     }
     fn public_name(&self, name: &str) -> Result<String> {
-        self.names.get(name).cloned().ok_or_else(|| format!("imported API exposes private or unsupported type '{name}'"))
+        self.names.get(name).cloned().ok_or_else(|| format!("imported API exposes private or unsupported type '{name}'").into())
     }
     fn ty(&self, ty: &core::Type, depth: usize) -> Result<ScriptType> {
         if depth > 64 {
@@ -288,8 +288,8 @@ impl Transpiler {
         bindings: &HashMap<String, String>,
         requested: &HashSet<String>,
         width: crate::types::PointerWidth,
-    ) -> Result<Self> {
-        self.imported = ImportedApi::load(program, bindings, requested, width)?;
+    ) -> std::result::Result<Self, String> {
+        self.imported = ImportedApi::load(program, bindings, requested, width).map_err(|e| e.to_string())?;
         Ok(self)
     }
     pub(super) fn imported_method(
@@ -327,7 +327,7 @@ impl Transpiler {
             .as_ref()
             .map_err(|message| format!("field '{field}' requires its Core type to be imported: {message}"))?;
         let Some(params) = self.imported.parameters.get(&name) else {return Ok(ty.clone());};
-        if params.len() != args.len() {return Err(format!("missing type arguments for '{name}'"));}
+        if params.len() != args.len() {return Err(format!("missing type arguments for '{name}'").into());}
         ty.bind_types(&params.iter().cloned().zip(args).collect())
     }
     // Inference must never render the operand. Calling expression() here
@@ -347,20 +347,20 @@ impl Transpiler {
             return Ok(None);
         }
         let [value] = args else {
-            return Err(format!("{name} requires one value"));
+            return Err(format!("{name} requires one value").into());
         };
         let ty = self.infer_type(value)?;
         if name == "int" || name == "float" {
             if !matches!(ty.as_str(), "i8" | "i16" | "i32" | "i64" | "isize" |
                         "u8" | "u16" | "u32" | "u64" | "usize" | "f32" | "f64") {
-                return Err(format!("{name} requires a numeric value"));
+                return Err(LowerError::from(format!("{name} requires a numeric value")).at(value.span()));
             }
             let target = if name == "int" { "i64" } else { "f64" };
             return Ok(Some((target.into(), UnaryBuiltin::Cast(target))));
         }
         if name == "deref" {
             let ScriptType::Reference { inner, .. } = ty else {
-                return Err("deref requires a safe reference".into());
+                return Err(LowerError::from("deref requires a safe reference").at(value.span()));
             };
             Ok(Some((*inner, UnaryBuiltin::Deref)))
         } else {

@@ -75,6 +75,7 @@ pub struct Token {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Span {
+    /// Half-open Unicode scalar offsets into the Script lexer input.
     pub start: usize,
     pub end: usize,
     pub line: usize,
@@ -84,5 +85,14 @@ pub struct Span {
 impl Span {
     pub fn new(start: usize, end: usize, line: usize, column: usize) -> Self {
         Self { start, end, line, column }
+    }
+
+    /// Core diagnostics and editor source indexes use UTF-8 byte offsets.
+    /// The parser can append a virtual closing newline at EOF.
+    pub(crate) fn byte_range(self, source: &str) -> (usize, usize) {
+        let start = source.char_indices().nth(self.start).map_or(source.len(), |(i, _)| i);
+        let end = source[start..].char_indices().nth(self.end.saturating_sub(self.start))
+            .map_or(source.len(), |(i, _)| start + i);
+        (start, end)
     }
 }
