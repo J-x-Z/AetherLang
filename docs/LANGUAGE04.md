@@ -40,3 +40,13 @@ python3 tests/language_patterns.py --seed /path/to/aethc --compiler /path/to/aet
 [测试脚本](../tests/language_patterns.py)在 Python 中展开 `Empty` 和 `Pair((u8,bool))` 的 513 个输入。对 12 组不同的分支顺序和两种守卫值，逐个比较 12,312 个分支选择结果。另生成 48 组存在缺口或联合冗余的匹配，并检查整型越界、空区间、守卫移动、借用和覆盖预算负例。有限域比较只覆盖这些具体输入。
 
 两套编译器分别检查、生成 C 与 LLVM IR，并按 O0、O2 构建和执行。负例验证诊断及失败时保留旧产物。`--sanitize` 另让 Clang 以 ASan 和 UBSan 选项编译生成文件，IR 的实际插桩取决于 Clang 和输入属性。工作目录中的 `results.json` 记录命令、编译器和源码摘要与执行结果。`oracle.txt` 保存生成矩阵的期望输出。
+
+## 静态接口与动态分派
+
+[静态接口](../tests/regressions/language04/interfaces/static.aeth)可以声明没有接收器的构造函数、返回 `Self` 的方法，以及在参数和元组中使用 `Self` 的签名。`Self` 绑定到每个具体实现的类型。同一模块中的同名类型别名不会覆盖它。即使没有调用者，接口中的重复方法、重复形参和不合法的接收器也会报错。
+
+借用动态对象 `&dyn I` 或 `&mut dyn I` 要求接口方法以 `&Self` 或 `&mut Self` 开头，并且其他参数和返回值都不能依赖具体的 `Self`。例如 `fn clone(self:&Self)->Self` 可用于静态调用，将这个接口用作动态对象则报 `E2407`。示例和拒绝用例使用与模式匹配相同的双端执行矩阵。
+
+```sh
+python3 tests/language_interfaces.py --seed /path/to/aethc --compiler /path/to/aethc-native --work-dir /tmp/aether-interfaces --sanitize
+```

@@ -15,6 +15,18 @@ impl SemanticAnalyzer {
                 return Err(Error::semantic_expected("E2104", "interface contracts require implemented contract lowering", signature.span));
             }
             let params = signature.params.iter().map(|p| self.resolve_type(&p.ty)).collect::<Result<Vec<_>>>()?;
+            for (index, (parameter, ty)) in signature.params.iter().zip(&params).enumerate() {
+                if parameter.name.name != "self" { continue; }
+                let ty = match ty {
+                    ResolvedType::Reference { inner, .. } | ResolvedType::Pointer(inner) => inner.as_ref(),
+                    _ => ty,
+                };
+                let ty = if let ResolvedType::Owned(inner) = ty { inner.as_ref() } else { ty };
+                if index != 0 || !Self::types_identical(ty, target) {
+                    return Err(Error::Semantic { code: "E2104", span: parameter.span,
+                        message: "self must be the first parameter and refer to Self".into() });
+                }
+            }
             let ret = signature.ret_type.as_ref().map(|ty| self.resolve_type(ty)).transpose()?.unwrap_or(ResolvedType::UNIT);
             Ok((params, ret))
         })();

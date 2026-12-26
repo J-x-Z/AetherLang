@@ -1,0 +1,19 @@
+extern "C"{fn puts(text:*u8)->i32;}
+type Self=i64;
+interface Values{
+ fn make(n:i32)->Self;
+ fn split(self:&Self)->(Self,i32);
+ fn sum(self:&Self,other:&Self)->i32;
+}
+struct Count{x:i32}
+impl Values for Count{
+ fn make(n:i32)->Self{Count{x:n}}
+ fn split(self:&Self)->(Self,i32){(Count{x:self.x+1},self.x)}
+ fn sum(self:&Self,other:&Self)->i32{self.x+other.x}
+}
+fn main()->i32{
+ let n:Count=Count::make(20);
+ let p:(Count,i32)=n.split();
+ if p.1!=20||p.0.x!=21||n.sum(&p.0)!=41{return 1;}
+ puts("static-interfaces=ok");return 0;
+}

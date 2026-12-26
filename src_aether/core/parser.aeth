@@ -902,7 +902,13 @@ fn boot_p_interface(ctx:*BootContext)->*BootNode{
  let node:*BootNode=boot_node(ctx,BN_INTERFACE,token);let ty:*BootType=boot_named_type(ctx,name.text);if ctx.failed{return node;}
  if ty.complete{boot_error(ctx,name,"duplicate interface definition");return 0 as *BootNode;}ty.kind=BY_INTERFACE;ty.complete=true;node.name=name.text;node.ty=ty;
  if !boot_p_expect(ctx,123,"expected '{' after interface name"){return 0 as *BootNode;}
- let saved:*BootType=ctx.impl_target;ctx.impl_target=ty;let mut tail:*BootNode=0 as *BootNode;
+ // Self in a signature is an abstract parameter. Its concrete type is
+ // supplied by each implementation, including inside tuples and arrays.
+ let placeholder:*BootType=boot_alloc(ctx,size_of(BootType) as u64) as *BootType;
+ if ctx.failed{return 0 as *BootNode;}
+ placeholder.kind=BY_PARAMETER;placeholder.id=boot_id(ctx);placeholder.name="Self";
+ placeholder.owner=ctx.module;ty.inner=placeholder;
+ let saved:*BootType=ctx.impl_target;ctx.impl_target=placeholder;let mut tail:*BootNode=0 as *BootNode;
  while !ctx.failed&&boot_p_kind(ctx)!=125{let method:*BootNode=boot_p_function(ctx,true);if ctx.failed{return 0 as *BootNode;}if tail==0 as *BootNode{node.body=method;ty.fields=method;}else{tail.next=method;}tail=method;}
  ctx.impl_target=saved;if !boot_p_expect(ctx,125,"expected '}' after interface"){return 0 as *BootNode;}return node;
 }

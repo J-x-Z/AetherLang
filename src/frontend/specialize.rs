@@ -304,6 +304,8 @@ impl Specializer {
                     self.globals.insert(d.name.name.clone(), d.ty.clone());
                 }
                 Item::Impl(d) => {
+                    let mut implementation = Bindings::new();
+                    implementation.insert("Self".into(), named(&d.target.name, d.target.span));
                     for f in &mut d.methods {
                         if !f.type_params.is_empty() || !f.generic_params.is_empty() {
                             return Err(problem(
@@ -311,7 +313,7 @@ impl Specializer {
                                 f.span,
                             ));
                         }
-                        self.signature(f, &Bindings::new())?;
+                        self.signature(f, &implementation)?;
                     }
                 }
                 _ => {}

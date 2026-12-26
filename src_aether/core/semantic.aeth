@@ -730,10 +730,30 @@ pub fn boot_check(ctx:*BootContext)->bool {
   }
   if item.kind==BN_INTERFACE{
    let mut method:*BootNode=item.body;while method!=0 as *BootNode{
-    if method.params==0 as *BootNode||!boot_reference(method.params.ty)||method.params.ty.inner!=item.ty{boot_error(ctx,method.token,"interface method requires &Self or &mut Self");return false;}
-    let mut prior:*BootNode=item.body;while prior!=method{if strcmp(prior.name,method.name)==0{boot_error(ctx,method.token,"duplicate interface method");return false;}prior=prior.next;}
-    if !boot_type_valid(ctx,method.ty,method.token,true){return false;}
-    let mut parameter:*BootNode=method.params.next;while parameter!=0 as *BootNode{if !boot_type_valid(ctx,parameter.ty,parameter.token,false){return false;}parameter=parameter.next;}method=method.next;
+    let mut prior:*BootNode=item.body;
+    while prior!=method{
+     if strcmp(prior.name,method.name)==0{boot_diagnostic(ctx,method.token,"E2003","duplicate interface method");return false;}
+     prior=prior.next;
+    }
+    if !boot_type_shape(ctx,method.ty,method.token,true,0){return false;}
+    let mut parameter:*BootNode=method.params;
+    while parameter!=0 as *BootNode{
+     prior=method.params;
+     while prior!=parameter{
+      if strcmp(prior.name,parameter.name)==0{boot_diagnostic(ctx,parameter.token,"E2003","duplicate interface parameter");return false;}
+      prior=prior.next;
+     }
+     if strcmp(parameter.name,"self")==0{
+      let mut receiver:*BootType=parameter.ty;if boot_indirect(receiver){receiver=receiver.inner;}
+      if receiver.kind==BY_OWN{receiver=receiver.inner;}
+      if parameter!=method.params||receiver!=item.ty.inner{
+       boot_diagnostic(ctx,parameter.token,"E2104","self must be the first parameter and refer to Self");return false;
+      }
+     }
+     if !boot_type_shape(ctx,parameter.ty,parameter.token,true,0){return false;}
+     parameter=parameter.next;
+    }
+    method=method.next;
    }item=item.next;continue;
   }
   if item.kind==BN_ENUM{

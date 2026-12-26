@@ -82,7 +82,10 @@ pub struct BootNode {
 }
 pub struct BootBinding { name:*u8,node:*BootNode,depth:i32,next:*BootBinding }
 pub struct BootOverlay {path:*u8,text:*u8,length:u64,version:i64,next:*BootOverlay}
-pub struct BootDynImplementation{contract:*BootType,target:*BootType,methods:*BootNode,token:*BootToken,next:*BootDynImplementation}
+pub struct BootDynImplementation{
+ contract:*BootType,target:*BootType,methods:*BootNode,associated:*BootNode,
+ owner:*BootModule,token:*BootToken,next:*BootDynImplementation
+}
 pub struct BootPatternUse {pattern:*BootNode,next:*BootPatternUse}
 // One descriptor selects the target at semantic check, IR emission,
 // assembler invocation and publication. Machine zero selects the host.
@@ -111,7 +114,7 @@ pub struct BootContext {
  module_count:i32,source_total:u64,roots:*BootRoot,mapped:*BootMappedModule,
  llvm_serial:i32,llvm_block:i32,llvm_break:i32,llvm_continue:i32,llvm_terminated:bool,parse_condition:bool,
  value_type:*BootType,value_target:*BootNode,llvm_yield:i32,
- type_parameters:*BootNode,instances:*BootInstance,instance_count:i32,methods:*BootNode,impl_target:*BootType
+ type_parameters:*BootNode,instances:*BootInstance,instance_count:i32,methods:*BootNode,impl_target:*BootType,impl_associated:*BootNode
 }
 
 pub struct BootImport { alias:*u8,symbol:*u8,target:*BootModule,wildcard:bool,exported:bool,token:*BootToken,next:*BootImport }
