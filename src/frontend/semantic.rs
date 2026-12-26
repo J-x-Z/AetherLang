@@ -1077,7 +1077,9 @@ impl SemanticAnalyzer {
                     }
                     return Ok(if left_ty == ResolvedType::NEVER || right_ty == ResolvedType::NEVER { ResolvedType::NEVER } else { ResolvedType::UNIT });
                 }
-                let (left_ty, right_ty, saved_breaks) = if Self::contextual_number(left) && !Self::contextual_number(right) {
+                let lhs_hint = Self::number_hint(left);
+                let rhs_hint = Self::number_hint(right);
+                let (left_ty, right_ty, saved_breaks) = if lhs_hint > rhs_hint {
                     let saved = self.loop_breaks.clone();
                     let right_ty = self.check_expr(right)?;
                     let left_ty = if Self::is_numeric(&right_ty) { self.check_expected_expr(left, &right_ty)? } else { self.check_expr(left)? };
@@ -1085,7 +1087,7 @@ impl SemanticAnalyzer {
                 } else {
                     let left_ty = self.check_expr(left)?;
                     let saved = self.loop_breaks.clone();
-                    let right_ty = if Self::contextual_number(right) && Self::is_numeric(&left_ty) { self.check_expected_expr(right, &left_ty)? } else { self.check_expr(right)? };
+                    let right_ty = if rhs_hint != 0 && Self::is_numeric(&left_ty) { self.check_expected_expr(right, &left_ty)? } else { self.check_expr(right)? };
                     (left_ty, right_ty, saved)
                 };
                 let skips=matches!((op,left.as_ref()),(BinOp::And,Expr::Literal(Literal::Bool(false,_)))|(BinOp::Or,Expr::Literal(Literal::Bool(true,_))));
@@ -1231,13 +1233,14 @@ impl SemanticAnalyzer {
                 let Expr::Range { start: Some(start), end: Some(end), .. } = iter.as_ref() else {
                     return Err(Error::Expected("bounded integer range (start..end)".into(), iter.span()));
                 };
-                let (start_ty, end_ty) = if Self::contextual_number(start) && !Self::contextual_number(end) {
+                let end_hint = Self::number_hint(end);
+                let (start_ty, end_ty) = if Self::number_hint(start) > end_hint {
                     let end_ty = self.check_expr(end)?;
                     let start_ty = if Self::is_integer(&end_ty) { self.check_expected_expr(start, &end_ty)? } else { self.check_expr(start)? };
                     (start_ty, end_ty)
                 } else {
                     let start_ty = self.check_expr(start)?;
-                    let end_ty = if Self::contextual_number(end) && Self::is_integer(&start_ty) { self.check_expected_expr(end, &start_ty)? } else { self.check_expr(end)? };
+                    let end_ty = if end_hint != 0 && Self::is_integer(&start_ty) { self.check_expected_expr(end, &start_ty)? } else { self.check_expr(end)? };
                     (start_ty, end_ty)
                 };
                 let (start_ty, end_ty) = self.common_operand_types(start, start_ty, end, end_ty);
@@ -1520,14 +1523,29 @@ impl SemanticAnalyzer {
         }
     }
 
-    fn contextual_number(expr: &Expr) -> bool {
+    // A typed peer determines the width before either branch defaults to
+    // i64. A mixed value block still constrains its typed arm, so it wins
+    // over an all-literal peer. This ordering never changes IR evaluation.
+    fn number_hint(expr: &Expr) -> u8 {
+        fn tail(block: &Block) -> u8 {
+            match block.stmts.iter().rev().find(|s| !matches!(s, Stmt::Empty { .. })) {
+                Some(Stmt::Expr(e)) => SemanticAnalyzer::number_hint(e),
+                _ => 0,
+            }
+        }
+        fn join(a: u8, b: u8) -> u8 { if a == b { a } else { 1 } }
         match expr {
-            Expr::Literal(Literal::Int(_, _) | Literal::Float(_, _)) => true,
-            Expr::Unary { op: UnOp::Neg | UnOp::BitNot, expr, .. } => Self::contextual_number(expr),
-            Expr::Binary { left, op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod | BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr, right, .. } => Self::contextual_number(left) && Self::contextual_number(right),
-            _ => false,
+            Expr::Literal(Literal::Int(_, _) | Literal::Float(_, _)) => 2,
+            Expr::Unary { op: UnOp::Neg | UnOp::BitNot, expr, .. } => Self::number_hint(expr),
+            Expr::Binary { left, op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod | BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr, right, .. } =>
+                Self::number_hint(left).min(Self::number_hint(right)),
+            Expr::If { then_block, else_block: Some(no), .. } => join(tail(then_block),tail(no)),
+            Expr::Block(b) | Expr::Unsafe { body: b, .. } => tail(b),
+            Expr::Match { arms, .. } => arms.iter().map(|a| Self::number_hint(&a.body)).reduce(join).unwrap_or(0),
+            _ => 0,
         }
     }
+    fn contextual_number(expr: &Expr) -> bool { Self::number_hint(expr) == 2 }
     // Existing representable source literals keep normal explicit-cast
     // truncation. An otherwise unrepresentable positive magnitude can obtain
     // its source type from an explicit wide integer/pointer cast.

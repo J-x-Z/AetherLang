@@ -1,0 +1,27 @@
+// A typed peer fixes literal widths on both sides, including value blocks.
+// Static inference must not change runtime evaluation order.
+static mut TICKS:i32=0;
+fn mark(n:i32)->bool{TICKS=TICKS*10+n;true}
+fn value()->u8{mark(2);255}
+fn compare(flag:bool,x:u8,y:i16,z:u64)->i32 {
+    if x!=(if flag{255}else{4}) || (if flag{255}else{4})!=x{return 1;}
+    if x!={let b:bool=flag; if b{255}else{4}}{return 2;}
+    if x!=(if flag{255}else{x}) || (if flag{x}else{4})!=x{return 3;}
+    if x!=(match flag{true=>255,false=>4}) || (match flag{true=>255,false=>4})!=x{return 4;}
+    if (1+2)>x || x<({1+2}){return 5;}
+    if (if flag{-2}else{-32768})!=y{return 6;}
+    if z!=(if flag{18446744073709551615}else{9}){return 7;}
+    if (if flag{255}else{255})+ (1 as u8)!=0{return 8;}
+    let mut n:i32=0;
+    for i in (if flag{253}else{2})..x {n+=1;}
+    if n!=2{return 9;}
+    0
+}
+fn main()->i32{
+    let first:i32=compare(true,255,-2,18446744073709551615);
+    if first!=0{return first;}
+    let second:i32=compare(false,4,-32768,9);
+    if second!=0{return second+10;}
+    if (if mark(1){255}else{0})!=value() || TICKS!=12{return 21;}
+    0
+}

@@ -139,6 +139,37 @@ fn boot_literal_number(node:*BootNode)->bool {
  if node.kind==BN_INT || node.kind==BN_FLOAT { return true; }
  return node.kind==BN_UNARY && node.op==45 && (node.left.kind==BN_INT || node.left.kind==BN_FLOAT);
 }
+// Zero is a typed anchor, one a mixed branch and two a uniformly literal
+// result. The weakest operand receives its peer's type. No runtime evaluation
+// or implicit cast of a typed variable occurs during this syntax walk.
+fn boot_number_join(a:i32,b:i32)->i32{if a==b{return a;}1}
+fn boot_number_hint(node:*BootNode)->i32 {
+ if node==0 as *BootNode{return 0;}
+ if node.kind==BN_INT || node.kind==BN_FLOAT {return 2;}
+ if node.kind==BN_UNARY && (node.op==45 || node.op==126) {return boot_number_hint(node.left);}
+ if node.kind==BN_BINARY {
+  let op:i32=node.op;
+  if op==43 || op==45 || op==42 || op==47 || op==37 || op==38 || op==124 || op==94 || op==BT_SHL || op==BT_SHR {
+   let left:i32=boot_number_hint(node.left);let right:i32=boot_number_hint(node.right);
+   if left<right{return left;}return right;
+  }
+ }
+ if node.kind==BN_VALUE{return boot_number_hint(node.body);}
+ if node.kind==BN_BLOCK{
+  let mut tail:*BootNode=node.body;if tail==0 as *BootNode{return 0;}
+  while tail.next!=0 as *BootNode{tail=tail.next;}return boot_number_hint(tail);
+ }
+ if node.kind==BN_YIELD{return boot_number_hint(node.left);}
+ if node.kind==BN_IF && node.third!=0 as *BootNode {
+  return boot_number_join(boot_number_hint(node.body),boot_number_hint(node.third));
+ }
+ if node.kind==BN_MATCH && node.params!=0 as *BootNode {
+  let mut arm:*BootNode=node.params;let mut hint:i32=boot_number_hint(arm.body);
+  arm=arm.next;while arm!=0 as *BootNode{hint=boot_number_join(hint,boot_number_hint(arm.body));arm=arm.next;}
+  return hint;
+ }
+ 0
+}
 fn boot_expect(ctx:*BootContext,node:*BootNode,actual:*BootType,expected:*BootType)->bool {
  if actual!=expected && actual.kind!=BY_NEVER { boot_error(ctx,node.token,"type mismatch");return false; }
  return true;
@@ -460,7 +491,7 @@ fn boot_check_expr_inner(ctx:*BootContext,node:*BootNode,expected:*BootType)->*B
   let mut left:*BootType=0 as *BootType;let mut right:*BootType=0 as *BootType;
   // Contextual literals inherit their nonliteral peer's type. Checking types
   // does not change runtime evaluation order, which belongs to the emitter.
-  if boot_literal_number(node.left) && !boot_literal_number(node.right) {
+  if boot_number_hint(node.left)>boot_number_hint(node.right) {
    right=boot_check_expr(ctx,node.right,operand_context);
    if ctx.failed { return 0 as *BootType; }
    left=boot_check_expr(ctx,node.left,right);
@@ -1073,7 +1104,7 @@ fn boot_range_name(ctx:*BootContext)->*u8{return boot_numbered_name(ctx,"@range_
 fn boot_range_ident(ctx:*BootContext,binding:*BootNode)->*BootNode{let node:*BootNode=boot_node(ctx,BN_IDENT,binding.token);if node!=0 as *BootNode{node.name=binding.name;}return node;}
 fn boot_check_range(ctx:*BootContext,node:*BootNode)->bool{
  let mut ty:*BootType=0 as *BootType;let mut end_type:*BootType=0 as *BootType;
- if boot_literal_number(node.left)&&!boot_literal_number(node.right){end_type=boot_check_expr(ctx,node.right,0 as *BootType);ty=boot_check_expr(ctx,node.left,end_type);}
+ if boot_number_hint(node.left)>boot_number_hint(node.right){end_type=boot_check_expr(ctx,node.right,0 as *BootType);ty=boot_check_expr(ctx,node.left,end_type);}
  else{ty=boot_check_expr(ctx,node.left,0 as *BootType);end_type=boot_check_expr(ctx,node.right,ty);}
  if ctx.failed{return false;}if !boot_integer(ty)||ty!=end_type{boot_error(ctx,node.token,"for range requires matching integer endpoint types");return false;}
  let iterator:*BootNode=boot_node(ctx,BN_LET,node.token);let limit:*BootNode=boot_node(ctx,BN_LET,node.token);
