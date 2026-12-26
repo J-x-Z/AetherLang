@@ -1,0 +1,23 @@
+// One symbolic parameter selects an external block of 32 words at replay.
+use gfx_commands::*;
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+
+fn main()->i32 {
+    let bind:AGCmd=AGCmd{op:AG_CMD_BIND,flags:0,a:7,b:0,c:0,d:0,e:0,f:0};
+    let work:AGCmd=AGCmd{op:AG_CMD_DISPATCH,flags:AG_CMD_PARAM,a:0,b:1,c:2,d:3,e:256,f:0};
+    let submit:AGCmd=AGCmd{op:AG_CMD_SUBMIT,flags:AG_CMD_LOCAL,a:0,b:0,c:0,d:0,e:0,f:0};
+    let mut stream:[AGCmd;7]=[bind,bind,work,submit,bind,work,submit];
+    let mut parameter:u32=17;
+    let mut storage:[u8;256]=[0;256];
+    let raw:*u8=&mut storage[0] as *u8;
+    let n:u64=ag_cmd_capture(&mut stream[0] as *AGCmd,7,&mut parameter as *u32,1,raw,256);
+    if n==0 || n>256 {return 1;}
+    let mut p:*AGCmdPlan=0 as *AGCmdPlan;
+    if ag_cmd_replay(raw,n,AG_CMD_OPTIMIZE,&mut p as **AGCmdPlan)!=0 {return 2;}
+    let mut op:AGCmd=bind;
+    let status:i32=ag_cmd_get(p,1,0 as *u32,0,&mut op as *AGCmd);
+    printf("input=%u output=%u submits=%u block=%u\n",ag_cmd_inputs(p),ag_cmd_count(p),ag_cmd_submits(p),op.a);
+    ag_cmd_drop(p);
+    if status!=0 || op.op!=AG_CMD_DISPATCH || op.a!=17 {return 3;}
+    0
+}
