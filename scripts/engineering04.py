@@ -19,6 +19,7 @@ import tempfile
 import time
 
 ROOT=Path(__file__).resolve().parents[1]
+DRIVERS=ROOT/"scripts"
 SUITES=ROOT/"tests/engineering04"
 PROFILES=("cpu","full","web","device","graphics","systems","surface","long","scale","crypto","references","quality","kernel","linux")
 
@@ -44,6 +45,21 @@ class Session:
                         OPENBLAS_NUM_THREADS="1",VECLIB_MAXIMUM_THREADS="1",MKL_NUM_THREADS="1")
         self.env.setdefault("CARGO_TARGET_DIR",str(self.out/"cargo"))
         self.env["CARGO_TARGET_DIR"]=str(Path(self.env["CARGO_TARGET_DIR"]).resolve())
+        requested = getattr(args, "llvm", None)
+        if requested:
+            self.env["AETHER_LLVM_VERSION"] = requested
+            self.env.pop("AETHER_LLVM_PREFIX", None)
+        if requested or self.env.get("AETHER_LLVM_PREFIX") or self.env.get("AETHER_LLVM_VERSION") or (ROOT/".aether-llvm").exists():
+            selection = subprocess.check_output(["sh","-ec",
+                '. "$1/llvm-select.sh"; aether_find_llvm driver; printf "%s\\n%s\\n" "$AETHER_LLVM_VERSION" "$AETHER_LLVM_PREFIX"',
+                'select',str(DRIVERS)],
+                cwd=ROOT,env=self.env,text=True).splitlines()
+            version,prefix=selection
+            self.env.update(AETHER_LLVM_VERSION=version,AETHER_LLVM_PREFIX=prefix,
+                            AETHER_IR_CC=str(DRIVERS/"aether-cc"),
+                            PATH=prefix+"/bin"+os.pathsep+self.env["PATH"])
+            if requested or "CC" not in self.env:
+                self.env["CC"]=self.env["AETHER_IR_CC"]
         self.env.setdefault("CC","clang")
         self.py=[sys.executable,"-B"]
         self.report=dict(profile=args.profile,host=platform.platform(),python=platform.python_version(),
@@ -88,7 +104,7 @@ class Session:
         needs_seed=a.profile in ("full","quality","kernel")
         backend=a.seed_backend or ("llvm" if needs_seed else "c")
         if not self.seed and (not a.compiler or needs_seed):
-            self.call("seed","sh","scripts/build.sh",backend)
+            self.call("seed","sh","scripts/build.sh","auto" if backend=="llvm" else backend)
             self.seed=Path(self.env["CARGO_TARGET_DIR"])/"release/aethc"
         if a.compiler:
             self.compiler=a.compiler.resolve(strict=True)
@@ -312,6 +328,7 @@ def main():
     for opt in ("compiler","seed","jxz","libcrypto","openssl","out","plugins"):
         p.add_argument("--"+opt,type=Path)
     p.add_argument("--seed-backend",choices=["c","llvm"],help="seed backend to build or use for the first stage")
+    p.add_argument("--llvm",help="host LLVM major or exact patch, e.g. 23 or 23.1.8")
     p.add_argument("--reference-compiler",type=Path,help="quality profile only, alternate with this self-hosted compiler")
     p.add_argument("--max-slowdown",type=float,help="maximum median candidate/reference wall-time ratio in quality")
     p.add_argument("--linux-dir",type=Path,help="verified offline amd64 and arm64 kernel, BusyBox and libc trees")

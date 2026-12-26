@@ -23,7 +23,8 @@ records = []
 optional_tools = ('aethc-c', 'aethc-core', 'aethc-native', 'jxz-c', 'jxz-native', 'jxz-native-c',
                   'devicec', 'aether-device', 'qisac', 'vqrun', 'vqsample', 'vqobserve', 'qresume',
                   'aq-broker', 'aqprobe', 'aether-qplugins', 'aether-qplugins-sdk', 'aether-equiv',
-                  'aether-schedule', 'aether-verify', 'aether04', 'aether-graphics',
+                  'aether-schedule', 'aether-verify', 'aether04', 'aether-cc', 'aether-ir', 'aether-graphics',
+                  'llvm/bin/opt', 'llvm/bin/clang', 'llvm/bin/llvm-dis',
                   'graphics/bin/aether-graphics', 'graphics/bin/devicec',
                   'systems/bin/aether-vdevice', 'systems/bin/aether-protocol', 'systems/bin/aether-profile',
                   'systems/bin/aether-blocks', 'systems/bin/aether-dx', 'surface/bin/aether-protocol',
@@ -101,7 +102,9 @@ invoke('install', one, extra=['--manifest-sha256', hashlib.sha256((one/'manifest
 check('one')
 selector = work/'select kit'
 assert Path(subprocess.check_output([selector,'--prefix'],text=True).strip()) == prefix.resolve()
-stale = dict(os.environ, AETHC='old', AETHER_PATH='old-stdlib', AETHER_DEVICEC='old-devicec', AETHER_BACKEND='c')
+stale = dict(os.environ, AETHC='old', AETHER_PATH='old-stdlib', AETHER_DEVICEC='old-devicec', AETHER_BACKEND='c', CC='clang')
+for key in ('AETHER_LLVM_PREFIX','AETHER_LLVM_VERSION','AETHER_LLVM_CPU'):
+    stale.pop(key,None)
 for args_,expected in [([],['unset']*3), (['--inherit-tools'],['old','old-stdlib','old-devicec'])]:
     got = subprocess.check_output([selector,*args_,'jxz-native','probe'],text=True,env=stale).splitlines()
     assert got[:4] == [*expected,'c']

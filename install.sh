@@ -56,11 +56,16 @@ def install():
                                 "devicec", "aether-device", "qisac", "vqrun", "vqsample", "vqobserve",
                                 "qresume", "aether-equiv", "aq-broker", "aqprobe", "aether-qplugins",
                                 "aether-qplugins-sdk", "aether-schedule", "aether-verify",
-                                "aether04", "aether-graphics", "graphics/bin/aether-graphics", "graphics/bin/devicec",
+                                "aether04", "aether-cc", "aether-ir", "aether-graphics", "graphics/bin/aether-graphics", "graphics/bin/devicec",
                                 "systems/bin/aether-vdevice", "systems/bin/aether-protocol", "systems/bin/aether-profile",
                                 "systems/bin/aether-blocks", "systems/bin/aether-dx",
                                 "surface/bin/aether-protocol", "surface/bin/aether-input", "surface/bin/aether-transport"}
 
+    executable_names.update(name for name in names if name.startswith("llvm/bin/"))
+    if m.get("toolchain", {}).get("bundled"):
+        required = {"aether04", "aether-cc", "llvm-select.sh", "llvm/bin/clang", "llvm/bin/opt", "llvm/bin/llvm-dis"}
+        if not required <= names:
+            raise ValueError("incomplete private LLVM toolchain")
     prefix = args.prefix.resolve()
     prefix.mkdir(parents=True, exist_ok=True)
     # The directory lock serializes installs without a stale lock file after SIGKILL.

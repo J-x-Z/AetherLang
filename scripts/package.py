@@ -31,10 +31,13 @@ p.add_argument('--bundle-cuda', action='store_true',
                help='include the Linux CUDA driver provider and compiled PTX workgroups')
 p.add_argument('--bundle-macos-runtime', action='store_true',
                help='copy and relocate the seed and optional Vulkan runtime dependencies')
+p.add_argument('--bundle-clang', action='store_true',
+               help='stage matching Clang, compiler-rt, verifier and analysis tools with the macOS runtime')
+p.add_argument('--lld-prefix', type=Path, help='also stage matched LLD drivers with --bundle-clang')
 p.add_argument('--vulkan-include', type=Path, help='optional Vulkan include directory')
 p.add_argument('--vulkan-library', type=Path, help='optional path to a host Vulkan library, e.g. MoltenVK')
-p.add_argument('--llvm-feature', choices=('llvm', 'llvm23'), default='llvm',
-               help='select the host LLVM SDK used by the seed (default LLVM 21.1)')
+p.add_argument('--llvm-feature', choices=('auto', 'llvm', 'llvm21', 'llvm22', 'llvm23'), default='auto',
+               help='select the SDK and host driver together (auto prefers LLVM 23.1, llvm retains 21.1)')
 p.add_argument('--bundle-linux-llvm', action='store_true',
                help='include the Linux seed’s LLVM runtime dependencies with private relative search paths')
 p.add_argument('--debian-runtime-notices', action='store_true',
@@ -46,6 +49,10 @@ if args.bundle_cuda and sys.platform != 'linux':
     p.error('--bundle-cuda requires a native Linux host')
 if args.bundle_macos_runtime and sys.platform != 'darwin':
     p.error('--bundle-macos-runtime requires macOS')
+if args.bundle_clang and not args.bundle_macos_runtime:
+    p.error('--bundle-clang requires --bundle-macos-runtime')
+if args.lld_prefix and not args.bundle_clang:
+    p.error('--lld-prefix requires --bundle-clang')
 if args.bundle_linux_llvm and sys.platform != 'linux':
     p.error('--bundle-linux-llvm requires a native Linux host')
 if args.debian_runtime_notices and not args.bundle_linux_llvm:
@@ -60,7 +67,7 @@ systems_inputs = ('tools/systems', 'tools/dx', 'tools/protocol', 'tools/profile'
                   'runtime/systems', 'runtime/graphics/gfx_pool.h', 'runtime/graphics/gfx_commands.h',
                   'examples/systems', 'docs/SYS*.md', 'docs/COCOA_WAY_SYSTEMS.md', 'docs/MCP.md',
                   'docs/results/systems04', 'scripts/build_systems.py', 'scripts/verify_systems.py', 'scripts/sdk_build.py',
-                  'scripts/systems_lto*.py',
+                  'scripts/systems_lto*.py', 'docs/LLVM_LTO.md', 'docs/MMIO_DISPATCH.md',
                   'tests/systems', 'tests/mcp_systems.py', 'tests/mcp_protocol.py',
                   'tests/graphics/sdk_manifest.py', 'tests/graphics/metal_barrier.m',
                   'tests/engineering04/linux_guest.py', 'tests/engineering04/cross_hosted.py',
@@ -110,6 +117,18 @@ def source_commit():
 # Resolve rustc with the same selection rule as scripts/build.sh. An outer
 # shell can have a different system rustc ahead of the pinned toolchain.
 rust_version = output('sh', '-ec', '. ./scripts/toolchain.sh >/dev/null; rustc --version')
+# Select once for both compilers, bootstrap subprocesses, SDK generators and
+# metadata. Setting a cargo feature alone does not select the Clang used by JXZ.
+selection = output('sh', '-ec', '. ./scripts/toolchain.sh >/dev/null; aether_select_llvm "$1"; '
+                   'printf "%s\\n%s\\n%s\\n" "$aether_feature" "$AETHER_LLVM_VERSION" "$AETHER_LLVM_PREFIX"',
+                   'select', args.llvm_feature)
+args.llvm_feature, llvm_version, prefix = selection.splitlines()
+prefix = Path(prefix)
+os.environ.update(AETHER_LLVM_PREFIX=str(prefix), AETHER_LLVM_VERSION=llvm_version,
+                  AETHER_IR_CC=str(root/'scripts/aether-cc'), CC=str(root/'scripts/aether-cc'),
+                  PATH=str(prefix/'bin')+os.pathsep+os.environ['PATH'])
+if sys.platform == 'darwin' and not os.environ.get('SDKROOT'):
+    os.environ['SDKROOT'] = output('xcrun', '--sdk', 'macosx', '--show-sdk-path')
 commit = source_commit()
 target = Path(os.environ.get('CARGO_TARGET_DIR', root/'target')).resolve()
 env = dict(os.environ, CARGO_TARGET_DIR=str(target))
@@ -124,6 +143,8 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
     stage_web(root, stage, output("git", "ls-files", "--", *WEB_INPUTS).splitlines())
     stage_engineering(root, stage, output("git","ls-files","--",*INPUTS,*POSIX_CHECKS).splitlines())
     shutil.copy2(root/'install.sh', stage/'install.sh')
+    for tool in ('aether04', 'aether-cc', 'llvm-select.sh'):
+        shutil.copy2(root/'scripts'/tool, stage/tool)
     shutil.copy2(root/'tools/mcp/aether-mcp', stage/'aether-mcp')
     for path in ('tests/security_assets.py', 'tests/security_asset_contract.aeth',
                  'docs/SECURITY.md', 'examples/math/fit.aeth', 'examples/math/phase.aeth', 'examples/math/phase.json', 'examples/math/network.aeth',
@@ -177,7 +198,11 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
         if backend == 'llvm' and args.bundle_macos_runtime:
             # Exercise and hash exactly the executable that will be installed.
             from macos_runtime import bundle_macos_runtime
-            bundle_macos_runtime(stage, args.bundle_vulkan)
+            bundle_macos_runtime(stage, args.bundle_vulkan, prefix=prefix,
+                                 lld=args.lld_prefix.resolve() if args.lld_prefix else None,
+                                 version=llvm_version, driver=args.bundle_clang)
+        if backend == 'llvm' and output(seed, '--llvm-version') != llvm_version:
+            sys.exit('seed loaded an unexpected LLVM runtime')
         if backend == 'llvm' and args.bundle_linux_llvm:
             relocated_deps, sources = bundle_linux_llvm(seed)
             provenance = work/'linux-runtime-sources.json'
@@ -247,7 +272,6 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
               (systems_inputs if args.bundle_systems else ()) +
               (surface_inputs if args.bundle_surface else ()))
     if extras:
-        shutil.copy2(root/'scripts/aether04', stage/'aether04')
         for name in output('git', 'ls-files', '--', *extras).splitlines():
             src = root/name
             if src.is_symlink() or not src.is_file():
@@ -273,7 +297,11 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
                     statevector_devices=['cpu', *devices] + (['cuda'] if args.bundle_cuda else []),
                     artifacts=files, stdlib=dict(files=libs),
                     bootstrap=checks, regular_compiler={key: value for key, value in regular.items() if key != 'commands'}, core_generated_c_sha256=generated[0], rust=rust_version,
-                    clang=output('clang', '--version').splitlines()[0], dynamic_dependencies=deps[1:] if sys.platform == 'darwin' else deps)
+                    clang=output(env['CC'], '--version').splitlines()[0],
+                    toolchain=dict(llvm=llvm_version, clang=output(env['CC'], '-dumpversion'),
+                                   target=output(env['CC'], '-dumpmachine'), cpu=env.get('AETHER_LLVM_CPU') or 'default',
+                                   bundled=args.bundle_clang, lld=bool(args.lld_prefix)),
+                    dynamic_dependencies=deps[1:] if sys.platform == 'darwin' else deps)
     if args.bundle_graphics:
         manifest['graphics'] = dict(abi=1, devices=['cpu', *devices], sdk='graphics/sdk.json')
     for name in sdk_names:

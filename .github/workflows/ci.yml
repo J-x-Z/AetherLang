@@ -83,24 +83,37 @@ jobs:
       - run: cargo build --locked --release --no-default-features
   llvm:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        llvm: [21, 22, 23]
     env:
-      LLVM_SYS_211_PREFIX: /usr/lib/llvm-21
+      AETHER_LLVM_PREFIX: /usr/lib/llvm-${{ matrix.llvm }}
+      AETHER_LLVM_VERSION: ${{ matrix.llvm }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.100.0
-      - name: Install LLVM 21
+      - name: Install matched LLVM and Clang
         run: |
-          wget -q https://apt.llvm.org/llvm.sh
-          chmod +x llvm.sh
-          sudo ./llvm.sh 21
-          sudo apt-get install -y llvm-21-dev libpolly-21-dev libclang-rt-21-dev
-          echo "$LLVM_SYS_211_PREFIX/bin" >> "$GITHUB_PATH"
+          v=$AETHER_LLVM_VERSION
+          curl -fsS https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/aether-llvm.gpg
+          echo "deb [signed-by=/usr/share/keyrings/aether-llvm.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-$v main" | sudo tee /etc/apt/sources.list.d/aether-llvm.list
+          sudo apt-get update
+          sudo apt-get install -y "llvm-$v-dev" "clang-$v" "libpolly-$v-dev" "libclang-rt-$v-dev" "lld-$v"
+          echo "$AETHER_LLVM_PREFIX/bin" >> "$GITHUB_PATH"
       - uses: Swatinem/rust-cache@v2
-      - run: sh scripts/test.sh llvm
-      - run: cargo build --locked --release --features llvm
+        with:
+          key: llvm-${{ matrix.llvm }}
+      - run: sh scripts/test.sh "llvm$AETHER_LLVM_VERSION"
+      - run: sh scripts/build.sh "llvm$AETHER_LLVM_VERSION"
+      - name: Exercise project pins and emitted LLVM bitcode
+        run: |
+          python3 -B tests/engineering04/toolchains.py --compiler target/bootstrap-core/aethc-native \
+            --llvm "$AETHER_LLVM_PREFIX" --work-dir "$RUNNER_TEMP/llvm-selection"
       - name: Check both compilers, IR proofs, incremental builds and CPU research fixtures
+        if: matrix.llvm == 23
         run: |
           python3 -B scripts/engineering04.py full --out "$RUNNER_TEMP/engineering" \
             --compiler "$PWD/target/bootstrap-core/aethc-native" --seed "$PWD/target/release/aethc"

@@ -11,7 +11,7 @@ work=$(cd -- "$1" && pwd)
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 . scripts/toolchain.sh
-aether_select_llvm llvm
+aether_select_llvm "${AETHER_RELEASE_LLVM:-auto}"
 export PATH="$AETHER_LLVM_PREFIX/bin:$PATH"
 export PYTHONDONTWRITEBYTECODE=1
 version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
@@ -24,12 +24,12 @@ mkdir "$TMPDIR"
 unset LD_LIBRARY_PATH AETHER_PATH AETHC
 python3 -B tests/linux_runtime_bundle.py
 python3 -B tests/linux_runtime_notices.py
-python3 scripts/package.py --bundle-linux-llvm --debian-runtime-notices --bundle-vulkan \
+python3 scripts/package.py --llvm-feature "$aether_feature" --bundle-linux-llvm --debian-runtime-notices --bundle-vulkan \
     --work-dir "$work/bootstrap" --output "$work/$package"
 cargo vendor --locked --versioned-dirs "$work/vendor" > "$work/vendor-config.toml"
 python3 scripts/package_notices.py --package "$work/$package" --output "$archive" \
     --vendor "$work/vendor" --rust-docs "$(rustc --print sysroot)/share/doc/rust" \
-    --llvm-notices "${AETHER_LLVM_NOTICE:-/usr/share/doc/libllvm21/copyright}" \
+    --llvm-notices "${AETHER_LLVM_NOTICE:-/usr/share/doc/libllvm$aether_major/copyright}" \
     --llvm-version "$(llvm-config --version)" > "$proof/notice-seal.json"
 
 # Install from the archived bytes, move the complete prefix, and exercise

@@ -12,13 +12,13 @@ mkdir -p "$CARGO_TARGET_DIR" "$TMPDIR"
 CARGO_TARGET_DIR=$(CDPATH= cd -- "$CARGO_TARGET_DIR" && pwd)
 TMPDIR=$(CDPATH= cd -- "$TMPDIR" && pwd)
 export CARGO_BUILD_JOBS CARGO_TARGET_DIR TMPDIR
-backend=${1:-llvm}
+backend=${1:-auto}
 case "$backend" in
     c) set -- --no-default-features ;;
-    llvm|llvm23)
+    auto|llvm|llvm21|llvm22|llvm23)
         aether_select_llvm "$backend"
-        set -- --no-default-features --features "$backend" ;;
-    *) printf '%s\n' 'Usage: scripts/build.sh [llvm|llvm23|c]' >&2; exit 2 ;;
+        set -- --no-default-features --features "$aether_feature" ;;
+    *) printf '%s\n' 'Usage: scripts/build.sh [auto|llvm21|llvm22|llvm23|c]' >&2; exit 2 ;;
 esac
 aether_cargo build --locked --release "$@"
 printf '%s\n' "Compiler: $CARGO_TARGET_DIR/release/aethc"

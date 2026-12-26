@@ -33,22 +33,18 @@ phase=${2:-all}
 case "$phase" in
     all|seed) cargo_action=test ;;
     selfhost) cargo_action=build ;;
-    *) echo 'Usage: scripts/test.sh [llvm|llvm23|c] [all|seed|selfhost]' >&2; exit 2 ;;
+    *) echo 'Usage: scripts/test.sh [auto|llvm21|llvm22|llvm23|c] [all|seed|selfhost]' >&2; exit 2 ;;
 esac
-seed_backend=${1:-llvm}
+seed_backend=${1:-auto}
 case "$seed_backend" in
-    llvm|llvm23)
+    auto|llvm|llvm21|llvm22|llvm23)
         aether_select_llvm "$seed_backend"
-        if [ "$seed_backend" = llvm23 ]; then
-            # The seed prints new float literals in .ll; the host linker takes objects.
-            export AETHER_IR_CC="$AETHER_LLVM_PREFIX/bin/clang"
-        fi
-        aether_cargo "$cargo_action" --locked --no-default-features --features "$seed_backend"
+        aether_cargo "$cargo_action" --locked --no-default-features --features "$aether_feature"
         backends='llvm c'; bootstrap_backend=llvm ;;
     c)
         aether_cargo "$cargo_action" --locked --no-default-features
         backends='c'; bootstrap_backend=c ;;
-    *) printf '%s\n' 'Usage: scripts/test.sh [llvm|llvm23|c] [all|seed|selfhost]' >&2; exit 2 ;;
+    *) printf '%s\n' 'Usage: scripts/test.sh [auto|llvm21|llvm22|llvm23|c] [all|seed|selfhost]' >&2; exit 2 ;;
 esac
 test_quantum_templates() {
     template_compiler=$1

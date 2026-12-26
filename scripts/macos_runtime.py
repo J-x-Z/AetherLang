@@ -1,10 +1,15 @@
-"""Stage the linked Homebrew runtimes privately, with verifiable relative links."""
+"""Stage reviewed Homebrew runtimes privately with verifiable relative links."""
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
+
+TOOLS = ("clang", "opt", "llvm-as", "llvm-dis", "llc", "llvm-link", "llvm-ar", "llvm-profdata",
+         "llvm-mca", "llvm-objdump", "llvm-readobj", "llvm-size", "llvm-nm", "llvm-cov")
+LINKERS = ("ld64.lld", "ld.lld", "lld-link", "wasm-ld")
 
 
 def dependencies(image):
@@ -21,39 +26,97 @@ def sha(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def bundle_macos_runtime(stage, vulkan):
-    # Only copy this known closure. A changed SDK must be reviewed before sealing.
-    libraries = {"libLLVM.dylib": "LICENSE.TXT", "libzstd.1.dylib": "LICENSE"}
-    roots = [stage / "aethc"]
+def stage_driver(stage, prefix, lld, version):
+    """Include builtins and tool drivers, without a second copy of libLLVM."""
+    kit = stage/"llvm"
+    (kit/"bin").mkdir(parents=True)
+    roots = []
+    if lld:
+        actual = subprocess.check_output([lld/"bin/ld64.lld", "--version"], text=True)
+        if version not in actual.split():
+            raise ValueError(f"mismatched LLD for LLVM {version}: {actual}")
+    for name in TOOLS + (LINKERS if lld else ()):
+        dest = kit/"bin"/name
+        shutil.copyfile((lld if name in LINKERS else prefix)/"bin"/name, dest)
+        dest.chmod(0o755)
+        roots.append(dest)
+    resources = Path("lib/clang") / version.split(".")[0]
+    shutil.copytree(prefix/resources/"include", kit/resources/"include")
+    # Clang asks Apple's linker for this exact driver-relative path, even
+    # when compiling ordinary (non-LTO) host programs.
+    lto = kit/"lib/libLTO.dylib"
+    shutil.copyfile(prefix/"lib/libLTO.dylib", lto)
+    lto.chmod(0o755)
+    roots.append(lto)
+    # Plain programs, instrumentation and the sanitizers used by bootstrap.
+    rt = resources/"lib/darwin"
+    (kit/rt).mkdir(parents=True)
+    for lib in ("osx.a", "profile_osx.a", "asan_osx_dynamic.dylib", "ubsan_osx_dynamic.dylib"):
+        item = rt/("libclang_rt." + lib)
+        shutil.copy2(prefix/item, kit/item)
+    return roots
+
+
+def bundle_macos_runtime(stage, vulkan, *, prefix=None, lld=None, version=None, driver=False):
+    # Match both the old unversioned install name and the versioned 23.1
+    # install name. Resolve @rpath only inside the chosen, reviewed SDK.
+    libraries = {"libzstd.1.dylib": "LICENSE"}
+    required = set(libraries)
+    roots = [stage/"aethc"]
     if vulkan:
         libraries["libMoltenVK.dylib"] = "LICENSE"
-        roots.append(stage / "runtime/device/vulkan.so")
-    private = stage / "lib"
-    legal = private / "licenses"
+        required.add("libMoltenVK.dylib")
+        roots.append(stage/"runtime/device/vulkan.so")
+    private = stage/"lib"
+    legal = private/"licenses"
     legal.mkdir(parents=True)
     records = {}
+    known = {}
+    if driver:
+        roots.extend(stage_driver(stage, prefix, lld, version))
+    if prefix:
+        # The library in use is what the selected llvm-config reports.
+        expected_llvm = (prefix/"lib/libLLVM.dylib").resolve(strict=True)
+        libraries[expected_llvm.name] = "LICENSE.TXT"
+        if driver:
+            for f in (prefix/"lib").glob("libclang-cpp*.dylib"):
+                libraries[f.name] = "LICENSE.TXT"
+            if lld:
+                for f in (lld/"lib").glob("liblld*.dylib"):
+                    libraries[f.name] = "LICENSE.TXT"
+    libraries["libLLVM.dylib"] = "LICENSE.TXT"
 
     def relocate(image, original=None):
         options = []
-        if original:
+        if original or image.name == "libLTO.dylib":
             options += ["-id", "@rpath/" + image.name]
         expected = []
         for ref in dependencies(image):
             location = Path(ref)
             name = location.name
+            if ref == "@rpath/" + name and driver:
+                base = lld if name.startswith("liblld") else prefix
+                if base:
+                    location = base/"lib"/name
+            if re.fullmatch(r"libz3\.[0-9]+\.[0-9]+\.dylib", name):
+                libraries[name] = "LICENSE.txt"
             if not location.is_absolute() or name not in libraries:
                 raise ValueError(f"unreviewed dependency of {image.name}: {ref}")
             source = location.resolve(strict=True)
-            dest = private / name
-            if name not in records:
-                notice = source.parents[1] / libraries[name]
-                shutil.copyfile(notice, legal / (name + ".LICENSE"))
+            if name.startswith("libLLVM") and prefix and source != expected_llvm:
+                raise ValueError("mixed LLVM installations in driver and seed")
+            if source not in known:
+                known[source] = name
+                if name in records:
+                    raise ValueError(f"multiple sources for {name}")
+                dest = private/name
+                notice = source.parents[1]/libraries[name]
+                shutil.copyfile(notice, legal/(name + ".LICENSE"))
                 shutil.copyfile(source, dest)
                 dest.chmod(0o755)
                 records[name] = {"version": source.parents[1].name, "source_sha256": sha(source)}
                 relocate(dest, source)
-            elif records[name]["source_sha256"] != sha(source):
-                raise ValueError(f"multiple sources for {name}")
+            dest = private/known[source]
             target = "@loader_path/" + os.path.relpath(dest, image.parent)
             options += ["-change", ref, target]
             expected.append(target)
@@ -69,6 +132,10 @@ def bundle_macos_runtime(stage, vulkan):
 
     for image in roots:
         relocate(image)
-    if set(records) != set(libraries):
+    if not required <= records.keys() or sum(n.startswith("libLLVM") for n in records) != 1:
         raise ValueError(f"unexpected macOS runtime closure: {sorted(records)}")
-    (legal / "macos-runtime.json").write_text(json.dumps(records, sort_keys=True, indent=2) + "\n")
+    if driver:
+        actual = subprocess.check_output([stage/"llvm/bin/clang", "-dumpversion"], text=True).strip()
+        if actual != version:
+            raise ValueError(f"relocated Clang reports {actual}, expected {version}")
+    (legal/"macos-runtime.json").write_text(json.dumps(records, sort_keys=True, indent=2) + "\n")
