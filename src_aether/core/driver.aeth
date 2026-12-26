@@ -11,6 +11,7 @@ use host_posix::{boot_errno_target,boot_host_info};
 use emitter::boot_emit;
 use emitter_llvm::{boot_emit_llvm,boot_llvm_supported};
 use native_driver::*;
+use target_info::boot_target;
 use lsp_server::boot_lsp;
 use lsp_cli::{boot_symbols,boot_json_diagnostic,boot_plain_diagnostic};
 

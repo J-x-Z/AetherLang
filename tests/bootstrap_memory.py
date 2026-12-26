@@ -103,20 +103,44 @@ raw=w/'fold-raw.ll';zero=w/'fold-zero.ll'
 run('direct-ir-no-host-tool',[compiler,'build',fold,'--emit-llvm','--cc',w/'missing-clang','-o',raw])
 run('zero-ir-no-host-tool',[compiler,'build',fold,'--emit-llvm','-O0','--cc',w/'missing-clang','-o',zero])
 record('default-zero-identical',raw.read_bytes()==zero.read_bytes())
+reference=w/'abi.c'
+reference.write_text('int value(void){return 42;}')
+native=run('independent-clang-layout',[cc,'-S','-emit-llvm',reference,'-o','-']).stdout.decode()
+def headers(text):
+ values=dict(re.findall(r'^target (triple|datalayout) = "([^"]+)"',text,re.M))
+ assert set(values)=={'triple','datalayout'},text[:300]
+ return values
+host,direct=headers(native),headers(raw.read_text())
+def identity(triple):
+ arch,_,system,*env=triple.split('-')
+ return ('arm64' if arch=='aarch64' else arch, re.sub('[.0-9]+$','',system))
+record('tool-free-host-abi',identity(host['triple'])==identity(direct['triple']) and
+       host['datalayout']==direct['datalayout'],host=host,direct=direct)
 for level in [1,2,3]:
  output=w/f'fold-O{level}.ll'
  run(f'optimized-ir-O{level}',[compiler,'build',fold,'--emit-llvm',f'-O{level}','--cc',cc,'-o',output])
  text=output.read_text();function=re.search(r'(?ms)^define[^\n]*@folded\(.*?^}',text)
  record(f'optimized-ir-folded-O{level}',function is not None and 'ret i32 42' in function[0])
+again=w/'different-name.ll'
+run('repeat-optimized-ir',[compiler,'build',fold,'--emit-llvm','-O2','--cc',cc,'-o',again])
+record('stable-optimized-ir',again.read_bytes()==(w/'fold-O2.ll').read_bytes() and '.tmp.' not in again.read_text())
 # Host-tool failure, including a partial output, must not replace the user file.
 shim=w/'failed-optimizer.c'
-shim.write_text('#include <stdio.h>\n#include <string.h>\n#ifndef EMPTY\n#define EMPTY 0\n#endif\nint main(int n,char **v){if(!EMPTY)for(int i=1;i+1<n;i++)if(!strcmp(v[i],"-o")){FILE*f=fopen(v[i+1],"wb");if(!f)return 31;fputs("partial",f);fclose(f);}return EMPTY?0:23;}\n')
-for empty in [0,1]:
+shim.write_text('#include <stdio.h>\n#include <string.h>\n#ifndef EMPTY\n#define EMPTY 0\n#endif\nint main(int n,char **v){if(EMPTY!=1)for(int i=1;i+1<n;i++)if(!strcmp(v[i],"-o")){FILE*f=fopen(v[i+1],"wb");if(!f)return 31;fputs("partial",f);fclose(f);}return EMPTY?0:23;}\n')
+for empty in [0,1,2]:
  tool=w/f'bad-optimizer-{empty}'
  run(f'optimizer-shim-{empty}',[cc,f'-DEMPTY={empty}',shim,'-o',tool])
  protected=w/f'protected-{empty}.ll';protected.write_bytes(b'USER IR\n')
  run(f'optimizer-failure-{empty}',[compiler,'build',fold,'--emit-llvm','-O2','--cc',tool,'-o',protected],status=1,diagnostic='host compiler')
  record(f'optimizer-preserves-output-{empty}',protected.read_bytes()==b'USER IR\n' and not list(w.glob(protected.name+'.tmp.*')))
+# A zero exit with a well-shaped but unrelated target is not success either.
+wrong=w/'wrong-target.c'
+wrong.write_text(shim.read_text().replace('fputs("partial",f)', 'fputs('+
+    json.dumps(zero.read_text().replace(direct['triple'],'mipsel-unknown-linux',1)) + ',f)').replace('return EMPTY?0:23;', 'return 0;'))
+tool=w/'wrong-target'
+run('mismatched-optimizer-build',[cc,wrong,'-o',tool])
+run('mismatched-host-rejected',[compiler,'build',fold,'--emit-llvm','-O2','--cc',tool,'-o',protected],status=1,diagnostic='mistargeted')
+record('mismatched-preserves-output',protected.read_bytes()==b'USER IR\n' and not list(w.glob(protected.name+'.tmp.*')))
 if a.sanitize:
  emitted=w/'values-sanitized.c'
  run('sanitize-emit',[compiler,'build',extra/'values.aeth','--emit-c','-o',emitted])

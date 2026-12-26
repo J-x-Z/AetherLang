@@ -264,7 +264,7 @@ pub fn boot_emit_llvm(ctx:*BootContext)->bool{
  let mut batch:i32=0;let mut remaining:i32=0;
  if ctx.emit_units {batch=ll_unit_batch(ctx);ll_unit_names(ctx,batch);if ctx.failed{return false;}ll_unit_header(ctx);}
  let mut item:*BootNode=ctx.program.body;
- if ctx.target.machine!=0{
+ if ctx.target.triple_line!=0 as *u8{
   ll_text(ctx,ctx.target.triple_line);ll_text(ctx,"\n");
   ll_text(ctx,ctx.target.layout_line);ll_text(ctx,"\n");
  }else{ll_text(ctx,"; Aether Core direct LLVM IR (64-bit host ABI)\n");}

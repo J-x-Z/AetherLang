@@ -58,12 +58,17 @@ the preceding bootstrap generation. `-I`, exact module bindings, `AETHER_PATH`,
 and the installed standard library are supported. Directory roots never expose
 siblings of an exact `NAME=FILE.aeth` package binding.
 
-**LLVM passes and target selection.** In 0.3.3, hosted `aethc-native --emit-llvm`
-defaults to `-O0`. It emits IR directly, without a `target triple` or
-`target datalayout`. At `-O1` through `-O3` the self-hosted driver calls
-Clang to optimize the module and supply the host target. The Rust seed can
-include both declarations even at `-O0`. Explicit bare-metal targets carry
-their own triple and layout at every level.
+**LLVM passes and target selection.** In 0.4.0-dev, `aethc-native --emit-llvm`
+defaults to `-O0`. It writes the ISA, object format and data layout directly
+for supported 64-bit native hosts without running Clang. A native Darwin
+triple leaves the deployment version to the linker driver. The generic Linux
+triple leaves libc unspecified. The Bionic build identifies Android. Clang can
+report an override when it adds a deployment version, vendor or libc.
+
+At `-O1` through `-O3` the driver calls Clang and checks the target header
+before publishing optimized IR. It removes Clang's temporary ModuleID comment.
+Explicit cross targets retain an exact triple and layout at every level.
+Old 0.3.3 native O0 modules lack both declarations.
 
 Before choosing an object format, section name or ABI, inspect the module.
 If target information is absent, use the intended host toolchain to supply

@@ -1,0 +1,98 @@
+use model::*;
+use runtime::*;
+
+const LAYOUT_SYSV:*u8="target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"";
+const LAYOUT_AAPCS:*u8="target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32\"";
+const LAYOUT_WIN64:*u8="target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"";
+
+// Explicit 64-bit little-endian targets. Match the selected Clang layout
+// exactly, even when a tool returns success after overriding --target.
+pub fn boot_target(ctx:*BootContext,name:*u8)->bool {
+ if strcmp(name,"x86_64-pc-windows-gnu")==0 {
+  ctx.target=BootTarget{system:BT_WINDOWS_GNU,machine:EM_X86_64,argument:"--target=x86_64-pc-windows-gnu",
+    triple_line:"target triple = \"x86_64-pc-windows-gnu\"",
+    layout_line:LAYOUT_WIN64};
+ } else if strcmp(name,"x86_64-unknown-linux-gnu")==0 {
+  ctx.target=BootTarget{system:BT_LINUX_GNU,machine:EM_X86_64,argument:"--target=x86_64-unknown-linux-gnu",
+    triple_line:"target triple = \"x86_64-unknown-linux-gnu\"",layout_line:LAYOUT_SYSV};
+ } else if strcmp(name,"aarch64-unknown-linux-gnu")==0 {
+  ctx.target=BootTarget{system:BT_LINUX_GNU,machine:EM_AARCH64,argument:"--target=aarch64-unknown-linux-gnu",
+    triple_line:"target triple = \"aarch64-unknown-linux-gnu\"",layout_line:LAYOUT_AAPCS};
+ } else if strcmp(name,"x86_64-unknown-none")==0 {
+  ctx.target=BootTarget{system:BT_FREESTANDING,machine:EM_X86_64,argument:"--target=x86_64-unknown-none",
+    triple_line:"target triple = \"x86_64-unknown-none\"",
+    layout_line:LAYOUT_SYSV};
+ } else if strcmp(name,"aarch64-unknown-none")==0 {
+  ctx.target=BootTarget{system:BT_FREESTANDING,machine:EM_AARCH64,argument:"--target=aarch64-unknown-none",
+    triple_line:"target triple = \"aarch64-unknown-none\"",
+    layout_line:LAYOUT_AAPCS};
+ } else {return false;}
+ return true;
+}
+
+// O0 direct IR must not execute a compiler probe. Describe the actual native
+// object format and ISA without inventing a deployment version or libc.
+// Machine zero still means native, including for publication and errno.
+pub fn boot_native_header(ctx:*BootContext,system:*u8,bionic:bool) {
+ let arm:bool=ctx.code_machine==EM_AARCH64;
+ if !arm && ctx.code_machine!=EM_X86_64{return;}
+ if strcmp(system,"Darwin")==0 {
+  if arm {
+   ctx.target.triple_line="target triple = \"arm64-apple-macosx\"";
+   ctx.target.layout_line="target datalayout = \"e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32\"";
+  }else{
+   ctx.target.triple_line="target triple = \"x86_64-apple-macosx\"";
+   ctx.target.layout_line="target datalayout = \"e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"";
+  }
+ }else if strcmp(system,"Windows")==0 && !arm {
+  ctx.target.triple_line="target triple = \"x86_64-pc-windows-gnu\"";
+  ctx.target.layout_line=LAYOUT_WIN64;
+ }else if strcmp(system,"Linux")==0 {
+  if arm {
+   ctx.target.triple_line="target triple = \"aarch64-unknown-linux\"";
+   if bionic{ctx.target.triple_line="target triple = \"aarch64-unknown-linux-android\"";}
+   ctx.target.layout_line=LAYOUT_AAPCS;
+  }else{
+   ctx.target.triple_line="target triple = \"x86_64-unknown-linux\"";
+   if bionic{ctx.target.triple_line="target triple = \"x86_64-unknown-linux-android\"";}
+   ctx.target.layout_line=LAYOUT_SYSV;
+  }
+ }
+}
+
+// Clang adds a deployment version, vendor and libc when optimizing for its
+// default target. Accept those refinements only on a native build. An explicit
+// cross target must continue to match exactly.
+pub fn boot_matches_triple(ctx:*BootContext,line:*u8)->bool {
+ let expected:*u8=ctx.target.triple_line;
+ if strcmp(line,expected)==0{return true;}
+ if ctx.target.machine!=0 || strncmp(line,"target triple = \"",17)!=0{return false;}
+ let mut a:*u8=line+17;
+ let mut b:*u8=expected+17;
+ while b[0]!=0 && b[0]!=45 {
+  if a[0]!=b[0]{return false;}
+  a+=1;b+=1;
+ }
+ if a[0]!=45{return false;}
+ a+=1;b+=1;
+ // A Darwin version has a numeric suffix, without a separate environment.
+ if strncmp(b,"apple-macosx",12)==0 {
+  if strncmp(a,b,12)!=0{return false;}
+  a+=12;
+  if a[0]<48 || a[0]>57{return false;}
+  while (a[0]>=48 && a[0]<=57) || a[0]==46 {a+=1;}
+  return a[0]==34 && a[1]==0;
+ }
+ while a[0]!=0 && a[0]!=45{a+=1;}
+ while b[0]!=0 && b[0]!=45{b+=1;}
+ if a[0]!=45 || b[0]!=45{return false;}
+ if strcmp(a,b)==0{return true;}
+ if strcmp(b,"-linux\"")==0 {
+  return strcmp(a,"-linux-gnu\"")==0 || strcmp(a,"-linux-musl\"")==0;
+ }
+ if strcmp(b,"-linux-android\"")==0 && strncmp(a,"-linux-android",14)==0 {
+  a+=14;while a[0]>=48 && a[0]<=57{a+=1;}
+  return a[0]==34 && a[1]==0;
+ }
+ return false;
+}

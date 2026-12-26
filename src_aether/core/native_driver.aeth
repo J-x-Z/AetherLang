@@ -5,32 +5,7 @@ use model::*;
 use runtime::*;
 use host_posix::boot_host_info;
 use debug_dsym::*;
-// Explicit 64-bit little-endian targets. Match the selected Clang layout
-// exactly, even when a tool returns success after overriding --target.
-pub fn boot_target(ctx:*BootContext,name:*u8)->bool {
- let sysv:*u8="target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"";
- let aapcs:*u8="target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32\"";
- if strcmp(name,"x86_64-pc-windows-gnu")==0 {
-  ctx.target=BootTarget{system:BT_WINDOWS_GNU,machine:EM_X86_64,argument:"--target=x86_64-pc-windows-gnu",
-    triple_line:"target triple = \"x86_64-pc-windows-gnu\"",
-    layout_line:"target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\""};
- } else if strcmp(name,"x86_64-unknown-linux-gnu")==0 {
-  ctx.target=BootTarget{system:BT_LINUX_GNU,machine:EM_X86_64,argument:"--target=x86_64-unknown-linux-gnu",
-    triple_line:"target triple = \"x86_64-unknown-linux-gnu\"",layout_line:sysv};
- } else if strcmp(name,"aarch64-unknown-linux-gnu")==0 {
-  ctx.target=BootTarget{system:BT_LINUX_GNU,machine:EM_AARCH64,argument:"--target=aarch64-unknown-linux-gnu",
-    triple_line:"target triple = \"aarch64-unknown-linux-gnu\"",layout_line:aapcs};
- } else if strcmp(name,"x86_64-unknown-none")==0 {
-  ctx.target=BootTarget{system:BT_FREESTANDING,machine:EM_X86_64,argument:"--target=x86_64-unknown-none",
-    triple_line:"target triple = \"x86_64-unknown-none\"",
-    layout_line:sysv};
- } else if strcmp(name,"aarch64-unknown-none")==0 {
-  ctx.target=BootTarget{system:BT_FREESTANDING,machine:EM_AARCH64,argument:"--target=aarch64-unknown-none",
-    triple_line:"target triple = \"aarch64-unknown-none\"",
-    layout_line:aapcs};
- } else {return false;}
- return true;
-}
+use target_info::boot_matches_triple;
 extern "C" {fn fgetc(file:*void)->i32;}
 
 pub struct BootCommand {
@@ -139,7 +114,7 @@ pub fn boot_native_publish(ctx:*BootContext,options:*BootCommand,source:*u8,stag
 
 // The optimizer may report success while overriding the requested target.
 // LLVM prints both target declarations before the first function definition.
-fn boot_cross_ir_header(ctx:*BootContext,file:*void)->bool {
+fn boot_ir_header(ctx:*BootContext,file:*void)->bool {
  let mut line:[u8;160]=[0;160];let mut n:u64=0;
  let mut triple:bool=false;let mut layout:bool=false;
  while true {
@@ -150,8 +125,8 @@ fn boot_cross_ir_header(ctx:*BootContext,file:*void)->bool {
     if n>0 && line[n-1]==13{n-=1;}
     line[n]=0;
     let text:*u8=&mut line[0] as *u8;
-    if strcmp(text,ctx.target.triple_line)==0{triple=true;}
-    else if strcmp(text,ctx.target.layout_line)==0{layout=true;}
+    if !triple && boot_matches_triple(ctx,text){triple=true;}
+    else if !layout && strcmp(text,ctx.target.layout_line)==0{layout=true;}
     else if strncmp(text,"target ",7)==0||strncmp(text,"define ",7)==0||strncmp(text,"declare ",8)==0{return false;}
     if triple && layout{return true;}
    }
@@ -161,11 +136,34 @@ fn boot_cross_ir_header(ctx:*BootContext,file:*void)->bool {
  return false;
 }
 
+// Clang's first comment contains the random input path. Copy the module
+// without that comment, keeping debug source records and all instructions.
+fn boot_ir_copy(input:*void,output:*void,buffer:*u8)->bool {
+ if fseek(input,0,0)!=0{return false;}
+ let prefix:*u8="; ModuleID = ";
+ if fread(buffer as *void,1,13,input)!=13{return false;}
+ if strncmp(buffer,prefix,13)==0 {
+  let mut c:i32=fgetc(input);
+  while c>=0 && c!=10{c=fgetc(input);}
+  if c<0{return false;}
+ }else if fseek(input,0,0)!=0{return false;}
+ let mut written:bool=false;
+ while true {
+  let n:u64=fread(buffer as *void,1,16384,input);
+  if n==0{return written && ferror(input)==0;}
+  if fwrite(buffer,1,n,output)!=n{return false;}
+  written=true;
+ }
+ return false;
+}
+
 // Explicit optimized LLVM emission uses the same host compiler as native
 // output. The default/O0 direct IR path remains independent of host tools and
 // deterministic for the self-compilation fixed point. Publish only on success.
 pub fn boot_optimize_publish(ctx:*BootContext,options:*BootCommand,source:*u8)->bool {
  let stage:*u8=boot_sibling(ctx,options.output);
+ let clean:*u8=boot_sibling(ctx,options.output);
+ let buffer:*u8=boot_alloc(ctx,16384) as *u8;
  let args:**u8=boot_alloc(ctx,12*(size_of(*u8) as u64)) as **u8;
  if ctx.failed{return false;}
  let fd:i32=mkstemp(stage);
@@ -178,11 +176,24 @@ pub fn boot_optimize_publish(ctx:*BootContext,options:*BootCommand,source:*u8)->
  args[7]="-o";args[8]=boot_tool_path(ctx,stage);args[9]=0 as *u8;
  if ctx.target.machine!=0{args[9]=ctx.target.argument;args[10]=0 as *u8;}
  let mut ok:bool=!ctx.failed&&platform_run_tool(args);
+ let mut created:bool=false;
  if ok{
   let output:*void=fopen(stage,"rb");
   if output==0 as *void{ok=false;}else{
-   if ctx.target.machine!=0{ok=boot_cross_ir_header(ctx,output);}else{
+   if ctx.target.triple_line!=0 as *u8{ok=boot_ir_header(ctx,output);}else{
     let mut byte:u8=0;let count:u64=fread(&mut byte as *u8 as *void,1,1,output);ok=count==1&&byte!=0;
+   }
+   if ok {
+    let fresh:i32=mkstemp(clean);
+    if fresh<0{ok=false;}else{
+     created=true;
+     let out:*void=fdopen(fresh,"wb");
+     if out==0 as *void{close(fresh);ok=false;}else{
+      ok=boot_ir_copy(output,out,buffer);
+      if fclose(out)!=0{ok=false;}
+     }
+     if !ok{boot_error(ctx,ctx.cursor,"cannot finalize optimized IR");}
+    }
    }
    let read_error:i32=ferror(output);let close_error:i32=fclose(output);
    ok=ok&&read_error==0&&close_error==0;
@@ -190,9 +201,10 @@ pub fn boot_optimize_publish(ctx:*BootContext,options:*BootCommand,source:*u8)->
   if !ok{
    if ctx.target.system==BT_FREESTANDING{boot_error(ctx,ctx.cursor,"optimized IR has wrong or missing bare-metal target triple or data layout");}
    else if ctx.target.machine!=0{boot_error(ctx,ctx.cursor,"optimized IR has wrong or missing hosted target triple or data layout");}
-   else{boot_error(ctx,ctx.cursor,"host compiler produced empty or unreadable optimized IR");}
+   else{boot_error(ctx,ctx.cursor,"host compiler produced empty, unreadable or mistargeted optimized IR");}
   }
  }else if !ctx.failed{boot_error(ctx,ctx.cursor,"host compiler failed to optimize LLVM IR");}
- if ok&&rename(stage,options.output)!=0{ok=false;boot_error(ctx,ctx.cursor,"cannot replace optimized IR output");}
- if !ok{remove(stage);}return ok;
+ remove(stage);
+ if ok&&rename(clean,options.output)!=0{ok=false;boot_error(ctx,ctx.cursor,"cannot replace optimized IR output");}
+ if !ok && created{remove(clean);}return ok;
 }

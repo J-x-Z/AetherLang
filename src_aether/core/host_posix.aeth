@@ -1,6 +1,7 @@
 // Native target identity and errno ABI, shared by both platform modules.
 use model::*;use runtime::*;use host_platform::{platform_info,platform_windows};
 use host_libc::boot_linux_errno;
+use target_info::boot_native_header;
 pub fn boot_host_info(ctx:*BootContext)->*u8{if ctx.host_info==0 as *u8{ctx.host_info=platform_info(ctx);}return ctx.host_info;}
 pub fn boot_windows_abi(ctx:*BootContext)->bool {
  if ctx.target.machine!=0 {return ctx.target.system==BT_WINDOWS_GNU;}
@@ -12,7 +13,9 @@ pub fn boot_prepare_target(ctx:*BootContext)->bool {
  if ctx.web{return true;}
  ctx.code_machine=ctx.target.machine;
  if ctx.code_machine!=0 {ctx.aapcs=ctx.code_machine==EM_AARCH64;return true;}
- if platform_windows(){ctx.code_machine=EM_X86_64;return true;}
+ if platform_windows(){
+  ctx.code_machine=EM_X86_64;boot_native_header(ctx,"Windows",false);return true;
+ }
  let info:*u8=boot_host_info(ctx);if ctx.failed{return false;}
  if strcmp(info,"Darwin")==0 {
   if strcmp(info+1024,"arm64")==0{ctx.code_machine=EM_AARCH64;}
@@ -21,6 +24,7 @@ pub fn boot_prepare_target(ctx:*BootContext)->bool {
   if strcmp(info+260,"aarch64")==0{ctx.code_machine=EM_AARCH64;ctx.aapcs=true;}
   if strcmp(info+260,"x86_64")==0{ctx.code_machine=EM_X86_64;}
  }
+ boot_native_header(ctx,info,strcmp(boot_linux_errno(),"__errno")==0);
  return true;
 }
 pub fn boot_errno_target(ctx:*BootContext)->bool {
