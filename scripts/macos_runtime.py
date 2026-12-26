@@ -26,6 +26,23 @@ def sha(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def relocate_compiler_rt(image):
+    """Set the install name in every slice of a private compiler-rt copy.
+
+    On Darwin Clang adds its current resource directory as LC_RPATH. An
+    absolute LC_ID_DYLIB instead records the original build prefix forever.
+    """
+    target = "@rpath/" + image.name
+    image.chmod(0o755)
+    subprocess.run(["install_name_tool", "-id", target, image], check=True)
+    subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", image], check=True)
+    subprocess.run(["codesign", "--verify", "--strict", "--all-architectures", image], check=True)
+    lines = subprocess.check_output(["otool", "-arch", "all", "-D", image], text=True).splitlines()
+    names = [s.strip() for s in lines if s.strip() and not s.endswith(":")]
+    if not names or any(name != target for name in names):
+        raise ValueError(f"compiler-rt relocation failed for {image.name}: {names}")
+
+
 def stage_driver(stage, prefix, lld, version):
     """Include builtins and tool drivers, without a second copy of libLLVM."""
     kit = stage/"llvm"
@@ -54,6 +71,8 @@ def stage_driver(stage, prefix, lld, version):
     for lib in ("osx.a", "profile_osx.a", "asan_osx_dynamic.dylib", "ubsan_osx_dynamic.dylib"):
         item = rt/("libclang_rt." + lib)
         shutil.copy2(prefix/item, kit/item)
+        if item.suffix == ".dylib":
+            relocate_compiler_rt(kit/item)
     return roots
 
 

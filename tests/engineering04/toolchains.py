@@ -81,6 +81,22 @@ def check(a):
         reject.write_text("#!/bin/sh\nexit 0\n")
         reject.chmod(0o755)
         data=dict(version=version,levels=[])
+        if a.bundled_runtime:
+            if platform.system() != "Darwin":
+                raise ValueError("--bundled-runtime requires a macOS driver package")
+            # A validly signed compiler-rt can still contain a placeholder
+            # LC_ID_DYLIB that only fails when dyld starts an instrumented app.
+            src=root/"sanity.c"
+            src.write_text("int main(int argc,char **v){volatile int x=argc;return x+1==2?0:1;}\n")
+            data["sanitizers"]=[]
+            for mode,name in (("address,undefined","asan"),("undefined","ubsan")):
+                image=root/f"probe-{major}-{name}"
+                run(driver,src,"-O1","-fno-sanitize-recover=all","-fsanitize="+mode,"-o",image)
+                link="@rpath/libclang_rt."+name+"_osx_dynamic.dylib"
+                deps=run("otool","-L",image).decode()
+                assert link in deps and "@@HOMEBREW_" not in deps, deps
+                run(image)
+                data["sanitizers"].append(link)
         for level in ("0","3"):
             opts=[gen,"build",code,"-O"+level,"--emit-bc","-o",out]
             run(*opts)
@@ -118,6 +134,7 @@ if __name__=="__main__":
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--compiler",type=Path,required=True)
     cli.add_argument("--jxz",type=Path)
+    cli.add_argument("--bundled-runtime",action="store_true",help="check macOS compiler-rt after relocation")
     cli.add_argument("--llvm",type=Path,action="append",required=True)
     cli.add_argument("--work-dir",type=Path,required=True)
     args=cli.parse_args()
