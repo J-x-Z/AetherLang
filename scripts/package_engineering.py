@@ -16,7 +16,7 @@ INPUTS=("tools/verify","runtime/tasks","examples/verified","examples/learning",
 POSIX_CHECKS=tuple("tests/engineering04/"+n+".py" for n in (
     "measure","incremental","service","training","provider","locker","smoke","verification_cost"))+(
     "tests/regressions/security04/pair_snapshot.aeth","tests/regressions/tasks04/queue.aeth",
-    "tests/regressions/verify04/finite.aeth")
+    "tests/regressions/verify04/views.aeth","tests/regressions/verify04/finite.aeth")
 
 
 def stage_engineering(root,stage,names,*,windows=False):

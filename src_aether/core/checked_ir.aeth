@@ -32,7 +32,16 @@ fn ci_tree(out:*LspBuffer,n:*BootNode,depth:i32){
  if n.ty!=0 as *BootType{
   ci_field(out,",\"t\":",n.ty.kind as i64);
   if n.ty.kind==BY_ARRAY{ci_field(out,",\"len\":",n.ty.extent as i64);}
-  if n.ty.inner!=0 as *BootType{ci_field(out,",\"inner\":",n.ty.inner.kind as i64);}
+  if n.ty.inner!=0 as *BootType{
+   ci_field(out,",\"inner\":",n.ty.inner.kind as i64);
+   // A reference parameter may have no local dereference. Bind its shape
+   // at the declaration, even when no index expression mentions the type.
+   if n.kind==BN_PARAM && n.ty.kind==BY_REF && n.ty.inner.kind==BY_ARRAY &&
+      n.ty.inner.inner!=0 as *BootType {
+    ci_field(out,",\"array_len\":",n.ty.inner.extent as i64);
+    ci_field(out,",\"array_element\":",n.ty.inner.inner.kind as i64);
+   }
+  }
  }
  if n.name!=0 as *u8 && n.kind!=BN_STRING{
   ls_text(out,",\"name\":");ls_cstring(out,n.name);

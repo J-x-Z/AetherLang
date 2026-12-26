@@ -1,0 +1,57 @@
+// Window [start,end) of a shared array. i is relative to the window.
+fn slice_index(start:u32,end:u32,i:u32)->u32
+    [requires start<=end, requires end<=8, requires i<end-start,
+     ensures result>=start, ensures result<end] pure {
+    start+i
+}
+
+fn slice_value(data:&[u32;8],start:u32,end:u32,i:u32)->u32
+    [requires start<=end, requires end<=8, requires i<end-start] effect[read] {
+    data[start+i]
+}
+
+fn caller(data:mut [u32;8],i:u32,value:u32)->u32
+    [requires i<4, ensures result==value] effect[read] {
+    data[2+i]=value;
+    slice_value(&data,2,6,i)
+}
+
+fn second(data:&[u32;8],start:u32,end:u32)->u32
+    [requires start<=end, requires end<=8, requires 1<end-start] effect[read] {
+    data[1+start]
+}
+
+fn forwarded(data:mut [u32;8],start:u32,end:u32,i:u32,v:u32)->u32
+    [requires start<=end, requires end<=8, requires i<end-start,
+     ensures result==v] effect[read] {
+    data[i+start]=v;
+    slice_value(&data,start,end,i)
+}
+
+fn delayed(start:u8,end:u8,i:u8)->u8
+    [requires i<end-start, requires start<=end, ensures result<end] pure {
+    start+i
+}
+
+fn main()->i32 {
+    let values:[u32;8]=[3,14,1,59,2,65,35,89];
+    let mut start:u32=0;
+    while start<8 {
+        let mut end:u32=start+1;
+        while end<=8 {
+            let mut i:u32=0;
+            while i<end-start {
+                let pos:u32=slice_index(start,end,i);
+                if pos!=start+i || slice_value(&values,start,end,i)!=values[pos] {return 1;}
+                if forwarded(values,start,end,i,987)!=987 {return 3;}
+                if delayed(start as u8,end as u8,i as u8)!=pos as u8 {return 4;}
+                if end-start>1 && second(&values,start,end)!=values[start+1] {return 5;}
+                i+=1;
+            }
+            end+=1;
+        }
+        start+=1;
+    }
+    if caller(values,3,991)!=991 || values[5]!=65 {return 2;}
+    0
+}

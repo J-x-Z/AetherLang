@@ -2,11 +2,11 @@
 
 A value is (atom, mathematical offset). The zone records upper bounds
 atom_i - atom_j <= d[i][j], with atom 0 fixed at zero. Operations that
-might wrap lose their affine identity. No unknown condition proves a goal.
+might wrap carry no affine constraints. No unknown condition proves a goal.
 """
 from dataclasses import dataclass
 
-VERSION = "zone-2"
+VERSION = "zone-3"
 INF = float("inf")
 COMPLEMENT = {60: 260, 62: 259, 259: 62, 260: 60, 257: 258, 258: 257}
 
@@ -32,29 +32,45 @@ def const(v):
 
 @dataclass(frozen=True)
 class Array:
-    # By-value arrays only. Keep a single functional update. A second
+    # Array values and their read-only views share a snapshot. A second
     # store, or havoc at an inductive head, discards the previous one.
     length: int
     index: tuple | None = None
     value: tuple | None = None
 
 
+def read_array_type(n):
+    if (n.get("t")==20 and n.get("inner")==14 and n.get("array_len",0)>0
+            and 1<=n.get("array_element",0)<=9):
+        return n["array_len"], n["array_element"]
+    return None
+
+
+@dataclass(frozen=True)
+class Shared:
+    array: Array
+    element: int
+
+
 class Zone:
     def __init__(self):
         self.env = {}
         self.d = [[0]]
-        self.products = {}
+        self.terms = {}
 
     def copy(self):
         child = Zone()
         child.env = self.env.copy()
         child.d = [row[:] for row in self.d]
-        child.products = self.products.copy()
+        child.terms = self.terms.copy()
         return child
 
     def fresh(self, n, lo=None, hi=None):
         if n["t"] == 14 and 1 <= n.get("inner", 0) <= 9:
             return Array(n["len"])
+        layout = read_array_type(n)
+        if layout:
+            return Shared(Array(layout[0]),layout[1])
         if not 1 <= n["t"] <= 9:
             raise Unknown(n, "non-integer, raw pointer or external storage")
         a, b = limits(n["t"])
@@ -75,6 +91,31 @@ class Zone:
 
     def interval(self, x):
         return -self.upper(const(0), x), self.upper(x, const(0))
+
+    @property
+    def differences(self):
+        # A guard may establish start <= end *after* i < end-start.
+        # Test the original operands in the current path before interpreting
+        # machine subtraction as a mathematical equality.
+        for (op, t, end, start), value in self.terms.items():
+            if op == 45:
+                lo, hi = limits(t)
+                if lo <= -self.upper(start, end) and self.upper(end, start) <= hi:
+                    yield value, end, start
+
+    def sum_facts(self, a, b):
+        """Yields bounds on a+b-base using only nonwrapping differences."""
+        # Atoms retain their values when a binding is reassigned. A zone
+        # copied under a branch can refine the bounds of each term.
+        yield a, *self.interval(b)
+        yield b, *self.interval(a)
+        for d, end, start in self.differences:
+            # a+b-end = (a-start)+(b-d), since d=end-start exactly.
+            high = min(self.upper(a,start)+self.upper(b,d),
+                       self.upper(b,start)+self.upper(a,d))
+            low = -min(self.upper(start,a)+self.upper(d,b),
+                       self.upper(start,b)+self.upper(d,a))
+            yield end, low, high
 
     def constrain(self, a, b, delta):
         # Add a-b <= delta to an already transitively closed zone.
@@ -128,7 +169,7 @@ class Call:
         self.exits = 0
 
     def record(self, z, value):
-        if value is None or isinstance(value, Array):
+        if value is None or isinstance(value, (Array,Shared)):
             raise Unknown(self.site, "expected a scalar return")
         for i in range(len(self.forward)):
             atom = (i, 0)
@@ -174,6 +215,10 @@ class Kernel:
         op = n["op"]
         if op == 43:
             l,h = x+u,y+v
+            facts = list(z.sum_facts(a,b))
+            for base,low,high in facts:
+                start,end = z.interval(base)
+                l,h = max(l,start+low),min(h,end+high)
         elif op == 45:
             l,h = -z.upper(b,a),z.upper(a,b)
         elif op == 42:
@@ -186,34 +231,53 @@ class Kernel:
             return z.fresh(n)
         else:
             raise Unknown(n,"unmodelled arithmetic")
-        if not lo<=l<=h<=hi:
-            return z.fresh(n)  # unknown modulo result is still in machine range
+        # Keys name immutable values, never source bindings. Reassignment
+        # and loop havoc cannot reuse a stale identity. Subtraction is ordered.
+        left, right = (a, b) if op == 45 or a <= b else (b, a)
+        key = (op, n["t"], left, right)
+        if not lo <= l <= h <= hi:
+            if op != 45:
+                return z.fresh(n)
+            # Remember only the machine value, with no affine constraints.
+            if key not in z.terms:
+                z.terms[key] = z.fresh(n)
+            return z.terms[key]
         self.claim(n,"no-wrap",bounds=[l,h])
-        if l==h:
-            return const(l)
-        if op in (43,45) and u==v:
-            return a[0], a[1]+(u if op==43 else -u)
-        if op==43 and x==y:
-            return b[0], b[1]+x
-        if op==42:
-            key = tuple(sorted((a,b)))
-            if key not in z.products:
-                z.products[key] = z.fresh(n,l,h)
-            return z.products[key]
-        return z.fresh(n,l,h)
+        if key in z.terms:
+            value = z.terms[key]
+        elif l == h:
+            value = const(l)
+        elif op in (43, 45) and u == v:
+            value = (a[0], a[1] + (u if op == 43 else -u))
+        elif op == 43 and x == y:
+            value = (b[0], b[1] + x)
+        else:
+            value = z.fresh(n, l, h)
+            z.terms[key] = value
+        if op == 43:
+            # Even an affine shortcut such as start+1 can refine start:
+            # 1 < end-start implies start+1 < end.
+            for base, low, high in facts:
+                if not (z.constrain(value, base, high) and z.constrain(base, value, -low)):
+                    raise Unknown(n, "inconsistent sum projection")
+        return value
 
     def call(self, n, z):
         f = self.functions.get(n.get("ref"))
-        if (not f or not f.get("body") or f.get("flags", 0) & 2 or f.get("effects") != 0
-                or f.get("allowed") != 0 or not 1 <= n.get("t", 0) <= 9
+        if (not f or not f.get("body") or f.get("flags", 0) & 2 or f.get("effects") not in (0,1)
+                or f.get("allowed") not in (0,1) or not 1 <= n.get("t", 0) <= 9
                 or not any(v["k"] == 8 and v.get("op") in (101, 102) for v in traverse(f))):
-            raise Unknown(n, "call requires a contracted pure scalar function")
+            raise Unknown(n, "call requires a contracted pure or read-only scalar function")
         if len(self.calls) >= 8 or f is self.func or any(c.func is f for c in self.calls):
             raise Unknown(n, "recursive call or verification depth budget")
         args, params = n.get("args", []), f.get("args", [])
         if len(args) != len(params):
             raise Unknown(n, "unmodelled call ABI")
         values = [self.expr(a, z) for a in args]
+        for p,v in zip(params,values):
+            if p.get("t") in (20,21) or isinstance(v,Shared):
+                if not isinstance(v,Shared) or read_array_type(p)!=(v.array.length,v.element):
+                    raise Unknown(n,"incompatible shared array argument")
         inner = z.copy()
         inner.env = {p["id"]:v for p, v in zip(params, values)}
         frame = Call(n, f, len(z.d))
@@ -248,6 +312,19 @@ class Kernel:
             return const((n["v"]-a)%(b-a+1)+a)
         if k==15:
             return self.call(n,z)
+        if k==17 and n.get("op")==38 and n["t"]==20 and n.get("inner")==14:
+            src = n["x"]
+            if src["k"]==25 and src["t"]==14 and 1<=src.get("inner",0)<=9:
+                base = self.expr(src,z)
+                if isinstance(base,Array) and base.length==src["len"]:
+                    return Shared(base,src["inner"])
+            raise Unknown(n,"shared borrow needs a direct fixed-size array")
+        if k==17 and n.get("op")==42 and n["t"]==14:
+            view = self.expr(n["x"],z)
+            if not isinstance(view,Shared) or (view.array.length,view.element)!=(n["len"],n["inner"]):
+                raise Unknown(n,"missing shared array layout")
+            self.claim(n,"shared-array",extent=n["len"],element=n["inner"])
+            return view.array
         if k in (29,30) and n["t"]==14:
             for v in ([n["x"]] if k==30 else n.get("args",[])):
                 self.expr(v,z)
@@ -381,7 +458,7 @@ class Kernel:
 
     def run(self):
         f=self.func
-        if not f.get("body") or f.get("flags",0)&2 or f.get("effects",0):
+        if not f.get("body") or f.get("flags",0)&2 or f.get("effects") not in (0,1):
             raise Unknown(f,"external, impure or absent body")
         z=Zone()
         for p in f.get("args",[]):

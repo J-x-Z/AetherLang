@@ -13,8 +13,9 @@ import time
 ROOT=Path(__file__).resolve().parents[2]
 FIXTURES=ROOT/"tests/regressions/verify04"
 sys.path.insert(0,str(ROOT/"tools/verify"))
-from machine import Machine, Trap, Unknown
+from machine import Machine, Trap, Unknown, Excluded
 from check_rewrite import validate, check
+from window_bounds import compare
 
 
 def run(compiler,jxz,out):
@@ -173,8 +174,80 @@ def run(compiler,jxz,out):
         repro=out/"finite-hole.aeth"
         repro.write_text(finite.split("fn main()")[0]+"fn main()->i32{hole(117);0}\n")
         trigger(repro,"hole")
+        # A borrowed window with a relative index needs the relationship
+        # between end-start and i, not just independent interval bounds.
+        views=(FIXTURES/"views.aeth").read_text()
+        main.write_text(views)
+        window=verify("--strict","--certificate","window.json")
+        assert window["counts"]=={"checked":6,"counterexample":0,"unknown":0}
+        assert verify("--strict","--replay","window.json")["replayed"]
+        checked={r["name"]:r["claims"] for r in window["results"]}
+        assert [q["bounds"] for q in checked["slice_value"] if q["rule"]=="index"]==[[0,7]]
+        assert any(q["rule"]=="shared-array" and q["extent"]==8 for q in checked["slice_value"])
+        assert any(q["rule"]=="read-after-write" for q in checked["caller"])
+        assert [q["bounds"] for q in checked["second"] if q["rule"]=="index"]==[[1,7]]
+        assert {"checked-call","call-precondition","read-after-write","postcondition"} <= {
+            q["rule"] for q in checked["forwarded"]}
+        assert any(q["rule"]=="postcondition" for q in checked["delayed"])
+        # Subtraction without the ordering guard is allowed to wrap. A
+        # reversed difference must not reuse the ordered term, either.
+        for wrong in (views.replace("i<end-start, requires start<=end", "i<end-start"),
+                      views.replace("i<end-start, requires start<=end", "i<start-end, requires start<=end")):
+            main.write_text(wrong)
+            outcome=verify("--function","delayed","--strict",status=1)["results"][0]
+            assert outcome["kind"]=="counterexample" and outcome["witness"]["trap"]=="postcondition"
+            assert verify("--function","delayed","--execute",
+                          json.dumps(outcome["witness"]["args"]), status=1)["kind"]=="trap"
+        main.write_text(views)
+        fixed=("--function","slice_value","--execute")
+        assert verify(*fixed,json.dumps([source,4,8,3]))["result"]==89
+        assert verify(*fixed,json.dumps([source,4,4,0]),status=1)["kind"]=="excluded"
+        for bad in [source[:-1],source+[0],[-1]*8]:
+            assert verify(*fixed,json.dumps([bad,0,1,0]),status=1)["kind"]=="unknown"
+        fragment=views[views.index("fn slice_value"):views.index("fn caller")]
+        for case,old,new in (
+            ("inclusive","i<end-start","i<=end-start"),
+            ("wrap","requires start<=end, ",""),
+            ("changed-base","data[start+i]","let base:u32=8;data[base+i]"),
+            ("stale","start:u32","start:mut u32")
+        ):
+            text=fragment.replace(old,new)
+            if case=="stale":
+                text=text.replace("data[start+i]","start=8;data[start+i]")
+            main.write_text(text+"fn main()->i32{0}\n")
+            failure=verify("--function","slice_value","--strict",status=1)["results"][0]
+            witness=failure["witness"]
+            assert failure["kind"]=="counterexample" and witness["trap"]=="index out of range"
+            assert verify(*fixed,json.dumps(witness["args"]),status=1)["kind"]=="trap"
+            args=",".join(str(x) for x in witness["args"][1:])
+            repro=out/("window-"+case+".aeth")
+            repro.write_text(text+"fn main()->i32{let values:[u32;8]=[0;8];slice_value(&values,"+args+");0}\n")
+            trigger(repro,"window-"+case)
+        for unsupported in (fragment.replace("&[","&mut ["),
+                            fragment.replace("data[start+i]","data[helper(start+i)]")+
+                            "fn helper(i:u32)->u32 pure {i}\n"):
+            main.write_text(unsupported+"fn main()->i32{0}\n")
+            failure=verify("--function","slice_value","--strict",status=2)["results"][0]
+            assert failure["kind"]=="unknown" and "witness" not in failure
+        main.write_text(views.replace("u32;8","u32;9").split("fn main()")[0]+"fn main()->i32{0}\n")
+        reject("--strict",proof="window.json")
     def load(name,*opts):
         return json.loads(subprocess.check_output([compiler,"proof-ir",FIXTURES/name,*opts]))
+    ir=load("views.aeth")
+    window=next(f for f in ir["functions"] if f["name"]=="slice_value")
+    windows=dict(valid=0,excluded=0)
+    for start in range(9):
+        for end in range(9):
+            for offset in range(10):
+                valid=start<=end and offset<end-start
+                try:
+                    actual=Machine(ir).run(window,[source,start,end,offset])
+                    assert valid and actual==source[start+offset]
+                    windows["valid"]+=1
+                except Excluded:
+                    assert not valid
+                    windows["excluded"]+=1
+    assert windows==dict(valid=120,excluded=690)
     ir=load("integers.aeth")
     functions={n["name"]:n for n in ir["functions"]}
     def eval_(name,args):
@@ -226,8 +299,8 @@ def run(compiler,jxz,out):
                                   ir=emitted.stat().st_size))
             if source.name=="identity.aeth":
                 assert sizes[-1]["ir"]<sizes[-2]["ir"]
-    assert native_traps==22
-    data=dict(checks=records,wrap_pairs=65536,native_traps=native_traps,fifo_cases=fifo_cases,rewrite=rewrite,sizes=sizes)
+    assert native_traps==30
+    data=dict(checks=records,window_arithmetic=compare(),wrap_pairs=65536,native_traps=native_traps,fifo_cases=fifo_cases,windows=windows,rewrite=rewrite,sizes=sizes)
     (out/"verify.json").write_text(json.dumps(data,indent=2)+"\n")
     print(len(records),"JXZ checks,",native_traps,"native traps,",fifo_cases,"FIFO cases, 65536 i8 pairs,",
           len(sizes),"native reference runs, 7 identities")

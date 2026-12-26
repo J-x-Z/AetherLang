@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import itertools
 import operator
 import time
-from kernel import Unknown, limits, traverse
+from kernel import Unknown, limits, read_array_type, traverse
 
 
 class Trap(Exception):
@@ -63,6 +63,12 @@ def wrap(t, x):
 
 
 def argument(n, x):
+    layout=read_array_type(n)
+    if layout:
+        # Each supplied array owns separate backing storage for this call.
+        # The function only receives a shared reference to that storage.
+        value=argument({"t":14,"len":layout[0],"inner":layout[1]},x)
+        return Ref(Cell(value),False)
     if n["t"]==14 and n["len"]<=4096 and isinstance(x, list) and len(x)==n["len"]:
         return [Cell(argument({"t":n["inner"]}, v)) for v in x]
     if 1<=n["t"]<=9 and type(x) in (int,bool):
@@ -288,6 +294,8 @@ def witness(ir,f,limit=512):
             domains.append(list(dict.fromkeys([x for x in [0,1,lo,hi,hi-1]+points if lo<=x<=hi]))[:24])
         elif p["t"]==14 and p["len"]<=64 and 1<=p.get("inner",0)<=9:
             domains.append([[0]*p["len"]])
+        elif (layout:=read_array_type(p)) and layout[0]<=64:
+            domains.append([[0]*layout[0]])
         else:
             return None
     if len(domains)>8:

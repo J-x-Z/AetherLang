@@ -43,7 +43,7 @@ def exercise(args):
                          "examples/security/locker.aeth","examples/web/hybrid/models.mjs",
                          "tests/engineering04/locker.py","tests/engineering04/provider.py",
                          "tests/engineering04/smoke.py","tests/regressions/security04/pair_snapshot.aeth",
-                         "tests/regressions/verify04/finite.aeth","docs/LEARNING04.md","docs/TASKS04.md","docs/ASYNC04.md","docs/TASK_COMPUTE04.md"]:
+                         "tests/regressions/verify04/views.aeth","tests/regressions/verify04/finite.aeth","docs/LEARNING04.md","docs/TASKS04.md","docs/ASYNC04.md","docs/TASK_COMPUTE04.md"]:
             assert required in expected,required
         assert not any(n.endswith((".db",".pem",".key",".anm",".p12")) for n in expected)
         result.update(source_commit=meta["source_commit"],artifacts=len(expected),manifest=checksum(manifest))
@@ -78,6 +78,10 @@ def exercise(args):
         assert report["counts"]=={"checked":7,"unknown":0,"counterexample":0}
         assert report["binding"]["tools"][str(compiler)]==checksum(compiler)
     assert report["replayed"]
+    view=root/"tests/regressions/verify04/views.aeth"
+    windows=json.loads(call("borrowed windows",*app,"verify",view,"--strict","--json",cwd=project,local=local))
+    assert windows["counts"]=={"checked":6,"unknown":0,"counterexample":0}
+    result["windows"]=windows["counts"]
     assert call("format",*app,"fmt","--frozen",cwd=project,local=local).startswith(b"use queue::")
     assert not json.loads(call("lint",*app,"lint","--frozen",cwd=project,local=local))["diagnostics"]
     result.update(verified=report["counts"],claims=sum(len(x["claims"]) for x in report["results"]))
