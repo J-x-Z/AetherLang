@@ -7,12 +7,14 @@ import json
 import os
 from pathlib import Path
 import random
-import shlex
 import subprocess
 import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+from sdk_build import tool_argv
+
 U = ct.c_uint32
 MASK = (1 << 32) - 1
 X, Y, K, ADD, SUB, MUL, AND, OR, XOR, SHL, SHR = range(1, 12)
@@ -149,7 +151,7 @@ def build(args,folder,backend):
     obj = folder/"test.o"
     commands = [[args.compiler,"build",Path(__file__).with_name("egraph_api.aeth").resolve(),
                  "--sysroot",args.sysroot.resolve(),"--backend",backend,"--emit-obj","-O2","-o",obj],
-                [*shlex.split(args.cc),"-dynamiclib" if sys.platform=="darwin" else "-shared",obj,"-o",library]]
+                [*tool_argv(args.cc),"-dynamiclib" if sys.platform=="darwin" else "-shared",obj,"-o",library]]
     (folder/"commands.json").write_text(json.dumps(commands,default=str,indent=2)+"\n")
     with (folder/"build.log").open("w") as stream:
         for command in commands:

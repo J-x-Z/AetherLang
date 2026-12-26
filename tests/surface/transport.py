@@ -5,13 +5,14 @@ import json
 import os
 from pathlib import Path
 import platform
-import shlex
 import shutil
 import sys
 
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS.parent / "systems"))
 from support import Check, ROOT, options
+sys.path.insert(0, str(ROOT / "scripts"))
+from sdk_build import tool_argv
 
 RUNTIME = ROOT / "runtime"
 HEADERS = {
@@ -32,8 +33,8 @@ def main():
         p.error("--rounds must be in [1,256]")
     if os.name != "posix":
         p.error("these integration tests require POSIX sockets and process APIs")
-    cc = shlex.split(os.environ.get("CC") or "cc")
-    ar = shlex.split(os.environ.get("AR") or "ar")
+    cc = tool_argv(os.environ.get("CC") or "cc")
+    ar = tool_argv(os.environ.get("AR") or "ar")
     flags = ["-std=c11", "-O2", "-UNDEBUG", "-Wall", "-Wextra", "-Werror"]
     t = Check(args)
     mac = sys.platform == "darwin"

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shlex
 import shutil
 import struct
 import subprocess
@@ -22,6 +23,16 @@ def digest(p):
 
 def find(name):
     return Path(shutil.which(name) or name).resolve(strict=True)
+
+
+def tool_argv(value):
+    """Accept an executable path as-is, or an explicitly tokenized tool command."""
+    if shutil.which(value):
+        return [value]
+    argv = shlex.split(value)
+    if not argv:
+        raise ValueError("empty tool command")
+    return argv
 
 
 def verify_object(path, system, arch):

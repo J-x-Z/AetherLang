@@ -7,9 +7,12 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess
+import sys
 import tempfile
 from measure import ROOT, checksum
 from incremental import parse
+sys.path.insert(0, str(ROOT / "scripts"))
+from sdk_build import tool_argv
 
 
 def check(a):
@@ -19,6 +22,11 @@ def check(a):
     for tool in ("aether04", "aether-cc", "llvm-select.sh"):
         path = ROOT/"scripts"/tool
         shutil.copy2(path if path.exists() else ROOT/tool, kit/tool)
+    # Surface and Composite clients also accept CC as a wrapper plus flags.
+    cc = str(kit/"aether-cc")
+    assert tool_argv(cc) == [cc]
+    assert tool_argv(f'"{cc}" -O2') == [cc, "-O2"]
+    assert tool_argv("ccache clang -g") == ["ccache", "clang", "-g"]
     shutil.copy2(a.compiler, kit/"aethc-native")
     if a.jxz:
         shutil.copy2(a.jxz, kit/"jxz-native")

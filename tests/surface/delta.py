@@ -9,11 +9,14 @@ import math
 import os
 from pathlib import Path
 import platform
-import shlex
 import subprocess
+import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+from sdk_build import tool_argv
+
 TESTS = ROOT / "tests/surface"
 NATIVE = ROOT / "runtime/surface"
 
@@ -140,7 +143,7 @@ def main():
     if any(out.iterdir()):
         parser.error("work directory must be empty")
     inc = args.sdk.resolve() / "include" if args.sdk else NATIVE
-    cc = [*shlex.split(os.getenv("CC", "cc")), "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", inc]
+    cc = [*tool_argv(os.environ.get("CC") or "cc"), "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", inc]
     flags, libs = [], []
     if args.codec_include:
         flags.extend(["-I", args.codec_include.resolve()])
