@@ -78,6 +78,8 @@ jobs:
           export PLAYWRIGHT_BROWSERS_PATH="$PWROOT/browsers"
           npm install --prefix "$PWROOT" --no-save playwright@1.66.0
           "$PWROOT/node_modules/.bin/playwright" install --with-deps chromium
+          # The browser smoke test alone does not check the zero-import AW ABI.
+          python3 -B tests/web/compiler.py
           sh scripts/build_web.sh bundle "$RUNNER_TEMP/web-package"
           MINIMAL=1 sh scripts/test_web.sh "$RUNNER_TEMP/web-package" "$RUNNER_TEMP/web-evidence"
       - run: cargo build --locked --release --no-default-features
