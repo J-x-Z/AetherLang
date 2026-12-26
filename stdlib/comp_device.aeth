@@ -1,0 +1,266 @@
+// Composite pointwise execution. The existing DeviceSession owns every
+// program, buffer and event. Never store a host pointer beyond one call.
+use device::*;
+use compute::*;
+use result::Result;
+use atomic::{atomic_load_u32_relaxed,atomic_cas_u32_relaxed,atomic_cas_u32_acquire,atomic_store_u32_release};
+extern "C" {
+    fn calloc(n:u64,size:u64)->*void;
+    fn free(p:*void);
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+}
+
+pub const ACD_METAL:i32=1;
+pub const ACD_VULKAN:i32=2;
+pub const ACD_MAX_COUNT:u32=4194240; // 65535 workgroups of 64 lanes.
+pub const ACD_UNINITIALIZED:i32=-33;
+
+struct AcdBuffer {
+    key:DeviceKey, id:i32, kind:u32, count:u32, initialized:u32
+}
+struct AcdKernel { key:DeviceKernel, id:i32, kind:u32 }
+struct AcdSession {
+    runtime:*DeviceSession, device_id:u64, access:u32, active:u32, loaded:u32, sequence:u32,
+    pending:*AcdBuffer, buffers:[AcdBuffer;16], kernels:[AcdKernel;5]
+}
+@repr(C) pub struct ACDStats {
+    pub device_id:u64, pub used_bytes:u64, pub peak_bytes:u64,
+    pub uploaded_bytes:u64, pub downloaded_bytes:u64,
+    pub passes:u64, pub waits:u64, pub transfer_submits:u64, pub transfer_bytes:u64,
+    pub buffers:u32, pub kernels:u32, pub pending:u32, pub failure:i32
+}
+
+#[no_mangle] pub fn acd_abi()->u32 {1}
+
+// A caller may race a single operation but must externally serialize
+// submit/wait transactions and join all users before destroying the owner.
+fn acd_enter(s:*AcdSession)->i32 {
+    if s==0 as *AcdSession {return -COMPUTE_ARGUMENT;}
+    if !atomic_cas_u32_acquire(&mut s.access as *u32,0,1) {return -COMPUTE_BUSY;}
+    0
+}
+fn acd_leave(s:*AcdSession,rc:i32)->i32 {
+    atomic_store_u32_release(&mut s.access as *u32,0);
+    rc
+}
+fn acd_idle(s:*AcdSession)->i32 {
+    let rc:i32=acd_enter(s);
+    if rc!=0 {return rc;}
+    if s.pending!=0 as *AcdBuffer {return acd_leave(s,-COMPUTE_BUSY);}
+    0
+}
+
+// Copy into aligned private storage. device_open/load_kernel then check
+// the complete ADK1 including digest, backend, device and payload extent.
+fn acd_image(data:*void,len:u64)->Result<*u8,i32> {
+    if data==0 as *void || len<81 || len>16777296 {return Result::Err(-DEV_IMAGE);}
+    let copy:*void=calloc(1,len);
+    if copy==0 as *void {return Result::Err(-COMPUTE_ALLOCATION);}
+    memcpy(copy,data,len as usize);
+    let h:*DeviceHeader=copy as *DeviceHeader;
+    if h.count!=3 || h.shared_count!=0 || (h.layout!=0x211 && h.layout!=0x433) {
+        free(copy);return Result::Err(-DEV_IMAGE);
+    }
+    Result::Ok(copy as *u8)
+}
+fn acd_kind(data:*u8)->u32 {
+    let h:*DeviceHeader=data as *DeviceHeader;
+    if h.layout==0x211 {return DEV_F32;}
+    DEV_U32
+}
+fn acd_create(backend:i32,path:*u8,budget:u64,data:*void,len:u64)->Result<*AcdSession,i32> {
+    if (backend!=ACD_METAL && backend!=ACD_VULKAN) || path==0 as *u8 || *path==0 {
+        return Result::Err(-COMPUTE_ARGUMENT);
+    }
+    let image:*u8=acd_image(data,len)?;
+    let s:*AcdSession=calloc(1,size_of(AcdSession) as u64) as *AcdSession;
+    if s==0 as *AcdSession {free(image as *void);return Result::Err(-COMPUTE_ALLOCATION);}
+    s.kernels[0].kind=acd_kind(image);
+    let target:i32=if backend==ACD_METAL {COMPUTE_METAL} else {COMPUTE_VULKAN};
+    let opened:Result<*DeviceSession,i32>=device_open(s as u64,target,path,budget,image,len);
+    free(image as *void);
+    s.runtime=match opened {
+        Result::Ok(r)=>r,
+        Result::Err(e)=>{free(s as *void);return Result::Err(-e);},
+    };
+    s.device_id=compute_device_id(s.runtime.queue);
+    s.loaded=1;
+    Result::Ok(s)
+}
+#[no_mangle] pub fn acd_open(backend:i32,provider:*u8,budget:u64,adk:*void,len:u64,err:*i32)->*void {
+    match acd_create(backend,provider,budget,adk,len) {
+        Result::Ok(s)=>{if err!=0 as *i32 {*err=0;}return s as *void;},
+        Result::Err(e)=>{if err!=0 as *i32 {*err=e;}return 0 as *void;},
+    }
+}
+
+fn acd_kernel(s:*AcdSession,id:i32)->*AcdKernel {
+    let mut i:u32=0;
+    while i<5 {
+        if s.kernels[i].kind!=0 && s.kernels[i].id==id {return &mut s.kernels[i] as *AcdKernel;}
+        i+=1;
+    }
+    0 as *AcdKernel
+}
+fn acd_attach(s:*AcdSession,adk:*void,len:u64)->i32 {
+    if s.loaded>=5 {return -COMPUTE_BUDGET;}
+    if s.sequence>=2147483647 {return -COMPUTE_OVERFLOW;}
+    let image:*u8=match acd_image(adk,len) {Result::Ok(v)=>v,Result::Err(e)=>{return e;},};
+    let kind:u32=acd_kind(image);
+    let result:Result<DeviceKernel,i32>=device_load_kernel(s.runtime,image,len);
+    free(image as *void);
+    let key:DeviceKernel=match result {Result::Ok(k)=>k,Result::Err(e)=>{return -e;},};
+    s.sequence+=1;s.loaded+=1;
+    s.kernels[key.slot+1]=AcdKernel{key:key,id:s.sequence as i32,kind:kind};
+    s.sequence as i32
+}
+#[no_mangle] pub fn acd_load(raw:*void,adk:*void,len:u64)->i32 {
+    let s:*AcdSession=raw as *AcdSession;
+    let rc:i32=acd_idle(s);
+    if rc!=0 {return rc;}
+    acd_leave(s,acd_attach(s,adk,len))
+}
+#[no_mangle] pub fn acd_unload(raw:*void,id:i32)->i32 {
+    let s:*AcdSession=raw as *AcdSession;
+    let rc:i32=acd_idle(s);
+    if rc!=0 {return rc;}
+    if id==0 {return acd_leave(s,-COMPUTE_ARGUMENT);}
+    let k:*AcdKernel=acd_kernel(s,id);
+    if k==0 as *AcdKernel {return acd_leave(s,-DEV_STALE);}
+    let status:i32=device_unload_kernel(s.runtime,k.key);
+    if status==0 {k.kind=0;s.loaded-=1;}
+    acd_leave(s,-status)
+}
+
+// Buffer names never wrap. Concurrent sessions using this library cannot
+// accidentally accept one another's handles, even after free and re-open.
+static mut ACD_SEQUENCE:u32=0;
+fn acd_handle()->i32 {
+    let counter:*u32=&ACD_SEQUENCE as *u32;
+    loop {
+        let current:u32=atomic_load_u32_relaxed(counter);
+        if current==2147483647 {return -COMPUTE_OVERFLOW;}
+        if atomic_cas_u32_relaxed(counter,current,current+1) {return (current+1) as i32;}
+    }
+}
+fn acd_buffer(s:*AcdSession,id:i32)->*AcdBuffer {
+    let mut i:u32=0;
+    while i<16 {
+        if id>0 && s.buffers[i].id==id {return &mut s.buffers[i] as *AcdBuffer;}
+        i+=1;
+    }
+    0 as *AcdBuffer
+}
+fn acd_allocate(s:*AcdSession,kind:u32,n:u32)->i32 {
+    if kind!=DEV_F32 && kind!=DEV_U32 {return -COMPUTE_DTYPE;}
+    if n==0 || n>ACD_MAX_COUNT {return -COMPUTE_SHAPE;}
+    let key:DeviceKey=match device_alloc(s.runtime,kind,n) {
+        Result::Ok(k)=>k,Result::Err(e)=>{return -e;},
+    };
+    let id:i32=acd_handle();
+    if id<0 {device_free(s.runtime,key);return id;}
+    s.buffers[key.slot]=AcdBuffer{key:key,id:id,kind:kind,count:n,initialized:0};
+    s.active+=1;
+    id
+}
+#[no_mangle] pub fn acd_alloc(raw:*void,kind:u32,n:u32)->i32 {
+    let s:*AcdSession=raw as *AcdSession;
+    let rc:i32=acd_idle(s);
+    if rc!=0 {return rc;}
+    acd_leave(s,acd_allocate(s,kind,n))
+}
+#[no_mangle] pub fn acd_free(raw:*void,id:i32)->i32 {
+    let s:*AcdSession=raw as *AcdSession;
+    let rc:i32=acd_idle(s);
+    if rc!=0 {return rc;}
+    let b:*AcdBuffer=acd_buffer(s,id);
+    if b==0 as *AcdBuffer {return acd_leave(s,-DEV_STALE);}
+    let status:i32=device_free(s.runtime,b.key);
+    if status==0 {b.id=0;s.active-=1;}
+    acd_leave(s,-status)
+}
+
+fn acd_copy(s:*AcdSession,id:i32,data:*void,n:u32,upload:bool)->i32 {
+    let rc:i32=acd_idle(s);
+    if rc!=0 {return rc;}
+    let b:*AcdBuffer=acd_buffer(s,id);
+    if b==0 as *AcdBuffer {return acd_leave(s,-DEV_STALE);}
+    if s.runtime.lost {return acd_leave(s,-COMPUTE_DEVICE);}
+    if data==0 as *void || n==0 || n>b.count {return acd_leave(s,-COMPUTE_BOUNDS);}
+    if upload {
+        let status:i32=device_upload(s.runtime,b.key,0,n,data);
+        if status==0 && n>b.initialized {b.initialized=n;}
+        return acd_leave(s,-status);
+    }
+    if n>b.initialized {return acd_leave(s,ACD_UNINITIALIZED);}
+    acd_leave(s,-device_read(s.runtime,b.key,0,n,data))
+}
+#[no_mangle] pub fn acd_upload(raw:*void,id:i32,src:*void,count:u32)->i32 {
+    acd_copy(raw as *AcdSession,id,src,count,true)
+}
+#[no_mangle] pub fn acd_read(raw:*void,id:i32,dst:*void,count:u32)->i32 {
+    acd_copy(raw as *AcdSession,id,dst,count,false)
+}
+
+fn acd_dispatch(s:*AcdSession,id:i32,x:i32,y:i32,out:i32,n:u32)->i32 {
+    if s.runtime.lost {return -COMPUTE_DEVICE;}
+    let k:*AcdKernel=acd_kernel(s,id);
+    let a:*AcdBuffer=acd_buffer(s,x);
+    let b:*AcdBuffer=acd_buffer(s,y);
+    let c:*AcdBuffer=acd_buffer(s,out);
+    if k==0 as *AcdKernel || a==0 as *AcdBuffer || b==0 as *AcdBuffer || c==0 as *AcdBuffer {
+        return -DEV_STALE;
+    }
+    if x==y || x==out || y==out {return -COMPUTE_ALIAS;}
+    if a.kind!=k.kind || b.kind!=k.kind || c.kind!=k.kind {return -COMPUTE_DTYPE;}
+    if a.count!=n || b.count!=n || c.count!=n {return -COMPUTE_SHAPE;}
+    if a.initialized<n || b.initialized<n {return ACD_UNINITIALIZED;}
+    let args:[DeviceKey;3]=[a.key,b.key,c.key];
+    let groups:u32=(n+63)/64;
+    let status:i32=if id==0 {
+        device_submit(s.runtime,&args[0] as *DeviceKey,3,groups,1)
+    } else {
+        device_submit_kernel(s.runtime,k.key,&args[0] as *DeviceKey,3,groups,1)
+    };
+    if status==0 {s.pending=c;}
+    -status
+}
+#[no_mangle] pub fn acd_submit(raw:*void,kernel:i32,x:i32,y:i32,out:i32,n:u32)->i32 {
+    let s:*AcdSession=raw as *AcdSession;
+    let rc:i32=acd_idle(s);
+    if rc!=0 {return rc;}
+    acd_leave(s,acd_dispatch(s,kernel,x,y,out,n))
+}
+#[no_mangle] pub fn acd_wait(raw:*void)->i32 {
+    let s:*AcdSession=raw as *AcdSession;
+    let rc:i32=acd_enter(s);
+    if rc!=0 {return rc;}
+    if s.pending==0 as *AcdBuffer {return acd_leave(s,-COMPUTE_ARGUMENT);}
+    let status:i32=device_wait(s.runtime);
+    // Trusted pointwise kernels define every output element on success.
+    if status==0 {s.pending.initialized=s.pending.count;}
+    s.pending=0 as *AcdBuffer;
+    acd_leave(s,-status)
+}
+#[no_mangle] pub fn acd_stats(raw:*void,out:*ACDStats)->i32 {
+    if out==0 as *ACDStats {return -COMPUTE_ARGUMENT;}
+    let s:*AcdSession=raw as *AcdSession;
+    let rc:i32=acd_enter(s);
+    if rc!=0 {return rc;}
+    let r:*DeviceSession=s.runtime;
+    *out=ACDStats{
+        device_id:s.device_id,used_bytes:r.queue.used,peak_bytes:r.queue.peak,
+        uploaded_bytes:r.uploaded,downloaded_bytes:r.downloaded,
+        passes:r.passes,waits:r.syncs,transfer_submits:r.transfer_submits,transfer_bytes:r.transfer_bytes,
+        buffers:s.active,kernels:s.loaded,pending:if s.pending==0 as *AcdBuffer {0} else {1},
+        failure:-r.fault_code
+    };
+    acd_leave(s,0)
+}
+#[no_mangle] pub fn acd_close(raw:*void) {
+    if raw!=0 as *void {
+        let s:*AcdSession=raw as *AcdSession;
+        device_close(s.runtime);
+        free(raw);
+    }
+}

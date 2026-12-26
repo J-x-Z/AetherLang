@@ -1,0 +1,6 @@
+fn kernel(x: ReadU32, y: ReadU32, out: WriteU32) {
+    let i: u32 = global_id();
+    if i < len(out) {
+        out[i] = x[i] * y[i];
+    }
+}

@@ -1,0 +1,7 @@
+// Negative fixture: the checked read of the final lane must signal a fault.
+fn kernel(x: ReadU32, y: ReadU32, out: WriteU32) {
+    let i: u32 = global_id();
+    if i < len(out) {
+        out[i] = x[i + 1] + y[i];
+    }
+}
