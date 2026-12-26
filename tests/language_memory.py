@@ -30,6 +30,8 @@ BOUNDARIES = {
         "pointer_ref":"fn f(p:*i32)->&i32{&*p}",
         "pointer_mut":"fn f(p:*i32)->&mut i32{&mut *p}",
         "pointer_index":"fn f(p:*i32)->&i32{&p[0]}",
+        "indirect_child":("struct Buffer<T>{data:*T}struct Node{n:i32,children:Buffer<Node>}"
+                          "fn f(root:Node)->i32{let borrowed:&Node=&root.children.data[0];borrowed.n}"),
         "pointer_field":"struct P{n:i32}fn f(p:*P)->&i32{&p.n}",
         "pointer_holder":"struct H{x:&i32}fn f(p:*i32)->H{H{x:&*p}}",
         "pointer_pair":"struct H{x:&i32,y:&i32}fn f(p:*i32,x:&i32)->H{H{x:x,y:&*p}}",

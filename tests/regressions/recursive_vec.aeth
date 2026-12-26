@@ -57,10 +57,12 @@ fn main() -> i32 {
         index = index + 1;
     }
     let first: *NodeAlias = &root.children.data[0] as *NodeAlias;
-    let borrowed: &Node = &root.children.data[0];
-    let shared_raw: *Node = borrowed as *Node;
+    // The root is tracked, while the resizable allocation behind Vec.data
+    // is raw. Keep the latter raw and compare the actual child addresses.
+    let borrowed: &Node = &root;
+    let shared_raw: *Node = child_at(borrowed as *Node, 0);
     let first_slot: **Node = &first as **Node;
-    if shared_raw.number != 2 || (*first_slot).number != 2 {
+    if shared_raw != first || shared_raw.number != 2 || (*first_slot).number != 2 {
         release(root_ptr); return 2;
     }
     if !add_child(first, 100) || !add_child(first, 101) || !add_child(child_at(root_ptr, 11), 200) {
