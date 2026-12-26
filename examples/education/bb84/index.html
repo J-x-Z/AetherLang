@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f5f5ef">
+<title>BB84 量子通信实验 · Aether</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body data-phase="loading">
+<main>
+  <header>
+    <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 25 14 6h4l11 19h-6L16 12 9 25Z"/><circle cx="16" cy="23" r="3.5"/></svg>Aether <span>/</span> Education</div>
+    <div class="switches">
+      <label><input id="still" type="checkbox">关闭动画</label>
+      <button id="power" type="button">关闭实验</button>
+    </div>
+  </header>
+  <div class="intro">
+    <h1>BB84 量子通信实验</h1>
+    <p>收发双方独立选择基。改一改信道噪声，观察同基样本的误码率怎样波动。</p>
+  </div>
+  <div id="lab">
+    <div class="workbench">
+      <aside>
+        <div class="split"><h2>实验设置</h2><button id="reset" type="button">恢复默认</button></div>
+        <div class="presets" role="group" aria-label="信道噪声">
+          <button type="button" id="ideal">理想信道</button>
+          <button type="button" id="xOnly">仅 X</button>
+          <button type="button" id="both">X 和 Z</button>
+        </div>
+        <div class="slider">
+          <label for="px">X 位翻转 <output for="px" id="pxValue">4%</output></label>
+          <input type="range" id="px" min="0" max="100" step="0.5" value="4">
+        </div>
+        <div class="slider">
+          <label for="pz">Z 相位翻转 <output for="pz" id="pzValue">12%</output></label>
+          <input type="range" id="pz" min="0" max="100" step="0.5" value="12">
+        </div>
+        <div class="slider">
+          <label for="sample">同基抽样概率 <output for="sample" id="sampleValue">25%</output></label>
+          <input type="range" id="sample" min="5" max="100" step="5" value="25">
+        </div>
+        <div class="fields">
+          <label>每轮发射数
+            <select id="pulses"><option>512</option><option>1024</option><option selected>4096</option><option>16384</option><option>32768</option></select>
+          </label>
+          <label>实验轮数
+            <select id="rounds"><option>4</option><option>8</option><option selected>12</option><option>24</option><option>32</option></select>
+          </label>
+        </div>
+        <label class="seed">复现种子 <input id="seed" autocomplete="off" inputmode="numeric" value="731" maxlength="10"></label>
+        <p class="hint">种子只用于复现实验。固定种子调节噪声时，选基和抽样保持一致。</p>
+      </aside>
+      <div class="result">
+        <div id="status" role="status">正在加载本地模拟器…</div>
+        <section id="measurements" aria-label="多轮抽样结果" hidden>
+          <div class="summary">
+            <div><h2>合并抽样误码率</h2><strong id="qber">—</strong></div>
+            <div><h2>解析预期</h2><strong id="expected">—</strong></div>
+            <div><h2>合并 95% 区间</h2><strong id="interval">—</strong></div>
+          </div>
+          <div class="legend"><span>各轮估计与 95% 区间</span><span>解析预期</span><span>未覆盖预期</span></div>
+          <svg id="graph" role="img" aria-label="各轮抽样误码率与 Wilson 区间"></svg>
+          <div class="split chart-foot"><span id="coverage"></span><span id="cost"></span></div>
+          <p id="conclusion" aria-live="polite"></p>
+        </section>
+      </div>
+    </div>
+    <section id="process" hidden>
+      <article>
+        <div class="section-title"><span>01</span><h2>制备</h2><b id="sent"></b></div>
+        <div id="states">
+          <div><span>|0⟩</span><b id="z0"></b></div>
+          <div><span>|1⟩</span><b id="z1"></b></div>
+          <div><span>|+⟩</span><b id="xp"></b></div>
+          <div><span>|−⟩</span><b id="xm"></b></div>
+        </div>
+        <p>先随机选择 Z 基或 X 基，再等概率选择其中一个态。四种态的制备次数应大致相同。</p>
+      </article>
+      <article>
+        <div class="section-title"><span>02</span><h2>测量与筛选</h2><b id="matched"></b></div>
+        <table id="bases" aria-label="行是制备基，列是测量基">
+          <thead><tr><th>制备 ↓</th><th scope="col">测量 Z</th><th scope="col">测量 X</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Z</th><td id="zz"></td><td id="zx"></td></tr>
+            <tr><th scope="row">X</th><td id="xz"></td><td id="xx"></td></tr>
+          </tbody>
+        </table>
+        <p>接收端独立选择测量基，只保留同基结果。异基结果中有 <b id="diff"></b> 不一致，预期约为 50%。</p>
+      </article>
+      <article>
+        <div class="section-title"><span>03</span><h2>同基抽样</h2><b id="tested"></b></div>
+        <div class="counts"><span>Z 基误码</span><b id="errZ"></b></div>
+        <div class="counts"><span>X 基误码</span><b id="errX"></b></div>
+        <p>X 翻转改变 Z 基结果，Z 翻转改变 X 基结果。两种翻转独立发生，合并误码率的预期是两个概率的平均值。</p>
+      </article>
+    </section>
+    <details id="detail" hidden>
+      <summary>逐轮抽样与 95% 区间</summary>
+      <div class="scroll">
+        <table aria-label="逐轮汇总">
+          <thead><tr><th>轮次</th><th>同基数</th><th>抽样数</th><th>误码数</th><th>误码率</th><th>Wilson 95% 区间</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <p>区间只反映这个独立抽样模型的统计波动。重复实验时，部分区间会错过解析预期。没有抽到样本的轮次标为缺测。</p>
+    </details>
+  </div>
+  <p id="closed" role="status" hidden>实验已关闭。重新开启后按当前设置在本地计算。</p>
+  <div class="scope">
+    <strong>仅供教学</strong>
+    <p>本页仅显示汇总统计，不生成密钥，也不提供系统熵源。真实 QKD 还需要受信设备模型、物理量子信道、经认证的经典通信和完整后处理。这里均未实现。</p>
+  </div>
+  <footer>
+    <span id="engine">本地模拟 · 无网络依赖</span>
+    <span>WebGPU 计算关闭 · WebGPU 渲染关闭</span>
+  </footer>
+</main>
+<noscript>此页面需要 JavaScript、WebAssembly 和 Worker。</noscript>
+<script type="module" src="./app.mjs"></script>
+</body>
+</html>

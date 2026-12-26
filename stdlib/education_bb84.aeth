@@ -1,0 +1,119 @@
+// Local, opt-in BB84 classroom experiment. Only aggregate counters and
+// estimates leave this module. No transcript, keys, device I/O or entropy.
+// The explicit replay seed selects a deterministic simulator stream.
+use result::Result;
+use quantum::{QuantumState,QuantumGate,Complex64,q_complex,quantum_apply,
+             quantum_probability,Q_H,Q_X,Q_Z,Q_INVALID,Q_LIMIT,Q_NUMERIC};
+use vqpu::{vq_random,vq_uniform};
+extern "C" {fn sqrt(x:f64)->f64;}
+
+pub const BB84_COLUMNS:u32=18;
+pub const BB84_MAX_ROUNDS:u32=32;
+pub const BB84_MAX_PULSES:u32=1048576;
+pub struct BB84Config {
+    pulses:u32,rounds:u32,x_bp:u32,z_bp:u32,sample_bp:u32,seed:u32
+}
+// Each probability is in basis points (10000 = 100%). Noise is sampled
+// independently for X and Z. Sampling is independent of every other choice.
+pub fn bb84_valid(c:BB84Config)->bool {
+    c.pulses>=512 && c.pulses<=65536 && c.rounds>=1 && c.rounds<=BB84_MAX_ROUNDS &&
+    c.pulses*c.rounds<=BB84_MAX_PULSES && c.x_bp<=10000 && c.z_bp<=10000 &&
+    c.sample_bp>=500 && c.sample_bp<=10000
+}
+fn bb_threshold(bp:u32)->u64 {((bp as u64)*4294967296+5000)/10000}
+
+fn bb_gate(s:*QuantumState,kind:i32)->Result<(),i32> {
+    let rc:i32=quantum_apply(s,QuantumGate{kind:kind,target:0,control:0,angle:0.0});
+    if rc!=0 {return Result::Err(rc);}
+    Result::Ok(())
+}
+// Compute Born probabilities using the existing FP64 one-qubit simulator.
+// A single run has just 4 preparations × 2 bases × 4 Pauli combinations.
+// These probabilities are reused by all independent trials.
+fn bb_probabilities(table:*f64)->Result<(),i32> {
+    let mut a:[Complex64;2]=[Complex64{re:0.0,im:0.0};2];
+    let mut state:QuantumState=QuantumState{qubits:1,length:2,amplitudes:&mut a[0] as *Complex64};
+    let s:*QuantumState=&mut state as *QuantumState;
+    let mut i:u32=0;
+    while i<32 {
+        a[0]=q_complex(1.0,0.0);a[1]=q_complex(0.0,0.0);
+        if (i&1)!=0 {bb_gate(s,Q_X)?;}
+        if (i&2)!=0 {bb_gate(s,Q_H)?;}
+        if (i&8)!=0 {bb_gate(s,Q_X)?;}
+        if (i&16)!=0 {bb_gate(s,Q_Z)?;}
+        if (i&4)!=0 {bb_gate(s,Q_H)?;}
+        let p0:f64=quantum_probability(s,0)?;
+        let p1:f64=quantum_probability(s,1)?;
+        let sum:f64=p0+p1;
+        if !(sum>=0.999999999999 && sum<=1.000000000001) {return Result::Err(Q_NUMERIC);}
+        table[i]=p1/sum;
+        i+=1;
+    }
+    Result::Ok(())
+}
+
+// Output columns 0..3 = prepared Z0, Z1, X+, X-. 4..7 = basis pairs
+// ZZ, ZX, XZ, XX. 8 = disagreements on different bases. 9..12 = sampled
+// Z, sampled X, Z errors, X errors. 13..17 = sample QBER, Wilson 95%
+// endpoints, analytic QBER and number of rounds covering that expectation.
+fn bb_interval(row:*f64,expected:f64)->u32 {
+    let n:f64=row[9]+row[10];let errors:f64=row[11]+row[12];
+    row[16]=expected;
+    if n==0.0 {
+        // No estimate. Never confuse an empty sample with zero errors.
+        row[13]=-1.0;row[14]=0.0;row[15]=1.0;return 0;
+    }
+    let z:f64=1.959963984540054;
+    let p:f64=errors/n;let divisor:f64=n+z*z;
+    let centre:f64=(errors+z*z/2.0)/divisor;
+    let half:f64=z*sqrt(errors*(1.0-p)+z*z/4.0)/divisor;
+    row[13]=p;
+    row[14]=if errors==0.0 {0.0} else {centre-half};
+    row[15]=if errors==n {1.0} else {centre+half};
+    if expected>=row[14] && expected<=row[15] {return 1;}
+    return 0;
+}
+// out has (1 + rounds) * BB84_COLUMNS f64 cells, pooled total first.
+// The caller owns the buffer. Invalid parameters or capacity leave it intact.
+pub fn bb84_run(c:BB84Config,out:*f64,cells:u32)->i32 {
+    if out==0 as *f64 || !bb84_valid(c) {return Q_INVALID;}
+    let count:u32=(1+c.rounds)*BB84_COLUMNS;
+    if cells<count {return Q_LIMIT;}
+    let mut table:[f64;32]=[0.0;32];
+    match bb_probabilities(&mut table[0] as *f64) {
+        Result::Err(e)=>{return e;},Result::Ok(_)=>{},
+    }
+    let px:u64=bb_threshold(c.x_bp);let pz:u64=bb_threshold(c.z_bp);
+    let sample:u64=bb_threshold(c.sample_bp);
+    let expected:f64=((c.x_bp+c.z_bp) as f64)/20000.0;
+    let mut k:u32=0;
+    while k<count {out[k]=0.0;k+=1;}
+    let mut draw:u32=0;let mut r:u32=0;
+    while r<c.rounds {
+        let row:*f64=out+(r+1)*BB84_COLUMNS;
+        let mut j:u32=0;
+        while j<c.pulses {
+            // Fixed consumption keeps the distribution of basis pairs and
+            // the selected sample unchanged when comparing noise settings.
+            let prep:u32=vq_random(c.seed,draw)>>30;
+            let basis:u32=vq_random(c.seed,draw+1)>>31;
+            let x:u32=((vq_random(c.seed,draw+2) as u64)<px) as u32;
+            let z:u32=((vq_random(c.seed,draw+3) as u64)<pz) as u32;
+            let prob:f64=table[prep|(basis<<2)|(x<<3)|(z<<4)];
+            let measured:u32=(vq_uniform(vq_random(c.seed,draw+4))<prob) as u32;
+            let sampled:bool=(vq_random(c.seed,draw+5) as u64)<sample;
+            let different:f64=((prep&1)^measured) as f64;
+            row[prep]+=1.0;row[4+(prep&2)+basis]+=1.0;
+            if (prep>>1)!=basis {row[8]+=different;}
+            else if sampled {
+                row[9+basis]+=1.0;row[11+basis]+=different;
+            }
+            draw+=6;j+=1;
+        }
+        row[17]=bb_interval(row,expected) as f64;
+        k=0;while k<13 {out[k]+=row[k];k+=1;}
+        out[17]+=row[17];r+=1;
+    }
+    bb_interval(out,expected);
+    return 0;
+}

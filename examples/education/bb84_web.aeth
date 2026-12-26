@@ -1,0 +1,22 @@
+#![no_main]
+// AW1 wrapper for the same aggregate-only classroom experiment as the CLI.
+use education_bb84::*;
+use web::*;
+#[no_mangle] fn aether_run(r:*WebRequest)->i32 {
+    if r.op!=0 || r.length!=48 || r.previous!=0 {return WEB_INVALID;}
+    let p:*f64=r.input as *f64;let mut a:[u32;6]=[0;6];
+    let mut i:u32=0;
+    while i<6 {
+        if !(p[i]>=0.0 && p[i]<=4294967295.0) {return WEB_INVALID;}
+        a[i]=p[i] as u32;
+        if (a[i] as f64)!=p[i] {return WEB_INVALID;}
+        i+=1;
+    }
+    let c:BB84Config=BB84Config{pulses:a[0],rounds:a[1],x_bp:a[2],z_bp:a[3],sample_bp:a[4],seed:a[5]};
+    if !bb84_valid(c) {return WEB_INVALID;}
+    let cells:u32=(1+c.rounds)*BB84_COLUMNS;
+    if (r.capacity as u64)<(cells as u64)*8 {return WEB_LIMIT;}
+    if bb84_run(c,r.output as *f64,cells)!=0 {return WEB_NUMERIC;}
+    if !web_space(r,(cells as u64)*8,0) {return WEB_LIMIT;}
+    return 0;
+}
