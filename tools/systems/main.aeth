@@ -1,5 +1,6 @@
 use schema::*;
 use emit::*;
+use direct::*;
 use alloc::alloc_zeroed;
 extern "C" {
     fn printf(fmt:*u8,...)->i32;
@@ -12,27 +13,29 @@ extern "C" {
     fn remove(path:*u8)->i32;
     fn free(p:*void);
 }
-fn generate(s:*DeviceSchema,path:*u8)->bool {
+fn generate(s:*DeviceSchema,path:*u8,ir:bool)->bool {
     if mkdir(path,448)!=0 {return false;}
-    let files:[*u8;5]=["device.aeth","device.h","device.rs","fixture.c","DEVICE.md"];
+    let files:[*u8;6]=["device.aeth","device.h","device.rs","fixture.c","DEVICE.md","device.ll"];
+    let count:u32=if ir {6} else {5};
     let mut buf:[u8;4096]=[0;4096];
     let dest:*u8=&mut buf[0] as *u8;
     let mut i:u32=0;
-    while i<5 {
+    while i<count {
         let n:i32=snprintf(dest,4096,"%s/%s",path,files[i]);
         if n<=0 || n>=4096 {break;}
         let f:*void=fopen(dest,"wb");
         if f==0 as *void {break;}
         if i==0 {emit_model(f,s);}
-        else if i==1 {emit_header(f,s);}
+        else if i==1 {emit_header(f,s,ir);}
         else if i==2 {emit_rust(f,s);}
         else if i==3 {emit_fixture(f,s);}
-        else {emit_doc(f,s);}
+        else if i==4 {emit_doc(f,s);}
+        else {emit_direct(f,s);}
         let failed:i32=ferror(f);
         if fclose(f)!=0 || failed!=0 {remove(dest);break;}
         i+=1;
     }
-    if i==5 {return true;}
+    if i==count {return true;}
     while i!=0 {
         i-=1;snprintf(dest,4096,"%s/%s",path,files[i]);remove(dest);
     }
@@ -41,9 +44,10 @@ fn generate(s:*DeviceSchema,path:*u8)->bool {
 fn main(argc:i32,argv:**u8)->i32 {
     if argc==2 && eq(argv[1],"--version") {printf("%s","aether-vdevice 1 (AVD1)\n");return 0;}
     let check:bool=argc==3 && eq(argv[1],"check");
-    let write:bool=argc==5 && eq(argv[1],"generate") && eq(argv[3],"--out");
+    let ir:bool=argc==6 && eq(argv[5],"--direct-ir");
+    let write:bool=(argc==5 || ir) && eq(argv[1],"generate") && eq(argv[3],"--out");
     if !check && !write {
-        printf("%s","aether-vdevice check DEVICE.json\naether-vdevice generate DEVICE.json --out NEW_DIR\n");
+        printf("%s","aether-vdevice check DEVICE.json\naether-vdevice generate DEVICE.json --out NEW_DIR [--direct-ir]\n");
         if argc==2 && eq(argv[1],"--help") {return 0;}
         return 2;
     }
@@ -51,7 +55,10 @@ fn main(argc:i32,argv:**u8)->i32 {
     if s==0 as *DeviceSchema {return 1;}
     let mut rc:i32=1;
     if read_schema(s,argv[2]) {
-        if write && !generate(s,argv[4]) {printf("aether-vdevice: %s: expected a writable new directory\n",argv[4]);}
+        if ir && direct_tag(s)==0 {
+            printf("%s","aether-vdevice: --direct-ir requires a contiguous full-mask RW storage bank\n");
+        }
+        else if write && !generate(s,argv[4],ir) {printf("aether-vdevice: %s: expected a writable new directory\n",argv[4]);}
         else {
             printf("{\"abi\":1,\"name\":\"%s\",\"version\":%u,\"registers\":%u,\"layout\":\"%016llx\"}\n",
               device_name(s),s.spec.version,s.count,s.layout);

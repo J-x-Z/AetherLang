@@ -1,0 +1,65 @@
+// Optional, target-neutral MMIO accelerator for an ABI 1 storage bank.
+// Byte-at-a-time IR avoids host order, host alignment or alias assumptions.
+// The backend can combine a complete access into one load and one store.
+use schema::*;
+use sys_device_model::{AVReg,av_bank_tag};
+extern "C" {fn fprintf(f:*void,fmt:*u8,...)->i32;}
+
+pub fn direct_tag(s:*DeviceSchema)->u32 {
+    av_bank_tag(&s.regs[0] as *AVReg,s.count,s.spec.endian)
+}
+fn direct_bytes(f:*void,width:u32,be:u32,write:bool) {
+    let mut i:u32=0;
+    while i<width {
+        let j:u32=if be==0 {i} else {width-1-i};
+        if write {
+            fprintf(f,"  %%p%u = getelementptr i8, ptr %%bytes, i64 %u\n",i,j);
+            fprintf(f,"  %%b%u = load i8, ptr %%p%u, align 1\n",i,i);
+            fprintf(f,"  %%u%u = zext i8 %%b%u to i64\n",i,i);
+            fprintf(f,"  %%v%u = shl i64 %%u%u, %u\n",i,i,8*i);
+            if i==0 {fprintf(f,"%s","  %x0 = or i64 0, %v0\n");}
+            else {fprintf(f,"  %%x%u = or i64 %%x%u, %%v%u\n",i,i-1,i);}
+        } else {
+            fprintf(f,"  %%r%u = lshr i64 %%value, %u\n",i,8*i);
+            fprintf(f,"  %%y%u = trunc i64 %%r%u to i8\n",i,i);
+            fprintf(f,"  %%q%u = getelementptr i8, ptr %%bytes, i64 %u\n",i,j);
+            fprintf(f,"  store i8 %%y%u, ptr %%q%u, align 1\n",i,i);
+        }
+        i+=1;
+    }
+}
+pub fn emit_direct(f:*void,s:*DeviceSchema) {
+    let width:u32=s.regs[0].width;
+    let tag:u32=direct_tag(s);
+    // Typed prefixes of sys_device_model. The state tail is never addressed.
+    fprintf(f,"%s","; Aether vdevice ABI 1. Serialized host access. No target or endianness assumptions.\n");
+    fprintf(f,"%s","%Spec = type { i64, i64, i64, i64, i64, i32, i32, i32, i32, i32, i32, i32, i32 }\n");
+    fprintf(f,"%s","%Reg = type { i64, i64, i32, i32, i32, i32 }\n%State = type { i64, i64, [64 x i64], i32 }\n");
+    fprintf(f,"%s","%Device = type { %Spec, i64, i32, [16 x i32], [64 x %Reg], i64, i64, %State }\n");
+    fprintf(f,"%s","declare i32 @asdev_selected(ptr, i64, i32, i64, i32, i32, ptr)\n");
+    fprintf(f,"define i32 @avd_%s_mmio_ir(ptr %%d, i64 %%addr, i32 %%n, i32 %%wr, ptr %%bytes) {\nentry:\n",device_name(s));
+    // The checked model cannot wrap. Subtracting below base produces an
+    // unsigned offset beyond the window. Preserve the wrapper's error order.
+    fprintf(f,"  %%offset = sub i64 %%addr, %llu\n  %%inside = icmp ult i64 %%offset, %u\n",s.spec.base,s.count*width);
+    fprintf(f,"%s","  br i1 %inside, label %args, label %range\nrange:\n  ret i32 -2\nargs:\n");
+    fprintf(f,"  %%index = lshr i64 %%offset, %u\n",(tag>>5)&3);
+    fprintf(f,"%s","  %i = trunc i64 %index to i32\n  %device = icmp ne ptr %d, null\n  %buffer = icmp ne ptr %bytes, null\n");
+    fprintf(f,"%s","  %ptrs = and i1 %device, %buffer\n  %dir = icmp ult i32 %wr, 2\n  %ok = and i1 %ptrs, %dir\n");
+    fprintf(f,"%s","  br i1 %ok, label %guard, label %invalid\ninvalid:\n  ret i32 -1\nguard:\n");
+    fprintf(f,"%s","  %lp = getelementptr %Device, ptr %d, i32 0, i32 1\n  %layout = load i64, ptr %lp, align 1\n");
+    fprintf(f,"%s","  %tp = getelementptr %Device, ptr %d, i32 0, i32 3, i32 0\n  %tag = load i32, ptr %tp, align 1\n");
+    fprintf(f,"%s","  %base = load i64, ptr %d, align 1\n  %pp = getelementptr %Device, ptr %d, i32 0, i32 7, i32 3\n");
+    fprintf(f,"%s","  %phase = load i32, ptr %pp, align 1\n  %running = icmp eq i32 %phase, 2\n");
+    fprintf(f,"  %%same = icmp eq i64 %%layout, %llu\n  %%shape = icmp eq i32 %%tag, %u\n",s.layout,tag);
+    fprintf(f,"  %%here = icmp eq i64 %%base, %llu\n  %%natural = icmp eq i32 %%n, %u\n",s.spec.base,width);
+    fprintf(f,"  %%low = and i64 %%addr, %u\n  %%aligned = icmp eq i64 %%low, 0\n",width-1);
+    fprintf(f,"%s","  %a = and i1 %same, %shape\n  %b = and i1 %here, %running\n  %c = and i1 %aligned, %natural\n");
+    fprintf(f,"%s","  %ab = and i1 %a, %b\n  %allow = and i1 %ab, %c\n  br i1 %allow, label %io, label %slow\nslow:\n");
+    fprintf(f,"  %%rc = tail call i32 @asdev_selected(ptr %%d, i64 %llu, i32 %%i, i64 %%addr, i32 %%n, i32 %%wr, ptr %%bytes)\n",s.layout);
+    fprintf(f,"%s","  ret i32 %rc\nio:\n  %slot = getelementptr %Device, ptr %d, i32 0, i32 7, i32 2, i64 %index\n");
+    fprintf(f,"%s","  %write = icmp ne i32 %wr, 0\n  br i1 %write, label %put, label %get\nput:\n");
+    direct_bytes(f,width,s.spec.endian,true);
+    fprintf(f,"  store i64 %%x%u, ptr %%slot, align 1\n  ret i32 0\nget:\n  %%value = load i64, ptr %%slot, align 1\n",width-1);
+    direct_bytes(f,width,s.spec.endian,false);
+    fprintf(f,"%s","  ret i32 0\n}\n");
+}

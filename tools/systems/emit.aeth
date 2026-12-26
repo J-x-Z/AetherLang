@@ -1,5 +1,5 @@
 use schema::*;
-use sys_device_model::{AVSpec,AVReg};
+use sys_device_model::{AVSpec,AVReg,av_bank_tag};
 extern "C" {fn fprintf(f:*void,fmt:*u8,...)->i32;}
 
 // Generate addresses only from checked, ordered integer fields. A balanced
@@ -30,6 +30,8 @@ fn uniform_bank(s:*DeviceSchema)->bool {
 }
 pub fn emit_model(f:*void,s:*DeviceSchema) {
     let name:*u8=device_name(s);
+    let kind:u32=av_bank_tag(&s.regs[0] as *AVReg,s.count,s.spec.endian);
+    if kind!=0 {fprintf(f,"%s","use sys_device_model::{AVDevice,av_bank_try};\nuse sys_wire::AS_STALE;\n");}
     let p:*AVSpec=&s.spec as *AVSpec;
     fprintf(f,"%s","use sys_device_model::{AVSpec,AVReg};\nextern \"C\" {\n    fn asdev_new(s:*AVSpec,r:*AVReg,n:u32,out:**void)->i32;\n    fn asdev_selected(d:*void,layout:u64,i:u32,addr:u64,n:u32,wr:u32,bytes:*u8)->i32;\n}\n");
     fprintf(f,"#[no_mangle]\npub fn avd_%s_new(out:**void)->i32 {\n",name);
@@ -49,14 +51,20 @@ pub fn emit_model(f:*void,s:*DeviceSchema) {
     }
     fprintf(f,"];\nasdev_new(&spec as *AVSpec,&regs[0] as *AVReg,%u,out)\n}\n",s.count);
     fprintf(f,"#[no_mangle]\npub fn avd_%s_mmio(d:*void,addr:u64,n:u32,wr:u32,bytes:*u8)->i32 {\n",name);
-    if uniform_bank(s) {
-        fprintf(f,"if addr<%llu || addr-%llu>=%u {return -2;}\n",p.base,p.base,s.count*s.regs[0].width);
+    if kind!=0 || uniform_bank(s) {
+        if kind!=0 {
+            fprintf(f,"let rc:i32=av_bank_try(d as *AVDevice,%llu,%llu,%u,addr,n,wr,bytes);\n",
+                s.layout,p.base,kind);
+            fprintf(f,"%s","if rc!=AS_STALE {return rc;}\n");
+        } else {
+            fprintf(f,"if addr<%llu || addr-%llu>=%u {return -2;}\n",p.base,p.base,s.count*s.regs[0].width);
+        }
         fprintf(f,"return asdev_selected(d,%llu,((addr-%llu)/%u) as u32,addr,n,wr,bytes);\n",
             s.layout,p.base,s.regs[0].width);
     } else {dispatch(f,s,0,s.count);}
     fprintf(f,"%s","}\n");
 }
-pub fn emit_header(f:*void,s:*DeviceSchema) {
+pub fn emit_header(f:*void,s:*DeviceSchema,ir:bool) {
     let name:*u8=device_name(s);
     fprintf(f,"#ifndef AETHER_DEVICE_%s_H\n#define AETHER_DEVICE_%s_H\n#include \"asys_device.h\"\n",name,name);
     fprintf(f,"#define avd_%s_layout UINT64_C(%llu)\n#define avd_%s_base UINT64_C(%llu)\n",name,s.layout,name,s.spec.base);
@@ -69,6 +77,7 @@ pub fn emit_header(f:*void,s:*DeviceSchema) {
     fprintf(f,"%s","#ifdef __cplusplus\nextern \"C\" {\n#endif\n");
     fprintf(f,"int32_t avd_%s_new(AVDevice **);\n",name);
     fprintf(f,"int32_t avd_%s_mmio(AVDevice *, uint64_t, uint32_t, uint32_t, uint8_t *);\n",name);
+    if ir {fprintf(f,"int32_t avd_%s_mmio_ir(AVDevice *, uint64_t, uint32_t, uint32_t, uint8_t *);\n",name);}
     fprintf(f,"%s","#ifdef __cplusplus\n}\n#endif\n#endif\n");
 }
 pub fn emit_rust(f:*void,s:*DeviceSchema) {

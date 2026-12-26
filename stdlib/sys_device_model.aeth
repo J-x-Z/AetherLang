@@ -108,3 +108,51 @@ pub fn av_layout(s:*AVSpec,r:*AVReg,n:u32)->u64 {
     }
     h
 }
+
+// Shared private ABI 1 representation for the runtime and generated accessors.
+// Keep fields and order stable. AV_STORAGE has no singleton role lookup, so
+// its old zero means a checked fallback (also on older ABI 1 runtimes).
+pub struct AVState {
+    accepted:u64,clock:u64,regs:[u64;64],
+    phase:u32,pending:u32,rx_head:u32,rx_count:u32,tx_head:u32,tx_count:u32,
+    rx:[u64;256],tx:[AVMessage;256]
+}
+pub struct AVDevice {
+    spec:AVSpec,layout:u64,count:u32,lookup:[u32;16],regs:[AVReg;64],
+    serial:u64,loan:u64,st:AVState
+}
+
+pub fn av_bank_tag(r:*AVReg,n:u32,be:u32)->u32 {
+    if r==0 as *AVReg || n==0 || n>64 || be>1 || !sys_width(r[0].width) {return 0;}
+    let width:u32=r[0].width;
+    let mask:u64=sys_mask(width*8);
+    let mut i:u32=0;
+    while i<n {
+        if r[i].offset!=i*width || r[i].width!=width || r[i].role!=AV_STORAGE ||
+           r[i].access!=AV_RW || r[i].mask!=mask {return 0;}
+        i+=1;
+    }
+    // Bits 0..3 hold width, bit 4 the byte order, 5..6 log2(width) and
+    // bits 8..14 the count. Zero is reserved for general devices.
+    let shift:u32=if width==8 {3} else if width==4 {2} else if width==2 {1} else {0};
+    (n<<8)|(shift<<5)|(be<<4)|width
+}
+// Generated for a validated full-width RW storage bank. Check the actual
+// device shape separately from the layout token. AS_STALE means the wrapper
+// must delegate to asdev_selected, including on an older ABI 1 runtime.
+pub fn av_bank_try(d:*AVDevice,layout:u64,base:u64,tag:u32,addr:u64,n:u32,wr:u32,data:*u8)->i32 {
+    let width:u32=tag&15;
+    if addr<base || addr-base>=((tag>>8)*width) as u64 {return AS_RANGE;}
+    if d==0 as *AVDevice || data==0 as *u8 || wr>1 {return AS_INVALID;}
+    if d.layout!=layout {return AS_VERSION;}
+    if d.lookup[AV_STORAGE]!=tag || d.spec.base!=base {return AS_STALE;}
+    if n!=width || (addr&((width-1) as u64))!=0 {return AS_RANGE;}
+    let i:u32=((addr-base)/(width as u64)) as u32;
+    if d.st.phase!=AV_RUNNING {return AS_STATE;}
+    // Keep this pair local so a constant width and order reach both byte
+    // loops before inlining decisions at the generated ABI boundary.
+    let be:u32=(tag>>4)&1;
+    if wr==0 {sys_put(data,width,be,d.st.regs[i]);}
+    else {d.st.regs[i]=sys_get(data,width,be);}
+    0
+}

@@ -40,14 +40,47 @@ static uint64_t round_ns(AVDevice *d,AVDispatch io) {
     assert(acc==expected && elapsed);
     return elapsed;
 }
+#ifdef AETHER_MMIO_CHECKED
+#include <stdlib.h>
+AVDevice *mmio_checked_new(AVDevice *);
+int32_t mmio_checked(AVDevice *,uint64_t,uint32_t,uint32_t,uint8_t *);
+#endif
+#ifdef AETHER_MMIO_PEERS
+#include "cbank/device.h"
+int32_t mmio_rust(AVDevice *,uint64_t,uint32_t,uint32_t,uint8_t *);
+#endif
 int main(void) {
     AVDevice *d=0;
+#ifdef AETHER_MMIO_CHECKED
+    assert(!avd_bank_new(&d));
+    AVDevice *checked=mmio_checked_new(d);
+#else
     assert(!avd_bank_new(&d) && !asdev_start(d,0));
+#endif
     uint8_t b[4]={0};
     assert(avd_bank_mmio(d,avd_bank_base+255,4,0,b)==AS_RANGE);
     assert(avd_bank_mmio(d,avd_bank_base+256,4,0,b)==AS_RANGE);
     assert(avd_bank_mmio(d,avd_bank_base-1,4,0,b)==AS_RANGE);
     assert(avd_bank_mmio(d,UINT64_MAX,4,0,b)==AS_RANGE);
+#ifdef AETHER_MMIO_CHECKED
+    const struct { AVDispatch io; const char *label; AVDevice *device; } modes[]={
+        {asdev_mmio,"lookup",d},{avd_bank_mmio,"static",d},{direct,"c_bank",d},
+        {mmio_checked,"c_checked",checked},
+#ifdef AETHER_MMIO_PEERS
+        {avd_cbank_mmio,"aether_c",d},{mmio_rust,"rust_checked",checked},
+#endif
+#ifdef AETHER_DIRECT_IR
+        {avd_bank_mmio_ir,"direct_ir",d},
+#endif
+    };
+    enum { MODES=sizeof modes/sizeof modes[0] };
+    for(int r=0;r<=ROUNDS;r++)for(int i=0;i<MODES;i++) {
+        int k=(i+r)%MODES;
+        uint64_t dt=round_ns(modes[k].device,modes[k].io);
+        if(r) printf("%d,%s,%d,%" PRIu64 "\n",r-1,modes[k].label,2*N,dt);
+    }
+    free(checked);
+#else
     const AVDispatch dispatch[]={asdev_mmio,avd_bank_mmio,direct};
     const char *labels[]={"lookup","static","c_bank"};
     for(int r=0;r<=ROUNDS;r++)for(int i=0;i<3;i++) {
@@ -55,5 +88,6 @@ int main(void) {
         uint64_t dt=round_ns(d,dispatch[k]);
         if(r) printf("%d,%s,%d,%" PRIu64 "\n",r-1,labels[k],2*N,dt);
     }
+#endif
     assert(!asdev_close(d));
 }

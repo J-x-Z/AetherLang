@@ -1,5 +1,6 @@
 // Owned by one serialized dispatch domain. No locks, callbacks or host
 // addresses in guest data. A checked-out TX ticket pins the queue head.
+pub use sys_device_model::AVDevice;
 use sys_device_model::*;
 use sys_wire::*;
 use alloc::alloc_zeroed;
@@ -9,15 +10,6 @@ extern "C" {
     fn memset(dst:*void,c:i32,n:usize)->*void;
     fn memcpy(dst:*void,src:*void,n:usize)->*void;
     fn memcmp(a:*void,b:*void,n:usize)->i32;
-}
-struct AVState {
-    accepted:u64,clock:u64,regs:[u64;64],
-    phase:u32,pending:u32,rx_head:u32,rx_count:u32,tx_head:u32,tx_count:u32,
-    rx:[u64;256],tx:[AVMessage;256]
-}
-pub struct AVDevice {
-    spec:AVSpec,layout:u64,count:u32,lookup:[u32;16],regs:[AVReg;64],
-    serial:u64,loan:u64,st:AVState
 }
 #[no_mangle]
 pub fn asdev_abi()->u32 {1}
@@ -40,6 +32,9 @@ pub fn asdev_new(s:*AVSpec,r:*AVReg,n:u32,out:**AVDevice)->i32 {
     let d:*AVDevice=alloc_zeroed(1,size_of(AVDevice) as u64) as *AVDevice;
     if d==0 as *AVDevice {return AS_NOMEM;}
     d.spec=*s;d.layout=av_layout(s,r,n);d.count=n;
+    // AV_STORAGE has no singleton lookup. Freeze a proven, contiguous plain
+    // bank here. Zero keeps the general path for partial masks and side effects.
+    d.lookup[AV_STORAGE]=av_bank_tag(r,n,s.endian);
     let mut i:u32=0;
     while i<n {
         d.regs[i]=r[i];
@@ -230,22 +225,59 @@ fn av_io(d:*AVDevice,i:u32,n:u32,wr:u32,data:*u8)->i32 {
     if k==AV_ALARM {av_timer(d);}
     0
 }
+// The caller has validated the exact register and the access direction.
+fn av_bank_io(d:*AVDevice,i:u32,width:u32,be:u32,wr:u32,data:*u8)->i32 {
+    if d.st.phase!=AV_RUNNING {return AS_STATE;}
+    if wr==0 {sys_put(data,width,be,d.st.regs[i]);}
+    else {d.st.regs[i]=sys_get(data,width,be);}
+    0
+}
+// Constant byte widths fold into unaligned scalar accesses on supporting
+// targets. Preserve byte-wise semantics for both guest orders everywhere.
+fn av_bank(d:*AVDevice,i:u32,kind:u32,wr:u32,data:*u8)->i32 {
+    let shape:u32=kind&31; // width in the low nibble, plus 16 for big endian
+    if shape==4 {return av_bank_io(d,i,4,0,wr,data);}
+    if shape==8 {return av_bank_io(d,i,8,0,wr,data);}
+    if shape==2 {return av_bank_io(d,i,2,0,wr,data);}
+    if shape==20 {return av_bank_io(d,i,4,1,wr,data);}
+    if shape==24 {return av_bank_io(d,i,8,1,wr,data);}
+    if shape==18 {return av_bank_io(d,i,2,1,wr,data);}
+    av_bank_io(d,i,1,0,wr,data)
+}
 #[no_mangle]
 pub fn asdev_selected(d:*AVDevice,layout:u64,i:u32,addr:u64,n:u32,wr:u32,data:*u8)->i32 {
     if d==0 as *AVDevice || data==0 as *u8 || wr>1 {return AS_INVALID;}
     if d.layout!=layout {return AS_VERSION;}
-    if i>=d.count || addr<d.spec.base || addr-d.spec.base!=(d.regs[i].offset as u64) {return AS_RANGE;}
+    if i>=d.count {return AS_RANGE;}
+    let kind:u32=d.lookup[AV_STORAGE];
+    if kind!=0 {
+        if n!=(kind&15) || addr!=d.spec.base+((i*n) as u64) {return AS_RANGE;}
+        return av_bank(d,i,kind,wr,data);
+    }
+    if addr<d.spec.base || addr-d.spec.base!=(d.regs[i].offset as u64) {return AS_RANGE;}
     av_io(d,i,n,wr,data)
 }
 #[no_mangle]
 pub fn asdev_mmio(d:*AVDevice,addr:u64,n:u32,wr:u32,data:*u8)->i32 {
     if d==0 as *AVDevice || data==0 as *u8 || wr>1 {return AS_INVALID;}
-    if addr<d.spec.base || addr-d.spec.base>=d.spec.span {return AS_RANGE;}
-    let offset:u32=(addr-d.spec.base) as u32;
-    let mut i:u32=0;
-    while i<d.count {
-        if d.regs[i].offset==offset {return av_io(d,i,n,wr,data);}
-        i+=1;
+    if addr<d.spec.base {return AS_RANGE;}
+    let rel:u64=addr-d.spec.base;
+    let kind:u32=d.lookup[AV_STORAGE];
+    if kind!=0 {
+        let slot:u64=rel>>(((kind>>5)&3) as u64);
+        if n!=(kind&15) || (rel&((n-1) as u64))!=0 || slot>=(kind>>8) as u64 {return AS_RANGE;}
+        return av_bank(d,slot as u32,kind,wr,data);
+    }
+    if rel>=d.spec.span {return AS_RANGE;}
+    let offset:u32=rel as u32;
+    // Validation requires strictly sorted, non-overlapping registers.
+    let mut lo:u32=0;
+    let mut hi:u32=d.count;
+    while lo<hi {
+        let i:u32=(lo+hi)/2;
+        let cur:u32=d.regs[i].offset;
+        if cur==offset {return av_io(d,i,n,wr,data);}
+        if offset<cur {hi=i;} else {lo=i+1;}
     }
     AS_RANGE
 }
