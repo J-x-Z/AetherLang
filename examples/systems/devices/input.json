@@ -1,0 +1,27 @@
+{
+  "name": "input",
+  "version": 1,
+  "pci": {
+    "vendor": 65534,
+    "device": 16386,
+    "class": 622592,
+    "revision": 1
+  },
+  "base": 4294975488,
+  "span": 4096,
+  "endian": "le",
+  "features": 7,
+  "required": 1,
+  "irq": 35,
+  "depth": 32,
+  "shared": 0,
+  "registers": [
+    {"name": "identity", "role": "id", "width": 4, "offset": 0, "access": "ro"},
+    {"name": "offer", "role": "features", "width": 8, "offset": 8, "access": "ro"},
+    {"name": "negotiate", "role": "accept", "width": 8, "offset": 16, "access": "wo"},
+    {"name": "phase", "role": "status", "width": 4, "offset": 24, "access": "ro"},
+    {"name": "interrupt", "role": "irq", "width": 4, "offset": 28, "access": "w1c"},
+    {"name": "ready", "role": "rx_count", "width": 4, "offset": 32, "access": "ro"},
+    {"name": "event", "role": "rx", "width": 8, "offset": 40, "access": "ro"}
+  ]
+}

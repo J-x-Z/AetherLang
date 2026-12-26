@@ -1,0 +1,115 @@
+use schema::*;
+use sys_device_model::{AVSpec,AVReg};
+extern "C" {fn fprintf(f:*void,fmt:*u8,...)->i32;}
+
+// Generate addresses only from checked, ordered integer fields. A balanced
+// tree avoids a device-wide scan. The library still checks exact identity,
+// width, offset, access rights and state before touching guest bytes.
+fn dispatch(f:*void,s:*DeviceSchema,lo:u32,hi:u32) {
+    if hi-lo==1 {
+        fprintf(f,"return asdev_selected(d,%llu,%u,addr,n,wr,bytes);\n",s.layout,lo);
+        return;
+    }
+    let mid:u32=lo+(hi-lo)/2;
+    fprintf(f,"if addr<%llu {\n",s.spec.base+(s.regs[mid].offset as u64));
+    dispatch(f,s,lo,mid);
+    fprintf(f,"%s","} else {\n");
+    dispatch(f,s,mid,hi);
+    fprintf(f,"%s","}\n");
+}
+// A dense bank needs no search. asdev_selected checks the actual address
+// against the selected offset, including sub-word and end-of-window cases.
+fn uniform_bank(s:*DeviceSchema)->bool {
+    let width:u32=s.regs[0].width;
+    let mut i:u32=0;
+    while i<s.count {
+        if s.regs[i].width!=width || s.regs[i].offset!=i*width {return false;}
+        i+=1;
+    }
+    true
+}
+pub fn emit_model(f:*void,s:*DeviceSchema) {
+    let name:*u8=device_name(s);
+    let p:*AVSpec=&s.spec as *AVSpec;
+    fprintf(f,"%s","use sys_device_model::{AVSpec,AVReg};\nextern \"C\" {\n    fn asdev_new(s:*AVSpec,r:*AVReg,n:u32,out:**void)->i32;\n    fn asdev_selected(d:*void,layout:u64,i:u32,addr:u64,n:u32,wr:u32,bytes:*u8)->i32;\n}\n");
+    fprintf(f,"#[no_mangle]\npub fn avd_%s_new(out:**void)->i32 {\n",name);
+    fprintf(f,"let spec:AVSpec=AVSpec{base:%llu,span:%llu,features:%llu,required:%llu,aperture:%llu,",
+        p.base,p.span,p.features,p.required,p.aperture);
+    fprintf(f,"version:%u,vendor:%u,device:%u,class_code:%u,revision:%u,irq:%u,depth:%u,endian:%u};\n",
+        p.version,p.vendor,p.device,p.class_code,p.revision,p.irq,p.depth,p.endian);
+    fprintf(f,"let regs:[AVReg;%u]=[\n",s.count);
+    let mut i:u32=0;
+    while i<s.count {
+        let r:AVReg=s.regs[i];
+        fprintf(f,"AVReg{initial:%llu,mask:%llu,offset:%u,width:%u,access:%u,role:%u}",
+            r.initial,r.mask,r.offset,r.width,r.access,r.role);
+        if i+1<s.count {fprintf(f,"%s",",");}
+        fprintf(f," // %s\n",reg_name(s,i));
+        i+=1;
+    }
+    fprintf(f,"];\nasdev_new(&spec as *AVSpec,&regs[0] as *AVReg,%u,out)\n}\n",s.count);
+    fprintf(f,"#[no_mangle]\npub fn avd_%s_mmio(d:*void,addr:u64,n:u32,wr:u32,bytes:*u8)->i32 {\n",name);
+    if uniform_bank(s) {
+        fprintf(f,"if addr<%llu || addr-%llu>=%u {return -2;}\n",p.base,p.base,s.count*s.regs[0].width);
+        fprintf(f,"return asdev_selected(d,%llu,((addr-%llu)/%u) as u32,addr,n,wr,bytes);\n",
+            s.layout,p.base,s.regs[0].width);
+    } else {dispatch(f,s,0,s.count);}
+    fprintf(f,"%s","}\n");
+}
+pub fn emit_header(f:*void,s:*DeviceSchema) {
+    let name:*u8=device_name(s);
+    fprintf(f,"#ifndef AETHER_DEVICE_%s_H\n#define AETHER_DEVICE_%s_H\n#include \"asys_device.h\"\n",name,name);
+    fprintf(f,"#define avd_%s_layout UINT64_C(%llu)\n#define avd_%s_base UINT64_C(%llu)\n",name,s.layout,name,s.spec.base);
+    let mut i:u32=0;
+    while i<s.count {
+        fprintf(f,"#define avd_%s_addr_%s UINT64_C(%llu)\n#define avd_%s_size_%s %uu\n",name,reg_name(s,i),
+            s.spec.base+(s.regs[i].offset as u64),name,reg_name(s,i),s.regs[i].width);
+        i+=1;
+    }
+    fprintf(f,"%s","#ifdef __cplusplus\nextern \"C\" {\n#endif\n");
+    fprintf(f,"int32_t avd_%s_new(AVDevice **);\n",name);
+    fprintf(f,"int32_t avd_%s_mmio(AVDevice *, uint64_t, uint32_t, uint32_t, uint8_t *);\n",name);
+    fprintf(f,"%s","#ifdef __cplusplus\n}\n#endif\n#endif\n");
+}
+pub fn emit_rust(f:*void,s:*DeviceSchema) {
+    let name:*u8=device_name(s);
+    fprintf(f,"#![allow(non_upper_case_globals)]\nuse core::ffi::c_void;\npub const LAYOUT: u64 = %llu;\n",s.layout);
+    let mut i:u32=0;
+    while i<s.count {
+        fprintf(f,"pub const addr_%s: u64 = %llu;\npub const size_%s: u32 = %u;\n",reg_name(s,i),
+            s.spec.base+(s.regs[i].offset as u64),reg_name(s,i),s.regs[i].width);
+        i+=1;
+    }
+    fprintf(f,"unsafe extern \"C\" {\n pub fn avd_%s_new(out: *mut *mut c_void) -> i32;\n",name);
+    fprintf(f," pub fn avd_%s_mmio(d: *mut c_void, addr: u64, width: u32, write: u32, bytes: *mut u8) -> i32;\n",name);
+    fprintf(f,"%s"," pub fn asdev_start(d: *mut c_void, features: u64) -> i32;\n pub fn asdev_close(d: *mut c_void) -> i32;\n}\n");
+}
+pub fn emit_fixture(f:*void,s:*DeviceSchema) {
+    let name:*u8=device_name(s);
+    fprintf(f,"%s","#include \"device.h\"\n#include <assert.h>\n#ifdef NDEBUG\n#error assertions required\n#endif\n");
+    fprintf(f,"int main(void){AVDevice *d=0; AVSpec s; uint32_t n; uint64_t k; uint8_t b[8]={0};\nassert(!avd_%s_new(&d));\n",name);
+    fprintf(f,"assert(!asdev_caps(d,&s,&n,&k) && n==%u && k==avd_%s_layout);\n",s.count,name);
+    fprintf(f,"%s","assert(!asdev_start(d,s.required));\n");
+    let mut i:u32=0;
+    while i<s.count {
+        fprintf(f,"assert(avd_%s_mmio(d,avd_%s_addr_%s,0,0,b)==AS_RANGE);\n",name,name,reg_name(s,i));
+        i+=1;
+    }
+    fprintf(f,"%s","assert(!asdev_suspend(d));assert(!asdev_resume(d));assert(!asdev_close(d));return 0;}\n");
+}
+pub fn emit_doc(f:*void,s:*DeviceSchema) {
+    let p:*AVSpec=&s.spec as *AVSpec;
+    fprintf(f,"# %s\n\nDevice v%u, ABI 1, layout `%016llx`. PCI `%04x:%04x`, class `%06x`, revision %u.\n\n",
+        device_name(s),p.version,s.layout,p.vendor,p.device,p.class_code,p.revision);
+    let order:*u8=if p.endian==0 {"little"} else {"big"};
+    fprintf(f,"The %s-endian MMIO region starts at `0x%llx` and spans %llu bytes. IRQ %u. Each FIFO holds %u entries. Shared bytes %llu.\n\n",order,p.base,p.span,p.irq,p.depth,p.aperture);
+    fprintf(f,"Start with an accepted subset of `0x%llx` including `0x%llx`. Reset discards queued events. Suspend before saving or restoring.\n\n",p.features,p.required);
+    fprintf(f,"%s","|Register|Offset|Bytes|Access|Role|Reset storage|Mask|\n|---|---:|---:|---|---|---:|---:|\n");
+    let mut i:u32=0;
+    while i<s.count {
+        let r:AVReg=s.regs[i];
+        fprintf(f,"|`%s`|%u|%u|%s|%s|0x%llx|0x%llx|\n",reg_name(s,i),r.offset,r.width,
+             policy_name(r.access),role_name(r.role),r.initial,r.mask);
+        i+=1;
+    }
+}

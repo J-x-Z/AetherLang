@@ -1,0 +1,63 @@
+use schema::*;
+use emit::*;
+use alloc::alloc_zeroed;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn snprintf(p:*u8,n:usize,fmt:*u8,...)->i32;
+    fn fopen(path:*u8,mode:*u8)->*void;
+    fn ferror(fp:*void)->i32;
+    fn fclose(fp:*void)->i32;
+    fn mkdir(path:*u8,mode:u32)->i32;
+    fn rmdir(path:*u8)->i32;
+    fn remove(path:*u8)->i32;
+    fn free(p:*void);
+}
+fn generate(s:*DeviceSchema,path:*u8)->bool {
+    if mkdir(path,448)!=0 {return false;}
+    let files:[*u8;5]=["device.aeth","device.h","device.rs","fixture.c","DEVICE.md"];
+    let mut buf:[u8;4096]=[0;4096];
+    let dest:*u8=&mut buf[0] as *u8;
+    let mut i:u32=0;
+    while i<5 {
+        let n:i32=snprintf(dest,4096,"%s/%s",path,files[i]);
+        if n<=0 || n>=4096 {break;}
+        let f:*void=fopen(dest,"wb");
+        if f==0 as *void {break;}
+        if i==0 {emit_model(f,s);}
+        else if i==1 {emit_header(f,s);}
+        else if i==2 {emit_rust(f,s);}
+        else if i==3 {emit_fixture(f,s);}
+        else {emit_doc(f,s);}
+        let failed:i32=ferror(f);
+        if fclose(f)!=0 || failed!=0 {remove(dest);break;}
+        i+=1;
+    }
+    if i==5 {return true;}
+    while i!=0 {
+        i-=1;snprintf(dest,4096,"%s/%s",path,files[i]);remove(dest);
+    }
+    rmdir(path);false
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc==2 && eq(argv[1],"--version") {printf("%s","aether-vdevice 1 (AVD1)\n");return 0;}
+    let check:bool=argc==3 && eq(argv[1],"check");
+    let write:bool=argc==5 && eq(argv[1],"generate") && eq(argv[3],"--out");
+    if !check && !write {
+        printf("%s","aether-vdevice check DEVICE.json\naether-vdevice generate DEVICE.json --out NEW_DIR\n");
+        if argc==2 && eq(argv[1],"--help") {return 0;}
+        return 2;
+    }
+    let s:*DeviceSchema=alloc_zeroed(1,size_of(DeviceSchema) as u64) as *DeviceSchema;
+    if s==0 as *DeviceSchema {return 1;}
+    let mut rc:i32=1;
+    if read_schema(s,argv[2]) {
+        if write && !generate(s,argv[4]) {printf("aether-vdevice: %s: expected a writable new directory\n",argv[4]);}
+        else {
+            printf("{\"abi\":1,\"name\":\"%s\",\"version\":%u,\"registers\":%u,\"layout\":\"%016llx\"}\n",
+              device_name(s),s.spec.version,s.count,s.layout);
+            rc=0;
+        }
+    }
+    free(s as *void);
+    rc
+}

@@ -1,0 +1,360 @@
+// Owned by one serialized dispatch domain. No locks, callbacks or host
+// addresses in guest data. A checked-out TX ticket pins the queue head.
+use sys_device_model::*;
+use sys_wire::*;
+use alloc::alloc_zeroed;
+use sha256::{Sha256,sha256_new,sha256_update,sha256_digest};
+extern "C" {
+    fn free(p:*void);
+    fn memset(dst:*void,c:i32,n:usize)->*void;
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+    fn memcmp(a:*void,b:*void,n:usize)->i32;
+}
+struct AVState {
+    accepted:u64,clock:u64,regs:[u64;64],
+    phase:u32,pending:u32,rx_head:u32,rx_count:u32,tx_head:u32,tx_count:u32,
+    rx:[u64;256],tx:[AVMessage;256]
+}
+pub struct AVDevice {
+    spec:AVSpec,layout:u64,count:u32,lookup:[u32;16],regs:[AVReg;64],
+    serial:u64,loan:u64,st:AVState
+}
+#[no_mangle]
+pub fn asdev_abi()->u32 {1}
+#[no_mangle]
+pub fn asdev_reset(d:*AVDevice)->i32 {
+    if d==0 as *AVDevice {return AS_INVALID;}
+    if d.loan!=0 {return AS_BUSY;}
+    memset(&mut d.st as *AVState as *void,0,size_of(AVState));
+    d.st.phase=AV_CONFIG;
+    let mut i:u32=0;
+    while i<d.count {d.st.regs[i]=d.regs[i].initial;i+=1;}
+    0
+}
+#[no_mangle]
+pub fn asdev_new(s:*AVSpec,r:*AVReg,n:u32,out:**AVDevice)->i32 {
+    if out==0 as **AVDevice {return AS_INVALID;}
+    *out=0 as *AVDevice;
+    let rc:i32=av_validate(s,r,n);
+    if rc!=0 {return rc;}
+    let d:*AVDevice=alloc_zeroed(1,size_of(AVDevice) as u64) as *AVDevice;
+    if d==0 as *AVDevice {return AS_NOMEM;}
+    d.spec=*s;d.layout=av_layout(s,r,n);d.count=n;
+    let mut i:u32=0;
+    while i<n {
+        d.regs[i]=r[i];
+        if r[i].role!=AV_STORAGE {d.lookup[r[i].role]=i+1;}
+        i+=1;
+    }
+    asdev_reset(d);
+    *out=d;0
+}
+#[no_mangle]
+pub fn asdev_close(d:*AVDevice)->i32 {
+    if d==0 as *AVDevice {return AS_INVALID;}
+    if d.loan!=0 {return AS_BUSY;}
+    free(d as *void);0
+}
+#[no_mangle]
+pub fn asdev_caps(d:*AVDevice,s:*AVSpec,n:*u32,layout:*u64)->i32 {
+    if d==0 as *AVDevice || s==0 as *AVSpec || n==0 as *u32 || layout==0 as *u64 {return AS_INVALID;}
+    *s=d.spec;*n=d.count;*layout=d.layout;0
+}
+// Static PCI type-0 identity view. BAR assignment and bus routing belong
+// to the VMM. The device model never mutates platform configuration.
+#[no_mangle]
+pub fn asdev_pci(d:*AVDevice,offset:u32,width:u32,out:*u8)->i32 {
+    if d==0 as *AVDevice || out==0 as *u8 || !sys_width(width) || width>4 {return AS_INVALID;}
+    if offset>64-width {return AS_RANGE;}
+    if (offset&(width-1))!=0 {return AS_ALIGN;}
+    let mut b:[u8;64]=[0;64];
+    let p:*u8=&mut b[0] as *u8;
+    sys_put(p,2,0,d.spec.vendor as u64);
+    sys_put(p+2,2,0,d.spec.device as u64);
+    p[8]=d.spec.revision as u8;
+    sys_put(p+9,3,0,d.spec.class_code as u64);
+    sys_put(p+16,8,0,d.spec.base|4);
+    p[60]=d.spec.irq as u8;p[61]=1;
+    sys_put(out,width,0,sys_get(p+offset,width,0));0
+}
+fn av_features(d:*AVDevice,value:u64)->bool {
+    (value&~d.spec.features)==0 && (value&d.spec.required)==d.spec.required
+}
+#[no_mangle]
+pub fn asdev_start(d:*AVDevice,features:u64)->i32 {
+    if d==0 as *AVDevice {return AS_INVALID;}
+    if d.st.phase!=AV_CONFIG {return AS_STATE;}
+    if !av_features(d,features) {return AS_VERSION;}
+    d.st.accepted=features;d.st.phase=AV_RUNNING;0
+}
+#[no_mangle]
+pub fn asdev_suspend(d:*AVDevice)->i32 {
+    if d==0 as *AVDevice {return AS_INVALID;}
+    if d.loan!=0 {return AS_BUSY;}
+    if d.st.phase!=AV_RUNNING {return AS_STATE;}
+    d.st.phase=AV_SUSPENDED;0
+}
+#[no_mangle]
+pub fn asdev_resume(d:*AVDevice)->i32 {
+    if d==0 as *AVDevice {return AS_INVALID;}
+    if d.st.phase!=AV_SUSPENDED {return AS_STATE;}
+    d.st.phase=AV_RUNNING;0
+}
+#[no_mangle]
+pub fn asdev_pending(d:*AVDevice)->u32 {
+    if d==0 as *AVDevice || d.st.phase!=AV_RUNNING {return 0;}
+    d.st.pending
+}
+fn av_value(d:*AVDevice,k:u32)->u64 {
+    if d.lookup[k]==0 {return 0;}
+    d.st.regs[d.lookup[k]-1]
+}
+fn av_range(d:*AVDevice,at:u64,n:u64)->bool {
+    if d.spec.aperture==0 {return at==0 && n==0;}
+    n>0 && at<d.spec.aperture && n<=d.spec.aperture-at
+}
+fn av_timer(d:*AVDevice) {
+    let next:u64=av_value(d,AV_ALARM);
+    if next!=0 && next<=d.st.clock {
+        d.st.regs[d.lookup[AV_ALARM]-1]=0;
+        d.st.pending|=AV_TIMER_BIT;
+    }
+}
+#[no_mangle]
+pub fn asdev_advance(d:*AVDevice,ticks:u64)->i32 {
+    if d==0 as *AVDevice {return AS_INVALID;}
+    if d.st.phase!=AV_RUNNING {return AS_STATE;}
+    if d.lookup[AV_NOW]==0 {return AS_PERMISSION;}
+    if ticks>AS_MAX-d.st.clock {return AS_RANGE;}
+    d.st.clock+=ticks;av_timer(d);0
+}
+fn av_host(d:*AVDevice,k:u32,x:u64)->i32 {
+    if d==0 as *AVDevice {return AS_INVALID;}
+    if d.st.phase!=AV_RUNNING {return AS_STATE;}
+    if d.lookup[k]==0 {return AS_PERMISSION;}
+    if x>d.regs[d.lookup[k]-1].mask {return AS_RANGE;}
+    0
+}
+#[no_mangle]
+pub fn asdev_offer(d:*AVDevice,x:u64)->i32 {
+    let rc:i32=av_host(d,AV_RX,x);
+    if rc!=0 {return rc;}
+    if d.st.rx_count==d.spec.depth {return AS_FULL;}
+    d.st.rx[(d.st.rx_head+d.st.rx_count)&(d.spec.depth-1)]=x;
+    d.st.rx_count+=1;d.st.pending|=AV_RX_BIT;0
+}
+#[no_mangle]
+pub fn asdev_sample(d:*AVDevice,x:u64)->i32 {
+    let rc:i32=av_host(d,AV_SAMPLE,x);
+    if rc!=0 {return rc;}
+    d.st.regs[d.lookup[AV_SAMPLE]-1]=x;d.st.pending|=AV_SAMPLE_BIT;0
+}
+#[no_mangle]
+pub fn asdev_take(d:*AVDevice,out:*AVMessage)->i32 {
+    if d==0 as *AVDevice || out==0 as *AVMessage {return AS_INVALID;}
+    if d.st.phase!=AV_RUNNING {return AS_STATE;}
+    if d.loan!=0 {return AS_BUSY;}
+    if d.st.tx_count==0 {return AS_EMPTY;}
+    if d.serial==AS_MAX {return AS_LIMIT;}
+    d.serial+=1;d.loan=d.serial;
+    *out=d.st.tx[d.st.tx_head];out.ticket=d.loan;0
+}
+#[no_mangle]
+pub fn asdev_finish(d:*AVDevice,ticket:u64,commit:u32,value:u64)->i32 {
+    if d==0 as *AVDevice || commit>1 {return AS_INVALID;}
+    if ticket==0 || ticket!=d.loan {return AS_STALE;}
+    if commit==1 {
+        let slot:u32=d.lookup[AV_DONE];
+        if slot>0 {
+            if value>d.regs[slot-1].mask {return AS_RANGE;}
+            d.st.regs[slot-1]=value;
+        }
+        d.st.tx_head=(d.st.tx_head+1)&(d.spec.depth-1);
+        d.st.tx_count-=1;d.st.pending|=AV_DONE_BIT;
+    }
+    d.loan=0;0
+}
+fn av_send(d:*AVDevice,x:u64)->i32 {
+    if d.st.tx_count==d.spec.depth {return AS_FULL;}
+    let start:u64=av_value(d,AV_OFFSET);
+    let len:u64=av_value(d,AV_LENGTH);
+    if !av_range(d,start,len) {return AS_RANGE;}
+    let tail:u32=(d.st.tx_head+d.st.tx_count)&(d.spec.depth-1);
+    d.st.tx[tail]=AVMessage{value:x,offset:start,length:len,ticket:0};
+    d.st.tx_count+=1;0
+}
+fn av_read(d:*AVDevice,i:u32)->u64 {
+    let k:u32=d.regs[i].role;
+    if k==AV_FEATURES {return d.spec.features;}
+    if k==AV_ACCEPT {return d.st.accepted;}
+    if k==AV_STATUS {return d.st.phase as u64;}
+    if k==AV_IRQ {return d.st.pending as u64;}
+    if k==AV_RX && d.st.rx_count>0 {return d.st.rx[d.st.rx_head];}
+    if k==AV_NOW {return d.st.clock;}
+    if k==AV_ID {return ((d.spec.device as u64)<<16)|(d.spec.vendor as u64);}
+    if k==AV_RX_COUNT {return d.st.rx_count as u64;}
+    if k==AV_TX_SPACE {return (d.spec.depth-d.st.tx_count) as u64;}
+    d.st.regs[i]
+}
+#[no_mangle]
+pub fn asdev_debug(d:*AVDevice,index:u32,r:*AVReg,value:*u64)->i32 {
+    if d==0 as *AVDevice || r==0 as *AVReg || value==0 as *u64 {return AS_INVALID;}
+    if index>=d.count {return AS_RANGE;}
+    *r=d.regs[index];*value=av_read(d,index);0
+}
+fn av_io(d:*AVDevice,i:u32,n:u32,wr:u32,data:*u8)->i32 {
+    let r:*AVReg=&d.regs[i] as *AVReg;
+    if n!=r.width {return AS_RANGE;}
+    let k:u32=r.role;
+    if d.st.phase!=AV_RUNNING {
+        if d.st.phase==AV_SUSPENDED || (k!=AV_ACCEPT && k!=AV_FEATURES && k!=AV_ID && k!=AV_STATUS) {return AS_STATE;}
+    }
+    if wr==0 {
+        if r.access==AV_WO {return AS_PERMISSION;}
+        if k==AV_RX && d.st.rx_count==0 {return AS_EMPTY;}
+        sys_put(data,n,d.spec.endian,av_read(d,i));
+        if k==AV_RX {
+            d.st.rx_head=(d.st.rx_head+1)&(d.spec.depth-1);
+            d.st.rx_count-=1;
+        }
+        if r.access==AV_RC {d.st.regs[i]&=~r.mask;}
+        return 0;
+    }
+    if r.access==AV_RO || r.access==AV_RC {return AS_PERMISSION;}
+    let x:u64=sys_get(data,n,d.spec.endian);
+    if k==AV_ACCEPT {return asdev_start(d,x);}
+    if k==AV_TX {return av_send(d,x);}
+    if k==AV_IRQ {d.st.pending&=~(x as u32);return 0;}
+    if r.access==AV_W1C {d.st.regs[i]&=~(x&r.mask);}
+    else {d.st.regs[i]=(d.st.regs[i]&~r.mask)|(x&r.mask);}
+    if k==AV_ALARM {av_timer(d);}
+    0
+}
+#[no_mangle]
+pub fn asdev_selected(d:*AVDevice,layout:u64,i:u32,addr:u64,n:u32,wr:u32,data:*u8)->i32 {
+    if d==0 as *AVDevice || data==0 as *u8 || wr>1 {return AS_INVALID;}
+    if d.layout!=layout {return AS_VERSION;}
+    if i>=d.count || addr<d.spec.base || addr-d.spec.base!=(d.regs[i].offset as u64) {return AS_RANGE;}
+    av_io(d,i,n,wr,data)
+}
+#[no_mangle]
+pub fn asdev_mmio(d:*AVDevice,addr:u64,n:u32,wr:u32,data:*u8)->i32 {
+    if d==0 as *AVDevice || data==0 as *u8 || wr>1 {return AS_INVALID;}
+    if addr<d.spec.base || addr-d.spec.base>=d.spec.span {return AS_RANGE;}
+    let offset:u32=(addr-d.spec.base) as u32;
+    let mut i:u32=0;
+    while i<d.count {
+        if d.regs[i].offset==offset {return av_io(d,i,n,wr,data);}
+        i+=1;
+    }
+    AS_RANGE
+}
+
+// AVD1 has no host-dependent padding, pointers, active loans or unused queue
+// slots. Only the VMM can checkpoint a suspended device. The trailing digest
+// detects damaged storage. The producer and mapping remain host-trusted.
+const AV_MAGIC:u64=0x31445641;
+fn av_size(regs:u32,rx:u32,tx:u32)->u32 {80+8*(regs+rx)+24*tx}
+#[no_mangle]
+pub fn asdev_snapshot_size(d:*AVDevice)->u32 {
+    if d==0 as *AVDevice {return 0;}
+    av_size(d.count,d.st.rx_count,d.st.tx_count)
+}
+fn av_digest(p:*u8,n:u32,save:bool)->bool {
+    let mut state:Sha256=sha256_new();
+    if !sha256_update(&mut state as *Sha256,p,(n-32) as u64) {return false;}
+    let hash:[u8;32]=sha256_digest(state);
+    let address:*void=(p+(n-32)) as *void;
+    let bytes:*void=&hash[0] as *u8 as *void;
+    if save {memcpy(address,bytes,32);return true;}
+    memcmp(address,bytes,32)==0
+}
+#[no_mangle]
+pub fn asdev_save(d:*AVDevice,p:*u8,n:u32)->i32 {
+    if d==0 as *AVDevice || p==0 as *u8 {return AS_INVALID;}
+    if d.st.phase!=AV_SUSPENDED {return AS_STATE;}
+    if n!=asdev_snapshot_size(d) {return AS_RANGE;}
+    sys_put(p,4,0,AV_MAGIC);sys_put(p+4,4,0,d.spec.version as u64);
+    sys_put(p+8,8,0,d.layout);
+    sys_put(p+16,8,0,d.st.accepted);sys_put(p+24,8,0,d.st.clock);
+    sys_put(p+32,4,0,d.st.pending as u64);sys_put(p+36,4,0,d.count as u64);
+    sys_put(p+40,4,0,d.st.rx_count as u64);sys_put(p+44,4,0,d.st.tx_count as u64);
+    let mut i:u32=0;
+    let mut at:u32=48;
+    while i<d.count {sys_put(p+at,8,0,d.st.regs[i]);i+=1;at+=8;}
+    i=0;
+    while i<d.st.rx_count {
+        sys_put(p+at,8,0,d.st.rx[(d.st.rx_head+i)&(d.spec.depth-1)]);
+        i+=1;at+=8;
+    }
+    i=0;
+    while i<d.st.tx_count {
+        let item:AVMessage=d.st.tx[(d.st.tx_head+i)&(d.spec.depth-1)];
+        sys_put(p+at,8,0,item.value);
+        sys_put(p+at+8,8,0,item.offset);
+        sys_put(p+at+16,8,0,item.length);
+        i+=1;at+=24;
+    }
+    if !av_digest(p,n,true) {return AS_FORMAT;}
+    0
+}
+fn av_decode(d:*AVDevice,p:*u8,n:u32,st:*AVState)->i32 {
+    if n<80 {return AS_RANGE;}
+    if sys_get(p,4,0)!=AV_MAGIC || sys_get(p+4,4,0)!=(d.spec.version as u64) ||
+       sys_get(p+8,8,0)!=d.layout || sys_get(p+36,4,0)!=(d.count as u64) {return AS_VERSION;}
+    st.rx_count=sys_get(p+40,4,0) as u32;
+    st.tx_count=sys_get(p+44,4,0) as u32;
+    if st.rx_count>d.spec.depth || st.tx_count>d.spec.depth ||
+       n!=av_size(d.count,st.rx_count,st.tx_count) {return AS_RANGE;}
+    if !av_digest(p,n,false) {return AS_FORMAT;}
+    st.phase=AV_SUSPENDED;
+    st.accepted=sys_get(p+16,8,0);st.clock=sys_get(p+24,8,0);
+    st.pending=sys_get(p+32,4,0) as u32;
+    if !av_features(d,st.accepted) || st.pending>15 ||
+       (d.lookup[AV_NOW]==0 && st.clock!=0) ||
+       (d.lookup[AV_RX]==0 && (st.rx_count!=0 || (st.pending&AV_RX_BIT)!=0)) ||
+       (d.lookup[AV_TX]==0 && (st.tx_count!=0 || (st.pending&AV_DONE_BIT)!=0)) ||
+       (d.lookup[AV_ALARM]==0 && (st.pending&AV_TIMER_BIT)!=0) ||
+       (d.lookup[AV_SAMPLE]==0 && (st.pending&AV_SAMPLE_BIT)!=0) {return AS_FORMAT;}
+    let mut i:u32=0;
+    let mut at:u32=48;
+    while i<d.count {
+        let r:AVReg=d.regs[i];
+        let x:u64=sys_get(p+at,8,0);
+        if (x&~r.mask)!=(r.initial&~r.mask) {return AS_FORMAT;}
+        let k:u32=r.role;
+        if k==AV_STORAGE {
+            if (r.access==AV_RO && x!=r.initial) ||
+               ((r.access==AV_W1C || r.access==AV_RC) && (x&~r.initial)!=0) {return AS_FORMAT;}
+        } else if k==AV_ALARM {
+            if x!=0 && x<=st.clock {return AS_FORMAT;}
+        } else if k!=AV_OFFSET && k!=AV_LENGTH && k!=AV_DONE && k!=AV_SAMPLE && x!=0 {
+            return AS_FORMAT;
+        }
+        st.regs[i]=x;i+=1;at+=8;
+    }
+    i=0;
+    while i<st.rx_count {
+        let x:u64=sys_get(p+at,8,0);
+        if x>d.regs[d.lookup[AV_RX]-1].mask {return AS_FORMAT;}
+        st.rx[i]=x;i+=1;at+=8;
+    }
+    i=0;
+    while i<st.tx_count {
+        let item:AVMessage=AVMessage{value:sys_get(p+at,8,0),offset:sys_get(p+at+8,8,0),
+            length:sys_get(p+at+16,8,0),ticket:0};
+        if !av_range(d,item.offset,item.length) || item.value>d.regs[d.lookup[AV_TX]-1].mask {return AS_FORMAT;}
+        st.tx[i]=item;i+=1;at+=24;
+    }
+    0
+}
+#[no_mangle]
+pub fn asdev_restore(d:*AVDevice,p:*u8,n:u32)->i32 {
+    if d==0 as *AVDevice || p==0 as *u8 {return AS_INVALID;}
+    if d.st.phase!=AV_SUSPENDED {return AS_STATE;}
+    let st:*AVState=alloc_zeroed(1,size_of(AVState) as u64) as *AVState;
+    if st==0 as *AVState {return AS_NOMEM;}
+    let rc:i32=av_decode(d,p,n,st);
+    if rc==0 {d.st=*st;}
+    free(st as *void);rc
+}

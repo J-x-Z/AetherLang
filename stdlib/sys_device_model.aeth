@@ -1,0 +1,110 @@
+// Immutable register semantics shared by the schema compiler, generated
+// constructors and the native VMM library. No target pointers in the schema.
+use sys_wire::*;
+pub const AV_RO:u32=1;
+pub const AV_WO:u32=2;
+pub const AV_RW:u32=3;
+pub const AV_W1C:u32=4;
+pub const AV_RC:u32=5;
+pub const AV_STORAGE:u32=0;
+pub const AV_FEATURES:u32=1;
+pub const AV_ACCEPT:u32=2;
+pub const AV_STATUS:u32=3;
+pub const AV_IRQ:u32=4;
+pub const AV_TX:u32=5;
+pub const AV_RX:u32=6;
+pub const AV_NOW:u32=7;
+pub const AV_ALARM:u32=8;
+pub const AV_SAMPLE:u32=9;
+pub const AV_OFFSET:u32=10;
+pub const AV_LENGTH:u32=11;
+pub const AV_ID:u32=12;
+pub const AV_DONE:u32=13;
+pub const AV_RX_COUNT:u32=14;
+pub const AV_TX_SPACE:u32=15;
+pub const AV_CONFIG:u32=1;
+pub const AV_RUNNING:u32=2;
+pub const AV_SUSPENDED:u32=3;
+pub const AV_RX_BIT:u32=1;
+pub const AV_DONE_BIT:u32=2;
+pub const AV_TIMER_BIT:u32=4;
+pub const AV_SAMPLE_BIT:u32=8;
+pub struct AVSpec {
+    pub base:u64,pub span:u64,pub features:u64,pub required:u64,pub aperture:u64,
+    pub version:u32,pub vendor:u32,pub device:u32,pub class_code:u32,
+    pub revision:u32,pub irq:u32,pub depth:u32,pub endian:u32
+}
+pub struct AVReg {
+    pub initial:u64,pub mask:u64,pub offset:u32,pub width:u32,pub access:u32,pub role:u32
+}
+pub struct AVMessage {pub value:u64,pub offset:u64,pub length:u64,pub ticket:u64}
+fn av_has(roles:u32,id:u32)->bool {(roles&((1 as u32)<<id))!=0}
+fn register_ok(s:*AVSpec,r:*AVReg)->bool {
+    if !sys_width(r.width) || r.access<1 || r.access>5 || r.role>AV_TX_SPACE {return false;}
+    let max:u64=sys_mask(r.width*8);
+    if r.initial>max || r.mask>max || r.mask==0 {return false;}
+    if r.role==AV_STORAGE {return true;}
+    if r.initial!=0 || r.mask!=max {return false;}
+    if r.role==AV_ACCEPT {return r.access==AV_WO && s.features<=max;}
+    if r.role==AV_IRQ {return r.access==AV_W1C;}
+    if r.role==AV_TX {return r.access==AV_WO;}
+    if r.role==AV_ALARM {return r.access==AV_RW && r.width==8;}
+    if r.role==AV_OFFSET || r.role==AV_LENGTH {return r.access==AV_RW && max>=s.aperture;}
+    if r.access!=AV_RO {return false;}
+    if r.role==AV_NOW {return r.width==8;}
+    if r.role==AV_FEATURES {return s.features<=max;}
+    if r.role==AV_ID {return r.width==4;}
+    if r.role==AV_RX_COUNT || r.role==AV_TX_SPACE {return max>=s.depth as u64;}
+    true
+}
+pub fn av_validate(s:*AVSpec,r:*AVReg,n:u32)->i32 {
+    if s==0 as *AVSpec || r==0 as *AVReg || n==0 || n>64 {return AS_INVALID;}
+    if s.version==0 || s.vendor==0 || s.vendor>=65535 || s.device>65535 ||
+       s.class_code>16777215 || s.revision>255 || s.irq>255 || s.endian>1 ||
+       s.depth>256 || !sys_pow2(s.depth as u64) || (s.required&~s.features)!=0 {return AS_FORMAT;}
+    if !sys_pow2(s.span) || s.span<16 || s.span>4294967296 || (s.base&(s.span-1))!=0 ||
+       s.base>AS_MAX-(s.span-1) {return AS_RANGE;}
+    let mut roles:u32=0;
+    let mut end:u64=0;
+    let mut i:u32=0;
+    while i<n {
+        let p:*AVReg=r+i;
+        if !register_ok(s,p) {return AS_FORMAT;}
+        if (p.offset&(p.width-1))!=0 {return AS_ALIGN;}
+        if (p.offset as u64)<end {return AS_RANGE;}
+        end=(p.offset as u64)+(p.width as u64);
+        if end>s.span {return AS_RANGE;}
+        if p.role!=AV_STORAGE {
+            if av_has(roles,p.role) {return AS_FORMAT;}
+            roles|=(1 as u32)<<p.role;
+        }
+        i+=1;
+    }
+    let tx:bool=av_has(roles,AV_TX);
+    let sh:bool=s.aperture!=0;
+    if av_has(roles,AV_OFFSET)!=sh || av_has(roles,AV_LENGTH)!=sh ||
+       ((sh || av_has(roles,AV_DONE) || av_has(roles,AV_TX_SPACE)) && !tx) ||
+       (av_has(roles,AV_RX_COUNT) && !av_has(roles,AV_RX)) ||
+       (av_has(roles,AV_ALARM) && !av_has(roles,AV_NOW)) {return AS_FORMAT;}
+    0
+}
+// Stable compatibility token over numeric semantics, independent of host
+// byte order and padding. This is not an integrity or authenticity check.
+fn av_mix(h:u64,x:u64)->u64 {(h^x)*1099511628211}
+pub fn av_layout(s:*AVSpec,r:*AVReg,n:u32)->u64 {
+    let mut h:u64=av_mix(14695981039346656037,n as u64);
+    h=av_mix(av_mix(av_mix(h,s.base),s.span),s.features);
+    h=av_mix(av_mix(h,s.required),s.aperture);
+    h=av_mix(av_mix(h,s.version as u64),s.vendor as u64);
+    h=av_mix(av_mix(h,s.device as u64),s.class_code as u64);
+    h=av_mix(av_mix(h,s.revision as u64),s.irq as u64);
+    h=av_mix(av_mix(h,s.depth as u64),s.endian as u64);
+    let mut i:u32=0;
+    while i<n {
+        h=av_mix(av_mix(h,r[i].initial),r[i].mask);
+        h=av_mix(av_mix(h,r[i].offset as u64),r[i].width as u64);
+        h=av_mix(av_mix(h,r[i].access as u64),r[i].role as u64);
+        i+=1;
+    }
+    h
+}

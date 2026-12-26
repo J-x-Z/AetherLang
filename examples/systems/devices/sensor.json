@@ -1,0 +1,27 @@
+{
+  "name": "sensor",
+  "version": 1,
+  "pci": {
+    "vendor": 65534,
+    "device": 16387,
+    "class": 1146880,
+    "revision": 1
+  },
+  "base": 4294979584,
+  "span": 4096,
+  "endian": "be",
+  "features": 7,
+  "required": 1,
+  "irq": 36,
+  "depth": 32,
+  "shared": 0,
+  "registers": [
+    {"name": "identity", "role": "id", "width": 4, "offset": 0, "access": "ro"},
+    {"name": "offer", "role": "features", "width": 8, "offset": 8, "access": "ro"},
+    {"name": "negotiate", "role": "accept", "width": 8, "offset": 16, "access": "wo"},
+    {"name": "phase", "role": "status", "width": 4, "offset": 24, "access": "ro"},
+    {"name": "interrupt", "role": "irq", "width": 4, "offset": 28, "access": "w1c"},
+    {"name": "latest", "role": "sample", "width": 4, "offset": 32, "access": "ro"},
+    {"name": "units", "role": "storage", "width": 2, "offset": 36, "access": "ro", "reset": 271}
+  ]
+}

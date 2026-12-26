@@ -1,0 +1,140 @@
+use sys_device_model::*;
+use sys_wire::{sys_mask,sys_width};
+use json::{JsonValue,JsonInput,JSON_STRING,JSON_ARRAY,JSON_OBJECT,json_kind,json_get,json_free,json_u64};
+use json_io::json_read_file;
+use result::Result;
+extern "C" {
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn printf(fmt:*u8,...)->i32;
+}
+pub struct AVName {pub bytes:[u8;33]}
+pub struct DeviceSchema {
+    pub spec:AVSpec,pub regs:[AVReg;64],pub count:u32,pub name:AVName,
+    pub names:[AVName;64],pub layout:u64,pub line:u32
+}
+pub fn eq(a:*u8,b:*u8)->bool {strcmp(a,b)==0}
+pub fn device_name(s:*DeviceSchema)->*u8 {&s.name.bytes[0] as *u8}
+pub fn reg_name(s:*DeviceSchema,i:u32)->*u8 {&s.names[i].bytes[0] as *u8}
+pub fn role_name(k:u32)->*u8 {
+    let roles:[*u8;16]=["storage","features","accept","status","irq","tx","rx","now",
+                       "alarm","sample","offset","length","id","done","rx_count","tx_space"];
+    roles[k]
+}
+pub fn policy_name(k:u32)->*u8 {
+    let rules:[*u8;6]=["","ro","wo","rw","w1c","rc"];
+    rules[k]
+}
+fn label(v:*JsonValue,dst:*u8)->bool {
+    if json_kind(v)!=JSON_STRING || v.text.len==0 || v.text.len>32 {return false;}
+    let mut i:u32=0;
+    while (i as u64)<v.text.len {
+        let c:u8=v.text.data[i];
+        if !(c>=97 && c<=122) && !(i!=0 && ((c>=48 && c<=57) ||
+           (c==95 && dst[i-1]!=95 && ((i+1) as u64)<v.text.len))) {return false;}
+        dst[i]=c;i+=1;
+    }
+    dst[i]=0;true
+}
+fn narrow(p:*JsonValue,k:*u8)->Result<u32,i32> {
+    let v:u64=json_u64(json_get(p,k))?;
+    if v>4294967295 {return Result::Err(24);}
+    Result::Ok(v as u32)
+}
+fn rule(p:*JsonValue,key:*u8)->Result<u32,i32> {
+    let mut b:[u8;33]=[0;33];
+    let text:*u8=&mut b[0] as *u8;
+    if !label(json_get(p,key),text) {return Result::Err(35);}
+    let policy:bool=eq(key,"access");
+    let mut i:u32=if policy {1} else {0};
+    let n:u32=if policy {6} else {16};
+    while i<n {
+        let word:*u8=if policy {policy_name(i)} else {role_name(i)};
+        if eq(text,word) {return Result::Ok(i);}
+        i+=1;
+    }
+    Result::Err(35)
+}
+fn parse_reg(s:*DeviceSchema,v:*JsonValue,i:u32)->Result<(),i32> {
+    if json_kind(v)!=JSON_OBJECT || !label(json_get(v,"name"),reg_name(s,i)) {return Result::Err(30);}
+    let mut j:u32=0;
+    while j<i {
+        if eq(reg_name(s,i),reg_name(s,j)) {return Result::Err(31);}
+        j+=1;
+    }
+    let r:*AVReg=&mut s.regs[i] as *AVReg;
+    r.offset=narrow(v,"offset")?;r.width=narrow(v,"width")?;
+    if !sys_width(r.width) {return Result::Err(32);}
+    r.role=rule(v,"role")?;r.access=rule(v,"access")?;
+    let mut fields:u32=5;
+    let initial:*JsonValue=json_get(v,"reset");
+    let mask:*JsonValue=json_get(v,"mask");
+    r.initial=0;r.mask=sys_mask(r.width*8);
+    if initial!=0 as *JsonValue {r.initial=json_u64(initial)?;fields+=1;}
+    if mask!=0 as *JsonValue {r.mask=json_u64(mask)?;fields+=1;}
+    if v.count!=fields {return Result::Err(33);}
+    Result::Ok(())
+}
+fn schema(s:*DeviceSchema,v:*JsonValue)->Result<(),i32> {
+    if json_kind(v)!=JSON_OBJECT || v.count!=12 {return Result::Err(33);}
+    if !label(json_get(v,"name"),device_name(s)) {return Result::Err(30);}
+    let p:*AVSpec=&mut s.spec as *AVSpec;
+    let pci:*JsonValue=json_get(v,"pci");
+    if json_kind(pci)!=JSON_OBJECT || pci.count!=4 {return Result::Err(33);}
+    p.version=narrow(v,"version")?;
+    p.vendor=narrow(pci,"vendor")?;p.device=narrow(pci,"device")?;
+    p.class_code=narrow(pci,"class")?;p.revision=narrow(pci,"revision")?;
+    p.base=json_u64(json_get(v,"base"))?;p.span=json_u64(json_get(v,"span"))?;
+    p.features=json_u64(json_get(v,"features"))?;p.required=json_u64(json_get(v,"required"))?;
+    p.aperture=json_u64(json_get(v,"shared"))?;
+    p.depth=narrow(v,"depth")?;p.irq=narrow(v,"irq")?;
+    let mut b:[u8;33]=[0;33];
+    let order:*u8=&mut b[0] as *u8;
+    if !label(json_get(v,"endian"),order) || (!eq(order,"le") && !eq(order,"be")) {return Result::Err(34);}
+    p.endian=if eq(order,"le") {0} else {1};
+    let list:*JsonValue=json_get(v,"registers");
+    if json_kind(list)!=JSON_ARRAY || list.count==0 || list.count>64 {return Result::Err(36);}
+    s.count=list.count;
+    let mut item:*JsonValue=list.first;
+    let mut i:u32=0;
+    while i<s.count {
+        s.line=i+1;
+        parse_reg(s,item,i)?;
+        item=item.next;i+=1;
+    }
+    s.line=0;
+    let regs:*AVReg=&mut s.regs[0] as *AVReg;
+    let code:i32=av_validate(p,regs,s.count);
+    if code!=0 {return Result::Err(code);}
+    s.layout=av_layout(p,regs,s.count);
+    Result::Ok(())
+}
+fn reason(code:i32)->*u8 {
+    if code==30 {return "identifier must use lowercase ASCII, digits and internal underscores (1-32)";}
+    if code==31 {return "duplicate register name";}
+    if code==32 {return "register width must be 1, 2, 4 or 8 bytes";}
+    if code==33 {return "unknown or missing schema key";}
+    if code==34 {return "endian must be le or be";}
+    if code==35 {return "unknown register role or access policy";}
+    if code==36 {return "expected one to 64 registers";}
+    if code==-2 {return "invalid aperture or overlapping, unordered or out-of-range register";}
+    if code==-3 {return "misaligned register";}
+    if code<0 {return "invalid device capabilities, access policy, width, mask or role combination";}
+    "expected a required unsigned integer field within range"
+}
+pub fn read_schema(s:*DeviceSchema,path:*u8)->bool {
+    let input:JsonInput=json_read_file(path);
+    if input.code!=0 {
+        printf("aether-vdevice: %s: invalid JSON or input, code %d at byte %llu\n",path,input.code,input.offset);
+        return false;
+    }
+    let parsed:Result<(),i32>=schema(s,input.doc.root);
+    json_free(input.doc);
+    match parsed {
+        Result::Ok(_)=>true,
+        Result::Err(code)=>{
+            if s.line!=0 {printf("aether-vdevice: %s: register %u: %s\n",path,s.line,reason(code));}
+            else {printf("aether-vdevice: %s: %s\n",path,reason(code));}
+            false
+        },
+    }
+}

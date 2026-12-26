@@ -1,0 +1,32 @@
+{
+  "name": "console",
+  "version": 1,
+  "pci": {
+    "vendor": 65534,
+    "device": 16384,
+    "class": 458754,
+    "revision": 1
+  },
+  "base": 4294967296,
+  "span": 4096,
+  "endian": "le",
+  "features": 7,
+  "required": 1,
+  "irq": 33,
+  "depth": 32,
+  "shared": 0,
+  "registers": [
+    {"name": "identity", "role": "id", "width": 4, "offset": 0, "access": "ro"},
+    {"name": "offer", "role": "features", "width": 8, "offset": 8, "access": "ro"},
+    {"name": "negotiate", "role": "accept", "width": 8, "offset": 16, "access": "wo"},
+    {"name": "phase", "role": "status", "width": 4, "offset": 24, "access": "ro"},
+    {"name": "interrupt", "role": "irq", "width": 4, "offset": 28, "access": "w1c"},
+    {"name": "write", "role": "tx", "width": 1, "offset": 32, "access": "wo"},
+    {"name": "read", "role": "rx", "width": 1, "offset": 33, "access": "ro"},
+    {"name": "ready", "role": "rx_count", "width": 4, "offset": 36, "access": "ro"},
+    {"name": "free", "role": "tx_space", "width": 4, "offset": 40, "access": "ro"},
+    {"name": "config", "role": "storage", "width": 4, "offset": 44, "access": "rw", "reset": 128, "mask": 15},
+    {"name": "sticky", "role": "storage", "width": 1, "offset": 48, "access": "w1c", "reset": 255, "mask": 63},
+    {"name": "latch", "role": "storage", "width": 1, "offset": 49, "access": "rc", "reset": 170, "mask": 15}
+  ]
+}
