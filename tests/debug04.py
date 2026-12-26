@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
+import select
 import subprocess
 import sys
 import tempfile
@@ -41,7 +43,7 @@ BREAKS = ["breakpoint set -f number.aeth -l 3", "breakpoint set -f number.aeth -
           "breakpoint set -f app.aeth -l 7"]
 
 
-def live(binary, log):
+def live(binary, log, remote=None):
     # Only run on request, using the test binary we just built.
     stops = [
         ("keep", 3, {"value": 5, "copy": 5}, ["main"]),
@@ -49,10 +51,13 @@ def live(binary, log):
         ("keep", 3, {"value": 12, "copy": 12}, ["offset", "outer", "main"]),
         ("resume__poll", 7, {"saved": 14, "resumed": 17}, ["outer", "main"]),
     ]
-    commands = BREAKS + ["run"]
+    commands = ([f"gdb-remote {remote}", *BREAKS, "breakpoint set -n done", "continue"]
+                if remote else BREAKS + ["run"])
     for _, _, values, _ in stops:
         names = "|".join(values)
         commands.extend([f'frame variable -r "__({names})$"', "thread backtrace -c 6", "continue"])
+    if remote:
+        commands += ["register read w0", "process detach"]
     text = lldb(binary, commands, log)
     blocks = text.split("(lldb) frame variable -r ")[1:]
     assert len(blocks) == len(stops), text
@@ -64,8 +69,54 @@ def live(binary, log):
             assert re.search(rf"__{key}\s*=\s*{value}\b", block), block
         for depth, caller in enumerate(callers, 1):
             assert re.search(rf"frame #{depth}: .*__{caller}\b", block), block
-    assert re.search(r"exited with status = 0\b", text), text
+    if remote:
+        final = text.rsplit("(lldb) continue",1)[1]
+        assert "stop reason = breakpoint" in final and "app.elf" in final and "done" in final
+        assert re.search(r"\bw0\s*=\s*0x0+\b", final), final
+    else:
+        assert re.search(r"exited with status = 0\b", text), text
     return stops
+
+
+def emulated(emitted, work):
+    # No host debug attachment. The unmodified C fixture has no hosted calls.
+    # In a guest with translation disabled ARM requires strictly aligned loads.
+    cc=os.environ.get("AETHER_DEBUG_CC","clang")
+    ld=os.environ.get("AETHER_DEBUG_LD","ld.lld")
+    qemu=os.environ.get("QEMU_AARCH64","qemu-system-aarch64")
+    binary=work/"app.elf"
+    invoke([cc,"--target=aarch64-none-elf","-ffreestanding","-mgeneral-regs-only",
+            "-mstrict-align","-g","-gdwarf-4","-O0","-fno-omit-frame-pointer",
+            "-c",emitted,"-o",work/"guest.o"])
+    invoke([cc,"--target=aarch64-none-elf","-c",FIX/"boot.s","-o",work/"start.o"])
+    invoke([ld,"-T",FIX/"boot.ld",work/"start.o",work/"guest.o","-o",binary])
+    with socket.socket() as s:
+        s.bind(("127.0.0.1",0))
+        endpoint="127.0.0.1:"+str(s.getsockname()[1])
+    command=[qemu,"-nodefaults","-machine","virt","-cpu","cortex-a72","-accel","tcg",
+             "-smp","1","-m","64M","-display","none","-serial","none","-monitor","none",
+             "-nic","none","-no-reboot","-kernel",binary,"-S","-gdb","tcp:"+endpoint,
+             "-qmp","stdio"]
+    with (work/"guest.log").open("wb") as log, subprocess.Popen(command, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,stderr=log) as vm:
+        try:
+            # A QMP greeting synchronizes startup without probing the GDB connection.
+            assert select.select([vm.stdout],[],[],10)[0], "no QMP greeting"
+            line=vm.stdout.readline()
+            assert line and "QMP" in json.loads(line), (line,vm.poll())
+            vm.stdin.write(b'{"execute":"qmp_capabilities"}\n')
+            vm.stdin.flush()
+            assert "return" in json.loads(vm.stdout.readline())
+            stops=live(binary,work/"guest-lldb.log",remote=endpoint)
+        finally:
+            if vm.poll() is None:
+                vm.terminate()
+                try:
+                    vm.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    vm.kill()
+    return dict(target="AArch64 QEMU virt TCG",elf=digest(binary),source=digest(emitted),
+                stops=stops,exit_w0=0,host_attachment=False)
 
 
 def darwin_tests(work, build, program, optimized, checks):
@@ -152,6 +203,7 @@ def main():
     p.add_argument("--work", type=Path, required=True)
     p.add_argument("--report", type=Path)
     p.add_argument("--baseline", type=Path, help="Compare default C output against this compiler")
+    p.add_argument("--emulated",action="store_true",help="Run live LLDB stops on a local QEMU ARM64 guest")
     p.add_argument("--launch", action="store_true", help="Also launch the fixture in LLDB")
     args = p.parse_args()
     args.work.mkdir(parents=True, exist_ok=True)
@@ -251,6 +303,9 @@ def main():
     if args.launch:
         report["live"] = live(program, work / "live.log")
         checks.append("four live LLDB stops with locals and backtraces")
+    if args.emulated:
+        report["emulated"] = emulated(emitted,work)
+        checks.append("four live LLDB stops and return value on ARM64 QEMU")
     report["count"] = len(checks)
     data = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
     if args.report:

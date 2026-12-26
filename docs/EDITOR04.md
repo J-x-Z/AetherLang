@@ -139,3 +139,23 @@ The JSON report leaves `live` null for an offline run.
 ```sh
 python3 -B tests/debug04.py --compiler "$AETHC" --sysroot "$ROOT" --work "$OUT/debug" --report "$OUT/debug.json"
 ```
+
+A second live test works on an emulated ARM64 CPU. It compiles the same
+debug-mapped output for an application with no hosted calls. The startup stub
+provides a stack, a byte copy and a stop after main. LLDB connects to QEMU's
+loopback GDB endpoint. It checks both instantiations of `keep`, `offset`, the
+resumed async poll, local values and the complete expected caller prefix at
+each stop. It checks register `w0` after return. The run uses 64 MiB of guest
+RAM, one TCG CPU, no guest NIC and no disk. The `emulated` record is separate
+from a host debugger launch. Set `AETHER_DEBUG_CC`, `AETHER_DEBUG_LD`,
+`LLDB` and `QEMU_AARCH64` to select the four tools if needed.
+
+```sh
+python3 -B tests/debug04.py --compiler "$AETHC" --work "$OUT/debug" \
+  --emulated --report "$OUT/guest-lldb.json"
+```
+
+The bootstrap C compiler emits the line mapping. Clang emits DWARF, with
+`-mstrict-align` because the guest starts with address translation disabled.
+This checks an ELF fixture under emulation. It leaves debugger permissions
+and security settings on the host unchanged.
