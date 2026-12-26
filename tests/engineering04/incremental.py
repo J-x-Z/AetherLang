@@ -128,6 +128,20 @@ fn main()->i32{
     wrapper("# version 2")
     check("same-version-new-tool-bytes",56,"toolchain",extra=tool,misses=count)
     check("tool-warm",56,"hit",extra=tool,misses=0)
+    # Same executable bytes, version and triple. A response file can still
+    # change target code generation without changing any of those inputs.
+    options=d/"clang options.rsp"
+    wrapper('case " $* " in *" -x ir "*) set -- "$@" "@$OPTIONS";; esac')
+    configured={**tool,"OPTIONS":str(options)}
+    options.write_text("-O0\n")
+    check("driver-config",56,"toolchain",extra=configured,misses=count)
+    before_flags=[checksum(f) for f in sorted(cache.glob("u*.o"))]
+    options.write_text("-O2\n")
+    check("driver-flags",56,"options",extra=configured,misses=count)
+    after_flags=[checksum(f) for f in sorted(cache.glob("u*.o"))]
+    check("driver-warm",56,"hit",extra=configured,misses=0)
+    rows[-2]["different_objects"]=sum(x!=y for x,y in zip(before_flags,after_flags))
+    assert rows[-2]["different_objects"]>0, "fixture must change native code"
     failures=[]
     cmd=[jxz,"build","--frozen","--incremental"]
     def reject(case,override=None,flags=(),contains=None):
@@ -138,6 +152,8 @@ fn main()->i32{
         failures.append(case)
     wrapper('if [ "$1" = "-O0" ] && [ "$3" = "-x" ];then exit 9; fi')
     reject("child-error",tool)
+    wrapper('if [ "$1" = "-###" ];then echo "missing plan" >&2;exit 0;fi')
+    reject("unsupported-dry-run",tool,contains=b"code generation options")
     wrapper('if [ "$1" = "-O0" ] && [ "$3" = "-x" ];then printf "successful but invalid fake object data" > "$8";exit 0;fi')
     reject("garbage-object",tool)
     wrapper('if [ "$1" = "-O0" ] && [ "$3" != "-x" ];then for x;do last="$x";done; printf "bad link\\n" > "$last"; chmod +x "$last";exit 0;fi')

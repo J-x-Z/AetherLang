@@ -45,9 +45,18 @@ It still resolves the active graph, checks every source file and relinks all
 objects. The CPU build needs no Python process. Normal builds remain available
 for C, hosted cross builds and the Rust seed. Select 1 to 16 parallel compiler
 children, default 2. Set `JXZ_ARENA_MIB` for an explicitly larger frontend
-budget with the self-hosted compiler, also for non-incremental checks and builds. Use `JXZ_BUILD_SALT` to distinguish custom compiler
-settings hidden behind an otherwise identical wrapper. Use absolute tool
-paths, especially on Windows. This mode has been executed on macOS arm64.
+budget with the self-hosted compiler, also for non-incremental checks and builds.
+Use absolute tool paths, especially on Windows. This mode has been executed
+on macOS arm64.
+
+The cache also hashes the expanded Clang code generation plan obtained
+with `-###` on the same IR options and stable input/output placeholders.
+This detects effective option changes behind a fixed wrapper, including
+response files. A driver that cannot report its plan fails the incremental
+build and leaves the last executable intact. Use a normal build for that
+driver. Set `JXZ_BUILD_SALT` for inputs invisible in the dry run, such as an
+external compiler plugin changing in place or path-specific wrapper logic.
+Keep all inputs and options stable until a build finishes.
 
 Each small function gets a translation unit. Larger programs use consecutive
 power-of-two batches capped at 64 code units plus one data unit. Internal

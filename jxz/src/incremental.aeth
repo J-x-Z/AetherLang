@@ -2,7 +2,7 @@
 // and final link always run. Only translation units with complete stamps hit.
 use host::*;
 use unit_graph::{IRPart,read_parts,index_part};
-use unit_cache::{UnitStamp,empty_stamp,build_key,cache_safe,unit_path,lookup,commit_unit,index_stamp};
+use unit_cache::{UnitStamp,empty_stamp,build_key,unit_args,cache_safe,unit_path,lookup,commit_unit,index_stamp};
 use config::Config;
 use vec::{Vec,vec_new,vec_push,vec_free};
 use result::Result;
@@ -46,7 +46,7 @@ fn submit(s:*Schedule,job:*Job,part:IRPart)->bool {
         fwrite((s.plan+part.start) as *void,1,len,file)==len;
     if fclose(file)!=0 || !ok{return false;}
     // Every unit uses the same explicit LLVM language, host and FP policy.
-    let args:[*u8;10]=[s.cc,s.opt,"-Wno-override-module","-x","ir","-c",job.source,"-o",job.temp,0 as *u8];
+    let args:[*u8;11]=unit_args(s.cc,s.opt,job.source,job.temp,false);
     job.child=host_compile_start(&args[0] as **u8);
     job.child!=0 as *void
 }

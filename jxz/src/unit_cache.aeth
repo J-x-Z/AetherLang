@@ -50,6 +50,34 @@ fn probe(state:*Sha256,cc:*u8,flag:*u8,lock:*void)->bool {
     let ok:bool=bytes.len!=0 && include(state,&digest[0] as *u8);
     vec_free(&mut bytes as *Vec<u8>);ok
 }
+// A Clang driver can expand response files and implicit configuration that
+// neither --version nor -dumpmachine describes. Keep real and dry-run argv
+// together. The placeholders are stable across random staging directories.
+pub fn unit_args(cc:*u8,opt:*u8,source:*u8,output:*u8,inspect:bool)->[*u8;11] {
+    let mut args:[*u8;11]=[cc,opt,"-Wno-override-module","-x","ir","-c",source,"-o",output,0 as *u8,0 as *u8];
+    if inspect {
+        let mut i:u32=9;
+        while i>1 {args[i]=args[i-1];i-=1;}
+        args[1]="-###";
+    }
+    args
+}
+fn include_driver_options(state:*Sha256,cc:*u8,opt:*u8,lock:*void)->bool {
+    let args:[*u8;11]=unit_args(cc,opt,"-","-",true);
+    let mut output:Vec<u8>=match host_capture_both(&args[0] as **u8,262144,lock) {
+        Result::Ok(bytes)=>bytes,Result::Err(_)=>{return false;},
+    };
+    // Reject an empty/unsupported dry run. Store only the digest in the stamp.
+    let mut seen:bool=false;
+    let mut i:u64=0;
+    while i+4<=output.len {
+        if strncmp(output.data+i,"-cc1",4)==0 {seen=true;break;}
+        i+=1;
+    }
+    let digest:[u8;65]=sha256_bytes(output.data,output.len);
+    vec_free(&mut output as *Vec<u8>);
+    seen && include(state,&digest[0] as *u8)
+}
 pub fn build_key(stamp:*UnitStamp,cfg:*Config,compiler:*u8,cc:*u8,opt:*u8,strip:bool,
                  features:*u8,lock:*void,header:*u8,size:u64)->bool {
     // Include both launchers and the actual Clang driver identity (xcrun,
@@ -66,6 +94,10 @@ pub fn build_key(stamp:*UnitStamp,cfg:*Config,compiler:*u8,cc:*u8,opt:*u8,strip:
         "COMPILER_PATH","GCC_EXEC_PREFIX","CCC_OVERRIDE_OPTIONS","CLANG_CONFIG_FILE_USER_DIR",
         "CLANG_CONFIG_FILE_SYSTEM_DIR","AETHER_PATH","PATH","JXZ_BUILD_SALT"];
     for i in 0..11 {if !include(state,environment_get(names[i])){return false;}}
+    if !include_driver_options(state,cc,opt,lock) {
+        host_error("jxz: cannot identify Clang code generation options (-###)");
+        return false;
+    }
     stamp.options=sha256_hex(sha256_digest(digest));
     digest=sha256_new();
     if !include_file(state,"Jxz.toml",16777216){return false;}

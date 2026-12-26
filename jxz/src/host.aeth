@@ -53,8 +53,15 @@ pub fn host_inherit(handle: *void, inherit: bool) -> bool {
 }
 
 pub fn host_capture(argv:**u8,limit:u64,lock:*void)->Result<Vec<u8>,i32> {
+    capture(argv,limit,lock,false)
+}
+pub fn host_capture_both(argv:**u8,limit:u64,lock:*void)->Result<Vec<u8>,i32> {
+    capture(argv,limit,lock,true)
+}
+fn capture(argv:**u8,limit:u64,lock:*void,both:bool)->Result<Vec<u8>,i32> {
     let mut pipe:Pipe=fd_pipe()?;
     let mut command:Command=command_new(argv); command.stdout_fd=pipe.writer.value;
+    if both {command.stderr_fd=pipe.writer.value;}
     if lock!=(0 as *void) && !host_inherit(lock,true) { fd_close(&mut pipe.reader as *Descriptor); fd_close(&mut pipe.writer as *Descriptor); return Result::Err(1); }
     let mut child:Child=match process_spawn(&mut command as *Command) {
         Result::Ok(value)=>value,
