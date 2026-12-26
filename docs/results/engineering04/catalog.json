@@ -1,0 +1,253 @@
+{
+  "schema": "aether.engineering04.measurements.1",
+  "format": "gzip JSON, UTF-8",
+  "notes": [
+    "保留逐次样本和负结果。路径已归一化，不包含密钥文件或模型权重。",
+    "change 为引入或说明该能力的提交。每轮测量以记录中的源码、编译器及输入摘要为准。",
+    "不同时期的样本只用于各自的配对实验。原始文件的摘要与此处重新编码、压缩后的摘要不能互换。"
+  ],
+  "sets": {
+    "training": {
+      "file": "raw/training.json.gz",
+      "sha256": "3de810bf316335ae8439aa41e75b65b864616b44b3a2127ef53ed76cec0dc737",
+      "json_sha256": "330a418dc9ded84b6495233cca18e85b5bb961710e8422ef9069f2f62f7f0d22",
+      "bytes": 24542,
+      "section": 9,
+      "description": "两项分类、两项合成任务，含六个模型的训练条件、逐种子成绩、置信区间、模型摘要及雅可比与反向计算配对。",
+      "change": "99903d53760ad7963af2ea66e2d1a72e1116b257"
+    },
+    "curves": {
+      "file": "raw/curves.json.gz",
+      "sha256": "1f0f4229f8247b914ff75547b3859fc868c15c4c2fa7a2f5df17b9d3556123f8",
+      "json_sha256": "af7acfcaae5800123e835db0269b4a1a585672a5273be14567c40c921973d652",
+      "bytes": 397326,
+      "section": 9,
+      "description": "70 次训练的完整逐轮输出，按 training.results 中的 key 索引。最后一项为汇总。",
+      "change": "99903d53760ad7963af2ea66e2d1a72e1116b257"
+    },
+    "torch": {
+      "file": "raw/torch.json.gz",
+      "sha256": "90409332babe8972b9c6cfce5b18cc0dbe3f91608c603f2a7836640025ba40e7",
+      "json_sha256": "97fa137addd992387d244d0b14862c64478d40f72780174f6f7046d789cb20f6",
+      "bytes": 5544,
+      "section": 7,
+      "description": "六个模型独立 FP64 重放的逐轮参考与最大参数偏差。",
+      "change": "81b3380705ff220763270a142632cb45fcd8e25c"
+    },
+    "gradients": {
+      "file": "raw/gradients.json.gz",
+      "sha256": "7da8d9e47305e2ab5d3cdfdac6b558bc80f4eae449375dc81a2b831e538ed0a6",
+      "json_sha256": "ca5e0d1b122f1c628b28a20d6542ce3379c8688670f48eb2d677620737fcdd6f",
+      "bytes": 1403,
+      "section": 9,
+      "description": "量子层全雅可比、参数平移、反向收缩和 PyTorch 对照。",
+      "change": "99903d53760ad7963af2ea66e2d1a72e1116b257"
+    },
+    "joint": {
+      "file": "raw/joint.json.gz",
+      "sha256": "762f996d75dad21e6a95397f4f1db4779e1fc8a6a115e340f7f60b24c92a16e1",
+      "json_sha256": "3de8b39231a3b040523a0f23b413134f140cb46a4a0a1f0c691f672712c4ff18",
+      "bytes": 7496,
+      "section": 9,
+      "description": "同一比特串的联合采样，留出集、噪声、精确参考和独立状态向量。",
+      "change": "5e982a1acb687271296caa99fb702c3e98ae0ea0"
+    },
+    "deploy": {
+      "file": "raw/deploy.json.gz",
+      "sha256": "4b0f7cddeea66892975a947c5b78e27b553c0a952a5b64f7dd02dbd3b701c55d",
+      "json_sha256": "35d23b2fdc7a6776bc0b3540cf08e9e8c81b3837202a288ea08167224c217396",
+      "bytes": 19537,
+      "section": 7,
+      "description": "部署副本、ONNX Runtime 对照、FP32/INT8 精度与每次计时、拒绝样本。",
+      "change": "3d33f1c0b4910f5d1f76f5a824e5b66719defa42"
+    },
+    "build-scale": {
+      "file": "raw/build-scale.json.gz",
+      "sha256": "725f56bf0a8942aa75427c2f0f3c1319a21bc0e496bbb4257d21c234fec23ff3",
+      "json_sha256": "fd16afa6de4f5a5b4fac3bad49cc46db40d5f7afddec01a2aff9246954387156",
+      "bytes": 9682,
+      "section": 6,
+      "description": "四档生成工程及三个真实工程的全量与增量编译、命中原因、输出、体积、RSS 与计时。",
+      "change": "a785350a6a92cc65bfb4db9199d24e26bbae283f"
+    },
+    "symbols": {
+      "file": "raw/symbols.json.gz",
+      "sha256": "0aac4ad049c398707ad4c431256e61338e52b9ec3d5104b01cfa5d655e0c4b37",
+      "json_sha256": "938da7202812acbcc6f2fd9de53fca762bc895eebbdceb0693880f4586eef16f",
+      "bytes": 886,
+      "section": 6,
+      "description": "同源码符号索引前后配对与输出摘要。",
+      "change": "988a0123506c062df8c03576576b0750759e2b29"
+    },
+    "service-comparison": {
+      "file": "raw/service-comparison.json.gz",
+      "sha256": "0388f22f948d920c912ea7ce83193fdb595f79b893089deb05f7f7251edd8cb8",
+      "json_sha256": "328cf9882641bcdf18a4e8de86e8bc16b90ccc533610ab3c39fc08b62eaf9ffd",
+      "bytes": 30990,
+      "section": 12,
+      "description": "单进程 FP64 回环基准，C 对照只接受固定请求。原始延迟单位为微秒。",
+      "change": "81daf5418a86b72790924d55f5e23d770d081371"
+    },
+    "service-hour": {
+      "file": "raw/service-hour.json.gz",
+      "sha256": "e9f1db7c2129cebcc13c72ef515534240dfcacbfca79d8d65e2554f3aa020107",
+      "json_sha256": "b9820b765f874357e8bf6f05fbff4001ab1ea47a4d4058c92eff0eae87bff771",
+      "bytes": 175236,
+      "section": 5,
+      "description": "单个进程驻留一小时的逐次延迟、资源采样、计数器、二进制摘要和运行环境。",
+      "change": "1490f6276cc320262438c9dea763b00899ecf710"
+    },
+    "protected-hour": {
+      "file": "raw/protected-hour.json.gz",
+      "sha256": "e1daa57a1b1151e83b7f2c0db90a2831386ae0173a6572ad98c3735398207a29",
+      "json_sha256": "d0e4ae15279b76fe62d5201150f4a0d9f5dbbfbfa004258e2615a948d8be8c9f",
+      "bytes": 175535,
+      "section": 5,
+      "description": "单个进程驻留一小时的逐次延迟、资源采样、计数器、二进制摘要和运行环境。",
+      "change": "dc94eb18abf3d4161277088a54c31f6ce0e16b78"
+    },
+    "providers": {
+      "file": "raw/providers.json.gz",
+      "sha256": "b313c8663f2e85052fe4caccdf0049489df7c15f00f89616565934fc20e1895c",
+      "json_sha256": "8adc1b0e954c335a80a73e521c7ade788e1ac7cde92d598b6aaed024731a4406",
+      "bytes": 4901,
+      "section": 10,
+      "description": "提供方实测、认证加载、拒绝样本、存储事务与外围状态检查。3.5.10 和 4.1.1 仅测试命令行子集。",
+      "change": "dc94eb18abf3d4161277088a54c31f6ce0e16b78"
+    },
+    "heterogeneous": {
+      "file": "raw/heterogeneous.json.gz",
+      "sha256": "d122e163bb0e93d52c5c0adfa8121853421bb615836dd08bc80d43fd91a7e94a",
+      "json_sha256": "cbeb7e459908f59d7ab552448a64629eeaa02197d01894ab5e33c66ce64bcc1a",
+      "bytes": 89571,
+      "section": 8,
+      "description": "状态向量、采样与归约的配对计时、CPU 与设备误选、驱动与浏览器记录。",
+      "change": "146f596679d81a8dd1d8a13c972c1a1d99c8c78f"
+    },
+    "mps": {
+      "file": "raw/mps.json.gz",
+      "sha256": "a2918c62d3a2640488e7808ce89cce980b825b6b1c7c0d6f2a757754f627d537",
+      "json_sha256": "5b61289f240d15087501c4bca5fa07c5e854d74ad9cd47bcbcd966844988bbb7",
+      "bytes": 4205,
+      "section": 8,
+      "description": "独立参考、动态键维和开放系统对照。",
+      "change": "e9bf9bb4755726f08417164d9a1f8026076dd679"
+    },
+    "finite": {
+      "file": "raw/finite.json.gz",
+      "sha256": "50fa4fd59a42cf3d3ea0db5cd2e11eb08c0aebd2ab9b6e9cff1a078511efa39b",
+      "json_sha256": "dd79c7161ed3c77137f7a25eae04c611f1673936b45787d8d9a2603b049313f4",
+      "bytes": 5100,
+      "section": 3,
+      "description": "严格验证、有限域重放、超时与篡改检测。",
+      "change": "7e609fb885a68fb50102dc9fae8016acf6dd6139"
+    },
+    "finite-hole": {
+      "file": "raw/finite-hole.json.gz",
+      "sha256": "9ee4949f10fe2057198f0876d93faa8807e6170cdb4ee907095c9b5443c31434",
+      "json_sha256": "685ea66b108883ca623586372d4cb5e56dd16e1f5aed13ea91410c5d603dd1b1",
+      "bytes": 1112,
+      "section": 3,
+      "description": "只查边界时未知，枚举完整 u8 输入后找到 117。",
+      "change": "7e609fb885a68fb50102dc9fae8016acf6dd6139"
+    },
+    "bb84": {
+      "file": "raw/bb84.json.gz",
+      "sha256": "641b0a31477023ef56f80cbe508baae788be7c480d832e95c605ba88ab0c0b40",
+      "json_sha256": "fa820646dc8f5a98721c1213d3720aeb0c9637e74815f908157fab6457e70b4c",
+      "bytes": 7043,
+      "section": 10,
+      "description": "教学协议的蒙特卡洛抽样、统计区间、独立计算与浏览器记录。",
+      "change": "8711b81f7da32660dabc69b0bf4ee51deb7dc752"
+    },
+    "checkpoint": {
+      "file": "raw/checkpoint.json.gz",
+      "sha256": "43bd96dab947eb95e9090db8f7293a3ece76260653baf6c1e1d5f74b83c1f790",
+      "json_sha256": "115b1d45791f8660fbb7c70cc672234c487316ae11da8f71b807b684cd474fdf",
+      "bytes": 2520,
+      "section": 7,
+      "description": "96 层 FP64 共享权重，九次交替样本、8192 个偏导数摘要、分配峰值与失败注入。",
+      "change": "0e18bd033a91aa052ca9cf404a3630cd0788f70c"
+    },
+    "seed-memory": {
+      "file": "raw/seed-memory.json.gz",
+      "sha256": "b2c9c36ab9e5d931a7709d9fcd702968662a3c40c600fb01cacbbb9f2b15e1bb",
+      "json_sha256": "cf52b323fa9b2de5eff72e71012e2182a0409cbbcede43de6ce628e1ab7f46f8",
+      "bytes": 813,
+      "section": 6,
+      "description": "结构体字段共享改动前后。带阶段记录和无探针两组均为单次测量，macOS ps 的阶段 RSS 单位 KiB。",
+      "change": "bc35490c921e769c08416705e21adf44ad6310d2"
+    },
+    "legacy": {
+      "file": "raw/legacy.json.gz",
+      "sha256": "5415e40fe6e01b683ab52dfe96260f707c3c9c69c615739195198053ce24841c",
+      "json_sha256": "d0fb93dbbb0db207a0fa765743822d762db5395a2b45396910e63232155a5388",
+      "bytes": 1574,
+      "section": 2,
+      "description": "升级中途的完整兼容回归摘要和本地日志指纹。包含种子测试与两条多代自举链。",
+      "change": "f82bf181afd19735c70eb95335329a45441779b5"
+    },
+    "qisa": {
+      "file": "raw/qisa.json.gz",
+      "sha256": "73ca1ee006f74fab3305b1e935b68ab8e5bb077ac05d5e5fdb67a5c44bdf5905",
+      "json_sha256": "fbe96fde895c6a468788174e0bec645e93a701c603183be858e4387884f3b8e7",
+      "bytes": 38178,
+      "section": 8,
+      "description": "线路变换、互操作、纠错与调试。历史驱动对照是同一套新测试源码在旧编译器上的结果。",
+      "change": "dcf91fe9906bfbc793365520649f4ef5c0163629"
+    },
+    "routed": {
+      "file": "raw/routed.json.gz",
+      "sha256": "fbf6e2a21066658510fbd16109ac0c33c3fdd9b2b17a9f8b7c0d7f76ad4b6520",
+      "json_sha256": "18bc7d5a046293d6de71f69ef77bea328191a99783262d443af59a8224a6c051",
+      "bytes": 3308,
+      "section": 8,
+      "description": "QISA 的精确或截断路由、预算、迁移及密度矩阵回滚。",
+      "change": "0c0ce445381d525bdfc76fbfc6e17f2c71dccfd6"
+    },
+    "profile-operators": {
+      "file": "raw/profile-operators.json.gz",
+      "sha256": "dc31feda34a2c57138eea5aa4e6679d8725c3431cae1fb3e93b653a2679f8d7a",
+      "json_sha256": "7d64a213cd775951097d10082f7c21f21082a3c09a945bc7081027fd0d47b299",
+      "bytes": 12115,
+      "section": 6,
+      "description": "严格浮点策略、张量中间值及推理优化的配对测量。",
+      "change": "2245ff2c89d874ff0bfb9cb46917ab6f1b21f237"
+    },
+    "headers": {
+      "file": "raw/headers.json.gz",
+      "sha256": "bd5ae883a245c8d42ee54d24ee6e8aec8a04bd49ce5b5514e549f47d8305f496",
+      "json_sha256": "022c32373672735b0172d6888db81ce6916264dba8410f0431687a1873a2a09e",
+      "bytes": 884,
+      "section": 4,
+      "description": "宿主 C 库声明与生成 C 代码的检查。",
+      "change": "43dc80d71a2901da14c8e82e478e9629acd903d6"
+    },
+    "before-async": {
+      "file": "raw/before-async.json.gz",
+      "sha256": "7bb10eee3124ae0292f7f4084917c446284f3a0272a647ba42b0e90a2bd213e2",
+      "json_sha256": "f2d31ae54b55f75f48931c32bbb96786fb2ac9628503acde7167f666d6c280d4",
+      "bytes": 1528,
+      "section": 5,
+      "description": "早期异步组合差异，保留历史拒绝。",
+      "change": "70280e7673c0824e2f571f3ff2570fe750d67f55"
+    },
+    "before-memory": {
+      "file": "raw/before-memory.json.gz",
+      "sha256": "70180726deeb95c5b65961e5775bf8d6212526b6514de172a73caf41ec8f6351",
+      "json_sha256": "0533190a6353db015d9ccf6d5278f92e05d72eaf7fb3cc125d96908b60d19365",
+      "bytes": 1787,
+      "section": 4,
+      "description": "修复前的所有权与分支控制检查。",
+      "change": "70280e7673c0824e2f571f3ff2570fe750d67f55"
+    },
+    "early-runs": {
+      "file": "raw/early-runs.json.gz",
+      "sha256": "a8b2f213ab1da4c6d78a3c46bca051b946c330c2434e0dbe9400f3daa05d49df",
+      "json_sha256": "a4ff287ad83340ee508ab4cf4e7cc1f271bd9c42ce844cfd75910b815896defc",
+      "bytes": 4151,
+      "section": 2,
+      "description": "早期分组调用、报错阶段和退出状态。每次运行携带其工作树版本。"
+    }
+  }
+}
