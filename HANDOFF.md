@@ -9,8 +9,9 @@
 当前分支 `work/aetherlang-04` 以 `70280e7` 为起点。公开与日用安装保留 0.3.3。运行 `git rev-parse --short HEAD` 查看最新提交，在本机仓库根用 `. ../aetherlang-upgrade-work/engineering-04-20261226/env.sh` 读取构建环境。测试输出、装包与记录均在外置卷 `$D` 下。
 
 - 从源码运行 `python3 -B scripts/engineering04.py cpu --out "$D/work/replay"`。复用开发编译器时加 `--compiler "$D/bin/aethc-native" --jxz "$D/bin/jxz" --seed "$D/target/release/aethc"`，完整模式用 `full`。
-- 自举、调试与构建已到 `6f23982`。种子内存优化 `bc35490`，增量构建 `bb6af14`，跨目标 `a5679e7`，LLVM 调试 `7232e0e`，JXZ 调试 `f6bfa87`，统一 C ABI `43dc80d`。C 和 LLVM 客户机实断点见 `$D/work/accept/kernel-w2v_tuu0`。Mac 直接调试仍受系统权限限制。
-- 服务第二轮一小时 62,153 次交付、零遗漏，见 `$D/work/accept/long-0chn0zk_`。完整工作量和各端证据见 `$D/work/{scale,study-v2,proof2,check-images,c-headers,accept}`、`$D/evidence`。实验入口详见各个 `docs/*04.md`。
+- 自举与种子在 `e602318` 完成带模式绑定的异步分支，`369ec83` 包含多输出汇编，`6e80605` 支持 C 内核。种子内存优化 `bc35490`，增量构建 `bb6af14`，跨目标 `a5679e7`，LLVM 调试 `7232e0e`，JXZ 调试 `f6bfa87`，统一 C ABI `43dc80d`。C 和 LLVM 客户机实断点见 `$D/work/accept/kernel-6jn5sktq`，无盘 Linux 双架构客体的编译器输出、训练和服务见 `linux-glwcjbda`。Mac 直接调试仍受系统权限限制。
+- 普通与受保护服务各一小时，分别接收、完成、释放 62,153 和 61,973 个任务，零遗漏。记录见 `$D/work/accept/long-0chn0zk_` 和 `$D/work/protected-long` 指向的目录。不要保存临时密钥。
+- `99903d5` 的伴随梯度和 `5e982a1` 的关联采样见 `$D/work/{study-v3,projection,joint}`。Web 任务在 `f82bf18` 增加路由与预算检查，浏览器对照见 `$D/work/web_mixed/last-play` 指向的目录。各端证据见 `$D/work/{scale,finite,check-images,c-headers,accept}`、`$D/evidence`，实验入口见 `docs/*04.md`。
 - 下一步按 `$D/brief.md` 与 `$D/notes.md` 核对剩余边界。重新验收干净自举、浏览器与发布目录，归档结果并更新[基线](docs/results/engineering04/baseline.json)旁的[能力矩阵](docs/results/engineering04/matrix.json)。已生成的早期开发包有独立清单，不代表当前源码。
 
 ## 0.3.3 正式版与日用安装 · 2026-12-23
