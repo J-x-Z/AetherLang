@@ -1068,6 +1068,20 @@ impl Parser {
     // Keep recursive prefix parsing outside the large atom match. In debug
     // builds that match has a sizeable frame even when just parsing a '-'.
     fn parse_primary_inner(&mut self) -> Result<Expr> {
+        if matches!(self.current_kind(), TokenKind::Ident(n) if n == "async")
+            && self.peek().is_some_and(|t| matches!(t.kind, TokenKind::Or | TokenKind::OrOr))
+        {
+            // Keep the closure AST intact until captures are known. Like await,
+            // this marker is not a source identifier or a callable symbol.
+            let start = self.advance().span;
+            let value = self.parse_atom(false)?;
+            let span = start.merge(&value.span());
+            return Ok(Expr::Call {
+                func: Box::new(Expr::Ident(Ident { name: "@async_closure".into(), span: start })),
+                args: vec![value],
+                span,
+            });
+        }
         if matches!(self.current_kind(),TokenKind::Ident(n) if n=="await") {
             let start=self.advance().span;
             let value=self.parse_expr_bp(19)?;

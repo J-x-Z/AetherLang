@@ -154,6 +154,14 @@ fn boot_p_primary(ctx:*BootContext)->*BootNode {
  let token:*BootToken=ctx.cursor;
  let kind:i32=boot_p_kind(ctx);
  if boot_p_word(ctx,"await"){boot_p_advance(ctx);let node:*BootNode=boot_node(ctx,BN_AWAIT,token);if !ctx.failed{node.left=boot_p_expression(ctx,12);}return node;}
+ if boot_p_word(ctx,"async"){
+  boot_p_advance(ctx);
+  if boot_p_kind(ctx)!=124&&boot_p_kind(ctx)!=BT_OR{boot_error(ctx,token,"expected |parameters| after async");return 0 as *BootNode;}
+  // A non-source identifier keeps this distinct from a synchronous closure.
+  let node:*BootNode=boot_node(ctx,BN_CALL,token);
+  if !ctx.failed{node.name="@async_closure";node.params=boot_p_closure(ctx);}
+  return node;
+ }
  if kind==124||kind==BT_OR{return boot_p_closure(ctx);}
  if boot_p_word(ctx,"unsafe"){boot_p_advance(ctx);let node:*BootNode=boot_node(ctx,BN_VALUE,token);if ctx.failed{return node;}node.body=boot_p_block(ctx);if ctx.failed{return node;}node.body.flags=node.body.flags|BF_UNSAFE;boot_value_tail(node.body,BN_YIELD);return node;}
  if boot_p_word(ctx,"match"){return boot_p_match(ctx);}
