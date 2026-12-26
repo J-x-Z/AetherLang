@@ -164,6 +164,12 @@ pub fn analyze_project(command:*u8, override_source:*u8, target:BuildTarget,poli
                 ok=ok && compiler_option(&mut args as *CompilerArgs,"--target",target.triple)
                     && compiler_option(&mut args as *CompilerArgs,"--backend",environment_tool("AETHER_BACKEND","llvm"));
             }
+            if target.triple[0]==0 && strcmp(command,"proof-ir")==0 {
+                ok=ok && compiler_option(&mut args as *CompilerArgs,"--backend",environment_tool("AETHER_BACKEND","llvm"));
+            }
+            if strcmp(command,"proof-ir")==0 {
+                ok=ok && compiler_option(&mut args as *CompilerArgs,"-O",environment_tool("AETHER_PROOF_OPT","0"));
+            }
             let lsp:bool=strcmp(command,"lsp")==0;
             if !lsp {
                 if source==0 as *u8 { source=cfg.main_file; }

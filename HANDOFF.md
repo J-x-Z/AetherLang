@@ -6,7 +6,7 @@
 
 ## 0.4.0-dev 本地候选 · 2026-12-26
 
-分支 `work/aetherlang-04` 从 `70280e7` 开始，公开版与安装版保持 0.3.3。工作目录 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/engineering-04-20261226`。从仓库根执行 `. ../aetherlang-upgrade-work/engineering-04-20261226/env.sh`。用 `git rev-parse HEAD` 核对当前代码。[基线](docs/results/engineering04/baseline.json)与[能力矩阵](docs/results/engineering04/matrix.json)分开记录，原始运行日志在 `$D/base`。种子、两代自举和三包应用已通过。下一项是消除自举编译器的源图固定上限并补齐函数契约。
+分支 `work/aetherlang-04` 从 `70280e7` 开始，公开版与安装版保持 0.3.3。工作目录 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/engineering-04-20261226`。从仓库根执行 `. ../aetherlang-upgrade-work/engineering-04-20261226/env.sh`。用 `git rev-parse HEAD` 核对当前代码。[基线](docs/results/engineering04/baseline.json)与[能力矩阵](docs/results/engineering04/matrix.json)分开记录，原始运行日志在 `$D/base`。基线的种子、两代自举和三包应用通过。`9bc47a6` 支持可配置的源图预算，`e86bbc3` 将契约接入两个编译器。`python3 tests/engineering04/verify.py --compiler "$D/bin/aethc-native" --jxz "$D/bin/jxz" --work-dir "$D/work/verify"` 复现[局部验证](docs/VERIFY.md)。下一项是接通统一 AD、混合模型训练和异步服务。
 
 ## 0.3.3 正式版与日用安装 · 2026-12-23
 

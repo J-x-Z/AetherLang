@@ -1,0 +1,10 @@
+fn count(n:&mut i32)->i32 {*n+=1;*n}
+fn take(x:i32,y:i32)->i32 {x+y}
+fn keep_fp(x:f64)->f64{x+0.0}
+fn fold(x:i32)->i32 {((x+0)-0)*1|0}
+fn main()->i32 {
+    let mut x:i32=0;
+    let r:i32=take((count(&mut x)*1)+0,count(&mut x)^0);
+    if r!=3 || x!=2 || fold(-7)!=-7 || keep_fp(1.0)!=1.0 {return 1;}
+    0
+}

@@ -1,0 +1,22 @@
+fn wrap(x:i8,y:i8)->i8 {x+y}
+fn quotient(x:i8,y:i8)->i8 {x/y}
+fn shift(x:u8,n:u8)->u8 {x<<n}
+fn old_count(x:mut u32)->u32 [requires x<100, ensures result==old(x)+1] pure {x+=1;x}
+fn spin(n:u32)->u32 {
+    let mut i:u32=0;
+    let mut s:u32=0;
+    while i<n {
+        i+=1;
+        if i==3 {continue;}
+        if i==6 {break;}
+        s+=i;
+    }
+    s
+}
+fn bump(n:&mut i32)->i32 {*n+=1;*n}
+fn via_ref(x:mut i32)->i32 {bump(&mut x)}
+fn main()->i32{
+    if via_ref(9)!=10 || wrap(127,1)!=-128 || quotient(-7,2)!=-3 || shift(7,8)!=7 {return 1;}
+    if old_count(7)!=8 || spin(10)!=12 {return 2;}
+    0
+}

@@ -1,0 +1,36 @@
+# 局部验证和可执行语义 · 0.4.0-dev
+
+## 运行
+
+从一次性开发 SDK 的 bin 目录设置 `BIN`。现有发布版不包含此命令。自举编译器和 JXZ 本身不需要 Python。可选的 `jxz verify` 在 POSIX 上另需 Python 3.10+ 标准库。开发脚本会链接检查器，单独编译 JXZ 时设置 `AETHER_VERIFY="$PWD/tools/verify/aether-verify"`。
+
+```sh
+export AETHC="$BIN/aethc-native" AETHER_BACKEND=llvm
+cd examples/verified/app
+"$BIN/jxz" run --frozen
+"$BIN/jxz" verify --strict --json --certificate "$OUT/ring.proof"
+"$BIN/jxz" verify --strict --replay "$OUT/ring.proof"
+"$BIN/jxz" verify --module queue --strict
+"$BIN/jxz" verify --function fill --execute '[29]'
+"$BIN/jxz" proof-ir --frozen > "$OUT/program.json"
+```
+
+默认只选择带契约的具体函数。`--all` 也列出未标注的函数，`--function NAME` 要求唯一。`--module` 使用源码文件名，约定的 src/lib.aeth 和 src/main.aeth 则使用包目录名。工程及文件必须可信，检查器不用于隔离敌意代码。选项 `-O0` 至 `-O3`、`AETHER_BACKEND` 和目标选项进入上下文。目标必须同时受 JXZ 和自举前端支持。请用全新路径写证书，已有文件不覆盖。
+
+## 语义
+
+`fn grow(x:mut u32)->u32 [requires x<100, ensures result==old(x)+1] pure {x+=1;x}` 在两个编译器中都先保存参数入口值。允许的旧值为标量按值参数。前置条件在进入函数体之前求值。返回值只求一次，所有正常出口检查后置条件，包含 `?` 的提前返回。谓词必须无副作用。函数的 `pure` 或 `effect[read, write]` 声明仍限制传递效果，IR 用位 1、2、4、8、16 表示外部读、写、I/O、分配、panic。外部函数的效果声明需要调用方核实。
+
+`while [invariant i<=n] i<n {i+=1;}` 在每次条件求值前检查，包括第一次、continue 后及不进入循环时。break 和 return 不再访问循环头。O0 和优化构建都保留检查，失败 trap，无展开保证。异步挂起不在该归纳片段内。没有根据证书删除运行时检查。
+
+`aether.checked.1` 是类型检查、专门化、契约和所有权清理展开后，C 与 LLVM 分流前的只读投影。节点号、声明引用、操作码和类型来自 [model.aeth](../src_aether/core/model.aeth)。单个函数的序列化缓冲上限为 16 MiB。它不是可执行字节码，也不能反向导入编译器。整数加减乘按宽度回绕，移位量模位宽，除数为零和有符号 MIN/-1 除余触发 trap。布尔短路，实参从左至右，复合赋值先保存目标和旧值。局部数组按值拷贝，前缀视图用存储数组与实际长度表示。下标先检查物理边界，逻辑前缀长度是调用者前置条件。`tools/verify/machine.py` 以独立存储格解释词法借用和移动，按前端产生的存活位和清理边执行析构，禁止裸指针解引用。它依赖前端的类型、别名与生命周期判断。燃料不足、未知外部调用和未建模表达式明确返回未知。
+
+## 如何阅读结果
+
+- `checked` 是逐条列出的局部性质，在入口条件下成立。差分约束矩阵保存整数变量差值上界。仅在数学区间能排除回绕时保留仿射关系，否则恢复机器整数的完整值域。乘积以相同操作数的符号身份复用。循环先查初始条件，再为可变绑定引入任意同类型值，假定显式不变量，分别检查保持性和退出条件。不证明终止、前置条件满足性或所有调用者。
+- `counterexample` 给出参数列表、位置和故障，可直接传给同函数的 `--execute`。边界输入搜索最多 512 个实例。没有搜到反例时保留 `unknown`。所有未知、超时、选择为空、重放不一致均不得用作证明。发现反例返回 1。严格模式含未知返回 2，普通模式允许报告部分已证结果，全部未知仍返回 2。
+- 证书记录声明位置、约束结论、IR 和源文件内容摘要、依赖清单与锁、编译器、JXZ、目标和检查器版本。重放重新导出 IR，并由独立的 [kernel.py](../tools/verify/kernel.py) 重算每一项和路径，逐字节比对规范化记录。改写记录并重算文件摘要无法绕过重放。证书绑定绝对路径，搬迁后需重建。它不签署作者身份。
+- `--fold-identities` 是显式选择的整数化简。仅删除右侧为定宽恒等字面量的运算，保留左值求值次数。运行 `python3 tools/verify/check_rewrite.py "$AETHC" tests/regressions/verify04/identity.aeth` 可核对变换前后具体函数树、参数次序和差异处的恒等式。未证明通用优化器、浮点变换或机器码。
+- 直接执行、穷举的 65,536 对 i8 输入、原生差分、浮点误差和统计试验分开报告。没有外部求解器。unsafe 需要调用者保证地址、对齐、初始化、别名和释放，FFI 还需要匹配 ABI、效果及外部实现。源解析、类型检查、IR 投影、清理展开、Python 解释器、Clang/LLVM、系统、驱动和硬件仍受信。
+
+[测试](../tests/engineering04/verify.py) 从正确源码生成错误版本和无法判定版本，保存四个独立的最小可执行反例，分别交给两个后端。数值容差、统计置信区间不会转换成 `checked`。本设计参考 [Rattle 研究预览](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle) 的契约与[信任模型](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md)。参考版本固定为 3237c149，仓库采用 [Apache-2.0](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/LICENSE)。Aether 的检查器独立实现，未引入该项目的证明或工具链。

@@ -1,0 +1,96 @@
+// Read-only serialization of the typed, specialized Core program at the last
+// common point before C / LLVM emission. No source is re-parsed by a verifier.
+// Serialize only structural edges; bindings are stable declaration IDs.
+use model::*;
+use runtime::*;
+use lsp_buffer::*;
+use lsp_model::LspBuffer;
+use host_posix::boot_host_info;
+
+fn ci_field(out:*LspBuffer,key:*u8,n:i64){ls_text(out,key);ls_number(out,n);}
+fn ci_node(out:*LspBuffer,key:*u8,node:*BootNode,depth:i32){
+ if node==0 as *BootNode || out.failed{return;}
+ ls_text(out,key);ci_tree(out,node,depth+1);
+}
+fn ci_list(out:*LspBuffer,key:*u8,head:*BootNode,depth:i32){
+ if head==0 as *BootNode || out.failed{return;}
+ ls_text(out,key);let mut n:*BootNode=head;
+ while n!=0 as *BootNode&&!out.failed {
+  if n!=head{ls_char(out,44);}
+  ci_tree(out,n,depth+1);n=n.next;
+ }
+ ls_char(out,93);
+}
+fn ci_tree(out:*LspBuffer,n:*BootNode,depth:i32){
+ if depth>768{out.failed=true;return;}
+ ci_field(out,"{\"k\":",n.kind as i64);
+ ci_field(out,",\"id\":",n.id as i64);
+ if n.token!=0 as *BootToken{
+  ci_field(out,",\"line\":",n.token.line as i64);
+  ci_field(out,",\"column\":",n.token.column as i64);
+ }
+ if n.ty!=0 as *BootType{
+  ci_field(out,",\"t\":",n.ty.kind as i64);
+  if n.ty.kind==BY_ARRAY{ci_field(out,",\"len\":",n.ty.extent as i64);}
+  if n.ty.inner!=0 as *BootType{ci_field(out,",\"inner\":",n.ty.inner.kind as i64);}
+ }
+ if n.name!=0 as *u8 && n.kind!=BN_STRING{
+  ls_text(out,",\"name\":");ls_cstring(out,n.name);
+ }
+ if n.decl!=0 as *BootNode{ci_field(out,",\"ref\":",n.decl.id as i64);}
+ if n.op!=0{ci_field(out,",\"op\":",n.op as i64);}
+ if n.flags!=0{ci_field(out,",\"flags\":",n.flags as i64);}
+ if n.kind==BN_INT||n.kind==BN_CONST_VALUE||n.kind==BN_BOOL||n.kind==BN_HALT||n.kind==BN_REPEAT{
+  ci_field(out,",\"v\":",n.value);
+ }
+ if n.kind==BN_FN{
+  if n.owner!=0 as *BootModule{ci_field(out,",\"module\":",n.owner.id as i64);}
+  ci_field(out,",\"effects\":",n.effect_bits as i64);
+  if n.effect_explicit{ci_field(out,",\"allowed\":",n.effect_limit as i64);}
+ }
+ ci_node(out,",\"x\":",n.left,depth);ci_node(out,",\"y\":",n.right,depth);
+ ci_node(out,",\"z\":",n.third,depth);ci_list(out,",\"args\":[",n.params,depth);
+ ci_list(out,",\"body\":[",n.body,depth);
+ ls_char(out,125);
+}
+fn ci_flush(out:*LspBuffer){
+ if !out.failed && !ls_write_all(1,out.data,out.length){out.failed=true;}
+ out.length=0;
+}
+pub fn boot_checked_ir(ctx:*BootContext,llvm:bool,optimize:*u8)->bool{
+ let out:*LspBuffer=ls_buffer_new();
+ if out==0 as *LspBuffer{boot_error(ctx,0 as *BootToken,"cannot allocate checked IR stream");return false;}
+ ls_text(out,"{\"format\":\"aether.checked.1\",\"compiler\":");ls_cstring(out,boot_version());
+ let mut host:*u8=boot_host_info(ctx);
+ if ctx.bare.machine!=0{host=ctx.bare.argument;}
+ if ctx.web{host="wasm32";}
+ if ctx.failed||host==0 as *u8{ls_buffer_free(out);return false;}
+ ls_text(out,",\"target\":");ls_cstring(out,host);
+ if ctx.web{ls_text(out,",\"bits\":32");}else{ls_text(out,",\"bits\":64");}
+ if llvm{ls_text(out,",\"backend\":\"llvm\"");}else{ls_text(out,",\"backend\":\"c\"");}
+ ls_text(out,",\"opt\":");ls_cstring(out,optimize);
+ ls_text(out,",\"modules\":[");
+ let mut m:*BootModule=ctx.modules;
+ while m!=0 as *BootModule&&!out.failed{
+  if m!=ctx.modules{ls_char(out,44);}
+  ci_field(out,"{\"id\":",m.id as i64);ls_text(out,",\"file\":");ls_cstring(out,m.path);
+  ci_field(out,",\"bytes\":",m.length as i64);ls_text(out,",\"imports\":[");
+  let mut a:*BootImport=m.imports;
+  while a!=0 as *BootImport{
+   if a!=m.imports{ls_char(out,44);}ls_number(out,a.target.id as i64);a=a.next;
+  }
+  ls_text(out,"]}");m=m.next;
+ }
+ ls_text(out,"],\"functions\":[");let mut first:bool=true;
+ let mut n:*BootNode=ctx.program.body;
+ while n!=0 as *BootNode&&!out.failed{
+  if n.kind==BN_FN&&n.generics==0 as *BootNode{
+   if !first{ls_char(out,44);}first=false;ci_tree(out,n,0);
+   if out.length>=65536{ci_flush(out);}
+  }
+  n=n.next;
+ }
+ ls_text(out,"]}\n");ci_flush(out);let ok:bool=!out.failed;ls_buffer_free(out);
+ if !ok{boot_error(ctx,ctx.cursor,"checked IR exceeds per-function buffer or write failed");}
+ return ok;
+}

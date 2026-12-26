@@ -4,6 +4,8 @@ use model::*;
 use runtime::*;
 use project::*;
 use semantic::boot_check;
+use checked_ir::boot_checked_ir;
+use integer_identities::boot_integer_identities;
 use web_target::web_check;
 use host_posix::{boot_errno_target,boot_host_info};
 use emitter::boot_emit;
@@ -94,6 +96,7 @@ fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regul
  cmd.libraries=boot_alloc(ctx,(argc as u64)*(size_of(*u8) as u64)) as **u8;
  if ctx.failed {return false;}
  if i<argc && strcmp(argv[i],"lsp")==0 {cmd.lsp=true;i=i+1;}
+ else if i<argc && strcmp(argv[i],"proof-ir")==0 {ctx.proof_ir=true;cmd.check=true;check_command=true;i+=1;}
  else if i<argc && strcmp(argv[i],"symbols")==0 {cmd.symbols=true;cmd.check=true;i=i+1;}
  else if i<argc && strcmp(argv[i],"build")==0 {native=true;i=i+1;}
  else if i<argc && strcmp(argv[i],"check")==0 {cmd.check=true;check_command=true;i=i+1;}
@@ -116,6 +119,7 @@ fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regul
     continue;
    }
    if strcmp(arg,"-q")==0 || strcmp(arg,"--quiet")==0 {continue;}
+   if strcmp(arg,"--fold-identities")==0 {ctx.fold_identities=true;continue;}
    if strcmp(arg,"--strip")==0 {
     if cmd.strip{return boot_arguments_error(ctx,"duplicate --strip");}
     cmd.strip=true;continue;
@@ -324,7 +328,7 @@ fn boot_platform_entry(argc:i32,argv:**u8,regular:bool)->i32{
 fn boot_compiler_entry(argc:i32,argv:**u8,regular:bool)->i32 {
  if argc==2 && (strcmp(argv[1],"--version")==0 || strcmp(argv[1],"-V")==0){printf("aethc %s (self-hosted)\n",boot_version());return 0;}
  if argc==2 && (strcmp(argv[1],"--help")==0 || strcmp(argv[1],"-h")==0){
-  printf("Usage: aethc [build|check] SOURCE [-I DIR] [--backend llvm|c] [-O0..3] [--strip] [-o FILE]\n");
+  printf("Usage: aethc [build|check|proof-ir] SOURCE [-I DIR] [--backend llvm|c] [-O0..3] [--strip] [--fold-identities] [-o FILE]\n");
   printf("       [--emit-c|--emit-llvm|--emit-obj] [--target native|web|x86_64-unknown-none|aarch64-unknown-none] [--link-object FILE] [-l LIB] [--cc CC]\n");
   printf("       [--max-modules N] [--max-depth N] [--source-mib N] [--arena-mib N]\n");return 0;
  }
@@ -343,6 +347,8 @@ fn boot_compiler_entry(argc:i32,argv:**u8,regular:bool)->i32 {
  if ok && ctx.uses_errno {ok=boot_errno_target(ctx);}
  if ok && cmd.llvm {ok=boot_llvm_supported(ctx);}
  if ok&&cmd.symbols{ok=boot_symbols(ctx);}
+ if ok&&ctx.fold_identities{boot_integer_identities(ctx);}
+ if ok&&ctx.proof_ir{ok=boot_checked_ir(ctx,cmd.llvm,cmd.optimize);}
  if ok && !cmd.check {ok=boot_generate(ctx,cmd);}
  if !ok&&json_errors{boot_json_diagnostic(ctx);}
  else if !ok&&ctx.diagnostic_message!=0 as *u8{boot_plain_diagnostic(ctx);}

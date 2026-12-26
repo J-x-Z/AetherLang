@@ -1,1 +1,7 @@
-pub fn elements(rows:u32, columns:u32)->u32 {rows * columns}
+pub fn elements(rows:u32,columns:u32)->u32
+    [requires rows<=4096, requires columns<=4096,
+     ensures result==rows*columns, ensures result<=16777216] pure {rows*columns}
+
+pub fn checked_count(rows:u32,columns:u32,length:u32)->u32
+    [requires rows<=4096, requires columns<=4096, requires rows*columns==length,
+     ensures result==length] pure {rows*columns}

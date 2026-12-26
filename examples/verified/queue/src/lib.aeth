@@ -1,4 +1,18 @@
-pub fn next_slot(head:u32, capacity:u32)->u32 {
-    if head + 1 == capacity {return 0;}
-    head + 1
+// Skip a completed ring revolution. The capacity may be a device queue size.
+pub fn next_slot(head:u32,capacity:u32)->u32
+    [requires capacity>0, requires head<capacity, ensures result<capacity] pure {
+    if head+1>=capacity {return 0;}
+    head+1
+}
+
+// Only the prefix [0,used) of the local array belongs to this view.
+pub fn read_slot(storage:[u32;8],used:u32,i:u32)->u32
+    [requires used<=8, requires i<used] pure {
+    storage[i]
+}
+
+pub fn fill(n:u32)->u32 [requires n<=32, ensures result==n] pure {
+    let mut i:u32=0;
+    while [invariant i<=n] i<n { i+=1; }
+    i
 }

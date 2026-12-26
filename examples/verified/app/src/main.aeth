@@ -1,8 +1,10 @@
-use queue::next_slot;
-use shape::elements;
+use queue::{next_slot,read_slot,fill};
+use shape::{elements,checked_count};
 use result::Result;
 fn check()->Result<u32,i32> {
-    let slots:u32=elements(4, 8);
+    let slots:u32=checked_count(4,8,elements(4,8));
+    let jobs:[u32;8]=[11;8];
+    if read_slot(jobs,4,3)!=11 || fill(slots)!=32 {return Result::Err(2);}
     let mut head:u32=0;
     for i in 0..35 {head=next_slot(head,slots);}
     if head != 3 {return Result::Err(1);}

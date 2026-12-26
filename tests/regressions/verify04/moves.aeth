@@ -1,0 +1,12 @@
+struct Item{n:i32}
+@drop fn discard(x:own Item){}
+fn make(n:i32)->own Item{unsafe{Item{n:n} as own Item}}
+fn exercise(n:i32)->i32{
+ let a:own Item=make(n);
+ let b:own Item=a;
+ let c:own Item=make(2);
+ let refx:&i32=&n;
+ if n>0{return *refx;}
+ 0
+}
+fn main()->i32{exercise(5)-5}

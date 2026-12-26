@@ -13,6 +13,7 @@ mkdir bin bootstrap tmp
 export TMPDIR="$out/tmp" CLANG_MODULE_CACHE_PATH="$out/tmp/modules"
 ln -s "$seed" bin/aethc
 ln -s "$root/stdlib" bin/stdlib
+ln -s "$root/tools/verify/aether-verify" bin/aether-verify
 src=$root/src_aether/core/aethc.aeth
 compile() { "$1" build "$src" --sysroot "$root" --backend llvm -O2 -o "$2"; }
 compile "$seed" "$out/bootstrap/stage1"

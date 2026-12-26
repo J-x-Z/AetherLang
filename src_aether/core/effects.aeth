@@ -50,7 +50,7 @@ pub fn boot_check_effects(ctx:*BootContext)->bool{
  while f!=0 as *BootNode{
   if f.kind==BN_FN && f.generics==0 as *BootNode && (f.flags&2)==0 && f.effect_explicit{check=true;break;}f=f.next;
  }
- if !check&&ctx.predicates==0 as *BootCallEdge{return true;}
+ if !check&&!ctx.proof_ir&&ctx.predicates==0 as *BootCallEdge{return true;}
  f=ctx.program.body;
  while f!=0 as *BootNode && !ctx.failed{
   if f.kind==BN_FN && f.generics==0 as *BootNode{

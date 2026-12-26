@@ -1,0 +1,30 @@
+// Local, post-check reduction. Never drop evaluation of the left operand.
+// In particular, x*0 and 0/x are not identities. Literals on the right
+// must use exactly the (non-volatile) scalar representation of the result.
+use model::*;
+
+fn identity_list(first:*BootNode) {
+ let mut n:*BootNode=first;
+ while n!=0 as *BootNode {
+  identity_list(n.left);identity_list(n.right);identity_list(n.third);
+  identity_list(n.params);identity_list(n.body);
+  if n.kind==BN_BINARY && n.ty!=0 as *BootType && n.ty.kind>=BY_I8 && n.ty.kind<=BY_U64 &&
+     !n.ty.volatile_access && n.left.ty.kind==n.ty.kind && n.right.ty.kind==n.ty.kind &&
+     !n.left.ty.volatile_access && n.right.kind==BN_INT &&
+     (((n.op==43||n.op==45||n.op==124||n.op==94)&&n.right.value==0) ||
+      (n.op==42 && n.right.value==1)) {
+   let rest:*BootNode=n.next;
+   *n=*n.left;
+   n.next=rest;
+  }
+  n=n.next;
+ }
+}
+
+pub fn boot_integer_identities(ctx:*BootContext) {
+ let mut f:*BootNode=ctx.program.body;
+ while f!=0 as *BootNode {
+  if f.kind==BN_FN && f.generics==0 as *BootNode {identity_list(f.body);}
+  f=f.next;
+ }
+}

@@ -96,7 +96,7 @@ pub const BC_PRE:i32=101;
 pub const BC_POST:i32=102;
 pub const BC_LOOP:i32=103;
 pub struct BootContext {
- predicates:*BootCallEdge,
+ proof_ir:bool,fold_identities:bool,predicates:*BootCallEdge,
  budget:SourceBudget,arena_free:*u8,arena_left:u64,
  web:bool,
  index_patterns:bool,device_intrinsics:bool,pattern_uses:*BootPatternUse,

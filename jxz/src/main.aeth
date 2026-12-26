@@ -29,6 +29,7 @@ fn print_help() {
     puts("JXZ - AetherLang project driver\0" as *u8);
     puts("Usage: jxz <init [name]|build [--release] [--strip] [--target TRIPLE]|run [-- args...]|test|clean [--target TRIPLE]|lsp|check [--target TRIPLE] [file]|symbols [--target TRIPLE] [file]|fetch|update>\0" as *u8);
     puts("jxz qisa build|dump|fold-bound|run|sample|observe|schedule ...  |  jxz device file.aeth --target cpu|metal|vulkan|cuda -o artifact");
+    puts("jxz verify [--function NAME] [--module MODULE] [--strict] [--json] | jxz proof-ir [--frozen]");
     puts("jxz asset seal|pin ...  |  jxz asset --help");
     puts("jxz equiv int|field|rational|poly|tensor|histogram|unitary|process|channel ...");
     puts("AETHC selects the compiler; AETHER_BACKEND overrides its backend (llvm or c).\0" as *u8);
@@ -84,6 +85,17 @@ fn jxz_main(argc: i32, argv: **u8) -> i32 {
     }
     if strcmp(command,"asset")==0 {return asset_command(argc,argv);}
     // Preserve argument boundaries and the exact subcommand status.
+    if strcmp(command,"verify")==0 {
+        // Pass our exact invocation to the optional checker. It calls our
+        // offline proof-ir command and cannot substitute its own resolver.
+        let mut location:[u8;4096]=[0;4096];
+        let original:*u8=argv[0];
+        argv[0]=environment_tool("AETHER_VERIFY",tool_sibling(original,"aether-verify",&mut location[0] as *u8,4096));
+        argv[1]=original;
+        let status:i32=process_run(argv,0 as *u8);
+        argv[0]=original;argv[1]=command;
+        return status;
+    }
     if strcmp(command,"qisa")==0 || strcmp(command,"device")==0 || strcmp(command,"equiv")==0 {
         if strcmp(command,"qisa")==0 && argc>=3 &&
            (strcmp(argv[2],"sample")==0 || strcmp(argv[2],"run")==0 || strcmp(argv[2],"observe")==0 ||
@@ -103,7 +115,7 @@ fn jxz_main(argc: i32, argv: **u8) -> i32 {
         if argc == 3 { return init_project(argv[2]); }
         return init_project("my_project\0" as *u8);
     }
-    if strcmp(command,"build")==0 || strcmp(command,"clean")==0 || strcmp(command,"check")==0 || strcmp(command,"symbols")==0 {
+    if strcmp(command,"build")==0 || strcmp(command,"clean")==0 || strcmp(command,"check")==0 || strcmp(command,"symbols")==0 || strcmp(command,"proof-ir")==0 {
         return project_command(argc,argv);
     }
     let mut policy:ResolvePolicy=resolve_policy();

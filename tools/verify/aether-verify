@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Optional JXZ companion. A normal build never invokes Python or a solver."""
+import os
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode=True
+HERE=Path(__file__).resolve().parent
+sys.path[0:0]=[str(HERE)]
+import argparse
+import hashlib
+import json
+import platform
+import shutil
+import subprocess
+import time
+from kernel import Kernel, Unknown, VERSION, traverse
+from machine import Machine, Trap, Excluded, witness
+
+
+def encode(item):
+    return (json.dumps(item,sort_keys=True,separators=(",",":"),allow_nan=False)+"\n").encode()
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        h=hashlib.sha256()
+        for piece in iter(lambda:stream.read(65536),b""):
+            h.update(piece)
+    return h.hexdigest()
+
+
+def binding(ir,cmd):
+    paths={Path(m["file"]).resolve() for m in ir["modules"]}
+    files={Path.cwd()/"Jxz.toml", Path.cwd()/"Jxz.lock"}
+    for p in paths:
+        for d in p.parents:
+            if (d/"Jxz.toml").is_file():
+                files.update((d/"Jxz.toml",d/"Jxz.lock"))
+                break
+    dependencies={str(p):digest(p) if p.is_file() else None for p in sorted(paths|files)}
+    tools={}
+    for tool in (cmd[0],os.environ.get("AETHC") or "aethc"):
+        resolved=shutil.which(tool)
+        if not resolved:
+            raise ValueError("missing tool "+tool)
+        tools[str(Path(resolved).resolve())]=digest(Path(resolved))
+    return {"schema":"aether.proof.1","kernel":VERSION,
+            "checksums":{p:digest(HERE/p) for p in ("kernel.py","machine.py","aether-verify")},
+            "tools":tools,"invoke":cmd[1:],"machine":platform.machine(),
+            **{k:ir[k] for k in ("format","target","bits","opt","backend","compiler")},
+            "ir":hashlib.sha256(encode(ir)).hexdigest(),"dependencies":dependencies}
+
+
+def module_name(m):
+    p=Path(m["file"])
+    if p.stem in ("lib","main") and p.parent.name=="src":
+        return p.parent.parent.name
+    return p.stem
+
+
+def analyze(args):
+    command=[args.jxz,"proof-ir","--frozen"]
+    if args.target:
+        command.extend(["--target",args.target])
+    if args.file:
+        if args.file.startswith("-"):
+            raise ValueError("ambiguous input path")
+        command.append(args.file)
+    if args.optimization:
+        os.environ["AETHER_PROOF_OPT"]=args.optimization
+    start=time.monotonic()
+    front=subprocess.run(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=args.timeout)
+    if front.returncode:
+        raise ValueError("front end failed: "+front.stderr.decode(errors="replace").strip()[:4000])
+    ir=json.loads(front.stdout)
+    if ir["format"]!="aether.checked.1" or ir["bits"] not in (32,64):
+        raise ValueError("incompatible IR")
+    context=binding(ir,command)
+    pre=time.monotonic()
+    names={m["id"]:module_name(m) for m in ir["modules"]}
+    selected=[]
+    unsafe=[]
+    for f in ir["functions"]:
+        module=names.get(f.get("module"),"?")
+        if args.module and module!=args.module:
+            continue
+        pos={"name":f["name"],"module":module,"module_id":f.get("module"),
+             "line":f.get("line"),"column":f.get("column"),"id":f["id"]}
+        contract=False
+        if f.get("flags",0)&2:
+            unsafe.append(dict(pos,requires="FFI layout, effects, ownership and target ABI"))
+        for n in traverse(f):
+            if n["k"]==6 and n.get("flags",0)&1024:
+                unsafe.append(dict(pos,line=n.get("line"),requires="unsafe lifetimes, initialization, aliasing and bounds"))
+            if n["k"]==8 and n.get("op") in (101,102,103):
+                contract=True
+        if args.function and f["name"]!=args.function:
+            continue
+        if not (args.function or args.all or contract):
+            continue
+        selected.append((f,pos))
+    if not selected or args.function and len(selected)!=1:
+        raise ValueError("no selected obligation or ambiguous function (select a module or use --all)")
+    if args.execute is not None:
+        if len(selected)!=1 or args.certificate or args.replay:
+            raise ValueError("--execute requires one function and no certificate")
+        model=Machine(ir,args.fuel)
+        params=json.loads(args.execute)
+        try:
+            out={"result":model.run(selected[0][0],params),"kind":"execution"}
+        except Trap as e:
+            out={"kind":"trap","reason":str(e),"line":e.node.get("line")}
+        except Excluded:
+            out={"kind":"excluded","reason":"violates precondition"}
+        except Unknown as e:
+            out={"kind":"unknown","reason":str(e)}
+        out["events"]=model.events
+        print(json.dumps(out,ensure_ascii=False))
+        return 0 if out["kind"]=="execution" else 1
+    results=[]
+    for f,pos in selected:
+        if time.monotonic()-start>args.timeout:
+            raise TimeoutError("verification budget exhausted")
+        check=Kernel(f)
+        item=dict(pos,effects=f.get("effects"),allowed=f.get("allowed"))
+        try:
+            item["claims"]=check.run()
+            item["kind"]="checked"
+        except (Unknown,RecursionError) as e:
+            where=getattr(e,"node",f)
+            item.update(kind="unknown",reason=str(e),at={"line":where.get("line"),"column":where.get("column")})
+            example=witness(ir,f)
+            if example:
+                item.update(kind="counterexample",witness=example)
+        results.append(item)
+    context["scope"]={"function":args.function,"module":args.module,"all":args.all}
+    report=dict(binding=context,results=results,obligations=unsafe)
+    data=encode(report)
+    # Replay reconstructs *every* claim from fresh compiler output. There are
+    # no instructions in a certificate. No parser executes data from disk.
+    if args.replay:
+        with open(args.replay,"rb") as file:
+            if data!=file.read(len(data)+1):
+                raise ValueError("certificate rejected, evidence or context differs")
+        report["replayed"]=True
+    if time.monotonic()-start>args.timeout:
+        raise TimeoutError("verification budget exhausted")
+    if args.certificate:
+        with open(args.certificate,"xb") as file:
+            file.write(data)
+    report["time_ms"]={"frontend_and_binding":round((pre-start)*1000,3),
+                       "checking":round((time.monotonic()-pre)*1000,3)}
+    report["counts"]={k:sum(i["kind"]==k for i in results) for k in ("checked","counterexample","unknown")}
+    if args.json:
+        print(json.dumps(report,ensure_ascii=False))
+    else:
+        for r in results:
+            print('{}::{}:{} {} {}'.format(r["module"],r["name"],r["line"],r["kind"],
+                  r.get("witness",r.get("reason",str(len(r.get("claims",[])))+" claims"))))
+        for r in unsafe:
+            print('{}::{}:{} caller obligation {}'.format(r["module"],r["name"],r["line"],r["requires"]))
+        print("Local obligations only. Front end, cleanup lowering, FFI and generated code remain trusted.")
+    if report["counts"]["counterexample"]:
+        return 1
+    if report["counts"]["unknown"] and (args.strict or not report["counts"]["checked"]):
+        return 2
+    return 0
+
+
+def main():
+    p=argparse.ArgumentParser(prog="jxz verify",description="Replay local typed Core safety obligations. Defaults to functions with contracts.")
+    p.add_argument("jxz",help=argparse.SUPPRESS)
+    p.add_argument("file",nargs="?")
+    p.add_argument("--function")
+    p.add_argument("--module")
+    p.add_argument("--target")
+    p.add_argument("-O",dest="optimization",choices=list("0123"))
+    p.add_argument("--all",action="store_true")
+    p.add_argument("--strict",action="store_true")
+    p.add_argument("--json",action="store_true")
+    p.add_argument("--timeout",type=float,default=30)
+    p.add_argument("--execute",metavar="JSON_ARGS")
+    p.add_argument("--fuel",type=int,default=4096)
+    dest=p.add_mutually_exclusive_group()
+    dest.add_argument("--certificate")
+    dest.add_argument("--replay")
+    args=p.parse_args()
+    try:
+        if not 0<args.timeout<=3600 or not 0<args.fuel<=1000000:
+            raise ValueError("invalid time or fuel budget")
+        return analyze(args)
+    except (OSError,ValueError,KeyError,TypeError,RecursionError,subprocess.TimeoutExpired) as e:
+        if args.json:
+            print(json.dumps({"kind":"unknown","error":str(e)}))
+        else:
+            print("verify:",e,file=sys.stderr)
+        return 2
+
+
+if __name__=="__main__":
+    sys.exit(main())
