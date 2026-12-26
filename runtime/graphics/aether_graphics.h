@@ -1,0 +1,12 @@
+#ifndef AETHER_GRAPHICS_H
+#define AETHER_GRAPHICS_H
+#include "gfx_graph.h"
+#include "gfx_commands.h"
+#include "gfx_pool.h"
+#include "gfx_image.h"
+#include "gfx_render.h"
+#if defined(__APPLE__)
+#include "gfx_metal.h"
+#endif
+/* Include gfx_vulkan.h explicitly with your Vulkan development headers. */
+#endif

@@ -1,0 +1,4 @@
+module AetherGraphics {
+    header "aether_graphics.h"
+    export *
+}
