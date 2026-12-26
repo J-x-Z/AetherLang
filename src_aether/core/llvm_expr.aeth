@@ -423,5 +423,6 @@ fn ll_asm(ctx:*BootContext,node:*BootNode)->i32{
   if p.left!=0 as *BootNode{if comma{ll_text(ctx,", ");}comma=true;ll_value(ctx,p.ty,p.llvm_value);}
   p=p.next;
  }
- ll_text(ctx,")\n");if out==0 as *BootNode{return ll_unit(ctx);}return id;
+ ll_text(ctx,")\n");if (ctx.function.flags&BF_NAKED)!=0{return 0;}
+ if out==0 as *BootNode{return ll_unit(ctx);}return id;
 }

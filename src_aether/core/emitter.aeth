@@ -353,6 +353,7 @@ fn boot_emit_stmt(ctx:*BootContext,node:*BootNode) {
  boot_error(ctx,node.token,"unsupported statement in C emitter");
 }
 fn boot_emit_signature(ctx:*BootContext,node:*BootNode) {
+ if (node.flags&BF_NAKED)!=0{boot_c_text(ctx,"__attribute__((naked,noinline)) ");}
  if (node.flags&2)!=0{boot_c_text(ctx,"extern ");}else if !boot_c_symbol(node){boot_c_text(ctx,"static ");}
  boot_c_return_type(ctx,node.ty);boot_c_text(ctx," ");boot_c_function(ctx,node);boot_c_text(ctx,"(");
  let mut param:*BootNode=node.params;
@@ -473,7 +474,10 @@ pub fn boot_emit(ctx:*BootContext)->bool {
  item=ctx.program.body;
  while item!=0 as *BootNode{
   if item.kind==BN_FN&&(item.flags&2)==0&&item.generics==(0 as *BootNode)&&(!ctx.web || (item.flags&BF_WEB_LIVE)!=0){
-   ctx.function=item;debug_location(ctx,item);boot_emit_signature(ctx,item);boot_c_text(ctx," ");boot_emit_stmt(ctx,item.body);ctx.function=0 as *BootNode;
+   ctx.function=item;debug_location(ctx,item);boot_emit_signature(ctx,item);boot_c_text(ctx," ");
+   if (item.flags&BF_NAKED)!=0{boot_c_text(ctx,"{\n");boot_c_naked(ctx,item.body);boot_c_text(ctx,"}\n");}
+   else{boot_emit_stmt(ctx,item.body);}
+   ctx.function=0 as *BootNode;
   }
   item=item.next;
  }
@@ -608,6 +612,15 @@ fn boot_c_vector(ctx:*BootContext,node:*BootNode){
  boot_c_vector_binary(ctx,node,arg,arg.next);
 }
 
+// Clang accepts only basic assembly statements directly in the naked body.
+fn boot_c_naked(ctx:*BootContext,block:*BootNode){
+ let mut item:*BootNode=block.body;
+ while item!=0 as *BootNode{
+  if item.kind==BN_BLOCK{boot_c_naked(ctx,item);}
+  else{boot_c_text(ctx,"__asm__ volatile (");ba_template(ctx,item.left,3);boot_c_text(ctx,");\n");}
+  item=item.next;
+ }
+}
 fn boot_c_asm(ctx:*BootContext,node:*BootNode){
  let out:*BootNode=ba_output(node);
  let mut p:*BootNode=node.params;

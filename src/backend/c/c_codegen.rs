@@ -551,7 +551,11 @@ impl CCodeGen {
         if func.naked {
             for instruction in &func.blocks[0].instructions {
                 if let Instruction::InlineAsm { template, .. } = instruction {
-                    self.writeln(&format!("__asm__ volatile(\"{}\");", Self::escape_for_c(template)));
+                    // Basic asm has no operand interpolation. Translate Aether
+                    // $$ to a literal dollar, but leave register % signs alone.
+                    let basic = render_asm_template(template, &[], true)
+                        .map_err(Error::CodeGen)?.replace("%%", "%");
+                    self.writeln(&format!("__asm__ volatile(\"{}\");", Self::escape_for_c(&basic)));
                 }
             }
             self.indent -= 1;

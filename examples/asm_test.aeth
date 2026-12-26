@@ -1,17 +1,13 @@
-fn main() {
-    let mut x: i64 = 10;
+// x86-64, AT&T syntax. $$ quotes a literal $, $0 names the first source
+// operand. Never use a fixed register without declaring its effects.
+fn main()->i32 {
+    let mut x:i64=10;
+    let mut y:i64=0;
     unsafe {
-        // Test Input
-        asm!("/* Input Test */ mov rax, $0", in("r") x);
-        
-        // Test Output
-        let mut y: i64 = 0;
-        asm!("/* Output Test */ mov $0, 20", out("r") y);
-        
-        // Test InOut
-        asm!("/* InOut Test */ add $0, 5", inout("r") x);
-        
-        // Test Clobber
-        asm!("/* Clobber Test */ nop", clobber("memory"));
+        asm!("movq $0, $1\naddq $$3, $1", in("r") x, out("r") y, clobber("cc"));
+        asm!("addq $1, $0", inout("r") x, in("r") y, clobber("cc"));
+        asm!("nop", clobber("memory"));
     }
+    if x!=23 || y!=13{return 1;}
+    return 0;
 }

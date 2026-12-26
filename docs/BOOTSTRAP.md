@@ -228,8 +228,18 @@ a pointer to a five-u64 CPU frame, with an optional u64 hardware error code.
 Handlers use integer and pointer operations and typed memory intrinsics.
 Their LLVM interrupt calling convention preserves the interrupted context.
 QEMU runs the same Aether periodic timer and ordinary worker compiled by the
-seed and the self-host at O0 and O2. Handwritten naked entries still use
-startup assembly or the Rust seed. See the [timer](../tests/kernel_timer.py),
+seed and the self-host at O0 and O2. Both compilers now accept `@naked` on parameterless void functions with
+only nonempty operandless assembly in `unsafe` blocks. Assembly owns the
+return. Use `#[no_mangle]` for a named entry from a linker script. The
+self-host also checks standalone `asm!` with integer and raw-pointer inputs,
+one mutable binding as output or inout, register class `r` or x86-64
+`a,b,c,d,S,D`, and explicit `cc` and `memory` clobbers. Operand numbers
+start at zero in source order, ignoring clobbers. Write `$$` for a literal
+dollar. Register names in an x86 template have one percent sign. Multiple
+outputs and advanced constraints still need the seed. The C route uses
+Clang/GCC extensions. Both routes trust the assembly and declared effects.
+The QEMU test additionally exercises the x86 port library against an
+emulated debug console, never on the host. See the [timer](../tests/kernel_timer.py),
 [bare-metal ABI test](../tests/bootstrap_kernel_target.py) and
 [bootable page pool](../tests/kernel_boot.py).
 

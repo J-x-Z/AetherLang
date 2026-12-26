@@ -57,7 +57,25 @@ fn main()->i32{{return check(13,29);}}
             run(label+"/execute",[binary])
         run("reexports",[cc,"build",smoke,*flags,"-O2","-o",binary])
         assert run("smoke literal",[binary]).stdout=="100% ready %s\n"
+        if args.cross:
+            targets=["native"]
+            if args.seed or backend=="llvm":targets+=["x86_64-unknown-none","aarch64-unknown-none"]
+            for target in targets:
+                for level in [0,2]:
+                    label=f"naked-{backend}-{target}-O{level}"
+                    obj=work/(label+".o")
+                    run(label,[cc,"build",ROOT/"tests/regressions/freestanding/naked.aeth",*flags,
+                                "--target",target,f"-O{level}","--emit-obj","-o",obj])
+                    body=run("no frame or compiler return",[args.objdump,"-d",obj]).stdout
+                    ops=[line for line in body.splitlines() if re.match(r"^\s*[0-9a-f]+:",line)]
+                    assert len(ops)==1 and re.search(r"\bretq?\b",ops[0]),body
         if args.cross and (args.seed or backend=="llvm"):
+            literal=work/"literal.aeth"
+            literal.write_text(r'#![no_std]#![no_main]@naked pub fn leaf(){unsafe{asm!("movq $$9, %rax\nret");}}')
+            obj=work/f"immediate-{backend}.o"
+            run("naked literal",[cc,"build",literal,*flags,"--target","x86_64-unknown-none","--emit-obj","-O2","-o",obj])
+            asm=run("no spurious $9 relocation",[args.objdump,"-dr",obj]).stdout
+            assert "R_X86_64" not in asm and re.search(r"movq\s+\$(0x)?9,\s*%rax",asm),asm
             # An independent disassembler checks each width and both directions.
             obj=work/f"ports-{backend}.o"
             run("x86 ports",[cc,"build",io,*flags,"--target","x86_64-unknown-none","--emit-obj","-O2","-o",obj])
@@ -73,6 +91,13 @@ fn main()->i32{{return check(13,29);}}
         assert "fixed register constraint requires x86-64" in r.stderr
     invalid={
         "unsafe":'fn bad(){asm!("nop");}',
+        "empty":'@naked fn bad(){}',
+        "blank":'@naked fn bad(){unsafe{asm!("  ");}}',
+        "prologue":'@naked fn bad(){let n:i64=7;unsafe{asm!("ret");}}',
+        "epilogue":'@naked fn bad(){unsafe{asm!("ret");}return;}',
+        "naked_argument":'@naked fn bad(n:i64){unsafe{asm!("ret");}}',
+        "naked_contract":'@naked fn bad() [requires true] {unsafe{asm!("ret");}}',
+        "naked_operands":'@naked fn bad(){unsafe{asm!("ret",in("r") 1);}}',
         "immutable":'fn bad(){let x:i64=1;unsafe{asm!("nop",out("r") x);}}',
         "effect":'fn bad() pure {unsafe{asm!("nop");}}',
         "nul":r'fn bad(){unsafe{asm!("nop\0");}}',

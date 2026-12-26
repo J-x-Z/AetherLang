@@ -145,6 +145,35 @@ if args.seed:
                      '-display','none','-no-reboot','-device','isa-debug-exit,iobase=0xf4,iosize=4',
                      '-kernel',image], expected=33)
 
+# Run a naked return, tied register operands and the x86-only library against
+# emulated devices. No host executable is produced and no host port is used.
+if args.qemu:
+    guest=work/'assembly.aeth'
+    arithmetic=(repo/'examples/asm_test.aeth').read_text().replace('fn main()', 'fn arithmetic()')
+    guest.write_text('#![no_std]\nuse x86io::*;\n'+arithmetic+'''
+@naked fn leaf(){unsafe{asm!("ret");}}
+fn main()->i32{
+    leaf();
+    if arithmetic()!=0{return 1;}
+    port_out_u8(233,65);
+    if port_in_u8(233)!=(233 as u8){return 2;}
+    return 0;
+}
+''')
+    for owner,driver in [('native',compiler)]+([('seed',args.seed.resolve())] if args.seed else []):
+        for level in (0,2):
+            obj=work/f'assembly-{owner}-O{level}.o'
+            run([driver,guest,*flags,'--sysroot',repo,'--emit-obj',f'-O{level}','-o',obj])
+            elf=obj.with_suffix('.elf')
+            image=obj.with_suffix('.bin')
+            run([llvm_tool('ld.lld'),'-T',repo/'examples/kernel.ld','boot.o','entry.o','memory.o',obj,'-o',elf])
+            run([llvm_tool('llvm-objcopy'),'-O','binary',elf,image])
+            observed=run(['qemu-system-x86_64','-machine','pc,accel=tcg','-m','32M','-nodefaults',
+                       '-display','none','-no-reboot','-debugcon','stdio','-device',
+                       'isa-debug-exit,iobase=0xf4,iosize=4','-kernel',image],expected=33)
+            assert observed.stdout=='A',observed.stdout
+            records[-1]['debugcon']=observed.stdout
+
 # Every rejection preserves the output that existed before the command.
 old = work/'preserved'
 old.write_bytes(b'previous')

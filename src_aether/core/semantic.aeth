@@ -795,6 +795,7 @@ pub fn boot_check(ctx:*BootContext)->bool {
   ctx.module=item.owner;
   if strncmp(item.name,"__simd_",7)==0{boot_error(ctx,item.token,"reserved vector intrinsic name");return false;}
   if bm_id(item.name)!=0{boot_error(ctx,item.token,"reserved memory intrinsic name");return false;}
+  if (item.flags&BF_NAKED)!=0 && !ba_naked(ctx,item){return false;}
   if (item.flags&BF_INTERRUPT)!=0 && !boot_interrupt_signature(ctx,item){return false;}
   // Web imports are checked with their wasm32 ABI when the reachable
   // graph is known. An unused LP64 declaration belongs to the native host.

@@ -23,6 +23,7 @@ fn ll_signature(ctx:*BootContext,node:*BootNode,declaration:bool){
   param=param.next;if param!=(0 as *BootNode){ll_text(ctx,", ");}
  }
  if (node.flags&4)!=0{ll_text(ctx,", ...");}ll_text(ctx,")");
+ if (node.flags&BF_NAKED)!=0{ll_text(ctx," naked noinline");}
  if irq{ll_text(ctx," noinline noimplicitfloat \"target-features\"=\"-sse,-sse2,-mmx,-x87,-avx,-avx2\"");}
 }
 fn ll_intrinsics(ctx:*BootContext){
@@ -321,7 +322,7 @@ pub fn boot_emit_llvm(ctx:*BootContext)->bool{
    ll_allocas(ctx,item.params,false);ll_allocas(ctx,item.body,false);
    let mut param:*BootNode=item.params;while param!=(0 as *BootNode){if ll_bulk(param.ty){ll_copy(ctx,param.ty,ll_named(ctx,"v",param.id),ll_named(ctx,"arg",param.id),vm_function(ctx));}else if param.ty.kind!=BY_VOID{ll_store_op(ctx);ll_type(ctx,param.ty);fprintf(ctx.output," %%arg%d, ptr %%v%d\n",param.id,param.id);}param=param.next;}
    ll_statement(ctx,item.body);
-   if !ctx.llvm_terminated{if item.ty.kind==BY_VOID{ll_return_void(ctx);}else{ll_text(ctx,"  unreachable\n");}}
+   if !ctx.llvm_terminated{if item.ty.kind==BY_VOID&&(item.flags&BF_NAKED)==0{ll_return_void(ctx);}else{ll_text(ctx,"  unreachable\n");}}
    ll_text(ctx,"}\n");if (item.flags&BF_EXPORT)!=0 && boot_abi_needed(item){ll_export_wrapper(ctx,item);}
    if ctx.emit_units {
     ll_globals(ctx,item.body);ll_unit_edges(ctx,item);

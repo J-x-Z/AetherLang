@@ -65,7 +65,7 @@ fn ba_index(node:*BootNode,requested:i32,llvm:bool)->i32{
  }
  return -1;
 }
-// 0 validates, 1 writes a C string literal, 2 writes an LLVM string literal.
+// 0 validates, 1 extended C, 2 LLVM, 3 basic C (naked, no % placeholders).
 pub fn ba_template(ctx:*BootContext,node:*BootNode,mode:i32)->bool{
  let text:*u8=node.name;let mut i:usize=0;
  if mode!=0{fputc(34,ctx.output);}
@@ -73,7 +73,7 @@ pub fn ba_template(ctx:*BootContext,node:*BootNode,mode:i32)->bool{
   let c:i32=text[i] as i32;i+=1;
   if c==36{
    if text[i]==36 as u8{
-    i+=1;if mode==1{fputc(36,ctx.output);}else if mode==2{fputs("$$",ctx.output);}
+    i+=1;if mode==1||mode==3{fputc(36,ctx.output);}else if mode==2{fputs("$$",ctx.output);}
     continue;
    }
    let start:usize=i;let mut n:i32=0;
@@ -85,10 +85,45 @@ pub fn ba_template(ctx:*BootContext,node:*BootNode,mode:i32)->bool{
    let mapped:i32=ba_index(node,n,mode==2);
    if mapped<0{boot_error(ctx,node.token,"assembly operand index out of range");return false;}
    if mode==1{fprintf(ctx.output,"%%%d",mapped);}else if mode==2{fprintf(ctx.output,"$%d",mapped);}
-  }else if mode==1{
-   if c==37{fputs("%%",ctx.output);}else{fprintf(ctx.output,"\\%03o",c as u32);}
+  }else if mode==1||mode==3{
+   if c==37&&mode==1{fputs("%%",ctx.output);}else{fprintf(ctx.output,"\\%03o",c as u32);}
   }else if mode==2{fprintf(ctx.output,"\\%02X",c as u32);}
  }
  if mode!=0{fputc(34,ctx.output);}
  return true;
+}
+
+// Checked before lowering: no captures, locals, hidden return, stack, or ABI
+// shims are permitted. Assembly owns machine state and the return sequence.
+fn ba_naked_body(ctx:*BootContext,block:*BootNode)->bool{
+ let mut item:*BootNode=block.body;let mut found:bool=false;
+ while item!=0 as *BootNode{
+  if item.kind==BN_BLOCK && (item.flags&BF_UNSAFE)!=0{
+   if !ba_naked_body(ctx,item){return false;}
+  }else if item.kind==BN_EXPR && item.left.kind==BN_ASM && item.left.params==0 as *BootNode{
+   let text:*u8=item.left.name;let mut i:usize=0;
+   while text[i]!=0 as u8 && text[i]<=32 as u8{i+=1;}
+   if text[i]==0 as u8{boot_diagnostic(ctx,item.token,"E2402","naked assembly cannot be empty");return false;}
+  }else{
+   boot_diagnostic(ctx,item.token,"E2402","naked entry accepts only operandless unsafe assembly");return false;
+  }
+  found=true;item=item.next;
+ }
+ if !found{boot_diagnostic(ctx,block.token,"E2402","naked entry requires assembly");}
+ return found;
+}
+pub fn ba_naked(ctx:*BootContext,item:*BootNode)->bool{
+ if ctx.web || (item.flags&(BF_INTERRUPT|BF_VOLATILE|BF_DROP|BF_ASYNC|4))!=0 ||
+    item.params!=0 as *BootNode || item.generics!=0 as *BootNode || item.left!=0 as *BootNode ||
+    item.ty.kind!=BY_VOID || (!ctx.no_main && strcmp(item.name,"main")==0){
+  boot_diagnostic(ctx,item.token,"E2402","naked requires a native, non-generic, parameterless void function without contracts");return false;
+ }
+ if ctx.bare.machine==0 && !ba_x86(ctx){
+  let info:*u8=boot_host_info(ctx);if ctx.failed{return false;}
+  if !(strcmp(info,"Darwin")==0 && strcmp(info+1024,"arm64")==0) &&
+     !(strcmp(info,"Linux")==0 && strcmp(info+260,"aarch64")==0){
+   boot_diagnostic(ctx,item.token,"E2402","naked requires x86-64 or AArch64");return false;
+  }
+ }
+ return ba_naked_body(ctx,item.body);
 }

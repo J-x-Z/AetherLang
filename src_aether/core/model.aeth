@@ -137,5 +137,6 @@ pub const BA_IN:i32=1;pub const BA_OUT:i32=2;pub const BA_INOUT:i32=3;pub const 
 
 pub const BF_VOLATILE:i32=4194304;
 pub const BF_INTERRUPT:i32=8388608;
+pub const BF_NAKED:i32=134217728;
 pub const BF_EXPR_BINDING:i32=16777216;
 pub const BF_PARAM_REF:i32=33554432;
