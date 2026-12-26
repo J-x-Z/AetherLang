@@ -36,7 +36,7 @@ pub fn host_finish(argc:i32,argv:**u8){unsafe{let mut node:*HostEnv=environment;
 pub fn environment_get(key:*u8)->*u8{unsafe{
  let mut node:*HostEnv=environment;while node!=0 as *HostEnv{if strcmp(node.key,key)==0{return node.value;}node=node.next;}
  let value:*u8=win_environment(key);if value==0 as *u8{return value;}
- let entry:*HostEnv=malloc(size_of(HostEnv)) as *HostEnv;let name:*u8=host_copy(key);
+ let entry:*HostEnv=malloc(size_of(HostEnv) as u64) as *HostEnv;let name:*u8=host_copy(key);
  if entry==0 as *HostEnv||name==0 as *u8{free(entry as *void);free(name as *void);free(value as *void);return 0 as *u8;}
  entry.next=environment;entry.key=name;entry.value=value;environment=entry;return value;
 }}
@@ -122,9 +122,9 @@ fn spawn(args:**u8,output:*void)->*WinProcess{
 }
 fn spawn_streams(args:**u8,output:*void,both:bool)->*WinProcess{
  let command:*u16=win_command(args);if command==0 as *u16{return 0 as *WinProcess;}
- let startup:*WinStartup=malloc(size_of(WinStartup)) as *WinStartup;let process:*WinProcess=malloc(size_of(WinProcess)) as *WinProcess;
+ let startup:*WinStartup=malloc(size_of(WinStartup) as u64) as *WinStartup;let process:*WinProcess=malloc(size_of(WinProcess) as u64) as *WinProcess;
  if startup==0 as *WinStartup||process==0 as *WinProcess{free(command as *void);free(startup as *void);free(process as *void);win_errno(12);return 0 as *WinProcess;}
- memset(startup as *void,0,size_of(WinStartup));memset(process as *void,0,size_of(WinProcess));startup.cb=size_of(WinStartup) as u32;startup.flags=256;
+ memset(startup as *void,0,size_of(WinStartup) as u64);memset(process as *void,0,size_of(WinProcess) as u64);startup.cb=size_of(WinStartup) as u32;startup.flags=256;
  // Capture each failing operation before another Win32/UCRT call or cleanup.
  let mut error:i32=0;startup.input=win_standard(4294967286);if startup.input==0 as *void{error=host_errno();}
  // Duplicate even when both streams feed the same pipe. Each startup handle
@@ -165,7 +165,7 @@ fn append_path(bytes:*Vec<u8>,path:*u8,limit:u64)->bool{let n:u64=strlen(path)+1
 fn test_name(name:*u8)->bool{let n:u64=strlen(name);return n>=10&&strncmp(name,"test_",5)==0&&strcmp(name+n-5,".aeth")==0;}
 fn enumerate(path:*u8,mode:i32,limit:u64,bytes:*Vec<u8>,depth:i32,visited:*u64)->bool{
  if depth>64{return false;}let pattern:*u8=path_join(path,"*");if pattern==0 as *u8{return false;}let wide:*u16=win_wide(pattern);free(pattern as *void);if wide==0 as *u16{return false;}
- let data:*WinFind=malloc(size_of(WinFind)) as *WinFind;if data==0 as *WinFind{free(wide as *void);return false;}
+ let data:*WinFind=malloc(size_of(WinFind) as u64) as *WinFind;if data==0 as *WinFind{free(wide as *void);return false;}
  let handle:*void=FindFirstFileW(wide,data);let error:u32=GetLastError();free(wide as *void);if handle==(-1 as i64) as *void{free(data as *void);return error==2||error==18;}
  let mut ok:bool=true;let mut count:u64=0;
  loop{let name:*u8=win_utf8(&data.name[0] as *u16);if name==0 as *u8{ok=false;break;}

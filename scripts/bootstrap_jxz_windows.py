@@ -5,6 +5,7 @@ from pathlib import Path
 from windows_support import inspect_pe, language_flags
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--compiler',required=True,type=Path);p.add_argument('--work-dir',required=True,type=Path)
+p.add_argument('--seed',type=Path,help='also lower and cross-link the same source through the Rust compiler')
 p.add_argument('--jxz-source',type=Path);p.add_argument('--stdlib',type=Path);p.add_argument('--host-source',type=Path);p.add_argument('--zig',default='zig')
 a=p.parse_args();repo=Path(__file__).resolve().parent.parent;seed=a.compiler.resolve();base=a.work_dir.resolve();base.mkdir(parents=True,exist_ok=True);w=Path(tempfile.mkdtemp(prefix='run-',dir=base));(base/'latest.json').write_text(json.dumps({'run_dir':str(w)},indent=2))
 source=w/'source';source.mkdir();stdlib=w/'stdlib';shutil.copytree(a.stdlib or repo/'stdlib',stdlib)
@@ -21,11 +22,22 @@ def save():(w/'results.json').write_text(json.dumps(report,indent=2))
 def run(label,cmd):
  r=subprocess.run(list(map(str,cmd)),env=env,capture_output=True,timeout=240);records.append({'label':label,'command':list(map(str,cmd)),'status':r.returncode,'stdout':r.stdout.decode(errors='replace'),'stderr':r.stderr.decode(errors='replace')});save();assert r.returncode==0,(label,r.stdout,r.stderr)
 target=['--target','x86_64-pc-windows-gnu','-I',stdlib]
-run('check Windows JXZ',[seed,'check',source/'main.aeth',*target]);products=[]
-for backend in ['c','llvm']:
- emitted=w/('jxz.c' if backend=='c' else 'jxz.ll');run('emit '+backend,[seed,source/'main.aeth',*target,'--emit-'+backend,'-o',emitted])
- for opt in [0,2]:
-  out=w/f'jxz-{backend}-O{opt}.exe';run(f'cross link {backend} O{opt}',[a.zig,'cc','-target','x86_64-windows-gnu',f'-O{opt}',*language_flags(backend),emitted,'-lbcrypt','-lshell32','-o',out]);products.append(inspect_pe(out,{'CreateProcessW','FindFirstFileW','GetCommandLineW','CreateHardLinkW','_errno'}))
+run('check Windows JXZ',[seed,'check',source/'main.aeth',*target])
+products=[]
+def link_jxz(driver, stem):
+ for backend in ('c','llvm'):
+  emitted=w/(stem+('.c' if backend=='c' else '.ll'))
+  run(f'emit {stem} {backend}',[driver,'build',source/'main.aeth',*target,'--sysroot',w,
+                                '--backend',backend,'-O0','--emit-'+backend,'-o',emitted])
+  for opt in (0,2):
+   out=w/f'{stem}-{backend}-O{opt}.exe'
+   run(f'cross link {stem} {backend} O{opt}',[a.zig,'cc','-target','x86_64-windows-gnu',
+       f'-O{opt}',*language_flags(backend),emitted,'-lbcrypt','-lshell32','-o',out])
+   products.append(inspect_pe(out,{'CreateProcessW','FindFirstFileW','GetCommandLineW','CreateHardLinkW','_errno'}))
+link_jxz(seed,'jxz')
+if a.seed:
+ report['rust_seed_sha256']=hashlib.sha256(a.seed.read_bytes()).hexdigest()
+ link_jxz(a.seed.resolve(),'rust-jxz')
 # Actual generated foreign-record offsets are checked against the target SDK.
 s=(w/'jxz.c').read_text();m=re.search(r'extern void\* FindFirstFileW\(([^;]+)\);',s);assert m
 name=re.findall(r'(a\d+_s\d+)\*',m.group(1))[-1];block=re.search(r'struct '+name+r' \{.*?\};',s,re.S).group(0)
