@@ -92,4 +92,5 @@ boundaries={
 }
 for name,source in boundaries.items():
  path=work/f'{name}.aeth';path.write_text(source+'fn main()->i32{return 0;}');run([core,path,'--check'],1)
+ if name in ('foreign_reference','unproven_raw_origin'):run([seed,'check',path],1)
 print(f'{len(records)} Core reference checks passed')

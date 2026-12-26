@@ -3,7 +3,7 @@ use runtime::*;
 use borrow_model::*;
 use borrow_sets::*;
 use enum_model::*;
-use type_model::boot_flow;
+use type_model::{boot_flow,boot_layout};
 // Checked references are separate from the explicitly manual raw-pointer ABI.
 // Shared aggregate values carry the union of their referenced storage roots.
 // Exclusive aggregate payloads still require projection-aware move tracking.
@@ -12,6 +12,15 @@ fn br_contains_owner(ty:*BootType,depth:i32)->bool{
  if ty.kind==BY_ARRAY||ty.kind==BY_ALIAS{return br_contains_owner(ty.inner,depth+1);}
  if ty.kind==BY_STRUCT||ty.kind==BY_ENUM{let mut field:*BootNode=ty.fields;while field!=0 as *BootNode{if br_contains_owner(field.ty,depth+1){return true;}field=field.next;}}
  return false;
+}
+pub fn br_abi(ctx:*BootContext,ty:*BootType,token:*BootToken)->bool{
+ if boot_affine(ty)||(boot_reference(ty)&&boot_affine(ty.inner)){
+  boot_diagnostic(ctx,token,"E2405","owners cannot cross a C ABI");return false;
+ }
+ if br_contains(ty,0){
+  boot_diagnostic(ctx,token,"E2407","C ABI requires explicit raw pointers for borrowed storage");return false;
+ }
+ return true;
 }
 fn br_type(ctx:*BootContext,ty:*BootType,token:*BootToken,foreign:bool)->bool{
  if ty==0 as *BootType{return true;}
@@ -32,7 +41,6 @@ fn br_type(ctx:*BootContext,ty:*BootType,token:*BootToken,foreign:bool)->bool{
  if br_contains_owner(ty,0){boot_error(ctx,token,"owned values cannot enter copyable aggregate storage");return false;}
 
  if br_reference(ty){
-  if foreign{boot_error(ctx,token,"C ABI uses explicit raw pointers, not checked references");return false;}
   if ty.dynamic_contract==0 as *BootType&&br_mut_payload(ty.inner,0){boot_error(ctx,token,"aggregate-stored exclusive references require projection-aware moves");return false;}
  }else{if br_mut_payload(ty,0){boot_error(ctx,token,"aggregate-stored exclusive references require projection-aware moves");return false;}}
  return true;
@@ -122,6 +130,9 @@ fn br_call(state:*BootBorrowState,node:*BootNode)->*BootBorrowOrigin{
  }
  while argument!=0 as *BootNode&&!state.ctx.failed{
   if boot_affine(argument.ty)&&argument.kind!=BN_IDENT{boot_error(state.ctx,argument.token,"bind an owned argument to a local before transferring it");return result;}
+  if parameter==0 as *BootNode&&boot_c_symbol(node.decl)&&br_reference(argument.ty)&&br_contains(argument.ty.inner,0){
+   boot_diagnostic(state.ctx,argument.token,"E2407","C variadic address cannot expose an aggregate containing checked references");return result;
+  }
   let consume:bool=parameter==0 as *BootNode||!br_reference(parameter.ty);
   let origins:*BootBorrowOrigin=br_before(state,argument,consume,argument.next);
   if br_contains(argument.ty,0){
@@ -137,6 +148,25 @@ fn br_call(state:*BootBorrowState,node:*BootNode)->*BootBorrowOrigin{
   argument=argument.next;if parameter!=0 as *BootNode{parameter=parameter.next;}
  }
  br_end_operands(state,node);return result;
+}
+// Follow a projection back to the storage it actually names. A dereference
+// starts a new place, so loading a checked pointer from a packed record is
+// different from borrowing the unaligned slot holding that pointer.
+fn br_raw_place(node:*BootNode)->bool{
+ if node.kind==BN_UNARY&&node.op==42{return node.left.ty.kind==BY_PTR;}
+ if node.kind!=BN_MEMBER&&node.kind!=BN_INDEX{return false;}
+ let base:*BootType=node.left.ty;
+ if boot_indirect(base){return base.kind==BY_PTR;}
+ return br_raw_place(node.left);
+}
+fn br_packed_place(node:*BootNode)->bool{
+ if node.kind!=BN_MEMBER&&node.kind!=BN_INDEX{return false;}
+ let mut base:*BootType=node.left.ty;
+ let indirect:bool=boot_indirect(base);
+ if indirect{base=base.inner;}
+ if base.kind==BY_OWN{base=base.inner;}
+ if base.packed&&node.kind==BN_MEMBER{return true;}
+ return !indirect&&br_packed_place(node.left);
 }
 fn br_expr(state:*BootBorrowState,node:*BootNode,consume:bool)->*BootBorrowOrigin{
  if node==0 as *BootNode||state.ctx.failed{return 0 as *BootBorrowOrigin;}
@@ -165,7 +195,17 @@ fn br_expr(state:*BootBorrowState,node:*BootNode,consume:bool)->*BootBorrowOrigi
  if boot_affine(node.ty)&&node.kind!=BN_IDENT&&node.kind!=BN_CALL&&node.kind!=BN_CAST&&node.kind!=BN_VALUE&&node.kind!=BN_ENUM_VALUE{
   boot_error(state.ctx,node.token,"move an owned value from a direct binding, not borrowed or projected storage");return 0 as *BootBorrowOrigin;
  }
+ if !state.collect&&br_contains(node.ty,0)&&br_raw_place(node){
+  boot_diagnostic(state.ctx,node.token,"E2302","checked references require tracked storage on load");return 0 as *BootBorrowOrigin;
+ }
  if node.kind==BN_UNARY&&node.op==38{
+  if !state.collect&&br_raw_place(node.left){
+   boot_diagnostic(state.ctx,node.token,"E2302","a checked reference needs a tracked storage origin");return 0 as *BootBorrowOrigin;
+  }
+  if !state.collect&&br_packed_place(node.left){
+   if !boot_layout(state.ctx,node.left.ty,0,node.token){return 0 as *BootBorrowOrigin;}
+   if node.left.ty.layout_align>1{boot_diagnostic(state.ctx,node.token,"E2302","copy a packed field to aligned storage before borrowing");return 0 as *BootBorrowOrigin;}
+  }
   let mut origins:*BootBorrowOrigin=br_place(state,node.left);
   // Borrowing a container also keeps its embedded shared targets alive. This
   // prevents an outer reference from making an inner loan disappear at NLL.
@@ -175,7 +215,13 @@ fn br_expr(state:*BootBorrowState,node:*BootNode,consume:bool)->*BootBorrowOrigi
  if node.kind==BN_CAST{
   // A raw-pointer cast is the explicit manual lifetime/alias boundary. Its
   // operand remains type-checked; it creates no lasting checked-reference loan.
-  if node.ty.kind==BY_PTR{br_expr(state,node.left,true);return 0 as *BootBorrowOrigin;}
+  if node.ty.kind==BY_PTR{
+   if node.left.kind==BN_UNARY&&node.left.op==38{
+    let origins:*BootBorrowOrigin=br_place(state,node.left.left);
+    br_access(state,origins,br_exclusive(node.left.ty),node.token);
+   }else{br_expr(state,node.left,true);}
+   return 0 as *BootBorrowOrigin;
+  }
   return br_expr(state,node.left,consume);
  }
  if node.kind==BN_MEMBER&&(node.flags&BF_UNSAFE)==0&&br_raw_payload(node.ty,0)&&(node.left.ty.kind==BY_OWN||(boot_reference(node.left.ty)&&node.left.ty.inner.kind==BY_OWN)){boot_error(state.ctx,node.token,"unsafe block required to expose an owned raw pointer field");return 0 as *BootBorrowOrigin;}
@@ -305,6 +351,9 @@ fn br_statement(state:*BootBorrowState,node:*BootNode)->i32{
  }
  if node.kind==BN_ASSIGN{
   let mut target:*BootBorrowOrigin=0 as *BootBorrowOrigin;
+  if br_contains(node.left.ty,0)&&br_raw_place(node.left){
+   boot_diagnostic(state.ctx,node.token,"E2302","checked references require tracked storage on assignment");return 0;
+  }
   if node.left.kind==BN_IDENT&&boot_affine(node.left.ty){target=br_origin(state.ctx,node.left.decl,false,0 as *BootNode);}else{target=br_place(state,node.left);}
   br_access(state,target,true,node.token);
   if br_contains(node.left.ty,0)&&node.left.kind==BN_IDENT&&!br_used(node.right,node.left.decl){

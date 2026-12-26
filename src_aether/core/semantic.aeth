@@ -13,7 +13,7 @@ use native_abi::boot_win64_check;
 use memory::*;
 use memory_volatile::*;
 use methods::*;
-use borrow::boot_borrow_check;
+use borrow::{boot_borrow_check,br_abi};
 use owned::{boot_own_lower,boot_owned_call_temps};
 use effects::boot_check_effects;
 use enum_model::*;
@@ -74,6 +74,11 @@ fn boot_type_shape(ctx:*BootContext,ty:*BootType,token:*BootToken,abstract:bool,
  if ty.checked&&!abstract{return true;}
  if (ty.kind==BY_STRUCT||ty.kind==BY_ENUM)&&!ty.complete{boot_error(ctx,token,"unknown struct type");return false;}
  if !abstract{ty.checked=true;}
+ if ty.kind==BY_PTR {
+  let mut pointee:*BootType=ty.inner;
+  while boot_indirect(pointee)||pointee.kind==BY_ARRAY{pointee=pointee.inner;}
+  if boot_affine(pointee){boot_diagnostic(ctx,token,"E2405","raw pointers cannot store owners");return false;}
+ }
  if boot_indirect(ty)||ty.kind==BY_OWN{return boot_type_shape(ctx,ty.inner,token,abstract,depth+1);}
  if ty.kind==BY_ARRAY{
   if !boot_type_shape(ctx,ty.inner,token,abstract,depth+1){return false;}
@@ -435,6 +440,10 @@ fn boot_check_expr_inner(ctx:*BootContext,node:*BootNode,expected:*BootType)->*B
   while arg!=(0 as *BootNode) {
    let actual:*BootType=boot_check_expr(ctx,arg,0 as *BootType);
    if ctx.failed { return 0 as *BootType; }
+   if boot_affine(actual){boot_diagnostic(ctx,arg.token,"E2405","no owned values in C variadic arguments");return 0 as *BootType;}
+   if boot_reference(actual) && (arg.kind!=BN_UNARY || arg.op!=38) {
+    boot_diagnostic(ctx,arg.token,"E2407","C variadic arguments require an explicit raw pointer for a stored reference");return 0 as *BootType;
+   }
    if !boot_numeric(actual) && actual.kind!=BY_BOOL && !boot_indirect(actual) && actual.kind!=BY_NEVER {
     boot_error(ctx,arg.token,"variadic arguments must be scalar or pointer");return 0 as *BootType;
    }
@@ -804,6 +813,7 @@ pub fn boot_check(ctx:*BootContext)->bool {
   } else {
    if !boot_type_valid(ctx,item.ty,item.token,(item.kind==BN_FN||item.kind==BN_ALIAS)) { return false; }
    if boot_c_symbol(item)&&boot_dynamic_foreign(ctx,item.ty){boot_error(ctx,item.token,"dynamic interface objects have no C ABI");return false;}
+   if (item.kind==BN_FN||item.kind==BN_STATIC)&&boot_c_symbol(item)&&!br_abi(ctx,item.ty,item.token){return false;}
    if boot_c_symbol(item)&&tp_foreign(item.ty,0){boot_error(ctx,item.token,"tuple values have no stable C ABI");return false;}
    if item.kind==BN_FN {
     if (item.flags&BF_EXPORT)!=0 && strcmp(item.name,"main")==0 && !ctx.no_main {boot_error(ctx,item.token,"exporting the host main symbol requires #![no_main]");return false;}
@@ -818,6 +828,7 @@ pub fn boot_check(ctx:*BootContext)->bool {
     while param!=(0 as *BootNode) {
      if !boot_type_valid(ctx,param.ty,param.token,false) { return false; }
      if boot_c_symbol(item)&&boot_dynamic_foreign(ctx,param.ty){boot_error(ctx,param.token,"dynamic interface objects have no C ABI");return false;}
+     if boot_c_symbol(item)&&!br_abi(ctx,param.ty,param.token){return false;}
      if boot_c_symbol(item)&&tp_foreign(param.ty,0){boot_error(ctx,param.token,"tuple values have no stable C ABI");return false;}
      if boot_c_symbol(item)&&param.ty.kind==BY_VOID{boot_error(ctx,param.token,"foreign unit parameter ABI is not supported");return false;}
      if boot_c_symbol(item)&&boot_foreign_enum(param.ty,0){boot_error(ctx,param.token,"foreign enum value ABI is not supported");return false;}

@@ -22,6 +22,7 @@ pub struct SemanticFacts {
     pub global_types: HashMap<String, ResolvedType>,
     pub globals: HashMap<String, TypedInitializer>,
     pub unions: HashSet<String>,
+    pub packed: HashSet<String>,
 }
 
 #[derive(Debug, Clone)]

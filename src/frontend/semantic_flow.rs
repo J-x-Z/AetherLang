@@ -687,6 +687,9 @@ impl<'a> Flow<'a> {
         Ok(value)
     }
     fn read_one(&mut self, address: &Address, consume: bool, span: Span) -> Result<Value> {
+        if self.validate && address.place.root == Root::Raw && self.contains_reference(&address.ty) {
+            return Err(self.error("checked references require tracked storage on load", span));
+        }
         let owned = self.analyzer.facts.is_affine(address.ty.unqualified());
         if self.validate && consume && owned && (!matches!(address.place.root, Root::Local(_)) || !address.place.path.is_empty() || !address.permits.is_empty()) {
             return Err(Error::semantic_expected("E2405", "move from a direct owned binding, not borrowed or projected storage", span));
@@ -911,6 +914,9 @@ impl<'a> Flow<'a> {
         definite: bool,
         span: Span,
     ) -> Result<()> {
+        if self.validate && address.place.root == Root::Raw && self.contains_reference(&address.ty) {
+            return Err(self.error("checked references require tracked storage on assignment", span));
+        }
         if self.validate && self.analyzer.facts.is_affine(address.ty.unqualified()) {
             let Root::Local(id) = address.place.root else { return Err(Error::semantic_expected("E2405", "owned assignment to a direct local binding", span)); };
             if !address.place.path.is_empty() || !address.permits.is_empty() {
@@ -1421,6 +1427,36 @@ impl<'a> Flow<'a> {
             .or_else(|| self.analyzer.facts.places.get(&key).map(|place| &place.ty))
     }
 
+    // Byte-aligned places may be projected through nested structs and
+    // arrays. Loading a pointer or a reference starts a different place.
+    fn packed_projection(&self, expression: &Expr) -> bool {
+        let (base, field) = match expression {
+            Expr::Field {expr,..} => (expr, true),
+            Expr::Index {expr,..} => (expr, false),
+            _ => return false,
+        };
+        let Some(base_ty) = self.projection_type(base) else {return false};
+        let mut ty = base_ty.unqualified();
+        let mut indirect = false;
+        while let ResolvedType::Pointer(inner) | ResolvedType::Reference {inner,..} = ty {
+            indirect = true;
+            ty = inner.unqualified();
+        }
+        if let ResolvedType::Owned(inner) = ty {ty = inner.unqualified();}
+        (field && matches!(ty, ResolvedType::Struct{name,..} if self.analyzer.facts.packed.contains(name)))
+            || (!indirect && self.packed_projection(base))
+    }
+    fn byte_aligned(&self, ty: &ResolvedType) -> bool {
+        match ty.unqualified() {
+            ResolvedType::Primitive(p) => p.align_of() == 1,
+            ResolvedType::Struct{name,..} => self.analyzer.facts.packed.contains(name) ||
+                self.fields(ty).iter().all(|(_,f)| self.byte_aligned(f)),
+            ResolvedType::Array{elem,..} => self.byte_aligned(elem),
+            ResolvedType::Tuple(fields) => fields.iter().all(|f| self.byte_aligned(f)),
+            _ => false,
+        }
+    }
+
     fn has_storage(&self, expression: &Expr) -> bool {
         match expression {
             Expr::Ident(_) | Expr::Deref { .. } => true,
@@ -1520,6 +1556,13 @@ impl<'a> Flow<'a> {
                 let Some(address) = self.address(expr, live)? else {
                     return Ok(None);
                 };
+                if self.validate && (address.place.root == Root::Raw ||
+                    address.alternatives.iter().any(|target| target.root == Root::Raw)) {
+                    return Err(self.error("a checked reference needs a tracked storage origin", *span));
+                }
+                if self.validate && self.packed_projection(expr) && !self.byte_aligned(&address.ty) {
+                    return Err(self.error("copy a packed field to aligned storage before borrowing", *span));
+                }
                 self.read(&address, false, *span)?;
                 self.access(&address, *mutable, *span)?;
                 if *mutable {
@@ -1662,12 +1705,22 @@ impl<'a> Flow<'a> {
                 )
             }
             Expr::Cast { expr, ty, .. } => {
+                let target = self.resolve(ty)?;
+                // An immediate raw address cast checks the place and access
+                // but never constructs a checked reference in the program.
+                if let (ResolvedType::Pointer(_),Expr::Ref {expr: place,mutable,span}) = (&target,expr.as_ref()) {
+                    let Some(address) = self.address(place, live)? else {return Ok(None)};
+                    self.read(&address, false, *span)?;
+                    self.access(&address, *mutable, *span)?;
+                    if *mutable { self.writable(&address, *span)?; }
+                    return Ok(Some(Value::empty(target)));
+                }
                 let Some(mut value) = self.expr(expr, consume, live)? else {
                     return Ok(None);
                 };
                 self.consume_owned_value(&value);
                 value.owners.clear();
-                value.ty = self.resolve(ty)?;
+                value.ty = target;
                 if !matches!(value.ty, ResolvedType::Reference { .. }) {
                     value.references.clear();
                 }

@@ -596,6 +596,10 @@ impl SemanticAnalyzer {
                     }
                 }
 
+                if s.annotations.iter().any(|a| a.name.name=="repr" &&
+                    matches!(a.args.first(),Some(Expr::Ident(n)) if n.name=="packed")) {
+                    self.facts.packed.insert(s.name.name.clone());
+                }
                 let fields: Vec<(String, ResolvedType)> = s.fields.iter()
                     .map(|f| Ok((f.name.name.clone(), self.resolve_type(&f.ty)?)))
                     .collect::<Result<Vec<_>>>()?;
@@ -1159,8 +1163,12 @@ impl SemanticAnalyzer {
                                 if self.contains_owned(&argument) { return Err(Error::semantic_expected("E2405", "no owned values in C variadic arguments", arg.span())); }
                                 let scalar_or_pointer = match argument.unqualified() {
                                     ResolvedType::Primitive(primitive) => *primitive != PrimitiveType::Unit,
-                                    ResolvedType::Pointer(_) | ResolvedType::Reference { .. } |
-                                    ResolvedType::String | ResolvedType::Function { .. } => true,
+                                    // A direct address expression requests the existing
+                                    // call-scoped C vararg pointer conversion. A stored
+                                    // reference needs an explicit raw cast.
+                                    ResolvedType::Reference { inner, .. } => matches!(arg, Expr::Ref { .. })
+                                        && !self.contains_value_reference(inner),
+                                    ResolvedType::Pointer(_) | ResolvedType::String | ResolvedType::Function { .. } => true,
                                     _ => false,
                                 };
                                 if !scalar_or_pointer {

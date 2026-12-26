@@ -1,0 +1,24 @@
+// Reading a packed scalar copies a value. The address of that scalar
+// stays raw until the caller has independently established alignment.
+@repr(packed) struct Header {kind:u8, length:i64}
+@repr(C) struct Data {position:i32}
+fn number(record:&Header)->i64 {record.length}
+fn tag(record:&Header)->&u8 {&record.kind}
+fn offset(record:&Header)->*i64 {&record.length as *i64}
+fn change(record:&mut Header) {record.length=15;}
+fn normal(p:&Data)->&i32 {&p.position}
+fn raw(p:*Data)->*i32 {&mut p.position as *i32}
+fn passthrough(p:*i32)->*i32 {&mut *p as *i32}
+fn main()->i32 {
+    let mut h:Header=Header{kind:1,length:8};
+    if number(&h)!=8 || *tag(&h)!=1 {return 1;}
+    change(&mut h);
+    if number(&h)!=15 {return 2;}
+    let address:*i64=offset(&h);
+    if address as u64!=(&h as *Header as u64)+1 {return 3;}
+    let mut d:Data=Data{position:5};
+    let p:*i32=raw(&mut d as *Data);
+    *passthrough(p)=42;
+    if *normal(&d)!=42 {return 4;}
+    0
+}

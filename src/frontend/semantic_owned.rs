@@ -69,6 +69,11 @@ impl SemanticAnalyzer {
         self.owner_payload_contains(ty, seen, |t| matches!(t, ResolvedType::Owned(_) | ResolvedType::Reference { .. }))
     }
 
+    pub(super) fn contains_value_reference(&self, ty: &ResolvedType) -> bool {
+        self.owner_payload_contains(ty, &mut HashSet::new(),
+            |field| matches!(field, ResolvedType::Reference { .. }))
+    }
+
     pub(super) fn owner_field_has_pointer(&self, ty: &ResolvedType) -> bool {
         self.owner_payload_contains(ty, &mut HashSet::new(), |t| matches!(t, ResolvedType::Pointer(_)))
     }

@@ -23,10 +23,49 @@ MOVED = {
     "read_after_and": MUTABLE + "let v:bool=b&&{take(x);true};take(x);",
 }
 
+# These negatives use no C provider. They must fail during checking, before
+# any lowering, regardless of the selected native backend.
+BOUNDARIES = {
+    "E2302": {
+        "pointer_ref":"fn f(p:*i32)->&i32{&*p}",
+        "pointer_mut":"fn f(p:*i32)->&mut i32{&mut *p}",
+        "pointer_index":"fn f(p:*i32)->&i32{&p[0]}",
+        "pointer_field":"struct P{n:i32}fn f(p:*P)->&i32{&p.n}",
+        "pointer_holder":"struct H{x:&i32}fn f(p:*i32)->H{H{x:&*p}}",
+        "pointer_pair":"struct H{x:&i32,y:&i32}fn f(p:*i32,x:&i32)->H{H{x:x,y:&*p}}",
+        "pointer_option":"enum M{Some(&i32),None}fn f(p:*i32)->M{M::Some(&*p)}",
+        "pointer_if":"fn f(p:*i32,x:&i32,b:bool)->&i32{if b{x}else{&*p}}",
+        "pointer_load":"struct H{x:&i32}fn f(p:*H)->&i32{p.x}",
+        "pointer_store":"fn f(p:*&i32){let x:i32=1;*p=&x;}",
+        "pointer_read":"fn f(p:*&i32)->&i32{*p}",
+        "packed_shared":"@repr(packed) struct H{tag:u8,n:i64}fn f(h:&H)->&i64{&h.n}",
+        "packed_write":"@repr(packed) struct H{tag:u8,n:i64}fn f(h:&mut H)->&mut i64{&mut h.n}",
+        "packed_index":"@repr(packed) struct H{tag:u8,n:[i64;2]}fn f(h:&H)->&i64{&h.n[0]}",
+        "packed_inner":"struct D{n:i64}@repr(packed) struct H{tag:u8,d:D}fn f(h:&H)->&i64{&h.d.n}",
+    },
+    "E2405": {
+        "pointer_owner":TICKET+'extern "C"{fn c(p:*own Ticket);}',
+        "foreign_owner":TICKET+'extern "C"{fn c(p:&own Ticket);}',
+        "variadic_owner":TICKET+'extern "C"{fn c(a:i32,...);}fn f(p:own Ticket){c(1,p);}',
+    },
+    "E2407": {
+        "foreign_ref":'extern "C"{fn c(p:&i32);}',
+        "foreign_array":'extern "C"{fn c(p:[&i32;2]);}',
+        "foreign_return":'extern "C"{fn c()->&i32;}',
+        "foreign_static":'extern "C"{static PTR:&i32;}',
+        "foreign_holder":'@repr(C) struct H{x:&i32}extern "C"{fn c(h:H);}',
+        "foreign_result":'@repr(C) struct H{x:&i32}extern "C"{fn c()->H;}',
+        "foreign_export":"@repr(C) struct H{x:&i32}#[no_mangle]pub fn f(h:H)->i32{*h.x}",
+        "variadic_binding":'extern "C"{fn c(a:i32,...);}fn f(p:&i32){c(1,p);}',
+        "variadic_payload":'struct H{x:&i32}extern "C"{fn c(a:i32,...);}fn f(h:H){c(1,&h);}',
+    }
+}
+
 
 def main():
     suite = Matrix(options(__doc__))
-    positives = [(ROOT / "control.aeth", "cleanup=ok\n"),
+    positives = [(ROOT / "boundaries.aeth", ""),
+                 (ROOT / "control.aeth", "cleanup=ok\n"),
                  (OWNED / "temporary_arguments.aeth", ""),
                  (OWNED / "optional.aeth", ""),
                  (OWNED / "result.aeth", "")]
@@ -37,6 +76,11 @@ def main():
             path = suite.work / f"{name}.aeth"
             path.write_text(TICKET+"fn test(b:bool){"+body+"}fn main(){}\n")
             negatives.append((path, seed, native, ""))
+    for code,cases in BOUNDARIES.items():
+        for name,source in cases.items():
+            path=suite.work / f"{name}.aeth"
+            path.write_text(source+"fn main(){}\n")
+            negatives.append((path,code,code,""))
     suite.execute(positives, negatives)
 
 

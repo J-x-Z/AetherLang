@@ -51,6 +51,9 @@ impl SemanticAnalyzer {
     fn check_foreign_type(&self, ty: &Type, function_edge: bool) -> Result<()> {
         let resolved = self.resolve_type(ty)?;
         self.check_tuple_abi_type(&resolved, ty.span())?;
+        if self.contains_value_reference(&resolved) {
+            return Err(Error::semantic_expected("E2407", "C ABI requires explicit raw pointers for borrowed storage", ty.span()));
+        }
         let Some(target) = self.llvm_abi.filter(|_| function_edge) else { return Ok(()) };
         let ty_kind = resolved.unqualified();
         if target == ForeignAbiTarget::WindowsX86_64 && (matches!(ty_kind, ResolvedType::Array { .. }) ||
