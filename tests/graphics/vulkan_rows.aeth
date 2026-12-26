@@ -1,0 +1,4 @@
+// A single observable word from a lane in the second workgroup row.
+fn kernel(p: ReadU32, src: ReadU32, base: ReadU32, out: WriteU32) {
+    if global_id() == p[0] { out[0] = src[0] + base[0]; }
+}
