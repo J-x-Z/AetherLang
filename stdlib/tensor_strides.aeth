@@ -1,0 +1,96 @@
+// Shared element-stride rules for host tensors and mapped compute views.
+use dense_layout::*;
+use result::Result;
+
+// A trailing (..., M, K) by (..., K, N) product. Missing and singleton
+// batch dimensions are broadcast, including a singleton expanded to zero.
+// The two address layouts identify the first term of each output dot.
+pub fn tensor_batch_plan(a:DenseLayout,b:DenseLayout,width:u64)->Result<Contraction,i32> {
+    if a.rank<2 || a.rank>4 || b.rank<2 || b.rank>4 || a.shape[a.rank-1]!=b.shape[b.rank-2] {
+        return Result::Err(DENSE_SHAPE);
+    }
+    let rank:u64=if a.rank>b.rank {a.rank} else {b.rank};
+    let da:u64=rank-a.rank;let db:u64=rank-b.rank;
+    let mut shape:[u64;4]=[1;4];let mut x:[u64;4]=[0;4];let mut y:[u64;4]=[0;4];
+    let mut i:u64=0;
+    while i<rank-2 {
+        let m:u64=if i<da {1} else {a.shape[i-da]};
+        let n:u64=if i<db {1} else {b.shape[i-db]};
+        if m!=n && m!=1 && n!=1 {return Result::Err(DENSE_SHAPE);}
+        shape[i]=if m==1 {n} else {m};
+        if m!=1 {x[i]=a.strides[i-da];}
+        if n!=1 {y[i]=b.strides[i-db];}
+        i+=1;
+    }
+    shape[rank-2]=a.shape[a.rank-2];shape[rank-1]=b.shape[b.rank-1];
+    x[rank-2]=a.strides[a.rank-2];y[rank-1]=b.strides[b.rank-1];
+    let out:DenseLayout=dense_layout(rank,&shape[0] as *u64,width)?;
+    let mut left:DenseLayout=out;let mut right:DenseLayout=out;
+    left.strides=x;left.offset=a.offset;right.strides=y;right.offset=b.offset;
+    Result::Ok(Contraction{output:out,left:left,right:right,inner:a.shape[a.rank-1],
+                          step_a:a.strides[a.rank-1],step_b:b.strides[b.rank-2]})
+}
+
+// Requires an already bounds-checked layout. A write must address each
+// destination at most once. Sorted, separated strides cover all ordinary
+// permutations and slices. Interleaved two-axis layouts have an exact GCD
+// test. Higher ranks use a bounded search over signed coordinate differences.
+pub fn tensor_injective(l:DenseLayout)->bool {
+    if l.rank>4 {return false;}
+    if l.count==0 {return true;}
+    let mut axes:[u64;4]=[0;4];let mut n:u64=0;let mut q:u64=0;
+    while q<l.rank {
+        if l.shape[q]>1 {
+            if l.strides[q]==0 {return false;}
+            let mut j:u64=n;
+            while j>0 && l.strides[axes[j-1]]>l.strides[q] {axes[j]=axes[j-1];j-=1;}
+            axes[j]=q;n+=1;
+        }
+        q+=1;
+    }
+    if n<2 {return true;}
+    let mut separated:bool=true;let mut span:u64=0;let mut pivot:u64=axes[0];q=0;
+    while q<n {
+        let i:u64=axes[q];
+        if l.strides[i]<=span {separated=false;}
+        span+=(l.shape[i]-1)*l.strides[i];
+        if l.shape[i]>l.shape[pivot] {pivot=i;}
+        q+=1;
+    }
+    if separated {return true;}
+    if n==2 {
+        let x:u64=axes[0];let y:u64=axes[1];
+        let mut a:u64=l.strides[x];let mut b:u64=l.strides[y];
+        while b!=0 {let rem:u64=a%b;a=b;b=rem;}
+        return l.shape[x]<=l.strides[y]/a || l.shape[y]<=l.strides[x]/a;
+    }
+    let mut combinations:u64=1;q=0;
+    while q<n {
+        let i:u64=axes[q];
+        if i!=pivot {
+            let radix:u64=2*l.shape[i]-1;
+            if radix>65536/combinations {return false;}
+            combinations*=radix;
+        }
+        q+=1;
+    }
+    let mut code:u64=0;
+    while code<combinations {
+        let mut digits:u64=code;let mut sum:i64=0;let mut nonzero:bool=false;
+        q=0;
+        while q<n {
+            let i:u64=axes[q];
+            if i!=pivot {
+                let radix:u64=2*l.shape[i]-1;
+                let delta:i64=((digits%radix) as i64)-((l.shape[i]-1) as i64);
+                if delta!=0 {nonzero=true;}
+                sum+=delta*(l.strides[i] as i64);digits/=radix;
+            }
+            q+=1;
+        }
+        let step:i64=l.strides[pivot] as i64;let bound:i64=l.shape[pivot] as i64;
+        if nonzero && sum%step==0 && sum/step> -bound && sum/step<bound {return false;}
+        code+=1;
+    }
+    return true;
+}

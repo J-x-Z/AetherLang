@@ -2,6 +2,7 @@
 // a broadcast, conjugation is lazy. The caller keeps the allocation live.
 // Contract into an explicitly supplied, disjoint, contiguous output.
 use complex::*;
+use tensor_accum::*;
 use dense_layout::*;
 use result::Result;
 pub const CT_ALIAS:i32=5;
@@ -50,13 +51,14 @@ pub fn ct_get(a:ComplexView,index:u64)->Result<Complex64,i32> {
 }
 pub fn ct_sum(a:ComplexView)->Result<Complex64,i32> {
     if !valid(a) {return Result::Err(DENSE_BOUNDS);}
-    let mut z:Complex64=complex_make(0.0,0.0);
+    let mut re:TensorAccumulator=ta_new();let mut im:TensorAccumulator=ta_new();
     let mut i:u64=0;
     while i<a.layout.count {
-        z=complex_add(z,load(&a as *ComplexView,dense_index(a.layout,i)));
+        let z:Complex64=load(&a as *ComplexView,dense_index(a.layout,i));
+        ta_add(&mut re as *TensorAccumulator,z.re);ta_add(&mut im as *TensorAccumulator,z.im);
         i+=1;
     }
-    Result::Ok(z)
+    Result::Ok(complex_make(ta_value(re),ta_value(im)))
 }
 fn overlaps(a:ComplexView,out:*Complex64,n:u64)->bool {
     if a.capacity==0 || n==0 {return false;}
@@ -79,11 +81,14 @@ pub fn ct_contract(a:ComplexView,i:u64,b:ComplexView,j:u64,out:*Complex64,n:u64)
         if plan.inner==2 {
             value=complex_dot2(load(left,x),load(right,y),load(left,x+plan.step_a),load(right,y+plan.step_b));
         } else {
+            let mut re:TensorAccumulator=ta_new();let mut im:TensorAccumulator=ta_new();
             let mut k:u64=0;
             while k<plan.inner {
-                value=complex_add(value,complex_mul(load(left,x+k*plan.step_a),load(right,y+k*plan.step_b)));
+                let v:Complex64=complex_mul(load(left,x+k*plan.step_a),load(right,y+k*plan.step_b));
+                ta_add(&mut re as *TensorAccumulator,v.re);ta_add(&mut im as *TensorAccumulator,v.im);
                 k+=1;
             }
+            value=complex_make(ta_value(re),ta_value(im));
         }
         out[index]=value;
         index+=1;

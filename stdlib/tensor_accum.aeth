@@ -1,0 +1,22 @@
+// Neumaier summation in f64. On transient overflow halve the working unit
+// exactly and keep accumulating. Explicit infinities and NaNs retain normal
+// IEEE propagation. This does not repair products that overflowed upstream.
+pub struct TensorAccumulator {sum:f64,correction:f64,scale:f64}
+pub fn ta_new()->TensorAccumulator {TensorAccumulator{sum:0.0,correction:0.0,scale:1.0}}
+pub fn ta_finite(x:f64)->bool {x>= -1.7976931348623157e308 && x<=1.7976931348623157e308}
+pub fn ta_add(a:*TensorAccumulator,x:f64) {
+    let mut y:f64=x*a.scale;
+    let mut next:f64=a.sum+y;
+    if !ta_finite(next) {
+        if !ta_finite(x) || !ta_finite(a.sum) {
+            a.sum=next;a.correction=0.0;return;
+        }
+        a.sum*=0.5;a.correction*=0.5;a.scale*=0.5;y*=0.5;next=a.sum+y;
+    }
+    let left:f64=if a.sum<0.0 {-a.sum} else {a.sum};
+    let right:f64=if y<0.0 {-y} else {y};
+    if left>=right {a.correction+=(a.sum-next)+y;}
+    else {a.correction+=(y-next)+a.sum;}
+    a.sum=next;
+}
+pub fn ta_value(a:TensorAccumulator)->f64 {(a.sum+a.correction)/a.scale}

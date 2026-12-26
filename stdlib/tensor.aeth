@@ -6,6 +6,8 @@
 // Shape/stride/offset fields are library invariants; callers must not edit them.
 use result::Result;
 use dense_layout::*;
+use tensor_strides::tensor_batch_plan;
+use tensor_accum::*;
 use alloc::{alloc_bytes};
 extern "C" {
     fn free(pointer: *void);
@@ -103,9 +105,14 @@ fn layout_view(t: *Tensor, l: DenseLayout) -> Result<*Tensor,i32> {
     out.rank=l.rank; out.shape=l.shape; out.strides=l.strides; out.offset=l.offset; out.len=l.count;
     Result::Ok(out)
 }
+pub fn tensor_swap_axes(tensor:*Tensor,i:u64,j:u64)->Result<*Tensor,i32> {
+    if tensor==0 as *Tensor {return Result::Err(TENSOR_BOUNDS);}
+    layout_view(tensor,dense_swap(tensor_layout(tensor),i,j)?)
+}
 pub fn tensor_transpose(tensor: *Tensor) -> Result<*Tensor, i32> {
+    if tensor==0 as *Tensor {return Result::Err(TENSOR_BOUNDS);}
     if tensor.rank != 2 { return Result::Err(TENSOR_SHAPE); }
-    layout_view(tensor,dense_swap(tensor_layout(tensor),0,1)?)
+    tensor_swap_axes(tensor,0,1)
 }
 // Half-open [start,end), positive step only. Retains the storage.
 pub fn tensor_slice(tensor: *Tensor, axis: u64, start: u64, end: u64, step: u64) -> Result<*Tensor, i32> {
@@ -199,32 +206,42 @@ pub fn tensor_tanh(a: *Tensor) -> Result<*Tensor, i32> {
     Result::Ok(out)
 }
 pub fn tensor_sum(a: *Tensor) -> Result<*Tensor, i32> {
+    if a==0 as *Tensor {return Result::Err(TENSOR_BOUNDS);}
     let out: *Tensor = tensor_zeros(0, 0 as *u64)?;
-    let mut sum: f64 = 0.0; let mut i: u64 = 0;
-    while i < a.len { sum += a.storage.data[physical(a, i)]; i += 1; }
-    out.storage.data[0] = sum;
+    let mut sum:TensorAccumulator=ta_new();let mut i:u64=0;
+    while i<a.len {ta_add(&mut sum as *TensorAccumulator,a.storage.data[physical(a,i)]);i+=1;}
+    out.storage.data[0]=ta_value(sum);
     Result::Ok(out)
 }
 pub fn tensor_contract(a:*Tensor, axis_a:u64, b:*Tensor, axis_b:u64)->Result<*Tensor,i32> {
     if a==0 as *Tensor || b==0 as *Tensor {return Result::Err(TENSOR_BOUNDS);}
     let plan:Contraction=dense_contract(tensor_layout(a),axis_a,tensor_layout(b),axis_b,8)?;
+    tensor_execute(a,b,plan)
+}
+pub fn tensor_bmm(a:*Tensor,b:*Tensor)->Result<*Tensor,i32> {
+    if a==0 as *Tensor || b==0 as *Tensor {return Result::Err(TENSOR_BOUNDS);}
+    let plan:Contraction=tensor_batch_plan(tensor_layout(a),tensor_layout(b),8)?;
+    tensor_execute(a,b,plan)
+}
+fn tensor_execute(a:*Tensor,b:*Tensor,plan:Contraction)->Result<*Tensor,i32> {
     let out:*Tensor=tensor_zeros(plan.output.rank,&plan.output.shape[0] as *u64)?;
     let mut i:u64=0;
     while i<out.len {
         let left:u64=dense_index(plan.left,i);
         let right:u64=dense_index(plan.right,i);
-        let mut sum:f64=0.0;
+        let mut sum:TensorAccumulator=ta_new();
         let mut k:u64=0;
         while k<plan.inner {
-            sum+=a.storage.data[left+k*plan.step_a]*b.storage.data[right+k*plan.step_b];
-            k+=1;
+            let v:f64=a.storage.data[left+k*plan.step_a]*b.storage.data[right+k*plan.step_b];
+            ta_add(&mut sum as *TensorAccumulator,v);k+=1;
         }
-        out.storage.data[i]=sum;
+        out.storage.data[i]=ta_value(sum);
         i+=1;
     }
     Result::Ok(out)
 }
 pub fn tensor_matmul(a: *Tensor, b: *Tensor) -> Result<*Tensor, i32> {
+    if a==0 as *Tensor || b==0 as *Tensor {return Result::Err(TENSOR_BOUNDS);}
     if a.rank != 2 || b.rank != 2 { return Result::Err(TENSOR_SHAPE); }
     tensor_contract(a,1,b,0)
 }
