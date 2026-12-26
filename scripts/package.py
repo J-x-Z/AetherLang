@@ -74,6 +74,7 @@ surface_inputs = ('tools/input', 'tools/protocol', 'tools/transport', 'runtime/s
                   'docs/SURFACE*.md', 'docs/TRANSPORT*.md', 'docs/WAY*.md', 'docs/SYS_PROTOCOL.md',
                   'docs/SYS_INPUT.md', 'docs/GFX_DELTA.md', 'docs/GFX_TRANSFER.md', 'docs/results/surface04',
                   'tests/surface', 'tests/systems/support.py', 'tests/systems/abi_inventory.py',
+                  'tests/mcp_protocol.py', 'tests/mcp_systems.py', 'tests/mcp_surface.py', 'docs/MCP.md',
                   'tests/graphics/sdk_manifest.py', 'tests/engineering04/linux_guest.py',
                   'tests/engineering04/cross_hosted.py', 'scripts/sdk_build.py', 'scripts/build_surface.py',
                   'scripts/verify_surface.py', 'scripts/windows_support.py', 'stdlib/native_cc.flags', 'LICENSE')

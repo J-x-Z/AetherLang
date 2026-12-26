@@ -35,7 +35,7 @@ PROFILE_GOALS = ["performance", "low-latency", "balanced", "energy-saving",
                  "background", "battery-powered", "headless"]
 
 
-def systems_output(name):
+def sdk_output(name):
     text = {"type": "string"}
     number = {"type": "integer", "minimum": 0}
     optional_number = {"type": ["integer", "null"], "minimum": 0}
@@ -46,6 +46,18 @@ def systems_output(name):
     elif name == "protocol_check":
         fields = {"protocol": text, "id": number, "first": number, "version": number,
                   "messages": number, "features": number}
+    elif name == "wayland_check":
+        fields = {"wire": {"const": "wayland"}, "name": text, "interfaces": number,
+                  "messages": number, "arguments": number, "enums": number, "entries": number,
+                  "unresolved_references": number}
+    elif name == "wayland_compat":
+        fields = {"compatible": {"const": True}}
+    elif name == "transport_check":
+        fields = {"protocol": text, "id": number, "messages": number, "routes": number,
+                  "fixed": number}
+    elif name == "input_check":
+        fields = {"schema": {"const": "AIN1"}, "abi": {"const": 1}, "kinds": number,
+                  "sinks": number, "window_ns": number}
     elif name == "profile_analyze":
         counts = {"type": "array", "items": number, "minItems": 16, "maxItems": 16}
         hot = object_schema({"source": number, "key": number, "hits": number})
@@ -149,20 +161,32 @@ GRAPHICS_PLAN = tool(
      "budget": integer("Transient bytes, zero for unlimited.", 0, 2**64-1, default=0)})
 
 
-def systems_tool(name, description, suffix, properties=None, required=()):
+def sdk_tool(name, description, suffix, properties=None, required=()):
     inputs = {"file": string(f"Project-relative {suffix} file."), **(properties or {})}
-    return tool(name, description, inputs, ["file", *required], output=systems_output(name))
+    return tool(name, description, inputs, ["file", *required], output=sdk_output(name))
 
 
 SYSTEMS_TOOLS = {item["name"]: item for item in (
-    systems_tool("vdevice_check", "Validate a device schema and report register count and layout.", ".json"),
-    systems_tool("protocol_check", "Validate a protocol schema and report versions and features.", ".ap"),
-    systems_tool("profile_analyze", "Summarize a saved AVP1 event capture. No live collection.", ".avp",
+    sdk_tool("vdevice_check", "Validate a device schema and report register count and layout.", ".json"),
+    sdk_tool("protocol_check", "Validate a protocol schema and report versions and features.", ".ap"),
+    sdk_tool("profile_analyze", "Summarize a saved AVP1 event capture. No live collection.", ".avp",
                  {"windowNs": integer("Event grouping window in nanoseconds.", 0, 10**18-1, default=250000)}),
-    systems_tool("profile_select", "Rank saved AVT1 trials for a goal without applying the policy.", ".avt",
+    sdk_tool("profile_select", "Rank saved AVT1 trials for a goal without applying the policy.", ".avt",
                  {"goal": {**string("Scheduling objective.", 32), "enum": PROFILE_GOALS},
                   "basis": {**string("Use model points or metering. Omit to honor the trial file.", 5),
                             "enum": ["model", "meter"]}}, ["goal"]),
+)}
+
+
+SURFACE_TOOLS = {item["name"]: item for item in (
+    sdk_tool("wayland_check", "Inspect a Wayland XML bundle. Unresolved references block generation.",
+                 ".xml", {"dependencies": {"type": "array", "items": string("Project-relative XML file."),
+                                            "maxItems": 15}}),
+    sdk_tool("wayland_compat", "Compare an original XML protocol to a proposed revision.",
+                 ".xml", {"revision": string("Project-relative proposed XML revision.")}, ["revision"]),
+    sdk_tool("transport_check", "Check routes against an APR1 schema without opening a channel.",
+                 ".ap", {"routes": string("Project-relative .atr route file.")}, ["routes"]),
+    sdk_tool("input_check", "Validate input routing, sinks and coalescing window.", ".aip"),
 )}
 
 
@@ -181,7 +205,12 @@ def arguments_for(schema, arguments):
                 result[key] = spec["default"]
             continue
         value = arguments[key]
-        if spec["type"] == "string":
+        if spec["type"] == "array":
+            if not isinstance(value, list) or len(value) > spec["maxItems"]:
+                raise ValueError(f"{key} must be a list with at most {spec['maxItems']} items.")
+            item_schema = object_schema({key: spec["items"]})
+            value = [arguments_for(item_schema, {key: item})[key] for item in value]
+        elif spec["type"] == "string":
             if not isinstance(value, str) or not spec["minLength"] <= len(value) <= spec["maxLength"]:
                 raise ValueError(f"{key} must be a string of 1 to {spec['maxLength']} characters.")
             if "enum" in spec and value not in spec["enum"]:
@@ -219,6 +248,8 @@ class Session:
             self.tools["graphics_plan"] = GRAPHICS_PLAN
         if getattr(project, "systems", None):
             self.tools.update(SYSTEMS_TOOLS)
+        if getattr(project, "surface", None):
+            self.tools.update(SURFACE_TOOLS)
         self.phase = "new"
 
     def dispatch(self, message):
@@ -271,7 +302,7 @@ class Session:
             try:
                 values = arguments_for(self.tools[name]["inputSchema"], arguments)
                 data = self.project.call(name, values)
-                if name in SYSTEMS_TOOLS:
+                if name in SYSTEMS_TOOLS or name in SURFACE_TOOLS:
                     required = self.tools[name]["outputSchema"]["oneOf"][0]["required"]
                     if not all(key in data for key in required):
                         raise ValueError(f"Incomplete {name} response.")
@@ -330,6 +361,7 @@ def main():
     parser.add_argument("--compiler", default=default_command("aethc"), help="Compiler executable (default: bundled aethc or PATH)")
     parser.add_argument("--jxz", default=default_command("jxz"), help="JXZ executable (default: bundled jxz or PATH)")
     parser.add_argument("--systems-sdk", type=Path, help="Trusted absolute Systems SDK root for read-only queries")
+    parser.add_argument("--surface-sdk", type=Path, help="Trusted absolute Surface SDK root for read-only queries")
     graphics = parser.add_mutually_exclusive_group()
     graphics.add_argument("--graphics", help="Trusted aether-graphics executable for graphics_plan")
     graphics.add_argument("--no-graphics", action="store_true", help="Disable the optional graphics_plan tool")
@@ -345,7 +377,7 @@ def main():
 
     try:
         project = Project(args.root, args.compiler, args.entry, jxz=args.jxz, graphics=args.graphics,
-                          systems_sdk=args.systems_sdk)
+                          systems_sdk=args.systems_sdk, surface_sdk=args.surface_sdk)
     except (ValueError, OSError) as exc:
         parser.exit(2, f"{parser.prog}: {exc}\n")
     try:

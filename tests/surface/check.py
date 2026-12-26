@@ -68,6 +68,7 @@ def main():
     test("delta_rows",*codecs,*legacy)
     if metal:
         test("delta_video",*gfx,*codecs)
+    run("mcp",HERE.parent/"mcp_surface.py","--sdk",sdk,"--compiler",compiler,"--work-dir",work/"mcp")
     verify_sdk(sdk,report["sdk"],native=True)
     report["status"]="passed"
     save()

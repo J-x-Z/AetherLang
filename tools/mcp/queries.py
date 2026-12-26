@@ -170,26 +170,36 @@ SYSTEMS_QUERIES = {
 }
 
 
-def systems_drivers(sdk):
+SURFACE_QUERIES = {
+    "wayland_check": ("protocol", "wayland check", ".xml", 4 * 1024 * 1024),
+    "wayland_compat": ("protocol", "wayland compat", ".xml", 4 * 1024 * 1024),
+    "input_check": ("input", "check", ".aip", 16384),
+    "transport_check": ("transport", "check", ".ap", 256 * 1024),
+}
+
+
+def sdk_drivers(sdk, label, names):
     if sdk is None:
         return {}
     root = Path(sdk)
     if not root.is_absolute():
-        raise ValueError("Use an absolute path to a trusted Systems SDK.")
+        raise ValueError(f"Use an absolute path to a trusted {label} SDK.")
     suffix = ".exe" if os.name == "nt" else ""
     return {name: executable(root / "bin" / ("aether-" + name + suffix))
-            for name in ("vdevice", "protocol", "profile")}
+            for name in names}
 
 
 class Project:
-    def __init__(self, root, compiler="aethc", entry=None, jxz="jxz", graphics=None, systems_sdk=None):
+    def __init__(self, root, compiler="aethc", entry=None, jxz="jxz", graphics=None, systems_sdk=None,
+                 surface_sdk=None):
         self.root = Path(root).resolve(strict=True)
         if not self.root.is_dir():
             raise ValueError("Project root must be a directory.")
         self.compiler = executable(compiler)
         self.jxz = jxz
         self.graphics = executable(graphics) if graphics is not None else None
-        self.systems = systems_drivers(systems_sdk)
+        self.systems = sdk_drivers(systems_sdk, "Systems", ("vdevice", "protocol", "profile"))
+        self.surface = sdk_drivers(surface_sdk, "Surface", ("protocol", "transport", "input"))
         self.entry = entry
         self.env = {**os.environ, "AETHC": self.compiler}
         status, version, _ = invoke([self.compiler, "--version"], self.root, self.env, 4096)
@@ -225,12 +235,8 @@ class Project:
             raise ValueError("Invalid graphics planner response.")
         return result
 
-    def systems_query(self, name, args):
-        if not self.systems:
-            raise ValueError("Systems queries are disabled.")
-        tool, verb, suffix, limit = SYSTEMS_QUERIES[name]
-        driver = self.systems[tool]
-        path = Path(args["file"])
+    def sdk_file(self, value, suffix, limit):
+        path = Path(value)
         if path.anchor or ".." in path.parts or ":" in str(path) or path.suffix != suffix:
             raise ValueError(f"Use a project-relative {suffix} path.")
         try:
@@ -243,8 +249,27 @@ class Project:
             raise ValueError(f"Expected an existing {suffix} file inside the project.")
         if size > limit:
             raise ValueError(f"The {suffix} file exceeds {limit} bytes.")
+        return path
 
-        argv = [driver, verb, str(path)]
+    def sdk_query(self, name, args):
+        if name in SURFACE_QUERIES:
+            if not self.surface:
+                raise ValueError("Surface queries are disabled.")
+            tool, verb, suffix, limit = SURFACE_QUERIES[name]
+            driver = self.surface[tool]
+        else:
+            if not self.systems:
+                raise ValueError("Systems queries are disabled.")
+            tool, verb, suffix, limit = SYSTEMS_QUERIES[name]
+            driver = self.systems[tool]
+        paths = [self.sdk_file(args["file"], suffix, limit)]
+        if name == "transport_check":
+            paths.append(self.sdk_file(args["routes"], ".atr", 65536))
+        elif name == "wayland_compat":
+            paths.append(self.sdk_file(args["revision"], suffix, limit))
+        elif name == "wayland_check":
+            paths.extend(self.sdk_file(dep, suffix, limit) for dep in args.get("dependencies", []))
+        argv = [driver, *verb.split(), *map(str, paths)]
         if verb == "analyze":
             argv.extend(["--window-ns", str(args["windowNs"])])
         elif verb == "select":
@@ -254,9 +279,11 @@ class Project:
         status, stdout, stderr = invoke(argv, Path(driver).parent, self.env, 65536, timeout=5)
         if status:
             message = (stderr or stdout).decode("utf-8", errors="replace").strip()
-            if verb == "check":
-                # Both schema tools prefix diagnostics with a possibly truncated absolute path.
-                message = message.partition(str(path))[2].lstrip(": ")
+            if verb == "check" or verb.startswith("wayland "):
+                # Strip the native path prefix. Input diagnostics have no filename.
+                if tool != "input":
+                    message = next((message.partition(str(f))[2].lstrip(": ")
+                                    for f in paths if str(f) in message), "")
             raise ValueError(message[:512] or f"{name} failed.")
         result = json.loads(stdout)
         if not isinstance(result, dict) or "error" in result:
@@ -264,8 +291,8 @@ class Project:
         return result
 
     def call(self, name, args):
-        if name in SYSTEMS_QUERIES:
-            return self.systems_query(name, args)
+        if name in SYSTEMS_QUERIES or name in SURFACE_QUERIES:
+            return self.sdk_query(name, args)
         if name == "graphics_plan":
             return self.graphics_plan(args)
         cmd = "check" if name == "aether_check" else "symbols"

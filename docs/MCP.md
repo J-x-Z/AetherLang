@@ -113,6 +113,28 @@ set it to `model` or `meter`. Model points and synthetic energy values
 when there is no eligible measurement. The adapter returns the native tool's JSON
 in `structuredContent` and reports invalid inputs with `isError:true`.
 
+## Surface tools
+
+Pass `--surface-sdk /absolute/path/to/surface-sdk` at server launch to enable
+four more read-only queries. A combined local kit can use
+`aether04 aether-mcp --root "$PWD" --surface-sdk "$(aether04 --surface-sdk)" --systems-sdk "$(aether04 --systems-sdk)"`.
+The server uses the three native generators in the selected Surface kit. All
+arguments refer to regular files inside the project. Queries check saved
+schemas without writing bindings, opening channels or handling input events.
+
+| Tool | Arguments | Result |
+|---|---|---|
+| `wayland_check` | `file` and optional `dependencies` array | Interface, opcode, argument, enum and unresolved reference counts |
+| `wayland_compat` | `file` and `revision` | Compatibility of the original XML with a proposed revision |
+| `transport_check` | APR1 `file` and `routes` | Protocol ID and counts of messages and candidate routes, with fixed or adaptive selection |
+| `input_check` | `file` | Input ABI, event types, sinks and coalescing window in nanoseconds |
+
+Use `wayland_check({"file":"paint.xml","dependencies":["wayland.xml"]})`
+to resolve the example extension. Generation requires all references to be
+resolved. The adapter accepts one XML file plus up to 15 dependencies, each at
+most 4 MiB. The other limits are 256 KiB for .ap, 64 KiB for .atr and 16 KiB
+for .aip. Each query uses the same time and output limits as Systems.
+
 The adapter doesn't execute project programs. Normal protocol operations and
 tool results follow the
 [MCP tool specification](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
