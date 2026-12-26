@@ -41,6 +41,8 @@ def exercise(args):
         for required in ["aether-verify","tools/verify/machine.py","scripts/build_inference.sh",
                          "runtime/tasks/platform.c","examples/education/bb84_web.aeth",
                          "examples/security/locker.aeth","examples/web/hybrid/models.mjs",
+                         "tests/engineering04/training.py","tests/engineering04/joint.py","tests/engineering04/shots.py",
+                         "tests/regressions/learning04/joint.aeth","tests/regressions/learning04/shots.aeth",
                          "tests/engineering04/locker.py","tests/engineering04/provider.py",
                          "tests/engineering04/smoke.py","tests/regressions/security04/pair_snapshot.aeth",
                          "tests/regressions/verify04/views.aeth","tests/regressions/verify04/finite.aeth","docs/LEARNING04.md","docs/TASKS04.md","docs/ASYNC04.md","docs/TASK_COMPUTE04.md"]:

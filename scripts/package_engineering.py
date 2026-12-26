@@ -11,10 +11,11 @@ INPUTS=("tools/verify","runtime/tasks","examples/verified","examples/learning",
         "docs/LEARNING04.md","docs/TASKS04.md","docs/ASYNC04.md","docs/TASK_COMPUTE04.md")
 
 
-# Keep the offline protected-release exercise usable from a relocated prefix.
-# It needs POSIX descriptors and signals. The compiler and runtime don't import it.
+# Offline POSIX kit exercises. The compiler and runtime don't import them.
 POSIX_CHECKS=tuple("tests/engineering04/"+n+".py" for n in (
-    "measure","incremental","service","training","provider","locker","smoke","verification_cost"))+(
+    "measure","incremental","service","training","joint","shots",
+    "provider","locker","smoke","verification_cost"))+(
+    "tests/regressions/learning04/joint.aeth","tests/regressions/learning04/shots.aeth",
     "tests/regressions/security04/pair_snapshot.aeth","tests/regressions/tasks04/queue.aeth",
     "tests/regressions/verify04/views.aeth","tests/regressions/verify04/finite.aeth")
 
