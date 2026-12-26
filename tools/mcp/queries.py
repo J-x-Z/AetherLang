@@ -3,8 +3,11 @@ from bisect import bisect_right
 from itertools import chain
 from pathlib import Path
 from threading import Thread
+import hashlib
 import json
+import math
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -189,9 +192,299 @@ def sdk_drivers(sdk, label, names):
             for name in names}
 
 
+# These opt-in inputs are fixed by the operator. Take one snapshot before
+# accepting requests. Never import a verifier or load an object from the SDK.
+def trusted_path(path, label):
+    path = Path(path)
+    if not path.is_absolute() or path.is_symlink() or not path.is_file():
+        raise ValueError(f"Expected an absolute regular file for {label}.")
+    return path.resolve(strict=True)
+
+
+def fixed_json(path, limit):
+    def unique(items):
+        values = dict(items)
+        if len(values) != len(items):
+            raise ValueError("Duplicate JSON key.")
+        return values
+
+    def number(text):
+        n = float(text)
+        if not math.isfinite(n):
+            raise ValueError("Non-finite JSON number.")
+        return n
+
+    def whole(text):
+        if len(text) > 21:
+            raise ValueError("JSON integer out of range.")
+        return int(text)
+
+    with path.open("rb") as f:
+        raw = f.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError(f"Metadata exceeds {limit} bytes.")
+    try:
+        value = json.loads(raw.decode("utf-8"), object_pairs_hook=unique, parse_int=whole,
+                           parse_float=number, parse_constant=number)
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("Invalid or ambiguous JSON metadata.") from exc
+    if not isinstance(value, dict):
+        raise ValueError("Expected a JSON object.")
+    return value, hashlib.sha256(raw).hexdigest()
+
+
+def toolchain_info(path, env):
+    if not Path(path).is_absolute():
+        raise ValueError("--toolchain needs an absolute path to a trusted aether04.")
+    driver = executable(path)
+    status, stdout, _ = invoke([driver, "--toolchain"], Path(driver).resolve().parent, env, 65536, timeout=5)
+    if status:
+        raise ValueError("The configured aether04 --toolchain failed.")
+    fields = {}
+    for line in stdout.decode("utf-8").splitlines():
+        key, sep, value = line.partition("=")
+        if not sep or not value or key in fields:
+            raise ValueError("Malformed toolchain output.")
+        fields[key] = value
+    version = r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,8}"
+    if (not re.fullmatch(version, fields.get("llvm", "")) or
+            not re.fullmatch(version + "|unavailable", fields.get("seed_llvm", "")) or
+            not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", fields.get("target", "")) or
+            not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}", fields.get("cpu", "")) or
+            not re.fullmatch(r"[^/\\\x00-\x1f]{1,256}", fields.get("compiler", "")) or
+            not Path(fields.get("prefix", "")).is_absolute() or "clang" not in fields):
+        raise ValueError("Incomplete toolchain information.")
+    tools = {}
+    for name in ("clang", "llvm-config", "opt", "llvm-as", "llvm-dis", "llc", "llvm-link", "llvm-mca",
+                 "llvm-objdump", "llvm-size", "llvm-readobj", "llvm-profdata", "llvm-mc", "llvm-objcopy"):
+        if name not in fields:
+            continue
+        value = fields[name]
+        if value != "unavailable" and Path(value) != Path(fields["prefix"])/"bin"/name:
+            raise ValueError("Unexpected toolchain component.")
+        tools[name] = value != "unavailable"
+    return dict(schemaVersion=1, compiler=fields["compiler"], seed_llvm=fields["seed_llvm"],
+                llvm=fields["llvm"], target=fields["target"], cpu=fields["cpu"], tools=tools)
+
+
+def composite_info(root):
+    root = Path(root)
+    if not root.is_absolute() or not root.is_dir():
+        raise ValueError("--composite-sdk needs an absolute SDK directory.")
+    root = root.resolve(strict=True)
+    kit, digest = fixed_json(trusted_path(root/"sdk.json", "sdk.json"), 2 << 20)
+    files, tools = kit.get("files"), kit.get("tools")
+    if (kit.get("schema") != "aether.composite.sdk.v1" or type(kit.get("abi")) is not int or kit["abi"] != 1
+            or kit.get("system") not in ("Darwin", "Linux") or kit.get("arch") not in ("aarch64", "x86_64")
+            or kit.get("backend") not in ("llvm", "c") or kit.get("target") != "native"
+            or not isinstance(kit.get("archives"), dict) or not kit["archives"].get("composite")
+            or not isinstance(tools, dict) or not {"aether-codegen", "aether-opt"} <= tools.keys()
+            or not isinstance(files, dict) or len(files) > 4096):
+        raise ValueError("Unsupported Composite SDK manifest.")
+    shared = "lib/libaether_composite." + ("dylib" if kit["system"] == "Darwin" else "so")
+    headers = [f"include/ac_{part}.h" for part in ("plan", "host", "run", "bundle", "device")]
+    libraries = ["lib/libaether_composite.a", shared]
+    if not {*headers, *libraries, "bin/aether-codegen", "bin/aether-opt"} <= files.keys():
+        raise ValueError("Missing required Composite SDK components.")
+    remaining = 256 << 20
+    mismatches = 0
+    for name, expected in files.items():
+        path = root/name
+        if (not name or len(name) > 512 or Path(name).anchor or
+                ".." in Path(name).parts or "\\" in name or ":" in name or "\x00" in name or
+                Path(name).as_posix() != name or not isinstance(expected, str) or
+                not re.fullmatch("[0-9a-f]{64}", expected)):
+            raise ValueError("Invalid Composite SDK inventory entry.")
+        if not path.is_file() or path.resolve() != path:
+            mismatches += 1
+            continue
+        actual = hashlib.sha256()
+        with path.open("rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                remaining -= len(chunk)
+                if remaining < 0:
+                    raise ValueError("Composite SDK exceeds 256 MiB.")
+                actual.update(chunk)
+        mismatches += actual.hexdigest() != expected
+    versions = summary_fields(tools, "aether-codegen aether-opt aether-cc aether-ir aethc-native llvm-select.sh")
+    return dict(schemaVersion=1, abi=1, system=kit["system"], arch=kit["arch"], backend=kit["backend"],
+                target=kit["target"], manifestSha256=digest, manifestMatches=not mismatches,
+                mismatchCount=mismatches, files=len(files), headers=headers, libraries=libraries,
+                tools=sorted(versions), toolVersions=versions,
+                features=summary_fields(kit.get("features", {}), "cpu gpu pic"))
+
+
+def bounded_list(value, count):
+    if not isinstance(value, list) or len(value) > count:
+        raise ValueError("Invalid competition list or limit exceeded.")
+    return value
+
+
+def unsigned(value, maximum=2**32-1):
+    if type(value) is not int or not 0 <= value <= maximum:
+        raise ValueError("Invalid unsigned report field.")
+    return value
+
+
+def label(text):
+    if not isinstance(text, str) or not re.fullmatch(r"[\w.-]{1,128}", text):
+        raise ValueError("Invalid competition identifier.")
+    return text
+
+
+def summary_fields(record, keys):
+    # Project only known scalar fields. Never return raw command logs,
+    # artifact paths, input samples, or arbitrary nested report content.
+    if not isinstance(record, dict):
+        raise ValueError("Expected a metadata record.")
+    result = {}
+    for key in keys.split():
+        if key not in record:
+            continue
+        value = record[key]
+        if isinstance(value, str):
+            if "/" in value or "\\" in value:
+                continue
+            result.update(display_text(key, value, 256))
+            continue
+        elif value is not None and not isinstance(value, (int, float, bool)):
+            raise ValueError("Invalid metadata field.")
+        result[key] = value
+    return result
+
+
+class Competition:
+    def __init__(self, path):
+        report, self.digest = fixed_json(trusted_path(path, "--competition-report"), 16 << 20)
+        if report.get("format") != "aether.competition.1":
+            raise ValueError("Unsupported competition format.")
+        self.metadata = summary_fields(report, "mode source_sha256")
+        self.metadata["precision"] = summary_fields(report.get("precision", {}), "dtype max_device_ulp")
+        self.toolchain = summary_fields(report["toolchain"], "llvm target cpu opt compiler compiler_sha256 "
+                                        "generator_sha256 runtime_sha256 driver_sha256 os")
+        self.hardware = summary_fields(report["hardware"], "architecture feature_bits cpu_model simd_bits "
+                                       "sve_bits logical_cpus physical_cpus cache_line_bytes")
+        self.hardware["features"] = [label(v) for v in bounded_list(report["hardware"].get("features", []), 64)]
+        backends = report["backends"]
+        self.backends = [label(b["name"] if isinstance(b, dict) else b)
+                         for b in bounded_list(list(backends) if isinstance(backends, dict) else backends, 64)]
+        self.graph = []
+        for node in bounded_list(report["graph"], 128):
+            if type(node["no_fuse"]) is not bool:
+                raise ValueError("Invalid graph node.")
+            self.graph.append(dict(function=label(node["function"]), x=unsigned(node["x"]),
+                                   y=unsigned(node["y"]), no_fuse=node["no_fuse"]))
+        self.candidates = {}
+        for c in bounded_list(report["candidates"], 1024):
+            k = unsigned(c["id"])
+            if not k or k in self.candidates or type(c["verified"]) is not bool:
+                raise ValueError("Invalid candidate identity or verification.")
+            verification = summary_fields(c.get("verification", {}), "status scope bitwise max_ulp words reason verified")
+            if "verified" in verification and verification["verified"] is not c["verified"]:
+                raise ValueError("Inconsistent verification fields.")
+            self.candidates[k] = dict(id=k, backend=label(c["backend"]), verified=c["verified"],
+                                      functions=[label(v) for v in bounded_list(c["functions"], 128)],
+                                      verification=verification,
+                                      **summary_fields(c, "domain features lanes rewritten build_ns bytes "
+                                                       "object_text_bytes sha256"))
+        self.rejections = bounded_list(report["rejections"], 4096)
+        self.shapes = report["shapes"]
+        if (not self.graph or not isinstance(self.shapes, dict) or len(self.shapes) > 256
+                or (not self.shapes and report.get("mode") not in ("verify", "inspect-ir"))
+                or any(not re.fullmatch("[1-9][0-9]{0,9}", k) or int(k) > 2**32-1 for k in self.shapes)):
+            raise ValueError("Invalid competition graph or shape keys.")
+        self.sizes = sorted(map(int, self.shapes))
+
+    def read_plan(self, plan):
+        steps, selected = [], set()
+        end = 0
+        for i, step in enumerate(bounded_list(plan["steps"], 128)):
+            k = unsigned(step["id"])
+            if i < end:
+                if k:
+                    raise ValueError("Overlapping plan steps.")
+                steps.append(dict(id=0, coveredBy=first))
+                continue
+            span = unsigned(step["span"], len(self.graph)-i)
+            if (not span or k not in self.candidates or not self.candidates[k]["verified"]
+                    or self.candidates[k]["functions"] != [n["function"] for n in self.graph[i:i+span]]):
+                raise ValueError("Invalid candidate or span in the saved plan.")
+            first, end = i, i+span
+            selected.add(k)
+            steps.append(dict(id=k, backend=self.candidates[k]["backend"], span=span,
+                              **summary_fields(step, "domain flags start_ns finish_ns transfer_ns")))
+        if len(steps) != len(self.graph):
+            raise ValueError("Plan length differs from the graph.")
+        costs = "cost latency_ns period_ns peak energy_pj transfer_ns groups transfers switches visited pruned rejected flags"
+        totals = summary_fields(plan["totals"], costs)
+        if not isinstance(plan["explanation"], str):
+            raise ValueError("Invalid plan explanation.")
+        info = dict(steps=steps, totals=totals, **display_text("explanation", plan["explanation"], 2048),
+                    **summary_fields(plan, "policy objective metric hysteresis_ppm"))
+        comparison = plan.get("comparison", {})
+        info["comparison"] = {key: summary_fields(comparison[key], costs+" unavailable")
+                              for key in ("portable", "node_local") if key in comparison}
+        if "transfer_ns" in plan:
+            matrix = bounded_list(plan["transfer_ns"], 9)
+            if len(matrix) != 9:
+                raise ValueError("Expected a three-domain transfer matrix.")
+            info["transfer_ns"] = [unsigned(n, 2**64-1) for n in matrix]
+        return info, selected
+
+    def explain(self, args):
+        size = args.get("shape", self.sizes[0] if self.sizes else None)
+        if size is not None and str(size) not in self.shapes:
+            raise ValueError("Unknown input shape.")
+        shape = self.shapes[str(size)] if size is not None else {}
+        measurements = shape["measurements"] if size is not None else {}
+        if not isinstance(measurements, dict) or len(measurements) > 1024:
+            raise ValueError("Invalid measurement table.")
+        info, selected = self.read_plan(shape["plan"]) if size is not None else (None, set())
+        entries = list(self.candidates.values())
+        if "candidate" in args:
+            if args["candidate"] not in self.candidates:
+                raise ValueError("Unknown candidate.")
+            entries = [self.candidates[args["candidate"]]]
+
+        def candidate(c):
+            sample = measurements.get(str(c["id"]))
+            if sample is not None:
+                times = [sample[key] for key in ("p50_ns", "p95_ns", "p99_ns")]
+                if any(type(v) not in (int, float) or v < 0 for v in times) or times != sorted(times):
+                    raise ValueError("Invalid measurement percentiles.")
+                sample = summary_fields(sample, "p50_ns p95_ns p99_ns repeats resident")
+            return dict(c, selected=c["id"] in selected, measurement=sample)
+
+        def rejection(r):
+            reason = r["reason"]
+            if not isinstance(reason, str):
+                raise ValueError("Invalid rejection reason.")
+            if "/" in reason or "\\" in reason:
+                reason = "[diagnostic containing a path omitted]"
+            return dict(backend=label(r["backend"]), functions=[label(v) for v in bounded_list(r["functions"], 128)],
+                        **display_text("reason", reason, 256))
+
+        data = dict(schemaVersion=1, format="aether.competition.1", reportSha256=self.digest,
+                    metadata=self.metadata, hardware=self.hardware, toolchain=self.toolchain, backends=self.backends,
+                    graph=self.graph, shapes=self.sizes, shape=size, plan=info,
+                    sampling=summary_fields(shape, "offset rounds warmup seed"),
+                    candidateCount=len(self.candidates), verifiedCount=sum(c["verified"] for c in self.candidates.values()),
+                    candidates=page(entries, args, candidate), rejections=page(self.rejections, args, rejection))
+        if len(json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8")) > 65536:
+            raise ValueError("Explanation exceeds 64 KiB. Request a smaller page.")
+        return data
+
+
+def metadata_call(fn, *args):
+    try:
+        return fn(*args)
+    except (KeyError, TypeError, AttributeError, OverflowError, RecursionError) as exc:
+        raise ValueError("Incomplete or malformed competition metadata.") from exc
+
+
 class Project:
     def __init__(self, root, compiler="aethc", entry=None, jxz="jxz", graphics=None, systems_sdk=None,
-                 surface_sdk=None):
+                 surface_sdk=None, toolchain=None, composite_sdk=None, competition_report=None):
         self.root = Path(root).resolve(strict=True)
         if not self.root.is_dir():
             raise ValueError("Project root must be a directory.")
@@ -206,6 +499,13 @@ class Project:
         if status or not version.strip():
             raise ValueError("Could not identify the configured Aether compiler.")
         self.version = version.decode().strip()
+        self.inspections = {}
+        if toolchain is not None:
+            self.inspections["llvm_toolchain"] = toolchain_info(toolchain, self.env)
+        if composite_sdk is not None:
+            self.inspections["composite_sdk"] = composite_info(composite_sdk)
+        if competition_report is not None:
+            self.inspections["competition_explain"] = metadata_call(Competition, competition_report)
 
     def source_name(self, value):
         path = Path(value)
@@ -291,6 +591,9 @@ class Project:
         return result
 
     def call(self, name, args):
+        if name in self.inspections:
+            result = self.inspections[name]
+            return metadata_call(result.explain, args) if name == "competition_explain" else result
         if name in SYSTEMS_QUERIES or name in SURFACE_QUERIES:
             return self.sdk_query(name, args)
         if name == "graphics_plan":

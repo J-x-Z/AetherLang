@@ -190,6 +190,42 @@ SURFACE_TOOLS = {item["name"]: item for item in (
 )}
 
 
+def inspection_tools():
+    text, record = {"type": "string"}, {"type": "object"}
+    count = {"type": "integer", "minimum": 0}
+    strings = {"type": "array", "items": text}
+    page = object_schema({"items": {"type": "array", "items": record}, "total": count,
+                          "nextOffset": {"type": ["integer", "null"], "minimum": 0}})
+
+    def inspect(name, description, properties, fields):
+        success = object_schema({"schemaVersion": {"const": 1}, **fields})
+        return tool(name, description, properties,
+                    output={"type": "object", "oneOf": [success, object_schema({"error": text})]})
+
+    return {t["name"]: t for t in (
+        inspect("llvm_toolchain", "Show startup LLVM versions, target, CPU and reported tool availability.", {},
+                dict(compiler=text, llvm=text, seed_llvm=text, target=text, cpu=text,
+                     tools={"type": "object", "additionalProperties": {"type": "boolean"}})),
+        inspect("composite_sdk", "Show AC1 components and whether listed SDK files match their manifest.", {},
+                dict(abi={"const": 1}, system=text, arch=text, backend=text, target=text, manifestSha256=text,
+                     manifestMatches={"type": "boolean"}, mismatchCount=count, files=count,
+                     headers=strings, libraries=strings, tools=strings, toolVersions=record, features=record)),
+        inspect("competition_explain", "Inspect a saved plan and recorded measurements. No compilation or execution.",
+                dict(shape=integer("Element count. Defaults to the smallest recorded shape.", 1, 2**32-1),
+                     candidate=integer("Optional candidate ID to inspect.", 1, 2**32-1),
+                     offset=integer("Entries to skip in each of the two result pages.", default=0),
+                     limit=integer("Maximum entries per page.", 1, 16, default=8)),
+                dict(format={"const": "aether.competition.1"}, reportSha256=text, metadata=record, toolchain=record,
+                     hardware=record, backends=strings, graph={"type": "array", "items": record},
+                     shape={"type": ["integer", "null"], "minimum": 1}, shapes={"type": "array", "items": count},
+                     plan={"type": ["object", "null"]}, sampling=record, candidateCount=count,
+                     verifiedCount=count, candidates=page, rejections=page)),
+    )}
+
+
+INSPECTION_TOOLS = inspection_tools()
+
+
 def arguments_for(schema, arguments):
     properties = schema["properties"]
     for key in arguments:
@@ -250,6 +286,8 @@ class Session:
             self.tools.update(SYSTEMS_TOOLS)
         if getattr(project, "surface", None):
             self.tools.update(SURFACE_TOOLS)
+        for name in getattr(project, "inspections", {}):
+            self.tools[name] = INSPECTION_TOOLS[name]
         self.phase = "new"
 
     def dispatch(self, message):
@@ -302,7 +340,7 @@ class Session:
             try:
                 values = arguments_for(self.tools[name]["inputSchema"], arguments)
                 data = self.project.call(name, values)
-                if name in SYSTEMS_TOOLS or name in SURFACE_TOOLS:
+                if name in SYSTEMS_TOOLS or name in SURFACE_TOOLS or name in INSPECTION_TOOLS:
                     required = self.tools[name]["outputSchema"]["oneOf"][0]["required"]
                     if not all(key in data for key in required):
                         raise ValueError(f"Incomplete {name} response.")
@@ -362,6 +400,9 @@ def main():
     parser.add_argument("--jxz", default=default_command("jxz"), help="JXZ executable (default: bundled jxz or PATH)")
     parser.add_argument("--systems-sdk", type=Path, help="Trusted absolute Systems SDK root for read-only queries")
     parser.add_argument("--surface-sdk", type=Path, help="Trusted absolute Surface SDK root for read-only queries")
+    parser.add_argument("--toolchain", type=Path, help="Trusted absolute aether04 executable for LLVM information")
+    parser.add_argument("--composite-sdk", type=Path, help="Trusted absolute Composite SDK root for manifest checks")
+    parser.add_argument("--competition-report", type=Path, help="Absolute path to one saved competition report")
     graphics = parser.add_mutually_exclusive_group()
     graphics.add_argument("--graphics", help="Trusted aether-graphics executable for graphics_plan")
     graphics.add_argument("--no-graphics", action="store_true", help="Disable the optional graphics_plan tool")
@@ -377,7 +418,9 @@ def main():
 
     try:
         project = Project(args.root, args.compiler, args.entry, jxz=args.jxz, graphics=args.graphics,
-                          systems_sdk=args.systems_sdk, surface_sdk=args.surface_sdk)
+                          systems_sdk=args.systems_sdk, surface_sdk=args.surface_sdk,
+                          toolchain=args.toolchain, composite_sdk=args.composite_sdk,
+                          competition_report=args.competition_report)
     except (ValueError, OSError) as exc:
         parser.exit(2, f"{parser.prog}: {exc}\n")
     try:

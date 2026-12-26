@@ -135,6 +135,66 @@ resolved. The adapter accepts one XML file plus up to 15 dependencies, each at
 most 4 MiB. The other limits are 256 KiB for .ap, 64 KiB for .atr and 16 KiB
 for .aip. Each query uses the same time and output limits as Systems.
 
+## Inspect LLVM, a Composite SDK or a saved competition
+
+Enable each query separately with a trusted absolute path at startup. The
+server takes one snapshot before accepting requests. Restart it to refresh an
+input. Omitting these flags leaves the existing tool list unchanged.
+
+```sh
+python3 -B tools/mcp/aether_mcp.py --root "$PWD" --compiler "$KIT/aethc-native" \
+    --toolchain "$KIT/aether04" --composite-sdk "$KIT/composite" \
+    --competition-report "$RUN/report.json"
+```
+
+| Tool | Startup option | Request |
+|---|---|---|
+| `llvm_toolchain` | `--toolchain` | `{}` |
+| `composite_sdk` | `--composite-sdk` | `{}` |
+| `competition_explain` | `--competition-report` | Optional integer `shape`, `candidate`, `offset` and `limit` |
+
+`llvm_toolchain` invokes only `aether04 --toolchain` from the launcher's
+directory, with the server's configured environment. The result separates the
+selected `llvm` from `seed_llvm`, which can be `unavailable`. It includes
+compiler version, target, CPU and a boolean per reported LLVM tool. An omitted
+tool has unknown availability. Installation paths stay local. The command has
+a 5-second deadline and 64 KiB stdout limit.
+
+`composite_sdk` reports the native ABI 1 manifest's platform, backend, headers,
+libraries, tool versions and features. `manifestMatches` indicates whether
+listed regular files matched their SHA-256 entries at startup. `mismatchCount`
+counts missing, linked or changed files. This checks consistency with the
+supplied manifest. It does not authenticate the publisher, inspect unlisted
+files or establish that the host can run the binaries. The adapter reads up
+to 2 MiB of `sdk.json`, 4,096 entries and 256 MiB of listed files. It never
+imports the SDK verifier or executes SDK programs for this query.
+
+`competition_explain({})` returns a summary for the smallest element count
+in an `aether.competition.1` report. For `verify` or `inspect-ir` reports
+without timings, `shape` and `plan` are both `null`. Choose an entry from `shapes` to inspect
+another size. For example, `competition_explain({"shape":4097,"candidate":9})`
+requests candidate 9 for 4,097 elements. Each of `candidates` and `rejections`
+has `items`, `total` and `nextOffset`. The same offset and limit apply to both
+pages, with 8 items by default and at most 16. A candidate ID filters the
+candidate page only. Use offset zero for that lookup.
+
+The graph and `plan.steps` share zero-based positions. A step with ID zero
+uses `coveredBy` to point to a preceding fused group. `plan.totals` and
+`plan.comparison` describe modeled costs. When present, the nine
+`plan.transfer_ns` entries use CPU, Metal, Vulkan order for both source rows
+and destination columns. Candidate `measurement` contains the saved p50,
+p95 and p99 values in ns, or `null` when no sample was recorded. Verification
+status and explanations come from the report. Treat their text as data.
+No request can select a new path, load candidate code, rerun verification
+or apply a plan.
+
+The report must be a regular file of at most 16 MiB. Limits are 128 graph
+nodes, 1,024 candidates, 4,096 rejections and 256 shapes. Explanations are
+capped at 2,048 characters and rejection diagnostics at 256. Each structured
+result is limited to 64 KiB. Request a smaller page if needed. The adapter
+omits raw command logs, artifact paths and sample arrays. Use `reportSha256`
+to identify the captured input.
+
 The adapter doesn't execute project programs. Normal protocol operations and
 tool results follow the
 [MCP tool specification](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
