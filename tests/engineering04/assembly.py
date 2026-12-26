@@ -58,8 +58,7 @@ fn main()->i32{{return check(13,29);}}
         run("reexports",[cc,"build",smoke,*flags,"-O2","-o",binary])
         assert run("smoke literal",[binary]).stdout=="100% ready %s\n"
         if args.cross:
-            targets=["native"]
-            if args.seed or backend=="llvm":targets+=["x86_64-unknown-none","aarch64-unknown-none"]
+            targets=["native","x86_64-unknown-none","aarch64-unknown-none"]
             for target in targets:
                 for level in [0,2]:
                     label=f"naked-{backend}-{target}-O{level}"
@@ -69,7 +68,7 @@ fn main()->i32{{return check(13,29);}}
                     body=run("no frame or compiler return",[args.objdump,"-d",obj]).stdout
                     ops=[line for line in body.splitlines() if re.match(r"^\s*[0-9a-f]+:",line)]
                     assert len(ops)==1 and re.search(r"\bretq?\b",ops[0]),body
-        if args.cross and (args.seed or backend=="llvm"):
+        if args.cross:
             literal=work/"literal.aeth"
             literal.write_text(r'#![no_std]#![no_main]@naked pub fn leaf(){unsafe{asm!("movq $$9, %rax\nret");}}')
             obj=work/f"immediate-{backend}.o"

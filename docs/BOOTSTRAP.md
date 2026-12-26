@@ -239,13 +239,29 @@ upper bound follows the primary compiler's existing range syntax. Enum and
 constant declarations are importable without `pub`, matching the primary
 resolver; functions, structs, aliases and statics retain explicit visibility.
 
-The regular compiler also targets `x86_64-unknown-none` for Core roots
-marked `#![no_std]`. Pass `--backend llvm --target x86_64-unknown-none`
-to check a module or add `--emit-llvm` or `--emit-obj` to produce IR or an
-ELF64 relocatable. `--cc` selects a target-capable Clang. Target selection
-precedes semantic checks and SysV ABI classification. The emitted definitions
-disable the x86 red zone. The caller supplies startup code, a linker script
-and an ELF linker. A concrete `@interrupt` function returns void and receives
+## Bare-metal C and LLVM
+
+Both compilers accept `#![no_std]` roots for
+`x86_64-unknown-none` and `aarch64-unknown-none`. Select `--backend llvm`
+(the self-host default) or `--backend c` for `check` and `--emit-obj`.
+Use `--emit-llvm` or `--emit-c` to inspect the corresponding source.
+`--cc` selects a target-capable Clang for C and for assembling self-hosted
+LLVM IR. Provide startup code, a linker script and an ELF linker.
+
+```sh
+aethc-native build examples/kernel/timer.aeth --target x86_64-unknown-none \
+  --backend c -O2 --emit-obj -o "$OUT/timer.o"
+```
+
+When compiling the C by hand, use the correct Clang target, the strict C
+options above and `-ffreestanding`. Add `-mno-red-zone` on x86-64 even for
+separate worker objects, and `-mstrict-align` on AArch64. For x86-64 interrupt
+code, keep handlers in an integer-only unit with `-mgeneral-regs-only`.
+The drivers select it for integral handler units. In a mixed unit only the
+handler carries this restriction, preserving the normal floating-point ABI
+for other functions. The handler retains the address of the incoming frame
+through its final compiler memory barrier to keep stores visible to IRET.
+A concrete `@interrupt` function returns void and receives
 a pointer to a five-u64 CPU frame, with an optional u64 hardware error code.
 Handlers use integer and pointer operations and typed memory intrinsics.
 Their LLVM interrupt calling convention preserves the interrupted context.
@@ -260,13 +276,16 @@ start at zero in source order, ignoring clobbers. Write `$$` for a literal
 dollar. Register names in an x86 template have one percent sign. Multiple
 outputs and advanced constraints still need the seed. The C route uses
 Clang/GCC extensions. Both routes trust the assembly and declared effects.
-The QEMU test additionally exercises the x86 port library against an
-emulated debug console, never on the host. See the [timer](../tests/kernel_timer.py),
+The QEMU tests run both backends against an emulated debug console,
+periodic interrupts, a software interrupt and an exception with a hardware
+error code. They never execute privileged port instructions on the host. See the [timer](../tests/kernel_timer.py),
 [bare-metal ABI test](../tests/bootstrap_kernel_target.py) and
 [bootable page pool](../tests/kernel_boot.py).
 
+## Scope and budgets
+
 The self-hosted compiler implements a subset of the primary compiler. Its data
-model covers the supported 64-bit hosts and this specific freestanding target.
+model covers the supported 64-bit hosts and these two freestanding targets.
 Clang performs optimization and instruction selection.
 
 In the 0.4 candidate, the native loader uses an explicit depth-first stack.

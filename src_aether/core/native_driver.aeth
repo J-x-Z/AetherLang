@@ -85,6 +85,16 @@ pub fn boot_native_publish(ctx:*BootContext,options:*BootCommand,source:*u8,stag
   let count:u64=native_fp_flags(args+(n as u64),NATIVE_FP_COUNT);
   if count!=NATIVE_FP_COUNT{boot_error(ctx,ctx.cursor,"cannot set strict C options");return false;}
   n+=count as i32;
+  if ctx.no_std {args[n]="-ffreestanding";n+=1;}
+  if ctx.target.system==BT_FREESTANDING {
+   if ctx.target.machine==EM_X86_64 {
+    args[n]="-mno-red-zone";n+=1;
+    // Keep the C ABI of mixed units, in particular FP arguments in XMM.
+    // Interrupt entries themselves also have function-level attributes.
+    if ctx.c_has_irq && !ctx.c_has_fp_or_simd {args[n]="-mgeneral-regs-only";n+=1;}
+   }
+   if ctx.target.machine==EM_AARCH64 {args[n]="-mstrict-align";n+=1;}
+  }
  }
  args[n]=input;n=n+1;
  if options.object_count>0 {args[n]="-x";n=n+1;args[n]="none";n=n+1;}

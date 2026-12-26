@@ -1043,7 +1043,7 @@ fn boot_p_asm(ctx:*BootContext)->*BootNode{
  if !boot_p_expect(ctx,33,"expected '!' after asm") || !boot_p_expect(ctx,40,"expected '(' after asm!"){return 0 as *BootNode;}
  let text:*BootToken=ctx.cursor;
  if !boot_p_expect(ctx,BT_STRING,"expected assembly template string"){return 0 as *BootNode;}
- if (strlen(text.text) as u64)!=text.length{boot_error(ctx,text,"NUL byte in assembly template");return 0 as *BootNode;}
+ if (strlen(text.text) as u64)!=text.length{boot_diagnostic(ctx,text,"E2402","NUL byte in assembly template");return 0 as *BootNode;}
  let code:*BootNode=boot_node(ctx,BN_ASM,token);
  let stmt:*BootNode=boot_node(ctx,BN_EXPR,token);if ctx.failed{return 0 as *BootNode;}
  code.name=text.text;stmt.left=code;

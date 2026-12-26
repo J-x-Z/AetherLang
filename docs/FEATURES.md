@@ -35,4 +35,4 @@
 
 各平台测量和版本变更见[升级报告](UPGRADE.md)。
 
-对于 `x86_64-unknown-none`，Rust 种子从 `d22a1d9` 起为独立编译的普通函数也禁用 red zone。直接编译发射的 C 须传 `-mno-red-zone`。QEMU 启动与自举编译器仍缺的内核能力见[内核验收边界](UPGRADE.md#自举内核与量子计算新能力)。
+0.4 开发版的种子和自举编译器均支持 `x86_64-unknown-none` 和 `aarch64-unknown-none` 的 C、LLVM 对象输出。x86-64 的普通函数也禁用 red zone。AArch64 使用严格对齐。QEMU 覆盖两端的聚合 ABI，以及 x86-64 的寄存器、端口、定时器、软件中断和带错误码的异常返回。编译选项和验收边界见[自举说明](BOOTSTRAP.md#bare-metal-c-and-llvm)。

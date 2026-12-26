@@ -37,9 +37,33 @@ pub(crate) fn c_machine_flags(command: &mut std::process::Command, target: &str,
     if bare_aarch64(target) {
         command.arg("-mstrict-align");
     }
-    if bare_x86_64(target) || module.functions.iter().any(|f| f.interrupt) {
+    let interrupts = module.functions.iter().any(|f| f.interrupt);
+    if bare_x86_64(target) || interrupts {
         command.arg("-mno-red-zone");
     }
+    // A handler always has a local general-regs-only attribute. Match it on
+    // the driver for integral units too, including calls to atomic builtins.
+    // Applying it unconditionally would break XMM arguments in sibling code.
+    if interrupts && bare_x86_64(target) && integral_unit(module) {
+        command.arg("-mgeneral-regs-only");
+    }
+}
+
+fn integral_unit(module: &IRModule) -> bool {
+    fn allowed(ty: &IRType) -> bool {
+        match ty {
+            IRType::Void | IRType::Unit | IRType::Bool | IRType::Ptr(_) => true,
+            IRType::Array(item, _) | IRType::Volatile(item) => allowed(item),
+            _ => ty.integer_bits().is_some(),
+        }
+    }
+    let signature = |params: &[(String, IRType)], ret: &IRType| {
+        allowed(ret) && params.iter().all(|(_, ty)| allowed(ty))
+    };
+    module.functions.iter().all(|f| {
+        signature(&f.params, &f.ret_type) && f.register_types.values().all(allowed)
+    }) && module.externs.iter().all(|f| signature(&f.params, &f.ret_type))
+        && module.globals.iter().all(|g| allowed(&g.ty))
 }
 
 /// IRET reads the interrupted context from the incoming stack frame. The LLVM

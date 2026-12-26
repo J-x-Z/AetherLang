@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Boot a direct-LLVM x86-64 guest and require distinct hardware timer samples of ordinary Aether work."""
+"""Boot C and LLVM x86-64 guests and require distinct hardware timer samples of ordinary Aether work."""
 import argparse
 import hashlib
 import json
@@ -46,11 +46,16 @@ def run(argv, expected=0):
         raise RuntimeError(f'{command[0]} returned {result.returncode}, expected {expected}\n{result.stderr}')
     return result.stdout
 
-def test(lane, compiler, flags, level):
-    name = f'timer-{lane}-O{level}'
+def test(lane, compiler, flags, level, backend):
+    name = f'timer-{lane}-{backend}-O{level}'
     obj, elf, image, console = [work/(name+s) for s in ('.o','.elf','.bin','.log')]
-    run([compiler, kernel/'timer.aeth', '--backend', 'llvm', '--target', target,
+    run([compiler, kernel/'timer.aeth', '--backend', backend, '--target', target,
          f'-O{level}', *flags, '--emit-obj', '-o', obj])
+    assert 'excessive-regsave' not in report['commands'][-1]['stderr']
+    machine = run([tool('llvm-objdump'), '-d', obj])
+    handler = re.search(r'<timer_irq>:\n(.*?)(?=\n[0-9a-f]+ <|\Z)',machine,re.S)[1]
+    assert re.search(r'\biretq?\b',handler),handler
+    assert not re.search(r'\bcallq?\b|\bretq?\b|\b(?:xmm|ymm|zmm)\d+\b',handler),handler
     run([tool('ld.lld'), '-T', repo/'examples/kernel.ld', work/'boot.o', obj, '-o', elf])
     symbols = run([tool('llvm-nm'), '-S', elf])
     worker = re.search(r'^([0-9a-fA-F]+) ([0-9a-fA-F]+) T timer_work$', symbols, re.M)
@@ -71,11 +76,11 @@ def test(lane, compiler, flags, level):
     if (samples != 8 or ticks < samples or not samples <= sampled <= steps
             or not address <= ip < address+size or checksum != cycles*523776+tail*(tail+1)//2):
         raise RuntimeError(f'failed timer/worker checks: {line}, worker={address:#x}+{size:#x}')
-    report['runs'].append({'lane': lane, 'opt': level, 'ticks': ticks, 'progress_samples': samples,
+    report['runs'].append({'lane': lane, 'backend': backend, 'opt': level, 'ticks': ticks, 'progress_samples': samples,
                            'steps': steps, 'sampled_steps': sampled, 'interrupted_ip': ip,
                            'worker_address': address, 'worker_bytes': size, 'checksum': checksum,
                            'image_sha256': hashlib.sha256(image.read_bytes()).hexdigest()})
-    print(f'{lane} O{level}: {line}', flush=True)
+    print(f'{lane} {backend} O{level}: {line}', flush=True)
 
 def check_selfhost(compiler, flags):
     frame = 'struct Frame { ip:u64, cs:u64, flags:u64, sp:u64, ss:u64 }'
@@ -132,7 +137,9 @@ try:
         lanes.append(('selfhost', native, flags))
     for lane, driver, flags in lanes:
         for opt in (0, 2):
-            test(lane, driver, flags, opt)
+            for backend in ("llvm", "c"):
+                options = flags or (['--cc', args.cc or tool('clang')] if backend == 'c' else [])
+                test(lane, driver, options, opt, backend)
     report['passed'] = True
 except Exception as error:
     report['error'] = str(error)

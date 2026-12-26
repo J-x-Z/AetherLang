@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the self-hosted x86-64 and AArch64 bare-metal LLVM targets and their C ABIs."""
+"""Check the self-hosted x86-64 and AArch64 bare-metal C and LLVM targets and their C ABIs."""
 import argparse
 import json
 import os
@@ -59,6 +59,39 @@ if args.qemu:
         run([*cflags, '-c', src, '-o', name+'.o'])
     run([*cflags, '-DAETHER_BOOT_SSE2', '-c', example/'pages_boot.S', '-o', 'boot.o'])
 
+
+arm = 'aarch64-unknown-none'
+if args.arm_qemu:
+    cflags = [cc, '--target='+arm, '-mstrict-align', '-ffreestanding', '-fno-stack-protector', '-O2']
+    entry = work/'entry-arm.c'
+    entry.write_text('extern int main(int, char **);\n'
+                     'int kernel_main(void *base, unsigned pages){ return pages == 4 ? main(0,0) : 1; }\n')
+    for src, name in ((entry,'entry'), (abi/'oracle.c','oracle'), (example/'memory.c','memory'),
+                      (example/'virt64_boot.S','boot')):
+        run([*cflags, '-c', src, '-o', 'arm-'+name+'.o'])
+
+def check_abi(triple, obj):
+    data = obj.read_bytes()[:64]
+    assert data[:7] == b'\x7fELF\x02\x01\x01'
+    assert data[16:20] == bytes((1,0,62 if triple==target else 183,0))
+    elf = obj.with_suffix('.elf')
+    if triple == target and args.qemu:
+        image = obj.with_suffix('.bin')
+        run([llvm_tool('ld.lld'), '-T', repo/'examples/kernel.ld', 'boot.o','entry.o',
+             'memory.o','oracle.o', obj, '-o', elf])
+        run([llvm_tool('llvm-objcopy'), '-O', 'binary', elf, image])
+        run(['qemu-system-x86_64', '-machine', 'pc,accel=tcg', '-m', '32M', '-nodefaults',
+             '-display', 'none', '-no-reboot', '-device', 'isa-debug-exit,iobase=0xf4,iosize=4',
+             '-kernel', image], expected=33)
+    if triple == arm and args.arm_qemu:
+        run([llvm_tool('ld.lld'), '-T', example/'virt64.ld', 'arm-boot.o', 'arm-entry.o',
+             'arm-memory.o', 'arm-oracle.o', obj, '-o', elf])
+        serial = run(['qemu-system-aarch64', '-machine', 'virt,accel=tcg', '-cpu', 'cortex-a72',
+                      '-m', '64M', '-nodefaults', '-display', 'none', '-no-reboot',
+                      '-serial', 'stdio', '-kernel', elf])
+        assert serial.stdout.strip() == 'A64 00000000', serial.stdout
+
+
 for opt in ('-O0','-O2'):
     ir, obj = (work/('cross'+opt+suffix) for suffix in ('.ll','.o'))
     run([compiler, source, '--target='+target, '--emit-llvm', opt, '--cc', cc, '-o', ir])
@@ -73,25 +106,8 @@ for opt in ('-O0','-O2'):
     run([compiler, source, *flags, '--emit-obj', opt, '-o', obj])
     header = obj.read_bytes()[:64]
     assert header[:7] == b'\x7fELF\x02\x01\x01' and header[16:20] == b'\x01\x00\x3e\x00'
-    if args.qemu:
-        image = work/('abi'+opt+'.bin')
-        elf = image.with_suffix('.elf')
-        run([llvm_tool('ld.lld'), '-T', repo/'examples/kernel.ld', 'boot.o','entry.o',
-             'memory.o','oracle.o', obj, '-o', elf])
-        run([llvm_tool('llvm-objcopy'), '-O', 'binary', elf, image])
-        run(['qemu-system-x86_64', '-machine', 'pc,accel=tcg', '-m', '32M', '-nodefaults',
-             '-display', 'none', '-no-reboot', '-device', 'isa-debug-exit,iobase=0xf4,iosize=4',
-             '-kernel', image], expected=33)
+    check_abi(target,obj)
 
-arm = 'aarch64-unknown-none'
-if args.arm_qemu:
-    cflags = [cc, '--target='+arm, '-mstrict-align', '-ffreestanding', '-fno-stack-protector', '-O2']
-    entry = work/'entry-arm.c'
-    entry.write_text('extern int main(int, char **);\n'
-                     'int kernel_main(void *base, unsigned pages){ return pages == 4 ? main(0,0) : 1; }\n')
-    for src, name in ((entry,'entry'), (abi/'oracle.c','oracle'), (example/'memory.c','memory'),
-                      (example/'virt64_boot.S','boot')):
-        run([*cflags, '-c', src, '-o', 'arm-'+name+'.o'])
 for opt in ('-O0','-O2'):
     ir, obj = (work/('arm'+opt+suffix) for suffix in ('.ll','.o'))
     options = [compiler, source, '--target='+arm, '--backend', 'llvm', opt, '--cc', cc]
@@ -107,43 +123,33 @@ for opt in ('-O0','-O2'):
     assert obj.read_bytes() == other.read_bytes(), 'non-reproducible AArch64 ELF object'
     header = obj.read_bytes()[:64]
     assert header[:7] == b'\x7fELF\x02\x01\x01' and header[16:20] == b'\x01\x00\xb7\x00'
-    if args.arm_qemu:
-        elf = obj.with_suffix('.elf')
-        run([llvm_tool('ld.lld'), '-T', example/'virt64.ld', 'arm-boot.o', 'arm-entry.o',
-             'arm-memory.o', 'arm-oracle.o', obj, '-o', elf])
-        serial = run(['qemu-system-aarch64', '-machine', 'virt,accel=tcg', '-cpu', 'cortex-a72',
-                      '-m', '64M', '-nodefaults', '-display', 'none', '-no-reboot',
-                      '-serial', 'stdio', '-kernel', elf])
-        assert serial.stdout.strip() == 'A64 00000000', serial.stdout
+    check_abi(arm,obj)
 
+
+# Drive the C/LLVM alternatives through exactly the same assembly entry,
+# native ABI oracle and guest. Headers alone do not establish ABI agreement.
+lanes = [('self','c',compiler)]
 if args.seed:
-    # Use the same C oracle and startup objects to catch frontend and native
-    # lowering disagreements. The kernel links with no host libraries.
-    for triple, machine in [(target, 62), (arm, 183)]:
+    lanes.extend([('seed',backend,args.seed.resolve()) for backend in ('c','llvm')])
+for owner,backend,driver in lanes:
+    for triple in (target,arm):
         for opt in ('-O0','-O2'):
-            obj = work/f'seed-{triple}{opt}.o'
-            ir = obj.with_suffix('.ll')
-            flags_seed = [args.seed.resolve(), source, '--target', triple, '--backend','llvm',opt]
-            run([*flags_seed,'--emit-llvm','-o',ir])
-            assert ('+strict-align' if triple == arm else 'noredzone') in ir.read_text()
-            run([*flags_seed,'--emit-obj','-o',obj])
-            assert obj.read_bytes()[16:20] == bytes((1,0,machine,0))
-            elf = obj.with_suffix('.elf')
-            if triple == arm and args.arm_qemu:
-                run([llvm_tool('ld.lld'), '-T', example/'virt64.ld', 'arm-boot.o', 'arm-entry.o',
-                     'arm-memory.o', 'arm-oracle.o', obj, '-o', elf])
-                check = run(['qemu-system-aarch64', '-machine', 'virt,accel=tcg', '-cpu', 'cortex-a72',
-                             '-m', '64M', '-nodefaults', '-display','none','-no-reboot',
-                             '-serial','stdio','-kernel',elf])
-                assert check.stdout.strip() == 'A64 00000000', check.stdout
-            if triple == target and args.qemu:
-                image = obj.with_suffix('.bin')
-                run([llvm_tool('ld.lld'), '-T', repo/'examples/kernel.ld', 'boot.o','entry.o',
-                     'memory.o','oracle.o',obj,'-o',elf])
-                run([llvm_tool('llvm-objcopy'),'-O','binary',elf,image])
-                run(['qemu-system-x86_64','-machine','pc,accel=tcg','-m','32M','-nodefaults',
-                     '-display','none','-no-reboot','-device','isa-debug-exit,iobase=0xf4,iosize=4',
-                     '-kernel',image], expected=33)
+            obj = work/f'{owner}-{backend}-{triple}{opt}.o'
+            opts = [driver,source,'--target',triple,'--backend',backend,opt,'--cc',cc]
+            if backend=='llvm':
+                ir = obj.with_suffix('.ll')
+                run([*opts,'--emit-llvm','-o',ir])
+                assert ('+strict-align' if triple == arm else 'noredzone') in ir.read_text()
+            else:
+                emitted = obj.with_suffix('.c')
+                run([*opts,'--emit-c','-o',emitted])
+                assert 'spill(' in emitted.read_text()
+            run([*opts,'--emit-obj','-o',obj])
+            if owner=='self':
+                other = obj.with_suffix('.repeat.o')
+                run([*opts,'--emit-obj','-o',other])
+                assert obj.read_bytes()==other.read_bytes(),(triple,opt)
+            check_abi(triple,obj)
 
 # Run a naked return, tied register operands and the x86-only library against
 # emulated devices. No host executable is produced and no host port is used.
@@ -160,10 +166,11 @@ fn main()->i32{
     return 0;
 }
 ''')
-    for owner,driver in [('native',compiler)]+([('seed',args.seed.resolve())] if args.seed else []):
+    for owner,backend,driver in [('self','llvm',compiler),*lanes]:
         for level in (0,2):
-            obj=work/f'assembly-{owner}-O{level}.o'
-            run([driver,guest,*flags,'--sysroot',repo,'--emit-obj',f'-O{level}','-o',obj])
+            obj=work/f'assembly-{owner}-{backend}-O{level}.o'
+            run([driver,guest,'--backend',backend,'--cc',cc,'--target',target,
+                 '--sysroot',repo,'--emit-obj',f'-O{level}','-o',obj])
             elf=obj.with_suffix('.elf')
             image=obj.with_suffix('.bin')
             run([llvm_tool('ld.lld'),'-T',repo/'examples/kernel.ld','boot.o','entry.o','memory.o',obj,'-o',elf])
@@ -186,7 +193,10 @@ for contents, extra, diagnostic in (
     ('#![no_std] @interrupt fn bad(x:*u64) {}', ['--target',arm,'--emit-llvm'], 'x86_64-unknown-none'),
     ('#![no_std] fn main()->i32{ return 0; }', [*flags,'--target',arm,'--emit-obj'], 'duplicate'),
     ('#![no_std] fn main()->i32{ return 0; }', [*flags], '--emit-obj'),
-    ('#![no_std] fn main()->i32{ return 0; }', ['--target',target,'--emit-c'], 'LLVM'),
+    ('#![no_std] fn main()->i32{ return 0; }', [*flags,'--emit-c'], 'conflicts'),
+    ('#![no_std] fn main()->i32{ return 0; }', ['--target',target,'--backend','c','--emit-llvm'], 'conflicts'),
+    ('fn main()->i32{ return 0; }', ['--target',target,'--emit-c'], 'no_std'),
+    ('#![no_std] fn main()->i32{ return __errno_get(); }', ['--target',target,'--emit-c'], 'errno'),
     ('#![no_std] fn main()->i32{ return 0; }', [*flags,'--target',target,'--emit-obj'], 'duplicate'),
 ):
     small.write_text(contents)

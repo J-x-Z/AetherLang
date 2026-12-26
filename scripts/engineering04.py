@@ -145,6 +145,8 @@ class Session:
             self.suite(test,*self.jargs,*(["--seed",self.seed] if test=="workspace" else []))
         for test in ("graph","units","editor04","stdlib_surface"):
             self.suite(test)
+        self.call("seed-stdlib",*self.py,SUITES/"stdlib_surface.py",
+                  "--compiler",self.seed,"--seed","--work-dir",self.out/"seed-stdlib")
         self.suite("simd_values","--selfhost")
         self.suite("training")
         self.suite("deploy","--models",self.out/"training")
@@ -195,6 +197,11 @@ class Session:
                       "--aethc",self.compiler,"--work-dir",self.out/"jxz-cross",
                       extra={"CC":cross,"ZIG":str(self.args.zig)})
         self.suite("bootstrap_kernel_target","--qemu","--arm-qemu","--cc",cross,"--seed",self.seed)
+        self.suite("freestanding","--selfhost","--qemu",alias="self-freestanding")
+        self.call("seed-freestanding",*self.py,ROOT/"tests/freestanding.py",
+                  "--compiler",self.seed,"--qemu","--work-dir",self.out/"seed-freestanding")
+        self.call("kernel-timer",*self.py,ROOT/"tests/kernel_timer.py","--seed",self.seed,
+                  "--selfhost",self.compiler,"--cc",cross,"--work-dir",self.out/"kernel-timer")
         self.call("guest-debug",*self.py,ROOT/"tests/debug04.py","--compiler",self.compiler,
                   "--work",self.out/"guest-debug","--report",self.out/"guest.json","--emulated")
 

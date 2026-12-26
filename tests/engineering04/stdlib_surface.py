@@ -37,9 +37,6 @@ def run(a):
                 "#[no_mangle] fn exercise(p:u16){"
                 + "".join(f"port_out_u{n}(p,port_in_u{n}(p));" for n in (8,16,32))+"}\n")
         for backend in a.backends:
-            if target and not a.seed and backend=="c":
-                report["unsupported"].append([file.name,backend,"self-host freestanding requires LLVM"])
-                continue
             dest=d/f"{file.stem}-{backend}.o"
             start=time.perf_counter()
             result=subprocess.run([a.compiler.resolve(),"build",src,"--sysroot",root,*target,"--backend",backend,
