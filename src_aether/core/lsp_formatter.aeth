@@ -123,7 +123,7 @@ fn lf_equal(a:*BootToken,b:*BootToken)->bool {
     }
     return false;
 }
-fn lf_preview(doc:*BootOverlay,out:*LspBuffer,options:*LspJson,width:i32)->bool {
+pub fn ls_format_source(doc:*BootOverlay,out:*LspBuffer,options:*LspJson,width:i32)->bool {
     let source:*BootContext=boot_context_new(doc.text,doc.length,doc.path);
     if source==0 as *BootContext {return false;}
     let script:bool=ls_script_name(doc.path);
@@ -143,15 +143,18 @@ fn lf_all(doc:*BootOverlay)->LspRange {
     ls_count_columns(doc.text,doc.length,start,doc.length,&mut scalars as *i32,&mut units as *i32);
     LspRange{line:0,column:0,end_line:row,end_column:units}
 }
+pub fn ls_format_changed(doc:*BootOverlay,out:*LspBuffer)->bool {
+    return out.length!=doc.length || (out.length!=0 && memcmp(doc.text as *void,out.data as *void,out.length)!=0);
+}
 pub fn ls_format(doc:*BootOverlay,out:*LspBuffer,options:*LspJson)->*u8 {
     let width:i64=ls_integer(ls_get(options,"tabSize"),4);
     if width<1 || width>16 {return "tabSize must be between 1 and 16";}
     let formatted:*LspBuffer=ls_buffer_new();
     if formatted==0 as *LspBuffer {return "cannot allocate formatting buffer";}
-    let ok:bool=lf_preview(doc,formatted,options,width as i32);
+    let ok:bool=ls_format_source(doc,formatted,options,width as i32);
     if ok {
         ls_char(out,91);
-        if formatted.length!=doc.length || (doc.length!=0 && memcmp(doc.text as *void,formatted.data as *void,doc.length)!=0) {
+        if ls_format_changed(doc,formatted) {
             ls_edit(out,lf_all(doc),formatted.data,formatted.length);
         }
         ls_char(out,93);

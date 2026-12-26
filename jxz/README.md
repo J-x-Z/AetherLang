@@ -172,6 +172,14 @@ python3 jxz/tests/cross.py --jxz /external/build/jxz \
 
 ### Machine-readable project analysis
 
+With the 0.4 development kit, `jxz fmt [--check] [file]` and
+`jxz lint [--fix] [file]` use the self-hosted compiler and resolve dependencies
+as for `check`. Both support `--frozen`, `--features`, a hosted `--target` and
+a single workspace member. The default input is the package entry.
+`fmt` and `lint --fix` print complete source to stdout. Redirect to a separate
+file for review. `fmt --check` is silent and `lint` emits JSON. Both return 2
+on differences or findings. See [source tools](../docs/EDITOR04.md#formatting-and-fixes).
+
 Run `jxz check [file]` or `jxz symbols [file]` in the manifest directory. Both
 select the build entry by default, resolve the same locked modules as the
 language server and skip native link inputs. A successful check is silent.

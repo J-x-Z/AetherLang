@@ -5,6 +5,7 @@ use runtime::*;
 use project::boot_project;
 use semantic::boot_check;
 use lsp_model::*;
+use lsp_buffer::*;
 use lsp_source::*;
 use lsp_utf16::*;
 
@@ -55,9 +56,9 @@ fn ll_visit(walk:*LlWalk,first:*BootNode,depth:i32) {
 }
 fn ll_add(arena:*BootContext,list:*LspLints,doc:*BootOverlay,row:i32,line:u64,
           start:u64,end:u64,mutation:bool) {
-    if list.count>=512 {list.truncated=true;return;}
+    if list.count>=list.limit {list.truncated=true;return;}
     let item:*LspLint=boot_alloc(arena,size_of(LspLint) as u64) as *LspLint;
-    if item==0 as *LspLint {return;}
+    if item==0 as *LspLint {list.truncated=true;return;}
     let mut column:i32=0;let mut scalar:i32=0;
     ls_count_columns(doc.text,doc.length,line,start,&mut scalar as *i32,&mut column as *i32);
     item.range=LspRange{line:row-1,column:column,end_line:row-1,end_column:column+((end-start) as i32)};
@@ -95,46 +96,74 @@ fn ll_scan(arena:*BootContext,list:*LspLints,walk:*LlWalk,doc:*BootOverlay,first
         if at<doc.length {at+=1;}row+=1;
     }
 }
-// Verify all proposed deletions together on an isolated overlay. A failed
-// or incomplete replay suppresses mutability suggestions.
-fn ll_verify(ctx:*BootContext,doc:*BootOverlay,list:*LspLints)->bool {
+// The CLI and editor render exactly the same checked byte ranges. Do not
+// expose a prefix when a malformed range or an allocation limit is reached.
+pub fn ls_fix_source(doc:*BootOverlay,list:*LspLints,out:*LspBuffer)->bool {
+    let mut at:u64=0;let mut item:*LspLint=list.first;
+    while item!=0 as *LspLint {
+        if item.start<at || item.end<=item.start || item.end>doc.length {return false;}
+        ls_bytes(out,doc.text+at,item.start-at);
+        at=item.end;item=item.next;
+    }
+    ls_bytes(out,doc.text+at,doc.length-at);
+    return !out.failed;
+}
+
+// Replay against the snapshots we actually checked. No dependency file is
+// rewritten, and an unsaved buffer remains visible to the replay.
+pub fn ls_recheck_source(ctx:*BootContext,doc:*BootOverlay,out:*LspBuffer,limit:u64)->bool {
     let check:*BootContext=boot_context_new(0 as *u8,0,doc.path);
     if check==0 as *BootContext {return false;}
-    check.quiet=true;check.budget=ctx.budget;
-    if check.budget.arena>134217728 {check.budget.arena=134217728;}
-    check.roots=ctx.roots;check.mapped=ctx.mapped;
-    let data:*u8=boot_alloc(check,doc.length+1) as *u8;
-    if data==0 as *u8 {boot_context_free(check);return false;}
-    let mut at:u64=0;let mut written:u64=0;let mut item:*LspLint=list.first;
-    while item!=0 as *LspLint {
-        let count:u64=item.start-at;
-        memcpy((data+written) as *void,(doc.text+at) as *void,count as usize);
-        written+=count;at=item.end;item=item.next;
+    check.quiet=true;check.budget=ctx.budget;check.target=ctx.target;
+    if check.budget.arena>limit {check.budget.arena=limit;}
+    check.roots=ctx.roots;check.mapped=ctx.mapped;check.overlays=ctx.overlays;
+    let mut m:*BootModule=ctx.modules;
+    while m!=0 as *BootModule {
+        if !m.inline_module && m.source!=0 as *u8 && strcmp(m.path,doc.path)!=0 {
+            let entry:*BootOverlay=boot_alloc(check,size_of(BootOverlay) as u64) as *BootOverlay;
+            if entry==0 as *BootOverlay {boot_context_free(check);return false;}
+            entry.path=m.path;entry.text=m.source;entry.length=m.length;
+            entry.next=check.overlays;check.overlays=entry;
+        }
+        m=m.next;
     }
-    memcpy((data+written) as *void,(doc.text+at) as *void,(doc.length-at) as usize);
-    let mut patch:BootOverlay=BootOverlay{path:doc.path,text:data,length:written+doc.length-at,
-                                         version:doc.version,next:ctx.overlays};
+    let mut patch:BootOverlay=BootOverlay{path:doc.path,text:out.data,length:out.length,
+                                         version:doc.version,next:check.overlays};
     check.overlays=&mut patch as *BootOverlay;
     let ok:bool=boot_project(check,doc.path) && boot_check(check) && !check.failed;
     boot_context_free(check);return ok;
 }
-pub fn ls_lints(arena:*BootContext,ctx:*BootContext,doc:*BootOverlay)->*LspLints {
+fn ll_verify(ctx:*BootContext,doc:*BootOverlay,list:*LspLints)->bool {
+    let out:*LspBuffer=ls_buffer_new();
+    if out==0 as *LspBuffer {return false;}
+    let ok:bool=ls_fix_source(doc,list,out) && ls_recheck_source(ctx,doc,out,134217728);
+    ls_buffer_free(out);return ok;
+}
+pub fn ls_collect_lints(arena:*BootContext,ctx:*BootContext,doc:*BootOverlay,limit:u64)->*LspLints {
     if ctx==0 as *BootContext || ctx.failed || ctx.program==0 as *BootNode {return 0 as *LspLints;}
     let list:*LspLints=boot_alloc(arena,size_of(LspLints) as u64) as *LspLints;
     if list==0 as *LspLints {return list;}
+    list.limit=limit;
     let raw:*BootContext=boot_context_new(doc.text,doc.length,doc.path);
-    if raw==0 as *BootContext {return list;}
+    if raw==0 as *BootContext {return 0 as *LspLints;}
     let script:bool=ls_script_name(doc.path);
     if ls_lex_source(raw,script) {
         let walk:*LlWalk=boot_alloc(raw,size_of(LlWalk) as u64) as *LlWalk;
         if walk!=0 as *LlWalk {
             walk.path=doc.path;walk.arena=raw;walk.complete=!script;
             if !script {ll_visit(walk,ctx.program.body,0);}
+            if !script && !walk.complete {list.truncated=true;}
             ll_scan(arena,list,walk,doc,raw.tokens);
         }
-    }
+    }else {list.truncated=true;}
+    if raw.failed {list.truncated=true;}
     boot_context_free(raw);
-    if list.mut_count>0 && !ll_verify(ctx,doc,list) {
+    return list;
+}
+pub fn ls_lints(arena:*BootContext,ctx:*BootContext,doc:*BootOverlay)->*LspLints {
+    let list:*LspLints=ls_collect_lints(arena,ctx,doc,512);
+    if list==0 as *LspLints {return list;}
+    if list.mut_count>0 && (list.truncated || !ll_verify(ctx,doc,list)) {
         let mut item:*LspLint=list.first;list.first=0 as *LspLint;list.last=0 as *LspLint;
         list.count-=list.mut_count;list.mut_count=0;
         while item!=0 as *LspLint {

@@ -76,6 +76,8 @@ def exercise(args):
         assert report["counts"]=={"checked":7,"unknown":0,"counterexample":0}
         assert report["binding"]["tools"][str(compiler)]==checksum(compiler)
     assert report["replayed"]
+    assert call("format",*app,"fmt","--frozen",cwd=project,local=local).startswith(b"use queue::")
+    assert not json.loads(call("lint",*app,"lint","--frozen",cwd=project,local=local))["diagnostics"]
     result.update(verified=report["counts"],claims=sum(len(x["claims"]) for x in report["results"]))
     builds=[]
     file=project/"app/src/main.aeth"

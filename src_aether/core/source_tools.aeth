@@ -1,0 +1,65 @@
+// Read-only, single-document entry points for editors, CI and code review.
+// Status 2 signals checked formatting drift or lint findings, 1 is an error.
+use model::*;
+use runtime::*;
+use lsp_buffer::*;
+use lsp_model::*;
+use lsp_formatter::{ls_format_source,ls_format_changed};
+use lsp_lint::{ls_collect_lints,ls_fix_source,ls_recheck_source};
+use lsp_analysis::ls_lint_diagnostic;
+
+pub const SOURCE_FORMAT:i32=1;
+pub const SOURCE_COMPARE:i32=2;
+pub const SOURCE_LINT:i32=3;
+pub const SOURCE_FIX:i32=4;
+
+fn st_error(ctx:*BootContext,message:*u8)->i32 {
+    boot_error(ctx,0 as *BootToken,message);return 1;
+}
+fn st_run(ctx:*BootContext,doc:*BootOverlay,mode:i32,out:*LspBuffer)->i32 {
+    let mut status:i32=0;
+    if mode==SOURCE_FORMAT || mode==SOURCE_COMPARE {
+        if !ls_format_source(doc,out,0 as *LspJson,4) {
+            return st_error(ctx,"cannot safely format this document within the source-tool budget");
+        }
+        let changed:bool=ls_format_changed(doc,out);
+        if changed && !ls_recheck_source(ctx,doc,out,ctx.budget.arena) {
+            return st_error(ctx,"formatted source failed type checking");
+        }
+        if mode==SOURCE_COMPARE {return if changed {2} else {0};}
+    }else {
+        let list:*LspLints=ls_collect_lints(ctx,ctx,doc,262144);
+        if list==0 as *LspLints || ctx.failed || list.truncated {
+            return st_error(ctx,"incomplete lint scan (limit 262144 findings or source-tool budget)");
+        }
+        if !ls_fix_source(doc,list,out) || (list.count!=0 &&
+            !ls_recheck_source(ctx,doc,out,ctx.budget.arena)) {
+            return st_error(ctx,"cannot safely apply all lint edits");
+        }
+        if mode==SOURCE_LINT {
+            out.length=0;
+            ls_text(out,"{\"schema\":\"aether.lint.v1\",\"encoding\":\"utf-16\",\"path\":");
+            ls_cstring(out,doc.path);ls_text(out,",\"diagnostics\":[");
+            let mut item:*LspLint=list.first;
+            while item!=0 as *LspLint {
+                if status!=0 {ls_char(out,44);}
+                ls_lint_diagnostic(out,item);status=2;item=item.next;
+            }
+            ls_text(out,"]}\n");
+        }
+    }
+    if out.failed || !ls_write_all(1,out.data,out.length) {
+        return st_error(ctx,"source tool output limit or write failure");
+    }
+    return status;
+}
+
+pub fn boot_source_tool(ctx:*BootContext,mode:i32)->i32 {
+    let m:*BootModule=ctx.root_module;
+    let mut doc:BootOverlay=BootOverlay{path:m.path,text:m.source,length:m.length,version:0,next:0 as *BootOverlay};
+    let out:*LspBuffer=ls_buffer_new();
+    if out==0 as *LspBuffer {return st_error(ctx,"cannot allocate source tool buffer");}
+    out.limit=134217728;
+    let status:i32=st_run(ctx,&mut doc as *BootOverlay,mode,out);
+    ls_buffer_free(out);return status;
+}

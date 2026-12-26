@@ -9,7 +9,7 @@ use target_info::boot_matches_triple;
 extern "C" {fn fgetc(file:*void)->i32;}
 
 pub struct BootCommand {
- input:*u8, output:*u8, lsp:bool, symbols:bool, json_errors:bool, llvm:bool, native:bool, object:bool, check:bool, strip:bool,
+ input:*u8, output:*u8, lsp:bool, symbols:bool, source_tool:i32, json_errors:bool, llvm:bool, native:bool, object:bool, check:bool, strip:bool,
  optimize:*u8,cc:*u8,objects:**u8,object_count:i32,libraries:**u8,library_count:i32
 }
 pub fn boot_sibling(ctx:*BootContext,output:*u8)->*u8 {

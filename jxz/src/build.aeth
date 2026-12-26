@@ -64,7 +64,8 @@ fn compiler_path_option(args:*CompilerArgs,flag:*u8,path:*u8)->bool {
     return compiler_option(args,flag,value);
 }
 fn compiler_begin(args:*CompilerArgs,command:*u8)->bool {
-    return begin_driver(args,command,strcmp(command,"proof-ir")==0);
+    return begin_driver(args,command,strcmp(command,"proof-ir")==0 || strcmp(command,"fmt")==0 ||
+                        strcmp(command,"lint")==0);
 }
 fn begin_driver(args:*CompilerArgs,command:*u8,self_hosted:bool)->bool {
     // Released POSIX kits also contain a Rust seed named aethc. Checked
@@ -161,8 +162,8 @@ fn cross_build(cfg:*Config,source:*u8,transaction:*Publication,release:bool,lock
     return status;
 }
 
-// All three analysis commands resolve locked modules without linking or fetching.
-pub fn analyze_project(command:*u8, override_source:*u8, target:BuildTarget,policy:ResolvePolicy) -> i32 {
+// All analysis commands resolve locked modules without linking or fetching.
+pub fn analyze_project(command:*u8, override_source:*u8, target:BuildTarget,policy:ResolvePolicy,action:*u8) -> i32 {
     let mut cfg:Config=config_load();
     let mut args:CompilerArgs=compiler_args_new();
     let mut source:*u8=override_source;
@@ -171,6 +172,7 @@ pub fn analyze_project(command:*u8, override_source:*u8, target:BuildTarget,poli
     if cfg.valid {
         if dependencies_resolve_modules(&mut cfg as *Config,policy) {
             let mut ok:bool=compiler_begin(&mut args as *CompilerArgs,command)
+                && (action==0 as *u8 || compiler_arg(&mut args as *CompilerArgs,action))
                 && compiler_module_arguments(&mut cfg as *Config,&mut args as *CompilerArgs);
             if target.triple[0]!=0 {
                 ok=ok && compiler_option(&mut args as *CompilerArgs,"--target",target.triple)

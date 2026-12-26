@@ -34,7 +34,7 @@ pub fn workspace_command(argc:i32,argv:**u8)->i32 {
     let filter:*u8=argv[2];let all:bool=strcmp(filter,"--all")==0;let cmd:*u8=argv[3];
     if !(strcmp(cmd,"check")==0 || strcmp(cmd,"test")==0 || strcmp(cmd,"fetch")==0 ||
         strcmp(cmd,"build")==0 || strcmp(cmd,"update")==0 ||
-        (!all && (strcmp(cmd,"verify")==0 || strcmp(cmd,"proof-ir")==0 || strcmp(cmd,"lsp")==0 ||
+        (!all && (strcmp(cmd,"fmt")==0 || strcmp(cmd,"lint")==0 || strcmp(cmd,"verify")==0 || strcmp(cmd,"proof-ir")==0 || strcmp(cmd,"lsp")==0 ||
                    strcmp(cmd,"symbols")==0 || strcmp(cmd,"clean")==0 || strcmp(cmd,"run")==0))) {
         config_error("jxz: select a single workspace member or a supported workspace command");return 2;
     }
@@ -57,7 +57,9 @@ pub fn workspace_command(argc:i32,argv:**u8)->i32 {
                 if !host_chdir(dirs.data[i]) {status=1;break;}
                 status=process_run(argv+2,0 as *u8);
                 if !host_chdir(root) {status=1;break;}
-                if status!=0 {config_error("jxz: workspace member failed");config_error(cfg.members[i]);}
+                // A checked formatting difference or lint report has its own status.
+                let finding:bool=status==2 && (strcmp(cmd,"fmt")==0 || strcmp(cmd,"lint")==0);
+                if status!=0 && !finding {config_error("jxz: workspace member failed");config_error(cfg.members[i]);}
             }
             i+=1;
         }

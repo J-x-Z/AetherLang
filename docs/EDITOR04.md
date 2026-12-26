@@ -68,6 +68,37 @@ no JSON output.
 
 ## Formatting and fixes
 
+The self-hosted CLI also works without an editor. Check a complete source
+entry with its imports. The selected file is the only one formatted or linted.
+JXZ supplies the same locked package graph as the build. For a workspace,
+select a single member so the output describes exactly one file.
+
+```sh
+aethc-native fmt src/main.aeth > "$OUT/preview.aeth"
+aethc-native fmt --check src/main.aeth
+aethc-native lint src/main.aeth
+aethc-native lint --fix src/main.aeth > "$OUT/review.aeth"
+jxz workspace app fmt --check --frozen
+jxz workspace app lint --fix --frozen > "$OUT/app.aeth"
+```
+
+These commands never write to the source file. Always redirect to a different
+file as the shell opens it before starting the command. `fmt` prints formatted
+bytes (four spaces, preserve line endings and final empty lines, add a missing
+final newline). `fmt --check` is silent. `lint` returns one `aether.lint.v1`
+JSON object with `path`, `encoding` and `diagnostics` using zero-based UTF-16
+ranges. `lint --fix` prints the complete edited source. A clean check, a
+successful preview or successful fixes exit 0. Formatting drift under
+`--check` and findings without `--fix` exit 2. The compiler exits 1 on error,
+with diagnostics on stderr. JXZ also uses 2 for its own usage errors.
+
+Both source modes require a valid program, accept hosted targets and leave
+code generation disabled. Edited bytes are checked again in memory with
+the selected target, mapping and loaded dependency snapshots. The CLI
+rejects incomplete scans above 262,144 findings, buffers above 128 MiB
+and lexer arena exhaustion (128 MiB per separate lex). This path uses
+`aethc-native` on POSIX or self-hosted `aethc.exe` on Windows.
+
 `textDocument/formatting` uses the open document. Core indentation follows
 delimiters. Script retains its original indentation. Horizontal spacing is
 normalized around tokens while preserving existing physical lines, literal
@@ -160,6 +191,7 @@ continue
 ## Reproduce
 
 ```sh
+python3 -B tests/engineering04/source_tools.py --compiler "$AETHC" --jxz "$JXZ" --work-dir "$OUT/cli"
 python3 -B tests/editor04.py --compiler "$AETHC" --work-dir "$OUT/editor"
 python3 -B tests/bootstrap_lsp.py --compiler "$AETHC" --work-dir "$OUT/legacy" --no-injection
 ```
