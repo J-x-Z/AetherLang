@@ -58,7 +58,8 @@ def install():
                                 "aether-qplugins-sdk", "aether-schedule", "aether-verify",
                                 "aether04", "aether-graphics", "graphics/bin/aether-graphics", "graphics/bin/devicec",
                                 "systems/bin/aether-vdevice", "systems/bin/aether-protocol", "systems/bin/aether-profile",
-                                "systems/bin/aether-blocks", "systems/bin/aether-dx"}
+                                "systems/bin/aether-blocks", "systems/bin/aether-dx",
+                                "surface/bin/aether-protocol", "surface/bin/aether-input", "surface/bin/aether-transport"}
 
     prefix = args.prefix.resolve()
     prefix.mkdir(parents=True, exist_ok=True)

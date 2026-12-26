@@ -20,7 +20,7 @@ import time
 
 ROOT=Path(__file__).resolve().parents[1]
 SUITES=ROOT/"tests/engineering04"
-PROFILES=("cpu","full","web","device","graphics","systems","long","scale","crypto","references","quality","kernel","linux")
+PROFILES=("cpu","full","web","device","graphics","systems","surface","long","scale","crypto","references","quality","kernel","linux")
 
 
 def digest(path):
@@ -249,15 +249,21 @@ class Session:
                   *(["--rotation"] if self.args.rotation else []),timeout=1800)
 
     def systems(self):
+        self.host_sdk("systems",self.args.systems_sdk)
+
+    def surface(self):
+        self.host_sdk("surface",self.args.surface_sdk,*(["--quick"] if self.args.quick else []))
+
+    def host_sdk(self,profile,sdk,*extra):
         options=[]
-        for name,path in (("systems",self.args.systems_sdk),("graphics",self.args.graphics_sdk)):
+        for name,path in ((profile,sdk),("graphics",self.args.graphics_sdk)):
             sibling=self.compiler.parent/name
             if not path and (sibling/"sdk.json").is_file():
                 path=sibling
             if path:
-                options.extend(["--sdk" if name=="systems" else "--graphics-sdk",path.resolve(strict=True)])
-        self.call("systems",*self.py,ROOT/"tests/systems/check.py","--compiler",self.compiler,
-                  "--work-dir",self.out/"regression","--hardware",self.args.hardware,*options,timeout=1800)
+                options.extend(["--sdk" if name==profile else "--graphics-sdk",path.resolve(strict=True)])
+        self.call(profile,*self.py,ROOT/"tests"/profile/"check.py","--compiler",self.compiler,
+                  "--work-dir",self.out/"regression","--hardware",self.args.hardware,*options,*extra,timeout=2400)
 
     def device(self):
         if sys.platform!="darwin":
@@ -314,17 +320,25 @@ def main():
     p.add_argument("--browsers",nargs="+",choices=names,default=names)
     p.add_argument("--require-gpu",choices=names)
     p.add_argument("--hardware",choices=["none","metal","vulkan","both"],default="none",
-                   help="real hardware backends for graphics or systems")
+                   help="real hardware backends for graphics, systems or surface")
     p.add_argument("--systems-sdk",type=Path,help="host SDK for the systems profile")
-    p.add_argument("--graphics-sdk",type=Path,help="graphics SDK used by the systems profile")
+    p.add_argument("--graphics-sdk",type=Path,help="graphics SDK used by the systems and surface profiles")
+    p.add_argument("--surface-sdk",type=Path,help="host SDK for the surface profile")
+    p.add_argument("--quick",action="store_true",help="short surface checks without the full resolution matrix")
     p.add_argument("--rotation",action="store_true",help="also run two 3,000-frame Metal rotation workloads")
     a=p.parse_args()
-    if a.profile not in ("graphics","systems") and a.hardware!="none":
-        p.error("--hardware requires graphics or systems")
+    if a.profile not in ("graphics","systems","surface") and a.hardware!="none":
+        p.error("--hardware requires graphics, systems or surface")
+    if a.profile=="surface" and a.hardware not in ("none","metal"):
+        p.error("the optional surface hardware path uses Metal")
     if a.profile!="graphics" and a.rotation:
         p.error("--rotation requires graphics")
-    if a.profile!="systems" and (a.systems_sdk or a.graphics_sdk):
-        p.error("--systems-sdk and --graphics-sdk require systems")
+    if a.profile!="systems" and a.systems_sdk:
+        p.error("--systems-sdk requires systems")
+    if a.profile!="surface" and (a.surface_sdk or a.quick):
+        p.error("--surface-sdk and --quick require surface")
+    if a.profile not in ("systems","surface") and a.graphics_sdk:
+        p.error("--graphics-sdk requires systems or surface")
     if a.profile=="crypto" or a.openssl or a.libcrypto:
         if a.profile not in ("crypto","long"):
             p.error("OpenSSL options require crypto or long")

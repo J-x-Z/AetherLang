@@ -25,6 +25,8 @@ p.add_argument('--bundle-graphics', action='store_true',
                help='include the independent graphics SDK, native CLI and MCP frame planning tool')
 p.add_argument('--bundle-systems', action='store_true',
                help='include the native Systems SDK, model and protocol compilers, examples and tests')
+p.add_argument('--bundle-surface', action='store_true',
+               help='include the native Surface SDK, Wayland, transport and input compilers')
 p.add_argument('--bundle-cuda', action='store_true',
                help='include the Linux CUDA driver provider and compiled PTX workgroups')
 p.add_argument('--bundle-macos-runtime', action='store_true',
@@ -64,6 +66,17 @@ systems_inputs = ('tools/systems', 'tools/dx', 'tools/protocol', 'tools/profile'
                   'tests/engineering04/linux_guest.py', 'tests/engineering04/cross_hosted.py',
                   'tests/regressions/bootstrap/native_abi/values.aeth', 'stdlib/native_cc.flags',
                   'src_aether/core', 'LICENSE')
+surface_inputs = ('tools/input', 'tools/protocol', 'tools/transport', 'runtime/surface',
+                  'runtime/systems/asys_protocol.h', 'runtime/systems/asys_region.h',
+                  'runtime/systems/asys_ir.h', 'runtime/systems/protocol_io.c',
+                  'runtime/graphics/gfx_pool.h', 'runtime/graphics/gfx_transfer.h',
+                  'examples/surface', 'examples/systems/protocol', 'docs/COCOA_WAY_SURFACE.md',
+                  'docs/SURFACE*.md', 'docs/TRANSPORT*.md', 'docs/WAY*.md', 'docs/SYS_PROTOCOL.md',
+                  'docs/SYS_INPUT.md', 'docs/GFX_DELTA.md', 'docs/GFX_TRANSFER.md', 'docs/results/surface04',
+                  'tests/surface', 'tests/systems/support.py', 'tests/systems/abi_inventory.py',
+                  'tests/graphics/sdk_manifest.py', 'tests/engineering04/linux_guest.py',
+                  'tests/engineering04/cross_hosted.py', 'scripts/sdk_build.py', 'scripts/build_surface.py',
+                  'scripts/verify_surface.py', 'scripts/windows_support.py', 'stdlib/native_cc.flags', 'LICENSE')
 work, out = args.work_dir.resolve(), args.output.resolve()
 out.parent.mkdir(parents=True, exist_ok=True)
 work.mkdir(parents=True, exist_ok=True)
@@ -87,7 +100,7 @@ def source_commit():
     changes = output('git', 'status', '--porcelain', '--', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml',
                      'src', 'stdlib', 'runtime', 'jxz', 'tests', 'scripts', 'install.sh', 'src_aether',
                      'tools/mcp', 'tools/quantum', 'tools/device', 'examples/vqpu', 'examples/math', 'examples/web',
-                     *graphics_inputs, *systems_inputs,
+                     *graphics_inputs, *systems_inputs, *surface_inputs,
                      'examples/security', 'docs/SECURITY.md', *INPUTS, *POSIX_CHECKS)
     if changes:
         sys.exit('Commit release inputs before packaging:\n' + changes)
@@ -229,7 +242,9 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
             opts += ['--vulkan-library', args.vulkan_library.resolve()]
         command(sys.executable, '-B', root/'scripts/build_graphics.py', *opts)
         shutil.copy2(graphics/'bin/aether-graphics', stage/'aether-graphics')
-    extras = (graphics_inputs if args.bundle_graphics else ()) + (systems_inputs if args.bundle_systems else ())
+    extras = ((graphics_inputs if args.bundle_graphics else ()) +
+              (systems_inputs if args.bundle_systems else ()) +
+              (surface_inputs if args.bundle_surface else ()))
     if extras:
         shutil.copy2(root/'scripts/aether04', stage/'aether04')
         for name in output('git', 'ls-files', '--', *extras).splitlines():
@@ -238,11 +253,12 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
                 raise ValueError('invalid SDK input ' + name)
             (stage/name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, stage/name)
-    if args.bundle_systems:
-        # Build only from the staged, tracked tree. A local Cargo target or a
-        # generated customer model must never be picked up by copy_tree.
-        command(sys.executable, '-B', stage/'scripts/build_systems.py', '--compiler', native,
-                '--out', stage/'systems')
+    # Build only from the staged, tracked tree. A local Cargo target or a
+    # generated customer model must never be picked up by copy_tree.
+    sdk_names = [name for name in ('systems', 'surface') if getattr(args, 'bundle_' + name)]
+    for name in sdk_names:
+        command(sys.executable, '-B', stage/'scripts'/f'build_{name}.py', '--compiler', native,
+                '--out', stage/name)
     if source_commit() != commit:
         sys.exit('source identity changed during the regular compiler build')
     (work/'regular-bootstrap.json').write_text(json.dumps(regular, indent=2)+'\n')
@@ -259,10 +275,10 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
                     clang=output('clang', '--version').splitlines()[0], dynamic_dependencies=deps[1:] if sys.platform == 'darwin' else deps)
     if args.bundle_graphics:
         manifest['graphics'] = dict(abi=1, devices=['cpu', *devices], sdk='graphics/sdk.json')
-    if args.bundle_systems:
-        systems = json.loads((stage/'systems/sdk.json').read_bytes())
-        manifest['systems'] = dict(abi=systems['abi'], sdk='systems/sdk.json',
-                                   tools=systems['tools'], archives=sorted(systems['archives']))
+    for name in sdk_names:
+        sdk = json.loads((stage/name/'sdk.json').read_bytes())
+        manifest[name] = dict(abi=sdk['abi'], sdk=f'{name}/sdk.json',
+                              tools=sdk['tools'], archives=sorted(sdk['archives']))
     receipt = stage/'manifest.json'
     receipt.write_text(json.dumps(manifest, ensure_ascii=False, indent=2)+'\n')
     checksum = digest(receipt)

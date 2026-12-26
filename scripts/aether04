@@ -17,6 +17,7 @@ else
           AETHER_EQUIV AETHER_QISAC AETHER_SCHEDULE AETHER_VQOBSERVE AETHER_VQRUN AETHER_VQSAMPLE
 fi
 if [ -d "$dir/systems/bin" ]; then PATH="$dir/systems/bin:$PATH"; fi
+if [ -d "$dir/surface/bin" ]; then PATH="$dir/surface/bin:$PATH"; fi
 export PATH="$dir:$PATH"
 case "${1-}" in
     --bin) printf '%s\n' "$dir"; exit 0 ;;
@@ -26,7 +27,7 @@ case "${1-}" in
             *) printf '%s\n' "$dir" ;;
         esac
         exit 0 ;;
-    --graphics-sdk|--systems-sdk)
+    --graphics-sdk|--systems-sdk|--surface-sdk)
         sdk=${1#--}
         sdk=${sdk%-sdk}
         if [ ! -r "$dir/$sdk/sdk.json" ]; then
@@ -39,17 +40,22 @@ case "${1-}" in
         "$dir/aethc-native" --version
         printf '%s\n' 'Usage: aether04 [--inherit-tools] TOOL [arguments...]' \
             '       aether04 build|check SOURCE [arguments...]' \
-            '       aether04 --bin | --prefix | --graphics-sdk | --systems-sdk | --version' \
+            '       aether04 --bin | --prefix | --graphics-sdk | --systems-sdk | --surface-sdk | --version' \
             'Use --inherit-tools to honor external AETHC, AETHER_PATH and companion tool paths.' \
             'Examples: aether04 jxz-native --help' \
             '          aether04 aether-vdevice --help' \
+            '          aether04 aether-protocol wayland check wayland.xml' \
             '          aether04 aether-graphics plan --ops 105 --mode fused --json'
         exit 0 ;;
     build|check|--version) exec "$dir/aethc-native" "$@" ;;
     */*|aether04) echo 'aether04: expected the name of an installed tool' >&2; exit 2 ;;
 esac
 case "$1" in
-    aether-vdevice|aether-protocol|aether-profile|aether-blocks|aether-dx) tool=$dir/systems/bin/$1 ;;
+    aether-protocol)
+        tool=$dir/systems/bin/$1
+        if [ -d "$dir/surface/bin" ]; then tool=$dir/surface/bin/$1; fi ;;
+    aether-input|aether-transport) tool=$dir/surface/bin/$1 ;;
+    aether-vdevice|aether-profile|aether-blocks|aether-dx) tool=$dir/systems/bin/$1 ;;
     *) tool=$dir/$1 ;;
 esac
 if [ ! -f "$tool" ] || [ ! -x "$tool" ]; then
