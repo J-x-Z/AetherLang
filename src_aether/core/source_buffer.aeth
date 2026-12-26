@@ -1,24 +1,33 @@
 // Shared byte writer for source diagnostics and editor output.
 // A nonzero limit bounds content bytes, excluding the final terminator.
 use model::*;
-extern "C"{fn realloc(pointer:*void,size:u64)->*void;}
+extern "C"{fn realloc(pointer:*void,size:usize)->*void;}
 pub struct SourceBuffer{data:*u8,length:u64,capacity:u64,limit:u64,failed:bool,fixed:bool}
 pub fn buf_bytes(b:*SourceBuffer,data:*u8,length:u64){
  if b.failed{return;}
  let limit:u64=if b.limit!=0 {b.limit} else {16777216};
  if b.length>limit || length>limit-b.length{b.failed=true;return;}
- let need:u64=b.length+length+1;
+ // Offsets stay wide, but both the allocation and the trailing NUL must
+ // fit size_t on the target, including the wasm32 compiler playground.
+ let last:u64=(~(0 as usize)) as u64;
+ let end:u64=b.length+length;
+ if end>=last {b.failed=true;return;}
+ let need:u64=end+1;
  if need>b.capacity {
   if b.fixed {b.failed=true;return;}
   let mut capacity:u64=b.capacity;
   if capacity==0 {capacity=256;}
-  while capacity<need {capacity*=2;}
-  if capacity>limit+1 {capacity=limit+1;}
-  let fresh:*u8=realloc(b.data as *void,capacity) as *u8;
+  let maximum:u64=if limit<last {limit+1} else {last};
+  if capacity>maximum {capacity=maximum;}
+  while capacity<need {
+   if capacity>maximum/2 {capacity=maximum;break;}
+   capacity*=2;
+  }
+  let fresh:*u8=realloc(b.data as *void,capacity as usize) as *u8;
   if fresh==0 as *u8 {b.failed=true;return;}
   b.data=fresh;b.capacity=capacity;
  }
- if length!=0{memcpy((b.data+b.length) as *void,data as *void,length as usize);}b.length=b.length+length;b.data[b.length]=0;
+ if length!=0{memcpy((b.data+b.length) as *void,data as *void,length as usize);}b.length=end;b.data[b.length]=0;
 }
 pub fn buf_text(b:*SourceBuffer,text:*u8){buf_bytes(b,text,(strlen(text) as u64));}
 pub fn buf_char(b:*SourceBuffer,value:u8){let mut byte:u8=value;buf_bytes(b,&mut byte as *u8,1);}

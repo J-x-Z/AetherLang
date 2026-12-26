@@ -38,13 +38,15 @@ with tempfile.TemporaryDirectory() as d:
     # including the owned frame arena, slot reuse and half-open boundaries.
     cases = [root/'examples/upgrade/fixed_step.aeth', root/'examples/upgrade/panel_events.aeth',
              root/'tests/regressions/viewport/boundaries.aeth',
-             root/'tests/regressions/viewport/damage_region.aeth']
+             root/'tests/regressions/viewport/damage_region.aeth',
+             root/'tests/web/source_writer.aeth']
     for case in cases:
         folder = work / case.stem
         folder.mkdir()
-        native(case, folder/'native', driver)
+        includes = [root/'src_aether/core'] if case.stem=='source_writer' else []
+        native(case, folder/'native', driver, includes)
         run(folder/'native')
-        assert modules(case, folder, driver) == "main"
+        assert modules(case, folder, driver, includes=includes) == "main"
     adjacent = work/'adjacent'
     adjacent.mkdir()
     (adjacent/'next.aeth').write_text("""#![no_main]
@@ -112,6 +114,7 @@ extern "C" {fn nextafter(x:f64,y:f64)->f64;}
     for bad,diagnostic in [
         ('extern "C" {fn sin(value:i32)->i32;} fn main()->i32{sin(90)}', 'EWEB02'),
         ('extern "C" {fn malloc(size:u64)->*void;} fn main()->i32{malloc(32);0}', 'EWEB02'),
+        ('extern "C" {fn realloc(p:*void,n:u64)->*void;} fn main()->i32{realloc(0 as *void,32);0}', 'EWEB02'),
         ('#![no_main]\nstruct Fake {x:i32}\n#[no_mangle] fn aether_run(x:*Fake)->i32{0}', 'EWEB03')]:
         src.write_text(bad+"\n")
         result=subprocess.run([driver,'check',src,'--target','web'],capture_output=True,text=True)

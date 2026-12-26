@@ -234,6 +234,9 @@ def native_value(data, case):
         check(case["error"]==(code if code in ("BUDGET","NUMERIC") else "COMPILE"),(case["name"],code,message))
         check(not case["path"] or case["path"]==path,(case["name"],path))
         check(not case["detail"] or case["detail"]==code,(case["name"],code))
+        if case["name"]=="type":
+            check((path,code,message)==("main.aeth","E2100","type mismatch: expected i32, got bool"),
+                  (path,code,message))
         return dict(path=path,line=line,column=col,diagnostic=code,message=message)
     check(not case["error"],case["name"])
     if tag==AQI1:

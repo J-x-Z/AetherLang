@@ -58,6 +58,12 @@ async function offline(browser,engine) {
     await page.click("#jump");
     assert.equal(await page.locator("#files button[aria-pressed=true]").textContent(),"ops.aeth");
     assert(await page.locator("#source").evaluate(t=>t.value.slice(t.selectionStart).startsWith("missing")));
+    await page.fill("#source","pub fn square(x:f64)->f64 {\n/*中*/ false\n}");
+    await run("","error");
+    const mismatch=await page.locator("#message").textContent();
+    assert.match(mismatch,/ops\.aeth:2:9:.*type mismatch: expected f64, got bool/);
+    await page.click("#jump");
+    assert(await page.locator("#source").evaluate(t=>t.value.slice(t.selectionStart).startsWith("false")));
     await page.fill("#source",original);
     await page.click("#add");await page.fill("#path","../no.aeth");await page.press("#path","Enter");
     await wait(page,"error");
