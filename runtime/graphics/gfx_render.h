@@ -15,6 +15,14 @@ enum { AG_NATIVE=-14, AG_UNAVAILABLE=-15 };
 /* Buffer handles must come from the selected provider and context.
    The offsets and element counts are in u32 units. */
 typedef struct { void *buffer; uint32_t offset, count; } AGView;
+/* Check the subrange consumed by this plan. The final addressable element
+   has index UINT32_MAX, so the half-open upper bound needs 33 bits. */
+static inline int32_t ag_view_range(uint64_t bytes, uint32_t offset,
+                                    uint32_t count, uint64_t required) {
+    if (required > count) return AG_BOUNDS;
+    uint64_t end = (uint64_t)offset + required;
+    return end > (uint64_t)UINT32_MAX + 1 || end > bytes/4 ? AG_BOUNDS : 0;
+}
 typedef struct {
     uint64_t plans, idle, dispatches, lookups, hits, promoted, specialized,
         background, pending, generic, evicted, compile_failures, guard_rejections,

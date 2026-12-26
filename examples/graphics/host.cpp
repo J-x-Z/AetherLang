@@ -7,6 +7,12 @@
 #include <memory>
 
 int main() {
+    // Arithmetic-only check for a large external view, no allocation.
+    constexpr uint64_t extent = uint64_t(1)<<34;
+    if (ag_view_range(extent, UINT32_MAX-63, 64, 64) ||
+        ag_view_range(extent-1, UINT32_MAX-63, 64, 64) != AG_BOUNDS ||
+        ag_view_range(extent+4, UINT32_MAX-62, 64, 64) != AG_BOUNDS ||
+        ag_view_range(extent, 0, 64, UINT64_MAX) != AG_BOUNDS) return 8;
     constexpr uint32_t sw = 5, sh = 3, dw = 2*sw, dh = 2*sh, stride = dw+3;
     constexpr uint32_t untouched = 0xcdcdcdcd;
     std::array<uint32_t, sw*sh> source{};

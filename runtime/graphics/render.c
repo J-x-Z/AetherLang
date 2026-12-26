@@ -272,8 +272,8 @@ static int bounds(AGRenderer *r,const AGView *v,uint64_t need[4]) {
     for (unsigned i=0;i<4;i++) {
         if (!need[i]) continue;
         uint64_t begin=v[i].offset,end=begin+need[i];
-        if (!v[i].buffer || need[i]>v[i].count || end>UINT32_MAX ||
-            end*4>length(r,v[i].buffer)) return AG_BOUNDS;
+        if (!v[i].buffer || ag_view_range(length(r,v[i].buffer),v[i].offset,v[i].count,need[i]))
+            return AG_BOUNDS;
         if (i>=2) for (unsigned j=0;j<i;j++) {
             if (need[j] && v[i].buffer==v[j].buffer && begin<v[j].offset+need[j] && v[j].offset<end)
                 return AG_ALIAS;
