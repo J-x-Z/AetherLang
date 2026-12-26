@@ -3,7 +3,7 @@
 use model::*;
 use runtime::*;
 use type_model::*;
-use async_slots::{as_slot,as_local,as_frame_store};
+use async_slots::{as_slot,as_local,as_frame_store,as_synthetic};
 use async_select::*;
 use async_model::*;
 use async_text::*;
@@ -250,8 +250,8 @@ fn as_jump(state:*AsyncState,target:*AsyncPart){
 }
 fn as_phase(state:*AsyncState,phase:i32){as_text(state,"unsafe{");as_text(state,state.task.receiver);as_text(state,".phase=");at_number(state.text,phase);as_text(state,";}");}
 fn as_ready_return(ctx:*BootContext,task:*AsyncTask,node:*BootNode){
- let token:*BootToken=node.token;let next:*BootNode=node.next;let value:*BootNode=node.left;
- let binding:*BootNode=boot_node(ctx,BN_LET,token);let phase:*BootNode=boot_node(ctx,BN_ASSIGN,token);let target:*BootNode=boot_node(ctx,BN_MEMBER,token);let receiver:*BootNode=boot_node(ctx,BN_IDENT,token);let number:*BootNode=boot_node(ctx,BN_CONST_VALUE,token);let returned:*BootNode=boot_node(ctx,BN_RETURN,token);let result:*BootNode=boot_node(ctx,BN_ENUM_VALUE,token);let reference:*BootNode=boot_node(ctx,BN_IDENT,token);if ctx.failed{return;}
+ let token:*BootToken=as_synthetic(ctx,node.token);let next:*BootNode=node.next;let value:*BootNode=node.left;
+ let binding:*BootNode=boot_node(ctx,BN_LET,node.token);let phase:*BootNode=boot_node(ctx,BN_ASSIGN,token);let target:*BootNode=boot_node(ctx,BN_MEMBER,token);let receiver:*BootNode=boot_node(ctx,BN_IDENT,token);let number:*BootNode=boot_node(ctx,BN_CONST_VALUE,token);let returned:*BootNode=boot_node(ctx,BN_RETURN,token);let result:*BootNode=boot_node(ctx,BN_ENUM_VALUE,token);let reference:*BootNode=boot_node(ctx,BN_IDENT,token);if ctx.failed{return;}
  binding.name=at_name(ctx,"returned");binding.ty=task.output;binding.left=value;if value==0 as *BootNode{binding.left=boot_node(ctx,BN_UNIT,token);}
  receiver.name=task.receiver;target.left=receiver;target.name="phase";phase.left=target;phase.right=number;number.ty=boot_type(ctx,BY_I32);number.value=-1;
  let store:*BootNode=as_frame_store(ctx,phase);if ctx.failed{return;}

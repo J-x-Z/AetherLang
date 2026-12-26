@@ -7,7 +7,7 @@ use enum_model::{boot_enum_variant,boot_affine};
 use async_text::at_name;
 use pattern_model::*;
 use async_model::*;
-use async_slots::{as_slot,as_frame_store};
+use async_slots::{as_slot,as_frame_store,as_synthetic};
 use async_value::aj_bind;
 
 pub fn ax_slots(state:*AsyncState,mut live:*AsyncSlot,pattern:*BootNode,mut ty:*BootType)->*AsyncSlot{
@@ -73,7 +73,7 @@ pub fn ax_body(state:*AsyncState,arm:*BootNode,dest:*BootNode,outer:*AsyncSlot,e
  result.left=phase;block.body=result;arm.body=block;
  let mut slot:*AsyncSlot=entry.incoming;
  while slot!=outer&&!ctx.failed{
-  let store:*BootNode=ax_store(state,slot,token);if ctx.failed{return body;}
+  let store:*BootNode=ax_store(state,slot,as_synthetic(ctx,token));if ctx.failed{return body;}
   store.next=block.body;block.body=store;slot=slot.outer;
  }
  return body;

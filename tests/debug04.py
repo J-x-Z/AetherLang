@@ -43,6 +43,46 @@ BREAKS = ["breakpoint set -f number.aeth -l 3", "breakpoint set -f number.aeth -
           "breakpoint set -f app.aeth -l 7"]
 
 
+def darwin_live(binary, commands, log):
+    # When debugserver launches an image on removable storage, dyld may
+    # block reopening it before main. Start our own child suspended and
+    # attach via the normal macOS debugger authorization. Never attach to
+    # an unrelated process or run any fixture instruction before LLDB.
+    import ctypes as c
+    import signal
+
+    def checked(code):
+        if code:
+            raise OSError(code, os.strerror(code))
+
+    libc = c.CDLL(None)
+    attr, pid = c.c_void_p(), c.c_int()
+    checked(libc.posix_spawnattr_init(c.byref(attr)))
+    try:
+        # POSIX_SPAWN_START_SUSPENDED from Darwin sys/spawn.h
+        checked(libc.posix_spawnattr_setflags(c.byref(attr), c.c_short(0x0080)))
+        argv = (c.c_char_p * 2)(os.fsencode(binary), None)
+        env = c.POINTER(c.c_char_p).in_dll(libc, "environ")
+        checked(libc.posix_spawn(c.byref(pid), argv[0], None, c.byref(attr), argv, env))
+    finally:
+        libc.posix_spawnattr_destroy(c.byref(attr))
+    child = pid.value
+    try:
+        text = lldb(binary, [f"process attach -p {child}", *BREAKS, "continue", *commands], log)
+    finally:
+        # Keep parenthood until waitpid. Reap this fixture even if the
+        # debugger times out, gets denied, or stops at an unexpected site.
+        done, status = os.waitpid(child, os.WNOHANG)
+        if not done:
+            try:
+                os.kill(child, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            _, status = os.waitpid(child, 0)
+    assert os.waitstatus_to_exitcode(status) == 0, text
+    return text
+
+
 def live(binary, log, remote=None):
     # Only run on request, using the test binary we just built.
     stops = [
@@ -51,14 +91,20 @@ def live(binary, log, remote=None):
         ("keep", 3, {"value": 12, "copy": 12}, ["offset", "outer", "main"]),
         ("resume__poll", 7, {"saved": 14, "resumed": 17}, ["outer", "main"]),
     ]
-    commands = ([f"gdb-remote {remote}", *BREAKS, "breakpoint set -n done", "continue"]
-                if remote else BREAKS + ["run"])
+    commands = []
+    if remote:
+        commands = [f"gdb-remote {remote}", *BREAKS, "breakpoint set -n done", "continue"]
+    elif not DARWIN:
+        commands = BREAKS + ["run"]
     for _, _, values, _ in stops:
         names = "|".join(values)
         commands.extend([f'frame variable -r "__({names})$"', "thread backtrace -c 6", "continue"])
     if remote:
         commands += ["register read w0", "process detach"]
-    text = lldb(binary, commands, log)
+    if DARWIN and not remote:
+        text = darwin_live(binary, commands, log)
+    else:
+        text = lldb(binary, commands, log)
     blocks = text.split("(lldb) frame variable -r ")[1:]
     assert len(blocks) == len(stops), text
     for block, (function, line, values, callers) in zip(blocks, stops):
@@ -297,6 +343,8 @@ def main():
     checks = []
     report = {"compiler": str(compiler), "sha256": digest(compiler), "work": str(work),
               "version": invoke([compiler, "--version"]).strip(), "checks": checks, "live": None}
+    if args.launch:
+        report["host_debug"] = "spawn-suspended-attach" if DARWIN else "lldb-run"
     print(work, flush=True)
 
     def build(out, *extra, src=FIX / "app.aeth", fail=False):
@@ -375,6 +423,11 @@ def main():
     assert re.search(r"__offset .* at number.aeth:10:", static), static
     assert re.search(r"__resume__poll .* at app.aeth:7:", static), static
     assert re.search(r"__adjusted.*location = .*decl = number.aeth:7", static), static
+    if DARWIN:
+        # The synthetic phase change after a return used to bind a second
+        # location at app.aeth:7, even though only one user statement runs.
+        assert re.search(r"^Breakpoint 3: where = .*__resume__poll .* at app\.aeth:7:", static, re.M), static
+        checks.append("one C return location for the resumed async function")
     checks.append("LLDB cross-module generic and resumed poll locations")
     script = work / "script"
     build(script, src=FIX / "step.ath")

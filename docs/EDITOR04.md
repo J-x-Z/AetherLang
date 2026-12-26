@@ -205,7 +205,15 @@ frames, response hashes and the compiler digest are under the work directory.
 The debug runner executes its own fixtures normally and inspects LLDB
 breakpoint locations offline. Supply `--launch` on a host with debugger
 authorization to check all four live stops, local values and caller frames.
-The JSON report leaves `live` null for an offline run.
+The JSON report leaves `live` null for an offline run. On macOS, the
+runner starts its newly built child with `POSIX_SPAWN_START_SUSPENDED`,
+attaches LLDB to that child and verifies exit status independently. This
+avoids a loader stall observed with debugserver launching on a removable
+volume. Normal debugger authorization is required. On the M4, both C and
+LLVM reached the two generic instances, the nested call and the resumed
+poll. LLDB read `saved = 14` and `resumed = 17` before a single return stop
+completed and both programs exited with status zero. Generated task stores
+keep diagnostic origins without introducing duplicate source breakpoints.
 
 ```sh
 python3 -B tests/debug04.py --compiler "$AETHC" --sysroot "$ROOT" --work "$OUT/debug" --report "$OUT/debug.json"

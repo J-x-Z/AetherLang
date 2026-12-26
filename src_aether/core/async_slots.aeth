@@ -72,3 +72,14 @@ pub fn as_frame_store(ctx:*BootContext,store:*BootNode)->*BootNode{
  block.flags=BF_UNSAFE;block.body=store;
  block
 }
+
+// Preserve the diagnostic origin without making synthetic frame bookkeeping
+// a second debugger stop. Only original token identities are line-table sites.
+pub fn as_synthetic(ctx:*BootContext,source:*BootToken)->*BootToken{
+ if !ctx.source_debug||source==0 as *BootToken{return source;}
+ let token:*BootToken=boot_alloc(ctx,size_of(BootToken) as u64) as *BootToken;
+ if ctx.failed{return source;}
+ *token=*source;
+ token.next=0 as *BootToken;
+ token
+}
