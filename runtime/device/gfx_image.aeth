@@ -12,6 +12,7 @@ const AFFINE:u32=256;
 const SCALE:u32=512;
 const STORE_BGRA:u32=1024;
 const OPACITY:u32=2048;
+const OPAQUE_INPUT:u32=4096;
 
 fn kernel(p:ReadU32, src:ReadU32, base:ReadU32, dst:WriteU32) {
     let id:u32=global_id();
@@ -84,6 +85,7 @@ fn kernel(p:ReadU32, src:ReadU32, base:ReadU32, dst:WriteU32) {
         let mut g:u32=(v>>8)&255;
         let mut b:u32=(v>>16)&255;
         let mut a:u32=v>>24;
+        if (mask&OPAQUE_INPUT)!=0 {a=255;}
         if (mask&READ_BGRA)!=0 {
             let tmp:u32=r;r=b;b=tmp;
         }

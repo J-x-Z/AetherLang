@@ -18,6 +18,10 @@ pub const AG_AFFINE:u32=256;
 pub const AG_SCALE:u32=512;
 pub const AG_STORE_BGRA:u32=1024;
 pub const AG_OPACITY:u32=2048;
+// XRGB8888 / XBGR8888 have no alpha channel. Discard the high byte before
+// applying layer opacity, even when it contains stale or zero data.
+pub const AG_OPAQUE_INPUT:u32=4096;
+pub const AG_IMAGE_MASK:u32=8191;
 pub const AG_SEPARATE:u32=0;
 pub const AG_FUSED:u32=1;
 pub const AG_AUTO:u32=2;
@@ -89,18 +93,25 @@ fn validate_image(d:*AGImageDesc)->i32 {
     let ops:u32=d.ops;
     if !row_range(d.sw,d.sh,d.src_stride) || !row_range(d.dw,d.dh,d.dst_stride) ||
        ((ops&AG_OVER)!=0 && !row_range(d.dw,d.dh,d.base_stride)) {return AG_OVERFLOW;}
-    if ops>=4096 || ((ops&AG_SCALE)!=0 && (ops&AG_AFFINE)!=0) {return AG_INVALID;}
+    if ops>AG_IMAGE_MASK || ((ops&AG_SCALE)!=0 && (ops&AG_AFFINE)!=0) {return AG_INVALID;}
     if (ops&AG_AFFINE)!=0 {
         if !axis_safe(d.xx,d.xy,d.tx,d.dw,d.dh) || !axis_safe(d.yx,d.yy,d.ty,d.dw,d.dh) {return AG_OVERFLOW;}
     } else if (ops&AG_SCALE)==0 && (d.sw!=d.dw || d.sh!=d.dh) {return AG_INVALID;}
     if ((ops&AG_TONE_RGB10)!=0 && (ops&(AG_READ_BGRA|AG_DECODE_YUV|AG_BOX3))!=0) ||
        ((ops&AG_DECODE_YUV)!=0 && (ops&AG_READ_BGRA)!=0) ||
+       ((ops&AG_OPAQUE_INPUT)!=0 && (ops&(AG_DECODE_YUV|AG_TONE_RGB10))!=0) ||
        ((ops&AG_ENCODE_YUV)!=0 && (ops&AG_STORE_BGRA)!=0) {return AG_FORMAT;}
     0
 }
 fn simplify(d:*AGImageDesc)->u32 {
     let mut mask:u32=d.ops;
     if (mask&AG_SCALE)!=0 && d.sw==d.dw && d.sh==d.dh {mask=mask^AG_SCALE;}
+    if (mask&AG_OPAQUE_INPUT)!=0 {
+        mask=mask&(~AG_PREMULTIPLY);
+        // Opacity is dynamic. Only a plan without that stage can discard
+        // the background dependency, even when today's opacity is 255.
+        if (mask&AG_OPACITY)==0 {mask=mask&(~AG_OVER);}
+    }
     // A channel permutation commutes with these component-wise stages.
     let swaps:u32=AG_READ_BGRA|AG_STORE_BGRA;
     if (mask&swaps)==swaps && (mask&AG_OVER)==0 {mask=mask^swaps;}
@@ -127,7 +138,7 @@ fn make_image_plan(img:*AGImage,g:*AGGraph,policy:u32,budget:u64)->i32 {
     // This order is also the operator precedence of the single-pass kernel.
     let mut ops:[u32;9]=[0;9];
     ops[0]=mask&(AG_SCALE|AG_AFFINE|AG_BOX3);
-    ops[1]=mask&(AG_READ_BGRA|AG_DECODE_YUV|AG_TONE_RGB10);
+    ops[1]=mask&(AG_READ_BGRA|AG_DECODE_YUV|AG_TONE_RGB10|AG_OPAQUE_INPUT);
     ops[2]=mask&AG_GAMMA2;
     ops[3]=mask&AG_PREMULTIPLY;
     ops[4]=mask&AG_OPACITY;

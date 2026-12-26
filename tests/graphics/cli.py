@@ -17,8 +17,11 @@ BASE = ["aether_check", "aether_definition", "aether_references", "aether_symbol
 
 def check_plan(t, tool):
     assert t.run([tool]) == t.run([tool, "--help"], needle="replay")
-    version = next(line.split('"')[1] for line in (ROOT/"Cargo.toml").read_text().splitlines()
-                   if line.startswith("version = "))
+    if (ROOT/"Cargo.toml").is_file():
+        version = next(line.split('"')[1] for line in (ROOT/"Cargo.toml").read_text().splitlines()
+                       if line.startswith("version = "))
+    else:
+        version = json.loads((ROOT/"manifest.json").read_bytes())["version"]
     assert t.run([tool, "--version"]).strip() == "aether-graphics " + version
     plain = t.run([tool, "plan", *IMAGE], needle="passes=4 steps=1 bytes=0")
     assert "fused" in plain and "external" in plain and "group=1" in plain
@@ -38,9 +41,13 @@ def check_plan(t, tool):
     assert separate["steps"] == separate["passes"] == 4
     assert [row["targetOffset"] for row in separate["dispatches"]] == [0, 8294400, 0, None]
     assert plan("--width", 17, "--height", 19, "--ops", 512)["ops"] == 0
+    xrgb = plan("--ops", 4096|1|32|64|1024)
+    assert xrgb["ops"] == 4096 and xrgb["dispatches"][0]["baseWords"] == 0
+    translucent = plan("--ops", 4096|1|32|64|2048|1024)
+    assert translucent["ops"] == 4096|1|64|2048|1024 and translucent["dispatches"][0]["baseWords"] > 0
     assert plan("--budget", 2**64-1)["budget"] == 2**64-1
     for args in (["--width", 0], ["--width", 16385], ["--height", -1], ["--src-width", ""],
-                 ["--budget", 2**64], ["--ops", 4096], ["--ops", 0, "--ops", 0],
+                 ["--budget", 2**64], ["--ops", 8192], ["--ops", 0, "--ops", 0],
                  ["--mode", "metal"], ["--json"], ["--unknown", 1]):
         assert t.run([tool, "plan", "--json", *args], 2, "invalid plan option") == ""
     assert t.run([tool, "plan", *IMAGE, "--mode", "separate", "--budget", 1, "--json"],
@@ -104,6 +111,7 @@ def check_mcp(t, tool, expected):
     assert tools[-1]["annotations"] == {"readOnlyHint": True, "openWorldHint": False}
     assert tools[-1]["inputSchema"]["additionalProperties"] is False
     assert set(tools[-1]["inputSchema"]["properties"]) == set(PACKED) | {"mode", "budget"}
+    assert tools[-1]["inputSchema"]["properties"]["ops"]["maximum"] == 8191
     for i, response in enumerate(replies):
         result = response["result"]
         assert json.loads(result["content"][0]["text"]) == result["structuredContent"]

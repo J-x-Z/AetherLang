@@ -42,6 +42,8 @@ def oracle(d,src,bg,dst):
                 r,g,b,a=[(sum(c)+4)//9 for c in zip(*box)]
             if mask&1:
                 r,b=b,r
+            if mask&4096:
+                a=255
             if mask&16:
                 raw=[(pixel>>shift)&1023 for shift in (0,10,20)]
                 r,g,b=[int(255*v/(255+v)+0.5) for v in raw]
@@ -89,6 +91,10 @@ def fixture(seed,i):
     if i in (18,19,20,21):
         sw,sh,w,h=25,23,50,46
         mask=512|[32|64,32|8|64|2048|1024,1|64,0][i-18]
+    if 128<=i<136:
+        sw,sh,w,h=37,19,37,19
+        mask=4096|[0,1,1|32|64|1024,1|8|32|64|2048,1|128,1024,256|1,1|512|2048|64][i-128]
+        if mask&512: w,h=2*sw,2*sh
     x,y=rng.randrange(w),rng.randrange(h)
     rw,rh=rng.randint(1,w-x),rng.randint(1,h-y)
     if i%3==0 or i<14: x,y,rw,rh=0,0,w,h
@@ -136,6 +142,7 @@ def invalid(lib):
     plan=P(1)
     assert lib.ag_image_init(ref(d),10,10,20,20)==0
     for attr,value,expected in (("ops",0,-1),("ops",768,-1),("ops",512|16|128,-13),
+                                ("ops",512|4096|2,-13),("ops",512|4096|16,-13),("ops",512|8192,-1),
                                 ("x",2,-8),("src_stride",9,-6),("src_stride",0xffffffff,-6)):
         bad=Desc.from_buffer_copy(d)
         setattr(bad,attr,value)
@@ -195,7 +202,7 @@ def check(lib,n,seed,execute=None):
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("lib",type=Path)
-    p.add_argument("--cases",type=int,default=128)
+    p.add_argument("--cases",type=int,default=136)
     a=p.parse_args()
     lib=openlib(a.lib)
     invalid(lib)

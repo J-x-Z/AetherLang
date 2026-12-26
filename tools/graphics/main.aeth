@@ -75,7 +75,7 @@ fn parse_plan(o:*PlanOptions,argc:i32,argv:**u8)->bool {
                 else if same(value,"fused") {o.mode=AG_FUSED;}
                 else {return false;}
             } else {
-                let limit:u64=if flag==32 {18446744073709551615} else if flag==16 {4095} else {16384};
+                let limit:u64=if flag==32 {18446744073709551615} else if flag==16 {AG_IMAGE_MASK as u64} else {16384};
                 let mut n:u64=0;
                 if !number(value,limit,&mut n as *u64) || (flag<16 && n==0) {return false;}
                 if flag==1 {o.sw=n as u32;}

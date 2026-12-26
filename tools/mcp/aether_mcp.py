@@ -106,7 +106,7 @@ GRAPHICS_PLAN = tool(
      "srcHeight": integer("Source height in pixels.", 1, 16384),
      "width": integer("Output width in pixels.", 1, 16384),
      "height": integer("Output height in pixels.", 1, 16384),
-     "ops": integer("Image operation mask. Scaling is inferred from dimensions.", 0, 4095, default=0),
+     "ops": integer("Image operation mask. Scaling is inferred. Bit 4096 ignores XRGB/XBGR padding.", 0, 8191, default=0),
      "mode": {**string("Execution grouping policy.", 8), "enum": ["auto", "fused", "separate"],
               "default": "auto"},
      "budget": integer("Transient bytes, zero for unlimited.", 0, 2**64-1, default=0)})

@@ -47,6 +47,7 @@ fn over_bounded(q:u32,bg:u32)->u32 {
 }
 fn foreground(pixel:u32,ops:u32,alpha:u32)->u32 {
     let mut q:u32=pixel;
+    if (ops&AG_OPAQUE_INPUT)!=0 {q=q|4278190080;}
     if (ops&AG_READ_BGRA)!=0 {q=swap_pixel(q);}
     let mut r:u32=q&255;
     let mut g:u32=(q>>8)&255;
@@ -102,6 +103,11 @@ pub fn gfx_rows(s:*AGImageStep,src:*u32,base:*u32,dst:*u32)->bool {
         } else {
             let row:*u32=src+(y*s.p[3]+x);
             if f==0 {memcpy(out as *void,row as *void,(n as usize)*4);}
+            else if f==AG_OPAQUE_INPUT {
+                while i<n {out[i]=row[i]|4278190080;i+=1;}
+            } else if f==(AG_OPAQUE_INPUT|AG_READ_BGRA) || f==(AG_OPAQUE_INPUT|AG_STORE_BGRA) {
+                while i<n {out[i]=swap_pixel(row[i])|4278190080;i+=1;}
+            }
             else if f==AG_READ_BGRA || f==AG_STORE_BGRA {swap_row(row,out,n);}
             else if f==AG_OVER {
                 while i<n {out[i]=blend_rgba(row[i],base[bg+i]);i+=1;}
