@@ -1,4 +1,4 @@
-"""Check independent lane lowering to hosted Core, C and LLVM."""
+"""Check independent lane lowering to hosted Core, C, LLVM and Metal attachments."""
 import argparse
 import ctypes as ct
 import json
@@ -27,6 +27,25 @@ for body, msg in [
     source.write_text("fn kernel(x:WriteU32){let i:u32=global_id();"+body+"}")
     t.run([dc, "core", source, dest], 1, msg)
     assert dest.read_text()=="previous"
+bindings = "p:ReadU32,a:ReadU32,b:ReadU32,o:WriteU32"
+for params, body, msg in [
+    ("o:WriteU32", "o[i]=1;", "four packed image"),
+    (bindings.replace("b:ReadU32","b:ReadF32"), "o[i]=1;", "three ReadU32"),
+    (bindings, "let r:u32=a[i];", "attachment store"),
+    (bindings, "o[i]=o[i];", "cannot be read"),
+    (bindings, "barrier();o[i]=1;", "workgroup"),
+    (bindings, "let q:SharedU32=shared();q[lane()]=i;o[i]=i;", "without shared storage"),
+    (bindings, "let r:u32=broadcast(1);o[i]=r;", "broadcast"),
+]:
+    source.write_text("fn kernel("+params+"){let i:u32=global_id();"+body+"}")
+    t.run([dc, "metal-render", source, dest], 1, msg)
+    assert dest.read_text()=="previous"
+source.write_text("fn kernel("+bindings+"){let i:u32=global_id();o[i]=a[i]^b[i];}")
+draw = json.loads(t.run([dc, "metal-render", source, dest]))
+assert draw["target"] == 6 and draw["buffers"] == 4
+fragment = dest.read_text()
+assert "ag_vertex" in fragment and "ag_fragment" in fragment
+assert "[[buffer(3)]]" not in fragment and "out.expected" in fragment
 source.write_text("""
 const OFFSET:u32=167;
 fn kernel(a:ReadU32,d:WriteU32) {

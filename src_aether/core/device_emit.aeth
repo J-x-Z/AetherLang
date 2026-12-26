@@ -13,7 +13,8 @@ pub const DC_CUDA:i32=4;
 // Lower independent integer lanes back to ordinary Aether, for the same
 // kernel on a host CPU via either the C or the LLVM backend.
 pub const DC_MAP:i32=5;
-struct De { ir:*DcIR, text:*AsyncText, target:i32 }
+pub const DC_RENDER:i32=6;
+struct De { ir:*DcIR, text:*AsyncText, target:i32, draw:bool, wrote:bool }
 
 fn put(d:*De,s:*u8) {at_text(d.text,s);}
 fn num(d:*De,n:i32) {at_number(d.text,n);}
@@ -112,6 +113,14 @@ fn access_helper(d:*De,n:*BootNode,op:i32) {
 }
 fn buffer_helpers(d:*De,n:*BootNode) {
     let s:i32=d.ir.facts[n.id].space;
+    if d.draw && d.ir.facts[n.id].slot==3 {
+        // No writable device pointer is bound to the attachment. Every
+        // covered invocation has exactly one legal output location.
+        put(d,"struct AdPixel {uint expected; uint color; bool written;};\n");
+        put(d,"static inline void ad_put3(thread AdPixel &out, device AdMeta *m, uint i, uint v){\n");
+        put(d,"if(i!=out.expected || i>=m->n[3] || out.written){atomic_store_explicit(&m->fault,1u,memory_order_relaxed);return;}\n");
+        put(d,"out.color=v; out.written=true;\n}\n");return;
+    }
     if s==DC_ATOMIC {
         access_helper(d,n,2);access_helper(d,n,3);access_helper(d,n,4);
     } else {
@@ -121,6 +130,10 @@ fn buffer_helpers(d:*De,n:*BootNode) {
 }
 fn access(d:*De,b:*BootNode,idx:*BootNode,val:*BootNode,op:i32) {
     let slot:i32=d.ir.facts[b.id].slot;
+    if d.draw && slot==3 {
+        if op!=1 {boot_error(d.ir.ctx,b.token,"a render attachment cannot be read as a buffer");return;}
+        d.wrote=true;
+    }
     if d.target==DC_MAP {
         if op==0 {put(d,"ad_read(");} else {put(d,"ad_write(");}
         ident(d,"b",slot);ident(d,",n",slot);put(d,",");
@@ -255,6 +268,7 @@ fn statement(d:*De,n:*BootNode) {
             expr(d,n.left);put(d,";\n");return;
         }
         if n.left.kind==BN_CALL && dc_eq(n.left.name,"broadcast") {
+            if d.draw {boot_error(d.ir.ctx,n.token,"a fragment cannot broadcast between lanes");return;}
             put(d,"if(ad_lane==0u){ ad_wave=");expr(d,n.left.params);put(d,"; }\n");sync_group(d);
             ident(d,"uint v",n.id);put(d,"=ad_wave;\n");sync_group(d);return;
         }
@@ -266,6 +280,7 @@ fn statement(d:*De,n:*BootNode) {
         if n.left.kind==BN_INDEX {access(d,n.left.left,n.left.right,n.right,1);}
         else {expr(d,n.left);put(d," = ");expr(d,n.right);}
     } else if n.kind==BN_EXPR {
+        if d.draw {boot_error(d.ir.ctx,n.token,"a fragment cannot use workgroup operations");return;}
         if d.target==DC_MAP {boot_error(d.ir.ctx,n.token,"host map cannot use workgroup operations");return;}
         if dc_eq(n.left.name,"barrier") {sync_group(d);return;}
         call(d,n.left);
@@ -447,11 +462,44 @@ fn host_map(d:*De) {
     while n!=0 as *BootNode && !ir.ctx.failed {statement(d,n);n=n.next;}
     put(d,"ad_global+=1;\n}\nad_fault\n}\n");
 }
+// Image attachment ABI. Runs the checked map at rasterized coordinates.
+// A hardware BGRA target performs its own channel permutation on store.
+fn render(d:*De) {
+    let ir:*DcIR=d.ir;
+    if ir.buffers!=4 || ir.shared_count!=0 {
+        boot_error(ir.ctx,ir.entry.token,"render requires four packed image bindings without shared storage");return;
+    }
+    let mut n:*BootNode=ir.entry.params;
+    while n!=0 as *BootNode {
+        let f:DcFact=ir.facts[n.id];
+        if (f.slot==3 && f.space!=DC_WRITE_U) || (f.slot!=3 && f.space!=DC_READ_U) {
+            boot_error(ir.ctx,n.token,"render requires three ReadU32 buffers and one WriteU32 attachment");return;
+        }
+        n=n.next;
+    }
+    header(d);
+    put(d,"struct AdVertex { float4 position [[position]]; };\n");
+    put(d,"vertex AdVertex ag_vertex(uint i [[vertex_id]]) {\n");
+    put(d,"float2 corner=float2((i<<1u)&2u,i&2u); return AdVertex{float4(corner*2.0f-1.0f,0.0f,1.0f)}; }\n");
+    put(d,"fragment float4 ag_fragment(float4 pos [[position]], device const uint *b0 [[buffer(0)]],\n");
+    put(d,"device const uint *b1 [[buffer(1)]], device const uint *b2 [[buffer(2)]], device AdMeta *ad_m [[buffer(4)]]) {\n");
+    put(d,"if(ad_m->n[0]<32u){atomic_store_explicit(&ad_m->fault,1u,memory_order_relaxed); return float4(0.0f);}\n");
+    put(d,"uint x=uint(pos.x),y=uint(pos.y); uint u=x-b0[8],v=y-b0[9];\n");
+    put(d,"if(u>=b0[10] || v>=b0[11]){discard_fragment();return float4(0.0f);}\n");
+    put(d,"uint ad_global=v*b0[10]+u, ad_lane=ad_global&63u, ad_group=ad_global>>6u;\n");
+    put(d,"AdPixel b3={y*b0[6]+x,0u,false};\n");
+    n=ir.entry.body.body;
+    while n!=0 as *BootNode && !ir.ctx.failed {statement(d,n);n=n.next;}
+    if !ir.ctx.failed && !d.wrote {boot_error(ir.ctx,ir.entry.token,"render requires an attachment store");return;}
+    put(d,"if(!b3.written){atomic_store_explicit(&ad_m->fault,1u,memory_order_relaxed); discard_fragment();}\n");
+    put(d,"uint c=b3.color; return float4(uint4(c,c>>8u,c>>16u,c>>24u)&255u)*(1.0f/255.0f);\n}\n");
+}
 pub fn device_emit(ir:*DcIR,target:i32)->*AsyncText {
     let text:*AsyncText=at_new(ir.ctx);
     if ir.ctx.failed {return text;}
-    let mut d:De=De{ir:ir,text:text,target:target};
-    if target==DC_MAP {host_map(&mut d as *De);}
+    let mut d:De=De{ir:ir,text:text,target:target,draw:target==DC_RENDER,wrote:false};
+    if target==DC_RENDER {d.target=DC_METAL;render(&mut d as *De);}
+    else if target==DC_MAP {host_map(&mut d as *De);}
     else {header(&mut d as *De);entry(&mut d as *De);}
     return text;
 }

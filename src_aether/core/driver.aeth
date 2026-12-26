@@ -369,7 +369,7 @@ fn boot_compiler_entry(argc:i32,argv:**u8,regular:bool)->i32 {
   printf("%s","       [-g for hosted C, LLVM IR and LLVM builds, incompatible with --strip and --emit-units]\n");
   printf("%s","       fmt [--check] SOURCE | lint [--fix] SOURCE (stdout only, status 2 for drift or warnings)\n");
   printf("%s","       [--max-modules N] [--max-depth N] [--source-mib N] [--arena-mib N]\n");
-  printf("%s","For graphics, use aether-graphics plan|inspect|replay or devicec core SOURCE OUTPUT.\n");return 0;
+  printf("%s","For graphics, use aether-graphics plan|inspect|replay or devicec core|metal|metal-render|vulkan SOURCE OUTPUT.\n");return 0;
  }
  let ctx:*BootContext=boot_context_new(0 as *u8,0,"aether-core");
  if ctx==0 as *BootContext {return 1;}

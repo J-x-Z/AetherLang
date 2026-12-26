@@ -102,3 +102,9 @@ aethc-native build "$OUT/map.aeth" --emit-obj --backend llvm -O2 -o "$OUT/map.o"
 `core` 复用同一个类型检查和表达式树，输出可以用 C、LLVM 继续编译的普通 Core。适用于相互独立的 u32 映射。每个 lane 只能访问自己的输出或共享只读输入，宿主负责保证没有数据竞争。不接受原子操作、浮点值、工作组同步或共享存储。`cpu` 仍能作为完整 64 lane 工作组语义的对照。入口 `int32_t aether_map_v1(uint32_t **buffers, uint32_t *lengths, uint32_t count, uint32_t start, uint32_t lanes)` 使用元素数和半开全局索引区间，整个区间的结束位置可由 u32 表示。数组和各缓冲须为有效、对齐的指针，写入区不得和其他缓冲重叠。成功返回 0，参数错误返回 1，越界返回 5，失败后丢弃本轮输出。
 
 可用 `python3 -B tests/graphics/core.py --compiler "$AETHC" --work-dir "$OUT/host-map"` 验证两个后端。
+
+### Metal 渲染附件
+
+`devicec metal-render runtime/device/gfx_image.aeth "$OUT/gfx_present.metal"` 通过同一棵已检查的表达式树生成全屏三角形 `ag_vertex` 和片元入口 `ag_fragment`。目标编号 6。输入按顺序为三个 `ReadU32` 和一个 `WriteU32`，槽 0 是至少 32 个字的 [图像步骤](../runtime/graphics/gfx_image.h)，槽 1、2 为源与底图。槽 3 只表示颜色附件。槽 4 仍是 32 字节 AdMeta，包含故障字和七个以元素计的长度。由宿主校验布局、有效像素范围与步幅，传入匹配的 `AGImageDesc`。输出是线性 RGBA8 或 BGRA8 Unorm，通道顺序由附件控制。
+
+片元全局索引从损伤区左上角按行计数，`lane()` 和 `group_id()` 基于 64 个逻辑像素，与设备 SIMD 宽度无关。拒绝读取附件、共享存储和组内同步。每个覆盖到的像素必须恰好写入一次自己的 `y * stride + x`。缺写、多写或错位写入置故障位，完成后应丢弃该帧。宿主调用顺序和借用约束见 [Metal 渲染示例](GFX_PRESENT.md)。
