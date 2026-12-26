@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Core 工作台 · AetherLang</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body data-phase="idle">
+  <header class="mast">
+    <div class="wrap">
+      <div class="brand">
+        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="currentColor"/>
+          <path d="M6 23 16 6l10 17M11 23l5-8 5 8" fill="none" stroke="#fcfffe" stroke-width="2.4" stroke-linejoin="round"/>
+        </svg>
+        AetherLang <span>Core 工作台</span>
+      </div>
+      <div class="local"><i></i> 仅在本机运行</div>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="headline">
+      <div><h1>编辑与运行</h1><p>修改源码与参数，按检查或运行时启动编译器。</p></div>
+      <label class="example">示例
+        <select id="preset" autocomplete="off">
+          <option value="multi">多文件 · 距离平方</option>
+          <option value="loop">经典函数 · 三角数</option>
+          <option value="kernel">参数线路 · 双线关联</option>
+        </select>
+      </label>
+    </div>
+    <div class="workspace">
+      <section class="code" aria-label="虚拟文件">
+        <div class="tabs">
+          <div id="files" role="group" aria-label="打开文件"></div>
+          <button id="add" class="plus" type="button" title="添加文件" aria-label="添加文件">+</button>
+        </div>
+        <form id="create" autocomplete="off" hidden>
+          <label for="path">文件名</label>
+          <input id="path" autocomplete="off" maxlength="53" placeholder="helpers.aeth" spellcheck="false">
+          <button type="submit">创建</button>
+          <button type="button" id="dismiss">取消</button>
+        </form>
+        <div class="editor">
+          <pre id="numbers" aria-hidden="true"></pre>
+          <textarea id="source" maxlength="8192" aria-label="Core 源代码" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
+        </div>
+        <div class="foot">
+          <span id="position"></span><button type="button" id="remove">移除此文件</button>
+          <span id="bytes"></span>
+        </div>
+        <div class="tools">
+          <span class="hint">Ctrl / ⌘ + Enter 运行</span>
+          <button type="button" id="check">检查</button>
+          <button type="button" id="stop" hidden>停止</button>
+          <button type="button" id="run">
+            <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M2 1 13 7 2 13Z" fill="currentColor"/></svg>运行
+          </button>
+        </div>
+      </section>
+      <aside>
+        <section class="card controls">
+          <h2>输入</h2>
+          <div class="pair">
+            <label>入口函数<input id="function" maxlength="48" spellcheck="false" autocomplete="off"></label>
+            <label>经典步数上限<input id="limit" autocomplete="off" type="number" min="1" max="100000" step="1" value="100000"></label>
+          </div>
+          <label>位置参数 <span>JSON 数组</span><input id="args" maxlength="1024" spellcheck="false" autocomplete="off"></label>
+          <div id="qcontrols" hidden>
+            <label id="angleLabel" for="angle">旋转角 <span>弧度</span></label>
+            <input type="range" id="angle" autocomplete="off" min="-3.141593" max="3.141593" step="0.000001">
+            <label>模拟后端
+              <select id="backend" autocomplete="off">
+                <option value="scalar">WASM 标量</option>
+                <option value="simd">WASM SIMD</option>
+                <option value="webgpu">WebGPU</option>
+                <option value="auto">自动选择</option>
+              </select>
+            </label>
+          </div>
+        </section>
+        <section class="card result" aria-live="polite" aria-atomic="true">
+          <div class="resultHead"><h2>输出</h2><span id="phase">等待运行</span></div>
+          <div id="content" hidden>
+            <span id="type"></span>
+            <output id="value"></output>
+            <div id="circuit" hidden>
+              <div class="track"><div id="fill"></div></div>
+              <div id="gates"></div>
+            </div>
+          </div>
+          <p id="message"></p>
+          <button id="jump" type="button" hidden>定位到源码</button>
+          <dl id="metrics"></dl>
+        </section>
+      </aside>
+    </div>
+    <div class="session"><span id="workers"></span><button type="button" id="close" disabled>释放 Worker</button></div>
+    <details>
+      <summary>支持的语法与运行限制</summary>
+      <p>每个示例保留独立草稿，关闭页面后清空。入口文件是 <code>main.aeth</code>。最多 8 个同级文件，先写 <code>use ops::square;</code> 再调用 <code>ops.aeth</code> 中的 <code>pub fn square</code>。不读取本机文件或网络。</p>
+      <p>经典模式使用 i32、f64、bool，支持具名函数、局部变量、分支、循环和有限递归。执行前检查整个导入图。每次请求含文件和参数至多 8,192 字节，最多 100,000 步和 24 层调用。编译 Worker 内存预算 32 MiB，每次调用最多 5 秒。</p>
+      <p>入口名 <code>kernel</code> 保留给单文件量子核。角度参数按 f64 弧度给出，最多 22 线、254 门。在 <code>suspend()</code> 前使用酉门，之后只执行清理。模拟在独立 Worker 中使用 FP32，观测最后一线，抽样 4,096 次。页面以 HTML 显示结果，不启用 GPU 渲染。</p>
+    </details>
+  </main>
+  <script type="module" src="./app.mjs"></script>
+</body>
+</html>

@@ -1,6 +1,7 @@
 #![no_main]
-// Editor module: parse real Core, lower through qisac and verify wire lifetimes.
-// No name resolution against disk, C emission, linker or user-code execution.
+// The legacy raw-source kernel entry remains op 0. Ops 1 and 2 accept
+// a request-local workspace for execution and check only, respectively.
+// No disk lookup, compiler subprocess, JIT or caller-supplied WebAssembly.
 use model::*;
 use runtime::*;
 use device_frontend::device_parse_buffer;
@@ -11,39 +12,54 @@ use result::Result;
 use web::*;
 use web_circuit::*;
 use text::utf8_valid;
+use json::*;
+use web_vfs::*;
+use web_pure::pure_run;
 
 // A compact response separates diagnostics from the verified observation
 // prefix. All multibyte fields are little endian. No AST pointers escape.
-fn explain(r:*WebRequest,line:u32,column:u32,why:*u8)->i32 {
+fn explain(r:*WebRequest,path:*u8,line:u32,column:u32,code:*u8,why:*u8)->i32 {
     let size:usize=strlen(why);
+    if r.op!=0 {
+        let len:usize=strlen(path);
+        let labels:usize=strlen(code);
+        if !web_space(r,24+(len as u64)+(size as u64)+(labels as u64),0) {return WEB_LIMIT;}
+        let header:*u32=r.output as *u32;
+        header[0]=0x31455041;header[1]=line;header[2]=column;
+        header[3]=len as u32;header[4]=size as u32;header[5]=labels as u32;
+        memcpy((r.output+24) as *void,path as *void,len);
+        memcpy((r.output+24+len) as *void,code as *void,labels);
+        memcpy((r.output+24+len+labels) as *void,why as *void,size);
+        return 0;
+    }
     if !web_space(r,16+(size as u64),0) {return WEB_LIMIT;}
     let out:*u32=r.output as *u32;
     out[0]=0;out[1]=line;out[2]=column;out[3]=size as u32;
     memcpy((r.output+16) as *void,why as *void,size);
     0
 }
-fn located(r:*WebRequest,image:*QImage,pc:u32,why:*u8)->i32 {
-    if pc>=image.header.count {return explain(r,1,1,why);}
+fn located(r:*WebRequest,path:*u8,image:*QImage,pc:u32,why:*u8)->i32 {
+    if pc>=image.header.count {return explain(r,path,1,1,"QISA",why);}
     let here:QSource=image.locations[pc];
-    explain(r,here.line,here.column,why)
+    explain(r,path,here.line,here.column,"QISA",why)
 }
-fn export_prefix(r:*WebRequest,image:*QImage)->i32 {
+fn export_prefix(r:*WebRequest,path:*u8,image:*QImage)->i32 {
     let mut issue:u32=0;
     let stop:u32=match qisa_prefix_end(image,&mut issue as *u32) {
         Result::Ok(v)=>v,
-        Result::Err(e)=>{return located(r,image,issue,"expected a unitary prefix ending with suspend()");}
+        Result::Err(e)=>{return located(r,path,image,issue,"expected a unitary prefix ending with suspend()");}
     };
-    if image.header.qubits>22 {return explain(r,1,1,"the Web statevector profile accepts up to 22 wires");}
+    if image.header.qubits>22 {return explain(r,path,1,1,"QISA","the Web statevector profile accepts up to 22 wires");}
     let mut i:u32=0;
     let mut count:u32=0;
     while i<image.header.count {
         let op:u32=image.code[i].op;
         if i<stop && op>=1 && op<=10 {
             count+=1;
-            if count>254 {return located(r,image,i,"the portable task accepts at most 254 gates");}
+            if count>254 {return located(r,path,image,i,"the portable task accepts at most 254 gates");}
         }
         if i>stop && op!=QA_RESET && op!=QA_FREE && op!=QA_END {
-            return located(r,image,i,"only reset and qfree may follow the observation boundary");
+            return located(r,path,image,i,"only reset and qfree may follow the observation boundary");
         }
         i+=1;
     }
@@ -61,22 +77,49 @@ fn export_prefix(r:*WebRequest,image:*QImage)->i32 {
     }
     0
 }
-fn compile_editor(r:*WebRequest,ctx:*BootContext)->i32 {
-    let mut image:*QImage=0 as *QImage;
-    if device_parse_buffer(ctx) {
-        image=qisa_lower(ctx,0,0 as **u8);
+fn issue(r:*WebRequest,ctx:*BootContext)->i32 {
+    if ctx.diagnostic_message==0 as *u8 {return WEB_INVALID;}
+    let t:*BootToken=ctx.diagnostic_token;
+    let code:*u8=if ctx.diagnostic_code==0 as *u8 {"CORE"} else {ctx.diagnostic_code};
+    if t==0 as *BootToken {return explain(r,ctx.path,1,1,code,ctx.diagnostic_message);}
+    let path:*u8=if t.path==0 as *u8 {ctx.path} else {t.path};
+    explain(r,path,t.line as u32,t.column as u32,code,ctx.diagnostic_message)
+}
+fn compile_kernel(r:*WebRequest,ctx:*BootContext,count:i32,names:**u8)->i32 {
+    let f:*BootNode=ctx.program.body;
+    if f!=0 as *BootNode && f.kind==BN_FN && f.left!=0 as *BootNode {
+        boot_error(ctx,f.token,"kernel contracts are outside the editor profile");
+        return issue(r,ctx);
     }
-    if image==0 as *QImage {
-        if ctx.diagnostic_message==0 as *u8 {return WEB_INVALID;}
-        let t:*BootToken=ctx.diagnostic_token;
-        if t==0 as *BootToken {return explain(r,1,1,ctx.diagnostic_message);}
-        return explain(r,t.line as u32,t.column as u32,ctx.diagnostic_message);
-    }
-    let status:i32=export_prefix(r,image);
+    let image:*QImage=qisa_lower(ctx,count,names);
+    if image==0 as *QImage {return issue(r,ctx);}
+    let status:i32=export_prefix(r,ctx.path,image);
     qisa_free(image);status
 }
+fn workspace(r:*WebRequest,ctx:*BootContext,root:*JsonValue)->i32 {
+    let mut w:WebFiles=match vf_open(ctx,root) {
+        Result::Ok(v)=>v,Result::Err(code)=>{return code;},
+    };
+    let kernel:bool=strcmp(w.symbol,"kernel")==0;
+    if kernel && ctx.module_count!=1 {return WEB_UNSUPPORTED;}
+    if !vf_parse(ctx,&mut w as *WebFiles) {return issue(r,ctx);}
+    if kernel {
+        let mut names:[*u8;16]=[0 as *u8;16];
+        let mut a:*JsonValue=w.args.first;let mut i:u32=0;
+        while a!=0 as *JsonValue {
+            match json_f64(a) {Result::Ok(_)=>{},Result::Err(_)=>{return WEB_NUMERIC;},};
+            names[i]=boot_copy(ctx,a.text.data,a.text.len);
+            if ctx.failed {return WEB_LIMIT;}
+            a=a.next;i+=1;
+        }
+        return compile_kernel(r,ctx,i as i32,&mut names[0] as **u8);
+    }
+    let code:i32=pure_run(ctx,r,&mut w as *WebFiles);
+    if ctx.failed {return issue(r,ctx);}
+    code
+}
 #[no_mangle] fn aether_run(r:*WebRequest)->i32 {
-    if r.op!=0 || r.previous!=0 {return WEB_INVALID;}
+    if r.op>2 || r.previous!=0 {return WEB_INVALID;}
     if r.length>8192 {return WEB_LIMIT;}
     if !utf8_valid(r.input,r.length as u64) {return WEB_INVALID;}
     let mut pos:u32=0;
@@ -84,6 +127,17 @@ fn compile_editor(r:*WebRequest,ctx:*BootContext)->i32 {
     let ctx:*BootContext=boot_context_new(r.input,r.length as u64,"editor.aeth");
     if ctx==0 as *BootContext {return 2;}
     ctx.quiet=true;
-    let status:i32=compile_editor(r,ctx);
-    boot_context_free(ctx);status
+    let mut code:i32=WEB_INVALID;
+    if r.op==0 {
+        if device_parse_buffer(ctx) {code=compile_kernel(r,ctx,0,0 as **u8);}
+        else {code=issue(r,ctx);}
+    } else {
+        ctx.budget=SourceBudget{modules:8,depth:64,bytes:8192,arena:12582912};
+        ctx.no_std=true;ctx.web=true;
+        match json_parse(r.input,r.length as u64) {
+            Result::Ok(doc)=>{code=workspace(r,ctx,doc.root);json_free(doc);},
+            Result::Err(e)=>{code=e;},
+        };
+    }
+    boot_context_free(ctx);code
 }

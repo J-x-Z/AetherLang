@@ -65,4 +65,15 @@ export interface Aether {
 }
 export function createAether(options?:Settings):Promise<Aether>;
 export function decodeKernel(output:Uint8Array):{program:Task["program"];lines:number[]};
+export interface PlaygroundRequest {
+  version:1; entry:string; function:string; args:(number|boolean)[];
+  files:{path:string;source:string}[]; limit:number;
+}
+export type PlaygroundResponse =
+  | {kind:"kernel";program:Task["program"];lines:number[]}
+  | ({kind:"pure";steps:number;modules:number;functions:number} & (
+      | {type:"i32"|"f64"|"bool";checkedOnly:true;value:null}
+      | {type:"i32"|"f64";checkedOnly:false;value:number}
+      | {type:"bool";checkedOnly:false;value:boolean}));
+export function decodePlayground(output:Uint8Array):PlaygroundResponse;
 export function defineAetherElement(tag?:string):void;

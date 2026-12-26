@@ -1,0 +1,179 @@
+// Request-local Core modules. No host roots, file descriptors, loader,
+// injected prelude or global module cache. Resolve only files in the request.
+use model::*;
+use runtime::*;
+use lexer::boot_lex;
+use parser::{boot_parse,boot_p_reserved};
+use result::Result;
+use json::*;
+use web::*;
+
+pub struct WebFiles {
+    symbol:*u8, args:*JsonValue, limit:u32, tokens:u32
+}
+fn vf_text(ctx:*BootContext,s:*JsonValue)->Result<*u8,i32> {
+    if json_kind(s)!=JSON_STRING {return Result::Err(WEB_INVALID);}
+    let mut i:u64=0;
+    while i<s.text.len {
+        if s.text.data[i]==0 {return Result::Err(WEB_INVALID);}
+        i+=1;
+    }
+    let text:*u8=boot_copy(ctx,s.text.data,s.text.len);
+    if ctx.failed {return Result::Err(WEB_LIMIT);}
+    Result::Ok(text)
+}
+fn vf_ident(name:*u8,file:bool)->bool {
+    let mut i:u32=0;
+    while i<48 {
+        let b:u8=name[i];
+        if !((b>=65 && b<=90) || (b>=97 && b<=122) || b==95 || (i>0 && b>=48 && b<=57)) {break;}
+        i+=1;
+    }
+    i>0 && (if file {strcmp(name+i,".aeth")==0} else {name[i]==0})
+}
+fn vf_find(ctx:*BootContext,name:*u8,module_name:bool)->*BootModule {
+    let len:usize=strlen(name);
+    let mut m:*BootModule=ctx.modules;
+    while m!=0 as *BootModule {
+        if module_name {
+            if len<=48 && strncmp(m.path,name,len)==0 && strcmp(m.path+len,".aeth")==0 {return m;}
+        } else if strcmp(m.path,name)==0 {return m;}
+        m=m.next;
+    }
+    0 as *BootModule
+}
+pub fn vf_open(ctx:*BootContext,root:*JsonValue)->Result<WebFiles,i32> {
+    if json_kind(root)!=JSON_OBJECT || root.count!=6 {return Result::Err(WEB_INVALID);}
+    if json_u64(json_get(root,"version"))?!=1 {return Result::Err(WEB_VERSION);}
+    let entry:*u8=vf_text(ctx,json_get(root,"entry"))?;
+    let symbol:*u8=vf_text(ctx,json_get(root,"function"))?;
+    let limit:u64=json_u64(json_get(root,"limit"))?;
+    let files:*JsonValue=json_get(root,"files");
+    let args:*JsonValue=json_get(root,"args");
+    if !vf_ident(entry,true) || !vf_ident(symbol,false) || json_kind(files)!=JSON_ARRAY ||
+       files.count==0 || json_kind(args)!=JSON_ARRAY {return Result::Err(WEB_INVALID);}
+    if limit==0 || limit>100000 || files.count>8 || args.count>16 {return Result::Err(WEB_LIMIT);}
+    let mut a:*JsonValue=args.first;
+    while a!=0 as *JsonValue {
+        if a.kind==JSON_NUMBER && a.text.len>128 {return Result::Err(WEB_LIMIT);}
+        a=a.next;
+    }
+    let mut file:*JsonValue=files.first;
+    while file!=0 as *JsonValue {
+        if file.kind!=JSON_OBJECT || file.count!=2 {return Result::Err(WEB_INVALID);}
+        let name:*u8=vf_text(ctx,json_get(file,"path"))?;
+        let text:*JsonValue=json_get(file,"source");
+        let content:*u8=vf_text(ctx,text)?;
+        if !vf_ident(name,true) || vf_find(ctx,name,false)!=0 as *BootModule {
+            return Result::Err(WEB_INVALID);
+        }
+        let m:*BootModule=boot_alloc(ctx,size_of(BootModule) as u64) as *BootModule;
+        if ctx.failed {return Result::Err(WEB_LIMIT);}
+        ctx.module_count+=1;m.id=ctx.module_count;m.path=name;m.source=content;m.length=text.text.len;
+        ctx.source_total+=m.length;
+        if ctx.modules==0 as *BootModule {ctx.modules=m;} else {ctx.modules_tail.next=m;}
+        ctx.modules_tail=m;
+        file=file.next;
+    }
+    ctx.root_module=vf_find(ctx,entry,false);
+    if ctx.root_module==0 as *BootModule {return Result::Err(WEB_INVALID);}
+    Result::Ok(WebFiles{symbol:symbol,args:args,limit:limit as u32,tokens:0})
+}
+fn vf_context(ctx:*BootContext,m:*BootModule) {
+    ctx.module=m;ctx.path=m.path;ctx.source=m.source;ctx.length=m.length;
+    ctx.tokens=m.tokens;ctx.cursor=m.tokens;
+}
+fn vf_word(t:*BootToken,word:*u8)->bool {t.kind==BT_IDENT && strcmp(t.text,word)==0}
+fn vf_scan(ctx:*BootContext,w:*WebFiles)->bool {
+    if !boot_lex(ctx) {return false;}
+    let mut t:*BootToken=ctx.tokens;
+    let mut depth:u32=0;
+    while t.kind!=BT_EOF {
+        w.tokens+=1;
+        if t.kind==40 || t.kind==91 || t.kind==123 {depth+=1;}
+        if t.kind==41 || t.kind==93 || t.kind==125 {
+            if depth==0 {boot_error(ctx,t,"unmatched closing delimiter");return false;}
+            depth-=1;
+        }
+        if w.tokens>2048 || depth>64 {boot_diagnostic(ctx,t,"BUDGET","workspace token or nesting limit exceeded");return false;}
+        if (t.kind==BT_FLOAT || t.kind==BT_INT) && t.length>128 {
+            boot_diagnostic(ctx,t,"BUDGET","numeric literal too long");return false;
+        }
+        if t.kind==BT_STRING || t.kind==35 || t.kind==64 || vf_word(t,"extern") ||
+           vf_word(t,"unsafe") || vf_word(t,"impl") || vf_word(t,"mod") {
+            boot_error(ctx,t,"declaration or capability outside the in-memory profile");return false;
+        }
+        t=t.next;
+    }
+    true
+}
+fn vf_use(ctx:*BootContext,w:*WebFiles,m:*BootModule,origin:*BootToken)->*BootToken {
+    let name:*BootToken=origin.next;
+    if name.kind!=BT_IDENT || boot_p_reserved(name.text) {boot_error(ctx,name,"expected module name");return origin;}
+    let target:*BootModule=vf_find(ctx,name.text,true);
+    if target==0 as *BootModule {boot_error(ctx,name,"module missing from this workspace");return origin;}
+    let mut t:*BootToken=name.next;
+    let mut alias:*u8=name.text;
+    let mut symbol:*u8=0 as *u8;
+    if t.kind==58 {
+        if t.next.kind!=58 || t.next.next.kind!=BT_IDENT || boot_p_reserved(t.next.next.text) {
+            boot_error(ctx,t,"expected use module::function");return origin;
+        }
+        symbol=t.next.next.text;alias=symbol;t=t.next.next.next;
+    }
+    if vf_word(t,"as") {
+        t=t.next;
+        if t.kind!=BT_IDENT || boot_p_reserved(t.text) {boot_error(ctx,t,"expected explicit import alias");return origin;}
+        alias=t.text;t=t.next;
+    }
+    if t.kind!=59 {boot_error(ctx,t,"expected ';' after one explicit import");return origin;}
+    let mut old:*BootImport=m.imports;
+    while old!=0 as *BootImport {
+        if strcmp(old.alias,alias)==0 {boot_error(ctx,origin,"duplicate import alias");return origin;}
+        old=old.next;
+    }
+    if target.state==1 {boot_error(ctx,name,"cyclic module import");return origin;}
+    if target.state==0 {
+        if !vf_load(ctx,w,target) {return origin;}
+        vf_context(ctx,m);
+    }
+    if symbol!=0 as *u8 && boot_public_item(ctx,target,symbol,origin)==0 as *BootNode {
+        boot_error(ctx,origin,"unknown or private imported function");return origin;
+    }
+    let link:*BootImport=boot_alloc(ctx,size_of(BootImport) as u64) as *BootImport;
+    if ctx.failed {return origin;}
+    link.target=target;link.alias=alias;link.symbol=symbol;link.token=origin;
+    link.next=m.imports;m.imports=link;
+    t.next
+}
+fn vf_load(ctx:*BootContext,w:*WebFiles,m:*BootModule)->bool {
+    m.state=1;vf_context(ctx,m);
+    if !vf_scan(ctx,w) {return false;}
+    m.tokens=ctx.tokens;
+    while !ctx.failed && vf_word(m.tokens,"use") {
+        m.tokens=vf_use(ctx,w,m,m.tokens);
+    }
+    if ctx.failed {return false;}
+    vf_context(ctx,m);
+    if !boot_parse(ctx) {return false;}
+    m.items=ctx.program.body;
+    if m.items==0 as *BootNode {boot_error(ctx,m.tokens,"expected a function");return false;}
+    m.state=2;true
+}
+pub fn vf_parse(ctx:*BootContext,w:*WebFiles)->bool {
+    if !vf_load(ctx,w,ctx.root_module) {return false;}
+    // Preserve the compiler's canonical module identity on every node.
+    // The final list enables one shared boot_check across all source files.
+    let mut tail:*BootNode=0 as *BootNode;
+    let mut m:*BootModule=ctx.modules;
+    while m!=0 as *BootModule {
+        if m.state!=2 {
+            vf_context(ctx,m);boot_error(ctx,0 as *BootToken,"file not reachable through explicit imports");return false;
+        }
+        if tail==0 as *BootNode {ctx.program.body=m.items;} else {tail.next=m.items;}
+        tail=m.items;
+        while tail.next!=0 as *BootNode {tail=tail.next;}
+        m=m.next;
+    }
+    vf_context(ctx,ctx.root_module);true
+}

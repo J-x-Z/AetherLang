@@ -1,0 +1,260 @@
+// An execution target for the Core front end. Only checked numeric AST
+// nodes are executable. No code generation, host symbol table or FFI.
+use model::*;
+use runtime::*;
+use semantic::boot_check;
+use result::Result;
+use json::*;
+use web::*;
+use web_vfs::WebFiles;
+extern "C" {fn strtod(text:*u8,end:**u8)->f64;}
+
+fn pure_scalar(t:*BootType)->bool {
+    t!=0 as *BootType && (t.kind==BY_I32 || t.kind==BY_F64 || t.kind==BY_BOOL)
+}
+fn pure_op(op:i32)->bool {
+    op==43 || op==45 || op==42 || op==47 || op==37 || op==BT_EQ || op==BT_NE ||
+    op==60 || op==62 || op==BT_LE || op==BT_GE || op==BT_AND || op==BT_OR
+}
+fn pure_shape(ctx:*BootContext,node:*BootNode,typed:bool,level:u32)->bool {
+    let mut n:*BootNode=node;
+    while n!=0 as *BootNode {
+        let k:i32=n.kind;
+        if level>64 {boot_diagnostic(ctx,n.token,"BUDGET","expression nesting limit exceeded");return false;}
+        let mut ok:bool=n.generics==0 as *BootNode;
+        if k==BN_FN {
+            ok=ok && n.body!=0 as *BootNode && n.left==0 as *BootNode && (n.flags&(~8))==0 &&
+               n.effect_limit==0 && pure_scalar(n.ty);
+            let mut p:*BootNode=n.params;let mut i:u32=0;
+            while p!=0 as *BootNode {i+=1;p=p.next;}
+            if i>16 {boot_diagnostic(ctx,n.token,"BUDGET","at most 16 parameters per function");return false;}
+        } else if k==BN_PARAM || k==BN_LET {
+            ok=ok && pure_scalar(n.ty) && (n.flags&(~1))==0;
+        } else if k==BN_WHILE || k==BN_BLOCK {
+            ok=ok && (n.flags&BF_UNSAFE)==0 && n.right==0 as *BootNode;
+        } else if k==BN_ASSIGN {
+            ok=ok && n.left.kind==BN_IDENT && (n.op==0 || pure_op(n.op));
+        } else if (!typed && k==BN_RANGE_FOR) || k==BN_IF || k==BN_RETURN || k==BN_YIELD || k==BN_EXPR || k==BN_BREAK || k==BN_CONTINUE {
+            // Always check both branches, including unreachable function bodies.
+        } else {
+            if k==BN_CALL {
+                ok=ok && n.name!=0 as *u8 && (n.left==0 as *BootNode || n.left.kind==BN_IDENT);
+                if typed {ok=ok && n.decl!=0 as *BootNode && n.decl.kind==BN_FN && n.decl.body!=0 as *BootNode;}
+            } else if k==BN_BINARY {ok=ok && pure_op(n.op);}
+            else if k==BN_UNARY {ok=ok && (n.op==45 || n.op==33);}
+            else if k==BN_CAST {
+                ok=ok && pure_scalar(n.ty);
+                if typed {ok=ok && n.ty.kind!=BY_BOOL;}
+            } else if k!=BN_INT && k!=BN_FLOAT && k!=BN_BOOL && k!=BN_IDENT && k!=BN_VALUE {ok=false;}
+            if typed && !pure_scalar(n.ty) {
+                // Context-free integer literals are typed i64 by Core,
+                // including the operand of an explicit numeric cast.
+                ok=ok && k==BN_INT && n.ty!=0 as *BootType && n.ty.kind==BY_I64 &&
+                   n.value>=0 && n.value<=2147483647;
+            }
+        }
+        if !ok {boot_error(ctx,n.token,"outside the i32, f64 and bool pure function profile");return false;}
+        if !pure_shape(ctx,n.left,typed,level+1) || !pure_shape(ctx,n.right,typed,level+1) ||
+           !pure_shape(ctx,n.third,typed,level+1) || !pure_shape(ctx,n.params,typed,level+1) ||
+           !pure_shape(ctx,n.body,typed,level+1) {return false;}
+        n=n.next;
+    }
+    true
+}
+
+// A bool is 0 or 1. Every i32 has an exact f64 representation. Integer
+// arithmetic uses i64 intermediates, with explicit range checks on results.
+struct PureVM {
+    ctx:*BootContext, steps:u32, limit:u32, nesting:u32, calls:u32,
+    used:u32, keys:[*BootNode;512], values:[f64;512], flow:i32, result:f64
+}
+fn pure_bad(m:*PureVM,n:*BootNode,reason:*u8)->f64 {
+    boot_error(m.ctx,n.token,reason);0.0
+}
+fn pure_limit(m:*PureVM,n:*BootNode,reason:*u8)->f64 {
+    boot_diagnostic(m.ctx,n.token,"BUDGET",reason);0.0
+}
+fn pure_numeric(m:*PureVM,n:*BootNode,reason:*u8)->f64 {
+    boot_diagnostic(m.ctx,n.token,"NUMERIC",reason);0.0
+}
+fn pure_i32(m:*PureVM,n:*BootNode,v:i64)->f64 {
+    if v< -2147483648 || v>2147483647 {return pure_numeric(m,n,"i32 result outside range");}
+    v as f64
+}
+fn pure_bool(v:bool)->f64 {if v {1.0} else {0.0}}
+fn pure_binary(m:*PureVM,n:*BootNode,a:f64,b:f64)->f64 {
+    let op:i32=n.op;
+    if op==BT_EQ {return pure_bool(a==b);}
+    if op==BT_NE {return pure_bool(a!=b);}
+    if op==60 {return pure_bool(a<b);}
+    if op==62 {return pure_bool(a>b);}
+    if op==BT_LE {return pure_bool(a<=b);}
+    if op==BT_GE {return pure_bool(a>=b);}
+    if op==BT_AND || op==BT_OR {return b;}
+    if (op==47 || op==37) && b==0.0 {return pure_numeric(m,n,"division or remainder by zero");}
+    if n.ty.kind==BY_I32 {
+        let x:i64=a as i64;let y:i64=b as i64;
+        if op==43 {return pure_i32(m,n,x+y);}
+        if op==45 {return pure_i32(m,n,x-y);}
+        if op==42 {return pure_i32(m,n,x*y);}
+        if x== -2147483648 && y== -1 {return pure_numeric(m,n,"i32 division outside range");}
+        if op==47 {return pure_i32(m,n,x/y);}
+        if op==37 {return pure_i32(m,n,x%y);}
+    } else {
+        let mut v:f64=0.0;
+        if op==43 {v=a+b;} else if op==45 {v=a-b;} else if op==42 {v=a*b;}
+        else if op==47 {v=a/b;} else {return pure_bad(m,n,"unsupported scalar operator");}
+        if !(v>= -1.7976931348623157e308 && v<=1.7976931348623157e308) {
+            return pure_numeric(m,n,"nonfinite f64 result");
+        }
+        return v;
+    }
+    pure_bad(m,n,"unsupported integer operator")
+}
+fn pure_bind(m:*PureVM,n:*BootNode,v:f64) {
+    if m.used>=512 {boot_diagnostic(m.ctx,n.token,"BUDGET","live local limit exceeded");return;}
+    m.keys[m.used]=n;m.values[m.used]=v;m.used+=1;
+}
+fn pure_slot(m:*PureVM,n:*BootNode)->u32 {
+    let mut i:u32=m.used;
+    while i>0 {
+        i-=1;
+        if m.keys[i]==n.decl {return i;}
+    }
+    boot_error(m.ctx,n.token,"inactive local binding");0
+}
+fn pure_call(m:*PureVM,f:*BootNode,values:*f64)->f64 {
+    if m.calls>=24 {return pure_limit(m,f,"function call depth limit exceeded");}
+    let saved:u32=m.used;
+    let mut p:*BootNode=f.params;let mut i:u32=0;
+    while p!=0 as *BootNode && !m.ctx.failed {
+        pure_bind(m,p,values[i]);i+=1;p=p.next;
+    }
+    m.calls+=1;
+    pure_eval(m,f.body);
+    m.calls-=1;m.used=saved;
+    if m.flow!=BN_RETURN {return pure_bad(m,f,"missing function result");}
+    m.flow=0;m.result
+}
+fn pure_eval(m:*PureVM,n:*BootNode)->f64 {
+    if m.ctx.failed || m.flow!=0 || n==0 as *BootNode {return 0.0;}
+    if m.steps>=m.limit {return pure_limit(m,n,"execution step limit exceeded");}
+    if m.nesting>=160 {return pure_limit(m,n,"execution nesting limit exceeded");}
+    m.steps+=1;m.nesting+=1;
+    let value:f64=pure_step(m,n);
+    m.nesting-=1;value
+}
+fn pure_step(m:*PureVM,n:*BootNode)->f64 {
+    let k:i32=n.kind;
+    if k==BN_INT || k==BN_BOOL {return n.value as f64;}
+    if k==BN_FLOAT {return strtod(n.token.text,0 as **u8);}
+    if k==BN_IDENT {return m.values[pure_slot(m,n)];}
+    if k==BN_BLOCK {
+        let saved:u32=m.used;
+        let mut s:*BootNode=n.body;
+        while s!=0 as *BootNode && m.flow==0 && !m.ctx.failed {
+            pure_eval(m,s);s=s.next;
+        }
+        m.used=saved;return 0.0;
+    }
+    if k==BN_WHILE {
+        while !m.ctx.failed && m.flow==0 {
+            let v:f64=pure_eval(m,n.left);
+            if m.ctx.failed || m.flow!=0 || v==0.0 {break;}
+            pure_eval(m,n.body);
+            if m.flow==BN_BREAK {m.flow=0;break;}
+            if m.flow==BN_CONTINUE {m.flow=0;}
+        }
+        return 0.0;
+    }
+    if k==BN_BREAK || k==BN_CONTINUE {m.flow=k;return 0.0;}
+    if k==BN_CALL {
+        // Evaluate all arguments in the caller before binding any callee
+        // parameters, including recursive calls with permuted arguments.
+        let mut values:[f64;16]=[0.0;16];
+        let mut arg:*BootNode=n.params;let mut i:u32=0;
+        while arg!=0 as *BootNode {
+            if i>=16 {return pure_bad(m,n,"too many arguments");}
+            values[i]=pure_eval(m,arg);
+            if m.ctx.failed || m.flow!=0 {return 0.0;}
+            i+=1;arg=arg.next;
+        }
+        return pure_call(m,n.decl,&mut values[0] as *f64);
+    }
+    if k==BN_VALUE {
+        pure_eval(m,n.body);
+        if m.flow==BN_YIELD {m.flow=0;return m.result;}
+        return 0.0;
+    }
+    let x:f64=pure_eval(m,n.left);
+    if m.ctx.failed || m.flow!=0 {return 0.0;}
+    if k==BN_LET {pure_bind(m,n,x);return 0.0;}
+    if k==BN_RETURN || k==BN_YIELD {m.flow=k;m.result=x;return 0.0;}
+    if k==BN_IF {
+        if x!=0.0 {return pure_eval(m,n.body);}
+        return pure_eval(m,n.third);
+    }
+    if k==BN_EXPR {return 0.0;}
+    if k==BN_CAST {
+        if n.ty.kind==BY_F64 {return x;}
+        if x<= -2147483649.0 || x>=2147483648.0 {return pure_numeric(m,n,"i32 cast outside range");}
+        return pure_i32(m,n,x as i64);
+    }
+    if k==BN_UNARY {
+        if n.op==33 {return pure_bool(x==0.0);}
+        if n.ty.kind==BY_I32 {return pure_i32(m,n,-(x as i64));}
+        return -x;
+    }
+    if k==BN_BINARY || k==BN_ASSIGN {
+        if (n.op==BT_AND && x==0.0) || (n.op==BT_OR && x!=0.0) {return x;}
+        let y:f64=pure_eval(m,n.right);
+        if m.ctx.failed || m.flow!=0 {return 0.0;}
+        let v:f64=if n.op==0 {y} else {pure_binary(m,n,x,y)};
+        if k==BN_ASSIGN {let at:u32=pure_slot(m,n.left);m.values[at]=v;}
+        return v;
+    }
+    pure_bad(m,n,"unhandled typed expression")
+}
+
+fn pure_arg(t:*BootType,a:*JsonValue)->Result<f64,i32> {
+    if t.kind==BY_BOOL {return Result::Ok(pure_bool(json_bool(a)?));}
+    if t.kind==BY_F64 {return json_f64(a);}
+    let v:i64=json_i64(a)?;
+    if v< -2147483648 || v>2147483647 {return Result::Err(WEB_NUMERIC);}
+    Result::Ok(v as f64)
+}
+pub fn pure_run(ctx:*BootContext,r:*WebRequest,w:*WebFiles)->i32 {
+    let mut f:*BootNode=ctx.program.body;let mut count:u32=0;
+    while f!=0 as *BootNode {
+        if f.kind!=BN_FN {boot_error(ctx,f.token,"the pure workspace accepts functions only");return WEB_INVALID;}
+        count+=1;f=f.next;
+    }
+    if count>64 {return WEB_LIMIT;}
+    if !pure_shape(ctx,ctx.program.body,false,0) || !boot_check(ctx) ||
+       !pure_shape(ctx,ctx.program.body,true,0) {return WEB_INVALID;}
+    let entry:*BootNode=boot_module_item(ctx.root_module,w.symbol);
+    if entry==0 as *BootNode {boot_error(ctx,ctx.root_module.tokens,"function missing from entry module");return WEB_INVALID;}
+    let mut values:[f64;16]=[0.0;16];
+    let mut a:*JsonValue=w.args.first;let mut p:*BootNode=entry.params;
+    let mut i:u32=0;
+    while p!=0 as *BootNode {
+        values[i]=match pure_arg(p.ty,a) {
+            Result::Ok(v)=>v,
+            Result::Err(_)=>{boot_error(ctx,p.token,"missing or invalid scalar argument");return WEB_INVALID;}
+        };
+        i+=1;a=a.next;p=p.next;
+    }
+    if a!=0 as *JsonValue {boot_error(ctx,entry.token,"too many arguments");return WEB_INVALID;}
+    if !web_space(r,32,0) {return WEB_LIMIT;}
+    let m:*PureVM=boot_alloc(ctx,size_of(PureVM) as u64) as *PureVM;
+    if ctx.failed {return WEB_LIMIT;}
+    m.ctx=ctx;m.limit=w.limit;
+    let value:f64=if r.op==1 {pure_call(m,entry,&mut values[0] as *f64)} else {0.0};
+    if ctx.failed {return WEB_INVALID;}
+    let out:*u32=r.output as *u32;
+    out[0]=0x31525041;
+    out[1]=if entry.ty.kind==BY_I32 {1} else if entry.ty.kind==BY_F64 {2} else {3};
+    out[2]=r.op;out[3]=m.steps;out[4]=ctx.module_count as u32;out[5]=count;
+    *((r.output+24) as *f64)=value;
+    0
+}

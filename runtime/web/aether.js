@@ -58,6 +58,12 @@ export async function createAether(options={}) {
       "the editor requires a separate worker without host grants (max 32 MiB and 5000 ms)");
     cfg.playground=true;cfg.simd=false;cfg.quantum=false;cfg.webgpu=false;cfg.threads=1;
   }
+  // A standalone page can contain both engines. Give each Worker only
+  // its own assets, without mutating the shared embedded package.
+  if(cfg.inline && manifest.files["playground.wasm"]){
+    cfg.inline=Object.fromEntries(Object.entries(cfg.inline).filter(([name])=>
+      (name==="playground.wasm")===!!cfg.playground));
+  }
   if(backend==="simd")ensure(cfg.simd,"NO_SIMD","SIMD is disabled or not packaged");
   if(backend==="webgpu")ensure(cfg.webgpu,"NO_GPU","WebGPU is disabled or not packaged");
   if(backend==="threads")ensure(cfg.threads>1,"NO_THREADS","multiple Workers disabled");
@@ -334,6 +340,41 @@ export function decodeKernel(output) {
     gates.push(gate);lines.push(u(i+12));
   }
   return {program:{qubits,gates},lines};
+}
+
+// Decode a checked workspace. A parameterized kernel keeps the established
+// portable prefix format, including source lines and operand order.
+export function decodePlayground(output) {
+  const data=bytes(output);
+  ensure(data.length>=16,"CORRUPT","short workspace response");
+  const raw=new DataView(data.buffer,data.byteOffset,data.byteLength);
+  const u=i=>raw.getUint32(i,true);
+  if(u(0)===0x31495141)return {kind:"kernel",...decodeKernel(data)};
+  if(u(0)===0x31455041){
+    ensure(data.length>=24 && u(4)>0 && u(8)>0 && u(12)<=53 && u(20)<=24 &&
+      data.length===24+u(12)+u(16)+u(20),"CORRUPT","invalid workspace diagnostic");
+    const decoder=new TextDecoder("utf-8",{fatal:true});
+    const end=24+u(12),start=end+u(20);
+    let path,diagnostic,message;
+    try {
+      path=decoder.decode(data.subarray(24,end));
+      diagnostic=decoder.decode(data.subarray(end,start));
+      message=decoder.decode(data.subarray(start));
+    }catch{throw failure("CORRUPT","invalid diagnostic encoding");}
+    ensure(/^[A-Za-z_]\w{0,47}\.aeth$/.test(path) && /^[A-Z0-9_]{1,24}$/.test(diagnostic) &&
+      message.length>0,"CORRUPT","invalid source diagnostic");
+    const code=["NUMERIC","BUDGET"].includes(diagnostic)?diagnostic:"COMPILE";
+    throw failure(code,path+":"+u(4)+":"+u(8)+": "+message,{path,line:u(4),column:u(8),diagnostic});
+  }
+  ensure(u(0)===0x31525041 && data.length===32 && u(4)>=1 && u(4)<=3 &&
+    (u(8)===1||u(8)===2) && u(12)<=100000 && u(16)>=1 && u(16)<=8 &&
+    u(20)>=u(16) && u(20)<=64,"CORRUPT","invalid scalar result");
+  const checkedOnly=u(8)===2, value=raw.getFloat64(24,true);
+  ensure(Number.isFinite(value) && (u(4)!==1 || Number.isInteger(value) && value>=-2147483648 && value<=2147483647) &&
+    (u(4)!==3 || value===0 || value===1) && (checkedOnly?value===0 && !u(12):u(12)>0),
+    "CORRUPT","invalid scalar value");
+  return {kind:"pure",type:["","i32","f64","bool"][u(4)],checkedOnly,
+    value:checkedOnly?null:u(4)===3?!!value:value,steps:u(12),modules:u(16),functions:u(20)};
 }
 
 // Optional. Importing the SDK never defines a custom element on its own.
