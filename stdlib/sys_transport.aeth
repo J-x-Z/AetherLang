@@ -1,0 +1,301 @@
+// Transport compilation and lease transitions. No native handle is serialized.
+use sys_wire::{sys_get,sys_put,AS_MAX};
+extern "C" { fn memset(p:*void,value:i32,n:usize)->*void; }
+
+pub const ATR_OK:i32=0;
+pub const ATR_DEFERRED:i32=1;
+pub const ATR_WAIT:i32=2;
+pub const ATR_BUSY:i32=3;
+pub const ATR_AGAIN:i32=4;
+pub const ATR_INVALID:i32=-1;
+pub const ATR_STALE:i32=-2;
+pub const ATR_DENIED:i32=-3;
+pub const ATR_BOUNDS:i32=-4;
+pub const ATR_LIMIT:i32=-5;
+pub const ATR_MEMORY:i32=-6;
+pub const ATR_IO:i32=-7;
+pub const ATR_UNAVAILABLE:i32=-8;
+pub const ATR_FORMAT:i32=-9;
+pub const ATR_ALIAS:i32=-10;
+pub const ATR_R_FIXED:u32=1;
+pub const ATR_R_LOCAL:u32=2;
+pub const ATR_R_PEER:u32=4;
+pub const ATR_R_KIND:u32=8;
+pub const ATR_R_FEATURE:u32=16;
+pub const ATR_R_SIZE:u32=32;
+pub const ATR_R_COST:u32=64;
+pub const ATR_R_UNBOUND:u32=128;
+pub const ATR_R_SLOWER:u32=256;
+pub const ATR_DIRECT:u32=1;
+pub const ATR_REFERENCE:u32=2;
+pub const ATR_SHARED:u32=3;
+pub const ATR_RING:u32=4;
+pub const ATR_UNIX:u32=5;
+pub const ATR_MACH:u32=6;
+pub const ATR_VIRTIO:u32=7;
+pub const ATR_VSOCK:u32=8;
+pub const ATR_TCP:u32=9;
+pub const ATR_QUIC:u32=10;
+pub const ATR_STREAM:u32=11;
+pub const ATR_BORROW:u32=1;
+pub const ATR_IMPORT:u32=2;
+pub const ATR_MAP:u32=3;
+pub const ATR_METADATA:u32=4;
+pub const ATR_GPU_COPY:u32=5;
+pub const ATR_PARTIAL:u32=6;
+pub const ATR_CONVERT:u32=7;
+pub const ATR_STAGE:u32=8;
+pub const ATR_COMPRESS:u32=9;
+pub const ATR_SAME_PROCESS:u32=1;
+pub const ATR_SAME_OBJECT:u32=2;
+pub const ATR_CAN_MAP:u32=4;
+pub const ATR_CAN_IMPORT:u32=8;
+pub const ATR_DEVICE:u32=16;
+pub const ATR_CAN_DELTA:u32=32;
+pub const ATR_CAN_CONVERT:u32=64;
+pub const ATR_CAN_COMPRESS:u32=128;
+pub const ATR_READ:u32=1;
+pub const ATR_WRITE:u32=2;
+pub const ATR_EXPORT:u32=4;
+pub const ATR_BUFFER:u32=1;
+pub const ATR_TEXTURE:u32=2;
+pub const ATR_IOSURFACE:u32=3;
+pub const ATR_METAL_BUFFER:u32=4;
+pub const ATR_DMABUF:u32=5;
+pub const ATR_VK_MEMORY:u32=6;
+pub const ATR_FD:u32=7;
+pub const ATR_GUEST_REGION:u32=8;
+pub const ATR_VGPU:u32=9;
+pub const ATR_FENCE:u32=10;
+pub const ATR_TIMELINE:u32=11;
+pub const ATR_HANDLE:u32=12;
+
+@repr(C)
+pub struct ATransportRef {pub id:u64,pub generation:u64}
+@repr(C)
+pub struct ATransportDesc {
+    pub resource:ATransportRef,pub bytes:u64,pub ready:u64,
+    pub kind:u32,pub rights:u32,pub owner:u32,pub flags:u32
+}
+@repr(C)
+pub struct ATransportView {
+    pub resource:ATransportRef,pub serial:u64,pub data:*u8,pub bytes:u64,
+    pub rights:u32,pub owner:u32
+}
+// The native adapter keeps this beside the process-local mapping.
+@repr(C)
+pub struct ATLease {
+    pub desc:ATransportDesc,pub completed:u64,pub serial:u64,pub borrowed:u32,pub revoked:u32
+}
+@repr(C)
+pub struct ATransportOffer {pub paths:u32,pub modes:u32,pub kinds:u32,pub features:u32}
+@repr(C)
+pub struct ATransportRequest {
+    pub bytes:u64,pub changed:u64,pub encoded:u64,
+    pub kind:u32,pub uses:u32,pub fixed_path:u32,pub fixed_mode:u32,pub energy_weight:u32,pub reserved:u32
+}
+@repr(C)
+pub struct ATransportRoute {
+    pub path:u32,pub mode:u32,pub kinds:u32,pub required:u32,
+    pub limit:u64,pub setup_ns:u64,pub cost:[u32;9],pub reserved:u32
+}
+@repr(C)
+pub struct ATransportPlan {
+    pub total_ns:u64,pub amortized_ns:u64,pub energy_nj:u64,pub payload_bytes:u64,
+    pub cost_ns:[u64;9],pub epoch:u64,pub path:u32,pub mode:u32,pub index:u32,pub count:u32,pub rejected:[u32;32]
+}
+
+#[no_mangle]
+pub fn atr_abi()->u32 {1}
+#[no_mangle]
+pub fn atr_error(rc:i32)->*u8 {
+    if rc==0 {return "ok";}
+    if rc==ATR_DEFERRED {return "revoked, awaiting release or completion";}
+    if rc==ATR_WAIT {return "synchronization pending";}
+    if rc==ATR_BUSY {return "resource busy";}
+    if rc==ATR_AGAIN {return "retry";}
+    if rc==ATR_STALE {return "stale resource or plan";}
+    if rc==ATR_DENIED {return "owner or permission mismatch";}
+    if rc==ATR_BOUNDS {return "invalid range";}
+    if rc==ATR_LIMIT {return "capacity exceeded";}
+    if rc==ATR_MEMORY {return "allocation failed";}
+    if rc==ATR_IO {return "transport failure";}
+    if rc==ATR_UNAVAILABLE {return "no usable transport";}
+    if rc==ATR_FORMAT {return "invalid transport message";}
+    if rc==ATR_ALIAS {return "aliased storage";}
+    "invalid argument"
+}
+#[no_mangle]
+pub fn atr_ref_write(r:ATransportRef,wire:*u8,capacity:u32)->i32 {
+    if r.id==0 || r.generation==0 || wire==0 as *u8 {return ATR_INVALID;}
+    if capacity<16 {return ATR_BOUNDS;}
+    sys_put(wire,8,0,r.id);sys_put(wire+8,8,0,r.generation);0
+}
+#[no_mangle]
+pub fn atr_ref_read(wire:*u8,n:u32,out:*ATransportRef)->i32 {
+    if wire==0 as *u8 || out==0 as *ATransportRef {return ATR_INVALID;}
+    if n!=16 {return ATR_FORMAT;}
+    let key:ATransportRef=ATransportRef{id:sys_get(wire,8,0),generation:sys_get(wire+8,8,0)};
+    if key.id==0 || key.generation==0 {return ATR_FORMAT;}
+    *out=key;0
+}
+
+// A view is an exclusive, single-use capability. Revocation closes admission
+// immediately, but retirement still waits for both CPU and async users.
+#[no_mangle]
+pub fn atr_internal_desc(d:*ATransportDesc)->i32 {
+    if d==0 as *ATransportDesc || d.resource.id==0 || d.resource.generation==0 ||
+        d.owner==0 || d.flags!=0 || d.kind==0 || d.kind>12 ||
+        (d.rights&3)==0 || d.rights>7 {return ATR_INVALID;}
+    if d.bytes==0 || d.bytes>1099511627776 {return ATR_BOUNDS;}
+    0
+}
+#[no_mangle]
+pub fn atr_internal_check(l:*ATLease,owner:u32,rights:u32)->i32 {
+    if l.revoked!=0 {return ATR_STALE;}
+    if owner==0 || rights==0 || rights>7 {return ATR_INVALID;}
+    if owner!=l.desc.owner || (rights&l.desc.rights)!=rights {return ATR_DENIED;}
+    if l.borrowed!=0 {return ATR_BUSY;}
+    if l.completed<l.desc.ready {return ATR_WAIT;}
+    if l.serial==AS_MAX {return ATR_LIMIT;}
+    0
+}
+#[no_mangle]
+pub fn atr_internal_validate(l:*ATLease,v:*ATransportView,base:*u8,ready:u64)->i32 {
+    if l.borrowed==0 || v.serial!=l.serial || v.resource.id!=l.desc.resource.id ||
+        v.resource.generation!=l.desc.resource.generation || v.data!=base ||
+        v.bytes!=l.desc.bytes || v.owner!=l.desc.owner || v.rights!=l.borrowed {return ATR_STALE;}
+    if ready!=0 && ready<l.completed {return ATR_INVALID;}
+    0
+}
+#[no_mangle]
+pub fn atr_internal_signal(l:*ATLease,value:u64)->i32 {
+    if value<l.completed || value>l.desc.ready {return ATR_INVALID;}
+    l.completed=value;0
+}
+#[no_mangle]
+pub fn atr_internal_pending(l:*ATLease)->i32 {
+    if l.borrowed!=0 || l.completed<l.desc.ready {return ATR_DEFERRED;}
+    0
+}
+
+pub fn atr_bit(n:u32)->u32 {
+    if n==0 || n>32 {return 0;}
+    (1 as u32)<<(n-1)
+}
+fn valid_offer(o:*ATransportOffer)->bool {
+    o!=0 as *ATransportOffer && o.paths<=2047 && o.modes<=511 && o.kinds<=4095 && o.features<=255
+}
+fn bit_cost(bytes:u64,rate:u32,unit:u64)->u64 {
+    if rate==0 {return 0;}
+    let scale:u64=rate as u64;
+    let n:u64=bytes/unit;
+    let rem:u64=((bytes%unit)*scale+unit-1)/unit;
+    if n>(AS_MAX-rem)/scale {return AS_MAX;}
+    n*scale+rem
+}
+fn check_route(a:*ATransportOffer,b:*ATransportOffer,r:*ATransportRequest,
+               t:*ATransportRoute,bound:*ATransportOffer)->u32 {
+    let p:u32=atr_bit(t.path);
+    let m:u32=atr_bit(t.mode);
+    let k:u32=atr_bit(r.kind);
+    let mut reject:u32=0;
+    if (r.fixed_path!=0 && t.path!=r.fixed_path) || (r.fixed_mode!=0 && t.mode!=r.fixed_mode) {
+        reject|=ATR_R_FIXED;
+    }
+    if (a.paths&p)==0 || (a.modes&m)==0 {reject|=ATR_R_LOCAL;}
+    if (b.paths&p)==0 || (b.modes&m)==0 {reject|=ATR_R_PEER;}
+    if (t.kinds&a.kinds&b.kinds&k)==0 {reject|=ATR_R_KIND;}
+    let mut required:u32=t.required;
+    if t.path<=ATR_REFERENCE {required|=ATR_SAME_PROCESS;}
+    if t.mode==ATR_BORROW {
+        required|=ATR_SAME_PROCESS;
+        if t.path>ATR_REFERENCE {reject|=ATR_R_FEATURE;}
+    }
+    if t.mode==ATR_IMPORT {required|=ATR_CAN_IMPORT;}
+    if t.mode==ATR_MAP {required|=ATR_CAN_MAP;}
+    if t.mode==ATR_METADATA {required|=ATR_SAME_OBJECT;}
+    if t.mode==ATR_GPU_COPY {required|=ATR_DEVICE;}
+    if t.mode==ATR_PARTIAL {required|=ATR_CAN_DELTA;}
+    if t.mode==ATR_CONVERT {required|=ATR_CAN_CONVERT;}
+    if t.mode==ATR_COMPRESS {required|=ATR_CAN_COMPRESS;}
+    // Raw handles never become meaningful just because a byte stream exists.
+    if (t.mode==ATR_IMPORT || t.mode==ATR_MAP) && t.path>=ATR_VSOCK {reject|=ATR_R_FEATURE;}
+    if (t.mode==ATR_IMPORT && t.path==ATR_MACH && r.kind!=ATR_IOSURFACE) ||
+        (t.mode==ATR_IMPORT && t.path==ATR_UNIX && r.kind!=ATR_FD &&
+         r.kind!=ATR_BUFFER && r.kind!=ATR_DMABUF && r.kind!=ATR_VK_MEMORY) {reject|=ATR_R_KIND;}
+    if r.kind>=ATR_FENCE && t.mode>=ATR_GPU_COPY {reject|=ATR_R_KIND;}
+    if (a.features&b.features&required)!=required {reject|=ATR_R_FEATURE;}
+    if (t.mode==ATR_COMPRESS && r.encoded==0) || (t.mode==ATR_PARTIAL && r.changed==0) {reject|=ATR_R_SIZE;}
+    if bound!=0 as *ATransportOffer {
+        let c:ATransportOffer=bound[t.path-1];
+        if (c.paths&p)==0 || (c.modes&m)==0 || (c.kinds&k)==0 || (c.features&required)!=required {reject|=ATR_R_UNBOUND;}
+    }
+    reject
+}
+// The request is capped at 1 TiB. Per-KiB units are rounded up once per
+// component. Saturated estimates are rejected instead of becoming cheap.
+fn price(t:*ATransportRoute,r:*ATransportRequest,index:u32,plan:*ATransportPlan)->u32 {
+    let mut payload:u64=r.bytes;
+    if t.mode<=ATR_METADATA {payload=16;}
+    if t.mode==ATR_PARTIAL {payload=r.changed;}
+    if t.mode==ATR_COMPRESS {payload=r.encoded;}
+    if t.limit!=0 && payload>t.limit {return ATR_R_SIZE;}
+    let mut costs:[u64;9]=[0;9];
+    let mut setup:u64=t.setup_ns/(r.uses as u64);
+    if t.setup_ns%(r.uses as u64)!=0 {setup+=1;}
+    let mut total:u64=setup;
+    let mut work:u64=payload;
+    if t.mode==ATR_COMPRESS {work=r.bytes;}
+    let energy:u64=bit_cost(work,t.cost[8],1024);
+    let mut j:u32=0;
+    while j<9 {
+        let rate:u32=t.cost[j];
+        let mut n:u64=rate as u64;
+        if j==0 || j==7 {n=bit_cost(payload,rate,1024);}
+        if j==1 || j==3 || j==6 {n=bit_cost(work,rate,1024);}
+        if j==8 {n=bit_cost(energy,r.energy_weight,1000);}
+        if n>=AS_MAX-total {return ATR_R_COST;}
+        costs[j]=n;total+=n;
+        j+=1;
+    }
+    if plan.path!=0 && plan.total_ns<=total {return ATR_R_SLOWER;}
+    if plan.path!=0 {plan.rejected[plan.index]=ATR_R_SLOWER;}
+    plan.path=t.path;plan.mode=t.mode;plan.index=index;
+    plan.total_ns=total;plan.amortized_ns=setup;plan.energy_nj=energy;
+    plan.payload_bytes=payload;plan.cost_ns=costs;
+    0
+}
+
+#[no_mangle]
+pub fn atr_internal_compile(a:*ATransportOffer,b:*ATransportOffer,r:*ATransportRequest,
+                          routes:*ATransportRoute,n:u32,bound:*ATransportOffer,out:*ATransportPlan)->i32 {
+    if !valid_offer(a) || !valid_offer(b) || r==0 as *ATransportRequest ||
+       routes==0 as *ATransportRoute || out==0 as *ATransportPlan || n==0 || n>32 ||
+       r.kind==0 || r.kind>12 || r.uses==0 || r.reserved!=0 ||
+       r.fixed_path>11 || r.fixed_mode>9 {return ATR_INVALID;}
+    if r.bytes==0 || r.bytes>1099511627776 || r.changed>r.bytes || r.encoded>1099511627776 {return ATR_BOUNDS;}
+    let mut i:u32=0;
+    while i<n {
+        let t:ATransportRoute=routes[i];
+        if t.path==0 || t.path>11 || t.mode==0 || t.mode>9 || t.kinds==0 ||
+           t.kinds>4095 || t.required>255 || t.reserved!=0 {return ATR_INVALID;}
+        i+=1;
+    }
+    memset(out as *void,0,size_of(ATransportPlan));
+    out.count=n;
+    i=0;
+    while i<n {
+        let t:*ATransportRoute=routes+i;
+        let mut code:u32=check_route(a,b,r,t,bound);
+        if code==0 {code=price(t,r,i,out);}
+        out.rejected[i]=code;i+=1;
+    }
+    if out.path==0 {return ATR_UNAVAILABLE;}
+    0
+}
+#[no_mangle]
+pub fn atr_compile(a:*ATransportOffer,b:*ATransportOffer,r:*ATransportRequest,
+                   routes:*ATransportRoute,n:u32,out:*ATransportPlan)->i32 {
+    atr_internal_compile(a,b,r,routes,n,0 as *ATransportOffer,out)
+}
