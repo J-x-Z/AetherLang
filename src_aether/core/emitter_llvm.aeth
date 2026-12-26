@@ -182,7 +182,8 @@ fn ll_unit_edges(ctx:*BootContext,item:*BootNode) {
  ctx.unit_refs=0 as *BootCallEdge;
 }
 fn ll_unit_header(ctx:*BootContext) {
- fprintf(ctx.output,";!AETHER-LLVM-1 %d\n",if ctx.packed_relocation {1} else {0});
+ let relocation:i32=if ctx.packed_relocation {1} else {0};
+ fprintf(ctx.output,";!AETHER-LLVM-1 %d\n",relocation);
  let mut m:*BootModule=ctx.modules;
  while m!=0 as *BootModule {
   fprintf(ctx.output,";!M %d ",m.id);

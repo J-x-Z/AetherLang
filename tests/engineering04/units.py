@@ -36,7 +36,8 @@ def run(a):
         args=[compiler,"build","--sysroot",ROOT,src,"--backend","llvm"]
         sample([*args,"--emit-units","-o",plan])
         raw=plan.read_bytes()
-        assert raw[:16]==b";!AETHER-LLVM-1 " and raw.endswith(b";!Z\n"),file
+        assert raw.split(b"\n",1)[0] in (b";!AETHER-LLVM-1 0",b";!AETHER-LLVM-1 1"),file
+        assert raw.endswith(b";!Z\n"),file
         common,*bodies=raw.split(b";!U ")
         assert 2<=len(bodies)<=65
         opt="-O2" if number%2 else "-O0"
