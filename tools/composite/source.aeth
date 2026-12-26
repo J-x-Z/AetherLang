@@ -1,0 +1,137 @@
+// Consume the self-host's checked tree. The specialized domain is intentionally
+// closed: two words in, one word out, no calls, control flow or mutable state.
+use comp_ir::*;
+use json::{JsonValue,JsonInput,JSON_STRING,JSON_ARRAY,json_kind,json_u64,json_get,json_free};
+use json_io::json_read_file;
+use result::Result;
+extern "C" {
+    fn strlen(s:*u8)->usize;
+    fn memcmp(a:*void,b:*void,n:usize)->i32;
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+    fn strtof(text:*u8,end:**u8)->f32;
+    fn printf(format:*u8,...)->i32;
+}
+
+pub fn ac_symbol(name:*u8)->bool {
+    let mut i:u32=0;
+    while i<64 && name[i]!=0 {
+        let c:u8=name[i];
+        if !(c>=65 && c<=90) && !(c>=97 && c<=122) && c!=95 && !(i>0 && c>=48 && c<=57){return false;}
+        i+=1;
+    }
+    i>0 && i<64
+}
+fn same(v:*JsonValue,s:*u8)->bool {
+    json_kind(v)==JSON_STRING && v.text.len==(strlen(s) as u64) &&
+        memcmp(v.text.data as *void,s as *void,v.text.len as usize)==0
+}
+fn field(v:*JsonValue,key:*u8)->u32 {
+    let n:u64=match json_u64(json_get(v,key)){Result::Ok(x)=>x,Result::Err(_)=>{return AC_BAD;},};
+    if n>4294967295{return AC_BAD;}
+    n as u32
+}
+fn opcode(k:u32)->u32 {
+    if k==43{return AC_ADD;}if k==45{return AC_SUB;}if k==42{return AC_MUL;}
+    if k==38{return AC_AND;}if k==124{return AC_OR;}if k==94{return AC_XOR;}
+    if k==263{return AC_SHL;}if k==264{return AC_SHR;}
+    AC_BAD
+}
+struct Binding {id:u32,value:u32}
+struct Bound {items:[Binding;128],count:u32}
+fn bind(b:*Bound,id:u32,value:u32)->bool {
+    if id==0 || id==AC_BAD || value==AC_BAD || b.count>=128{return false;}
+    for i in 0..b.count {if b.items[i].id==id{return false;}}
+    b.items[b.count]=Binding{id:id,value:value};b.count+=1;true
+}
+fn literal(p:*ACProgram,v:*JsonValue)->u32 {
+    if json_kind(v)!=JSON_STRING || v.text.len==0 || v.text.len>63 {return AC_BAD;}
+    let mut bytes:[u8;64]=[0;64];
+    let text:*u8=&mut bytes[0] as *u8;
+    memcpy(text as *void,v.text.data as *void,v.text.len as usize);
+    let mut end:*u8=0 as *u8;
+    let mut f:f32=strtof(text,&mut end as **u8);
+    if end!=text+v.text.len{return AC_BAD;}
+    let mut bits:u32=0;
+    memcpy(&mut bits as *u32 as *void,&mut f as *f32 as *void,4);
+    if (bits&2139095040)==2139095040{return AC_BAD;}
+    ac_intern(p,AC_K,0,0,bits)
+}
+fn lower(p:*ACProgram,b:*Bound,v:*JsonValue,depth:u32)->u32 {
+    if depth>48 || field(v,"t")!=p.ty {return AC_BAD;}
+    let k:u32=field(v,"k");
+    if k==25 {
+        let id:u32=field(v,"ref");
+        for i in 0..b.count {if b.items[i].id==id{return b.items[i].value;}}
+        return AC_BAD;
+    }
+    if k==22 && p.ty==AC_U32 {
+        let n:u64=match json_u64(json_get(v,"v")){Result::Ok(x)=>x,Result::Err(_)=>{return AC_BAD;},};
+        if n>4294967295{return AC_BAD;}
+        return ac_intern(p,AC_K,0,0,n as u32);
+    }
+    if k==23 && p.ty==AC_F32{return literal(p,json_get(v,"name"));}
+    if k!=16{return AC_BAD;}
+    let op:u32=opcode(field(v,"op"));
+    let a:u32=lower(p,b,json_get(v,"x"),depth+1);
+    let other:u32=lower(p,b,json_get(v,"y"),depth+1);
+    if op==AC_BAD || a==AC_BAD || other==AC_BAD{return AC_BAD;}
+    ac_intern(p,op,a,other,0)
+}
+fn function(p:*ACProgram,f:*JsonValue)->bool {
+    let args:*JsonValue=json_get(f,"args");
+    let block:*JsonValue=json_get(f,"body");
+    p.ty=field(f,"t");p.count=0;p.root=AC_BAD;
+    if field(f,"k")!=4 || field(f,"effects")!=0 || field(f,"flags")!=8 ||
+       json_kind(args)!=JSON_ARRAY || args.count!=2 || json_kind(block)!=JSON_ARRAY ||
+       block.count!=1 || field(block.first,"k")!=6 {return false;}
+    let body:*JsonValue=json_get(block.first,"body");
+    if json_kind(body)!=JSON_ARRAY || body.count==0 || body.count>127{return false;}
+    let zero:Binding=Binding{id:0,value:0};
+    let mut bound:Bound=Bound{items:[zero;128],count:0};
+    let b:*Bound=&mut bound as *Bound;
+    let a:*JsonValue=args.first;
+    if field(a,"t")!=p.ty || field(a.next,"t")!=p.ty ||
+       !bind(b,field(a,"id"),ac_intern(p,AC_X,0,0,0)) ||
+       !bind(b,field(a.next,"id"),ac_intern(p,AC_Y,0,0,0)){return false;}
+    let mut v:*JsonValue=body.first;
+    while v!=0 as *JsonValue {
+        let k:u32=field(v,"k");
+        if k==10 && v.next==0 as *JsonValue {
+            p.root=lower(p,b,json_get(v,"x"),0);
+            return ac_valid(p);
+        }
+        if k!=7 || field(v,"t")!=p.ty || !bind(b,field(v,"id"),lower(p,b,json_get(v,"x"),0)){return false;}
+        v=v.next;
+    }
+    false
+}
+fn functions(doc:*JsonValue,p:*ACProgram,names:**u8,count:u32)->bool {
+    let list:*JsonValue=json_get(doc,"functions");
+    if !same(json_get(doc,"format"),"aether.checked.1") || json_kind(list)!=JSON_ARRAY ||
+       count==0 || count>32 {return false;}
+    for i in 0..count {
+        if !ac_symbol(names[i]){return false;}
+        let mut f:*JsonValue=list.first;
+        let mut found:*JsonValue=0 as *JsonValue;
+        while f!=0 as *JsonValue {
+            if same(json_get(f,"name"),names[i]){
+                if found!=0 as *JsonValue{return false;}
+                found=f;
+            }
+            f=f.next;
+        }
+        if found==0 as *JsonValue{return false;}
+        if i==0 {if !function(p,found){return false;}}
+        else {
+            let mut next:ACProgram=ac_empty();
+            if !function(&mut next as *ACProgram,found) || !ac_compose(p,&mut next as *ACProgram,p){return false;}
+        }
+    }
+    true
+}
+pub fn ac_load(path:*u8,p:*ACProgram,names:**u8,count:u32)->bool {
+    let input:JsonInput=json_read_file(path);
+    if input.code!=0 {printf("aether-codegen: checked IR read failed at byte %llu\n",input.offset);return false;}
+    let ok:bool=functions(input.doc.root,p,names,count);
+    json_free(input.doc);ok
+}

@@ -94,8 +94,9 @@ def programs():
         yield d
 
 
-def fixtures(out,items):
-    with (out/"jobs.bin").open("wb") as f,(out/"x86_data.h").open("w") as h:
+def fixtures(out,items,arm=False):
+    names=(("",""),("ir_","")) if arm else (("",""),("win_","__attribute__((ms_abi)) "))
+    with (out/"jobs.bin").open("wb") as f,(out/("arm_data.h" if arm else "x86_data.h")).open("w") as h:
         f.write(struct.pack("=I",len(items)))
         rows=[]
         for i,d in enumerate(items):
@@ -103,7 +104,7 @@ def fixtures(out,items):
             f.write(b"".join(struct.pack("=4I",*node) for node in d.nodes).ljust(2048,b"\0"))
             f.write(struct.pack("=3I",len(d.nodes),d.root,d.ty))
             symbols=[]
-            for prefix,abi in (("",""),("win_","__attribute__((ms_abi)) ")):
+            for prefix,abi in names:
                 for lanes in (4,8):
                     name=f"{prefix}ac_test_{i}_{lanes}"
                     h.write(f"extern void {abi}{name}(const void *,const void *,void *,uint64_t);\n")
@@ -134,6 +135,7 @@ def main():
     ap.add_argument("--clang",default="clang")
     ap.add_argument("--zig",default="zig")
     ap.add_argument("--readobj",default="llvm-readobj")
+    ap.add_argument("--assets",type=Path,help="existing amd64 Linux guest assets for TCG")
     a=ap.parse_args()
     if not __debug__:
         ap.error("run without Python -O")
@@ -209,6 +211,16 @@ def main():
     linux=client("linux",[a.zig,"cc","-target","x86_64-linux-musl","-static"],"x86-test")
     if sys.platform.startswith("linux") and platform.machine()=="x86_64":
         check("linux",linux)
+    if a.assets:
+        sys.path.insert(0,str(ROOT/"tests/engineering04"))
+        from linux_guest import boot
+        script=(ROOT/"tests/engineering04/linux_init.sh").read_text().split("mount -t sysfs")[0]
+        script+="mount -t sysfs sysfs /sys\n/bin/isa-test --avx2\necho AETHER-LINUX-PASS\n"
+        guest=boot("amd64",a.assets.resolve(),out,{"bin/isa-test":linux},script.encode(),180)
+        record=json.loads(next(x for x in guest["console"] if x.startswith('{"programs"')))
+        assert record["lanes"]==8 and record["elements"]==41012*len(items)
+        results["runs"]["linux-tcg"]=record
+        results["guest"]=guest
     (out/"x86.json").write_text(json.dumps(results,indent=2)+"\n")
     print(json.dumps(results))
 

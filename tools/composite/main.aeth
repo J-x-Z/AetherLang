@@ -1,0 +1,85 @@
+// Native generator shared by the standalone SDK and the offline tuner.
+use comp_ir::*;
+use comp_egraph::*;
+use source::{ac_symbol,ac_load};
+use arm64::ac_arm64_emit;
+use x86::ac_x86_emit;
+use llvm::ac_llvm_emit;
+extern "C" {
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn printf(fmt:*u8,...)->i32;
+    fn fprintf(f:*void,fmt:*u8,...)->i32;
+    fn fopen(file:*u8,mode:*u8)->*void;
+    fn ferror(f:*void)->i32;
+    fn fclose(f:*void)->i32;
+    fn remove(path:*u8)->i32;
+}
+fn is(a:*u8,b:*u8)->bool {strcmp(a,b)==0}
+fn platform(name:*u8)->u32 {
+    if is(name,"darwin"){return 1;}if is(name,"linux"){return 2;}if is(name,"windows"){return 3;}0
+}
+fn lanes(name:*u8)->u32 {
+    if is(name,"1"){return 1;}if is(name,"2"){return 2;}if is(name,"4"){return 4;}
+    if is(name,"8"){return 8;}if is(name,"16"){return 16;}0
+}
+fn emit_plan(f:*void,p:*ACProgram,stats:*ACRewriteStats) {
+    fprintf(f,"{\"format\":\"aether.composite.1\",\"type\":\"%s\",\"root\":%u,\"nodes\":[",if p.ty==AC_U32 {"u32"} else {"f32"},p.root);
+    for i in 0..p.count {
+        let n:ACNode=p.nodes[i];
+        if i!=0 {fprintf(f,"%s",",");}
+        fprintf(f,"[%u,%u,%u,%u]",n.op,n.a,n.b,n.value);
+    }
+    fprintf(f,"],\"rewrite\":{\"nodes\":%u,\"rounds\":%u,\"unions\":%u,\"before\":%u,\"after\":%u,",stats.nodes,stats.rounds,stats.unions,stats.before,stats.after);
+    fprintf(f,"\"steps\":%u,\"limited\":%u,\"before_cost\":%u,\"after_cost\":%u}}\n",stats.steps,stats.limited,stats.before_cost,stats.after_cost);
+}
+fn emit_standard(f:*void,p:*ACProgram,symbol:*u8,names:**u8,n:u32) {
+    // Import the actual source. The original compiler sees function calls,
+    // not a reconstruction of the specialized expression.
+    let t:*u8=if p.ty==AC_U32 {"u32"} else {"f32"};
+    let zero:*u8=if p.ty==AC_U32 {"0"} else {"0.0"};
+    fprintf(f,"%s","use ac_source::*;\nextern \"C\" {fn memcpy(d:*void,s:*void,n:usize)->*void;}\n#[no_mangle]\n");
+    fprintf(f,"pub fn %s(ax:*u8,ay:*u8,az:*u8,count:u64){\n    let mut i:u64=0;\n    while i<count {\n",symbol);
+    fprintf(f,"        let mut lhs:%s=%s;\n        let mut rhs:%s=%s;\n",t,zero,t,zero);
+    fprintf(f,"        memcpy(&mut lhs as *%s as *void,(ax+i*4) as *void,4);\n",t);
+    fprintf(f,"        memcpy(&mut rhs as *%s as *void,(ay+i*4) as *void,4);\n",t);
+    for j in 0..n {fprintf(f,"        lhs=%s(lhs,rhs);\n",names[j]);}
+    fprintf(f,"        memcpy((az+i*4) as *void,&mut lhs as *%s as *void,4);\n        i+=1;\n    }\n}\n",t);
+}
+fn write(f:*void,p:*ACProgram,stats:*ACRewriteStats,args:**u8,n:u32)->bool {
+    let kind:*u8=args[2];
+    let sym:*u8=args[5];
+    let width:u32=lanes(args[6]);
+    let os:u32=platform(args[7]);
+    if is(kind,"arm64") {return ac_arm64_emit(f,p,sym,os,width);}
+    if is(kind,"x86_64") {return ac_x86_emit(f,p,sym,os,width);}
+    if is(kind,"llvm") {return ac_llvm_emit(f,p,sym,width);}
+    if width!=1 {return false;}
+    if is(kind,"plan") {emit_plan(f,p,stats);return true;}
+    if is(kind,"standard") && is(args[8],"original") {emit_standard(f,p,sym,args+9,n);return true;}
+    false
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc==2 && is(argv[1],"--version") {printf("%s","aether-codegen 1 (AC1)\n");return 0;}
+    if argc<10 || argc>41 || !is(argv[1],"emit") || !ac_symbol(argv[5]) || lanes(argv[6])==0 ||
+        platform(argv[7])==0 || (!is(argv[8],"original") && !is(argv[8],"saturate")) {
+        printf("%s","aether-codegen emit plan|standard|llvm|arm64|x86_64 CHECKED.json NEW_FILE SYMBOL LANES darwin|linux|windows original|saturate FUNCTION...\n");
+        return 2;
+    }
+    let mut graph:ACProgram=ac_empty();
+    let p:*ACProgram=&mut graph as *ACProgram;
+    let count:u32=(argc-9) as u32;
+    if !ac_load(argv[3],p,argv+9,count) {
+        printf("%s","aether-codegen: expected a checked pure, two-input u32 or f32 kernel within the AC1 budget\n");return 1;
+    }
+    let mut stats:ACRewriteStats=ac_rewrite_stats();
+    let s:*ACRewriteStats=&mut stats as *ACRewriteStats;
+    if is(argv[8],"saturate") && !ac_saturate(p,p,s) {printf("%s","aether-codegen: rewrite failed\n");return 1;}
+    let f:*void=fopen(argv[4],"wbx");
+    if f==0 as *void {printf("%s","aether-codegen: output must be a new writable file\n");return 1;}
+    let ok:bool=write(f,p,s,argv,count);
+    let err:i32=ferror(f);
+    if fclose(f)!=0 || err!=0 || !ok {
+        remove(argv[4]);printf("%s","aether-codegen: unsupported selection or output failure\n");return 1;
+    }
+    0
+}

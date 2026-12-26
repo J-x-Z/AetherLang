@@ -1,0 +1,182 @@
+// Select AArch64 integer / AdvSIMD instructions directly from the pointwise DAG.
+// Clang's assembler writes the object, symbols and relocations. No LLVM IR or
+// SelectionDAG is involved. The fourth ABI argument is an element count.
+use comp_ir::*;
+extern "C" {
+    fn fprintf(f:*void,fmt:*u8,...)->i32;
+    fn ferror(f:*void)->i32;
+}
+const AA_MLA:u32=12;
+const AA_PHYS:u32=21; // v0-7, v16-28. v29-31 are reload temporaries.
+struct AAPlan {
+    ops:[ACNode;128], last:[u32;128], uses:[u32;128], home:[u32;128],
+    slots:u32, peak:u32, fused:u32
+}
+fn immediate(op:u32)->bool {op==AC_SHL || op==AC_SHR}
+fn touch(q:*AAPlan,id:u32,i:u32) {
+    if q.last[id]==0 {q.last[id]=i;}
+    q.uses[id]+=1;
+}
+fn mark(p:*ACProgram,q:*AAPlan) {
+    for i in 0..p.count {q.last[i]=0;q.uses[i]=0;}
+    touch(q,p.root,p.count);
+    let mut i:u32=p.count;
+    while i!=0 {
+        i-=1;
+        let n:ACNode=q.ops[i];
+        if q.last[i]==0 || n.op<=AC_K {continue;}
+        touch(q,n.a,i);
+        if !immediate(n.op) {touch(q,n.b,i);}
+        if n.op==AA_MLA {touch(q,n.value,i);}
+    }
+}
+fn combine(p:*ACProgram,q:*AAPlan) {
+    mark(p,q);
+    if p.ty!=AC_U32 {return;}
+    // MLA is an exact modulo-2^32 identity. Do not contract fmul and fadd.
+    for i in 0..p.count {
+        let n:ACNode=q.ops[i];
+        if q.last[i]==0 || n.op!=AC_ADD {continue;}
+        let mut mul:u32=n.a;
+        let mut sum:u32=n.b;
+        if q.uses[mul]!=1 || q.ops[mul].op!=AC_MUL {mul=n.b;sum=n.a;}
+        if q.uses[mul]==1 && q.ops[mul].op==AC_MUL {
+            let m:ACNode=q.ops[mul];
+            q.ops[i]=ACNode{op:AA_MLA,a:m.a,b:m.b,value:sum};
+            q.fused+=1;
+        }
+    }
+    if q.fused!=0 {mark(p,q);}
+}
+fn reg(h:u32)->u32 {if h<8 {return h;}h+8}
+fn assign(p:*ACProgram,q:*AAPlan)->bool {
+    combine(p,q);
+    let mut end:[u32;149]=[0;149];
+    // Hoisted constants stay live for the whole loop. Reserve at most eight
+    // registers for them. Further constants are materialized at use.
+    let mut fixed:u32=0;
+    for i in 0..p.count {
+        q.home[i]=AC_BAD;
+        if q.last[i]!=0 && q.ops[i].op==AC_K && fixed<8 {
+            q.home[i]=fixed;end[fixed]=AC_LIMIT+2;fixed+=1;
+        }
+    }
+    q.peak=fixed;
+    for i in 0..p.count {
+        if q.last[i]==0 || q.home[i]!=AC_BAD {continue;}
+        let n:ACNode=q.ops[i];
+        let mut h:u32=0;
+        // Three-operand instructions may reuse either dying operand. For MLA,
+        // the destination is read before it is written.
+        if n.op==AA_MLA && q.last[n.value]==i && q.home[n.value]>=fixed {
+            h=q.home[n.value];
+        } else {
+            let floor:u32=if n.op==AA_MLA {i} else {i+1};
+            while h<149 && end[h]>=floor {h+=1;}
+            if h>=149 {return false;}
+        }
+        q.home[i]=h;end[h]=q.last[i];
+        if h>=AA_PHYS {
+            let slot:u32=h-AA_PHYS+1;
+            if q.slots<slot {q.slots=slot;}
+        } else if h>=q.peak {q.peak=h+1;}
+    }
+    true
+}
+fn aa_const(f:*void,r:u32,k:u32) {
+    if k==0 {fprintf(f,"\tmovi v%u.4s, #0\n",r);return;}
+    fprintf(f,"\tmovz w9, #%u\n",k&65535);
+    if k>65535 {fprintf(f,"\tmovk w9, #%u, lsl #16\n",k>>16);}
+    fprintf(f,"\tdup v%u.4s, w9\n",r);
+}
+fn readreg(f:*void,h:u32,tmp:u32)->u32 {
+    if h<AA_PHYS {return reg(h);}
+    fprintf(f,"\tldr q%u, [sp, #%u]\n",tmp,(h-AA_PHYS)*16);
+    tmp
+}
+fn aa_op(op:u32,fp:bool)->*u8 {
+    if op==AC_ADD {return if fp {"fadd"} else {"add"};}
+    if op==AC_SUB {return if fp {"fsub"} else {"sub"};}
+    if op==AC_MUL {return if fp {"fmul"} else {"mul"};}
+    if op==AC_AND {return "and";}if op==AC_OR {return "orr";}
+    if op==AC_XOR {return "eor";}if op==AA_MLA {return "mla";}
+    if op==AC_SHL {return "shl";}"ushr"
+}
+fn aa_block(f:*void,p:*ACProgram,q:*AAPlan,wide:bool) {
+    let width:*u8=if wide {"q"} else {"s"};
+    for i in 0..p.count {
+        if q.last[i]==0 {continue;}
+        let n:ACNode=q.ops[i];
+        let h:u32=q.home[i];
+        let dst:u32=if h<AA_PHYS {reg(h)} else {31};
+        if n.op==AC_X || n.op==AC_Y {
+            // Never advance in the DAG. A coalesced or unused input does not
+            // change the pointer increments in the loop latch.
+            fprintf(f,"\tldr %s%u, [x%u]\n",width,dst,n.op-1);
+        } else if n.op==AC_K {
+            if h<8 && q.last[i]!=0 {
+                // Constants beyond the first eight cannot have a low register
+                // because the first eight live across the entire loop.
+                continue;
+            }
+            aa_const(f,dst,n.value);
+        } else {
+            let op:*u8=aa_op(n.op,p.ty==AC_F32);
+            let a:u32=readreg(f,q.home[n.a],29);
+            if immediate(n.op) {
+                let shift:u32=q.ops[n.b].value;
+                if shift==0 {
+                    if a!=dst {fprintf(f,"\tmov v%u.16b, v%u.16b\n",dst,a);}
+                } else {fprintf(f,"\t%s v%u.4s, v%u.4s, #%u\n",op,dst,a,shift);}
+            } else {
+                let b:u32=readreg(f,q.home[n.b],30);
+                if n.op==AA_MLA {
+                    let sum:u32=readreg(f,q.home[n.value],31);
+                    if dst!=sum {fprintf(f,"\tmov v%u.16b, v%u.16b\n",dst,sum);}
+                }
+                if p.ty==AC_F32 && !wide {
+                    fprintf(f,"\t%s s%u, s%u, s%u\n",op,dst,a,b);
+                } else if n.op>=AC_AND && n.op<=AC_XOR {
+                    fprintf(f,"\t%s v%u.16b, v%u.16b, v%u.16b\n",op,dst,a,b);
+                } else {fprintf(f,"\t%s v%u.4s, v%u.4s, v%u.4s\n",op,dst,a,b);}
+            }
+        }
+        if h>=AA_PHYS {fprintf(f,"\tstr q%u, [sp, #%u]\n",dst,(h-AA_PHYS)*16);}
+    }
+    let out:u32=readreg(f,q.home[p.root],31);
+    let step:u32=if wide {16} else {4};
+    fprintf(f,"\tstr %s%u, [x2], #%u\n\tadd x0, x0, #%u\n\tadd x1, x1, #%u\n",width,out,step,step,step);
+}
+pub fn ac_arm64_emit(f:*void,p:*ACProgram,symbol:*u8,platform:u32,lanes:u32)->bool {
+    if !ac_valid(p) || (lanes!=1 && lanes!=4 && lanes!=8 && lanes!=16) || platform<1 || platform>3 {return false;}
+    let mut plan:AAPlan=AAPlan{ops:p.nodes,last:[0;128],uses:[0;128],home:[0;128],slots:0,peak:0,fused:0};
+    let q:*AAPlan=&mut plan as *AAPlan;
+    if !assign(p,q) {return false;}
+    let frame:u32=q.slots*16;
+    // Keep WinARM64 leaves frameless until UNWIND_INFO for spills is supported.
+    if frame!=0 && platform==3 {return false;}
+    let pre:*u8=if platform==1 {"_"} else {""};
+    fprintf(f,"// AC1 arm64 regs=%u spill_slots=%u mla=%u\n.text\n.p2align 4\n.globl %s%s\n",q.peak,q.slots,q.fused,pre,symbol);
+    if platform==2 {fprintf(f,".type %s,%%function\n",symbol);}
+    fprintf(f,"%s%s:\n",pre,symbol);
+    if platform!=3 {fprintf(f,"%s",".cfi_startproc\n");}
+    if frame!=0 {fprintf(f,"\tsub sp, sp, #%u\n.cfi_def_cfa_offset %u\n",frame,frame);}
+    fprintf(f,"%s","\tcbz x3, 4f\n");
+    for i in 0..p.count {
+        if q.last[i]!=0 && q.ops[i].op==AC_K && q.home[i]<8 {
+            aa_const(f,q.home[i],q.ops[i].value);
+        }
+    }
+    if lanes>1 {
+        fprintf(f,"\tcmp x3, #%u\n\tb.lo 2f\n.p2align 4\n1:\n",lanes);
+        for part in 0..lanes/4 {aa_block(f,p,q,true);}
+        fprintf(f,"\tsub x3, x3, #%u\n\tcmp x3, #%u\n\tb.hs 1b\n2:\n\tcbz x3, 4f\n",lanes,lanes);
+    }
+    fprintf(f,"%s","3:\n");aa_block(f,p,q,false);
+    fprintf(f,"%s","\tsubs x3, x3, #1\n\tb.ne 3b\n4:\n");
+    if frame!=0 {fprintf(f,"\tadd sp, sp, #%u\n.cfi_def_cfa_offset 0\n",frame);}
+    fprintf(f,"%s","\tret\n");
+    if platform!=3 {fprintf(f,"%s",".cfi_endproc\n");}
+    if platform==2 {fprintf(f,".size %s, .-%s\n.section .note.GNU-stack,\"\",%%progbits\n",symbol,symbol);}
+    ferror(f)==0
+}

@@ -1,0 +1,66 @@
+// Explicit portable vector IR for the same word contract as the native selector.
+// No alias, overflow, fast-math or stronger alignment promises are inferred.
+use comp_ir::*;
+extern "C" {
+    fn fprintf(f:*void,fmt:*u8,...)->i32;
+    fn ferror(f:*void)->i32;
+}
+fn ll_type(fp:bool,lanes:u32)->*u8 {
+    if lanes==1 {return if fp {"float"} else {"i32"};}
+    if lanes==2 {return if fp {"<2 x float>"} else {"<2 x i32>"};}
+    if lanes==4 {return if fp {"<4 x float>"} else {"<4 x i32>"};}
+    if lanes==8 {return if fp {"<8 x float>"} else {"<8 x i32>"};}
+    if fp {"<16 x float>"} else {"<16 x i32>"}
+}
+fn ll_op(op:u32,fp:bool)->*u8 {
+    if op==AC_ADD {return if fp {"fadd"} else {"add"};}
+    if op==AC_SUB {return if fp {"fsub"} else {"sub"};}
+    if op==AC_MUL {return if fp {"fmul"} else {"mul"};}
+    if op==AC_AND {return "and";}if op==AC_OR {return "or";}
+    if op==AC_XOR {return "xor";}if op==AC_SHL {return "shl";}"lshr"
+}
+fn ll_value(f:*void,p:*ACProgram,i:u32,lanes:u32) {
+    let n:ACNode=p.nodes[i];
+    if n.op!=AC_K {fprintf(f,"%%v%u_%u",lanes,i);return;}
+    if lanes>1 {fprintf(f,"%s","<");}
+    for j in 0..lanes {
+        if j!=0 {fprintf(f,"%s",", ");}
+        if lanes>1 {fprintf(f,"%s ",ll_type(p.ty==AC_F32,1));}
+        if p.ty==AC_F32 {fprintf(f,"bitcast (i32 %u to float)",n.value);}
+        else {fprintf(f,"%u",n.value);}
+    }
+    if lanes>1 {fprintf(f,"%s",">");}
+}
+fn ll_body(f:*void,p:*ACProgram,lanes:u32) {
+    let fp:bool=p.ty==AC_F32;
+    let t:*u8=ll_type(fp,lanes);
+    for i in 0..p.count {
+        let n:ACNode=p.nodes[i];
+        if n.op==AC_K {continue;}
+        if n.op<=AC_Y {
+            let input:*u8=if n.op==AC_X {"x"} else {"y"};
+            fprintf(f,"  %%a%u_%u = getelementptr i32, ptr %%%s, i64 %%i%u\n",lanes,i,input,lanes);
+            fprintf(f,"  %%v%u_%u = load %s, ptr %%a%u_%u, align 1\n",lanes,i,t,lanes,i);
+        } else {
+            fprintf(f,"  %%v%u_%u = %s %s ",lanes,i,ll_op(n.op,fp),t);
+            ll_value(f,p,n.a,lanes);fprintf(f,"%s",", ");ll_value(f,p,n.b,lanes);
+            fprintf(f,"%s","\n");
+        }
+    }
+    fprintf(f,"  %%dst%u = getelementptr i32, ptr %%out, i64 %%i%u\n  store %s ",lanes,lanes,t);
+    ll_value(f,p,p.root,lanes);fprintf(f,", ptr %%dst%u, align 1\n",lanes);
+}
+pub fn ac_llvm_emit(f:*void,p:*ACProgram,symbol:*u8,lanes:u32)->bool {
+    if !ac_valid(p) || (lanes!=1 && lanes!=2 && lanes!=4 && lanes!=8 && lanes!=16) {return false;}
+    fprintf(f,"; AC1 pointwise, align 1, exact in-place or disjoint\ndefine void @%s(ptr %%x, ptr %%y, ptr %%out, i64 %%n) {\nentry:\n",symbol);
+    if lanes!=1 {
+        fprintf(f,"  %%bulk = and i64 %%n, -%u\n  %%small = icmp eq i64 %%bulk, 0\n  br i1 %%small, label %%tail, label %%vector\n",lanes);
+        fprintf(f,"vector:\n  %%i%u = phi i64 [ 0, %%entry ], [ %%vi, %%vector ]\n",lanes);
+        ll_body(f,p,lanes);
+        fprintf(f,"  %%vi = add i64 %%i%u, %u\n  %%endv = icmp eq i64 %%vi, %%bulk\n  br i1 %%endv, label %%tail, label %%vector\n",lanes,lanes);
+    } else {fprintf(f,"%s","  %bulk = add i64 0, 0\n  br label %tail\n");}
+    fprintf(f,"%s","tail:\n  %done = icmp eq i64 %bulk, %n\n  br i1 %done, label %exit, label %scalar\nscalar:\n  %i1 = phi i64 [ %bulk, %tail ], [ %si, %scalar ]\n");
+    ll_body(f,p,1);
+    fprintf(f,"%s","  %si = add i64 %i1, 1\n  %ends = icmp eq i64 %si, %n\n  br i1 %ends, label %exit, label %scalar\nexit:\n  ret void\n}\n");
+    ferror(f)==0
+}

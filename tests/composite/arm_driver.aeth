@@ -1,0 +1,41 @@
+use comp_ir::*;
+use arm64::ac_arm64_emit;
+use llvm::ac_llvm_emit;
+extern "C" {
+    fn fopen(path:*u8,mode:*u8)->*void;
+    fn fclose(f:*void)->i32;
+    fn fread(p:*void,size:usize,n:usize,f:*void)->usize;
+    fn snprintf(p:*u8,n:usize,fmt:*u8,...)->i32;
+    fn atoi(s:*u8)->i32;
+}
+fn emit(records:*void,f:*void,platform:u32)->bool {
+    let mut count:u32=0;
+    if size_of(ACProgram)!=2060 || fread(&mut count as *u32 as *void,4,1,records)!=1 ||
+       count==0 || count>128 || platform>3 {return false;}
+    let mut buffer:[u8;64]=[0;64];
+    let name:*u8=&mut buffer[0] as *u8;
+    let mut prog:ACProgram=ac_empty();
+    let p:*ACProgram=&mut prog as *ACProgram;
+    if ac_arm64_emit(f,p,"bad",1,4) || ac_llvm_emit(f,p,"bad",4) {return false;}
+    for i in 0..count {
+        if fread(p as *void,size_of(ACProgram),1,records)!=1 {return false;}
+        for k in 1..3 {
+            let lanes:u32=(k as u32)*4;
+            let prefix:*u8=if platform==0 {"ir_"} else {""};
+            let n:i32=snprintf(name,64,"%sac_test_%u_%u",prefix,i,lanes);
+            if n<=0 || n>=64 {return false;}
+            if platform==0 {
+                if !ac_llvm_emit(f,p,name,lanes) {return false;}
+            } else if !ac_arm64_emit(f,p,name,platform,lanes) {return false;}
+        }
+    }
+    true
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=4 {return 2;}
+    let records:*void=fopen(argv[1],"rb");if records==0 as *void {return 2;}
+    let out:*void=fopen(argv[2],"wbx");if out==0 as *void {fclose(records);return 2;}
+    let ok:bool=emit(records,out,atoi(argv[3]) as u32);
+    let rc:i32=fclose(out);fclose(records);
+    if ok && rc==0 {return 0;}1
+}
