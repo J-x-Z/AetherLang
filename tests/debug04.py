@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise C source maps, Darwin publication, and optional live LLDB stops."""
+"""Exercise C and LLVM source maps, Darwin publication and live LLDB stops."""
 
 import argparse
 import hashlib
@@ -79,17 +79,21 @@ def live(binary, log, remote=None):
 
 
 def emulated(emitted, work):
-    # No host debug attachment. The unmodified C fixture has no hosted calls.
-    # In a guest with translation disabled ARM requires strictly aligned loads.
+    # No host debug attachment. Both lowerings may call the freestanding
+    # memory primitives for aggregates. The guest requires strict alignment.
     cc=os.environ.get("AETHER_DEBUG_CC","clang")
     ld=os.environ.get("AETHER_DEBUG_LD","ld.lld")
     qemu=os.environ.get("QEMU_AARCH64","qemu-system-aarch64")
     binary=work/"app.elf"
-    invoke([cc,"--target=aarch64-none-elf","-ffreestanding","-mgeneral-regs-only",
-            "-mstrict-align","-g","-gdwarf-4","-O0","-fno-omit-frame-pointer",
-            "-c",emitted,"-o",work/"guest.o"])
-    invoke([cc,"--target=aarch64-none-elf","-c",FIX/"boot.s","-o",work/"start.o"])
-    invoke([ld,"-T",FIX/"boot.ld",work/"start.o",work/"guest.o","-o",binary])
+    flags=[cc,"--target=aarch64-unknown-none","-ffreestanding","-mgeneral-regs-only",
+           "-mstrict-align","-O0","-fno-omit-frame-pointer"]
+    guest=emitted
+    if emitted.suffix!=".o":
+        guest=work/"guest.o"
+        invoke([*flags,"-g","-gdwarf-4","-c",emitted,"-o",guest])
+    invoke([*flags,"-c",ROOT/"examples/kernel/memory.c","-o",work/"memory.o"])
+    invoke([cc,"--target=aarch64-unknown-none","-c",FIX/"boot.s","-o",work/"start.o"])
+    invoke([ld,"-T",FIX/"boot.ld",work/"start.o",guest,work/"memory.o","-o",binary])
     with socket.socket() as s:
         s.bind(("127.0.0.1",0))
         endpoint="127.0.0.1:"+str(s.getsockname()[1])
@@ -196,6 +200,86 @@ def darwin_tests(work, build, program, optimized, checks):
     checks.append("rollback after failed executable rename")
 
 
+def llvm_debug(compiler, roots, work, args, report):
+    checks = report["checks"]
+    folder = work / "llvm"
+    folder.mkdir()
+
+    def build(out, *flags, source=FIX / "app.aeth"):
+        diagnostic = invoke([compiler, "build", source, *roots, "-g", *flags, "-o", out])
+        assert "invalid debug" not in diagnostic.lower(), diagnostic
+
+    direct = folder / "direct.ll"
+    build(direct, "--backend", "llvm", "--emit-llvm", "--cc", folder / "not-installed", "-O0")
+    text = direct.read_text()
+    for marker in ("!llvm.dbg.cu", "!DILocalVariable", "!DILexicalBlock", "llvm.dbg.declare",
+                   "__copy", "__adjusted", "__resume__poll", "__resumed", "number.aeth", "app.aeth"):
+        assert marker in text, marker
+    assert "@a0_f7__export(" in text and ".aethc.tmp." not in text
+    checks.append("direct LLVM debug IR without host tool, ABI symbol preserved")
+    plain = folder / "plain.ll"
+    invoke([compiler, "build", FIX / "app.aeth", *roots, "--emit-llvm", "-o", plain])
+    assert "!dbg" not in plain.read_text() and "llvm.dbg" not in plain.read_text()
+    fast = folder / "fast.ll"
+    build(fast, "--emit-llvm", "-O2")
+    assert "isOptimized: true" in fast.read_text() and "!llvm.dbg.cu" in fast.read_text()
+    checks.append("LLVM opt-in and optimized debug info")
+
+    # The pointee is the record currently being described. The field offset
+    # and array length come from the checked layout, including padding.
+    model = folder / "recursive.aeth"
+    model.write_text("struct Node{tag:u8,next:*Node,samples:[i32;2]}\n"
+                     "fn main()->i32{let n:Node=Node{tag:3,next:0 as *Node,samples:[6,7]};"
+                     "return n.samples[1]-7;}\n")
+    build(folder / "model.ll", "--emit-llvm", source=model)
+    ir = (folder / "model.ll").read_text()
+    assert re.search(r'name: "next", baseType: !\d+, size: 64, offset: 64', ir)
+    assert re.search(r'name: "samples", baseType: !\d+, size: 64, offset: 128', ir)
+    assert "!DISubrange(count: 2)" in ir
+    build(folder / "model", source=model)
+    invoke([folder / "model"])
+    checks.append("recursive record type, aligned member offsets, array bounds")
+
+    program = folder / "program"
+    build(program)
+    build(folder / "code.o", "--emit-obj")
+    build(folder / "optimized", "--backend", "llvm", "-O2")
+    invoke([program])
+    invoke([folder / "optimized"])
+    checks.append("default LLVM and optimized native executable")
+    if DARWIN:
+        for entry in ("code.o", "program.dSYM", "optimized.dSYM"):
+            data = invoke(["xcrun", "dwarfdump", "--verify", folder / entry])
+            assert "No errors" in data, data
+        quoted = work / r'source "名字" ?\quoted'
+        build(folder / "quoted", source=quoted / "app.aeth")
+        info = invoke(["xcrun", "dwarfdump", "--debug-info", folder / "quoted.dSYM"])
+        assert str(quoted / "number.aeth") in info
+        checks.append("LLVM DWARF verification and quoted UTF-8 source path")
+    static = lldb(program, BREAKS + ["breakpoint list"], folder / "static.log")
+    assert static.count("__keep +") >= 2 and "2 locations" in static, static
+    assert re.search(r"__offset .* at number.aeth:10:", static), static
+    assert re.search(r"__resume__poll .* at app.aeth:7:", static), static
+    build(folder / "script", source=FIX / "step.ath")
+    invoke([folder / "script"])
+    output = lldb(folder / "script", ["breakpoint set -f step.ath -l 3"], folder / "script.log")
+    assert re.search(r"__inc .* at step.ath:3:", output), output
+    checks.append("LLVM Core and Script breakpoints")
+    if args.launch:
+        report["llvm_live"] = live(program, folder / "live.log")
+        checks.append("four LLVM native stops with locals and backtraces")
+    if args.emulated:
+        guest = folder / "guest"
+        guest.mkdir()
+        (guest / "app.aeth").write_text("#![no_std] " + (FIX / "app.aeth").read_text())
+        shutil.copyfile(FIX / "number.aeth", guest / "number.aeth")
+        build(guest / "code.o", "--backend", "llvm", "--target", "aarch64-unknown-none",
+              "--emit-obj", "--cc", os.environ.get("AETHER_DEBUG_CC", "clang"), source=guest / "app.aeth")
+        report["llvm_emulated"] = emulated(guest / "code.o", guest)
+        checks.append("four LLVM live stops and return value on ARM64 QEMU")
+    assert not list(folder.rglob(".aethc.tmp.*")) and not list(folder.rglob("*.aethc-lock"))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--compiler", type=Path, required=True)
@@ -220,9 +304,9 @@ def main():
         return invoke(cmd, fail=fail)
 
     bad = [("build", ["--strip", "--backend", "c"], "conflicts with --strip"),
-           ("build", ["--backend", "llvm"], "requires --backend c"),
-           ("build", [], "requires --backend c"),
-           ("build", ["--emit-llvm"], "requires --backend c"),
+           ("build", ["--backend", "llvm", "--strip"], "conflicts with --strip"),
+           ("build", ["--emit-units"], "whole-module emission"),
+           ("build", ["--emit-c", "--target", "aarch64-unknown-linux-gnu"], "cross-target --emit-llvm"),
            ("build", ["--backend", "c", "-g"], "duplicate -g"),
            ("build", ["--emit-c", "--target", "web"], "requires hosted C"),
            ("build", ["--target", "aarch64-unknown-none"], "requires hosted C"),
@@ -306,6 +390,7 @@ def main():
     if args.emulated:
         report["emulated"] = emulated(emitted,work)
         checks.append("four live LLDB stops and return value on ARM64 QEMU")
+    llvm_debug(compiler, roots, work, args, report)
     report["count"] = len(checks)
     data = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
     if args.report:

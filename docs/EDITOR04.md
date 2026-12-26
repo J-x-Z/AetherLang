@@ -69,16 +69,27 @@ The client applies the edits. The server never writes source files.
 
 ## Source debugging with LLDB
 
-The self-hosted compiler accepts `-g` for hosted C generation. Select
-`--backend c` for an executable or `--emit-obj`. A standalone `--emit-c -g`
-also emits the source directives and descriptive identifiers. Compile
-that file with debug information enabled in the host C compiler. LLVM,
-Web, bare-metal targets, check-only commands and `--strip` reject `-g`.
+The self-hosted compiler accepts `-g` with its default LLVM backend or
+`--backend c`. Hosted builds support executables, objects and direct
+source emission. Explicit Linux, Windows GNU and bare-metal targets support
+LLVM IR and objects. Web, check-only commands, `--strip`, incremental units
+and cross-target C reject this flag. The Rust seed has a separate driver.
 
 ```sh
-"$AETHC" build tests/regressions/debug04/app.aeth --backend c -g -O0 -o "$OUT/example"
+"$AETHC" build tests/regressions/debug04/app.aeth -g -O0 -o "$OUT/example"
 lldb "$OUT/example"
 ```
+
+[Direct LLVM emission](../src_aether/core/debug_llvm.aeth) writes statement
+positions, lexical scopes, function signatures and storage locations from
+the checked program. It uses the [LLVM variable-location intrinsics](https://llvm.org/docs/SourceLevelDebugging.html#debug-intrinsics)
+and DWARF 4 with C11 debugger expression syntax. The ABI symbols stay unchanged.
+The visible types describe storage, including pointer representations of
+references, the discriminant and aligned payload of an enum, packed field
+offsets and fixed arrays. Ownership, active enum alternatives and a source
+language expression evaluator are outside the debugger's model.
+`--emit-c -g` still uses line directives and descriptive identifiers.
+Compile a standalone generated C file with debug information enabled.
 
 Set breakpoints by file and line. In this example the first stop is in a
 generic function, followed by an imported function, a second generic
@@ -101,8 +112,9 @@ continue
 ```
 
 - Source paths refer to the files used at build time. The mapping covers
-  Core and Script lines. Columns belong to the generated C expressions.
-  Lowering helpers can appear under `<aether-generated>`. Some statements,
+  Core and Script lines. LLVM uses statement token columns and line zero
+  for synthetic instructions. C columns refer to the generated expressions
+  and helpers can appear under `<aether-generated>`. Some statements,
   including a yield, may have no individual stopping point.
 - Internal names retain a unique ID before a suffix such as `__adjusted`.
   Use `frame variable -r` to find a local or inspect a field by its suffix.
@@ -140,9 +152,10 @@ The JSON report leaves `live` null for an offline run.
 python3 -B tests/debug04.py --compiler "$AETHC" --sysroot "$ROOT" --work "$OUT/debug" --report "$OUT/debug.json"
 ```
 
-A second live test works on an emulated ARM64 CPU. It compiles the same
-debug-mapped output for an application with no hosted calls. The startup stub
-provides a stack, a byte copy and a stop after main. LLDB connects to QEMU's
+The emulated ARM64 test runs twice, first with the mapped C program,
+then with a direct LLVM object built for `aarch64-unknown-none`. The latter
+adds `#![no_std]` on the first line of the fixture. Both use the project's
+freestanding memory primitives and a startup stub with a stop after main. LLDB connects to QEMU's
 loopback GDB endpoint. It checks both instantiations of `keep`, `offset`, the
 resumed async poll, local values and the complete expected caller prefix at
 each stop. It checks register `w0` after return. The run uses 64 MiB of guest
@@ -155,7 +168,6 @@ python3 -B tests/debug04.py --compiler "$AETHC" --work "$OUT/debug" \
   --emulated --report "$OUT/guest-lldb.json"
 ```
 
-The bootstrap C compiler emits the line mapping. Clang emits DWARF, with
-`-mstrict-align` because the guest starts with address translation disabled.
-This checks an ELF fixture under emulation. It leaves debugger permissions
-and security settings on the host unchanged.
+Both guests use strict alignment because address translation starts disabled.
+The C and LLVM records are `emulated` and `llvm_emulated`. This checks ELF
+execution under emulation. Host attachment remains a separate result.

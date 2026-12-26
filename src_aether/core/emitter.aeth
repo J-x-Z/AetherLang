@@ -10,7 +10,7 @@ use debug_c::*;
 // Typed AST -> C11. Every effectful operand is sequenced into a temporary;
 // assignment evaluates its place first, calls evaluate arguments left-to-right.
 fn boot_c_text(ctx:*BootContext,text:*u8) {
- if ctx.debug_c {debug_text(ctx,text);}else{fputs(text,ctx.output);}
+ if ctx.source_debug {debug_text(ctx,text);}else{fputs(text,ctx.output);}
 }
 fn boot_c_number(ctx:*BootContext,value:i32) {fprintf(ctx.output,"%d",value);}
 // Foreign functions keep their ABI spelling. Put every generated identifier
@@ -449,7 +449,7 @@ pub fn boot_emit(ctx:*BootContext)->bool {
  ctx.function=0 as *BootNode;
  if ctx.failed||ctx.program==0 as *BootNode||ctx.output==0 as *void{return false;}
  if !boot_choose_namespace(ctx){return false;}
- if ctx.debug_c && !debug_prepare(ctx){return false;}
+ if ctx.source_debug && !debug_prepare(ctx){return false;}
  if ctx.web {boot_c_text(ctx,"_Static_assert(sizeof(void *) == 4, \"Web requires wasm32\");\n");}
  if ctx.uses_errno {boot_c_text(ctx,"#include <errno.h>\n");}
  boot_c_text(ctx,"/* Aether Core compiler output. */\n#include <stdint.h>\n#include <stdbool.h>\n#include <stddef.h>\n");

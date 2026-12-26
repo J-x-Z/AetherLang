@@ -52,20 +52,20 @@ pub fn ll_native_declaration(ctx:*BootContext,node:*BootNode,sig:*BootNativeSign
  if (node.flags&4)!=0{ll_comma(ctx,any);ll_text(ctx,"...");}ll_text(ctx,")");
 }
 fn ll_slot_address(ctx:*BootContext,slot:*BootNativeSlot,id:i32,role:*u8){
- slot.address=ll_id(ctx);ll_begin(ctx,slot.address);fprintf(ctx.output,"getelementptr i8, ptr %%abi%s%d, i64 0\n",role,id);
+ slot.address=ll_id(ctx);ll_begin(ctx,slot.address);fprintf(ctx.output,"getelementptr i8, ptr %%abi%s%d, i64 0",role,id);ll_end(ctx);
 }
 fn ll_slot_offset(ctx:*BootContext,address:i32,offset:i32)->i32{
  if offset==0{return address;}
- let id:i32=ll_id(ctx);ll_begin(ctx,id);fprintf(ctx.output,"getelementptr i8, ptr %%r%d, i64 %d\n",address,offset);return id;
+ let id:i32=ll_id(ctx);ll_begin(ctx,id);fprintf(ctx.output,"getelementptr i8, ptr %%r%d, i64 %d",address,offset);ll_end(ctx);return id;
 }
 fn ll_get_piece(ctx:*BootContext,code:i32,address:i32,offset:i32)->i32{
  let p:i32=ll_slot_offset(ctx,address,offset);let id:i32=ll_id(ctx);ll_begin(ctx,id);ll_text(ctx,"load ");ll_piece(ctx,code);
- fprintf(ctx.output,", ptr %%r%d, align 1\n",p);return id;
+ fprintf(ctx.output,", ptr %%r%d, align 1",p);ll_end(ctx);return id;
 }
 fn ll_put_value(ctx:*BootContext,slot:*BootNativeSlot,value:i32){
  // A small Darwin argument can consume an eightbyte register even if its
  // language representation is three bytes. Initialize the entire scratch slot.
- if slot.mode==ABI_PARTS{fprintf(ctx.output,"  store [%llu x i8] zeroinitializer, ptr %%r%d, align 1\n",ll_abi_width(slot.ty),slot.address);}
+ if slot.mode==ABI_PARTS{fprintf(ctx.output,"  store [%llu x i8] zeroinitializer, ptr %%r%d, align 1",ll_abi_width(slot.ty),slot.address);ll_end(ctx);}
  ll_store(ctx,slot.ty,value,slot.address);
  if slot.mode==ABI_PARTS{
   slot.first=ll_get_piece(ctx,slot.a,slot.address,0);
@@ -76,19 +76,19 @@ fn ll_save_piece(ctx:*BootContext,slot:*BootNativeSlot,second:bool,named:bool,va
  let mut code:i32=slot.a;let mut offset:i32=0;if second{code=slot.b;offset=8;}
  let p:i32=ll_slot_offset(ctx,slot.address,offset);ll_text(ctx,"  store ");ll_piece(ctx,code);ll_text(ctx," ");
  if named{fprintf(ctx.output,"%%n%d",slot.param.id);if second{ll_text(ctx,"_1");}}else{ll_reg(ctx,value);}
- fprintf(ctx.output,", ptr %%r%d, align 1\n",p);
+ fprintf(ctx.output,", ptr %%r%d, align 1",p);ll_end(ctx);
 }
 fn ll_unpack_result(ctx:*BootContext,slot:*BootNativeSlot,id:i32)->i32{
  if slot.mode==ABI_EMPTY{
   if slot.ty.kind==BY_VOID{return ll_unit(ctx);}
-  let zero:i32=ll_id(ctx);ll_begin(ctx,zero);ll_text(ctx,"freeze ");ll_type(ctx,slot.ty);ll_text(ctx," zeroinitializer\n");return zero;
+  let zero:i32=ll_id(ctx);ll_begin(ctx,zero);ll_text(ctx,"freeze ");ll_type(ctx,slot.ty);ll_text(ctx," zeroinitializer");ll_end(ctx);return zero;
  }
  if slot.mode==ABI_SCALAR{return id;}
  if slot.mode==ABI_PARTS{
   if slot.b==0{ll_save_piece(ctx,slot,false,false,id);}
   else{
    let mut i:i32=0;while i<2{let part:i32=ll_id(ctx);ll_begin(ctx,part);ll_text(ctx,"extractvalue ");ll_native_result(ctx,slot,false);
-    fprintf(ctx.output," %%r%d, %d\n",id,i);ll_save_piece(ctx,slot,i==1,false,part);i=i+1;}
+    fprintf(ctx.output," %%r%d, %d",id,i);ll_end(ctx);ll_save_piece(ctx,slot,i==1,false,part);i=i+1;}
   }
  }
  return ll_load(ctx,slot.ty,slot.address);
@@ -111,7 +111,7 @@ pub fn ll_native_call(ctx:*BootContext,node:*BootNode)->i32{
   if ty.kind==BY_F32{ty=boot_type(ctx,BY_F64);}else if ty.kind!=BY_PTR && !ll_float(ty) && ll_bits(ty)<32{ty=boot_type(ctx,BY_I32);}
   ll_value(ctx,ty,arg.llvm_value);arg=arg.next;
  }
- ll_text(ctx,")\n");return ll_unpack_result(ctx,ret,id);
+ ll_text(ctx,")");ll_end(ctx);return ll_unpack_result(ctx,ret,id);
 }
 fn ll_return_native(ctx:*BootContext,s:*BootNativeSlot,value:i32){
  if s.mode==ABI_EMPTY{ll_text(ctx,"  ret void\n");return;}

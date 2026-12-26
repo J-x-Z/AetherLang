@@ -1,0 +1,264 @@
+// Direct LLVM debug emission. Locations only refer to tokens from parsed
+// modules. Synthetic control flow uses line zero and cannot invent a source
+// line. All metadata is arena-owned and emitted in deterministic creation order.
+use model::*;
+use runtime::*;
+use debug_c::{debug_prepare,debug_token,debug_name,debug_task};
+use type_model::boot_layout;
+
+const DI_FILE:i32=1;
+const DI_FUNCTION:i32=2;
+const DI_BLOCK:i32=3;
+const DI_POINT:i32=4;
+const DI_LOCAL:i32=5;
+const DI_TYPE:i32=6;
+const DI_IN_FILE:i32=7;
+pub struct DIRecord {
+ id:i32,kind:i32,line:i32,column:i32,scope:i32,file:i32,extra:i32,
+ source:*u8,node:*BootNode,ty:*BootType,next:*DIRecord,bucket:*DIRecord
+}
+struct DIState {
+ first:*DIRecord,last:*DIRecord,files:*DIRecord,types:**DIRecord,mask:u64,
+ serial:i32,root:i32,point:*DIRecord
+}
+fn di_id(d:*DIState)->i32{d.serial+=1;return d.serial;}
+fn di_new(ctx:*BootContext,kind:i32)->*DIRecord {
+ let d:*DIState=ctx.llvm_debug as *DIState;
+ let r:*DIRecord=boot_alloc(ctx,size_of(DIRecord) as u64) as *DIRecord;
+ if ctx.failed{return 0 as *DIRecord;}
+ r.kind=kind;r.id=di_id(d);
+ if d.first==0 as *DIRecord{d.first=r;}else{d.last.next=r;}
+ d.last=r;
+ return r;
+}
+fn di_file(ctx:*BootContext,path:*u8)->i32 {
+ let d:*DIState=ctx.llvm_debug as *DIState;
+ let mut f:*DIRecord=d.files;
+ while f!=0 as *DIRecord {
+  if f.source==path || strcmp(f.source,path)==0{return f.id;}
+  f=f.bucket;
+ }
+ f=di_new(ctx,DI_FILE);if ctx.failed{return 0;}
+ f.source=path;f.bucket=d.files;d.files=f;
+ return f.id;
+}
+pub fn di_begin(ctx:*BootContext)->bool {
+ if !debug_prepare(ctx){return false;}
+ let d:*DIState=boot_alloc(ctx,size_of(DIState) as u64) as *DIState;
+ if ctx.failed{return false;}
+ let mut capacity:u64=64;let mut count:u64=0;
+ let mut ty:*BootType=ctx.types;
+ while ty!=0 as *BootType{count+=1;ty=ty.next;}
+ while capacity<count*2{capacity*=2;}
+ d.types=boot_alloc(ctx,capacity*(size_of(*DIRecord) as u64)) as **DIRecord;
+ if ctx.failed{return false;}
+ d.mask=capacity-1;d.serial=5;ctx.llvm_debug=d as *void;
+ d.root=di_file(ctx,ctx.root_module.path);
+ return !ctx.failed;
+}
+fn di_point(ctx:*BootContext,scope:i32,file:i32,line:i32,column:i32)->*DIRecord {
+ let point:*DIRecord=di_new(ctx,DI_POINT);
+ if ctx.failed{return 0 as *DIRecord;}
+ point.scope=scope;point.file=file;point.line=line;
+ if column>0 && column<=65535{point.column=column;}
+ return point;
+}
+pub fn di_function(ctx:*BootContext,item:*BootNode) {
+ let d:*DIState=ctx.llvm_debug as *DIState;
+ if d==0 as *DIState || ctx.failed{return;}
+ let sub:*DIRecord=di_new(ctx,DI_FUNCTION);if ctx.failed{return;}
+ sub.node=item;sub.extra=di_id(d);
+ let mut token:*BootToken=debug_token(ctx,item);
+ let task:*BootNode=debug_task(ctx,item);
+ if task!=0 as *BootNode{token=debug_token(ctx,task);}
+ if token!=0 as *BootToken{sub.file=di_file(ctx,token.path);sub.line=token.line;}
+ else if item.owner!=0 as *BootModule && item.owner.path!=0 as *u8{sub.file=di_file(ctx,item.owner.path);}
+ else{sub.file=d.root;}
+ d.point=di_point(ctx,sub.id,sub.file,0,0);
+ fprintf(ctx.output," !dbg !%d",sub.id);
+}
+pub fn di_function_end(ctx:*BootContext){
+ let d:*DIState=ctx.llvm_debug as *DIState;
+ if d!=0 as *DIState{d.point=0 as *DIRecord;}
+}
+pub fn di_enter(ctx:*BootContext,node:*BootNode)->*DIRecord {
+ let d:*DIState=ctx.llvm_debug as *DIState;
+ if d==0 as *DIState || d.point==0 as *DIRecord || ctx.failed{return 0 as *DIRecord;}
+ let old:*DIRecord=d.point;let token:*BootToken=debug_token(ctx,node);
+ let mut file:i32=old.file;let mut scope:i32=old.scope;
+ let mut line:i32=0;let mut column:i32=0;
+ if token!=0 as *BootToken {
+  file=di_file(ctx,token.path);line=token.line;column=token.column;
+ }
+ if node.kind==BN_BLOCK || old.file!=file {
+  let mut kind:i32=DI_IN_FILE;if node.kind==BN_BLOCK{kind=DI_BLOCK;}
+  let block:*DIRecord=di_new(ctx,kind);if ctx.failed{return old;}
+  block.scope=scope;block.file=file;block.line=line;scope=block.id;
+ }
+ if old.scope!=scope || old.line!=line || old.column!=column {
+  d.point=di_point(ctx,scope,file,line,column);
+ }
+ return old;
+}
+pub fn di_leave(ctx:*BootContext,old:*DIRecord) {
+ if old!=0 as *DIRecord{let d:*DIState=ctx.llvm_debug as *DIState;d.point=old;}
+}
+// The alloca and store remain ordinary instructions. A debugger can inspect
+// each visible instance even when two task states restore the same name.
+pub fn di_local(ctx:*BootContext,node:*BootNode,argument:i32) {
+ let d:*DIState=ctx.llvm_debug as *DIState;
+ if d==0 as *DIState || d.point==0 as *DIRecord || ctx.failed{return;}
+ if node.ty.kind==BY_VOID || node.name==0 as *u8 || node.name[0]==0{return;}
+ let var:*DIRecord=di_new(ctx,DI_LOCAL);if ctx.failed{return;}
+ var.node=node;var.scope=d.point.scope;var.file=d.point.file;var.extra=argument;
+ let token:*BootToken=debug_token(ctx,node);
+ if token!=0 as *BootToken{var.line=token.line;var.file=di_file(ctx,token.path);}
+ fprintf(ctx.output,"  call void @llvm.dbg.declare(metadata ptr %%v%d, metadata !%d, metadata !DIExpression()), !dbg !%d\n",node.id,var.id,d.point.id);
+}
+pub fn di_annotation(ctx:*BootContext) {
+ let d:*DIState=ctx.llvm_debug as *DIState;
+ if d!=0 as *DIState && d.point!=0 as *DIRecord{fprintf(ctx.output,", !dbg !%d",d.point.id);}
+}
+
+fn di_string_bytes(out:*void,text:*u8) {
+ if text==0 as *u8{return;}
+ let mut i:u64=0;
+ while text[i]!=0 {
+  let c:u8=text[i];i+=1;
+  if c<32 || c==34 || c==92 || c>=127{fprintf(out,"\\%02X",c as u32);}
+  else{fputc(c as i32,out);}
+ }
+}
+fn di_string(out:*void,text:*u8){fputc(34,out);di_string_bytes(out,text);fputc(34,out);}
+fn di_name(ctx:*BootContext,node:*BootNode) {
+ let out:*void=ctx.output;
+ let mut role:*u8="v";
+ if node.kind==BN_FN{role="f";}
+ fprintf(out,"\"a%d_%s%d",ctx.c_namespace,role,node.id);
+ if node.kind==BN_FN {
+  let task:*BootNode=debug_task(ctx,node);
+  if task!=0 as *BootNode{fputs("__",out);di_string_bytes(out,debug_name(task));}
+ }
+ let name:*u8=debug_name(node);
+ if name!=0 as *u8 && name[0]!=0{fputs("__",out);di_string_bytes(out,name);}
+ fputc(34,out);
+}
+// Intern before following child types. The final pass extends the work list
+// as needed, including for a pointer that refers back to its own record type.
+fn di_type_ref(ctx:*BootContext,raw:*BootType) {
+ if ctx.failed{return;}
+ if raw==0 as *BootType{fputs("null",ctx.output);return;}
+ let ty:*BootType=boot_storage_type(raw);
+ if ty==0 as *BootType || ty.kind==BY_VOID || ty.kind==BY_NEVER{fputs("null",ctx.output);return;}
+ let d:*DIState=ctx.llvm_debug as *DIState;
+ let slot:u64=((ty as u64)/16)&d.mask;
+ let mut r:*DIRecord=d.types[slot];
+ while r!=0 as *DIRecord && r.ty!=ty{r=r.bucket;}
+ if r==0 as *DIRecord {
+  r=di_new(ctx,DI_TYPE);
+  if ctx.failed{return;}
+  r.ty=ty;r.bucket=d.types[slot];d.types[slot]=r;
+ }
+ fprintf(ctx.output,"!%d",r.id);
+}
+fn di_primitive(kind:i32)->*u8 {
+ if kind==BY_BOOL{return "bool";}
+ if kind==BY_I8{return "i8";}if kind==BY_U8{return "u8";}
+ if kind==BY_I16{return "i16";}if kind==BY_U16{return "u16";}
+ if kind==BY_I32{return "i32";}if kind==BY_U32{return "u32";}
+ if kind==BY_I64{return "i64";}if kind==BY_U64{return "u64";}
+ if kind==BY_F32{return "f32";}if kind==BY_F64{return "f64";}
+ return "opaque";
+}
+fn di_type(ctx:*BootContext,r:*DIRecord) {
+ let out:*void=ctx.output;let ty:*BootType=r.ty;
+ if boot_indirect(ty){
+  fputs("!DIDerivedType(tag: DW_TAG_pointer_type, baseType: ",out);
+  di_type_ref(ctx,ty.inner);fputs(", size: 64)",out);return;
+ }
+ if !boot_layout(ctx,ty,0,ctx.cursor){return;}
+ if ty.layout_size>2305843009213693951{boot_error(ctx,ctx.cursor,"DWARF bit size overflows");return;}
+ let bits:u64=ty.layout_size*8;
+ if ty.kind==BY_ARRAY || ty.kind==BY_VECTOR{
+  fputs("!DICompositeType(tag: DW_TAG_array_type, baseType: ",out);di_type_ref(ctx,ty.inner);
+  if ty.kind==BY_VECTOR{fputs(", flags: DIFlagVector",out);}
+  fprintf(out,", size: %llu, elements: !{!DISubrange(count: %llu)})",bits,ty.extent);return;
+ }
+ if ty.kind==BY_STRUCT || ty.kind==BY_ENUM {
+  let mut tag:*u8="DW_TAG_structure_type";
+  if ty.union_layout{tag="DW_TAG_union_type";}
+  fprintf(out,"distinct !DICompositeType(tag: %s, name: ",tag);
+  if ty.name==0 as *u8{fprintf(out,"\"a%d_s%d\"",ctx.c_namespace,ty.id);}else{di_string(out,ty.name);}
+  fprintf(out,", size: %llu, align: %llu, elements: !{",bits,ty.layout_align*8);
+  if ty.kind==BY_ENUM {
+   // Show the checked discriminant and raw aligned storage. Do not describe
+   // inactive variants as live fields.
+   fputs("!DIDerivedType(tag: DW_TAG_member, name: \"tag\", baseType: !3, size: 32)",out);
+   if ty.extent!=0 && ty.inner!=0 as *BootType {
+    if !boot_layout(ctx,ty.inner,0,ctx.cursor){return;}
+    let payload:u64=ty.extent*ty.inner.layout_size*8;
+    fputs(", !DIDerivedType(tag: DW_TAG_member, name: \"payload\", baseType: !DICompositeType(tag: DW_TAG_array_type, baseType: ",out);
+    di_type_ref(ctx,ty.inner);
+    fprintf(out,", size: %llu, elements: !{!DISubrange(count: %llu)}), size: %llu, offset: %llu)",payload,ty.extent,payload,bits-payload);
+   }
+  }else{
+   let mut field:*BootNode=ty.fields;let mut first:bool=true;
+   while field!=0 as *BootNode && !ctx.failed {
+    if field.ty.layout_size!=0 {
+     if !first{fputs(", ",out);}first=false;
+     fputs("!DIDerivedType(tag: DW_TAG_member, name: ",out);di_string(out,field.name);
+     fputs(", baseType: ",out);di_type_ref(ctx,field.ty);
+     fprintf(out,", size: %llu, offset: %llu)",field.ty.layout_size*8,(field.value as u64)*8);
+    }
+    field=field.next;
+   }
+  }
+  fputs("})",out);return;
+ }
+ let mut encoding:*u8="DW_ATE_unsigned";
+ if ty.kind==BY_BOOL{encoding="DW_ATE_boolean";}
+ else if ty.kind==BY_F32 || ty.kind==BY_F64{encoding="DW_ATE_float";}
+ else if ty.kind>=BY_I8 && ty.kind<=BY_I64 && ty.kind%2==0{encoding="DW_ATE_signed";}
+ fprintf(out,"!DIBasicType(name: \"%s\", size: %llu, encoding: %s)",di_primitive(ty.kind),bits,encoding);
+}
+
+pub fn di_finish(ctx:*BootContext) {
+ let d:*DIState=ctx.llvm_debug as *DIState;
+ if d==0 as *DIState || ctx.failed{return;}
+ let out:*void=ctx.output;
+ fputs("!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!1, !2}\n",out);
+ let mut optimized:*u8="false";let mut flags:*u8="DISPFlagDefinition";
+ if ctx.debug_optimized{optimized="true";flags="DISPFlagDefinition | DISPFlagOptimized";}
+ fprintf(out,"!0 = distinct !DICompileUnit(language: DW_LANG_C11, file: !%d, producer: \"AetherLang %s\", isOptimized: %s, runtimeVersion: 0, emissionKind: FullDebug)\n",d.root,boot_version(),optimized);
+ fputs("!1 = !{i32 2, !\"Dwarf Version\", i32 4}\n!2 = !{i32 2, !\"Debug Info Version\", i32 3}\n",out);
+ fputs("!3 = !DIBasicType(name: \"u32\", size: 32, encoding: DW_ATE_unsigned)\n",out);
+ let mut r:*DIRecord=d.first;
+ while r!=0 as *DIRecord && !ctx.failed {
+  fprintf(out,"!%d = ",r.id);
+  if r.kind==DI_FILE{
+   fputs("!DIFile(filename: ",out);di_string(out,r.source);fputs(", directory: \"\")",out);
+  }else if r.kind==DI_FUNCTION{
+   fputs("distinct !DISubprogram(name: ",out);di_name(ctx,r.node);
+   fprintf(out,", scope: !%d, file: !%d, line: %d, type: !%d, scopeLine: %d, spFlags: %s, unit: !0)\n",r.file,r.file,r.line,r.extra,r.line,flags);
+   fprintf(out,"!%d = !DISubroutineType(types: !{",r.extra);
+   di_type_ref(ctx,r.node.ty);
+   let mut param:*BootNode=r.node.params;
+   while param!=0 as *BootNode && !ctx.failed{fputs(", ",out);di_type_ref(ctx,param.ty);param=param.next;}
+   fputs("})",out);
+  }else if r.kind==DI_BLOCK{
+   fprintf(out,"distinct !DILexicalBlock(scope: !%d, file: !%d, line: %d, column: 0)",r.scope,r.file,r.line);
+  }else if r.kind==DI_IN_FILE{
+   fprintf(out,"!DILexicalBlockFile(scope: !%d, file: !%d, discriminator: 0)",r.scope,r.file);
+  }else if r.kind==DI_POINT{
+   fprintf(out,"!DILocation(line: %d, column: %d, scope: !%d)",r.line,r.column,r.scope);
+  }else if r.kind==DI_LOCAL{
+   fputs("!DILocalVariable(name: ",out);di_name(ctx,r.node);
+   if r.extra!=0{fprintf(out,", arg: %d",r.extra);}
+   fprintf(out,", scope: !%d, file: !%d, line: %d, type: ",r.scope,r.file,r.line);
+   di_type_ref(ctx,r.node.ty);fputc(41,out);
+  }else if r.kind==DI_TYPE{
+   di_type(ctx,r);
+  }else{boot_error(ctx,ctx.cursor,"unknown debug metadata kind");return;}
+  fputc(10,out);r=r.next;
+ }
+}

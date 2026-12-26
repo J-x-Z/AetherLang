@@ -1,4 +1,4 @@
-// C line directives for the self-hosted compiler. Async and other lowering
+// Source location checks shared by C and LLVM. Async and other lowering
 // passes may lex helper code using the current user's path. Only tokens from
 // a loaded module can identify an actual source line. Generic clones retain
 // their token identity even when the instantiation is in another module.
@@ -50,12 +50,20 @@ fn debug_path(out:*void,path:*u8) {
  }
  fputc(34,out);
 }
-pub fn debug_location(ctx:*BootContext,node:*BootNode) {
- if !ctx.debug_c{return;}
+pub fn debug_token(ctx:*BootContext,node:*BootNode)->*BootToken {
  let map:*DebugMap=ctx.debug_map as *DebugMap;
- let mut token:*BootToken=0 as *BootToken;
- if node!=0 as *BootNode {token=node.token;}
+ if node==0 as *BootNode{return 0 as *BootToken;}
+ let token:*BootToken=node.token;
  if token==0 as *BootToken || token.path==0 as *u8 || token.line<1 || map.tokens[debug_slot(map,token)]!=token {
+  return 0 as *BootToken;
+ }
+ return token;
+}
+pub fn debug_location(ctx:*BootContext,node:*BootNode) {
+ if !ctx.source_debug{return;}
+ let map:*DebugMap=ctx.debug_map as *DebugMap;
+ let token:*BootToken=debug_token(ctx,node);
+ if token==0 as *BootToken {
   if map.path!=0 as *u8 || map.line==0 {fputs("\n#line 1 \"<aether-generated>\"\n",ctx.output);}
   map.path=0 as *u8;map.line=1;return;
  }
@@ -80,7 +88,7 @@ pub fn debug_text(ctx:*BootContext,text:*u8) {
 }
 // The original unique prefix survives shadowing, macro names, and separate
 // generic instantiations. Never alter foreign symbols or public storage ABI.
-fn debug_name(node:*BootNode)->*u8 {
+pub fn debug_name(node:*BootNode)->*u8 {
  let mut name:*u8=node.name;
  if node.kind==BN_FN && node.token!=0 as *BootToken && node.token.kind==BT_IDENT
     && strcmp(node.token.text,"fn")==0 && node.token.next!=0 as *BootToken && node.token.next.kind==BT_IDENT {
@@ -97,19 +105,24 @@ fn debug_identifier(ctx:*BootContext,name:*u8) {
  }
  fprintf(ctx.output,"__%s",name);
 }
-pub fn debug_suffix(ctx:*BootContext,node:*BootNode) {
- if !ctx.debug_c{return;}
+// Distinguish poll methods from different tasks even in the same module.
+pub fn debug_task(ctx:*BootContext,node:*BootNode)->*BootNode {
  let name:*u8=debug_name(node);
- // Distinguish poll methods from different tasks even in the same module.
  if node.kind==BN_FN && node.aux!=0 as *BootType && node.aux.async_frame &&
     name!=0 as *u8 && strcmp(name,"poll")==0 {
   let mut item:*BootNode=ctx.program.body;
   while item!=0 as *BootNode {
    if item.kind==BN_FN && item.ty!=0 as *BootType && item.ty.kind==BY_OWN && item.ty.inner==node.aux {
-    debug_identifier(ctx,debug_name(item));break;
+    return item;
    }
    item=item.next;
   }
  }
- debug_identifier(ctx,name);
+ return 0 as *BootNode;
+}
+pub fn debug_suffix(ctx:*BootContext,node:*BootNode) {
+ if !ctx.source_debug{return;}
+ let task:*BootNode=debug_task(ctx,node);
+ if task!=0 as *BootNode{debug_identifier(ctx,debug_name(task));}
+ debug_identifier(ctx,debug_name(node));
 }

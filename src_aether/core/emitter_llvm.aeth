@@ -6,6 +6,7 @@ use memory_volatile::vm_function;
 use llvm_expr::ll_statement;
 use native_abi::*;
 use llvm_native::*;
+use debug_llvm::{di_begin,di_finish,di_function,di_function_end,di_local};
 fn ll_signature(ctx:*BootContext,node:*BootNode,declaration:bool){
  let foreign:bool=(node.flags&2)!=0;let native_scalar:bool=boot_c_symbol(node) && !boot_abi_needed(node);
  if foreign || declaration {ll_text(ctx,"declare ");}else{ll_text(ctx,"define ");}
@@ -261,6 +262,7 @@ fn ll_entry(ctx:*BootContext,item:*BootNode){
 pub fn boot_emit_llvm(ctx:*BootContext)->bool{
  if ctx.failed||ctx.program==(0 as *BootNode)||ctx.output==(0 as *void){return false;}
  if !boot_choose_namespace(ctx){return false;}
+ if ctx.source_debug && !di_begin(ctx){return false;}
  let mut batch:i32=0;let mut remaining:i32=0;
  if ctx.emit_units {batch=ll_unit_batch(ctx);ll_unit_names(ctx,batch);if ctx.failed{return false;}ll_unit_header(ctx);}
  let mut item:*BootNode=ctx.program.body;
@@ -272,6 +274,7 @@ pub fn boot_emit_llvm(ctx:*BootContext)->bool{
  // the native driver. Match the seed's name for a whole-program module.
  ll_text(ctx,"source_filename = \"aether_module\"\n");
  ll_intrinsics(ctx);
+ if ctx.source_debug {ll_text(ctx,"declare void @llvm.dbg.declare(metadata, metadata, metadata)\n");}
  if ctx.uses_errno && !ctx.errno_declared {fprintf(ctx.output,"declare ptr @%s()\n",ctx.errno_name);}
  let mut ty:*BootType=ctx.types;
  while ty!=(0 as *BootType){
@@ -319,12 +322,20 @@ pub fn boot_emit_llvm(ctx:*BootContext)->bool{
     }
     remaining-=1;ll_unit_mark(ctx,item);
    }
-   ctx.function=item;ctx.llvm_serial=0;ctx.llvm_break=0;ctx.llvm_continue=0;ll_signature(ctx,item,false);ll_definition_attrs(ctx);ll_text(ctx," {\n");ll_label(ctx,0);
+   ctx.function=item;ctx.llvm_serial=0;ctx.llvm_break=0;ctx.llvm_continue=0;ll_signature(ctx,item,false);ll_definition_attrs(ctx);di_function(ctx,item);ll_text(ctx," {\n");ll_label(ctx,0);
    ll_allocas(ctx,item.params,false);ll_allocas(ctx,item.body,false);
-   let mut param:*BootNode=item.params;while param!=(0 as *BootNode){if ll_bulk(param.ty){ll_copy(ctx,param.ty,ll_named(ctx,"v",param.id),ll_named(ctx,"arg",param.id),vm_function(ctx));}else if param.ty.kind!=BY_VOID{ll_store_op(ctx);ll_type(ctx,param.ty);fprintf(ctx.output," %%arg%d, ptr %%v%d\n",param.id,param.id);}param=param.next;}
+   let mut param:*BootNode=item.params;
+   let mut position:i32=0;
+   while param!=0 as *BootNode && !ctx.failed {
+    position+=1;
+    if ll_bulk(param.ty){ll_copy(ctx,param.ty,ll_named(ctx,"v",param.id),ll_named(ctx,"arg",param.id),vm_function(ctx));}
+    else if param.ty.kind!=BY_VOID{ll_store_op(ctx);ll_type(ctx,param.ty);fprintf(ctx.output," %%arg%d, ptr %%v%d",param.id,param.id);ll_end(ctx);}
+    if ctx.source_debug{di_local(ctx,param,position);}
+    param=param.next;
+   }
    ll_statement(ctx,item.body);
-   if !ctx.llvm_terminated{if item.ty.kind==BY_VOID&&(item.flags&BF_NAKED)==0{ll_return_void(ctx);}else{ll_text(ctx,"  unreachable\n");}}
-   ll_text(ctx,"}\n");if (item.flags&BF_EXPORT)!=0 && boot_abi_needed(item){ll_export_wrapper(ctx,item);}
+   if !ctx.llvm_terminated{if item.ty.kind==BY_VOID&&(item.flags&BF_NAKED)==0{ll_return_void(ctx);}else{ll_text(ctx,"  unreachable");ll_end(ctx);}}
+   di_function_end(ctx);ll_text(ctx,"}\n");if (item.flags&BF_EXPORT)!=0 && boot_abi_needed(item){ll_export_wrapper(ctx,item);}
    if ctx.emit_units {
     ll_globals(ctx,item.body);ll_unit_edges(ctx,item);
     if !ctx.no_main && item.owner==ctx.root_module && strcmp(item.name,"main")==0 {ll_entry(ctx,item);}
@@ -338,5 +349,6 @@ pub fn boot_emit_llvm(ctx:*BootContext)->bool{
    ll_entry(ctx,item);
   }item=item.next;
  }
+ di_finish(ctx);
  if ferror(ctx.output)!=0{boot_error(ctx,ctx.cursor,"failed writing LLVM IR");}return !ctx.failed;
 }

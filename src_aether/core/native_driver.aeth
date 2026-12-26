@@ -65,7 +65,7 @@ pub fn boot_native_publish(ctx:*BootContext,options:*BootCommand,source:*u8,stag
  n=n+1;if ctx.target.machine!=0{args[n]=ctx.target.argument;n=n+1;}args[n]=options.optimize;n=n+1;
  let input:*u8=boot_tool_path(ctx,source);if ctx.failed{return false;}
  let mut debug:*DebugDarwin=0 as *DebugDarwin;
- if ctx.debug_c {
+ if ctx.source_debug {
   args[n]="-g";n+=1;args[n]="-fno-omit-frame-pointer";n+=1;args[n]="-fno-optimize-sibling-calls";n+=1;
   let map:*u8=boot_debug_prefix(ctx,input);if ctx.failed{return false;}
   if map!=0 as *u8 {args[n]=map;n+=1;}

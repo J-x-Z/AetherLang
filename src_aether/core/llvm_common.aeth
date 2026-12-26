@@ -3,10 +3,17 @@ use native_abi::{boot_abi_needed,ABI_WIN64};
 use host_posix::boot_windows_abi;
 use runtime::*;
 use emitter::boot_storage_name;
+use debug_llvm::di_annotation;
 use memory_volatile::{vm_function,vm_access};
 extern "C" {fn strtod(text:*u8,end:**u8)->f64;}
 // Direct opaque-pointer LLVM IR utilities. No LLVM/Rust emitter is invoked.
 pub fn ll_text(ctx:*BootContext,text:*u8){fputs(text,ctx.output);}
+// The sole terminator for instruction lines in source functions. Labels,
+// globals and the ABI wrappers have no source position.
+pub fn ll_end(ctx:*BootContext){
+ if ctx.llvm_debug!=0 as *void{di_annotation(ctx);}
+ fputc(10,ctx.output);
+}
 pub fn ll_definition_attrs(ctx:*BootContext){
  if ctx.target.system==BT_FREESTANDING{ll_text(ctx," noredzone");}
  if ctx.target.system==BT_FREESTANDING && ctx.target.machine==EM_AARCH64{ll_text(ctx," \"target-features\"=\"+strict-align\"");}
@@ -14,9 +21,9 @@ pub fn ll_definition_attrs(ctx:*BootContext){
 pub fn ll_return_void(ctx:*BootContext){
  if (ctx.function.flags&BF_INTERRUPT)!=0 {
   // The CPU observes the original frame at interrupt return. Keep its final stores live.
-  fprintf(ctx.output,"  call void asm sideeffect \"\", \"r,~{memory}\"(ptr %%arg%d)\n",ctx.function.params.id);
+  fprintf(ctx.output,"  call void asm sideeffect \"\", \"r,~{memory}\"(ptr %%arg%d)",ctx.function.params.id);ll_end(ctx);
  }
- ll_text(ctx,"  ret void\n");
+ ll_text(ctx,"  ret void");ll_end(ctx);
 }
 pub fn ll_id(ctx:*BootContext)->i32{ctx.llvm_serial=ctx.llvm_serial+1;return ctx.llvm_serial;}
 pub fn ll_type(ctx:*BootContext,ty:*BootType){
@@ -30,7 +37,7 @@ pub fn ll_type(ctx:*BootContext,ty:*BootType){
  fprintf(ctx.output,"i%d",ll_bits(ty));
 }
 pub fn ll_return_type(ctx:*BootContext,ty:*BootType){if ty.kind==BY_VOID{ll_text(ctx,"void");}else{ll_type(ctx,ty);}}
-pub fn ll_unit(ctx:*BootContext)->i32{let id:i32=ll_id(ctx);ll_begin(ctx,id);ll_text(ctx,"select i1 true, {} zeroinitializer, {} zeroinitializer\n");return id;}
+pub fn ll_unit(ctx:*BootContext)->i32{let id:i32=ll_id(ctx);ll_begin(ctx,id);ll_text(ctx,"select i1 true, {} zeroinitializer, {} zeroinitializer");ll_end(ctx);return id;}
 pub fn ll_bits(ty:*BootType)->i32{
  if ty.kind==BY_BOOL{return 1;}if ty.kind==BY_I8||ty.kind==BY_U8{return 8;}
  if ty.kind==BY_I16||ty.kind==BY_U16{return 16;}if ty.kind==BY_I32||ty.kind==BY_U32{return 32;}return 64;
@@ -69,9 +76,9 @@ pub fn ll_attr(ctx:*BootContext,ty:*BootType){
  if ty.kind==BY_I8||ty.kind==BY_I16{ll_text(ctx,"signext ");}
 }
 pub fn ll_label(ctx:*BootContext,id:i32){fprintf(ctx.output,"b%d:\n",id);ctx.llvm_block=id;ctx.llvm_terminated=false;}
-pub fn ll_jump(ctx:*BootContext,id:i32){fprintf(ctx.output,"  br label %%b%d\n",id);ctx.llvm_terminated=true;}
+pub fn ll_jump(ctx:*BootContext,id:i32){fprintf(ctx.output,"  br label %%b%d",id);ll_end(ctx);ctx.llvm_terminated=true;}
 pub fn ll_branch(ctx:*BootContext,condition:i32,yes:i32,no:i32){
- fprintf(ctx.output,"  br i1 %%r%d, label %%b%d, label %%b%d\n",condition,yes,no);ctx.llvm_terminated=true;
+ fprintf(ctx.output,"  br i1 %%r%d, label %%b%d, label %%b%d",condition,yes,no);ll_end(ctx);ctx.llvm_terminated=true;
 }
 pub fn ll_integer(ctx:*BootContext,value:i64,ty:*BootType){
  let bits:i32=ll_bits(ty);let mut number:u64=value as u64;
@@ -98,10 +105,10 @@ pub fn ll_bulk(ty:*BootType)->bool{
  return (storage.kind==BY_ARRAY||storage.kind==BY_STRUCT||storage.kind==BY_ENUM) && storage.layout_size>16;
 }
 pub fn ll_named(ctx:*BootContext,name:*u8,index:i32)->i32{
- let id:i32=ll_id(ctx);ll_begin(ctx,id);fprintf(ctx.output,"getelementptr i8, ptr %%%s%d, i64 0\n",name,index);return id;
+ let id:i32=ll_id(ctx);ll_begin(ctx,id);fprintf(ctx.output,"getelementptr i8, ptr %%%s%d, i64 0",name,index);ll_end(ctx);return id;
 }
 pub fn ll_out(ctx:*BootContext)->i32{
- let id:i32=ll_id(ctx);ll_begin(ctx,id);ll_text(ctx,"getelementptr i8, ptr %out, i64 0\n");return id;
+ let id:i32=ll_id(ctx);ll_begin(ctx,id);ll_text(ctx,"getelementptr i8, ptr %out, i64 0");ll_end(ctx);return id;
 }
 pub fn ll_needs_snapshot(ctx:*BootContext,node:*BootNode,delayed:bool)->bool{
  if !ll_bulk(node.ty)||(!delayed&&!vm_access(ctx,node)){return false;}
@@ -109,26 +116,26 @@ pub fn ll_needs_snapshot(ctx:*BootContext,node:*BootNode,delayed:bool)->bool{
 }
 pub fn ll_copy(ctx:*BootContext,ty:*BootType,dst:i32,src:i32,qualified:bool){
  fprintf(ctx.output,"  call void @llvm.memmove.p0.p0.i64(ptr %%r%d, ptr %%r%d, i64 %llu, i1 ",dst,src,boot_storage_type(ty).layout_size);
- if qualified{ll_text(ctx,"true)\n");}else{ll_text(ctx,"false)\n");}
+ if qualified{ll_text(ctx,"true)");ll_end(ctx);}else{ll_text(ctx,"false)");ll_end(ctx);}
 }
 pub fn ll_sret(ctx:*BootContext,ty:*BootType){ll_text(ctx,"ptr sret(");ll_type(ctx,ty);ll_text(ctx,") ");}
 pub fn ll_load(ctx:*BootContext,ty:*BootType,pointer:i32)->i32{return ll_load_access(ctx,ty,pointer,vm_function(ctx));}
 pub fn ll_load_access(ctx:*BootContext,ty:*BootType,pointer:i32,qualified:bool)->i32{
  if ty.kind==BY_VOID{return ll_unit(ctx);}if ll_bulk(ty){return pointer;}
- let id:i32=ll_id(ctx);ll_begin(ctx,id);if qualified{ll_text(ctx,"load volatile ");}else{ll_text(ctx,"load ");}ll_type(ctx,ty);fprintf(ctx.output,", ptr %%r%d, align 1\n",pointer);return id;
+ let id:i32=ll_id(ctx);ll_begin(ctx,id);if qualified{ll_text(ctx,"load volatile ");}else{ll_text(ctx,"load ");}ll_type(ctx,ty);fprintf(ctx.output,", ptr %%r%d, align 1",pointer);ll_end(ctx);return id;
 }
 pub fn ll_store(ctx:*BootContext,ty:*BootType,value:i32,pointer:i32){ll_store_access(ctx,ty,value,pointer,vm_function(ctx));}
 pub fn ll_store_access(ctx:*BootContext,ty:*BootType,value:i32,pointer:i32,qualified:bool){
  if ty.kind==BY_VOID{return;}if ll_bulk(ty){ll_copy(ctx,ty,pointer,value,qualified);return;}
- if qualified{ll_text(ctx,"  store volatile ");}else{ll_text(ctx,"  store ");}ll_value(ctx,ty,value);fprintf(ctx.output,", ptr %%r%d, align 1\n",pointer);
+ if qualified{ll_text(ctx,"  store volatile ");}else{ll_text(ctx,"  store ");}ll_value(ctx,ty,value);fprintf(ctx.output,", ptr %%r%d, align 1",pointer);ll_end(ctx);
 }
 pub fn ll_read_named(ctx:*BootContext,ty:*BootType,name:*u8,index:i32)->i32{
  if ll_bulk(ty){return ll_named(ctx,name,index);}
- let id:i32=ll_id(ctx);ll_begin(ctx,id);ll_load_op(ctx);ll_type(ctx,ty);fprintf(ctx.output,", ptr %%%s%d\n",name,index);return id;
+ let id:i32=ll_id(ctx);ll_begin(ctx,id);ll_load_op(ctx);ll_type(ctx,ty);fprintf(ctx.output,", ptr %%%s%d",name,index);ll_end(ctx);return id;
 }
 pub fn ll_write_named(ctx:*BootContext,ty:*BootType,value:i32,name:*u8,index:i32){
  if ll_bulk(ty){ll_store(ctx,ty,value,ll_named(ctx,name,index));return;}
- ll_store_op(ctx);ll_value(ctx,ty,value);fprintf(ctx.output,", ptr %%%s%d\n",name,index);
+ ll_store_op(ctx);ll_value(ctx,ty,value);fprintf(ctx.output,", ptr %%%s%d",name,index);ll_end(ctx);
 }
 pub fn ll_field_index(ty:*BootType,field:*BootNode)->i32{
  let mut index:i32=0;let mut item:*BootNode=ty.fields;
@@ -140,23 +147,23 @@ pub fn ll_cast(ctx:*BootContext,value:i32,source:*BootType,target:*BootType)->i3
  if boot_indirect(source)&&boot_indirect(target){return value;}
  if b==BY_BOOL{
   ll_begin(ctx,id);if ll_float(source){ll_text(ctx,"fcmp une ");}else{ll_text(ctx,"icmp ne ");}
-  ll_value(ctx,source,value);if ll_float(source){ll_text(ctx,", 0.0\n");}else{ll_text(ctx,", 0\n");}return id;
+  ll_value(ctx,source,value);if ll_float(source){ll_text(ctx,", 0.0");ll_end(ctx);}else{ll_text(ctx,", 0");ll_end(ctx);}return id;
  }
  if b==BY_PTR {
-  let wide:i32=ll_cast(ctx,value,source,boot_type(ctx,BY_U64));ll_begin(ctx,id);fprintf(ctx.output,"inttoptr i64 %%r%d to ptr\n",wide);return id;
+  let wide:i32=ll_cast(ctx,value,source,boot_type(ctx,BY_U64));ll_begin(ctx,id);fprintf(ctx.output,"inttoptr i64 %%r%d to ptr",wide);ll_end(ctx);return id;
  }
- if a==BY_PTR{ll_begin(ctx,id);fprintf(ctx.output,"ptrtoint ptr %%r%d to ",value);ll_type(ctx,target);ll_text(ctx,"\n");return id;}
+ if a==BY_PTR{ll_begin(ctx,id);fprintf(ctx.output,"ptrtoint ptr %%r%d to ",value);ll_type(ctx,target);ll_end(ctx);return id;}
  if ll_float(source)&&!ll_float(target){
   ll_begin(ctx,id);ll_text(ctx,"call ");ll_type(ctx,target);
   if ll_signed(target){ll_text(ctx," @llvm.fptosi.sat.");}else{ll_text(ctx," @llvm.fptoui.sat.");}
-  fprintf(ctx.output,"i%d.f%d(",ll_bits(target),if_float_bits(source));ll_value(ctx,source,value);ll_text(ctx,")\n");return id;
+  fprintf(ctx.output,"i%d.f%d(",ll_bits(target),if_float_bits(source));ll_value(ctx,source,value);ll_text(ctx,")");ll_end(ctx);return id;
  }
  let mut operation:*u8=0 as *u8;
  if ll_float(source)&&ll_float(target){if b==BY_F64{operation="fpext";}else{operation="fptrunc";}}
  else{if ll_float(target){if ll_signed(source){operation="sitofp";}else{operation="uitofp";}}
  else{if ll_bits(source)==ll_bits(target){return value;}
  if ll_bits(source)>ll_bits(target){operation="trunc";}else{if ll_signed(source){operation="sext";}else{operation="zext";}}}}
- ll_begin(ctx,id);fprintf(ctx.output,"%s ",operation);ll_value(ctx,source,value);ll_text(ctx," to ");ll_type(ctx,target);ll_text(ctx,"\n");return id;
+ ll_begin(ctx,id);fprintf(ctx.output,"%s ",operation);ll_value(ctx,source,value);ll_text(ctx," to ");ll_type(ctx,target);ll_end(ctx);return id;
 }
 pub fn if_float_bits(ty:*BootType)->i32{if ty.kind==BY_F32{return 32;}return 64;}
 pub fn ll_globals(ctx:*BootContext,node:*BootNode){

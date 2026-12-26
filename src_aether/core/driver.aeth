@@ -122,8 +122,8 @@ fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regul
    if strcmp(arg,"-q")==0 || strcmp(arg,"--quiet")==0 {continue;}
    if strcmp(arg,"--fold-identities")==0 {ctx.fold_identities=true;continue;}
    if strcmp(arg,"-g")==0 {
-    if ctx.debug_c{return boot_arguments_error(ctx,"duplicate -g");}
-    ctx.debug_c=true;continue;
+    if ctx.source_debug{return boot_arguments_error(ctx,"duplicate -g");}
+    ctx.source_debug=true;continue;
    }
    if strcmp(arg,"--strip")==0 {
     if cmd.strip{return boot_arguments_error(ctx,"duplicate --strip");}
@@ -202,14 +202,16 @@ fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regul
  if ctx.emit_units && (cmd.output==0 as *u8 || ctx.target.machine!=0 || ctx.web) {
   return boot_arguments_error(ctx,"--emit-units requires a native hosted target and explicit -o output");
  }
- if ctx.debug_c {
+ if ctx.source_debug {
   if cmd.strip{return boot_arguments_error(ctx,"-g conflicts with --strip");}
-  if cmd.check || cmd.lsp || ctx.web || ctx.target.machine!=0 {
-   return boot_arguments_error(ctx,"-g requires hosted C code generation");
+  if cmd.check || cmd.lsp || ctx.web {
+   return boot_arguments_error(ctx,"-g requires hosted C or LLVM code generation");
   }
-  if backend==2 || format==2 || (backend==0 && format!=1 && (native || regular || format==3)) {
-   return boot_arguments_error(ctx,"-g requires --backend c or --emit-c");
+  if ctx.target.machine!=0 && (backend==1 || (format!=2 && format!=3)) {
+   return boot_arguments_error(ctx,"-g requires hosted C or cross-target --emit-llvm or LLVM --emit-obj");
   }
+  ctx.debug_optimized=strcmp(cmd.optimize,"-O0")!=0;
+  if ctx.emit_units{return boot_arguments_error(ctx,"-g requires whole-module emission");}
  }
  if cmd.strip {
   if cmd.check || cmd.lsp || format!=0 || ctx.web || ctx.target.machine!=0 || (!native && !regular) {
@@ -353,7 +355,7 @@ fn boot_compiler_entry(argc:i32,argv:**u8,regular:bool)->i32 {
   printf("Usage: aethc [build|check|proof-ir] SOURCE [-I DIR] [--backend llvm|c] [-O0..3] [--strip] [--fold-identities] [-o FILE]\n");
   printf("       [--emit-c|--emit-llvm|--emit-obj|--emit-units] [--target native|web|x86_64-unknown-none|aarch64-unknown-none] [--link-object FILE] [-l LIB] [--cc CC]\n");
   printf("       [--target x86_64-pc-windows-gnu|x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu for check or emission]\n");
-  printf("       [-g for hosted --backend c or --emit-c, incompatible with --strip]\n");
+  printf("       [-g for hosted C, LLVM IR and LLVM builds, incompatible with --strip and --emit-units]\n");
   printf("       [--max-modules N] [--max-depth N] [--source-mib N] [--arena-mib N]\n");return 0;
  }
  let ctx:*BootContext=boot_context_new(0 as *u8,0,"aether-core");
