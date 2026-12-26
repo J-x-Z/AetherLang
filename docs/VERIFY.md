@@ -2,7 +2,7 @@
 
 ## 运行
 
-从一次性开发 SDK 的 bin 目录设置 `BIN`。现有发布版不包含此命令。自举编译器和 JXZ 本身不需要 Python。可选的 `jxz verify` 在 POSIX 上另需 Python 3.10+ 标准库。开发脚本会链接检查器，单独编译 JXZ 时设置 `AETHER_VERIFY="$PWD/tools/verify/aether-verify"`。
+将 `BIN` 设为安装前缀的 bin 目录，将 `OUT` 设为新建的可写绝对路径。现有发布版不包含此命令。自举编译器和 JXZ 本身不需要 Python。可选的 `jxz verify` 在 POSIX 上另需 Python 3.10+ 标准库。开发脚本会链接检查器，单独编译 JXZ 时设置 `AETHER_VERIFY="$PWD/tools/verify/aether-verify"`。
 
 ```sh
 export AETHC="$BIN/aethc-native" AETHER_BACKEND=llvm
@@ -28,9 +28,11 @@ cd examples/verified/app
 ## 如何阅读结果
 
 - `checked` 是逐条列出的局部性质，在入口条件下成立。差分约束矩阵保存整数变量差值上界。仅在数学区间能排除回绕时保留仿射关系，否则恢复机器整数的完整值域。乘积以相同操作数的符号身份复用。循环先查初始条件，再为可变绑定引入任意同类型值，假定显式不变量，分别检查保持性和退出条件。不证明终止、前置条件满足性或所有调用者。
+- 根函数的 `requires` 是调用者条件。遇到具备显式纯效果与契约的直接标量调用，检查器先在调用处证明每条前置条件，再以实参重查函数体。按各个可达出口中最弱的差值界合并返回值，不把后置条件当公理。调用深度最多八层。递归、未声明效果、无契约体、外部调用和未知别名保持未决。证书中 `via` 记录调用链。
+- 数组按值传入。每次读写都要证明下标范围，只有能证明同一下标时才使用上一次直接写入的值。后续写操作或进入可能改写该数组的循环会丢弃旧记录。多包示例的 `relay` 在容量 1 到 8 的环形队列中写入并取回一个前缀。证明覆盖数组边界、跨调用的容量约束和两个循环的头部不变量。`replace_slot` 证明返回数组的目标槽是写入值。完整出队次序另用一个固定内容数组枚举 240 组容量、起始位置和长度验证。
 - `counterexample` 给出参数列表、位置和故障，可直接传给同函数的 `--execute`。边界输入搜索最多 512 个实例。没有搜到反例时保留 `unknown`。所有未知、超时、选择为空、重放不一致均不得用作证明。发现反例返回 1。严格模式含未知返回 2，普通模式允许报告部分已证结果，全部未知仍返回 2。
 - 证书记录声明位置、约束结论、IR 和源文件内容摘要、依赖清单与锁、编译器、JXZ、目标和检查器版本。重放重新导出 IR，并由独立的 [kernel.py](../tools/verify/kernel.py) 重算每一项和路径，逐字节比对规范化记录。改写记录并重算文件摘要无法绕过重放。证书绑定绝对路径，搬迁后需重建。它不签署作者身份。
 - `--fold-identities` 是显式选择的整数化简。仅删除右侧为定宽恒等字面量的运算，保留左值求值次数。运行 `python3 tools/verify/check_rewrite.py "$AETHC" tests/regressions/verify04/identity.aeth` 可核对变换前后具体函数树、参数次序和差异处的恒等式。未证明通用优化器、浮点变换或机器码。
 - 直接执行、穷举的 65,536 对 i8 输入、原生差分、浮点误差和统计试验分开报告。没有外部求解器。unsafe 需要调用者保证地址、对齐、初始化、别名和释放，FFI 还需要匹配 ABI、效果及外部实现。源解析、类型检查、IR 投影、清理展开、Python 解释器、Clang/LLVM、系统、驱动和硬件仍受信。
 
-[测试](../tests/engineering04/verify.py) 从正确源码生成错误版本和无法判定版本，保存四个独立的最小可执行反例，分别交给两个后端。数值容差、统计置信区间不会转换成 `checked`。本设计参考 [Rattle 研究预览](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle) 的契约与[信任模型](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md)。参考版本固定为 3237c149，仓库采用 [Apache-2.0](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/LICENSE)。Aether 的检查器独立实现，未引入该项目的证明或工具链。
+[测试](../tests/engineering04/verify.py) 从正确源码生成错误版本和无法判定版本，另用独立样本检查分支合并、数组别名与归纳时的状态更新。十个反例各自生成可执行源码，在 C 和 LLVM 的 O2 下分别触发 trap。数值容差、统计置信区间不会转换成 `checked`。本设计参考 [Rattle 研究预览](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle) 的契约与[信任模型](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md)。参考版本固定为 3237c149，仓库采用 [Apache-2.0](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/LICENSE)。Aether 的检查器独立实现，未引入该项目的证明或工具链。

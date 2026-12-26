@@ -113,9 +113,9 @@ ignored={{path="absent",target="{inactive}"}}
     cmd("--all","check","--frozen")
     assert b"32 slots, cursor 3" in cmd("app","run","--frozen")
     proof=json.loads(cmd("app","verify","--strict","--json"))
-    assert len(proof["results"])==5
+    assert len(proof["results"])==7
     (out/"workspace.json").write_text(json.dumps(report,indent=2)+"\n")
-    print(len(report),"workspace commands. Both go-to definitions, completions and 5 proof reports checked.")
+    print(len(report),"workspace commands. Both go-to definitions, completions and 7 proof reports checked.")
 
 
 if __name__=="__main__":

@@ -126,14 +126,17 @@ def analyze(args):
             out={"kind":"excluded","reason":"violates precondition"}
         except Unknown as e:
             out={"kind":"unknown","reason":str(e)}
+        if time.monotonic()-start>args.timeout:
+            raise TimeoutError("execution budget exhausted")
         out["events"]=model.events
         print(json.dumps(out,ensure_ascii=False))
         return 0 if out["kind"]=="execution" else 1
+    functions={f["id"]:f for f in ir["functions"]}
     results=[]
     for f,pos in selected:
         if time.monotonic()-start>args.timeout:
             raise TimeoutError("verification budget exhausted")
-        check=Kernel(f)
+        check=Kernel(f,functions)
         item=dict(pos,effects=f.get("effects"),allowed=f.get("allowed"))
         try:
             item["claims"]=check.run()

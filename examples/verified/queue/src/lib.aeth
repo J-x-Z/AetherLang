@@ -16,3 +16,33 @@ pub fn fill(n:u32)->u32 [requires n<=32, ensures result==n] pure {
     while [invariant i<=n] i<n { i+=1; }
     i
 }
+
+// Value-level FIFO transaction. The returned array contains the dequeued
+// prefix in input order, followed by zeros. Only [0,capacity) is live.
+pub fn relay(source:[u32;8],head:u32,capacity:u32,count:u32)->[u32;8]
+    [requires capacity<=8, requires head<capacity, requires count<=capacity] pure {
+    let mut slots:[u32;8]=[0;8];
+    let mut tail:u32=head;
+    let mut used:u32=0;
+    while [invariant used<=count, invariant tail<capacity] used<count {
+        slots[tail]=source[used];
+        tail=next_slot(tail,capacity);
+        used+=1;
+    }
+    let mut output:[u32;8]=[0;8];
+    let mut cursor:u32=head;
+    let mut pos:u32=0;
+    while [invariant pos<=count, invariant cursor<capacity] pos<count {
+        output[pos]=read_slot(slots,capacity,cursor);
+        cursor=next_slot(cursor,capacity);
+        pos+=1;
+    }
+    output
+}
+
+// Functional update. A caller retaining the original array sees no write.
+pub fn replace_slot(storage:mut [u32;8],index:u32,item:u32)->[u32;8]
+    [requires index<8, ensures result[index]==item] pure {
+    storage[index]=item;
+    storage
+}

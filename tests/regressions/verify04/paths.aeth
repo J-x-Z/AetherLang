@@ -1,0 +1,40 @@
+// Check the join, not just the last return. The right observable slot
+// for a short array cannot be inferred from one arm of choose().
+fn choose(right:bool)->u32 [ensures result<=1] pure {
+    if right {return 1;}
+    0
+}
+fn fetch(right:bool)->u32 [ensures result<256] pure {
+    let a:[u8;2]=[6,17];
+    a[choose(right)] as u32
+}
+fn short_read(right:bool)->u32 [ensures result<256] pure {
+    let a:[u8;1]=[6];
+    a[choose(right)] as u32
+}
+fn changed(n:u32)->u32 [requires n<=1, ensures result==11] pure {
+    let mut a:[u32;2]=[0;2];
+    a[0]=11;
+    let mut i:u32=0;
+    while [invariant i<=n] i<n {a[0]=0;i+=1;}
+    a[0]
+}
+fn maybe_alias(i:u32)->u32 [requires i<2, ensures result==11] pure {
+    let mut a:[u32;2]=[0;2];
+    a[0]=11;
+    a[i]=5;
+    a[0]
+}
+fn copied(i:u32)->u32 [requires i<2, ensures result==11] pure {
+    let mut a:[u32;2]=[0;2];
+    a[i]=11;
+    let mut b:[u32;2]=a;
+    b[i]=5;
+    a[i]
+}
+fn deeper(right:bool)->u32 [ensures result<256] pure {fetch(right)}
+fn main()->i32{
+    if deeper(false)!=6 || deeper(true)!=17 || copied(0)!=11 || copied(1)!=11 {return 1;}
+    if short_read(false)!=6 || changed(0)!=11 || maybe_alias(1)!=11 {return 2;}
+    0
+}

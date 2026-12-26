@@ -6,7 +6,7 @@ might wrap lose their affine identity. No unknown condition proves a goal.
 """
 from dataclasses import dataclass
 
-VERSION = "zone-1"
+VERSION = "zone-2"
 INF = float("inf")
 COMPLEMENT = {60: 260, 62: 259, 259: 62, 260: 60, 257: 258, 258: 257}
 
@@ -32,7 +32,11 @@ def const(v):
 
 @dataclass(frozen=True)
 class Array:
+    # By-value arrays only. Keep a single functional update. A second
+    # store, or havoc at an inductive head, discards the previous one.
     length: int
+    index: tuple | None = None
+    value: tuple | None = None
 
 
 class Zone:
@@ -49,7 +53,7 @@ class Zone:
         return child
 
     def fresh(self, n, lo=None, hi=None):
-        if n["t"] == 14:
+        if n["t"] == 14 and 1 <= n.get("inner", 0) <= 9:
             return Array(n["len"])
         if not 1 <= n["t"] <= 9:
             raise Unknown(n, "non-integer, raw pointer or external storage")
@@ -111,9 +115,43 @@ def traverse(root):
         stack.extend(n.get("body", []))
 
 
+class Call:
+    """Project each reachable scalar return onto the caller's original atoms.
+
+    Every upper bound is joined with max, independently, across all exits.
+    Never export a callee's locals, array stores, assumptions or fresh ids.
+    """
+    def __init__(self, site, func, size):
+        self.site, self.func = site, func
+        self.forward = [-INF] * size
+        self.reverse = [-INF] * size
+        self.exits = 0
+
+    def record(self, z, value):
+        if value is None or isinstance(value, Array):
+            raise Unknown(self.site, "expected a scalar return")
+        for i in range(len(self.forward)):
+            atom = (i, 0)
+            self.forward[i] = max(self.forward[i], z.upper(value, atom))
+            self.reverse[i] = max(self.reverse[i], z.upper(atom, value))
+        self.exits += 1
+
+    def result(self, z):
+        if not self.exits:
+            raise Unknown(self.site, "no feasible callee return")
+        value = z.fresh(self.site, -self.reverse[0], self.forward[0])
+        for i, (forward, reverse) in enumerate(zip(self.forward, self.reverse)):
+            atom = (i, 0)
+            if not (z.constrain(value, atom, forward) and z.constrain(atom, value, reverse)):
+                raise Unknown(self.site, "inconsistent call projection")
+        return value
+
+
 class Kernel:
-    def __init__(self, func):
+    def __init__(self, func, functions=None):
         self.func = func
+        self.functions = functions or {}
+        self.calls = []
         self.steps = 0
         self.checked = []
         self.returns = 0
@@ -125,6 +163,8 @@ class Kernel:
 
     def claim(self, n, rule, **details):
         item = {"id":n["id"],"line":n.get("line"),"column":n.get("column"),"rule":rule,**details}
+        if self.calls:
+            item.update(function=self.calls[-1].func["id"], via=[c.site["id"] for c in self.calls])
         self.checked.append(item)
 
     def arithmetic(self, n, z, a, b):
@@ -162,6 +202,42 @@ class Kernel:
             return z.products[key]
         return z.fresh(n,l,h)
 
+    def call(self, n, z):
+        f = self.functions.get(n.get("ref"))
+        if (not f or not f.get("body") or f.get("flags", 0) & 2 or f.get("effects") != 0
+                or f.get("allowed") != 0 or not 1 <= n.get("t", 0) <= 9
+                or not any(v["k"] == 8 and v.get("op") in (101, 102) for v in traverse(f))):
+            raise Unknown(n, "call requires a contracted pure scalar function")
+        if len(self.calls) >= 8 or f is self.func or any(c.func is f for c in self.calls):
+            raise Unknown(n, "recursive call or verification depth budget")
+        args, params = n.get("args", []), f.get("args", [])
+        if len(args) != len(params):
+            raise Unknown(n, "unmodelled call ABI")
+        values = [self.expr(a, z) for a in args]
+        inner = z.copy()
+        inner.env = {p["id"]:v for p, v in zip(params, values)}
+        frame = Call(n, f, len(z.d))
+        self.calls.append(frame)
+        try:
+            if self.block(f["body"], [inner]):
+                raise Unknown(n, "missing callee return")
+        finally:
+            self.calls.pop()
+        result = frame.result(z)
+        self.claim(n, "checked-call", callee=f["id"], exits=frame.exits)
+        return result
+
+    def index(self, n, z, write=False):
+        base = self.expr(n["x"], z)
+        if not isinstance(base, Array):
+            raise Unknown(n, "raw index requires caller lifetime and allocation evidence")
+        index = self.expr(n["y"], z)
+        l, h = z.interval(index)
+        if l < 0 or h >= base.length:
+            raise Unknown(n, "index outside established range")
+        self.claim(n, "index-store" if write else "index", bounds=[l,h], extent=base.length)
+        return base, index
+
     def expr(self, n, z):
         self.tick(n)
         k = n["k"]
@@ -170,14 +246,18 @@ class Kernel:
         if k in (22,26,51) and 1<=n["t"]<=9:
             a,b = limits(n["t"])
             return const((n["v"]-a)%(b-a+1)+a)
+        if k==15:
+            return self.call(n,z)
+        if k in (29,30) and n["t"]==14:
+            for v in ([n["x"]] if k==30 else n.get("args",[])):
+                self.expr(v,z)
+            return z.fresh(n)
         if k==19:
-            base = self.expr(n["x"],z)
-            if not isinstance(base,Array):
-                raise Unknown(n,"raw index requires caller lifetime and allocation evidence")
-            l,h=z.interval(self.expr(n["y"],z))
-            if l<0 or h>=base.length:
-                raise Unknown(n, "index outside established range")
-            self.claim(n,"index",bounds=[l,h],extent=base.length)
+            base, index = self.index(n,z)
+            if (base.index is not None and z.upper(index,base.index)<=0 and
+                    z.upper(base.index,index)<=0):
+                self.claim(n,"read-after-write")
+                return base.value
             return z.fresh(n)
         if k==16 and 2<=n["t"]<=9:
             return self.arithmetic(n,z,self.expr(n["x"],z),self.expr(n["y"],z))
@@ -223,13 +303,16 @@ class Kernel:
         for g in seq[:-1]:
             self.require(g,z,"initiation")
         for q in traverse(n):
-            if q["k"] in (11,12,15,59):
-                raise Unknown(q,"loop transfer or call outside induction fragment")
+            if q["k"] in (11,12,59):
+                raise Unknown(q,"loop transfer outside induction fragment")
             if q["k"]==14:
-                if q["x"]["k"]!=25:
+                dst=q["x"]
+                if dst["k"]==19:
+                    dst=dst["x"]
+                if dst["k"]!=25:
                     raise Unknown(q,"nonlocal loop mutation")
-                if q["x"]["ref"] in z.env:
-                    z.env[q["x"]["ref"]]=z.fresh(q["x"])
+                if dst["ref"] in z.env:
+                    z.env[dst["ref"]]=z.fresh(dst)
         heads=[z]
         for g in seq[:-1]:
             heads=[p for h in heads for p in self.branch(g["x"],h,False)]
@@ -255,7 +338,17 @@ class Kernel:
             key=n["x"]["ref"]
             val=self.expr(n["y"],z)
             z.env[key]=self.arithmetic(n,z,z.env[key],val) if n.get("op") else val
+        elif k==14 and n["x"]["k"]==19 and not n.get("op"):
+            dst=n["x"]["x"]
+            if dst["k"]!=25 or dst.get("ref") not in z.env:
+                raise Unknown(n,"nonlocal array write")
+            base, index = self.index(n["x"],z,write=True)
+            z.env[dst["ref"]]=Array(base.length,index,self.expr(n["y"],z))
         elif k==8 and n.get("op")==101:
+            if self.calls:
+                # Only the selected root has caller-supplied hypotheses.
+                self.require(n,z,"call-precondition")
+                return [z]
             self.claim(n,"precondition")
             return self.branch(n["x"],z,False)
         elif k==8 and n.get("op")==102:
@@ -267,9 +360,11 @@ class Kernel:
         elif k==9:
             return self.loop(n,z)
         elif k==10:
-            if "x" in n:
-                self.expr(n["x"],z)
-            self.returns+=1
+            value=self.expr(n["x"],z) if "x" in n else None
+            if self.calls:
+                self.calls[-1].record(z,value)
+            else:
+                self.returns+=1
             return []
         elif k==13:
             self.expr(n["x"],z)

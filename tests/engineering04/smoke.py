@@ -72,7 +72,7 @@ def exercise(args):
         if args.package:
             local.pop("AETHC")
         report=json.loads(call("replay" if i else "verify",*cmd,local=local,cwd=project))
-        assert report["counts"]=={"checked":5,"unknown":0,"counterexample":0}
+        assert report["counts"]=={"checked":7,"unknown":0,"counterexample":0}
         assert report["binding"]["tools"][str(compiler)]==checksum(compiler)
     assert report["replayed"]
     result.update(verified=report["counts"],claims=sum(len(x["claims"]) for x in report["results"]))

@@ -105,6 +105,8 @@ class Machine:
             raise Unknown(n,"reference fuel exhausted")
 
     def run(self,f,args):
+        if not isinstance(args,(list,tuple)):
+            raise ValueError("arguments must be a JSON array")
         if len(args)!=len(f.get("args",[])):
             raise ValueError("argument count mismatch")
         values=[argument(n,x) for n,x in zip(f.get("args",[]),args)]
