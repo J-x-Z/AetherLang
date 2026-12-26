@@ -1,0 +1,98 @@
+// Single-input adapter. Return 1 only for an ordinary wire-format rejection.
+// Other nonzero values mean the adapter or a postcondition failed.
+use result::Result;
+use bounded_channel::*;
+use nn_format::*;
+use nn_model::{NNModel,nn_close};
+use qisa::*;
+extern "C" {
+    fn fopen(path:*u8,mode:*u8)->*void;
+    fn fread(dst:*void,width:usize,count:usize,file:*void)->usize;
+    fn ferror(file:*void)->i32;
+    fn fclose(file:*void)->i32;
+    fn putchar(c:i32)->i32;
+}
+
+fn model(bytes:*u8,n:u64,resume:bool)->i32 {
+    let first:*NNModel=match anm_decode(bytes,n,resume) {
+        Result::Err(_)=>{return 1;},Result::Ok(value)=>value
+    };
+    if first.readonly==resume {nn_close(first);return 11;}
+    let mut saved:[u8;8192]=[0;8192];
+    let dst:*u8=&mut saved[0] as *u8;
+    let len:u64=match anm_encode(first,ANM_FP64,resume,dst,8192) {
+        Result::Err(_)=>{nn_close(first);return 12;},Result::Ok(value)=>value
+    };
+    let second:*NNModel=match anm_decode(dst,len,resume) {
+        Result::Err(_)=>{nn_close(first);return 13;},Result::Ok(value)=>value
+    };
+    let mut same:bool=first.kind==second.kind && first.width==second.width &&
+        first.inputs==second.inputs && first.dataset==second.dataset &&
+        first.params.len==second.params.len && first.params.count==second.params.count;
+    if resume && (first.epoch!=second.epoch || first.order.state!=second.order.state ||
+       first.opt.step!=second.opt.step || first.opt.algorithm!=second.opt.algorithm) {same=false;}
+    let mut i:u32=0;
+    while same && i<first.params.len {
+        if first.params.values[i]!=second.params.values[i] || first.opt.first[i]!=second.opt.first[i] ||
+           first.opt.second[i]!=second.opt.second[i] {same=false;}
+        i+=1;
+    }
+    // Emit the normalized FP64 payload for an independent Python comparison.
+    let start:u32=64+48*first.params.count;
+    i=0;
+    while i<first.params.len*8 {putchar(dst[start+i] as i32);i+=1;}
+    nn_close(second);nn_close(first);
+    if !same {return 14;}
+    return 0;
+}
+
+fn quantum(bytes:*u8,n:u64)->i32 {
+    let mut pc:u32=0;
+    let image:*QImage=match qisa_load(bytes,n,&mut pc as *u32) {
+        Result::Err(_)=>{return 1;},Result::Ok(value)=>value
+    };
+    let mut saved:[u8;8192]=[0;8192];
+    // The admitted image must own a copy and survive edits to the input.
+    let first:u8=bytes[0];bytes[0]=0;
+    let status:i32=qisa_encode(image,&mut saved[0] as *u8,8192,&mut pc as *u32);
+    let exact:bool=(image.size as u64)==n;
+    qisa_free(image);bytes[0]=first;
+    if status!=0 || !exact {return 21;}
+    let mut i:u64=0;
+    while i<n {if bytes[i]!=saved[i]{return 22;}i+=1;}
+    return 0;
+}
+
+fn channel(bytes:*u8,n:u64)->i32 {
+    let created:Result<Channel<u32>,i32>=channel_open(7);
+    let mut storage:Channel<u32>=match created {Result::Ok(c)=>c,Result::Err(_)=>{return 31;}};
+    let c:*Channel<u32>=&mut storage as *Channel<u32>;
+    let mut i:u64=0;
+    while i<n {
+        let op:u32=bytes[i] as u32;
+        let mut answer:i32=0;
+        if op==255 {channel_close(c);answer=131;}
+        else if op%2==0 {
+            answer=match channel_send(c,op/2) {Result::Ok(_)=>130,Result::Err(e)=>e+80};
+        }else{
+            answer=match channel_receive(c) {Result::Ok(value)=>value as i32,Result::Err(e)=>e+80};
+        }
+        putchar(answer);putchar(c.count as i32);i+=1;
+    }
+    channel_free(c);return 0;
+}
+
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=3 {return 90;}
+    let f:*void=fopen(argv[2],"rb");if f==0 as *void{return 91;}
+    let mut data:[u8;8194]=[0;8194];
+    let bytes:*u8=&mut data[1] as *u8;
+    let n:u64=fread(bytes as *void,1,8193,f) as u64;
+    let ok:bool=ferror(f)==0;
+    if fclose(f)!=0 || !ok {return 92;}
+    if argv[1][0]==109 {return model(bytes,n,false);}
+    if argv[1][0]==114 {return model(bytes,n,true);}
+    if argv[1][0]==113 {return quantum(bytes,n);}
+    if argv[1][0]==99 {return channel(bytes,n);}
+    return 93;
+}

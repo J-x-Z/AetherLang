@@ -1,0 +1,54 @@
+// Two native workers exercise the same Aether queue and host mutex/condition
+// API used by the service. A barrier requires both to have live tickets.
+use result::Result;
+use task_host::*;
+use task_queue::*;
+
+struct State { gate:*void,queue:*TaskQueue,ready:u32,failed:bool,done:[u32;2] }
+
+fn run(s:*State,id:u32)->Result<(),i32> {
+    let q:*TaskQueue=s.queue;
+    let mut i:u32=0;
+    while i<512 && !s.failed {
+        let spec:TaskSpec=TaskSpec{kind:TASK_CPU,group:(id as u64)+1,not_before:0,deadline:0,bytes:64,units:1};
+        let key:Ticket=task_submit(q,spec,0)?;
+        if task_take(q,0)?.id!=key.id {return Result::Err(1);}
+        if i==0 {
+            s.ready+=1;group_notify(s.gate);
+            while s.ready<2 && !s.failed {group_wait(s.gate);}
+        }
+        group_leave(s.gate);
+        let cancelled:bool=i%8==0;
+        group_enter(s.gate);
+        if cancelled {task_cancel(q,key,0)?;}
+        let expected:u32=if cancelled {TASK_CANCELLED} else {TASK_OK};
+        if task_finish(q,key,1,TASK_OK,0)?!=expected || task_release(q,key)?.state!=expected {
+            return Result::Err(2);
+        }
+        match task_status(q,key) {Result::Err(51)=>{},_=>{return Result::Err(3);}}
+        s.done[id]+=1;i+=1;
+    }
+    Result::Ok(())
+}
+
+#[no_mangle]
+pub fn aether_task_worker(ctx:*void,id:u32) {
+    let s:*State=ctx as *State;
+    group_enter(s.gate);
+    match run(s,id) {Result::Err(_)=>{s.failed=true;group_notify(s.gate);},Result::Ok(_)=>{}}
+    group_leave(s.gate);
+}
+fn main()->i32 {
+    let q:*TaskQueue=match task_new(42,2,128){Result::Err(_)=>{return 1;},Result::Ok(value)=>value};
+    let gate:*void=group_new();
+    if gate==0 as *void {return 2;}
+    let mut s:State=State{gate:gate,queue:q,ready:0,failed:false,done:[0;2]};
+    if !group_launch(gate,&mut s as *State as *void,2) {
+        group_enter(gate);s.failed=true;group_notify(gate);group_leave(gate);
+    }
+    group_join_free(gate);
+    if s.failed || s.ready!=2 || s.done[0]!=512 || s.done[1]!=512 ||
+       q.peak!=128 || q.terminal[TASK_OK]!=896 || q.terminal[TASK_CANCELLED]!=128 ||
+       q.released!=1024 || q.last!=1024 || q.used!=0 || q.running!=0 || q.active!=0 {return 3;}
+    match task_drop(q) {Result::Ok(_)=>0,Result::Err(_)=>4}
+}
