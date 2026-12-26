@@ -1,0 +1,145 @@
+// Low-rank GHZ compared with a chain of Bell pairs separated by a cut.
+use quantum::*;
+use quantum_mps::*;
+use quantum_mps_route::*;
+use quantum_pauli::PauliTerm;
+use result::Result;
+extern "C" {fn printf(fmt:*u8,...)->i32;fn sqrt(x:f64)->f64;fn fabs(x:f64)->f64;}
+fn apply(r:*QMRun,k:i32,q:u32,c:u32)->i32 {
+    qm_run_apply(r,QuantumGate{kind:k,target:q,control:c,angle:0.0})
+}
+fn trace(r:*QMRun,checked:bool)->Result<f64,i32> {
+    let n:u32=r.chain.n;
+    let mut worst:f64=0.0;let mut peak:u64=0;let mut used:u32=0;let mut i:u32=0;
+    while i<r.count {
+        let e:QMStep=r.steps[i];
+        let at:u32=i*(n+1);
+        if e.offset!=used || e.measured!=checked || e.scratch!=(160 as u64)*(e.cap as u64)*(e.cap as u64) ||
+           e.staged<qm_bytes(n,e.cap) || e.pool_bytes<e.staged+r.log.bytes ||
+           r.bonds[at]!=1 || r.bonds[at+n]!=1 || r.bonds[at+e.cut]!=e.bond {return Result::Err(61);}
+        if e.staged>peak {peak=e.staged;}
+        let mut j:u32=0;
+        while j<=n {
+            if r.bonds[at+j]==0 || r.bonds[at+j]>e.cap {return Result::Err(62);}
+            j+=1;
+        }
+        if e.gate.kind>=Q_CX {
+            if e.rank<e.bond {return Result::Err(63);}
+            let mut total:f64=0.0;let mut lost:f64=0.0;let mut prev:f64=2.0;j=0;
+            while j<e.rank {
+                let v:f64=r.values[used+j];
+                if !(v>0.0 && v<=prev) {return Result::Err(64);}
+                total+=v*v;if j>=e.bond {lost+=v*v;}
+                prev=v;j+=1;
+            }
+            if !(fabs(total-1.0)<1e-12 && fabs(lost-e.discarded)<1e-12) {return Result::Err(65);}
+        } else if e.rank!=0 || e.discarded!=0.0 {return Result::Err(66);}
+        if e.error>worst {worst=e.error;}
+        used+=e.rank;i+=1;
+    }
+    if used!=r.used || peak!=r.peak_staged {return Result::Err(67);}
+    Result::Ok(worst)
+}
+fn low()->Result<i32,i32> {
+    let p:*QuantumPool=quantum_engine_pool(262144,96,3)?;
+    let r:*QMRun=qm_run_new(p,96,0,false,200,600,false)?;
+    if apply(r,Q_H,0,0)!=0 {return Result::Err(11);}
+    let mut q:u32=1;
+    while q<96 {if apply(r,Q_CX,q,q-1)!=0 {return Result::Err(12);}q+=1;}
+    let plan:QMPathCost=qm_ising_plan(r.chain,0.3,0.5,0)?;
+    let tight:QMPathCost=qm_ising_plan(r.chain,0.3,0.5,plan.product_bytes)?;
+    let a:f64=qm_ising(r.chain,0.3,0.5,QM_AUTO,0)?;
+    let b:f64=qm_ising(r.chain,0.3,0.5,QM_PRODUCTS,0)?;
+    let c:i32=match qm_ising(r.chain,0.3,0.5,QM_MPO,plan.product_bytes){
+        Result::Err(e)=>e,Result::Ok(x)=>0,
+    };
+    if plan.chosen!=QM_MPO || tight.chosen!=QM_PRODUCTS || c!=Q_LIMIT ||
+       !(fabs(a-47.5)<1e-11 && fabs(b-a)<1e-11) {return Result::Err(13);}
+    if apply(r,Q_CX,95,0)!=0 || r.swaps!=94 || r.position[95]!=1 || r.chain.cap!=2 ||
+       !(fabs(qm_run_expect(r,95,0)?-1.0)<1e-12) ||
+       !(fabs(qm_ising(r.chain,0.3,0.5,QM_MPO,0)?-46.5)<1e-11) {return Result::Err(14);}
+    trace(r,false)?;
+    printf("GHZ n=96 rank=%u steps=%u route=%u staged=%llu pool_peak=%llu mpo=%.12g mac=%llu products=%llu\n",
+           r.chain.peak_bond,r.count,r.swaps,r.peak_staged,p.peak_bytes,a,plan.mpo,plan.products);
+    qm_run_free(r);
+    if p.used_bytes!=0 || p.live_states!=0 {return Result::Err(15);}
+    quantum_pool_close(p);Result::Ok(0)
+}
+fn bell(r:*QMRun)->Result<i32,i32> {
+    let half:u32=r.chain.n/2;let mut i:u32=0;
+    while i<half {
+        if apply(r,Q_H,2*i,0)!=0 || apply(r,Q_CX,2*i+1,2*i)!=0 {return Result::Err(21);}
+        i+=1;
+    }
+    // These SWAPs are part of the requested circuit, not routing moves.
+    // [a0,b0,a1,b1,...] becomes [a0,a1,...,b0,b1,...].
+    i=1;
+    while i<half {
+        let mut j:u32=2*i;
+        while j>i {
+            let rc:i32=apply(r,Q_SWAP,j,j-1);
+            if rc!=0 {printf("swap i=%u j=%u rc=%d reason=%u need=%llu\n",i,j,rc,r.reason,r.needed);return Result::Err(22);}
+            j-=1;
+        }
+        i+=1;
+    }
+    Result::Ok(0)
+}
+fn compare12(p:*QuantumPool,r:*QMRun)->Result<i32,i32> {
+    let d:*QuantumLease=qm_run_dense(r)?;
+    let mut i:u32=0;
+    while i<4096 {
+        let target:f64=if (i&63)==(i>>6) {0.125} else {0.0};
+        if !(fabs(d.state.amplitudes[i].re-target)<1e-12 && fabs(d.state.amplitudes[i].im)<1e-12) {
+            return Result::Err(31);
+        }
+        i+=1;
+    }
+    let imported:*QMps=qm_from_dense(p,d.state,64)?;
+    if !(qm_error(imported,0 as *u32,d.state)?<1e-12) {return Result::Err(32);}
+    qm_free(imported);quantum_lease_free(d);Result::Ok(0)
+}
+fn high(n:u32,approx:bool)->Result<i32,i32> {
+    let p:*QuantumPool=quantum_engine_pool(33554432,n,7)?;
+    let checked:bool=n<=14;
+    let cap:u32=if approx {32} else {0};
+    let r:*QMRun=qm_run_new(p,n,cap,approx,64,2048,checked)?;
+    bell(r)?;
+    let error:f64=trace(r,checked)?;
+    let last:QMStep=r.steps[r.count-1];
+    let full:u32=(1 as u32)<<(n/2);
+    let kept:u32=if approx {32} else {full};
+    if r.swaps!=0 || r.chain.cap!=kept || r.chain.peak_bond!=kept ||
+       last.bond!=kept || last.rank!=full || last.cut!=n/2 {return Result::Err(41);}
+    let mut i:u32=0;
+    while i<full {
+        if !(fabs(r.values[last.offset+i]-1.0/sqrt(full as f64))<1e-12) {return Result::Err(42);}
+        i+=1;
+    }
+    if approx {
+        if r.chain.truncations!=1 || !(fabs(last.discarded-0.5)<1e-12) ||
+           !(fabs(error-sqrt(2.0-sqrt(2.0)))<1e-12) {return Result::Err(43);}
+    } else {
+        if r.chain.truncations!=0 || r.chain.sum_loss!=0.0 || !(error<1e-12) {return Result::Err(44);}
+        if n==12 {compare12(p,r)?;}
+        i=0;
+        while i<n/2 {
+            let mask:u64=((1 as u64)<<(i as u64))|((1 as u64)<<((i+n/2) as u64));
+            let xx:f64=qm_pauli(r.chain,PauliTerm{x:mask,z:0,weight:1.0})?;
+            let zz:f64=qm_pauli(r.chain,PauliTerm{x:0,z:mask,weight:1.0})?;
+            if !(fabs(xx-1.0)<1e-12 && fabs(zz-1.0)<1e-12) {return Result::Err(45);}
+            i+=1;
+        }
+    }
+    printf("Bell n=%u rank=%u retained=%u steps=%u spectra=%u staged=%llu pool_peak=%llu loss=%.12g verified=%d l2=%.12g\n",
+           n,full,kept,r.count,r.used,r.peak_staged,p.peak_bytes,last.discarded,checked as i32,error);
+    qm_run_free(r);
+    if p.used_bytes!=0 || p.live_states!=0 {return Result::Err(46);}
+    quantum_pool_close(p);Result::Ok(0)
+}
+fn run()->Result<i32,i32> {
+    low()?;high(12,false)?;high(12,true)?;high(14,false)?;Result::Ok(0)
+}
+fn main()->i32 {
+    match run(){Result::Ok(v)=>v,Result::Err(e)=>{printf("growth failure=%d\n",e);e},}
+}

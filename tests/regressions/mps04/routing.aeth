@@ -1,0 +1,77 @@
+// Emit complete prefixes and site permutations for tests/mps04.py.
+// Exact and lossy runs on the same gates use identical generator seeds.
+use quantum::*;
+use quantum_mps::*;
+use quantum_mps_route::*;
+use result::Result;
+use vqpu::vq_random;
+extern "C" {fn printf(fmt:*u8,...)->i32;fn fabs(x:f64)->f64;}
+fn gate(kind:i32,q:u32,c:u32,angle:f64)->QuantumGate {
+    QuantumGate{kind:kind,target:q,control:c,angle:angle}
+}
+fn random_gate(n:u32,seed:u32,i:u32)->QuantumGate {
+    let u:u32=vq_random(seed,i*3);
+    let v:u32=vq_random(seed,i*3+1);
+    let w:u32=vq_random(seed,i*3+2);
+    let angle:f64=(w%100000 as u32) as f64/13790.0-3.0;
+    if i<n {return gate(Q_RY,i,0,angle);}
+    if i==n {return gate(Q_CX,n-1,0,0.0);}
+    if i==n+1 {return gate(Q_RZ,n-1,0,-0.45);}
+    if i==n+2 {return gate(Q_SWAP,0,n-2,0.0);}
+    if i==n+3 {return gate(Q_CZ,n-1,1,0.0);}
+    let target:u32=u%n;
+    if i%2==0 {return gate(Q_RX+((v%3) as i32),target,0,angle);}
+    let control:u32=(target+1+v%(n-1))%n;
+    return gate(Q_CX+((w%3) as i32),target,control,0.0);
+}
+fn sample(n:u32,seed:u32,cap:u32)->Result<i32,i32> {
+    let pool:*QuantumPool=quantum_engine_pool(2097152,n,6)?;
+    let run:*QMRun=qm_run_new(pool,n,cap,cap!=0,512,8192,true)?;
+    printf("case %u %u %u\n",n,seed,cap);
+    let mut i:u32=0;
+    while i<48 {
+        let g:QuantumGate=random_gate(n,seed,i);
+        let before:u32=run.count;
+        let rc:i32=qm_run_apply(run,g);
+        printf("gate %d %u %u %.17g\n",g.kind,g.target,g.control,g.angle);
+        if rc!=0 {printf("error i=%u rc=%d rank=%u\n",i,rc,run.chain.cap);return Result::Err(21);}
+        let mut e:u32=before;
+        while e<run.count {
+            let a:QMStep=run.steps[e];
+            if !a.measured || (cap==0 && !(a.error<1e-11)) {return Result::Err(22);}
+            printf("event %u %d %u %u %u %u %d %u %u %u %.17g %.17g %llu %llu %llu %u",
+                   a.logical_gate,a.gate.kind,a.gate.target,a.gate.control,a.logical_target,a.logical_control,
+                   a.routing as i32,a.cap,a.cut,a.bond,a.discarded,a.error,a.scratch,a.staged,a.pool_bytes,a.rank);
+            let mut j:u32=0;
+            while j<a.rank {printf(" %.17g",run.values[a.offset+j]);j+=1;}
+            j=0;while j<=n {printf(" %u",run.bonds[e*(n+1)+j]);j+=1;}
+            printf("\n");e+=1;
+        }
+        let d:*QuantumLease=qm_run_dense(run)?;
+        let mut j:u64=0;
+        printf("state");
+        while j<d.state.length {
+            printf(" %.17g %.17g",d.state.amplitudes[j].re,d.state.amplitudes[j].im);j+=1;
+        }
+        printf("\n");quantum_lease_free(d);i+=1;
+    }
+    let cost:QMPathCost=qm_ising_plan(run.chain,0.43,-0.27,0)?;
+    let mpo:f64=qm_ising(run.chain,0.43,-0.27,QM_MPO,0)?;
+    let serial:f64=qm_ising(run.chain,0.43,-0.27,QM_PRODUCTS,0)?;
+    if !(fabs(mpo-serial)<1e-11) {return Result::Err(23);}
+    printf("final %.17g %.17g %u %u %u %u %llu %llu",mpo,serial,run.gates,run.count,run.swaps,
+           run.chain.truncations,cost.products,cost.mpo);
+    let mut q:u32=0;
+    while q<n {printf(" %u",run.logical[q]);q+=1;}
+    printf("\n");
+    qm_run_free(run);
+    if pool.used_bytes!=0 || pool.live_states!=0 {return Result::Err(24);}
+    quantum_pool_close(pool);Result::Ok(0)
+}
+fn run()->Result<i32,i32> {
+    sample(4,717,0)?;sample(5,909,0)?;sample(7,117,0)?;
+    sample(8,8128,0)?;sample(8,8128,2)?;Result::Ok(0)
+}
+fn main()->i32 {
+    match run(){Result::Ok(v)=>v,Result::Err(e)=>{printf("routing failure=%d\n",e);e},}
+}

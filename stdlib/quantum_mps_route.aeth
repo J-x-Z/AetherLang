@@ -1,0 +1,194 @@
+// Transactional logical-wire routing over the adjacent MPS kernel.
+// A routing SWAP also exchanges the labels at those sites. A user SWAP
+// acts on the quantum state only. The new layout persists across gates.
+use quantum::*;
+use quantum_mps::*;
+use result::Result;
+use alloc::alloc_zeroed;
+extern "C" {
+    fn free(p:*void);
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+}
+
+// Diagnostic units for a Q_LIMIT. Other failures retain the kernel status.
+pub const QM_STEPS:u32=1;
+pub const QM_SPECTRA:u32=2;
+pub const QM_BOND:u32=3;
+pub const QM_BYTES:u32=4;
+pub const QM_SLOTS:u32=5;
+pub const QM_BLOCK:u32=6;
+pub struct QMStep {
+    logical_gate:u32,gate:QuantumGate,logical_target:u32,logical_control:u32,routing:bool,
+    cap:u32,cut:u32,bond:u32,offset:u32,rank:u32,discarded:f64,
+    scratch:u64,staged:u64,pool_bytes:u64,measured:bool,error:f64
+}
+pub struct QMRun {
+    chain:*QMps,reference:*QuantumLease,log:*QuantumStorage,
+    steps:*QMStep,values:*f64,bonds:*u32,step_limit:u32,value_limit:u32,
+    count:u32,used:u32,gates:u32,swaps:u32,limit:u32,approximate:bool,
+    logical:[u32;256],position:[u32;256],peak_staged:u64,
+    reason:u32,needed:u64,available:u64
+}
+pub fn qm_log_bytes(n:u32,steps:u32,values:u32)->u64 {
+    if n==0 || n>256 || steps==0 {return 0;}
+    return (steps as u64)*((size_of(QMStep) as u64)+((n+1)*4) as u64)+(values as u64)*8;
+}
+pub fn qm_run_free(r:*QMRun) {
+    if r!=0 as *QMRun {
+        qm_free(r.chain);quantum_lease_free(r.reference);
+        quantum_storage_free(r.log);free(r as *void);
+    }
+}
+// limit=0 in exact mode admits any rank that fits. Approximation requires
+// an explicit positive truncation limit. A tight pool never enables it.
+pub fn qm_run_new(p:*QuantumPool,n:u32,limit:u32,approximate:bool,
+                  steps:u32,values:u32,verify:bool)->Result<*QMRun,i32> {
+    let bytes:u64=qm_log_bytes(n,steps,values);
+    if p==0 as *QuantumPool || bytes==0 || (approximate && limit==0) {return Result::Err(Q_INVALID);}
+    if verify && n>p.dense_limit {return Result::Err(Q_LIMIT);}
+    let log:*QuantumStorage=quantum_storage(p,n,bytes)?;
+    let r:*QMRun=alloc_zeroed(1,size_of(QMRun) as u64) as *QMRun;
+    if r==0 as *QMRun {quantum_storage_free(log);return Result::Err(Q_ALLOC);}
+    r.log=log;r.step_limit=steps;r.value_limit=values;
+    r.steps=log.data as *QMStep;
+    r.values=(r.steps+(steps as u64)) as *f64;r.bonds=(r.values+(values as u64)) as *u32;
+    r.limit=limit;r.approximate=approximate;
+    r.chain=match qm_new(p,n,1,approximate && limit==1){
+        Result::Ok(v)=>v,Result::Err(e)=>{qm_run_free(r);return Result::Err(e);},
+    };
+    if verify {
+        r.reference=match quantum_pool_state(p,n){
+            Result::Ok(v)=>v,Result::Err(e)=>{qm_run_free(r);return Result::Err(e);},
+        };
+    }
+    let mut q:u32=0;
+    while q<n {r.logical[q]=q;r.position[q]=q;q+=1;}
+    Result::Ok(r)
+}
+pub fn qm_run_dense(r:*QMRun)->Result<*QuantumLease,i32> {
+    if r==0 as *QMRun {return Result::Err(Q_INVALID);}
+    qm_dense_order(r.chain,&r.logical[0] as *u32)
+}
+pub fn qm_run_expect(r:*QMRun,q:u32,axis:i32)->Result<f64,i32> {
+    if r==0 as *QMRun || q>=r.chain.n {return Result::Err(Q_INVALID);}
+    qm_expect(r.chain,r.position[q],axis)
+}
+fn qm_limit(r:*QMRun,reason:u32,needed:u64,available:u64)->i32 {
+    r.reason=reason;r.needed=needed;r.available=available;
+    return Q_LIMIT;
+}
+fn qm_step(r:*QMRun,g:QuantumGate,routing:bool,staged:u64)->i32 {
+    let s:*QMps=r.chain;
+    let target:u32=r.logical[g.target];
+    let control:u32=if g.kind>=Q_CX {r.logical[g.control]} else {target};
+    let mut spec:QMSpectrum=QMSpectrum{values:r.values+(r.used as u64),capacity:r.value_limit-r.used,rank:0};
+    let rc:i32=qm_apply_recorded(s,g,&mut spec as *QMSpectrum);
+    if rc==Q_LIMIT {
+        if spec.rank>spec.capacity {return qm_limit(r,QM_SPECTRA,spec.rank as u64,spec.capacity as u64);}
+        return qm_limit(r,QM_BOND,spec.rank as u64,s.cap as u64);
+    }
+    if rc!=0 {return rc;}
+    if routing {
+        r.logical[g.target]=control;r.logical[g.control]=target;
+        r.position[control]=g.target;r.position[target]=g.control;r.swaps+=1;
+    }
+    let measured:bool=r.reference!=0 as *QuantumLease;
+    let mut error:f64=0.0;
+    if measured {
+        if !routing {
+            let requested:QuantumGate=QuantumGate{kind:g.kind,target:target,control:control,angle:g.angle};
+            if quantum_apply(r.reference.state,requested)!=0 {return Q_INVALID;}
+        }
+        error=match qm_error(s,&r.logical[0] as *u32,r.reference.state){
+            Result::Ok(v)=>v,Result::Err(e)=>{return e;},
+        };
+    }
+    let mut cut:u32=0;
+    if g.kind>=Q_CX {cut=if g.target<g.control {g.control} else {g.target};}
+    let mut i:u32=0;
+    while i<=s.n {r.bonds[r.count*(s.n+1)+i]=s.bonds[i];i+=1;}
+    r.steps[r.count]=QMStep{logical_gate:r.gates,gate:g,logical_target:target,logical_control:control,
+        routing:routing,cap:s.cap,cut:cut,bond:s.bonds[cut],offset:r.used,rank:spec.rank,
+        discarded:s.last_loss,scratch:(s.stride as u64)*80,staged:staged,
+        pool_bytes:s.storage.pool.used_bytes,measured:measured,error:error};
+    r.count+=1;r.used+=spec.rank;
+    if staged>r.peak_staged {r.peak_staged=staged;}
+    return 0;
+}
+fn qm_route(r:*QMRun,g:QuantumGate,staged:u64)->i32 {
+    let mut a:u32=r.position[g.target];let mut b:u32=a;
+    if g.kind>=Q_CX {
+        b=r.position[g.control];
+        while a+1<b || b+1<a {
+            let next:u32=if a<b {a+1} else {a-1};
+            let swap:QuantumGate=QuantumGate{kind:Q_SWAP,target:a,control:next,angle:0.0};
+            let rc:i32=qm_step(r,swap,true,staged);if rc!=0 {return rc;}
+            a=next;
+        }
+    }
+    return qm_step(r,QuantumGate{kind:g.kind,target:a,control:b,angle:g.angle},false,staged);
+}
+// All physical operations of a requested gate share one transaction.
+// Uncommitted trace space starts at (count,used). An overflow retries only
+// after dropping the failed trial, so no third chain is ever required.
+pub fn qm_run_apply(r:*QMRun,g:QuantumGate)->i32 {
+    if r==0 as *QMRun {return Q_INVALID;}
+    r.reason=0;r.needed=0;r.available=0;
+    let n:u32=r.chain.n;
+    if g.target>=n || g.kind<Q_H || g.kind>Q_SWAP || !quantum_angle_valid(g.angle) ||
+       (g.kind>=Q_CX && (g.control>=n || g.control==g.target)) {return Q_INVALID;}
+    let mut steps:u32=1;
+    if g.kind>=Q_CX {
+        let a:u32=r.position[g.target];let b:u32=r.position[g.control];
+        steps=if a<b {b-a} else {a-b};
+    }
+    if steps>r.step_limit-r.count {
+        return qm_limit(r,QM_STEPS,steps as u64,(r.step_limit-r.count) as u64);
+    }
+    let pool:*QuantumPool=r.log.pool;
+    if pool.closed {return Q_CLOSED;}
+    let measured:bool=r.reference!=0 as *QuantumLease;
+    let slots:u64=if measured {2} else {1};
+    if slots>pool.max_live_states-pool.live_states {
+        return qm_limit(r,QM_SLOTS,slots,pool.max_live_states-pool.live_states);
+    }
+    let mut cap:u32=r.chain.cap;
+    loop {
+        let bytes:u64=qm_bytes(n,cap);
+        if bytes==0 {
+            let block:u64=(((n+5)*32) as u64)*(cap as u64)*(cap as u64);
+            return qm_limit(r,QM_BLOCK,block,Q_STORAGE_MAX);
+        }
+        let staged:u64=if measured {bytes+r.reference.charged_bytes} else {bytes};
+        if staged>pool.byte_limit-pool.used_bytes {
+            return qm_limit(r,QM_BYTES,staged,pool.byte_limit-pool.used_bytes);
+        }
+        let mut trial:QMRun=*r;
+        trial.chain=match qm_clone_capacity(r.chain,cap){
+            Result::Ok(v)=>v,Result::Err(e)=>{return e;},
+        };
+        trial.chain.approximate=r.approximate && cap==r.limit;
+        if measured {
+            trial.reference=match quantum_pool_state(pool,n){
+                Result::Ok(v)=>v,Result::Err(e)=>{qm_free(trial.chain);return e;},
+            };
+            memcpy(trial.reference.state.amplitudes as *void,r.reference.state.amplitudes as *void,
+                   r.reference.charged_bytes as usize);
+        }
+        let rc:i32=qm_route(&mut trial as *QMRun,g,staged);
+        if rc==0 {
+            qm_free(r.chain);quantum_lease_free(r.reference);
+            trial.gates+=1;*r=trial;return 0;
+        }
+        qm_free(trial.chain);quantum_lease_free(trial.reference);
+        if rc!=Q_LIMIT {return rc;}
+        if trial.reason!=QM_BOND {return qm_limit(r,trial.reason,trial.needed,trial.available);}
+        let mut next:u32=trial.needed as u32;
+        if r.limit!=0 && next>r.limit {
+            if !r.approximate {return qm_limit(r,QM_BOND,trial.needed,r.limit as u64);}
+            next=r.limit;
+        }
+        if next<=cap {return qm_limit(r,QM_BOND,trial.needed,cap as u64);}
+        cap=next;
+    }
+}

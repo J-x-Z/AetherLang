@@ -1,0 +1,33 @@
+// Entangled input and changing driven wire. The acceptance runner compares
+// all complex entries with an independent integration of the master equation.
+use quantum::*;
+use quantum_density::*;
+use quantum_open::*;
+use result::Result;
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+fn gate(k:i32,q:u32,c:u32,t:f64)->QuantumGate {QuantumGate{kind:k,target:q,control:c,angle:t}}
+fn run()->Result<i32,i32> {
+    let p:*QuantumPool=quantum_engine_pool(512,2,1)?;
+    let a:*QDensity=qd_new(p,2)?;
+    if qd_apply(a,gate(Q_H,0,0,0.0))!=0 || qd_apply(a,gate(Q_RX,1,0,0.63))!=0 ||
+       qd_apply(a,gate(Q_CX,1,0,0.0))!=0 || qd_apply(a,gate(Q_RZ,1,0,-0.21))!=0 {
+        return Result::Err(51);
+    }
+    let bins:[QNoiseBin;3]=[
+        QNoiseBin{dt:0.3,wire:0,peer:1,omega:1.3,relax:0.7,dephase:0.5,pair:0.45},
+        QNoiseBin{dt:0.5,wire:1,peer:0,omega: -0.8,relax:0.9,dephase:0.3,pair:0.25},
+        QNoiseBin{dt:0.2,wire:0,peer:1,omega:0.6,relax:0.3,dephase:0.1,pair:0.7}
+    ];
+    let mut i:u32=0;
+    while i<3 {
+        if qo_lindblad(a,bins[i])!=0 || !qd_valid(a) {return Result::Err(52);}
+        printf("bin %u",i);
+        let mut j:u32=0;
+        while j<16 {printf(" %.17g %.17g",a.items[j].re,a.items[j].im);j+=1;}
+        printf("\n");i+=1;
+    }
+    qd_free(a);
+    if p.used_bytes!=0 || p.live_states!=0 {return Result::Err(53);}
+    quantum_pool_close(p);Result::Ok(0)
+}
+fn main()->i32 {match run(){Result::Ok(v)=>v,Result::Err(e)=>e,}}

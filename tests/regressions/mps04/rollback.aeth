@@ -1,0 +1,102 @@
+use quantum::*;
+use quantum_mps::*;
+use quantum_mps_route::*;
+use result::Result;
+extern "C" {fn printf(fmt:*u8,...)->i32;fn fabs(x:f64)->f64;fn sin(x:f64)->f64;}
+fn gate(kind:i32,q:u32,c:u32,angle:f64)->QuantumGate {
+    QuantumGate{kind:kind,target:q,control:c,angle:angle}
+}
+fn tiny()->Result<i32,i32> {
+    let p:*QuantumPool=quantum_engine_pool(16384,4,5)?;
+    let a:*QMps=qm_new(p,2,1,false)?;
+    let y:QuantumGate=gate(Q_RY,1,0,1e-180);
+    let z:QuantumGate=gate(Q_CZ,1,0,0.0);
+    // CZ leaves this product unchanged. Squaring the unnormalized column
+    // correlation would underflow and manufacture a spurious second bond.
+    if qm_apply(a,y)!=0 || qm_apply(a,z)!=0 || a.bonds[1]!=1 {return Result::Err(11);}
+    let d:*QuantumLease=qm_dense(a)?;
+    if !(fabs(d.state.amplitudes[2].re/5e-181-1.0)<1e-13) {return Result::Err(12);}
+    quantum_lease_free(d);qm_free(a);
+    // In this case the second Schmidt value is genuinely nonzero.
+    let b:*QMps=qm_new(p,2,2,false)?;
+    let mut values:[f64;2]=[0.0;2];
+    let mut report:QMSpectrum=QMSpectrum{values:&mut values[0] as *f64,capacity:2,rank:0};
+    if qm_apply(b,gate(Q_RY,0,0,0.8))!=0 || qm_apply(b,y)!=0 ||
+       qm_apply_recorded(b,z,&mut report as *QMSpectrum)!=0 || report.rank!=2 ||
+       !(fabs(values[1]/5e-181-sin(0.8))<1e-13) {return Result::Err(13);}
+    qm_free(b);
+    let r:*QMRun=qm_run_new(p,2,1,true,3,2,true)?;
+    if qm_run_apply(r,gate(Q_RY,0,0,0.8))!=0 || qm_run_apply(r,y)!=0 ||
+       qm_run_apply(r,z)!=Q_NUMERIC || r.count!=2 || r.chain.truncations!=0 ||
+       r.chain.sum_loss!=0.0 || r.used!=0 {return Result::Err(14);}
+    printf("scaled_svd product_rank=1 tiny_rank=%u sigma_min=%.15g truncation_refused=1\n",report.rank,values[1]);
+    qm_run_free(r);quantum_pool_close(p);Result::Ok(0)
+}
+fn reject(reason:u32)->Result<i32,i32> {
+    let steps:u32=if reason==QM_STEPS {4} else {5};
+    let values:u32=if reason==QM_SPECTRA {4} else {5};
+    let limit:u32=if reason==QM_BOND {1} else {0};
+    let verified:bool=reason!=QM_BYTES;
+    let bytes:u64=if verified {8192} else {qm_log_bytes(5,steps,values)+qm_bytes(5,1)+qm_bytes(5,2)};
+    let p:*QuantumPool=quantum_engine_pool(bytes,5,5)?;
+    let r:*QMRun=qm_run_new(p,5,limit,false,steps,values,verified)?;
+    if qm_run_apply(r,gate(Q_H,0,0,0.0))!=0 {return Result::Err(21);}
+    let mut other:*QuantumLease=0 as *QuantumLease;
+    if !verified {other=quantum_pool_state(p,4)?;}
+    let old:*QMps=r.chain;let old_ref:*QuantumLease=r.reference;
+    let charged:u64=p.used_bytes;let live:u64=p.live_states;
+    let far:QuantumGate=gate(Q_CX,4,0,0.0);
+    if qm_run_apply(r,far)!=Q_LIMIT || r.reason!=reason || r.needed<=r.available ||
+       r.count!=1 || r.gates!=1 || r.used!=0 || r.swaps!=0 || r.chain!=old ||
+       r.reference!=old_ref || r.chain.cap!=1 || r.chain.center!=0 || r.chain.sum_loss!=0.0 ||
+       r.steps[0].gate.kind!=Q_H || p.used_bytes!=charged || p.live_states!=live || p.refs!=live+1 {
+        return Result::Err(22);
+    }
+    let mut i:u32=0;
+    while i<5 {
+        if r.logical[i]!=i || r.position[i]!=i || r.chain.bonds[i]!=1 {return Result::Err(23);}
+        i+=1;
+    }
+    if verified && !(qm_error(old,0 as *u32,old_ref.state)?<1e-14) {return Result::Err(24);}
+    if !(fabs(qm_run_expect(r,0,1)?-1.0)<1e-12 && fabs(qm_run_expect(r,4,0)?-1.0)<1e-12) {
+        return Result::Err(25);
+    }
+    printf("rollback reason=%u needed=%llu available=%llu committed=%u\n",reason,r.needed,r.available,r.count);
+    if !verified {
+        quantum_lease_free(other);
+        if qm_run_apply(r,far)!=0 || r.count!=5 || r.gates!=2 || r.used!=5 || r.chain.cap!=2 ||
+           r.position[4]!=1 || r.swaps!=3 || r.reason!=0 || !(fabs(qm_run_expect(r,4,0)?)<1e-12) {
+            return Result::Err(26);
+        }
+    }
+    if qm_run_apply(r,gate(Q_CX,0,0,0.0))!=Q_INVALID {return Result::Err(27);}
+    qm_run_free(r);
+    if p.used_bytes!=0 || p.live_states!=0 || p.refs!=1 {return Result::Err(28);}
+    quantum_pool_close(p);Result::Ok(0)
+}
+fn slots()->Result<i32,i32> {
+    let p:*QuantumPool=quantum_engine_pool(8192,6,2)?;
+    let mut status:i32=match qm_run_new(p,5,0,false,4,4,true){
+        Result::Err(e)=>e,Result::Ok(v)=>{qm_run_free(v);0},
+    };
+    if status!=Q_LIMIT || p.live_states!=0 || p.used_bytes!=0 || qm_bytes(256,4294967295)!=0 {
+        return Result::Err(31);
+    }
+    status=match qm_run_new(p,5,0,true,4,4,false){
+        Result::Err(e)=>e,Result::Ok(v)=>{qm_run_free(v);0},
+    };
+    if status!=Q_INVALID {return Result::Err(32);}
+    let r:*QMRun=qm_run_new(p,5,0,false,4,4,false)?;
+    let g:QuantumGate=gate(Q_CX,4,0,0.0);
+    if qm_run_apply(r,g)!=Q_LIMIT || r.reason!=QM_SLOTS || r.count!=0 {return Result::Err(33);}
+    quantum_pool_close(p);
+    if qm_run_apply(r,g)!=Q_CLOSED {return Result::Err(34);}
+    qm_run_free(r);Result::Ok(0)
+}
+fn run()->Result<i32,i32> {
+    tiny()?;reject(QM_STEPS)?;reject(QM_SPECTRA)?;reject(QM_BOND)?;reject(QM_BYTES)?;slots()?;
+    printf("slots=checked closed=checked retry=checked\n");Result::Ok(0)
+}
+fn main()->i32 {
+    match run(){Result::Ok(v)=>v,Result::Err(e)=>{printf("rollback failure=%d\n",e);e},}
+}
