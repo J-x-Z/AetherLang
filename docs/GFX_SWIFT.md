@@ -1,15 +1,37 @@
 # Swift 宿主与 Metal 帧图
 
-[host.swift](../examples/graphics/host.swift) 通过 AetherGraphics 的 Clang 模块调用 C ABI。编译独立示例只需 macOS Swift 工具链和交付的图形 SDK。PKG 指向 SDK 根目录。静态链接时用以下命令。
+[host.swift](../examples/graphics/host.swift) 通过 AetherGraphics 的 Clang 模块调用 C ABI。编译独立示例只需 macOS Swift 工具链和包含 Metal 的图形 SDK。将 `PKG` 设为含 `sdk.json` 的目录。以下命令可以在源码树外运行。
 
 ~~~sh
-swiftc -O -I "$PKG/include" examples/graphics/host.swift \
-  "$PKG/lib/libaether_graphics.a" -framework Foundation -framework Metal \
-  -framework IOSurface -o host
-./host "$PKG/kernels/gfx_image.metal"
+PKG=$(cd "$PKG" && pwd -P)
+out=$(mktemp -d "${TMPDIR:-/tmp}/aether-swift.XXXXXXXX")
+mkdir -p "$out/tmp"
+(
+  cd "$out"
+  TMPDIR=./tmp swiftc -O -module-cache-path ./tmp/swift -I "$PKG/include" \
+    "$PKG/examples/graphics/host.swift" "$PKG/lib/libaether_graphics.dylib" \
+    -Xlinker -rpath -Xlinker "$PKG/lib" -framework Foundation -framework Metal -o host
+  ./host "$PKG/kernels/gfx_image.metal"
+)
 ~~~
 
-若使用动态库，可把静态库路径替换为 -L "$PKG/lib" -laether_graphics，并配置应用的动态库搜索路径。库、头文件和着色器应来自同一套 SDK。源码树验证命令会在新目录构建本例所需的静态库子集，复制模块头文件并生成着色器、原始命令记录和 swift.json。
+也可以静态链接图形库。双后端 SDK 的渲染器同时引用 Metal 和 Vulkan，即使宿主只使用 Metal，仍需链接并部署包内的 `libMoltenVK.dylib`。沿用上面的 `PKG` 和 `out`。
+
+~~~sh
+(
+  cd "$out"
+  set -- "$PKG/lib/libaether_graphics.a"
+  if [ -f "$PKG/lib/libMoltenVK.dylib" ]; then
+    set -- "$@" "$PKG/lib/libMoltenVK.dylib" -Xlinker -rpath -Xlinker "$PKG/lib"
+  fi
+  TMPDIR=./tmp swiftc -O -module-cache-path ./tmp/swift -I "$PKG/include" \
+    "$PKG/examples/graphics/host.swift" "$@" -framework Foundation -framework Metal \
+    -framework IOSurface -o host-static
+  ./host-static "$PKG/kernels/gfx_image.metal"
+)
+~~~
+
+库、头文件和着色器应来自同一套 SDK。移动 SDK 后须调整运行路径，详见[宿主部署说明](GFX_HOSTS.md)。以下源码树验证命令会在新目录构建本例所需的静态库子集，复制模块头文件并生成着色器、原始命令记录和 swift.json。
 
 ~~~sh
 python3 -B tests/graphics/swift.py --compiler "$AETHC" \

@@ -48,7 +48,7 @@ python3 -B tests/graphics/pool.py --compiler "$AETHC" --work-dir "$OUT/pages"
 [rotation.c](../examples/graphics/rotation.c) 可直接链接已交付的 macOS SDK。PKG 指向 SDK 根。输出 CSV 可省略，提供时使用新文件名。
 
 ~~~sh
-clang -O2 -std=c11 -I "$PKG/include" examples/graphics/rotation.c \
+clang -O2 -std=c11 -I "$PKG/include" "$PKG/examples/graphics/rotation.c" \
   "$PKG/lib/libaether_graphics.a" -framework Metal -framework Foundation \
   -framework IOSurface -o rotation
 ./rotation "$PKG/kernels/gfx_image.metal" 50 3000 metal-50.csv

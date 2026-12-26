@@ -5,6 +5,7 @@ import math
 import os
 from pathlib import Path
 import platform
+import subprocess
 import sys
 
 from vulkan import ROOT, GFX, TESTS, build_shader, compiler, options, run, sha, tools
@@ -34,6 +35,16 @@ def build(args):
         out = args.work_dir.resolve()
         out.mkdir(parents=True, exist_ok=True)
         cc, lib = compiler(sdk / "include")
+        probe = subprocess.run([*cc, "-E", "-x", "c", "-include", "vulkan/vulkan.h", "-"],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        if probe.returncode:
+            raise SystemExit("SDK replay requires usable Vulkan headers. Set CPATH to the directory "
+                             "containing vulkan/vulkan.h.")
+        if sys.platform == "darwin":
+            lib = sdk / "lib/libMoltenVK.dylib"
+            if not lib.is_file():
+                raise SystemExit("SDK replay requires a Vulkan SDK bundle containing lib/libMoltenVK.dylib")
+            cc.extend(["-Xlinker", "-rpath", "-Xlinker", lib.parent])
         source = sdk / "examples/graphics/vulkan_replay.c"
         archive = sdk / "lib/libaether_graphics.a"
         shader = sdk / "kernels/gfx_image.spv"
