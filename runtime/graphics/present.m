@@ -3,6 +3,7 @@
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurface.h>
 #import <Metal/Metal.h>
+#include <TargetConditionals.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -134,6 +135,19 @@ int32_t ag_present_caps(AGPresent *handle, AGPresentCaps *out) {
     return 0;
 }
 
+static BOOL gpuAttachment(MTLStorageMode mode) {
+    if (mode==MTLStorageModeShared || mode==MTLStorageModePrivate) return YES;
+#if TARGET_OS_OSX
+    // A borrowed CAMetalDrawable may still report Managed on Apple Silicon.
+    // Never create a managed resource or read its CPU view in this adapter.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    if (mode==MTLStorageModeManaged) return YES;
+#pragma clang diagnostic pop
+#endif
+    return NO;
+}
+
 static int32_t prepare(AGPassOwner *p, const AGImage *plan, const AGImageDesc *d,
                        id<MTLTexture> t, AGImageStep *s, unsigned *index, uint32_t key[4]) {
     if (!plan || !d || ![t conformsToProtocol:@protocol(MTLTexture)]) return AG_INVALID;
@@ -144,7 +158,7 @@ static int32_t prepare(AGPassOwner *p, const AGImage *plan, const AGImageDesc *d
     if (t.textureType!=MTLTextureType2D || t.sampleCount!=1 ||
         !(t.usage & MTLTextureUsageRenderTarget) || t.parentTexture ||
         t.hazardTrackingMode==MTLHazardTrackingModeUntracked || t.heap ||
-        (t.storageMode!=MTLStorageModeShared && t.storageMode!=MTLStorageModePrivate))
+        !gpuAttachment(t.storageMode))
         return AG_UNAVAILABLE;
     if (t.width!=d->dw || t.height!=d->dh) return AG_BOUNDS;
     if (t.pixelFormat==MTLPixelFormatRGBA8Unorm) *index = 0;

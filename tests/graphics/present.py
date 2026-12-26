@@ -89,12 +89,13 @@ def main():
         report.update(backend=args.backend, compiler_sha256=sha(compiler), devicec_sha256=sha(dc),
                       manifest=manifest, kernel_sha256=sha(IMAGE), adapter_sha256=sha(GFX / "present.m"))
 
-    for name, source in (("example", example), ("test", TEST)):
+    for name, source in (("example", example), ("test", TEST), ("drawable", TEST.with_name("drawable.m"))):
         binary = out / name
         run(*cc, source, archive, "-framework", "Metal", "-framework", "Foundation",
-            "-framework", "IOSurface", "-o", binary)
+            "-framework", "IOSurface", "-framework", "QuartzCore", "-o", binary)
         report[name] = json.loads(run(binary, shader))
         report[name + "_sha256"] = sha(source)
+    assert report["drawable"]["pixels"] == 3*1920*1080
     report.update(shader_sha256=sha(shader), library_sha256=sha(archive), header_sha256=sha(inc / "gfx_present.h"))
     for name, expected in (
         ("example", dict(iosurface=True, drawn=620, preserved=231, checked=851, fault=0)),
@@ -107,7 +108,8 @@ def main():
                 raise ValueError(f"unexpected {name} {key} in {report[name]}")
     path = out / "present.json"
     path.write_text(json.dumps(report, sort_keys=True, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(dict(report=str(path), example=report["example"], test=report["test"])))
+    print(json.dumps(dict(report=str(path), example=report["example"], test=report["test"],
+                          drawable=report["drawable"])))
 
 
 if __name__ == "__main__":

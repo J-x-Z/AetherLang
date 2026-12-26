@@ -66,7 +66,11 @@ int32_t rc = ag_present_encode(pass, (__bridge void *)command,
 
 - 设备、命令缓冲、纹理和输入缓冲须属于同一 Metal 设备。输入使用跟踪访问的
   `MTLStorageModeShared` 缓冲，目标使用带 `MTLTextureUsageRenderTarget` 的
-  单采样 2D 纹理，大小与 `dw, dh` 一致，存储模式为 shared 或 private。
+  单采样 2D 纹理，大小与 `dw, dh` 一致，存储模式为 shared 或 private。macOS
+  还接受报告为 managed 的已有目标（包括 CAMetalDrawable），仅作为 GPU 颜色附件。
+  这里不读 CPU 视图，不添加同步或中间图。若宿主另有 CPU 访问，须按
+  [Metal 的托管资源同步约定](https://developer.apple.com/documentation/metal/synchronizing-a-managed-resource-in-macos)
+  自行处理。输入依旧必须是受跟踪的 shared 缓冲。
   不接受堆资源、未跟踪访问、纹理子视图、缓冲派生纹理和多平面附件。
 - 目标仅接受非 sRGB 的 `RGBA8Unorm` 和 `BGRA8Unorm`。片元输出逻辑 RGBA，
   物理排列由颜色附件决定。在 BGRA8 上无需附加 `AG_STORE_BGRA`。
@@ -112,3 +116,8 @@ python3 -B tests/graphics/present.py --sdk "$PKG" --work-dir "$out/package"
 测试覆盖宿主前后编码器、全幅和损伤更新、动态宽度回退、双倍缩放、双 BGRA
 交换消去、映射别名、背压、提前释放与取消。专用测试片元主动写入故障码 77，
 用于验证完成后的错误通路。正常图像绘制要求故障码为零。
+
+独立 [CAMetalLayer 测试](../tests/graphics/drawable.m) 不开窗口，读取
+drawable、默认描述符和 private 三个 1920×1080 目标。只在验收时额外编码
+读回 blit，校验全部 6,220,800 个像素。M4 上前两个目标报告模式 1，
+drawable 的 usage 为 23，旧版在预热返回 AG_UNAVAILABLE，现可直接绘制。
