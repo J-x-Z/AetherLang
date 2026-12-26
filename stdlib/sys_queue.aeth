@@ -564,7 +564,6 @@ pub fn aq_arm(q:*AQQueue,owner:u64,after:u32,ready:*u32)->i32 {
 // complete it immediately. No pin or ticket escapes, so an indirect node,
 // pending record, direction walk and completion preflight are unnecessary.
 fn aq_word(q:*AQQueue,d:*u8,data:*u8,direction:u32)->i32 {
-    if *((d+8) as *u32)!=8 {return AQ_VARIANT;}
     let address:u64=*(d as *u64);
     if !aq_contains(q.config.payload,q.config.payload_bytes,address,8) {return AQ_GPA;}
     let peer:*void=(q.config.ram+(address-q.config.guest)) as *void;
@@ -580,16 +579,33 @@ fn aq_words_split(q:*AQQueue,data:*u8,cap:u32,taken:*u32,direction:u32)->i32 {
     let limit:u32=if ready<cap {ready} else {cap};
     let mut i:u32=0;
     let mut head:u32=n;
+    // The split descriptor is aligned and little-endian. Its low 48 bits
+    // at offset 8 hold length and flags. NEXT is clear, so ignore next.
+    let shape:u64=((direction as u64)<<32)|8;
+    let fields:u64=((1 as u64)<<48)-1;
+    // No outstanding tickets. A 64-ID window starting at the first slot
+    // tracks duplicate heads without a linked cleanup walk. Arbitrary IDs
+    // outside the window still use the private busy list, even on errors.
+    let mut seen:u64=0;
+    let origin:u32=at&(n-1);
     let mut rc:i32=if ready<cap {AQ_EMPTY} else {0};
     while i<limit {
         let slot:u32=(at+i)&(n-1);
         let id:u32=*((q.driver+4+slot*2) as *u16) as u32;
-        if id>=n || q.busy[id]!=0 {rc=AQ_CHAIN;break;}
+        if id>=n {rc=AQ_CHAIN;break;}
+        let delta:u32=(id+n-origin)&(n-1);
+        if delta<64 {
+            let bit:u64=(1 as u64)<<(delta as u64);
+            if (seen&bit)!=0 {rc=AQ_CHAIN;break;}
+            seen|=bit;
+        } else {
+            if q.busy[id]!=0 {rc=AQ_CHAIN;break;}
+            q.busy[id]=head+1;head=id;
+        }
         let d:*u8=q.desc+id*16;
-        if (*((d+12) as *u16) as u32)!=direction {rc=AQ_VARIANT;break;}
+        if (*((d+8) as *u64)&fields)!=shape {rc=AQ_VARIANT;break;}
         let code:i32=aq_word(q,d,data+i*8,direction);
         if code!=0 {rc=code;break;}
-        q.busy[id]=head+1;head=id;
         let u:*u32=(q.device+4+slot*8) as *u32;
         u[0]=id;u[1]=if direction==AQ_WRITE {8} else {0};
         i+=1;
@@ -615,7 +631,7 @@ fn aq_words_packed(q:*AQQueue,data:*u8,cap:u32,taken:*u32,direction:u32)->i32 {
         let d:*u8=q.desc+aq_index(at,n)*16;
         let flags:u32=aq_load(d+14);
         if !aq_available(flags,at,n) {rc=AQ_EMPTY;break;}
-        if (flags&(~(AQ_AVAIL|AQ_USED)))!=direction {rc=AQ_VARIANT;break;}
+        if (flags&(~(AQ_AVAIL|AQ_USED)))!=direction || *((d+8) as *u32)!=8 {rc=AQ_VARIANT;break;}
         let code:i32=aq_word(q,d,data+i*8,direction);
         if code!=0 {rc=code;break;}
         // The ID is already in the correct slot because there were no

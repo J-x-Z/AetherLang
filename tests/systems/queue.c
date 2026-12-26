@@ -275,9 +275,52 @@ static void writable(unsigned format) {
     assert(stats.completed==3 && !stats.active && stats.taken==3 && stats.rejected==1);
     OK(aq_close(f.q,OWNER));
 }
+static void split_word_window(void) {
+    Fixture f;
+    start(&f,128,AQ_SPLIT,AQ_EVENT_IDX,0);
+    uint8_t data[1025]={0};
+    for (unsigned i=0;i<128;i++) {
+        wire(f.ram+16*i,f.c.payload+1+8*i,8,AQ_WRITE,0xabcd); /* ignored next */
+        put16(f.driver+4+2*i,i);
+        put32(data+1+8*i,i+1);
+    }
+    uint32_t n,irq;
+    for (unsigned at=0;at<65528;) {
+        unsigned count=at==65408?120:128;
+        put16(f.driver+4+256,at+count-1);
+        at+=count;
+        put16(f.driver+2,at);
+        OK(aq_write_u64(f.q,OWNER,data+1,count,&n,&irq));
+        assert(n==count && irq);
+    }
+    /* At slot 120, IDs 55 and 56 straddle the bitmap boundary.
+     * A duplicate in the overflow list must not be delivered twice. */
+    const uint16_t ids[]={120,55,56,0,56,1,56,65,3,4};
+    for (unsigned i=0;i<10;i++) offer(&f,65528+i,ids[i]);
+    put16(f.driver+4+256,65531);
+    assert(aq_write_u64(f.q,OWNER,data+1,10,&n,&irq)==AQ_CHAIN && n==4 && irq);
+    assert(get16(f.device+2)==65532 && get32(f.payload+1+56*8)==3);
+    /* At slot 124, ID 56 now belongs to the window. */
+    put16(f.driver+4+256,65534);
+    assert(aq_write_u64(f.q,OWNER,data+33,6,&n,&irq)==AQ_CHAIN && n==2 && !irq);
+    assert(get16(f.device+2)==65534 && get32(f.payload+1+56*8)==5);
+    put16(f.driver+4+256,0);
+    wire(f.ram+4*16,f.c.payload-1,8,AQ_WRITE,0);
+    assert(aq_write_u64(f.q,OWNER,data+49,4,&n,&irq)==AQ_GPA && n==3 && irq);
+    assert(get16(f.device+2)==1 && get32(f.payload+1+56*8)==7);
+    assert(get32(f.device+4+127*8)==65 && get32(f.device+4)==3);
+    wire(f.ram+4*16,f.c.payload+33,8,AQ_WRITE,0);
+    OK(aq_write_u64(f.q,OWNER,data+73,1,&n,&irq));
+    assert(n==1 && !irq && get32(f.payload+33)==10);
+    AQStats stats;
+    OK(aq_stats(f.q,OWNER,&stats));
+    assert(!stats.active && !stats.slots && stats.taken==65538 && stats.completed==65538 &&
+           stats.rejected==3 && stats.available_cursor==2 && stats.used_cursor==2);
+    OK(aq_close(f.q,OWNER));
+}
 int main(void) {
     sizes();split();packed();bad_chains();fixed(AQ_SPLIT);fixed(AQ_PACKED);
-    writable(AQ_SPLIT);writable(AQ_PACKED);
+    writable(AQ_SPLIT);writable(AQ_PACKED);split_word_window();
     puts("queue wire, indirect, scatter/gather, reset, out-of-order, rollback and bounds passed");
     return 0;
 }

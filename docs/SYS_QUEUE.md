@@ -34,7 +34,22 @@ cc -std=c11 -O2 -c runtime/systems/queue_wait.c -o "$OUT/queue_wait.o"
 ar rcs "$OUT/libasys_queue.a" "$OUT/queue.o" "$OUT/queue_wait.o"
 cc -std=c11 -O2 -I runtime/systems examples/systems/queue.c "$OUT/libasys_queue.a" -pthread -o "$OUT/example"
 "$OUT/example"
+cc -std=c11 -O2 -I runtime/systems tests/systems/queue_hot.c "$OUT/libasys_queue.a" -o "$OUT/hot"
+"$OUT/hot" 11 8192 > "$OUT/hot.csv"
 python3 -B tests/systems/queue.py --compiler "$AETHC" --work-dir "$OUT/check"
 ```
 
 可将后端换成 `c`。核心只需 libc，使用事件时另链接等待层，POSIX 用 pthread，Windows 用 Kernel32。测试入口面向 POSIX，`--quick` 缩短并发和随机检查并跳过计时。默认生成 `queue.json` 和 `samples.csv`。每种变体预热一轮，再轮转测 31 轮，每轮处理 131072 条 8 字节只读消息。统计量为各轮平均每请求耗时的最近秩 P50/P95/P99。计入单线程驻留环的驱动发布、取件、读值和回写，不含初始化、系统唤醒和虚拟机退出。`c-direct` 是只支持该固定输入的手写 C 对照，不提供完整链或异步票据语义。
+
+## 分离环输入批次
+
+固定 8 字节路径只在没有在途票据时执行。以批首槽位为起点，64 个循环编号的描述符用本地位图检查重复，窗口外的描述符沿用私有占用表。长度和标志合并读取，仍逐项验证方向与 GPA。错误前缀、回绕和 EVENT_IDX 的发布规则不变。新增线格式测试覆盖窗口边缘、两类重复、16 位回绕、坏地址后的修复和中断抑制。
+
+上面的 [queue_hot.c 测试](../tests/systems/queue_hot.c) 使用 64 和 128 槽常驻分离环，覆盖 1、8、32、64 项批次。输出轮次、路径、编号顺序、环深度、批量、批次数和总纳秒数。计入驱动发布、设备服务及中断决定，计时后逐槽检查完成记录和数据。固定 C 仅处理该夹具的合法输入。M4 本机 LLVM -O2，128 槽、每轮 8192 批、每批 32 项，11 轮平均批耗时的中位数如下。
+
+| 描述符编号 | 通用路径 | 旧固定路径 | 新固定路径 | 固定 C |
+| --- | ---: | ---: | ---: | ---: |
+| 顺序 | 434.2 ns | 80.9 ns | 40.5 ns | 31.9 ns |
+| 置换 | 436.9 ns | 81.7 ns | 47.3 ns | 31.8 ns |
+
+同深度顺序单条从 5.3 到 5.5 ns，未见改善。64 条从 157.3 到 78.5 ns。这是本机单线程微基准，未经过虚拟机、显示或实际中断注入。不要与单次计时的设备侧延迟或含完整驱动校验的输入测试直接相减。
