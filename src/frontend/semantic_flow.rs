@@ -443,20 +443,12 @@ impl<'a> Flow<'a> {
             .rev()
             .find_map(|scope| scope.get(name).copied())
     }
-    fn fields(&self, ty: &ResolvedType) -> Vec<(String, ResolvedType)> {
+    fn fields<'t>(&'t self, ty: &'t ResolvedType) -> &'t [(String, ResolvedType)] {
         if let ResolvedType::Owned(inner) = ty.unqualified() { return self.fields(inner); }
         if let ResolvedType::Struct { name, fields } = ty.unqualified() {
-            if let Some(Symbol {
-                kind: SymbolKind::Struct { fields, .. },
-                ..
-            }) = self.analyzer.symbols.lookup(name)
-            {
-                fields.clone()
-            } else {
-                fields.clone()
-            }
+            self.analyzer.nominal_fields(name, fields)
         } else {
-            vec![]
+            &[]
         }
     }
     fn child_type(&self, ty: &ResolvedType, projection: &Projection) -> ResolvedType {
@@ -478,9 +470,9 @@ impl<'a> Flow<'a> {
                 .unwrap_or(ResolvedType::Unknown),
             (ResolvedType::Struct { .. }, Projection::Field(field)) => self
                 .fields(ty)
-                .into_iter()
+                .iter()
                 .find(|(name, _)| name == field)
-                .map(|(_, ty)| ty)
+                .map(|(_, ty)| ty.clone())
                 .unwrap_or(ResolvedType::Unknown),
             (
                 ResolvedType::Array { elem, .. }
@@ -501,29 +493,7 @@ impl<'a> Flow<'a> {
         }
     }
     fn contains_reference(&self, ty: &ResolvedType) -> bool {
-        match ty.unqualified() {
-            ResolvedType::Reference { .. } => true,
-            ResolvedType::Enum { name } => {
-                self.analyzer
-                    .facts
-                    .enum_variants
-                    .get(name)
-                    .is_some_and(|variants| {
-                        variants
-                            .iter()
-                            .any(|(_, fields)| fields.iter().any(|ty| self.contains_reference(ty)))
-                    })
-            }
-            ResolvedType::Struct { .. } => self
-                .fields(ty)
-                .iter()
-                .any(|(_, ty)| self.contains_reference(ty)),
-            ResolvedType::Array { elem, .. } | ResolvedType::Slice(elem) => {
-                self.contains_reference(elem)
-            }
-            ResolvedType::Tuple(types) => types.iter().any(|ty| self.contains_reference(ty)),
-            _ => false,
-        }
+        self.analyzer.contains_value_reference(ty)
     }
     fn parameter_references(
         &self,
@@ -572,8 +542,8 @@ impl<'a> Flow<'a> {
             }
             ResolvedType::Struct { .. } => {
                 for (field, ty) in self.fields(ty) {
-                    at.push(Projection::Field(field));
-                    self.parameter_references(&ty, at, index, result);
+                    at.push(Projection::Field(field.clone()));
+                    self.parameter_references(ty, at, index, result);
                     at.pop();
                 }
             }
@@ -2179,7 +2149,7 @@ impl<'a> Flow<'a> {
                 }
                 ResolvedType::Struct { .. } => {
                     for (field, _) in self.fields(&address.ty) {
-                        projections.push(Projection::Field(field));
+                        projections.push(Projection::Field(field.clone()));
                     }
                 }
                 ResolvedType::Enum { name } => {

@@ -74,7 +74,7 @@ pub struct Symbol {
 pub enum SymbolKind {
     Variable,
     Function { params: Vec<ResolvedType>, ret: ResolvedType, type_params: Vec<String>, const_params: Vec<(String, ResolvedType)>, effects: EffectSet },
-    Struct { fields: Vec<(String, ResolvedType)>, type_params: Vec<String>, const_params: Vec<(String, ResolvedType)> },
+    Struct { fields: StructFields, type_params: Vec<String>, const_params: Vec<(String, ResolvedType)> },
     Enum { variants: Vec<String>, type_params: Vec<String>, const_params: Vec<(String, ResolvedType)> },
     Param { ownership: Ownership },
     TypeParam,
@@ -299,9 +299,9 @@ impl SemanticAnalyzer {
         // forward and pointer-recursive structs without accepting invented types.
         for item in &program.items {
             let declaration = match item {
-                Item::Struct(def) => Some((&def.name, ResolvedType::Struct { name: def.name.name.clone(), fields: vec![] })),
+                Item::Struct(def) => Some((&def.name, ResolvedType::Struct { name: def.name.name.clone(), fields: StructFields::default() })),
                 Item::Enum(def) => Some((&def.name, ResolvedType::Enum { name: def.name.name.clone() })),
-                Item::Union(def) => Some((&def.name, ResolvedType::Struct { name: def.name.name.clone(), fields: vec![] })),
+                Item::Union(def) => Some((&def.name, ResolvedType::Struct { name: def.name.name.clone(), fields: StructFields::default() })),
                 Item::Const(definition) => { self.constant_defs.insert(definition.name.name.clone(), definition.clone()); None }
                 Item::TypeAlias(alias) => {
                     if !alias.type_params.is_empty() { return Err(Error::Expected("non-generic type alias; generic aliases are not implemented".into(), alias.span)); }
@@ -600,9 +600,9 @@ impl SemanticAnalyzer {
                     matches!(a.args.first(),Some(Expr::Ident(n)) if n.name=="packed")) {
                     self.facts.packed.insert(s.name.name.clone());
                 }
-                let fields: Vec<(String, ResolvedType)> = s.fields.iter()
+                let fields: StructFields = s.fields.iter()
                     .map(|f| Ok((f.name.name.clone(), self.resolve_type(&f.ty)?)))
-                    .collect::<Result<Vec<_>>>()?;
+                    .collect::<Result<Vec<_>>>()?.into();
 
                 self.symbols.exit_scope();
 
@@ -623,7 +623,7 @@ impl SemanticAnalyzer {
             }
             Item::Union(definition) => {
                 if definition.fields.is_empty() { return Err(Error::Expected("at least one union field".into(), definition.span)); }
-                let fields = definition.fields.iter().map(|field| Ok((field.name.name.clone(), self.resolve_type(&field.ty)?))).collect::<Result<Vec<_>>>()?;
+                let fields: StructFields = definition.fields.iter().map(|field| Ok((field.name.name.clone(), self.resolve_type(&field.ty)?))).collect::<Result<Vec<_>>>()?.into();
                 self.facts.unions.insert(definition.name.name.clone());
                 self.symbols.define(Symbol { name: definition.name.name.clone(),
                     kind: SymbolKind::Struct { fields: fields.clone(), type_params: vec![], const_params: vec![] },
@@ -1329,7 +1329,7 @@ impl SemanticAnalyzer {
                     if self.facts.unions.contains(&name.name) {
                         if fields.len() != 1 { return Err(Error::Expected("exactly one active union field".into(), *span)); }
                     } else {
-                        for (field, _) in def_fields {
+                        for (field, _) in def_fields.iter() {
                             if !seen.contains(field) { return Err(Error::Expected(format!("initializer for field {}", field), *span)); }
                         }
                     }
@@ -2231,15 +2231,50 @@ mod tests {
     }
 
     #[test]
+    fn nominal_fields_are_shared_across_repeated_pointers_and_expr_facts() {
+        // A linear declaration graph with two pointers per node. Deep-copying
+        // layouts on every type occurrence expands this graph exponentially.
+        let mut source = String::from("struct Leaf { value:i32 }\n");
+        let mut prev = "Leaf".to_string();
+        for n in 0..18 {
+            source.push_str(&format!("struct P{n} {{ left:*{prev}, right:*{prev} }}\n"));
+            prev = format!("P{n}");
+        }
+        source.push_str("fn pick(p:*P17)->*P16 { p.left }");
+        let program = Parser::new(Lexer::new(&source, 0)).parse_program().unwrap();
+        let mut sem = SemanticAnalyzer::new();
+        sem.analyze(&program).unwrap();
+        let outer = sem.symbols.lookup("P17").unwrap();
+        let ResolvedType::Struct { fields, .. } = &outer.ty else { panic!() };
+        let SymbolKind::Struct { fields: decl, .. } = &outer.kind else { panic!() };
+        assert!(std::sync::Arc::ptr_eq(fields, decl));
+        fn layout(ty: &ResolvedType) -> &StructFields {
+            let ResolvedType::Pointer(p) = ty else { panic!() };
+            let ResolvedType::Struct { fields, .. } = p.as_ref() else { panic!() };
+            fields
+        }
+        assert!(std::sync::Arc::ptr_eq(layout(&fields[0].1), layout(&fields[1].1)));
+        let shared = fields.clone();
+        let fields = &shared;
+        let facts = sem.into_facts();
+        let (params, ret) = &facts.signatures["pick"];
+        assert!(std::sync::Arc::ptr_eq(layout(&params[0]), fields));
+        assert!(std::sync::Arc::ptr_eq(layout(ret), layout(&fields[0].1)));
+        assert!(facts.expr_types.values().any(|ty| matches!(ty,
+            ResolvedType::Pointer(p) if matches!(p.as_ref(),
+                ResolvedType::Struct { fields: inner, .. } if std::sync::Arc::ptr_eq(inner, fields)))));
+    }
+
+    #[test]
     fn exact_type_identity_ignores_nominal_snapshots_but_retains_wrappers() {
-        let forward = ResolvedType::Struct { name: "Node".into(), fields: vec![] };
-        let complete = ResolvedType::Struct { name: "Node".into(), fields: vec![("number".into(), ResolvedType::I32)] };
+        let forward = ResolvedType::Struct { name: "Node".into(), fields: StructFields::default() };
+        let complete = ResolvedType::Struct { name: "Node".into(), fields: vec![("number".into(), ResolvedType::I32)].into() };
         let reference = |ty, mutable| ResolvedType::Reference { mutable, inner: Box::new(ty) };
         let array = |ty| ResolvedType::Array { elem: Box::new(ty), size: 2 };
         assert!(SemanticAnalyzer::types_identical(&reference(array(forward.clone()), false), &reference(array(complete.clone()), false)));
         assert!(!SemanticAnalyzer::types_identical(&reference(forward.clone(), false), &reference(complete.clone(), true)));
         assert!(!SemanticAnalyzer::types_identical(&ResolvedType::Pointer(Box::new(forward.clone())), &ResolvedType::Pointer(Box::new(ResolvedType::Volatile(Box::new(complete.clone()))))));
-        assert!(!SemanticAnalyzer::types_identical(&forward, &ResolvedType::Struct { name: "Other".into(), fields: vec![("number".into(), ResolvedType::I32)] }));
+        assert!(!SemanticAnalyzer::types_identical(&forward, &ResolvedType::Struct { name: "Other".into(), fields: vec![("number".into(), ResolvedType::I32)].into() }));
     }
 
     #[test]

@@ -347,7 +347,7 @@ impl SemanticAnalyzer {
         }
         let ResolvedType::Struct { name, .. } = ty else { return Err(Self::constant_error("aggregate initializer needs a nominal type", span)); };
         match self.symbols.lookup(name).map(|symbol| &symbol.kind) {
-            Some(SymbolKind::Struct { fields, .. }) => Ok(fields.clone()),
+            Some(SymbolKind::Struct { fields, .. }) => Ok(fields.to_vec()),
             _ => Err(Self::constant_error("missing aggregate declaration", span)),
         }
     }

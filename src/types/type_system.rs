@@ -52,6 +52,11 @@ impl PrimitiveType {
     }
 }
 
+/// Completed nominal layouts are immutable. Every occurrence in a
+/// signature, expression or place refers to the same field slice. Forward
+/// declarations still start empty and are refreshed one projection at a time.
+pub type StructFields = std::sync::Arc<[(String, ResolvedType)]>;
+
 /// Resolved type (after type checking)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResolvedType {
@@ -65,7 +70,7 @@ pub enum ResolvedType {
     Array { elem: Box<ResolvedType>, size: usize },
     Slice(Box<ResolvedType>),
     Tuple(Vec<ResolvedType>),
-    Struct { name: String, fields: Vec<(String, ResolvedType)> },
+    Struct { name: String, fields: StructFields },
     Enum { name: String },
     Function { params: Vec<ResolvedType>, ret: Box<ResolvedType> },
     /// Generic type instantiation (e.g. Option<i32>)

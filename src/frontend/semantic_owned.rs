@@ -51,7 +51,7 @@ impl SemanticAnalyzer {
         Ok(ResolvedType::Owned(Box::new(inner)))
     }
 
-    fn owner_fields<'a>(
+    pub(super) fn nominal_fields<'a>(
         &'a self,
         name: &str,
         fallback: &'a [(String, ResolvedType)],
@@ -87,11 +87,11 @@ impl SemanticAnalyzer {
         if test(ty) { return true; }
         match ty {
             ResolvedType::Struct { name, fields } if seen.insert(name.clone()) =>
-                self.owner_fields(name, fields).iter().any(|(_, t)| self.owner_payload_contains(t, seen, test)),
+                self.nominal_fields(name, fields).iter().any(|(_, t)| self.owner_payload_contains(t, seen, test)),
             ResolvedType::Enum { name } if seen.insert(name.clone()) =>
                 self.facts.enum_variants.get(name).is_some_and(|variants|
                     variants.iter().any(|(_, fields)| fields.iter().any(|t| self.owner_payload_contains(t, seen, test)))),
-            ResolvedType::Array { elem, .. } | ResolvedType::Volatile(elem) =>
+            ResolvedType::Array { elem, .. } | ResolvedType::Slice(elem) | ResolvedType::Volatile(elem) =>
                 self.owner_payload_contains(elem, seen, test),
             ResolvedType::Tuple(elements) => elements.iter().any(|t| self.owner_payload_contains(t, seen, test)),
             _ => false,
@@ -113,7 +113,7 @@ impl SemanticAnalyzer {
                 | ResolvedType::Array { elem: t, .. } => visit(analyzer, t, seen),
                 ResolvedType::Tuple(elements) => elements.iter().any(|t| visit(analyzer, t, seen)),
                 ResolvedType::Struct { name, fields } if seen.insert(name.clone()) => analyzer
-                    .owner_fields(name, fields)
+                    .nominal_fields(name, fields)
                     .iter()
                     .any(|(_, t)| visit(analyzer, t, seen)),
                 ResolvedType::Enum { name } if seen.insert(name.clone()) => analyzer
@@ -171,7 +171,7 @@ impl SemanticAnalyzer {
                     }
                 }
                 ResolvedType::Struct { name, fields } if seen.insert(name.clone()) => {
-                    for (_, ty) in analyzer.owner_fields(name, fields) {
+                    for (_, ty) in analyzer.nominal_fields(name, fields) {
                         visit(analyzer, ty, false, span, seen)?;
                     }
                 }
