@@ -1,0 +1,247 @@
+// Graphics witnesses reuse the scalar numerical policy in equivalence.aeth.
+// Strict FP32 evidence retains the original bits, even for signalling NaNs.
+use equivalence::{EqEvidence,EqPolicy,eq_empty,eq_exact,eq_tolerance,eq_valid,
+                  eq_number,EQ_NUMERICAL,EQ_INSUFFICIENT};
+extern "C" {fn memcpy(dst:*void,src:*void,n:usize)->*void;}
+
+pub const AG_EQ_MATCH:i32=0;
+pub const AG_EQ_DIFFERENT:i32=1;
+pub const AG_EQ_INSUFFICIENT:i32=2;
+pub const AG_EQ_ARGUMENT:i32=-1;
+pub const AG_EQ_RANGE:i32=-2;
+pub const AG_EQ_SEMANTICS:i32=-3;
+pub const AG_EQ_POLICY:i32=-4;
+pub const AG_EQ_EXACT:u32=0;
+pub const AG_EQ_NUMERIC:u32=1;
+pub const AG_EQ_VISUAL:u32=2;
+pub const AG_EQ_APPROXIMATE:u32=3;
+pub const AG_EQ_RGBA8:u32=1;
+pub const AG_EQ_BGRA8:u32=2;
+pub const AG_EQ_YUVA8:u32=3;
+pub const AG_EQ_RGB10A2:u32=4;
+pub const AG_EQ_R32F:u32=5;
+pub const AG_EQ_RGBA32F:u32=6;
+pub const AG_EQ_LINEAR:u32=1;
+pub const AG_EQ_SRGB:u32=2;
+pub const AG_EQ_BT709:u32=3;
+pub const AG_EQ_DATA:u32=4;
+pub const AG_EQ_STRAIGHT:u32=1;
+pub const AG_EQ_PREMULTIPLIED:u32=2;
+pub const AG_EQ_OPAQUE:u32=3;
+pub const AG_EQ_NO_ALPHA:u32=4;
+pub const AG_EQ_CLAMP:u32=1;
+pub const AG_EQ_ZERO:u32=2;
+pub const AG_EQ_REPEAT:u32=3;
+pub const AG_EQ_MIRROR:u32=4;
+pub const AG_EQ_TAG_SIZE:u32=1;
+pub const AG_EQ_TAG_FORMAT:u32=2;
+pub const AG_EQ_TAG_COLOR:u32=4;
+pub const AG_EQ_TAG_ALPHA:u32=8;
+pub const AG_EQ_TAG_BOUNDARY:u32=16;
+pub const AG_EQ_NO_INDEX:u64=18446744073709551615;
+
+@repr(C)
+pub struct AGEqView {
+    pub data:*u8,pub bytes:u64,pub width:u32,pub height:u32,pub stride:u32,
+    pub format:u32,pub color:u32,pub alpha:u32,pub boundary:u32
+}
+@repr(C)
+pub struct AGEqPolicy {
+    pub mode:u32,pub max_ulp:u32,pub absolute:f64,pub relative:f64,pub max_bad_pixels:u64
+}
+@repr(C)
+pub struct AGEqResult {
+    pub pixels:u64,pub different:u64,pub outside:u64,pub uncertain:u64,
+    pub first_pixel:u64,pub first_uncertain:u64,pub worst_abs:u64,pub worst_rel:u64,pub worst_ulp:u64,
+    pub max_abs:f64,pub max_rel:f64,pub max_ulp:u32,pub max_visual:u32,
+    pub first_channel:u32,pub left_bits:u32,pub right_bits:u32,pub tags:u32,
+    pub status:i32,pub mode:u32
+}
+
+#[no_mangle]
+pub fn ag_equiv_abi()->u32 {1}
+
+fn geq_tags(v:*AGEqView)->u32 {
+    let mut tags:u32=0;
+    if v.format<AG_EQ_RGBA8 || v.format>AG_EQ_RGBA32F {tags=tags|AG_EQ_TAG_FORMAT;}
+    if v.boundary<AG_EQ_CLAMP || v.boundary>AG_EQ_MIRROR {tags=tags|AG_EQ_TAG_BOUNDARY;}
+    if v.format==AG_EQ_R32F {
+        if v.color!=AG_EQ_DATA {tags=tags|AG_EQ_TAG_COLOR;}
+        if v.alpha!=AG_EQ_NO_ALPHA {tags=tags|AG_EQ_TAG_ALPHA;}
+    } else {
+        if v.alpha<AG_EQ_STRAIGHT || v.alpha>AG_EQ_OPAQUE {tags=tags|AG_EQ_TAG_ALPHA;}
+        if v.format==AG_EQ_YUVA8 {
+            if v.color!=AG_EQ_BT709 {tags=tags|AG_EQ_TAG_COLOR;}
+        } else if v.color!=AG_EQ_LINEAR && v.color!=AG_EQ_SRGB {
+            tags=tags|AG_EQ_TAG_COLOR;
+        }
+    }
+    tags
+}
+
+fn geq_storage(v:*AGEqView,unit:u64)->bool {
+    if v.data==0 as *u8 || v.stride<v.width {return false;}
+    let end:u64=(v.height as u64-1)*(v.stride as u64)+(v.width as u64);
+    let limit:u64=(~(0 as usize)) as u64;
+    end<=v.bytes/unit && end<=(limit-(v.data as u64))/unit
+}
+
+fn geq_allowed(p:*AGEqPolicy,format:u32,pixels:u64)->bool {
+    if p.mode>AG_EQ_APPROXIMATE || !eq_valid(eq_tolerance(p.absolute,p.relative)) {return false;}
+    if p.max_ulp!=0 && format<AG_EQ_R32F {return false;}
+    if p.max_bad_pixels!=0 && (p.mode!=AG_EQ_APPROXIMATE || p.max_bad_pixels>=pixels) {return false;}
+    if p.mode==AG_EQ_EXACT {return p.absolute==0.0 && p.relative==0.0 && p.max_ulp==0;}
+    if p.mode==AG_EQ_VISUAL {
+        return (format==AG_EQ_RGBA8 || format==AG_EQ_BGRA8) && p.absolute<=255.0 && p.relative==0.0;
+    }
+    true
+}
+
+fn geq_word(data:*u8)->u32 {
+    let mut word:u32=0;
+    memcpy(&mut word as *u32 as *void,data as *void,4);
+    word
+}
+fn geq_float(word:u32)->f64 {
+    let mut value:f32=0.0;
+    memcpy(&mut value as *f32 as *void,&word as *u32 as *void,4);
+    value as f64
+}
+fn geq_channel(word:u32,format:u32,lane:u32)->u32 {
+    if format==AG_EQ_RGB10A2 {return (word>>(lane*10))&1023;}
+    (word>>(lane*8))&255
+}
+// Monotone order with both signed zeros at the origin. Finite operands only.
+fn geq_rank(word:u32)->u32 {
+    if word>=2147483648 {return 2147483648-(word&2147483647);}
+    2147483648+word
+}
+fn geq_gap(a:u32,b:u32)->u32 {if a>=b {a-b} else {b-a}}
+fn geq_visible(code:u32,alpha:u32,mode:u32)->u32 {
+    if mode==AG_EQ_STRAIGHT {return (code*alpha+127)/255;}
+    code
+}
+
+fn geq_scan(a:*AGEqView,b:*AGEqView,p:*AGEqPolicy,r:*AGEqResult)->i32 {
+    if a==0 as *AGEqView || b==0 as *AGEqView {return AG_EQ_ARGUMENT;}
+    let mut tags:u32=geq_tags(a)|geq_tags(b);
+    if a.width!=b.width || a.height!=b.height {tags=tags|AG_EQ_TAG_SIZE;}
+    if a.format!=b.format {tags=tags|AG_EQ_TAG_FORMAT;}
+    if a.color!=b.color {tags=tags|AG_EQ_TAG_COLOR;}
+    if a.alpha!=b.alpha {tags=tags|AG_EQ_TAG_ALPHA;}
+    if a.boundary!=b.boundary {tags=tags|AG_EQ_TAG_BOUNDARY;}
+    r.tags=tags;
+    if tags!=0 {return AG_EQ_SEMANTICS;}
+    let count:u64=(a.width as u64)*(a.height as u64);
+    if !geq_allowed(p,a.format,count) {return AG_EQ_POLICY;}
+    if count==0 {return AG_EQ_INSUFFICIENT;}
+    let fp:bool=a.format>=AG_EQ_R32F;
+    let lanes:u32=if a.format==AG_EQ_R32F {1} else {4};
+    let unit:u64=if a.format==AG_EQ_RGBA32F {16} else {4};
+    if !geq_storage(a,unit) || !geq_storage(b,unit) {return AG_EQ_RANGE;}
+    let strict:bool=p.mode==AG_EQ_EXACT;
+    let visual:bool=p.mode==AG_EQ_VISUAL;
+    let policy:EqPolicy=if strict {eq_exact()} else {eq_tolerance(p.absolute,p.relative)};
+    let mut evidence:EqEvidence=eq_empty("empty");
+    let mut hard:bool=false;
+    let mut row:u64=0;
+    let mut pixel:u64=0;
+    while row<a.height as u64 {
+        let mut left:*u8=a.data+row*(a.stride as u64)*unit;
+        let mut right:*u8=b.data+row*(b.stride as u64)*unit;
+        let mut col:u32=0;
+        while col<a.width {
+            let wa:u32=geq_word(left);
+            let wb:u32=geq_word(right);
+            if fp || wa!=wb {
+                let mut raw:bool=false;
+                let mut outside:bool=false;
+                let mut uncertain:bool=false;
+                let mut lane:u32=0;
+                while lane<lanes {
+                    let mut x:u32=wa;
+                    let mut y:u32=wb;
+                    if !fp {
+                        x=geq_channel(wa,a.format,lane);
+                        y=geq_channel(wb,a.format,lane);
+                    } else if lane!=0 {
+                        x=geq_word(left+lane*4);
+                        y=geq_word(right+lane*4);
+                    }
+                    if x!=y {raw=true;}
+                    let nonfinite:bool=fp && ((x&0x7f800000)==0x7f800000 || (y&0x7f800000)==0x7f800000);
+                    let index:u64=pixel*(lanes as u64)+(lane as u64);
+                    let mut matched:bool=x==y;
+                    if x!=y || (nonfinite && !strict) {
+                        if !nonfinite || !strict {
+                            let u:f64=if fp {geq_float(x)} else {x as f64};
+                            let v:f64=if fp {geq_float(y)} else {y as f64};
+                            // Retain global extrema, ask the scalar comparator for
+                            // a fresh decision on this particular channel.
+                            evidence.status=EQ_NUMERICAL;
+                            eq_number(&mut evidence as *EqEvidence,policy,index,u,v);
+                            if !strict {
+                                matched=evidence.status==EQ_NUMERICAL;
+                                if evidence.status==EQ_INSUFFICIENT {
+                                    uncertain=true;
+                                    matched=true;
+                                } else if nonfinite && !matched {hard=true;}
+                            }
+                        }
+                        if fp && !nonfinite {
+                            let distance:u32=geq_gap(geq_rank(x),geq_rank(y));
+                            if distance>r.max_ulp {r.max_ulp=distance;r.worst_ulp=index;}
+                            if p.max_ulp!=0 && distance<=p.max_ulp {matched=true;}
+                        }
+                    }
+                    if visual {
+                        if lane==3 {matched=x==y;}
+                        else {
+                            let gap:u32=geq_gap(geq_visible(x,wa>>24,a.alpha),geq_visible(y,wb>>24,a.alpha));
+                            if gap>r.max_visual {r.max_visual=gap;}
+                            matched=(gap as f64)<=p.absolute;
+                        }
+                    }
+                    if !matched {
+                        outside=true;
+                        if r.first_pixel==AG_EQ_NO_INDEX {
+                            r.first_pixel=pixel;r.first_channel=lane;r.left_bits=x;r.right_bits=y;
+                        }
+                    }
+                    lane+=1;
+                }
+                if raw {r.different+=1;}
+                if outside {r.outside+=1;}
+                if uncertain {
+                    if r.first_uncertain==AG_EQ_NO_INDEX {r.first_uncertain=pixel;}
+                    r.uncertain+=1;
+                }
+            }
+            pixel+=1;col+=1;
+            left=left+unit;right=right+unit;
+        }
+        row+=1;
+    }
+    r.pixels=pixel;
+    r.max_abs=evidence.max_abs;r.max_rel=evidence.max_rel;
+    if r.max_abs>0.0 {r.worst_abs=evidence.worst;}
+    if r.max_rel>0.0 {r.worst_rel=evidence.worst_relative;}
+    if hard || r.outside>p.max_bad_pixels {return AG_EQ_DIFFERENT;}
+    if r.uncertain!=0 {return AG_EQ_INSUFFICIENT;}
+    AG_EQ_MATCH
+}
+
+#[no_mangle]
+pub fn ag_equiv_compare(a:*AGEqView,b:*AGEqView,policy:*AGEqPolicy,out:*AGEqResult)->i32 {
+    if out==0 as *AGEqResult {return AG_EQ_ARGUMENT;}
+    let exact:AGEqPolicy=AGEqPolicy{mode:AG_EQ_EXACT,max_ulp:0,absolute:0.0,relative:0.0,max_bad_pixels:0};
+    let p:*AGEqPolicy=if policy==0 as *AGEqPolicy {&exact as *AGEqPolicy} else {policy};
+    let mut r:AGEqResult=AGEqResult{pixels:0,different:0,outside:0,uncertain:0,
+        first_pixel:AG_EQ_NO_INDEX,first_uncertain:AG_EQ_NO_INDEX,worst_abs:AG_EQ_NO_INDEX,
+        worst_rel:AG_EQ_NO_INDEX,worst_ulp:AG_EQ_NO_INDEX,max_abs:0.0,max_rel:0.0,max_ulp:0,
+        max_visual:0,first_channel:4294967295,left_bits:0,right_bits:0,tags:0,status:0,mode:p.mode};
+    let code:i32=geq_scan(a,b,p,&mut r as *AGEqResult);
+    r.status=code;
+    *out=r;
+    code
+}

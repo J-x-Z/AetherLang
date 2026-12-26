@@ -79,6 +79,7 @@ def main():
         source = ["--compiler", compiler, "--devicec", devicec]
         for name in ("core", "graph", "pool", "commands", "cli"):
             test(name, *(source[:2] if name == "pool" else source))
+        test("equiv", *source[:2])
         for backend in ("c", "llvm"):
             package = out / ("sdk-"+backend)
             hardware = args.hardware if backend == "llvm" and not sdk else "none"

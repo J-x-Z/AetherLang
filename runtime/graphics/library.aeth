@@ -5,3 +5,4 @@ use gfx_cpu::*;
 use gfx_pool::*;
 use gfx_pacing::*;
 use gfx_commands::*;
+use gfx_equiv::*;
