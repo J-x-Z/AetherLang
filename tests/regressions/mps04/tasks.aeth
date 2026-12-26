@@ -1,0 +1,220 @@
+// Exercise logical ordering and budget rollback through the QISA supervisor.
+use result::Result;
+use quantum::*;
+use quantum_pauli::*;
+use quantum_density::*;
+use quantum_mps::*;
+use quantum_mps_route::*;
+use qisa::*;
+use qregister::*;
+use vqpu::*;
+use vq_products::*;
+use vq_migrate::*;
+extern "C" {fn printf(fmt:*u8,...)->i32;fn fabs(x:f64)->f64;}
+
+fn near(a:f64,b:f64)->bool {fabs(a-b)<0.000000000002}
+fn logical()->Result<i32,i32> {
+    let c:*Circuit=quantum_new(4)?;
+    quantum_gate(c,Q_H,0,0,0.0);quantum_gate(c,Q_CX,3,0,0.0);
+    quantum_gate(c,Q_RY,1,0,0.71);quantum_gate(c,Q_RZ,0,0,0.52);
+    quantum_gate(c,Q_SWAP,0,2,0.0);quantum_gate(c,Q_CZ,3,1,0.0);
+    let image:*QImage=qisa_circuit(c)?;
+    let reference:*QuantumState=quantum_simulate(c,4)?;
+    let mut terms:[PauliTerm;256]=[PauliTerm{x:0,z:0,weight:0.0};256];
+    let mut a:[f64;256]=[0.0;256];let mut b:[f64;256]=[0.0;256];
+    let mut i:u32=0;
+    while i<256 {
+        terms[i]=PauliTerm{x:(i%16) as u64,z:(i/16) as u64,weight:0.01*((i%7) as f64)-0.04};
+        i+=1;
+    }
+    let input:*PauliTerm=&terms[0] as *PauliTerm;
+    let energy:f64=quantum_observe(reference,input,256,&mut a[0] as *f64,256)?;
+    let mut sample:u32=0;
+    while sample<32 {
+        let t:*VQTask=vq_routed(image,17,51+sample,1048576,128,0,false,24,128)?;
+        let d:*VQTask=vq_start(image,18,51+sample,1048576,128)?;
+        // Stop after one routed gate and save the physical layout and spectrum.
+        if vq_run(t,10)!=VQ_READY || t.frame.draws!=0 || t.representation!=VQ_ROUTED {return Result::Err(11);}
+        let h:QHandle=qbank_handle(t.frame.bank,3)?;
+        let r:*QMRun=t.frame.bank.route;
+        if r.swaps!=2 || r.count!=4 || r.position[3]!=1 || r.used==0 {return Result::Err(12);}
+        let prefix:u32=r.used;
+        if vq_checkpoint(t)!=0 {return Result::Err(13);}
+        let saved:*QMRun=t.saved.bank.route;
+        if saved.log==r.log || saved.chain==r.chain || saved.values[0]!=r.values[0] ||
+           saved.bonds[5]!=r.bonds[5] || saved.steps[1].routing==false {return Result::Err(14);}
+        if vq_run(t,64)!=VQ_YIELDED || vq_run(d,64)!=VQ_YIELDED ||
+           vq_migrate(t,17,VQ_BLOCKS,0)!=VQ_SNAPSHOT {return Result::Err(15);}
+        let steps:u32=r.count;let swaps:u32=r.swaps;
+        if swaps<=2 || r.gates!=6 || steps!=swaps+6 || saved.count!=4 || saved.used!=prefix {return Result::Err(16);}
+        if sample==0 {
+            let measured:f64=vq_observe_terms(t,17,input,256,&mut b[0] as *f64,256)?;
+            if !near(energy,measured) {return Result::Err(17);}
+            i=0;while i<256 {if !near(a[i],b[i]) {return Result::Err(18);}i+=1;}
+            let state:*QuantumLease=qbank_dense(t.frame.bank,17)?;
+            i=0;while i<16 {
+                let got:Complex64=state.state.amplitudes[i];
+                let want:Complex64=reference.amplitudes[i];
+                if !near(got.re,want.re) || !near(got.im,want.im) {return Result::Err(19);}
+                i+=1;
+            }
+            quantum_lease_free(state);
+            i=0;while i<4 {
+                let x:f64=qbank_expect(t.frame.bank,i,0)?;let y:f64=quantum_expect(reference,i,0)?;
+                if !near(x,y) {return Result::Err(20);}i+=1;
+            }
+        }
+        if vq_run(t,64)!=VQ_COMPLETE || vq_run(d,64)!=VQ_COMPLETE ||
+           t.frame.bits!=d.frame.bits || t.frame.draws!=8 ||
+           t.frame.bank.final_swaps!=swaps || t.frame.bank.final_steps!=steps ||
+           t.frame.bank.final_chain.truncations!=0 || t.account.pool.live_states!=2 {return Result::Err(21);}
+        if vq_restore(t)!=0 || qbank_authorize(t.frame.bank,17,h)!=VQ_STALE ||
+           t.frame.draws!=0 || vq_run(t,64)!=VQ_YIELDED ||
+           t.frame.bank.route.count!=steps || t.frame.bank.route.swaps!=swaps {return Result::Err(22);}
+        if vq_migrate(t,17,VQ_BLOCKS,0)!=0 || t.representation!=VQ_BLOCKS ||
+           vq_run(t,64)!=VQ_COMPLETE || t.frame.bits!=d.frame.bits || t.frame.draws!=8 ||
+           t.account.pool.used_bytes!=0 || t.account.pool.live_states!=0 {return Result::Err(23);}
+        vq_destroy(t);vq_destroy(d);sample+=1;
+    }
+    quantum_state_free(reference);qisa_free(image);quantum_free(c);
+    printf("task: all 256 Pauli words, 32 bitstreams and 32 restored migrations\n");
+    Result::Ok(0)
+}
+
+fn refusals()->Result<i32,i32> {
+    let c:*Circuit=quantum_new(4)?;
+    quantum_gate(c,Q_H,0,0,0.0);quantum_gate(c,Q_CX,3,0,0.0);
+    let image:*QImage=qisa_circuit(c)?;
+    let mut reason:u32=1;
+    while reason<=4 {
+        let cap:u32=if reason==3 {1} else {0};
+        let count:u32=if reason==1 {3} else {4};
+        let values:u32=if reason==2 {0} else {16};
+        let log:u64=qm_log_bytes(4,count,values);let base:u64=qm_bytes(4,1);
+        let budget:u64=if reason==4 {log+base+qm_bytes(4,2)-1} else {65536};
+        let t:*VQTask=vq_routed(image,8,17,budget,64,cap,false,count,values)?;
+        if vq_run(t,9)!=VQ_READY {return Result::Err(30);}
+        let r:*QMRun=t.frame.bank.route;
+        if vq_run(t,1)!=VQ_FAILED || t.frame.fault!=Q_LIMIT || t.frame.pc!=9 ||
+           t.frame.draws!=0 || r.count!=1 || r.gates!=1 || r.used!=0 || r.swaps!=0 ||
+           r.reason!=reason || r.position[3]!=3 || t.account.pool.used_bytes!=log+base ||
+           t.account.pool.live_states!=2 || t.account.peak!=t.account.pool.peak_bytes {return Result::Err(31);}
+        let x:f64=qbank_expect(t.frame.bank,0,1)?;
+        if !near(x,1.0) || vq_cancel(t,8)!=0 || t.account.pool.used_bytes!=0 {return Result::Err(32);}
+        vq_destroy(t);reason+=1;
+    }
+    let room:u64=2*(qm_log_bytes(4,6,16)+qm_bytes(4,1))-1;
+    let tight:*VQTask=vq_routed(image,8,17,room,64,0,false,6,16)?;
+    let before:u64=tight.account.pool.used_bytes;
+    if vq_checkpoint(tight)!=Q_LIMIT || tight.saved!=0 as *VQFrame ||
+       tight.account.pool.used_bytes!=before || tight.account.pool.live_states!=2 ||
+       vq_cancel(tight,8)!=0 || tight.account.pool.live_states!=0 {return Result::Err(33);}
+    vq_destroy(tight);
+    let lossy:*VQTask=vq_routed(image,8,17,65536,64,1,true,6,16)?;
+    if vq_run(lossy,32)!=VQ_YIELDED || vq_migrate(lossy,8,VQ_BLOCKS,0)!=Q_APPROXIMATE ||
+       vq_run(lossy,32)!=VQ_COMPLETE || lossy.frame.bank.final_chain.truncations!=1 ||
+       !near(lossy.frame.bank.final_chain.sum_loss,0.5) || lossy.account.pool.used_bytes!=0 {return Result::Err(34);}
+    vq_destroy(lossy);qisa_free(image);quantum_free(c);
+    printf("task: trace, spectrum, bond, byte and checkpoint rollback, lossy migration refused\n");
+    Result::Ok(0)
+}
+
+
+fn grow()->Result<i32,i32> {
+    // Move six Bell pairs across the same cut using physical (user) SWAPs.
+    let c:*Circuit=quantum_new(12)?;
+    let mut i:u32=0;
+    while i<6 {
+        quantum_gate(c,Q_H,2*i,0,0.0);quantum_gate(c,Q_CX,2*i+1,2*i,0.0);i+=1;
+    }
+    i=1;
+    while i<6 {
+        let mut j:u32=2*i;
+        while j>i {quantum_gate(c,Q_SWAP,j,j-1,0.0);j-=1;}
+        i+=1;
+    }
+    let image:*QImage=qisa_circuit(c)?;
+    let t:*VQTask=vq_routed(image,4,42,8388608,256,0,false,32,2048)?;
+    if vq_run(t,80)!=VQ_YIELDED || t.frame.bank.route.chain.peak_bond!=64 ||
+       t.frame.bank.route.swaps!=0 || t.frame.bank.route.chain.truncations!=0 {return Result::Err(41);}
+    let d:*QuantumLease=qbank_dense(t.frame.bank,4)?;
+    i=0;
+    while i<4096 {
+        let target:f64=if (i&63)==(i>>6) {0.125} else {0.0};
+        if !near(d.state.amplitudes[i].re,target) || !near(d.state.amplitudes[i].im,0.0) {
+            return Result::Err(42);
+        }
+        i+=1;
+    }
+    quantum_lease_free(d);
+    if vq_run(t,80)!=VQ_COMPLETE || t.frame.bank.final_chain.peak_bond!=64 ||
+       t.frame.bits>>6!=(t.frame.bits&63) || t.account.pool.used_bytes!=0 {return Result::Err(43);}
+    printf("task: 12 wires, bond=64, bits=%u, peak=%llu\n",t.frame.bits,t.account.peak);
+    vq_destroy(t);qisa_free(image);quantum_free(c);
+    Result::Ok(0)
+}
+
+fn high_wire()->Result<i32,i32> {
+    let c:*Circuit=quantum_new(31)?;
+    quantum_gate(c,Q_H,0,0,0.0);quantum_gate(c,Q_CX,30,0,0.0);
+    let image:*QImage=qisa_circuit(c)?;
+    let t:*VQTask=vq_routed(image,9,81,32768,256,0,false,31,120)?;
+    if vq_run(t,128)!=VQ_YIELDED || t.frame.bank.route.swaps!=29 {return Result::Err(44);}
+    let xx:PauliTerm=PauliTerm{x:1073741825,z:0,weight:1.0};
+    let energy:f64=vq_observe_terms(t,9,&xx as *PauliTerm,1,0 as *f64,0)?;
+    if !near(energy,1.0) || vq_migrate(t,9,VQ_BLOCKS,0)!=Q_LIMIT ||
+       t.frame.state!=VQ_YIELDED || vq_run(t,128)!=VQ_COMPLETE ||
+       (t.frame.bits!=0 && t.frame.bits!=1073741825) || t.frame.draws!=62 ||
+       t.account.pool.used_bytes!=0 || t.account.peak>32768 {return Result::Err(45);}
+    printf("task: 31 wires, swaps=29, bits=%u, peak=%llu\n",t.frame.bits,t.account.peak);
+    vq_destroy(t);qisa_free(image);quantum_free(c);
+    Result::Ok(0)
+}
+
+fn density()->Result<i32,i32> {
+    let c:*Circuit=quantum_new(9)?;
+    quantum_gate(c,Q_X,8,0,0.0);quantum_gate(c,Q_CX,0,8,0.0);
+    let im:*QImage=qisa_circuit(c)?;let budget:u64=qd_bytes(9);
+    let too_small:i32=match vq_density_budgeted(im,3,43,budget-1,256) {
+        Result::Err(e)=>e,Result::Ok(v)=>{vq_destroy(v);0},
+    };
+    let legacy:i32=match vq_planned(im,3,43,budget,256,VQ_DENSITY) {
+        Result::Err(e)=>e,Result::Ok(v)=>{vq_destroy(v);0},
+    };
+    if budget!=8388608 || too_small!=Q_LIMIT || legacy!=Q_LIMIT {return Result::Err(50);}
+    let t:*VQTask=vq_density_budgeted(im,3,43,2*budget,256)?;
+    let k:[f64;16]=[1.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,
+                    0.0,0.0,1.0,0.0,0.0,0.0,0.0,0.0];
+    let reset:*Complex64=(&k[0] as *f64) as *Complex64;
+    if vq_run(t,64)!=VQ_YIELDED || vq_checkpoint(t)!=0 || t.account.pool.used_bytes!=2*budget ||
+       vq_channel(t,3,8,reset,2)!=0 || vq_run(t,64)!=VQ_COMPLETE ||
+       t.frame.bits!=1 || t.account.pool.used_bytes!=budget || vq_restore(t)!=0 ||
+       vq_run(t,64)!=VQ_COMPLETE || t.frame.bits!=257 || t.account.pool.used_bytes!=0 ||
+       t.account.peak!=2*budget {return Result::Err(51);}
+    printf("task: density=9, channel 1, restore 257, peak=%llu\n",t.account.peak);
+    vq_destroy(t);qisa_free(im);quantum_free(c);
+    Result::Ok(0)
+}
+
+fn duplicate()->Result<i32,i32> {
+    let p:*QuantumPool=quantum_pool_new(65536,3,12)?;
+    let r:*QMRun=qm_run_new(p,3,0,false,12,96,true)?;
+    if qm_run_apply(r,QuantumGate{kind:Q_H,target:0,control:0,angle:0.0})!=0 ||
+       qm_run_apply(r,QuantumGate{kind:Q_CX,target:2,control:0,angle:0.0})!=0 {return Result::Err(61);}
+    let d:*QMRun=qm_run_copy(r)?;
+    if d.reference==r.reference || d.reference.state.amplitudes==r.reference.state.amplitudes ||
+       d.steps[2].rank!=2 || d.count!=3 || d.steps[2].error>1e-12 {return Result::Err(62);}
+    qm_run_free(r);
+    let mut out:u32=13;
+    if qm_run_measure(d,2,0.1,false,&mut out as *u32)!=Q_UNSUPPORTED || out!=13 ||
+       qm_run_apply(d,QuantumGate{kind:Q_Y,target:1,control:0,angle:0.0})!=0 ||
+       d.steps[3].error>1e-12 {return Result::Err(63);}
+    qm_run_free(d);
+    if p.used_bytes!=0 || p.live_states!=0 {return Result::Err(64);}
+    quantum_pool_close(p);Result::Ok(0)
+}
+
+fn run()->Result<i32,i32>{
+    logical()?;refusals()?;grow()?;high_wire()?;density()?;duplicate()?;
+    Result::Ok(0)}
+fn main()->i32 {match run(){Result::Ok(v)=>v,Result::Err(e)=>{printf("failure %d\n",e);e},}}

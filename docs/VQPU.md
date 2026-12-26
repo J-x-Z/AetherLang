@@ -38,8 +38,11 @@ python3 -B tests/vqpu.py --compiler "$SEED" --selfhost "$NATIVE" --work-dir "$OU
 | VQ_BLOCKS | FP64。相关门前按需合并，两旧块与新块共存时仍受同一池限制 | 测量后分离。合并失败不改句柄、状态或所有权 |
 | VQ_TABLEAU | 位打包的双基与稳定子，行表示 i^p X^x Z^z。独立 qt_new 最多 4096 线，qt_phase 另有 S 和 S†。拒绝一般旋转 | 约束和 Pauli 期望。qt_support_size 从 GF(2) 秩计算支持集，qt_sparse 可将至多 62 线直接导出到有容量限制的稀疏表。qt_dense 按池的稠密上限导出，最低非零项取正，未保存不可观察的整体相位 |
 | VQ_SPARSE | 排序的基态键和 complex128 振幅。独立 qs_new 至多 62 线。成对合并后只消去精确零。工作区满时旧表仍可用 | qs_dense 和 qs_from_dense 双向，必须满足稠密态和容量限制 |
-| VQ_DENSITY | 至多 8 线，行优先 complex128，单线 Kraus 集先验证迹保持性。qd_valid 检查归一化、厄米性和正半定性 | qd_from_dense 构造外积，qd_partial 按给定线序保留子系统。混态无通用纯态逆转换 |
-| VQ_MPS | 独立接口至多 256 线，键维 1–32。单线门与相邻 CX、CZ、SWAP。QR 移动正交中心，局部复 Jacobi SVD 分解两线张量 | qm_dense 使用池的稠密上限，qm_from_dense 至多 11 线且需容纳中间完整键。非相邻操作提前拒绝 |
+| VQ_DENSITY | 原有入口至多 8 线。`vq_density_budgeted` 按 `32 × 4^n` 字节申请两块矩阵，当前单块存储限制下至多 12 线。行优先 complex128，单线 Kraus 集先验证迹保持性。qd_valid 检查归一化、厄米性和正半定性 | qd_from_dense 构造外积，qd_partial 按给定线序保留子系统。混态无通用纯态逆转换 |
+| VQ_MPS | 旧 QISA 入口键维 1–32。单线门与相邻 CX、CZ、SWAP。QR 移动正交中心，局部复 Jacobi SVD 分解两线张量 | qm_dense 使用池的稠密上限，qm_from_dense 至多 11 线且需容纳中间完整键。非相邻操作提前拒绝 |
+| VQ_ROUTED | 显式 `vq_routed`，自适应键维、非相邻门、逐步谱和逻辑线映射。QISA 至多 31 线，独立 `qm_run_new` 至多 256 线 | 逻辑序观测、测量、重置、内存检查点。精确态可在挂起时迁出，发生截断后拒绝无损迁移 |
+
+0.4 新增的两个 CPU 入口和[按预算执行示例](QUANTUM04.md#接入-qisa-任务)只对本机显式调用生效。自动选择、已有插件和 Web 准入规则不变。
 
 通过 quantum_engine_pool 给独立紧凑引擎授权，普通 quantum_pool_new 的 24 线限制不变。所有状态、工作区和副本占用同一策略下的字节和对象额度，peak_bytes 不包括小型句柄、堆管理和进程 RSS。释放池所有者后禁止新分配，已有对象仍可读和释放。任务内的紧凑表示把所有已初始化线视作一个保守联合块。部分移交会失败。禁止根据幅度大小猜测可分性，不提供任意纯态到 tableau 的自动识别。独立导出接口创建副本。任务整体迁移见下文。
 

@@ -19,6 +19,7 @@ pub fn vqm_check(t:*VQTask,owner:u64)->i32 {
     if b.limit==0 || b.ready!=qmask(b.limit)-1 || b.live!=b.ready {return QA_LIFETIME;}
     if t.representation==VQ_DENSITY {return Q_UNSUPPORTED;}
     if b.chain!=0 as *QMps && b.chain.truncations!=0 {return Q_APPROXIMATE;}
+    if t.representation==VQ_ROUTED && b.route.chain.truncations!=0 {return Q_APPROXIMATE;}
     return 0;
 }
 

@@ -6,9 +6,10 @@ use qisa::*;
 use qregister::*;
 use quantum::{Q_H,Q_RX,Q_RY,Q_RZ,Q_CX,Q_SWAP,Q_UNSUPPORTED};
 use quantum_sparse::{qs_new,qs_bytes};
-use quantum_density::{qd_new,qd_channel,QDInstrument,QDOutcome,qd_instrument};
+use quantum_density::{qd_new,qd_budgeted,qd_channel,QDInstrument,QDOutcome,qd_instrument};
 use quantum::Complex64;
 use quantum_mps::{qm_new,qm_bytes};
+use quantum_mps_route::qm_run_new;
 use quantum_tableau::{qt_new,qt_bytes};
 use alloc::{alloc_zeroed};
 extern "C" { fn free(p:*void); }
@@ -83,6 +84,9 @@ pub const VQ_TABLEAU:u32=2;
 pub const VQ_SPARSE:u32=3;
 pub const VQ_MPS:u32=4;
 pub const VQ_DENSITY:u32=5;
+// A routed task needs explicit trace and spectrum budgets. Legacy chain
+// selection, plugin requests and VQ_AUTO retain the bounded adjacent path.
+pub const VQ_ROUTED:u32=6;
 pub const VQ_EXPLICIT:u32=0;
 pub const VQ_CLIFFORD:u32=1;
 pub const VQ_LOW_SUPPORT:u32=2;
@@ -101,6 +105,28 @@ pub fn vq_chain(image:*QImage,owner:u64,seed:u32,budget:u64,steps:u32,
                 cap:u32,approximate:bool)->Result<*VQTask,i32> {
     if cap==0 || cap>32 {return Result::Err(Q_LIMIT);}
     return vq_plan(image,owner,seed,budget,steps,VQ_MPS,cap,approximate);
+}
+// The step budget counts QISA instructions. The separate trace budget
+// counts physical gates, including every compiler-inserted adjacent SWAP.
+// A zero bond in exact mode grows according to the account's byte limit.
+pub fn vq_routed(image:*QImage,owner:u64,seed:u32,budget:u64,steps:u32,
+                 bond:u32,approximate:bool,trace:u32,values:u32)->Result<*VQTask,i32> {
+    let t:*VQTask=vq_start(image,owner,seed,budget,steps)?;
+    t.frame.bank.route=match qm_run_new(t.account.pool,t.frame.bank.limit,bond,approximate,trace,values,false) {
+        Result::Ok(v)=>v,Result::Err(e)=>{vq_destroy(t);return Result::Err(e);},
+    };
+    t.representation=VQ_ROUTED;t.account.peak=t.account.pool.peak_bytes;
+    Result::Ok(t)
+}
+// Opt into accounting for both 4^n matrices. Keep the 8-wire default on
+// the original VQ_DENSITY path for SDKs that rely on its admission policy.
+pub fn vq_density_budgeted(image:*QImage,owner:u64,seed:u32,budget:u64,steps:u32)->Result<*VQTask,i32> {
+    let t:*VQTask=vq_start(image,owner,seed,budget,steps)?;
+    t.frame.bank.density=match qd_budgeted(t.account.pool,t.frame.bank.limit) {
+        Result::Ok(v)=>v,Result::Err(e)=>{vq_destroy(t);return Result::Err(e);},
+    };
+    t.representation=VQ_DENSITY;t.account.peak=t.account.pool.peak_bytes;
+    Result::Ok(t)
 }
 // A local operation cannot raise the Schmidt rank across a cut. Each
 // crossing CX/CZ can at most double it, and a SWAP can quadruple it.
@@ -340,6 +366,7 @@ pub fn vq_run(task:*VQTask, slice:u32)->i32 {
         if task.spent>=task.limit { f.state=VQ_FAILED; f.fault=VQ_FUEL; break; }
         task.spent+=1;
         let status:i32=vq_step(task);
+        task.account.peak=task.account.pool.peak_bytes;
         if status!=0 { f.fault=status; f.state=VQ_FAILED; break; }
         done+=1;
     }
@@ -368,7 +395,9 @@ pub fn vq_checkpoint(task:*VQTask)->i32 {
     if f.state!=VQ_READY && f.state!=VQ_YIELDED && f.state!=VQ_WAITING { return VQ_SNAPSHOT; }
     let saved:*VQFrame=alloc_zeroed(1,size_of(VQFrame) as u64) as *VQFrame;
     if saved==0 as *VQFrame { return Q_ALLOC; }
-    let bank:*QBank=match qbank_checkpoint(f.bank) {
+    let snapshot:Result<*QBank,i32>=qbank_checkpoint(f.bank);
+    task.account.peak=task.account.pool.peak_bytes;
+    let bank:*QBank=match snapshot {
         Result::Ok(v)=>v,Result::Err(e)=>{free(saved as *void);return e;},
     };
     *saved=*f; saved.bank=bank;

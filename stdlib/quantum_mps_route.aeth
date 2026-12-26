@@ -3,6 +3,7 @@
 // acts on the quantum state only. The new layout persists across gates.
 use quantum::*;
 use quantum_mps::*;
+use quantum_pauli::PauliTerm;
 use result::Result;
 use alloc::alloc_zeroed;
 extern "C" {
@@ -41,6 +42,37 @@ pub fn qm_run_free(r:*QMRun) {
 }
 // limit=0 in exact mode admits any rank that fits. Approximation requires
 // an explicit positive truncation limit. A tight pool never enables it.
+fn qm_log_bind(r:*QMRun,log:*QuantumStorage) {
+    r.log=log;r.steps=log.data as *QMStep;
+    r.values=(r.steps+(r.step_limit as u64)) as *f64;
+    r.bonds=(r.values+(r.value_limit as u64)) as *u32;
+}
+// Checkpoints pay for the same capacity, but copy only committed records.
+// Neither trace pointers nor the live state are shared with the caller.
+pub fn qm_run_copy(r:*QMRun)->Result<*QMRun,i32> {
+    if r==0 as *QMRun {return Result::Err(Q_INVALID);}
+    let n:u32=r.chain.n;let pool:*QuantumPool=r.log.pool;
+    let log:*QuantumStorage=quantum_storage(pool,n,r.log.bytes)?;
+    let d:*QMRun=alloc_zeroed(1,size_of(QMRun) as u64) as *QMRun;
+    if d==0 as *QMRun {quantum_storage_free(log);return Result::Err(Q_ALLOC);}
+    *d=*r;
+    d.chain=0 as *QMps;d.reference=0 as *QuantumLease;
+    qm_log_bind(d,log);
+    d.chain=match qm_copy(r.chain) {
+        Result::Ok(v)=>v,Result::Err(e)=>{qm_run_free(d);return Result::Err(e);},
+    };
+    if r.reference!=0 as *QuantumLease {
+        d.reference=match quantum_pool_state(pool,n) {
+            Result::Ok(v)=>v,Result::Err(e)=>{qm_run_free(d);return Result::Err(e);},
+        };
+        memcpy(d.reference.state.amplitudes as *void,r.reference.state.amplitudes as *void,
+               r.reference.charged_bytes as usize);
+    }
+    memcpy(d.steps as *void,r.steps as *void,((r.count as u64)*(size_of(QMStep) as u64)) as usize);
+    memcpy(d.bonds as *void,r.bonds as *void,((r.count as u64)*((n+1) as u64)*4) as usize);
+    memcpy(d.values as *void,r.values as *void,((r.used as u64)*8) as usize);
+    Result::Ok(d)
+}
 pub fn qm_run_new(p:*QuantumPool,n:u32,limit:u32,approximate:bool,
                   steps:u32,values:u32,verify:bool)->Result<*QMRun,i32> {
     let bytes:u64=qm_log_bytes(n,steps,values);
@@ -49,9 +81,8 @@ pub fn qm_run_new(p:*QuantumPool,n:u32,limit:u32,approximate:bool,
     let log:*QuantumStorage=quantum_storage(p,n,bytes)?;
     let r:*QMRun=alloc_zeroed(1,size_of(QMRun) as u64) as *QMRun;
     if r==0 as *QMRun {quantum_storage_free(log);return Result::Err(Q_ALLOC);}
-    r.log=log;r.step_limit=steps;r.value_limit=values;
-    r.steps=log.data as *QMStep;
-    r.values=(r.steps+(steps as u64)) as *f64;r.bonds=(r.values+(values as u64)) as *u32;
+    r.step_limit=steps;r.value_limit=values;
+    qm_log_bind(r,log);
     r.limit=limit;r.approximate=approximate;
     r.chain=match qm_new(p,n,1,approximate && limit==1){
         Result::Ok(v)=>v,Result::Err(e)=>{qm_run_free(r);return Result::Err(e);},
@@ -72,6 +103,28 @@ pub fn qm_run_dense(r:*QMRun)->Result<*QuantumLease,i32> {
 pub fn qm_run_expect(r:*QMRun,q:u32,axis:i32)->Result<f64,i32> {
     if r==0 as *QMRun || q>=r.chain.n {return Result::Err(Q_INVALID);}
     qm_expect(r.chain,r.position[q],axis)
+}
+// X and Z masks move together, including both bits of each Y factor.
+pub fn qm_run_pauli(r:*QMRun,t:PauliTerm)->Result<f64,i32> {
+    if r==0 as *QMRun || r.chain.n>62 || ((t.x|t.z)>>(r.chain.n as u64))!=0 {
+        return Result::Err(Q_INVALID);
+    }
+    let mut local:PauliTerm=PauliTerm{x:0,z:0,weight:t.weight};
+    let mut q:u32=0;
+    while q<r.chain.n {
+        let pos:u64=r.position[q] as u64;
+        local.x=local.x|(((t.x>>(q as u64))&1)<<pos);
+        local.z=local.z|(((t.z>>(q as u64))&1)<<pos);
+        q+=1;
+    }
+    qm_pauli(r.chain,local)
+}
+// The optional dense reference follows unitary gates only. Do not compare
+// it to an already measured branch, or draw a second random value for it.
+pub fn qm_run_measure(r:*QMRun,q:u32,u:f64,reset:bool,out:*u32)->i32 {
+    if r==0 as *QMRun || q>=r.chain.n {return Q_INVALID;}
+    if r.reference!=0 as *QuantumLease {return Q_UNSUPPORTED;}
+    qm_measure(r.chain,r.position[q],u,reset,out)
 }
 fn qm_limit(r:*QMRun,reason:u32,needed:u64,available:u64)->i32 {
     r.reason=reason;r.needed=needed;r.available=available;

@@ -7,6 +7,7 @@ use quantum_pauli::*;
 use quantum_tableau::*;
 use quantum_sparse::*;
 use quantum_mps::*;
+use quantum_mps_route::*;
 use quantum_density::*;
 use qisa::{qmask,QISA_MAX_WIRES,QA_LIFETIME,QA_DIRTY,QA_OPERAND};
 use alloc::{alloc_zeroed};
@@ -27,7 +28,8 @@ pub struct QChainStats {
 pub struct QBank {
     account:*QAccount, owner:u64, epoch:u64, slots:[QWire;31],
     limit:u32, live:u32, ready:u32, zero:u32, tableau:*QTableau, sparse:*QSparse,
-    chain:*QMps, density:*QDensity, final_chain:QChainStats
+    chain:*QMps, route:*QMRun, density:*QDensity, final_chain:QChainStats,
+    final_steps:u32,final_swaps:u32
 }
 pub struct QHandle { owner:u64, epoch:u64, slot:u32, generation:u32 }
 
@@ -44,13 +46,18 @@ fn qr_drop_compact(bank:*QBank) {
     qt_free(bank.tableau);bank.tableau=0 as *QTableau;
     qs_free(bank.sparse);bank.sparse=0 as *QSparse;
     qm_free(bank.chain);bank.chain=0 as *QMps;
+    qm_run_free(bank.route);bank.route=0 as *QMRun;
     qd_free(bank.density);bank.density=0 as *QDensity;
 }
 // END is terminal. A transiently empty bank in a loop can still reuse
 // the representation, and a separate checkpoint owns its own buffers.
 pub fn qbank_finish(bank:*QBank)->i32 {
     if bank==0 as *QBank || bank.live!=0 || bank.ready!=0 {return QA_LIFETIME;}
-    let s:*QMps=bank.chain;
+    let mut s:*QMps=bank.chain;
+    if bank.route!=0 as *QMRun {
+        s=bank.route.chain;
+        bank.final_steps=bank.route.count;bank.final_swaps=bank.route.swaps;
+    }
     if s!=0 as *QMps {
         bank.final_chain=QChainStats{peak_bond:s.peak_bond,truncations:s.truncations,
             last_loss:s.last_loss,sum_loss:s.sum_loss,distance_bound:s.distance_bound};
@@ -76,7 +83,7 @@ fn qr_lease(bank:*QBank, n:u32)->Result<*QuantumLease,i32> {
 }
 fn qr_compact(bank:*QBank)->bool {
     return bank.tableau!=0 as *QTableau || bank.sparse!=0 as *QSparse ||
-           bank.chain!=0 as *QMps || bank.density!=0 as *QDensity;
+           bank.chain!=0 as *QMps || bank.route!=0 as *QMRun || bank.density!=0 as *QDensity;
 }
 fn qr_ready(bank:*QBank, q:u32)->bool {
     return bank!=0 as *QBank && q<bank.limit && (bank.ready & qmask(q))!=0;
@@ -197,6 +204,7 @@ pub fn qbank_apply(bank:*QBank, logical:QuantumGate)->i32 {
             changed=changed | qmask(logical.control);
         }
         let result:i32=if bank.tableau!=0 as *QTableau {qt_apply(bank.tableau,logical)}
+                       else if bank.route!=0 as *QMRun {qm_run_apply(bank.route,logical)}
                        else if bank.chain!=0 as *QMps {qm_apply(bank.chain,logical)}
                        else if bank.density!=0 as *QDensity {qd_apply(bank.density,logical)}
                        else {qs_apply(bank.sparse,logical)};
@@ -250,6 +258,7 @@ pub fn qbank_measure(bank:*QBank, q:u32, uniform:f64, reset:bool, out:*u32)->i32
     if !(uniform>=0.0 && uniform<1.0) || out==0 as *u32 { return QA_OPERAND; }
     if qr_compact(bank) {
         let rc:i32=if bank.tableau!=0 as *QTableau {qt_measure(bank.tableau,q,uniform,reset,out)}
+                   else if bank.route!=0 as *QMRun {qm_run_measure(bank.route,q,uniform,reset,out)}
                    else if bank.chain!=0 as *QMps {qm_measure(bank.chain,q,uniform,reset,out)}
                    else if bank.density!=0 as *QDensity {qd_measure(bank.density,q,uniform,reset,out)}
                    else {qs_measure(bank.sparse,q,uniform,reset,out)};
@@ -322,6 +331,7 @@ pub fn qbank_measure(bank:*QBank, q:u32, uniform:f64, reset:bool, out:*u32)->i32
 pub fn qbank_expect(bank:*QBank, q:u32, axis:i32)->Result<f64,i32> {
     if !qr_ready(bank,q) { return Result::Err(QA_LIFETIME); }
     if bank.tableau!=0 as *QTableau {return qt_expect(bank.tableau,q,axis);}
+    if bank.route!=0 as *QMRun {return qm_run_expect(bank.route,q,axis);}
     if bank.chain!=0 as *QMps {return qm_expect(bank.chain,q,axis);}
     if bank.density!=0 as *QDensity {return qd_expect(bank.density,q,axis);}
     if bank.sparse!=0 as *QSparse {return qs_expect(bank.sparse,q,axis);}
@@ -334,6 +344,7 @@ pub fn qbank_expect(bank:*QBank, q:u32, axis:i32)->Result<f64,i32> {
 // physical axes. An entangled block must be contracted as a whole.
 fn qr_product(bank:*QBank,t:PauliTerm)->Result<f64,i32> {
     if bank.tableau!=0 as *QTableau {return qt_pauli(bank.tableau,t);}
+    if bank.route!=0 as *QMRun {return qm_run_pauli(bank.route,t);}
     if bank.chain!=0 as *QMps {return qm_pauli(bank.chain,t);}
     if bank.density!=0 as *QDensity {return qd_pauli(bank.density,t);}
     if bank.sparse!=0 as *QSparse {return qs_pauli(bank.sparse,t);}
@@ -405,6 +416,11 @@ pub fn qbank_checkpoint(bank:*QBank)->Result<*QBank,i32> {
             Result::Ok(v)=>v,Result::Err(e)=>{qbank_destroy(copy);return Result::Err(e);},
         };
     }
+    if bank.route!=0 as *QMRun {
+        copy.route=match qm_run_copy(bank.route){
+            Result::Ok(v)=>v,Result::Err(e)=>{qbank_destroy(copy);return Result::Err(e);},
+        };
+    }
     if bank.density!=0 as *QDensity {
         copy.density=match qd_copy(bank.density){
             Result::Ok(v)=>v,Result::Err(e)=>{qbank_destroy(copy);return Result::Err(e);},
@@ -445,6 +461,7 @@ pub fn qbank_dense(bank:*QBank,caller:u64)->Result<*QuantumLease,i32> {
     if bank.density!=0 as *QDensity {return Result::Err(Q_UNSUPPORTED);}
     if bank.tableau!=0 as *QTableau {return qt_dense(bank.tableau);}
     if bank.sparse!=0 as *QSparse {return qs_dense(bank.sparse);}
+    if bank.route!=0 as *QMRun {return qm_run_dense(bank.route);}
     if bank.chain!=0 as *QMps {return qm_dense(bank.chain);}
     return qbank_pack(bank,caller,bank.ready);
 }

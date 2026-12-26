@@ -14,7 +14,7 @@ import time
 from quantum_reference import ALPHABET, BINARY, ROTATE, circuit, gate, simulate
 
 ROOT = Path(__file__).resolve().parents[1]
-TESTS = ["mps04/growth", "mps04/rollback", "mps04/routing",
+TESTS = ["mps04/growth", "mps04/rollback", "mps04/routing", "mps04/tasks",
          "open04/dynamics", "open04/trajectory", "open04/lindblad"]
 LEGACY = ["vqpu/" + name for name in ("mps", "density", "instrument", "products", "migration")]
 

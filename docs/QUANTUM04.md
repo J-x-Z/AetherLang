@@ -1,6 +1,6 @@
 # CPU 上的可跟踪 MPS 与开放系统
 
-这两个独立的 Core 接口用双精度复数，在主机上运行。现有 `vq_chain`、`vq_planned`、Web 和插件的准入限制保持原样。下文的规模只适用于直接调用这些标准库函数的程序。
+Core 标准库在主机上使用双精度复数。既可独立调用，也可显式提交到 vQPU。现有 `vq_chain`、`vq_planned`、Web 和插件的准入限制保持原样。
 
 ## 复验
 
@@ -11,7 +11,22 @@ python3 -B tests/mps04.py --compiler "$SDK/aethc-native" --work-dir "$WORK/mps-n
 python3 -B tests/mps04.py --compiler "$SDK/aethc" --work-dir "$WORK/mps-seed"
 ```
 
-默认依次运行 LLVM 和 C。每个后端包含六个新程序，`--legacy` 另跑五个未经修改的 vQPU 回归。输出目录的 `quantum04.json` 记录编译器摘要、命令、耗时、体积、警告、结果与差分误差。完整数值、各步谱和振幅在 `*.run.txt` 中。
+默认依次运行 LLVM 和 C。每个后端包含七个新程序，`--legacy` 另跑五个未经修改的 vQPU 回归。输出目录的 `quantum04.json` 记录编译器摘要、命令、耗时、体积、警告、结果与差分误差。完整数值、各步谱和振幅在 `*.run.txt` 中。
+
+## 接入 QISA 任务
+
+[可运行案例](../tests/regressions/mps04/tasks.aeth)通过 `qisa_circuit` 构造包含显式挂起、测量、重置和释放的任务。直接运行可使用以下命令。
+
+```sh
+"$SDK/aethc-native" build tests/regressions/mps04/tasks.aeth --backend llvm -O2 -o "$WORK/tasks"
+"$WORK/tasks"
+```
+
+- `vq_routed(image,owner,seed,budget,steps,bond,approximate,trace,values)` 返回普通 vQPU 任务，表示编号为 `VQ_ROUTED`。QISA 的 31 线限制不变。`steps` 限制逻辑指令总数，恢复时已用燃料不退。`trace` 是包含路由 SWAP 的物理门记录数，`values` 是保存奇异值的标量容量。每个逻辑门及其路由一起提交，错误时查看 `t.frame.bank.route.reason`、`needed` 和 `available`。重置和测量消耗任务随机流，线路日志仅记录酉门。
+- 暂停时可以按逻辑线序调用 `vq_observe_terms`、`qbank_expect` 和 `qbank_dense`。内存检查点深拷贝已提交的谱、映射和链，并按完整容量另行计费。恢复后重新申请句柄。完成时释放日志和链，保留 `final_chain`、`final_steps`、`final_swaps`。取消或销毁后原指针失效。精确态可在挂起点通过稠密中转迁往状态块，预算不足或有截断时拒绝。没有为该表示增加磁盘快照或跨设备传输格式。
+- `vq_density_budgeted(image,owner,seed,budget,steps)` 使用下文的双矩阵预算，支持通道、测量和内存检查点。原 `VQ_DENSITY` 规划入口仍以 8 线为限。
+
+两套编译器的 C 和 LLVM 输出均通过四线全部 256 个 Pauli 字测量对照、32 个随机流的恢复与迁移、五类预算回滚。12 线六对 Bell 态键维达到 64，核对全部 4,096 个复振幅，池峰值 2,806,912 字节。31 线首尾 Bell 对插入 29 次路由 SWAP，池峰值 14,160 字节。九线密度矩阵含检查点的峰值为 16 MiB，施加重置通道和恢复原态后的读数分别为 1 和 257。以上均为模拟器池内用量，未包含进程和任务元数据。
 
 ## MPS 的使用与预算
 
