@@ -190,7 +190,7 @@ def build(a,stage,tmp):
     shutil.copyfile(ROOT/"LICENSE",stage/"LICENSE")
     shutil.copyfile(ROOT/"docs/SYSTEMS.md",stage/"README.md")
     shutil.copyfile(ROOT/"scripts/verify_systems.py",stage/"verify.py")
-    shutil.copyfile(NATIVE/"module.modulemap",inc/"module.modulemap")
+    shutil.copyfile(NATIVE/"sdk.modulemap",inc/"module.modulemap")
     (stage/"cmake").mkdir()
     shutil.copyfile(NATIVE/"AetherSystems.cmake",stage/"cmake/AetherSystems.cmake")
     copy_tree(NATIVE/"rust",stage/"rust")
