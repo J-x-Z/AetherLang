@@ -1,0 +1,94 @@
+// Fail each allocation in a two-checkpoint graph. The caller can keep using
+// its last good gradients, including a borrowed seed, after any failed sweep.
+use tensor::*;
+use autodiff::*;
+use result::Result;
+extern "C" {
+    fn replay_arm(position:u64);
+    fn replay_live()->u64;
+    fn printf(format:*u8,...)->i32;
+}
+fn run(t:*Tape)->Result<(),i32> {
+    let a:*Tensor=tensor_zeros(0,0 as *u64)?;
+    a.storage.data[0]=2.0;
+    let x:u64=ad_variable(t,a)?;
+    a.storage.data[0]=3.0;
+    let w:u64=ad_variable(t,a)?;
+    tensor_free(a);
+    let m:u64=ad_mark(t);
+    let z:u64=ad_mul(t,x,w)?;
+    let r:u64=ad_add(t,z,w)?;
+    let old:*Tensor=ad_value(t,r)?;
+    let retained:u64=replay_live();
+    replay_arm(1);
+    match ad_checkpoint(t,m,x,w) {
+        Result::Err(e) if e==TENSOR_ALLOC=>{},
+        _=>{return Result::Err(51);}
+    }
+    if ad_mark(t)!=r+1 || ad_value(t,r)?!=old || old.storage.data[0]!=9.0 || replay_live()!=retained {
+        return Result::Err(52);
+    }
+    let y:u64=ad_checkpoint(t,m,x,w)?;
+    let cut:u64=ad_mark(t);
+    ad_sub(t,ad_mul(t,y,y)?,y)?;
+    let s:u64=ad_checkpoint(t,cut,y,y)?;
+    let loss:u64=ad_add(t,s,w)?;
+    // y=w(x+1), loss=y*y-y+w, so at (2,3) the partials are 51 and 52.
+    ad_backward(t,loss)?;
+    let gx:*Tensor=ad_gradient(t,x)?;
+    let gw:*Tensor=ad_gradient(t,w)?;
+    let gy:*Tensor=ad_gradient(t,y)?;
+    let gl:*Tensor=ad_gradient(t,loss)?;
+    if gx.storage.data[0]!=51.0 || gw.storage.data[0]!=52.0 || gy.storage.data[0]!=17.0 {
+        return Result::Err(53);
+    }
+    let one:u64=1;
+    let wrong:*Tensor=tensor_zeros(1,&one as *u64)?;
+    replay_arm(1);
+    let invalid:Result<(),i32>=ad_jvp(t,x,wrong);
+    replay_arm(0);
+    tensor_free(wrong);
+    match invalid {Result::Err(e) if e==TENSOR_SHAPE=>{},_=>{return Result::Err(54);}}
+    let base:u64=replay_live();
+    let mut phase:u64=0;
+    while phase<3 {
+        let before_x:f64=gx.storage.data[0];
+        let before_w:f64=gw.storage.data[0];
+        let before_y:f64=gy.storage.data[0];
+        let before_l:f64=gl.storage.data[0];
+        let mut i:u64=1;
+        while i<512 {
+            replay_arm(i);
+            let answer:Result<(),i32>=if phase==1 {ad_jvp(t,x,gw)} else {ad_vjp(t,loss,0 as *Tensor,true)};
+            replay_arm(0);
+            if replay_live()!=base || ad_mark(t)!=loss+1 || ad_gradient(t,w)?!=gw || ad_gradient(t,x)?!=gx ||
+               ad_gradient(t,y)?!=gy || ad_gradient(t,loss)?!=gl {return Result::Err(55);}
+            match answer {
+                Result::Ok(_)=>{break;},
+                Result::Err(e) if e==TENSOR_ALLOC=>{},
+                _=>{return Result::Err(56);}
+            }
+            if gx.storage.data[0]!=before_x || gw.storage.data[0]!=before_w ||
+               gy.storage.data[0]!=before_y || gl.storage.data[0]!=before_l {return Result::Err(57);}
+            i+=1;
+        }
+        if i<3 || i==512 {return Result::Err(58);}
+        printf("rollback %llu %llu\n",phase,i-1);
+        if phase==0 {
+            if gx.storage.data[0]!=102.0 || gw.storage.data[0]!=104.0 {return Result::Err(59);}
+        } else if phase==1 {
+            if gx.storage.data[0]!=104.0 || gw.storage.data[0]!=0.0 || gl.storage.data[0]!=5304.0 {return Result::Err(60);}
+        } else {
+            if gx.storage.data[0]!=51.0 || gw.storage.data[0]!=52.0 {return Result::Err(61);}
+        }
+        phase+=1;
+    }
+    Result::Ok(())
+}
+fn main()->i32 {
+    let t:*Tape=match ad_new(){Result::Ok(v)=>v,Result::Err(e)=>{return e;}};
+    let rc:i32=match run(t){Result::Ok(_)=>0,Result::Err(e)=>e};
+    ad_free(t);
+    if replay_live()!=0 {return 62;}
+    rc
+}

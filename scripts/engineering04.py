@@ -148,6 +148,7 @@ class Session:
         self.call("seed-stdlib",*self.py,SUITES/"stdlib_surface.py",
                   "--compiler",self.seed,"--seed","--work-dir",self.out/"seed-stdlib")
         self.suite("simd_values","--selfhost")
+        self.suite("checkpoint","--seed",self.seed,"--sanitize")
         self.suite("training")
         self.suite("joint","--models",self.out/"training")
         self.suite("deploy","--models",self.out/"training")

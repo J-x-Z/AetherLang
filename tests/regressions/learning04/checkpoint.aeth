@@ -1,0 +1,144 @@
+// Analytic directional derivatives for a recurrent state with shared weights.
+use result::Result;
+use autodiff::*;
+use tensor::*;
+extern "C" {fn printf(fmt:*u8,...)->i32;fn tanh(x:f64)->f64;fn fabs(x:f64)->f64;}
+
+fn state(i:u64)->f64{((i%17) as f64-8.0)*0.025}
+fn weight(i:u64)->f64{0.97+(i%5) as f64*0.005}
+fn near(a:f64,b:f64)->bool{fabs(a-b)<5e-12*(1.0+fabs(b))}
+fn exercise(t:*Tape,layers:u64,n:u64,stride:u64,dump:bool)->Result<(),i32>{
+ let a:*Tensor=tensor_zeros(1,&n as *u64)?;
+ let mut i:u64=0;
+ while i<n{a.storage.data[i]=state(i);i+=1;}
+ let x:u64=ad_variable(t,a)?;
+ i=0;
+ while i<n{a.storage.data[i]=weight(i);i+=1;}
+ let w:u64=ad_variable(t,a)?;
+ tensor_free(a);
+ let mut y:u64=x;
+ let mut k:u64=0;
+ while k<layers{
+  let mark:u64=ad_mark(t);
+  let start:u64=y;
+  let mut j:u64=0;
+  while j<stride&&k<layers{
+   y=ad_tanh(t,ad_mul(t,y,w)?)?;
+   j+=1;k+=1;
+  }
+  if stride<=layers{y=ad_checkpoint(t,mark,start,w)?;}
+ }
+ let loss:u64=ad_sum(t,ad_add(t,ad_mul(t,y,y)?,ad_mul(t,y,w)?)?)?;
+ let retained:u64=ad_mark(t);
+ let gy:*Tensor=ad_gradient(t,x)?;
+ ad_backward(t,loss)?;
+ let gx:*Tensor=ad_gradient(t,x)?;
+ let gw:*Tensor=ad_gradient(t,w)?;
+ if gx!=gy{return Result::Err(31);}
+ let mut l:f64=0.0;let mut dx:f64=0.0;let mut dw:f64=0.0;
+ i=0;
+ while i<n{
+  let b:f64=weight(i);let mut v:f64=state(i);
+  let mut dv:f64=1.0;let mut db:f64=0.0;
+  k=0;
+  while k<layers{
+   let a1:f64=tanh(v*b);
+   let d:f64=1.0-a1*a1;
+   db=(v+db*b)*d;dv=dv*b*d;
+   v=a1;k+=1;
+  }
+  if !near(gx.storage.data[i],dv*(2.0*v+b)) || !near(gw.storage.data[i],db*(2.0*v+b)+v) {
+   return Result::Err(32);
+  }
+  l+=v*v+v*b;
+  dx+=gx.storage.data[i]*state(i);dw+=gw.storage.data[i]*b;i+=1;
+ }
+ let value:*Tensor=ad_value(t,loss)?;
+ if !near(value.storage.data[0],l){return Result::Err(33);}
+ let first:f64=gw.storage.data[0];
+ ad_vjp(t,loss,0 as *Tensor,true)?;
+ if !near(gw.storage.data[0],first*2.0){return Result::Err(34);}
+ ad_jvp(t,w,ad_value(t,w)?)?;
+ let deriv:*Tensor=ad_gradient(t,loss)?;
+ let dot_w:f64=deriv.storage.data[0];
+ if !near(dot_w,dw){return Result::Err(35);}
+ ad_jvp(t,x,ad_value(t,x)?)?;
+ let dot_x:f64=deriv.storage.data[0];
+ if !near(dot_x,dx){return Result::Err(36);}
+ ad_backward(t,loss)?;
+ if gw.storage.data[0]!=first || ad_mark(t)!=retained{return Result::Err(37);}
+ printf("replay %llu %llu %llu %llu %.17g %.17g %.17g %.17g\n",layers,n,stride,retained,
+    value.storage.data[0],dot_w,dot_x,gw.storage.data[0]);
+ if dump {
+  i=0;
+  while i<n {
+   printf("%a %a\n",gx.storage.data[i],gw.storage.data[i]);
+   i+=1;
+  }
+ }
+ ad_release(t,0)?;
+ Result::Ok(())
+}
+
+fn mechanics(t:*Tape)->Result<(),i32>{
+ let shape:[u64;3]=[2,2,2];
+ let data:[f64;8]=[1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0];
+ let a:*Tensor=tensor_from_data(3,&shape[0] as *u64,&data[0] as *f64)?;
+ let b:*Tensor=tensor_from_data(2,&shape[1] as *u64,&data[0] as *f64)?;
+ let x:u64=ad_variable(t,a)?;
+ let w:u64=ad_variable(t,b)?;
+ tensor_free(a);tensor_free(b);
+ let mark:u64=ad_mark(t);
+ let r:u64=ad_bmm(t,x,w)?;
+ let part:u64=ad_matmul(t,w,w)?;
+ let z:u64=ad_sum(t,ad_concat_flat(t,r,part)?)?;
+ ad_backward(t,z)?;
+ let dx:*Tensor=ad_gradient(t,x)?;
+ let dw:*Tensor=ad_gradient(t,w)?;
+ let mut gx:[f64;8]=[0.0;8];let mut gw:[f64;4]=[0.0;4];
+ let mut i:u64=0;
+ while i<8{gx[i]=dx.storage.data[i];i+=1;}
+ i=0;while i<4{gw[i]=dw.storage.data[i];i+=1;}
+ let compact:u64=ad_checkpoint(t,mark,x,w)?;
+ if compact!=mark || ad_mark(t)!=mark+1{return Result::Err(38);}
+ ad_backward(t,compact)?;
+ i=0;while i<8{if gx[i]!=dx.storage.data[i]{return Result::Err(39);}i+=1;}
+ i=0;while i<4{if gw[i]!=dw.storage.data[i]{return Result::Err(40);}i+=1;}
+ let keep:u64=ad_mark(t);
+ let s:u64=ad_abs2_pairs(t,ad_sub(t,w,ad_add(t,w,w)?)?)?;
+ ad_sum(t,ad_concat_flat(t,s,s)?)?;
+ let unary:u64=ad_checkpoint(t,keep,w,w)?;
+ ad_backward(t,unary)?;
+ i=0;while i<4{if dw.storage.data[i]!=4.0*data[i]{return Result::Err(41);}i+=1;}
+ ad_jvp(t,w,ad_value(t,w)?)?;
+ let dot:*Tensor=ad_gradient(t,unary)?;
+ if dot.storage.data[0]!=120.0{return Result::Err(42);}
+ match ad_checkpoint(t,mark,x,w){Result::Err(e) if e==AD_REPLAY=>{},_=>{return Result::Err(43);}}
+ let cut:u64=ad_mark(t);
+ ad_mul(t,unary,compact)?;
+ match ad_checkpoint(t,cut,x,compact){Result::Err(e) if e==AD_REPLAY=>{},_=>{return Result::Err(44);}}
+ if ad_mark(t)!=cut+1{return Result::Err(45);}
+ ad_release(t,cut)?;
+ ad_stop_gradient(t,w)?;
+ match ad_checkpoint(t,cut,w,w){Result::Err(e) if e==AD_REPLAY=>{},_=>{return Result::Err(46);}}
+ ad_release(t,cut)?;
+ // Custom linearizations must stay outside the recomputed region.
+ let scalar:*Tensor=ad_value(t,unary)?;
+ let dims:[u64;2]=[1,1];
+ let jac:*Tensor=tensor_from_data(2,&dims[0] as *u64,&data[0] as *f64)?;
+ ad_linearized(t,unary,scalar,jac)?;
+ tensor_free(jac);
+ match ad_checkpoint(t,cut,unary,unary){Result::Err(e) if e==AD_REPLAY=>{},_=>{return Result::Err(47);}}
+ ad_release(t,0)?;
+ Result::Ok(())
+}
+fn main(argc:i32,argv:**u8)->i32{
+ let t:*Tape=match ad_new(){Result::Ok(v)=>v,Result::Err(e)=>{return e;}};
+ let mut stride:u64=128;
+ // No argument or 'checkpoint'. Two extra arguments request hex partials.
+ if argc==2 || argc==4 {stride=8;}
+ let rc:i32=match exercise(t,96,4096,stride,argc>=3){Result::Ok(_)=>0,Result::Err(e)=>e};
+ if rc!=0{ad_free(t);return rc;}
+ let status:i32=match mechanics(t){Result::Ok(_)=>0,Result::Err(e)=>e};
+ ad_free(t);return status;
+}
