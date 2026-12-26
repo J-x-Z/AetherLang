@@ -162,7 +162,7 @@ class Session:
 
     def quality(self):
         self.suite("quality","--seed-compiler",self.seed)
-        self.suite("profile")
+        self.suite("profile04","--revision",self.report.get("head","archive"),alias="profile")
         for test in ("language_memory","async_combinations"):
             self.suite(test,"--seed",self.seed,"--sanitize",timeout=2400)
         self.call("debug-info",*self.py,ROOT/"tests/debug04.py","--compiler",self.compiler,

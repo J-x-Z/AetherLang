@@ -7,7 +7,7 @@ Clang that reads the emitted LLVM IR. Set `AETHER_IR_CC` if the latter
 needs a separate installation.
 
 ```sh
-python3 -B tests/engineering04/profile.py \
+python3 -B tests/engineering04/profile04.py \
   --compiler "$AETHC_NATIVE" --sysroot "$PWD" --revision "$(git rev-parse HEAD)" \
   --work-dir "$OUT" --report "$OUT/profile.json"
 ```
