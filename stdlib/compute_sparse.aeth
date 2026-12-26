@@ -3,8 +3,9 @@
 // queue budget. Sparse multiplication here is explicitly a host algorithm;
 // compute_csr_dense permits deliberate dense device execution where appropriate.
 use compute::*;
+use tensor_accum::*;
 use result::Result;
-extern "C" {fn malloc(bytes:usize)->*void;fn free(value:*void);}
+extern "C" {fn malloc(bytes:usize)->*void;fn free(value:*void);fn sqrt(x:f64)->f64;}
 pub struct ComputeCsr {queue:*ComputeQueue,storage:*ComputeScratch,rows:u64,cols:u64,nnz:u64}
 fn offsets(matrix:*ComputeCsr)->*u64{compute_scratch_data(matrix.storage) as *u64}
 fn columns(matrix:*ComputeCsr)->*u64{offsets(matrix)+matrix.rows+1}
@@ -68,9 +69,126 @@ fn spmm_data(matrix:*ComputeCsr,right:*ComputeBuffer,b:*f32,out:*f32,shape:[u64;
     let o:*u64=offsets(matrix);let c:*u64=columns(matrix);let v:*f32=values(matrix);
     let mut row:u64=0;while row<matrix.rows{
         let mut col:u64=0;while col<shape[1]{
-            let mut sum:f64=0.0;let mut i:u64=o[row];while i<o[row+1]{sum+=(v[i] as f64)*(b[c[i]*shape[1]+col] as f64);i+=1;}
-            out[row*shape[1]+col]=sum as f32;col+=1;
+            let mut sum:TensorAccumulator=ta_new();let mut i:u64=o[row];
+            while i<o[row+1] {
+                ta_add(&mut sum as *TensorAccumulator,(v[i] as f64)*(b[c[i]*shape[1]+col] as f64));i+=1;
+            }
+            out[row*shape[1]+col]=ta_value(sum) as f32;col+=1;
         }row+=1;
     }
     buffer_from_data(matrix.queue,shape,out,count)
+}
+
+// Conjugate gradients for a real symmetric positive-definite matrix and a
+// single-column right hand side. The caller owns the returned f32 buffer.
+// A positive diagonal and symmetry are checked here. Positive definiteness
+// remains a precondition. Nonpositive curvature aborts the iteration.
+pub struct ComputeCg {solution:*ComputeBuffer,iterations:u64,relative_residual:f64}
+fn cg_structure(m:*ComputeCsr)->bool {
+    let o:*u64=offsets(m);let c:*u64=columns(m);let v:*f32=values(m);
+    let mut row:u64=0;
+    while row<m.rows {
+        let mut diagonal:bool=false;let mut i:u64=o[row];
+        while i<o[row+1] {
+            if !ta_finite(v[i] as f64) {return false;}
+            if c[i]==row {diagonal=v[i]>0.0;}
+            else if v[i]!=0.0 {
+                let mut lo:u64=o[c[i]];let mut hi:u64=o[c[i]+1];
+                while lo<hi {
+                    let mid:u64=lo+(hi-lo)/2;
+                    if c[mid]<row {lo=mid+1;} else {hi=mid;}
+                }
+                if lo==o[c[i]+1] || c[lo]!=row || v[lo]!=v[i] {return false;}
+            }
+            i+=1;
+        }
+        if !diagonal {return false;}
+        row+=1;
+    }
+    return true;
+}
+fn cg_dot(x:*f64,y:*f64,n:u64)->f64 {
+    let mut sum:TensorAccumulator=ta_new();let mut i:u64=0;
+    while i<n {ta_add(&mut sum as *TensorAccumulator,x[i]*y[i]);i+=1;}
+    ta_value(sum)
+}
+fn cg_product(m:*ComputeCsr,x:*f64,ax:*f64) {
+    let o:*u64=offsets(m);let c:*u64=columns(m);let v:*f32=values(m);let mut row:u64=0;
+    while row<m.rows {
+        let mut sum:TensorAccumulator=ta_new();let mut k:u64=o[row];
+        while k<o[row+1] {ta_add(&mut sum as *TensorAccumulator,(v[k] as f64)*x[c[k]]);k+=1;}
+        ax[row]=ta_value(sum);row+=1;
+    }
+}
+// Check the residual of the rounded solution against the original input.
+// A converged recurrence alone cannot certify the requested f32 tolerance.
+fn cg_residual(m:*ComputeCsr,x:*f32,b:*f32,norm2:f64)->f64 {
+    let o:*u64=offsets(m);let c:*u64=columns(m);let v:*f32=values(m);
+    let mut norm:TensorAccumulator=ta_new();let mut row:u64=0;
+    while row<m.rows {
+        let mut sum:TensorAccumulator=ta_new();let mut k:u64=o[row];
+        ta_add(&mut sum as *TensorAccumulator,-(b[row] as f64));
+        while k<o[row+1] {
+            ta_add(&mut sum as *TensorAccumulator,(v[k] as f64)*(x[c[k]] as f64));k+=1;
+        }
+        let r:f64=ta_value(sum);
+        ta_add(&mut norm as *TensorAccumulator,r*r);row+=1;
+    }
+    sqrt(ta_value(norm)/norm2)
+}
+fn cg_run(m:*ComputeCsr,rhs:*ComputeBuffer,tol:f64,steps:u64,x:*f64)->Result<ComputeCg,ComputeError> {
+    let n:u64=m.rows;
+    let r:*f64=x+n;let p:*f64=r+n;let ap:*f64=p+n;
+    let b:*f32=(ap+n) as *f32;let output:*f32=b+n;
+    compute_download(b,rhs,n)?;
+    let mut i:u64=0;
+    while i<n {
+        if !ta_finite(b[i] as f64) {return Result::Err(compute_error(COMPUTE_ARGUMENT,COMPUTE_CPU));}
+        p[i]=b[i] as f64;r[i]=p[i];x[i]=0.0;output[i]=0.0;i+=1;
+    }
+    let norm2:f64=cg_dot(r,r,n);let mut rr:f64=norm2;
+    let mut used:u64=0;let mut residual:f64=0.0;
+    while norm2!=0.0 {
+        if used>=steps {return Result::Err(compute_error(COMPUTE_EXECUTION,COMPUTE_CPU));}
+        cg_product(m,p,ap);
+        let curvature:f64=cg_dot(p,ap,n);
+        if !(curvature>0.0) || !ta_finite(curvature) {return Result::Err(compute_error(COMPUTE_EXECUTION,COMPUTE_CPU));}
+        let alpha:f64=rr/curvature;i=0;
+        while i<n {x[i]+=alpha*p[i];r[i]-=alpha*ap[i];i+=1;}
+        let next:f64=cg_dot(r,r,n);used+=1;
+        if !ta_finite(next) {return Result::Err(compute_error(COMPUTE_OVERFLOW,COMPUTE_CPU));}
+        if sqrt(next/norm2)<=tol {
+            i=0;
+            while i<n {
+                if !(x[i]>= -3.4028234663852886e38 && x[i]<=3.4028234663852886e38) {
+                    return Result::Err(compute_error(COMPUTE_OVERFLOW,COMPUTE_CPU));
+                }
+                output[i]=x[i] as f32;i+=1;
+            }
+            residual=cg_residual(m,output,b,norm2);
+            if residual<=tol {break;}
+            if next==0.0 {return Result::Err(compute_error(COMPUTE_EXECUTION,COMPUTE_CPU));}
+        }
+        let beta:f64=next/rr;i=0;
+        while i<n {p[i]=r[i]+beta*p[i];i+=1;}
+        rr=next;
+    }
+    let solution:*ComputeBuffer=buffer_from_data(m.queue,[n,1],output,n)?;
+    Result::Ok(ComputeCg{solution:solution,iterations:used,relative_residual:residual})
+}
+pub fn compute_csr_cg_host(m:*ComputeCsr,rhs:*ComputeBuffer,tol:f64,steps:u64)->Result<ComputeCg,ComputeError> {
+    if m==0 as *ComputeCsr || rhs==0 as *ComputeBuffer || !(tol>0.0 && tol<1.0) || steps==0 {
+        return Result::Err(compute_error(COMPUTE_ARGUMENT,COMPUTE_CPU));
+    }
+    if compute_buffer_queue(rhs)!=m.queue {return Result::Err(compute_error(COMPUTE_DEVICE,COMPUTE_CPU));}
+    let l:ComputeLayout=compute_buffer_layout(rhs);
+    if m.rows==0 || m.rows!=m.cols || l.rank!=2 || l.shape[0]!=m.rows || l.shape[1]!=1 {
+        return Result::Err(compute_error(COMPUTE_SHAPE,COMPUTE_CPU));
+    }
+    if m.rows>compute_max_bytes()/40 {return Result::Err(compute_error(COMPUTE_OVERFLOW,COMPUTE_CPU));}
+    if !cg_structure(m) {return Result::Err(compute_error(COMPUTE_ARGUMENT,COMPUTE_CPU));}
+    let mut work:*ComputeScratch=compute_scratch_new(m.queue,m.rows*40)?;
+    let reply:Result<ComputeCg,ComputeError>=cg_run(m,rhs,tol,steps,compute_scratch_data(work) as *f64);
+    compute_scratch_free(&mut work as **ComputeScratch);
+    return reply;
 }

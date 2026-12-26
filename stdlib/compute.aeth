@@ -9,6 +9,8 @@
 // an explicit provider path. CPU queues neither load a provider nor need an SDK.
 pub use compute_types::*;
 use result::Result;
+use dense_layout::DenseLayout;
+use tensor_strides::tensor_injective;
 extern "C" {
     fn malloc(size:usize)->*void; fn free(pointer:*void);
     fn aether_gpu_open(backend:i32,path:*u8,code:*i32,native:*i64)->*void;
@@ -209,11 +211,17 @@ fn readable(buffer:*ComputeBuffer)->Result<(),ComputeError> {
     if storage.failed { return Result::Err(compute_error(COMPUTE_EXECUTION,storage.queue.backend)); }
     Result::Ok(())
 }
+// For a bounds-checked buffer layout, repeated addresses permit reads only.
+pub fn compute_writable(l:ComputeLayout)->bool {
+    tensor_injective(DenseLayout{rank:l.rank,shape:l.shape,strides:l.strides,offset:l.offset,count:l.count})
+}
 pub fn compute_upload(buffer:*ComputeBuffer,source:*f32,count:u64)->Result<(),ComputeError> {
     if buffer==0 as *ComputeBuffer { return Result::Err(compute_error(COMPUTE_ARGUMENT,0)); }
     let storage:*ComputeStorage=buffer.storage;
     if count!=buffer.layout.count || (count>0 && source==0 as *f32) { return Result::Err(compute_error(COMPUTE_BOUNDS,storage.queue.backend)); }
     if storage.busy!=0 { return Result::Err(compute_error(COMPUTE_BUSY,storage.queue.backend)); }
+    if !compute_layout_in_storage(buffer.layout,storage.elements) {return Result::Err(compute_error(COMPUTE_BOUNDS,storage.queue.backend));}
+    if !compute_writable(buffer.layout) {return Result::Err(compute_error(COMPUTE_ALIAS,storage.queue.backend));}
     let mut i:u64=0;while i<count { storage.data[compute_physical(buffer.layout,i)]=source[i];i+=1; }
     if buffer.layout.offset==0 && count==storage.elements && compute_contiguous(buffer.layout) { storage.failed=false; }
     Result::Ok(())
@@ -235,7 +243,9 @@ pub fn compute_copy(destination:*ComputeBuffer,source:*ComputeBuffer)->Result<()
     let mut axis:u64=0;
     while axis<destination.layout.rank { if destination.layout.shape[axis]!=source.layout.shape[axis] { return Result::Err(compute_error(COMPUTE_SHAPE,target.queue.backend)); } axis+=1; }
     if destination==source { return Result::Ok(()); }
-    if target==source.storage { return Result::Err(compute_error(COMPUTE_ALIAS,target.queue.backend)); }
+    if !compute_layout_in_storage(destination.layout,target.elements) ||
+       !compute_layout_in_storage(source.layout,source.storage.elements) {return Result::Err(compute_error(COMPUTE_BOUNDS,target.queue.backend));}
+    if target==source.storage || !compute_writable(destination.layout) { return Result::Err(compute_error(COMPUTE_ALIAS,target.queue.backend)); }
     let mut i:u64=0;while i<destination.layout.count {
         target.data[compute_physical(destination.layout,i)]=source.storage.data[compute_physical(source.layout,i)];i+=1;
     }

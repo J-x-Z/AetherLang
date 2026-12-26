@@ -57,7 +57,11 @@ pub fn compute_vmap_gemm(queue:*ComputeQueue,a:*ComputeBuffer,b:*ComputeBuffer,c
     let x:ComputeLayout=compute_buffer_layout(a);let y:ComputeLayout=compute_buffer_layout(b);let z:ComputeLayout=compute_buffer_layout(c);
     if x.rank!=3||y.rank!=3||z.rank!=3||x.shape[0]!=y.shape[0]||x.shape[0]!=z.shape[0]
         ||x.shape[2]!=y.shape[1]||z.shape[1]!=x.shape[1]||z.shape[2]!=y.shape[2]{return Result::Err(shape_error(queue));}
-    if compute_buffers_alias(a,c)||compute_buffers_alias(b,c){return Result::Err(compute_error(COMPUTE_ALIAS,compute_queue_stats(queue).backend));}
+    // Check all batches before the first submission. An individual 2D
+    // output can be contiguous while overlapping an adjacent batch.
+    if compute_buffers_alias(a,c)||compute_buffers_alias(b,c)||!compute_writable(z){
+        return Result::Err(compute_error(COMPUTE_ALIAS,compute_queue_stats(queue).backend));
+    }
     let mut i:u64=0;
     while i<x.shape[0]{
         let mut av:*ComputeBuffer=batch_view(a,i)?;

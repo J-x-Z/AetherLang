@@ -1,0 +1,160 @@
+// Explicit bridge between checked host views and f32 compute buffers.
+// Queue staging uses charged scratch. No provider pointer is dereferenced
+// directly and an unsupported requested precision never changes the queue.
+use compute::*;
+use compute_ops::compute_gemm_sync;
+use dense_layout::*;
+use tensor_numeric::*;
+use tensor_strides::tensor_batch_plan;
+use result::Result;
+
+pub struct TensorPrecision {backend:i32,storage:i32,accumulator:i32,hardware_fp64:bool}
+pub fn tensor_precision(queue:*ComputeQueue,require_f64:bool)->Result<TensorPrecision,ComputeError> {
+    if queue==0 as *ComputeQueue {return Result::Err(compute_error(COMPUTE_ARGUMENT,0));}
+    let q:ComputeQueueStats=compute_queue_stats(queue);
+    if q.closed {return Result::Err(compute_error(COMPUTE_CLOSED,q.backend));}
+    let host:bool=q.backend==COMPUTE_CPU;
+    let double:bool=host || compute_device_caps(queue).fp64!=0;
+    // Hardware support alone does not imply a provider exports an f64 GEMM.
+    let wide:bool=double && host;
+    if require_f64 && !wide {return Result::Err(compute_error(COMPUTE_DTYPE,q.backend));}
+    Result::Ok(TensorPrecision{backend:q.backend,storage:TV_F32,
+        accumulator:if wide {TV_F64} else {TV_F32},hardware_fp64:double})
+}
+fn bridge_error(e:i32,backend:i32)->ComputeError {
+    if e==DENSE_SHAPE {return compute_error(COMPUTE_SHAPE,backend);}
+    if e==DENSE_OVERFLOW {return compute_error(COMPUTE_OVERFLOW,backend);}
+    if e==DENSE_BOUNDS {return compute_error(COMPUTE_BOUNDS,backend);}
+    if e==TV_ALIAS || e==TV_READONLY {return compute_error(COMPUTE_ALIAS,backend);}
+    if e==TV_DTYPE {return compute_error(COMPUTE_DTYPE,backend);}
+    if e==TV_DEVICE {return compute_error(COMPUTE_DEVICE,backend);}
+    compute_error(COMPUTE_ARGUMENT,backend)
+}
+fn packed(buffer:*ComputeBuffer,data:*f32,write:bool)->Result<TensorView,ComputeError> {
+    let l:ComputeLayout=compute_buffer_layout(buffer);
+    let q:i32=compute_queue_stats(compute_buffer_queue(buffer)).backend;
+    let layout:DenseLayout=match dense_layout(l.rank,&l.shape[0] as *u64,4){
+        Result::Ok(v)=>v,Result::Err(e)=>{return Result::Err(bridge_error(e,q));},
+    };
+    match tv_host(data as *void,l.count,TV_F32,layout,write){
+        Result::Ok(v)=>Result::Ok(v),Result::Err(e)=>Result::Err(bridge_error(e,q)),
+    }
+}
+fn transfer(buffer:*ComputeBuffer,v:TensorView,data:*f32,upload:bool)->Result<(),ComputeError> {
+    let q:i32=compute_queue_stats(compute_buffer_queue(buffer)).backend;
+    let tmp:TensorView=packed(buffer,data,upload)?;
+    if upload {
+        match tv_copy(tmp,v){Result::Ok(_)=>{},Result::Err(e)=>{return Result::Err(bridge_error(e,q));},}
+        return compute_upload(buffer,data,tmp.layout.count);
+    }
+    compute_download(data,buffer,tmp.layout.count)?;
+    match tv_copy(v,tmp){Result::Ok(_)=>Result::Ok(()),Result::Err(e)=>Result::Err(bridge_error(e,q)),}
+}
+fn bridge(buffer:*ComputeBuffer,v:TensorView,upload:bool)->Result<(),ComputeError> {
+    if buffer==0 as *ComputeBuffer {return Result::Err(compute_error(COMPUTE_ARGUMENT,0));}
+    let n:u64=compute_buffer_layout(buffer).count;
+    let mut scratch:*ComputeScratch=compute_scratch_new(compute_buffer_queue(buffer),4*n)?;
+    let result:Result<(),ComputeError>=transfer(buffer,v,compute_scratch_data(scratch) as *f32,upload);
+    compute_scratch_free(&mut scratch as **ComputeScratch);return result;
+}
+pub fn tv_upload(buffer:*ComputeBuffer,src:TensorView)->Result<(),ComputeError> {bridge(buffer,src,true)}
+pub fn tv_download(dst:TensorView,buffer:*ComputeBuffer)->Result<(),ComputeError> {bridge(buffer,dst,false)}
+fn host_product(a:*ComputeBuffer,b:*ComputeBuffer,c:*ComputeBuffer,data:*f32)->Result<(),ComputeError> {
+    let x:TensorView=packed(a,data,false)?;
+    let y:TensorView=packed(b,data+x.layout.count,false)?;
+    let z:TensorView=packed(c,data+x.layout.count+y.layout.count,true)?;
+    compute_download(x.data as *f32,a,x.layout.count)?;
+    compute_download(y.data as *f32,b,y.layout.count)?;
+    match tv_matmul(z,x,y){
+        Result::Err(e)=>{return Result::Err(bridge_error(e,COMPUTE_CPU));},Result::Ok(_)=>{},
+    }
+    compute_upload(c,z.data as *f32,z.layout.count)
+}
+fn as_dense(l:ComputeLayout)->DenseLayout {
+    DenseLayout{rank:l.rank,shape:l.shape,strides:l.strides,offset:l.offset,count:l.count}
+}
+fn queue_plan(queue:*ComputeQueue,a:*ComputeBuffer,b:*ComputeBuffer,c:*ComputeBuffer,
+              backend:i32)->Result<Contraction,ComputeError> {
+    if a==0 as *ComputeBuffer || b==0 as *ComputeBuffer || c==0 as *ComputeBuffer {
+        return Result::Err(compute_error(COMPUTE_ARGUMENT,backend));
+    }
+    if compute_buffer_queue(a)!=queue || compute_buffer_queue(b)!=queue || compute_buffer_queue(c)!=queue {
+        return Result::Err(compute_error(COMPUTE_DEVICE,backend));
+    }
+    let x:DenseLayout=as_dense(compute_buffer_layout(a));let y:DenseLayout=as_dense(compute_buffer_layout(b));
+    let z:ComputeLayout=compute_buffer_layout(c);
+    if compute_buffers_alias(c,a) || compute_buffers_alias(c,b) || !compute_writable(z) {
+        return Result::Err(compute_error(COMPUTE_ALIAS,backend));
+    }
+    let p:Contraction=match tensor_batch_plan(x,y,4){
+        Result::Ok(v)=>v,Result::Err(e)=>{return Result::Err(bridge_error(e,backend));},
+    };
+    if p.output.rank!=z.rank {return Result::Err(compute_error(COMPUTE_SHAPE,backend));}
+    let mut i:u64=0;
+    while i<z.rank {
+        if p.output.shape[i]!=z.shape[i] {return Result::Err(compute_error(COMPUTE_SHAPE,backend));}
+        i+=1;
+    }
+    Result::Ok(p)
+}
+fn plane(l:ComputeLayout)->ComputeLayout {
+    let m:u64=l.rank-2;let n:u64=l.rank-1;
+    ComputeLayout{rank:2,shape:[l.shape[m],l.shape[n],1,1],strides:[l.strides[m],l.strides[n],0,0],
+                  offset:l.offset,count:l.shape[m]*l.shape[n],dtype:l.dtype}
+}
+// Views retain existing buffers. Each GEMM finishes before the next one
+// starts. A provider failure may therefore leave earlier batches complete.
+fn native_product(q:*ComputeQueue,a:*ComputeBuffer,b:*ComputeBuffer,c:*ComputeBuffer,
+                  p:Contraction)->Result<(),ComputeError> {
+    if p.output.rank==2 {return compute_gemm_sync(q,a,b,c);}
+    if p.output.count==0 {return Result::Ok(());}
+    let mut x:ComputeLayout=plane(compute_buffer_layout(a));let mut y:ComputeLayout=plane(compute_buffer_layout(b));
+    let mut z:ComputeLayout=plane(compute_buffer_layout(c));
+    if !compute_contiguous(z) {return Result::Err(compute_error(COMPUTE_BOUNDS,compute_queue_stats(q).backend));}
+    let out:DenseLayout=as_dense(compute_buffer_layout(c));
+    let mut i:u64=0;
+    while i<p.output.count {
+        if p.inner!=0 {x.offset=dense_index(p.left,i);y.offset=dense_index(p.right,i);}
+        z.offset=dense_index(out,i);
+        let mut av:*ComputeBuffer=compute_buffer_view(a,x)?;
+        let mut bv:*ComputeBuffer=match compute_buffer_view(b,y){
+            Result::Ok(v)=>v,Result::Err(e)=>{compute_buffer_free(&mut av as **ComputeBuffer);return Result::Err(e);},
+        };
+        let mut cv:*ComputeBuffer=match compute_buffer_view(c,z){
+            Result::Ok(v)=>v,Result::Err(e)=>{
+                compute_buffer_free(&mut av as **ComputeBuffer);compute_buffer_free(&mut bv as **ComputeBuffer);
+                return Result::Err(e);
+            },
+        };
+        let result:Result<(),ComputeError>=compute_gemm_sync(q,av,bv,cv);
+        compute_buffer_free(&mut av as **ComputeBuffer);compute_buffer_free(&mut bv as **ComputeBuffer);
+        compute_buffer_free(&mut cv as **ComputeBuffer);
+        result?;i+=z.count;
+    }
+    Result::Ok(())
+}
+// Explicit native f32 arithmetic on any supported GEMM queue, including CPU.
+pub fn tensor_queue_bmm_f32(q:*ComputeQueue,a:*ComputeBuffer,b:*ComputeBuffer,c:*ComputeBuffer)->Result<(),ComputeError> {
+    let policy:TensorPrecision=tensor_precision(q,false)?;
+    let p:Contraction=queue_plan(q,a,b,c,policy.backend)?;
+    native_product(q,a,b,c,p)
+}
+pub fn tensor_queue_gemm(queue:*ComputeQueue,a:*ComputeBuffer,b:*ComputeBuffer,c:*ComputeBuffer,
+                         require_f64:bool)->Result<TensorPrecision,ComputeError> {
+    let policy:TensorPrecision=tensor_precision(queue,require_f64)?;
+    let p:Contraction=queue_plan(queue,a,b,c,policy.backend)?;
+    if policy.backend!=COMPUTE_CPU {
+        native_product(queue,a,b,c,p)?;
+        return Result::Ok(policy);
+    }
+    let x:ComputeLayout=compute_buffer_layout(a);let y:ComputeLayout=compute_buffer_layout(b);
+    let z:ComputeLayout=compute_buffer_layout(c);
+    let limit:u64=compute_max_bytes()/4;
+    if x.count>limit-y.count || x.count+y.count>limit-z.count {
+        return Result::Err(compute_error(COMPUTE_OVERFLOW,COMPUTE_CPU));
+    }
+    let mut scratch:*ComputeScratch=compute_scratch_new(queue,4*(x.count+y.count+z.count))?;
+    let reply:Result<(),ComputeError>=host_product(a,b,c,compute_scratch_data(scratch) as *f32);
+    compute_scratch_free(&mut scratch as **ComputeScratch);
+    reply?;Result::Ok(policy)
+}

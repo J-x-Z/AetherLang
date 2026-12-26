@@ -1,0 +1,92 @@
+use result::Result;
+use compute::*;
+use compute_sparse::*;
+extern "C" {fn printf(fmt:*u8,...)->i32;fn sin(x:f64)->f64;fn cos(x:f64)->f64;}
+fn fail(n:i32)->ComputeError {compute_error(n,COMPUTE_CPU)}
+fn tridiagonal()->Result<(),ComputeError> {
+    let mut q:*ComputeQueue=compute_queue_new(COMPUTE_CPU,4096)?;
+    let mut offsets:[u64;34]=[0;34];let mut columns:[u64;97]=[0;97];let mut data:[f32;97]=[0.0;97];
+    let mut values:[f32;66]=[0.0;66];let mut out:[f32;66]=[0.0;66];
+    let mut i:u64=0;let mut p:u64=0;
+    while i<33 {
+        if i>0 {columns[p]=i-1;data[p]= -1.0;p+=1;}
+        columns[p]=i;data[p]=(4.0+((i%4) as f64)*0.25) as f32;p+=1;
+        if i<32 {columns[p]=i+1;data[p]= -1.0;p+=1;}
+        offsets[i+1]=p;
+        values[i]=(sin((i as f64)*0.31)+((i%5) as f64)/10.0) as f32;
+        values[33+i]=cos((i as f64)*0.23) as f32;
+        i+=1;
+    }
+    let mut m:*ComputeCsr=compute_csr_new(q,33,33,p,&offsets[0] as *u64,&columns[0] as *u64,&data[0] as *f32)?;
+    let shape:[u64;2]=[2,33];let mut base:*ComputeBuffer=compute_buffer_new(q,COMPUTE_F32,2,&shape[0] as *u64)?;
+    compute_upload(base,&values[0] as *f32,66)?;
+    let mut both:*ComputeBuffer=compute_transpose(base)?;
+    let mut product:*ComputeBuffer=compute_csr_spmm_host(m,both)?;
+    compute_download(&mut out[0] as *f32,product,66)?;
+    printf("spmm");i=0;while i<66 {printf(" %.17g",out[i] as f64);i+=1;}printf("\n");
+    compute_buffer_free(&mut product as **ComputeBuffer);
+    let mut first:ComputeLayout=compute_buffer_layout(both);first.shape[1]=1;first.count=33;
+    let mut b:*ComputeBuffer=compute_buffer_view(both,first)?;
+    let original:u64=compute_queue_stats(q).used_bytes;
+    let short:i32=match compute_csr_cg_host(m,b,1e-6,1){Result::Err(e)=>e.code,_=>0,};
+    if short!=COMPUTE_EXECUTION || compute_queue_stats(q).used_bytes!=original {return Result::Err(fail(31));}
+    // The exact f64 recurrence can converge much more tightly than the
+    // f32 solution the caller receives. Reject an impossible tolerance.
+    let tight:i32=match compute_csr_cg_host(m,b,1e-12,40){Result::Err(e)=>e.code,_=>0,};
+    if tight!=COMPUTE_EXECUTION || compute_queue_stats(q).used_bytes!=original {return Result::Err(fail(32));}
+    let mut answer:ComputeCg=compute_csr_cg_host(m,b,1e-6,40)?;
+    compute_download(&mut out[0] as *f32,answer.solution,33)?;
+    printf("cg");i=0;while i<33 {printf(" %.17g",out[i] as f64);i+=1;}printf("\n");
+    printf("residual %llu %.17g %llu %llu\n",answer.iterations,answer.relative_residual,original,compute_queue_stats(q).peak_bytes);
+    if answer.relative_residual>1e-6 || answer.iterations==0 ||
+       compute_queue_stats(q).peak_bytes!=original+33*44 {return Result::Err(fail(33));}
+    compute_buffer_free(&mut answer.solution as **ComputeBuffer);
+    compute_download(&mut out[0] as *f32,base,66)?;
+    i=0;while i<66 {if values[i]!=out[i] {return Result::Err(fail(34));}i+=1;}
+    compute_buffer_free(&mut b as **ComputeBuffer);compute_buffer_free(&mut base as **ComputeBuffer);
+    compute_buffer_free(&mut both as **ComputeBuffer);compute_csr_free(&mut m as **ComputeCsr);
+    if compute_queue_stats(q).used_bytes!=0 {return Result::Err(fail(35));}
+    compute_queue_close(&mut q as **ComputeQueue);Result::Ok(())
+}
+fn boundaries()->Result<(),ComputeError> {
+    let mut q:*ComputeQueue=compute_queue_new(COMPUTE_CPU,1024)?;
+    let rows:[u64;3]=[0,2,4];let cols:[u64;4]=[0,1,0,1];let mut data:[f32;4]=[1.0,2.0,2.0,1.0];
+    let shape:[u64;2]=[2,1];let values:[f32;2]=[1.0,-1.0];
+    let mut b:*ComputeBuffer=compute_buffer_new(q,COMPUTE_F32,2,&shape[0] as *u64)?;
+    compute_upload(b,&values[0] as *f32,2)?;
+    let mut m:*ComputeCsr=compute_csr_new(q,2,2,4,&rows[0] as *u64,&cols[0] as *u64,&data[0] as *f32)?;
+    let indefinite:i32=match compute_csr_cg_host(m,b,1e-6,8){Result::Err(e)=>e.code,_=>0,};
+    if indefinite!=COMPUTE_EXECUTION {return Result::Err(fail(40));}
+    compute_csr_free(&mut m as **ComputeCsr);
+    data[1]=1.0;
+    m=compute_csr_new(q,2,2,4,&rows[0] as *u64,&cols[0] as *u64,&data[0] as *f32)?;
+    let asym:i32=match compute_csr_cg_host(m,b,1e-6,8){Result::Err(e)=>e.code,_=>0,};
+    if asym!=COMPUTE_ARGUMENT {return Result::Err(fail(41));}
+    compute_csr_free(&mut m as **ComputeCsr);compute_buffer_free(&mut b as **ComputeBuffer);
+    if compute_queue_stats(q).used_bytes!=0 {return Result::Err(fail(42));}
+    compute_queue_close(&mut q as **ComputeQueue);Result::Ok(())
+}
+fn identity(limit:u64)->Result<(),ComputeError> {
+    let mut q:*ComputeQueue=compute_queue_new(COMPUTE_CPU,limit)?;
+    let rows:[u64;3]=[0,1,2];let cols:[u64;2]=[0,1];let data:[f32;2]=[1.0,1.0];
+    let shape:[u64;2]=[2,1];
+    let mut b:*ComputeBuffer=compute_buffer_new(q,COMPUTE_F32,2,&shape[0] as *u64)?;
+    let mut m:*ComputeCsr=compute_csr_new(q,2,2,2,&rows[0] as *u64,&cols[0] as *u64,&data[0] as *f32)?;
+    let status:i32=match compute_csr_cg_host(m,b,1e-6,2){
+        Result::Err(e)=>e.code,
+        Result::Ok(x)=>{
+            if x.iterations!=0 || x.relative_residual!=0.0 {return Result::Err(fail(50));}
+            let mut buffer:*ComputeBuffer=x.solution;compute_buffer_free(&mut buffer as **ComputeBuffer);0
+        },
+    };
+    let stats:ComputeQueueStats=compute_queue_stats(q);
+    printf("identity%llu %d %llu %llu\n",limit,status,stats.used_bytes,stats.peak_bytes);
+    if limit==143 && (status!=COMPUTE_BUDGET || stats.peak_bytes!=136) {return Result::Err(fail(51));}
+    if limit==144 && (status!=0 || stats.peak_bytes!=144) {return Result::Err(fail(52));}
+    if stats.used_bytes!=56 {return Result::Err(fail(53));}
+    compute_csr_free(&mut m as **ComputeCsr);compute_buffer_free(&mut b as **ComputeBuffer);
+    if compute_queue_stats(q).used_bytes!=0 {return Result::Err(fail(54));}
+    compute_queue_close(&mut q as **ComputeQueue);Result::Ok(())
+}
+fn run()->Result<i32,ComputeError> {tridiagonal()?;boundaries()?;identity(143)?;identity(144)?;Result::Ok(0)}
+fn main()->i32 {match run(){Result::Ok(v)=>v,Result::Err(e)=>{printf("sparse failure=%d\n",e.code);e.code},}}

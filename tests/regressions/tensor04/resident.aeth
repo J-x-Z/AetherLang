@@ -1,0 +1,88 @@
+// Two GEMMs reuse the first output directly on the same queue. Only the
+// final tensor is read by the host. This POSIX test defaults to CPU.
+use result::Result;
+use compute::*;
+use tensor_compute::*;
+use posix_clock::*;
+extern "C" {fn printf(fmt:*u8,...)->i32;fn strcmp(x:*u8,y:*u8)->i32;}
+fn now(clock:i32)->Result<u64,ComputeError> {
+    match posix_monotonic_ns(clock){
+        Result::Ok(t)=>Result::Ok(t),Result::Err(e)=>Result::Err(compute_error(e,0)),
+    }
+}
+fn batch(q:*ComputeQueue,clock:i32,g:u64,b:u64)->Result<(),ComputeError> {
+    let a_shape:[u64;4]=[g,1,24,16];let b_shape:[u64;3]=[b,24,12];
+    let r_shape:[u64;2]=[12,12];let out_shape:[u64;4]=[g,b,16,12];
+    let mut a:*ComputeBuffer=compute_buffer_new(q,COMPUTE_F32,4,&a_shape[0] as *u64)?;
+    let mut w:*ComputeBuffer=compute_buffer_new(q,COMPUTE_F32,3,&b_shape[0] as *u64)?;
+    let mut r:*ComputeBuffer=compute_buffer_new(q,COMPUTE_F32,2,&r_shape[0] as *u64)?;
+    let mut c:*ComputeBuffer=compute_buffer_new(q,COMPUTE_F32,4,&out_shape[0] as *u64)?;
+    let mut d:*ComputeBuffer=compute_buffer_new(q,COMPUTE_F32,4,&out_shape[0] as *u64)?;
+    let mut l:ComputeLayout=compute_buffer_layout(a);
+    l.shape[2]=16;l.shape[3]=24;l.strides[2]=1;l.strides[3]=16;
+    let mut at:*ComputeBuffer=compute_buffer_view(a,l)?;
+    let mut x:[f32;3072]=[0.0;3072];let mut y:[f32;2304]=[0.0;2304];
+    let mut u:[f32;144]=[0.0;144];let mut z:[f32;12288]=[0.0;12288];
+    let nx:u64=g*384;let ny:u64=b*288;let nz:u64=g*b*192;
+    let mut i:u64=0;
+    while i<nx {x[i]=(((((i*7+3)%29) as f64)-14.0)/19.0) as f32;i+=1;}
+    i=0;while i<ny {y[i]=(((((i*5+9)%31) as f64)-15.0)/17.0) as f32;i+=1;}
+    i=0;while i<144 {u[i]=(((((i*11+1)%23) as f64)-11.0)/13.0) as f32;i+=1;}
+    let before:ComputeQueueStats=compute_queue_stats(q);
+    if before.backend!=COMPUTE_CPU {
+        let strict:i32=match tensor_queue_gemm(q,at,w,c,true){Result::Err(e)=>e.code,_=>0,};
+        if strict!=COMPUTE_DTYPE || compute_queue_stats(q).submitted!=before.submitted {
+            return Result::Err(compute_error(31,before.backend));
+        }
+    }
+    let begin:u64=now(clock)?;
+    compute_upload(a,&x[0] as *f32,nx)?;compute_upload(w,&y[0] as *f32,ny)?;compute_upload(r,&u[0] as *f32,144)?;
+    let sent:u64=now(clock)?;
+    tensor_queue_bmm_f32(q,at,w,c)?;
+    let first:u64=now(clock)?;
+    if before.backend==COMPUTE_CPU {tensor_queue_bmm_f32(q,c,r,d)?;}
+    else {
+        let policy:TensorPrecision=tensor_queue_gemm(q,c,r,d,false)?;
+        if policy.backend!=before.backend || policy.accumulator!=COMPUTE_F32 {
+            return Result::Err(compute_error(32,before.backend));
+        }
+    }
+    let second:u64=now(clock)?;
+    compute_download(&mut z[0] as *f32,d,nz)?;
+    let done:u64=now(clock)?;
+    let after:ComputeQueueStats=compute_queue_stats(q);
+    let submissions:u64=after.submitted-before.submitted;
+    let completed:u64=after.observed_completed-before.observed_completed;
+    if submissions!=2*g*b || completed!=submissions || after.used_bytes!=before.used_bytes || after.failed!=0 {
+        return Result::Err(compute_error(33,before.backend));
+    }
+    printf("resident %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu\n",
+           g,b,4*(nx+ny+144),4*nz,submissions,completed,before.used_bytes,after.peak_bytes,
+           sent-begin,first-sent,second-first,done-second);
+    printf("output");i=0;while i<nz {printf(" %.17g",z[i] as f64);i+=1;}printf("\n");
+    compute_buffer_free(&mut at as **ComputeBuffer);compute_buffer_free(&mut a as **ComputeBuffer);
+    compute_buffer_free(&mut w as **ComputeBuffer);compute_buffer_free(&mut r as **ComputeBuffer);
+    compute_buffer_free(&mut c as **ComputeBuffer);compute_buffer_free(&mut d as **ComputeBuffer);
+    if compute_queue_stats(q).used_bytes!=0 {return Result::Err(compute_error(34,before.backend));}
+    Result::Ok(())
+}
+fn run(backend:i32,path:*u8,clock:i32)->Result<i32,ComputeError> {
+    let mut q:*ComputeQueue=compute_queue_with_provider(backend,8388608,path)?;
+    let caps:ComputeDeviceCaps=compute_device_caps(q);
+    printf("device %d %llu %u %u %s\n",backend,compute_device_id(q),caps.unified_memory,caps.fp64,&caps.name[0] as *u8);
+    batch(q,clock,1,1)?;batch(q,clock,2,4)?;batch(q,clock,8,8)?;
+    let stats:ComputeQueueStats=compute_queue_stats(q);
+    printf("remaining %llu %llu %llu\n",stats.used_bytes,stats.submitted,stats.observed_completed);
+    compute_queue_close(&mut q as **ComputeQueue);Result::Ok(0)
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    let clock:i32=match posix_monotonic_clock(){Result::Ok(c)=>c,Result::Err(e)=>{return e;},};
+    let mut backend:i32=COMPUTE_CPU;let mut path:*u8=0 as *u8;
+    if argc>1 {
+        if argc!=3 || strcmp(argv[1],"metal")!=0 {return 2;}
+        backend=COMPUTE_METAL;path=argv[2];
+    }
+    match run(backend,path,clock){
+        Result::Ok(v)=>v,Result::Err(e)=>{printf("resident failure=%d native=%lld\n",e.code,e.native);e.code},
+    }
+}
