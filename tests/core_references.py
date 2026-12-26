@@ -19,12 +19,45 @@ run([seed,'check',positive]);run([core,positive,'--check'])
 for backend in ['c','llvm']:
  generated=work/f'values.{"c" if backend=="c" else "ll"}'
  command=[core,positive,'-o',generated]
- if backend=='llvm':command+=['--emit-llvm']
+ command+=['--emit-'+backend]
  run(command)
  for level in [0,2]:
   binary=work/f'values-{backend}-{level}'
   run(['clang',f'-O{level}',generated,'-lm','-o',binary]);r=run([binary]);assert r.stdout=='' and r.stderr==''
+# Blocks within an expression do not end earlier argument loans or loans
+# used by later operands. A conditional may fork and rejoin the environment.
+nested=work/'operand_order.aeth'
+nested.write_text("""
+struct Holder{x:&i32,n:i32}
+fn add(a:i32,b:&i32)->i32{a+*b}
+fn probe(c:bool,k:&i32,q:&i32)->i32 {
+ let v:i32=add(if c {2} else {3},k);
+ let h:Holder=Holder{n:{2},x:q};
+ let z:i32=({2})+*k;
+ if {c} {return v+*h.x+*k+z;} v+*q+*k+z
+}
+fn main()->i32 {
+ let x:i32=3;let y:i32=4;let r:&i32=&x;
+ if probe(true,&x,&y)!=17 || probe(false,&x,&y)!=18 {return 9;}
+ add({2},r)-5
+}
+""")
+for driver in (core,seed):
+ run([driver,'check',nested])
+ for backend in ('c','llvm'):
+  for opt in ('-O0','-O2'):
+   exe=work/('operand-'+driver.name+'-'+backend+opt)
+   run([driver,'build',nested,'--backend',backend,opt,'-o',exe])
+   run([exe])
 negative={
+ 'argument_block':'fn g(p:&mut i32,n:i32,q:&i32)->i32{*p=n;*q} fn f()->i32{let mut x:i32=1;g(&mut x,{2},&x)}',
+ 'argument_join':'fn g(p:&mut i32,n:i32,q:&i32)->i32{*p=n;*q} fn f(b:bool)->i32{let mut x:i32=1;g(&mut x,if b {2} else {3},&x)}',
+ 'argument_read_after':'fn g(n:i32,q:&i32)->i32{n+*q} fn f()->i32{let mut x:i32=1;let r:&i32=&x;g({let y:i32=2;x=y;0},r)}',
+ 'argument_write':'fn g(p:&i32,n:i32)->i32{*p+n} fn f()->i32{let mut x:i32=1;g(&x,{let y:i32=2;x=y;0})}',
+ 'aggregate_block':'struct H{x:&i32,n:i32} fn f()->i32{let mut x:i32=1;let h:H=H{x:&x,n:{x=2;0}};*h.x}',
+ 'condition_block':'fn f()->i32{let mut x:i32=1;let r:&i32=&x;if {let y:i32=2;x=y;true} {*r} else {0}}',
+ 'index_block':'fn f()->i32{let mut v:[i32;2]=[1,2];let p:&[i32;2]=&v;p[{let j:i32=2;v[0]=j;0}]}',
+ 'projected_store':'fn f()->i32{let mut x:i32=1;let p:&mut i32=&mut x;*p={let y:i32=3;x=y;1};x}',
  'legacy_owner':'struct R{x:i32}fn f(x:ref own R){}',
  'legacy_readonly':'fn f(x:ref i32){x=2;}',
  'return_local':'fn bad()->&i64{let x:i64=1;return &x;}',

@@ -1306,7 +1306,7 @@ impl<'a> Flow<'a> {
                 base
             }
             Expr::Index { expr, index, .. } => {
-                let Some(mut base) = self.address(expr, live)? else {
+                let Some(mut base) = self.address(expr, &live_before(expr, index, live))? else {
                     return Ok(None);
                 };
                 // Snapshot the collection reference before evaluating the
@@ -1462,7 +1462,7 @@ impl<'a> Flow<'a> {
                 self.project_value(&base, &[projection], ty)
             }
             Expr::Index { expr, index, .. } if self.value_aggregate(expr) => {
-                let Some(base) = self.expr(expr, consume, live)? else { return Ok(None); };
+                let Some(base) = self.expr(expr, consume, &live_before(expr, index, live))? else { return Ok(None); };
                 let temporaries = self.temporary_loans.len();
                 self.hold_temporary(&base, expr.span())?;
                 let index_value = self.expr(index, false, live)?;
@@ -1532,7 +1532,7 @@ impl<'a> Flow<'a> {
                 span,
             } if op.is_assignment() =>
             {
-                let Some(address) = self.address(left, live)? else {
+                let Some(address) = self.address(left, &live_before(left, right, live))? else {
                     return Ok(None);
                 };
                 if *op != BinOp::Assign {
@@ -1549,7 +1549,11 @@ impl<'a> Flow<'a> {
                         }
                     }
                 }
-                let Some(value) = self.expr(right, true, live)? else {
+                let mut destination = std::borrow::Cow::Borrowed(live);
+                if !matches!(left.as_ref(), Expr::Ident(_)) {
+                    expression_names(left, destination.to_mut());
+                }
+                let Some(value) = self.expr(right, true, &destination)? else {
                     return Ok(None);
                 };
                 self.writable(&address, *span)?;
@@ -1569,7 +1573,7 @@ impl<'a> Flow<'a> {
                     (BinOp::And, Expr::Literal(Literal::Bool(true, _)))
                         | (BinOp::Or, Expr::Literal(Literal::Bool(false, _)))
                 );
-                let Some(left) = self.expr(left, true, live)? else {
+                let Some(left) = self.expr(left, true, &live_before(left, right, live))? else {
                     return Ok(None);
                 };
                 if skips {
@@ -1660,7 +1664,10 @@ impl<'a> Flow<'a> {
                 else_block,
                 ..
             } => {
-                if self.condition(cond, live)?.is_none() {
+                let mut branches = live.clone();
+                block_names(then_block, &mut branches);
+                if let Some(other) = else_block { block_names(other, &mut branches); }
+                if self.condition(cond, &branches)?.is_none() {
                     return Ok(None);
                 }
                 let before = self.state.clone();
@@ -1772,7 +1779,11 @@ impl<'a> Flow<'a> {
             Expr::For {
                 var, iter, body, ..
             } => {
-                if self.expr(iter, true, live)?.is_none() {
+                let mut upcoming = HashSet::new();
+                block_names(body, &mut upcoming);
+                upcoming.remove(&var.name);
+                upcoming.extend(live.iter().cloned());
+                if self.expr(iter, true, &upcoming)?.is_none() {
                     return Ok(None);
                 }
                 return self.loop_expr(None, &[], body, Some(var), live);
@@ -1789,8 +1800,9 @@ impl<'a> Flow<'a> {
             Expr::Array { elements, .. } | Expr::Tuple { elements, .. } => {
                 let temporaries = self.temporary_loans.len();
                 let mut values = vec![];
-                for expr in elements {
-                    let Some(value) = self.expr(expr, true, live)? else {
+                let mut uses = OperandUses::new(live, elements.iter());
+                for (i, expr) in elements.iter().enumerate() {
+                    let Some(value) = self.expr(expr, true, uses.after(i))? else {
                         self.temporary_loans.truncate(temporaries);
                         return Ok(None);
                     };
@@ -1830,8 +1842,9 @@ impl<'a> Flow<'a> {
                 let temporaries = self.temporary_loans.len();
                 let ty = self.resolve(&Type::Named(name.name.clone(), name.span))?;
                 let mut result = Value::empty(ty);
-                for (field, expr) in fields {
-                    let Some(value) = self.expr(expr, true, live)? else {
+                let mut uses = OperandUses::new(live, fields.iter().map(|item| &item.1));
+                for (i, (field, expr)) in fields.iter().enumerate() {
+                    let Some(value) = self.expr(expr, true, uses.after(i))? else {
                         self.temporary_loans.truncate(temporaries);
                         return Ok(None);
                     };
@@ -1853,7 +1866,9 @@ impl<'a> Flow<'a> {
                 match resolved {
                     ResolvedMethodCall::DivergingReceiver => return self.expr(expr, false, live),
                     ResolvedMethodCall::PointerAdd { .. } => {
-                        let Some(value) = self.expr(expr, false, live)? else { return Ok(None); };
+                        let mut upcoming = live.clone();
+                        for arg in args { expression_names(arg, &mut upcoming); }
+                        let Some(value) = self.expr(expr, false, &upcoming)? else { return Ok(None); };
                         for arg in args {
                             if self.expr(arg, true, live)?.is_none() { return Ok(None); }
                         }
@@ -2252,9 +2267,10 @@ impl<'a> Flow<'a> {
         let (params, ret) = signature.unwrap_or((vec![], ResolvedType::Unknown));
         let old_temporaries = self.temporary_loans.len();
         let mut values = vec![];
+        let mut uses = OperandUses::new(live, args.iter());
         for (index, arg) in args.iter().enumerate() {
             let consume = !matches!(params.get(index), Some(ResolvedType::Reference { .. }));
-            let Some(value) = self.expr(arg, consume, live)? else {
+            let Some(value) = self.expr(arg, consume, uses.after(index))? else {
                 self.temporary_loans.truncate(old_temporaries);
                 return Ok(None);
             };
@@ -2374,6 +2390,54 @@ fn live_names(statements: &[Stmt], after: &HashSet<String>) -> HashSet<String> {
     }
     names
 }
+// A block expression has its own last-use pass. It must also see uses
+// in later operands of the same statement, including the arms of an if.
+// Record each name's last position once, avoiding quadratic array scans.
+struct OperandUses<'a> {
+    outer: &'a HashSet<String>,
+    remaining: Option<HashSet<String>>,
+    remove: HashMap<usize, Vec<String>>,
+}
+impl<'a> OperandUses<'a> {
+    fn new<'b>(outer: &'a HashSet<String>, items: impl Iterator<Item = &'b Expr>) -> Self {
+        let mut last = HashMap::new();
+        let mut used = HashSet::new();
+        for (i, expr) in items.enumerate().skip(1) {
+            expression_names(expr, &mut used);
+            for name in used.drain() {
+                if !outer.contains(&name) { last.insert(name, i); }
+            }
+        }
+        let mut remove = HashMap::<usize, Vec<String>>::new();
+        let mut remaining = None;
+        if !last.is_empty() {
+            let mut live = outer.clone();
+            for (name, i) in last {
+                live.insert(name.clone());
+                remove.entry(i).or_default().push(name);
+            }
+            remaining = Some(live);
+        }
+        Self { outer, remaining, remove }
+    }
+    fn after(&mut self, i: usize) -> &HashSet<String> {
+        let Some(live) = &mut self.remaining else { return self.outer };
+        if let Some(names) = self.remove.remove(&i) {
+            for name in names { live.remove(&name); }
+        }
+        live
+    }
+}
+
+fn live_before<'a>(left: &Expr, right: &Expr, live: &'a HashSet<String>) -> std::borrow::Cow<'a, HashSet<String>> {
+    if matches!(left, Expr::Ident(_) | Expr::Literal(_) | Expr::Path { .. }) {
+        return std::borrow::Cow::Borrowed(live);
+    }
+    let mut upcoming = live.clone();
+    expression_names(right, &mut upcoming);
+    std::borrow::Cow::Owned(upcoming)
+}
+
 fn block_names(block: &Block, names: &mut HashSet<String>) {
     names.extend(live_names(&block.stmts, &HashSet::new()));
 }
@@ -2598,6 +2662,16 @@ mod tests {
         no("fn f(){let x:i32=1;unsafe{asm!(\"\",out(\"r\") x);}}");
         no("fn f(){let mut x:i32=1;asm!(\"\",out(\"r\") x);}");
         no("fn f(){let r:&i32;unsafe{asm!(\"\",out(\"r\") r);}}");
+    }
+    #[test]
+    fn conditions_and_earlier_operands_preserve_their_continuation() {
+        yes("fn f(b:bool,p:&i32)->i32 {if {b} {*p} else {0}}");
+        yes("fn f(p:&i32)->i32 {let x:i32=({2})+*p; x}");
+        yes("fn read(a:i32,p:&i32)->i32 {a+*p} fn f(p:&i32)->i32 {read({2},p)}");
+        yes("struct S{n:i32,p:&i32}fn f(p:&i32)->i32 {let s:S=S{n:{1},p:p}; *s.p}");
+        no("fn read(a:i32,p:&i32)->i32{a+*p} fn f()->i32 {let mut n:i32=1;let r:&i32=&n;read({let a:i32=2;n=a;0},r)}");
+        no("fn f()->i32 {let mut n:i32=1;let r:&i32=&n;if {let x:i32=2;n=x;true} {*r} else {0}}");
+        no("fn f()->i32 {let mut n:i32=1;let r:&mut i32=&mut n;*r={let x:i32=2;n=x;3};n}");
     }
     #[test]
     fn aggregate_initializers_hold_temporary_loans() {

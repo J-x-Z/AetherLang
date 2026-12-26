@@ -27,7 +27,7 @@ for name in ['cleanup','descriptors','error_paths','heap','packed','temporary_ar
     run([seed,'check',source]);run([core,source,'--check'])
     for backend in ['c','llvm']:
         generated=work/f'{name}.{ "c" if backend=="c" else "ll"}'
-        run([core,source,'-o',generated]+(['--emit-llvm'] if backend=='llvm' else []))
+        run([core,source,'-o',generated,'--emit-'+backend])
         for level in [0,2]:
             if name in ('result','optional') and backend in a.seed_backends:
                 seed_binary=work/f'seed-{name}-{backend}-{level}'

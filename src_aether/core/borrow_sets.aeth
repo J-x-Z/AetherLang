@@ -51,7 +51,7 @@ pub fn br_clone(ctx:*BootContext,env:*BootBorrowEnv)->*BootBorrowEnv{
  let mut p:*BootBorrowEnv=env;let mut out:*BootBorrowEnv=0 as *BootBorrowEnv;let mut tail:*BootBorrowEnv=0 as *BootBorrowEnv;
  while p!=0 as *BootBorrowEnv{
   let item:*BootBorrowEnv=boot_alloc(ctx,size_of(BootBorrowEnv) as u64) as *BootBorrowEnv;if item==0 as *BootBorrowEnv{return out;}
-  item.binding=p.binding;item.origins=p.origins;item.depth=p.depth;item.moved=p.moved;
+  item.binding=p.binding;item.temporary_for=p.temporary_for;item.origins=p.origins;item.depth=p.depth;item.moved=p.moved;
   if tail==0 as *BootBorrowEnv{out=item;}else{tail.next=item;}tail=item;p=p.next;
  }return out;
 }
@@ -70,7 +70,8 @@ pub fn br_used(node:*BootNode,decl:*BootNode)->bool{
 }
 pub fn br_expire(state:*BootBorrowState){
  let mut p:*BootBorrowEnv=state.env;while p!=0 as *BootBorrowEnv{
-  if br_contains(p.binding.ty,0){
+  // Earlier operands stay borrowed until their enclosing operation ends.
+  if p.temporary_for==0 as *BootNode&&br_contains(p.binding.ty,0){
    let mut live:*BootBorrowUse=state.live;let mut used:bool=false;
    // A loop back edge retains uses of outer bindings. Declarations inside
    // its body are fresh each iteration and cannot be live at the header.
