@@ -49,6 +49,8 @@ int32_t ag_image_step(const AGImage *image, const AGImageDesc *dynamic,
 /* Four views: input, premultiplied RGBA background, output, scratch. Null/0
    is accepted for unused views. Writable ranges must be disjoint. */
 int32_t ag_image_cpu(const AGImage *image, const AGImageDesc *dynamic, const AGPixels views[4]);
+/* Same checks and rounding, with CPU row specialization disabled. */
+int32_t ag_image_cpu_reference(const AGImage *image, const AGImageDesc *dynamic, const AGPixels views[4]);
 /* Caller must only supply valid buffers with the declared byte lengths. */
 int32_t aether_map_v1(uint32_t **buffers, uint32_t *lengths, uint32_t count, uint32_t start, uint32_t lanes);
 

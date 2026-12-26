@@ -111,6 +111,7 @@ def openlib(path):
     sig("steps",U,P)
     sig("passes",U,P)
     sig("cpu",I,P,P,P)
+    sig("cpu_reference",I,P,P,P)
     assert lib.ag_graphics_abi()==1
     return lib
 
@@ -169,6 +170,9 @@ def check(lib,n,seed,execute=None):
                 assert lib.ag_image_cpu(plan,ct.byref(d),views)==0,(i,mode)
                 assert arrays[0][1][:]==src and arrays[1][1][:]==bg
                 got=arrays[2][1][:]
+                arrays[2][1][:]=initial
+                assert lib.ag_image_cpu_reference(plan,ct.byref(d),views)==0
+                assert arrays[2][1][:]==expected,(i,mode,"lowered map")
             else:
                 got=execute(plan,d,src,bg,initial,needed,mode)
             if got!=expected:

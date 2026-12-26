@@ -1,0 +1,90 @@
+// CPU row schedules selected only after validating the complete job. Each
+// source tap is evaluated once for 2x replicas. Round at the same points as
+// the generic map. No relaxed floating-point or out-of-rectangle stores.
+use gfx_image::*;
+extern "C" {fn memcpy(d:*void,s:*void,n:usize)->*void;}
+
+fn swap_pixel(q:u32)->u32 {
+    (q&4278255360)|((q&255)<<16)|((q>>16)&255)
+}
+fn swap_row(src:*u32,dst:*u32,n:u32) {
+    // A simple unit-stride packed-pixel loop permits LLVM's vectorizer to
+    // choose the host width and a scalar epilogue for an odd damage span.
+    let mut i:u32=0;
+    while i<n {dst[i]=swap_pixel(src[i]);i+=1;}
+}
+fn byte(v:u32)->u32 {if v<256 {v} else {255}}
+fn mul(a:u32,b:u32)->u32 {(a*b+127)/255}
+fn blend_rgba(q:u32,bg:u32)->u32 {
+    let inv:u32=255-(q>>24);
+    let r:u32=byte((q&255)+mul(bg&255,inv));
+    let g:u32=byte(((q>>8)&255)+mul((bg>>8)&255,inv));
+    let b:u32=byte(((q>>16)&255)+mul((bg>>16)&255,inv));
+    let a:u32=(q>>24)+mul(bg>>24,inv);
+    r|(g<<8)|(b<<16)|(a<<24)
+}
+fn foreground(pixel:u32,ops:u32,alpha:u32)->u32 {
+    let mut q:u32=pixel;
+    if (ops&AG_READ_BGRA)!=0 {q=swap_pixel(q);}
+    let mut r:u32=q&255;
+    let mut g:u32=(q>>8)&255;
+    let mut b:u32=(q>>16)&255;
+    let mut a:u32=q>>24;
+    if (ops&AG_GAMMA2)!=0 {r=mul(r,r);g=mul(g,g);b=mul(b,b);}
+    if (ops&AG_PREMULTIPLY)!=0 {r=mul(r,a);g=mul(g,a);b=mul(b,a);}
+    if (ops&AG_OPACITY)!=0 {r=mul(r,alpha);g=mul(g,alpha);b=mul(b,alpha);a=mul(a,alpha);}
+    r|(g<<8)|(b<<16)|(a<<24)
+}
+fn finish(q:u32,ops:u32,base:*u32,i:u32)->u32 {
+    let mut color:u32=q;
+    if (ops&AG_OVER)!=0 {color=blend_rgba(color,base[i]);}
+    if (ops&AG_STORE_BGRA)!=0 {color=swap_pixel(color);}
+    color
+}
+pub fn gfx_rows(s:*AGImageStep,src:*u32,base:*u32,dst:*u32)->bool {
+    let f:u32=s.p[0];
+    if (f&(AG_BOX3|AG_AFFINE|AG_DECODE_YUV|AG_ENCODE_YUV|AG_TONE_RGB10))!=0 {return false;}
+    let scale:bool=(f&AG_SCALE)!=0;
+    if scale && (s.p[4]!=s.p[1]*2 || s.p[5]!=s.p[2]*2) {return false;}
+    let x:u32=s.p[8];
+    let n:u32=s.p[10];
+    let mut y:u32=s.p[9];
+    let end:u32=y+s.p[11];
+    if f==0 && x==0 && n==s.p[3] && n==s.p[6] {
+        let at:u32=y*n;
+        memcpy((dst+at) as *void,(src+at) as *void,(s.lanes as usize)*4);
+        return true;
+    }
+    while y<end {
+        let out:*u32=dst+(y*s.p[6]+x);
+        let mut i:u32=0;
+        let bg:u32=y*s.p[7]+x;
+        if scale {
+            let row:*u32=src+((y>>1)*s.p[3]);
+            while i<n {
+                let q:u32=foreground(row[(x+i)>>1],f,s.p[12]);
+                out[i]=finish(q,f,base,bg+i);
+                i+=1;
+                if i<n && ((x+i)&1)==1 {
+                    out[i]=finish(q,f,base,bg+i);
+                    i+=1;
+                }
+            }
+        } else {
+            let row:*u32=src+(y*s.p[3]+x);
+            if f==0 {memcpy(out as *void,row as *void,(n as usize)*4);}
+            else if f==AG_READ_BGRA || f==AG_STORE_BGRA {swap_row(row,out,n);}
+            else if f==AG_OVER {
+                while i<n {out[i]=blend_rgba(row[i],base[bg+i]);i+=1;}
+            } else {
+                while i<n {
+                    let q:u32=foreground(row[i],f,s.p[12]);
+                    out[i]=finish(q,f,base,bg+i);
+                    i+=1;
+                }
+            }
+        }
+        y+=1;
+    }
+    true
+}
