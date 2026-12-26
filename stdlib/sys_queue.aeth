@@ -1,0 +1,647 @@
+// VirtIO 1.x device-side queues. All host pointers are derived from the
+// validated RAM mapping, never by casting an address obtained from the peer.
+use sys_queue_channel::*;
+use alloc::alloc_zeroed;
+use atomic::{atomic_load_u16_acquire,atomic_store_u16_release,atomic_load_u32_acquire,atomic_store_u32_release,memory_fence};
+use simd::{i32x4_new,i32x4_store};
+extern "C" {
+    fn free(p:*void);
+    fn memcpy(d:*void,s:*void,n:usize)->*void;
+}
+
+pub const AQ_SPLIT:u32=1;
+pub const AQ_PACKED:u32=2;
+pub const AQ_INDIRECT:u32=1;
+pub const AQ_EVENT_IDX:u32=2;
+pub const AQ_NEXT:u32=1;
+pub const AQ_WRITE:u32=2;
+pub const AQ_TABLE:u32=4;
+pub const AQ_AVAIL:u32=128;
+pub const AQ_USED:u32=32768;
+pub const AQ_EMPTY:i32=1;
+pub const AQ_FULL:i32=2;
+pub const AQ_BUSY:i32=3;
+pub const AQ_INVALID:i32=-1;
+pub const AQ_MEMORY:i32=-2;
+pub const AQ_OWNER:i32=-3;
+pub const AQ_GPA:i32=-4;
+pub const AQ_CHAIN:i32=-5;
+pub const AQ_ORDER:i32=-6;
+pub const AQ_LENGTH:i32=-7;
+pub const AQ_STALE:i32=-8;
+pub const AQ_VARIANT:i32=-10;
+
+pub struct AQLayout {
+    pub descriptor_bytes:u64,pub driver_bytes:u64,pub device_bytes:u64,
+    pub driver_offset:u64,pub device_offset:u64,pub payload_offset:u64
+}
+pub struct AQConfig {
+    pub ram:*u8,pub guest:u64,pub bytes:u64,
+    pub descriptors:u64,pub driver:u64,pub device:u64,pub payload:u64,pub payload_bytes:u64,pub owner:u64,
+    pub size:u32,pub format:u32,pub features:u32,pub segment_slots:u32
+}
+pub struct AQRequest {
+    pub ticket:u64,pub readable:u64,pub writable:u64,
+    pub id:u32,pub count:u32,pub slots:u32,pub head:u32
+}
+pub struct AQSegment {pub guest:u64,pub bytes:u32,pub writable:u32}
+pub struct AQDone {pub ticket:u64,pub written:u32,pub reserved:u32}
+pub struct AQStats {
+    pub taken:u64,pub completed:u64,pub interrupts:u64,pub suppressed:u64,
+    pub rejected:u64,pub pressure:u64,pub active:u32,pub slots:u32,
+    pub available_cursor:u32,pub used_cursor:u32
+}
+
+// Fixed private storage. A segment snapshot remains valid until its ticket
+// retires. No allocation, descriptor re-read or GPA lookup on an IO copy.
+struct AQNode {segment:AQSegment,ptr:*u8,next:u32}
+struct AQPending {
+    request:AQRequest,initialized:u64,first:u32,last:u32,chain:u32,
+    writing:u32,marked:u32,next:u32
+}
+pub struct AQQueue {
+    config:AQConfig,desc:*u8,driver:*u8,device:*u8,
+    pending:*AQPending,nodes:*AQNode,busy:*u32,
+    free_request:u32,free_node:u32,serial:u64,stats:AQStats
+}
+#[no_mangle]
+pub fn aq_abi()->u32 {1}
+fn aq_little()->bool {
+    let mut one:u16=1;
+    size_of(usize)==8 && *(&mut one as *u16 as *u8)==1
+}
+#[no_mangle]
+pub fn aq_capabilities()->u32 {if aq_little() {127} else {0}}
+fn aq_round(n:u64)->u64 {(n+127)&(~(127 as u64))}
+#[no_mangle]
+pub fn aq_layout(format:u32,n:u32,features:u32,out:*AQLayout)->i32 {
+    if out==0 as *AQLayout || n==0 || n>32768 || features>3 ||
+       (format!=AQ_SPLIT && format!=AQ_PACKED) ||
+       (format==AQ_SPLIT && (n&(n-1))!=0) {return AQ_INVALID;}
+    let extra:u64=if (features&AQ_EVENT_IDX)!=0 {2} else {0};
+    out.descriptor_bytes=(n as u64)*16;
+    out.driver_bytes=if format==AQ_PACKED {4} else {4+(n as u64)*2+extra};
+    out.device_bytes=if format==AQ_PACKED {4} else {4+(n as u64)*8+extra};
+    out.driver_offset=aq_round(out.descriptor_bytes);
+    out.device_offset=aq_round(out.driver_offset+out.driver_bytes);
+    out.payload_offset=aq_round(out.device_offset+out.device_bytes);
+    0
+}
+fn aq_contains(base:u64,bytes:u64,gpa:u64,len:u64)->bool {
+    len<=bytes && gpa>=base && gpa-base<=bytes-len
+}
+fn aq_overlap(a:u64,na:u64,b:u64,nb:u64)->bool {
+    if a<b {b-a<na} else {a-b<nb}
+}
+fn aq_validate(c:*AQConfig)->i32 {
+    let mut layout:AQLayout=AQLayout{descriptor_bytes:0,driver_bytes:0,device_bytes:0,
+                                      driver_offset:0,device_offset:0,payload_offset:0};
+    if c==0 as *AQConfig || !aq_little() || c.owner==0 || c.ram==0 as *u8 ||
+       c.payload_bytes==0 || c.bytes>9223372036854775807 ||
+       c.bytes>(~c.guest) || c.bytes>(~(c.ram as u64)) ||
+       aq_layout(c.format,c.size,c.features,&mut layout as *AQLayout)!=0 ||
+       (c.segment_slots!=0 && (c.segment_slots<c.size || c.segment_slots>131072)) {return AQ_INVALID;}
+    let start:[u64;4]=[c.descriptors,c.driver,c.device,c.payload];
+    let length:[u64;4]=[layout.descriptor_bytes,layout.driver_bytes,layout.device_bytes,c.payload_bytes];
+    let align:[u64;4]=[16,if c.format==AQ_SPLIT {2} else {4},4,1];
+    for i in 0..4 {
+        if !aq_contains(c.guest,c.bytes,start[i],length[i]) {return AQ_GPA;}
+        if (start[i]%align[i])!=0 || ((c.ram as u64)+(start[i]-c.guest))%align[i]!=0 {return AQ_INVALID;}
+        let mut j:u32=0;
+        while j<(i as u32) {
+            if aq_overlap(start[i],length[i],start[j],length[j]) {return AQ_GPA;}
+            j+=1;
+        }
+    }
+    0
+}
+fn aq_free(q:*AQQueue) {
+    free(q.pending as *void);free(q.nodes as *void);free(q.busy as *void);free(q as *void);
+}
+#[no_mangle]
+pub fn aq_open(c:*AQConfig,out:**AQQueue)->i32 {
+    if out==0 as **AQQueue {return AQ_INVALID;}
+    *out=0 as *AQQueue;
+    let rc:i32=aq_validate(c);
+    if rc!=0 {return rc;}
+    let q:*AQQueue=alloc_zeroed(1,size_of(AQQueue) as u64) as *AQQueue;
+    if q==0 as *AQQueue {return AQ_MEMORY;}
+    q.config=*c;
+    if c.segment_slots==0 {q.config.segment_slots=c.size*2;}
+    q.desc=c.ram+(c.descriptors-c.guest);
+    q.driver=c.ram+(c.driver-c.guest);
+    q.device=c.ram+(c.device-c.guest);
+    q.pending=alloc_zeroed(c.size as u64,size_of(AQPending) as u64) as *AQPending;
+    q.nodes=alloc_zeroed(q.config.segment_slots as u64,size_of(AQNode) as u64) as *AQNode;
+    q.busy=alloc_zeroed(c.size as u64,4) as *u32;
+    if q.pending==0 as *AQPending || q.nodes==0 as *AQNode || q.busy==0 as *u32 {
+        aq_free(q);return AQ_MEMORY;
+    }
+    let mut i:u32=0;
+    while i<c.size {q.pending[i].next=i+1;i+=1;}
+    i=0;
+    while i<q.config.segment_slots {q.nodes[i].next=i+1;i+=1;}
+    *out=q;
+    0
+}
+fn aq_owned(q:*AQQueue,owner:u64)->i32 {
+    if q==0 as *AQQueue {return AQ_INVALID;}
+    if q.config.owner!=owner {return AQ_OWNER;}
+    0
+}
+#[no_mangle]
+pub fn aq_handoff(q:*AQQueue,owner:u64,next:u64)->i32 {
+    let rc:i32=aq_owned(q,owner);
+    if rc!=0 {return rc;}
+    if next==0 {return AQ_INVALID;}
+    if q.stats.active!=0 {return AQ_BUSY;}
+    q.config.owner=next;
+    0
+}
+#[no_mangle]
+pub fn aq_reset(q:*AQQueue,owner:u64,next:u64)->i32 {
+    let rc:i32=aq_handoff(q,owner,next);
+    if rc!=0 {return rc;}
+    q.stats.available_cursor=0;
+    q.stats.used_cursor=0;
+    0
+}
+#[no_mangle]
+pub fn aq_close(q:*AQQueue,owner:u64)->i32 {
+    let rc:i32=aq_owned(q,owner);
+    if rc!=0 {return rc;}
+    if q.stats.active!=0 {return AQ_BUSY;}
+    aq_free(q);
+    0
+}
+#[no_mangle]
+pub fn aq_stats(q:*AQQueue,owner:u64,out:*AQStats)->i32 {
+    let rc:i32=aq_owned(q,owner);
+    if rc!=0 {return rc;}
+    if out==0 as *AQStats {return AQ_INVALID;}
+    *out=q.stats;
+    0
+}
+
+// A packed cursor lives in [0,2*n). First traversal has wrap=1. Packed
+// queues need not have a power-of-two size. Split cursors wrap at 2^16.
+fn aq_index(at:u32,n:u32)->u32 {if at<n {at} else {at-n}}
+fn aq_advance(at:u32,steps:u32,n:u32)->u32 {
+    let v:u32=at+steps;
+    if v<2*n {v} else {v-2*n}
+}
+fn aq_available(flags:u32,at:u32,n:u32)->bool {
+    let expected:u32=if at<n {AQ_AVAIL} else {AQ_USED};
+    (flags&(AQ_AVAIL|AQ_USED))==expected
+}
+fn aq_load(p:*u8)->u32 {atomic_load_u16_acquire(p as *u16) as u32}
+fn aq_store(p:*u8,value:u32) {atomic_store_u16_release(p as *u16,value as u16);}
+fn aq_split_ready(q:*AQQueue)->u32 {
+    (aq_load(q.driver+2)+65536-q.stats.available_cursor)&65535
+}
+fn aq_reclaim(q:*AQQueue,p:*AQPending) {
+    // Split descriptors remain pinned until completion. Packed positions
+    // are consumed by completed length, which may differ from issue order.
+    let mut head:u32=p.chain;
+    while head!=q.config.size {
+        let next:u32=q.busy[head]-1;
+        q.busy[head]=0;
+        head=next;
+    }
+    if p.request.count!=0 {
+        q.nodes[p.last].next=q.free_node;
+        q.free_node=p.first;
+    }
+}
+struct AQWire {addr:u64,len:u32,lo:u16,hi:u16}
+fn aq_append(q:*AQQueue,p:*AQPending,w:*AQWire,flags:u32)->i32 {
+    if p.request.count==q.config.size {return AQ_CHAIN;}
+    let len:u64=w.len as u64;
+    let direction:u32=(flags&AQ_WRITE)>>1;
+    if direction==0 && p.writing!=0 {return AQ_ORDER;}
+    if !aq_contains(q.config.payload,q.config.payload_bytes,w.addr,len) {return AQ_GPA;}
+    if p.request.readable+p.request.writable+len>4294967296 {return AQ_LENGTH;}
+    let node:u32=q.free_node;
+    if node==q.config.segment_slots {return AQ_FULL;}
+    let a:*AQNode=&mut q.nodes[node] as *AQNode;
+    q.free_node=a.next;
+    a.segment=AQSegment{guest:w.addr,bytes:w.len,writable:direction};
+    a.ptr=q.config.ram+(w.addr-q.config.guest);
+    a.next=q.config.segment_slots;
+    if p.request.count==0 {p.first=node;} else {q.nodes[p.last].next=node;}
+    p.last=node;p.request.count+=1;p.writing=direction;
+    if direction==0 {p.request.readable+=len;} else {p.request.writable+=len;}
+    0
+}
+fn aq_table(q:*AQQueue,p:*AQPending,addr:u64,len:u32,packed:bool)->i32 {
+    if (q.config.features&AQ_INDIRECT)==0 || len==0 || (len&15)!=0 || len/16>q.config.size {
+        return AQ_CHAIN;
+    }
+    if !aq_contains(q.config.payload,q.config.payload_bytes,addr,len as u64) {return AQ_GPA;}
+    let table:*u8=q.config.ram+(addr-q.config.guest);
+    let mut i:u32=0;
+    let mut steps:u32=0;
+    let mut w:AQWire=AQWire{addr:0,len:0,lo:0,hi:0};
+    // A split indirect list follows 'next'. Packed indirect entries are
+    // consecutive; their IDs and all flags except WRITE are reserved.
+    while i<len/16 && steps<len/16 {
+        memcpy(&mut w as *AQWire as *void,(table+i*16) as *void,16);
+        let flags:u32=if packed {(w.hi as u32)&AQ_WRITE} else {w.lo as u32};
+        if flags>3 {return AQ_CHAIN;}
+        let rc:i32=aq_append(q,p,&w as *AQWire,flags);
+        if rc!=0 {return rc;}
+        if packed {
+            i+=1;
+            if i==len/16 {return 0;}
+        } else {
+            if (flags&AQ_NEXT)==0 {return 0;}
+            i=w.hi as u32;
+        }
+        steps+=1;
+    }
+    AQ_CHAIN
+}
+fn aq_split_chain(q:*AQQueue,p:*AQPending)->i32 {
+    let n:u32=q.config.size;
+    let slot:u32=q.stats.available_cursor&(n-1);
+    let mut i:u32=*((q.driver+4+slot*2) as *u16) as u32;
+    p.request.head=i;p.request.id=i;
+    let mut w:AQWire=AQWire{addr:0,len:0,lo:0,hi:0};
+    while i<n && q.busy[i]==0 {
+        q.busy[i]=p.chain+1;p.chain=i;
+        p.request.slots+=1;
+        memcpy(&mut w as *AQWire as *void,(q.desc+i*16) as *void,16);
+        let flags:u32=w.lo as u32;
+        if flags>7 {return AQ_CHAIN;}
+        if (flags&AQ_TABLE)!=0 {
+            if (flags&AQ_NEXT)!=0 {return AQ_CHAIN;}
+            return aq_table(q,p,w.addr,w.len,false);
+        }
+        let rc:i32=aq_append(q,p,&w as *AQWire,flags);
+        if rc!=0 {return rc;}
+        if (flags&AQ_NEXT)==0 {return 0;}
+        i=w.hi as u32;
+    }
+    AQ_CHAIN
+}
+fn aq_packed_chain(q:*AQQueue,p:*AQPending)->i32 {
+    let n:u32=q.config.size;
+    let mut at:u32=q.stats.available_cursor;
+    p.request.head=aq_index(at,n);
+    let mut w:AQWire=AQWire{addr:0,len:0,lo:0,hi:0};
+    while p.request.slots<n-q.stats.slots {
+        let entry:*u8=q.desc+aq_index(at,n)*16;
+        let flags:u32=aq_load(entry+14);
+        if !aq_available(flags,at,n) {
+            if p.request.slots==0 {return AQ_EMPTY;}
+            return AQ_CHAIN;
+        }
+        if (flags&(~(AQ_AVAIL|AQ_USED|7)))!=0 {return AQ_CHAIN;}
+        memcpy(&mut w as *AQWire as *void,entry as *void,14);
+        p.request.id=w.lo as u32;
+        p.request.slots+=1;
+        if (flags&AQ_TABLE)!=0 {
+            if p.request.slots!=1 || (flags&AQ_NEXT)!=0 {return AQ_CHAIN;}
+            return aq_table(q,p,w.addr,w.len,true);
+        }
+        let rc:i32=aq_append(q,p,&w as *AQWire,flags);
+        if rc!=0 {return rc;}
+        if (flags&AQ_NEXT)==0 {return 0;}
+        at=aq_advance(at,1,n);
+    }
+    AQ_CHAIN
+}
+fn aq_issue(q:*AQQueue,packed:bool,out:*AQRequest)->i32 {
+    let n:u32=q.config.size;
+    if q.stats.slots==n {return AQ_FULL;}
+    if q.serial==281474976710655 {return AQ_LENGTH;}
+    let slot:u32=q.free_request;
+    let p:*AQPending=&mut q.pending[slot] as *AQPending;
+    p.request=AQRequest{ticket:0,readable:0,writable:0,id:0,count:0,slots:0,head:0};
+    p.chain=n;p.writing=0;p.initialized=0;p.marked=0;
+    let rc:i32=if packed {aq_packed_chain(q,p)} else {aq_split_chain(q,p)};
+    if rc!=0 {aq_reclaim(q,p);return rc;}
+    q.free_request=p.next;
+    q.serial+=1;
+    p.request.ticket=(q.serial<<16)|(slot as u64);
+    q.stats.active+=1;q.stats.taken+=1;q.stats.slots+=p.request.slots;
+    let at:u32=q.stats.available_cursor;
+    q.stats.available_cursor=if packed {aq_advance(at,p.request.slots,n)} else {(at+1)&65535};
+    *out=p.request;
+    0
+}
+#[no_mangle]
+pub fn aq_take(q:*AQQueue,owner:u64,out:*AQRequest,capacity:u32,taken:*u32)->i32 {
+    if taken==0 as *u32 {return AQ_INVALID;}
+    *taken=0;
+    let rc:i32=aq_owned(q,owner);
+    if rc!=0 {return rc;}
+    if out==0 as *AQRequest || capacity==0 {return AQ_INVALID;}
+    let packed:bool=q.config.format==AQ_PACKED;
+    let mut limit:u32=capacity;
+    if !packed {
+        // A single acquire covers all heads already published in this batch.
+        let ready:u32=aq_split_ready(q);
+        if ready>q.config.size-q.stats.slots {q.stats.rejected+=1;return AQ_CHAIN;}
+        if ready<limit {limit=ready;}
+    }
+    while *taken<limit {
+        let status:i32=aq_issue(q,packed,out+(*taken));
+        if status!=0 {
+            if status<0 {q.stats.rejected+=1;}
+            if status==AQ_FULL {q.stats.pressure+=1;}
+            return status;
+        }
+        *taken+=1;
+    }
+    if limit!=capacity {
+        if q.stats.slots==q.config.size {q.stats.pressure+=1;return AQ_FULL;}
+        return AQ_EMPTY;
+    }
+    0
+}
+
+fn aq_lookup(q:*AQQueue,ticket:u64)->*AQPending {
+    let index:u32=(ticket as u32)&65535;
+    if ticket==0 || index>=q.config.size || q.pending[index].request.ticket!=ticket {
+        return 0 as *AQPending;
+    }
+    &mut q.pending[index] as *AQPending
+}
+#[no_mangle]
+pub fn aq_segment(q:*AQQueue,owner:u64,ticket:u64,index:u32,out:*AQSegment)->i32 {
+    let rc:i32=aq_owned(q,owner);
+    if rc!=0 {return rc;}
+    let p:*AQPending=aq_lookup(q,ticket);
+    if p==0 as *AQPending {return AQ_STALE;}
+    if out==0 as *AQSegment || index>=p.request.count {return AQ_INVALID;}
+    let mut node:u32=p.first;
+    let mut i:u32=0;
+    while i<index {node=q.nodes[node].next;i+=1;}
+    *out=q.nodes[node].segment;
+    0
+}
+
+fn aq_copy(q:*AQQueue,owner:u64,ticket:u64,offset:u64,data:*u8,bytes:u32,write:u32)->i32 {
+    let rc:i32=aq_owned(q,owner);
+    if rc!=0 {return rc;}
+    let p:*AQPending=aq_lookup(q,ticket);
+    if p==0 as *AQPending {return AQ_STALE;}
+    let limit:u64=if write==0 {p.request.readable} else {p.request.writable};
+    if offset>limit || (bytes as u64)>limit-offset {return AQ_LENGTH;}
+    if bytes==0 {return 0;}
+    let end:u64=offset+(bytes as u64);
+    if write!=0 && (offset>p.initialized || end>4294967295) {return AQ_LENGTH;}
+    if data==0 as *u8 || (bytes as u64)>(~(data as u64)) ||
+       aq_overlap(data as u64,bytes as u64,q.config.ram as u64,q.config.bytes) {return AQ_INVALID;}
+    let mut skip:u64=offset;
+    let mut at:u32=p.first;
+    let mut copied:u32=0;
+    while copied<bytes {
+        let a:*AQNode=&q.nodes[at] as *AQNode;
+        at=a.next;
+        if a.segment.writable!=write {continue;}
+        let len:u64=a.segment.bytes as u64;
+        if skip>=len {skip-=len;continue;}
+        let mut part:u32=(len-skip) as u32;
+        if part>bytes-copied {part=bytes-copied;}
+        let peer:*void=(a.ptr+skip) as *void;
+        let host:*void=(data+copied) as *void;
+        if write==0 {memcpy(host,peer,part as usize);} else {memcpy(peer,host,part as usize);}
+        copied+=part;skip=0;
+    }
+    if write!=0 && end>p.initialized {p.initialized=end;}
+    0
+}
+#[no_mangle]
+pub fn aq_read(q:*AQQueue,owner:u64,ticket:u64,offset:u64,dst:*void,bytes:u32)->i32 {
+    aq_copy(q,owner,ticket,offset,dst as *u8,bytes,0)
+}
+#[no_mangle]
+pub fn aq_write(q:*AQQueue,owner:u64,ticket:u64,offset:u64,src:*void,bytes:u32)->i32 {
+    aq_copy(q,owner,ticket,offset,src as *u8,bytes,1)
+}
+
+fn aq_checked(q:*AQQueue,done:*AQDone,n:u32)->i32 {
+    let mut i:u32=0;
+    let mut rc:i32=0;
+    while i<n {
+        let item:*AQDone=done+i;
+        let p:*AQPending=aq_lookup(q,item.ticket);
+        if p==0 as *AQPending || p.marked!=0 {rc=AQ_STALE;break;}
+        if item.reserved!=0 {rc=AQ_INVALID;break;}
+        if (item.written as u64)!=p.initialized {rc=AQ_LENGTH;break;}
+        p.marked=1;
+        i+=1;
+    }
+    if rc!=0 {
+        while i>0 {i-=1;q.pending[(done[i].ticket as u32)&65535].marked=0;}
+    }
+    rc
+}
+// Commit has no further guest-dependent failure paths. Each pending slot was
+// validated once and marked distinct, so this lookup needs no second check.
+fn aq_retire(q:*AQQueue,ticket:u64)->u32 {
+    let index:u32=(ticket as u32)&65535;
+    let p:*AQPending=&mut q.pending[index] as *AQPending;
+    let id:u32=p.request.id;
+    aq_reclaim(q,p);
+    p.request.ticket=0;
+    p.next=q.free_request;
+    q.free_request=index;
+    q.stats.slots-=p.request.slots;
+    id
+}
+fn aq_publish_split(q:*AQQueue,done:*AQDone,n:u32) {
+    let size:u32=q.config.size;
+    let old:u32=q.stats.used_cursor;
+    let mut i:u32=0;
+    while i<n {
+        let off:u32=(old+i)&(size-1);
+        let dst:*u32=(q.device+4+off*8) as *u32;
+        let id:u32=aq_retire(q,done[i].ticket);
+        // Convert two private completions into two adjacent wire records.
+        // An odd tail and a pair straddling slot zero use scalar stores.
+        if i+1<n && off+1<size {
+            let next:u32=aq_retire(q,done[i+1].ticket);
+            i32x4_store(dst as *i32,i32x4_new(id as i32,done[i].written as i32,next as i32,done[i+1].written as i32));
+            i+=2;
+        } else {
+            dst[0]=id;dst[1]=done[i].written;i+=1;
+        }
+    }
+    q.stats.used_cursor=(old+n)&65535;
+    aq_store(q.device+2,q.stats.used_cursor);
+}
+fn aq_publish_packed(q:*AQQueue,done:*AQDone,n:u32) {
+    let size:u32=q.config.size;
+    let mut at:u32=q.stats.used_cursor;
+    let mut i:u32=0;
+    while i<n {
+        let item:*AQDone=done+i;
+        let entry:*u8=q.desc+aq_index(at,size)*16;
+        let skip:u32=q.pending[(item.ticket as u32)&65535].request.slots;
+        let id:u32=aq_retire(q,item.ticket);
+        *((entry+8) as *u32)=item.written;
+        *((entry+12) as *u16)=id as u16;
+        let phase:u32=if at<size {AQ_AVAIL|AQ_USED} else {0};
+        aq_store(entry+14,phase|(if item.written!=0 {AQ_WRITE} else {0}));
+        at=aq_advance(at,skip,size);
+        i+=1;
+    }
+    q.stats.used_cursor=at;
+}
+fn aq_notify(q:*AQQueue,old:u32,n:u32)->bool {
+    let size:u32=q.config.size;
+    let event_idx:bool=(q.config.features&AQ_EVENT_IDX)!=0;
+    if q.config.format==AQ_SPLIT {
+        if !event_idx {return (aq_load(q.driver)&1)==0;}
+        let event:u32=aq_load(q.driver+4+size*2);
+        return ((event+65536-old)&65535)<n;
+    }
+    let pair:u32=atomic_load_u32_acquire(q.driver as *u32);
+    let mode:u32=(pair>>16)&3;
+    if mode==1 {return false;}
+    if mode!=2 || !event_idx {return true;}
+    let index:u32=pair&32767;
+    if index>=size {return true;}
+    let target:u32=if (pair&32768)!=0 {index} else {index+size};
+    let distance:u32=if target>=old {target-old} else {target+size*2-old};
+    let now:u32=q.stats.used_cursor;
+    let count:u32=if now>=old {now-old} else {now+size*2-old};
+    distance<count
+}
+fn aq_notice(q:*AQQueue,old:u32,n:u32,interrupt:*u32) {
+    q.stats.completed+=n as u64;
+    // Publication must precede the suppression check, including Store->Load.
+    memory_fence();
+    if aq_notify(q,old,n) {*interrupt=1;q.stats.interrupts+=1;} else {q.stats.suppressed+=1;}
+}
+#[no_mangle]
+pub fn aq_complete(q:*AQQueue,owner:u64,done:*AQDone,n:u32,interrupt:*u32)->i32 {
+    if interrupt==0 as *u32 {return AQ_INVALID;}
+    *interrupt=0;
+    let rc:i32=aq_owned(q,owner);
+    if rc!=0 {return rc;}
+    if n==0 || n>q.config.size || done==0 as *AQDone {return AQ_INVALID;}
+    let err:i32=aq_checked(q,done,n);
+    if err!=0 {q.stats.rejected+=1;return err;}
+    let old:u32=q.stats.used_cursor;
+    if q.config.format==AQ_SPLIT {aq_publish_split(q,done,n);} else {aq_publish_packed(q,done,n);}
+    q.stats.active-=n;
+    aq_notice(q,old,n,interrupt);
+    0
+}
+#[no_mangle]
+pub fn aq_arm(q:*AQQueue,owner:u64,after:u32,ready:*u32)->i32 {
+    let rc:i32=aq_owned(q,owner);
+    if rc!=0 {return rc;}
+    let n:u32=q.config.size;
+    if ready==0 as *u32 || after>n {return AQ_INVALID;}
+    let at:u32=q.stats.available_cursor;
+    let event_idx:bool=(q.config.features&AQ_EVENT_IDX)!=0;
+    if q.config.format==AQ_SPLIT {
+        if event_idx {aq_store(q.device+4+n*8,(at+after+65535)&65535);}
+        else {aq_store(q.device,if after==0 {1} else {0});}
+        memory_fence();
+        *ready=if aq_split_ready(q)!=0 {1} else {0};
+    } else {
+        let mut pair:u32=0;
+        if after==0 {pair=65536;}
+        else if event_idx {
+            let target:u32=aq_advance(at,after-1,n);
+            pair=131072|aq_index(target,n)|(if target<n {32768} else {0});
+        }
+        atomic_store_u32_release(q.device as *u32,pair);
+        memory_fence();
+        let flags:u32=aq_load(q.desc+aq_index(at,n)*16+14);
+        *ready=if q.stats.slots<n && aq_available(flags,at,n) {1} else {0};
+    }
+    0
+}
+
+// Static 8-byte layout: validate the shape and range before the load, then
+// complete it immediately. No pin or ticket escapes, so an indirect node,
+// pending record, direction walk and completion preflight are unnecessary.
+fn aq_word(q:*AQQueue,d:*u8,out:*u64)->i32 {
+    if *((d+8) as *u32)!=8 {return AQ_VARIANT;}
+    let address:u64=*(d as *u64);
+    if !aq_contains(q.config.payload,q.config.payload_bytes,address,8) {return AQ_GPA;}
+    memcpy(out as *void,(q.config.ram+(address-q.config.guest)) as *void,8);
+    0
+}
+fn aq_pull_split(q:*AQQueue,out:*u64,cap:u32,taken:*u32)->i32 {
+    let n:u32=q.config.size;
+    let at:u32=q.stats.available_cursor;
+    let ready:u32=aq_split_ready(q);
+    if ready>n {return AQ_CHAIN;}
+    let limit:u32=if ready<cap {ready} else {cap};
+    let mut i:u32=0;
+    let mut head:u32=n;
+    let mut rc:i32=if ready<cap {AQ_EMPTY} else {0};
+    while i<limit {
+        let slot:u32=(at+i)&(n-1);
+        let id:u32=*((q.driver+4+slot*2) as *u16) as u32;
+        if id>=n || q.busy[id]!=0 {rc=AQ_CHAIN;break;}
+        let d:*u8=q.desc+id*16;
+        if *((d+12) as *u16)!=0 {rc=AQ_VARIANT;break;}
+        let code:i32=aq_word(q,d,out+i);
+        if code!=0 {rc=code;break;}
+        q.busy[id]=head+1;head=id;
+        let u:*u32=(q.device+4+slot*8) as *u32;
+        u[0]=id;u[1]=0;
+        i+=1;
+    }
+    while head!=n {
+        let next:u32=q.busy[head]-1;
+        q.busy[head]=0;head=next;
+    }
+    if i!=0 {
+        q.stats.available_cursor=(at+i)&65535;
+        q.stats.used_cursor=q.stats.available_cursor;
+        aq_store(q.device+2,q.stats.used_cursor);
+    }
+    *taken=i;
+    rc
+}
+fn aq_pull_packed(q:*AQQueue,out:*u64,cap:u32,taken:*u32)->i32 {
+    let n:u32=q.config.size;
+    let mut at:u32=q.stats.available_cursor;
+    let mut i:u32=0;
+    let mut rc:i32=0;
+    while i<cap {
+        let d:*u8=q.desc+aq_index(at,n)*16;
+        let flags:u32=aq_load(d+14);
+        if !aq_available(flags,at,n) {rc=AQ_EMPTY;break;}
+        if (flags&(~(AQ_AVAIL|AQ_USED)))!=0 {rc=AQ_VARIANT;break;}
+        let code:i32=aq_word(q,d,out+i);
+        if code!=0 {rc=code;break;}
+        // The ID is already in the correct slot because there were no
+        // outstanding requests and this path consumes exactly one entry.
+        *((d+8) as *u32)=0;
+        aq_store(d+14,if at<n {AQ_AVAIL|AQ_USED} else {0});
+        at=aq_advance(at,1,n);
+        i+=1;
+    }
+    q.stats.available_cursor=at;q.stats.used_cursor=at;
+    *taken=i;
+    rc
+}
+#[no_mangle]
+pub fn aq_pull_u64(q:*AQQueue,owner:u64,out:*u64,cap:u32,taken:*u32,interrupt:*u32)->i32 {
+    if taken==0 as *u32 || interrupt==0 as *u32 {return AQ_INVALID;}
+    *taken=0;*interrupt=0;
+    let rc:i32=aq_owned(q,owner);
+    if rc!=0 {return rc;}
+    if out==0 as *u64 || cap==0 || cap>q.config.size {return AQ_INVALID;}
+    if q.stats.active!=0 {return AQ_BUSY;}
+    let old:u32=q.stats.used_cursor;
+    let code:i32=if q.config.format==AQ_SPLIT {aq_pull_split(q,out,cap,taken)}
+                 else {aq_pull_packed(q,out,cap,taken)};
+    if *taken!=0 {
+        q.stats.taken+=(*taken as u64);
+        aq_notice(q,old,*taken,interrupt);
+    }
+    if code<0 && code!=AQ_VARIANT {q.stats.rejected+=1;}
+    code
+}

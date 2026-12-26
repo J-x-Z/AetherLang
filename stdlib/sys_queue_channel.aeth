@@ -1,0 +1,90 @@
+// Independent host FIFO. Separate the two writer-owned counters by 128 bytes.
+// A consumer's release of read_at protects all loads from the reusable slots.
+use alloc::{alloc_allocate,alloc_deallocate,alloc_zeroed};
+use result::Result;
+use atomic::{atomic_load_u64_acquire,atomic_load_u64_relaxed,atomic_store_u64_release,atomic_cas_u64_relaxed};
+extern "C" {fn free(p:*void);}
+pub const AQ_SPSC:u32=1;
+pub const AQ_MPSC:u32=2;
+pub struct AQChannel {
+    write_at:u64, pad:[u64;15], read_at:u64, pad2:[u64;15],
+    values:*u64, sequence:*u64, cap:u64
+}
+#[no_mangle]
+pub fn aq_channel_drop(c:*AQChannel) {
+    if c!=0 as *AQChannel {
+        free(c.values as *void);
+        free(c.sequence as *void);
+        alloc_deallocate(c as *u8);
+    }
+}
+#[no_mangle]
+pub fn aq_channel_new(capacity:u32,mode:u32)->*AQChannel {
+    if capacity==0 || capacity>1048576 || (capacity&(capacity-1))!=0 ||
+       (mode!=AQ_SPSC && mode!=AQ_MPSC) {return 0 as *AQChannel;}
+    let c:*AQChannel=match alloc_allocate(size_of(AQChannel) as u64,128) {
+        Result::Ok(p)=>p as *AQChannel,Result::Err(e)=>{return 0 as *AQChannel;},
+    };
+    c.write_at=0;c.read_at=0;c.cap=capacity as u64;
+    c.values=alloc_zeroed(c.cap,8) as *u64;
+    c.sequence=0 as *u64;
+    if mode==AQ_MPSC {c.sequence=alloc_zeroed(c.cap,8) as *u64;}
+    if c.values==0 as *u64 || (mode==AQ_MPSC && c.sequence==0 as *u64) {
+        aq_channel_drop(c);return 0 as *AQChannel;
+    }
+    c
+}
+#[no_mangle]
+pub fn aq_push(c:*AQChannel,input:*u64,n:u32)->i32 {
+    if c==0 as *AQChannel || input==0 as *u64 || n==0 {return -1;}
+    let writer:*u64=&mut c.write_at as *u64;
+    let at:u64=atomic_load_u64_relaxed(writer);
+    let used:u64=at-atomic_load_u64_acquire(&c.read_at as *u64);
+    if used>=c.cap {return 0;}
+    let count:u64=if (n as u64)<c.cap-used {n as u64} else {c.cap-used};
+    let multi:bool=c.sequence!=0 as *u64;
+    // A failed reservation just returns pressure. The caller chooses backoff.
+    if multi && !atomic_cas_u64_relaxed(writer,at,at+count) {return 0;}
+    let mut i:u64=0;
+    while i<count {
+        let slot:u64=(at+i)&(c.cap-1);
+        c.values[slot]=input[i];
+        if multi {atomic_store_u64_release(c.sequence+slot,at+i+1);}
+        i+=1;
+    }
+    if !multi {atomic_store_u64_release(writer,at+count);}
+    count as i32
+}
+#[no_mangle]
+pub fn aq_pop(c:*AQChannel,output:*u64,n:u32)->i32 {
+    if c==0 as *AQChannel || output==0 as *u64 || n==0 {return -1;}
+    let reader:*u64=&mut c.read_at as *u64;
+    let at:u64=atomic_load_u64_relaxed(reader);
+    let multi:bool=c.sequence!=0 as *u64;
+    let limit:u64=if multi {c.cap} else {atomic_load_u64_acquire(&c.write_at as *u64)-at};
+    let mut i:u64=0;
+    while i<limit && i<(n as u64) {
+        let slot:u64=(at+i)&(c.cap-1);
+        if multi && atomic_load_u64_acquire(c.sequence+slot)!=at+i+1 {break;}
+        output[i]=c.values[slot];
+        i+=1;
+    }
+    if i!=0 {atomic_store_u64_release(reader,at+i);}
+    i as i32
+}
+#[no_mangle]
+pub fn aq_poll(c:*AQChannel,out:*u64,n:u32,budget:*u32)->i32 {
+    if budget==0 as *u32 || *budget>1024 {return -1;}
+    let mut left:u32=*budget;
+    loop {
+        let got:i32=aq_pop(c,out,n);
+        if got!=0 {
+            if got>0 && *budget<1024 {*budget+=1;}
+            return got;
+        }
+        if left==0 {break;}
+        left-=1;
+    }
+    *budget=*budget/2;
+    0
+}
