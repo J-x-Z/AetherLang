@@ -1020,7 +1020,7 @@ fn boot_foreign_enum(ty:*BootType,depth:i32)->bool{
  return false;
 }
 
-fn boot_range_name(ctx:*BootContext)->*u8{let name:*u8=boot_alloc(ctx,48) as *u8;if name!=0 as *u8{snprintf(name,48,"@range_%d",boot_id(ctx));}return name;}
+fn boot_range_name(ctx:*BootContext)->*u8{return boot_numbered_name(ctx,"@range_",boot_id(ctx) as u64);}
 fn boot_range_ident(ctx:*BootContext,binding:*BootNode)->*BootNode{let node:*BootNode=boot_node(ctx,BN_IDENT,binding.token);if node!=0 as *BootNode{node.name=binding.name;}return node;}
 fn boot_check_range(ctx:*BootContext,node:*BootNode)->bool{
  let mut ty:*BootType=0 as *BootType;let mut end_type:*BootType=0 as *BootType;

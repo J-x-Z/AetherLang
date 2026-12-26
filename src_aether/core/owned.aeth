@@ -246,7 +246,7 @@ pub fn boot_owned_call_temps(ctx:*BootContext,node:*BootNode){
   let next:*BootNode=arg.next;arg.next=0 as *BootNode;let mut value:*BootNode=arg;
   {
    let binding:*BootNode=boot_node(ctx,BN_LET,arg.token);let reference:*BootNode=boot_node(ctx,BN_IDENT,arg.token);if ctx.failed{return;}
-   binding.name=boot_alloc(ctx,64) as *u8;if ctx.failed{return;}snprintf(binding.name,64,"@call_arg_%d",binding.id);binding.ty=arg.ty;binding.left=arg;binding.flags=BF_EXPR_BINDING;
+   binding.name=boot_numbered_name(ctx,"@call_arg_",binding.id as u64);if ctx.failed{return;}binding.ty=arg.ty;binding.left=arg;binding.flags=BF_EXPR_BINDING;
    reference.name=binding.name;reference.decl=binding;reference.ty=binding.ty;value=reference;
    if tail==0 as *BootNode{body.body=binding;}else{tail.next=binding;}tail=binding;
   }
