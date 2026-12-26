@@ -1,0 +1,86 @@
+// Same algorithm and externally visible alignment on all peers. No restrict,
+// reassociation or saturating arithmetic in the exact word contract.
+use comp_ir::*;
+extern "C" {
+    fn fprintf(f:*void,fmt:*u8,...)->i32;
+    fn ferror(f:*void)->i32;
+    fn memcpy(d:*void,s:*void,n:usize)->*void;
+}
+fn ac_operator(op:u32)->*u8 {
+    if op==AC_ADD {return "+";}if op==AC_SUB {return "-";}if op==AC_MUL {return "*";}
+    if op==AC_AND {return "&";}if op==AC_OR {return "|";}if op==AC_XOR {return "^";}
+    if op==AC_SHL {return "<<";}">>"
+}
+fn ac_fp(k:u32)->f64 {
+    let mut x:f32=0.0;
+    let mut v:u32=k;
+    memcpy(&mut x as *f32 as *void,&mut v as *u32 as *void,4);
+    x as f64
+}
+pub fn ac_device_emit(f:*void,p:*ACProgram)->bool {
+    if !ac_valid(p) {return false;}
+    let t:*u8=if p.ty==AC_F32 {"f32"} else {"u32"};
+    let s:*u8=if p.ty==AC_F32 {"F32"} else {"U32"};
+    fprintf(f,"fn kernel(ax:Read%s,ay:Read%s,az:Write%s) {\n",s,s,s);
+    fprintf(f,"%s","    let id:u32=global_id();\n    if id<len(az) {\n");
+    for i in 0..p.count {
+        let n:ACNode=p.nodes[i];
+        fprintf(f,"        let v%u:%s=",i,t);
+        if n.op<=AC_Y {fprintf(f,"%s[id]",if n.op==AC_X {"ax"} else {"ay"});}
+        else if n.op==AC_K {
+            if p.ty==AC_F32 {
+                if (n.value&2139095040)==2139095040 {return false;}
+                fprintf(f,"%#.9g",ac_fp(n.value));
+            } else {fprintf(f,"%u",n.value);}
+        } else {fprintf(f,"v%u%s v%u",n.a,ac_operator(n.op),n.b);}
+        fprintf(f,"%s",";\n");
+    }
+    fprintf(f,"        az[id]=v%u;\n    }\n}\n",p.root);
+    ferror(f)==0
+}
+pub fn ac_c_emit(f:*void,p:*ACProgram,symbol:*u8)->bool {
+    if !ac_valid(p) {return false;}
+    let t:*u8=if p.ty==AC_F32 {"float"} else {"unsigned"};
+    fprintf(f,"%s","_Static_assert(sizeof(float)==4 && sizeof(unsigned)==4,\"AC1 requires 32-bit words\");\n");
+    fprintf(f,"void %s(const unsigned char *x,const unsigned char *y,unsigned char *z,unsigned long long n) {\n",symbol);
+    fprintf(f,"%s","    for (unsigned long long i=0;i<n;i++) {\n");
+    for i in 0..p.count {
+        let n:ACNode=p.nodes[i];
+        if n.op<=AC_Y {
+            let src:*u8=if n.op==AC_X {"x"} else {"y"};
+            fprintf(f,"        %s v%u; __builtin_memcpy(&v%u,%s+4*i,4);\n",t,i,i,src);
+        } else if n.op==AC_K {
+            if p.ty==AC_F32 {
+                fprintf(f,"        const unsigned k%u=%uu; float v%u; __builtin_memcpy(&v%u,&k%u,4);\n",i,n.value,i,i,i);
+            } else {fprintf(f,"        unsigned v%u=%uu;\n",i,n.value);}
+        } else {
+            fprintf(f,"        %s v%u=v%u%s v%u;\n",t,i,n.a,ac_operator(n.op),n.b);
+        }
+    }
+    fprintf(f,"        __builtin_memcpy(z+4*i,&v%u,4);\n    }\n}\n",p.root);
+    ferror(f)==0
+}
+pub fn ac_rust_emit(f:*void,p:*ACProgram,symbol:*u8)->bool {
+    if !ac_valid(p) {return false;}
+    let t:*u8=if p.ty==AC_F32 {"f32"} else {"u32"};
+    fprintf(f,"%s","#![no_std]\n#![allow(unused_variables)]\n#[no_mangle]\n");
+    fprintf(f,"pub unsafe extern \"C\" fn %s(x:*const u8,y:*const u8,z:*mut u8,n:u64) {\n",symbol);
+    fprintf(f,"%s","    for i in 0..n as usize {\n");
+    for i in 0..p.count {
+        let n:ACNode=p.nodes[i];
+        fprintf(f,"        let v%u:%s=",i,t);
+        if n.op<=AC_Y {
+            let src:*u8=if n.op==AC_X {"x"} else {"y"};
+            fprintf(f,"%s.add(i*4).cast::<%s>().read_unaligned()",src,t);
+        } else if n.op==AC_K {
+            if p.ty==AC_F32 {fprintf(f,"f32::from_bits(%u)",n.value);}
+            else {fprintf(f,"%u",n.value);}
+        } else if p.ty==AC_U32 && n.op<=AC_MUL {
+            let op:*u8=if n.op==AC_ADD {"add"} else if n.op==AC_MUL {"mul"} else {"sub"};
+            fprintf(f,"v%u.wrapping_%s(v%u)",n.a,op,n.b);
+        } else {fprintf(f,"v%u%s v%u",n.a,ac_operator(n.op),n.b);}
+        fprintf(f,"%s",";\n");
+    }
+    fprintf(f,"        z.add(i*4).cast::<%s>().write_unaligned(v%u);\n    }\n}\n",t,p.root);
+    ferror(f)==0
+}
