@@ -48,6 +48,7 @@ def main(compiler,work,backends,reference):
         (work/(b+".txt")).write_bytes(data)
         group=[]
         results=[]
+        readout=None
         for line in data.decode().splitlines():
             if line.startswith("d "):
                 _,q,tied,ent,m,*columns=line.split()
@@ -55,11 +56,16 @@ def main(compiler,work,backends,reference):
                 assert m==len(group)
                 group.append(list(map(float,columns)))
                 continue
+            if line.startswith("v "):
+                assert readout is None
+                readout=list(map(float,line.split()[1:]))
+                continue
             _,w,peak,circuits,reverse=line.split()
             assert len(group)==q==int(w)
             counts=dict(q=q,tied=bool(tied),entangle=bool(ent),peak_pool=int(peak),
                         circuits=int(circuits),reverse=int(reverse))
-            assert int(circuits)==1+q*(2+6*q) and int(reverse)==q
+            # One extra circuit and adjoint compute the entire scalar head.
+            assert int(circuits)==2+q*(2+6*q) and int(reverse)==q+1
             assert int(peak)==(32<<q)+q*(16 if tied else 24)
             # Run the two native derivatives against one another even with no
             # optional framework installed. Always reject NaN and missing lanes.
@@ -67,7 +73,16 @@ def main(compiler,work,backends,reference):
             assert all(len(row)==1+size*2 and all(map(math.isfinite,row)) for row in group)
             delta=max(abs(row[i]-row[i+1]) for row in group for i in range(1,2*size,2))
             assert delta<=LIMITS["adjoint_vs_shift"],(counts,delta)
-            counts.update(partials=q*size,max_abs={"adjoint_vs_shift":delta})
+            assert readout and len(readout)==size+q+2 and all(map(math.isfinite,readout))
+            weights=[(i-1.75)/7. for i in range(q)]
+            expected=[sum(w*row[0] for w,row in zip(weights,group))-.125]
+            expected.extend(sum(w*row[2+2*k] for w,row in zip(weights,group)) for k in range(size))
+            expected.extend(row[0] for row in group)
+            expected.append(1.)
+            error=max(abs(a-b) for a,b in zip(readout,expected))
+            assert error<=LIMITS["adjoint_vs_shift"],(counts,error)
+            counts.update(partials=q*size,max_abs={"adjoint_vs_shift":delta},
+                          readout=dict(partials=size+q+1,vs_shift=error))
             if q==1 or not ent:
                 # Independent rotations about Y on |0> compose by angle addition.
                 theta=[((n*43+7)%31)/11.-1.23 for n in range(size)]
@@ -91,13 +106,22 @@ def main(compiler,work,backends,reference):
                     t=torch.tensor(x,dtype=torch.float64,requires_grad=True)
                     jac=torch.autograd.functional.jacobian(lambda z:expectation(q,tied,ent,z,torch),t)
                     err["torch"]=np.max(abs(jac.numpy()-adj))
+                    all_params=torch.tensor([*x,*weights,-.125],dtype=torch.float64,requires_grad=True)
+                    features=expectation(q,tied,ent,all_params[:size],torch)
+                    score=features@all_params[size:-1]+all_params[-1]
+                    score.backward()
+                    independent=[score.item(),*all_params.grad.tolist()]
+                    error=max(abs(a-b) for a,b in zip(readout,independent))
+                    assert error<=LIMITS["torch"],(counts,error)
+                    counts["readout"]["vs_torch"]=error
                 for key,v in err.items():
                     assert v<=LIMITS[key],(counts,key,v)
                 counts["max_abs"]=err
                 counts["partials"]=adj.size
             results.append(counts)
             group=[]
-        assert len(results)==10 and not group
+            readout=None
+        assert len(results)==10 and not group and readout is None
         meta["cases"]=results
         report["runs"].append(meta)
         print(b,len(results),"configurations,",sum(r.get("partials",0) for r in results),"partial derivatives compared")

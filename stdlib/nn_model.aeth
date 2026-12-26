@@ -3,8 +3,9 @@
 use nn::*;
 use nn_ops::*;
 use quantum_layer::*;
+use quantum_transform::QUnitary;
 use autodiff::*;
-use autodiff_quantum::ad_quantum;
+use autodiff_quantum::{ADReadout,ad_quantum,ad_quantum_linear};
 use tensor::*;
 use result::Result;
 use alloc::alloc_zeroed;
@@ -123,17 +124,22 @@ fn nn_sample(y:NNSpan,s:*NNSampling)->Result<(),i32> {
     Result::Ok(())
 }
 
+fn nn_classify(score:f64,label:u32)->Result<NNResult,i32> {
+    let mut a:[f64;2]=[0.0,score];
+    let pair:NNSpan=nn_span(&mut a[0] as *f64,2);
+    let loss:f64=nn_softmax_loss(pair,2,label,pair)?;
+    Result::Ok(NNResult{logit:score,probability:a[1],loss:loss})
+}
+
 fn nn_head(m:*NNModel,z:NNSpan,label:u32,grad:NNSpan,dz:*f64)->Result<NNResult,i32> {
     let k:u32=m.params.len-1;
     let offset:u32=k-m.width;
     let mut score:f64=m.params.values[k];
     let mut i:u32=0;
     while i<m.width {score+=m.params.values[offset+i]*z.data[i];i+=1;}
-    let mut a:[f64;2]=[0.0,score];
-    let pair:NNSpan=nn_span(&mut a[0] as *f64,2);
-    let loss:f64=nn_softmax_loss(pair,2,label,pair)?;
+    let result:NNResult=nn_classify(score,label)?;
     if grad.len!=0 {
-        let d:f64=a[1]-(label as f64);
+        let d:f64=result.probability-(label as f64);
         i=0;
         while i<m.width {
             grad.data[offset+i]=d*z.data[i];
@@ -141,22 +147,42 @@ fn nn_head(m:*NNModel,z:NNSpan,label:u32,grad:NNSpan,dz:*f64)->Result<NNResult,i
         }
         grad.data[k]=d;
     }
-    Result::Ok(NNResult{logit:score,probability:a[1],loss:loss})
+    Result::Ok(result)
 }
 
-fn nn_q_train(t:*Tape,m:*NNModel,u:*f64,z:NNSpan,label:u32,grad:NNSpan)->Result<NNResult,i32> {
-    let n:u64=3*(m.width as u64);
+// Both paths use the same classifier, loss, tape and optimizer. The dense
+// path exposes one gradient row per feature. The linear path differentiates
+// the complete scalar logit, including the trainable weights and bias.
+fn nn_q_train(t:*Tape,m:*NNModel,u:*f64,z:NNSpan,label:u32,grad:NNSpan,linear:bool)->Result<NNResult,i32> {
+    let width:u64=m.width as u64;
+    let n:u64=if linear {4*width+1} else {3*width};
     let x:*Tensor=tensor_from_data(1,&n as *u64,u)?;
     let source:Result<u64,i32>=ad_variable(t,x);
     tensor_free(x);
     let input:u64=source?;
+    if linear {
+        let head:ADReadout=ad_quantum_linear(t,input,&mut m.layer as *QLayer)?;
+        let score:*Tensor=ad_value(t,head.node)?;
+        let pred:NNResult=nn_classify(score.storage.data[0],label)?;
+        let d:f64=pred.probability-(label as f64);
+        let one:u64=1;
+        let scalar:*Tensor=tensor_from_data(0,&one as *u64,&d as *f64)?;
+        let backward:Result<(),i32>=ad_vjp(t,head.node,scalar,false);
+        tensor_free(scalar);
+        backward?;
+        let gradient:*Tensor=ad_gradient(t,input)?;
+        let mut k:u32=0;
+        while k<head.width {z.data[k]=head.features[k];k+=1;}
+        k=0;
+        while k<grad.len {grad.data[k]=gradient.storage.data[head.width+k];k+=1;}
+        return Result::Ok(pred);
+    }
     let op:u64=ad_quantum(t,input,&mut m.layer as *QLayer,QL_ADJOINT)?;
     let value:*Tensor=ad_value(t,op)?;
     let mut i:u32=0;
     while i<m.width {z.data[i]=value.storage.data[i];i+=1;}
     let mut dz:[f64;12]=[0.0;12];
     let result:NNResult=nn_head(m,z,label,grad,&mut dz[0] as *f64)?;
-    let width:u64=m.width as u64;
     let seed:*Tensor=tensor_from_data(1,&width as *u64,&dz[0] as *f64)?;
     let sweep:Result<(),i32>=ad_vjp(t,op,seed,false);
     tensor_free(seed);
@@ -229,6 +255,9 @@ fn nn_sequence(m:*NNModel,x:NNSpan,z:NNSpan,label:u32,grad:NNSpan)->Result<NNRes
 // If grad.len is zero, do not allocate a tape. With a gradient buffer,
 // return the per-example gradient, never an implicit minibatch sum.
 pub fn nn_evaluate(m:*NNModel,x:NNSpan,label:u32,z:NNSpan,grad:NNSpan,s:*NNSampling)->Result<NNResult,i32> {
+    nn_evaluate_mode(m,x,label,z,grad,s,true)
+}
+pub fn nn_evaluate_mode(m:*NNModel,x:NNSpan,label:u32,z:NNSpan,grad:NNSpan,s:*NNSampling,linear:bool)->Result<NNResult,i32> {
     if m==0 as *NNModel || m.width==0 || m.width>12 || x.len!=m.inputs || !nn_valid(x) ||
        label>1 || z.len!=m.width || z.data==0 as *f64 || m.kind<1 || m.kind>NN_SEQUENCE ||
        (grad.len!=0 && (grad.data==0 as *f64 || grad.len!=m.params.len || m.readonly || s!=0 as *NNSampling)) ||
@@ -239,7 +268,7 @@ pub fn nn_evaluate(m:*NNModel,x:NNSpan,label:u32,z:NNSpan,grad:NNSpan,s:*NNSampl
     if m.kind==NN_SEQUENCE {return nn_sequence(m,x,z,label,grad);}
     let w:u32=m.width;
     let p:*f64=&m.params.values[0] as *f64;
-    let mut u:[f64;36]=[0.0;36];
+    let mut u:[f64;49]=[0.0;49];
     if m.kind==NN_MLP {
         i=0;
         while i<w {z.data[i]=tanh(x.data[0]*p[i]+x.data[1]*p[w+i]+p[2*w+i]);i+=1;}
@@ -252,8 +281,11 @@ pub fn nn_evaluate(m:*NNModel,x:NNSpan,label:u32,z:NNSpan,grad:NNSpan,s:*NNSampl
             i=0;
             while i<2*w {u[w+i]=p[i];i+=1;}
             if grad.len!=0 && m.kind!=NN_FROZEN {
+                if m.params.len!=3*w+1 || m.layer.unitary==0 as *QUnitary ||
+                   m.layer.unitary.n!=w || m.layer.unitary.slots!=3*w {return Result::Err(NN_SHAPE);}
+                if linear {while i<m.params.len {u[w+i]=p[i];i+=1;}}
                 let t:*Tape=ad_new()?;
-                let result:Result<NNResult,i32>=nn_q_train(t,m,&u[0] as *f64,z,label,grad);
+                let result:Result<NNResult,i32>=nn_q_train(t,m,&u[0] as *f64,z,label,grad,linear);
                 ad_free(t);
                 return result;
             }

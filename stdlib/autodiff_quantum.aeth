@@ -1,12 +1,14 @@
 // CPU exact quantum layer as an ordinary, detachable Tape node.
 use tensor::*;
 use quantum_transform::QUnitary;
+use quantum::{Q_INVALID,Q_NUMERIC,quantum_angle_valid};
 use autodiff::*;
 use quantum_layer::*;
 use result::Result;
 
 pub fn ad_quantum(tape:*Tape,source:u64,layer:*QLayer,method:i32)->Result<u64,i32> {
-    if layer==0 as *QLayer || (method!=QL_ADJOINT && method!=QL_SHIFT) {return Result::Err(20);}
+    if tape==0 as *Tape || layer==0 as *QLayer ||
+       (method!=QL_ADJOINT && method!=QL_SHIFT) {return Result::Err(20);}
     let x:*Tensor=ad_value(tape,source)?;
     if layer.unitary==0 as *QUnitary || x.rank!=1 ||
        x.len!=(layer.unitary.slots as u64) {return Result::Err(TENSOR_SHAPE);}
@@ -15,13 +17,49 @@ pub fn ad_quantum(tape:*Tape,source:u64,layer:*QLayer,method:i32)->Result<u64,i3
     let mut z:[f64;12]=[0.0;12];
     let mut j:[f64;720]=[0.0;720];
     ql_eval(layer,x.storage.data,n,&mut z[0] as *f64,m,&mut j[0] as *f64,n*m,method)?;
+    ad_ql_record(tape,source,1,m,n,&z[0] as *f64,&j[0] as *f64)
+}
+
+fn ad_ql_record(tape:*Tape,source:u64,rank:u64,m:u32,n:u32,z:*f64,j:*f64)->Result<u64,i32> {
     let shape:[u64;2]=[m as u64,n as u64];
-    let y:*Tensor=tensor_from_data(1,&shape[0] as *u64,&z[0] as *f64)?;
-    let jac:*Tensor=match tensor_from_data(2,&shape[0] as *u64,&j[0] as *f64) {
+    let y:*Tensor=tensor_from_data(rank,&shape[0] as *u64,z)?;
+    let jac:*Tensor=match tensor_from_data(2,&shape[0] as *u64,j) {
         Result::Ok(v)=>v,Result::Err(e)=>{tensor_free(y);return Result::Err(e);}
     };
     let recorded:Result<u64,i32>=ad_linearized(tape,source,y,jac);
     tensor_free(jac);
     tensor_free(y);
     recorded
+}
+
+// A scalar affine readout of all Z features. The source is a rank-one
+// concatenation [layer slots, coefficients, bias]. Values, JVP and VJP
+// are independent of the layer after recording. The feature copy is a
+// diagnostic snapshot. Use ad_quantum for a differentiable vector output.
+pub struct ADReadout {node:u64,width:u32,features:[f64;12]}
+pub fn ad_quantum_linear(tape:*Tape,source:u64,layer:*QLayer)->Result<ADReadout,i32> {
+    if tape==0 as *Tape || layer==0 as *QLayer || layer.unitary==0 as *QUnitary {
+        return Result::Err(Q_INVALID);
+    }
+    let x:*Tensor=ad_value(tape,source)?;
+    let n:u32=layer.unitary.slots;
+    let m:u32=layer.unitary.n;
+    if m==0 || m>12 || n<m || n>60 || x.rank!=1 || x.len!=((n+m+1) as u64) {
+        return Result::Err(TENSOR_SHAPE);
+    }
+    let p:*f64=x.storage.data;
+    let mut score:f64=p[n+m];
+    if !quantum_angle_valid(score) {return Result::Err(Q_NUMERIC);}
+    let mut z:[f64;12]=[0.0;12];
+    let mut j:[f64;73]=[0.0;73];
+    ql_vjp(layer,p,n,p+(n as u64),m,&mut z[0] as *f64,&mut j[0] as *f64)?;
+    let mut i:u32=0;
+    while i<m {
+        score+=p[n+i]*z[i];
+        j[n+i]=z[i];i+=1;
+    }
+    if !quantum_angle_valid(score) {return Result::Err(Q_NUMERIC);}
+    j[n+m]=1.0;
+    let id:u64=ad_ql_record(tape,source,0,1,n+m+1,&score as *f64,&j[0] as *f64)?;
+    Result::Ok(ADReadout{node:id,width:m,features:z})
 }

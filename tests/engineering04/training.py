@@ -64,6 +64,13 @@ def verify_files(exe,work):
             must_fail([exe,*args])
             assert checksum(full)==before
         cases.append({"kind":k,"resume":before,"public":checksum(public)})
+        if k in (3,4):
+            switch="--full-jacobian"
+            call("fit",str(task),k,127,2,half,switch)
+            call("resume",str(task),half,3,res,switch)
+            call("fit",str(task),k,127,5,full,switch)
+            assert full.read_bytes()==res.read_bytes()
+            cases[-1]["jacobian_resume"]=checksum(full)
     raw=public.read_bytes()
     bad=work/"invalid"
     def reject(data):
@@ -97,6 +104,61 @@ def statistic(xs):
     # Student CI over independent training seeds, not over individual predictions.
     error=2.776445105*statistics.stdev(xs)/math.sqrt(n) if n==5 else None
     return {"mean":mean,"ci95":[mean-error,mean+error] if error is not None else None,"n":n}
+
+
+def compare_readouts(exe, out, records, quick):
+    """One output-weighted adjoint against all rows, with identical training data."""
+    report=[]
+    for baseline in records:
+        kind=baseline["fit"]["kind"]
+        if kind not in (3,4):
+            continue
+        key=baseline["key"]
+        task,seed=baseline["task"],baseline["seed"]
+        ref=unpack(out/(key+".anm"))
+        history=[json.loads(v) for v in gzip.decompress((out/baseline["curve"]).read_bytes()).splitlines()]
+        summary=history.pop()
+        assert summary==baseline["fit"] and summary["epoch"]==len(history)==ref["epoch"]
+        # Compare every training seed once. Alternate the order for timings
+        # on the first seed. Do not include the reference in the MLP budget.
+        paired=not quick and seed==CONFIG["seeds"][0] and kind==3
+        count=CONFIG["warmup"]+CONFIG["repeats"] if paired else 1
+        samples=[]
+        weights=loss=variance=0.
+        for trial in range(count):
+            order=["jacobian","linear"] if paired else ["jacobian"]
+            if trial%2:
+                order.reverse()
+            for name in order:
+                checkpoint=out/("compare-"+name+".anm")
+                flag=["--full-jacobian"] if name=="jacobian" else []
+                data,meta=sample([exe,"fit",task,kind,seed,len(history),checkpoint,*flag])
+                run=[json.loads(v) for v in data.splitlines()]
+                end=run.pop()
+                assert end["epoch"]==len(history)==len(run)
+                assert end["circuits"]==end["reverses"]==128*len(run)*(end["width"] if flag else 1)
+                assert end["validation_circuits"]==48*len(run)
+                assert end["pool_bytes"]==baseline["fit"]["pool_bytes"]
+                saved=unpack(checkpoint)
+                assert saved["blocks"]==ref["blocks"] and saved["order"]==ref["order"]
+                if not flag:
+                    assert checksum(checkpoint)==baseline["sha256"]
+                for old,current in zip(history,run):
+                    assert old["correct"]==current["correct"] and old["val_correct"]==current["val_correct"]
+                    assert all(math.isfinite(current[x]) for x in ("loss","val_loss","variance"))
+                    loss=max(loss,*(abs(old[x]-current[x]) for x in ("loss","val_loss")))
+                    variance=max(variance,abs(old["variance"]-current["variance"]))
+                weights=max(weights,*(abs(a-b) for a,b in zip(saved["weights"],ref["weights"])))
+                samples.append(dict(method=name,index=trial,warmup=paired and trial<CONFIG["warmup"],
+                                    measured=paired and trial>=CONFIG["warmup"],fit=end,process=meta,
+                                    sha256=checksum(checkpoint)))
+        assert max(weights,loss,variance)<CONFIG["limits"]["training_loss_abs"],(key,weights,loss,variance)
+        times={s:statistics.median(v["fit"]["fit_ns"] for v in samples
+                                    if v["method"]==s and v["measured"])/1e6
+               for s in ("jacobian","linear")} if paired else None
+        report.append(dict(key=key,params_max_abs=weights,loss_max_abs=loss,variance_max_abs=variance,
+                           median_ms=times,raw=samples))
+    return report
 
 
 def run(args):
@@ -143,8 +205,9 @@ def run(args):
                 if k==3:
                     budget=result["fit_ns"]
                 if k in (3,4,5):
-                    calls=128*len(rows)*(1 if k==5 else 4)
+                    calls=128*len(rows)
                     assert result["circuits"]==calls and result["validation_circuits"]==48*len(rows)
+                    assert result["reverses"]==(0 if k==5 else calls)
                 if variant=="mlp-time":
                     assert result["fit_ns"]>=budget
                     result["requested_ns"]=budget
@@ -197,6 +260,7 @@ def run(args):
                 hybrid={r["seed"]:r for r in records if r["task"]==task and r["variant"]=="hybrid"}
                 deltas=[hybrid[v["seed"]]["eval"]["exact"]["accuracy"]-v["eval"]["exact"]["accuracy"] for v in select]
                 evidence["paired"][f"{task}-vs-{variant}"]=statistic(deltas)
+    evidence["readouts"]=compare_readouts(exe,out,records,args.quick)
     for repeats,trials,shots in [(1,0,0),(1,33,0),(10000,2,0),(1024,2,1024)]:
         must_fail([exe,"score",out/"1-hybrid-11.public",str(shots),"0","99",str(repeats),str(trials)])
     (out/"training.json").write_text(json.dumps(evidence,indent=2,allow_nan=False)+"\n")

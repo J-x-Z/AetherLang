@@ -76,18 +76,52 @@ pub fn ql_close(layer:*QLayer) {
     layer.unitary=0 as *QUnitary;
 }
 
+// The caller owns valid arrays of the stated lengths. Reject intersections
+// before the first write, including slices starting partway into an input.
+fn ql_overlap(a:*f64,n:u32,b:*f64,m:u32)->bool {
+    let left:u64=a as u64;
+    let right:u64=b as u64;
+    if left<=right {return right-left<8*(n as u64);}
+    left-right<8*(m as u64)
+}
+fn ql_valid(layer:*QLayer,x:*f64,n:u32,y:*f64,m:u32)->bool {
+    layer!=0 as *QLayer && layer.unitary!=0 as *QUnitary && layer.pool!=0 as *QuantumPool &&
+    x!=0 as *f64 && y!=0 as *f64 && n==layer.unitary.slots && m==layer.unitary.n &&
+    m>0 && m<=12 && n>=m && n<=60 && !ql_overlap(x,n,y,m)
+}
+
+// For a cotangent w, d(w.Z)/dx is the VJP of the entire feature map.
+// One forward simulation and one adjoint sweep suffice for this scalar,
+// including all shared parameter occurrences. Return the unweighted Z
+// features as well, so a caller can differentiate the weights themselves.
+pub fn ql_vjp(layer:*QLayer,x:*f64,n:u32,weights:*f64,m:u32,y:*f64,grad:*f64)->Result<(),i32> {
+    if !ql_valid(layer,x,n,y,m) || weights==0 as *f64 || grad==0 as *f64 ||
+       ql_overlap(weights,m,y,m) || ql_overlap(weights,m,grad,n) ||
+       ql_overlap(x,n,grad,n) || ql_overlap(y,m,grad,n) {return Result::Err(Q_INVALID);}
+    let mut terms:[PauliTerm;12]=[PauliTerm{x:0,z:0,weight:0.0};12];
+    let mut z:[f64;12]=[0.0;12];
+    let mut i:u32=0;
+    while i<m {
+        terms[i].z=(1 as u64)<<(i as u64);
+        terms[i].weight=weights[i];i+=1;
+    }
+    let g:*QGradient=qu_observe_gradient(layer.pool,layer.unitary,x,n,
+        &terms[0] as *PauliTerm,m,&mut z[0] as *f64,m)?;
+    i=0;while i<m {y[i]=z[i];i+=1;}
+    i=0;while i<n {grad[i]=g.values[i];i+=1;}
+    qu_gradient_free(g);
+    layer.circuits+=1;layer.reverses+=1;layer.applications+=1;
+    Result::Ok(())
+}
+
 // On failure the caller's buffers stay untouched. These must be disjoint
 // and valid for the stated lengths. No measurement, noise or feedback here.
 pub fn ql_eval(layer:*QLayer,x:*f64,n:u32,y:*f64,m:u32,jac:*f64,len:u32,method:i32)->Result<(),i32> {
-    if layer==0 as *QLayer || layer.unitary==0 as *QUnitary || layer.pool==0 as *QuantumPool ||
-       x==0 as *f64 || y==0 as *f64 || y==x ||
-       n!=layer.unitary.slots || m!=layer.unitary.n || m>12 || n>60 {
-        return Result::Err(Q_INVALID);
-    }
+    if !ql_valid(layer,x,n,y,m) {return Result::Err(Q_INVALID);}
     if method==QL_FORWARD {
         if jac!=0 as *f64 || len!=0 {return Result::Err(Q_INVALID);}
     } else if (method!=QL_ADJOINT && method!=QL_SHIFT) || jac==0 as *f64 ||
-              jac==x || jac==y || len!=n*m {
+              len!=n*m || ql_overlap(jac,len,x,n) || ql_overlap(jac,len,y,m) {
         return Result::Err(Q_INVALID);
     }
     let mut z:[f64;12]=[0.0;12];

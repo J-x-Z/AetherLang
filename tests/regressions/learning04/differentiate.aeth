@@ -52,6 +52,55 @@ fn mechanics(t:*Tape)->Result<(),i32> {
     Result::Ok(())
 }
 
+fn readout(t:*Tape,layer:*QLayer,angles:u64,z:*f64,q:u32,n:u32,shift:*f64)->Result<(),i32> {
+    let mut w:[f64;13]=[0.0;13];
+    let mut i:u32=0;
+    let mut score:f64= -0.125;
+    while i<q {
+        w[i]=((i as f64)-1.75)/7.0;
+        score+=z[i]*w[i];i+=1;
+    }
+    w[q]= -0.125;
+    let m:u64=(q+1) as u64;
+    let head:u64=variable(t,1,&m as *u64,&w[0] as *f64)?;
+    let input:u64=ad_concat_flat(t,angles,head)?;
+    let prior:u64=ad_mark(t);
+    match ad_quantum_linear(t,angles,layer) {
+        Result::Ok(_)=>{return Result::Err(91);},Result::Err(_)=>{}
+    }
+    if ad_mark(t)!=prior {return Result::Err(92);}
+    let r:ADReadout=ad_quantum_linear(t,input,layer)?;
+    let value:*Tensor=ad_value(t,r.node)?;
+    if value.rank!=0 || !close(value.storage.data[0],score) || r.width!=q {return Result::Err(93);}
+    ad_backward(t,r.node)?;
+    let g:*Tensor=ad_gradient(t,input)?;
+    let x:*Tensor=ad_value(t,input)?;
+    let mut tangent:f64=0.0;
+    printf("v %.17g",value.storage.data[0]);
+    let mut k:u32=0;
+    while k<n {
+        let mut d:f64=0.0;i=0;
+        while i<q {d+=w[i]*shift[i*n+k];i+=1;}
+        if !close_gradient(t,angles,k as u64,d) {return Result::Err(94);}
+        k+=1;
+    }
+    i=0;
+    while i<q {
+        if !close(r.features[i],z[i]) || !close_gradient(t,head,i as u64,z[i]) {return Result::Err(95);}
+        i+=1;
+    }
+    if !close_gradient(t,head,q as u64,1.0) || g.len!=((n+q+1) as u64) {return Result::Err(96);}
+    k=0;
+    while k<n+q+1 {
+        printf(" %.17g",g.storage.data[k]);
+        tangent+=g.storage.data[k]*x.storage.data[k];k+=1;
+    }
+    puts("");
+    ad_jvp(t,input,x)?;
+    if !close_gradient(t,r.node,0,tangent) {return Result::Err(97);}
+    Result::Ok(())
+}
+
 fn probe(t:*Tape,layer:*QLayer,q:u32,tied:bool,entangle:bool)->Result<(),i32> {
     let n:u32=layer.unitary.slots;
     let mut x:[f64;60]=[0.0;60];
@@ -100,6 +149,10 @@ fn probe(t:*Tape,layer:*QLayer,q:u32,tied:bool,entangle:bool)->Result<(),i32> {
         if !close_gradient(t,out,i as u64,s) {return Result::Err(82);}
         i+=1;
     }
+    let before:u64=layer.circuits;
+    let backward:u64=layer.reverses;
+    readout(t,layer,z,&y[0] as *f64,q,n,&j[0] as *f64)?;
+    if layer.circuits!=before+1 || layer.reverses!=backward+1 {return Result::Err(98);}
     if layer.pool.used_bytes!=0 || layer.pool.live_states!=0 {return Result::Err(83);}
     printf("p %u %llu %llu %llu\n",q,layer.pool.peak_bytes,layer.circuits,layer.reverses);
     Result::Ok(())
@@ -126,6 +179,14 @@ fn check(t:*Tape)->Result<(),i32> {
     let mut j:[f64;8]=[7.0;8];
     match ql_eval(&mut small as *QLayer,&x[0] as *f64,4,&mut y[0] as *f64,2,&mut j[0] as *f64,8,QL_ADJOINT) {
         Result::Ok(_)=>{return Result::Err(84);},Result::Err(_)=>{}
+    }
+    match ql_vjp(&mut small as *QLayer,&x[0] as *f64,4,&x[2] as *f64,2,&mut y[0] as *f64,&mut j[0] as *f64) {
+        Result::Ok(_)=>{return Result::Err(99);},Result::Err(_)=>{}
+    }
+    // A forward-only call can fit this pool. Refuse overlapping subranges
+    // before touching the input or recording any successful application.
+    match ql_eval(&mut small as *QLayer,&j[0] as *f64,4,&mut j[1] as *f64,2,0 as *f64,0,QL_FORWARD) {
+        Result::Ok(_)=>{return Result::Err(100);},Result::Err(_)=>{}
     }
     if small.pool.used_bytes!=0 || small.pool.live_states!=0 || y[0]!=7.0 || j[1]!=7.0 || small.applications!=0 {return Result::Err(85);}
     ql_eval(&mut small as *QLayer,&x[0] as *f64,4,&mut y[0] as *f64,2,0 as *f64,0,QL_FORWARD)?;
