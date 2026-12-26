@@ -8,6 +8,7 @@ extern "C" {
     fn aw_read_xml(ctx:*void,input:*u8,n:u32,line:*u32)->*u8;
     fn strlen(s:*u8)->usize;fn memcpy(dst:*void,src:*void,n:usize)->*void;
     fn free(p:*void);
+    fn snprintf(dst:*u8,n:usize,fmt:*u8,...)->i32;
 }
 const X_PROTOCOL:u32=1;
 const X_INTERFACE:u32=2;
@@ -21,7 +22,7 @@ const X_LICENSE:u32=9;
 pub struct WLFront {
     pub ir:*ProtocolIR,pub depth:u32,pub tags:[u32;8],pub seen:[u32;8],
     pub protocol:*u8,pub line:u32,pub used:u32,pub unresolved:u32,
-    pub arena:[u8;2097152]
+    pub arena:[u8;2097152],symbols:[*u8;65536]
 }
 pub fn wl_front()->*WLFront {
     let x:*WLFront=alloc_zeroed(1,size_of(WLFront) as u64) as *WLFront;
@@ -32,7 +33,35 @@ pub fn wl_front()->*WLFront {
     x
 }
 pub fn wl_drop(x:*WLFront) {
-    if x!=0 as *WLFront {pir_drop(x.ir);free(x as *void);}
+    if x==0 as *WLFront {return;}
+    let mut i:u32=0;
+    while i<65536 {
+        if x.symbols[i]!=0 as *u8 {free(x.symbols[i] as *void);}
+        i+=1;
+    }
+    pir_drop(x.ir);free(x as *void);
+}
+
+// Identifiers may contain underscores. Distinct (interface, direction, name)
+// tuples can therefore alias the same function, constant or macro. Check the
+// actual spelling before any output directory is created. The IR caps keep
+// the table below half capacity, even with two symbols per message.
+fn reserve(x:*WLFront,prefix:*u8,a:*u8,b:*u8,c:*u8)->*u8 {
+    let mut buf:[u8;400]=[0;400];
+    let dst:*u8=&mut buf[0] as *u8;
+    let n:i32=snprintf(dst,400,"%s%s%s%s%s%s",prefix,a,
+        if b[0]==0 {""} else {"_"},b,if c[0]==0 {""} else {"_"},c);
+    if n<=0 || n>=400 {return "invalid binding identifier";}
+    let mut slot:u32=0;let mut i:i32=0;
+    while i<n {slot=(slot*131+(dst[i] as u32))&65535;i+=1;}
+    while x.symbols[slot]!=0 as *u8 {
+        if eq(x.symbols[slot],dst) {return "ambiguous generated binding name";}
+        slot=(slot+1)&65535;
+    }
+    let key:*u8=alloc_zeroed(1,(n+1) as u64) as *u8;
+    if key==0 as *u8 {return "cannot allocate binding name";}
+    memcpy(key as *void,dst as *void,n as usize);x.symbols[slot]=key;
+    0 as *u8
 }
 fn tag_code(s:*u8)->u32 {
     if eq(s,"protocol") {return X_PROTOCOL;}
@@ -178,6 +207,7 @@ fn add_msg(p:*ProtocolIR,name:*u8,a:**u8,t:u32,since:u32,deprecated:u32)->*u8 {
     let special:*u8=attribute(a,"type");
     if special!=0 as *u8 {
         if !eq(special,"destructor") {return "unsupported message type";}
+        if eq(face.name,"wl_display") {return "the display cannot have a destructor";}
         m.flags|=PIR_DESTROY;
     }
     if kind==AP_EVENT && eq(face.name,"wl_display") {
@@ -195,7 +225,7 @@ fn add_item(x:*WLFront,name:*u8,a:**u8,t:u32)->*u8 {
         if pir_find(p,name)!=PIR_DYNAMIC {return "duplicate interface";}
         let face:*PIRInterface=&mut p.faces[p.ni] as *PIRInterface;
         face.name=name;face.version=v;face.first=p.nm;face.protocol=x.protocol;p.ni+=1;
-        return 0 as *u8;
+        return reserve(x,"interface_",name,"","");
     }
     if t==X_ARG {return add_arg(x,name,a);}
     let face:*PIRInterface=&mut p.faces[p.ni-1] as *PIRInterface;
@@ -222,9 +252,14 @@ fn add_item(x:*WLFront,name:*u8,a:**u8,t:u32)->*u8 {
         let mut i:u32=e.first;
         while i<p.nv {if eq(p.entries[i].name,name) {return "duplicate enum entry";}i+=1;}
         p.entries[p.nv]=PIREntry{name:name,value:n as u32,since:since,deprecated:d};
-        e.count+=1;p.nv+=1;return 0 as *u8;
+        e.count+=1;p.nv+=1;return reserve(x,"enum_",face.name,e.name,name);
     }
-    add_msg(p,name,a,t,since,d)
+    let why:*u8=add_msg(p,name,a,t,since,d);
+    if why!=0 as *u8 {return why;}
+    let direction:*u8=if t==X_REQUEST {"request"} else {"event"};
+    let err:*u8=reserve(x,"",face.name,direction,name);
+    if err!=0 as *u8 {return err;}
+    reserve(x,"id_",face.name,direction,name)
 }
 
 fn valid_child(parent:u32,t:u32)->bool {
@@ -274,7 +309,9 @@ pub fn aw_xml_end(ctx:*void)->*u8 {
             return "invalid wl_display.delete_id signature";
         }
         if (m.flags&PIR_ERROR)!=0 && (m.count!=3 || p.args[m.first].code!=PIR_OBJECT ||
-           p.args[m.first+1].code!=PIR_UINT || p.args[m.first+2].code!=PIR_STRING) {
+           p.args[m.first].nullable!=0 || p.args[m.first].iface[0]!=0 ||
+           p.args[m.first+1].code!=PIR_UINT || p.args[m.first+2].code!=PIR_STRING ||
+           p.args[m.first+2].nullable!=0) {
             return "invalid wl_display.error signature";
         }
     }

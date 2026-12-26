@@ -114,7 +114,10 @@ fn lookup(c:*AWConnection,id:u32)->*AWSlot {
 fn erase(c:*AWConnection,id:u32) {
     let mask:u32=c.mask;
     let mut gap:u32=hash(id,mask);
-    while c.slots[gap].obj.id!=id {gap=(gap+1)&mask;}
+    while c.slots[gap].obj.id!=id {
+        if c.slots[gap].obj.id==0 {return;}
+        gap=(gap+1)&mask;
+    }
     if c.slots[gap].retired!=0 {c.counters.retired-=1;} else {c.counters.live-=1;}
     let mut next:u32=(gap+1)&mask;
     while c.slots[next].obj.id!=0 {

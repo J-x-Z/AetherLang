@@ -66,6 +66,18 @@ def protocol_checks(t, tool, inputs, dst, extra):
     def document(body):
         return ('<protocol name="p"><interface name="x" version="3">'+body+'</interface></protocol>').encode()
     invalid.extend(map(document,boundaries))
+    invalid.extend([
+        document('<request name="go_request_next"/></interface>'
+                 '<interface name="x_request_go" version="1"><request name="next"/>'),
+        document('<enum name="a"><entry name="b_c" value="0"/></enum>'
+                 '<enum name="a_b"><entry name="c" value="1"/></enum>'),
+        document('<request name="r"/></interface><interface name="id_x" version="1"><request name="r"/>'),
+        document('<event name="delete_id" type="destructor"><arg name="id" type="uint"/></event>')
+            .replace(b'name="x"',b'name="wl_display"'),
+        document('<event name="error"><arg name="object" type="object"/><arg name="code" type="uint"/>'
+                 '<arg name="message" type="string" allow-null="true"/></event>')
+            .replace(b'name="x"',b'name="wl_display"'),
+    ])
     bad=dst.parent/"bad.xml"
     for data in invalid:
         bad.write_bytes(data)
