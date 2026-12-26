@@ -380,6 +380,26 @@ def linting(s):
     assert by[2]["error"]["code"] == -32803
 
 
+def owner_fields(s):
+    text = ("struct Ticket{id:i32}\nstruct Pair{left:own Ticket,right:own Ticket}\n"
+            "fn take(t:own Ticket){}\nfn move_one(a:own Ticket,b:own Ticket){\n"
+            "let pair:own Pair=Pair{left:a,right:b};take(pair.left);}\nfn main(){}\n")
+    p = s.file("app/owners.aeth", text)
+    by, _ = s.session("owner-projections", opened(p),
+        query(2,"definition",p,"pair.left",skip=5), query(3,"definition",p,"pair.left"),
+        query(4,"rename",p,"pair.left",newName="duo"),
+        query(5,"rename",p,"pair.left",skip=5,newName="first"),
+        query(6,"rename",p,"pair.left",skip=5,newName="right"))
+    for i, site in [(2,"left:own"),(3,"pair:own")]:
+        assert by[i]["result"]["range"]["start"] == position(text,text.index(site))
+    for i, token, replacement in [(4,"pair","duo"),(5,"left","first")]:
+        edits = by[i]["result"]["changes"][p.as_uri()]
+        assert [e["range"]["start"] for e in edits] == [
+            position(text, j) for j in range(len(text)) if text.startswith(token,j)]
+        assert all(e["newText"] == replacement for e in edits)
+    assert by[6]["error"]["code"] == -32803
+
+
 def main():
     if not __debug__:
         raise SystemExit("Run without Python -O to enable differential checks")
@@ -390,6 +410,7 @@ def main():
     suite = Suite(args.compiler, args.work_dir)
     navigation(suite)
     rename(suite)
+    owner_fields(suite)
     formatting(suite)
     linting(suite)
     suite.results["passed"] = len(suite.results["checks"])

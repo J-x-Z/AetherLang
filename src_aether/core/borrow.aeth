@@ -10,7 +10,17 @@ use type_model::{boot_flow,boot_layout};
 pub fn br_contains_owner(ty:*BootType,depth:i32)->bool{
  if ty==0 as *BootType||depth>256{return false;}if ty.kind==BY_OWN{return true;}if boot_indirect(ty){return false;}
  if ty.kind==BY_ARRAY||ty.kind==BY_ALIAS{return br_contains_owner(ty.inner,depth+1);}
- if ty.kind==BY_STRUCT||ty.kind==BY_ENUM{
+ if ty.kind!=BY_STRUCT&&ty.kind!=BY_ENUM{return false;}
+ // Active cycles are diagnosed by the finite-layout checker. Stop them here,
+ // including when a raw pointer mentions a record before its declaration.
+ if ty.owner_scan!=0{return ty.owner_scan==3;}
+ ty.owner_scan=1;
+ let found:bool=br_owner_members(ty,depth);
+ ty.owner_scan=0;
+ if ty.checked&&ty.complete&&ty.layout_align!=0{ty.owner_scan=if found{3}else{2};}
+ return found;
+}
+fn br_owner_members(ty:*BootType,depth:i32)->bool{
   let mut field:*BootNode=ty.fields;
   while field!=0 as *BootNode{
    // Enum payload wrapper types may not be materialized yet when checking
@@ -21,7 +31,6 @@ pub fn br_contains_owner(ty:*BootType,depth:i32)->bool{
    }else if br_contains_owner(field.ty,depth+1){return true;}
    field=field.next;
   }
- }
  return false;
 }
 pub fn br_abi(ctx:*BootContext,ty:*BootType,token:*BootToken)->bool{
@@ -35,8 +44,13 @@ pub fn br_abi(ctx:*BootContext,ty:*BootType,token:*BootToken)->bool{
 }
 pub fn br_type(ctx:*BootContext,ty:*BootType,token:*BootToken,foreign:bool)->bool{
  if ty==0 as *BootType{return true;}
+ if br_reference(ty){
+  let mut target:*BootType=ty.inner;
+  while br_reference(target){target=target.inner;}
+  if br_contains_owner(target,0)&&!br_type(ctx,target,token,foreign){return false;}
+ }
  if ty.kind==BY_OWN{
-  if foreign||ty.inner.kind!=BY_STRUCT||ty.inner.is_tuple||br_contains_owner(ty.inner,0)||br_contains(ty.inner,0){boot_error(ctx,token,"own requires a plain nominal struct payload and an internal ABI");return false;}return true;
+  if foreign||ty.inner.kind!=BY_STRUCT||ty.inner.is_tuple||br_contains_owner(ty.inner,0)||br_contains(ty.inner,0){boot_diagnostic(ctx,token,"E2405","own requires a plain nominal struct payload and an internal ABI");return false;}return true;
  }
  let ok:*BootNode=boot_owned_success(ty);
  if ok!=0 as *BootNode{
@@ -52,8 +66,8 @@ pub fn br_type(ctx:*BootContext,ty:*BootType,token:*BootToken,foreign:bool)->boo
  if br_contains_owner(ty,0){boot_diagnostic(ctx,token,"E2405","owned values cannot enter copyable aggregate storage");return false;}
 
  if br_reference(ty){
-  if ty.dynamic_contract==0 as *BootType&&br_mut_payload(ty.inner,0){boot_error(ctx,token,"aggregate-stored exclusive references require projection-aware moves");return false;}
- }else{if br_mut_payload(ty,0){boot_error(ctx,token,"aggregate-stored exclusive references require projection-aware moves");return false;}}
+  if ty.dynamic_contract==0 as *BootType&&br_mut_payload(ty.inner,0){boot_diagnostic(ctx,token,"E2302","aggregate-stored exclusive references require projection-aware moves");return false;}
+ }else{if br_mut_payload(ty,0){boot_diagnostic(ctx,token,"E2302","aggregate-stored exclusive references require projection-aware moves");return false;}}
  return true;
 }
 fn br_relevant(node:*BootNode)->bool{
@@ -69,14 +83,14 @@ fn br_access(state:*BootBorrowState,origins:*BootBorrowOrigin,write:bool,token:*
   let mut loan:*BootBorrowEnv=state.env;
   while loan!=0 as *BootBorrowEnv{
    if !loan.moved&&br_contains(loan.binding.ty,0)&&!br_allowed(root,loan.binding){
-    if (write||br_exclusive(loan.binding.ty))&&br_has(loan.origins,root){boot_error(state.ctx,token,"access conflicts with a live reference loan");return false;}
+    if (write||br_exclusive(loan.binding.ty))&&br_has(loan.origins,root){boot_diagnostic(state.ctx,token,"E2302","access conflicts with a live reference loan");return false;}
    }loan=loan.next;
   }root=root.next;
  }return true;
 }
 fn br_place(state:*BootBorrowState,node:*BootNode)->*BootBorrowOrigin{
  if node.kind==BN_IDENT{
-  if boot_affine(node.ty){let entry:*BootBorrowEnv=br_find(state.env,node.decl);if entry!=0 as *BootBorrowEnv&&entry.moved&&!state.collect{boot_error(state.ctx,node.token,"use of moved owned storage");return 0 as *BootBorrowOrigin;}}
+  if boot_affine(node.ty){let entry:*BootBorrowEnv=br_find(state.env,node.decl);if entry!=0 as *BootBorrowEnv&&entry.moved&&!state.collect{boot_diagnostic(state.ctx,node.token,"E2301","use of moved owned storage");return 0 as *BootBorrowOrigin;}}
   return br_origin(state.ctx,node.decl,node.decl.kind==BN_STATIC,0 as *BootNode);
  }
  if node.kind==BN_MEMBER||node.kind==BN_INDEX{
@@ -96,7 +110,7 @@ fn br_place(state:*BootBorrowState,node:*BootNode)->*BootBorrowOrigin{
  if node.kind==BN_UNARY&&node.op==42{
   let origins:*BootBorrowOrigin=br_expr(state,node.left,false);if br_reference(node.left.ty){return origins;}return 0 as *BootBorrowOrigin;
  }
- boot_error(state.ctx,node.token,"reference needs an addressable place");return 0 as *BootBorrowOrigin;
+ boot_diagnostic(state.ctx,node.token,"E2302","reference needs an addressable place");return 0 as *BootBorrowOrigin;
 }
 fn br_install(state:*BootBorrowState,node:*BootNode,origins:*BootBorrowOrigin,depth:i32)->*BootBorrowEnv{
  let entry:*BootBorrowEnv=boot_alloc(state.ctx,size_of(BootBorrowEnv) as u64) as *BootBorrowEnv;
@@ -105,11 +119,11 @@ fn br_install(state:*BootBorrowState,node:*BootNode,origins:*BootBorrowOrigin,de
 fn br_value_valid(state:*BootBorrowState,node:*BootNode,origins:*BootBorrowOrigin,depth:i32)->bool{
  if state.collect{return true;}
  if !br_contains(node.ty,0){return true;}
- if origins==0 as *BootBorrowOrigin&&br_reference(node.ty){boot_error(state.ctx,node.token,"checked reference has no proven storage origin");return false;}
+ if origins==0 as *BootBorrowOrigin&&br_reference(node.ty){boot_diagnostic(state.ctx,node.token,"E2302","checked reference has no proven storage origin");return false;}
  let mut p:*BootBorrowOrigin=origins;
  while p!=0 as *BootBorrowOrigin{
   let storage:*BootBorrowEnv=br_find(state.env,p.root);
-  if !p.external&&(storage==0 as *BootBorrowEnv||storage.depth>depth){boot_error(state.ctx,node.token,"reference outlives its local storage");return false;}p=p.next;
+  if !p.external&&(storage==0 as *BootBorrowEnv||storage.depth>depth){boot_diagnostic(state.ctx,node.token,"E2302","reference outlives its local storage");return false;}p=p.next;
  }
  return br_access(state,origins,br_exclusive(node.ty),node.token);
 }
@@ -140,7 +154,7 @@ fn br_call(state:*BootBorrowState,node:*BootNode)->*BootBorrowOrigin{
   while origin!=0 as *BootBorrowOrigin{if origin.root.kind==BN_STATIC{result=br_union(state.ctx,result,br_origin(state.ctx,origin.root,true,0 as *BootNode));}origin=origin.next;}
  }
  while argument!=0 as *BootNode&&!state.ctx.failed{
-  if boot_affine(argument.ty)&&argument.kind!=BN_IDENT{boot_error(state.ctx,argument.token,"bind an owned argument to a local before transferring it");return result;}
+  if boot_affine(argument.ty)&&argument.kind!=BN_IDENT{boot_diagnostic(state.ctx,argument.token,"E2405","bind an owned argument to a local before transferring it");return result;}
   if parameter==0 as *BootNode&&boot_c_symbol(node.decl)&&br_reference(argument.ty)&&br_contains(argument.ty.inner,0){
    boot_diagnostic(state.ctx,argument.token,"E2407","C variadic address cannot expose an aggregate containing checked references");return result;
   }
@@ -184,15 +198,15 @@ fn br_expr(state:*BootBorrowState,node:*BootNode,consume:bool)->*BootBorrowOrigi
  if node.kind==BN_IDENT{
   let entry:*BootBorrowEnv=br_find(state.env,node.decl);
   if boot_affine(node.ty){
-   if entry==0 as *BootBorrowEnv{boot_error(state.ctx,node.token,"owned value requires local or parameter storage");return 0 as *BootBorrowOrigin;}
-   if entry.moved&&!state.collect{boot_error(state.ctx,node.token,"use of moved owned value");return 0 as *BootBorrowOrigin;}
+   if entry==0 as *BootBorrowEnv{boot_diagnostic(state.ctx,node.token,"E2405","owned value requires local or parameter storage");return 0 as *BootBorrowOrigin;}
+   if entry.moved&&!state.collect{boot_diagnostic(state.ctx,node.token,"E2301","use of moved owned value");return 0 as *BootBorrowOrigin;}
    br_access(state,br_origin(state.ctx,node.decl,false,0 as *BootNode),consume,node.token);
    if consume{entry.moved=true;entry.definitely_moved=true;if !state.collect{node.flags=node.flags|BF_OWN_MOVE;}}return 0 as *BootBorrowOrigin;
   }
   if br_reference(node.ty){
-   if entry==0 as *BootBorrowEnv{boot_error(state.ctx,node.token,"reference binding has no checked origin");return 0 as *BootBorrowOrigin;}
-   if entry.moved&&!state.collect{boot_error(state.ctx,node.token,"use of moved exclusive reference");return 0 as *BootBorrowOrigin;}
-   if entry.origins==0 as *BootBorrowOrigin&&!state.collect{boot_error(state.ctx,node.token,"checked reference has no proven storage origin");return 0 as *BootBorrowOrigin;}
+   if entry==0 as *BootBorrowEnv{boot_diagnostic(state.ctx,node.token,"E2302","reference binding has no checked origin");return 0 as *BootBorrowOrigin;}
+   if entry.moved&&!state.collect{boot_diagnostic(state.ctx,node.token,"E2301","use of moved exclusive reference");return 0 as *BootBorrowOrigin;}
+   if entry.origins==0 as *BootBorrowOrigin&&!state.collect{boot_diagnostic(state.ctx,node.token,"E2302","checked reference has no proven storage origin");return 0 as *BootBorrowOrigin;}
    let origins:*BootBorrowOrigin=br_permit(state.ctx,entry.origins,node.decl);
    br_access(state,origins,br_exclusive(node.ty),node.token);
    if consume&&br_exclusive(node.ty){entry.moved=true;}return origins;
@@ -204,7 +218,7 @@ fn br_expr(state:*BootBorrowState,node:*BootNode,consume:bool)->*BootBorrowOrigi
   return br_expr(state,node.left,true);
  }
  if boot_affine(node.ty)&&node.kind!=BN_IDENT&&node.kind!=BN_CALL&&node.kind!=BN_CAST&&node.kind!=BN_VALUE&&node.kind!=BN_ENUM_VALUE{
-  boot_error(state.ctx,node.token,"move an owned value from a direct binding, not borrowed or projected storage");return 0 as *BootBorrowOrigin;
+  boot_diagnostic(state.ctx,node.token,"E2405","move an owned value from a direct binding, not borrowed or projected storage");return 0 as *BootBorrowOrigin;
  }
  if !state.collect&&br_contains(node.ty,0)&&br_raw_place(node){
   boot_diagnostic(state.ctx,node.token,"E2302","checked references require tracked storage on load");return 0 as *BootBorrowOrigin;
@@ -235,7 +249,7 @@ fn br_expr(state:*BootBorrowState,node:*BootNode,consume:bool)->*BootBorrowOrigi
   }
   return br_expr(state,node.left,consume);
  }
- if node.kind==BN_MEMBER&&(node.flags&BF_UNSAFE)==0&&br_raw_payload(node.ty,0)&&(node.left.ty.kind==BY_OWN||(boot_reference(node.left.ty)&&node.left.ty.inner.kind==BY_OWN)){boot_error(state.ctx,node.token,"unsafe block required to expose an owned raw pointer field");return 0 as *BootBorrowOrigin;}
+ if node.kind==BN_MEMBER&&(node.flags&BF_UNSAFE)==0&&br_raw_payload(node.ty,0)&&(node.left.ty.kind==BY_OWN||(boot_reference(node.left.ty)&&node.left.ty.inner.kind==BY_OWN)){boot_diagnostic(state.ctx,node.token,"E2405","unsafe block required to expose an owned raw pointer field");return 0 as *BootBorrowOrigin;}
  if (node.kind==BN_MEMBER||node.kind==BN_INDEX)&&!boot_indirect(node.left.ty)&&!boot_place_form(node.left){
   let origins:*BootBorrowOrigin=br_before(state,node.left,false,node.right);
   if node.right!=0 as *BootNode&&br_contains(node.left.ty,0){br_hold(state,node,node.left,origins);}
@@ -309,10 +323,10 @@ fn br_expr(state:*BootBorrowState,node:*BootNode,consume:bool)->*BootBorrowOrigi
 fn br_return(state:*BootBorrowState,node:*BootNode){
  let origins:*BootBorrowOrigin=br_expr(state,node.left,true);
  if node.left==0 as *BootNode||!br_contains(node.left.ty,0){return;}
- if !state.collect&&origins==0 as *BootBorrowOrigin&&br_reference(node.left.ty){boot_error(state.ctx,node.token,"returned reference needs a proven parameter or global origin");return;}
+ if !state.collect&&origins==0 as *BootBorrowOrigin&&br_reference(node.left.ty){boot_diagnostic(state.ctx,node.token,"E2302","returned reference needs a proven parameter or global origin");return;}
  let mut p:*BootBorrowOrigin=origins;
  while p!=0 as *BootBorrowOrigin{
-  if !p.external&&!state.collect{boot_error(state.ctx,node.token,"returned reference points into local storage");return;}
+  if !p.external&&!state.collect{boot_diagnostic(state.ctx,node.token,"E2302","returned reference points into local storage");return;}
   // Parameter identities cross calls; loan permissions are local to this body.
   let source:*BootBorrowOrigin=br_origin(state.ctx,p.root,p.external,0 as *BootNode);
   state.returned=br_union(state.ctx,state.returned,source);p=p.next;
@@ -391,12 +405,12 @@ fn br_statement(state:*BootBorrowState,node:*BootNode)->i32{
   if node.left.kind!=BN_IDENT{destination=node.left;}
   let origins:*BootBorrowOrigin=br_before(state,node.right,true,destination);
   if br_contains(node.left.ty,0){
-   if node.left.kind!=BN_IDENT{boot_error(state.ctx,node.token,"checked reference assignment requires a local binding");return 0;}
-   let entry:*BootBorrowEnv=br_find(state.env,node.left.decl);if entry==0 as *BootBorrowEnv{boot_error(state.ctx,node.token,"reference assignment has no local storage");return 0;}
+   if node.left.kind!=BN_IDENT{boot_diagnostic(state.ctx,node.token,"E2302","checked reference assignment requires a local binding");return 0;}
+   let entry:*BootBorrowEnv=br_find(state.env,node.left.decl);if entry==0 as *BootBorrowEnv{boot_diagnostic(state.ctx,node.token,"E2302","reference assignment has no local storage");return 0;}
    entry.moved=true;if !br_value_valid(state,node.left,origins,entry.depth){return 0;}entry.origins=origins;entry.moved=false;
   }
   if boot_affine(node.left.ty){
-   if node.left.kind!=BN_IDENT{boot_error(state.ctx,node.token,"owned assignment requires a direct binding");return 0;}
+   if node.left.kind!=BN_IDENT{boot_diagnostic(state.ctx,node.token,"E2405","owned assignment requires a direct binding");return 0;}
    let entry:*BootBorrowEnv=br_find(state.env,node.left.decl);
    if entry!=0 as *BootBorrowEnv{
     if !entry.definitely_moved&&!state.collect{
@@ -450,7 +464,7 @@ pub fn boot_borrow_check(ctx:*BootContext)->bool{
    while parameter!=0 as *BootNode{
     if !br_type(ctx,parameter.ty,parameter.token,boot_c_symbol(item)){return false;}
     if (parameter.flags&BF_PARAM_REF)!=0&&br_contains_owner(parameter.ty,0){
-     boot_error(ctx,parameter.token,"use &own T to borrow an owned value");return false;
+     boot_diagnostic(ctx,parameter.token,"E2405","use &own T to borrow an owned value");return false;
     }
     parameter=parameter.next;
    }

@@ -116,7 +116,7 @@ impl SemanticAnalyzer {
 
     pub(super) fn prepare_constant_facts(&mut self) -> Result<()> {
         for (name, ty) in &self.type_aliases {
-            self.facts.aliases.insert(name.clone(), self.resolve_type(ty)?);
+            self.facts.aliases.insert(name.clone(), self.alias_target(ty)?);
         }
         for name in self.constant_defs.keys().cloned().collect::<Vec<_>>() {
             let constant = self.evaluate_constant(&name, &mut HashSet::new())?;

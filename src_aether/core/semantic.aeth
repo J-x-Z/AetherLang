@@ -16,6 +16,7 @@ use vector::*;
 use assembly::*;
 use memory_volatile::*;
 use methods::*;
+use own_fields::*;
 use borrow::{boot_borrow_check,br_abi,br_contains_owner,br_type};
 use owned::{boot_own_lower,boot_owned_call_temps};
 use effects::boot_check_effects;
@@ -53,7 +54,7 @@ fn boot_bind(ctx:*BootContext,node:*BootNode)->bool {
  }
  let mut prior:*BootBinding=ctx.bindings;
  while prior!=(0 as *BootBinding) && prior.depth==ctx.depth {
-  if strcmp(prior.name,node.name)==0 { boot_error(ctx,node.token,"duplicate binding in scope");return false; }
+  if strcmp(prior.name,node.name)==0 { boot_diagnostic(ctx,node.token,"E2003","duplicate binding in scope");return false; }
   prior=prior.next;
  }
  let binding:*BootBinding=boot_alloc(ctx,size_of(BootBinding) as u64) as *BootBinding;
@@ -194,6 +195,11 @@ fn boot_place_writable(ctx:*BootContext,node:*BootNode)->bool {
   return true;
  }
  if node.kind==BN_MEMBER {
+  let mut base:*BootType=node.left.ty;
+  while boot_reference(base){base=base.inner;}
+  if base.kind==BY_OWN&&ctx.unsafe_depth==0{
+   boot_diagnostic(ctx,node.token,"E2405","unsafe block required to mutate an owned resource payload");return false;
+  }
   if node.left.ty.kind==BY_PTR||node.left.ty.kind==BY_MUTREF { return true; }
   if node.left.ty.kind==BY_REF {boot_error(ctx,node.token,"cannot mutate through shared reference");return false;}
   return boot_place_writable(ctx,node.left);
@@ -240,6 +246,15 @@ pub fn boot_check_expr(ctx:*BootContext,node:*BootNode,expected:*BootType)->*Boo
  }
  return actual;
 }
+fn boot_check_ident(ctx:*BootContext,node:*BootNode)->*BootType {
+  if node.lookup!=(0 as *BootModule) {
+   node.decl=boot_lookup(ctx,node.name,node.lookup,node.token);
+   if node.decl!=(0 as *BootNode) && node.decl.kind!=BN_CONST && node.decl.kind!=BN_STATIC {boot_error(ctx,node.token,"imported name does not denote a value");return 0 as *BootType;}
+  } else {node.decl=boot_find_binding(ctx,node.name,node.token);}
+  if node.decl==(0 as *BootNode) { boot_diagnostic(ctx,node.token,"E2001","unknown value name");return 0 as *BootType; }
+  node.ty=node.decl.ty;return node.ty;
+}
+
 fn boot_check_expr_inner(ctx:*BootContext,node:*BootNode,expected:*BootType)->*BootType {
  if node!=0 as *BootNode&&(node.kind==BN_MEMORY||node.kind==BN_VECTOR){return node.ty;}
  if ctx.failed || node==(0 as *BootNode) { return 0 as *BootType; }
@@ -327,12 +342,11 @@ fn boot_check_expr_inner(ctx:*BootContext,node:*BootNode,expected:*BootType)->*B
  if kind==BN_BOOL { node.ty=boot_type(ctx,BY_BOOL);return node.ty; }
  if kind==BN_STRING { node.ty=boot_ptr_type(ctx,boot_type(ctx,BY_U8));return node.ty; }
  if kind==BN_IDENT {
-  if node.lookup!=(0 as *BootModule) {
-   node.decl=boot_lookup(ctx,node.name,node.lookup,node.token);
-   if node.decl!=(0 as *BootNode) && node.decl.kind!=BN_CONST && node.decl.kind!=BN_STATIC {boot_error(ctx,node.token,"imported name does not denote a value");return 0 as *BootType;}
-  } else {node.decl=boot_find_binding(ctx,node.name,node.token);}
-  if node.decl==(0 as *BootNode) { boot_diagnostic(ctx,node.token,"E2001","unknown value name");return 0 as *BootType; }
-  node.ty=node.decl.ty;return node.ty;
+  let ty:*BootType=boot_check_ident(ctx,node);
+  if !ctx.failed&&node.decl.kind==BN_OWNER_GROUP{
+   boot_diagnostic(ctx,node.token,"E2405","access an owner group through an individual field");return 0 as *BootType;
+  }
+  return ty;
  }
  if kind==BN_VALUE{
   let saved:*BootType=ctx.value_type;ctx.value_type=expected;boot_check_statement(ctx,node.body);
@@ -381,6 +395,8 @@ fn boot_check_expr_inner(ctx:*BootContext,node:*BootNode,expected:*BootType)->*B
   return node.ty;
  }
  if kind==BN_ERRNO {ctx.uses_errno=true;node.ty=boot_type(ctx,BY_I32);return node.ty;}
+ if (kind==BN_OFFSET||kind==BN_SIZEOF||kind==BN_ALIGNOF)&&br_contains_owner(node.aux,0)&&
+    !br_type(ctx,node.aux,node.token,false){return 0 as *BootType;}
  if kind==BN_OFFSET{
   if !boot_type_valid(ctx,node.aux,node.token,false) || node.aux.kind!=BY_STRUCT{boot_error(ctx,node.token,"offset_of requires a record type");return 0 as *BootType;}
   let mut field:*BootNode=node.aux.fields;while field!=0 as *BootNode && strcmp(field.name,node.name)!=0{field=field.next;}
@@ -427,7 +443,12 @@ fn boot_check_expr_inner(ctx:*BootContext,node:*BootNode,expected:*BootType)->*B
   boot_error(ctx,node.token,"invalid scalar or pointer cast");return 0 as *BootType;
  }
  if kind==BN_MEMBER {
-  let mut base:*BootType=boot_check_expr(ctx,node.left,0 as *BootType);
+  let mut base:*BootType=0 as *BootType;
+  if node.left.kind==BN_IDENT{
+   base=boot_check_ident(ctx,node.left);
+   if ctx.failed{return 0 as *BootType;}
+   if node.left.decl.kind==BN_OWNER_GROUP{return og_project(ctx,node,node.left.decl);}
+  }else{base=boot_check_expr(ctx,node.left,0 as *BootType);}
   if ctx.failed { return 0 as *BootType; }
   while boot_reference(base)&&boot_reference(base.inner){
    let deref:*BootNode=boot_node(ctx,BN_UNARY,node.left.token);if ctx.failed{return 0 as *BootType;}deref.op=42;deref.left=node.left;deref.ty=base.inner;node.left=deref;base=base.inner;
@@ -445,7 +466,7 @@ fn boot_check_expr_inner(ctx:*BootContext,node:*BootNode,expected:*BootType)->*B
    }
    field=field.next;
   }
-  boot_error(ctx,node.token,"unknown struct field");return 0 as *BootType;
+  boot_diagnostic(ctx,node.token,"E2102","unknown struct field");return 0 as *BootType;
  }
  if kind==BN_INDEX {
   let mut base:*BootType=boot_check_expr(ctx,node.left,0 as *BootType);
@@ -588,8 +609,27 @@ fn boot_check_statement(ctx:*BootContext,node:*BootNode)->bool {
   let saved:*BootBinding=ctx.bindings;ctx.depth=ctx.depth+1;
   let mut item:*BootNode=node.body;let mut returned:bool=false;
   while item!=(0 as *BootNode) && !ctx.failed {
-   let this_returns:bool=boot_check_statement(ctx,item);
-   returned=returned || this_returns;
+   if og_candidate(item){
+    if !boot_type_valid(ctx,item.ty,item.token,false)||!og_check(ctx,item){return false;}
+    // Only the outer record is virtual. Initializers are checked normally
+    // against declared types before the group is visible in this scope.
+    boot_check_expr_inner(ctx,item.left,item.ty.inner);
+    if ctx.failed{return false;}
+    let alias:*BootNode=boot_node(ctx,BN_OWNER_GROUP,item.token);
+    if ctx.failed{return false;}
+    let mut part:*BootNode=item;
+    item=og_expand(ctx,item,alias);
+    // Compound assignments recheck their desugared load by name.
+    while !ctx.failed{
+     if !boot_bind(ctx,part){return false;}
+     if part==item{break;}
+     part=part.next;
+    }
+    if ctx.failed||!boot_bind(ctx,alias){return false;}
+   }else{
+    let this_returns:bool=boot_check_statement(ctx,item);
+    returned=returned || this_returns;
+   }
    item=item.next;
   }
   if (node.flags&BF_UNSAFE)!=0{ctx.unsafe_depth=ctx.unsafe_depth-1;}ctx.depth=ctx.depth-1;ctx.bindings=saved;return returned;
@@ -885,6 +925,10 @@ pub fn boot_check(ctx:*BootContext)->bool {
    let mut field:*BootNode=item.body;
    while field!=(0 as *BootNode) {
     if !boot_type_valid(ctx,field.ty,field.token,false) { return false; }
+    if br_contains_owner(field.ty,0)&&(item.ty.union_layout||field.ty.kind!=BY_OWN){
+     boot_diagnostic(ctx,field.token,"E2405","only direct owner fields in a nominal record are supported");return false;
+    }
+    if (field.ty.kind==BY_OWN||boot_reference(field.ty))&&!br_type(ctx,field.ty,field.token,false){return false;}
     let mut previous:*BootNode=item.body;
     while previous!=field {
      if strcmp(previous.name,field.name)==0 { boot_error(ctx,field.token,"duplicate struct field");return false; }
@@ -1036,7 +1080,11 @@ fn boot_check_enum_definition(ctx:*BootContext,item:*BootNode)->bool{
   let mut field:*BootNode=variant.params;while field!=0 as *BootNode{if !boot_type_shape(ctx,field.ty,field.token,item.generics!=0 as *BootNode,0){return false;}field=field.next;}
   variant=variant.next;
  }
- if item.generics==0 as *BootNode{return boot_type_valid(ctx,item.ty,item.token,false);}return true;
+ if item.generics==0 as *BootNode{
+  if !boot_type_valid(ctx,item.ty,item.token,false){return false;}
+  if br_contains_owner(item.ty,0){return br_type(ctx,item.ty,item.token,false);}
+ }
+ return true;
 }
 fn boot_check_enum_value(ctx:*BootContext,node:*BootNode,expected:*BootType)->*BootType{
  let mut ty:*BootType=node.ty;
@@ -1079,14 +1127,14 @@ fn boot_check_enum_value(ctx:*BootContext,node:*BootNode,expected:*BootType)->*B
 fn boot_check_match(ctx:*BootContext,node:*BootNode,expected:*BootType)->*BootType{
  let subject:*BootType=boot_check_expr(ctx,node.left,0 as *BootType);if ctx.failed{return 0 as *BootType;}
  if subject.dynamic_contract!=0 as *BootType{boot_error(ctx,node.token,"dynamic interface representation is opaque");return 0 as *BootType;}
- if subject.kind==BY_OWN{boot_error(ctx,node.token,"owned match requires projection-aware move patterns");return 0 as *BootType;}
+ if subject.kind==BY_OWN{boot_diagnostic(ctx,node.token,"E2405","owned match requires projection-aware move patterns");return 0 as *BootType;}
  let saved_value:*BootType=ctx.value_type;ctx.value_type=expected;
  let temporary:*BootNode=boot_node(ctx,BN_LET,node.token);if ctx.failed{return 0 as *BootType;}temporary.ty=subject;temporary.left=node.left;
  let mut arm:*BootNode=node.params;
  while arm!=0 as *BootNode&&!ctx.failed{
   let saved:*BootBinding=ctx.bindings;ctx.depth=ctx.depth+1;
   if arm.right!=0 as *BootNode && boot_owned_success(subject)!=0 as *BootNode{
-   boot_error(ctx,arm.token,"owned Option or Result requires unguarded match arms");break;
+   boot_diagnostic(ctx,arm.token,"E2405","owned Option or Result requires unguarded match arms");break;
   }
   if !boot_check_pattern(ctx,arm.left,subject,boot_enum_reference(ctx,temporary),arm,0){break;}
   if arm.right!=0 as *BootNode{let guard:*BootType=boot_check_expr(ctx,arm.right,boot_type(ctx,BY_BOOL));if !ctx.failed{boot_expect(ctx,arm.right,guard,boot_type(ctx,BY_BOOL));}}

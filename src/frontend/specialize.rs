@@ -7,6 +7,8 @@ use crate::frontend::ast::*;
 use crate::utils::{Error, Result, Span};
 use std::collections::{HashMap, HashSet};
 
+#[path = "specialize_owned.rs"]
+mod owned;
 #[path = "specialize_constants.rs"]
 mod constants;
 #[path = "specialize_drop.rs"]
@@ -677,15 +679,26 @@ impl Specializer {
         let saved_names = self.local_names.clone();
         let mut result = Some(Type::Unit(block.span));
         let count = block.stmts.len();
+        let mut groups = Vec::new();
         for (index, stmt) in block.stmts.iter_mut().enumerate() {
             match stmt {
                 Stmt::Let {
-                    name, ty, value, ..
+                    name, ty, value, mutable, ..
                 } => {
                     self.reject_const_shadow(name)?;
                     let closure_inference = matches!(ty, Some(Type::Infer(_)));
                     if let Some(t) = ty {
                         if !closure_inference { *t = self.ty(t, &self.bindings.clone())?; }
+                    }
+                    if let Some(t) = ty.as_ref().filter(|t| self.group_def(t).is_some()) {
+                        let parts = self.split_group(name, t, value, *mutable)?;
+                        let mut binding = t.clone();
+                        if let Type::Owned {span, ..} = &mut binding { *span = name.span; }
+                        self.locals.insert(name.name.clone(), binding);
+                        self.local_names.insert(name.name.clone());
+                        groups.push((index, parts));
+                        result = Some(Type::Unit(name.span));
+                        continue;
                     }
                     let inferred = if let Some(v) = value {
                         self.expr(v, if closure_inference { None } else { ty.as_ref() })?
@@ -718,6 +731,28 @@ impl Specializer {
                     result = Some(Type::Never(*span));
                 }
                 _ => {}
+            }
+        }
+        if !groups.is_empty() {
+            // Preserve declaration errors before erasing the virtual names.
+            let mut declared = HashSet::new();
+            for stmt in &block.stmts {
+                if let Stmt::Let {name, ..} = stmt {
+                    if !declared.insert(&name.name) {
+                        return Err(Error::semantic_expected("E2003", "a unique binding in this scope", name.span));
+                    }
+                }
+            }
+            // One pass even in a block with many groups.
+            let mut groups = groups.into_iter().peekable();
+            let original = std::mem::take(&mut block.stmts);
+            block.stmts.reserve(original.len());
+            for (index, stmt) in original.into_iter().enumerate() {
+                if groups.peek().is_some_and(|(at, _)| *at == index) {
+                    block.stmts.extend(groups.next().unwrap().1);
+                } else {
+                    block.stmts.push(stmt);
+                }
             }
         }
         self.locals = saved;
@@ -765,7 +800,11 @@ impl Specializer {
         if matches!(expr, Expr::Closure {..}) {
             return self.lower_closure(expr, expected);
         }
+        if let Some(t) = self.project_group(expr)? { return Ok(Some(t)); }
         if let Expr::Ident(id) = expr {
+            if self.locals.get(&id.name).and_then(|ty| self.group_def(ty)).is_some() {
+                return Err(Error::semantic_expected("E2405", "access through an individual owner group field", span));
+            }
             if let Some(value) = self.bindings.constants.get(&id.name) {
                 let ty = value.ty.clone();
                 *expr = value.expression.clone();

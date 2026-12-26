@@ -2,6 +2,18 @@
 
 > **Purpose**: Guide for migrating existing C/Rust codebases to AetherLang
 
+## Resource fields in 0.4 development builds
+
+Use a typed local group for independent handles, for example
+`let mut p:own Pair=Pair{left:open(1),right:open(2)};` with two `own Handle` fields.
+Pass `p.left` to a consumer, keep using `p.right` and refill the empty slot if
+needed. Cross function boundaries with the individual handles. A group has no
+by-value layout or address. See the [checked example](../tests/regressions/language04/memory/fields.aeth).
+Both compilers reject storing owners in raw aggregates, even when the
+expression is discarded. In existing native code, enclose low-level changes
+to a handle's payload in a narrowly scoped `unsafe` block or replace the
+owner after consuming it. Normal field transfers remain checked.
+
 ## Large values in the LLVM backend
 
 Rebuild separately compiled Aether objects together when upgrading either LLVM

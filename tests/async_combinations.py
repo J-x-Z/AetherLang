@@ -128,10 +128,10 @@ def limits(work):
 # Each negative must fail at its intended boundary. Existing Core errors
 # tagged CORE are accepted only with a matching, specific diagnostic.
 GROUPS = {
-    ("E2302", "CORE", "live reference loan"): (
+    ("E2302", "E2302", "live reference loan"): (
         "bad_alias", "borrow_inner_loop", "borrow_outer_loop", "borrow_same_loop"),
-    ("E2302", "CORE", "outlives its local storage"): ("borrow_escape_loop",),
-    ("E2301", "CORE", "moved owned"): ("moved_input", "duplicate_move"),
+    ("E2302", "E2302", "outlives its local storage"): ("borrow_escape_loop",),
+    ("E2301", "E2301", "moved owned"): ("moved_input", "duplicate_move"),
     ("E2202", "CORE", "target C ABI"): ("abi_size",),
     ("E2100", "CORE", "conflicting generic type"): ("generic_conflict",),
     ("E2100", "CORE", "cannot infer all generic"): ("generic_noninfer",),
@@ -141,7 +141,7 @@ GROUPS = {
     ("E2104", "E2104", "unreachable match arm"): ("sel_redundant",),
     ("E2406", "E2406", "suspension-free match guard"): ("sel_guard", "arg_guard"),
     ("E2406", "E2406", "typed subject"): ("sel_ref",),
-    ("E2405", "CORE", "owned values cannot enter"): ("owner_result",),
+    ("E2405", "E2405", "owned values cannot enter"): ("owner_result",),
     ("E2405", "E2405", "checked references"): ("ref_mut", "borrow_nested", "generic_ref", "arg_reference"),
     ("E2405", "E2406", "checked references"): ("capture_nested_ref",),
     ("E2406", "CORE", "closure capture requires copyable"): ("closure_owner",),

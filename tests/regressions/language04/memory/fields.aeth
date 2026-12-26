@@ -1,0 +1,104 @@
+// Each decimal digit is one destruction. Distinct numbers make duplicate
+// releases, unwinding order and forgotten fields independently observable.
+struct Ticket{id:i32}
+struct Pair{left:own Ticket,sequence:i32,right:own Ticket}
+enum Open{Ok(own Ticket),Err(i32)}
+static mut live:i32=0;
+static mut order:i32=0;
+@drop fn close(x:own Ticket){live-=1;order=10*order+x.id;}
+fn make(i:i32)->own Ticket{live+=1;unsafe{return Ticket{id:i} as own Ticket;}}
+fn take(x:own Ticket){}
+fn branch(flag:bool)->i32{
+    let r:own Pair=Pair{left:make(1),sequence:11,right:make(2)};
+    let view:&own Ticket=&r.right;
+    if flag{take(r.left);}
+    return view.id+r.sequence;
+}
+fn reverse(){
+    let r:own Pair=Pair{right:make(2),sequence:1,left:make(1)};
+}
+fn refill(flag:bool){
+    let mut r:own Pair=Pair{left:make(1),right:make(2),sequence:1};
+    if flag{take(r.left);}else{let old:own Ticket=r.left;}
+    r.sequence+=1;
+    r.left=make(3);
+    unsafe{r.right.id+=r.sequence;}
+}
+fn select(flag:bool)->own Ticket{
+    let r:own Pair=Pair{left:make(1),right:make(2),sequence:1};
+    if flag{return r.left;}
+    r.right
+}
+fn acquire(ok:bool)->Open{
+    if !ok{return Open::Err(7);}
+    Open::Ok(make(2))
+}
+fn fallible(ok:bool)->Open{
+    let r:own Pair=Pair{left:make(1),right:acquire(ok)?,sequence:4};
+    Open::Ok(r.left)
+}
+fn nested(){
+    let r:own Pair=Pair{left:make(1),right:make(2),sequence:3};
+    {
+        let r:own Pair=Pair{left:make(r.sequence),right:make(r.left.id+3),sequence:r.right.id};
+        take(r.left);
+    }
+}
+fn iteration(){
+    let mut n:i32=0;
+    while n<4 {
+        n+=1;
+        let r:own Pair=Pair{left:make(n),right:make(5),sequence:9};
+        if n==1{take(r.left);continue;}
+        if n==2{break;}
+    }
+}
+type Duo=Pair;
+type Handles=own Pair;
+struct Entry<T>{slot:T,tag:i32}
+fn generic(){
+    let g:own Entry<own Ticket>=Entry{tag:9,slot:make(1)};
+    let r:own Duo=Duo{left:g.slot,sequence:g.tag,right:make(2)};
+    take(r.left);
+}
+fn aliases(){
+    let r:Handles=Duo{left:make(1),sequence:99,right:make(2)};
+    take(r.left);
+}
+fn relocate(){
+    let mut r:own Pair=Pair{left:make(1),right:make(2),sequence:0};
+    take(r.left);
+    r.left=r.right;
+    r.right=make(3);
+    take(r.left);
+}
+fn main()->i32{
+    if branch(true)!=13 || order!=12 || live!=0{return 1;}
+    order=0;
+    if branch(false)!=13 || order!=21 || live!=0{return 2;}
+    order=0;reverse();
+    if order!=12 || live!=0{return 3;}
+    order=0;refill(true);
+    if order!=143 || live!=0{return 4;}
+    order=0;refill(false);
+    if order!=143 || live!=0{return 5;}
+    order=0;take(select(true));
+    if order!=21 || live!=0{return 6;}
+    order=0;take(select(false));
+    if order!=12 || live!=0{return 7;}
+    order=0;fallible(false);
+    if order!=1 || live!=0{return 8;}
+    order=0;fallible(true);
+    if order!=21 || live!=0{return 9;}
+    order=0;nested();
+    if order!=3421 || live!=0{return 10;}
+    order=0;iteration();
+    if order!=1552 || live!=0{return 11;}
+    order=0;generic();
+    if order!=12 || live!=0{return 12;}
+    order=0;relocate();
+    if order!=123 || live!=0{return 13;}
+    order=0;aliases();
+    if order!=12 || live!=0{return 14;}
+    0
+}

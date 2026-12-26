@@ -173,6 +173,14 @@ struct Binding {
     depth: usize,
     mutable: bool,
 }
+impl Binding {
+    fn display_name(&self) -> &str {
+        if self.name.starts_with("@group.") {
+            if let Some((_, path)) = self.name.split_once(':') { return path; }
+        }
+        &self.name
+    }
+}
 #[derive(Clone)]
 struct Address {
     place: Place,
@@ -626,7 +634,7 @@ impl<'a> Flow<'a> {
                         return Err(self.error(
                             format!(
                                 "access to '{}' consistent with its active {} borrow",
-                                self.bindings[root].name,
+                                self.bindings[root].display_name(),
                                 if loan.mutable { "mutable" } else { "shared" }
                             ),
                             span,
@@ -673,7 +681,7 @@ impl<'a> Flow<'a> {
                     .get(&id)
                     .ok_or_else(|| self.error("reference to live local storage", span))?;
                 if self.validate && self.analyzer.facts.is_affine(self.bindings[id].ty.unqualified()) && !slot.initialized.default {
-                    return Err(Error::semantic_expected("E2301", format!("'{}' definitely initialized before use (it may be uninitialized or moved)", self.bindings[id].name), span));
+                    return Err(Error::semantic_expected("E2301", format!("'{}' definitely initialized before use (it may be uninitialized or moved)", self.bindings[id].display_name()), span));
                 }
                 let init = slot.initialized.at(&address.place.path);
                 let ready = if let Some(index) = address
@@ -694,7 +702,7 @@ impl<'a> Flow<'a> {
                     self.initialized(&init, &address.ty)
                 };
                 if self.validate && !ready {
-                    return Err(Error::semantic_expected("E2301",format!("'{}' definitely initialized before use (it may be uninitialized or moved)", self.bindings[id].name), span));
+                    return Err(Error::semantic_expected("E2301",format!("'{}' definitely initialized before use (it may be uninitialized or moved)", self.bindings[id].display_name()), span));
                 }
                 let mut value =
                     self.project_value(&slot.value, &address.place.path, address.ty.clone());

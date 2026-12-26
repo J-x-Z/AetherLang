@@ -249,7 +249,11 @@ fn as_ready_return(ctx:*BootContext,task:*AsyncTask,node:*BootNode){
  let binding:*BootNode=boot_node(ctx,BN_LET,token);let phase:*BootNode=boot_node(ctx,BN_ASSIGN,token);let target:*BootNode=boot_node(ctx,BN_MEMBER,token);let receiver:*BootNode=boot_node(ctx,BN_IDENT,token);let number:*BootNode=boot_node(ctx,BN_CONST_VALUE,token);let returned:*BootNode=boot_node(ctx,BN_RETURN,token);let result:*BootNode=boot_node(ctx,BN_ENUM_VALUE,token);let reference:*BootNode=boot_node(ctx,BN_IDENT,token);if ctx.failed{return;}
  binding.name=at_name(ctx,"returned");binding.ty=task.output;binding.left=value;if value==0 as *BootNode{binding.left=boot_node(ctx,BN_UNIT,token);}
  receiver.name=task.receiver;target.left=receiver;target.name="phase";phase.left=target;phase.right=number;number.ty=boot_type(ctx,BY_I32);number.value=-1;
- reference.name=binding.name;result.name="Ready";result.ty=task.poll;result.params=reference;returned.left=result;binding.next=phase;phase.next=returned;
+ // Only the generated store is privileged. The user's return operand is
+ // evaluated in its original context and must retain its unsafe checks.
+ let store:*BootNode=boot_node(ctx,BN_BLOCK,token);if ctx.failed{return;}
+ store.flags=BF_UNSAFE;store.body=phase;
+ reference.name=binding.name;result.name="Ready";result.ty=task.poll;result.params=reference;returned.left=result;binding.next=store;store.next=returned;
  node.kind=BN_BLOCK;node.left=0 as *BootNode;node.body=binding;node.next=next;
 }
 fn as_returns(ctx:*BootContext,task:*AsyncTask,node:*BootNode){

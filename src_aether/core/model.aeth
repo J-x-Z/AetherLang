@@ -72,7 +72,7 @@ pub const BN_VALUE:i32=32; pub const BN_YIELD:i32=33; pub const BN_ALIGNOF:i32=3
 pub struct BootArena { next:*BootArena, reserved:u64 }
 // End-exclusive source byte column. Decoded strings and generated tokens may have a different text length.
 pub struct BootToken { kind:i32,end_column:i32,text:*u8,length:u64,line:i32,column:i32,path:*u8,next:*BootToken }
-pub struct BootType { volatile_access:bool,kind:i32,id:i32,name:*u8,inner:*BootType,fields:*BootNode,next:*BootType,complete:bool,emitted:i32,owner:*BootModule,extent:u64,packed:bool,union_layout:bool,layout_size:u64,layout_align:u64,checked:bool,parameters:*BootNode,base:*BootType,arguments:*BootTypeArgument,is_enum:bool,is_alias:bool,expression:*BootNode,callable:*BootNode,is_tuple:bool,dynamic_contract:*BootType,dynamic_mutable:bool,dynamic_methods:*BootNode,async_frame:bool }
+pub struct BootType { volatile_access:bool,kind:i32,id:i32,name:*u8,inner:*BootType,fields:*BootNode,next:*BootType,complete:bool,emitted:i32,owner:*BootModule,extent:u64,packed:bool,union_layout:bool,layout_size:u64,layout_align:u64,checked:bool,parameters:*BootNode,base:*BootType,arguments:*BootTypeArgument,is_enum:bool,is_alias:bool,expression:*BootNode,callable:*BootNode,is_tuple:bool,dynamic_contract:*BootType,dynamic_mutable:bool,dynamic_methods:*BootNode,async_frame:bool,owner_scan:i32 }
 pub struct BootCallEdge {callee:*BootNode,next:*BootCallEdge}
 pub struct BootNode {
  host_effect:i32,effect_explicit:bool,effect_limit:i32,effect_bits:i32,calls:*BootCallEdge,
@@ -113,7 +113,7 @@ pub struct BootContext {
  proof_ir:bool,fold_identities:bool,predicates:*BootCallEdge,
  budget:SourceBudget,arena_free:*u8,arena_left:u64,
  web:bool,
- index_patterns:bool,device_intrinsics:bool,pattern_uses:*BootPatternUse,
+ index_patterns:bool,device_intrinsics:bool,pattern_uses:*BootPatternUse,projected_names:*BootNode,
  dynamic_impls:*BootDynImplementation,
  no_std:bool,hosted_module:*BootModule,overlays:*BootOverlay,quiet:bool,diagnostic_code:*u8,diagnostic_token:*BootToken,diagnostic_message:*u8,
  arena:*BootArena,allocated:u64,source:*u8,length:u64,path:*u8,

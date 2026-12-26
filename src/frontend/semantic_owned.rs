@@ -367,6 +367,27 @@ impl SemanticAnalyzer {
         Ok(())
     }
 
+    // Naming a record creates no storage. Whole values still go through
+    // resolve_type and may not use the field-local ownership exception.
+    pub(super) fn alias_target(&self, ty: &Type) -> Result<ResolvedType> {
+        // An alias may name the group itself as well as its record.
+        // Specialization expands it before splitting local declarations.
+        if let Type::Owned { inner, ownership: Ownership::Own, .. } = ty {
+            let payload = self.resolve_type_inner(inner)?;
+            if let ResolvedType::Struct { name, fields } = &payload {
+                if !self.facts.unions.contains(name) && self.nominal_fields(name, fields)
+                    .iter().any(|(_, field)| matches!(field, ResolvedType::Owned(_))) {
+                    return Ok(ResolvedType::Owned(Box::new(payload)));
+                }
+            }
+        }
+        let resolved = self.resolve_type_inner(ty)?;
+        if !matches!(resolved, ResolvedType::Struct { .. }) {
+            self.validate_owned_shape(&resolved, true, ty.span())?;
+        }
+        Ok(resolved)
+    }
+
     pub(super) fn check_owned_declarations(&self, program: &Program) -> Result<()> {
         for item in &program.items {
             match item {
@@ -392,9 +413,13 @@ impl SemanticAnalyzer {
                 }
                 Item::Struct(def) => {
                     for field in &def.fields {
+                        // Only a declaration can contain a direct owner. A
+                        // whole record value remains non-copyable and cannot
+                        // reach IR. Explicit local groups were split earlier.
+                        let ty = self.resolve_type(&field.ty)?;
                         self.validate_owned_shape(
-                            &self.resolve_type(&field.ty)?,
-                            false,
+                            &ty,
+                            matches!(ty, ResolvedType::Owned(_)),
                             field.span,
                         )?;
                     }
@@ -450,7 +475,7 @@ impl SemanticAnalyzer {
                     }
                 }
                 Item::TypeAlias(def) => {
-                    self.validate_owned_shape(&self.resolve_type(&def.ty)?, true, def.span)?
+                    self.alias_target(&def.ty)?;
                 }
                 _ => {}
             }

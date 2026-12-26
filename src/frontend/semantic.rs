@@ -779,7 +779,7 @@ impl SemanticAnalyzer {
             }
             Item::TypeAlias(alias) => {
                 // Resolve the target type
-                let target = self.resolve_type(&alias.ty)?;
+                let target = self.alias_target(&alias.ty)?;
                 self.symbols.define(Symbol {
                     name: alias.name.name.clone(),
                     kind: SymbolKind::TypeAlias { target: target.clone() },

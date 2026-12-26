@@ -115,9 +115,9 @@ def checked_rejections(work):
     for name in ("escape_arm_tuple", "guard_direct_mut_reuse", "guard_loan_later_arm",
                  "guard_loan_later_arm_alias", "guard_loan_fallback", "guard_temporary_later",
                  "guard_temporary_same", "expr_loan_body", "tuple_alias", "tuple_mut"):
-        codes[name] = ("E2302", "CORE", "")
+        codes[name] = ("E2302", "E2302", "")
     for name in ("owner_guard", "owner_whole", "tuple_owner"):
-        codes[name] = ("E2405", "CORE", "")
+        codes[name] = ("E2405", "E2405", "")
     for name in ("duplicate_literal", "wildcard_guard", "union_bool", "union_correlated"):
         codes[name] = (COVERAGE, COVERAGE, UNREACHABLE)
     codes.update(correlated_hole=(COVERAGE, COVERAGE, HOLE),
@@ -125,7 +125,7 @@ def checked_rejections(work):
                  string_nested=(COVERAGE, "CORE", "pattern"),
                  int_overflow=("E1000", "CORE", "integer literal"),
                  uint_negative=("E1000", "CORE", "integer"),
-                 guard_owner=("E2301", "CORE", "moved"))
+                 guard_owner=("E2301", "E2301", "moved"))
     paths = sorted((ROOT / "reject").glob("*.aeth"))
     if set(codes) != {p.stem for p in paths}:
         raise ValueError("rejection fixtures and codes must agree")

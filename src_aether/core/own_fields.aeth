@@ -1,0 +1,100 @@
+// Local named owner groups have no aggregate value or ABI. Introduce one
+// ordinary local per initializer after resolving and checking all operands.
+// This gives each projection the existing loan, move and unwind semantics.
+use model::*;
+use runtime::*;
+use borrow::{br_contains_owner,br_type};
+
+// Used only in the binding environment, never emitted into a function.
+pub const BN_OWNER_GROUP:i32=74;
+
+pub fn og_candidate(n:*BootNode)->bool {
+    n.kind==BN_LET && n.ty!=0 as *BootType && n.ty.kind==BY_OWN &&
+    n.ty.inner.kind==BY_STRUCT && !n.ty.inner.async_frame && br_contains_owner(n.ty.inner,0)
+}
+
+pub fn og_check(ctx:*BootContext,n:*BootNode)->bool {
+    let ty:*BootType=n.ty.inner;
+    if ty.packed || ty.union_layout || ty.is_tuple || n.left==0 as *BootNode ||
+       n.left.kind!=BN_STRUCT_VALUE || (n.left.ty!=ty && n.left.ty!=ty.base) {
+        boot_diagnostic(ctx,n.token,"E2405","a local owner group requires a direct initializer of the same unpacked record");
+        return false;
+    }
+    let mut field:*BootNode=ty.fields;
+    while field!=0 as *BootNode {
+        let kind:i32=field.ty.kind;
+        if kind==BY_OWN {
+            if !br_type(ctx,field.ty,field.token,false){return false;}
+        } else if !((kind>=BY_I8 && kind<=BY_U64) || kind==BY_BOOL || kind==BY_F32 || kind==BY_F64) {
+            boot_diagnostic(ctx,field.token,"E2405","local owner groups require direct owners or scalar fields");
+            return false;
+        }
+        field=field.next;
+    }
+    true
+}
+
+// Keep source occurrences only for the editor and symbols command. No
+// initializer or synthetic field storage is traversed a second time.
+fn og_source(ctx:*BootContext,node:*BootNode,kind:i32,decl:*BootNode)->*BootNode {
+    if !ctx.index_patterns{return 0 as *BootNode;}
+    let site:*BootNode=boot_node(ctx,kind,node.token);
+    if ctx.failed{return 0 as *BootNode;}
+    site.name=node.name;
+    site.ty=node.ty;
+    site.decl=decl;
+    site.next=ctx.projected_names;
+    ctx.projected_names=site;
+    site
+}
+
+// Splice into the existing lexical block. The public binding points to the
+// checked initializer entries. Each entry now identifies its unique local.
+// Preserve source order even when it differs from declaration order.
+pub fn og_expand(ctx:*BootContext,n:*BootNode,alias:*BootNode)->*BootNode {
+    let rest:*BootNode=n.next;
+    alias.name=n.name;
+    alias.ty=n.ty;
+    alias.params=n.left.params;
+    alias.origin=og_source(ctx,n,BN_LET,0 as *BootNode);
+    og_source(ctx,n.left,BN_STRUCT_VALUE,0 as *BootNode);
+    alias.flags=n.flags;
+    let mut arg:*BootNode=alias.params;
+    let mut part:*BootNode=n;
+    while arg!=0 as *BootNode && !ctx.failed {
+        part.name=boot_numbered_name(ctx,"@field_",part.id as u64);
+        part.token=arg.token;
+        part.ty=arg.ty;
+        part.left=arg.left;
+        part.flags=alias.flags&1;
+        og_source(ctx,arg,BN_IDENT,arg.decl);
+        arg.left=part;
+        arg=arg.next;
+        if arg!=0 as *BootNode {
+            part.next=boot_node(ctx,BN_LET,arg.token);
+            if ctx.failed{return n;}
+            part=part.next;
+        }
+    }
+    part.next=rest;
+    part
+}
+
+pub fn og_project(ctx:*BootContext,node:*BootNode,alias:*BootNode)->*BootType {
+    let mut arg:*BootNode=alias.params;
+    while arg!=0 as *BootNode {
+        if strcmp(arg.name,node.name)==0 {
+            og_source(ctx,node.left,BN_IDENT,alias.origin);
+            og_source(ctx,node,BN_MEMBER,arg.decl);
+            node.kind=BN_IDENT;
+            node.name=arg.left.name;
+            node.left=0 as *BootNode;
+            node.decl=arg.left;
+            node.ty=arg.ty;
+            return node.ty;
+        }
+        arg=arg.next;
+    }
+    boot_diagnostic(ctx,node.token,"E2405","unknown owner group field");
+    0 as *BootType
+}
