@@ -470,6 +470,19 @@ platform signatures; freestanding explicit declarations retain their chosen
 ABI. Raw pointer pointee spellings may differ across a C boundary, while scalar
 width, return and variadic mismatches are rejected.
 
+In 0.4-dev the seed and native compiler share [the C ABI table](../src/host_abi.def).
+Its fixed entries cover 103 symbols. Rows marked `?` only select a header and
+known pointer positions, e.g. for platform-specific `va_list` and `off_t`.
+When porting a declaration, spell allocation and I/O counts as `usize` and
+check C `long` separately (32 bits on Windows x64, 64 on the tested LP64 targets).
+Use the Windows stdlib seek adapters for large files. Aether integer literals
+in an unconstrained variadic tail default to i64. Pass an explicit `as i32`
+for C `%d`. Format strings and pointee validity remain caller obligations.
+Hosted C output uses the C headers and handles conversion end pointers via
+a temporary and a byte copy. After editing the table, run
+`python3 scripts/host_headers.py`. Its generated lookup is checked in, so
+building the compiler never runs the generator.
+
 ```sh
 python3 tests/bootstrap_hosted.py --compiler "$WORK/aethc-native" \
   --seed "$WORK/aethc" --work-dir "$WORK/core-hosted" --sanitize

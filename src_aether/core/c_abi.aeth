@@ -1,0 +1,75 @@
+// Use the C implementation's prototypes. The explicit casts cover only
+// fixed byte-pointer slots. A variadic argument keeps its declared type.
+use model::*;
+use runtime::*;
+use host_headers::hc_rule;
+
+pub fn hc_declaration(ctx:*BootContext,item:*BootNode)->*u8 {
+ if ctx.no_std || ctx.web || (item.flags&2)==0{return 0 as *u8;}
+ return hc_rule(item.name);
+}
+pub fn hc_conversion(rule:*u8)->bool {
+ return rule!=0 as *u8 && rule[1]==99 && rule[2]==101;
+}
+fn hc_byte_pointer(ty:*BootType)->bool {
+ return ty.kind==BY_PTR && (ty.inner.kind==BY_I8 || ty.inner.kind==BY_U8);
+}
+pub fn hc_result(ctx:*BootContext,rule:*u8,ty:*BootType) {
+ if rule!=0 as *u8 && (rule[0]==115 || rule[0]==102) && hc_byte_pointer(ty){fputs("(void*)",ctx.output);}
+}
+pub fn hc_argument(ctx:*BootContext,code:u8,ty:*BootType) {
+ if !hc_byte_pointer(ty){return;}
+ if code==99{fputs("(const char*)",ctx.output);}
+ if code==115{fputs("(char*)",ctx.output);}
+ if code==102{fputs("(FILE*)",ctx.output);}
+}
+pub fn hc_callee(ctx:*BootContext,item:*BootNode){
+ fprintf(ctx.output,"a%d_parse_%s",ctx.c_namespace,item.name);
+}
+fn hc_result_name(code:u8)->*u8 {
+ if code==114{return "float";}
+ if code==100{return "double";}
+ if code==108{return "long";}
+ if code==76{return "unsigned long";}
+ if code==113{return "long long";}
+ return "unsigned long long";
+}
+fn hc_wrapper(ctx:*BootContext,item:*BootNode,rule:*u8){
+ // Store through a real char** and copy the resulting pointer representation
+ // into the caller's slot. Never write through an aliased uint8_t**.
+ let out:*void=ctx.output;
+ let result:*u8=hc_result_name(rule[0]);
+ fprintf(out,"static inline %s ",result);hc_callee(ctx,item);
+ fputs("(const void *text,void *slot",out);
+ if rule[3]!=0{fputs(",int base",out);}
+ fprintf(out,"){char *end;%s value=%s((const char*)text,slot?&end:NULL",result,item.name);
+ if rule[3]!=0{fputs(",base",out);}
+ fputs(");if(slot)__builtin_memcpy(slot,&end,sizeof(end));return value;}\n",out);
+}
+pub fn hc_prelude(ctx:*BootContext) {
+ if ctx.no_std || ctx.web{return;}
+ let mut item:*BootNode=ctx.program.body;let mut included:bool=false;
+ while item!=0 as *BootNode {
+  if item.kind==BN_FN{
+   let rule:*u8=hc_declaration(ctx,item);
+   if rule!=0 as *u8{
+    if !included{
+     fputs("#if defined(__linux__)\n#ifndef _XOPEN_SOURCE\n#define _XOPEN_SOURCE 700\n#endif\n#ifndef _DEFAULT_SOURCE\n#define _DEFAULT_SOURCE 1\n#endif\n#endif\n",ctx.output);
+     fputs("#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n",ctx.output);
+     included=true;
+    }
+    if strcmp(item.name,"mkdtemp")==0{fputs("extern char *mkdtemp(char*);\n",ctx.output);}
+    else if strcmp(item.name,"mkstemp")==0{fputs("extern int mkstemp(char*);\n",ctx.output);}
+    else if hc_conversion(rule){
+     let mut prior:*BootNode=ctx.program.body;
+     while prior!=item{
+      if prior.kind==BN_FN && (prior.flags&2)!=0 && strcmp(prior.name,item.name)==0{break;}
+      prior=prior.next;
+     }
+     if prior==item{hc_wrapper(ctx,item,rule);}
+    }
+   }
+  }
+  item=item.next;
+ }
+}

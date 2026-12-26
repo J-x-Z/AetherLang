@@ -15,72 +15,27 @@ fn byte_pointer(ty: &IRType) -> bool {
     matches!(ty, IRType::Ptr(inner) if matches!(inner.unqualified(), IRType::U8 | IRType::I8))
 }
 
-/// C's plain char is distinct from both signed and unsigned byte types.
-/// Only adapt fixed text slots declared by host headers. In particular do
-/// not cast arbitrary pointer types, the variadic tail, or char ** slots.
-struct HeaderText {
-    params: Vec<(usize, &'static str)>,
+/// Only adapt fixed byte-pointer slots that have a distinct header type.
+/// Conversion end pointers use the dedicated wrapper. The variadic tail
+/// is intentionally untouched.
+struct HeaderCall {
+    casts: Vec<(usize, &'static str)>,
     byte_result: bool,
 }
 
-impl HeaderText {
-    fn declaration(ext: &IRExtern) -> Option<Self> {
-        let input = "const char*";
-        let buffer = "char*";
-        let (slots, result): (&[(usize, &'static str)], bool) = match ext.name.as_str() {
-            "strlen" | "strnlen" | "puts" | "fputs" | "perror" | "remove" | "system"
-            | "atoi" | "atol" | "atoll" | "atof" | "unsetenv" | "printf" | "scanf"
-            | "vprintf" | "vscanf" => (&[(0, input)], false),
-            "getenv" | "strdup" | "strndup" | "strchr" | "strrchr" => (&[(0, input)], true),
-            "strcmp" | "strncmp" | "strcoll" | "strspn" | "strcspn" | "rename" | "setenv"
-            | "fopen" | "freopen" | "popen" | "sscanf" | "vsscanf" => (&[(0, input), (1, input)], false),
-            "strstr" | "strpbrk" => (&[(0, input), (1, input)], true),
-            "fprintf" | "fscanf" | "vfprintf" | "vfscanf" | "dprintf" | "vdprintf"
-            | "fdopen" => (&[(1, input)], false),
-            "strcpy" | "strncpy" | "strcat" | "strncat" | "strtok" => (&[(0, buffer), (1, input)], true),
-            "sprintf" | "vsprintf" | "strxfrm" => (&[(0, buffer), (1, input)], false),
-            "snprintf" | "vsnprintf" => (&[(0, buffer), (2, input)], false),
-            "realpath" => (&[(0, input), (1, buffer)], true),
-            "mkstemp" => (&[(0, buffer)], false),
-            "mkdtemp" | "fgets" => (&[(0, buffer)], true),
-            "strerror" => (&[], true),
-            _ => return None,
-        };
-        let params = slots.iter().copied().filter(|&(i, _)|
-            ext.params.get(i).is_some_and(|(_, ty)| byte_pointer(ty))
-        ).collect();
-        Some(Self { params, byte_result: result && byte_pointer(&ext.ret_type) })
-    }
-}
-
-/// A hosted stdio declaration may spell an opaque FILE handle as a byte address.
-/// Convert only the FILE positions. Other fixed arguments and the variadic tail
-/// remain visible to the type and format checks of the system header.
-struct StdioStream {
-    byte_parameter: Option<usize>,
-    byte_result: bool,
-}
-
-impl StdioStream {
-    fn declaration(ext: &IRExtern) -> Option<Self> {
-        let (parameter, result): (Option<usize>, bool) = match ext.name.as_str() {
-            "fopen" | "fdopen" | "popen" | "tmpfile" => (None, true),
-            "freopen" => (Some(2), true),
-            "fclose" | "pclose" | "fflush" | "ferror" | "feof" | "clearerr" | "fileno"
-            | "fseek" | "ftell" | "fseeko" | "ftello" | "rewind" | "fgetpos" | "fsetpos"
-            | "fgetc" | "getc" | "getc_unlocked" | "getw" | "setbuf" | "setvbuf"
-            | "fprintf" | "fscanf" | "vfprintf" | "vfscanf" | "flockfile" | "ftrylockfile"
-            | "funlockfile" => (Some(0), false),
-            "fputc" | "putc" | "putc_unlocked" | "ungetc" | "putw" | "fputs" => (Some(1), false),
-            "fgets" | "getline" => (Some(2), false),
-            "fread" | "fwrite" | "getdelim" => (Some(3), false),
-            _ => return None,
-        };
-        let byte_parameter = parameter.filter(|&i| ext.params.get(i).is_some_and(|(_, ty)| byte_pointer(ty)));
-        Some(Self {
-            byte_parameter,
-            byte_result: result && byte_pointer(&ext.ret_type),
-        })
+impl HeaderCall {
+    fn declaration(ext: &IRExtern, rule: &str) -> Self {
+        let casts = ext.params.iter().zip(rule.bytes().skip(1)).enumerate()
+            .filter_map(|(i, ((_, ty), kind))| {
+                if !byte_pointer(ty) { return None; }
+                let cast = match kind {
+                    b'c' => "const char*", b's' => "char*", b'f' => "FILE*",
+                    _ => return None,
+                };
+                Some((i, cast))
+            }).collect();
+        let byte_result = matches!(rule.as_bytes()[0], b's' | b'f') && byte_pointer(&ext.ret_type);
+        Self { casts, byte_result }
     }
 }
 
@@ -116,8 +71,7 @@ pub struct CCodeGen {
     current_func_name: String,
     current_func_param_count: usize,
     extern_conversions: HashMap<String, String>,
-    stdio_streams: HashMap<String, StdioStream>,
-    header_text: HashMap<String, HeaderText>,
+    headers: HashMap<String, HeaderCall>,
 }
 
 impl CCodeGen {
@@ -140,8 +94,7 @@ impl CCodeGen {
             current_func_name: String::new(),
             current_func_param_count: 0,
             extern_conversions: HashMap::new(),
-            stdio_streams: HashMap::new(),
-            header_text: HashMap::new(),
+            headers: HashMap::new(),
         }
 
 
@@ -745,21 +698,15 @@ impl CCodeGen {
 
             Instruction::Call { dest, func, args } => {
                 let mut args_str: Vec<_> = args.iter().map(|a| self.value_to_c(a)).collect();
-                let stream = self.stdio_streams.get(func);
-                if let Some(arg) = stream.and_then(|s| s.byte_parameter).and_then(|i| args_str.get_mut(i)) {
-                    *arg = format!("(FILE*)({arg})");
-                }
-                let text = self.header_text.get(func);
-                if let Some(text) = text {
-                    for &(i, ty) in &text.params {
+                let mut result_cast = "";
+                if let Some(header) = self.headers.get(func) {
+                    for &(i, ty) in &header.casts {
                         if let Some(arg) = args_str.get_mut(i) {
                             *arg = format!("({ty})({arg})");
                         }
                     }
+                    if header.byte_result { result_cast = "(void*)"; }
                 }
-                let result_cast = if stream.is_some_and(|s| s.byte_result) || text.is_some_and(|s| s.byte_result) {
-                    "(void*)"
-                } else { "" };
 
                 // Check if user-defined function returns void
                 let ret_ty = self.func_ret_types.get(func).cloned();
@@ -1262,33 +1209,12 @@ impl CCodeGen {
         
         // C library headers own their ABI declarations; every other explicit
         // foreign function receives a prototype, including its variadic marker.
-        const HEADER_FUNCTIONS: &[&str] = &[
-            "abort", "exit", "malloc", "calloc", "realloc", "free", "atoi", "atol", "atof", "strtol", "strtoul",
-            "system", "getenv", "setenv", "unsetenv", "realpath", "qsort", "bsearch", "abs", "labs", "llabs", "rand", "srand",
-            "puts", "putchar", "getchar", "printf", "sprintf", "snprintf", "scanf", "sscanf", "remove", "rename", "perror",
-            "strlen", "strcmp", "strncmp", "strcpy", "strncpy", "strcat", "strncat", "strchr", "strrchr", "strstr",
-            "memcpy", "memmove", "memset", "memcmp", "memchr", "strerror", "strdup", "assert",
-            // Remaining ISO C stdio APIs and common POSIX stdio extensions.
-            "tmpnam", "tmpnam_r", "vprintf", "vsprintf", "vsnprintf", "vscanf", "vsscanf", "dprintf", "vdprintf",
-            "getchar_unlocked", "putchar_unlocked", "ctermid",
-            // Scalar conversion/allocation/environment APIs declared by stdlib.
-            "strtod", "strtof", "strtold", "strtoll", "strtoull", "atoll", "div", "ldiv", "lldiv",
-            "atexit", "at_quick_exit", "quick_exit", "_Exit", "aligned_alloc", "posix_memalign", "mblen", "mbtowc", "wctomb", "mbstowcs", "wcstombs",
-            // Remaining byte-string APIs from string.h.
-            "strcoll", "strxfrm", "strspn", "strcspn", "strpbrk", "strtok", "strtok_r", "strndup", "strnlen",
-
-        ];
         let mut declared = HashSet::new();
-        self.stdio_streams.clear();
-        self.header_text.clear();
+        self.headers.clear();
         for ext in &module.externs {
             if !module.no_std {
-                if let Some(text) = HeaderText::declaration(ext) {
-                    self.header_text.insert(ext.name.clone(), text);
-                }
-                if let Some(stream) = StdioStream::declaration(ext) {
-                    self.stdio_streams.insert(ext.name.clone(), stream);
-                    continue;
+                if let Some(rule) = crate::intrinsics::header_rule(&ext.name) {
+                    self.headers.insert(ext.name.clone(), HeaderCall::declaration(ext, rule));
                 }
             }
             // Strict ISO modes may hide POSIX declarations; when imported,
@@ -1300,7 +1226,7 @@ impl CCodeGen {
                 }
                 continue;
             }
-            if (!module.no_std && HEADER_FUNCTIONS.contains(&ext.name.as_str())) || !declared.insert(ext.name.clone()) { continue; }
+            if self.headers.contains_key(&ext.name) || !declared.insert(ext.name.clone()) { continue; }
             let mut params: Vec<_> = ext.params.iter().map(|(_, ty)| self.ir_type_to_c(ty)).collect();
             if ext.variadic { params.push("...".into()); }
             if params.is_empty() { params.push("void".into()); }

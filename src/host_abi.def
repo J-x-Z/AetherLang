@@ -1,0 +1,77 @@
+# Fixed hosted C names. Each row is a signature followed by its symbols.
+# First slot is the result. v void, i/u int, n size_t, l/L signed/unsigned
+# long, q/Q long long, r/d float/double, p opaque pointer, f FILE*,
+# c const char*, s char*, e conversion end slot. + starts a variadic tail.
+# A ? row only selects header declarations and fixed pointer adaptations.
+# Other calling conventions and platform-specific sizes remain caller obligations.
+v abort
+vi exit _Exit quick_exit
+pn malloc
+pnn calloc aligned_alloc
+ppn realloc
+vp free
+i rand getchar getchar_unlocked
+vu srand
+ii putchar putchar_unlocked abs
+ll labs
+qq llabs
+ic puts remove unsetenv atoi system
+vc perror
+lc atol
+qc atoll
+dc atof
+rce strtof
+dce strtod
+lcei strtol
+Lcei strtoul
+qcei strtoll
+Qcei strtoull
+sc getenv strdup
+scn strndup
+scs realpath
+ss mkdtemp
+is mkstemp
+icci setenv
+icc strcmp strcoll rename
+iccn strncmp
+nc strlen
+ncn strnlen
+ncc strspn strcspn
+nscn strxfrm
+ssc strcpy strcat strtok
+sscn strncpy strncat
+sci strchr strrchr
+scc strstr strpbrk
+si strerror
+pppn memcpy memmove
+ppin memset
+ippn memcmp
+ppin memchr
+ic+ printf scanf
+icc+ sscanf
+isc+ sprintf
+isnc+ snprintf
+iic+ dprintf
+f tmpfile
+fcc fopen popen
+fccf freopen
+fic fdopen
+if fclose fflush ferror feof fgetc getc getc_unlocked pclose fileno ftrylockfile getw
+vf rewind clearerr flockfile funlockfile
+ifli fseek
+lf ftell
+icf fputs
+iif fputc putc putc_unlocked ungetc putw
+ssif fgets
+ifc+ fprintf fscanf
+npnnf fread fwrite
+?c vprintf vscanf
+?cc vsscanf
+?ic vdprintf
+?fc vfprintf vfscanf
+?sc vsprintf
+?s?c vsnprintf
+?f fseeko ftello fgetpos fsetpos setbuf setvbuf
+???f getline
+????f getdelim
+? tmpnam tmpnam_r ctermid qsort bsearch strtold div ldiv lldiv atexit at_quick_exit posix_memalign mblen mbtowc wctomb mbstowcs wcstombs

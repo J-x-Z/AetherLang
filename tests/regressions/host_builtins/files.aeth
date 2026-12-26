@@ -1,0 +1,25 @@
+// size_t, FILE*, fixed string parameters and the distinct variadic tail.
+extern "C" {
+ fn calloc(count:usize,size:usize)->*u8;
+ fn free(p:*u8);
+ fn snprintf(dst:*u8,n:usize,fmt:*u8,...)->i32;
+ fn strcmp(a:*u8,b:*u8)->i32;
+ fn tmpfile()->*u8;
+ fn fputs(text:*u8,file:*u8)->i32;
+ fn rewind(file:*u8);
+ fn fgets(p:*u8,n:i32,file:*u8)->*u8;
+ fn fclose(file:*u8)->i32;
+}
+fn main()->i32 {
+ let p:*u8=calloc(32,1);
+ if p==0 as *u8{return 1;}
+ let file:*u8=tmpfile();
+ if file==0 as *u8{free(p);return 2;}
+ let mut result:i32=0;
+ if snprintf(p,32,"%s=%d","item",42 as i32)!=7 || fputs(p,file)<0 {result=3;}
+ rewind(file);p[0]=0;
+ if fgets(p,32,file)!=p || strcmp(p,"item=42")!=0 {result=4;}
+ if fclose(file)!=0 {result=5;}
+ free(p);
+ result
+}

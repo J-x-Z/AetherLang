@@ -100,47 +100,49 @@ impl HostBuiltin {
     }
 }
 
-/// Fixed platform C names are ABI contracts in hosted programs. Language
-/// aliases such as `print` and `alloc` deliberately do not appear here.
+/// The standalone compiler consumes the same table via scripts/host_headers.py.
+/// Lookup is also used by C codegen for the fixed char* and FILE* positions.
+pub fn header_rule(name: &str) -> Option<&'static str> {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+    static RULES: OnceLock<HashMap<&str, &str>> = OnceLock::new();
+    RULES.get_or_init(|| {
+        let mut rules = HashMap::new();
+        for line in include_str!("host_abi.def").lines() {
+            let mut fields = line.split('#').next().unwrap_or_default().split_ascii_whitespace();
+            if let Some(signature) = fields.next() {
+                for symbol in fields {
+                    rules.insert(symbol, signature);
+                }
+            }
+        }
+        rules
+    }).get(name).copied()
+}
+
+/// Fixed C names are ABI contracts in hosted programs. Aliases such as
+/// print and alloc are language functions and have no C header entry.
 pub fn host_c_signature(name: &str, width: PointerWidth, long_bits: Option<u8>) -> Option<(Vec<T>, T, bool)> {
-    let bytes = T::Pointer(Box::new(T::U8));
-    let size = T::Primitive(match width {
-        PointerWidth::W32 => P::U32,
-        PointerWidth::W64 => P::U64,
-    });
-    if let Some(conversion) = NumberConversion::lookup(name) {
-        let mut params = vec![bytes.clone(), T::Pointer(Box::new(bytes))];
-        let result = match conversion {
-            NumberConversion::Float => T::F32,
-            NumberConversion::Double => T::F64,
-            NumberConversion::Long | NumberConversion::ULong => match (conversion, long_bits?) {
-                (NumberConversion::Long, 32) => T::I32,
-                (NumberConversion::Long, 64) => T::I64,
-                (NumberConversion::ULong, 32) => T::U32,
-                (NumberConversion::ULong, 64) => T::U64,
-                _ => return None,
-            },
-            NumberConversion::LongLong => T::I64,
-            NumberConversion::ULongLong => T::U64,
-        };
-        if conversion.has_base() { params.push(T::I32); }
-        return Some((params, result, false));
-    }
-    Some(match name {
-        "mkdtemp" => (vec![bytes.clone()], bytes, false),
-        "mkstemp" => (vec![bytes], T::I32, false),
-        "printf" => (vec![bytes], T::I32, true),
-        "puts" => (vec![bytes], T::I32, false),
-        "malloc" => (vec![size], bytes, false),
-        "realloc" => (vec![bytes.clone(), size], bytes, false),
-        "memcpy" => (vec![bytes.clone(), bytes.clone(), size], bytes, false),
-        "strlen" => (vec![bytes], size, false),
-        "free" => (vec![bytes], T::UNIT, false),
-        "exit" => (vec![T::I32], T::UNIT, false),
-        "strcmp" => (vec![bytes.clone(), bytes], T::I32, false),
-        "atof" => (vec![bytes], T::F64, false),
+    let rule = header_rule(name)?;
+    if rule.contains('?') { return None; }
+    let slot = |kind| Some(match kind {
+        b'c' | b's' | b'p' | b'f' => T::Pointer(Box::new(T::U8)),
+        b'e' => T::Pointer(Box::new(T::Pointer(Box::new(T::U8)))),
+        b'v' => T::UNIT,
+        b'n' => T::Primitive(match width { PointerWidth::W32 => P::U32, PointerWidth::W64 => P::U64 }),
+        b'i' => T::I32, b'u' => T::U32,
+        b'q' => T::I64, b'Q' => T::U64,
+        b'l' | b'L' => match (kind, long_bits?) {
+            (b'l', 32) => T::I32, (b'l', 64) => T::I64,
+            (b'L', 32) => T::U32, (b'L', 64) => T::U64,
+            _ => return None,
+        },
+        b'r' => T::F32, b'd' => T::F64,
         _ => return None,
-    })
+    });
+    let mut slots = rule.trim_end_matches('+').bytes();
+    let result = slot(slots.next()?)?;
+    Some((slots.map(slot).collect::<Option<Vec<_>>>()?, result, rule.ends_with('+')))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,10 +150,10 @@ pub enum NumberConversion { Float, Double, Long, ULong, LongLong, ULongLong }
 
 impl NumberConversion {
     pub fn lookup(name: &str) -> Option<Self> {
-        Some(match name {
-            "strtof" => Self::Float, "strtod" => Self::Double,
-            "strtol" => Self::Long, "strtoul" => Self::ULong,
-            "strtoll" => Self::LongLong, "strtoull" => Self::ULongLong,
+        Some(match header_rule(name)? {
+            "rce" => Self::Float, "dce" => Self::Double,
+            "lcei" => Self::Long, "Lcei" => Self::ULong,
+            "qcei" => Self::LongLong, "Qcei" => Self::ULongLong,
             _ => return None,
         })
     }
