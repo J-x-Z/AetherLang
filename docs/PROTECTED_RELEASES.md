@@ -1,0 +1,46 @@
+# 在本机加载受保护的模型与线路
+
+此路径面向 0.4.0-dev，按需链接 OpenSSL libcrypto 与 SQLite。普通模型推理、模拟器和教学页均不依赖它。现有 [JXZ 资产命令与固定摘要](SECURITY.md) 保持原格式。另见 [提供方接口](../stdlib/crypto_provider.aeth)与[安装事务](../stdlib/asset_store.aeth)。
+
+## 一次可重放的本地实验
+
+在仓库根运行，`BIN` 指向候选 SDK，`O` 指向受信任的 OpenSSL 安装。Linux 可把 `LIB` 改为实际的 `libcrypto.so`，系统需提供 SQLite 3.24+ 开发库。测试夹具需 POSIX 二进制管道与 Python 3.10+。演示程序本身不调用 Python。
+
+```sh
+LIB="$O/lib/libcrypto.dylib"
+python3 -B tests/engineering04/locker.py --compiler "$BIN/aethc-native" \
+  --jxz "$BIN/jxz" --openssl "$O/bin/openssl" --libcrypto "$LIB" \
+  --work-dir "$OUT/locker"
+```
+
+该命令会离线训练两个模型，生成一条实际的 QISA 线路，并创建一次性身份。可用 `--backend c` 或 `--peer /path/to/other/openssl`。保留两个程序和 `locker.json`。私钥不写进文件、进程参数、记录或测试快照。清单、密文、签名和版本数据库位于测试临时目录，结束后删除。单独核实提供方可用 `tests/engineering04/provider.py`，省略 `--jxz`。对不支持 CMS ML-KEM 的 3.5.10 另加 `--expect-cms-disabled`，要求 API 和外部命令真实地封装失败。
+
+实际部署应从可信密钥服务取得句柄或测试私钥管道。以下是已构建 CLI 的接口约定。文件路径须受调用者控制，输出允许原子替换。不要将给定输出指向输入、密钥或数据库。
+
+```text
+provider version
+provider probe
+provider key-id PUBLIC_SPKI_DER
+provider hash FILE
+provider seal TRUSTED_CERT_DER INPUT OUTPUT_CMS
+locker inventory ID KIND GENERATION RECIPIENT_SPKI_DER CMS OUTPUT_JSON
+provider sign JSON OUTPUT_SIG                        (stdin signing key)
+provider verify PUBLISHER_SPKI_DER JSON SIG
+locker install ID KIND GENERATION PUBLISHER_SPKI_DER DB JSON SIG CMS
+locker read ID KIND MINIMUM_GENERATION PUBLISHER_SPKI_DER DB
+```
+
+两个数据库命令从标准输入读取接收方私钥 DER。私钥导入只适合一次性实验。可在受信宿主上用 `crypto_retain` 保留一份外部 EVP_PKEY 引用，原句柄的所有权仍属于原提供方。每个 `own ProviderKey` 的正常退出与错误返回释放一次引用。调用方保证传入的原始指针、长度、可写性、独占期、libcrypto ABI 和句柄来源真实有效。应用不能把其他库实例的 EVP_PKEY 指针传进来。
+
+- ID 和代次是正的有符号 64 位整数。种类 1 是数据文件，2 是只读 ANM1，3 是训练检查点，4 是 QISA。不同种类不能替换同一个 ID。模型示例在解码后使用首两项为 0.375、−0.25、其余为 0 的输入计算预测。检查点还还原优化器与训练轮次。线路只解析和检查，执行示例见 [protected_aqi](../examples/security/protected_aqi.aeth)。
+- 使用 [OpenSSL CMS](https://docs.openssl.org/3.6/man1/openssl-cms/) 与已有的 [RFC 9936](https://www.rfc-editor.org/rfc/rfc9936.html) 限定格式。ML-KEM-768 用于封装，HKDF 与 AES 密钥包装由库执行，AES-256-GCM 提供内容机密性和认证。随机源为 [RAND_bytes](https://docs.openssl.org/3.6/man3/RAND_bytes/)，CMS 生成内容密钥和 nonce。没有提供方时不写出明文替代品。
+- 独立的 [EVP 签名](https://docs.openssl.org/3.6/man3/EVP_DigestSignInit/) 对清单原始 UTF-8 字节做 Ed25519 或 [ML-DSA-65](https://docs.openssl.org/3.6/man7/EVP_SIGNATURE-ML-DSA/) 分离签名。由受信策略另行提供发布者公钥与接收方证书。示例不替调用者做 PKI 路径验证或撤销。只凭接收方公钥即可制作密文，因此接收者不能将解密成功当作发布者签名。
+- 先验签，再解析清单。比对 ID、种类、代次、长度、密文 SHA-256、接收人 SPKI SHA-256 和 CMS 格式。清单上限 1 KiB，明文上限 16 MiB。认证前不解析明文。调用方保证整段密文在检查和消费期间不可被修改。BIO 只在认证和长度校验后向同步回调开放，回调禁止保留指针。验证回调不得发出外部效果，提交后才能交付结果。
+- 写入使用同一个受信 SQLite 文件与本地文件系统。先取写事务，再检查并[严格递增代次](https://www.sqlite.org/lang_upsert.html)，用[原子提交](https://www.sqlite.org/atomiccommit.html)同时替换密文、清单和签名。轮换需要调用者独立更新可信公钥并使用正确的新接收者。更高代次的错误文件不会覆盖旧记录。受信版本库被删除、替换或恢复到旧备份时需外部可信下限。离线无状态加载没有防回滚能力。
+- 显式清零可写的私钥输入、解密 BIO、模型参数与优化器的正常消费副本，不保证清除 Python 测试进程、系统缓冲、寄存器、异常退出或其他内存副本。解密后的宿主可以看到数据。记录的 SHA-256 是测试指纹。计算差分与模型准确率单独核对，均不能做身份认证。网页公开权重与 BB84 教学数据不参与这里的密钥管理。
+
+## 检查证据与边界
+
+在 `examples/security/gate` 中运行 `AETHC="$BIN/aethc-native" "$BIN/jxz" verify --strict` 和同环境下的 `jxz run --frozen`。三个函数实际用于 [secure_asset](../stdlib/secure_asset.aeth)。[局部检查器](VERIFY.md) 验证返回许可需要三个条件、长度受两个上界限制、成功释放后剩余计数为零。测试另外穷举全部 8 个状态组合。调用次序、外部释放结果、清理降低及加密实现仍受信，回调顺序与错误处理由 `tests/security_assets.py` 验收。
+
+本机 macOS arm64 使用 [RFC 8032 第一组向量](https://www.rfc-editor.org/rfc/rfc8032.html#section-7.1)、SHA-256 的 abc 向量及 OpenSSL CLI 双向互操作。CLI 复用了同一系列库。3.5.10 可发现算法并通过签名测试，实际封装失败。3.6.5 与 4.0.3 均完成签名、CMS、旧版格式互读和事务测试。4.1.1 完成签名、封装与 CLI 解密测试。四进程同代发布恰有一个成功。独立测试在真实更新写入回滚日志、尚未提交时杀死子进程，随后校验完整性并重新加载上一代。此项覆盖进程中断，断电及损坏存储介质未测。

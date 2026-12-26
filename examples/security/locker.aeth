@@ -1,0 +1,100 @@
+// Detached inventories, a trusted SQLite version floor and a bounded
+// authenticated consumer. Never emit key material, weights or plaintext.
+use provider_io::*;
+use asset_store::*;
+use asset_release::*;
+use asset_profile::ASSET_MAX_ENVELOPE;
+use crypto_provider::*;
+use bytes::Bytes;
+use result::Result;
+use parse_int::parse_bounded_i64;
+use nn::*;
+use nn_model::*;
+use nn_format::*;
+use qisa::{QImage,qisa_load,qisa_free};
+extern "C" {
+    fn printf(format:*u8,...)->i32;
+    fn strcmp(a:*u8,b:*u8)->i32;
+}
+struct Summary {length:u64,entries:u32,epoch:u64,probability:f64}
+fn model_result(p:*u8,n:u64,state:bool,out:*Summary)->i32 {
+    let m:*NNModel=match anm_decode(p,n,state) {
+        Result::Ok(v)=>v,Result::Err(_)=>{return NN_FORMAT;}
+    };
+    // A model deployment may not carry optimizer state.
+    let mut rc:i32=NN_FORMAT;
+    if (p[40]!=0)==state && m.inputs<=25 && m.width<=12 {
+        let mut x:[f64;25]=[0.0;25];
+        x[0]=0.375;x[1]= -0.25;
+        let mut z:[f64;12]=[0.0;12];
+        let sample:NNSpan=nn_span(&x[0] as *f64,m.inputs);
+        let features:NNSpan=nn_span(&mut z[0] as *f64,m.width);
+        match nn_predict(m,sample,features) {
+            Result::Ok(value)=>{
+                out.entries=m.params.len;out.epoch=m.epoch;
+                out.probability=value.probability;rc=0;
+            },
+            Result::Err(_)=>{}
+        }
+        crypto_clean(Bytes{data:&mut z[0] as *f64 as *u8,len:96});
+    }
+    crypto_clean(Bytes{data:&mut m.params as *NNParameters as *u8,len:size_of(NNParameters) as u64});
+    crypto_clean(Bytes{data:&mut m.opt as *NNOptimizer as *u8,len:size_of(NNOptimizer) as u64});
+    nn_close(m);
+    rc
+}
+fn inspect(p:*u8,n:u64,kind:u32,out:*Summary)->i32 {
+    out.length=n;
+    if kind==ASSET_FILE {return 0;}
+    if kind==ASSET_MODEL || kind==ASSET_CHECKPOINT {
+        return model_result(p,n,kind==ASSET_CHECKPOINT,out);
+    }
+    if kind==ASSET_QISA {
+        let mut bad:u32=0;
+        let image:*QImage=match qisa_load(p,n,&mut bad as *u32) {
+            Result::Ok(v)=>v,Result::Err(_)=>{return 68;}
+        };
+        out.entries=image.header.count;
+        crypto_clean(Bytes{data:image.header as *u8,len:n});
+        qisa_free(image);
+        return 0;
+    }
+    RELEASE_INVALID
+}
+fn number(s:*u8)->Result<u64,i32> {
+    let mut n:i64=0;
+    if !parse_bounded_i64(s,9223372036854775807,&mut n as *i64) || n<=0 {return Result::Err(2);}
+    Result::Ok(n as u64)
+}
+fn run(argc:i32,a:**u8)->Result<(),i32> {
+    if argc<7 {return Result::Err(2);}
+    let kind:u64=number(a[3])?;
+    if kind>4 {return Result::Err(2);}
+    let r:ReleaseId=ReleaseId{id:number(a[2])?,kind:kind as u32,generation:number(a[4])?};
+    if argc==8 && strcmp(a[1],"inventory")==0 {
+        let recipient:own ProviderKey=public_key(a[5])?;
+        let cms:own Loaded=load_file(a[6],ASSET_MAX_ENVELOPE)?;
+        return write_file(a[7],release_inventory(r,&recipient,EncryptedAsset{data:view(&cms)})?);
+    }
+    let install:bool=argc==10 && strcmp(a[1],"install")==0;
+    if !install && !(argc==7 && strcmp(a[1],"read")==0) {return Result::Err(2);}
+    let publisher:own ProviderKey=public_key(a[5])?;
+    let key:own ProviderKey=pipe_key()?;
+    let mut summary:Summary=Summary{length:0,entries:0,epoch:0,probability:0.0};
+    let out:*Summary=&mut summary as *Summary;
+    let mut consume:_=|p:*u8,n:u64|inspect(p,n,kind as u32,out);
+    let mut generation:u64=r.generation;
+    if install {
+        let m:own Loaded=load_file(a[7],RELEASE_MAX)?;
+        let sig:own Loaded=load_file(a[8],8192)?;
+        let cms:own Loaded=load_file(a[9],ASSET_MAX_ENVELOPE)?;
+        let b:ReleaseData=ReleaseData{manifest:view(&m),signature:view(&sig),cms:EncryptedAsset{data:view(&cms)}};
+        store_install(a[6],r,b,&publisher,&key,&mut consume)?;
+    } else {
+        generation=store_read(a[6],r,&publisher,&key,&mut consume)?;
+    }
+    printf("{\"id\":%llu,\"kind\":%u,\"generation\":%llu,\"bytes\":%llu,\"entries\":%u,\"epoch\":%llu,\"probability\":%.17g}\n",
+           r.id,r.kind,generation,summary.length,summary.entries,summary.epoch,summary.probability);
+    Result::Ok(())
+}
+fn main(argc:i32,a:**u8)->i32 {match run(argc,a) {Result::Ok(_)=>0,Result::Err(e)=>e}}

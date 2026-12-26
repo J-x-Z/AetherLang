@@ -1,0 +1,15 @@
+// The actual release predicates also run without a cryptographic provider.
+// This exhaustive check covers only the 2^3 possible status triples.
+use asset_gate::*;
+fn main()->i32 {
+    let mut mask:u32=0;
+    while mask<8 {
+        let result:u32=asset_authorize(mask&1,(mask>>1)&1,(mask>>2)&1);
+        if (result==1)!=(mask==7) {return 1;}
+        mask+=1;
+    }
+    if asset_checked_len(16777216,16777216)!=16777216 ||
+       asset_checked_len(18446744073709551615,16777216)!=0 ||
+       asset_pending(0)!=1 || asset_pending(1)!=0 {return 2;}
+    0
+}

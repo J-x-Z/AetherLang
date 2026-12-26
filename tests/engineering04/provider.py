@@ -41,7 +41,7 @@ class Rig:
         (self.w/(label+".der")).write_bytes(cert)
         return key
 
-def vectors(r):
+def vectors(r, *, cms_disabled=False):
     w=r.w
     (w/"abc").write_bytes(b"abc")
     (w/"empty").write_bytes(b"")
@@ -75,6 +75,13 @@ def vectors(r):
     r.op("seal","rfc.pub","abc","bad",code=61)
     assert not (w/"bad").exists()
     r.checks+=["wrong operation","empty plaintext","invalid certificate"]
+    if cms_disabled:
+        r.op("seal","recipient.der","abc","sample.cms",code=63)
+        assert not (w/"sample.cms").exists()
+        r.tool("cms","-encrypt","-binary","-outform","DER","-aes-256-gcm","-aes256-wrap",
+               "-in","abc","-recip","recipient.der",code=3)
+        r.checks+=["CMS API unavailable, no output","CMS CLI unavailable"]
+        return
     r.op("seal","recipient.der","abc","sample.cms")
     assert r.tool("cms","-decrypt","-inform","DER","-binary","-in","sample.cms","-inkey",
                   "/dev/stdin","-keyform","DER",data=key)==b"abc"
@@ -98,13 +105,18 @@ def prepare(a):
     return w,program,info
 
 if __name__=="__main__":
-    a=options().parse_args()
+    parser=options()
+    parser.add_argument("--expect-cms-disabled",action="store_true",
+                        help="Require working EVP keys and signatures but failed CMS ML-KEM, e.g. OpenSSL 3.5.10")
+    a=parser.parse_args()
     w,p,info=prepare(a)
     with tempfile.TemporaryDirectory(dir=w) as d:
         r=Rig(Path(d),a.openssl.resolve(),p)
         report=dict(build=info,provider=r.tool("version").decode().strip(),
                     library=checksum(a.libcrypto),discovery=json.loads(r.op("probe")),cases=r.checks)
         print(report["provider"],report["discovery"],flush=True)
-        vectors(r)
+        report["runtime"]=r.op("version").decode().strip()
+        assert report["runtime"] in report["provider"]
+        vectors(r,cms_disabled=a.expect_cms_disabled)
         print(len(r.checks),"checks passed")
         (w/"provider.json").write_text(json.dumps(report,indent=2)+"\n")

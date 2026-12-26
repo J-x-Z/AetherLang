@@ -1,0 +1,87 @@
+// Detached EVP signature over an ordinary JSON inventory, supplied byte for
+// byte. The recipient and publisher identities are independent trust inputs.
+// No key, plaintext, compiler code or path is taken from the inventory.
+use crypto_provider::*;
+use asset_profile::{asset_content_length,ASSET_MAX_BYTES,ASSET_MAX_ENVELOPE};
+use result::Result;
+use bytes::{Bytes,bytes_equal};
+use vec::{Vec,vec_new,vec_reserve,vec_free};
+use sha256::sha256_hex;
+use json::*;
+
+extern "C" {
+    fn snprintf(dst:*u8,n:usize,fmt:*u8,...)->i32;
+}
+
+pub const ASSET_FILE:u32=1;
+pub const ASSET_MODEL:u32=2;
+pub const ASSET_CHECKPOINT:u32=3;
+pub const ASSET_QISA:u32=4;
+pub const RELEASE_INVALID:i32=65;
+pub const RELEASE_MAX:u64=1024;
+pub struct ReleaseId {id:u64,kind:u32,generation:u64}
+pub struct ReleaseData {manifest:Bytes,signature:Bytes,cms:EncryptedAsset}
+
+pub fn release_id_valid(r:ReleaseId)->bool {
+    r.id>0 && r.id<=9223372036854775807 && r.kind>=ASSET_FILE && r.kind<=ASSET_QISA &&
+    r.generation>0 && r.generation<=9223372036854775807
+}
+pub fn release_inventory(r:ReleaseId,recipient:&own ProviderKey,cms:EncryptedAsset)->Result<Vec<u8>,i32> {
+    if !release_id_valid(r) || recipient.algorithm!=ALG_ML_KEM768 {return Result::Err(RELEASE_INVALID);}
+    let n:u64=asset_content_length(cms.data.data,cms.data.len);
+    if n==0 {return Result::Err(RELEASE_INVALID);}
+    let key:AssetDigest=crypto_key_id(recipient)?;
+    let digest:AssetDigest=crypto_digest(cms.data)?;
+    let spki:[u8;65]=sha256_hex(key.bytes);
+    let content:[u8;65]=sha256_hex(digest.bytes);
+    let mut out:Vec<u8>=vec_new();
+    if !vec_reserve(&mut out as *Vec<u8>,RELEASE_MAX) {return Result::Err(CRYPTO_MEMORY);}
+    let count:i32=snprintf(out.data,RELEASE_MAX as usize,
+        "{\"format\":1,\"id\":%llu,\"kind\":%u,\"generation\":%llu,\"length\":%llu,\"recipient\":\"%s\",\"sha256\":\"%s\"}\n",
+        r.id,r.kind,r.generation,n,&spki[0] as *u8,&content[0] as *u8);
+    if count<=0 || count as u64>=RELEASE_MAX {
+        vec_free(&mut out as *Vec<u8>);return Result::Err(RELEASE_INVALID);
+    }
+    out.len=count as u64;
+    Result::Ok(out)
+}
+fn check_hex(text:Bytes,value:AssetDigest)->bool {
+    let hex:[u8;65]=sha256_hex(value.bytes);
+    bytes_equal(text,Bytes{data:&hex[0] as *u8,len:64})
+}
+fn inspect(root:*JsonValue,expected:ReleaseId,recipient:&own ProviderKey,cms:EncryptedAsset)->Result<u64,i32> {
+    if json_kind(root)!=JSON_OBJECT || root.count!=7 {return Result::Err(RELEASE_INVALID);}
+    let version:u64=json_u64(json_get(root,"format"))?;
+    let id:u64=json_u64(json_get(root,"id"))?;
+    let kind:u64=json_u64(json_get(root,"kind"))?;
+    let gen:u64=json_u64(json_get(root,"generation"))?;
+    let len:u64=json_u64(json_get(root,"length"))?;
+    if version!=1 || id!=expected.id || kind!=expected.kind as u64 || gen!=expected.generation ||
+       len==0 || len>ASSET_MAX_BYTES {return Result::Err(RELEASE_INVALID);}
+    let key:Bytes=json_text(json_get(root,"recipient"))?;
+    let content:Bytes=json_text(json_get(root,"sha256"))?;
+    if !check_hex(key,crypto_key_id(recipient)?) || !check_hex(content,crypto_digest(cms.data)?) ||
+       asset_content_length(cms.data.data,cms.data.len)!=len {
+        return Result::Err(RELEASE_INVALID);
+    }
+    Result::Ok(len)
+}
+
+// The caller keeps a stable, read-only snapshot for the whole call. Do not
+// cache this decision or transfer the callback's temporary pointer elsewhere.
+pub fn with_release<C>(expected:ReleaseId,r:ReleaseData,publisher:&own ProviderKey,
+                       recipient:&own ProviderKey,consume:&mut C)->Result<i32,i32> {
+    if !release_id_valid(expected) || r.manifest.len==0 || r.manifest.len>RELEASE_MAX ||
+       r.cms.data.len==0 || r.cms.data.len>ASSET_MAX_ENVELOPE ||
+       recipient.algorithm!=ALG_ML_KEM768 || !recipient.private_key {
+        return Result::Err(RELEASE_INVALID);
+    }
+    let sig:AssetSignature=AssetSignature{data:r.signature,algorithm:publisher.algorithm};
+    if !crypto_verify(publisher,r.manifest,sig) {return Result::Err(CRYPTO_REJECT);}
+    let doc:*JsonDoc=json_parse(r.manifest.data,r.manifest.len)?;
+    let check:Result<u64,i32>=inspect(doc.root,expected,recipient,r.cms);
+    json_free(doc);
+    let signed_length:u64=check?;
+    let mut accepted:_=|p:*u8,n:u64|p!=0 as *u8 && n==signed_length;
+    crypto_open(recipient,r.cms,&mut accepted,consume)
+}

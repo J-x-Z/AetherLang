@@ -1,0 +1,19 @@
+// These predicates mediate the real call sites in secure_asset. They reason about reported facts, not about libcrypto.
+// 1 means satisfied, 0 means rejected. Byte counts are unsigned.
+pub fn asset_authorize(publisher:u32,length_ok:u32,authenticated:u32)->u32
+    [requires publisher<=1,requires length_ok<=1,requires authenticated<=1,
+     ensures result<=publisher,ensures result<=length_ok,ensures result<=authenticated] pure {
+    if publisher==0 {return 0;}
+    if length_ok==0 {return 0;}
+    authenticated
+}
+pub fn asset_checked_len(sink:u64,expected:u64)->u64
+    [requires expected<=16777216,ensures result<=expected,ensures result<=sink] pure {
+    if sink!=expected {return 0;}
+    expected
+}
+pub fn asset_pending(freed:u32)->u32
+    [requires freed<=1,ensures result+freed==1] pure {
+    if freed==0 {return 1;}
+    0
+}

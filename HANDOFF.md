@@ -6,7 +6,7 @@
 
 ## 0.4.0-dev 本地候选 · 2026-12-26
 
-分支 `work/aetherlang-04` 从 `70280e7` 开始，公开版与安装版保持 0.3.3。工作目录 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/engineering-04-20261226`。从仓库根执行 `. ../aetherlang-upgrade-work/engineering-04-20261226/env.sh`。用 `git rev-parse HEAD` 核对当前代码。[基线](docs/results/engineering04/baseline.json)与[能力矩阵](docs/results/engineering04/matrix.json)分开记录，原始运行日志在 `$D/base`。基线的种子、两代自举和三包应用通过。`9bc47a6` 支持可配置的源图预算，`e86bbc3` 将契约接入两个编译器。`python3 tests/engineering04/verify.py --compiler "$D/bin/aethc-native" --jxz "$D/bin/jxz" --work-dir "$D/work/verify"` 复现[局部验证](docs/VERIFY.md)。下一项是接通统一 AD、混合模型训练和异步服务。
+分支 `work/aetherlang-04` 从 `70280e7` 开始，公开版与安装版保持 0.3.3。工作目录 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/engineering-04-20261226`。从仓库根执行 `. ../aetherlang-upgrade-work/engineering-04-20261226/env.sh`。用 `git rev-parse HEAD` 核对当前代码。[基线](docs/results/engineering04/baseline.json)与[能力矩阵](docs/results/engineering04/matrix.json)分开记录，原始运行日志在 `$D/base`。基线的种子、两代自举和三包应用通过。`9bc47a6` 支持可配置的源图预算，`e86bbc3` 将契约接入两个编译器。`python3 tests/engineering04/verify.py --compiler "$D/bin/aethc-native" --jxz "$D/bin/jxz" --work-dir "$D/work/verify"` 复现[局部验证](docs/VERIFY.md)。`22c561c` 修复两端复合表达式中的借用延续。AD、7 类模型、70 次固定实验和常驻服务已接入，数据在 `$D/work/{study,service}`。本机候选运行 `python3 -B tests/engineering04/locker.py --compiler "$D/bin/aethc-native" --jxz "$D/bin/jxz" --openssl "$OPENSSL_DIR/bin/openssl" --libcrypto "$OPENSSL_DIR/lib/libcrypto.dylib" --work-dir "$D/work/locker-repro"` 复现[加密加载与故障恢复](docs/PROTECTED_RELEASES.md)。下一项是部署精度、ONNX 与离线交互页，同时保留常驻服务的 3600 秒原始记录。
 
 ## 0.3.3 正式版与日用安装 · 2026-12-23
 

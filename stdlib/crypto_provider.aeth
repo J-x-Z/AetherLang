@@ -21,6 +21,7 @@ pub struct AssetDigest {bytes:[u8;32]}
 pub struct AssetSignature {algorithm:u32,data:Bytes}
 pub struct EncryptedAsset {data:Bytes}
 extern "C" {
+    fn OpenSSL_version(kind:i32)->*u8;
     fn OPENSSL_cleanse(ptr:*void,n:u64);
     fn CRYPTO_memcmp(a:*void,b:*void,n:usize)->i32;
     fn RAND_bytes(ptr:*u8,count:i32)->i32;
@@ -59,6 +60,8 @@ extern "C" {
     fn ERR_clear_error();
 }
 
+// Borrowed, read-only string with the loaded library's version.
+pub fn crypto_version()->*u8 {OpenSSL_version(0)}
 pub fn crypto_clean(bytes:Bytes) {
     if bytes.data!=0 as *u8 && bytes.len!=0 {OPENSSL_cleanse(bytes.data as *void,bytes.len);}
 }

@@ -2,6 +2,7 @@
 // profile, recipient authentication and an independent publisher/content pin.
 // Callbacks borrow the same buffer synchronously and must not retain pointers.
 use asset_profile::asset_content_length;
+use asset_gate::{asset_checked_len,asset_authorize,asset_pending};
 use c_abi::CLong;
 use result::Result;
 
@@ -50,13 +51,18 @@ pub fn with_verified_asset<V,C>(data:*u8,len:u64,key:*void,verify:&mut V,consume
     let n:CLong=BIO_ctrl(sink,BIO_CTRL_INFO,0,(&mut bytes as **u8) as *void);
     let mut status:Result<i32,i32>=Result::Err(ASSET_AUTH);
     if bytes!=0 as *u8 && n>0 {
-        if ok && n as u64==expected {
-            if verify(bytes,expected) {status=Result::Ok(consume(bytes,expected));}
+        let count:u64=asset_checked_len(n as u64,expected);
+        if ok && count!=0 {
+            // Successful CMS_decrypt covers both the recipient operation and
+            // the GCM tag. Don't even call the pin verifier on partial data.
+            let pin:bool=verify(bytes,count);
+            if asset_authorize(pin as u32,(count!=0) as u32,ok as u32)==1 {status=Result::Ok(consume(bytes,count));}
             else {status=Result::Err(ASSET_PIN);}
         }
         OPENSSL_cleanse(bytes as *void,n as u64);
     }
-    BIO_free(sink);
+    let released:bool=BIO_free(sink)==1;
+    if asset_pending(released as u32)!=0 {return Result::Err(ASSET_MEMORY);}
     status
 }
 

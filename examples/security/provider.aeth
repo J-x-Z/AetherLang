@@ -14,6 +14,10 @@ fn show(digest:AssetDigest) {
     printf("%s\n",&h[0] as *u8);
 }
 fn run(argc:i32,a:**u8)->Result<(),i32> {
+    if argc==2 && strcmp(a[1],"version")==0 {
+        printf("%s\n",crypto_version());
+        return Result::Ok(());
+    }
     if argc==2 && strcmp(a[1],"probe")==0 {
         let c:Capabilities=crypto_probe();
         printf("{\"random\":%d,\"ed25519\":%d,\"ml_dsa65\":%d,\"ml_kem768\":%d,\"gcm\":%d}\n",

@@ -1,0 +1,142 @@
+// Local, trusted SQLite history floor. Contains only public metadata,
+// signatures and CMS. A client must protect this directory against rollback.
+// Read callbacks are synchronous and must not re-enter the database.
+use asset_release::*;
+use asset_profile::ASSET_MAX_ENVELOPE;
+use crypto_provider::*;
+use bytes::Bytes;
+use result::Result;
+extern "C" {
+    fn sqlite3_open_v2(name:*u8,db:**void,flags:i32,vfs:*u8)->i32;
+    fn sqlite3_close_v2(db:*void)->i32;
+    fn sqlite3_busy_timeout(db:*void,ms:i32)->i32;
+    fn sqlite3_limit(db:*void,category:i32,n:i32)->i32;
+    fn sqlite3_exec(db:*void,sql:*u8,callback:*void,arg:*void,error:*void)->i32;
+    fn sqlite3_prepare_v2(db:*void,sql:*u8,len:i32,out:**void,tail:*void)->i32;
+    fn sqlite3_bind_int64(stmt:*void,index:i32,n:i64)->i32;
+    fn sqlite3_bind_blob(stmt:*void,index:i32,data:*void,len:i32,dtor:*void)->i32;
+    fn sqlite3_step(stmt:*void)->i32;
+    fn sqlite3_changes(db:*void)->i32;
+    fn sqlite3_column_int64(stmt:*void,col:i32)->i64;
+    fn sqlite3_column_blob(stmt:*void,col:i32)->*u8;
+    fn sqlite3_column_type(stmt:*void,col:i32)->i32;
+    fn sqlite3_column_bytes(stmt:*void,col:i32)->i32;
+    fn sqlite3_finalize(stmt:*void)->i32;
+    fn strncmp(a:*u8,b:*u8,n:usize)->i32;
+}
+pub const STORE_FAILED:i32=66;
+pub const STORE_STALE:i32=67;
+const ROW:i32=100;
+const DONE:i32=101;
+const BLOB:i32=4;
+fn exec_sql(db:*void,sql:*u8)->bool {
+    let nil:*void=0 as *void;
+    sqlite3_exec(db,sql,nil,nil,nil)==0
+}
+fn open_db(path:*u8,create:bool)->Result<*void,i32> {
+    if path==0 as *u8 || path[0]==0 || path[0]==58 || strncmp(path,"file:",5)==0 {
+        return Result::Err(STORE_FAILED);
+    }
+    let mut db:*void=0 as *void;
+    let mode:i32=if create {6} else {1};
+    if sqlite3_open_v2(path,&mut db as **void,mode,0 as *u8)!=0 ||
+       sqlite3_busy_timeout(db,3000)!=0 || !exec_sql(db,"PRAGMA trusted_schema=OFF") {
+        sqlite3_close_v2(db);return Result::Err(STORE_FAILED);
+    }
+    sqlite3_limit(db,0,16908288);
+    Result::Ok(db)
+}
+fn prepare(db:*void,sql:*u8,id:u64)->Result<*void,i32> {
+    let mut stmt:*void=0 as *void;
+    if sqlite3_prepare_v2(db,sql,-1,&mut stmt as **void,0 as *void)!=0 ||
+       sqlite3_bind_int64(stmt,1,id as i64)!=0 {
+        sqlite3_finalize(stmt);return Result::Err(STORE_FAILED);
+    }
+    Result::Ok(stmt)
+}
+fn bind(stmt:*void,i:i32,b:Bytes)->bool {
+    // SQLITE_STATIC. The owner outlives the statement. No deferred use.
+    b.data!=0 as *u8 && b.len>0 && b.len<=ASSET_MAX_ENVELOPE &&
+    sqlite3_bind_blob(stmt,i,b.data as *void,b.len as i32,0 as *void)==0
+}
+fn blob(stmt:*void,i:i32,limit:u64)->Result<Bytes,i32> {
+    if sqlite3_column_type(stmt,i)!=BLOB {return Result::Err(STORE_FAILED);}
+    let p:*u8=sqlite3_column_blob(stmt,i);
+    let n:i32=sqlite3_column_bytes(stmt,i);
+    if p==0 as *u8 || n<=0 || n as u64>limit {return Result::Err(STORE_FAILED);}
+    Result::Ok(Bytes{data:p,len:n as u64})
+}
+fn fresh(db:*void,r:ReleaseId)->Result<(),i32> {
+    let s:*void=prepare(db,"SELECT kind,generation FROM installed WHERE id=?1",r.id)?;
+    let rc:i32=sqlite3_step(s);
+    let ok:bool=rc==DONE || (rc==ROW && sqlite3_column_int64(s,0)==r.kind as i64 &&
+        sqlite3_column_int64(s,1)<r.generation as i64);
+    if sqlite3_finalize(s)!=0 || (rc!=ROW && rc!=DONE) {return Result::Err(STORE_FAILED);}
+    if !ok {return Result::Err(STORE_STALE);}
+    Result::Ok(())
+}
+fn persist(db:*void,r:ReleaseId,b:ReleaseData)->Result<(),i32> {
+    let s:*void=prepare(db,
+        "INSERT INTO installed(id,kind,generation,manifest,sig,cms) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO UPDATE SET generation=excluded.generation,manifest=excluded.manifest,sig=excluded.sig,cms=excluded.cms WHERE installed.kind=excluded.kind AND installed.generation<excluded.generation",r.id)?;
+    let ok:bool=sqlite3_bind_int64(s,2,r.kind as i64)==0 &&
+        sqlite3_bind_int64(s,3,r.generation as i64)==0 && bind(s,4,b.manifest) &&
+        bind(s,5,b.signature) && bind(s,6,b.cms.data) &&
+        sqlite3_step(s)==DONE && sqlite3_changes(db)==1;
+    if sqlite3_finalize(s)!=0 || !ok || !exec_sql(db,"COMMIT") {return Result::Err(STORE_FAILED);}
+    Result::Ok(())
+}
+fn transaction<C>(db:*void,r:ReleaseId,b:ReleaseData,publisher:&own ProviderKey,
+                  recipient:&own ProviderKey,validate:&mut C)->Result<(),i32> {
+    if !exec_sql(db,"PRAGMA synchronous=FULL") || !exec_sql(db,"BEGIN IMMEDIATE") ||
+       !exec_sql(db,"CREATE TABLE IF NOT EXISTS installed(id INTEGER PRIMARY KEY,kind INTEGER NOT NULL,generation INTEGER NOT NULL,manifest BLOB NOT NULL,sig BLOB NOT NULL,cms BLOB NOT NULL)") {
+        return Result::Err(STORE_FAILED);
+    }
+    fresh(db,r)?;
+    let status:i32=with_release(r,b,publisher,recipient,validate)?;
+    if status!=0 {return Result::Err(status);}
+    persist(db,r,b)
+}
+// Validation must be free of external effects. Publish derived state only
+// after success. A failed transaction, including a failed COMMIT, rolls back.
+pub fn store_install<C>(path:*u8,r:ReleaseId,b:ReleaseData,publisher:&own ProviderKey,
+                        recipient:&own ProviderKey,validate:&mut C)->Result<(),i32> {
+    if !release_id_valid(r) {return Result::Err(RELEASE_INVALID);}
+    let db:*void=open_db(path,true)?;
+    let status:Result<(),i32>=transaction(db,r,b,publisher,recipient,validate);
+    match status {Result::Ok(_)=>{},Result::Err(_)=>{exec_sql(db,"ROLLBACK");}}
+    sqlite3_close_v2(db);
+    status
+}
+fn read_row<C>(s:*void,floor:ReleaseId,publisher:&own ProviderKey,
+               recipient:&own ProviderKey,consume:&mut C)->Result<u64,i32> {
+    if sqlite3_step(s)!=ROW {return Result::Err(STORE_FAILED);}
+    let gen:i64=sqlite3_column_int64(s,1);
+    if gen<floor.generation as i64 || sqlite3_column_int64(s,0)!=floor.kind as i64 {
+        return Result::Err(STORE_STALE);
+    }
+    let r:ReleaseId=ReleaseId{id:floor.id,kind:floor.kind,generation:gen as u64};
+    let manifest:Bytes=blob(s,2,RELEASE_MAX)?;
+    let sig:Bytes=blob(s,3,8192)?;
+    let cms:Bytes=blob(s,4,ASSET_MAX_ENVELOPE)?;
+    let b:ReleaseData=ReleaseData{manifest:manifest,signature:sig,cms:EncryptedAsset{data:cms}};
+    let status:i32=with_release(r,b,publisher,recipient,consume)?;
+    if status!=0 {return Result::Err(status);}
+    Result::Ok(r.generation)
+}
+pub fn store_read<C>(path:*u8,floor:ReleaseId,publisher:&own ProviderKey,
+                     recipient:&own ProviderKey,consume:&mut C)->Result<u64,i32> {
+    if !release_id_valid(floor) {return Result::Err(RELEASE_INVALID);}
+    let db:*void=open_db(path,false)?;
+    let query:Result<*void,i32>=prepare(db,
+        "SELECT kind,generation,manifest,sig,cms FROM installed WHERE id=?1",floor.id);
+    let out:Result<u64,i32>=match query {
+        Result::Ok(s)=>{
+            let result:Result<u64,i32>=read_row(s,floor,publisher,recipient,consume);
+            sqlite3_finalize(s);
+            result
+        },
+        Result::Err(e)=>Result::Err(e)
+    };
+    sqlite3_close_v2(db);
+    out
+}
