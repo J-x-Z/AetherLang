@@ -455,6 +455,87 @@
       "section": 11,
       "description": "复核独立 HTML 的哈希及 Chromium 无网络、无 GPU、file:// 交互。",
       "change": "e4f776ceb5ec66b9cc04e631dfc6e3a6e0ef0ac6"
+    },
+    "candidate-legacy": {
+      "file": "raw/candidate-legacy.json.gz",
+      "sha256": "ee0b7103b87303440bc14e00d9f1154222869cd26dba4db63072e45caf86e24d",
+      "json_sha256": "6564c14adad32691f3dc3d3f2c88799529de15d51c181e320f4a5c20d6b0fc80",
+      "bytes": 1574,
+      "section": 2,
+      "description": "兼容回归，保留旧断言失败、修复后的测试和两条自举摘要。工作树阶段变化见记录。",
+      "change": "7946b6e036e4521e9ef09a887c7620104a706831"
+    },
+    "candidate-clean": {
+      "file": "raw/candidate-clean.json.gz",
+      "sha256": "a93327166a107b10bb5d3f04e4be95d1a9d949530adea38e9791eda97b05e448",
+      "json_sha256": "0b5ccd0f6cc9d1ff428fc4242688bc79e0de0a3744bd9eb0caf222be646ece40",
+      "bytes": 6115,
+      "section": 1,
+      "description": "空 Cargo 目标、离线依赖缓存、无 Aether 工具的最小 PATH、单独指定 Python 3.13。无种子路径的普通 JXZ 和原生量子示例。",
+      "change": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9"
+    },
+    "candidate-sdk": {
+      "file": "raw/candidate-sdk.json.gz",
+      "sha256": "24a404d57be0b9f458b00ff72e33899332ee6d441c05c3285f37299f7687cff3",
+      "json_sha256": "fd6ed8223770727ea9dc1078eb2b032f1375f3aadf2c7c3c019a2ec3313ac5e5",
+      "bytes": 59131,
+      "section": 1,
+      "description": "macOS 可迁移包及临时安装、Windows x64 交叉包与离线网页。三份归档逐项解压校验，仅统计真实运行平台。",
+      "change": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9"
+    },
+    "candidate-devices": {
+      "file": "raw/candidate-devices.json.gz",
+      "sha256": "8e672ceef95985c46af736d0d446678cacbd9fac5608e7dbbcecf1fc2e5b9589",
+      "json_sha256": "f9412a07507d404d830dbd40877bfce69cf3de8a4d0cd6624b87698c3ce1722f",
+      "bytes": 54045,
+      "section": 8,
+      "description": "直接使用开发包中的编译器、标准库、提供方和 ADK，在同一块 M4 上实跑 Metal 与 MoltenVK。",
+      "change": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9"
+    },
+    "candidate-browser": {
+      "file": "raw/candidate-browser.json.gz",
+      "sha256": "2dd62a0438683a534011f0d1135edea8e354ce1f315d82409bf7727cd705530c",
+      "json_sha256": "c03923c0f4ccab0225fb8b0fab7e081875898b48af83c95f998b7aa89e94ef32",
+      "bytes": 38404,
+      "section": 11,
+      "description": "候选包工具重新生成三个页面，在 Chromium、Firefox、WebKit 及单独无网、无 GPU 的 Chromium 导航页复查。",
+      "change": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9"
+    },
+    "candidate-full": {
+      "file": "raw/candidate-full.json.gz",
+      "sha256": "512ad119be47093273f1eb69277034dffd7145e66ab81f08b21ec176a2a1fc69",
+      "json_sha256": "c3184ca6e859522b23942d5189a6dc82cc1c8e227fefb8b43cdab3969be86e88",
+      "bytes": 21651,
+      "section": 2,
+      "description": "最终开发包编译器驱动的完整源码测试，保留 38 步命令与日志摘要、C/LLVM 所有权矩阵和时间上限负例。",
+      "change": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9"
+    },
+    "candidate-verification": {
+      "file": "raw/candidate-verification.json.gz",
+      "sha256": "edac28e98acea2593035a7c5d905551be07163c9b6d590abdd8b5c81e730e01e",
+      "json_sha256": "d876204bb8b0daa9175cc5357a9e238bd2283eeda0aef708f0a2143988ab016f",
+      "bytes": 7921,
+      "section": 3,
+      "description": "同一套工具的局部验证、反例、改写、窗口、独立转移对照与检查、IR、证明及重放配对耗时。",
+      "change": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9"
+    },
+    "candidate-elapsed": {
+      "file": "raw/candidate-elapsed.json.gz",
+      "sha256": "42b45914d9590b503223b4d943e3d0162d19b560cbdb8a421be801f95cd7b2e7",
+      "json_sha256": "540b2b4bf7afd2607bf8bebc3844e50544a0e5a41045bf31f93be9a640af7950",
+      "bytes": 56569,
+      "section": 9,
+      "description": "精确、联合采样与读出翻转三条件，按从数据生成到末轮报告的时长配对的 30 次混合和 30 次 MLP 重训，另计保存和推理。",
+      "change": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9"
+    },
+    "candidate-curves": {
+      "file": "raw/candidate-curves.json.gz",
+      "sha256": "84034949758da69a660754fa7c2eab0a9b76a12f94068e00502b30980a241b61",
+      "json_sha256": "161108582e02e8a1de934e7ecb807719c2682febc4877c3186be71dbb1ec579d",
+      "bytes": 4082568,
+      "section": 9,
+      "description": "30 个匹配总训练时长的控制组逐轮数据。混合组逐轮数据随 candidate-elapsed 保存。",
+      "change": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9"
     }
   }
 }

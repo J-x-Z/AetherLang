@@ -1,217 +1,866 @@
 {
-  "source": "70280e7673c0824e2f571f3ff2570fe750d67f55",
-  "stage": "baseline",
+  "source": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9",
+  "stage": "candidate",
+  "baseline": "70280e7673c0824e2f571f3ff2570fe750d67f55",
+  "notes": [
+    "命令默认在仓库根目录使用新输出目录，变量见 docs/ENGINEERING04.md。Windows 原生项在解压目录使用 PowerShell。",
+    "每行 commit 为主要实现或验收对应的提交，evidence 对应 catalog.json 中的数据集。多阶段数据以记录中的版本、工具与输入哈希为准。",
+    "按列明的消费者和目标计数。partial 表示实际运行的子集尚有功能边界。blocked-device 表示本机无对应验收设备，unrun 表示未运行。"
+  ],
   "counts": {
-    "pass": 4,
-    "fail": 1,
-    "partial": 1,
-    "blocked-device": 0,
-    "unrun": 11
+    "pass": 42,
+    "fail": 0,
+    "partial": 7,
+    "blocked-device": 2,
+    "unrun": 1
   },
   "cases": [
     {
       "section": 1,
       "name": "bootstrap",
-      "source": "src_aether/core/aethc.aeth",
-      "consumer": "jxz + examples/verified/app",
-      "target": "arm64 macOS",
-      "implementation": "self-hosted, Clang",
-      "command": "python3 scripts/build_selfhost.py --seed \"$SEED\" --work-dir \"$OUT/boot\" --output \"$OUT/aethc-native\"",
+      "source": "scripts/build_native_sdk.sh",
+      "consumer": "jxz · examples/verified/app",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "Rust C 种子 → Aether 自举前端 → Clang",
+      "command": "python3 -B scripts/engineering04.py cpu --out \"$OUT\"",
       "status": "pass",
-      "detail": "C and LLVM fixed points, 2 packages consumed by app. Cross targets separate.",
-      "commit": "70280e7673c0824e2f571f3ff2570fe750d67f55"
+      "detail": "空 Cargo 目标，复用锁定的离线依赖。首代后脱离种子，逐字节比较两代 C 与 LLVM 文本。开发目录链接检出中的标准库和检查器。",
+      "commit": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9",
+      "evidence": [
+        "candidate-clean",
+        "clean-cpu"
+      ]
+    },
+    {
+      "section": 1,
+      "name": "sdk-install",
+      "source": "scripts/package.py",
+      "consumer": "临时安装、JXZ、多包应用、推理服务",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "本机双种子、自举及重定位库",
+      "command": "python3 -B tests/engineering04/smoke.py --package \"$KIT\" --work-dir \"$OUT/install\" --openssl \"$O/bin/openssl\" --libcrypto \"$LIB\"",
+      "status": "pass",
+      "detail": "校验包内每个文件，安装到带空格及非 ASCII 的独立前缀。无系统覆盖安装。",
+      "commit": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9",
+      "evidence": [
+        "candidate-sdk"
+      ]
+    },
+    {
+      "section": 1,
+      "name": "linux-guests",
+      "source": "tests/engineering04/linux_guest.py",
+      "consumer": "两套 Linux 用户态、JXZ 和服务",
+      "target": "Debian 13.8 guest · x86-64 / ARM64",
+      "implementation": "Aether / Zig 交叉链接 + QEMU TCG",
+      "command": "python3 -B scripts/engineering04.py linux --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --zig \"$ZIG\" --linux-dir \"$GUESTS\"",
+      "status": "pass",
+      "detail": "客户机实际运行编译器、生成 C 和 LLVM 文本，运行两个预链接推理服务。未在客户机执行 Clang 或原生硬件验收。",
+      "commit": "e518595f1875f83c49cc3df9e43d826f483e2c68",
+      "evidence": [
+        "linux-guests",
+        "targets"
+      ]
+    },
+    {
+      "section": 1,
+      "name": "windows-kit",
+      "source": "scripts/package_windows.py",
+      "consumer": "Windows 开发包",
+      "target": "macOS → Windows x86-64",
+      "implementation": "自举 + Zig 交叉链接",
+      "command": "python3 -B scripts/package_windows.py --compiler \"$KIT/aethc-core\" --output \"$OUT/windows\" --work-dir \"$OUT/win-build\" --zig \"$ZIG\" --vulkan-include \"$VK_INCLUDE\" --vulkan-library \"$VK_WIN_LIB\"",
+      "status": "pass",
+      "detail": "检查 x64 PE、清单与压缩包。此项只统计交叉构建和链接。",
+      "commit": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9",
+      "evidence": [
+        "candidate-sdk",
+        "targets"
+      ]
+    },
+    {
+      "section": 1,
+      "name": "windows-native",
+      "source": "tests/bootstrap_windows_native.py",
+      "consumer": "Windows 原生自举与 JXZ",
+      "target": "Windows x86-64",
+      "implementation": "Windows 用户态和宿主 C 工具链",
+      "command": "./Test-Native.ps1 -Clang \"$Clang\" -Python \"$Python\" -WorkDir \"$Out\"",
+      "status": "unrun",
+      "detail": "本轮未在 Windows 机器执行。使用归档 README 中的原生命令准备工具链，不能由交叉链接推出运行成功。",
+      "commit": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9",
+      "evidence": [
+        "candidate-sdk"
+      ]
     },
     {
       "section": 2,
       "name": "baseline",
-      "source": "scripts/test.sh",
-      "consumer": "tests/contracts.py",
-      "target": "arm64 macOS",
-      "implementation": "Rust seed",
-      "command": "python3 tests/contracts.py --compiler \"$SEED\" --work-dir \"$OUT/contracts\"",
+      "source": "Cargo.lock",
+      "consumer": "候选与起点差异",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "Git 归档、固定工具和输入",
+      "command": "git show 70280e7:Cargo.lock | shasum -a 256",
       "status": "pass",
-      "detail": "132 cases. Native failure preserved in baseline.",
-      "commit": "70280e7673c0824e2f571f3ff2570fe750d67f55"
+      "detail": "保留 70280e7 的首次矩阵、拒绝样本和早期分组结果。命令复算基线依赖锁摘要，旧版重跑须检出对应版本。",
+      "commit": "70280e7673c0824e2f571f3ff2570fe750d67f55",
+      "evidence": [
+        "before-async",
+        "before-memory",
+        "early-runs"
+      ]
+    },
+    {
+      "section": 2,
+      "name": "compatibility",
+      "source": "scripts/test.sh",
+      "consumer": "历史 Core、Script、JXZ、运行时和自举测试",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "Rust、Clang、两代编译器",
+      "command": "sh scripts/test.sh llvm",
+      "status": "pass",
+      "detail": "保留旧测试错误地拒绝资源组声明的失败。修正后另测非法聚合的存储、传递、复制和返回。测试开跑与自举阶段的版本分别记录。",
+      "commit": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9",
+      "evidence": [
+        "candidate-legacy",
+        "legacy"
+      ]
     },
     {
       "section": 3,
       "name": "contracts",
-      "source": "src_aether/core/parser.aeth",
-      "consumer": "examples/verified/app",
-      "target": "hosted C, LLVM",
-      "implementation": "self-hosted",
-      "command": "verify",
-      "status": "fail",
-      "detail": "Native compiler rejects requires.",
-      "commit": "70280e7673c0824e2f571f3ff2570fe750d67f55"
+      "source": "src_aether/core/checked_ir.aeth",
+      "consumer": "JXZ 七函数，多包依赖与证书",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "自举检查后 IR + 独立 Python 检查器",
+      "command": "(cd examples/verified && \"$JXZ\" workspace app verify --strict --json)",
+      "status": "pass",
+      "detail": "断言、旧值、循环和效果子集。检查输入绑定，反例与未知分开，严格模式两者都失败。FFI 和不支持的 IR 不获得证明。",
+      "commit": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9",
+      "evidence": [
+        "candidate-verification",
+        "integrated-verify"
+      ]
+    },
+    {
+      "section": 3,
+      "name": "array-windows",
+      "source": "tools/verify/kernel.py",
+      "consumer": "切片、队列、形状、只读窗口、改写",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "区间与差分约束，独立解释器，C / LLVM 实跑",
+      "command": "python3 -B tests/engineering04/verify.py --compiler \"$AETHC\" --jxz \"$JXZ\" --work-dir \"$OUT/verify\"",
+      "status": "pass",
+      "detail": "810 个窗口组合、202248 次算术转移、15 个错误程序各在两后端触发 trap。只重放本地义务，不据此删除常规构建检查。",
+      "commit": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9",
+      "evidence": [
+        "candidate-verification",
+        "array-windows"
+      ]
+    },
+    {
+      "section": 3,
+      "name": "finite",
+      "source": "tools/verify/machine.py",
+      "consumer": "故意在内部输入遗漏的函数",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "有限域枚举和最小反例",
+      "command": "python3 -B scripts/engineering04.py full --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --seed \"$SEED\"",
+      "status": "pass",
+      "detail": "边界探测为未知，遍历 u8 输入时在 117 找到反例。不能据此推断任意域。",
+      "commit": "7e609fb885a68fb50102dc9fae8016acf6dd6139",
+      "evidence": [
+        "finite-hole",
+        "finite"
+      ]
     },
     {
       "section": 4,
       "name": "language",
-      "source": "src_aether/core/project.aeth",
-      "consumer": "tests/bootstrap_modules.py",
-      "target": "hosted C, LLVM",
-      "implementation": "self-hosted",
-      "command": "language",
+      "source": "src_aether/core/semantic.aeth",
+      "consumer": "Core 与 Script 程序、语义负例",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "Rust 种子和 Aether 自举，C / LLVM，O0 / O2",
+      "command": "python3 -B scripts/engineering04.py full --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --seed \"$SEED\"",
       "status": "partial",
-      "detail": "286 checks, old limits apply.",
-      "commit": "70280e7673c0824e2f571f3ff2570fe750d67f55"
+      "detail": "共同语料按检查、生成、输出和诊断验收。Script 是受限前端，未实现各语法与各目标的任意组合。",
+      "commit": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9",
+      "evidence": [
+        "candidate-full",
+        "integrated-language",
+        "integrated-tools"
+      ]
+    },
+    {
+      "section": 4,
+      "name": "project-budget",
+      "source": "src_aether/core/project.aeth",
+      "consumer": "多文件程序与深度拒绝",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "迭代模块遍历、分块分配",
+      "command": "python3 -B tests/engineering04/graph.py --compiler \"$AETHC\" --work-dir \"$OUT/graph\"",
+      "status": "pass",
+      "detail": "自举默认 4096 模块、深度 256、源码 64 MiB、分配区 768 MiB。导入组和 AST 嵌套另有限制。",
+      "commit": "9b639d08e91729158ca5b597c852bac2583e2fed",
+      "evidence": [
+        "integrated-tools",
+        "candidate-full"
+      ]
+    },
+    {
+      "section": 4,
+      "name": "interfaces",
+      "source": "src_aether/core/dynamic.aeth",
+      "consumer": "带约束泛型、数组和借用 dyn",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "静态实例化和闭世界分派",
+      "command": "python3 -B scripts/engineering04.py full --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --seed \"$SEED\"",
+      "status": "partial",
+      "detail": "9 个正例、54 个负例。关联类型、默认方法和多个静态约束可用。dyn 要求已知实现，不能含关联类型和超接口。",
+      "commit": "9b639d08e91729158ca5b597c852bac2583e2fed",
+      "evidence": [
+        "integrated-language",
+        "candidate-full"
+      ]
+    },
+    {
+      "section": 4,
+      "name": "patterns",
+      "source": "src_aether/core/pattern_coverage.aeth",
+      "consumer": "枚举、元组、范围、守卫",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "编译器覆盖检查和枚举参考",
+      "command": "python3 -B scripts/engineering04.py full --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --seed \"$SEED\"",
+      "status": "pass",
+      "detail": "12312 个分支选择。NaN 和正负零用守卫，拒绝浮点字面量模式与受限的所有者移动。",
+      "commit": "9b639d08e91729158ca5b597c852bac2583e2fed",
+      "evidence": [
+        "integrated-language",
+        "candidate-full"
+      ]
+    },
+    {
+      "section": 4,
+      "name": "ownership",
+      "source": "src_aether/core/borrow.aeth",
+      "consumer": "局部资源组与枚举负载",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "编译期所有权与两后端析构验证",
+      "command": "python3 -B tests/language_memory.py --compiler \"$AETHC\" --seed \"$SEED\" --work-dir \"$OUT/memory\" --sanitize",
+      "status": "pass",
+      "detail": "独立字段的移动与补回，组整体不得复制、放入普通聚合或进入异步帧。无裸指针自动安全保证。",
+      "commit": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9",
+      "evidence": [
+        "candidate-full",
+        "lifetimes",
+        "before-memory"
+      ]
+    },
+    {
+      "section": 4,
+      "name": "stdlib",
+      "source": "tests/engineering04/stdlib_surface.py",
+      "consumer": "两编译器标准库模块",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "逐根模块检查与代码生成",
+      "command": "python3 -B scripts/engineering04.py full --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --seed \"$SEED\"",
+      "status": "pass",
+      "detail": "每套 169 个根模块。只说明所测组合能编译，运行验证按消费者分别登记。",
+      "commit": "9b639d08e91729158ca5b597c852bac2583e2fed",
+      "evidence": [
+        "integrated-tools",
+        "candidate-full"
+      ]
+    },
+    {
+      "section": 4,
+      "name": "kernel",
+      "source": "tests/kernel_timer.py",
+      "consumer": "无宿主程序、时钟中断和客户机调试",
+      "target": "x86-64 / AArch64 QEMU",
+      "implementation": "Aether ABI + Clang/LLD + QEMU",
+      "command": "python3 -B scripts/engineering04.py kernel --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --seed \"$SEED\" --zig \"$ZIG\"",
+      "status": "pass",
+      "detail": "两架构无宿主运行及调试，定时器限 x86-64。无物理启动。",
+      "commit": "e4f776ceb5ec66b9cc04e631dfc6e3a6e0ef0ac6",
+      "evidence": [
+        "targets",
+        "acceptance"
+      ]
+    },
+    {
+      "section": 5,
+      "name": "async",
+      "source": "src_aether/core/async_lower.aeth",
+      "consumer": "任务、闭包、错误传播和挂起点",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "编译器状态机，协作式轮询",
+      "command": "python3 -B scripts/engineering04.py full --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --seed \"$SEED\"",
+      "status": "partial",
+      "detail": "具名调用实参、分支、泛型、显式间接递归。挂起借用限能重建的任务内共享值，不保证任意借用或跨线程转移。",
+      "commit": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9",
+      "evidence": [
+        "candidate-full",
+        "integrated-language",
+        "lifetimes"
+      ]
+    },
+    {
+      "section": 5,
+      "name": "tasks",
+      "source": "stdlib/task_compute.aeth",
+      "consumer": "统一 CPU、模拟与 GPU 任务",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "票据、取消、代次、背压和 Metal",
+      "command": "python3 -B scripts/engineering04.py device --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\"",
+      "status": "pass",
+      "detail": "真实 Metal 测 FP32 GEMM。vQPU 在 CPU 运行。丢失用通知注入，在途命令需排空，未自动重放副作用。",
+      "commit": "e4f776ceb5ec66b9cc04e631dfc6e3a6e0ef0ac6",
+      "evidence": [
+        "device-integration",
+        "integrated-tasks"
+      ]
     },
     {
       "section": 5,
       "name": "service",
-      "source": "stdlib/vq_service.aeth",
-      "consumer": "inference",
-      "target": "loopback",
-      "implementation": "native",
-      "command": "service",
-      "status": "unrun",
-      "detail": "No inference soak yet.",
-      "commit": "70280e7673c0824e2f571f3ff2570fe750d67f55"
+      "source": "examples/inference/server.aeth",
+      "consumer": "本机推理、取消与版本切换",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "Aether 事件循环 + 平台套接字、线程和时钟 FFI",
+      "command": "python3 -B scripts/engineering04.py long --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\"",
+      "status": "pass",
+      "detail": "独立常驻 3600 秒，62153 项全部到终态并释放。短测每后端 32 客户端线程发 512 个请求。回环无身份验证，计算用 CPU。",
+      "commit": "1490f6276cc320262438c9dea763b00899ecf710",
+      "evidence": [
+        "service-hour",
+        "integrated-tasks",
+        "candidate-full"
+      ]
+    },
+    {
+      "section": 5,
+      "name": "protected-service",
+      "source": "examples/security/serve.aeth",
+      "consumer": "认证模型的常驻推理",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "同一服务核心 + 外部库",
+      "command": "python3 -B scripts/engineering04.py long --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --openssl \"$O/bin/openssl\" --libcrypto \"$LIB\"",
+      "status": "pass",
+      "detail": "独立常驻 3600 秒，61973 项全部回收。不同进程的延迟差不能直接当作认证成本。",
+      "commit": "dc94eb18abf3d4161277088a54c31f6ce0e16b78",
+      "evidence": [
+        "protected-hour",
+        "authenticated-loads"
+      ]
     },
     {
       "section": 6,
       "name": "incremental",
-      "source": "jxz/src/build.aeth",
-      "consumer": "examples/verified/app",
-      "target": "host",
-      "implementation": "JXZ",
-      "command": "build",
-      "status": "unrun",
-      "detail": "Compilation and dependency caches are different.",
-      "commit": "70280e7673c0824e2f571f3ff2570fe750d67f55"
+      "source": "jxz/src/unit_graph.aeth",
+      "consumer": "编译器、JXZ、跨包泛型和 1 万至 100 万行合成程序",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "LLVM 分区缓存与并行编译",
+      "command": "python3 -B scripts/engineering04.py scale --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\"",
+      "status": "partial",
+      "detail": "62 对增量与全量。锁文件、目标、签名和实现变化均有样本。最多 64 单元，仍须全图检查和链接，小应用热缓存可更慢。",
+      "commit": "a785350a6a92cc65bfb4db9199d24e26bbae283f",
+      "evidence": [
+        "build-scale",
+        "integrated-workspace"
+      ]
+    },
+    {
+      "section": 6,
+      "name": "packages",
+      "source": "jxz/src/selection.aeth",
+      "consumer": "同名多版本、平台条件、别名、锁定和编辑器",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "Aether 版本求解与离线解析",
+      "command": "python3 -B scripts/engineering04.py full --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --seed \"$SEED\"",
+      "status": "pass",
+      "detail": "相同图共享身份和锁文件。数字三段版本与显式范围，注册表签名固定与旧版精确请求继续有效。",
+      "commit": "9b639d08e91729158ca5b597c852bac2583e2fed",
+      "evidence": [
+        "integrated-workspace",
+        "candidate-full"
+      ]
+    },
+    {
+      "section": 6,
+      "name": "optimizer",
+      "source": "src_aether/core/integer_identities.aeth",
+      "consumer": "张量、数值归约和推理",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "带开关的改写 + Clang LTO / PGO",
+      "command": "python3 -B scripts/engineering04.py quality --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --seed \"$SEED\" --reference-compiler \"$REFERENCE\" --max-slowdown 1.20",
+      "status": "pass",
+      "detail": "保留未优化对照、向量化日志、严格浮点和变慢样本。只针对给定工作负载。",
+      "commit": "e4f776ceb5ec66b9cc04e631dfc6e3a6e0ef0ac6",
+      "evidence": [
+        "profile-final",
+        "profile-operators"
+      ]
+    },
+    {
+      "section": 6,
+      "name": "editor",
+      "source": "src_aether/core/lsp_server.aeth",
+      "consumer": "格式、lint、跨包跳转与重命名",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "自举 LSP 与 JXZ",
+      "command": "python3 -B scripts/engineering04.py full --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --seed \"$SEED\"",
+      "status": "pass",
+      "detail": "跨包图、UTF-16 位置、补全、重命名与冲突拒绝。改名只对可解析目标生效。",
+      "commit": "9b639d08e91729158ca5b597c852bac2583e2fed",
+      "evidence": [
+        "integrated-workspace",
+        "candidate-full"
+      ]
+    },
+    {
+      "section": 6,
+      "name": "debugger",
+      "source": "src_aether/core/debug_llvm.aeth",
+      "consumer": "局部值、泛型调用与恢复后的异步帧",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "本机 DWARF + LLDB",
+      "command": "python3 -B tests/debug04.py --compiler \"$AETHC\" --work \"$OUT/debug\" --report \"$OUT/debug.json\"",
+      "status": "pass",
+      "detail": "本机 C 和 LLVM 实际断点、局部变量、调用栈和继续执行。QEMU 客户机另列，未验证 Windows 调试器。",
+      "commit": "0feb6249bd34086735c917dc55b15e31af5cfe79",
+      "evidence": [
+        "host-debug",
+        "resume-failures",
+        "targets"
+      ]
+    },
+    {
+      "section": 6,
+      "name": "quality",
+      "source": "tests/engineering04/quality.py",
+      "consumer": "编译器语料、运行时、模型、任务解码",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "故障缩减、覆盖率、消毒器和性能阈值",
+      "command": "python3 -B scripts/engineering04.py quality --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --seed \"$SEED\" --reference-compiler \"$REFERENCE\" --max-slowdown 1.20",
+      "status": "pass",
+      "detail": "201 个语料，保留失败输入处理。TSan 证据限专用的双线程夹具，不等同于所有服务路径无竞争。",
+      "commit": "e4f776ceb5ec66b9cc04e631dfc6e3a6e0ef0ac6",
+      "evidence": [
+        "quality-final",
+        "acceptance"
+      ]
     },
     {
       "section": 7,
       "name": "math",
+      "source": "stdlib/tensor_strides.aeth",
+      "consumer": "批量、视图、稀疏、复数与求解",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "Aether 张量 + NumPy 参考",
+      "command": "python3 -B scripts/engineering04.py references --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\"",
+      "status": "partial",
+      "detail": "FP32/64、步长、广播、别名和选定算子。设备仅实现部分运算，精度和驻留需显式管理。",
+      "commit": "e4f776ceb5ec66b9cc04e631dfc6e3a6e0ef0ac6",
+      "evidence": [
+        "independent",
+        "device-integration"
+      ]
+    },
+    {
+      "section": 7,
+      "name": "ad",
       "source": "stdlib/autodiff.aeth",
-      "consumer": "tests/math_values.py",
-      "target": "CPU",
-      "implementation": "stdlib",
-      "command": "python3 tests/math_values.py --compiler \"$SEED\" --work-dir \"$OUT/math\"",
+      "consumer": "共享参数、JVP/VJP、复数与检查点",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "Aether AD + FP64 差分 / PyTorch",
+      "command": "python3 -B scripts/engineering04.py references --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\"",
       "status": "pass",
-      "detail": "27 baseline cases.",
-      "commit": "70280e7673c0824e2f571f3ff2570fe750d67f55"
+      "detail": "重算与共享梯度有独立对照。自定义算子需显式导数，不承诺任意程序可自动求导。",
+      "commit": "99903d53760ad7963af2ea66e2d1a72e1116b257",
+      "evidence": [
+        "gradients",
+        "checkpoint",
+        "independent"
+      ]
     },
     {
       "section": 7,
       "name": "nn",
-      "source": "stdlib/autodiff.aeth",
-      "consumer": "models",
-      "target": "CPU",
-      "implementation": "stdlib",
-      "command": "nn",
-      "status": "unrun",
-      "detail": "No candidate test.",
-      "commit": "70280e7673c0824e2f571f3ff2570fe750d67f55"
+      "source": "examples/learning/train.aeth",
+      "consumer": "MLP、合成条纹 CNN、短序列注意力",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "Aether stdlib nn + FP64 CPU",
+      "command": "python3 -B scripts/engineering04.py full --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --seed \"$SEED\"",
+      "status": "pass",
+      "detail": "固定生成器，128 / 48 / 128，五个初始化种子，不搜索超参。CNN 和注意力限此小型任务。",
+      "commit": "99903d53760ad7963af2ea66e2d1a72e1116b257",
+      "evidence": [
+        "training",
+        "curves",
+        "torch",
+        "candidate-full"
+      ]
+    },
+    {
+      "section": 7,
+      "name": "deploy",
+      "source": "stdlib/nn_format.aeth",
+      "consumer": "检查点、只读模型、FP32 和 INT8 部署",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "ANM1 与有限的 ONNX 导出",
+      "command": "python3 -B scripts/engineering04.py references --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\"",
+      "status": "partial",
+      "detail": "续训、损坏输入拒绝及 ONNX Runtime 独立读回。ONNX 仅支持指定 FP32 MLP 子集，不替代任意图导入。",
+      "commit": "3d33f1c0b4910f5d1f76f5a824e5b66719defa42",
+      "evidence": [
+        "deploy",
+        "independent"
+      ]
     },
     {
       "section": 8,
       "name": "mps",
-      "source": "stdlib/quantum_mps.aeth",
-      "consumer": "MPS and noise",
-      "target": "CPU",
-      "implementation": "simulation",
-      "command": "mps",
-      "status": "unrun",
-      "detail": "Legacy MPS adjacent, bond cap 32.",
-      "commit": "70280e7673c0824e2f571f3ff2570fe750d67f55"
+      "source": "stdlib/quantum_mps_route.aeth",
+      "consumer": "非相邻门、观测、QISA 任务和迁移",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "Aether 预算驱动 MPS 与 FP64 参考",
+      "command": "python3 -B scripts/engineering04.py full --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --seed \"$SEED\"",
+      "status": "pass",
+      "detail": "动态键维、换线、谱截断、成本与预算拒绝。丢弃权重只记录局部误差，QISA 仍有 31 线限制。",
+      "commit": "e9bf9bb4755726f08417164d9a1f8026076dd679",
+      "evidence": [
+        "mps",
+        "routed"
+      ]
+    },
+    {
+      "section": 8,
+      "name": "open-system",
+      "source": "stdlib/quantum_open.aeth",
+      "consumer": "时间分箱、阻尼、相关噪声和轨迹",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "FP64 密度矩阵与轨迹抽样",
+      "command": "python3 -B scripts/engineering04.py full --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --seed \"$SEED\"",
+      "status": "pass",
+      "detail": "实测密度矩阵至 10 线。12 线只表示实现预算上界。教学测量模型不代表任意开放系统。",
+      "commit": "e9bf9bb4755726f08417164d9a1f8026076dd679",
+      "evidence": [
+        "mps",
+        "routed"
+      ]
     },
     {
       "section": 8,
       "name": "qisa",
-      "source": "stdlib/qisa.aeth",
-      "consumer": "routing and QEC",
-      "target": "CPU",
-      "implementation": "simulation",
-      "command": "qisa",
-      "status": "unrun",
-      "detail": "Subset only.",
-      "commit": "70280e7673c0824e2f571f3ff2570fe750d67f55"
+      "source": "stdlib/qasm.aeth",
+      "consumer": "受控、伴随、拓扑路由与参数反馈",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "AQI1 + OpenQASM 3 子集 + QIR 导出",
+      "command": "python3 -B tests/qisa04.py --compiler \"$AETHC\" --work-dir \"$OUT/qisa\" --backends llvm c --clang \"$(command -v clang)\"",
+      "status": "partial",
+      "detail": "仅往返支持的语法与门，QIR 参考执行有范围限制。未运行真实量子硬件。",
+      "commit": "dcf91fe9906bfbc793365520649f4ef5c0163629",
+      "evidence": [
+        "qisa",
+        "independent"
+      ]
+    },
+    {
+      "section": 8,
+      "name": "qec-debug",
+      "source": "stdlib/qec.aeth",
+      "consumer": "重复码、小型表面码、单步与检查点",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "Aether 稳定子、解码及 Stim / Aer 对照",
+      "command": "python3 -B scripts/engineering04.py references --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --plugins \"$PLUGIN_DIR\"",
+      "status": "pass",
+      "detail": "多轮综合征、检测事件及逻辑错误统计。检查内部状态是模拟器特权，不能移植为硬件调试。",
+      "commit": "e4f776ceb5ec66b9cc04e631dfc6e3a6e0ef0ac6",
+      "evidence": [
+        "independent",
+        "qisa"
+      ]
     },
     {
       "section": 8,
       "name": "devices",
-      "source": "tests/quantum_scale.py",
-      "consumer": "statevector",
-      "target": "Metal, Vulkan",
-      "implementation": "device",
-      "command": "device",
-      "status": "unrun",
-      "detail": "No candidate test.",
-      "commit": "70280e7673c0824e2f571f3ff2570fe750d67f55"
+      "source": "tests/hetero04.py",
+      "consumer": "6、12、16、20、22 线预算与调度",
+      "target": "Apple M4 / Chromium",
+      "implementation": "原生 CPU、Metal、WASM 标量 / SIMD 和 WebGPU",
+      "command": "python3 -B scripts/engineering04.py device --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\"",
+      "status": "pass",
+      "detail": "命令复跑原生 M4。浏览器分组另见 HETERO04。传输、提交和读回分列，保留自动调度误选。",
+      "commit": "146f596679d81a8dd1d8a13c972c1a1d99c8c78f",
+      "evidence": [
+        "heterogeneous",
+        "device-integration"
+      ]
+    },
+    {
+      "section": 8,
+      "name": "layer-device",
+      "source": "stdlib/quantum_layer_device.aeth",
+      "consumer": "8 / 12 线批量前向与伴随",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "Aether 核、Metal、Vulkan / MoltenVK",
+      "command": "python3 -B scripts/engineering04.py device --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\"",
+      "status": "pass",
+      "detail": "同一块 M4，设备对照共 1503180 个值。命令复跑 Metal。两种接口的训练仅种子 11，投影和优化仍由 CPU 完成。",
+      "commit": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9",
+      "evidence": [
+        "candidate-devices",
+        "layer-device",
+        "device-integration"
+      ]
+    },
+    {
+      "section": 8,
+      "name": "other-gpus",
+      "source": "tests/engineering04/layer_device.py",
+      "consumer": "跨供应商批量层",
+      "target": "独立 Vulkan GPU",
+      "implementation": "Vulkan 驱动与设备提供方",
+      "command": "python3 -B tests/engineering04/layer_device.py --compiler \"$AETHC\" --work-dir \"$OUT/vulkan\" --device vulkan --provider \"$PROVIDER\" --backends llvm c",
+      "status": "blocked-device",
+      "detail": "本轮 M4 上 MoltenVK 的实测不覆盖独立 GPU 或移动驱动，需相应设备与平台编译的提供方。",
+      "commit": "150d50c12c7f4a3b02f757447755ba17131e5274",
+      "evidence": [
+        "layer-device"
+      ]
     },
     {
       "section": 9,
       "name": "hybrid",
-      "source": "stdlib/quantum_shift.aeth",
-      "consumer": "hybrid experiments",
-      "target": "CPU",
-      "implementation": "simulation",
-      "command": "hybrid",
-      "status": "unrun",
-      "detail": "No advantage assumed.",
-      "commit": "70280e7673c0824e2f571f3ff2570fe750d67f55"
+      "source": "stdlib/quantum_layer.aeth",
+      "consumer": "双月、振子、消融、精确与有限采样",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "经典投影 + 角度编码、纠缠、Pauli 观测和分类头",
+      "command": "python3 -B scripts/engineering04.py full --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --seed \"$SEED\"",
+      "status": "pass",
+      "detail": "五种子共用固定划分。训练主表是 4 线 CPU，更新预算不含验证。混合层保留为研究接口，默认建议经典模型。",
+      "commit": "99903d53760ad7963af2ea66e2d1a72e1116b257",
+      "evidence": [
+        "training",
+        "joint",
+        "sampled-risk",
+        "timed-curves"
+      ]
+    },
+    {
+      "section": 9,
+      "name": "gradients",
+      "source": "stdlib/autodiff_quantum.aeth",
+      "consumer": "反向、参数平移、共享参数",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "精确态梯度与独立解析、中心差分",
+      "command": "python3 -B scripts/engineering04.py references --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\"",
+      "status": "pass",
+      "detail": "逐参数核对。有限采样训练采用专用估计器，不向任意有噪反馈过程外推。",
+      "commit": "99903d53760ad7963af2ea66e2d1a72e1116b257",
+      "evidence": [
+        "gradients",
+        "layer-device"
+      ]
+    },
+    {
+      "section": 9,
+      "name": "elapsed",
+      "source": "examples/learning/train.aeth",
+      "consumer": "六种任务条件、30 对逐种子重训",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "单线程 CPU，Aether 单调时钟",
+      "command": "python3 -B tests/engineering04/shots.py --compiler \"$AETHC\" --elapsed --work-dir \"$OUT/elapsed\"",
+      "status": "pass",
+      "detail": "匹配从生成数据到报告末轮的时长。跨预算的完整轮仍计入，进程和保存另计，停止后才评估。",
+      "commit": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9",
+      "evidence": [
+        "candidate-elapsed"
+      ]
     },
     {
       "section": 10,
       "name": "assets",
-      "source": "stdlib/secure_asset.aeth",
-      "consumer": "tests/security_assets.py",
-      "target": "arm64 macOS",
-      "implementation": "FFI OpenSSL 4.0.3",
-      "command": "assets",
+      "source": "stdlib/crypto_provider.aeth",
+      "consumer": "JXZ 资源和旧格式",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "OpenSSL EVP / CMS 与 CLI、已知答案",
+      "command": "python3 -B scripts/engineering04.py crypto --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --openssl \"$O/bin/openssl\" --libcrypto \"$LIB\"",
       "status": "pass",
-      "detail": "60 runs with disposable keys.",
-      "commit": "70280e7673c0824e2f571f3ff2570fe750d67f55"
+      "detail": "3.5.10 实际封装失败并拒绝消费。3.6.5、4.0.3 通过旧格式和事务，4.1.1 有签名、封装和 CLI 解密。命令测试一套本地提供方。",
+      "commit": "dc94eb18abf3d4161277088a54c31f6ce0e16b78",
+      "evidence": [
+        "providers",
+        "authenticated-loads"
+      ]
     },
     {
       "section": 10,
       "name": "sealed-model",
-      "source": "stdlib/secure_asset.aeth",
-      "consumer": "models",
-      "target": "host",
-      "implementation": "FFI OpenSSL",
-      "command": "seal",
-      "status": "unrun",
-      "detail": "No plaintext fallback.",
-      "commit": "70280e7673c0824e2f571f3ff2570fe750d67f55"
+      "source": "stdlib/asset_store.aeth",
+      "consumer": "文件、ANM1 模型、训练检查点、QISA",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "OpenSSL + Aether 持有者 + SQLite",
+      "command": "python3 -B scripts/engineering04.py crypto --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --openssl \"$O/bin/openssl\" --libcrypto \"$LIB\"",
+      "status": "pass",
+      "detail": "认证后交付，5 次加载和 31 个拒绝样本。依赖可信持久状态。本机解密后宿主可见，未验物理断电。",
+      "commit": "e4f776ceb5ec66b9cc04e631dfc6e3a6e0ef0ac6",
+      "evidence": [
+        "authenticated-loads",
+        "candidate-sdk",
+        "protected-hour"
+      ]
+    },
+    {
+      "section": 10,
+      "name": "gate",
+      "source": "stdlib/asset_gate.aeth",
+      "consumer": "资源消费、界限及清理计数",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "三项外围契约和状态组合",
+      "command": "python3 -B scripts/engineering04.py crypto --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --openssl \"$O/bin/openssl\" --libcrypto \"$LIB\"",
+      "status": "pass",
+      "detail": "仅覆盖包装函数的局部性质。库、调度、FFI 和调用顺序仍受信。",
+      "commit": "e4f776ceb5ec66b9cc04e631dfc6e3a6e0ef0ac6",
+      "evidence": [
+        "authenticated-loads",
+        "providers"
+      ]
     },
     {
       "section": 10,
       "name": "bb84",
-      "source": "stdlib/quantum.aeth",
-      "consumer": "educational simulation",
-      "target": "CPU",
-      "implementation": "simulation",
-      "command": "bb84",
-      "status": "unrun",
-      "detail": "No production keys.",
-      "commit": "70280e7673c0824e2f571f3ff2570fe750d67f55"
+      "source": "stdlib/education_bb84.aeth",
+      "consumer": "独立教学页和 CLI",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "教育模拟，解析值和多轮统计",
+      "command": "python3 -B tests/bb84.py --compiler \"$AETHC\" --work-dir \"$OUT/bb84\" --backends llvm c",
+      "status": "pass",
+      "detail": "只输出汇总，不生成可用密钥。不涉及实际通信信道和完整后处理。",
+      "commit": "8711b81f7da32660dabc69b0bf4ee51deb7dc752",
+      "evidence": [
+        "bb84",
+        "browser"
+      ]
     },
     {
       "section": 11,
       "name": "web",
-      "source": "scripts/build_web.sh",
-      "consumer": "offline comparison",
-      "target": "scalar WASM",
-      "implementation": "simulation",
-      "command": "web",
-      "status": "unrun",
-      "detail": "No device inference implied.",
-      "commit": "70280e7673c0824e2f571f3ff2570fe750d67f55"
+      "source": "examples/web/playground04/app.mjs",
+      "consumer": "受限纯函数、参数化量子核和虚拟文件",
+      "target": "Chromium / Firefox / WebKit · macOS",
+      "implementation": "Aether 前端 + 单线程 WASM / Worker",
+      "command": "python3 -B scripts/engineering04.py web --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --require-gpu chromium",
+      "status": "pass",
+      "detail": "file://、无网络、无跨源隔离的三引擎实际执行。CPU 参考、SDK 与工作台分开。页面不是通用操作系统环境。",
+      "commit": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9",
+      "evidence": [
+        "candidate-browser",
+        "browser",
+        "offline-html"
+      ]
+    },
+    {
+      "section": 11,
+      "name": "web-model",
+      "source": "examples/web/hybrid.aeth",
+      "consumer": "模型比较与 BB84",
+      "target": "Chromium / Firefox / WebKit · macOS",
+      "implementation": "标量 FP64 WASM Worker",
+      "command": "python3 -B scripts/engineering04.py web --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --require-gpu chromium",
+      "status": "pass",
+      "detail": "公开权重。比较页 268 次调用来自 12 个输入组合的重复操作。静态文件未包含私钥。",
+      "commit": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9",
+      "evidence": [
+        "candidate-browser",
+        "browser",
+        "offline-html"
+      ]
+    },
+    {
+      "section": 11,
+      "name": "webgpu",
+      "source": "tests/playground04.py",
+      "consumer": "浏览器计算与回滚",
+      "target": "Chromium · Apple M4",
+      "implementation": "Metal 3 上的真实 WebGPU",
+      "command": "python3 -B scripts/engineering04.py web --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --require-gpu chromium",
+      "status": "pass",
+      "detail": "仅 Chromium 实机。提交后主动销毁设备，检查复用和回退。不能据此推断驱动自然故障恢复概率。",
+      "commit": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9",
+      "evidence": [
+        "candidate-browser",
+        "browser",
+        "heterogeneous"
+      ]
+    },
+    {
+      "section": 11,
+      "name": "mobile-web",
+      "source": "examples/web/playground04/index.html",
+      "consumer": "离线页面与编辑器",
+      "target": "移动真机",
+      "implementation": "实体移动浏览器",
+      "command": "shasum -a 256 -c SHA256SUMS",
+      "status": "blocked-device",
+      "detail": "交付包内核对摘要后在设备浏览器打开 index.html，逐项测试工作台、模型和教学页。本轮仅有桌面小视口。",
+      "commit": "e4f776ceb5ec66b9cc04e631dfc6e3a6e0ef0ac6",
+      "evidence": [
+        "offline-html",
+        "browser"
+      ]
     },
     {
       "section": 12,
       "name": "references",
-      "source": "scripts/benchmark.py",
-      "consumer": "independent comparisons",
-      "target": "host",
-      "implementation": "reference",
-      "command": "bench",
-      "status": "unrun",
-      "detail": "No synthetic score.",
-      "commit": "70280e7673c0824e2f571f3ff2570fe750d67f55"
+      "source": "tests/engineering04/service_bench.py",
+      "consumer": "吞吐、延迟、数值、模拟、服务和互操作",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "C 回环基线、PyTorch、NumPy、ONNX Runtime、Aer、Stim",
+      "command": "python3 -B scripts/engineering04.py references --compiler \"$AETHC\" --jxz \"$JXZ\" --out \"$OUT\" --plugins \"$PLUGIN_DIR\"",
+      "status": "pass",
+      "detail": "C 固定请求服务处理的功能更少。分开记录编译、推理、进程和调用同一外部库的开销。",
+      "commit": "e4f776ceb5ec66b9cc04e631dfc6e3a6e0ef0ac6",
+      "evidence": [
+        "independent",
+        "service-comparison",
+        "torch",
+        "providers"
+      ]
+    },
+    {
+      "section": 12,
+      "name": "proof-cost",
+      "source": "tests/engineering04/verification_cost.py",
+      "consumer": "相同工作区检查、验证和重放",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "JXZ + 自举编译器 + 检查器",
+      "command": "python3 -B tests/engineering04/verification_cost.py --compiler \"$AETHC\" --jxz \"$JXZ\" --work-dir \"$OUT/proof-cost\"",
+      "status": "pass",
+      "detail": "一次预热，八次轮换。包含生成新 IR 和启动进程，重放仍要检查证书。",
+      "commit": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9",
+      "evidence": [
+        "candidate-verification"
+      ]
+    },
+    {
+      "section": 12,
+      "name": "recompute",
+      "source": "tests/engineering04/receipts.py",
+      "consumer": "原始样本、哈希、计数与统计",
+      "target": "macOS arm64 / Apple M4",
+      "implementation": "Python 标准库",
+      "command": "python3 -B tests/engineering04/receipts.py && python3 -B tests/engineering04/metrics.py",
+      "status": "pass",
+      "detail": "只检查归档一致性和聚合结果。不能替代重新运行或对归档来源做认证。",
+      "commit": "8f314f40fb1764ec0de546c0d4873c6718cc3ca9",
+      "evidence": [
+        "candidate-full",
+        "training",
+        "build-scale",
+        "quality-final"
+      ]
     }
   ]
 }

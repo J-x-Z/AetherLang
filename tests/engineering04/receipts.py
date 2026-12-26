@@ -399,8 +399,165 @@ def sessions(data):
     assert len(loads["locker"]["loads"]) == 5 and len(loads["locker"]["rejections"]) == 31
 
 
+def matrix(path, data):
+    table=json.loads((path/"matrix.json").read_bytes())
+    baseline=json.loads((path/"baseline-matrix.json").read_bytes())
+    assert table["stage"]=="candidate" and baseline["stage"]=="baseline"
+    assert table["baseline"]==baseline["source"]!=table["source"]
+    assert re.fullmatch(r"[0-9a-f]{40}",table["source"])
+    assert {r["section"] for r in table["cases"]}==set(range(1,13))
+    names={r["name"] for r in table["cases"]}
+    assert len(names)==len(table["cases"]) and names.issuperset(r["name"] for r in baseline["cases"])
+    counts=collections.Counter(row["status"] for row in table["cases"])
+    assert set(counts)<=set(STATUSES) and table["counts"]=={s:counts[s] for s in STATUSES}
+    for row in table["cases"]:
+        for k in ("name","source","consumer","target","implementation","command","detail"):
+            assert row[k].strip() and not re.search(r"/(?:Users|Volumes)/",row[k])
+        assert re.fullmatch(r"[0-9a-f]{40}",row["commit"])
+        assert row["evidence"] and set(row["evidence"])<=data.keys()
+        src=(ROOT/row["source"]).resolve()
+        assert src.is_relative_to(ROOT) and src.is_file(),row["source"]
+    return table["source"]
+
+
+def elapsed_pairs(report,config):
+    """Recheck whole-epoch stops and paired intervals without pooling the seeds."""
+    assert report["config"]==config and len(report["pairs"])==30
+    for task in (1,2):
+        for mode,(shots,ppm) in config["conditions"].items():
+            rows=[p for p in report["pairs"] if (p["hybrid"]["task"],p["hybrid"]["condition"])==(task,mode)]
+            assert [r["hybrid"]["seed"] for r in rows]==config["seeds"]
+            for pair in rows:
+                h,m=pair["hybrid"],pair["mlp"]
+                budget=h["fit"]["total_ns"]
+                assert h["fit"]["epoch"]==config["epochs"] and budget==m["budget_ns"]
+                assert h["fit"]["joint_shots"]==shots and h["fit"]["flip_ppm"]==ppm
+                assert m["fit"]["before_last_ns"]<budget<=m["fit"]["total_ns"]
+                assert pair["overrun_ns"]==m["fit"]["total_ns"]-budget
+                for row,kind in ((h,3),(m,1)):
+                    run=row["fit"]
+                    assert row["condition"]==mode and row["task"]==run["dataset"]==task
+                    assert row["seed"]==h["seed"] and run["params"]==13 and run["kind"]==kind
+                    assert run["steps"]==8*run["epoch"] and 0<run["fit_ns"]+run["validation_ns"]<=run["total_ns"]
+                    assert row["eval"]["n"]==128 and row["eval"]["accuracy"]==row["eval"]["correct"]/128
+                    assert row["eval"]["shots"]==(128*shots if kind==3 else 0)
+            s=report["summary"][f"{task}-{mode}"]
+            a,b=([r[k]["eval"]["accuracy"] for r in rows] for k in ("hybrid","mlp"))
+            interval(s["hybrid"],a)
+            interval(s["mlp"],b)
+            interval(s["difference"],[x-y for x,y in zip(a,b)])
+            interval(s["overrun_ns"],[r["overrun_ns"] for r in rows])
+
+
+def candidate_results(data, rev):
+    clean=data["candidate-clean"]
+    kit=data["candidate-sdk"]
+    release=kit["platforms"]["macos"]
+    win=kit["platforms"]["windows"]
+    assert clean["head"]==kit["head"]==release["source_commit"]==win["source_commit"]==rev
+    assert release["version"]==win["version"]=="0.4.0-dev"
+    assert not win["native_windows_executed"] and len(kit["archives"])==3
+    assert all(release["bootstrap"][b]["checks"]==144 for b in ("c","llvm"))
+    assert clean["fixed"]=={"c":release["regular_compiler"]["fixed_point"]["c"],
+                            "llvm":release["regular_compiler"]["fixed_point"]["ll"]}
+    assert clean["launcher"]=="aethc-native" and clean["smoke"]["status"]=="passed"
+    assert clean["proof"]["counts"]=={"checked":7,"counterexample":0,"unknown":0}
+    tools={row["name"]:row["sha256"] for row in release["artifacts"]}
+    # A fresh extraction with only the selected kit and system tools on PATH.
+    archive=kit["client"]
+    assert archive["archive"]==kit["archives"][release["release_id"]+".tar.gz"]["sha256"]
+    targets={("aethc-native","llvm"),("aethc-native","c"),("aethc","c"),("aethc","llvm"),("aethc-c","c")}
+    expected={(cc,b,opt,src) for cc,b in targets for opt in (0,2) for src in ("math/fit.aeth","vqpu/shot_parity.ath")}
+    assert len(archive["runs"])==len(expected)
+    for x in archive["runs"]:
+        expected.remove((x["compiler"],x["backend"],x["optimization"],x["example"]))
+        assert x["verified_signature"] and x["compiler_sha256"]==tools[x["compiler"]]
+        assert x["source_sha256"]==tools["examples/"+x["example"]]
+        obs=x["observed"]
+        if x["example"].endswith(".ath"):
+            assert obs==dict(parity=0.625,wrong_total=2)
+        else:
+            assert obs["steps"]==48 and abs(obs["slope"]-2)<=1e-12 and abs(obs["intercept"]+0.5)<=1e-12
+    assert len(kit["signatures"])==25 and not any(kit["signatures"].values())
+    smoke=kit["smoke"]
+    assert smoke["status"]=="passed" and smoke["manifest"]==kit["manifests"]["macos"]["sha256"]
+    assert smoke["artifacts"]==len(tools)+len(release["stdlib"]["files"])
+    assert smoke["protected"]["loads"]==5 and smoke["protected"]["rejected"]==31
+    cold,warm,edited=(stage["compiled"] for stage in smoke["units"])
+    assert cold>0 and warm==0 and edited>0
+    assert smoke["verified"]==clean["proof"]["counts"] and smoke["claims"]==68
+    demo=kit["tutorial"]
+    assert demo["manifest"]==smoke["manifest"] and demo["workspace_runs"]==demo["bb84_runs"]==2
+    service=[json.loads(line) for line in demo["requests"]]
+    assert [s["status"] for s in service]==["queued","ok","queued","ok","stats","draining"]
+    stats=service[-2]
+    assert stats["submitted"]==stats["reaped"]==2 and stats["bytes"]==stats["active"]==0
+    assert data["candidate-legacy"]["status"]=="passed"
+    assert "struct Box" in data["candidate-legacy"]["prior_failure"]["reason"]
+    full=data["candidate-full"]
+    browser=data["candidate-browser"]
+    for report,n in ((clean["run"],12),(full["run"],38),(browser["run"],3)):
+        assert report["status"]=="passed" and len(report["steps"])==n
+        assert all(s["exit"]==0 and s["wall_s"]>=0 and re.fullmatch(r"[0-9a-f]{64}",s["log_sha256"])
+                   for s in report["steps"])
+        if report["profile"]!="cpu":
+            assert not report["dirty"] and report["head"]==rev
+            assert report["tools"]["compiler"]["sha256"]==tools["aethc-native"]
+            assert report["tools"]["jxz"]["sha256"]==tools["jxz-native"]
+    assert full["run"]["tools"]["seed"]["sha256"]==tools["aethc"]
+    owners=full["owners"]
+    assert owners["passed"] and len(owners["commands"])==651
+    assert all(owners["counts"]["reject."+k]==156 for k in ("check","c","llvm"))
+    assert full["duration"]["rejected"]==5 and [v["epoch"] for v in full["duration"]["cases"]]==[1,3]
+    verify=data["candidate-verification"]
+    timing=verify["timing"]
+    assert timing["compiler"]==tools["aethc-native"] and timing["jxz"]==tools["jxz-native"]
+    assert len(timing["trials"])==9 and timing["warmups"]==1 and timing["repeats"]==8
+    for name,recorded in timing["median_ms"].items():
+        samples=[trial["samples"][name]["ms"] for trial in timing["trials"][1:]]
+        assert math.isclose(statistics.median(samples),recorded,abs_tol=0.00051)
+    assert len(verify["proof"]["checks"])==85 and verify["proof"]["native_traps"]==30
+    assert verify["proof"]["windows"]=={"valid":120,"excluded":690}
+    assert verify["proof"]["window_arithmetic"]["transitions"]==202248
+    for name,suite in data["candidate-devices"].items():
+        assert suite["compiler"]==tools["aethc-native"]
+        assert suite["kernel"]==tools[f"runtime/device/qlayer-{name}.adk"]
+        assert suite["provider"]==tools["runtime/device/"+("metal.dylib" if name=="metal" else "vulkan.so")]
+    assert batches(data["candidate-devices"])==1503180
+    assert browser["navigation"]["commit"]==rev and browser["navigation"]["compiler_sha256"]==tools["aethc-native"]
+    review=browser["offline"]
+    assert review["revision_label"]==release["version"]+" · "+rev[:7]
+    outputs=browser["navigation"]["files"]
+    assert outputs["compare.html"]["sha256"]==browser["models"]["html_sha256"]
+    assert outputs["bb84.html"]["sha256"]==browser["bb84"]["web"]["html_sha256"]
+    assert outputs["playground04.html"]["sha256"]==browser["editor"]["page"]["sha256"]
+    assert review["status"]=="passed" and review["offline"] and not review["network"] and not review["errors"]
+    assert {row["engine"] for row in browser["engines"]}=={"chromium","firefox","webkit"}
+    for row in browser["engines"]:
+        context=row["offline"]["context"]
+        assert not context["online"] and not context["isolated"] and context["protocol"]=="file:"
+        if row["engine"]=="chromium":
+            gpu=row["isolated"]["gpu"]
+            assert not gpu["isFallback"] and gpu["afterLoss"]=="rollback" and gpu["restored"]==gpu["first"]
+    elapsed=data["candidate-elapsed"]
+    assert elapsed["protocol_sha256"]==data["training"]["protocol_sha256"]
+    assert elapsed["trainer"]["compiler"]==tools["aethc-native"]
+    elapsed_pairs(elapsed,data["training"]["protocol"])
+    logs=data["candidate-curves"]
+    assert len(logs)==30
+    for pair in elapsed["pairs"]:
+        row=pair["mlp"]
+        *curve,summary=logs[row["key"]]
+        assert summary==row["fit"] and summary["epoch"]==len(curve)
+        assert curve[0]==row["first"] and curve[-1]==row["last"]
+        assert row["previous"]==(curve[-2] if len(curve)>1 else None)
+        assert all(c["epoch"]==i and math.isfinite(c["loss"]) and math.isfinite(c["val_loss"])
+                   for i,c in enumerate(curve,1))
+
+
 def check(path):
     data=load_sets(path)
+    candidate_results(data,matrix(path,data))
     epochs=training(data["training"],data["curves"])
     totals=[soak(data[k]) for k in ("service-hour","protected-hour")]
     services(data["service-comparison"])
@@ -415,7 +572,7 @@ def check(path):
     verdict=hole["full_u8"]["results"][0]
     assert verdict["kind"]=="counterexample" and verdict["witness"]["args"]==[117]
     assert verdict["domain"]["tested"]==118
-    print(f"{len(data)} data sets, {epochs} epochs, 10 paired intervals, "
+    print(f"{len(data)} data sets, 30 duration-matched pairs, {epochs} epochs, 10 paired intervals, "
           f"24 trials, {totals} service requests, {pairs} build pairs, "
           f"{sample_epochs} sampled/control epochs, {words} training words, {values} device values")
 
