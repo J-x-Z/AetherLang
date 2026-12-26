@@ -6,9 +6,14 @@ use runtime::*;
 use memory::bm_ll_order;
 use memory_volatile::*;
 use llvm_common::*;
+// Top-level declarations have no expression register. During partitioned emission
+// a positive epoch marks an incoming reference, a negative one a local definition.
+fn ll_dependency(ctx:*BootContext,item:*BootNode){
+ if ctx.emit_units && item.llvm_value!= -ctx.unit_id {item.llvm_value=ctx.unit_id;}
+}
 pub fn ll_place(ctx:*BootContext,node:*BootNode)->i32{
  let id:i32=ll_id(ctx);
- if node.kind==BN_IDENT && node.decl.kind==BN_STATIC {ll_begin(ctx,id);ll_text(ctx,"getelementptr i8, ptr @");boot_storage_name(ctx,node.decl);ll_text(ctx,", i64 0\n");return id;}
+ if node.kind==BN_IDENT && node.decl.kind==BN_STATIC {ll_dependency(ctx,node.decl);ll_begin(ctx,id);ll_text(ctx,"getelementptr i8, ptr @");boot_storage_name(ctx,node.decl);ll_text(ctx,", i64 0\n");return id;}
  if node.kind==BN_IDENT{ll_begin(ctx,id);fprintf(ctx.output,"getelementptr i8, ptr %%v%d, i64 0\n",node.decl.id);return id;}
  if node.kind==BN_UNARY&&node.op==42{return ll_expr(ctx,node.left);}
  if node.kind==BN_MEMBER{
@@ -60,7 +65,7 @@ fn ll_expr_inner(ctx:*BootContext,node:*BootNode)->i32{
  let id:i32=ll_id(ctx);
  if node.kind==BN_STRING{ll_begin(ctx,id);fprintf(ctx.output,"getelementptr [%llu x i8], ptr @a%d_str%d, i64 0, i64 0\n",node.token.length+1,ctx.c_namespace,node.id);return id;}
  if node.kind==BN_IDENT{
-  if node.decl.kind==BN_CONST{ll_begin(ctx,id);ll_load_op(ctx);ll_type(ctx,node.ty);fprintf(ctx.output,", ptr @a%d_c%d\n",ctx.c_namespace,node.decl.id);return id;}
+  if node.decl.kind==BN_CONST{ll_dependency(ctx,node.decl);ll_begin(ctx,id);ll_load_op(ctx);ll_type(ctx,node.ty);fprintf(ctx.output,", ptr @a%d_c%d\n",ctx.c_namespace,node.decl.id);return id;}
   return ll_load_access(ctx,node.ty,ll_place(ctx,node),vm_access(ctx,node));
  }
  if node.kind==BN_ARRAY||node.kind==BN_REPEAT{return ll_array_value(ctx,node);}
@@ -136,6 +141,7 @@ fn ll_expr_inner(ctx:*BootContext,node:*BootNode)->i32{
  boot_error(ctx,node.token,"unsupported LLVM expression");return 0;
 }
 fn ll_call(ctx:*BootContext,node:*BootNode)->i32{
+ ll_dependency(ctx,node.decl);
  let mut arg:*BootNode=node.params;let mut param:*BootNode=node.decl.params;
  while arg!=(0 as *BootNode){
   let value:i32=ll_evaluate(ctx,arg,true);

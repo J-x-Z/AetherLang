@@ -6,9 +6,10 @@ use memory_volatile::vm_function;
 use llvm_expr::ll_statement;
 use native_abi::*;
 use llvm_native::*;
-fn ll_signature(ctx:*BootContext,node:*BootNode){
+fn ll_signature(ctx:*BootContext,node:*BootNode,declaration:bool){
  let foreign:bool=(node.flags&2)!=0;let native_scalar:bool=boot_c_symbol(node) && !boot_abi_needed(node);
- if foreign{ll_text(ctx,"declare ");}else if native_scalar{ll_text(ctx,"define ");}else{ll_text(ctx,"define internal ");}
+ if foreign || declaration {ll_text(ctx,"declare ");}else{ll_text(ctx,"define ");}
+ if !foreign && !native_scalar {if ctx.emit_units{ll_text(ctx,"hidden ");}else{ll_text(ctx,"internal ");}}
  let irq:bool=(node.flags&BF_INTERRUPT)!=0;
  if irq{ll_text(ctx,"x86_intrcc ");}
  if native_scalar{ll_attr(ctx,node.ty);}
@@ -18,7 +19,7 @@ fn ll_signature(ctx:*BootContext,node:*BootNode){
  while param!=(0 as *BootNode){
   if ll_bulk(param.ty)&&!native_scalar{ll_text(ctx,"ptr ");}else{ll_type(ctx,param.ty);ll_text(ctx," ");}
   if irq && param==node.params{ll_text(ctx,"byval(");ll_type(ctx,param.ty.inner);ll_text(ctx,") ");}
-  if native_scalar{ll_attr(ctx,param.ty);}if !foreign{fprintf(ctx.output,"%%arg%d",param.id);}
+  if native_scalar{ll_attr(ctx,param.ty);}if !foreign && !declaration{fprintf(ctx.output,"%%arg%d",param.id);}
   param=param.next;if param!=(0 as *BootNode){ll_text(ctx,", ");}
  }
  if (node.flags&4)!=0{ll_text(ctx,", ...");}ll_text(ctx,")");
@@ -114,7 +115,7 @@ fn ll_storage(ctx:*BootContext,item:*BootNode){
   while prior!=item{if prior.kind==BN_STATIC && (prior.flags&2)!=0 && strcmp(prior.name,item.name)==0{return;}prior=prior.next;}
  }
  ll_text(ctx,"@");boot_storage_name(ctx,item);ll_text(ctx," = ");
- if foreign{ll_text(ctx,"external ");}else if !boot_c_symbol(item) && (item.flags&8)==0{ll_text(ctx,"internal ");}
+ if foreign{ll_text(ctx,"external ");}else if !boot_c_symbol(item) && (item.flags&8)==0{if ctx.emit_units {ll_text(ctx,"hidden ");}else{ll_text(ctx,"internal ");}}
  if (item.flags&1)==0{ll_text(ctx,"constant ");}else{ll_text(ctx,"global ");}
  if !foreign && item.left!=0 as *BootNode && ll_has_union(item.ty){
   ll_physical_init(ctx,item.left,false);ll_text(ctx," ");ll_physical_init(ctx,item.left,true);
@@ -130,9 +131,89 @@ pub fn boot_llvm_supported(ctx:*BootContext)->bool {
  }
  return true;
 }
+// A partition is a complete native TU when prefixed with the common type
+// prelude. Never infer dependencies by parsing source text or by scanning IR
+// string literals. LL references set membership while emitting actual calls.
+fn ll_unit_header(ctx:*BootContext) {
+ fprintf(ctx.output,";!AETHER-LLVM-1 %d\n",if ctx.packed_relocation {1} else {0});
+ let mut m:*BootModule=ctx.modules;
+ while m!=0 as *BootModule {
+  fprintf(ctx.output,";!M %d ",m.id);
+  let mut i:u64=0;
+  while m.path[i]!=0 {fprintf(ctx.output,"%02x",m.path[i] as u32);i+=1;}
+  let mut dep:*BootImport=m.imports;
+  while dep!=0 as *BootImport {
+   if dep.target!=0 as *BootModule {fprintf(ctx.output," %d",dep.target.id);}
+   dep=dep.next;
+  }
+  ll_text(ctx,"\n");m=m.next;
+ }
+}
+fn ll_unit_mark(ctx:*BootContext,item:*BootNode) {
+ let mut module:i32=0;if item.owner!=0 as *BootModule{module=item.owner.id;}
+ let mut generic:i32=0;if item.origin!=0 as *BootNode{generic=item.origin.id;}
+ let kind:*u8=if item.kind==BN_FN {"F"} else {"G"};
+ fprintf(ctx.output,";!%s %d %d %d %d %s\n",kind,module,item.id,item.flags&8,generic,item.name);
+ item.llvm_value= -ctx.unit_id;
+}
+fn ll_unit_duplicate(ctx:*BootContext,item:*BootNode)->bool {
+ if (item.flags&2)==0{return false;}
+ let definition:*BootNode=boot_symbol_definition(ctx,item);
+ if definition!=0 as *BootNode {
+  if definition.llvm_value== -ctx.unit_id{return true;}
+  if definition.llvm_value==ctx.unit_id && (item.kind==BN_STATIC || !boot_abi_needed(item)){return true;}
+ }
+ let mut p:*BootNode=ctx.program.body;
+ while p!=item{
+  if p.kind==item.kind && (p.flags&2)!=0 && p.llvm_value==ctx.unit_id && strcmp(p.name,item.name)==0{return true;}
+  p=p.next;
+ }
+ return false;
+}
+fn ll_unit_end(ctx:*BootContext) {
+ ll_text(ctx,";!D\n");
+ let mut item:*BootNode=ctx.program.body;
+ while item!=0 as *BootNode && !ctx.failed {
+  if item.llvm_value==ctx.unit_id && !ll_unit_duplicate(ctx,item) {
+   if item.kind==BN_FN {
+    if (item.flags&2)!=0 && boot_abi_needed(item) {
+     let sig:*BootNativeSignature=boot_abi_signature(ctx,item);if ctx.failed{return;}
+     ll_text(ctx,"declare ");ll_native_declaration(ctx,item,sig);
+    }else{ll_signature(ctx,item,true);}
+    ll_text(ctx,"\n");
+   }else if item.kind==BN_STATIC || item.kind==BN_CONST {
+    if item.kind==BN_CONST {fprintf(ctx.output,"@a%d_c%d = external hidden constant ",ctx.c_namespace,item.id);}
+    else{
+     ll_text(ctx,"@");boot_storage_name(ctx,item);ll_text(ctx," = external ");
+     if !boot_c_symbol(item) && (item.flags&8)==0{ll_text(ctx,"hidden ");}
+     if (item.flags&1)==0{ll_text(ctx,"constant ");}else{ll_text(ctx,"global ");}
+    }
+    ll_type(ctx,item.ty);ll_text(ctx,"\n");
+   }
+  }
+  item=item.next;
+ }
+}
+// Small applications get one object per function. Grow the batch by powers
+// of two for large projects, bounding link arguments and duplicate preludes.
+fn ll_unit_batch(ctx:*BootContext)->i32 {
+ let mut count:i32=0;let mut item:*BootNode=ctx.program.body;
+ while item!=0 as *BootNode{
+  if item.kind==BN_FN && (item.flags&2)==0 && item.generics==0 as *BootNode {count+=1;}
+  item=item.next;
+ }
+ let mut size:i32=1;while count>64*size {size=size*2;}
+ return size;
+}
+fn ll_entry(ctx:*BootContext,item:*BootNode){
+   ll_text(ctx,"define i32 @main(i32 %argc, ptr %argv)");ll_definition_attrs(ctx);ll_text(ctx," {\nentry:\n  ");if item.ty.kind!=BY_VOID{ll_text(ctx,"%result = ");}
+   ll_text(ctx,"call ");ll_return_type(ctx,item.ty);ll_text(ctx," ");ll_function(ctx,item);ll_text(ctx,"(");if item.params!=(0 as *BootNode){ll_text(ctx,"i32 %argc, ptr %argv");}ll_text(ctx,")\n");
+   if item.ty.kind==BY_VOID{ll_text(ctx,"  ret i32 0\n}");}else{ll_text(ctx,"  ret i32 %result\n}");}ll_text(ctx,"\n");
+}
 pub fn boot_emit_llvm(ctx:*BootContext)->bool{
  if ctx.failed||ctx.program==(0 as *BootNode)||ctx.output==(0 as *void){return false;}
  if !boot_choose_namespace(ctx){return false;}
+ if ctx.emit_units {ll_unit_header(ctx);}
  let mut item:*BootNode=ctx.program.body;
  if ctx.bare.machine!=0{
   ll_text(ctx,ctx.bare.triple_line);ll_text(ctx,"\n");
@@ -156,39 +237,57 @@ pub fn boot_emit_llvm(ctx:*BootContext)->bool{
    if ty.packed{ll_text(ctx," }>\n");}else{ll_text(ctx," }\n");}
   }ty=ty.next;
  }
- ll_globals(ctx,ctx.program.body);item=ctx.program.body;
+ let mut batch:i32=0;let mut remaining:i32=0;
+ if ctx.emit_units {
+  ctx.unit_id=1;batch=ll_unit_batch(ctx);ll_text(ctx,";!U 1\n");
+ }else{ll_globals(ctx,ctx.program.body);}
+ item=ctx.program.body;
  while item!=(0 as *BootNode){
+  if ctx.emit_units && (item.kind==BN_CONST || (item.kind==BN_STATIC && (item.flags&2)==0)) {
+   ll_unit_mark(ctx,item);ll_globals(ctx,item.left);
+  }
   if item.kind==BN_STATIC{ll_storage(ctx,item);}
   if item.kind==BN_CONST{
-   fprintf(ctx.output,"@a%d_c%d = private constant ",ctx.c_namespace,item.id);ll_type(ctx,item.ty);ll_text(ctx," ");
+   fprintf(ctx.output,"@a%d_c%d = ",ctx.c_namespace,item.id);
+   if ctx.emit_units {ll_text(ctx,"hidden constant ");}else{ll_text(ctx,"private constant ");}ll_type(ctx,item.ty);ll_text(ctx," ");
    if item.left.kind==BN_STRING{ll_initializer(ctx,item.left);}else if ll_float(item.ty){ll_literal(ctx,item.left,item.ty);}else{ll_integer(ctx,item.value,item.ty);}ll_text(ctx,"\n");
   }
-  if item.kind==BN_FN&&(item.flags&2)!=0{
+  if !ctx.emit_units && item.kind==BN_FN&&(item.flags&2)!=0{
    let mut previous:*BootNode=ctx.program.body;let mut duplicate:bool=false;
    while previous!=item{if previous.kind==BN_FN&&(previous.flags&2)!=0&&strcmp(previous.name,item.name)==0{duplicate=true;}previous=previous.next;}
    if !duplicate && boot_symbol_definition(ctx,item)==0 as *BootNode{
     if boot_abi_needed(item){let sig:*BootNativeSignature=boot_abi_signature(ctx,item);if ctx.failed{return false;}ll_text(ctx,"declare ");ll_native_declaration(ctx,item,sig);}
-    else{ll_signature(ctx,item);}ll_text(ctx,"\n");
+    else{ll_signature(ctx,item,true);}ll_text(ctx,"\n");
    }
   }item=item.next;
  }
  item=ctx.program.body;
  while item!=(0 as *BootNode)&&!ctx.failed{
   if item.kind==BN_FN&&(item.flags&2)==0&&item.generics==(0 as *BootNode){
-   ctx.function=item;ctx.llvm_serial=0;ctx.llvm_break=0;ctx.llvm_continue=0;ll_signature(ctx,item);ll_definition_attrs(ctx);ll_text(ctx," {\n");ll_label(ctx,0);
+   if ctx.emit_units {
+    if remaining==0 {
+     ll_unit_end(ctx);ctx.unit_id+=1;remaining=batch;
+     fprintf(ctx.output,";!U %d\n",ctx.unit_id);
+    }
+    remaining-=1;ll_unit_mark(ctx,item);
+   }
+   ctx.function=item;ctx.llvm_serial=0;ctx.llvm_break=0;ctx.llvm_continue=0;ll_signature(ctx,item,false);ll_definition_attrs(ctx);ll_text(ctx," {\n");ll_label(ctx,0);
    ll_allocas(ctx,item.params,false);ll_allocas(ctx,item.body,false);
    let mut param:*BootNode=item.params;while param!=(0 as *BootNode){if ll_bulk(param.ty){ll_copy(ctx,param.ty,ll_named(ctx,"v",param.id),ll_named(ctx,"arg",param.id),vm_function(ctx));}else if param.ty.kind!=BY_VOID{ll_store_op(ctx);ll_type(ctx,param.ty);fprintf(ctx.output," %%arg%d, ptr %%v%d\n",param.id,param.id);}param=param.next;}
    ll_statement(ctx,item.body);
    if !ctx.llvm_terminated{if item.ty.kind==BY_VOID{ll_return_void(ctx);}else{ll_text(ctx,"  unreachable\n");}}
    ll_text(ctx,"}\n");if (item.flags&BF_EXPORT)!=0 && boot_abi_needed(item){ll_export_wrapper(ctx,item);}
+   if ctx.emit_units {
+    ll_globals(ctx,item.body);
+    if !ctx.no_main && item.owner==ctx.root_module && strcmp(item.name,"main")==0 {ll_entry(ctx,item);}
+   }
   }item=item.next;
  }
+ if ctx.emit_units {ll_unit_end(ctx);ll_text(ctx,";!Z\n");}
  item=ctx.program.body;
- while item!=(0 as *BootNode){
+ while !ctx.emit_units && item!=(0 as *BootNode){
   if item.kind==BN_FN&&(item.flags&2)==0&&!ctx.no_main&&item.owner==ctx.root_module&&strcmp(item.name,"main")==0{
-   ll_text(ctx,"define i32 @main(i32 %argc, ptr %argv)");ll_definition_attrs(ctx);ll_text(ctx," {\nentry:\n  ");if item.ty.kind!=BY_VOID{ll_text(ctx,"%result = ");}
-   ll_text(ctx,"call ");ll_return_type(ctx,item.ty);ll_text(ctx," ");ll_function(ctx,item);ll_text(ctx,"(");if item.params!=(0 as *BootNode){ll_text(ctx,"i32 %argc, ptr %argv");}ll_text(ctx,")\n");
-   if item.ty.kind==BY_VOID{ll_text(ctx,"  ret i32 0\n}");}else{ll_text(ctx,"  ret i32 %result\n}");}ll_text(ctx,"\n");
+   ll_entry(ctx,item);
   }item=item.next;
  }
  if ferror(ctx.output)!=0{boot_error(ctx,ctx.cursor,"failed writing LLVM IR");}return !ctx.failed;

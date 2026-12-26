@@ -131,10 +131,11 @@ fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regul
    if strcmp(arg,"--check")==0 {
     if cmd.check || native {return boot_arguments_error(ctx,"conflicting check or build command");}
     cmd.check=true;
-   } else if strcmp(arg,"--emit-c")==0 || strcmp(arg,"--emit-llvm")==0 || strcmp(arg,"--emit-obj")==0 {
+   } else if strcmp(arg,"--emit-c")==0 || strcmp(arg,"--emit-llvm")==0 || strcmp(arg,"--emit-obj")==0 || strcmp(arg,"--emit-units")==0 {
     if format!=0 {return boot_arguments_error(ctx,"choose one output format");}
     format=1;
     if strcmp(arg,"--emit-llvm")==0 {format=2;}
+    if strcmp(arg,"--emit-units")==0 {format=2;ctx.emit_units=true;}
     if strcmp(arg,"--emit-obj")==0 {format=3;}
    } else if arg[1]==79 {
     optimization=true;let mut level:*u8=arg+2;
@@ -196,6 +197,9 @@ fn boot_parse_command(ctx:*BootContext,cmd:*BootCommand,argc:i32,argv:**u8,regul
    if cmd.input!=0 as *u8 {return boot_arguments_error(ctx,"expected one input file");}
    cmd.input=arg;
   }
+ }
+ if ctx.emit_units && (cmd.output==0 as *u8 || ctx.bare.machine!=0 || ctx.web) {
+  return boot_arguments_error(ctx,"--emit-units requires a hosted target and explicit -o output");
  }
  if ctx.debug_c {
   if cmd.strip{return boot_arguments_error(ctx,"-g conflicts with --strip");}
@@ -323,7 +327,7 @@ fn boot_generate(ctx:*BootContext,cmd:*BootCommand)->bool {
  ctx.output=fdopen(fd,"wb");
  if ctx.output==0 as *void {close(fd);remove(path);return boot_arguments_error(ctx,"cannot open output stream");}
  let mut ok:bool=boot_emit_file(ctx,cmd);
- if cmd.llvm&&strcmp(cmd.optimize,"-O0")!=0 {
+ if cmd.llvm&&!ctx.emit_units&&strcmp(cmd.optimize,"-O0")!=0 {
   if ok{ok=boot_optimize_publish(ctx,cmd,path);}remove(path);
  } else {
   if ok && rename(path,cmd.output)!=0 {ok=boot_arguments_error(ctx,"cannot replace output");}
@@ -342,7 +346,7 @@ fn boot_compiler_entry(argc:i32,argv:**u8,regular:bool)->i32 {
  if argc==2 && (strcmp(argv[1],"--version")==0 || strcmp(argv[1],"-V")==0){printf("aethc %s (self-hosted)\n",boot_version());return 0;}
  if argc==2 && (strcmp(argv[1],"--help")==0 || strcmp(argv[1],"-h")==0){
   printf("Usage: aethc [build|check|proof-ir] SOURCE [-I DIR] [--backend llvm|c] [-O0..3] [--strip] [--fold-identities] [-o FILE]\n");
-  printf("       [--emit-c|--emit-llvm|--emit-obj] [--target native|web|x86_64-unknown-none|aarch64-unknown-none] [--link-object FILE] [-l LIB] [--cc CC]\n");
+  printf("       [--emit-c|--emit-llvm|--emit-obj|--emit-units] [--target native|web|x86_64-unknown-none|aarch64-unknown-none] [--link-object FILE] [-l LIB] [--cc CC]\n");
   printf("       [-g for hosted --backend c or --emit-c, incompatible with --strip]\n");
   printf("       [--max-modules N] [--max-depth N] [--source-mib N] [--arena-mib N]\n");return 0;
  }
