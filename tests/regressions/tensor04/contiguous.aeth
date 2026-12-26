@@ -27,6 +27,19 @@ fn check(a:*Tensor,b:*Tensor)->Result<(),i32> {
     tensor_free(slow_add);tensor_free(slow_sub);tensor_free(slow_mul);
     Result::Ok(())
 }
+fn update(a:*Tensor,b:*Tensor,out:*Tensor)->Result<(),i32> {
+    let intermediate:*Tensor=tensor_mul(a,b)?;
+    let expected:*Tensor=tensor_add(intermediate,a)?;
+    tensor_mul_add_into(a,b,a,out)?;
+    let mut i:u64=0;
+    while i<a.len {
+        if tensor_get(out,i)?!=tensor_get(expected,i)? {return Result::Err(17);}
+        i+=1;
+    }
+    tensor_free(intermediate);
+    tensor_free(expected);
+    Result::Ok(())
+}
 fn verify()->Result<(),i32> {
     let dims:[u64;2]=[5,6];
     let a:*Tensor=tensor_zeros(2,&dims[0] as *u64)?;
@@ -47,6 +60,23 @@ fn verify()->Result<(),i32> {
     check(even,odd)?;check(transposed,compact)?;check(compact,transposed)?;
     match tensor_add(a,transposed) {Result::Err(1)=>{},_=>{return Result::Err(15);}}
     match tensor_add_mode(a,transposed,false) {Result::Err(1)=>{},_=>{return Result::Err(16);}}
+    let write:*Tensor=tensor_clone(a)?;
+    let mid:*Tensor=tensor_slice(write,0,1,4,1)?;
+    let naught:*Tensor=tensor_clone(empty)?;
+    let unit:*Tensor=tensor_clone(scalar)?;
+    let narrow:*Tensor=tensor_clone(even)?;
+    update(left,right,mid)?;
+    if tensor_get(write,0)?!=tensor_get(a,0)? || tensor_get(write,29)?!=tensor_get(a,29)? {return Result::Err(18);}
+    update(empty,empty,naught)?;update(scalar,scalar,unit)?;
+    let original:f64=tensor_get(left,0)?;
+    match tensor_mul_add_into(left,right,left,right) {Result::Err(3)=>{},_=>{return Result::Err(19);}}
+    match tensor_mul_add_into(mid,mid,left,left) {Result::Err(3)=>{},_=>{return Result::Err(20);}}
+    match tensor_mul_add_into(even,odd,even,narrow) {Result::Err(1)=>{},_=>{return Result::Err(21);}}
+    match tensor_mul_add_into(narrow,narrow,narrow,odd) {Result::Err(1)=>{},_=>{return Result::Err(22);}}
+    match tensor_mul_add_into(left,right,scalar,mid) {Result::Err(1)=>{},_=>{return Result::Err(23);}}
+    match tensor_mul_add_into(left,right,left,0 as *Tensor) {Result::Err(1)=>{},_=>{return Result::Err(24);}}
+    if tensor_get(left,0)?!=original {return Result::Err(25);}
+    tensor_free(narrow);tensor_free(naught);tensor_free(unit);tensor_free(mid);tensor_free(write);
     tensor_free(a);
     // Overlapping reads from two compact slices with independent offsets.
     check(left,right)?;

@@ -34,7 +34,7 @@ VARIANTS = {
     "pgo": BASE,
     "llvm": ["-O2", "-fno-fast-math", "-ffp-contract=off"],
 }
-MODES = {"public": 0, "flat": 1, "reuse": 2, "single": 3, "cursor": 4}
+MODES = {"public": 0, "flat": 1, "reuse": 2, "single": 3, "cursor": 4, "into": 5}
 WORKLOADS = {"tensor": tuple(MODES), "deploy": ("fp32", "int8")}
 LEARN = ROOT / "examples/learning"
 
@@ -141,7 +141,7 @@ def observed_counts(events, coverage, functions, path):
     for name, count in re.findall(r"^  (.+):\n\s*Hash:.*\n\s*Counters:.*\n\s*Function count: (\d+)", functions, re.M):
         calls[name.split(":")[-1].rsplit("__", 1)[-1]] += int(count)
     selected = ["alloc_bytes", "alloc_zeroed", "tensor_zeros", "tensor_free", "binary",
-                "tensor_broadcast_advance", "matches_linear_span", "nn_infer", "score32", "score8"]
+                "tensor_broadcast_advance", "matches_linear_span", "tensor_mul_add_into", "nn_infer", "nn_infer_mode", "score32", "score8"]
     return dict(calls={name: calls[name] for name in selected if name in calls},
                 hottest=dict(calls.most_common(10)),
                 **{key: dict(total=sum(group.values()), functions=dict(group.most_common(8)))
@@ -166,6 +166,7 @@ class Experiment:
         self.data = dict(work=str(self.w), system=platform.platform(), machine=platform.machine(),
                          revision=args.revision, compiler=checksum(self.compiler), source_root=str(ROOT),
                          tensor_source=checksum(ROOT / "stdlib/tensor.aeth"),
+                         inference_source=checksum(ROOT / "stdlib/nn_infer.aeth"),
                          deploy_source=checksum(LEARN / "deploy.aeth"),
                          steps=args.steps, repeats=args.repeats, samples=args.samples,
                          commands=[], builds={}, profile={}, ir={}, timing={}, output={}, status="running")
@@ -264,7 +265,7 @@ class Experiment:
         binary = self.build(app, "instrument", [*BASE, "-fprofile-instr-generate", "-fcoverage-mapping"])
         raw = []
         cost = 0.
-        for lane in (("public", "single") if app == "tensor" else WORKLOADS[app]):
+        for lane in (("public", "single", "into") if app == "tensor" else WORKLOADS[app]):
             path = self.w / f"{app}-{lane}-train.profraw"
             if app == "tensor":
                 args = [str(MODES[lane]), "8", self.w / "train-input/input.bin", self.w / "actual.bin"]
@@ -307,6 +308,9 @@ class Experiment:
             if app == "tensor":
                 expected = self.args.steps * 2 * 65536 if lane == "cursor" else 0
                 require(counts["calls"].get("tensor_broadcast_advance", 0) == expected, "wrong traversal")
+                if lane == "into":
+                    require(counts["calls"]["tensor_mul_add_into"] == self.args.steps, "wrong update count")
+                    require(counts["calls"]["alloc_bytes"] == 12, "unexpected scratch allocation")
             else:
                 require(counts["calls"]["nn_infer"] == self.args.repeats + 1, "wrong batch count")
 
@@ -346,7 +350,7 @@ class Experiment:
             print("Prepared", app, flush=True)
             self.save()
         for name in self.args.variants:
-            for lane in ("public", "single"):
+            for lane in ("public", "single", "into"):
                 out, _ = self.call(f"probe/{name}/{lane}", [self.exe["tensor", name],
                                   *self.arguments("tensor", lane, steps=1)])
                 self.check("tensor", lane, out, 1)
@@ -460,7 +464,8 @@ fn evaluate(b:*Buffers,kind:i32,steps:i32)->Result<u64,i32> {
             }
         }else{
             if mode==1 {b.temp=matrix()?;b.next=matrix()?;}
-            if mode==3 {one_pass(b.x.storage.data,b.factor.storage.data,b.bias.storage.data,b.next.storage.data);}
+            if mode==5 {tensor_mul_add_into(b.x,b.factor,b.bias,b.next)?;}
+            else if mode==3 {one_pass(b.x.storage.data,b.factor.storage.data,b.bias.storage.data,b.next.storage.data);}
             else{two_pass(b.x.storage.data,b.factor.storage.data,b.bias.storage.data,b.temp.storage.data,b.next.storage.data);}
         }
         let old:*Tensor=b.x;b.x=b.next;b.next=old;
@@ -476,7 +481,7 @@ fn evaluate(b:*Buffers,kind:i32,steps:i32)->Result<u64,i32> {
 fn run(b:*Buffers,args:**u8)->Result<(),i32> {
     let mode:i32=atoi(args[1]);
     let steps:i32=atoi(args[2]);
-    if mode<0 || mode>4 || steps<1 || steps>4096 {return Result::Err(6);}
+    if mode<0 || mode>5 || steps<1 || steps>4096 {return Result::Err(6);}
     let input:*void=fopen(args[3],"rb");
     if input==0 as *void {return Result::Err(7);}
     let loaded:Result<(),i32>=read_inputs(b,input);

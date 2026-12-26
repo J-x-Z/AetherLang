@@ -93,8 +93,7 @@ fn sigmoid(x:f32)->f32 {
     let z:f32=expf(x);
     z/(1.0+z)
 }
-fn score32(p:*NNPlan,a:f32,b:f32)->f32 {
-    let k:u32=p.width;
+fn score32(p:*NNPlan,a:f32,b:f32,k:u32)->f32 {
     let mut v:f32=p.coefficients[4*k];
     let mut i:u32=0;
     while i<k {
@@ -105,10 +104,9 @@ fn score32(p:*NNPlan,a:f32,b:f32)->f32 {
     }
     v
 }
-fn score8(p:*NNPlan,a:f32,b:f32)->f32 {
+fn score8(p:*NNPlan,a:f32,b:f32,k:u32)->f32 {
     let x:i32=rounding(a/p.scale);
     let y:i32=rounding(b/p.scale);
-    let k:u32=p.width;
     let mut sum:i32=0;
     let mut i:u32=0;
     while i<k {
@@ -128,7 +126,14 @@ fn overlap(a:u64,n:u64,b:u64,m:u64)->bool {
 // Contiguous input [rows,2] and output [rows]. On failure discard the
 // whole destination, including previously completed rows.
 pub fn nn_infer(p:*NNPlan,x:*f32,count:u32,out:*f32,rows:u32)->Result<u32,i32> {
-    if p==0 as *NNPlan || p.width==0 || p.width>12 || (p.precision!=ANM_FP32 && p.precision!=ANM_INT8) ||
+    nn_infer_mode(p,x,count,out,rows,true)
+}
+// Plans are immutable for the lifetime of a batch. Set reuse_width to false
+// to test the original per-row load with all validation still enabled.
+pub fn nn_infer_mode(p:*NNPlan,x:*f32,count:u32,out:*f32,rows:u32,reuse_width:bool)->Result<u32,i32> {
+    if p==0 as *NNPlan {return Result::Err(NN_SHAPE);}
+    let k:u32=p.width;
+    if k==0 || k>12 || (p.precision!=ANM_FP32 && p.precision!=ANM_INT8) ||
        !valid_scale(p.scale) || !valid_scale(p.first) || !valid_scale(p.last) ||
        rows>268435455 || count!=rows*2 {return Result::Err(NN_SHAPE);}
     if rows==0 {return Result::Ok(0);}
@@ -142,13 +147,14 @@ pub fn nn_infer(p:*NNPlan,x:*f32,count:u32,out:*f32,rows:u32)->Result<u32,i32> {
         let a:f32=x[2*row];
         let b:f32=x[2*row+1];
         if !nn_finite(a as f64) || !nn_finite(b as f64) {return Result::Err(NN_NUMBER);}
+        let width:u32=if reuse_width {k} else {p.width};
         let mut v:f32=0.0;
         if p.precision==ANM_INT8 {
             let limit:f32=127.0*p.scale;
             if a>limit || a< -limit {clipped+=1;}
             if b>limit || b< -limit {clipped+=1;}
-            v=score8(p,a,b);
-        } else {v=score32(p,a,b);}
+            v=score8(p,a,b,width);
+        } else {v=score32(p,a,b,width);}
         if !nn_finite(v as f64) {return Result::Err(NN_NUMBER);}
         out[row]=sigmoid(v);
         row+=1;

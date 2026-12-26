@@ -13,7 +13,26 @@ fn invalid(p:*u8,n:u64)->bool {
         Result::Ok(m)=>{nn_close(m);false},Result::Err(_)=>true
     }
 }
+fn widths(m:*NNModel,precision:u32,expected:u32)->Result<(),i32> {
+    let mut plan:NNPlan=nn_prepare(m,precision,1.0)?;
+    let q:*NNPlan=&mut plan as *NNPlan;
+    let data:[f32;6]=[0.0,1.0,-1.25,1.5,0.25,-0.125];
+    let row:*f32=&data[0] as *f32;
+    let mut out:[f32;6]=[0.0;6];
+    let y:*f32=&mut out[0] as *f32;
+    if nn_infer_mode(q,row,6,y,3,false)?!=expected ||
+       nn_infer(q,row,6,y+3,3)?!=expected {return Result::Err(14);}
+    if y[0]!=y[3] || y[1]!=y[4] || y[2]!=y[5] {return Result::Err(15);}
+    q.width=0;
+    match nn_infer_mode(q,row,6,y,3,false) {Result::Err(e)=>{if e!=NN_SHAPE {return Result::Err(16);}},_=>{return Result::Err(16);}}
+    q.width=13;
+    match nn_infer_mode(q,row,6,y,3,true) {Result::Err(e)=>{if e!=NN_SHAPE {return Result::Err(17);}},_=>{return Result::Err(17);}}
+    if y[0]!=y[3] || y[1]!=y[4] || y[2]!=y[5] {return Result::Err(18);}
+    Result::Ok(())
+}
 fn test(m:*NNModel)->Result<(),i32> {
+    widths(m,ANM_FP32,0)?;
+    widths(m,ANM_INT8,2)?;
     let mut storage:[u8;1026]=[173;1026];
     let mut canonical:[u8;1024]=[0;1024];
     let p:*u8=&mut storage[1] as *u8;

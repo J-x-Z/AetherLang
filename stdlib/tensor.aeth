@@ -192,6 +192,45 @@ fn matches_linear_span(t:*Tensor,out:*Tensor)->bool {
     }
     true
 }
+fn compact_storage(t:*Tensor)->bool {
+    if t==0 as *Tensor || t.storage==0 as *Storage ||
+       !dense_in_storage(tensor_layout(t),t.storage.count,8) {return false;}
+    if t.len==0 {return true;}
+    if t.storage.data==0 as *f64 {return false;}
+    let mut stride:u64=1;
+    let mut i:u64=t.rank;
+    while i>0 {
+        i-=1;
+        if t.shape[i]>1 && t.strides[i]!=stride {return false;}
+        stride*=t.shape[i];
+    }
+    true
+}
+// Explicit scratch reuse for repeated compact FP64 updates. Inputs may
+// alias each other. Reject any shared destination storage before writing.
+// The product rounds separately, exactly as tensor_mul then tensor_add.
+pub fn tensor_mul_add_into(a:*Tensor,b:*Tensor,c:*Tensor,out:*Tensor)->Result<(),i32> {
+    if !compact_storage(out) || !compact_storage(a) || !compact_storage(b) || !compact_storage(c) ||
+       !tensor_same_shape(a,out) || !tensor_same_shape(b,out) || !tensor_same_shape(c,out) {
+        return Result::Err(TENSOR_SHAPE);
+    }
+    if a.storage==out.storage || b.storage==out.storage || c.storage==out.storage {
+        return Result::Err(TENSOR_BOUNDS);
+    }
+    let n:u64=out.len;
+    if n==0 {return Result::Ok(());}
+    let x:*f64=a.storage.data+a.offset;
+    let y:*f64=b.storage.data+b.offset;
+    let z:*f64=c.storage.data+c.offset;
+    let dst:*f64=out.storage.data+out.offset;
+    let mut i:u64=0;
+    while i<n {
+        let product:f64=x[i]*y[i];
+        dst[i]=product+z[i];
+        i+=1;
+    }
+    Result::Ok(())
+}
 fn binary(a: *Tensor, b: *Tensor, op: i32, linear:bool) -> Result<*Tensor, i32> {
     let mut cursor: TensorBroadcast = tensor_broadcast(a, b)?;
     let out: *Tensor = tensor_zeros(cursor.rank, &cursor.shape[0] as *u64)?;
