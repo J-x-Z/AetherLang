@@ -33,7 +33,7 @@ def negatives(source, seed):
     error = change(("outer<T:Grid>(g:T,fail:bool)->Result<T::Cell,i32>",
                     "outer<T:Grid>(g:T,fail:bool)->Result<T::Cell,bool>"),
                    ("Ready(Result::Err(7))", "Ready(Result::Err(true))"))
-    yield "propagate", error, "E2100" if seed else "CORE", "outer<" if seed else "?;", "type mismatch"
+    yield "propagate", error, "E2100", "outer<" if seed else "?;", "type mismatch: expected bool"
     ref = change(("pair:(i32,bool)=(x,true)", "pair:(&i32,bool)=(&x,true)"),
                  ("return pair.0", "return *pair.0"))
     yield "capture", ref, "E2405" if seed else "E2406", "async ||->i32" if seed else "let capture", "reference"

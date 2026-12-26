@@ -136,7 +136,7 @@ GROUPS = {
     ("E2100", "CORE", "conflicting generic type"): ("generic_conflict",),
     ("E2100", "CORE", "cannot infer all generic"): ("generic_noninfer",),
     ("E2100", "CORE", "condition must be bool"): ("wrong_await_condition",),
-    ("E2100", "CORE", "type mismatch"): ("wrong_await_return", "mismatch_error", "join_type", "sel_typen", "arg_type", "arg_module"),
+    ("E2100", "E2100", "type mismatch"): ("wrong_await_return", "mismatch_error", "join_type", "sel_typen", "arg_type", "arg_module"),
     ("E2104", "E2104", "non-exhaustive"): ("sel_missing",),
     ("E2104", "E2104", "unreachable match arm"): ("sel_redundant",),
     ("E2406", "E2406", "suspension-free match guard"): ("sel_guard", "arg_guard"),

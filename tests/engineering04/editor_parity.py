@@ -235,6 +235,48 @@ def negatives(compiler, directory):
     return 8
 
 
+def type_origins(compiler, directory):
+    # The marker is after a non-BMP scalar. Its byte, scalar and UTF-16
+    # columns are distinct. The call belongs to another file.
+    decl = "pub fn needs<T:/* 🦀 */Tagged>(x:&T)->i32{42}"
+    (directory / "specs.aeth").write_text("pub interface Tagged{}\n" + decl + "\n")
+    bound = ("use specs::needs;\nstruct Counter{n:i32}\n"
+             "fn main()->i32{let n:Counter=Counter{n:9};return needs(&n);}\n")
+    fixed = bound.replace("use specs::needs;", "use specs::{needs,Tagged};impl Tagged for Counter{}")
+    nested = ("trait Read{fn value(self:&Self)->i32;}\ninterface Tagged{}\n"
+              "struct Counter{n:i32}\nimpl Read for Counter{fn value(self:&Self)->i32{self.n}}\n\n"
+              "fn needs<T:Read+Tagged>(x:&T)->i32{x.value()}\n"
+              "fn relay<T:Read>(x:&T)->i32{\n let run:_=||->i32{needs(x)};return run();}\n"
+              "fn main()->i32{let n:Counter=Counter{n:9};return relay(&n);}\n")
+    inline = ("mod left { pub struct Cell { x:i32 } pub fn get()->Cell { Cell{x:1} } }\n"
+              "mod right { pub struct Cell { x:i32 } pub fn set(c:Cell)->i32 { c.x } }\n"
+              "use left::get;use right::set;\nfn main()->i32 {set(get())}\n")
+    for file, src, repaired, token, code, details in (
+        ("caller.aeth", bound, fixed, "needs(&n)", "E2104",
+         ("Tagged", f"required at specs.aeth:2:{decl.index('Tagged')+1}")),
+        ("relay.aeth", nested, nested+"impl Tagged for Counter{}\n", "needs(x)", "E2104",
+         ("Tagged", "required at relay.aeth:6:17")),
+        ("inline.aeth", inline, inline.replace("set(get())", "get().x"), "get())", "E2100",
+         ("expected right::Cell, got left::Cell",)),
+    ):
+        req = Requests(directory / file, src)
+        p = subprocess.run([compiler,"check","--error-format","json",req.path],
+                           cwd=directory, capture_output=True, timeout=30)
+        assert p.returncode == 1, p
+        cli = json.loads(p.stderr)
+        assert cli["code"] == code and all(s in cli["message"] for s in details), cli
+        loc = cli["location"]
+        assert loc["start"] == len(src[:src.index(token)].encode()), cli
+        req.change(2, repaired)
+        _, messages = req.run(compiler)
+        assert len(messages[0]) == 1 and not messages[-1], messages
+        d = messages[0][0]
+        assert d["code"] == code and d["message"] == cli["message"], d
+        assert d["range"] == dict(start=pos(src, token),
+                                  end=dict(line=loc["end_line"]-1,character=loc["end_utf16_column"])), d
+    return 3
+
+
 def diagnostic(compiler, directory):
     for name, text in (
         ("unicode.aeth", 'fn main()->i32{let s:*u8="😀é";return 缺失;}\n'),
@@ -281,7 +323,8 @@ def main():
         report[label] = dict(sha256=sha256(compiler.read_bytes()).hexdigest(),
                              local=local(compiler, out, label == "native"),
                              imports=imports(compiler, out), nested=nested(compiler, out),
-                             negatives=negatives(compiler, out), diagnostics=diagnostic(compiler, out))
+                             negatives=negatives(compiler, out), diagnostics=diagnostic(compiler, out),
+                             type_origins=type_origins(compiler,out))
     result = dict(work_dir=str(work), checks=report)
     (root / "editor-parity.json").write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result))

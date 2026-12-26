@@ -26,3 +26,14 @@ pub fn id_lookup(records:**u8,count:u32,scalar:i32)->u32 {
  }
  cls
 }
+
+// Decode one source segment and advance both scalar and UTF-16 coordinates.
+pub fn source_count_columns(text:*u8,length:u64,begin:u64,end:u64,scalars:*i32,units:*i32){
+ let mut at:u64=begin;
+ while at<length&&at<end&&text[at]!=10{
+  let mut scalar:i32=0;let mut count:u64=source_utf8(text,length,at,&mut scalar as *i32);
+  if count==0{count=1;scalar=65533;}
+  if at+count>end{break;}
+  *scalars=*scalars+1;*units=*units+1;if scalar>65535{*units=*units+1;}at=at+count;
+ }
+}

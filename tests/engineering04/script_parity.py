@@ -27,7 +27,7 @@ def marked(text):
                         utf16_column=utf16, end_utf16_column=end_utf16)
 
 
-def lsp_diagnostics(compiler, path, edits):
+def lsp_diagnostics(compiler, path, edits, extra=()):
     def frame(method, params=None, **extra):
         body = json.dumps(dict(jsonrpc="2.0", method=method, params=params, **extra),
                           ensure_ascii=False).encode()
@@ -43,7 +43,7 @@ def lsp_diagnostics(compiler, path, edits):
         else:
             stream += frame("textDocument/didChange", dict(textDocument=doc, contentChanges=[dict(text=text)]))
     stream += frame("shutdown", id=2) + frame("exit")
-    process = subprocess.run([compiler, "lsp"], cwd=path.parent, input=bytes(stream), capture_output=True, timeout=30)
+    process = subprocess.run([compiler, "lsp", *extra], cwd=path.parent, input=bytes(stream), capture_output=True, timeout=30)
     assert process.returncode == 0, (compiler, process.stderr[:400])
     wire = process.stdout
     published = []
@@ -189,7 +189,21 @@ def reject_implicit_names(tool, compiler, out):
         assert p.returncode == 1 and not p.stdout, (tool, name, p)
         diagnostic = json.loads(p.stderr)
         if name == "distinct":
-            assert "type mismatch" in diagnostic["message"].lower(), (tool, diagnostic)
+            # Seed spans cover the call. Native spans cover its initial name.
+            token = "«make(1)»" if tool == "seed" else "«make»(1)"
+            _, expected = marked(source.replace("make(1)", token))
+            loc = diagnostic["location"]
+            assert Path(loc["file"]) == path and {k: loc[k] for k in expected} == expected, diagnostic
+            message = (("Type" if tool == "seed" else "type")
+                       + " mismatch: expected result::Result<values::Cell, i32>, "
+                         "got result::Result<second::Cell, i32>")
+            assert (diagnostic["code"], diagnostic["message"]) == ("E2100", message), diagnostic
+            repaired = source.replace("from second", "from values")
+            errors, clean = lsp_diagnostics(compiler, path, [source, repaired], ["--sysroot", ROOT])
+            assert not clean and len(errors) == 1 and errors[0]["message"] == message, (errors, clean)
+            assert errors[0]["code"] == "E2100" and errors[0]["range"] == dict(
+                start=dict(line=loc["line"] - 1, character=loc["utf16_column"]),
+                end=dict(line=loc["end_line"] - 1, character=loc["end_utf16_column"])), errors
         else:
             assert "private" in diagnostic["message"] or "no public import" in diagnostic["message"], diagnostic
             assert "__aeth_m" not in diagnostic["message"], diagnostic

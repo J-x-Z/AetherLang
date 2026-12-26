@@ -219,6 +219,7 @@ fn boot_declaration(ctx:*BootContext,f:*LoadFrame,origin:*BootToken,public:bool)
   child=boot_register(ctx,m.path);if ctx.failed{return 0 as *BootModule;}
   child.inline_module=true;child.directory=m.directory;child.source=m.source;child.length=m.length;child.tokens=start;
  }else{boot_error(ctx,next,"expected ';' or an inline module body");return 0 as *BootModule;}
+ if child.source_name==0 as *u8 {child.imported_from=m;child.source_name=name.text;}
  if !boot_project_import(ctx,m,child,name.text,0 as *u8,false,public,origin){return 0 as *BootModule;}
  boot_skip(f,next);return child;
 }
@@ -268,7 +269,7 @@ fn boot_use(ctx:*BootContext,f:*LoadFrame,origin:*BootToken,public:bool)->*BootM
   if target==0 as *BootModule{
    let path:*u8=boot_project_find(ctx,m,name,origin);if ctx.failed{return 0 as *BootModule;}
    target=boot_open(ctx,path,f.depth+1,origin);if ctx.failed{return 0 as *BootModule;}
-   if target.state==1{f.pending=target;return target;}
+   if target.state==1{target.imported_from=m;target.source_name=name;f.pending=target;return target;}
   }
  }
  f.pending=0 as *BootModule;

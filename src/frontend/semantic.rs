@@ -176,6 +176,7 @@ impl Default for SymbolTable {
 
 /// Semantic analyzer
 pub struct SemanticAnalyzer {
+    pub(super) origins: Option<std::sync::Arc<super::specialize::Origins>>,
     pub symbols: SymbolTable,
     pub errors: Vec<Error>,
     // AI-Native extensions
@@ -215,6 +216,7 @@ impl SemanticAnalyzer {
 
     pub fn for_pointer_width(pointer_width: PointerWidth) -> Self {
         let mut analyzer = Self {
+            origins: None,
             symbols: SymbolTable::new(),
             errors: Vec::new(),
             current_return: None,
@@ -1239,7 +1241,7 @@ impl SemanticAnalyzer {
                 if cond_ty != ResolvedType::bool() && cond_ty != ResolvedType::Unknown && cond_ty != ResolvedType::NEVER {
                     self.errors.push(Error::TypeMismatch {
                         expected: "bool".to_string(),
-                        got: format!("{:?}", cond_ty),
+                        got: self.diagnostic_type(&cond_ty),
                         span: cond.span(),
                     });
                 }
@@ -1263,7 +1265,7 @@ impl SemanticAnalyzer {
                 };
                 let (start_ty, end_ty) = self.common_operand_types(start, start_ty, end, end_ty);
                 if !Self::is_integer(&start_ty) {
-                    return Err(Error::TypeMismatch { expected: "integer range".into(), got: format!("{:?}", start_ty), span: iter.span() });
+                    return Err(Error::TypeMismatch { expected: "integer range".into(), got: self.diagnostic_type(&start_ty), span: iter.span() });
                 }
                 self.require_type(&start_ty, &end_ty, iter.span())?;
                 self.symbols.enter_scope();
@@ -1470,8 +1472,8 @@ impl SemanticAnalyzer {
                 
                 if !is_valid_cast {
                     return Err(Error::TypeMismatch {
-                        expected: format!("{:?}", target_ty),
-                        got: format!("{:?}", source_ty),
+                        expected: self.diagnostic_type(&target_ty),
+                        got: self.diagnostic_type(&source_ty),
                         span: *span,
                     });
                 }
@@ -1550,9 +1552,16 @@ impl SemanticAnalyzer {
             || matches!(ty, ResolvedType::Vector(_, _))
     }
 
+    fn diagnostic_type(&self, ty: &ResolvedType) -> String {
+        match &self.origins {
+            Some(names) => names.resolved_type(ty),
+            None => format!("{ty:?}"),
+        }
+    }
+
     fn require_type(&self, expected: &ResolvedType, got: &ResolvedType, span: Span) -> Result<()> {
         if self.types_compatible(expected, got) { return Ok(()); }
-        Err(Error::TypeMismatch { expected: format!("{:?}", expected), got: format!("{:?}", got), span })
+        Err(Error::TypeMismatch { expected: self.diagnostic_type(expected), got: self.diagnostic_type(got), span })
     }
 
     /// Unsuffixed literals may adopt a context type; typed values never silently narrow.
@@ -1868,7 +1877,7 @@ impl SemanticAnalyzer {
                 let mut base = self.check_place_type(expr)?;
                 let index_ty = self.check_expr(index)?;
                 if base == ResolvedType::NEVER || index_ty == ResolvedType::NEVER { return Ok(ResolvedType::NEVER); }
-                if !Self::is_integer(&index_ty) { return Err(Error::TypeMismatch { expected: "integer".into(), got: format!("{:?}", index_ty), span: index.span() }); }
+                if !Self::is_integer(&index_ty) { return Err(Error::TypeMismatch { expected: "integer".into(), got: self.diagnostic_type(&index_ty), span: index.span() }); }
                 // References borrow their collection; raw pointers retain
                 // pointer arithmetic semantics (a pointer to an array indexes
                 // whole arrays, whereas a reference indexes array elements).
@@ -1963,7 +1972,7 @@ impl SemanticAnalyzer {
             _ => false,
         };
         if !valid {
-            return Err(Error::TypeMismatch { expected: format!("valid operands for {:?}", op), got: format!("{:?} and {:?}", left, right), span });
+            return Err(Error::TypeMismatch { expected: format!("valid operands for {:?}", op), got: format!("{} and {}", self.diagnostic_type(left), self.diagnostic_type(right)), span });
         }
         if matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::And | BinOp::Or) {
             Ok(ResolvedType::BOOL)
@@ -1976,7 +1985,7 @@ impl SemanticAnalyzer {
             UnOp::Not => *ty == ResolvedType::BOOL,
             UnOp::BitNot => Self::is_integer(ty),
         };
-        if !valid { return Err(Error::TypeMismatch { expected: format!("valid operand for {:?}", op), got: format!("{:?}", ty), span }); }
+        if !valid { return Err(Error::TypeMismatch { expected: format!("valid operand for {:?}", op), got: self.diagnostic_type(ty), span }); }
         Ok(ty.clone())
     }
 

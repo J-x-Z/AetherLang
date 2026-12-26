@@ -3,10 +3,10 @@ use runtime::*;
 // Canonical typed constants are shared by array dimensions, generic arguments
 // and ordinary const declarations. Every arithmetic operation is checked.
 pub fn ce_integer(ty:*BootType)->bool{return ty!=0 as *BootType&&ty.kind>=BY_I8&&ty.kind<=BY_U64;}
-fn ce_signed(ty:*BootType)->bool{return ce_integer(ty)&&(ty.kind&1)==0;}
+pub fn ce_signed(ty:*BootType)->bool{return ce_integer(ty)&&(ty.kind&1)==0;}
 fn ce_bits(ty:*BootType)->u64{if ty.kind<=BY_U8{return 8;}if ty.kind<=BY_U16{return 16;}if ty.kind<=BY_U32{return 32;}return 64;}
 fn ce_mask(ty:*BootType)->u64{let width:u64=ce_bits(ty);if width==64{return 18446744073709551615;}return ((1 as u64)<<width)-1;}
-fn ce_i64(value:u64,ty:*BootType)->i64{let shift:u64=64-ce_bits(ty);return ((value<<shift) as i64)>>(shift as i64);}
+pub fn ce_i64(value:u64,ty:*BootType)->i64{let shift:u64=64-ce_bits(ty);return ((value<<shift) as i64)>>(shift as i64);}
 pub fn ce_value(ctx:*BootContext,ty:*BootType,value:u64)->*BootType{
  let mut old:*BootType=ctx.types;
  while old!=0 as *BootType{if old.kind==BY_CONST_VALUE&&old.inner==ty&&old.extent==value{return old;}old=old.next;}

@@ -38,9 +38,12 @@ pub fn boot_diagnostic(ctx:*BootContext,token:*BootToken,code:*u8,message:*u8) {
 // Never expose a generated helper or copy an unbounded token into diagnostics.
 pub fn boot_name_error(ctx:*BootContext,token:*BootToken,code:*u8,message:*u8) {
  if ctx.failed{return;}
+ boot_diagnostic(ctx,token,code,boot_named_message(ctx,token,message));
+}
+pub fn boot_named_message(ctx:*BootContext,token:*BootToken,message:*u8)->*u8 {
  let source:*BootToken=boot_diagnostic_source(ctx,token);
  if source==0 as *BootToken || source.kind!=BT_IDENT || source.text==0 as *u8 || source.length==0 {
-  boot_diagnostic(ctx,source,code,message);return;
+  return message;
  }
  let prefix:u64=strlen(message) as u64;
  let mut n:u64=source.length;
@@ -49,14 +52,14 @@ pub fn boot_name_error(ctx:*BootContext,token:*BootToken,code:*u8,message:*u8) {
   while n>0 && (source.text[n]&192)==128 {n-=1;}
  }
  let text:*u8=boot_alloc(ctx,prefix+n+7) as *u8;
- if ctx.failed{return;}
+ if ctx.failed{return message;}
  memcpy(text as *void,message as *void,prefix as usize);
  text[prefix]=32;text[prefix+1]=39;
  memcpy((text+prefix+2) as *void,source.text as *void,n as usize);
  let mut end:u64=prefix+n+2;
  if n<source.length {text[end]=46;text[end+1]=46;text[end+2]=46;end+=3;}
  text[end]=39;text[end+1]=0;
- boot_diagnostic(ctx,source,code,text);
+ text
 }
 pub fn boot_alloc(ctx:*BootContext,size:u64)->*void {
  if ctx.failed {return 0 as *void;}

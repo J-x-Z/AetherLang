@@ -47,12 +47,12 @@ fn targets(program: &mut Program) -> Result<HashSet<String>> {
     }
     Ok(set)
 }
-pub(super) fn expand(program: &mut Program, width: PointerWidth) -> Result<()> {
+pub(super) fn expand(program: &mut Program, width: PointerWidth, origins: &Origins) -> Result<()> {
     let targets = targets(program)?;
     if targets.is_empty() {
         return Ok(());
     }
-    let mut spec = Specializer::new(program, width)?;
+    let mut spec = Specializer::new(program, width, origins)?;
     for item in &program.items {
         match item {
             Item::Function(f) if !template(f) => {

@@ -25,6 +25,8 @@ mod dynamic;
 use dynamic::DynamicObject;
 use constants::*;
 use crate::types::PointerWidth;
+use std::sync::Arc;
+use super::resolve::TypeDeclarations;
 
 #[cfg(test)]
 pub fn specialize(program: Program) -> Result<Program> {
@@ -39,11 +41,24 @@ pub fn specialize_for_width(program: Program, width: PointerWidth) -> Result<Pro
 /// Generated spans retain distinct IDs for name resolution and debug info.
 /// Only diagnostics follow these anchors back into the source program.
 #[derive(Default)]
-pub(super) struct Origins(HashMap<usize, Vec<(usize, Span)>>);
+pub(super) struct Origins {
+    spans: HashMap<usize, Vec<(usize, Span)>>,
+    declarations: Arc<TypeDeclarations>,
+    instances: InstanceOrigins,
+}
+
+type InstanceOrigins = HashMap<String, (String, Vec<InstanceArg>)>;
+
+#[path = "specialize_names.rs"]
+mod names;
 
 impl Origins {
+    pub(super) fn new(declarations: TypeDeclarations) -> Self {
+        Self { spans: HashMap::new(), declarations: Arc::new(declarations), instances: HashMap::new() }
+    }
+
     pub(super) fn source(&self, span: Span) -> Span {
-        let Some(ranges) = self.0.get(&span.file_id) else {
+        let Some(ranges) = self.spans.get(&span.file_id) else {
             return span;
         };
         let count = ranges.partition_point(|&(start, _)| start <= span.start);
@@ -54,7 +69,7 @@ impl Origins {
 pub(super) fn specialize_with_templates(program: Program, width: PointerWidth, templates: Option<&mut Vec<Item>>, origins: &mut Origins) -> Result<Program> {
     let program = interfaces::inherit_methods(program);
     let program = async_tasks::lower(program, width, origins)?;
-    Specializer::new(&program, width)?.run(program, templates)
+    Specializer::new(&program, width, origins)?.run(program, templates, origins)
 }
 
 #[derive(Clone)]
@@ -70,7 +85,8 @@ struct Specializer {
     functions: HashMap<String, Function>,
     aliases: HashMap<String, TypeAliasDef>,
     signatures: HashMap<String, Signature>,
-    origins: HashMap<String, (String, Vec<InstanceArg>)>,
+    origins: InstanceOrigins,
+    declarations: Arc<TypeDeclarations>,
     generic_destructors: HashMap<String, String>,
     instances: HashMap<String, String>,
     function_bindings: HashMap<String, Bindings>,
@@ -98,7 +114,7 @@ struct Specializer {
 }
 
 impl Specializer {
-    fn new(program: &Program, pointer_width: PointerWidth) -> Result<Self> {
+    fn new(program: &Program, pointer_width: PointerWidth, origins: &Origins) -> Result<Self> {
         let mut this = Self {
             structs: HashMap::new(),
             enums: HashMap::new(),
@@ -107,6 +123,7 @@ impl Specializer {
             aliases: HashMap::new(),
             signatures: HashMap::new(),
             origins: HashMap::new(),
+            declarations: Arc::clone(&origins.declarations),
             generic_destructors: HashMap::new(),
             instances: HashMap::new(),
             function_bindings: HashMap::new(),
@@ -229,7 +246,7 @@ impl Specializer {
         Ok(this)
     }
 
-    fn run(mut self, program: Program, mut templates: Option<&mut Vec<Item>>) -> Result<Program> {
+    fn run(mut self, program: Program, mut templates: Option<&mut Vec<Item>>, names: &mut Origins) -> Result<Program> {
         // Resolve every ordinary signature before visiting any body, including
         // forward references. Requested generic definitions are appended here.
         for mut item in program.items {
@@ -376,6 +393,7 @@ impl Specializer {
             self.output[index] = item;
             index += 1;
         }
+        names.instances = self.origins;
         Ok(Program {
             items: self.output,
             inner_attrs: program.inner_attrs,
@@ -1559,9 +1577,10 @@ impl Specializer {
                 let actual = self.ty(actual, &self.bindings.clone())?;
                 if let Some(previous) = bindings.get(name) {
                     if type_key(previous) != type_key(&actual) {
+                        let display = names::DisplayTypes(&self.declarations, &self.origins);
                         return Err(Error::TypeMismatch {
-                            expected: format!("{} for generic {name}", type_key(previous)),
-                            got: type_key(&actual),
+                            expected: format!("{} for generic {name}", display.source_type(previous)),
+                            got: display.source_type(&actual),
                             span,
                         });
                     }

@@ -52,6 +52,9 @@ pub enum Error {
     #[error("Duplicate definition: {name}")]
     DuplicateDefinition { name: String, span: Span },
     
+    #[error("argument for '{parameter}' does not implement '{bound}'")]
+    MissingBound { parameter: String, bound: String, required_at: Span, span: Span },
+
     #[error("Type mismatch: expected {expected}, got {got}")]
     TypeMismatch {
         expected: String,
@@ -143,7 +146,7 @@ impl Error {
             Self::InvalidOperator { span } => Some(*span),
             Self::UndefinedVariable { span, .. } => Some(*span),
             Self::DuplicateDefinition { span, .. } => Some(*span),
-            Self::TypeMismatch { span, .. } => Some(*span),
+            Self::TypeMismatch { span, .. } | Self::MissingBound { span, .. } => Some(*span),
             Self::ArgCountMismatch { span, .. } => Some(*span),
             Self::NotCallable { span } => Some(*span),
             Self::NotAStruct { span } => Some(*span),

@@ -1,0 +1,110 @@
+// Format the resolved type, never an emitter's specialized symbol. The
+// compiler uses only bounded arena storage here. Hover uses its own writer.
+use model::*;
+use runtime::*;
+use const_eval::{ce_signed,ce_i64};
+use source_buffer::*;
+
+pub fn diagnostic_buffer(ctx:*BootContext)->*SourceBuffer {
+ let b:*SourceBuffer=boot_alloc(ctx,size_of(SourceBuffer) as u64) as *SourceBuffer;
+ if ctx.failed {return 0 as *SourceBuffer;}
+ // Reserve the complete capacity so the arena pointer never needs realloc.
+ b.fixed=true;b.limit=2048;b.capacity=b.limit+1;b.data=boot_alloc(ctx,b.capacity) as *u8;
+ if ctx.failed {return 0 as *SourceBuffer;}
+ b
+}
+pub fn display_filename(out:*SourceBuffer,path:*u8) {
+ if path==0 as *u8 {return;}
+ let mut offset:u64=0;let mut end:u64=0;
+ while path[end]!=0 {
+  if path[end]==47 || path[end]==92 {offset=end+1;}
+  end+=1;
+ }
+ if end>offset {buf_bytes(out,path+offset,end-offset);}
+}
+fn display_module(out:*SourceBuffer,m:*BootModule,depth:i32) {
+ if m==0 as *BootModule || m.source_name==0 as *u8 {return;}
+ if depth>64 {buf_text(out,"...::");return;}
+ // Qualify inline modules and disambiguate different packages whose
+ // defining files have the same module name (including mod.aeth).
+ let mut qualify:bool=m.inline_module;
+ let mut first:*BootModule=m;
+ while first.imported_from!=0 as *BootModule {first=first.imported_from;}
+ let mut other:*BootModule=first;
+ while !qualify && other!=0 as *BootModule {
+  if other!=m && other.source_name!=0 as *u8 && strcmp(m.source_name,other.source_name)==0 {qualify=true;}
+  other=other.next;
+ }
+ if qualify {display_module(out,m.imported_from,depth+1);}
+ buf_text(out,m.source_name);buf_text(out,"::");
+}
+fn primitive_name(kind:i32)->*u8 {
+ if kind==BY_VOID{return "()";} if kind==BY_NEVER{return "!";}
+ if kind==BY_BOOL{return "bool";}
+ if kind==BY_I8{return "i8";} if kind==BY_U8{return "u8";}
+ if kind==BY_I16{return "i16";} if kind==BY_U16{return "u16";}
+ if kind==BY_I32{return "i32";} if kind==BY_U32{return "u32";}
+ if kind==BY_I64{return "i64";} if kind==BY_U64{return "u64";}
+ if kind==BY_F32{return "f32";} if kind==BY_F64{return "f64";}
+ "?"
+}
+pub fn display_type(out:*SourceBuffer,ty:*BootType,depth:i32,qualified:bool) {
+ if out.failed {return;}
+ if ty==0 as *BootType {buf_text(out,"?");return;}
+ if depth>64 {buf_text(out,"...");return;}
+ let k:i32=ty.kind;
+ if k==BY_PTR || k==BY_REF || k==BY_MUTREF || k==BY_OWN {
+  if k==BY_PTR {buf_char(out,42);}
+  else if k==BY_OWN {buf_text(out,"own ");}
+  else if k==BY_MUTREF {buf_text(out,"&mut ");}
+  else {buf_char(out,38);}
+  if ty.volatile_access {buf_text(out,"volatile ");}
+  display_type(out,ty.inner,depth+1,qualified);return;
+ }
+ if k==BY_VECTOR || k==BY_ARRAY {
+  if k==BY_ARRAY {buf_char(out,91);}
+  display_type(out,ty.inner,depth+1,qualified);
+  if k==BY_ARRAY {buf_text(out,"; ");} else {buf_char(out,120);}
+  buf_number(out,ty.extent as i64);
+  if k==BY_ARRAY {buf_char(out,93);}
+  return;
+ }
+ if k==BY_CONST_VALUE {
+  if ty.inner.kind==BY_BOOL {buf_text(out,if ty.extent!=0 {"true"} else {"false"});}
+  else if ce_signed(ty.inner) {buf_number(out,ce_i64(ty.extent,ty.inner));}
+  else {buf_unsigned(out,ty.extent);}
+  return;
+ }
+ if k==BY_STRUCT && ty.is_tuple {
+  buf_char(out,40);let mut field:*BootNode=ty.fields;let mut count:i32=0;
+  while field!=0 as *BootNode && !out.failed {
+   if count!=0 {buf_text(out,", ");}
+   display_type(out,field.ty,depth+1,qualified);
+   count+=1;field=field.next;
+  }
+  if count==1 {buf_char(out,44);}buf_char(out,41);return;
+ }
+ if ty.name==0 as *u8 {buf_text(out,primitive_name(k));return;}
+ if ty.async_frame {buf_text(out,"async task");return;}
+ if qualified && ty.owner!=0 as *BootModule && (k==BY_STRUCT || k==BY_ENUM || k==BY_APPLICATION || k==BY_INTERFACE) {
+  display_module(out,ty.owner,0);
+ }
+ buf_text(out,ty.name);
+ let mut arg:*BootTypeArgument=ty.arguments;
+ if arg==0 as *BootTypeArgument {return;}
+ buf_char(out,60);
+ while arg!=0 as *BootTypeArgument && !out.failed {
+  display_type(out,arg.ty,depth+1,qualified);
+  arg=arg.next;if arg!=0 as *BootTypeArgument {buf_text(out,", ");}
+ }
+ buf_char(out,62);
+}
+
+pub fn type_mismatch(ctx:*BootContext,token:*BootToken,expected:*BootType,actual:*BootType) {
+ if ctx.failed {return;}
+ let out:*SourceBuffer=diagnostic_buffer(ctx);if ctx.failed {return;}
+ buf_text(out,"type mismatch: expected ");display_type(out,expected,0,true);
+ buf_text(out,", got ");display_type(out,actual,0,true);
+ if out.failed {boot_diagnostic(ctx,token,"E2100","type mismatch");return;}
+ boot_diagnostic(ctx,token,"E2100",out.data);
+}

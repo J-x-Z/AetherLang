@@ -1,0 +1,39 @@
+// Shared byte writer for source diagnostics and editor output.
+// A nonzero limit bounds content bytes, excluding the final terminator.
+use model::*;
+extern "C"{fn realloc(pointer:*void,size:u64)->*void;}
+pub struct SourceBuffer{data:*u8,length:u64,capacity:u64,limit:u64,failed:bool,fixed:bool}
+pub fn buf_bytes(b:*SourceBuffer,data:*u8,length:u64){
+ if b.failed{return;}
+ let limit:u64=if b.limit!=0 {b.limit} else {16777216};
+ if b.length>limit || length>limit-b.length{b.failed=true;return;}
+ let need:u64=b.length+length+1;
+ if need>b.capacity {
+  if b.fixed {b.failed=true;return;}
+  let mut capacity:u64=b.capacity;
+  if capacity==0 {capacity=256;}
+  while capacity<need {capacity*=2;}
+  if capacity>limit+1 {capacity=limit+1;}
+  let fresh:*u8=realloc(b.data as *void,capacity) as *u8;
+  if fresh==0 as *u8 {b.failed=true;return;}
+  b.data=fresh;b.capacity=capacity;
+ }
+ if length!=0{memcpy((b.data+b.length) as *void,data as *void,length as usize);}b.length=b.length+length;b.data[b.length]=0;
+}
+pub fn buf_text(b:*SourceBuffer,text:*u8){buf_bytes(b,text,(strlen(text) as u64));}
+pub fn buf_char(b:*SourceBuffer,value:u8){let mut byte:u8=value;buf_bytes(b,&mut byte as *u8,1);}
+pub fn buf_number(b:*SourceBuffer,value:i64){
+ let bits:u64=value as u64;
+ if value<0 {buf_char(b,45);buf_unsigned(b,(0 as u64)-bits);}
+ else {buf_unsigned(b,bits);}
+}
+pub fn buf_unsigned(b:*SourceBuffer,value:u64){
+ if b.failed{return;}
+ let mut text:[u8;21]=[0;21];let mut start:u64=21;
+ let mut n:u64=value;
+ loop {
+  start-=1;text[start]=48+((n%10) as u8);n/=10;
+  if n==0 {break;}
+ }
+ buf_bytes(b,&text[start] as *u8,21-start);
+}

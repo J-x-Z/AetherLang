@@ -133,7 +133,37 @@ struct ScriptTypeOrigin {
 #[derive(Default)]
 pub(super) struct ScriptTypes(HashMap<ScriptTypeOrigin, String>);
 
+/// Diagnostic provenance is recorded before rewriting and never enters lookup.
+/// Distinct modules may import different files under the same local name.
+#[derive(Default)]
+pub(super) struct TypeDeclarations {
+    modules: Vec<(usize, String, bool)>, // parent, source name, inline
+    definitions: HashMap<String, (usize, String)>,
+}
+
+impl TypeDeclarations {
+    pub(super) fn display(&self, symbol: &str) -> String {
+        let Some(&(mut owner, ref spelling)) = self.definitions.get(symbol) else {
+            return symbol.into();
+        };
+        let mut parts = vec![spelling.as_str()];
+        while owner != 0 {
+            let (parent, module, inline) = &self.modules[owner];
+            parts.push(module);
+            // Preserve nested inline scopes. Qualify separate files further
+            // when the same leaf module is resolved from two different roots.
+            if !inline && self.modules.iter().filter(|(_, m, _)| m == module).nth(1).is_none() {
+                break;
+            }
+            owner = *parent;
+        }
+        parts.reverse();
+        parts.join("::")
+    }
+}
+
 pub struct Resolver {
+    pub(super) type_declarations: TypeDeclarations,
     pub(super) script_types: ScriptTypes,
     /// Public/imported source spellings visible in the root module.
     pub root_bindings:HashMap<String,String>,
@@ -142,7 +172,6 @@ pub struct Resolver {
     loaded: HashMap<PathBuf, Exports>,
     loading: Vec<PathBuf>,
     items: Vec<Item>,
-    next_module: usize,
     module_owners: HashMap<Span, usize>,
     foreign_uses: HashMap<Span, Span>,
     entrypoint_enabled: bool,
@@ -153,7 +182,7 @@ pub struct Resolver {
 
 impl Resolver {
     pub fn new(search: ModuleSearch) -> Self {
-        Self { script_types: ScriptTypes::default(), root_bindings:HashMap::new(), sources: vec![], search, loaded: HashMap::new(), loading: vec![], items: vec![], next_module: 0, module_owners: HashMap::new(), foreign_uses: HashMap::new(), entrypoint_enabled: true, overlays: HashMap::new(), namespace: "__aeth_m".into(), source_identifiers: HashSet::new() }
+        Self { type_declarations: TypeDeclarations::default(), script_types: ScriptTypes::default(), root_bindings:HashMap::new(), sources: vec![], search, loaded: HashMap::new(), loading: vec![], items: vec![], module_owners: HashMap::new(), foreign_uses: HashMap::new(), entrypoint_enabled: true, overlays: HashMap::new(), namespace: "__aeth_m".into(), source_identifiers: HashSet::new() }
     }
 
     pub fn with_overlays(mut self, overlays: HashMap<PathBuf, String>) -> Self {
@@ -179,7 +208,7 @@ impl Resolver {
             self.loaded.clear();
             self.loading.clear();
             self.items.clear();
-            self.next_module = 0;
+            self.type_declarations = TypeDeclarations::default();
             self.module_owners.clear();
             self.foreign_uses.clear();
             let result = self.resolve_once(&path, source.clone());
@@ -275,7 +304,7 @@ impl Resolver {
         let attrs = program.inner_attrs.clone();
         self.entrypoint_enabled = !attrs.iter().any(|attribute| attribute.name.name == "no_main");
         self.loading.push(path.to_path_buf());
-        self.expand(program.items, path, true)?;
+        self.expand(program.items, path, 0, "", false)?;
         self.loading.pop();
         // Struct/type definitions precede functions irrespective of import order.
         // Foreign declarations are shared ABI symbols, not module-local copies.
@@ -302,7 +331,7 @@ impl Resolver {
         Parser::from_tokens(tokens).parse_program()
     }
 
-    fn load(&mut self, path: PathBuf) -> Result<Exports> {
+    fn load(&mut self, path: PathBuf, parent: usize, module: &str) -> Result<Exports> {
         let path = Self::source_path(&path);
         if self.loading.contains(&path) {
             return Err(Error::ModuleError(format!("circular import: {} -> {}",
@@ -315,7 +344,7 @@ impl Resolver {
         };
         let program = self.parse(&path, text)?;
         self.loading.push(path.clone());
-        let result = self.expand(program.items, &path, false);
+        let result = self.expand(program.items, &path, parent, module, false);
         self.loading.pop();
         let exports = result?;
         self.loaded.insert(path, exports.clone());
@@ -343,9 +372,10 @@ impl Resolver {
         Err(Error::ModuleError(format!("module '{name}' not found relative to {} or in module search paths", dir.display())))
     }
 
-    fn expand(&mut self, items: Vec<Item>, path: &Path, root: bool) -> Result<Exports> {
-        let id = self.next_module;
-        self.next_module += 1;
+    fn expand(&mut self, items: Vec<Item>, path: &Path, parent: usize, module: &str, inline: bool) -> Result<Exports> {
+        let id = self.type_declarations.modules.len();
+        let root = id == 0;
+        self.type_declarations.modules.push((parent, module.into(), inline));
         let dir = path.parent().unwrap_or(Path::new("."));
         let mut names = HashMap::new();
         let mut exports = Exports::default();
@@ -361,6 +391,9 @@ impl Resolver {
                     _ => false,
                 };
                 let resolved = if (root && name == "main") || preserve_abi { name.to_owned() } else { format!("{}{id}_{name}", self.namespace) };
+                if matches!(item, Item::Struct(_) | Item::Enum(_) | Item::Union(_) | Item::Trait(_) | Item::Interface(_)) {
+                    self.type_declarations.definitions.insert(resolved.clone(), (id, name.into()));
+                }
                 let foreign_declaration = match item {
                     Item::Function(f) if preserve_abi => Some(f.name.span),
                     Item::Static(s) if preserve_abi => Some(s.name.span),
@@ -396,9 +429,9 @@ impl Resolver {
                     if self.search.mapped(dir, &module.name.name).is_some() {
                         return Err(Error::ModuleError(format!("explicit module '{}' conflicts with inline module in {}", module.name.name, path.display())));
                     }
-                    self.expand(body.clone(), path, false)?
+                    self.expand(body.clone(), path, id, &module.name.name, true)?
                 } else {
-                    self.load(self.find(dir, &module.name.name)?)?
+                    self.load(self.find(dir, &module.name.name)?, id, &module.name.name)?
                 };
                 if modules.insert(module.name.name.clone(), child.clone()).is_some() {
                     return Err(Error::ModuleError(format!("duplicate module '{}'", module.name.name)));
@@ -412,7 +445,7 @@ impl Resolver {
             if let Item::Use(decl) = item {
                 let head = decl.path.first().ok_or_else(|| Error::ModuleError("empty import".into()))?;
                 if !modules.contains_key(&head.name) {
-                    let child = self.load(self.find(dir, &head.name)?)?;
+                    let child = self.load(self.find(dir, &head.name)?, id, &head.name)?;
                     modules.insert(head.name.clone(), child);
                 }
                 import(decl, &[], &modules, &mut names, &mut exports)?;

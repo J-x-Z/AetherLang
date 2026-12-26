@@ -340,13 +340,11 @@ impl Specializer {
                 return Ok((id, values));
             }
         }
-        Err(Error::Semantic {
-            code: "E2104",
+        Err(Error::MissingBound {
+            parameter: name.into(),
+            bound: self.declarations.display(&bound.name),
+            required_at: bound.span,
             span,
-            message: format!(
-                "argument for '{}' does not implement '{}'",
-                name, bound.name
-            ),
         })
     }
 

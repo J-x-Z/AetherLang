@@ -1,3 +1,4 @@
+use source_display::type_mismatch;
 use model::*;
 use runtime::*;
 use type_model::*;
@@ -181,7 +182,7 @@ fn boot_number_hint(node:*BootNode)->i32 {
  0
 }
 fn boot_expect(ctx:*BootContext,node:*BootNode,actual:*BootType,expected:*BootType)->bool {
- if actual!=expected && actual.kind!=BY_NEVER { boot_error(ctx,node.token,"type mismatch");return false; }
+ if actual!=expected && actual.kind!=BY_NEVER { type_mismatch(ctx,node.token,expected,actual);return false; }
  return true;
 }
 // A writable pointer target is independent of whether the pointer binding can

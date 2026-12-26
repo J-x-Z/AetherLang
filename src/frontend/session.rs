@@ -48,7 +48,7 @@ pub struct Session {
     // Owned declarations moved out of the executable AST for source-index consumers.
     pub(super) templates: Vec<Item>,
     script_map: Option<SourceMap>,
-    origins: super::specialize::Origins,
+    origins: Arc<super::specialize::Origins>,
 }
 
 impl Session {
@@ -84,13 +84,14 @@ impl Session {
         resolver.script_types = script_types;
         let program = resolver.resolve(path, core).map_err(|e| Self::make_diagnostic(&resolver, script_map.as_ref(), &e))?;
         let mut templates = Vec::new();
-        let mut origins = super::specialize::Origins::default();
+        let mut origins = super::specialize::Origins::new(std::mem::take(&mut resolver.type_declarations));
         let program = super::specialize::specialize_with_templates(program, width, index_templates.then_some(&mut templates), &mut origins)
             .map_err(|e| Self::mapped_error(&resolver, script_map.as_ref(), &origins, &e))?;
-        Ok(Self { program, resolver, script_map, templates, origins })
+        Ok(Self { program, resolver, script_map, templates, origins: Arc::new(origins) })
     }
     pub fn check(&self, target: &str, llvm_backend: bool) -> Result<SemanticFacts, Diagnostic> {
         let mut analyzer = SemanticAnalyzer::for_target(target).map_err(Diagnostic::from)?;
+        analyzer.origins = Some(Arc::clone(&self.origins));
         if llvm_backend { analyzer.select_llvm_abi(target); }
         analyzer.analyze(&self.program).map_err(|e| self.diagnostic(&e))?;
         Ok(analyzer.into_facts())
@@ -103,6 +104,12 @@ impl Session {
     }
     fn mapped_error(resolver: &Resolver, map: Option<&SourceMap>, origins: &super::specialize::Origins, error: &Error) -> Diagnostic {
         let mut diagnostic = Diagnostic::message(error_code(error), error.to_string());
+        if let Error::MissingBound { required_at, .. } = error {
+            if let Some(at) = location(resolver, map, origins.source(*required_at), None) {
+                let file = Path::new(&at.file).file_name().and_then(|s| s.to_str()).unwrap_or(&at.file);
+                diagnostic.message.push_str(&format!(" (required at {file}:{}:{})", at.line, at.column));
+            }
+        }
         diagnostic.location = error.span().and_then(|span| location(resolver, map, origins.source(span), None));
         diagnostic
     }
@@ -118,6 +125,7 @@ impl Session {
 fn error_code(error: &Error) -> &'static str {
     match error {
         Error::Semantic { code, .. } => code,
+        Error::MissingBound { .. } => "E2104",
         Error::UnexpectedToken { .. } | Error::Expected(_, _) | Error::ExpectedIdent { .. }
         | Error::ExpectedType { .. } | Error::ExpectedExpr { .. } | Error::ExpectedPattern { .. }
         | Error::ExpectedArraySize { .. } | Error::InvalidOperator { .. } => "E1000",
@@ -371,6 +379,58 @@ mod tests {
         let diagnostic = session.check("native", false).err().unwrap();
         assert_eq!(diagnostic.code, "E2100");
         assert_eq!(diagnostic.location.unwrap().line, 3);
+    }
+
+    fn rejected(source: &str) -> Diagnostic {
+        Session::parse(Path::new("marker.aeth"), source.into(), ModuleSearch::default(), HashMap::new())
+            .and_then(|session| session.check("native", false)).err().expect("negative type fixture")
+    }
+
+    #[test]
+    fn type_diagnostics_use_the_declaration_and_instance_not_symbol_syntax() {
+        let error = rejected("mod first { pub struct Cell { n:i32 } } mod second { pub struct Cell { n:i32 } }
+            use first; use second;
+            struct Pair<T,const N:usize> { value:T } struct Boxed<T> { value:T }
+            fn take(x:Pair<Boxed<first::Cell>,3>){}
+            fn test(y:Pair<Boxed<second::Cell>,4>){take(y);}");
+        assert_eq!(error.code, "E2100");
+        assert_eq!(error.message, "Type mismatch: expected Pair<Boxed<first::Cell>, 3>, got Pair<Boxed<second::Cell>, 4>");
+        let error = rejected("struct __aeth_m3_Cell__spec_n4_bool { n:i32 } struct __aeth_1_m0_Probe { n:i32 }
+            fn take(x:__aeth_m3_Cell__spec_n4_bool){} fn test(y:__aeth_1_m0_Probe){take(y);}");
+        assert_eq!(error.message, "Type mismatch: expected __aeth_m3_Cell__spec_n4_bool, got __aeth_1_m0_Probe");
+    }
+
+    #[test]
+    fn identically_named_files_in_different_module_roots_stay_distinct() {
+        let dir = std::env::temp_dir().join("aether-distinct-modules");
+        let mut overlays = HashMap::new();
+        for name in ["left", "right"] {
+            overlays.insert(dir.join(name).join("mod.aeth"), "use payload::Cell;
+                pub fn read(x:Cell)->i32{x.n} pub fn make()->Cell{Cell{n:1}}".into());
+            overlays.insert(dir.join(name).join("payload.aeth"), "pub struct Cell{n:i32}".into());
+        }
+        let source = "use left; use right; fn main()->i32{left::read(right::make())}";
+        let session = Session::parse(&dir.join("main.aeth"), source.into(), ModuleSearch::default(), overlays).unwrap();
+        let error = session.check("native", false).err().unwrap();
+        assert_eq!(error.message, "Type mismatch: expected left::payload::Cell, got right::payload::Cell");
+    }
+
+    #[test]
+    fn generic_conflicts_and_missing_bounds_report_source_types_and_sites() {
+        let error = rejected("fn same<T>(x:T,y:T)->T{x} fn main(){let n:bool=same(true,1);}");
+        assert_eq!(error.message, "Type mismatch: expected bool for generic T, got i64");
+        let error = rejected("struct Left{n:i32} struct Right{n:i32}
+            async fn same<T>(x:T,y:T)->T{return x;}
+            fn check(x:Left,y:Right){let mut t:_=same(x,y);t.cancel();}");
+        assert_eq!(error.message, "Type mismatch: expected Left for generic T, got Right");
+        let error = rejected("trait Read{fn value(self:&Self)->i32;}\ninterface Tagged{}\nstruct Counter{n:i32}\n\
+            impl Read for Counter{fn value(self:&Self)->i32{self.n}}\n\n\
+            fn needs<T:Read+Tagged>(x:&T)->i32{x.value()}\nfn relay<T:Read>(x:&T)->i32{\n \
+            let run:_=||->i32{needs(x)};return run();}\nfn main()->i32{let n:Counter=Counter{n:9};relay(&n)}");
+        assert_eq!(error.code, "E2104");
+        assert_eq!(error.message, "argument for 'T' does not implement 'Tagged' (required at marker.aeth:6:17)");
+        let loc = error.location.unwrap();
+        assert_eq!((loc.line, loc.column, loc.end_column), (8, 20, 28));
     }
 
     #[test]

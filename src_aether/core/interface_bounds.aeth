@@ -2,6 +2,9 @@ use model::*;
 use runtime::*;
 use type_model::*;
 use interface_types::*;
+use source_text::source_count_columns;
+use source_display::{diagnostic_buffer,display_filename};
+use source_buffer::*;
 
 // Check the declaration even when no specialization is requested.
 pub fn ib_validate(ctx:*BootContext,parameter:*BootType)->bool{
@@ -27,6 +30,32 @@ pub fn ib_validate(ctx:*BootContext,parameter:*BootType)->bool{
  return true;
 }
 
+// Keep the primary error on the call. Use the bound's own module and a
+// scalar column for its origin. If the token is synthetic, keep just the name.
+fn ib_missing(ctx:*BootContext,bound:*BootNode)->*u8 {
+ let t:*BootToken=bound.token;
+ let message:*u8=boot_named_message(ctx,t,"generic argument does not implement the required interface");
+ let m:*BootModule=bound.owner;
+ if ctx.failed || m==0 as *BootModule || m.source==0 as *u8 || t==0 as *BootToken ||
+    t.path==0 as *u8 || t.text==0 as *u8 || m.path==0 as *u8 || strcmp(t.path,m.path)!=0 ||
+    t.line<1 || t.column<1 {return message;}
+ let mut at:u64=0;let mut line:i32=1;
+ while line<t.line && at<m.length {
+  if m.source[at]==10 {line+=1;}
+  at+=1;
+ }
+ let start:u64=at+((t.column-1) as u64);
+ if line!=t.line || start>m.length || t.length>m.length-start ||
+    strncmp(m.source+start,t.text,t.length as usize)!=0 {return message;}
+ let mut col:i32=1;let mut units:i32=0;
+ source_count_columns(m.source,m.length,at,start,&mut col as *i32,&mut units as *i32);
+ let out:*SourceBuffer=diagnostic_buffer(ctx);if ctx.failed {return message;}
+ buf_text(out,message);buf_text(out," (required at ");display_filename(out,t.path);
+ buf_char(out,58);buf_number(out,line as i64);buf_char(out,58);buf_number(out,col as i64);buf_char(out,41);
+ if out.failed {return message;}
+ out.data
+}
+
 // Signature compatibility is checked for every impl in boot_dynamic_check.
 // Demand an actual nominal impl here, including for empty marker interfaces.
 pub fn ib_satisfies(ctx:*BootContext,binding:*BootTypeBinding,token:*BootToken)->bool{
@@ -42,7 +71,7 @@ pub fn ib_satisfies(ctx:*BootContext,binding:*BootTypeBinding,token:*BootToken)-
   }
   if ctx.failed{return false;}
   if implementation==0 as *BootDynImplementation{
-   boot_diagnostic(ctx,token,"E2104","generic argument does not implement the required interface");return false;
+   boot_diagnostic(ctx,token,"E2104",ib_missing(ctx,bound));return false;
   }
   bound=bound.next;
  }

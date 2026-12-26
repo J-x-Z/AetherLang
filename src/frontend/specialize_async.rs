@@ -101,7 +101,7 @@ pub(super) fn lower(
             }
         }
     }
-    generic::expand(&mut program, width)?;
+    generic::expand(&mut program, width, origins)?;
     async_closure::expand(&mut program)?;
     let mut tasks = HashMap::new();
     let mut occupied = program.reserved_symbols.clone();
@@ -175,10 +175,10 @@ pub(super) fn lower(
                 let first = builder.file;
                 let generated = builder.generate();
                 for file in first..=builder.file {
-                    origins.0.insert(file, vec![(0, f.name.span)]);
+                    origins.spans.insert(file, vec![(0, f.name.span)]);
                 }
                 let items = generated?;
-                if let Some(map) = origins.0.get_mut(&builder.file) {
+                if let Some(map) = origins.spans.get_mut(&builder.file) {
                     map.append(&mut builder.phase_origins);
                 }
                 for i in &items {
