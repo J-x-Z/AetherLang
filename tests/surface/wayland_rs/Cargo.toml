@@ -1,0 +1,13 @@
+[package]
+name = "aw-rs-reference"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+wayland-client = { version = "=0.31.15", default-features = false }
+wayland-server = { version = "=0.31.14", default-features = false }
+wayland-backend = { version = "=0.3.17", default-features = false }
+rustix = { version = "1", features = ["event"] }
