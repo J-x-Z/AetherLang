@@ -1,0 +1,70 @@
+// Link with devicec core's output for gfx_image.aeth. No GPU or driver
+// dependency. Every check runs before any caller-owned pixel is written.
+use gfx_graph::{AG_NO_OFFSET,AG_INVALID,AG_BOUNDS,AG_OVERFLOW};
+use gfx_image::*;
+extern "C" {
+    fn aether_map_v1(buffers:**u32,lengths:*u32,count:u32,start:u32,lanes:u32)->i32;
+}
+pub struct AGPixels {pub data:*u32, pub bytes:u64}
+fn check_bindings(v:*AGPixels,required:*u64)->i32 {
+    let mut i:u32=0;
+    let limit:u64=((~(0 as usize)) as u64);
+    while i<4 {
+        let size:u64=required[i];
+        if size!=0 {
+            let start:u64=v[i].data as u64;
+            if start==0 || (start&3)!=0 || size>v[i].bytes {return AG_BOUNDS;}
+            if size>limit-start {return AG_OVERFLOW;}
+            if i>=2 {
+                let mut j:u32=0;
+                while j<i {
+                    let a:u64=v[j].data as u64;
+                    if required[j]!=0 && a<start+size && start<a+required[j] {return AG_ALIAS;}
+                    j+=1;
+                }
+            }
+        }
+        i+=1;
+    }
+    0
+}
+#[no_mangle]
+pub fn ag_image_cpu(img:*AGImage,current:*AGImageDesc,views:*AGPixels)->i32 {
+    if views==0 as *AGPixels || img==0 as *AGImage {return AG_INVALID;}
+    let empty:AGImageStep=AGImageStep{p:[0;32],source_words:0,target_words:0,base_words:0,
+        lanes:0,source_offset:0,target_offset:0};
+    let mut steps:[AGImageStep;8]=[empty;8];
+    let count:u32=ag_image_steps(img);
+    if count==0 || count>8 {return AG_INVALID;}
+    let mut sizes:[u64;4]=[0;4];
+    let mut i:u32=0;
+    while i<count {
+        let s:*AGImageStep=&mut steps[i] as *AGImageStep;
+        let status:i32=ag_image_step(img,current,i,s);
+        if status!=0 {return status;}
+        if s.lanes==0 {return 0;}
+        if s.base_words!=0 {sizes[1]=(s.base_words as u64)*4;}
+        i+=1;
+    }
+    sizes[0]=(steps[0].source_words as u64)*4;
+    sizes[2]=(steps[count-1].target_words as u64)*4;
+    sizes[3]=ag_image_bytes(img);
+    let code:i32=check_bindings(views,&sizes[0] as *u64);
+    if code!=0 {return code;}
+    i=0;
+    while i<count {
+        let s:*AGImageStep=&mut steps[i] as *AGImageStep;
+        let mut data:[*u32;4]=[0 as *u32;4];
+        let mut n:[u32;4]=[0;4];
+        data[0]=&s.p[0] as *u32;n[0]=32;
+        data[1]=if s.source_offset==AG_NO_OFFSET {views[0].data} else {views[3].data+(s.source_offset/4)};
+        n[1]=s.source_words;
+        data[2]=if s.base_words==0 {data[1]} else {views[1].data};
+        n[2]=s.base_words;
+        data[3]=if s.target_offset==AG_NO_OFFSET {views[2].data} else {views[3].data+(s.target_offset/4)};
+        n[3]=s.target_words;
+        if aether_map_v1(&mut data[0] as **u32,&mut n[0] as *u32,4,0,s.lanes)!=0 {return AG_FAULT;}
+        i+=1;
+    }
+    0
+}

@@ -1,0 +1,261 @@
+// Packed image compiler. Graph resources are logical 32-bit texels. External
+// row pitch and bounds live in the bindings, not in the transient arena.
+use gfx_graph::*;
+use alloc::alloc_zeroed;
+extern "C" {
+    fn free(p:*void);
+    fn memset(p:*void,v:i32,n:usize)->*void;
+}
+pub const AG_READ_BGRA:u32=1;
+pub const AG_DECODE_YUV:u32=2;
+pub const AG_ENCODE_YUV:u32=4;
+pub const AG_GAMMA2:u32=8;
+pub const AG_TONE_RGB10:u32=16;
+pub const AG_PREMULTIPLY:u32=32;
+pub const AG_OVER:u32=64;
+pub const AG_BOX3:u32=128;
+pub const AG_AFFINE:u32=256;
+pub const AG_SCALE:u32=512;
+pub const AG_STORE_BGRA:u32=1024;
+pub const AG_OPACITY:u32=2048;
+pub const AG_SEPARATE:u32=0;
+pub const AG_FUSED:u32=1;
+pub const AG_AUTO:u32=2;
+pub const AG_VARIANT:i32=-10;
+pub const AG_ALIAS:i32=-11;
+pub const AG_FAULT:i32=-12;
+pub const AG_FORMAT:i32=-13;
+
+pub struct AGImageDesc {
+    pub ops:u32, pub sw:u32, pub sh:u32, pub src_stride:u32,
+    pub dw:u32, pub dh:u32, pub dst_stride:u32, pub base_stride:u32,
+    pub x:u32, pub y:u32, pub width:u32, pub height:u32, pub opacity:u32,
+    pub xx:i32, pub xy:i32, pub tx:i32, pub yx:i32, pub yy:i32, pub ty:i32
+}
+pub struct AGImageStep {
+    pub p:[u32;32], pub source_words:u32, pub target_words:u32, pub base_words:u32, pub lanes:u32,
+    pub source_offset:u64, pub target_offset:u64
+}
+pub struct AGImage {
+    desc:AGImageDesc, graph:*AGPlan, mask:u32, count:u32, stages:u32,
+    bits:[u32;9], offsets:[u64;9], unfused:u64
+}
+#[no_mangle]
+pub fn ag_graphics_abi()->u32 {1}
+#[no_mangle]
+pub fn ag_graphics_error(status:i32)->*u8 {
+    if status==0 {return "ok";}
+    if status==AG_INVALID {return "invalid arguments";}
+    if status==AG_FULL {return "graph is full";}
+    if status==AG_OOM {return "allocation failed";}
+    if status==AG_CYCLE {return "cyclic dependencies";}
+    if status==AG_UNINITIALIZED {return "read before write";}
+    if status==AG_OVERFLOW {return "layout or coordinate overflow";}
+    if status==AG_BUDGET {return "transient budget exceeded";}
+    if status==AG_BOUNDS {return "out of bounds";}
+    if status==AG_DISABLED {return "disabled dependency";}
+    if status==AG_VARIANT {return "layout changed, recompile plan";}
+    if status==AG_ALIAS {return "writable buffers overlap";}
+    if status==AG_FAULT {return "device bounds fault";}
+    if status==AG_FORMAT {return "incompatible pixel operations";}
+    "unknown graphics status"
+}
+fn dims(w:u32,h:u32)->bool {w!=0 && h!=0 && w<=16384 && h<=16384}
+#[no_mangle]
+pub fn ag_image_init(d:*AGImageDesc,sw:u32,sh:u32,dw:u32,dh:u32)->i32 {
+    if d==0 as *AGImageDesc || !dims(sw,sh) || !dims(dw,dh) {return AG_INVALID;}
+    let mode:u32=if sw==dw && sh==dh {0} else {AG_SCALE};
+    *d=AGImageDesc{ops:mode,sw:sw,sh:sh,src_stride:sw,dw:dw,dh:dh,dst_stride:dw,
+        base_stride:dw,x:0,y:0,width:dw,height:dh,opacity:255,xx:65536,xy:0,tx:0,yx:0,yy:65536,ty:0};
+    0
+}
+fn row_range(w:u32,h:u32,stride:u32)->bool {
+    // Shader and host both index u32 words. Cap a binding to one GiB.
+    stride>=w && (stride as u64)*((h-1) as u64)+(w as u64)<=268435456
+}
+fn axis_safe(x:i32,y:i32,c:i32,w:u32,h:u32)->bool {
+    let a:i64=(x as i64)*((w-1) as i64);
+    let b:i64=(y as i64)*((h-1) as i64);
+    let bias:i64=c as i64;
+    let lo:i64=bias+(if a<0 {a} else {0})+(if b<0 {b} else {0});
+    let hi:i64=bias+(if a>0 {a} else {0})+(if b>0 {b} else {0});
+    lo>=-2147483648 && hi<=2147483647
+}
+fn validate_image(d:*AGImageDesc)->i32 {
+    if d==0 as *AGImageDesc || !dims(d.sw,d.sh) || !dims(d.dw,d.dh) || d.opacity>255 {return AG_INVALID;}
+    if d.x>d.dw || d.y>d.dh || d.width>d.dw-d.x || d.height>d.dh-d.y {return AG_BOUNDS;}
+    let ops:u32=d.ops;
+    if !row_range(d.sw,d.sh,d.src_stride) || !row_range(d.dw,d.dh,d.dst_stride) ||
+       ((ops&AG_OVER)!=0 && !row_range(d.dw,d.dh,d.base_stride)) {return AG_OVERFLOW;}
+    if ops>=4096 || ((ops&AG_SCALE)!=0 && (ops&AG_AFFINE)!=0) {return AG_INVALID;}
+    if (ops&AG_AFFINE)!=0 {
+        if !axis_safe(d.xx,d.xy,d.tx,d.dw,d.dh) || !axis_safe(d.yx,d.yy,d.ty,d.dw,d.dh) {return AG_OVERFLOW;}
+    } else if (ops&AG_SCALE)==0 && (d.sw!=d.dw || d.sh!=d.dh) {return AG_INVALID;}
+    if ((ops&AG_TONE_RGB10)!=0 && (ops&(AG_READ_BGRA|AG_DECODE_YUV|AG_BOX3))!=0) ||
+       ((ops&AG_DECODE_YUV)!=0 && (ops&AG_READ_BGRA)!=0) ||
+       ((ops&AG_ENCODE_YUV)!=0 && (ops&AG_STORE_BGRA)!=0) {return AG_FORMAT;}
+    0
+}
+fn simplify(d:*AGImageDesc)->u32 {
+    let mut mask:u32=d.ops;
+    if (mask&AG_SCALE)!=0 && d.sw==d.dw && d.sh==d.dh {mask=mask^AG_SCALE;}
+    // A channel permutation commutes with these component-wise stages.
+    let swaps:u32=AG_READ_BGRA|AG_STORE_BGRA;
+    if (mask&swaps)==swaps && (mask&AG_OVER)==0 {mask=mask^swaps;}
+    mask
+}
+fn tex(g:*AGGraph,w:u32,h:u32,flags:u32)->i32 {
+    let rid:i32=ag_graph_resource(g,AG_R_IMAGE,flags,(w as u64)*(h as u64)*4,256);
+    if rid<0 {return rid;}
+    let ok:i32=ag_graph_layout(g,rid as u32,1,1,(w as u64)*4,8,0,0);
+    if ok<0 {return ok;}
+    rid
+}
+fn make_image_plan(img:*AGImage,g:*AGGraph,policy:u32,budget:u64)->i32 {
+    let d:*AGImageDesc=&mut img.desc as *AGImageDesc;
+    let mask:u32=simplify(d);
+    img.mask=mask;
+    let mut src:i32=tex(g,d.sw,d.sh,AG_R_IMPORT);
+    if src<0 {return src;}
+    let mut base:i32=0;
+    if (mask&AG_OVER)!=0 {
+        base=tex(g,d.dw,d.dh,AG_R_IMPORT);
+        if base<0 {return base;}
+    }
+    // This order is also the operator precedence of the single-pass kernel.
+    let mut ops:[u32;9]=[0;9];
+    ops[0]=mask&(AG_SCALE|AG_AFFINE|AG_BOX3);
+    ops[1]=mask&(AG_READ_BGRA|AG_DECODE_YUV|AG_TONE_RGB10);
+    ops[2]=mask&AG_GAMMA2;
+    ops[3]=mask&AG_PREMULTIPLY;
+    ops[4]=mask&AG_OPACITY;
+    ops[5]=mask&AG_OVER;
+    ops[6]=mask&(AG_ENCODE_YUV|AG_STORE_BGRA);
+    let mut ids:[u32;9]=[0;9];
+    let mut remaining:u32=mask;
+    let mut i:u32=0;
+    while i<7 {
+        let op:u32=ops[i];
+        if op!=0 || (mask==0 && i==0) {
+            remaining=remaining^op;
+            let target:i32=tex(g,d.dw,d.dh,if remaining==0 {AG_R_EXPORT} else {0});
+            if target<0 {return target;}
+            let flags:u32=if i==0 {AG_P_GEOMETRY} else {AG_P_ELEMENTWISE};
+            let pid:i32=ag_graph_pass(g,AG_PASS_COMPUTE,0,flags,op as u64);
+            if pid<0 {return pid;}
+            let pass:u32=pid as u32;
+            if ag_graph_pipeline(g,pass,1,1,1,1,0)!=0 ||
+               ag_graph_bind(g,pass,src as u32,AG_READ,1)!=0 ||
+               (op==AG_OVER && ag_graph_bind(g,pass,base as u32,AG_READ,2)!=0) ||
+               ag_graph_bind(g,pass,target as u32,AG_WRITE,3)!=0 {return ag_graph_error(g);}
+            ids[pass]=target as u32;
+            src=target;
+        }
+        i+=1;
+    }
+    let options:u32=if policy==AG_SEPARATE {0} else {AG_FUSE};
+    let plan:*AGPlan=ag_graph_compile(g,options,budget);
+    if plan==0 as *AGPlan {return ag_graph_error(g);}
+    img.graph=plan;
+    img.stages=ag_plan_count(plan);
+    img.count=ag_plan_groups(plan);
+    if img.stages==0 || img.count==0 || img.count>img.stages || img.stages>7 {return AG_INVALID;}
+    img.unfused=((img.stages-1) as u64)*(d.dw as u64)*(d.dh as u64)*4;
+    i=0;
+    while i<img.stages {
+        let group:u32=ag_plan_group(plan,i)-1;
+        if group>=img.count {return AG_INVALID;}
+        img.bits[group]=img.bits[group]|(ag_plan_tag(plan,i) as u32);
+        img.offsets[group]=ag_plan_offset(plan,ids[ag_plan_pass(plan,i)]);
+        i+=1;
+    }
+    0
+}
+
+#[no_mangle]
+pub fn ag_image_drop(img:*AGImage) {
+    if img!=0 as *AGImage {ag_plan_drop(img.graph);free(img as *void);}
+}
+#[no_mangle]
+pub fn ag_image_compile(d:*AGImageDesc,policy:u32,budget:u64,out:**AGImage)->i32 {
+    if out==0 as **AGImage {return AG_INVALID;}
+    *out=0 as *AGImage;
+    if policy>AG_AUTO {return AG_INVALID;}
+    let err:i32=validate_image(d);
+    if err!=0 {return err;}
+    let img:*AGImage=alloc_zeroed(1,size_of(AGImage) as u64) as *AGImage;
+    if img==0 as *AGImage {return AG_OOM;}
+    let g:*AGGraph=ag_graph_new(10,8,24);
+    if g==0 as *AGGraph {free(img as *void);return AG_OOM;}
+    img.desc=*d;
+    let code:i32=make_image_plan(img,g,policy,budget);
+    ag_graph_drop(g);
+    if code!=0 {ag_image_drop(img);return code;}
+    *out=img;
+    0
+}
+#[no_mangle]
+pub fn ag_image_steps(img:*AGImage)->u32 {
+    if img==0 as *AGImage {return 0;}
+    img.count
+}
+#[no_mangle]
+pub fn ag_image_passes(img:*AGImage)->u32 {
+    if img==0 as *AGImage {return 0;}
+    img.stages
+}
+#[no_mangle]
+pub fn ag_image_ops(img:*AGImage)->u32 {
+    if img==0 as *AGImage {return 0;}
+    img.mask
+}
+#[no_mangle]
+pub fn ag_image_bytes(img:*AGImage)->u64 {
+    if img==0 as *AGImage {return 0;}
+    ag_plan_bytes(img.graph)
+}
+#[no_mangle]
+pub fn ag_image_unfused_bytes(img:*AGImage)->u64 {
+    if img==0 as *AGImage {return 0;}
+    img.unfused
+}
+#[no_mangle]
+pub fn ag_image_dump(img:*AGImage,text:*u8,capacity:u64)->u64 {
+    if img==0 as *AGImage {return 0;}
+    ag_plan_dump(img.graph,text,capacity)
+}
+#[no_mangle]
+pub fn ag_image_step(img:*AGImage,current:*AGImageDesc,index:u32,out:*AGImageStep)->i32 {
+    if img==0 as *AGImage || out==0 as *AGImageStep || index>=img.count {return AG_INVALID;}
+    let mut d:*AGImageDesc=&mut img.desc as *AGImageDesc;
+    if current!=0 as *AGImageDesc {
+        let status:i32=validate_image(current);
+        if status!=0 {return status;}
+        if current.sw!=d.sw || current.sh!=d.sh || current.dw!=d.dw || current.dh!=d.dh ||
+           current.src_stride!=d.src_stride || current.dst_stride!=d.dst_stride ||
+           current.base_stride!=d.base_stride || simplify(current)!=img.mask {return AG_VARIANT;}
+        d=current;
+    }
+    memset(out as *void,0,size_of(AGImageStep));
+    let first:bool=index==0;
+    let last:bool=index+1==img.count;
+    out.p[0]=img.bits[index];
+    out.p[1]=if first {d.sw} else {d.dw};
+    out.p[2]=if first {d.sh} else {d.dh};
+    out.p[3]=if first {d.src_stride} else {d.dw};
+    out.p[4]=d.dw;out.p[5]=d.dh;
+    out.p[6]=if last {d.dst_stride} else {d.dw};
+    out.p[7]=d.base_stride;
+    out.p[8]=d.x;out.p[9]=d.y;out.p[10]=d.width;out.p[11]=d.height;
+    out.p[12]=d.opacity;
+    out.p[13]=d.xx as u32;out.p[14]=d.xy as u32;out.p[15]=d.tx as u32;
+    out.p[16]=d.yx as u32;out.p[17]=d.yy as u32;out.p[18]=d.ty as u32;
+    out.source_words=(out.p[2]-1)*out.p[3]+out.p[1];
+    out.target_words=(d.dh-1)*out.p[6]+d.dw;
+    if (out.p[0]&AG_OVER)!=0 {out.base_words=(d.dh-1)*d.base_stride+d.dw;}
+    out.lanes=d.width*d.height;
+    out.source_offset=if first {AG_NO_OFFSET} else {img.offsets[index-1]};
+    out.target_offset=if last {AG_NO_OFFSET} else {img.offsets[index]};
+    if (!first && out.source_offset==AG_NO_OFFSET) || (!last && out.target_offset==AG_NO_OFFSET) {return AG_INVALID;}
+    0
+}
