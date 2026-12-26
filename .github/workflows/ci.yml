@@ -32,7 +32,9 @@ jobs:
           done
           echo "$tools" >> "$GITHUB_PATH"
       - name: Recompute engineering study summaries from offline records
-        run: python3 -B tests/engineering04/receipts.py
+        run: |
+          python3 -B tests/engineering04/receipts.py
+          python3 -B tests/engineering04/metrics.py
       - run: sh scripts/test.sh c
       - name: Run SDK-free workspace, inference, gradients, task and BB84 checks
         run: |

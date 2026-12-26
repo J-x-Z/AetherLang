@@ -2,7 +2,7 @@
   "schema": "aether.engineering04.measurements.1",
   "format": "gzip JSON, UTF-8",
   "notes": [
-    "保留逐次样本和负结果。路径已归一化，不包含密钥文件或模型权重。",
+    "保留逐次样本和负结果。路径已归一化，含公开合成测试输入，不收录私有模型或密钥。",
     "change 为引入或说明该能力的提交。每轮测量以记录中的源码、编译器及输入摘要为准。",
     "不同时期的样本只用于各自的配对实验。原始文件的摘要与此处重新编码、压缩后的摘要不能互换。"
   ],
@@ -248,6 +248,213 @@
       "bytes": 4151,
       "section": 2,
       "description": "早期分组调用、报错阶段和退出状态。每次运行携带其工作树版本。"
+    },
+    "layer-device": {
+      "file": "raw/layer-device.json.gz",
+      "sha256": "e6a8bd3614b49984ad4fb2ed095ddebd5cbcd6f3939fda72e8da70050b617cdd",
+      "json_sha256": "5bb7c80bab496a7d1f7bdd88631bb08c1099cd1c0ad672a560aa188e06e2db92",
+      "bytes": 53536,
+      "section": 8,
+      "description": "同一台 M4 的 Metal 与 MoltenVK。19 组批处理，分解每次调用的开销、误差、字节与提交，并重放训练与续训。",
+      "change": "150d50c12c7f4a3b02f757447755ba17131e5274"
+    },
+    "sampled-risk": {
+      "file": "raw/sampled-risk.json.gz",
+      "sha256": "217426f09cf2d8eccbf263099e0b04920abfb4cffa2a52fd79f1438a46b05995",
+      "json_sha256": "982dca822bc028a204b407ccc2a4ff1a73d3ae103ed69620592fb15b96cbb6f4",
+      "bytes": 140258,
+      "section": 9,
+      "description": "有限联合测量训练、终端翻转、全枚举对照、五种种子、独立重训与匹配耗时的基线。",
+      "change": "9b639d08e91729158ca5b597c852bac2583e2fed"
+    },
+    "timed-curves": {
+      "file": "raw/timed-curves.json.gz",
+      "sha256": "e28846622f9f9cbbd02c4df32c73641bc2c00949b225e7172295bded58f45308",
+      "json_sha256": "da8d02b022ae58b040a1b31745c349dfe9452a1dc054d8be9e5e4868d8b3e024",
+      "bytes": 4670884,
+      "section": 9,
+      "description": "按有限采样混合模型的训练时长配对。20 次经典对照每一轮的训练、验证、累计时间与最后一行汇总。",
+      "change": "9b639d08e91729158ca5b597c852bac2583e2fed"
+    },
+    "host-debug": {
+      "file": "raw/host-debug.json.gz",
+      "sha256": "2e4a8946cfdc0eea52196daaffa0c8b13d3d63d6f9ca1e0a769d82db91523ed3",
+      "json_sha256": "0f882542c39b3abc81094592f410723a4df16411b5e1c9f750cda0e19d17b33d",
+      "bytes": 940,
+      "section": 6,
+      "description": "M4 原生 LLDB 断点、泛型调用栈、异步恢复局部变量及两种后端正常退出。",
+      "change": "0feb6249bd34086735c917dc55b15e31af5cfe79"
+    },
+    "lifetimes": {
+      "file": "raw/lifetimes.json.gz",
+      "sha256": "921cba20ff0bcbf8e421f962127285ca697fac6b30ebeb4c27f027657fd798c0",
+      "json_sha256": "58a30c049d2d9f2853f853a040b6028cf47e4b090c06b00fa88432b4f89420e3",
+      "bytes": 49214,
+      "section": 4,
+      "description": "编译器交叉矩阵。字段局部移动、挂起前后的引用、原有挂起点用例、运行结果及诊断。",
+      "change": "a26686355a61036773b888ed2291870a2cac0951"
+    },
+    "resume-failures": {
+      "file": "raw/resume-failures.json.gz",
+      "sha256": "4029a871441def32caa016f8048a56cdf3bf5bec00da21d043ea34c1adc94cca",
+      "json_sha256": "596cb3f8107c1379b18cf9c3e81bc455b4ec23fa1fdfdeb4722678382ba3a7c3",
+      "bytes": 29407,
+      "section": 5,
+      "description": "保留调试器在返回行重复停下和异步借用回归中的失败。before 是调试器修复前的版本，借用的失败取自更早的开发工作树。",
+      "change": "0feb6249bd34086735c917dc55b15e31af5cfe79"
+    },
+    "integrated-tools": {
+      "file": "raw/integrated-tools.json.gz",
+      "sha256": "4b6913859947abaad4709c21fd54a8ba4f2697efdc7ca3cd9264df8ef7638a2f",
+      "json_sha256": "a15900a4685a063302f4cb1945e4ee21712d47aa9ea111c17b4fb6fa816e0f16",
+      "bytes": 55776,
+      "section": 2,
+      "description": "同一版本的启动、源文件工具、符号、Script、宿主 ABI、内联汇编、SIMD、模块规模与标准库逐模块检查。",
+      "change": "9b639d08e91729158ca5b597c852bac2583e2fed"
+    },
+    "integrated-language": {
+      "file": "raw/integrated-language.json.gz",
+      "sha256": "8750b84daa95dd8aca78f4478f18902e6055b91cf67a2999d2ee8e1dee0e6c52",
+      "json_sha256": "9ef2d68bca270a4f4db937709f6b2e143c272b368df92a2481fa8fe9539dca74",
+      "bytes": 81425,
+      "section": 4,
+      "description": "整合后编译器、所有权和异步矩阵，含故意拒绝的样例。",
+      "change": "9b639d08e91729158ca5b597c852bac2583e2fed"
+    },
+    "integrated-workspace": {
+      "file": "raw/integrated-workspace.json.gz",
+      "sha256": "9558c28bf79eac3a337de166da14e6caa83c761c9e1113191a663b4b170ad819",
+      "json_sha256": "71ef32a969b5d9498792e0783453cf153de84e92712db051a569d244e70b12ac",
+      "bytes": 6364,
+      "section": 6,
+      "description": "多包构建、真实 LSP、IR 单元、并行编译与缓存失效。",
+      "change": "9b639d08e91729158ca5b597c852bac2583e2fed"
+    },
+    "integrated-tasks": {
+      "file": "raw/integrated-tasks.json.gz",
+      "sha256": "896a40d2b3645be5464a89676425a09d0c5b512ac75b098557f0d9b21057511f",
+      "json_sha256": "6c52500b92ecd46589f845588ccc41e2b0b4e5925ce7d2e5133c03263f66b72f",
+      "bytes": 13316,
+      "section": 5,
+      "description": "统一任务队列和 C、LLVM 两个推理服务的故障与资源计数。",
+      "change": "9b639d08e91729158ca5b597c852bac2583e2fed"
+    },
+    "integrated-verify": {
+      "file": "raw/integrated-verify.json.gz",
+      "sha256": "7bebe0e22dfaaaea21072ae9dbd45cd94891d128430a4e9da2de19fcd726bb9d",
+      "json_sha256": "24415395e3f3f541e9db76f2cf6d715a7426bfb237029a9dcdbf403b3b0eecf1",
+      "bytes": 5136,
+      "section": 3,
+      "description": "七个函数、归纳和重写校验、反例、未知及改写绑定的拒绝，含各次运行时间。",
+      "change": "9b639d08e91729158ca5b597c852bac2583e2fed"
+    },
+    "profile-final": {
+      "file": "raw/profile-final.json.gz",
+      "sha256": "18c3d6de609f1054450f1b6cd135f1d9d2752257c166b18aa9d686fc5dc214a4",
+      "json_sha256": "8e451d16a1750aa6c24aefc5f8be5d30d589e795da21515c379d149d9b87ab73",
+      "bytes": 12070,
+      "section": 6,
+      "description": "相同输入和硬件下的严格浮点、LTO、PGO、张量及部署比较。",
+      "change": "e4f776ceb5ec66b9cc04e631dfc6e3a6e0ef0ac6"
+    },
+    "quality-final": {
+      "file": "raw/quality-final.json.gz",
+      "sha256": "e123f9bed1721bc6f3d116b96ca1b7a04150f377adad1299751d165defdbbab2",
+      "json_sha256": "392e234615f546d5a3b33d15fbc7219bf62ce1bb2d2a822ba790111bb9ad3526",
+      "bytes": 16778,
+      "section": 6,
+      "description": "质量检查、覆盖率、语料、编译器配对、固定的性能阈值与实际计时。",
+      "change": "e4f776ceb5ec66b9cc04e631dfc6e3a6e0ef0ac6"
+    },
+    "acceptance": {
+      "file": "raw/acceptance.json.gz",
+      "sha256": "b9ffc205bb3a412e4fc28d827326cec34ae2485ff78cf819d47fe9de7310bc59",
+      "json_sha256": "5427e7a0af34bf6821e74265cc9cf92ced0ec3d97af75d6195d1f48b3c214dd6",
+      "bytes": 6425,
+      "section": 2,
+      "description": "按源码版本列出本地整合和分组验收的退出码、参数、耗时、日志与工具摘要。每份记录保留实际检出点。",
+      "change": "e4f776ceb5ec66b9cc04e631dfc6e3a6e0ef0ac6"
+    },
+    "targets": {
+      "file": "raw/targets.json.gz",
+      "sha256": "ecf5bc522ce3c229949e221585b59e4b9a12f75e88add18a67bce6fd308da8d3",
+      "json_sha256": "205652a0df4d49992ba6cedd6d28967eb2b19e3e54737e90292eeb24498223a0",
+      "bytes": 43458,
+      "section": 6,
+      "description": "宿主交叉构建、受控的 QEMU 内核运行、中断计时和源码调试。无物理引导。",
+      "change": "e4f776ceb5ec66b9cc04e631dfc6e3a6e0ef0ac6"
+    },
+    "linux-guests": {
+      "file": "raw/linux-guests.json.gz",
+      "sha256": "4075e35483376433cc930b6ada9fc334d5f336d6aec3ddea375d211876f097d3",
+      "json_sha256": "97a5c004c6261ed41bbe3d6078e0cf436e4c73f5e84d598eb4fec8b081dde3ff",
+      "bytes": 2641,
+      "section": 5,
+      "description": "无网络的 x86-64 与 AArch64 QEMU Linux 客户机，编译器、包、服务和模型推理。",
+      "change": "e518595f1875f83c49cc3df9e43d826f483e2c68"
+    },
+    "browser": {
+      "file": "raw/browser.json.gz",
+      "sha256": "2de9abc5eb8c90e5e944f94d1ea15c7be9dae0391cefc7de5f97fa5ef845d68a",
+      "json_sha256": "f777d88354af3e84a23f9218fb66252d053b91477eaf42eb4e29087473152afe",
+      "bytes": 36840,
+      "section": 11,
+      "description": "三款浏览器、离线模型和教学示例、前端与任务对照。WebGPU 只记录实际执行引擎。",
+      "change": "f82bf181afd19735c70eb95335329a45441779b5"
+    },
+    "independent": {
+      "file": "raw/independent.json.gz",
+      "sha256": "555307d09b4b28149daa54c7b631c4ccfd60e554d04548d9dca3381dafe15c6f",
+      "json_sha256": "ae441ae76d33abd3d199f6092036e3fd8cdf6229d30dcd4bee14637e0045bd2c",
+      "bytes": 42024,
+      "section": 12,
+      "description": "独立的 PyTorch、NumPy、模拟器与 ONNX 路径。",
+      "change": "e4f776ceb5ec66b9cc04e631dfc6e3a6e0ef0ac6"
+    },
+    "authenticated-loads": {
+      "file": "raw/authenticated-loads.json.gz",
+      "sha256": "035b5dd38eb6983b4766c092822f4ef8859911763249e7e0b68236475bb76dff",
+      "json_sha256": "2307d9db64493d4882c1abd0e44b50a09d2520ede57a4f1257bd948eda54f631",
+      "bytes": 3672,
+      "section": 10,
+      "description": "本机提供方下的模型、文件、检查点、量子任务与存储恢复。仅保存汇总、公开工作负载和外围证据。",
+      "change": "e4f776ceb5ec66b9cc04e631dfc6e3a6e0ef0ac6"
+    },
+    "device-integration": {
+      "file": "raw/device-integration.json.gz",
+      "sha256": "ef18f0512e168f3ab9a549e2a38b29071193eb4d750916e0d202fdd0cc40a26d",
+      "json_sha256": "8954cceb7454fb287c4e6dbd6f84643ddd2bf74252e3ba4060d1e4df9c925fe3",
+      "bytes": 53971,
+      "section": 8,
+      "description": "Apple M4 本机设备任务、张量算子和混合层的执行结果。",
+      "change": "e4f776ceb5ec66b9cc04e631dfc6e3a6e0ef0ac6"
+    },
+    "array-windows": {
+      "file": "raw/array-windows.json.gz",
+      "sha256": "85283ace7e0fa1c7f4bd607ec65b004d90733c6532f902448c5d4f32d816ca56",
+      "json_sha256": "5adb84c845fb82a78b2136749fb2a19c740c789ceed53522cc55e96091eaf571",
+      "bytes": 6589,
+      "section": 3,
+      "description": "只读数组窗口的范围与差分验收，含实际错误程序、未决项、整数回绕、重复调用与两个后端的运行。",
+      "change": "0ebdaaf3f01ad21e79622ed511e4e0421abd9bda"
+    },
+    "clean-cpu": {
+      "file": "raw/clean-cpu.json.gz",
+      "sha256": "f315f5ab8bd684fdbf6dabf7ee6beab4274fca61677854033d95d4be9580f959",
+      "json_sha256": "541249bc93280c8c6b9b0897e881bdfc8b38cf5889bbfa23b6322ad7fdf174db",
+      "bytes": 3097,
+      "section": 1,
+      "description": "干净 Git 归档，无已有语言工具路径，Cargo 离线缓存和空目标目录。C 种子、固定点、中间产物和工作区验收。",
+      "change": "7c428c5c18f482c539f928ecab0e8f56bfd4e2cb"
+    },
+    "offline-html": {
+      "file": "raw/offline-html.json.gz",
+      "sha256": "12a9586b936ad4964c89f377490d799abb92b5b2ef94611ced4822044da0a47e",
+      "json_sha256": "df44b4f8e7df1aefc6c906c38e58a2fe46031906dd20a5f403004cadbdb2028c",
+      "bytes": 1462,
+      "section": 11,
+      "description": "复核独立 HTML 的哈希及 Chromium 无网络、无 GPU、file:// 交互。",
+      "change": "e4f776ceb5ec66b9cc04e631dfc6e3a6e0ef0ac6"
     }
   }
 }
