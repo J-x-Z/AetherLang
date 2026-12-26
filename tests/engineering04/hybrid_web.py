@@ -45,7 +45,8 @@ for i,args_in in enumerate(cases*2):
         marginal=reference[i-len(cases)]["native"]
         assert all(values[j]==marginal[j] for j in [0,1,*range(5,12),*range(16,30)])
     reference.append(dict(op=op,args=args_in,native=values,trace=json.loads(p.stderr)))
-report=dict(html_sha256=checksum(html),build=json.loads(info),native_build=cpu,web_build=wasm,
+report=dict(html_sha256=checksum(html),compiler_sha256=checksum(args.compiler),
+            build=json.loads(info),native_build=cpu,web_build=wasm,
             reference=reference,limit=CONFIG["limits"]["browser_probability"])
 (d/"reference.json").write_text(json.dumps(report))
 raw,meta=sample(["node",Path(__file__).with_suffix(".mjs"),d,*args.browsers],timeout=185)

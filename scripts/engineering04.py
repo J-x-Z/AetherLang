@@ -233,6 +233,12 @@ class Session:
         self.suite("hybrid_web",*browsers)
         gpu=["--require-gpu",self.args.require_gpu] if self.args.require_gpu else []
         self.suite("playground04","--web","--backends","llvm","c",*browsers,*gpu)
+        from engineering04_web import collect
+        try:
+            self.report["offline"] = collect(self.out, self.out/"offline", self.report)
+        except (KeyError, ValueError) as e:
+            raise RuntimeError(f"cannot collect offline pages: {e}") from e
+        print("Offline", self.out/"offline/index.html", flush=True)
 
     def device(self):
         if sys.platform!="darwin":

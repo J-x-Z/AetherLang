@@ -33,6 +33,7 @@ jobs:
           echo "$tools" >> "$GITHUB_PATH"
       - name: Recompute engineering study summaries from offline records
         run: |
+          python3 -B tests/engineering04/web_delivery.py
           python3 -B tests/engineering04/receipts.py
           python3 -B tests/engineering04/metrics.py
       - run: sh scripts/test.sh c

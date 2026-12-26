@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f5f5ef">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>离线实验 · AetherLang</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f5ef;color:#172d32;font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif}
+main{width:min(850px,90%);margin:auto;padding-block:clamp(24px,6vh,72px) 32px}
+header,footer{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
+header{font-weight:700;letter-spacing:-.02em}header span{margin-left:auto}
+span,small{font:13px/1.5 ui-monospace,monospace;letter-spacing:0;color:#536666}
+h1{font-size:clamp(32px,5vw,48px);line-height:1.3;margin:clamp(22px,5vh,54px) 0 8px}
+p,footer{margin:0;color:#465d61}
+nav{margin:clamp(20px,4vh,40px) auto 22px;border-top:1px solid #b9c9c4}
+a{color:inherit;text-decoration:none;display:grid;grid-template-columns:32px 1fr auto;align-items:center;gap:14px;padding:clamp(16px,3.3vh,30px) 10px;border-bottom:1px solid #c5d2cc}
+a:hover,a:focus-visible{background:#e7f1e8}
+a:focus-visible{outline:3px solid #11735f;outline-offset:-2px}
+svg,small,b{color:#10645b}
+b{font-size:24px;font-weight:400}strong{display:block;font-size:clamp(18px,3vw,23px);margin-bottom:2px;line-height:1.5}
+footer{font-size:14px}
+@media(prefers-reduced-motion:no-preference){a,b{transition:background .18s,transform .18s}a:hover b,a:focus-visible b{transform:translateX(4px)}}
+@media(max-width:540px){a{padding-inline:2px;grid-template-columns:auto 1fr auto;gap:10px}a p{font-size:14px}small{align-self:start;line-height:27px}header span{font-size:12px}}
+</style>
+</head>
+<body>
+<main>
+<header><svg viewBox="0 0 36 32" width="30" height="28" aria-hidden="true"><path d="M2 28 15 4h6l13 24h-7L18 11 9 28Z" fill="currentColor"/><circle cx="18" cy="25" r="4" fill="#15836e"/></svg>AetherLang <span>{build}</span></header>
+<h1>离线实验</h1>
+<p>选择一个实验，随时用浏览器的返回键回到这里。每个实验也可以单独打开。</p>
+<nav aria-label="实验列表">
+<a href="compare.html">
+<small aria-hidden="true">01</small>
+<div><strong>经典与混合模型对照</strong><p>拖动双月图上的十字，对比同一点的预测概率。切换测量方式，观察采样次数和误差。</p></div>
+<b aria-hidden="true">→</b>
+</a>
+<a href="bb84.html">
+<small aria-hidden="true">02</small>
+<div><strong>BB84 量子通信教学</strong><p>选择“理想信道”，再切换到“仅 X”，观察同基样本的误码率。模拟只显示统计结果，不生成密钥。</p></div>
+<b aria-hidden="true">→</b>
+</a>
+<a href="playground04.html">
+<small aria-hidden="true">03</small>
+<div><strong>Core 工作台</strong><p>运行示例得到 25。改用参数 [5, 12] 再运行得到 169。也可切换到“参数线路”调节角度。</p></div>
+<b aria-hidden="true">→</b>
+</a>
+</nav>
+<footer>请用支持 JavaScript、WebAssembly 和 Worker 的浏览器打开。默认计算在本机完成，无需联网、启动服务或启用 WebGPU。</footer>
+</main>
+</body>
+</html>
