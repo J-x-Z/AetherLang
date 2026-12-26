@@ -139,7 +139,7 @@ try {
 
 已有的 [panel_events.aeth](../examples/upgrade/panel_events.aeth) 无需添加 Web 入口。静态服务打开上方构建的 `panel/`，点击运行，正常结束显示 `Exit code 0`。它验证面板事件、句柄和内存回收，不会绘制原生窗口。
 
-[拟合](../examples/web/fit.aeth) 将五个点的设计矩阵送到张量库，用反向自动微分求梯度。对 `x = −2, −1, 0, 1, 2`，输入依次为五个 y 和整数步数 0–128。低层调用例子如下。
+[拟合](../examples/web/fit.aeth) 将五个点的设计矩阵送到张量库，用反向自动微分求梯度。对 `x = −2, −1, 0, 1, 2`，输入依次为五个 y 和整数步数 0–128。这个例子保留全部中间值，使用 [`ad_backward_retained`](MATH.md) 排除检查点重算带来的数学导入。标量和 SIMD 两个模块均可直接用空的导入表实例化。需要重算时应使用 `ad_backward`，按实际模块导入表提供数学函数。低层调用例子如下。
 
 ```js
 import { createAether } from "./fit/aether.js";

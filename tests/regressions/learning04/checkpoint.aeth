@@ -99,8 +99,18 @@ fn mechanics(t:*Tape)->Result<(),i32>{
  let mut i:u64=0;
  while i<8{gx[i]=dx.storage.data[i];i+=1;}
  i=0;while i<4{gw[i]=dw.storage.data[i];i+=1;}
+ ad_backward_retained(t,z)?;
+ i=0;while i<8{if gx[i]!=dx.storage.data[i]{return Result::Err(70);}i+=1;}
+ i=0;while i<4{if gw[i]!=dw.storage.data[i]{return Result::Err(71);}i+=1;}
  let compact:u64=ad_checkpoint(t,mark,x,w)?;
  if compact!=mark || ad_mark(t)!=mark+1{return Result::Err(38);}
+ match ad_backward_retained(t,compact) {
+  Result::Err(e) if e==AD_REPLAY=>{},
+  _=>{return Result::Err(72);}
+ }
+ if ad_mark(t)!=mark+1 || dx!=ad_gradient(t,x)? || dw!=ad_gradient(t,w)? {return Result::Err(73);}
+ i=0;while i<8{if gx[i]!=dx.storage.data[i]{return Result::Err(74);}i+=1;}
+ i=0;while i<4{if gw[i]!=dw.storage.data[i]{return Result::Err(75);}i+=1;}
  ad_backward(t,compact)?;
  i=0;while i<8{if gx[i]!=dx.storage.data[i]{return Result::Err(39);}i+=1;}
  i=0;while i<4{if gw[i]!=dw.storage.data[i]{return Result::Err(40);}i+=1;}

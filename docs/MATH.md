@@ -91,6 +91,18 @@ node. Both invalidate the removed IDs and borrowed handles. Use the new ID
 returned by `ad_checkpoint`. See [checkpoint examples and limits](LEARNING04.md#用检查点换取较低的内存峰值).
 The tape provides first derivatives only.
 
+For a scalar loss on a tape that keeps **all** intermediate values, 0.4 also
+provides `ad_backward_retained(tape, loss)?`. It resets derivatives and uses
+the same reverse rules and addition order as `ad_backward`. If **any** node
+is a checkpoint it returns `AD_REPLAY` (12) before changing gradients.
+Use `ad_backward` for tapes that may contain checkpoints.
+
+The retained path excludes the recipe evaluator from the reachable call graph.
+That is useful for small WebAssembly modules. The [offline fit](../examples/web/fit.aeth)
+uses multiplication and addition and needs zero imports. Its previous generic
+reverse path also linked `env.tanh` through checkpoint replay. A model that
+actually computes `tanh` still needs that function.
+
 Migration: the former generic `Tensor<T, const N>`/`Vector` declarations and
 scalar `Value` tape were not an executable equivalent of these guarantees.
 Use the concrete f64 handle API above. The `autograd` module now re-exports

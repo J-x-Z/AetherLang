@@ -22,7 +22,8 @@ fn measure(t:*Tape,w:f64,b:f64,y:*f64)->Result<Update,i32> {
     let weights:u64=variable(t,2,1,&params[0] as *f64)?;
     let res:u64=ad_sub(t,ad_matmul(t,features,weights)?,labels)?;
     let loss:u64=ad_sum(t,ad_mul(t,res,res)?)?;
-    ad_backward(t,loss)?;
+    // This graph retains every value. No host math is needed for replay.
+    ad_backward_retained(t,loss)?;
     let grad:*Tensor=ad_gradient(t,weights)?;
     Result::Ok(Update{dw:tensor_get(grad,0)?,db:tensor_get(grad,1)?,loss:tensor_get(ad_value(t,loss)?,0)?})
 }

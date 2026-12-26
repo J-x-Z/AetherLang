@@ -183,18 +183,14 @@ fn ad_edge(backward:bool,out:*f64,i:u64,input:*f64,j:u64,d:f64) {
     if backward {input[j]+=out[i]*d;}
     else {out[i]+=input[j]*d;}
 }
-fn ad_propagate(tape:*Tape, n:u64, backward:bool)->Result<(),i32> {
+// A replayed segment never contains nested checkpoints. Keep the elementary
+// derivative rules separate from the evaluator for checkpoint recipes.
+fn propagate_retained(tape:*Tape, n:u64, backward:bool)->Result<(),i32> {
     let node:Node=tape.nodes.data[n];
     if node.operation==0 {return Result::Ok(());}
+    if node.operation==OP_CHECKPOINT {return Result::Err(AD_REPLAY);}
     let left:Node=tape.nodes.data[node.left];
     let binary_op:bool=two_inputs(node.operation);
-    if node.operation==OP_CHECKPOINT {
-        if backward && !node.active {return Result::Ok(());}
-        if !backward && !left.active && !tape.nodes.data[node.right].active {return Result::Ok(());}
-        let saved:*Tape=ad_new()?;
-        let replayed:Result<(),i32>=replay(tape,n,saved,backward);
-        ad_free(saved);return replayed;
-    }
     if backward {
         if !node.active {return Result::Ok(());}
         tape.nodes.data[node.left].active=true;
@@ -271,7 +267,7 @@ fn ad_propagate(tape:*Tape, n:u64, backward:bool)->Result<(),i32> {
     Result::Ok(())
 }
 
-fn sweep(tape:*Tape,id:u64,seed:*Tensor,backward:bool,accumulate:bool)->Result<(),i32> {
+fn seed_gradients(tape:*Tape,id:u64,seed:*Tensor,backward:bool,accumulate:bool)->Result<(),i32> {
     let mut copy:*Tensor=0 as *Tensor;
     if seed!=0 as *Tensor {
         // A cotangent may itself be a borrowed gradient or non-contiguous view.
@@ -297,11 +293,28 @@ fn sweep(tape:*Tape,id:u64,seed:*Tensor,backward:bool,accumulate:bool)->Result<(
         while i<copy.len {g[i]+=copy.storage.data[i];i+=1;}
         tensor_free(copy);
     }
+    Result::Ok(())
+}
+
+fn ad_propagate(tape:*Tape,n:u64,backward:bool)->Result<(),i32> {
+    let node:*Node=tape.nodes.data+n;
+    if node.operation!=OP_CHECKPOINT {return propagate_retained(tape,n,backward);}
+    if backward && !node.active {return Result::Ok(());}
+    if !backward && !tape.nodes.data[node.left].active && !tape.nodes.data[node.right].active {
+        return Result::Ok(());
+    }
+    let saved:*Tape=ad_new()?;
+    let replayed:Result<(),i32>=replay(tape,n,saved,backward);
+    ad_free(saved);
+    replayed
+}
+
+fn sweep(tape:*Tape,id:u64,seed:*Tensor,backward:bool,accumulate:bool)->Result<(),i32> {
+    seed_gradients(tape,id,seed,backward,accumulate)?;
+    let mut i:u64=id+1;
     if backward {
-        i=id+1;
         while i>0 {i-=1;ad_propagate(tape,i,true)?;}
     } else {
-        i=id+1;
         while i<tape.nodes.len {ad_propagate(tape,i,false)?;i+=1;}
     }
     Result::Ok(())
@@ -309,6 +322,18 @@ fn sweep(tape:*Tape,id:u64,seed:*Tensor,backward:bool,accumulate:bool)->Result<(
 
 pub fn ad_backward(tape:*Tape,loss:u64)->Result<(),i32> {
     ad_sweep(tape,loss,0 as *Tensor,true,false)
+}
+// Statically exclude replay-only host imports for a fully retained tape.
+// Reject a checkpoint anywhere before overwriting any previous derivative.
+pub fn ad_backward_retained(tape:*Tape,loss:u64)->Result<(),i32> {
+    if requires_replay(tape,loss,0 as *Tensor)? {return Result::Err(AD_REPLAY);}
+    seed_gradients(tape,loss,0 as *Tensor,true,false)?;
+    reverse_retained(tape,loss+1,0)
+}
+fn reverse_retained(tape:*Tape,end:u64,first:u64)->Result<(),i32> {
+    let mut i:u64=end;
+    while i>first {i-=1;propagate_retained(tape,i,true)?;}
+    Result::Ok(())
 }
 pub fn ad_vjp(tape:*Tape,output:u64,cotangent:*Tensor,accumulate:bool)->Result<(),i32> {
     ad_sweep(tape,output,cotangent,true,accumulate)
@@ -395,13 +420,12 @@ fn replay(tape:*Tape,id:u64,t:*Tape,backward:bool)->Result<(),i32> {
     if x!=w {transfer_gradient(t.nodes.data+1,w);}
     if backward {
         transfer_gradient(t.nodes.data+(t.nodes.len-1),tape.nodes.data+id);
-        i=t.nodes.len;
-        while i>2 {i-=1;ad_propagate(t,i,true)?;}
+        reverse_retained(t,t.nodes.len,2)?;
         transfer_gradient(x,t.nodes.data);
         if x!=w {transfer_gradient(w,t.nodes.data+1);}
     } else {
         i=2;
-        while i<t.nodes.len {ad_propagate(t,i,false)?;i+=1;}
+        while i<t.nodes.len {propagate_retained(t,i,false)?;i+=1;}
         transfer_gradient(tape.nodes.data+id,t.nodes.data+(i-1));
     }
     Result::Ok(())
@@ -420,7 +444,7 @@ fn stage_gradients(tape:*Tape,staged:*Tape)->Result<(),i32> {
     }
     Result::Ok(())
 }
-fn ad_sweep(tape:*Tape,id:u64,seed:*Tensor,backward:bool,accumulate:bool)->Result<(),i32> {
+fn requires_replay(tape:*Tape,id:u64,seed:*Tensor)->Result<bool,i32> {
     if tape==0 as *Tape {return Result::Err(AD_NODE);}
     let root:*Tensor=ad_value(tape,id)?;
     if seed==0 as *Tensor {
@@ -428,7 +452,10 @@ fn ad_sweep(tape:*Tape,id:u64,seed:*Tensor,backward:bool,accumulate:bool)->Resul
     } else if !tensor_same_shape(root,seed) {return Result::Err(TENSOR_SHAPE);}
     let mut i:u64=0;
     while i<tape.nodes.len && tape.nodes.data[i].operation!=OP_CHECKPOINT {i+=1;}
-    if i==tape.nodes.len {return sweep(tape,id,seed,backward,accumulate);}
+    Result::Ok(i!=tape.nodes.len)
+}
+fn ad_sweep(tape:*Tape,id:u64,seed:*Tensor,backward:bool,accumulate:bool)->Result<(),i32> {
+    if !requires_replay(tape,id,seed)? {return sweep(tape,id,seed,backward,accumulate);}
     let blank:Vec<Node>=vec_new();
     let mut staged:Tape=Tape{nodes:blank,forward:tape.forward};
     let temp:*Tape=&mut staged as *Tape;
@@ -439,7 +466,7 @@ fn ad_sweep(tape:*Tape,id:u64,seed:*Tensor,backward:bool,accumulate:bool)->Resul
     }
     match result {
         Result::Ok(_)=>{
-            i=0;
+            let mut i:u64=0;
             while i<tape.nodes.len {
                 transfer_gradient(tape.nodes.data+i,temp.nodes.data+i);i+=1;
             }
@@ -447,7 +474,7 @@ fn ad_sweep(tape:*Tape,id:u64,seed:*Tensor,backward:bool,accumulate:bool)->Resul
         },
         Result::Err(_)=>{}
     }
-    i=0;
+    let mut i:u64=0;
     while i<temp.nodes.len {tensor_free(temp.nodes.data[i].gradient);i+=1;}
     vec_free(&temp.nodes as *Vec<Node>);
     result
