@@ -6,6 +6,8 @@
 
 ## 0.4 图形与系统增量 · 2026-12-26
 
+可直接接入的 macOS arm64 Systems SDK 固定在 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/engineering-04-20261226/systems-macos-arm64-a374320`。Systems / AQ ABI 1，sdk.json SHA-256 `03ea219a595d7320599267ba3da06567d5f9aa4aba06dc82870ba15f6af38d64`。用 `python3 -B "$S/verify.py" --native --sha256 "$SHA"` 核对。只需输入队列可仅链接 `lib/libaether_queue.a`。保持 `AQ_CAP_WRITE_U64` 和原先的前缀及中断语义。预览版构建编译器 SHA-256 记录在 sdk.json，完整日用包独立存放。
+
 首选 macOS arm64 Graphics SDK `/Volumes/WINDOWS/work/aetherlang-upgrade-work/engineering-04-20261226/graphics-macos-arm64-9b1ec0e`，AG_PRESENT_ABI 1，sdk.json SHA-256 `f705e5b20bacbfb9f0949f934fc925144fedf2615417afcb3a06239d55ca487e`。保留 0ab8dfe 的逐像素加速，解除了 CAMetalDrawable 报告 managed 时的 AG_UNAVAILABLE。源码树 `tests/graphics/drawable.m` 在 M4、Metal 验证层上检查 6,220,800 像素，storage=1 usage=23。宿主仅把 managed 用作 GPU 颜色附件。输入仍要求 shared。
 
 `work/aetherlang-04` 以 `6086afc` 续做。图形执行和打包源码 `8bd3d59`，测量与指南 `25a809c`。外置目录 `D=/Volumes/WINDOWS/work/aetherlang-upgrade-work/engineering-04-20261226`。Cocoa-Way 可只读使用 `$D/graphics-macos-arm64-8bd3d59`，其 sdk.json SHA-256 为 `204ec6b9df1abb3ae3bd6a20c9055ed68bc2a2f4f2b2dbd6b5c550084c30ca1b`。见[图形实测](docs/GFX.md)与[接入指南](docs/COCOA_WAY_3.md)。本机 `. "$D/work/graphics-04/env.sh"` 后执行 `python3 -B tests/graphics/results.py` 复核原始数据。`scripts/engineering04.py graphics --compiler "$AETHC" --jxz "$JXZ" --hardware both --rotation --out "$G/test"` 的完整记录位于 `$G/test/graphics-s2jrbm0c`。
@@ -14,7 +16,7 @@
 
 独立 macOS arm64 输入队列 `$D/queue-macos-arm64-3a28f79`，ABI 1，lib/libaether_queue.a SHA-256 `dde6eceb8e7dbad7be3ad924cdfe9854e22c56077bc0c96953d8543ee009213c`。`aq_capabilities() & AQ_CAP_WRITE_U64` 为 128 时可用 `aq_write_u64(q,owner,events,count,&written,&irq)`。任何返回都要处理已完成的记录数与中断，`AQ_VARIANT` 时首个异形描述符未消费。详见[输入接口](docs/SYS_QUEUE.md)。
 
-继续 `$G/BRIEF2.md`。系统布局和共享区域 `9ff8c64`，LTO `97d727c`，队列 `39d6c14` 和 `3a28f79`，协议 `a4173fc`，数值块 `b30067b`，有限 DirectX `08c5d1e`，性能策略 `c600a43`，设备生成 `8c977f1`，Linux 验证 `9e058bf`。下一步是设备与 GPU 命令接入、多目标静态库。日用开发版采用独立前缀，保留 0.3.3，未推送或公开发布。Cocoa-Way 工作树保持只读。
+系统布局和共享区域 `9ff8c64`，LTO `97d727c`，队列 `39d6c14` 和 `3a28f79`，协议 `a4173fc`，数值块 `b30067b`，有限 DirectX `08c5d1e`，性能策略 `c600a43`，设备生成 `8c977f1`，Linux 验证 `9e058bf`，GPU 门铃 `7b799d3`，跨语言集成 `6a707fd`，分发脚本 `ae284a6`。验证入口见 [Systems SDK](docs/SYSTEMS.md)。硬件组合回归记录 `$G/test/systems-xzukld9m`，C 后端 Linux 双架构客体各 13 项及 Windows 双架构链接结果在 `$G/systems/port-c-verification`。下一步验证热路径和合并包。日用开发版采用独立前缀，保留 0.3.3，未推送或公开发布。Cocoa-Way 工作树保持只读。
 
 ## 0.4.0-dev 初期本地候选 · 2026-12-26
 
