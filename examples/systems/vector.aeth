@@ -1,0 +1,26 @@
+// In-place network-word conversion on a private, writable receive buffer.
+use sys_vector::*;
+use sys_wire::{sys_get,sys_put};
+
+fn main()->i32 {
+    let mut packet:[u8;28]=[0;28];
+    let data:*u8=&mut packet[0] as *u8;
+    let mut i:u64=0;
+    while i<7 {sys_put(data+i*4,4,1,1000+i);i+=1;}
+
+    let span:ASVSpan=ASVSpan{data:data,bytes:28,object:3,generation:7,offset:0,
+        access:ASV_READ|ASV_WRITE|ASV_CPU_READY,alignment:1};
+    let job:ASVJob=ASVJob{count:7,source_generation:7,target_generation:7,kind:ASV_BE32,
+        path:ASV_AUTO,flags:ASV_IN_PLACE,arg0:0,arg1:0,reserved:0};
+    let mut report:ASVReport=ASVReport{source_bytes:0,target_bytes:0,
+        bulk_records:0,tail_records:0,path:0,reserved:0};
+    if asys_vector_run(&span as *ASVSpan,&span as *ASVSpan,&job as *ASVJob,
+                       &mut report as *ASVReport)!=0 {return 1;}
+    if report.target_bytes!=28 {return 2;}
+    i=0;
+    while i<7 {
+        if sys_get(data+i*4,4,0)!=1000+i {return 3;}
+        i+=1;
+    }
+    0
+}

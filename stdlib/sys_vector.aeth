@@ -1,0 +1,193 @@
+// Bulk conversions on borrowed CPU views. A single check covers the complete
+// job. A native helper handles shuffles and widening not exposed by simd.
+use sys_wire::*;
+use simd::{i32x4_load,i32x4_store,i32x4_splat,i32x4_add,i32x4_mul};
+
+extern "C" {
+    fn asv_native_path()->u32;
+    fn asv_native_apply(kind:u32,s:*u8,d:*u8,n:u64,a:u32,b:u32);
+}
+
+pub const ASV_BE32:u32=1;
+pub const ASV_DESCRIPTOR:u32=2;
+pub const ASV_XY16:u32=3;
+pub const ASV_METADATA:u32=4;
+pub const ASV_AFFINE32:u32=5;
+pub const ASV_RGBA8:u32=6;
+pub const ASV_HEADER:u32=7;
+pub const ASV_AUTO:u32=0;
+pub const ASV_GENERIC:u32=1;
+pub const ASV_AETHER:u32=2;
+pub const ASV_NEON:u32=4;
+pub const ASV_SSE2:u32=8;
+pub const ASV_READ:u32=1;
+pub const ASV_WRITE:u32=2;
+pub const ASV_CPU_READY:u32=4;
+pub const ASV_IN_PLACE:u32=1;
+pub const ASV_UNAVAILABLE:i32=-15;
+pub const ASV_ALIAS:i32=-16;
+
+pub struct ASVSpan {
+    pub data:*u8,pub bytes:u64,pub object:u64,pub generation:u64,pub offset:u64,
+    pub access:u32,pub alignment:u32
+}
+pub struct ASVJob {
+    pub count:u64,pub source_generation:u64,pub target_generation:u64,
+    pub kind:u32,pub path:u32,pub flags:u32,pub arg0:u32,pub arg1:u32,pub reserved:u32
+}
+pub struct ASVShape {
+    pub source_bytes:u64,pub target_bytes:u64,pub source_unit:u32,pub target_unit:u32
+}
+pub struct ASVReport {
+    pub source_bytes:u64,pub target_bytes:u64,pub bulk_records:u64,pub tail_records:u64,
+    pub path:u32,pub reserved:u32
+}
+
+#[no_mangle]
+pub fn asys_vector_abi()->u32 {1}
+
+#[no_mangle]
+pub fn asys_vector_paths(kind:u32)->u32 {
+    if kind<ASV_BE32 || kind>ASV_HEADER {return 0;}
+    if kind==ASV_AFFINE32 || kind==ASV_METADATA || kind==ASV_HEADER {
+        return ASV_GENERIC|ASV_AETHER;
+    }
+    ASV_GENERIC|asv_native_path()
+}
+
+#[no_mangle]
+pub fn asys_vector_shape(kind:u32,count:u64,out:*ASVShape)->i32 {
+    if out==0 as *ASVShape || kind<ASV_BE32 || kind>ASV_HEADER {return AS_INVALID;}
+    let mut a:u32=4;
+    let mut b:u32=4;
+    if kind==ASV_DESCRIPTOR {a=16;b=8;}
+    if kind==ASV_XY16 {b=8;}
+    if kind==ASV_METADATA || kind==ASV_HEADER {a=32;b=16;}
+    if count>AS_MAX/(a as u64) || count>AS_MAX/(b as u64) {return AS_RANGE;}
+    *out=ASVShape{source_bytes:count*(a as u64),target_bytes:count*(b as u64),source_unit:a,target_unit:b};
+    0
+}
+
+fn asv_check(p:*ASVSpan,n:u64,generation:u64,mode:u32)->i32 {
+    if p.object==0 || p.generation==0 || p.access>7 || (p.data==0 as *u8 && p.bytes!=0) {return AS_INVALID;}
+    if p.generation!=generation {return AS_STALE;}
+    if (p.access&mode)!=mode {return AS_PERMISSION;}
+    if (p.access&ASV_CPU_READY)==0 {return AS_SYNC;}
+    let addr:u64=p.data as u64;
+    if n>p.bytes || p.bytes>AS_MAX-addr || p.bytes>AS_MAX-p.offset {return AS_RANGE;}
+    if !sys_pow2(p.alignment as u64) || (addr&((p.alignment as u64)-1))!=0 {return AS_ALIGN;}
+    0
+}
+
+// Called only after checking both complete ranges for overflow.
+fn asv_overlap(x:u64,n:u64,y:u64,m:u64)->bool {x<y+m && y<x+n}
+
+fn asv_i16(x:u32)->bool {
+    x<=32767 || x>=4294934528
+}
+
+fn asv_expand(s:*u8,bias:u32)->u64 {
+    let x:u32=sys_get(s,2,0) as u32;
+    (((x^32768)-32768)+bias) as u64
+}
+
+// Byte-order aware generic path, also used for the last 0..3 records.
+fn asv_generic(kind:u32,s:*u8,d:*u8,n:u64,a:u32,b:u32) {
+    let mut i:u64=0;
+    if kind==ASV_BE32 {
+        while i<n {sys_put(d+i*4,4,0,sys_get(s+i*4,4,1));i+=1;}
+    } else if kind==ASV_AFFINE32 {
+        while i<n {
+            let tag:u32=sys_get(s+i*4,4,0) as u32;
+            sys_put(d+i*4,4,0,(tag*a+b) as u64);i+=1;
+        }
+    } else if kind==ASV_RGBA8 {
+        while i<n {
+            let p:*u8=s+i*4;
+            let q:*u8=d+i*4;
+            let r:u8=p[0];
+            q[0]=p[2];q[1]=p[1];q[2]=r;q[3]=p[3];i+=1;
+        }
+    } else if kind==ASV_XY16 {
+        while i<n {
+            sys_put(d+i*8,4,0,asv_expand(s+i*4,a));
+            sys_put(d+i*8+4,4,0,asv_expand(s+i*4+2,b));i+=1;
+        }
+    } else if kind==ASV_DESCRIPTOR {
+        while i<n {sys_put(d+i*8,8,0,sys_get(s+i*16+8,8,0));i+=1;}
+    } else {
+        let off:u64=if kind==ASV_METADATA {16} else {0};
+        while i<n {
+            let p:*u8=s+i*32+off;
+            sys_put(d+i*16,8,0,sys_get(p,8,0));
+            sys_put(d+i*16+8,8,0,sys_get(p+8,8,0));i+=1;
+        }
+    }
+}
+
+fn asv_vectors(kind:u32,s:*u8,d:*u8,n:u64,a:u32,b:u32) {
+    let mut i:u64=0;
+    if kind==ASV_AFFINE32 {
+        let scale:i32x4=i32x4_splat(a as i32);
+        let bias:i32x4=i32x4_splat(b as i32);
+        while i<n {
+            let tags:i32x4=i32x4_load((s+i*4) as *i32);
+            i32x4_store((d+i*4) as *i32,i32x4_add(i32x4_mul(tags,scale),bias));
+            i+=4;
+        }
+    } else {
+        let off:u64=if kind==ASV_METADATA {16} else {0};
+        while i<n {
+            let v:i32x4=i32x4_load((s+i*32+off) as *i32);
+            i32x4_store((d+i*16) as *i32,v);i+=1;
+        }
+    }
+}
+
+#[no_mangle]
+pub fn asys_vector_run(s:*ASVSpan,d:*ASVSpan,j:*ASVJob,out:*ASVReport)->i32 {
+    if s==0 as *ASVSpan || d==0 as *ASVSpan || j==0 as *ASVJob || out==0 as *ASVReport {return AS_INVALID;}
+    if j.flags>ASV_IN_PLACE || j.reserved!=0 {return AS_INVALID;}
+    if j.kind==ASV_XY16 {
+        if !asv_i16(j.arg0) || !asv_i16(j.arg1) {return AS_RANGE;}
+    } else if j.kind!=ASV_AFFINE32 && (j.arg0!=0 || j.arg1!=0) {return AS_INVALID;}
+
+    let mut shape:ASVShape=ASVShape{source_bytes:0,target_bytes:0,source_unit:0,target_unit:0};
+    let status:i32=asys_vector_shape(j.kind,j.count,&mut shape as *ASVShape);
+    if status!=0 {return status;}
+    let sr:i32=asv_check(s,shape.source_bytes,j.source_generation,ASV_READ);
+    if sr!=0 {return sr;}
+    let dr:i32=asv_check(d,shape.target_bytes,j.target_generation,ASV_WRITE);
+    if dr!=0 {return dr;}
+    if s.object==d.object && s.generation!=d.generation {return AS_STALE;}
+    if j.flags==ASV_IN_PLACE {
+        if s.object!=d.object || s.offset!=d.offset || s.data!=d.data || shape.source_unit!=shape.target_unit {
+            return ASV_ALIAS;
+        }
+    } else if j.count!=0 {
+        if asv_overlap(s.data as u64,shape.source_bytes,d.data as u64,shape.target_bytes) ||
+           (s.object==d.object && asv_overlap(s.offset,shape.source_bytes,d.offset,shape.target_bytes)) {
+            return ASV_ALIAS;
+        }
+    }
+
+    let paths:u32=asys_vector_paths(j.kind);
+    let mut path:u32=j.path;
+    if path==ASV_AUTO {
+        path=paths&(~ASV_GENERIC);
+        if path==0 {path=ASV_GENERIC;}
+    } else if !sys_pow2(path as u64) || (paths&path)==0 {return ASV_UNAVAILABLE;}
+    let mut bulk:u64=0;
+    if path!=ASV_GENERIC && j.count>=4 {
+        bulk=j.count-(j.count%4);
+        if path==ASV_AETHER {asv_vectors(j.kind,s.data,d.data,bulk,j.arg0,j.arg1);}
+        else {asv_native_apply(j.kind,s.data,d.data,bulk,j.arg0,j.arg1);}
+    } else {path=ASV_GENERIC;}
+    if bulk<j.count {
+        asv_generic(j.kind,s.data+bulk*(shape.source_unit as u64),d.data+bulk*(shape.target_unit as u64),
+                    j.count-bulk,j.arg0,j.arg1);
+    }
+    *out=ASVReport{source_bytes:shape.source_bytes,target_bytes:shape.target_bytes,bulk_records:bulk,
+        tail_records:j.count-bulk,path:path,reserved:0};
+    0
+}
