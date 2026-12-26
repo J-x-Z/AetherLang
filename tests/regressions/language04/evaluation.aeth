@@ -1,0 +1,44 @@
+use option::Option;
+struct Pair { a: i32, b: i32 }
+struct Number { value: i32 }
+impl Number {
+    fn add(self: Self, n: i32) -> Self { Number { value: self.value + n } }
+}
+static mut trace: i32 = 0;
+fn tap(n: i32) -> i32 { trace = trace * 10 + n; n }
+fn test(n: i32) -> bool { tap(n)>0 }
+fn pack(a: i32, b: i32, c: i32) -> i32 { a * 100 + b * 10 + c }
+fn num(n: i32) -> Number { Number { value: tap(n) } }
+fn wrap<T>(n: T) -> Option<T> { Option::Some(n) }
+fn main() -> i32 {
+    let r: i32 = pack(tap(1), tap(2), tap(3));
+    if trace != 123 || r != 123 { return 1; }
+    trace = 0;
+    let p: Pair = Pair { b: tap(2), a: tap(1) };
+    if trace != 21 || p.a != 1 || p.b != 2 { return 2; }
+    trace = 0;
+    let a: [i32; 3] = [tap(4), tap(5), tap(6)];
+    if trace != 456 || a[1] != 5 { return 3; }
+    trace = 0;
+    let b: bool = test(1) && !test(2) && test(3) || test(4) || test(5);
+    if trace != 124 || !b { return 4; }
+    trace = 0;
+    let c: Number = num(1).add(tap(2)).add(tap(3));
+    if trace != 123 || c.value != 6 { return 5; }
+    trace = 0;
+    let t: (i32, i32) = (tap(7), tap(8));
+    if trace != 78 || t.0 != 7 { return 6; }
+    trace = 0;
+    let d: i32 = 20 - tap(4) - tap(3) * tap(2) +
+        tap(1);
+    if d != 11 || trace != 4321 { return 7; }
+    let compact: Option<i32>=wrap(16);
+    let nested: Option<Option<i32>> = wrap(compact);
+    let m: Option<Option<i32>>=wrap(wrap(16));
+    let v: i32 = match m { Option::Some(Option::Some(z)) => z, _ => 0 };
+    if !(v >> 1 + 1 < 5) || (v as u8 >> 1) != 8 { return 8; }
+    let mut shift: i32 = match nested { Option::Some(Option::Some(z)) => z, _ => 0 };
+    shift >>= 1; /* keep */
+    if shift != 8 || !(shift>=v / 2) { return 9; }
+    0
+}

@@ -52,15 +52,26 @@ int main(void) {
         "match-peer":"let n:u8=1;if (match true{true=>256,false=>2})==n{return 0;}1",
         "arithmetic-peer":"let n:u8=1;if (256-255)==n{return 0;}1",
     }
+    # Keep the compact spellings. These lex as >=, >> and >>= until the
+    # parser recognizes the closing type arguments. A shift remains a shift.
+    raw = ROOT/"tests/regressions/language04/evaluation.aeth"
+    formatted = out/"evaluation-fmt.aeth"
+    pretty, _ = sample([a.compiler,"fmt",raw])
+    for spelling in (b"Option<Option<i32>>=wrap", b"Option<i32>=wrap", b"Option<Option<i32>> =",
+                     b"shift >>= 1", b"v >> 1", b"/* keep */"):
+        assert spelling in pretty, (spelling,pretty)
+    formatted.write_bytes(pretty)
+    assert sample([a.compiler,"fmt",formatted])[0] == pretty
     for driver in (a.seed,a.compiler):
         def run(args,rc=0):
             stdout,m=sample([driver,*args,"--sysroot",ROOT],accepted=(rc,))
             cases.append(dict(command=list(map(str,args)),compiler=checksum(driver),**m))
-        for name in ("bootstrap/literal_control_flow","verify04/literal_exits","verify04/numeric_context","verify04/rounding","verify04/paired_calls"):
-            src=ROOT/("tests/regressions/"+name+".aeth")
+        for name in ("bootstrap/literal_control_flow","verify04/literal_exits","verify04/numeric_context",
+                     "verify04/rounding","verify04/paired_calls","language04/evaluation","formatted"):
+            src=formatted if name=="formatted" else ROOT/("tests/regressions/"+name+".aeth")
             run(["check",src])
             for backend in ("llvm","c"):
-                for opt in ("-O0","-O2"):
+                for opt in (("-O0","-O2","-O3") if src in (raw,formatted) else ("-O0","-O2")):
                     exe=out/(src.stem+"-"+driver.name+"-"+backend+opt)
                     opts=["--cc",cc] if os.name=="posix" and src.stem=="rounding" and backend=="c" else []
                     run(["build",src,"--backend",backend,opt,*opts,"-o",exe])

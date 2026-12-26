@@ -33,14 +33,18 @@ fn lf_unary(prior:*BootToken,t:*BootToken)->bool {
            prior.kind!=BT_STRING && prior.kind!=41 && prior.kind!=93 &&
            prior.kind!=125 && prior.kind!=63;
 }
-fn lf_space(prior:*BootToken,t:*BootToken,unary:bool,path:bool,existing:bool)->bool {
+fn lf_space(prior:*BootToken,t:*BootToken,unary:bool,path:bool,existing:bool,script:bool)->bool {
     let x:i32=prior.kind;let y:i32=t.kind;
     if x==38 && y==38 {return existing;}
     if y==41 || y==93 || y==44 || y==59 || y==46 || y==58 || y==63 || y==BT_RANGE {return false;}
     if x==40 || x==91 || x==46 || x==64 || x==35 || x==BT_RANGE || path || unary {return false;}
     if y==125 {return x!=123;}
     if x==44 || x==59 || x==58 || x==123 || y==123 {return true;}
-    // Single angle brackets can be either comparisons or generic delimiters.
+    // Core's boot_p_type_close can consume one or two bytes of >>, >=
+    // and >>= as type delimiters. Keep their original spacing just like
+    // single angle brackets. Never split a possible shift or comparison.
+    if !script && (x==BT_SHR || x==BT_GE || x==BT_ASSIGN_BASE+BT_SHR ||
+                   y==BT_SHR || y==BT_GE || y==BT_ASSIGN_BASE+BT_SHR) {return existing;}
     if x==60 || x==62 || y==60 || y==62 {return existing;}
     if y==40 || y==91 {
         if lf_prefix(prior) {return true;}
@@ -71,7 +75,7 @@ fn lf_line(state:*LfState,row:i32,start:u64,end:u64)->bool {
         if !ls_space_only(state.source,at,first) || (state.script && previous==0 as *BootToken) {
             ls_bytes(state.out,state.source+at,first-at);
         } else if previous==0 as *BootToken {lf_indent(state);}
-        else if lf_space(previous,token,unary,path,first>at) {ls_char(state.out,32);}
+        else if lf_space(previous,token,unary,path,first>at,state.script) {ls_char(state.out,32);}
         ls_bytes(state.out,state.source+first,last-first);
         if token.kind==40 || token.kind==91 || token.kind==123 {
             if state.depth>=512 {return false;}state.depth+=1;
