@@ -1,0 +1,237 @@
+// Portable, data-only ONNX interchange for the dense binary classifier.
+// IR 8, ai.onnx opset 17. Supports arbitrary short ASCII value names and
+// arbitrary initializer order. No attributes, external data or custom ops.
+use onnx_wire::*;
+use result::Result;
+use nn::*;
+use nn_model::*;
+use nn_format::{anm_put_f32,anm_get_f32};
+use nn_infer::nn_mlp_shape;
+use bytes::{Bytes,bytes_equal};
+
+fn ok_text(text:Bytes,required:bool)->bool {
+    if (required && text.len==0) || text.len>127 {return false;}
+    let mut i:u64=0;
+    while i<text.len {if text.data[i]<32 || text.data[i]>126 {return false;}i+=1;}
+    true
+}
+fn optional(m:*OnnxMsg,tag:u32,empty:bool)->Result<u32,i32> {
+    if onnx_count(m,tag)==0 {return Result::Ok(0);}
+    let text:Bytes=onnx_bytes(m,tag,0)?;
+    if !ok_text(text,false) || (empty && text.len!=0) {return Result::Err(ONNX_SCHEMA);}
+    Result::Ok(1)
+}
+fn op_name(i:u32)->*u8 {
+    if i==0 || i==3 {return "MatMul";}
+    if i==1 || i==4 {return "Add";}
+    if i==2 {return "Tanh";}
+    "Sigmoid"
+}
+fn matches(b:Bytes,s:*u8)->bool {
+    let mut i:u64=0;
+    while i<b.len {
+        if s[i]==0 || b.data[i]!=s[i] {return false;}
+        i+=1;
+    }
+    s[i]==0
+}
+fn child(m:*OnnxMsg,tag:u32,index:u32)->Result<OnnxMsg,i32> {
+    onnx_message(onnx_bytes(m,tag,index)?)
+}
+struct Shape {name:Bytes,batch:Bytes}
+fn shape(data:Bytes,width:u64)->Result<Shape,i32> {
+    let meta:OnnxMsg=onnx_message(data)?;
+    let name:Bytes=onnx_bytes(&meta as *OnnxMsg,1,0)?;
+    let t:OnnxMsg=child(&meta as *OnnxMsg,2,0)?;
+    let tensor:OnnxMsg=child(&t as *OnnxMsg,1,0)?;
+    let dims:OnnxMsg=child(&tensor as *OnnxMsg,2,0)?;
+    let first:OnnxMsg=child(&dims as *OnnxMsg,1,0)?;
+    let second:OnnxMsg=child(&dims as *OnnxMsg,1,1)?;
+    let batch:Bytes=onnx_bytes(&first as *OnnxMsg,2,0)?;
+    let ty:u64=onnx_number(&tensor as *OnnxMsg,1,0)?;
+    let columns:u64=onnx_number(&second as *OnnxMsg,1,0)?;
+    if meta.count!=2 || t.count!=1 || tensor.count!=2 || ty!=1 || dims.count!=2 ||
+       first.count!=1 || second.count!=1 || columns!=width ||
+       !ok_text(name,true) || !ok_text(batch,true) {return Result::Err(ONNX_SCHEMA);}
+    Result::Ok(Shape{name:name,batch:batch})
+}
+
+struct Network {names:[Bytes;11],count:u32,params:[Bytes;4],sizes:[u64;4]}
+fn bind_name(net:*Network,name:Bytes)->Result<(),i32> {
+    if net.count>=11 || !ok_text(name,true) {return Result::Err(ONNX_SCHEMA);}
+    let mut i:u32=0;
+    while i<net.count {
+        if bytes_equal(name,net.names[i]) {return Result::Err(ONNX_SCHEMA);}
+        i+=1;
+    }
+    net.names[net.count]=name;net.count+=1;
+    Result::Ok(())
+}
+fn layer(net:*Network,node:*OnnxMsg,i:u32)->Result<(),i32> {
+    let mut expected:u32=3;
+    expected+=optional(node,3,false)?;
+    expected+=optional(node,7,true)?;
+    let op:Bytes=onnx_bytes(node,4,0)?;
+    let from:Bytes=onnx_bytes(node,1,0)?;
+    let output:Bytes=onnx_bytes(node,2,0)?;
+    if !matches(op,op_name(i)) || !bytes_equal(from,net.names[net.count-1]) {
+        return Result::Err(ONNX_SCHEMA);
+    }
+    if i!=2 && i!=5 {
+        bind_name(net,onnx_bytes(node,1,1)?)?;
+        expected+=1;
+    }
+    if node.count!=expected {return Result::Err(ONNX_SCHEMA);}
+    bind_name(net,output)
+}
+fn init(net:*Network,t:*OnnxMsg)->Result<(),i32> {
+    let name:Bytes=onnx_bytes(t,8,0)?;
+    let indices:[u32;4]=[1,3,6,8];
+    let mut which:u32=0;
+    while which<4 && !bytes_equal(net.names[indices[which]],name) {which+=1;}
+    if which==4 || net.params[which].len!=0 {return Result::Err(ONNX_SCHEMA);}
+    let rank:u32=if which==0 || which==2 {2} else {1};
+    let ty:u64=onnx_number(t,2,0)?;
+    let raw:Bytes=onnx_bytes(t,9,0)?;
+    if t.count!=3+rank || ty!=1 || raw.len==0 {return Result::Err(ONNX_SCHEMA);}
+    let a:u64=onnx_number(t,1,0)?;
+    let mut b:u64=1;
+    if rank==2 {b=onnx_number(t,1,1)?;}
+    if a==0 || a>12 || b==0 || b>12 || raw.len!=a*b*4 ||
+       (which==0 && a!=2) || (which==2 && b!=1) || (which==3 && a!=1) {
+        return Result::Err(ONNX_SCHEMA);
+    }
+    let mut k:u64=0;
+    while k<raw.len {
+        if !nn_finite(anm_get_f32(raw.data+k) as f64) {return Result::Err(NN_NUMBER);}
+        k+=4;
+    }
+    net.params[which]=raw;
+    net.sizes[which]=if which==0 {b} else {a};
+    Result::Ok(())
+}
+fn graph(g:*OnnxMsg)->Result<*NNModel,i32> {
+    let graph_name:Bytes=onnx_bytes(g,2,0)?;
+    if !ok_text(graph_name,true) || g.count!=13 {return Result::Err(ONNX_SCHEMA);}
+    let input:Shape=shape(onnx_bytes(g,11,0)?,2)?;
+    let output:Shape=shape(onnx_bytes(g,12,0)?,1)?;
+    if !bytes_equal(input.batch,output.batch) {return Result::Err(ONNX_SCHEMA);}
+    let empty:Bytes=Bytes{data:0 as *u8,len:0};
+    let mut net:Network=Network{names:[empty;11],count:0,params:[empty;4],sizes:[0;4]};
+    let n:*Network=&mut net as *Network;
+    bind_name(n,input.name)?;
+    let mut i:u32=0;
+    while i<6 {
+        let node:OnnxMsg=child(g,1,i)?;
+        layer(n,&node as *OnnxMsg,i)?;
+        i+=1;
+    }
+    if n.count!=11 || !bytes_equal(output.name,n.names[10]) {return Result::Err(ONNX_SCHEMA);}
+    i=0;
+    while i<4 {
+        let tensor:OnnxMsg=child(g,5,i)?;
+        init(n,&tensor as *OnnxMsg)?;i+=1;
+    }
+    if n.sizes[0]!=n.sizes[1] || n.sizes[0]!=n.sizes[2] {return Result::Err(ONNX_SCHEMA);}
+    let m:*NNModel=nn_open(NN_MLP,n.sizes[0] as u32,1)?;
+    let mut dst:u32=0;
+    i=0;
+    while i<4 {
+        let raw:Bytes=n.params[i];
+        let mut j:u64=0;
+        while j<raw.len {
+            m.params.values[dst]=anm_get_f32(raw.data+j) as f64;
+            dst+=1;j+=4;
+        }
+        i+=1;
+    }
+    m.readonly=true;
+    Result::Ok(m)
+}
+pub fn onnx_mlp_decode(data:Bytes)->Result<*NNModel,i32> {
+    let model:OnnxMsg=onnx_message(data)?;
+    let m:*OnnxMsg=&model as *OnnxMsg;
+    let version:u64=onnx_number(m,1,0)?;
+    let mut expected:u32=3;
+    expected+=optional(m,2,false)?;
+    expected+=optional(m,3,false)?;
+    if version!=8 || m.count!=expected {return Result::Err(ONNX_SCHEMA);}
+    let ops:OnnxMsg=child(m,8,0)?;
+    let o:*OnnxMsg=&ops as *OnnxMsg;
+    let domain:u32=optional(o,1,true)?;
+    let level:u64=onnx_number(o,2,0)?;
+    if level!=17 || o.count!=domain+1 {return Result::Err(ONNX_SCHEMA);}
+    let g:OnnxMsg=child(m,7,0)?;
+    graph(&g as *OnnxMsg)
+}
+
+fn write_shape(w:*OnnxWriter,tag:u32,name:*u8,cols:u64) {
+    let info:u64=onnx_begin(w,tag);
+    onnx_text(w,1,name);
+    let t:u64=onnx_begin(w,2);
+    let tensor:u64=onnx_begin(w,1);
+    onnx_int(w,1,1);
+    let dims:u64=onnx_begin(w,2);
+    let batch:u64=onnx_begin(w,1);
+    onnx_text(w,2,"batch");
+    onnx_end(w,batch);
+    let rest:u64=onnx_begin(w,1);
+    onnx_int(w,1,cols);
+    onnx_end(w,rest);
+    onnx_end(w,dims);onnx_end(w,tensor);onnx_end(w,t);onnx_end(w,info);
+}
+
+fn write_weight(w:*OnnxWriter,p:*NNParameters,i:u32,name:*u8) {
+    let t:u64=onnx_begin(w,5);
+    let b:NNBlock=p.blocks[i];
+    if i==0 {onnx_int(w,1,2);}
+    onnx_int(w,1,b.cols as u64);
+    if i==2 {onnx_int(w,1,1);}
+    onnx_int(w,2,1);
+    onnx_text(w,8,name);
+    let data:u64=onnx_begin(w,9);
+    let mut j:u32=b.offset;
+    while j<b.offset+b.rows*b.cols {
+        if w.failed || w.cap-w.len<4 {w.failed=true;return;}
+        anm_put_f32(w.dst+w.len,p.values[j] as f32);
+        j+=1;w.len+=4;
+    }
+    onnx_end(w,data);onnx_end(w,t);
+}
+// The output must be disjoint from the model and writable for its full
+// capacity. Only publish successful results. No optimizer or training inputs.
+pub fn onnx_mlp_encode(m:*NNModel,output:Bytes)->Result<u64,i32> {
+    if !nn_mlp_shape(m) || output.data==0 as *u8 {return Result::Err(ONNX_SCHEMA);}
+    let mut i:u32=0;
+    while i<m.params.len {
+        if !nn_finite((m.params.values[i] as f32) as f64) {return Result::Err(NN_NUMBER);}
+        i+=1;
+    }
+    let mut buf:OnnxWriter=OnnxWriter{dst:output.data,len:0,cap:output.len,failed:false};
+    let w:*OnnxWriter=&mut buf as *OnnxWriter;
+    onnx_int(w,1,8);onnx_text(w,2,"AetherLang");
+    let g:u64=onnx_begin(w,7);
+    let edges:[*u8;7]=["features","linear","biased","hidden","projection","logits","probability"];
+    let params:[*u8;4]=["dense.weight","dense.bias","head.weight","head.bias"];
+    i=0;
+    let mut j:u32=0;
+    while i<6 {
+        let node:u64=onnx_begin(w,1);
+        onnx_text(w,1,edges[i]);
+        if i!=2 && i!=5 {onnx_text(w,1,params[j]);j+=1;}
+        onnx_text(w,2,edges[i+1]);
+        onnx_text(w,4,op_name(i));
+        onnx_end(w,node);i+=1;
+    }
+    onnx_text(w,2,"binary_classifier");
+    i=0;
+    while i<4 {write_weight(w,&m.params as *NNParameters,i,params[i]);i+=1;}
+    write_shape(w,11,edges[0],2);
+    write_shape(w,12,edges[6],1);
+    onnx_end(w,g);
+    let ops:u64=onnx_begin(w,8);
+    onnx_int(w,2,17);
+    onnx_end(w,ops);
+    if w.failed {return Result::Err(NN_LIMIT);}
+    Result::Ok(w.len)
+}

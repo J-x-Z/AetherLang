@@ -1,0 +1,122 @@
+// Restricted ONNX protobuf wire forms. Limit the number of fields in a
+// message, sizes and nesting at the caller. Unknown wire types fail closed.
+// No heap management, file I/O, recursion or unbounded tag numbers.
+use result::Result;
+use bytes::Bytes;
+pub const ONNX_WIRE:i32=91;
+pub const ONNX_SCHEMA:i32=92;
+pub const ONNX_LIMIT:u64=65536;
+pub struct OnnxField {tag:u32,wire:u32,number:u64,data:Bytes}
+pub struct OnnxMsg {count:u32,fields:[OnnxField;32]}
+pub struct OnnxWriter {dst:*u8,len:u64,cap:u64,failed:bool}
+
+fn read_var(b:Bytes,i:*u64)->Result<u64,i32> {
+    let mut n:u64=0;
+    let mut shift:u64=0;
+    while shift<=63 && *i<b.len {
+        let v:u8=b.data[*i];
+        *i+=1;
+        if (shift==63 && v>1) || (shift!=0 && v==0) {return Result::Err(ONNX_WIRE);}
+        n=n|(((v&127) as u64)<<shift);
+        if v<128 {return Result::Ok(n);}
+        shift+=7;
+    }
+    Result::Err(ONNX_WIRE)
+}
+pub fn onnx_wire(b:Bytes,m:*OnnxMsg)->Result<(),i32> {
+    if m==0 as *OnnxMsg || b.data==0 as *u8 || b.len==0 || b.len>ONNX_LIMIT {
+        return Result::Err(ONNX_WIRE);
+    }
+    m.count=0;
+    let mut pos:u64=0;
+    while pos<b.len {
+        if m.count>=32 {return Result::Err(ONNX_WIRE);}
+        let key:u64=read_var(b,&mut pos as *u64)?;
+        if key<8 || key>=512 {return Result::Err(ONNX_WIRE);}
+        let tag:u32=(key>>3) as u32;
+        let wire:u32=(key&7) as u32;
+        if wire!=0 && wire!=2 {return Result::Err(ONNX_WIRE);}
+        let value:u64=read_var(b,&mut pos as *u64)?;
+        let mut size:u64=0;
+        if wire==2 {
+            if value>b.len-pos {return Result::Err(ONNX_WIRE);}
+            size=value;
+        }
+        m.fields[m.count]=OnnxField{tag:tag,wire:wire,number:value,data:Bytes{data:b.data+pos,len:size}};
+        m.count+=1;pos+=size;
+    }
+    Result::Ok(())
+}
+pub fn onnx_message(b:Bytes)->Result<OnnxMsg,i32> {
+    let empty:OnnxField=OnnxField{tag:0,wire:0,number:0,data:Bytes{data:0 as *u8,len:0}};
+    let mut m:OnnxMsg=OnnxMsg{count:0,fields:[empty;32]};
+    onnx_wire(b,&mut m as *OnnxMsg)?;
+    Result::Ok(m)
+}
+pub fn onnx_count(m:*OnnxMsg,tag:u32)->u32 {
+    let mut n:u32=0;
+    let mut i:u32=0;
+    while i<m.count {if m.fields[i].tag==tag {n+=1;}i+=1;}
+    n
+}
+pub fn onnx_field(m:*OnnxMsg,tag:u32,index:u32,wire:u32)->Result<OnnxField,i32> {
+    let mut j:u32=0;
+    let mut i:u32=0;
+    while i<m.count {
+        let f:OnnxField=m.fields[i];
+        if f.tag==tag {
+            if j==index {
+                if f.wire!=wire {return Result::Err(ONNX_WIRE);}
+                return Result::Ok(f);
+            }
+            j+=1;
+        }
+        i+=1;
+    }
+    Result::Err(ONNX_SCHEMA)
+}
+pub fn onnx_number(m:*OnnxMsg,tag:u32,index:u32)->Result<u64,i32> {
+    let f:OnnxField=onnx_field(m,tag,index,0)?;
+    Result::Ok(f.number)
+}
+pub fn onnx_bytes(m:*OnnxMsg,tag:u32,index:u32)->Result<Bytes,i32> {
+    let f:OnnxField=onnx_field(m,tag,index,2)?;
+    Result::Ok(f.data)
+}
+pub fn onnx_byte(w:*OnnxWriter,v:u8) {
+    if w.failed || w.len>=w.cap {w.failed=true;return;}
+    w.dst[w.len]=v;w.len+=1;
+}
+fn var(w:*OnnxWriter,value:u64) {
+    let mut v:u64=value;
+    while v>=128 {onnx_byte(w,((v&127)|128) as u8);v=v>>7;}
+    onnx_byte(w,v as u8);
+}
+pub fn onnx_int(w:*OnnxWriter,tag:u32,n:u64) {var(w,(tag as u64)<<3);var(w,n);}
+pub fn onnx_text(w:*OnnxWriter,tag:u32,value:*u8) {
+    let mut n:u64=0;
+    while n<128 && value[n]!=0 {n+=1;}
+    if n==128 {w.failed=true;return;}
+    var(w,((tag as u64)<<3)|2);var(w,n);
+    let mut i:u64=0;
+    while i<n {onnx_byte(w,value[i]);i+=1;}
+}
+// Grow only when the final length needs a second byte. Exact-size buffers work.
+pub fn onnx_begin(w:*OnnxWriter,tag:u32)->u64 {
+    var(w,((tag as u64)<<3)|2);
+    let mark:u64=w.len;
+    onnx_byte(w,0);
+    mark
+}
+pub fn onnx_end(w:*OnnxWriter,mark:u64) {
+    if w.failed || mark>=w.len {w.failed=true;return;}
+    let n:u64=w.len-mark-1;
+    if n>=16384 {w.failed=true;return;}
+    if n>=128 {
+        if w.len>=w.cap {w.failed=true;return;}
+        let mut i:u64=w.len;
+        while i>mark+1 {w.dst[i]=w.dst[i-1];i-=1;}
+        w.len+=1;
+        w.dst[mark]=((n&127)|128) as u8;w.dst[mark+1]=(n>>7) as u8;
+    } else {w.dst[mark]=n as u8;}
+}

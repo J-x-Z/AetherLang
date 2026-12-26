@@ -1,0 +1,73 @@
+// Every prefix and short buffer plus bit-level structural perturbations.
+// Finite payload perturbations may be valid. Re-encode every accepted graph.
+use onnx_mlp::*;
+use nn::*;
+use nn_model::*;
+use nn_format::*;
+use nn_infer::*;
+use bytes::Bytes;
+use result::Result;
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+fn invalid(p:*u8,n:u64)->bool {
+    match onnx_mlp_decode(Bytes{data:p,len:n}) {
+        Result::Ok(m)=>{nn_close(m);false},Result::Err(_)=>true
+    }
+}
+fn test(m:*NNModel)->Result<(),i32> {
+    let mut storage:[u8;1026]=[173;1026];
+    let mut canonical:[u8;1024]=[0;1024];
+    let p:*u8=&mut storage[1] as *u8;
+    let copy:*u8=&mut canonical[0] as *u8;
+    let n:u64=onnx_mlp_encode(m,Bytes{data:p,len:1024})?;
+    let mut i:u64=0;
+    while i<n {
+        if !invalid(p,i) {return Result::Err(1);}
+        canonical[i]=173;
+        match onnx_mlp_encode(m,Bytes{data:copy,len:i}) {
+            Result::Ok(_)=>{return Result::Err(2);},Result::Err(_)=>{}
+        }
+        if canonical[i]!=173 || storage[0]!=173 || storage[n+1]!=173 {return Result::Err(3);}
+        i+=1;
+    }
+    canonical[n]=173;
+    if onnx_mlp_encode(m,Bytes{data:copy,len:n})?!=n || canonical[n]!=173 {return Result::Err(13);}
+    let mut valid:u32=0;
+    i=0;
+    while i<n*8 {
+        let mask:u8=(1 as u8)<<((i%8) as u8);
+        p[i/8]=p[i/8]^mask;
+        match onnx_mlp_decode(Bytes{data:p,len:n}) {
+            Result::Ok(t)=>{
+                let len:u64=onnx_mlp_encode(t,Bytes{data:copy,len:1024})?;
+                nn_close(t);
+                if invalid(copy,len) {return Result::Err(4);}
+                valid+=1;
+            },
+            Result::Err(_)=>{}
+        }
+        p[i/8]=p[i/8]^mask;
+        i+=1;
+    }
+    if valid==0 || (valid as u64)>=n*8 {return Result::Err(5);}
+    let mut x:[f32;5]=[0.0,0.1,1.0,1.1,4.0];
+    let row:*f32=&mut x[0] as *f32;
+    let plan:NNPlan=nn_prepare(m,ANM_INT8,1.0)?;
+    let q:*NNPlan=&plan as *NNPlan;
+    if nn_infer(q,row,0,row,0)?!=0 {return Result::Err(6);}
+    if nn_infer(q,row,2,row+2,1)?!=0 || x[4]!=4.0 {return Result::Err(7);}
+    match nn_infer(q,row,4,row+3,2) {Result::Err(_)=>{},Result::Ok(_)=>{return Result::Err(8);}}
+    match nn_infer(q,row,3,row+2,1) {Result::Err(_)=>{},Result::Ok(_)=>{return Result::Err(9);}}
+    match nn_prepare(m,ANM_INT8,0.0) {Result::Err(_)=>{},Result::Ok(_)=>{return Result::Err(10);}}
+    match nn_infer(q,row,0,row,2147483648) {Result::Err(_)=>{},Result::Ok(_)=>{return Result::Err(11);}}
+    let mut bad:NNPlan=plan;
+    bad.width=13;
+    match nn_infer(&bad as *NNPlan,row,2,row+2,1) {Result::Err(_)=>{},Result::Ok(_)=>{return Result::Err(12);}}
+    printf("{\"prefixes\":%llu,\"capacities\":%llu,\"flipped\":%llu,\"reencoded\":%u}\n",n,n,n*8,valid);
+    Result::Ok(())
+}
+fn main()->i32 {
+    let m:*NNModel=match nn_open(NN_MLP,12,927) {Result::Ok(v)=>v,Result::Err(e)=>{return e;}};
+    let rc:Result<(),i32>=test(m);
+    nn_close(m);
+    match rc {Result::Ok(_)=>0,Result::Err(e)=>e}
+}

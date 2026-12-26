@@ -1,0 +1,157 @@
+// Optional two-input MLP deployment. FP32 layers or symmetric INT8 x INT8
+// dots with i32 accumulation, FP32 bias, tanh and final sigmoid.
+// No allocation in the inference loop. Payload and activation formats
+// are separate choices: loading an INT8 file alone never changes arithmetic.
+use nn::*;
+use nn_model::{NNModel,NN_MLP};
+use nn_format::{ANM_FP32,ANM_INT8,anm_scale,anm_quantize};
+use result::Result;
+extern "C" {
+    @pure fn tanhf(x:f32)->f32;
+    @pure fn expf(x:f32)->f32;
+}
+
+pub struct NNPlan {
+    width:u32,precision:u32,scale:f32,first:f32,last:f32,
+    coefficients:[f32;49],codes:[i8;36]
+}
+
+pub fn nn_mlp_shape(m:*NNModel)->bool {
+    if m==0 as *NNModel || m.kind!=NN_MLP || m.width==0 || m.width>12 || m.inputs!=2 ||
+       !nn_check(&m.params as *NNParameters) || m.params.count!=4 {return false;}
+    let p:*NNParameters=&m.params as *NNParameters;
+    let w:u32=m.width;
+    let names:[u32;4]=[1,2,9,10];
+    let rows:[u32;4]=[2,1,1,1];
+    let cols:[u32;4]=[w,w,w,1];
+    let mut i:u32=0;
+    while i<4 {
+        let b:NNBlock=p.blocks[i];
+        // NN registers the output vector as a row.
+        if b.name!=names[i] || b.rows!=rows[i] || b.cols!=cols[i] {return false;}
+        i+=1;
+    }
+    nn_valid(nn_span(&p.values[0] as *f64,p.len))
+}
+
+// Calibration input must come from training data. A deployment can retain
+// this positive range in trusted configuration without shipping any rows.
+pub fn nn_calibrate(x:NNSpan)->Result<f32,i32> {
+    if x.len==0 || x.len%2!=0 || !nn_valid(x) {return Result::Err(NN_SHAPE);}
+    let mut limit:f64=0.0;
+    let mut j:u32=0;
+    while j<x.len {
+        let v:f64=x.data[j];
+        if v>limit {limit=v;}
+        if -v>limit {limit= -v;}
+        j+=1;
+    }
+    if limit==0.0 {return Result::Ok(1.0 as f32);}
+    if !nn_finite((limit as f32) as f64) || (limit as f32)<=0.0 {return Result::Err(NN_NUMBER);}
+    Result::Ok(limit as f32)
+}
+fn valid_scale(x:f32)->bool {x>0.0 && nn_finite(x as f64)}
+pub fn nn_prepare(m:*NNModel,precision:u32,input_limit:f32)->Result<NNPlan,i32> {
+    if !nn_mlp_shape(m) || (precision!=ANM_FP32 && precision!=ANM_INT8) {
+        return Result::Err(NN_SHAPE);
+    }
+    let p:*NNParameters=&m.params as *NNParameters;
+    let w:u32=m.width;
+    let mut plan:NNPlan=NNPlan{width:w,precision:precision,scale:1.0,first:1.0,last:1.0,
+                               coefficients:[0.0;49],codes:[0;36]};
+    let mut i:u32=0;
+    while i<p.len {
+        let v:f32=p.values[i] as f32;
+        if !nn_finite(v as f64) {return Result::Err(NN_NUMBER);}
+        plan.coefficients[i]=v;i+=1;
+    }
+    if precision==ANM_INT8 {
+        let a:f64=anm_scale(p.blocks[0],p);
+        let b:f64=anm_scale(p.blocks[2],p);
+        plan.scale=input_limit/127.0;
+        plan.first=plan.scale*(a as f32);
+        // tanh has a known [-1,1] domain. No test examples enter the scale.
+        plan.last=(b as f32)/127.0;
+        if !valid_scale(plan.scale) || !valid_scale(plan.first) || !valid_scale(plan.last) {
+            return Result::Err(NN_NUMBER);
+        }
+        i=0;
+        while i<2*w {plan.codes[i]=anm_quantize(p.values[i],a) as i8;i+=1;}
+        i=0;
+        while i<w {plan.codes[2*w+i]=anm_quantize(p.values[3*w+i],b) as i8;i+=1;}
+    }
+    Result::Ok(plan)
+}
+fn rounding(x:f32)->i32 {
+    if x>=127.0 {return 127;}
+    if x<= -127.0 {return -127;}
+    if x>=0.0 {return (x+0.5) as i32;}
+    (x-0.5) as i32
+}
+fn sigmoid(x:f32)->f32 {
+    if x>=0.0 {return 1.0/(1.0+expf(-x));}
+    let z:f32=expf(x);
+    z/(1.0+z)
+}
+fn score32(p:*NNPlan,a:f32,b:f32)->f32 {
+    let k:u32=p.width;
+    let mut v:f32=p.coefficients[4*k];
+    let mut i:u32=0;
+    while i<k {
+        let z:f32=a*p.coefficients[i]+b*p.coefficients[k+i]+p.coefficients[2*k+i];
+        if !nn_finite(z as f64) {return z;}
+        v+=tanhf(z)*p.coefficients[3*k+i];
+        i+=1;
+    }
+    v
+}
+fn score8(p:*NNPlan,a:f32,b:f32)->f32 {
+    let x:i32=rounding(a/p.scale);
+    let y:i32=rounding(b/p.scale);
+    let k:u32=p.width;
+    let mut sum:i32=0;
+    let mut i:u32=0;
+    while i<k {
+        let dot:i32=x*(p.codes[i] as i32)+y*(p.codes[k+i] as i32);
+        let z:f32=(dot as f32)*p.first+p.coefficients[2*k+i];
+        if !nn_finite(z as f64) {return z;}
+        // 12 * 127 * 128 < 2^31. The head dot cannot overflow.
+        sum+=rounding(tanhf(z)*127.0)*(p.codes[2*k+i] as i32);
+        i+=1;
+    }
+    (sum as f32)*p.last+p.coefficients[4*k]
+}
+fn overlap(a:u64,n:u64,b:u64,m:u64)->bool {
+    if a<=b {return b-a<n;}
+    a-b<m
+}
+// Contiguous input [rows,2] and output [rows]. On failure discard the
+// whole destination, including previously completed rows.
+pub fn nn_infer(p:*NNPlan,x:*f32,count:u32,out:*f32,rows:u32)->Result<u32,i32> {
+    if p==0 as *NNPlan || p.width==0 || p.width>12 || (p.precision!=ANM_FP32 && p.precision!=ANM_INT8) ||
+       !valid_scale(p.scale) || !valid_scale(p.first) || !valid_scale(p.last) ||
+       rows>268435455 || count!=rows*2 {return Result::Err(NN_SHAPE);}
+    if rows==0 {return Result::Ok(0);}
+    let bytes:u64=(rows as u64)*4;
+    if x==0 as *f32 || out==0 as *f32 ||
+       overlap(x as u64,bytes*2,out as u64,bytes) ||
+       overlap(p as u64,size_of(NNPlan) as u64,out as u64,bytes) {return Result::Err(NN_SHAPE);}
+    let mut row:u32=0;
+    let mut clipped:u32=0;
+    while row<rows {
+        let a:f32=x[2*row];
+        let b:f32=x[2*row+1];
+        if !nn_finite(a as f64) || !nn_finite(b as f64) {return Result::Err(NN_NUMBER);}
+        let mut v:f32=0.0;
+        if p.precision==ANM_INT8 {
+            let limit:f32=127.0*p.scale;
+            if a>limit || a< -limit {clipped+=1;}
+            if b>limit || b< -limit {clipped+=1;}
+            v=score8(p,a,b);
+        } else {v=score32(p,a,b);}
+        if !nn_finite(v as f64) {return Result::Err(NN_NUMBER);}
+        out[row]=sigmoid(v);
+        row+=1;
+    }
+    Result::Ok(clipped)
+}

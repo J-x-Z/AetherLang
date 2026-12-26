@@ -1,0 +1,148 @@
+// Public files only. Pass untrusted protected assets through with_release
+// before dispatching to any model decoder, as in examples/security/locker.
+use binary_io::read_path_bytes;
+use artifact_io::artifact_publish;
+use bytes::{Bytes,bytes_from_vec};
+use vec::{Vec,vec_free};
+use nn::*;
+use nn_model::*;
+use nn_format::*;
+use nn_training::NNData;
+use nn_infer::*;
+use nn_io::*;
+use onnx_mlp::*;
+use onnx_wire::ONNX_LIMIT;
+use result::Result;
+use samples::*;
+use json::*;
+use parse_int::parse_bounded_i64;
+use posix_clock::{posix_monotonic_clock,posix_monotonic_ns};
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn strcmp(x:*u8,y:*u8)->i32;
+    fn strlen(x:*u8)->usize;
+}
+fn to_onnx(m:*NNModel,output:*u8)->Result<(),i32> {
+    let mut buf:[u8;4096]=[0;4096];
+    let data:*u8=&mut buf[0] as *u8;
+    let n:u64=onnx_mlp_encode(m,Bytes{data:data,len:4096})?;
+    artifact_publish(output,Bytes{data:data,len:n})
+}
+fn from_onnx(input:*u8,output:*u8)->Result<(),i32> {
+    let mut buf:Vec<u8>=read_path_bytes(input,ONNX_LIMIT)?;
+    let decoded:Result<*NNModel,i32>=onnx_mlp_decode(bytes_from_vec(&buf as *Vec<u8>));
+    vec_free(&mut buf as *Vec<u8>);
+    let m:*NNModel=decoded?;
+    let saved:Result<u64,i32>=nn_save(m,output,ANM_FP32,false);
+    nn_close(m);
+    saved?;
+    Result::Ok(())
+}
+
+struct Batch {rows:u32,x:[f32;256],y:[f32;128],limit:f32}
+fn parse_rows(value:*JsonValue,b:*Batch,mode:u32)->Result<(),i32> {
+    if json_kind(value)!=JSON_OBJECT {return Result::Err(NN_SHAPE);}
+    let rows:*JsonValue=json_get(value,"rows");
+    if json_kind(rows)!=JSON_ARRAY || rows.count==0 || rows.count>128 {return Result::Err(NN_SHAPE);}
+    if mode==ANM_INT8 {
+        if value.count!=2 {return Result::Err(NN_SHAPE);}
+        b.limit=json_f64(json_get(value,"calibration"))? as f32;
+    } else if value.count!=1 {return Result::Err(NN_SHAPE);}
+    b.rows=rows.count;
+    let mut i:u32=0;
+    while i<rows.count {
+        let row:*JsonValue=json_at(rows,i);
+        if json_kind(row)!=JSON_ARRAY || row.count!=2 {return Result::Err(NN_SHAPE);}
+        b.x[2*i]=json_f64(json_at(row,0))? as f32;
+        b.x[2*i+1]=json_f64(json_at(row,1))? as f32;
+        i+=1;
+    }
+    Result::Ok(())
+}
+fn evaluate(m:*NNModel,b:*Batch,mode:u32,repeats:u32,load_ns:u64)->Result<(),i32> {
+    let clock:i32=posix_monotonic_clock()?;
+    let before:u64=posix_monotonic_ns(clock)?;
+    let plan:NNPlan=nn_prepare(m,mode,b.limit)?;
+    let installed:u64=posix_monotonic_ns(clock)?;
+    let x:*f32=&b.x[0] as *f32;
+    let y:*f32=&mut b.y[0] as *f32;
+    let rows:u32=b.rows;
+    let p:*NNPlan=&plan as *NNPlan;
+    let clipped:u32=nn_infer(p,x,2*rows,y,rows)?;
+    let start:u64=posix_monotonic_ns(clock)?;
+    let mut i:u32=0;
+    let mut total:f64=0.0;
+    while i<repeats {
+        nn_infer(p,x,2*rows,y,rows)?;
+        total+=y[i%rows] as f64;
+        i+=1;
+    }
+    let elapsed:u64=posix_monotonic_ns(clock)?-start;
+    printf("{\"rows\":%u,\"width\":%u,\"dtype\":%u,\"repeats\":%u,\"clipped\":%u,\"load_ns\":%llu,\"prepare_ns\":%llu,\"inference_ns\":%llu,\"calibration\":%.9g,\"checksum\":%.17g,\"probabilities\":[",
+           rows,p.width,mode,repeats,clipped,load_ns,installed-before,elapsed,b.limit as f64,total);
+    i=0;
+    while i<rows {if i!=0 {printf(",");}printf("%.9g",y[i] as f64);i+=1;}
+    puts("]}");
+    Result::Ok(())
+}
+fn classify(m:*NNModel,mode:*u8,input:*u8,reps:*u8,load_ns:u64)->Result<(),i32> {
+    let mut dtype:u32=ANM_FP32;
+    if strcmp(mode,"int8")==0 {dtype=ANM_INT8;}
+    else if strcmp(mode,"fp32")!=0 {return Result::Err(NN_SHAPE);}
+    let mut b:Batch=Batch{rows:0,x:[0.0;256],y:[0.0;128],limit:1.0};
+    let mut n:i64=1;
+    if reps!=0 as *u8 && (!parse_bounded_i64(reps,100000,&mut n as *i64) || n<1) {
+        return Result::Err(NN_LIMIT);
+    }
+    if input!=0 as *u8 {
+        let size:usize=strlen(input);
+        if size>16384 {return Result::Err(NN_LIMIT);}
+        let doc:*JsonDoc=json_parse(input,size as u64)?;
+        let parsed:Result<(),i32>=parse_rows(doc.root,&mut b as *Batch,dtype);
+        json_free(doc);
+        parsed?;
+    } else {
+        if m.dataset<1 || m.dataset>2 {return Result::Err(NN_SHAPE);}
+        let mut sampleset:Samples=samples();
+        let s:*Samples=&mut sampleset as *Samples;
+        if dtype==ANM_INT8 {
+            let train:NNData=generate(m.dataset,0,s)?;
+            b.limit=nn_calibrate(train.x)?;
+        }
+        let test:NNData=generate(m.dataset,2,s)?;
+        b.rows=test.rows;
+        let mut i:u32=0;
+        while i<test.x.len {b.x[i]=test.x.data[i] as f32;i+=1;}
+    }
+    evaluate(m,&mut b as *Batch,dtype,n as u32,load_ns)
+}
+fn run(n:i32,a:**u8)->Result<(),i32> {
+    if n==4 && strcmp(a[1],"import")==0 {return from_onnx(a[2],a[3]);}
+    let export:bool=n==4 && strcmp(a[1],"export")==0;
+    let sample:bool=(n==5 || n==6) && strcmp(a[1],"predict")==0;
+    let bench:bool=n==5 && strcmp(a[1],"bench")==0;
+    if !export && !sample && !bench {return Result::Err(2);}
+    let clock:i32=posix_monotonic_clock()?;
+    let start:u64=posix_monotonic_ns(clock)?;
+    let m:*NNModel=nn_load(a[2],false)?;
+    let mut result:Result<(),i32>=Result::Err(2);
+    match posix_monotonic_ns(clock) {
+        Result::Ok(end)=>{
+            if export {result=to_onnx(m,a[3]);}
+            else if bench {result=classify(m,a[3],0 as *u8,a[4],end-start);}
+            else {
+                let reps:*u8=if n==6 {a[5]} else {0 as *u8};
+                result=classify(m,a[3],a[4],reps,end-start);
+            }
+        },
+        Result::Err(e)=>{result=Result::Err(e);}
+    }
+    nn_close(m);
+    result
+}
+fn main(n:i32,a:**u8)->i32 {
+    match run(n,a) {
+        Result::Ok(_)=>0,
+        Result::Err(e)=>{printf("{\"error\":%d}\n",e);1}
+    }
+}
