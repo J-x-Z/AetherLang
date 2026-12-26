@@ -486,7 +486,7 @@ fn walk_block(
 
 /// Visit free value identifiers, in source evaluation order. A write denotes
 /// mutation of the captured value itself or a mutable borrow of its storage.
-fn walk_free(
+pub(super) fn walk_free(
     expr: &mut Expr,
     bound: &mut HashSet<String>,
     write: bool,
