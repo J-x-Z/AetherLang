@@ -60,6 +60,10 @@ def measure(binary, sdk, device, w, h, case, count, warm, fixed=""):
              for key,v in zip(FIELDS, raw)}
         if (d["device"],d["width"],d["height"],d["case"]) != (device,w,h,case) or d["wall"] <= 0:
             raise ValueError("inconsistent sample")
+        planes = {"alpha":3,"layers":5,"chain":3,"damage":3,"blur":3}.get(case,2)
+        expected = planes*w*h*4 - (3*w*h if case in ("scale","chain","damage") else 0)
+        if d["payload_required"] != expected+d["scratch"] or d["views_required"] != planes+bool(d["scratch"]):
+            raise ValueError("inconsistent recipe memory")
         rows.append(d)
     if not rows or len(rows) != count*len({r["variant"] for r in rows}):
         raise ValueError("missing sample")
@@ -76,7 +80,10 @@ def summarize(rows):
         d = {k:v for k,v in group[0].items() if k not in ("trial","wall","cpu","gpu")}
         d["n"] = len(group)
         for field in ("wall","cpu","gpu"):
-            d.update({f"{field}{p}":v for p,v in zip((50,95,99),quantiles(r[field] for r in group))})
+            values = [r[field] for r in group if r[field]>0]
+            d[field+"_samples"] = len(values)
+            stats = quantiles(values) if values else (None,None,None)
+            d.update({f"{field}{p}":v for p,v in zip((50,95,99),stats)})
         d["mean_ns"] = round(statistics.mean(r["wall"] for r in group))
         d["mpixel_s"] = round(1000*d["rw"]*d["rh"]/d["mean_ns"],2)
         yield d

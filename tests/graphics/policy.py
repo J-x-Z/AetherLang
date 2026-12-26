@@ -4,7 +4,6 @@ import ctypes as c
 import hashlib
 import json
 from pathlib import Path
-import random
 import struct
 from image import U,I,Q,P,Desc
 

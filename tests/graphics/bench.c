@@ -1,6 +1,6 @@
-/* One resident workload. Time encoding through completion, with no per-sample
- * host allocation, console output, input generation or result hashing in the
- * timed interval. All variants are compared to an independent integer loop. */
+/* One resident workload. Pixel allocations, console output, test data and
+ * result hashing are outside the timed interval. Timings include creation,
+ * encoding and retirement of native frame objects through completion. */
 #include "gfx_image.h"
 #include "gfx_render.h"
 #include <inttypes.h>
@@ -37,7 +37,7 @@ typedef struct {
     const char *name;
     AGRenderer *renderer;
     uint32_t group;
-    uint64_t cold,warm;
+    uint64_t cold,warm,checked;
 } Candidate;
 typedef struct {
     uint64_t ns,cpu,gpu,allocs,logical,scratch,payload,params,metadata;
@@ -227,8 +227,11 @@ static Sample run(Scene *s,Candidate *c){
     sample.ns=now(CLOCK_MONOTONIC)-start;
     sample.cpu=now(CLOCK_PROCESS_CPUTIME_ID)-cpu;
     sample.scratch=c->mode==SPLIT ? ag_image_bytes(s->split) : 0;
-    sample.allocs=3+(s->layers==2?2:0)+(sample.scratch!=0);
-    sample.payload=s->bytes*(sample.allocs-(sample.scratch!=0))+sample.scratch;
+    // Minimum packed input/output views for this recipe, separate from the
+    // larger common allocation used to give every variant identical buffers.
+    uint64_t extra=((s->d.ops&AG_OVER)!=0)+(s->layers==2?2:0);
+    sample.allocs=2+extra+(sample.scratch!=0);
+    sample.payload=4ull*s->d.sw*s->d.sh+s->bytes*(1+extra)+sample.scratch;
     if (c->renderer) {
         CHECK(ag_renderer_stats(c->renderer,&post));
         sample.logical=post.logical_io_bytes-pre.logical_io_bytes;
@@ -335,7 +338,6 @@ int main(int argc,char **argv) {
         reference(&s.d,s.words[OTHER],s.words[MIDDLE],s.expected);
         memset(s.words[MIDDLE],0x55,s.bytes);
     } else reference(&s.d,s.words[SRC],s.words[BASE],s.expected);
-    uint64_t hash=digest(s.expected,w*h);
     Candidate cases[12]={0};
     unsigned m=0;
 #define ADD(mo,label,lanes) cases[m++]=(Candidate){.mode=mo,.name=label,.group=lanes}
@@ -391,6 +393,7 @@ int main(int argc,char **argv) {
         if(s.layers==2) memset(s.words[MIDDLE],0xa5,s.bytes);
         if(s.words[TEMP]) memset(s.words[TEMP],0x5a,ag_image_bytes(s.split));
         run(&s,&cases[i]); verify(&s,&cases[i]);
+        cases[i].checked=digest(s.words[RESULT],w*h);
     }
     for(unsigned j=0;j<warm+n;j++){
         for(unsigned o=0;o<m;o++){
@@ -400,6 +403,15 @@ int main(int argc,char **argv) {
         }
     }
     verify(&s,&cases[(warm+n+m-2)%m]);
+    // Recheck all candidates after the interleaved sweep. Do not time the
+    // poison pattern, validation frame, full comparison or digest.
+    for(unsigned i=0;i<m;i++){
+        memset(s.words[RESULT],0x55,s.bytes);
+        if(s.layers==2) memset(s.words[MIDDLE],0x12,s.bytes);
+        if(s.words[TEMP]) memset(s.words[TEMP],0xa5,ag_image_bytes(s.split));
+        run(&s,&cases[i]); verify(&s,&cases[i]);
+        REQUIRE(cases[i].checked==digest(s.words[RESULT],w*h));
+    }
     uint64_t peak=rss();
     uint64_t provider_hits=0,builds=0,driver_ns=0,transfers=0,transfer_bytes=0;
     char fingerprint[192]="cpu";
@@ -433,7 +445,7 @@ int main(int argc,char **argv) {
         Sample t=rows[j*m+i];
         printf("%u,%u,%u,%s,%s,%u,%u,%u," NS "," NS "," NS ",%u,%u," NS "," NS "," NS "," NS "," NS "," NS "," NS "," NS "," NS "," NS "," NS "," NS ",%016" PRIx64,
                s.backend,w,h,s.name,c->name,j,s.d.width,s.d.height,t.ns,t.cpu,t.gpu,t.dispatches,t.submits,
-               t.allocs,t.payload,t.scratch,t.logical,t.params,t.metadata,peak,open_ns,split_ns,fused_ns,c->cold,c->warm,hash);
+               t.allocs,t.payload,t.scratch,t.logical,t.params,t.metadata,peak,open_ns,split_ns,fused_ns,c->cold,c->warm,c->checked);
         printf("," NS "," NS "," NS "," NS "," NS "," NS "," NS "," NS "," NS ",%s\n",
                resident,allocations,transfers,transfer_bytes,stats[i].hits,stats[i].lookups,
                provider_hits,builds,driver_ns,fingerprint);
