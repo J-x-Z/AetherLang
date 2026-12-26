@@ -10,7 +10,6 @@ import shutil
 import subprocess
 import time
 
-from ac_abi import DOMAINS
 from ac_reference import inputs
 
 ROOT=Path(__file__).resolve().parents[2]

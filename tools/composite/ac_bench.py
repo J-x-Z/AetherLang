@@ -9,7 +9,7 @@ import time
 
 from ac_abi import Config,Node,Candidate,Transfer,OBJECTIVES
 from ac_reference import inputs,compare
-from ac_verify import Device,grouped,check
+from ac_verify import Device,grouped
 
 
 def summary(values):

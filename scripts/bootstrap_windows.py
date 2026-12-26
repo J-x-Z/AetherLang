@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Prepare and cross-link the Aether-written compiler for Windows x64; never run it."""
-import argparse,hashlib,json,os,re,shutil,struct,subprocess,tempfile
+import argparse,hashlib,json,os,re,shutil,subprocess,tempfile
 from pathlib import Path
 from windows_support import inspect_pe, language_flags
 p=argparse.ArgumentParser(description=__doc__)

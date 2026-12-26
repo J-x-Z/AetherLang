@@ -5,6 +5,13 @@
 *.gen.aeth
 *.o
 *.out
+/aethc-full
+/aethc-simple
+/output.bc
+/smoke_test
+/stdlib.tar.gz
+/dist/stdlib.tar.gz
+/src/main.rs.bak
 
 # IDE
 .idea/

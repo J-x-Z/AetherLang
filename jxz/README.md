@@ -5,7 +5,14 @@ resolver and incremental build commands below require matching development
 tools. The published 0.3.3 SDK can still consume exact single-version graphs.
 
 JXZ's active implementation is `src/main.aeth` and its imported Aether modules.
-Build it with either current compiler. The checked-in historical C files are not inputs.
+Build it with either current compiler. Generate C in a separate build directory if needed.
+
+The 0.4 source tree retires the unconnected global installation prototype
+(`cache`, `database`, `deps`, `http`, `install`, `platform`, `publish`, `query`,
+`resolver`, `sources`). No current command uses these internal modules. Projects
+that directly import them from an old checkout should pin that source revision.
+Use the workspace, registry and dependency commands below for local projects.
+They do not provide global installation or publishing.
 
 ```sh
 AETHC=/absolute/path/to/aethc ./jxz/build.sh /external/build/jxz
