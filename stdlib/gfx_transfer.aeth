@@ -1,0 +1,234 @@
+// Plan a transfer between borrowed packed image views. Backend wrappers
+// validate native handles, mapping identity and actual synchronization.
+// The planner never opens a handle, changes ownership or waits for a fence.
+use gfx_image::{AGImageStep,AG_READ_BGRA};
+use gfx_rows::gfx_rows;
+
+pub const AG_X_CPU_PRIVATE:u32=1;
+pub const AG_X_GPU_PRIVATE:u32=2;
+pub const AG_X_SHARED:u32=3;
+pub const AG_X_HOST_GUEST:u32=4;
+pub const AG_X_EXTERNAL:u32=5;
+pub const AG_X_RGBA:u32=1;
+pub const AG_X_BGRA:u32=2;
+pub const AG_X_READ:u32=1;
+pub const AG_X_WRITE:u32=2;
+pub const AG_X_READ_WRITE:u32=3;
+pub const AG_X_MAPPED:u32=1;
+pub const AG_X_GPU_BOUND:u32=2;
+pub const AG_X_IMPORTED:u32=4;
+pub const AG_X_EXPORTED:u32=8;
+pub const AG_X_COHERENT:u32=16;
+pub const AG_X_CACHE_READY:u32=32;
+pub const AG_X_EXPLICIT:u32=64;
+pub const AG_X_VERIFIED:u32=128;
+pub const AG_X_ACQUIRED:u32=256;
+pub const AG_X_BORROW:u32=1;
+pub const AG_X_CAN_GPU_COPY:u32=2;
+pub const AG_X_CAN_GPU_FORMAT:u32=4;
+pub const AG_X_CAN_CPU:u32=8;
+pub const AG_X_CAN_FLUSH:u32=16;
+pub const AG_X_FLUSH_DST:u32=1;
+pub const AG_X_RELEASE_SRC:u32=2;
+pub const AG_X_RELEASE_DST:u32=4;
+pub const AG_X_IDLE:u32=0;
+pub const AG_X_REUSE:u32=1;
+pub const AG_X_IMPORT:u32=2;
+pub const AG_X_MAP:u32=3;
+pub const AG_X_GPU_COPY:u32=4;
+pub const AG_X_GPU_FORMAT:u32=5;
+pub const AG_X_CPU_STAGE:u32=6;
+pub const AG_X_CPU_FORMAT:u32=7;
+pub const AG_X_OK:i32=0;
+pub const AG_X_INVALID:i32=-1;
+pub const AG_X_BOUNDS:i32=-2;
+pub const AG_X_STALE:i32=-3;
+pub const AG_X_DENIED:i32=-4;
+pub const AG_X_WAIT:i32=-5;
+pub const AG_X_ALIAS:i32=-6;
+pub const AG_X_UNAVAILABLE:i32=-7;
+pub const AG_X_OVERFLOW:i32=-8;
+
+pub struct AGTransferEndpoint {
+    pub object:u64,pub generation:u64,pub bytes:u64,pub offset:u64,
+    pub valid_through:u64,pub required:u64,pub completed:u64,
+    pub kind:u32,pub format:u32,pub stride:u32,pub alignment:u32,
+    pub access:u32,pub state:u32,pub owner:u32,pub acquired_by:u32,pub device:u32,
+    pub mapped:*u32
+}
+pub struct AGTransferRequest {
+    pub frame:u64,pub src_generation:u64,pub dst_generation:u64,
+    pub owner:u32,pub device:u32,pub gpu_alignment:u32,pub caps:u32,
+    pub width:u32,pub height:u32,pub x:u32,pub y:u32,pub w:u32,pub h:u32
+}
+pub struct AGTransferPlan {
+    pub full_bytes:u64,pub copied_bytes:u64,pub avoided_bytes:u64,
+    pub path:u32,pub obligations:u32,pub copies:u32,pub spans:u32,
+    pub src_word:u32,pub src_words:u32,pub dst_word:u32,pub dst_words:u32,pub pixels:u32,
+    pub params:[u32;32]
+}
+pub struct AGTransferStats {
+    pub completed:[u64;8],pub copies:[u64;8],pub bytes:[u64;8],pub avoided:[u64;8],pub failed:u64
+}
+
+fn x_align(a:u32)->bool {a>=4 && (a&(a-1))==0}
+fn x_words(e:*AGTransferEndpoint,r:*AGTransferRequest)->u64 {
+    ((r.height as u64)-1)*(e.stride as u64)+(r.width as u64)
+}
+fn x_shared(e:*AGTransferEndpoint)->bool {e.kind>=AG_X_SHARED}
+fn x_local(e:*AGTransferEndpoint)->bool {
+    e.kind!=AG_X_GPU_PRIVATE && e.mapped!=0 as *u32 &&
+        (e.kind==AG_X_CPU_PRIVATE || (e.state&AG_X_MAPPED)!=0)
+}
+fn x_gpu(e:*AGTransferEndpoint,r:*AGTransferRequest)->bool {
+    r.device!=0 && e.device==r.device && (e.state&AG_X_GPU_BOUND)!=0 &&
+        e.alignment>=r.gpu_alignment &&
+        (e.kind<AG_X_HOST_GUEST || (e.state&AG_X_IMPORTED)!=0)
+}
+fn x_endpoint(e:*AGTransferEndpoint,r:*AGTransferRequest,generation:u64)->i32 {
+    if e.object==0 || e.owner==0 || e.kind<1 || e.kind>5 || e.format<1 || e.format>2 ||
+       e.access==0 || e.access>3 || e.state>511 || !x_align(e.alignment) {return AG_X_INVALID;}
+    if generation==0 || e.generation!=generation || r.frame>e.valid_through {return AG_X_STALE;}
+    let n:u64=x_words(e,r);
+    if e.stride<r.width || e.offset%(e.alignment as u64)!=0 || e.offset>e.bytes ||
+       n>(e.bytes-e.offset)/4 || e.offset/4>4294967295 || n>4294967295-e.offset/4 {
+        return AG_X_BOUNDS;
+    }
+    if (e.state&AG_X_ACQUIRED)!=0 {
+        if e.acquired_by!=r.owner || (e.state&AG_X_EXPLICIT)==0 {return AG_X_DENIED;}
+    } else if e.owner!=r.owner || e.acquired_by!=0 {return AG_X_DENIED;}
+    if (e.state&(AG_X_IMPORTED|AG_X_EXPORTED|AG_X_ACQUIRED))!=0 &&
+       (e.state&AG_X_VERIFIED)==0 {return AG_X_DENIED;}
+    if e.kind==AG_X_EXTERNAL || e.kind==AG_X_HOST_GUEST {
+        if (e.state&AG_X_VERIFIED)==0 || (e.state&AG_X_EXPLICIT)==0 ||
+           (e.state&(AG_X_MAPPED|AG_X_IMPORTED|AG_X_EXPORTED))==0 {return AG_X_DENIED;}
+    }
+    if (e.state&AG_X_EXPLICIT)!=0 && e.required==0 {return AG_X_INVALID;}
+    if e.completed<e.required || (x_shared(e) && (e.state&(AG_X_COHERENT|AG_X_CACHE_READY))==0) {
+        return AG_X_WAIT;
+    }
+    if (e.kind==AG_X_CPU_PRIVATE && (e.state&AG_X_GPU_BOUND)!=0) ||
+       (e.kind==AG_X_GPU_PRIVATE && ((e.state&AG_X_MAPPED)!=0 || e.mapped!=0 as *u32)) ||
+       ((e.state&AG_X_GPU_BOUND)!=0 && e.device==0) {return AG_X_DENIED;}
+    if (e.state&AG_X_MAPPED)!=0 && !x_local(e) {return AG_X_DENIED;}
+    if e.mapped!=0 as *u32 {
+        let max:u64=(((-1 as isize) as usize)>>1) as u64;
+        if !x_local(e) || e.bytes>max || (e.mapped as u64)>max*2+1-e.bytes ||
+           (e.mapped as u64)%(e.alignment as u64)!=0 {return AG_X_BOUNDS;}
+    }
+    0
+}
+fn x_overlap(a:u64,b:u64,n:u64,m:u64)->bool {
+    if a<=b {b-a<n} else {a-b<m}
+}
+
+#[no_mangle]
+pub fn ag_transfer_plan(src:*AGTransferEndpoint,dst:*AGTransferEndpoint,r:*AGTransferRequest,
+                        out:*AGTransferPlan)->i32 {
+    if src==0 as *AGTransferEndpoint || dst==0 as *AGTransferEndpoint ||
+       r==0 as *AGTransferRequest || out==0 as *AGTransferPlan {return AG_X_INVALID;}
+    if r.owner==0 || r.frame==0 || r.caps>31 || r.width==0 || r.height==0 ||
+       r.width>16384 || r.height>16384 || (r.device!=0 && !x_align(r.gpu_alignment)) {
+        return AG_X_INVALID;
+    }
+    if r.x>r.width || r.y>r.height || r.w>r.width-r.x || r.h>r.height-r.y {return AG_X_BOUNDS;}
+    let a:i32=x_endpoint(src,r,r.src_generation);
+    if a!=0 {return a;}
+    let b:i32=x_endpoint(dst,r,r.dst_generation);
+    if b!=0 {return b;}
+    if (src.access&AG_X_READ)==0 {return AG_X_DENIED;}
+    let mut p:AGTransferPlan=AGTransferPlan{full_bytes:(r.width as u64)*(r.height as u64)*4,
+        copied_bytes:0,avoided_bytes:0,path:0,obligations:0,copies:0,spans:0,
+        src_word:(src.offset/4) as u32,src_words:x_words(src,r) as u32,
+        dst_word:(dst.offset/4) as u32,dst_words:x_words(dst,r) as u32,
+        pixels:r.w*r.h,params:[0;32]};
+    if (src.state&AG_X_ACQUIRED)!=0 {p.obligations=AG_X_RELEASE_SRC;}
+    if (dst.state&AG_X_ACQUIRED)!=0 {p.obligations=p.obligations|AG_X_RELEASE_DST;}
+    p.avoided_bytes=p.full_bytes;
+    if p.pixels==0 {*out=p;return 0;}
+    let convert:bool=src.format!=dst.format;
+    let same:bool=src.object==dst.object;
+    if same && src.generation!=dst.generation {return AG_X_STALE;}
+    if same && src.offset==dst.offset && !convert && src.stride==dst.stride && (r.caps&AG_X_BORROW)!=0 {
+        if (dst.access&AG_X_READ)==0 {return AG_X_DENIED;}
+        // A matching ID cannot turn private memory into a shared view.
+        if (src.kind!=dst.kind || src.device!=dst.device) &&
+           ((dst.state&AG_X_VERIFIED)==0 || (dst.state&(AG_X_IMPORTED|AG_X_MAPPED))==0) {
+            return AG_X_DENIED;
+        }
+        if r.device!=0 {
+            if !x_gpu(dst,r) {return AG_X_UNAVAILABLE;}
+            p.path=if (dst.state&AG_X_IMPORTED)!=0 {AG_X_IMPORT} else {AG_X_REUSE};
+        } else {
+            if !x_local(dst) {return AG_X_UNAVAILABLE;}
+            p.path=if (dst.state&AG_X_MAPPED)!=0 {AG_X_MAP} else {AG_X_REUSE};
+        }
+        *out=p;return 0;
+    }
+    if (dst.access&AG_X_WRITE)==0 {return AG_X_DENIED;}
+    let n:u64=(p.src_words as u64)*4;
+    let m:u64=(p.dst_words as u64)*4;
+    if same && x_overlap(src.offset,dst.offset,n,m) {return AG_X_ALIAS;}
+    if x_local(src) && x_local(dst) &&
+       x_overlap((src.mapped as u64)+src.offset,(dst.mapped as u64)+dst.offset,n,m) {
+        return AG_X_ALIAS;
+    }
+    let gpu:u32=if convert {AG_X_CAN_GPU_FORMAT} else {AG_X_CAN_GPU_COPY};
+    if (r.caps&gpu)!=0 && x_gpu(src,r) && x_gpu(dst,r) {
+        p.path=if convert {AG_X_GPU_FORMAT} else {AG_X_GPU_COPY};
+        p.spans=1;
+    } else {
+        if (r.caps&AG_X_CAN_CPU)==0 || !x_local(src) || !x_local(dst) {return AG_X_UNAVAILABLE;}
+        if x_shared(dst) && (dst.state&AG_X_COHERENT)==0 {
+            if (r.caps&AG_X_CAN_FLUSH)==0 {return AG_X_UNAVAILABLE;}
+            p.obligations=p.obligations|AG_X_FLUSH_DST;
+        }
+        p.path=if convert {AG_X_CPU_FORMAT} else {AG_X_CPU_STAGE};
+        p.spans=if !convert && r.w==src.stride && r.w==dst.stride {1} else {r.h};
+    }
+    p.copies=1;p.copied_bytes=(p.pixels as u64)*4;p.avoided_bytes=p.full_bytes-p.copied_bytes;
+    if convert {p.params[0]=AG_READ_BGRA;}
+    p.params[1]=r.width;p.params[2]=r.height;p.params[3]=src.stride;
+    p.params[4]=r.width;p.params[5]=r.height;p.params[6]=dst.stride;p.params[7]=dst.stride;
+    p.params[8]=r.x;p.params[9]=r.y;p.params[10]=r.w;p.params[11]=r.h;p.params[12]=255;
+    *out=p;
+    0
+}
+
+#[no_mangle]
+pub fn ag_transfer_cpu(src:*AGTransferEndpoint,dst:*AGTransferEndpoint,r:*AGTransferRequest,
+                       out:*AGTransferPlan)->i32 {
+    if out==0 as *AGTransferPlan {return AG_X_INVALID;}
+    let mut p:AGTransferPlan=AGTransferPlan{full_bytes:0,copied_bytes:0,avoided_bytes:0,
+        path:0,obligations:0,copies:0,spans:0,src_word:0,src_words:0,dst_word:0,dst_words:0,
+        pixels:0,params:[0;32]};
+    let result:i32=ag_transfer_plan(src,dst,r,&mut p as *AGTransferPlan);
+    if result!=0 {return result;}
+    if p.path==AG_X_IDLE {*out=p;return 0;}
+    if p.path!=AG_X_CPU_STAGE && p.path!=AG_X_CPU_FORMAT {return AG_X_UNAVAILABLE;}
+    let mut step:AGImageStep=AGImageStep{p:p.params,source_words:p.src_words,target_words:p.dst_words,
+        base_words:0,lanes:p.pixels,source_offset:0,target_offset:0};
+    let from:*u32=src.mapped+p.src_word;
+    let to:*u32=dst.mapped+p.dst_word;
+    if !gfx_rows(&mut step as *AGImageStep,from,from,to) {return AG_X_UNAVAILABLE;}
+    *out=p;
+    0
+}
+
+#[no_mangle]
+pub fn ag_transfer_account(s:*AGTransferStats,p:*AGTransferPlan,status:i32)->i32 {
+    if s==0 as *AGTransferStats {return AG_X_INVALID;}
+    let max:u64=18446744073709551615;
+    if status!=0 {
+        if s.failed==max {return AG_X_OVERFLOW;}
+        s.failed+=1;return 0;
+    }
+    if p==0 as *AGTransferPlan || p.path>=8 || p.copies>1 || p.copied_bytes>p.full_bytes ||
+       p.avoided_bytes!=p.full_bytes-p.copied_bytes {return AG_X_INVALID;}
+    let i:u32=p.path;
+    if s.completed[i]==max || s.copies[i]>max-(p.copies as u64) ||
+       s.bytes[i]>max-p.copied_bytes || s.avoided[i]>max-p.avoided_bytes {return AG_X_OVERFLOW;}
+    s.completed[i]+=1;s.copies[i]+=p.copies as u64;
+    s.bytes[i]+=p.copied_bytes;s.avoided[i]+=p.avoided_bytes;
+    0
+}

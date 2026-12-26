@@ -6,6 +6,7 @@
 #include "gfx_image.h"
 #include "gfx_render.h"
 #include "gfx_equiv.h"
+#include "gfx_transfer.h"
 #if defined(__APPLE__)
 #include "gfx_metal.h"
 #endif
