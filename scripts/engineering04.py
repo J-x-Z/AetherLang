@@ -278,6 +278,8 @@ class Session:
         sdk=sdk.resolve(strict=True)
         tests=ROOT/"tests/composite"
         self.call("clients",*self.py,tests/"sdk.py","--sdk",sdk,"--work-dir",self.out/"clients")
+        self.call("word-permutations",*self.py,tests/"permutation.py","--sdk",sdk,
+                  "--work-dir",self.out/"permutations")
         self.call("oracle",*self.py,tests/"plan.py","--library",sdk/"lib/libaether_composite.a",
                   "--include",sdk/"include","--cases",128,"--work-dir",self.out/"plans")
         self.call("competition",*self.py,tests/"competition.py","--sdk",sdk,

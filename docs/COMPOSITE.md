@@ -50,3 +50,23 @@ bin/aether-opt build examples/composite/pixels.aeth --functions swizzle,blend \
 只导入可信的测量数据。导入时复核条件摘要、原始计时与分位。可执行对象缓存独立存放，仅限可信本地目录。硬件、工具及其版本、源码、图、精度、布局和校准条件必须匹配。`--offline-match` 缺测即停，仍验证候选和链接结果。`--refresh` 重新测量，保留历史观察值。设备负载变化后建议重测。
 
 [ac_bundle.h](../runtime/composite/ac_bundle.h) 定义固定形状句柄。`acb_open` 选择计划并申请工作缓冲，`acb_run` 同步运行，`acb_stats` 返回计数。每个会话串行使用，静态表应持续有效。`acb_selection` 返回 1 起始的选中表项，0 代表通用实现并附原因。未知形状、主机不符或设备不可用时允许回退。禁用设备用 `ACB_CPU_ONLY`，强制基线用 `ACB_PORTABLE`，禁止回退用 `ACB_REQUIRE_MATCH`。不同时设置后两者。最后调用 `acb_close`。模型和通用实现均面向构建目标 ABI。跨架构使用须重新编译。
+
+## 字节重排的验证和成本
+
+`direct-llvm` 对纯 `u32` 图逐位追踪来源。若每个结果字节的八个位都来自同一输入的完整字节且顺序不变，向量段可降为 `shufflevector`。允许重复通道。跨输入拼接、未知进位、改变单个位的表达式仍走原路径。字节序由目标布局决定，尾部使用原标量表达式，保持单字节对齐及精确原地操作契约。
+
+在 M4 上用 LLVM 23.1.8 运行 `pixels.aeth` 的 `swizzle`，4 路生成 `tbl.16b`。同一个链接库交错比较通用与所选整图，预热 8 轮、采样 51 轮，以下为每次调用的 P50 纳秒。单像素时保留通用代码。该测量只覆盖主机内存，不含图形提交、回传或最终显示。
+
+| 像素 | 1 | 15 | 17 | 250 | 4096 | 4097 | 62500 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 通用 | 5.10 | 8.46 | 6.28 | 29.74 | 489.56 | 491.67 | 7708 |
+| 选中 | 5.10 | 6.98 | 6.27 | 23.38 | 333.31 | 322.20 | 5042 |
+
+~~~sh
+bin/aether-opt tune examples/composite/pixels.aeth --functions swizzle \
+  --sizes 1,15,17,250,4096,4097,62500 --symbol convert \
+  --backends llvm,direct-llvm,isa --budget 4 --require-all \
+  --rounds 51 --warmup 8 -o "$work/words"
+~~~
+
+仓库内 `python3 -B tests/composite/permutation.py --sdk "$sdk" --work-dir "$work/perm"` 独立计算两个输入各 24 种排列、重复通道和反例，比较前后哨兵、偏移、尾部与原地写入。M4 上 LLVM 21.1.8、22.1.8、23.1.8 各自的 O0/O2/O3 均通过，每个优化等级 5700 次非空调用。大端仅验证掩码。

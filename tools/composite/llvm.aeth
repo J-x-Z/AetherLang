@@ -31,6 +31,88 @@ fn ll_value(f:*void,p:*ACProgram,i:u32,lanes:u32) {
     }
     if lanes>1 {fprintf(f,"%s",">");}
 }
+// Symbolically track the provenance of each output bit. A fact is a
+// constant zero or one, an exact source bit (2..33 X, 34..65 Y), or
+// unknown. In particular two unknowns need not be equal. Never simulate
+// arithmetic as independent bits, and never infer a permutation by sampling.
+fn ll_bit(op:u32,a:u8,b:u8)->u8 {
+    if op==AC_AND {
+        if a==0 || b==0 {return 0;}
+        if a==1 {return b;}
+        if b==1 || a==b {return a;}
+    }
+    if op==AC_OR {
+        if a==1 || b==1 {return 1;}
+        if a==0 {return b;}
+        if b==0 || a==b {return a;}
+    }
+    if op==AC_XOR {
+        if a==0 {return b;}
+        if b==0 {return a;}
+        if a==b && a!=255 {return 0;}
+    }
+    255
+}
+fn ll_map(p:*ACProgram)->u32 {
+    if p.ty!=AC_U32 {return 0;}
+    let mut facts:[u8;4096]=[255;4096];
+    for i in 0..p.count {
+        let n:ACNode=p.nodes[i];
+        let base:u32=32*i;
+        for j in 0..32 {
+            let bit:u32=j as u32;
+            if n.op<=AC_Y {facts[base+bit]=(2+(n.op-1)*32+bit) as u8;}
+            else if n.op==AC_K {facts[base+bit]=((n.value>>bit)&1) as u8;}
+            else if n.op==AC_SHL || n.op==AC_SHR {
+                let distance:u32=p.nodes[n.b].value;
+                let source:u32=if n.op==AC_SHL {bit-distance} else {bit+distance};
+                facts[base+bit]=if source<32 {facts[n.a*32+source]} else {0};
+            } else {
+                facts[base+bit]=ll_bit(n.op,facts[n.a*32+bit],facts[n.b*32+bit]);
+            }
+        }
+    }
+    let at:u32=p.root*32;
+    let first:u32=facts[at] as u32;
+    if first<2 || first>65 {return 0;}
+    let origin:u32=if first<34 {2} else {34};
+    let mut map:u32=if origin==2 {256} else {512};
+    for j in 0..4 {
+        let slot:u32=j as u32;
+        let v:u32=facts[at+8*slot] as u32;
+        if v<origin || v>=origin+32 || ((v-origin)&7)!=0 {return 0;}
+        for k in 1..8 {
+            if (facts[at+slot*8+(k as u32)] as u32)!=v+(k as u32) {return 0;}
+        }
+        map=map|(((v-origin)>>3)<<(slot*2));
+    }
+    map
+}
+fn ll_permute(f:*void,lanes:u32,map:u32,flip:u32) {
+    let bytes:u32=4*lanes;
+    fprintf(f,"  %%order%u = shufflevector <%u x i8> %%channels, <%u x i8> poison, <%u x i32> <",flip,bytes,bytes,bytes);
+    for i in 0..bytes {
+        let slot:u32=(i&3)^flip;
+        let from:u32=((map>>(slot*2))&3)^flip;
+        if i!=0 {fprintf(f,"%s",", ");}
+        fprintf(f,"i32 %u",i-(i&3)+from);
+    }
+    fprintf(f,"%s",">\n");
+}
+fn ll_permutation(f:*void,lanes:u32,map:u32) {
+    let src:*u8=if map<512 {"x"} else {"y"};
+    let bytes:u32=lanes*4;
+    fprintf(f,"  %%pixels = getelementptr i32, ptr %%%s, i64 %%i%u\n",src,lanes);
+    fprintf(f,"  %%channels = load <%u x i8>, ptr %%pixels, align 1\n",bytes);
+    // Choose the in-memory byte order using the module's DataLayout. Both
+    // shuffles address only operand zero. There is no use of poison lanes.
+    ll_permute(f,lanes,map,0);
+    ll_permute(f,lanes,map,3);
+    fprintf(f,"%s","  %le = icmp eq i32 bitcast (<4 x i8> <i8 1, i8 0, i8 0, i8 0> to i32), 1\n");
+    fprintf(f,"  %%rgba = select i1 %%le, <%u x i8> %%order0, <%u x i8> %%order3\n",bytes,bytes);
+    fprintf(f,"  %%dest = getelementptr i32, ptr %%out, i64 %%i%u\n",lanes);
+    fprintf(f,"  store <%u x i8> %%rgba, ptr %%dest, align 1\n",bytes);
+}
 fn ll_body(f:*void,p:*ACProgram,lanes:u32) {
     let fp:bool=p.ty==AC_F32;
     let t:*u8=ll_type(fp,lanes);
@@ -56,7 +138,8 @@ pub fn ac_llvm_emit(f:*void,p:*ACProgram,symbol:*u8,lanes:u32)->bool {
     if lanes!=1 {
         fprintf(f,"  %%bulk = and i64 %%n, -%u\n  %%small = icmp eq i64 %%bulk, 0\n  br i1 %%small, label %%tail, label %%vector\n",lanes);
         fprintf(f,"vector:\n  %%i%u = phi i64 [ 0, %%entry ], [ %%vi, %%vector ]\n",lanes);
-        ll_body(f,p,lanes);
+        let map:u32=ll_map(p);
+        if map==0 {ll_body(f,p,lanes);} else {ll_permutation(f,lanes,map);}
         fprintf(f,"  %%vi = add i64 %%i%u, %u\n  %%endv = icmp eq i64 %%vi, %%bulk\n  br i1 %%endv, label %%tail, label %%vector\n",lanes,lanes);
     } else {fprintf(f,"%s","  %bulk = add i64 0, 0\n  br label %tail\n");}
     fprintf(f,"%s","tail:\n  %done = icmp eq i64 %bulk, %n\n  br i1 %done, label %exit, label %scalar\nscalar:\n  %i1 = phi i64 [ %bulk, %tail ], [ %si, %scalar ]\n");
