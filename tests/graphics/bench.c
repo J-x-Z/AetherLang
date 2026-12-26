@@ -45,6 +45,9 @@ typedef struct {
 } Sample;
 static uint64_t now(clockid_t which){
     struct timespec t;
+#ifdef __APPLE__
+    if(which==CLOCK_MONOTONIC) which=CLOCK_UPTIME_RAW;
+#endif
     CHECK(clock_gettime(which,&t));
     return (uint64_t)t.tv_sec*1000000000+t.tv_nsec;
 }

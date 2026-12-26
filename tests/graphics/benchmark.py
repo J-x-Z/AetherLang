@@ -113,7 +113,8 @@ def main():
     if any(out.iterdir()):
         p.error("use an empty work directory")
     meta = dict(host=host(), suites={}, quick=args.quick, energy_uj=None,
-                clock="CLOCK_MONOTONIC", source_sha256={name:hashlib.sha256((HERE/name).read_bytes()).hexdigest()
+                clock="CLOCK_UPTIME_RAW" if MAC else "CLOCK_MONOTONIC",
+                source_sha256={name:hashlib.sha256((HERE/name).read_bytes()).hexdigest()
                     for name in ("bench.c","manual.metal","benchmark.py")})
     summary, checksums = [], {}
     t0 = time.monotonic()
