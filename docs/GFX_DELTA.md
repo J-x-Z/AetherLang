@@ -53,9 +53,18 @@ python3 -B tests/surface/delta.py --sdk "$SDK" --work-dir "$OUT/sdk-check" --qui
 
 ## 线格式
 
-固定 112 字节小端头。前 48 字节依次为 ADL1 魔数、头长、模式、编码、宽、高、块边长、矩形数、有符号滚动量、原始体长度、封装体长度、保留零，各 32 位。随后八个 64 位字段依次为 session、object、generation、sequence、base、resource、lease generation、checksum。校验覆盖前 104 字节和实际传输体，用于传输误码检查。身份认证与保密由外层通道提供。
+固定 112 字节小端头。前 48 字节依次为 ADL1 魔数、头长、模式、编码、宽、高、块边长、矩形数、有符号滚动量、原始体长度、封装体长度、扩展标记（默认零），各 32 位。随后八个 64 位字段依次为 session、object、generation、sequence、base、resource、lease generation、checksum。校验覆盖前 104 字节和实际传输体，用于传输误码检查。身份认证与保密由外层通道提供。
 
 全帧体为紧排行。局部体先放滚动新露出的行，再按行优先块序排列每块最多一个矩形，四个 u32 的 x、y、w、h 后紧接该矩形像素。复用及共享体为空。局部与复用包必须指向接收端最近提交的普通帧。压缩作用于整个体。
+
+## 可选连续行批量
+
+双方的 `adelta_capabilities()` 都含 `ADELTA_BATCH`（16）时，才可在两端的 `cfg.caps` 中加该位。未协商、对端未知或只需旧格式时保持关闭。开启后仍能接收原格式。未开启的接收端拒绝带扩展标记的包，原图不变。若需回退，双方用原能力重建上下文并从新关键帧开始。`ADELTA_PLAIN` 只关闭压缩。
+
+- 扩展标记位 0 选择并行误码校验。封装体至少 256 字节时，头校验结果初始化八条独立的 64 位计算链。每轮顺序处理 64 字节，再从头校验结果依次折入八个终值，尾部沿用旧算法。独立的 C 参考实现见 [delta_rows.c](../tests/surface/delta_rows.c)。
+- 标记位 1 允许一个横跨整图宽度的矩形。只有没有滚动的局部包能使用。接收端检查矩形数量、宽高、边界和精确体长度。按行排列、无缺口的损伤矩形可合并，覆盖率过高或看起来稀疏时保留原有选择。带行尾填充的源仍逐行读可见像素。其余标记位必须为零。
+
+复验用 `python3 -B tests/surface/delta_rows.py --compiler "$AETHC" --work-dir "$OUT/rows"`。也可用 `--sdk "$SDK"`。另传 `--legacy-lib /path/to/old/libaether_delta.a` 可将当前默认字节流与旧静态库逐字节比较，并验证旧接收端拒绝未协商的扩展。每条回放流 28,083 帧，含预热、全帧、脏 16 行和静止帧。计时单独运行，256×256、块边长 16、16 次预热后交替测 200 对默认与批量路径，包括确认。静止组每次 128 帧并读提交计数。计时外逐批核对像素，原始样本在 `samples.csv`，摘要在 `rows.json`。
 
 ## 重建与复验
 
@@ -70,7 +79,7 @@ python3 -B tests/surface/delta.py --compiler "$AETHC" --codecs both \
   --work-dir "$OUT/optional" --samples 101 --soak 8192
 ```
 
-按需保留编译宏并在最终链接时加 `-llz4`、`-lzstd`。非默认安装位置可传 `--codec-include`、`--codec-lib`。可选 `--metal-sdk` 指向带 devicec 和 Metal 的 Graphics SDK。测试目录须为空。源码模式验证 LLVM、C 两后端，计时取 LLVM；SDK 模式直接链接指定包。测试用 C 主机计时依赖 POSIX。
+按需保留编译宏并在最终链接时加 `-llz4`、`-lzstd`。非默认安装位置可传 `--codec-include`、`--codec-lib`。可选 `--metal-sdk` 指向带 devicec 和 Metal 的 Graphics SDK。测试目录须为空。源码模式验证 LLVM、C 两后端，计时取 LLVM。SDK 模式直接链接指定包。测试用 C 主机计时依赖 POSIX。
 
 `delta.json` 汇总各场景最近秩 P50/P95/P99，`samples.csv` 保存原始值。每组独立进程，预热一帧。计时覆盖编码、解码、确认，多窗口为四个各占四分之一像素的串行窗口之和。输入生成、逐像素核对及持续测试每 32 帧一次的上下文重建在计时外。对照为一次本地整图 memcpy。复制计数含显式像素复制与滚动搬移，排除头、矩形描述和压缩器内部复制。比较字节为请求跨度，含提前结束的比较。`adelta_stats` 读取 TX 提交后的完整计数。
 

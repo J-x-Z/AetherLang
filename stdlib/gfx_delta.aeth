@@ -37,6 +37,10 @@ pub const ADELTA_SHARE:u32=1;
 pub const ADELTA_LZ4:u32=2;
 pub const ADELTA_ZSTD:u32=4;
 pub const ADELTA_ONLY_SHARED:u32=8;
+pub const ADELTA_BATCH:u32=16;
+// Negotiated ADL1 header extension bits, never emitted by default.
+const AD_PARALLEL:u32=1;
+const AD_BAND:u32=2;
 pub const ADELTA_KEY:u32=1;
 pub const ADELTA_SHARED:u32=2;
 pub const ADELTA_DAMAGE:u32=4;
@@ -101,14 +105,15 @@ pub struct ADelta {
 #[no_mangle]
 pub fn adelta_abi()->u32 {1}
 #[no_mangle]
-pub fn adelta_capabilities()->u32 {ADELTA_SHARE | ADELTA_ONLY_SHARED | adelta_codec_caps()}
+pub fn adelta_capabilities()->u32 {ADELTA_SHARE | ADELTA_ONLY_SHARED | ADELTA_BATCH | adelta_codec_caps()}
 
 fn ad_valid(c:*ADeltaConfig)->bool {
     c!=0 as *ADeltaConfig && c.session!=0 && c.object!=0 && c.generation!=0 &&
     c.width!=0 && c.width<=16384 && c.height!=0 && c.height<=16384 &&
     c.width*c.height<=16777216 && (c.tile==0 || c.tile==16 || c.tile==32 ||
     c.tile==64 || c.tile==128) && c.scene<=8 && c.mbps<=1000000 &&
-    (c.caps<8 || c.caps==9) && (c.role==1 || c.role==2) && (c.scale==1 || c.scale==2)
+    c.caps<32 && ((c.caps & ADELTA_ONLY_SHARED)==0 || (c.caps & 15)==9) &&
+    (c.role==1 || c.role==2) && (c.scale==1 || c.scale==2)
 }
 
 // Scene priors control the maximum work spent on a sparse update. Explicit
@@ -271,8 +276,42 @@ fn ad_hash(initial:u64,data:*u8,n:u32)->u64 {
     while i<n {sum=(sum ^ (data[i] as u64))*1099511628211;i+=1;}
     sum
 }
+// Eight independent word chains avoid one multiply dependency across the
+// entire frame. Fold in lane order and include the trailing bytes. As with
+// the legacy checksum, this detects transport errors, not malicious edits.
+fn ad_word(data:*u8)->u64 {
+    let mut word:u64=0;
+    memcpy(&mut word as *u64 as *void,data as *void,8);
+    word
+}
+fn ad_parallel(initial:u64,data:*u8,n:u32)->u64 {
+    let mut a:u64=initial;let mut b:u64=initial;
+    let mut c:u64=initial;let mut d:u64=initial;
+    let mut e:u64=initial;let mut f:u64=initial;
+    let mut g:u64=initial;let mut h:u64=initial;
+    let mut i:u32=0;
+    while i+64<=n {
+        let src:*u8=data+i;
+        a=(a ^ ad_word(src))*1099511628211;
+        b=(b ^ ad_word(src+8))*1099511628211;
+        c=(c ^ ad_word(src+16))*1099511628211;
+        d=(d ^ ad_word(src+24))*1099511628211;
+        e=(e ^ ad_word(src+32))*1099511628211;
+        f=(f ^ ad_word(src+40))*1099511628211;
+        g=(g ^ ad_word(src+48))*1099511628211;
+        h=(h ^ ad_word(src+56))*1099511628211;
+        i+=64;
+    }
+    let mut sum:u64=(initial ^ a)*1099511628211;
+    sum=(sum ^ b)*1099511628211;
+    sum=(sum ^ c)*1099511628211;sum=(sum ^ d)*1099511628211;
+    sum=(sum ^ e)*1099511628211;sum=(sum ^ f)*1099511628211;
+    sum=(sum ^ g)*1099511628211;sum=(sum ^ h)*1099511628211;
+    ad_hash(sum,data+i,n-i)
+}
 fn ad_checksum(h:*ADHeader,data:*u8)->u64 {
     let a:u64=ad_hash(1469598103934665603,h as *u8,104);
+    if (h.reserved & AD_PARALLEL)!=0 {return ad_parallel(a,data,h.packed);}
     ad_hash(a,data,h.packed)
 }
 fn ad_equal(p:*ADelta,a:*u32,b:*u32,w:u32)->bool {
@@ -375,6 +414,39 @@ fn ad_diff(p:*ADelta,v:*ADeltaView,r:*ADeltaRect)->bool {
     }
     if right==0 {return false;}
     r.x+=left;r.y+=top;r.w=right-left;r.h=bottom-top;
+    true
+}
+// Validated damage may be one full-width rectangle, adjacent rows or
+// complete rows of consecutive tiles in raster order. Gaps, duplicates
+// and sparse-looking endpoints retain the ordinary exact tile path.
+fn ad_band(p:*ADelta,v:*ADeltaView,rects:*ADeltaRect,n:u32)->bool {
+    let width:u32=p.cfg.width;
+    let top:u32=rects[0].y;
+    let mut y:u32=top;
+    let mut x:u32=0;
+    let mut height:u32=0;
+    let mut i:u32=0;
+    while i<n {
+        let r:*ADeltaRect=&mut rects[i] as *ADeltaRect;
+        if x==0 {height=r.h;}
+        if r.x!=x || r.y!=y || r.h!=height {return false;}
+        x+=r.w;
+        if x==width {x=0;y+=height;}
+        i+=1;
+    }
+    if x!=0 {return false;}
+    let rows:u32=y-top;
+    let bytes:u32=16+width*rows*4;
+    if (bytes as u64)*100>=(p.bytes as u64)*(p.policy.dense_percent as u64) {return false;}
+    let first:*u32=ad_row(v,top);
+    let last:*u32=ad_row(v,y-1);
+    if ad_equal(p,first,p.history+top*width,1) ||
+       ad_equal(p,last+width-1,p.history+y*width-1,1) {return false;}
+    let mut region:ADeltaRect=ADeltaRect{x:0,y:top,w:width,h:rows};
+    p.head.mode=ADELTA_PATCH;p.head.base=p.last.sequence;p.head.raw=bytes;
+    p.head.reserved=AD_BAND;p.head.rects=1;
+    memcpy((p.raw+112) as *void,&mut region as *ADeltaRect as *void,16);
+    ad_pack(p,v,p.raw+128,0,top,width,rows);
     true
 }
 fn ad_patch(p:*ADelta,v:*ADeltaView,shift:i32,trusted:bool) {
@@ -486,6 +558,8 @@ pub fn adelta_encode(p:*ADelta,f:*ADeltaFrame,v:*ADeltaView,rects:*ADeltaRect,n:
     } else if (damage && n==0) || (!damage && v.pitch==h.width &&
                ad_equal(p,ad_row(v,0),p.history,p.bytes/4)) {
         h.mode=ADELTA_REPEAT;h.base=p.last.sequence;
+    } else if damage && n!=0 && (p.cfg.caps & ADELTA_BATCH)!=0 && ad_band(p,v,rects,n) {
+        // The contiguous band is already staged.
     } else if !damage && f.scroll_y==0 && (p.cfg.scene==ADELTA_VIDEO || p.cfg.scene==ADELTA_GAME)
               && ad_score(p,v,0)<=1 {
         ad_full(p,v);
@@ -495,6 +569,7 @@ pub fn adelta_encode(p:*ADelta,f:*ADeltaFrame,v:*ADeltaView,rects:*ADeltaRect,n:
         ad_patch(p,v,shift,damage);
     }
     let data:*u8=ad_packet(p,f.flags);
+    if (p.cfg.caps & ADELTA_BATCH)!=0 && h.packed>=256 {h.reserved|=AD_PARALLEL;}
     h.checksum=ad_checksum(h,data+112);
     memcpy(data as *void,h as *void,112);
     packet.data=data;packet.bytes=(112+h.packed) as u64;
@@ -514,6 +589,12 @@ fn ad_stream(p:*ADelta,data:*u8)->bool {
     let mut i:u32=0;
     let mut next:u32=0;
     let mut r:ADeltaRect=ADeltaRect{x:0,y:0,w:0,h:0};
+    if (h.reserved & AD_BAND)!=0 {
+        if h.raw<16 || h.rects!=1 || h.scroll!=0 {return false;}
+        memcpy(&mut r as *ADeltaRect as *void,data as *void,16);
+        return r.x==0 && r.w==h.width && ad_rect_ok(p,&mut r as *ADeltaRect) &&
+               h.raw==16+r.w*r.h*4;
+    }
     while i<h.rects {
         if pos+16>h.raw {return false;}
         memcpy(&mut r as *ADeltaRect as *void,(data+pos) as *void,16);
@@ -551,6 +632,12 @@ fn ad_apply(p:*ADelta,data:*u8) {
     while i<h.rects {
         memcpy(&mut r as *ADeltaRect as *void,(data+pos) as *void,16);
         pos+=16;
+        if r.w==h.width {
+            ad_copy(p,pixels+r.y*h.width*4,data+pos,r.w*r.h*4);
+            pos+=r.w*r.h*4;
+            i+=1;
+            continue;
+        }
         let mut row:u32=0;
         while row<r.h {
             ad_copy(p,pixels+((r.y+row)*h.width+r.x)*4,data+pos,r.w*4);
@@ -579,7 +666,10 @@ pub fn adelta_finish(p:*ADelta,sequence:u64,accepted:u32)->i32 {
 
 fn ad_validate(p:*ADelta,n:u64,lease_view:*ADeltaView)->i32 {
     let h:*ADHeader=&mut p.head as *ADHeader;
-    if h.magic!=AD_MAGIC || h.header!=112 || h.reserved!=0 || h.width!=p.cfg.width ||
+    if h.reserved>3 || (h.reserved!=0 && (p.cfg.caps & ADELTA_BATCH)==0) ||
+       ((h.reserved & AD_PARALLEL)!=0 && h.packed<256) ||
+       ((h.reserved & AD_BAND)!=0 && h.mode!=ADELTA_PATCH) {return ADELTA_FORMAT;}
+    if h.magic!=AD_MAGIC || h.header!=112 || h.width!=p.cfg.width ||
        h.height!=p.cfg.height || h.tile!=p.policy.tile || h.raw>p.bytes || h.packed>h.raw ||
        n!=(h.packed as u64)+112 || h.mode<1 || h.mode>4 {return ADELTA_FORMAT;}
     if h.session!=p.cfg.session || h.object!=p.cfg.object || h.generation!=p.cfg.generation ||

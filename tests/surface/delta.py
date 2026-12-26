@@ -169,7 +169,8 @@ def main():
         check = compile_test(cc, TESTS / "delta.c", archive, libs, out / f"check-{backend}")
         example = compile_test(cc, ROOT / "examples/surface/delta.c", archive, libs, out / f"example-{backend}")
         expected = {"none": 9, "lz4": 11, "zstd": 13, "both": 15}[args.codecs]
-        assert check == f"abi=1 caps={expected} random_frames=512 verified=1"
+        accepted = (expected, expected | 16) if args.sdk else (expected | 16,)
+        assert check in {f"abi=1 caps={caps} random_frames=512 verified=1" for caps in accepted}
         assert example.splitlines() == ["mode=1 bytes=8304", "mode=2 bytes=132", "mode=3 bytes=112"]
         report["checks"][backend] = {"verification": check, "example": example.splitlines(),
                                      "library_sha256": digest(archive)}
