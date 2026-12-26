@@ -10,6 +10,16 @@
 #include "gfx_vulkan.h"
 #endif
 
+uint32_t ag_graphics_backends(void) {
+    uint32_t bits=1u<<AG_CPU;
+#ifdef AG_WITH_METAL
+    bits|=1u<<AG_METAL;
+#endif
+#ifdef AG_WITH_VULKAN
+    bits|=1u<<AG_VULKAN;
+#endif
+    return bits;
+}
 #define CACHE 16
 typedef struct {
     uint32_t ops, span, calls;
@@ -26,6 +36,7 @@ struct AGRenderer {
 };
 
 static void release(AGRenderer *r, void *p) {
+    (void)r;
     if (!p) return;
 #ifdef AG_WITH_METAL
     if (r->backend == AG_METAL) ag_metal_release(p);
@@ -49,6 +60,8 @@ int32_t ag_renderer_stats(const AGRenderer *r, AGRenderStats *out) {
 }
 static int prepare(AGRenderer *r,const uint32_t *values,int async,void **out) {
     uint32_t n=values ? 2 : 0;
+    (void)n;
+    *out=NULL;
     int status=AG_UNAVAILABLE;
 #ifdef AG_WITH_METAL
     if (r->backend==AG_METAL) {
@@ -244,6 +257,7 @@ int32_t ag_renderer_warm(AGRenderer *r,const AGImage *im,const AGImageDesc *d) {
     return 0;
 }
 static uint64_t length(AGRenderer *r,void *b) {
+    (void)r;(void)b;
 #ifdef AG_WITH_METAL
     if (r->backend==AG_METAL) return ag_metal_length(b);
 #endif
@@ -272,6 +286,9 @@ static AGView slice(const AGView *v,unsigned external,uint64_t offset,uint32_t n
     return a;
 }
 static int dispatch(AGRenderer *r,void *frame,void *k,AGImageStep *s,AGView src,AGView base,AGView dst) {
+#if !defined(AG_WITH_METAL) && !defined(AG_WITH_VULKAN)
+    (void)r;(void)frame;(void)k;(void)s;(void)src;(void)base;(void)dst;
+#endif
 #ifdef AG_WITH_METAL
 #define M(x) (ag_metal_view){x.buffer,x.offset,x.count}
     if (r->backend==AG_METAL)

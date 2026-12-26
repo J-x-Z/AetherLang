@@ -1,0 +1,7 @@
+// One ABI object. Compile gfx_image.aeth once more with devicec core
+// for the checked CPU map called from gfx_cpu.
+#![no_main]
+use gfx_cpu::*;
+use gfx_pool::*;
+use gfx_pacing::*;
+use gfx_commands::*;

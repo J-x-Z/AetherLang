@@ -7,6 +7,9 @@ extern "C" {
 
 typedef struct AGRenderer AGRenderer;
 enum { AG_CPU=1, AG_METAL=2, AG_VULKAN=3 };
+/* Bit (1u << backend) indicates linked code. Opening an actual device can
+   still fail. Use ag_image_cpu for CPU plans. Renderers encode GPU frames. */
+uint32_t ag_graphics_backends(void);
 enum { AG_GENERIC=0, AG_SPECIALIZE=1, AG_ADAPTIVE=2 };
 enum { AG_NATIVE=-14, AG_UNAVAILABLE=-15 };
 /* Buffer handles must come from the selected provider and context.
