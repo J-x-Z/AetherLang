@@ -90,6 +90,15 @@ fn ql_valid(layer:*QLayer,x:*f64,n:u32,y:*f64,m:u32)->bool {
     m>0 && m<=12 && n>=m && n<=60 && !ql_overlap(x,n,y,m)
 }
 
+// All Z features commute. A terminal measurement yields one bit per wire,
+// including correlations. Hold one state lease until qu_readout_close.
+pub fn ql_readout(layer:*QLayer,x:*f64,n:u32,width:u32)->Result<QReadout,i32> {
+    if layer==0 as *QLayer || layer.unitary==0 as *QUnitary || layer.pool==0 as *QuantumPool ||
+       width==0 || width>12 || width!=layer.unitary.n || n<width || n>60 {return Result::Err(Q_INVALID);}
+    let table:QReadout=qu_readout(layer.pool,layer.unitary,x,n)?;
+    layer.circuits+=1;layer.applications+=1;
+    Result::Ok(table)
+}
 // For a cotangent w, d(w.Z)/dx is the VJP of the entire feature map.
 // One forward simulation and one adjoint sweep suffice for this scalar,
 // including all shared parameter occurrences. Return the unweighted Z

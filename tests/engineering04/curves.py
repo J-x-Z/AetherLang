@@ -8,29 +8,7 @@ import time
 import numpy as np
 import torch
 from operators import forward
-from training import CONFIG,unpack
-
-MASK=(1<<64)-1
-
-
-class Sequence:
-    def __init__(self,x):
-        self.x=x or 1
-
-    def unit(self):
-        z=self.x
-        z^=z>>12
-        z^=(z<<25)&MASK
-        self.x=z^(z>>27)
-        return (((self.x*2685821657736338717)&MASK)>>11)*2**-53
-
-    def permute(self,n):
-        order=list(range(n))
-        for i in reversed(range(1,n)):
-            j=int(self.unit()*(i+1))
-            order[i],order[j]=order[j],order[i]
-        return order
-
+from training import CONFIG,Sequence,unpack
 
 def init(seed,b):
     rng=Sequence(seed)

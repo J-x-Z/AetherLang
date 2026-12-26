@@ -6,7 +6,7 @@ use web::*;
 use nn::*;
 use nn_model::*;
 use nn_format::*;
-fn models(m:*NNModel,q:*NNModel,args:*f64,out:*f64)->Result<(),i32> {
+fn models(m:*NNModel,q:*NNModel,args:*f64,out:*f64,joint:bool)->Result<(),i32> {
     if m.kind!=NN_MLP || m.width!=3 || q.kind!=NN_HYBRID || q.width!=4 ||
        m.dataset!=1 || q.dataset!=1 {return Result::Err(WEB_UNSUPPORTED);}
     let row:NNSpan=nn_span(args,2);
@@ -14,7 +14,8 @@ fn models(m:*NNModel,q:*NNModel,args:*f64,out:*f64)->Result<(),i32> {
     let y:NNResult=nn_predict(m,row,nn_span(&mut classical[0] as *f64,3))?;
     let exact:NNResult=nn_predict(q,row,nn_span(out+8,4))?;
     let mut s:NNSampling=NNSampling{shots:args[2] as u32,flip:args[3],rng:nn_random(args[4] as u64),draws:0};
-    let sampled:NNResult=nn_evaluate(q,row,0,nn_span(out+12,4),nn_span(0 as *f64,0),&mut s as *NNSampling)?;
+    let sampled:NNResult=if joint {nn_joint(q,row,0,nn_span(out+12,4),&mut s as *NNSampling)?}
+        else {nn_evaluate(q,row,0,nn_span(out+12,4),nn_span(0 as *f64,0),&mut s as *NNSampling)?};
     out[0]=y.probability;out[1]=exact.probability;out[2]=sampled.probability;
     let delta:f64=sampled.probability-exact.probability;
     out[3]=if delta<0.0 {-delta} else {delta};
@@ -25,7 +26,7 @@ fn models(m:*NNModel,q:*NNModel,args:*f64,out:*f64)->Result<(),i32> {
     out[28]=args[0];out[29]=args[1];
     Result::Ok(())
 }
-fn evaluate(data:*u8,n:u32,out:*f64)->Result<(),i32> {
+fn evaluate(data:*u8,n:u32,out:*f64,joint:bool)->Result<(),i32> {
     if n<48 {return Result::Err(WEB_INVALID);}
     let x:*f64=data as *f64;
     let sizes:*u32=(data+40) as *u32;
@@ -43,7 +44,7 @@ fn evaluate(data:*u8,n:u32,out:*f64)->Result<(),i32> {
     let hybrid:Result<*NNModel,i32>=anm_decode(second,b,false);
     let result:Result<(),i32>=match hybrid {
         Result::Ok(q)=>{
-            let status:Result<(),i32>=models(mlp,q,x,out);
+            let status:Result<(),i32>=models(mlp,q,x,out,joint);
             nn_close(q);
             status
         },
@@ -53,7 +54,8 @@ fn evaluate(data:*u8,n:u32,out:*f64)->Result<(),i32> {
     result
 }
 #[no_mangle] fn aether_run(r:*WebRequest)->i32 {
-    if r.op!=0 || r.previous!=0 {return WEB_INVALID;}
+    // Preserve op 0 (independent marginals) and the original frame size.
+    if (r.op!=0 && r.op!=2) || r.previous!=0 {return WEB_INVALID;}
     if !web_space(r,240,0) {return WEB_LIMIT;}
-    match evaluate(r.input,r.length,r.output as *f64) {Result::Ok(_)=>0,Result::Err(e)=>e}
+    match evaluate(r.input,r.length,r.output as *f64,r.op==2) {Result::Ok(_)=>0,Result::Err(e)=>e}
 }

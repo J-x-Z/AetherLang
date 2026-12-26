@@ -29,17 +29,22 @@ fixtures=(src.with_suffix("")/"models.mjs").read_text()
 weights=[base64.b64decode(re.search(r'export const '+name+r'="([^"]+)"',fixtures)[1],validate=True)
          for name in ["mlp","hybrid"]]
 reference=[]
-for i,args_in in enumerate([(.37,-.25,256,0,11),(.37,-.25,256,0,12),(0,0,16,.05,11),
-                           (-1.8,1.2,4096,.5,11),(1.8,-1.2,64,.12,11),(1,-1,1024,0,11)]):
+cases=[(.37,-.25,256,0,11),(.37,-.25,256,0,12),(0,0,16,.05,11),
+                           (-1.8,1.2,4096,.5,11),(1.8,-1.2,64,.12,11),(1,-1,1024,0,11)]
+for i,args_in in enumerate(cases*2):
+    op=2 if i>=len(cases) else 0
     raw=struct.pack("<5dII",*args_in,*map(len,weights))+b"".join(weights)
     f=d/(str(i)+".in")
     f.write_bytes(raw)
-    p=subprocess.run(list(map(str,[native,f,"-",d/"out.bin","-",0,42,0,0,0,240,16777216,6])),
+    p=subprocess.run(list(map(str,[native,f,"-",d/"out.bin","-",op,42,0,0,0,240,16777216,6])),
                      capture_output=True,timeout=15,check=True)
     values=struct.unpack("<30d",(d/"out.bin").read_bytes())
-    assert values[4]==4*args_in[2] and values[5]==2 and values[6]>0
+    assert values[4]==(1 if op==2 else 4)*args_in[2] and values[5]==2 and values[6]>0
     assert all(0<=x<=1 for x in values[:4]) and all(-1<=x<=1 for x in values[8:16])
-    reference.append(dict(args=args_in,native=values,trace=json.loads(p.stderr)))
+    if op==2:
+        marginal=reference[i-len(cases)]["native"]
+        assert all(values[j]==marginal[j] for j in [0,1,*range(5,12),*range(16,30)])
+    reference.append(dict(op=op,args=args_in,native=values,trace=json.loads(p.stderr)))
 report=dict(html_sha256=checksum(html),build=json.loads(info),native_build=cpu,web_build=wasm,
             reference=reference,limit=CONFIG["limits"]["browser_probability"])
 (d/"reference.json").write_text(json.dumps(report))

@@ -19,7 +19,7 @@ function compare(values,ref){
 }
 function call(i){
   const input=read(i+".in");
-  const result=app.invoke(input,{capacity:240});
+  const result=app.invoke(input,{op:reference[i].op,capacity:240});
   assert.equal(result.output.length,240);assert.equal(result.checkpoint.length,0);
   compare(new Float64Array(result.output.buffer,result.output.byteOffset,30),reference[i].native);
   assert.equal(app.memory().live,0);
@@ -37,7 +37,9 @@ for(const off of [40,44,48,48+40,48+392,48+392+40,48+392+320]){
   const copy=read("0.in");copy[off]^=1;reject(copy);
 }
 reject(read("0.in").subarray(0,47));
-reject(read("0.in"),{op:1});reject(read("0.in"),{capacity:239});reject(read("0.in"),{previous:Uint8Array.of(1)});
+reject(read("0.in"),{op:1});reject(read("0.in"),{op:3});
+reject(read("0.in"),{op:2,capacity:239});reject(read("0.in"),{op:2,previous:Uint8Array.of(1)});
+reject(read("0.in").subarray(0,47),{op:2});reject(read("0.in"),{capacity:239});reject(read("0.in"),{previous:Uint8Array.of(1)});
 for(let i=0;i<256;i++)call(i%reference.length);
 report.memory=app.memory();
 app.close();
@@ -71,15 +73,24 @@ for(const engine of engines){
     compare(await result(),reference[1].native);
     await page.click("#reset");
     for(const entry of reference.slice(2)){
-      await page.evaluate(([x,y,n,flip])=>{
-        for(const [id,v] of Object.entries({x,y,shots:n,flip:Math.round(flip*100)})){
+      if(entry.op===2&&entry.args[4]===12){
+        await page.click("#reroll");
+        await page.waitForFunction(()=>document.querySelector("#cost").textContent.includes("12。"));
+        compare(await result(),entry.native);
+        await page.click("#reset");
+        continue;
+      }
+      await page.evaluate(([x,y,n,flip,,measurement])=>{
+        for(const [id,v] of Object.entries({x,y,shots:n,flip:Math.round(flip*100),measurement})){
           const el=document.getElementById(id);el.value=v;el.dispatchEvent(new Event("input"));
         }
-      },entry.args);
-      await page.waitForFunction(([n,p])=>{
+      },[...entry.args,entry.op]);
+      await page.waitForFunction(([n,p,op,seed])=>{
         const s=document.querySelector("#results").dataset.values;
-        return s&&JSON.parse(s)[4]===4*n&&JSON.parse(s)[7]===p;
-      },entry.args.slice(2,4));
+        return s&&JSON.parse(s)[4]===n&&JSON.parse(s)[7]===p&&
+          document.querySelector("#unit").textContent===(op?"四位比特串":"单比特样本")&&
+          document.querySelector("#cost").textContent.includes(seed+"。");
+      },[entry.native[4],entry.native[7],entry.op,entry.args[4]]);
       compare(await result(),entry.native);
     }
     const plot=await page.locator("#scatter").boundingBox();
@@ -90,6 +101,7 @@ for(const engine of engines){
     assert.notEqual(await page.inputValue("#x"),"1");
     await page.click("#reset");
     await page.waitForFunction(()=>document.querySelector("#draws").textContent==="1024");
+    assert.equal(await page.inputValue("#measurement"),"0");
     await page.setViewportSize({width:390,height:844});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     await page.screenshot({path:path.join(root,engine+"-narrow.png"),fullPage:true});

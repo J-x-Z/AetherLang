@@ -1,0 +1,125 @@
+use nn::*;
+use nn_model::*;
+use quantum::*;
+use qisa::{QImage,qisa_circuit,qisa_free};
+use vqpu::vq_random;
+use quantum_native::qp_counts;
+use vec::{Vec,vec_free};
+use quantum_layer::*;
+use quantum_transform::*;
+use result::Result;
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+
+fn bell(q:u32)->Result<(),i32> {
+    let limit:u64=quantum_state_bytes(q)?;
+    let mut l:QLayer=ql_new(q,1,true,false,limit)?;
+    let mut x:[f64;24]=[0.0;24];
+    x[0]=1.5707963267948966;
+    let mut r:QReadout=ql_readout(&mut l as *QLayer,&x[0] as *f64,2*q,q)?;
+    if l.pool.live_states!=1 || l.pool.used_bytes!=limit || l.pool.peak_bytes!=limit {return Result::Err(70);}
+    match ql_readout(&mut l as *QLayer,&x[0] as *f64,2*q,q) {
+        Result::Ok(_)=>{return Result::Err(71);},Result::Err(_)=>{}
+    }
+    if l.circuits!=1 || l.applications!=1 {return Result::Err(72);}
+    let mask:u64=((1 as u64)<<(q as u64))-1;
+    // All wires must agree on every shot, including nonadjacent wires.
+    let mut i:u64=0;
+    while i<4096 {
+        let word:u64=qu_draw(&r as *QReadout,((i as f64)+0.5)/4096.0)?;
+        if word!=(if i<2048 {0} else {mask}) {return Result::Err(73);}
+        i+=1;
+    }
+    match qu_draw(&r as *QReadout,1.0) {Result::Ok(_)=>{return Result::Err(74);},Result::Err(_)=>{}}
+    match qu_draw(&r as *QReadout,-0.1) {Result::Ok(_)=>{return Result::Err(75);},Result::Err(_)=>{}}
+    qu_readout_close(&mut r as *QReadout);
+    match qu_draw(&r as *QReadout,0.0) {Result::Ok(_)=>{return Result::Err(76);},Result::Err(_)=>{}}
+    if l.pool.live_states!=0 || l.pool.used_bytes!=0 {return Result::Err(77);}
+    x[0]=0.0;
+    match ql_readout(&mut l as *QLayer,&x[0] as *f64,2*q-1,q) {
+        Result::Ok(_)=>{return Result::Err(78);},Result::Err(_)=>{}
+    }
+    let mut z:QReadout=ql_readout(&mut l as *QLayer,&x[0] as *f64,2*q,q)?;
+    // Trailing zero-mass bins must never be selected. Closing the pool
+    // cannot invalidate a still owned readout.
+    ql_close(&mut l as *QLayer);
+    if qu_draw(&z as *QReadout,0.9999999999999999)?!=0 {return Result::Err(79);}
+    qu_readout_close(&mut z as *QReadout);
+    Result::Ok(())
+}
+fn one_hot()->Result<(),i32> {
+    let c:*Circuit=quantum_new(4)?;
+    if quantum_gate(c,Q_X,2,0,0.0)!=0 {return Result::Err(80);}
+    let u:*QUnitary=qu_literal(c)?;
+    quantum_free(c);
+    let p:*QuantumPool=quantum_pool_new(256,4,1)?;
+    let mut r:QReadout=qu_readout(p,u,0 as *f64,0)?;
+    qu_free(u);
+    if qu_draw(&r as *QReadout,0.0)?!=4 || qu_draw(&r as *QReadout,0.9999999999999999)?!=4 {
+        return Result::Err(81);
+    }
+    qu_readout_close(&mut r as *QReadout);
+    quantum_pool_close(p);
+    Result::Ok(())
+}
+fn outcomes(q:u32)->Result<(),i32> {
+    let m:*NNModel=nn_open(NN_HYBRID,q,11)?;
+    let mut a:[f64;2]=[0.37,-0.25];
+    let input:NNSpan=nn_span(&mut a[0] as *f64,2);
+    let mut v:[f64;12]=[0.0;12];
+    let out:NNSpan=nn_span(&mut v[0] as *f64,q);
+    let mut s:NNSampling=NNSampling{shots:256,flip:0.0,rng:nn_random(11),draws:18446744073709551360};
+    match nn_joint(m,input,0,out,&mut s as *NNSampling) {
+        Result::Ok(_)=>{return Result::Err(82);},Result::Err(_)=>{}
+    }
+    s.draws=0;s.flip=1.01;
+    match nn_joint(m,input,0,out,&mut s as *NNSampling) {
+        Result::Ok(_)=>{return Result::Err(83);},Result::Err(_)=>{}
+    }
+    if m.layer.circuits!=0 || s.draws!=0 || s.rng.state!=11 {return Result::Err(84);}
+    let mut trial:u32=0;
+    while trial<3 {
+        s.flip=if trial==0 {0.0} else if trial==1 {1.0} else {0.04};
+        s.rng=nn_random(11);
+        let pred:NNResult=nn_joint(m,input,0,out,&mut s as *NNSampling)?;
+        if m.layer.pool.used_bytes!=0 || m.layer.pool.live_states!=0 || s.draws!=256*((trial as u64)+1) {
+            return Result::Err(85);
+        }
+        printf("%u %u %llu %.17g",q,trial,s.rng.state,pred.logit);
+        let mut i:u32=0;
+        while i<m.params.len {printf(" %.17g",m.params.values[i]);i+=1;}
+        i=0;while i<q {printf(" %.17g",v[i]);i+=1;}
+        puts("");
+        trial+=1;
+    }
+    nn_close(m);
+    Result::Ok(())
+}
+fn qisa_counts()->Result<(),i32> {
+    let c:*Circuit=quantum_new(4)?;
+    if quantum_gate(c,Q_H,0,0,0.0)!=0 || quantum_gate(c,Q_CX,3,0,0.0)!=0 {return Result::Err(86);}
+    let image:*QImage=qisa_circuit(c)?;
+    quantum_free(c);
+    let mut method:u32=0;
+    let mut bins:Vec<u64>=qp_counts(image,4096,11,&mut method as *u32)?;
+    qisa_free(image);
+    let mut low:u64=0;
+    let mut i:u32=0;
+    while i<4096 {if vq_random(11,i)<2147483648 {low+=1;}i+=1;}
+    if method!=1 || bins.len!=16 || bins.data[0]!=low || bins.data[9]!=4096-low {
+        return Result::Err(87);
+    }
+    i=1;
+    while i<16 {if i!=9 && bins.data[i]!=0 {return Result::Err(88);}i+=1;}
+    vec_free(&mut bins as *Vec<u64>);
+    Result::Ok(())
+}
+fn check()->Result<(),i32> {
+    qisa_counts()?;
+    one_hot()?;
+    let mut q:u32=2;
+    while q<=12 {bell(q)?;outcomes(q)?;q+=2;}
+    Result::Ok(())
+}
+fn main()->i32 {
+    match check() {Result::Ok(_)=>0,Result::Err(e)=>e}
+}

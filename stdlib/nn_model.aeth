@@ -3,7 +3,7 @@
 use nn::*;
 use nn_ops::*;
 use quantum_layer::*;
-use quantum_transform::QUnitary;
+use quantum_transform::{QUnitary,QReadout,qu_draw,qu_readout_close};
 use autodiff::*;
 use autodiff_quantum::{ADReadout,ad_quantum,ad_quantum_linear};
 use tensor::*;
@@ -105,10 +105,37 @@ pub fn nn_angles(x:NNSpan,out:NNSpan)->Result<(),i32> {
     if !nn_valid(out) {return Result::Err(NN_NUMBER);}
     Result::Ok(())
 }
+fn nn_sampling_valid(s:*NNSampling,groups:u32)->bool {
+    s!=0 as *NNSampling && s.shots>0 && s.shots<=1048576 && s.flip>=0.0 && s.flip<=1.0 &&
+    s.draws<=18446744073709551615-(s.shots as u64)*(groups as u64)
+}
+fn nn_joint_read(layer:*QLayer,u:*f64,y:NNSpan,s:*NNSampling)->Result<(),i32> {
+    let mut r:QReadout=ql_readout(layer,u,3*y.len,y.len)?;
+    let mut count:[u32;12]=[0;12];
+    let mut rng:NNRandom=s.rng;
+    let mut shot:u32=0;
+    while shot<s.shots {
+        let word:u64=match qu_draw(&r as *QReadout,nn_unit(&mut rng as *NNRandom)) {
+            Result::Ok(v)=>v,
+            Result::Err(e)=>{qu_readout_close(&mut r as *QReadout);return Result::Err(e);}
+        };
+        // Consume a variate even when flip=0 to pair noisy and ideal runs.
+        let mut i:u32=0;
+        while i<y.len {
+            let bit:bool=(word&((1 as u64)<<(i as u64)))!=0;
+            if bit==(nn_unit(&mut rng as *NNRandom)<s.flip) {count[i]+=1;}
+            i+=1;
+        }
+        shot+=1;
+    }
+    qu_readout_close(&mut r as *QReadout);
+    let mut i:u32=0;
+    while i<y.len {y.data[i]=2.0*(count[i] as f64)/(s.shots as f64)-1.0;i+=1;}
+    s.rng=rng;s.draws+=s.shots as u64;
+    Result::Ok(())
+}
 fn nn_sample(y:NNSpan,s:*NNSampling)->Result<(),i32> {
     if s==0 as *NNSampling {return Result::Ok(());}
-    if s.shots==0 || s.shots>1048576 || !(s.flip>=0.0 && s.flip<=1.0) ||
-       s.draws>18446744073709551615-(s.shots as u64)*(y.len as u64) {return Result::Err(NN_STATE);}
     let mut i:u32=0;
     while i<y.len {
         // Independent Bernoulli experiments on each Z marginal. This does
@@ -258,10 +285,21 @@ pub fn nn_evaluate(m:*NNModel,x:NNSpan,label:u32,z:NNSpan,grad:NNSpan,s:*NNSampl
     nn_evaluate_mode(m,x,label,z,grad,s,true)
 }
 pub fn nn_evaluate_mode(m:*NNModel,x:NNSpan,label:u32,z:NNSpan,grad:NNSpan,s:*NNSampling,linear:bool)->Result<NNResult,i32> {
+    nn_forward(m,x,label,z,grad,s,linear,false)
+}
+// Finite joint readout is inference-only. Count whole bit strings, not
+// marginal experiments or pseudorandom numbers used for classical noise.
+pub fn nn_joint(m:*NNModel,x:NNSpan,label:u32,z:NNSpan,s:*NNSampling)->Result<NNResult,i32> {
+    if s==0 as *NNSampling {return Result::Err(NN_STATE);}
+    nn_forward(m,x,label,z,nn_span(0 as *f64,0),s,false,true)
+}
+fn nn_forward(m:*NNModel,x:NNSpan,label:u32,z:NNSpan,grad:NNSpan,s:*NNSampling,linear:bool,joint:bool)->Result<NNResult,i32> {
     if m==0 as *NNModel || m.width==0 || m.width>12 || x.len!=m.inputs || !nn_valid(x) ||
        label>1 || z.len!=m.width || z.data==0 as *f64 || m.kind<1 || m.kind>NN_SEQUENCE ||
        (grad.len!=0 && (grad.data==0 as *f64 || grad.len!=m.params.len || m.readonly || s!=0 as *NNSampling)) ||
-       (s!=0 as *NNSampling && !nn_is_quantum(m.kind)) {return Result::Err(NN_STATE);}
+       (s!=0 as *NNSampling && (!nn_is_quantum(m.kind) || !nn_sampling_valid(s,if joint {1} else {m.width}))) {
+        return Result::Err(NN_STATE);
+    }
     let mut i:u32=0;
     while i<grad.len {grad.data[i]=0.0;i+=1;}
     if m.kind==NN_IMAGE {return nn_image(m,x,z,label,grad);}
@@ -289,8 +327,11 @@ pub fn nn_evaluate_mode(m:*NNModel,x:NNSpan,label:u32,z:NNSpan,grad:NNSpan,s:*NN
                 ad_free(t);
                 return result;
             }
-            ql_eval(&mut m.layer as *QLayer,&u[0] as *f64,3*w,z.data,w,0 as *f64,0,QL_FORWARD)?;
-            nn_sample(z,s)?;
+            if joint {nn_joint_read(&mut m.layer as *QLayer,&u[0] as *f64,z,s)?;}
+            else {
+                ql_eval(&mut m.layer as *QLayer,&u[0] as *f64,3*w,z.data,w,0 as *f64,0,QL_FORWARD)?;
+                nn_sample(z,s)?;
+            }
         }
     }
     let mut dz:[f64;12]=[0.0;12];

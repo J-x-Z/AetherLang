@@ -54,6 +54,9 @@ pub fn nn_batch_mode(m:*NNModel,d:NNData,order:*u32,n:u32,h:NNUpdate,linear:bool
     Result::Ok(r)
 }
 pub fn nn_score(m:*NNModel,d:NNData,sampling:*NNSampling)->Result<NNMetrics,i32> {
+    nn_score_mode(m,d,sampling,false)
+}
+pub fn nn_score_mode(m:*NNModel,d:NNData,sampling:*NNSampling,joint:bool)->Result<NNMetrics,i32> {
     if !nn_data_valid(d,m) {return Result::Err(NN_SHAPE);}
     let mut r:NNMetrics=nn_metric();
     let mut z:[f64;12]=[0.0;12];
@@ -61,7 +64,8 @@ pub fn nn_score(m:*NNModel,d:NNData,sampling:*NNSampling)->Result<NNMetrics,i32>
     let mut row:u32=0;
     while row<d.rows {
         let x:NNSpan=nn_span(d.x.data+((row*d.columns) as u64),d.columns);
-        let y:NNResult=nn_evaluate(m,x,d.labels[row],features,nn_span(0 as *f64,0),sampling)?;
+        let y:NNResult=if joint {nn_joint(m,x,d.labels[row],features,sampling)?}
+            else {nn_evaluate(m,x,d.labels[row],features,nn_span(0 as *f64,0),sampling)?};
         nn_account(&mut r as *NNMetrics,y,d.labels[row]);row+=1;
     }
     if !nn_finite(r.loss) {return Result::Err(NN_NUMBER);}

@@ -149,6 +149,7 @@ class Session:
                   "--compiler",self.seed,"--seed","--work-dir",self.out/"seed-stdlib")
         self.suite("simd_values","--selfhost")
         self.suite("training")
+        self.suite("joint","--models",self.out/"training")
         self.suite("deploy","--models",self.out/"training")
         for backend in ("llvm","c"):
             self.suite("service","--models",self.out/"training","--backend",backend,alias="service-"+backend)

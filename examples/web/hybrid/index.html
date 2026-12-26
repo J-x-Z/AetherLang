@@ -38,11 +38,12 @@
       <div class="row score"><span>量子混合 <small>有限采样</small></span><b id="sampled">—</b></div>
       <div class="meter"><i id="sampledbar"></i></div>
     </div>
+    <label for="measurement">测量方式<select id="measurement"><option value="0">分别采样每个比特</option><option value="2">联合采样四个比特</option></select></label>
     <div class="pair measures">
       <label for="shots">每个 Z 的采样次数<select id="shots"><option>16</option><option>64</option><option selected>256</option><option>1024</option><option>4096</option></select></label>
       <label for="flip">读出翻转率 <output id="noise"></output><input type="range" id="flip" min="0" max="50" step="1" value="0"></label>
     </div>
-    <div class="row statistics"><div><small>模拟采样总数</small><strong id="draws">—</strong></div><div><small>与精确值相差</small><strong id="error">—</strong></div><button id="reroll">重新采样</button></div>
+    <div class="row statistics"><div><small id="unit">单比特样本</small><strong id="draws">—</strong></div><div><small>与精确值相差</small><strong id="error">—</strong></div><button id="reroll">重新采样</button></div>
   </div>
 </section>
 <p id="problem" role="alert" hidden></p>
@@ -52,7 +53,7 @@
     <svg id="gates" viewBox="0 0 625 244" role="img" aria-label="先做四次 RY 编码，再做两轮方向相反的受控非门链与参数旋转"></svg>
     <table><caption>Pauli Z 期望</caption><thead><tr><th>线路</th><th>精确</th><th>采样</th></tr></thead><tbody id="obs"></tbody></table>
   </div>
-  <p class="note">旋转角以弧度显示。对每个 Z 分别独立抽样，固定输入与种子可重现。读出翻转只影响采样值。<span id="cost"></span></p>
+  <p class="note">旋转角以弧度显示。<span id="explain"></span>固定输入与种子可重现。读出翻转只影响采样值。<span id="cost"></span></p>
 </section>
 <details class="panel">
   <summary>本机测试密钥与加密模型 <span id="source">公开权重</span></summary>

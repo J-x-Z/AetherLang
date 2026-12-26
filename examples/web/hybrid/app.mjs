@@ -4,7 +4,7 @@ import {points,mlp,hybrid} from "./models.mjs";
 const el=id=>document.getElementById(id);
 const decode=encoded=>Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
 const base=decode(mlp),publicModel=decode(hybrid);
-const initial={x:0.37,y:-0.25,shots:256,flip:0};
+const initial={x:0.37,y:-0.25,shots:256,flip:0,measurement:0};
 const plot=el("scatter"),circuit=el("gates");
 let model=publicModel,app,revision=0,fileId=0,seed=11,busy=false,disposed=false;
 const ink="#213953",green="#11735f",muted="#536a78",line="#dfe4e5";
@@ -78,13 +78,16 @@ function hideResults(){
 }
 function render(output,metrics){
   const v=new Float64Array(output.buffer,output.byteOffset,30);
-  if(!v.every(Number.isFinite)||v[4]!==4*(+el("shots").value))throw new Error("invalid reply");
+  const joint=el("measurement").value==="2";
+  if(!v.every(Number.isFinite)||v[4]!==(joint?1:4)*(+el("shots").value))throw new Error("invalid reply");
   for(const [i,id] of ["mlp","ideal","sampled"].entries()){
     el(id).textContent=(100*v[i]).toFixed(2)+"%";
     el(id+"bar").style.width=(100*v[i])+"%";
   }
   el("error").textContent=(v[3]*100).toFixed(2)+" 个百分点";
   el("draws").textContent=String(v[4]);
+  el("unit").textContent=joint?"四位比特串":"单比特样本";
+  el("explain").textContent=joint?"每次同时测量四个比特，保留同次读出之间的相关性。":"四个 Z 分别独立采样，无法保留比特间的相关性。";
   el("latency").textContent=metrics.totalMs.toFixed(2)+" ms";
   el("cost").textContent="本次模拟 "+v[5]+" 次线路，种子 "+seed+"。";
   gateText.forEach((node,i)=>node.textContent=v[16+i].toFixed(3));
@@ -116,7 +119,7 @@ async function compute(){
       new Uint32Array(input.buffer,40,2).set([base.length,model.length]);
       input.set(base,48);input.set(model,48+base.length);
       try{
-        const {output,metrics}=await app.call(input,{capacity:240});
+        const {output,metrics}=await app.call(input,{op:+el("measurement").value,capacity:240});
         if(at===revision&&!disposed)render(output,metrics);
       }catch{
         if(at===revision&&!disposed){

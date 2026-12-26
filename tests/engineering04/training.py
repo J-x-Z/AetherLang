@@ -14,6 +14,28 @@ SRC=ROOT/"examples/learning"
 CONFIG=json.loads((SRC/"protocol.json").read_bytes())
 
 
+MASK=(1<<64)-1
+
+
+class Sequence:
+    def __init__(self,x):
+        self.x=x or 1
+
+    def unit(self):
+        z=self.x
+        z^=z>>12
+        z^=(z<<25)&MASK
+        self.x=z^(z>>27)
+        return (((self.x*2685821657736338717)&MASK)>>11)*2**-53
+
+    def permute(self,n):
+        order=list(range(n))
+        for i in reversed(range(1,n)):
+            j=int(self.unit()*(i+1))
+            order[i],order[j]=order[j],order[i]
+        return order
+
+
 def unpack(path):
     raw=path.read_bytes()
     assert hashlib.sha256(raw[:-32]).digest()==raw[-32:]

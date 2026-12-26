@@ -4,7 +4,7 @@ use result::Result;
 use json::*;
 use qisa::*;
 use quantum::*;
-use quantum_transform::{QUnitary,qu_prefix,qu_apply,qu_free};
+use quantum_transform::{QUnitary,qu_prefix,qu_apply,qu_free,QReadout,qu_readout,qu_readout_close,qu_draw};
 use quantum_portable::{qp_name,qp_uint};
 use quantum_density::*;
 use vqpu::{VQ_BLOCKS,vq_random};
@@ -12,8 +12,11 @@ use vq_sample::*;
 use vec::{Vec,vec_new,vec_reserve,vec_free};
 const MAX_WORK:u64=536870912;
 
+fn within_budget(u:*QUnitary)->bool {
+    u.n<=22 && ((1 as u64)<<(u.n as u64))*((u.count as u64)+1)<=MAX_WORK
+}
 fn state(u:*QUnitary,image:*QImage)->Result<*QuantumState,i32> {
-    if u.n>22 || ((1 as u64)<<(u.n as u64))*((u.count as u64)+1)>MAX_WORK {return Result::Err(Q_LIMIT);}
+    if !within_budget(u) {return Result::Err(Q_LIMIT);}
     let s:*QuantumState=quantum_state_new(u.n,22)?;
     let status:i32=qu_apply(u,image.angles,image.header.constants,s);
     if status!=0 {quantum_state_free(s);return Result::Err(status);}
@@ -97,30 +100,37 @@ fn terminal(image:*QImage)->bool {
     }
     image.code[image.header.count-1].op==QA_END
 }
+fn readout(u:*QUnitary,image:*QImage)->Result<QReadout,i32> {
+    if !within_budget(u) {return Result::Err(Q_LIMIT);}
+    let p:*QuantumPool=quantum_pool_new(quantum_state_bytes(u.n)?,u.n,1)?;
+    let table:Result<QReadout,i32>=qu_readout(p,u,image.angles,image.header.constants);
+    quantum_pool_close(p);
+    table
+}
 fn born(image:*QImage,shots:u32,seed:u32)->Result<Vec<u64>,i32> {
-    let s:*QuantumState=qp_state(image)?;
-    let bins:Vec<u64>=match zeroes(s.length) {
-        Result::Ok(v)=>v,Result::Err(e)=>{quantum_state_free(s);return Result::Err(e);}
+    let mut at:u32=0;
+    let u:*QUnitary=qu_prefix(image,&mut at as *u32)?;
+    let table:Result<QReadout,i32>=readout(u,image);
+    qu_free(u);
+    let mut r:QReadout=table?;
+    let mut bins:Vec<u64>=match zeroes(r.lease.state.length) {
+        Result::Ok(v)=>v,Result::Err(e)=>{qu_readout_close(&mut r as *QReadout);return Result::Err(e);}
     };
-    // Reuse the disposable state as the cumulative distribution.
-    let mut total:f64=0.0;
-    let mut i:u64=0;
-    while i<s.length {
-        total+=q_abs2(s.amplitudes[i]);
-        s.amplitudes[i].re=total;i+=1;
-    }
     let mut shot:u32=0;
     while shot<shots {
-        let word:u32=vq_random(seed,shot);
-        let target:f64=((word as f64)+0.5)*(total/4294967296.0);
-        let mut lo:u64=0;let mut hi:u64=s.length;
-        while lo<hi {
-            let mid:u64=(lo+hi)/2;
-            if s.amplitudes[mid].re<=target {lo=mid+1;} else {hi=mid;}
+        let unit:f64=((vq_random(seed,shot) as f64)+0.5)/4294967296.0;
+        match qu_draw(&r as *QReadout,unit) {
+            Result::Ok(word)=>{bins.data[word]+=1;},
+            Result::Err(e)=>{
+                vec_free(&mut bins as *Vec<u64>);
+                qu_readout_close(&mut r as *QReadout);
+                return Result::Err(e);
+            }
         }
-        bins.data[lo]+=1;shot+=1;
+        shot+=1;
     }
-    quantum_state_free(s);Result::Ok(bins)
+    qu_readout_close(&mut r as *QReadout);
+    Result::Ok(bins)
 }
 pub fn qp_counts(image:*QImage,shots:u32,seed:u32,method:*u32)->Result<Vec<u64>,i32> {
     let mut pc:u32=0;

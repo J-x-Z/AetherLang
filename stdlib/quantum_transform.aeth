@@ -3,7 +3,7 @@
 // composition, including negative controls and inversion.
 use result::Result;
 use quantum::*;
-use quantum_pauli::{PauliTerm,pauli_validate,pauli_apply,quantum_observe};
+use quantum_pauli::{PauliTerm,pauli_validate,pauli_apply,quantum_observe,PauliSum,pauli_add};
 use quantum_template::{CircuitTemplate,quantum_template_check};
 use qisa::*;
 use alloc::{alloc_zeroed};
@@ -258,6 +258,51 @@ fn qu_apply_at(u:*QUnitary,x:*f64,state:*QuantumState,shift_at:u32,delta:f64)->i
 pub fn qu_apply(u:*QUnitary,x:*f64,count:u32,state:*QuantumState)->i32 {
     if !qu_arguments(u,x,count) || !quantum_state_valid(state) || state.qubits!=u.n {return Q_INVALID;}
     return qu_apply_at(u,x,state,u.count,0.0);
+}
+// A terminal Z measurement of all wires. The readout exclusively owns one
+// lease. Its disposable amplitudes become a CDF and must never be evolved.
+// Construct once per parameter vector, draw many independent bit strings,
+// then close. Do not reuse this path for mid-circuit measurements or reset.
+pub struct QReadout {lease:*QuantumLease,total:f64}
+pub fn qu_readout(p:*QuantumPool,u:*QUnitary,x:*f64,count:u32)->Result<QReadout,i32> {
+    if !qu_arguments(u,x,count) {return Result::Err(Q_INVALID);}
+    let lease:*QuantumLease=quantum_pool_state(p,u.n)?;
+    let s:*QuantumState=lease.state;
+    let rc:i32=qu_apply_at(u,x,s,u.count,0.0);
+    if rc!=0 {quantum_lease_free(lease);return Result::Err(rc);}
+    let mut sum:PauliSum=PauliSum{sum:0.0,correction:0.0};
+    let mut last:f64=0.0;
+    let mut i:u64=0;
+    while i<s.length {
+        pauli_add(&mut sum as *PauliSum,q_abs2(s.amplitudes[i]));
+        let mass:f64=sum.sum+sum.correction;
+        if !(mass>=last && mass<=1.000000001) {quantum_lease_free(lease);return Result::Err(Q_NUMERIC);}
+        s.amplitudes[i].re=mass;last=mass;i+=1;
+    }
+    if last<0.999999999 {quantum_lease_free(lease);return Result::Err(Q_NUMERIC);}
+    Result::Ok(QReadout{lease:lease,total:last})
+}
+pub fn qu_readout_close(r:*QReadout) {
+    if r==0 as *QReadout {return;}
+    quantum_lease_free(r.lease);
+    r.lease=0 as *QuantumLease;
+    r.total=0.0;
+}
+pub fn qu_draw(r:*QReadout,unit:f64)->Result<u64,i32> {
+    if r==0 as *QReadout || r.lease==0 as *QuantumLease || !(unit>=0.0 && unit<1.0) ||
+       !(r.total>=0.999999999 && r.total<=1.000000001) {return Result::Err(Q_INVALID);}
+    let s:*QuantumState=r.lease.state;
+    if !quantum_state_valid(s) {return Result::Err(Q_INVALID);}
+    // Select first strictly greater normalized mass. Dividing keeps the
+    // final boundary exactly 1 even for the largest representable unit < 1.
+    let mut lo:u64=0;
+    let mut hi:u64=s.length;
+    while lo<hi {
+        let mid:u64=lo+(hi-lo)/2;
+        if s.amplitudes[mid].re/r.total<=unit {lo=mid+1;} else {hi=mid;}
+    }
+    if lo==s.length {return Result::Err(Q_NUMERIC);}
+    Result::Ok(lo)
 }
 pub fn qu_value(p:*QuantumPool,u:*QUnitary,x:*f64,count:u32,q:u32,axis:i32)->Result<f64,i32> {
     if !qu_arguments(u,x,count) || q>=u.n || axis<0 || axis>2 {return Result::Err(Q_INVALID);}
