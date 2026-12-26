@@ -1,149 +1,44 @@
-# Aether Script Language Specification (`.ath`)
+# Aether Script in the 0.4 development tree
 
-> 字符串转义现与Core共用规则：支持ASCII `\xHH` 和Unicode `\u{...}`，未知/畸形转义报错。准确规则及运行验证见 [语言规范1.4](LANGUAGE.md)。
-
-
-> **"Syntactic Simplicity, System-Level Truth"**
-
-Aether Script is the high-level, "Layer 1" language of the Aether ecosystem. It is designed to be **approachable** (using indentation-based syntax) but **truthful** (transpiles to explicit, zero-magic Aether Core code).
-
-## 1. Core Philosophy
-
-1.  **Zero Abstraction Leaks**: Every Script construct maps to a visible, deterministic sequences of Core code. No hidden runtimes.
-2.  **Radical Explicitness**: The generated Core code is "AI-Readable" and brutally explicit (fully qualified types, explicit error handling).
-3.  **Context-Aware**: The transpiler is aware of the "System Context" (e.g., Default Allocator, Target Backend) but expects the user to be explicit about *intent*.
-
-## 2. Syntax Overview
-
-Aether Script uses indentation for block structure.
+Script (`.ath`) and Core (`.aeth`) use the same type checker and native backends in each compiler. The Rust seed lowers Script to mapped Core source. The self-hosted compiler lowers tokens to the typed Core pipeline directly. Both produce a native executable. The following example uses only the common subset.
 
 ```python
-# Function Definition
-def calculate_area(radius: float) -> float:
-    if radius < 0.0:
-        return 0.0
-        
-    # Standard math usage
-    return 3.14159 * radius * radius
+def combine(甲: int,
+            β: int) -> int:
+    return (甲 +
+            β)
 
-# Comptime Execution (Metaprogramming)
-@comptime
-def generate_lookup_table():
-    pass
+def main():
+    total = combine(11, 4)
+    if total != 15:
+        return 1
+    print('你好，Aether!')
+    return 0
 ```
 
-### 2.1 Basic Types Mapping
+Use `aethc-native check sample.ath` followed by `aethc-native build sample.ath --backend llvm -O2 -o sample`. Select `--backend c` on a host with only a C compiler. For the seed, use `aethc` and a backend supported by its build.
 
-| Script Type | Core Type (Layer 0) | Rule |
-| :--- | :--- | :--- |
-| `int` | `i64` | Signed 64-bit integer |
-| `float` | `f64` | 64-bit float |
-| `bool` | `bool` | - |
-| `str` | `String` | **Always Owned** (Heap). String literals auto-convert to `String` unless typed `&str`. |
-| `&str` | `&str` | **Zero-Copy Slice**. explicit annotation required. |
-| `List[T]` | `Vec<T>` | Dynamic array (Heap) |
-| `None` | `Option::None` | - |
+## Source and migration
 
-### 2.2 Mutability & ownership
-Script variables are **mutable by default** to simplify algorithm prototyping.
-```python
-x = 10       # Transpiles to: let mut x: i64 = 10;
-x = 20
+- Indent code with spaces. Dedent to an earlier indentation level. Blank and comment-only lines have no level. LF and CRLF are accepted. A newline within matching `()` or `[]` continues the current statement. Neither comments nor quoted strings change the delimiter stack. The lexical grouping limit is 256. Parsing and expression construction have additional depth limits.
+- **Migration from earlier Rust seeds**. Some accepted a leading tab as four spaces. The self-host already rejected tab indentation. Replace each leading tab with exactly four spaces. For example, run the following once on a trusted UTF-8 file and review the new file before switching. Tabs inside literals are preserved.
+
+```sh
+python3 -c 'import re,sys;sys.stdout.buffer.write(re.sub(rb"(?m)^[ \t]+",lambda m:m[0].replace(b"\t",b"    "),sys.stdin.buffer.read()))' < old.ath > spaces.ath
+aethc-native check spaces.ath
 ```
 
-## 3. The "Anti-Leak" System
+- Core and Script identifiers begin with an underscore or a Unicode alphabetic character. Subsequent characters may also be numeric. The pinned seed uses Rust `char::is_alphabetic` and `char::is_alphanumeric`. The self-host uses the [generated boundaries](../src_aether/core/identifier_data.aeth) from the same toolchain. Names are case sensitive and compared without Unicode normalization. Module files, external symbols, C compilers and linkers may impose additional restrictions. Prefer ASCII for a portable external ABI. LSP ranges use UTF-16 units.
+- Use single or double quotes in Script. Escape handling follows the [Core literal rules](LANGUAGE.md). `str` has pointer representation `*u8`. A literal has static storage and must not be modified or freed. Passing a pointer does not transfer ownership. C consumers may stop at an embedded zero.
+- The old design sketches for `@comptime`, automatic C header translation, classes and implicit allocator injection were never part of the working Script compiler. Unsupported constructs produce errors. Declare exact foreign signatures in a Core module, provide a typed wrapper for variadics, and import that wrapper in Script. Keep allocation, explicit release and ABI decisions at that boundary.
 
-### 3.1 The Implicit Context (`ctx`)
-To avoid global state, every Script function silently accepts a `ctx` argument in the generated Core code (unless marked `@pure` or `@static`).
-```python
-# Script
-def process():
-    data = [] 
+## Programming model
 
-# Core
-fn process(ctx: &mut ScriptContext) {
-    let mut data = Vec::new_in(ctx.allocator);
-}
-```
+Use `def`, explicit parameter types and an optional result type. `int` means `i64`, `float` means `f64`, and `bool` is a Boolean. Sized numeric types are available. Local bindings are mutable and function-scoped. A read must have a value along every incoming path. A loop may execute zero times. Use `if`, `elif`, `else`, `while`, `for i in range(...)`, `break`, `continue`, `pass` and `return`. Logical `and` and `or` short circuit. See the [executable examples](../tests/regressions/script/compute.ath).
 
-### 3.2 Modules & Imports
-Aether Script uses `import` which maps to `use` in Core, but with resolution logic.
-```python
-import std.io
-from math import sin
+- Use [fixed arrays and constant dimensions](../tests/regressions/bootstrap/script/repeat.ath). Array elements and returned arrays have value semantics. Typed closures use [Callable signatures](../tests/regressions/script/closures.ath).
+- Use `from module import name as alias` or `import module` for [typed Core imports](../tests/regressions/script/import_types.ath). See [bounded JSON input](../tests/regressions/script/json_input.ath) for a complete consumer.
+- [Async calls](../tests/regressions/async04/script_await.ath) may suspend in conditions and nested arguments. The [async specification](ASYNC04.md) describes supported suspension points, ownership and cancellation.
+- See [language rules](LANGUAGE04.md) for contracts, ABI and borrow boundaries in Core. Use the checked Core interface for unsupported Script expressions.
 
-# C-Interop (Auto-FFI)
-extern "C":
-    def malloc(size: int) -> ptr
-```
-
-### 3.3 Error Handling (Result vs Exceptions)
-
-**Explicit (With Block):**
-```python
-# Script
-with region_allocator as alloc:
-    temp_data = [x * 2 for x in data]
-
-# Core (Transpiled)
-let temp_data = Vec::new_in(alloc);
-...
-```
-
-### 3.4 Error Handling (Result vs Exceptions)
-Aether Script does NOT have Exceptions. It has syntax sugar for `Result`.
-
-```python
-# Script: '?' operator propagates errors
-def read_file(path: str) -> Result[str, Error]:
-    f = File.open(path)?
-    return f.read_all()
-
-# Core (Transpiled)
-fn read_file(path: String) -> Result<String, Error> {
-    let f = match File::open(path) {
-        Ok(v) => v,
-        Err(e) => return Err(e),
-    };
-    return f.read_all();
-}
-```
-
-## 4. Interop & Classes
-
-### 4.1 Structs (Data Classes)
-```python
-# Script
-class User:
-    id: int
-    name: str
-
-# Core
-struct User {
-    id: i64,
-    name: String,
-}
-```
-
-### 4.2 Methods
-```python
-# Script
-impl User:
-    def greet(self):
-        print("Hello " + self.name)
-```
-
-## 5. Transpilation Rules (The "Contract")
-
-1.  **Name Mangling**: Script names are preserved 1:1 where possible to ensure generated code remains readable.
-2.  **No Implicit Libraries**: `print()` transpiles to `std::io::print()` ONLY if `std` is imported. Otherwise, it might error or define a "prelude".
-    *   *Decision*: Aether Script includes a minimal "Core Prelude" that maps common non-allocating functions.
-3.  **Source Maps**: Every generated Core line is tagged with `#line` pointing back to `.ath`.
-
-## 6. Project Structure
-
-Aether projects can mix `.aeth` and `.ath` files.
-
-- `src/main.ath` -> Transpiled to `build/gen/main.aeth` -> Compiled.
-- `src/lib.aeth` -> Compiled directly.
-- The **Linker** sees only object files from both.
+`tests/engineering04/script_parity.py` checks grouped expressions, literal quoting, diagnostics, identifier categories, ABI linkage and the seed/self-host C and LLVM matrix. After intentionally changing the pinned Rust toolchain, build `scripts/identifier_ranges.rs` with `rustc --edition 2021`, inspect its stdout against `src_aether/core/identifier_data.aeth` and rerun the full matrix. No Rust process or locale service participates in identifier classification at run time.

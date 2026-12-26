@@ -1,0 +1,11 @@
+pub static 常量:i32=11;
+#[no_mangle]
+pub static 共享偏移:i32=4;
+#[no_mangle]
+pub fn 合并(甲:i32,β:i32)->i32 {甲+β}
+fn main()->i32 {
+ let 𝛕值:i32=合并(常量,共享偏移);
+ if 𝛕值!=15 {return 1;}
+ let 结果٢:i32=𝛕值-15;
+ 结果٢
+}

@@ -1,0 +1,14 @@
+# UTF-8 fixture
+def 合并(甲: int,
+         β: int) -> int:
+    return (甲 +
+            β)
+
+def main():
+    值٢ = 合并(11,
+               # never count ] in trivia
+               4)
+    if 值٢ != 15:
+        return 1
+    print('你好，Aether! \' []')
+    return 0

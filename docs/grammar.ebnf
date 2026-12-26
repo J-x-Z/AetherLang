@@ -1,29 +1,22 @@
-(* AetherLang Grammar Specification v1.0 *)
-(* EBNF Format - Machine-readable truth source for AI/Parser *)
-
-(* ========================================================================== *)
-(* AETHER SCRIPT GRAMMAR (.ath) - EXPERIMENTAL *)
-(* ========================================================================== *)
-(* Python-like indentation based syntax *)
-
-ScriptProgram = { ScriptItem } ;
-
-ScriptItem = script_function_def 
-           | script_struct_def
-           | script_statement 
-           ;
-
-script_function_def = [ "@comptime" ] "def" IDENTIFIER "(" [ script_params ] ")" [ "->" type ] ":" NEWLINE INDENT script_block DEDENT ;
-
-script_block = { script_statement } ;
-
-script_statement = script_expr NEWLINE
-                 | "return" [ script_expr ] NEWLINE
-                 | "if" script_expr ":" NEWLINE INDENT script_block DEDENT [ "else" ":" NEWLINE INDENT script_block DEDENT ]
-                 ;
-
-script_expr = (* ... expression rules similar to python ... *)
-            ;
+(* AetherLang grammar outline. See the parser and executable fixtures for limits. *)
+(* Script uses logical lines. Grouped continuations and blank lines do not emit indentation. *)
+ScriptProgram = { script_import | script_function_def } ;
+script_import = ( "import" IDENTIFIER [ "as" IDENTIFIER ]
+                | "from" IDENTIFIER "import" named_import { "," named_import } ) NEWLINE ;
+named_import = IDENTIFIER [ "as" IDENTIFIER ] ;
+script_function_def = [ "async" ] "def" IDENTIFIER [ "[" const_param { "," const_param } "]" ]
+                      "(" [ script_param { "," script_param } ] ")" [ "->" script_type ] script_block ;
+const_param = "const" IDENTIFIER ":" script_type ;
+script_param = IDENTIFIER ":" script_type ;
+script_type = IDENTIFIER [ "[" script_type_arg { "," script_type_arg } "]" ] ;
+script_type_arg = script_type | INTEGER ;
+script_block = ":" NEWLINE INDENT script_statement { script_statement } DEDENT ;
+script_statement = ( "break" | "continue" | "pass" | "return" [ script_expr ]
+                   | script_expr [ assign_op script_expr ] ) NEWLINE
+                 | "if" script_expr script_block { "elif" script_expr script_block } [ "else" script_block ]
+                 | "while" script_expr script_block
+                 | "for" IDENTIFIER "in" "range" "(" script_expr { "," script_expr } ")" script_block ;
+(* Expression precedence and type restrictions are in src/script/parser.rs and src_aether/core/script_parser.aeth. *)
 
 (* ============ Program Structure ============ *)
 program = { item } ;
