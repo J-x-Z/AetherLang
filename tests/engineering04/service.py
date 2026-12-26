@@ -1,7 +1,10 @@
 """Loopback checks, worker/backpressure stress and reproducible residency run."""
 import argparse
 import concurrent.futures
+import errno
 import gzip
+import select
+import tempfile
 import json
 import math
 import os
@@ -23,10 +26,17 @@ def quantiles(values):
 
 
 class Local:
-    def __init__(self,exe,models,port=0,workers=2,limit=16,budget=65536):
+    def __init__(self,exe,models,port=0,workers=2,limit=16,budget=65536,*,identity=None):
         self.p=subprocess.Popen([exe,*models,str(port),str(workers),str(limit),str(budget)],
+                                stdin=subprocess.PIPE if identity is not None else None,
                                 stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         try:
+            if identity is not None:
+                self.p.stdin.buffer.write(identity)
+                self.p.stdin.close()
+                self.p.stdin=None
+            if os.name=="posix" and not select.select([self.p.stdout],[],[],10)[0]:
+                raise TimeoutError("starting loopback service")
             self.info=json.loads(self.p.stdout.readline())
             assert self.info["host"]=="127.0.0.1"
             self.addr=(self.info["host"],self.info["port"])
@@ -97,10 +107,43 @@ class Local:
         self.p.wait()
 
 
+def single_snapshot(exe, models):
+    """Remove each name before releasing the first open file to the reader."""
+    def publish(pipe, data):
+        deadline=time.monotonic()+6
+        while True:
+            try:
+                fd=os.open(pipe,os.O_WRONLY|os.O_NONBLOCK)
+                break
+            except OSError as err:
+                if err.errno!=errno.ENXIO or time.monotonic()>=deadline:raise
+                time.sleep(.01)
+        with os.fdopen(fd,"wb") as stream:
+            pipe.unlink()
+            os.set_blocking(fd,True)
+            stream.write(data)
+
+    with tempfile.TemporaryDirectory(dir=exe.parent) as d:
+        pipes=[Path(d)/f"once{i}" for i in range(2)]
+        for pipe in pipes:os.mkfifo(pipe)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            writers=[pool.submit(publish,p,file.read_bytes()) for p,file in zip(pipes,models)]
+            srv=Local(exe,pipes,workers=4)
+            try:
+                for f in writers:f.result(timeout=7)
+                for op in ("infer","simulate"):
+                    assert srv.exchange({"op":op,"x":ROW})["status"]=="ok"
+                assert all(not p.exists() for p in pipes)
+                return srv.stop()
+            finally:
+                srv.kill()
+
+
 def verify(exe,models):
     a=Local(exe,models,limit=8,budget=8192)
     record={"server":a.info}
     try:
+        if os.name=="posix":record["single_snapshot"]=single_snapshot(exe,models)
         # An incomplete producer must not prevent progress on any other peer.
         with a.send(b'{"op":') as slow:
             reference=[a.exchange({"op":op,"x":ROW}) for op in ("infer","simulate")]
@@ -275,15 +318,19 @@ def verify_client(exe,models,client):
 
 
 def soak(exe,models,out,seconds):
-    import psutil
-    log=out/"resident.jsonl"
-    elapsed=0
-    process=Local(exe,models)
-    child=psutil.Process(process.p.pid)
-    timings=[]
-    rows=[]
-    accepted=0
+    hashes=list(map(checksum,[exe,*models]))
+    return soak_running(Local(exe,models),out,seconds,hashes)
+
+
+def soak_running(process,out,seconds,hashes):
     try:
+        import psutil
+        log=out/"resident.jsonl"
+        elapsed=0
+        child=psutil.Process(process.p.pid)
+        timings=[]
+        rows=[]
+        accepted=0
         reference={op:process.exchange({"op":op,"x":BATCH})["p"] for op in ("infer","simulate")}
         accepted=2
         start=time.monotonic()
@@ -325,7 +372,7 @@ def soak(exe,models,out,seconds):
     rss=[r["rss"] for r in rows]
     fds=[r["handles"] for r in rows]
     history=dict(seconds=elapsed,accepted=accepted,omitted=accepted-final["terminal"],
-                 hashes=list(map(checksum,[exe,*models])),samples=len(timings),latency_us=quantiles(timings),
+                 hashes=hashes,samples=len(timings),latency_us=quantiles(timings),
                  min_rss=min(rss),max_rss=max(rss),start_rss=rss[0],end_rss=rss[-1],
                  handles=[min(fds),max(fds)],target="CPU FP64, no device allocation",
                  final=final,native=process.info,intervals=rows)

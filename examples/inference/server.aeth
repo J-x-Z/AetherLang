@@ -1,231 +1,32 @@
-// Loopback development service. Exactly one request per full-duplex socket.
-// The reactor moves at most one read or write per client each round.
-use task_host::*;
-use task_queue::*;
+// Public model files. No external cryptographic library or database.
 use workers::*;
-use protocol::*;
-use alloc::alloc_zeroed;
-use result::Result;
+use protocol::Server;
+use reactor::serve_loopback;
+use nn::NN_FORMAT;
+use nn_format::ANM_MAX;
 extern "C" {
-    fn at_watch_signals()->i32;
-    fn at_stop_requested()->u32;
-    fn free(p:*void);
-    fn printf(format:*u8,...)->i32;
-    fn fflush(stream:*void)->i32;
+    fn fopen(path:*u8,mode:*u8)->*void;
+    fn fread(p:*void,size:usize,count:usize,stream:*void)->usize;
+    fn ferror(stream:*void)->i32;
+    fn fclose(stream:*void)->i32;
 }
-
-fn disconnect(s:*Server,i:u32) {
-    let c:*Client=&mut s.clients[i] as *Client;
-    if c.phase==0 {return;}
-    if c.phase==ACK || c.phase==WAITING {
-        group_enter(s.engine.gate);
-        task_cancel(s.engine.queue,c.ticket,task_now());
-        group_leave(s.engine.gate);
-        s.abandoned+=1;
-    }
-    net_disconnect(s.engine.net,i);
-    c.phase=0;c.ticket.id=0;s.peers-=1;
+fn load_public(e:*Engine,slot:u32,path:*u8)->i32 {
+    let f:*void=fopen(path,"rb");
+    if f==0 as *void {return NN_FORMAT;}
+    let mut data:[u8;8193]=[0;8193];
+    let n:u64=fread(&mut data[0] as *u8 as *void,1,8193,f) as u64;
+    let error:i32=ferror(f);
+    if fclose(f)!=0 || error!=0 || n>ANM_MAX {return NN_FORMAT;}
+    decode_workers(e,slot,&data[0] as *u8,n)
 }
-
-fn receive(s:*Server,i:u32) {
-    let c:*Client=&mut s.clients[i] as *Client;
-    let old:u32=c.used;
-    let n:i32=net_recv(s.engine.net,i,&mut c.input[old] as *u8,2048-old);
-    if n== -2 {return;}
-    if n<=0 {disconnect(s,i);return;}
-    c.used+=n as u32;
-    let mut j:u32=old;
-    while j<c.used {
-        if c.input[j]==10 {
-            if j+1!=c.used {s.invalid+=1;message(c,"invalid");return;}
-            dispatch(s,i);return;
-        }
-        j+=1;
-    }
-    if c.used==2048 {s.invalid+=1;message(c,"too_large");}
-}
-fn transmit(s:*Server,i:u32) {
-    let c:*Client=&mut s.clients[i] as *Client;
-    if c.size<=c.offset {disconnect(s,i);return;}
-    let n:i32=net_send(s.engine.net,i,&c.output[c.offset] as *u8,c.size-c.offset);
-    if n== -2 {return;}
-    if n<=0 {disconnect(s,i);return;}
-    c.offset+=n as u32;
-    if c.offset==c.size {
-        if c.phase==ACK {c.phase=WAITING;c.deadline=0;}
-        else {
-            if c.ticket.id!=0 {s.delivered+=1;}
-            disconnect(s,i);
-        }
-    }
-}
-fn accept_batch(s:*Server)->i32 {
-    let mut i:u32=0;
-    let mut accepted:u32=0;
-    while i<64 && accepted<8 {
-        let c:*Client=&mut s.clients[i] as *Client;
-        if c.phase==0 {
-            let ok:i32=net_accept(s.engine.net,i);
-            if ok==0 {return 0;}
-            if ok<0 {return 1;}
-            s.connections+=1;s.peers+=1;
-            c.phase=READING;c.deadline=task_now()+1000;c.used=0;
-            c.offset=0;c.size=0;c.ticket.id=0;
-            accepted+=1;
-        }
-        i+=1;
-    }
-    return 0;
-}
-
-// Return time until the next deadline, or a negative result on failure.
-// Timers have a single monotonic clock, including while sockets are busy.
-fn tick(s:*Server)->i32 {
-    let e:*Engine=&mut s.engine as *Engine;
-    let q:*TaskQueue=e.queue;
-    let now:u64=task_now();
-    if !s.shutdown && at_stop_requested()!=0 {s.shutdown=true;s.stopping=now;}
-    group_enter(e.gate);
-    task_tick(q,now);
-    if s.shutdown && now-s.stopping>=2000 {task_cancel_group(q,0,now);}
-    collect(s);
-    let mut wait:u64=100;
-    if q.running>0 {wait=2;}
-    let mut i:u32=0;
-    let mut ready:bool=false;
-    while i<q.capacity {
-        let a:*TaskSlot=&q.slots[i] as *TaskSlot;
-        if a.state==TASK_READY {
-            if now>=a.spec.not_before {ready=true;}
-            else if a.spec.not_before-now<wait {wait=a.spec.not_before-now;}
-            if a.spec.deadline>now && a.spec.deadline-now<wait {wait=a.spec.deadline-now;}
-        }
-        i+=1;
-    }
-    if ready {group_notify(e.gate);wait=2;}
-    let idle:bool=q.active==0;
-    let failed:bool=e.halt;
-    group_leave(e.gate);
-    if failed {return -2;}
-    i=0;
-    while i<64 {
-        let c:*Client=&mut s.clients[i] as *Client;
-        if c.phase!=0 && c.deadline!=0 {
-            if c.deadline<=now || (s.shutdown && c.phase==READING) {disconnect(s,i);}
-            else if c.deadline-now<wait {wait=c.deadline-now;}
-        }
-        i+=1;
-    }
-    if s.shutdown && s.peers==0 && idle {return -1;}
-    wait as i32
-}
-
-fn pump(s:*Server,delay:i32)->i32 {
-    let mut watch:[u8;64]=[0;64];
-    let mut i:u32=0;
-    while i<64 {
-        let phase:u32=s.clients[i].phase;
-        if phase==READING || phase==WAITING {watch[i]=1;}
-        else if phase!=0 {watch[i]=2;}
-        i+=1;
-    }
-    let incoming:i32=net_poll(s.engine.net,&mut watch[0] as *u8,64,!s.shutdown && s.peers<64,delay);
-    if incoming<0 {return 1;}
-    i=0;
-    while i<64 {
-        let c:*Client=&mut s.clients[i] as *Client;
-        if (watch[i]&4)!=0 {disconnect(s,i);}
-        else if (watch[i]&1)!=0 && c.phase==READING {receive(s,i);}
-        else if (watch[i]&1)!=0 && c.phase==WAITING {disconnect(s,i);}
-        else if (watch[i]&2)!=0 {transmit(s,i);}
-        i+=1;
-    }
-    if !s.shutdown && incoming>0 {return accept_batch(s);}
-    0
-}
-
-async fn serve(s:*Server,delay:*i32)->i32 {
-    loop {
-        let ms:i32=tick(s);
-        if ms<0 {if ms== -1 {return 0;}return 71;}
-        *delay=ms;
-        await yield_now();
-    }
-}
-
-fn run(s:*Server)->i32 {
-    let mut delay:i32=0;
-    let mut service:_=serve(s,&mut delay as *i32);
-    loop {
-        match service.poll() {
-            Ready(code)=>{return code;},
-            Finished()=>{return 72;},
-            Pending()=>{}
-        }
-        if pump(s,delay)!=0 {service.cancel();return 73;}
-    }
-}
-
-fn number(v:*u8,limit:u64)->Result<u64,i32> {
-    if v[0]==0 {return Result::Err(64);}
-    let mut n:u64=0;
-    let mut i:u32=0;
-    while v[i]!=0 {
-        if v[i]<48 || v[i]>57 || i>=12 {return Result::Err(64);}
-        n=n*10+((v[i]-48) as u64);
-        if n>limit {return Result::Err(64);}
-        i+=1;
-    }
-    Result::Ok(n)
-}
-fn init(s:*Server,argc:i32,a:**u8)->Result<(),i32> {
-    let e:*Engine=&mut s.engine as *Engine;
-    let port:u32=if argc>3 {number(a[3],65535)? as u32} else {0};
-    let n:u32=if argc>4 {number(a[4],4)? as u32} else {2};
-    let cap:u32=if argc>5 {number(a[5],32)? as u32} else {16};
-    let budget:u64=if argc>6 {number(a[6],1048576)?} else {65536};
-    open_models(e,n,a[1],a[2])?;
-    e.queue=task_new(task_namespace(),cap,budget)?;
-    e.net=net_loopback(port,64);
-    if e.net==0 as *void || at_watch_signals()!=0 {return Result::Err(65);}
-    e.gate=group_new();
-    if e.gate==0 as *void || !group_launch(e.gate,e as *void,n) {return Result::Err(66);}
-    printf("{\"host\":\"127.0.0.1\",\"port\":%u,\"epoch\":%llu,\"workers\":%u,\"queue\":%u}\n",
-           net_port(e.net),e.queue.epoch,n,cap);
-    fflush(0 as *void);
-    Result::Ok(())
-}
-
-fn shutdown_server(s:*Server)->bool {
-    let e:*Engine=&mut s.engine as *Engine;
-    let q:*TaskQueue=e.queue;
-    if e.gate!=0 as *void {
-        group_enter(e.gate);e.halt=true;task_cancel_group(q,0,task_now());group_notify(e.gate);
-        group_leave(e.gate);
-        group_join_free(e.gate);
-    }
-    net_close(e.net);
-    close_models(e);
-    if q==0 as *TaskQueue {return true;}
-    let mut i:u32=0;
-    while i<q.capacity {
-        if q.slots[i].state>=TASK_OK {task_release(q,task_ticket(q,i));}
-        i+=1;
-    }
-    let finished:u64=q.terminal[TASK_OK]+q.terminal[TASK_CANCELLED]+q.terminal[TASK_TIMEOUT]+
-                     q.terminal[TASK_ERROR]+q.terminal[TASK_LOST]+q.terminal[TASK_PARTIAL];
-    let ok:bool=q.active==0 && q.used==0 && q.last==q.released && finished==q.last;
-    printf("{\"status\":\"closed\",\"submitted\":%llu,\"released\":%llu,\"terminal\":%llu,\"bytes\":%llu}\n",
-           q.last,q.released,finished,q.used);
-    match task_drop(q) {Result::Ok(_)=>ok,Result::Err(_)=>false}
+fn load_files(e:*Engine,a:**u8)->i32 {
+    let rc:i32=load_public(e,0,a[1]);
+    if rc!=0 {return rc;}
+    load_public(e,1,a[2])
 }
 fn main(argc:i32,a:**u8)->i32 {
     if argc<3 || argc>7 {puts("inference MLP.anm HYBRID.anm [PORT [WORKERS [QUEUE [BUDGET]]]]");return 64;}
-    let s:*Server=alloc_zeroed(1,size_of(Server) as u64) as *Server;
-    if s==0 as *Server {return 70;}
-    let code:i32=match init(s,argc,a) {Result::Ok(_)=>run(s),Result::Err(e)=>e};
-    let ok:bool=shutdown_server(s);
-    free(s as *void);
-    if !ok {return 74;}
-    code
+    let mut load:_=|e:*Engine|load_files(e,a);
+    let mut dispose:_=|s:*Server|close_models(&mut s.engine as *Engine);
+    serve_loopback(argc-3,a+3,&mut load,&mut dispose)
 }

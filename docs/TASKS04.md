@@ -1,6 +1,6 @@
 # 本机模型服务与非阻塞客户端
 
-服务与命令行客户端都是 AetherLang 程序。服务使用 CPU FP64 模型，混合模型的四线电路也在 CPU 上精确模拟。Metal 任务的独立入口见[设备任务](TASK_COMPUTE04.md)。[平台文件](../runtime/tasks/platform.c)提供套接字、单调时钟、通知、系统线程与同步原语。[事件循环](../examples/inference/server.aeth)、[协议](../examples/inference/protocol.aeth)、[批次与工作线程](../examples/inference/workers.aeth)、[客户端](../examples/inference/client.aeth)和[队列](../stdlib/task_queue.aeth)都能直接阅读和修改。
+服务与命令行客户端都是 AetherLang 程序。服务使用 CPU FP64 模型，混合模型的四线电路也在 CPU 上精确模拟。Metal 任务的独立入口见[设备任务](TASK_COMPUTE04.md)。[平台文件](../runtime/tasks/platform.c)提供套接字、单调时钟、通知、系统线程与同步原语。[启动入口](../examples/inference/server.aeth)、[事件循环](../examples/inference/reactor.aeth)、[协议](../examples/inference/protocol.aeth)、[批次与工作线程](../examples/inference/workers.aeth)、[客户端](../examples/inference/client.aeth)和[队列](../stdlib/task_queue.aeth)都能直接阅读和修改。
 
 ## 两个终端跑通一次服务
 
@@ -18,6 +18,8 @@ sh scripts/build_inference.sh "$OUT/server"
 sh scripts/build_inference.sh --client "$OUT/query"
 "$OUT/server" "$OUT/1.anm" "$OUT/3.anm" 18132 2 16 65536
 ```
+
+每个模型路径在启动时只打开一次。所有工作线程从同一份字节快照构造各自的计算缓冲。就绪后替换路径不会改变正在服务的权重。需要换一组文件时先停机再启动。两个独立路径不保证跨文件的事务一致性。
 
 第二个终端设置相同的 `OUT`，再运行以下命令。第一条推理使用经典 MLP。第二条强制执行混合模型。`switch` 只影响其后进入队列的 `infer`，已经提交的作业保留原版本。请求里不接收模型文件路径或程序。
 

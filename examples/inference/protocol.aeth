@@ -164,11 +164,12 @@ fn report(c:*Client,id:u64,job:*Inference,status:u32) {
         id,job.version,job.width,job.done);
     n=vector(c,n,&job.prob[0] as *f64,job.done);
     if n<=0 || n>4080 {message(c,"failed");return;}
-    n+=snprintf(buf+(n as u64),(4096-n) as usize,"],\"z\":[");
+    if snprintf(buf+(n as u64),(4096-n) as usize,"%s","],\"z\":[")!=7 {message(c,"failed");return;}
+    n+=7;
     n=vector(c,n,&job.features[0] as *f64,job.done*job.width);
     if n<=0 || n>4092 {message(c,"failed");return;}
-    n+=snprintf(buf+(n as u64),(4096-n) as usize,"]}\n");
-    size(c,n);
+    if snprintf(buf+(n as u64),(4096-n) as usize,"%s","]}\n")!=3 {message(c,"failed");return;}
+    size(c,n+3);
 }
 
 // Complete after sending the ticket, even if execution precedes its ACK.

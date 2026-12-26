@@ -5,14 +5,8 @@ use task_queue::*;
 use task_host::*;
 use nn::*;
 use nn_model::*;
-use nn_format::{anm_decode,ANM_MAX};
+use nn_format::anm_decode;
 use result::Result;
-extern "C" {
-    fn fopen(path:*u8,mode:*u8)->*void;
-    fn fread(p:*void,size:usize,count:usize,stream:*void)->usize;
-    fn ferror(stream:*void)->i32;
-    fn fclose(stream:*void)->i32;
-}
 pub struct Inference {
     client:u32,version:u32,count:u32,done:u32,width:u32,
     data:[f64;32],prob:[f64;16],features:[f64;64]
@@ -20,32 +14,28 @@ pub struct Inference {
 pub struct Engine {
     queue:*TaskQueue,net:*void,gate:*void,halt:bool,
     workers:u32,active:u32,models:[*NNModel;8],jobs:[Inference;32],
-    processed:[u64;4]
+    processed:[u64;4],generations:[u64;2]
 }
 
-fn load_public(path:*u8,kind:u32)->Result<*NNModel,i32> {
-    let f:*void=fopen(path,"rb");
-    if f==0 as *void {return Result::Err(NN_FORMAT);}
-    let mut data:[u8;8193]=[0;8193];
-    let n:u64=fread(&mut data[0] as *u8 as *void,1,8193,f) as u64;
-    let error:i32=ferror(f);
-    if fclose(f)!=0 || error!=0 || n>ANM_MAX {return Result::Err(NN_FORMAT);}
-    let m:*NNModel=anm_decode(&data[0] as *u8,n,false)?;
-    if m.kind!=kind || m.width>4 || m.inputs!=2 || m.dataset!=1 {
-        nn_close(m);return Result::Err(NN_FORMAT);
-    }
-    Result::Ok(m)
-}
-pub fn open_models(e:*Engine,workers:u32,first:*u8,second:*u8)->Result<(),i32> {
-    if workers==0 || workers>4 {return Result::Err(NN_SHAPE);}
-    e.workers=workers;e.active=1;
+// Decode private mutable workspaces from a single immutable snapshot. A file
+// replacement during startup must never give workers different model bytes.
+pub fn decode_workers(e:*Engine,slot:u32,p:*u8,n:u64)->i32 {
+    if e.workers==0 || e.workers>4 || slot>1 {return NN_SHAPE;}
+    let kind:u32=if slot==0 {NN_MLP} else {NN_HYBRID};
     let mut i:u32=0;
-    while i<workers {
-        e.models[2*i]=load_public(first,NN_MLP)?;
-        e.models[2*i+1]=load_public(second,NN_HYBRID)?;
+    while i<e.workers {
+        let index:u32=2*i+slot;
+        if e.models[index]!=0 as *NNModel {return NN_STATE;}
+        let model:*NNModel=match anm_decode(p,n,false) {
+            Result::Ok(m)=>m,Result::Err(code)=>{return code;}
+        };
+        e.models[index]=model;
+        if model.kind!=kind || model.width>4 || model.inputs!=2 || model.dataset!=1 {
+            return NN_FORMAT;
+        }
         i+=1;
     }
-    Result::Ok(())
+    0
 }
 pub fn close_models(e:*Engine) {
     let mut i:u32=0;
