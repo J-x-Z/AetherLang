@@ -1,0 +1,28 @@
+// Wrap the real bootstrap lexer. Keep data borrowed until lx_free.
+use model::*;
+use runtime::*;
+use lexer::*;
+
+#[no_mangle]
+pub fn lx_open(data:*u8,n:u64,arena:u64,source:u64)->*BootContext {
+    let ctx:*BootContext=boot_context_new(data,n,"probe.aeth");
+    if ctx!=0 as *BootContext {
+        ctx.budget.arena=arena;ctx.budget.bytes=source;
+    }
+    ctx
+}
+#[no_mangle]
+pub fn lx_run(ctx:*BootContext,script:bool)->bool {
+    if script{return boot_lex_script(ctx);}
+    boot_lex(ctx)
+}
+#[no_mangle]
+pub fn lx_head(ctx:*BootContext)->*BootToken {ctx.tokens}
+#[no_mangle]
+pub fn lx_error(ctx:*BootContext)->*BootToken {ctx.diagnostic_token}
+#[no_mangle]
+pub fn lx_message(ctx:*BootContext)->*u8 {ctx.diagnostic_message}
+#[no_mangle]
+pub fn lx_arena(ctx:*BootContext)->u64 {ctx.allocated}
+#[no_mangle]
+pub fn lx_free(ctx:*BootContext) {boot_context_free(ctx);}

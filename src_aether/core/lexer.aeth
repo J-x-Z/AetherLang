@@ -2,7 +2,7 @@ use model::*;
 use runtime::*;
 use source_text::source_utf8;
 use identifier_data::unicode_class;
-// Bootstrap lexer: owned token text lives in the context arena. Keywords stay
+// The context arena owns variable token text. Keywords stay
 // identifiers; the parser gives them meaning. Columns count source bytes.
 struct BootLexer {
  context:*BootContext,position:u64,line:i32,column:i32,
@@ -214,35 +214,79 @@ fn boot_lex_string(lexer:*BootLexer)->bool {
  text[length]=0;
  return boot_lex_token(lexer,BT_STRING,text,length);
 }
-fn boot_lex_punctuation(lexer:*BootLexer)->bool {
- let start:u64=lexer.position;
- let value:i32=boot_lex_peek(lexer,0);let next:i32=boot_lex_peek(lexer,1);
- let mut kind:i32=value;let mut length:u64=1;
- if value==45 && next==62 { kind=BT_ARROW;length=2; }
- if value==61 && next==61 { kind=BT_EQ;length=2; }
- if value==61 && next==62 { kind=BT_FAT_ARROW;length=2; }
- if value==33 && next==61 { kind=BT_NE;length=2; }
- if value==60 && next==61 { kind=BT_LE;length=2; }
- if value==62 && next==61 { kind=BT_GE;length=2; }
- if value==38 && next==38 { kind=BT_AND;length=2; }
- if value==124 && next==124 { kind=BT_OR;length=2; }
- if value==60 && next==60 { kind=BT_SHL;length=2; }
- if value==62 && next==62 { kind=BT_SHR;length=2; }
- if next==61&&(value==43||value==45||value==42||value==47||value==37||value==38||value==124||value==94){kind=BT_ASSIGN_BASE+value;length=2;}
- if (kind==BT_SHL||kind==BT_SHR)&&boot_lex_peek(lexer,2)==61{kind=BT_ASSIGN_BASE+kind;length=3;}
- if value==46&&next==46{kind=BT_RANGE;length=2;}
- if value==46 && next==46 && boot_lex_peek(lexer,2)==46 { kind=BT_ELLIPSIS;length=3; }
- if length==1 {
-  if value!=64 && value!=35 && value!=40 && value!=41 && value!=123 && value!=125 && value!=91 && value!=93 &&
-     value!=44 && value!=59 && value!=58 && value!=46 && value!=43 && value!=45 &&
-     value!=42 && value!=47 && value!=37 && value!=61 && value!=33 && value!=60 &&
-     value!=63 && value!=62 && value!=38 && value!=124 && value!=94 && value!=126 {
-   return boot_lex_problem(lexer,"unknown source character\0" as *u8);
-  }
+// Punctuation is read-only and has no source-specific identity. Keep a NUL
+// after each spelling so a parser split such as >>= -> >= can take a suffix.
+// Identifiers still receive distinct arena copies for LSP import matching.
+fn boot_lex_single(value:i32)->*u8 {
+ if value>=40 && value<=47 {
+  let marks:*u8="(\0)\0*\0+\0,\0-\0.\0/\0";
+  return marks+((value-40)*2);
  }
- let mut index:u64=0;
- while index<length { boot_lex_advance(lexer);index=index+1; }
- return boot_lex_token(lexer,kind,boot_copy(lexer.context,lexer.context.source+start,length),length);
+ if value>=58 && value<=64 {
+  let marks:*u8=":\0;\0<\0=\0>\0?\0@\0";
+  return marks+((value-58)*2);
+ }
+ if value>=123 && value<=126 {
+  let marks:*u8="{\0|\0}\0~\0";
+  return marks+((value-123)*2);
+ }
+ if value==33 {return "!";}
+ if value==35 {return "#";}
+ if value==37 {return "%";}
+ if value==38 {return "&";}
+ if value==91 {return "[";}
+ if value==93 {return "]";}
+ if value==94 {return "^";}
+ return 0 as *u8;
+}
+fn boot_lex_punctuation(lexer:*BootLexer)->bool {
+ let value:i32=boot_lex_peek(lexer,0);let next:i32=boot_lex_peek(lexer,1);
+ let mut kind:i32=value;let mut length:u64=2;let mut text:*u8=0 as *u8;
+ if next==61 {
+  if value==61 {kind=BT_EQ;text="==";}
+  else if value==33 {kind=BT_NE;text="!=";}
+  else if value==60 {kind=BT_LE;text="<=";}
+  else if value==62 {kind=BT_GE;text=">=";}
+  else {
+   if value==43 {text="+=";}
+   if value==45 {text="-=";}
+   if value==42 {text="*=";}
+   if value==47 {text="/=";}
+   if value==37 {text="%=";}
+   if value==38 {text="&=";}
+   if value==124 {text="|=";}
+   if value==94 {text="^=";}
+   if text!=0 as *u8 {kind=BT_ASSIGN_BASE+value;}
+  }
+ } else if value==next {
+  if value==38 {kind=BT_AND;text="&&";}
+  if value==124 {kind=BT_OR;text="||";}
+  if value==60 {
+   if boot_lex_peek(lexer,2)==61 {kind=BT_ASSIGN_BASE+BT_SHL;text="<<=";length=3;}
+   else {kind=BT_SHL;text="<<";}
+  }
+  if value==62 {
+   if boot_lex_peek(lexer,2)==61 {kind=BT_ASSIGN_BASE+BT_SHR;text=">>=";length=3;}
+   else {kind=BT_SHR;text=">>";}
+  }
+  if value==46 {
+   if boot_lex_peek(lexer,2)==46 {kind=BT_ELLIPSIS;text="...";length=3;}
+   else {kind=BT_RANGE;text="..";}
+  }
+ } else if next==62 {
+  if value==45 {kind=BT_ARROW;text="->";}
+  if value==61 {kind=BT_FAT_ARROW;text="=>";}
+ }
+ if text==0 as *u8 {
+  text=boot_lex_single(value);length=1;
+  if text==0 as *u8 {return boot_lex_problem(lexer,"unknown source character\0" as *u8);}
+ }
+ // Recognized one-to-three byte ASCII operators cannot contain a newline.
+ lexer.position+=length;lexer.column+=length as i32;
+ if length>lexer.context.budget.bytes {
+  boot_error(lexer.context,lexer.context.cursor,"text exceeds source budget");return false;
+ }
+ return boot_lex_token(lexer,kind,text,length);
 }
 pub fn boot_lex(ctx:*BootContext)->bool {return boot_lex_mode(ctx,false);}
 pub fn boot_lex_script(ctx:*BootContext)->bool {return boot_lex_mode(ctx,true);}
