@@ -22,7 +22,7 @@ uint32_t ag_graphics_backends(void) {
 }
 #define CACHE 16
 typedef struct {
-    uint32_t ops, span, calls;
+    uint32_t ops, span, replica, calls;
     uint64_t touched;
     int ready;
     void *pipeline;
@@ -59,7 +59,7 @@ int32_t ag_renderer_stats(const AGRenderer *r, AGRenderStats *out) {
     return 0;
 }
 static int prepare(AGRenderer *r,const uint32_t *values,int async,void **out) {
-    uint32_t n=values ? 2 : 0;
+    uint32_t n=values ? 3 : 0;
     (void)n;
     *out=NULL;
     int status=AG_UNAVAILABLE;
@@ -165,16 +165,18 @@ static int tiled(const AGRenderer *r,const AGImageStep *s) {
     return r->tile && (s->p[0]&AG_BOX3) && !(s->p[0]&~supported);
 }
 // The context and immutable shader identify device, driver, precision,
-// instruction stream and binding layout. Each entry further guards two
+// instruction stream and binding layout. Each entry further guards three
 // specialized arguments. A pending entry never replaces a usable program.
 static void *select_program(AGRenderer *r,const AGImageStep *s,int warm) {
     if (r->mode==AG_GENERIC) return r->generic;
-    const uint32_t constants[]={s->p[0],s->p[10]};
+    const uint32_t *p=s->p;
+    const uint32_t replica=(p[0]&AG_SCALE) && 2*p[1]==p[4] && 2*p[2]==p[5] ? 2 : 0;
+    const uint32_t constants[]={p[0],p[10],replica};
     Variant *v=NULL,*victim=NULL;
     r->stats.lookups++;
     for (unsigned i=0;i<CACHE;i++) {
         Variant *q=r->entries+i;
-        if (q->touched && q->ops==constants[0] && q->span==constants[1]) {
+        if (q->touched && q->ops==constants[0] && q->span==constants[1] && q->replica==replica) {
             v=q;r->stats.hits++;break;
         }
         if ((!q->pipeline || q->ready) && (!victim || victim->touched>q->touched)) victim=q;
@@ -204,7 +206,7 @@ static void *select_program(AGRenderer *r,const AGImageStep *s,int warm) {
         if (!victim) return r->generic;
         if (victim->touched) r->stats.evicted++;
         release(r,victim->pipeline);
-        *victim=(Variant){.ops=constants[0],.span=constants[1]};
+        *victim=(Variant){.ops=constants[0],.span=constants[1],.replica=replica};
         v=victim;
     }
     v->touched=r->stats.lookups;

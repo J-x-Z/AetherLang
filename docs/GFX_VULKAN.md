@@ -41,7 +41,7 @@ clang -O2 -std=c11 -I "$PKG/include" -I "$prefix/include" \
    隐藏的内存别名。这里没有隐式导入外部文件描述符或跨虚拟机内存。
 3. 用 `ag_vk_prepare(c, spv, length, &k)` 创建通用管线。也可调用
    `ag_vk_specialize(c, spv, length, values, count, &k)`，依次覆盖从 0 开始的常量。
-   `gfx_image` 的前两个常量是操作掩码和区域宽度。运行参数与特化条件不符时
+   `gfx_image` 的三个常量是操作掩码、区域宽度和精确复制倍率（0 通用、2 双倍）。运行参数与特化条件不符时
    内核记录故障。上下文复用 Vulkan 管线缓存，宿主可跨帧保留管线句柄。
 4. 调用 `ag_vk_begin(c, &f)` 和 `ag_vk_bind(f, k)`。连续绑定同一个管线时
    会去重。`ag_vk_bind_force` 始终向 Vulkan 录制绑定。

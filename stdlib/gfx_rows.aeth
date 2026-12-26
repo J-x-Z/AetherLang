@@ -35,6 +35,16 @@ fn over_straight(pixel:u32,bg:u32)->u32 {
     let alpha:u32=a+mul(bg>>24,inv);
     r|(g<<8)|(b<<16)|(alpha<<24)
 }
+// Two products in disjoint 16-bit lanes. For n in [0, 255²], the rounded
+// quotient is (n+128+((n+128)>>8))>>8. No lane exceeds 65407.
+fn attenuate_pair(q:u32,factor:u32)->u32 {
+    let x:u32=(q&16711935)*factor+8388736;
+    ((x+((x>>8)&16711935))>>8)&16711935
+}
+fn over_bounded(q:u32,bg:u32)->u32 {
+    let inv:u32=255-(q>>24);
+    q+(attenuate_pair(bg,inv)|(attenuate_pair(bg>>8,inv)<<8))
+}
 fn foreground(pixel:u32,ops:u32,alpha:u32)->u32 {
     let mut q:u32=pixel;
     if (ops&AG_READ_BGRA)!=0 {q=swap_pixel(q);}
@@ -49,7 +59,10 @@ fn foreground(pixel:u32,ops:u32,alpha:u32)->u32 {
 }
 fn finish(q:u32,ops:u32,base:*u32,i:u32)->u32 {
     let mut color:u32=q;
-    if (ops&AG_OVER)!=0 {color=blend_rgba(color,base[i]);}
+    if (ops&AG_OVER)!=0 {
+        if (ops&AG_PREMULTIPLY)!=0 {color=over_bounded(color,base[i]);}
+        else {color=blend_rgba(color,base[i]);}
+    }
     if (ops&AG_STORE_BGRA)!=0 {color=swap_pixel(color);}
     color
 }
@@ -73,15 +86,19 @@ pub fn gfx_rows(s:*AGImageStep,src:*u32,base:*u32,dst:*u32)->bool {
         let bg:u32=y*s.p[7]+x;
         if scale {
             let row:*u32=src+((y>>1)*s.p[3]);
+            let twice:bool=(y&1)==0 && y+1<end;
             while i<n {
                 let q:u32=foreground(row[(x+i)>>1],f,s.p[12]);
                 out[i]=finish(q,f,base,bg+i);
+                if twice {out[i+s.p[6]]=finish(q,f,base,bg+i+s.p[7]);}
                 i+=1;
                 if i<n && ((x+i)&1)==1 {
                     out[i]=finish(q,f,base,bg+i);
+                    if twice {out[i+s.p[6]]=finish(q,f,base,bg+i+s.p[7]);}
                     i+=1;
                 }
             }
+            if twice {y+=1;}
         } else {
             let row:*u32=src+(y*s.p[3]+x);
             if f==0 {memcpy(out as *void,row as *void,(n as usize)*4);}

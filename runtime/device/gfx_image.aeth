@@ -17,11 +17,13 @@ fn kernel(p:ReadU32, src:ReadU32, base:ReadU32, dst:WriteU32) {
     let id:u32=global_id();
     let ops:u32=special_u32(0,4294967295);
     let width:u32=special_u32(1,0);
+    let replica:u32=special_u32(2,0);
     let mut mask:u32=ops;
     let mut span:u32=width;
     if ops==4294967295 {mask=p[0];}
     if width==0 {span=p[10];}
-    if mask!=p[0] || span!=p[10] {
+    if mask!=p[0] || span!=p[10] ||
+       (replica!=0 && (replica!=2 || p[1]*2!=p[4] || p[2]*2!=p[5])) {
         // Unreachable for a valid guarded plan. A mismatched variant must
         // signal the common ADK bounds fault without touching image data.
         if id==0 {dst[len(dst)]=0;}
@@ -35,8 +37,15 @@ fn kernel(p:ReadU32, src:ReadU32, base:ReadU32, dst:WriteU32) {
         let mut sx:u32=x;
         let mut sy:u32=y;
         if (mask&SCALE)!=0 {
-            sx=udiv0(x*sw+(sw>>1),p[4]);
-            sy=udiv0(y*sh+(sh>>1),p[5]);
+            // Uniform guard. The centre of either output replica samples
+            // the same source texel, including odd source dimensions.
+            if replica==2 {
+                sx=x>>1;
+                sy=y>>1;
+            } else {
+                sx=udiv0(x*sw+(sw>>1),p[4]);
+                sy=udiv0(y*sh+(sh>>1),p[5]);
+            }
         }
         if (mask&AFFINE)!=0 {
             // Host validates all four corners in i64. Floor and clamp the

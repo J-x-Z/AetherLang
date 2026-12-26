@@ -133,7 +133,7 @@ def retire_regions(lib,gpu):
         sync.restype=I
         for w in range(1,17):
             pipeline=P()
-            assert not sync(gpu.ctx,gpu.shader,len(gpu.shader),0,(U*2)(d.ops,w),2,c.byref(pipeline))
+            assert not sync(gpu.ctx,gpu.shader,len(gpu.shader),0,(U*3)(d.ops,w,2),3,c.byref(pipeline))
             gpu.release(pipeline)
         d.width=17
         assert not gpu.warm(renderer,plan,c.byref(d))
@@ -200,6 +200,16 @@ def main():
         assert rows[1]["specialized"]==13 and not rows[1]["generic"]
         assert rows[2]["specialized"]>=5 and rows[2]["generic"]>=4
         assert rows[2]["background"]==(2 if args.target=="metal" else 0)
+        # Same width and operations, different scale guards. Reusing 2x on
+        # the middle frame would return the wrong taps or a bounds fault.
+        d,src,bg,dst=fixture(4217,12)
+        gpu.mode=1
+        for d.sw in (17,16,17):
+            plan=P()
+            assert not lib.ag_image_compile(c.byref(d),1,0,c.byref(plan))
+            try:
+                assert gpu.execute(plan,d,src,bg,dst,0,1)==oracle(d,src,bg,dst)
+            finally: lib.ag_image_drop(plan)
         churn=retire_regions(lib,gpu) if args.target=="metal" else None
         print(json.dumps(dict(target=args.target,reference=result,variants=rows,churn=churn)))
     finally:

@@ -86,10 +86,14 @@ def fixture(seed,i):
         sw,sh,mask=w,h,32|64
     if i==17:
         sw,sh,w,h,mask=23,27,46,54,512|1|8|32|64|2048
+    if i in (18,19,20,21):
+        sw,sh,w,h=25,23,50,46
+        mask=512|[32|64,32|8|64|2048|1024,1|64,0][i-18]
     x,y=rng.randrange(w),rng.randrange(h)
     rw,rh=rng.randint(1,w-x),rng.randint(1,h-y)
     if i%3==0 or i<14: x,y,rw,rh=0,0,w,h
     if i==17: x,y,rw,rh=1,3,w-3,h-5
+    if i in (18,19,20,21): x,y,rw,rh=i%2,(i//2)%2,47,43
     if i%29==28: rw=0
     affine=[(0,65536,0,-65536,0,(sh-1)*65536),
             (65536,-32001,5000,32768,65536,-70000),
