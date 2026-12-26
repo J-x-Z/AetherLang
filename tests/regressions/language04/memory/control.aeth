@@ -1,0 +1,63 @@
+extern "C"{fn puts(s:*u8)->i32;}
+struct Ticket{id:i32}
+static mut closed:i32=0;
+static mut live:i32=0;
+@drop fn release(x:own Ticket){closed=closed*10+x.id;live-=1;}
+fn make(n:i32)->own Ticket{live+=1;unsafe{return Ticket{id:n} as own Ticket;}}
+fn take(x:own Ticket){}
+fn branch(b:bool){
+ let mut x:own Ticket=make(1);
+ if b{take(x);}else{take(x);}
+ x=make(2);
+}
+fn nested(){
+ let mut x:own Ticket=make(1);
+ loop{
+  loop{break;}
+  if false{continue;}
+  take(x);
+  break;
+ }
+ x=make(2);
+}
+fn repeated(b:bool){
+ let mut x:own Ticket=make(1);
+ let mut n:i32=2;
+ while n>0{
+  n-=1;
+  if b{take(x);x=make(2);continue;}
+  take(x);
+  x=make(3);
+ }
+ take(x);
+}
+fn optional(b:bool)->i32{
+ let x:own Ticket=make(1);
+ let code:i32=if b{take(x);return 7;}else{31};
+ take(x);
+ return code;
+}
+fn conditional(b:bool){
+ let mut x:own Ticket=make(1);
+ let skipped:bool=false&&{take(x);true};
+ let executed:bool=true&&{take(x);true};
+ x=make(2);
+ let maybe:bool=b||{take(x);true};
+}
+fn check(n:i32)->bool{
+ let valid:bool=closed==n&&live==0;
+ closed=0;
+ return valid;
+}
+fn main()->i32{
+ branch(true);if !check(12){return 1;}
+ branch(false);if !check(12){return 2;}
+ nested();if !check(12){return 3;}
+ repeated(true);if !check(122){return 4;}
+ repeated(false);if !check(133){return 5;}
+ if optional(true)!=7||!check(1){return 6;}
+ if optional(false)!=31||!check(1){return 7;}
+ conditional(true);if !check(12){return 8;}
+ conditional(false);if !check(12){return 9;}
+ puts("cleanup=ok");return 0;
+}

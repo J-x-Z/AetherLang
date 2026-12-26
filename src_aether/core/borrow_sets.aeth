@@ -51,16 +51,34 @@ pub fn br_clone(ctx:*BootContext,env:*BootBorrowEnv)->*BootBorrowEnv{
  let mut p:*BootBorrowEnv=env;let mut out:*BootBorrowEnv=0 as *BootBorrowEnv;let mut tail:*BootBorrowEnv=0 as *BootBorrowEnv;
  while p!=0 as *BootBorrowEnv{
   let item:*BootBorrowEnv=boot_alloc(ctx,size_of(BootBorrowEnv) as u64) as *BootBorrowEnv;if item==0 as *BootBorrowEnv{return out;}
-  item.binding=p.binding;item.temporary_for=p.temporary_for;item.origins=p.origins;item.depth=p.depth;item.moved=p.moved;
+  item.binding=p.binding;item.temporary_for=p.temporary_for;item.origins=p.origins;item.depth=p.depth;item.moved=p.moved;item.definitely_moved=p.definitely_moved;
   if tail==0 as *BootBorrowEnv{out=item;}else{tail.next=item;}tail=item;p=p.next;
  }return out;
 }
 pub fn br_join(ctx:*BootContext,a:*BootBorrowEnv,b:*BootBorrowEnv)->*BootBorrowEnv{
  let out:*BootBorrowEnv=br_clone(ctx,a);let mut p:*BootBorrowEnv=out;
- while p!=0 as *BootBorrowEnv{let other:*BootBorrowEnv=br_find(b,p.binding);if other!=0 as *BootBorrowEnv{p.origins=br_union(ctx,p.origins,other.origins);p.moved=p.moved||other.moved;}p=p.next;}return out;
+ while p!=0 as *BootBorrowEnv{
+  let other:*BootBorrowEnv=br_find(b,p.binding);
+  if other!=0 as *BootBorrowEnv{
+   p.origins=br_union(ctx,p.origins,other.origins);
+   p.moved=p.moved||other.moved;
+   p.definitely_moved=p.definitely_moved&&other.definitely_moved;
+  }
+  p=p.next;
+ }
+ return out;
 }
 pub fn br_env_equal(a:*BootBorrowEnv,b:*BootBorrowEnv)->bool{
- let mut p:*BootBorrowEnv=a;while p!=0 as *BootBorrowEnv{let other:*BootBorrowEnv=br_find(b,p.binding);if other==0 as *BootBorrowEnv||p.moved!=other.moved||!br_equal(p.origins,other.origins){return false;}p=p.next;}return true;
+ let mut p:*BootBorrowEnv=a;while p!=0 as *BootBorrowEnv{let other:*BootBorrowEnv=br_find(b,p.binding);if other==0 as *BootBorrowEnv||p.moved!=other.moved||p.definitely_moved!=other.definitely_moved||!br_equal(p.origins,other.origins){return false;}p=p.next;}return true;
+}
+// Snapshot before lexical unwinding. Only bindings visible at the jump
+// destination survive. A reached destination may have zero visible locals.
+pub fn br_reach(state:*BootBorrowState,target:*BootBorrowTarget){
+ if target==0 as *BootBorrowTarget||state.ctx.failed{return;}
+ let mut visible:*BootBorrowEnv=state.env;
+ while visible!=0 as *BootBorrowEnv&&visible.depth>target.depth{visible=visible.next;}
+ if target.seen{target.env=br_join(state.ctx,target.env,visible);}
+ else{target.seen=true;target.env=br_clone(state.ctx,visible);}
 }
 pub fn br_used(node:*BootNode,decl:*BootNode)->bool{
  let mut p:*BootNode=node;while p!=0 as *BootNode{

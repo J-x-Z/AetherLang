@@ -3,6 +3,7 @@ use runtime::*;
 use borrow_model::*;
 use borrow_sets::*;
 use enum_model::*;
+use type_model::boot_flow;
 // Checked references are separate from the explicitly manual raw-pointer ABI.
 // Shared aggregate values carry the union of their referenced storage roots.
 // Exclusive aggregate payloads still require projection-aware move tracking.
@@ -145,7 +146,7 @@ fn br_expr(state:*BootBorrowState,node:*BootNode,consume:bool)->*BootBorrowOrigi
    if entry==0 as *BootBorrowEnv{boot_error(state.ctx,node.token,"owned value requires local or parameter storage");return 0 as *BootBorrowOrigin;}
    if entry.moved&&!state.collect{boot_error(state.ctx,node.token,"use of moved owned value");return 0 as *BootBorrowOrigin;}
    br_access(state,br_origin(state.ctx,node.decl,false,0 as *BootNode),consume,node.token);
-   if consume{entry.moved=true;if !state.collect{node.flags=node.flags|BF_OWN_MOVE;}}return 0 as *BootBorrowOrigin;
+   if consume{entry.moved=true;entry.definitely_moved=true;if !state.collect{node.flags=node.flags|BF_OWN_MOVE;}}return 0 as *BootBorrowOrigin;
   }
   if br_reference(node.ty){
    if entry==0 as *BootBorrowEnv{boot_error(state.ctx,node.token,"reference binding has no checked origin");return 0 as *BootBorrowOrigin;}
@@ -191,8 +192,13 @@ fn br_expr(state:*BootBorrowState,node:*BootNode,consume:bool)->*BootBorrowOrigi
  if node.kind==BN_ENUM_FIELD{let origins:*BootBorrowOrigin=br_expr(state,node.left,false);if br_contains(node.ty,0){return origins;}return 0 as *BootBorrowOrigin;}
  if node.kind==BN_CALL{return br_call(state,node);}
  if node.kind==BN_VALUE{
-  let saved:*BootBorrowOrigin=state.yielded;state.yielded=0 as *BootBorrowOrigin;br_statement(state,node.body);
-  let result:*BootBorrowOrigin=state.yielded;state.yielded=saved;br_value_valid(state,node,result,state.depth);return result;
+  let saved:*BootBorrowOrigin=state.yielded;let outer:*BootBorrowTarget=state.yields;
+  let mut target:BootBorrowTarget=BootBorrowTarget{depth:state.depth,seen:false,env:0 as *BootBorrowEnv};
+  state.yields=&mut target as *BootBorrowTarget;state.yielded=0 as *BootBorrowOrigin;
+  br_statement(state,node.body);
+  let result:*BootBorrowOrigin=state.yielded;state.yielded=saved;state.yields=outer;
+  if target.seen{state.env=target.env;}
+  br_value_valid(state,node,result,state.depth);return result;
  }
  if node.kind==BN_STRUCT_VALUE||node.kind==BN_ARRAY||node.kind==BN_ENUM_VALUE||node.kind==BN_REPEAT{
   let mut result:*BootBorrowOrigin=0 as *BootBorrowOrigin;
@@ -205,6 +211,20 @@ fn br_expr(state:*BootBorrowState,node:*BootNode,consume:bool)->*BootBorrowOrigi
    result=br_union(state.ctx,result,origins);item=item.next;
   }
   br_end_operands(state,node);return result;
+ }
+ if node.kind==BN_BINARY&&(node.op==BT_AND||node.op==BT_OR){
+  br_before(state,node.left,false,node.right);
+  if node.left.kind==BN_BOOL{
+   if (node.op==BT_AND&&node.left.value!=0)||(node.op==BT_OR&&node.left.value==0){
+    br_expr(state,node.right,false);
+   }
+   return 0 as *BootBorrowOrigin;
+  }
+  let skipped:*BootBorrowEnv=br_clone(state.ctx,state.env);
+  br_expr(state,node.right,false);
+  if node.right.kind==BN_VALUE&&(boot_flow(node.right.body)&16)==0{state.env=skipped;}
+  else{state.env=br_join(state.ctx,skipped,state.env);}
+  return 0 as *BootBorrowOrigin;
  }
  let saved:*BootBorrowUse=state.live;
  if node.third!=0 as *BootNode{br_live(state,node.third);}
@@ -225,6 +245,48 @@ fn br_return(state:*BootBorrowState,node:*BootNode){
   state.returned=br_union(state.ctx,state.returned,source);p=p.next;
  }
 }
+// Inactive literal branches remain checked, but cannot contribute jumps,
+// aliases or returned storage to the active control-flow path.
+fn br_branch(state:*BootBorrowState,node:*BootNode,reachable:bool)->i32{
+ if reachable{return br_statement(state,node);}
+ let isolated:*BootBorrowState=boot_alloc(state.ctx,size_of(BootBorrowState) as u64) as *BootBorrowState;
+ if state.ctx.failed{return 0;}
+ memcpy(isolated as *void,state as *void,size_of(BootBorrowState) as usize);
+ isolated.breaks=0 as *BootBorrowTarget;isolated.continues=0 as *BootBorrowTarget;isolated.yields=0 as *BootBorrowTarget;
+ return br_statement(isolated,node);
+}
+fn br_loop(state:*BootBorrowState,node:*BootNode)->i32{
+ let saved:*BootBorrowUse=state.live;br_live(state,node);
+ let outer_breaks:*BootBorrowTarget=state.breaks;let outer_continues:*BootBorrowTarget=state.continues;
+ let entry:*BootBorrowEnv=state.env;let mut current:*BootBorrowEnv=entry;
+ let conditional:bool=node.left.kind!=BN_BOOL||node.left.value==0;
+ let mut outcome:i32=1;
+ while !state.ctx.failed{
+  state.env=br_clone(state.ctx,current);br_expr(state,node.left,false);
+  let exit:*BootBorrowEnv=br_clone(state.ctx,state.env);
+  let mut breaks:BootBorrowTarget=BootBorrowTarget{depth:state.depth,seen:false,env:0 as *BootBorrowEnv};
+  let mut continues:BootBorrowTarget=BootBorrowTarget{depth:state.depth,seen:false,env:0 as *BootBorrowEnv};
+  state.breaks=&mut breaks as *BootBorrowTarget;state.continues=&mut continues as *BootBorrowTarget;
+  let reachable:bool=node.left.kind!=BN_BOOL||node.left.value!=0;
+  let body:i32=br_branch(state,node.body,reachable);
+  if reachable&&body==1{br_reach(state,state.continues);}
+  state.breaks=outer_breaks;state.continues=outer_continues;
+  // Only fallthrough and continue reach the next condition. A break
+  // contributes to the loop's exit, never its next iteration.
+  let mut next:*BootBorrowEnv=entry;
+  if continues.seen{next=br_join(state.ctx,entry,continues.env);}
+  if br_env_equal(current,next){
+   if conditional{
+    state.env=exit;
+    if breaks.seen{state.env=br_join(state.ctx,exit,breaks.env);}
+   }else if breaks.seen{state.env=breaks.env;}
+   else{state.env=entry;outcome=0;}
+   break;
+  }
+  current=next;
+ }
+ state.live=saved;return outcome;
+}
 fn br_statement(state:*BootBorrowState,node:*BootNode)->i32{
  if node==0 as *BootNode||state.ctx.failed{return 1;}
  if node.kind==BN_HALT{return 0;}
@@ -237,7 +299,7 @@ fn br_statement(state:*BootBorrowState,node:*BootNode)->i32{
  }
  if node.kind==BN_LET{
   if !br_type(state.ctx,node.ty,node.token,false){return 0;}
-  if node.left==0 as *BootNode&&(node.flags&BF_SCRIPT_UNINIT)!=0{let slot:*BootBorrowEnv=br_install(state,node,0 as *BootBorrowOrigin,state.depth);if slot!=0 as *BootBorrowEnv{slot.moved=true;}return 1;}
+  if node.left==0 as *BootNode&&(node.flags&BF_SCRIPT_UNINIT)!=0{let slot:*BootBorrowEnv=br_install(state,node,0 as *BootBorrowOrigin,state.depth);if slot!=0 as *BootBorrowEnv{slot.moved=true;slot.definitely_moved=true;}return 1;}
   let origins:*BootBorrowOrigin=br_expr(state,node.left,true);if !br_value_valid(state,node,origins,state.depth){return 0;}
   br_install(state,node,origins,state.depth);return 1;
  }
@@ -259,18 +321,25 @@ fn br_statement(state:*BootBorrowState,node:*BootNode)->i32{
   }
   if boot_affine(node.left.ty){
    if node.left.kind!=BN_IDENT{boot_error(state.ctx,node.token,"owned assignment requires a direct binding");return 0;}
-   let entry:*BootBorrowEnv=br_find(state.env,node.left.decl);if entry!=0 as *BootBorrowEnv{if !entry.moved&&!state.collect{boot_error(state.ctx,node.token,"consume the previous owned value before replacing it");return 0;}entry.moved=false;}
+   let entry:*BootBorrowEnv=br_find(state.env,node.left.decl);
+   if entry!=0 as *BootBorrowEnv{
+    if !entry.definitely_moved&&!state.collect{
+     boot_diagnostic(state.ctx,node.token,"E2405","consume the previous owned value on every path before replacing it");return 0;
+    }
+    entry.moved=false;entry.definitely_moved=false;
+   }
   }return 1;
  }
  if node.kind==BN_RETURN{br_return(state,node);return 2;}
- if node.kind==BN_BREAK{return 4;}if node.kind==BN_CONTINUE{return 8;}
+ if node.kind==BN_BREAK{br_reach(state,state.breaks);return 4;}
+ if node.kind==BN_CONTINUE{br_reach(state,state.continues);return 8;}
  if node.kind==BN_IF{
   let saved:*BootBorrowUse=state.live;
   if node.third!=0 as *BootNode{br_live(state,node.third);}
   br_before(state,node.left,false,node.body);state.live=saved;
   let original:*BootBorrowEnv=state.env;
-  state.env=br_clone(state.ctx,original);let yes:i32=br_statement(state,node.body);let yes_env:*BootBorrowEnv=state.env;
-  state.env=br_clone(state.ctx,original);let no:i32=br_statement(state,node.third);let no_env:*BootBorrowEnv=state.env;
+  state.env=br_clone(state.ctx,original);let yes:i32=br_branch(state,node.body,node.left.kind!=BN_BOOL||node.left.value!=0);let yes_env:*BootBorrowEnv=state.env;
+  state.env=br_clone(state.ctx,original);let no:i32=br_branch(state,node.third,node.left.kind!=BN_BOOL||node.left.value==0);let no_env:*BootBorrowEnv=state.env;
   if node.left.kind==BN_BOOL{
    if node.left.value!=0{state.env=yes_env;return yes;}
    state.env=no_env;return no;
@@ -279,16 +348,11 @@ fn br_statement(state:*BootBorrowState,node:*BootNode)->i32{
   if yes==1{state.env=yes_env;return 1;}if no==1{state.env=no_env;return 1;}
   state.env=br_join(state.ctx,yes_env,no_env);return yes|no;
  }
- if node.kind==BN_WHILE{
-  let saved:*BootBorrowUse=state.live;br_live(state,node);let mut current:*BootBorrowEnv=state.env;
-  while !state.ctx.failed{
-   state.env=br_clone(state.ctx,current);br_expr(state,node.left,false);br_statement(state,node.body);
-   let joined:*BootBorrowEnv=br_join(state.ctx,current,state.env);
-   if br_env_equal(current,joined){state.env=joined;break;}current=joined;
-  }
-  state.live=saved;return 1;
+ if node.kind==BN_WHILE{return br_loop(state,node);}
+ if node.kind==BN_YIELD{
+  state.yielded=br_union(state.ctx,state.yielded,br_expr(state,node.left,true));
+  br_reach(state,state.yields);return 16;
  }
- if node.kind==BN_YIELD{state.yielded=br_union(state.ctx,state.yielded,br_expr(state,node.left,true));return 16;}
  if node.kind==BN_EXPR{br_expr(state,node.left,boot_affine(node.left.ty));return 1;}
  return 1;
 }

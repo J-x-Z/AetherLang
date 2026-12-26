@@ -1,0 +1,7 @@
+struct Ticket{id:i32}
+static mut closed:i32=0;
+@drop fn release(x:own Ticket){closed=closed*10+x.id;}
+fn make(n:i32)->own Ticket{unsafe{return Ticket{id:n} as own Ticket;}}
+fn take(x:own Ticket){}
+fn test(b:bool){let x:own Ticket=make(1);let mut n:i32=2;while n>0{n-=1;if b{take(x);continue;}}}
+fn main()->i32{test(true);return closed;}

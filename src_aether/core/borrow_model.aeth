@@ -4,10 +4,18 @@ use runtime::*;
 // Origin sets form a finite lattice: function parameters, globals, and locals.
 pub struct BootBorrowPermit {binding:*BootNode,next:*BootBorrowPermit}
 pub struct BootBorrowOrigin {root:*BootNode,external:bool,permits:*BootBorrowPermit,next:*BootBorrowOrigin}
-pub struct BootBorrowEnv {binding:*BootNode,temporary_for:*BootNode,origins:*BootBorrowOrigin,depth:i32,moved:bool,next:*BootBorrowEnv}
+// A read requires no reachable move. Replacement of an owner requires a
+// move on every reaching path. One bit cannot express both obligations.
+pub struct BootBorrowEnv {
+ binding:*BootNode,temporary_for:*BootNode,origins:*BootBorrowOrigin,depth:i32,
+ moved:bool,definitely_moved:bool,next:*BootBorrowEnv
+}
+pub struct BootBorrowTarget {depth:i32,seen:bool,env:*BootBorrowEnv}
 pub struct BootBorrowSummary {function:*BootNode,origins:*BootBorrowOrigin,next:*BootBorrowSummary}
 pub struct BootBorrowUse {node:*BootNode,depth:i32,next:*BootBorrowUse}
-pub struct BootBorrowState {ctx:*BootContext,env:*BootBorrowEnv,depth:i32,summaries:*BootBorrowSummary,collect:bool,returned:*BootBorrowOrigin,yielded:*BootBorrowOrigin,live:*BootBorrowUse}
+pub struct BootBorrowState {ctx:*BootContext,env:*BootBorrowEnv,depth:i32,summaries:*BootBorrowSummary,collect:bool,returned:*BootBorrowOrigin,yielded:*BootBorrowOrigin,live:*BootBorrowUse,
+ breaks:*BootBorrowTarget,continues:*BootBorrowTarget,yields:*BootBorrowTarget
+}
 
 pub fn br_contains(ty:*BootType,depth:i32)->bool{
  if ty==0 as *BootType||depth>256{return false;}
