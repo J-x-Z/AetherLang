@@ -1,0 +1,560 @@
+// Host-only composite planner. Candidate IDs identify already verified
+// implementations; no code pointers or untrusted resources enter the planner.
+use alloc::alloc_zeroed;
+extern "C" {
+    fn free(p:*void);
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+    fn snprintf(dst:*u8,n:usize,fmt:*u8,...)->i32;
+}
+pub const ACP_OK:i32=0;
+pub const ACP_ACCEPT:i32=0;
+pub const ACP_MAX_NODES:u32=128;
+pub const ACP_MAX_CANDIDATES:u32=1024;
+pub const ACP_MAX_BEAM:u32=64;
+pub const ACP_X:u32=4294967295;
+pub const ACP_NONE:u32=4294967294;
+pub const ACP_Y:u32=4294967293;
+pub const ACP_CPU:u32=0;
+pub const ACP_METAL:u32=1;
+pub const ACP_VULKAN:u32=2;
+pub const ACP_OUTPUT:u32=1;
+pub const ACP_NO_FUSE:u32=2;
+pub const ACP_AVAILABLE:u32=1;
+pub const ACP_VERIFIED:u32=2;
+pub const ACP_SAFE:u32=4;
+pub const ACP_DETERMINISTIC:u32=8;
+pub const ACP_LATENCY:u32=0;
+pub const ACP_THROUGHPUT:u32=1;
+pub const ACP_PEAK:u32=2;
+pub const ACP_ENERGY:u32=3;
+pub const ACP_BALANCED:u32=4;
+pub const ACP_REALTIME:u32=5;
+pub const ACP_REPEATABLE:u32=6;
+pub const ACP_FIXED:u32=1;
+pub const ACP_PARALLEL:u32=2;
+pub const ACP_EXHAUSTIVE:u32=4;
+pub const ACP_SAFE_ONLY:u32=8;
+pub const ACP_EXACT:u32=1;
+pub const ACP_BOUNDED:u32=2;
+pub const ACP_PREVIOUS:u32=4;
+pub const ACP_FALLBACK:u32=8;
+pub const ACP_LOCKED:u32=16;
+pub const ACP_INVALID:i32=-1;
+pub const ACP_NO_PLAN:i32=-2;
+pub const ACP_LIMIT:i32=-3;
+pub const ACP_MEMORY:i32=-4;
+pub const ACP_FIXED_INVALID:i32=-5;
+pub const ACP_BUFFER:i32=-6;
+pub const ACP_OVERFLOW:i32=-7;
+pub const ACP_UNAVAILABLE:i32=1;
+pub const ACP_UNVERIFIED:i32=2;
+pub const ACP_CONTRACT:i32=3;
+pub const ACP_FEATURES:i32=4;
+pub const ACP_ALIGNMENT:i32=5;
+pub const ACP_FUSION:i32=6;
+pub const ACP_POLICY:i32=7;
+pub const ACP_COST:i32=8;
+const ACP_INF:u64=18446744073709551615;
+
+pub struct ACPNode {pub x:u32,pub y:u32,pub flags:u32,pub contract:u32,pub bytes:u64}
+pub struct ACPCandidate {
+    pub node:u32,pub id:u32,pub domain:u32,pub flags:u32,
+    pub contract:u32,pub alignment:u32,pub features:u32,pub span:u32,
+    pub ns:u64,pub scratch:u64,pub energy_pj:u64,pub dispatch_ns:u64,pub compile_ns:u64
+}
+pub struct ACPTransfer {pub fixed_ns:u64,pub ns_per_kib:u64,pub pj_per_kib:u64}
+pub struct ACPConfig {
+    pub objective:u32,pub flags:u32,pub beam:u32,pub hysteresis_ppm:u32,
+    pub input_domain:u32,pub output_domain:u32,pub features:u32,pub alignment:u32,
+    pub memory_limit:u64,pub deadline_ns:u64,pub compile_divisor:u64,
+    pub queue_ns:[u64;3],pub latency_weight:u64,pub energy_weight:u64,pub memory_weight:u64,
+    pub x_bytes:u64,pub y_bytes:u64
+}
+pub struct ACPChoice {
+    pub id:u32,pub domain:u32,pub span:u32,pub flags:u32,
+    pub start_ns:u64,pub finish_ns:u64,pub transfer_ns:u64
+}
+pub struct ACPResult {
+    pub flags:u32,pub n:u32,pub visited:u32,pub pruned:u32,pub rejected:u32,
+    pub groups:u32,pub transfers:u32,pub switches:u32,
+    pub cost:u64,pub latency_ns:u64,pub period_ns:u64,pub peak:u64,pub energy_pj:u64,pub transfer_ns:u64
+}
+
+#[no_mangle]
+pub fn acp_abi()->u32 {1}
+fn acp_add(a:u64,b:u64)->u64 {if b>ACP_INF-a {ACP_INF} else {a+b}}
+fn acp_mul(a:u64,b:u64)->u64 {if b!=0 && a>ACP_INF/b {ACP_INF} else {a*b}}
+fn acp_max(a:u64,b:u64)->u64 {if a>b {a} else {b}}
+fn acp_ceil(a:u64,b:u64)->u64 {a/b+(if a%b==0 {0 as u64} else {1 as u64})}
+fn acp_key(id:u32,n:u32)->u32 {if id==ACP_X {n} else if id==ACP_Y {n+1} else {id}}
+fn acp_valid(id:u32,at:u32)->bool {id<at || id==ACP_X || id==ACP_Y || id==ACP_NONE}
+fn acp_alignment(a:u32)->bool {a==0 || (a&(a-1))==0}
+
+// A copy is retained per domain through its last use. The original external
+// resource is borrowed; extra resident copies and all outputs count as live.
+struct ACPValue {
+    bytes:u64,held:u64,until:u64,ready:[u64;3],
+    source:u32,mask:u32,lane:u32
+}
+struct ACPState {
+    values:[ACPValue;130],choices:[ACPChoice;128],result:ACPResult,
+    available:[u64;3],service:[u64;3],release:[u64;3],
+    frontier:u64,wall:u64,compile:u64,live:u64,next:u32,domain:u32
+}
+struct ACPGraph {
+    cfg:*ACPConfig,nodes:*ACPNode,candidates:*ACPCandidate,edges:*ACPTransfer,
+    n:u32,m:u32,last:[u32;130],first:[u32;128],link:[u32;1024],ways:[u32;129],
+    visited:u32,pruned:u32,rejected:u32,overflow:u32,
+    best:*ACPState,initial:*ACPState
+}
+
+fn acp_graph(g:*ACPGraph,c:*ACPConfig,nodes:*ACPNode,n:u32)->bool {
+    if c==0 as *ACPConfig || nodes==0 as *ACPNode || n==0 || n>128 ||
+       c.input_domain>2 || c.output_domain>2 || c.objective>6 || c.flags>15 ||
+       c.hysteresis_ppm>1000000 || c.beam>64 || !acp_alignment(c.alignment) ||
+       (c.objective==ACP_REALTIME && c.deadline_ns==0) {return false;}
+    g.cfg=c;g.nodes=nodes;g.n=n;
+    let mut i:u32=0;
+    while i<n {
+        let v:*ACPNode=nodes+i;
+        if !acp_valid(v.x,i) || !acp_valid(v.y,i) || v.bytes==0 || v.flags>3 {return false;}
+        g.last[i]=i;
+        if v.x!=ACP_NONE {g.last[acp_key(v.x,n)]=i;}
+        if v.y!=ACP_NONE {g.last[acp_key(v.y,n)]=i;}
+        i+=1;
+    }
+    i=0;
+    while i<n {
+        if i+1==n || (nodes[i].flags&ACP_OUTPUT)!=0 {g.last[i]=n;}
+        i+=1;
+    }
+    true
+}
+fn acp_reason(g:*ACPGraph,k:*ACPCandidate)->i32 {
+    let c:*ACPConfig=g.cfg;
+    if k.node>=g.n || k.span==0 || k.span>g.n-k.node || k.domain>2 || k.id==0 || k.flags>15 {
+        return ACP_INVALID;
+    }
+    if (k.flags&ACP_AVAILABLE)==0 {return ACP_UNAVAILABLE;}
+    if (k.flags&ACP_VERIFIED)==0 {return ACP_UNVERIFIED;}
+    if (k.features&(~c.features))!=0 {return ACP_FEATURES;}
+    if !acp_alignment(k.alignment) || (k.alignment>1 && k.alignment>c.alignment) {return ACP_ALIGNMENT;}
+    if ((c.flags&ACP_SAFE_ONLY)!=0 && (k.flags&ACP_SAFE)==0) ||
+       (c.objective==ACP_REPEATABLE && (k.flags&ACP_DETERMINISTIC)==0) {return ACP_POLICY;}
+    if k.ns==0 || ((c.objective==ACP_ENERGY ||
+       (c.objective==ACP_BALANCED && c.energy_weight!=0)) && k.energy_pj==0) {return ACP_COST;}
+    let mut i:u32=k.node;
+    while i<k.node+k.span {
+        let v:*ACPNode=g.nodes+i;
+        if v.contract!=k.contract {return ACP_CONTRACT;}
+        if k.span>1 && (v.flags&ACP_NO_FUSE)!=0 {return ACP_FUSION;}
+        if i!=k.node {
+            // Fusing a chain never hides an external reader, a named
+            // output or a second internal dependency on an older value.
+            if v.x!=i-1 || g.last[i-1]!=i || (v.y>=k.node && v.y<i-1) {return ACP_FUSION;}
+        }
+        i+=1;
+    }
+    0
+}
+#[no_mangle]
+pub fn acp_filter(c:*ACPConfig,nodes:*ACPNode,n:u32,k:*ACPCandidate)->i32 {
+    if k==0 as *ACPCandidate {return ACP_INVALID;}
+    let g:*ACPGraph=alloc_zeroed(1,size_of(ACPGraph) as u64) as *ACPGraph;
+    if g==0 as *ACPGraph {return ACP_MEMORY;}
+    let rc:i32=if acp_graph(g,c,nodes,n) {acp_reason(g,k)} else {ACP_INVALID};
+    free(g as *void);rc
+}
+
+// The host serializes each domain and has one transfer lane. Dispatch
+// starts are nondecreasing in topological order. At any point outstanding
+// deallocations belong to at most three running tasks, one per domain.
+fn acp_advance(s:*ACPState,now:u64) {
+    s.frontier=now;
+    let mut d:u32=0;
+    while d<3 {
+        if s.available[d]<=now {s.live-=s.release[d];s.release[d]=0;}
+        d+=1;
+    }
+}
+fn acp_reserve(s:*ACPState,bytes:u64) {
+    s.live=acp_add(s.live,bytes);
+    s.result.peak=acp_max(s.result.peak,s.live);
+}
+fn acp_copy(g:*ACPGraph,s:*ACPState,id:u32,d:u32)->u64 {
+    let v:*ACPValue=&mut s.values[id] as *ACPValue;
+    let flag:u32=(1 as u32)<<d;
+    if (v.mask&flag)==0 {
+        let t:*ACPTransfer=g.edges+v.source*3+d;
+        let kib:u64=acp_ceil(v.bytes,1024);
+        let delay:u64=acp_add(t.fixed_ns,acp_mul(kib,t.ns_per_kib));
+        let start:u64=acp_max(s.frontier,v.ready[v.source]);
+        acp_advance(s,start);
+        acp_reserve(s,v.bytes);
+        v.held=acp_add(v.held,v.bytes);v.mask|=flag;
+        v.ready[d]=acp_add(start,delay);
+        s.frontier=v.ready[d];
+        s.result.transfers+=1;
+        s.result.transfer_ns=acp_add(s.result.transfer_ns,delay);
+        s.result.energy_pj=acp_add(s.result.energy_pj,acp_mul(kib,t.pj_per_kib));
+    }
+    v.ready[d]
+}
+fn acp_release(g:*ACPGraph,s:*ACPState,id:u32,last:u32,d:u32) {
+    let v:*ACPValue=&mut s.values[id] as *ACPValue;
+    if s.available[d]>=v.until {v.until=s.available[d];v.lane=d;}
+    if g.last[id]<=last && v.held!=0 {
+        s.release[v.lane]=acp_add(s.release[v.lane],v.held);
+        v.held=0;
+    }
+}
+fn acp_score(g:*ACPGraph,s:*ACPState)->bool {
+    let r:*ACPResult=&mut s.result as *ACPResult;
+    let c:*ACPConfig=g.cfg;
+    r.latency_ns=acp_add(s.wall,s.compile);
+    let mut period:u64=r.transfer_ns;
+    let mut d:u32=0;
+    while d<3 {period=acp_max(period,s.service[d]);d+=1;}
+    r.period_ns=if (c.flags&ACP_PARALLEL)!=0 {acp_add(period,s.compile)} else {r.latency_ns};
+    r.cost=r.latency_ns;
+    if c.objective==ACP_PEAK {r.cost=r.peak;}
+    if c.objective==ACP_THROUGHPUT {r.cost=r.period_ns;}
+    if c.objective==ACP_ENERGY {r.cost=r.energy_pj;}
+    if c.objective==ACP_BALANCED {
+        let default_weights:bool=(c.latency_weight|c.energy_weight|c.memory_weight)==0;
+        let lw:u64=if default_weights {1} else {c.latency_weight};
+        let mw:u64=if default_weights {1} else {c.memory_weight};
+        let ew:u64=c.energy_weight;
+        r.cost=acp_add(acp_mul(lw,r.latency_ns),acp_add(acp_mul(mw,acp_ceil(r.peak,1024)),acp_mul(ew,r.energy_pj)));
+    }
+    if r.cost==ACP_INF || r.latency_ns==ACP_INF || r.period_ns==ACP_INF || r.peak==ACP_INF ||
+       r.energy_pj==ACP_INF || r.transfer_ns==ACP_INF {g.overflow=1;return false;}
+    (c.memory_limit==0 || r.peak<=c.memory_limit) && (c.deadline_ns==0 || r.latency_ns<=c.deadline_ns)
+}
+fn acp_extend(g:*ACPGraph,s:*ACPState,k:*ACPCandidate)->bool {
+    let c:*ACPConfig=g.cfg;
+    let d:u32=k.domain;
+    let first:u32=k.node;
+    let last:u32=first+k.span-1;
+    let before:u64=s.result.transfer_ns;
+    let mut start:u64=acp_max(s.frontier,s.available[d]);
+    let mut i:u32=first;
+    while i<=last {
+        let node:*ACPNode=g.nodes+i;
+        if i==first && node.x!=ACP_NONE {
+            start=acp_max(start,acp_copy(g,s,acp_key(node.x,g.n),d));
+        }
+        if node.y!=ACP_NONE && (node.y<first || node.y>=g.n) {
+            start=acp_max(start,acp_copy(g,s,acp_key(node.y,g.n),d));
+        }
+        i+=1;
+    }
+    acp_advance(s,start);
+    let work:u64=acp_add(k.ns,k.dispatch_ns);
+    let finish:u64=acp_add(start,work);
+    s.service[d]=acp_add(s.service[d],work);
+    s.available[d]=finish;
+    s.wall=acp_max(s.wall,finish);
+    s.compile=acp_add(s.compile,acp_ceil(k.compile_ns,acp_max(1,c.compile_divisor)));
+    s.result.energy_pj=acp_add(s.result.energy_pj,k.energy_pj);
+    if first!=0 && s.domain!=d {s.result.switches+=1;}
+    s.domain=d;s.result.groups+=1;
+    let v:*ACPValue=&mut s.values[last] as *ACPValue;
+    v.bytes=g.nodes[last].bytes;v.held=v.bytes;v.source=d;v.mask=(1 as u32)<<d;
+    v.ready[d]=finish;
+    acp_reserve(s,acp_add(v.bytes,k.scratch));
+    s.release[d]=k.scratch;
+    i=first;
+    while i<=last {
+        let arg:*ACPNode=g.nodes+i;
+        if i==first && arg.x!=ACP_NONE {acp_release(g,s,acp_key(arg.x,g.n),last,d);}
+        if arg.y!=ACP_NONE && (arg.y<first || arg.y>=g.n) {
+            acp_release(g,s,acp_key(arg.y,g.n),last,d);
+        }
+        let entry:*ACPChoice=&mut s.choices[i] as *ACPChoice;
+        entry.domain=d;entry.start_ns=start;entry.finish_ns=finish;entry.flags=k.flags;
+        i+=1;
+    }
+    acp_release(g,s,last,last,d);
+    s.choices[first].id=k.id;s.choices[first].span=k.span;
+    s.choices[first].transfer_ns=s.result.transfer_ns-before;
+    if (c.flags&ACP_PARALLEL)==0 {s.frontier=finish;}
+    s.next=last+1;
+    if s.next==g.n {
+        i=0;
+        while i<g.n {
+            if g.last[i]==g.n {s.wall=acp_max(s.wall,acp_copy(g,s,i,c.output_domain));}
+            i+=1;
+        }
+    }
+    acp_score(g,s)
+}
+
+// Build deterministic per-node lists. Count complete paths before choosing
+// a search strategy, so impossible suffixes never occupy the beam.
+fn acp_index(g:*ACPGraph)->i32 {
+    // Reserve IDs before filtering: otherwise a disabled entry and an
+    // unrelated active entry could silently alias the same previous ID.
+    let mut rejected:[u8;1024]=[0;1024];
+    let mut i:u32=0;
+    while i<g.m {
+        let k:*ACPCandidate=g.candidates+i;
+        let why:i32=acp_reason(g,k);
+        if why<0 {return why;}
+        if why!=0 {g.rejected+=1;rejected[i]=1;}
+        let mut p:u32=g.first[k.node];
+        let mut prior:u32=0;
+        while p!=0 && g.candidates[p-1].id<k.id {prior=p;p=g.link[p-1];}
+        if p!=0 && g.candidates[p-1].id==k.id {return ACP_INVALID;}
+        if prior==0 {g.first[k.node]=i+1;} else {g.link[prior-1]=i+1;}
+        g.link[i]=p;
+        i+=1;
+    }
+    i=0;
+    while i<g.n {
+        let mut link:*u32=&mut g.first[i] as *u32;
+        while *link!=0 {
+            let index:u32=(*link)-1;
+            if rejected[index]!=0 {*link=g.link[index];}
+            else {link=&mut g.link[index] as *u32;}
+        }
+        i+=1;
+    }
+    g.ways[g.n]=1;
+    i=g.n;
+    while i>0 {
+        i-=1;
+        let mut p:u32=g.first[i];
+        while p!=0 {
+            g.ways[i]+=g.ways[i+g.candidates[p-1].span];
+            if g.ways[i]>=65537 {g.ways[i]=65537;break;}
+            p=g.link[p-1];
+        }
+    }
+    0
+}
+fn acp_init(g:*ACPGraph,s:*ACPState) {
+    let mut i:u32=0;
+    while i<3 {s.available[i]=g.cfg.queue_ns[i];i+=1;}
+    s.values[g.n].bytes=g.cfg.x_bytes;
+    s.values[g.n+1].bytes=g.cfg.y_bytes;
+    i=0;
+    while i<g.n {
+        let node:*ACPNode=g.nodes+i;
+        if (node.x==ACP_X || node.y==ACP_X) && s.values[g.n].bytes==0 {s.values[g.n].bytes=node.bytes;}
+        if (node.x==ACP_Y || node.y==ACP_Y) && s.values[g.n+1].bytes==0 {s.values[g.n+1].bytes=node.bytes;}
+        i+=1;
+    }
+    while i<g.n+2 {
+        s.values[i].source=g.cfg.input_domain;
+        s.values[i].mask=(1 as u32)<<g.cfg.input_domain;
+        i+=1;
+    }
+}
+fn acp_assign(dst:*ACPState,src:*ACPState) {
+    memcpy(dst as *void,src as *void,size_of(ACPState) as usize);
+}
+fn acp_better(a:*ACPState,b:*ACPState)->bool {
+    if b.next==0 {return true;}
+    let x:*ACPResult=&a.result as *ACPResult;
+    let y:*ACPResult=&b.result as *ACPResult;
+    // Compare relative costs for prefixes covering different numbers of
+    // nodes. Only the remainders are cross-multiplied (both at most 127).
+    if a.next!=b.next {
+        let m:u64=a.next as u64;
+        let n:u64=b.next as u64;
+        if x.cost/m!=y.cost/n {return x.cost/m<y.cost/n;}
+        if (x.cost%m)*n!=(y.cost%n)*m {return (x.cost%m)*n<(y.cost%n)*m;}
+        return a.next>b.next;
+    }
+    if x.cost!=y.cost {return x.cost<y.cost;}
+    if x.latency_ns!=y.latency_ns {return x.latency_ns<y.latency_ns;}
+    if x.peak!=y.peak {return x.peak<y.peak;}
+    if x.energy_pj!=y.energy_pj {return x.energy_pj<y.energy_pj;}
+    if x.switches!=y.switches {return x.switches<y.switches;}
+    let mut i:u32=0;
+    while i<a.next {
+        if a.choices[i].id!=b.choices[i].id {return a.choices[i].id<b.choices[i].id;}
+        i+=1;
+    }
+    false
+}
+fn acp_keep(g:*ACPGraph,s:*ACPState) {
+    if acp_better(s,g.best) {acp_assign(g.best,s);}
+}
+fn acp_exact(g:*ACPGraph,parent:*ACPState,work:*ACPState) {
+    let mut p:u32=g.first[parent.next];
+    while p!=0 {
+        let k:*ACPCandidate=g.candidates+(p-1);
+        if g.ways[k.node+k.span]!=0 {
+            g.visited+=1;
+            acp_assign(work,parent);
+            if !acp_extend(g,work,k) {g.pruned+=1;}
+            else if work.next==g.n {acp_keep(g,work);}
+            else {acp_exact(g,work,work+1);}
+        }
+        p=g.link[p-1];
+    }
+}
+
+struct ACPBeam {pool:*ACPState,order:[u32;64],count:u32,width:u32}
+fn acp_at(b:*ACPBeam,i:u32)->*ACPState {b.pool+b.order[i]}
+fn acp_offer(g:*ACPGraph,b:*ACPBeam,s:*ACPState) {
+    let mut pos:u32=b.count;
+    while pos!=0 && acp_better(s,acp_at(b,pos-1)) {pos-=1;}
+    if pos==b.width {g.pruned+=1;return;}
+    let mut slot:u32=b.count;
+    if slot==b.width {slot=b.order[b.width-1];g.pruned+=1;}
+    else {b.count+=1;}
+    let mut j:u32=b.count-1;
+    while j>pos {b.order[j]=b.order[j-1];j-=1;}
+    b.order[pos]=slot;
+    acp_assign(b.pool+slot,s);
+}
+fn acp_beam(g:*ACPGraph,work:*ACPState,width:u32) {
+    let mut a:ACPBeam=ACPBeam{pool:work,order:[0;64],count:1,width:width};
+    let mut b:ACPBeam=ACPBeam{pool:work+width,order:[0;64],count:0,width:width};
+    let mut source:*ACPBeam=&mut a as *ACPBeam;
+    let mut dest:*ACPBeam=&mut b as *ACPBeam;
+    let child:*ACPState=work+2*width;
+    acp_assign(work,g.initial);
+    let mut i:u32=0;
+    while i<g.n && source.count!=0 {
+        dest.count=0;
+        let mut j:u32=0;
+        while j<source.count {
+            let parent:*ACPState=acp_at(source,j);
+            if parent.next>i {acp_offer(g,dest,parent);}
+            else {
+                let mut p:u32=g.first[i];
+                while p!=0 {
+                    let k:*ACPCandidate=g.candidates+(p-1);
+                    if g.ways[i+k.span]!=0 {
+                        g.visited+=1;
+                        acp_assign(child,parent);
+                        if !acp_extend(g,child,k) {g.pruned+=1;}
+                        else if child.next==g.n {acp_keep(g,child);}
+                        else {acp_offer(g,dest,child);}
+                    }
+                    p=g.link[p-1];
+                }
+            }
+            j+=1;
+        }
+        let temp:*ACPBeam=source;source=dest;dest=temp;
+        i+=1;
+    }
+}
+
+// A previous schedule must remain legal under today's contracts, queue
+// depths, energy estimates and memory budget. Never trust its old score.
+fn acp_replay(g:*ACPGraph,s:*ACPState,ids:*u32)->bool {
+    acp_assign(s,g.initial);
+    while s.next<g.n {
+        let mut p:u32=g.first[s.next];
+        while p!=0 {
+            let k:*ACPCandidate=g.candidates+(p-1);
+            if ids==0 as *u32 {
+                if k.span==1 && (k.flags&ACP_SAFE)!=0 {break;}
+            } else if ids[s.next]==k.id {break;}
+            p=g.link[p-1];
+        }
+        if p==0 {return false;}
+        let k:*ACPCandidate=g.candidates+(p-1);
+        if ids!=0 as *u32 {
+            let mut j:u32=s.next+1;
+            while j<s.next+k.span {if ids[j]!=0 {return false;}j+=1;}
+        }
+        if !acp_extend(g,s,k) {return false;}
+    }
+    true
+}
+fn acp_stay(old:u64,proposed:u64,ppm:u32)->bool {
+    if old<=proposed {return true;}
+    let p:u64=ppm as u64;
+    old-proposed<=(old/1000000)*p+((old%1000000)*p)/1000000
+}
+fn acp_solve(g:*ACPGraph,ids:*u32,pool:*ACPState,exact:bool,width:u32)->i32 {
+    let c:*ACPConfig=g.cfg;
+    g.initial=pool;g.best=pool+1;
+    acp_init(g,g.initial);
+    let prior:*ACPState=pool+2;
+    let valid:bool=ids!=0 as *u32 && acp_replay(g,prior,ids);
+    if (c.flags&ACP_FIXED)!=0 {
+        if !valid {return ACP_FIXED_INVALID;}
+        acp_assign(g.best,prior);
+        g.best.result.flags=ACP_PREVIOUS|ACP_LOCKED;
+        return 0;
+    }
+    if g.ways[0]==0 {return ACP_NO_PLAN;}
+    if exact {acp_exact(g,g.initial,pool+3);}
+    else {acp_beam(g,pool+3,width);}
+    let mut flags:u32=if exact {ACP_EXACT} else {ACP_BOUNDED};
+    if ids!=0 as *u32 && !valid {flags|=ACP_FALLBACK;}
+    if valid && (g.best.next==0 || acp_stay(prior.result.cost,g.best.result.cost,c.hysteresis_ppm)) {
+        acp_assign(g.best,prior);flags|=ACP_PREVIOUS;
+    }
+    if g.best.next==0 {
+        // A narrow beam may discard the only path meeting a later limit.
+        if !exact && acp_replay(g,prior,0 as *u32) {
+            acp_assign(g.best,prior);flags|=ACP_FALLBACK;
+        } else if g.overflow!=0 {return ACP_OVERFLOW;}
+        else {return ACP_NO_PLAN;}
+    }
+    g.best.result.flags=flags;
+    0
+}
+#[no_mangle]
+pub fn acp_plan(c:*ACPConfig,nodes:*ACPNode,n:u32,candidates:*ACPCandidate,m:u32,
+                edges:*ACPTransfer,ids:*u32,out:*ACPChoice,result:*ACPResult)->i32 {
+    if candidates==0 as *ACPCandidate || edges==0 as *ACPTransfer ||
+       out==0 as *ACPChoice || result==0 as *ACPResult || m==0 {return ACP_INVALID;}
+    if n>128 || m>1024 {return ACP_LIMIT;}
+    let g:*ACPGraph=alloc_zeroed(1,size_of(ACPGraph) as u64) as *ACPGraph;
+    if g==0 as *ACPGraph {return ACP_MEMORY;}
+    if !acp_graph(g,c,nodes,n) {free(g as *void);return ACP_INVALID;}
+    g.candidates=candidates;g.m=m;g.edges=edges;
+    let err:i32=acp_index(g);
+    if err!=0 {free(g as *void);return err;}
+    let fixed:bool=(c.flags&ACP_FIXED)!=0;
+    let exact:bool=g.ways[0]<=65536/n;
+    if !fixed && !exact && (c.flags&ACP_EXHAUSTIVE)!=0 {free(g as *void);return ACP_LIMIT;}
+    let width:u32=if c.beam==0 {16} else {c.beam};
+    let count:u32=if fixed {3} else if exact {3+n} else {4+width*2};
+    let pool:*ACPState=alloc_zeroed(count as u64,size_of(ACPState) as u64) as *ACPState;
+    if pool==0 as *ACPState {free(g as *void);return ACP_MEMORY;}
+    let rc:i32=acp_solve(g,ids,pool,exact,width);
+    if rc==0 {
+        g.best.result.n=n;g.best.result.visited=g.visited;
+        g.best.result.pruned=g.pruned;g.best.result.rejected=g.rejected;
+        *result=g.best.result;
+        memcpy(out as *void,&g.best.choices[0] as *ACPChoice as *void,
+               (n as usize)*(size_of(ACPChoice) as usize));
+    }
+    free(pool as *void);free(g as *void);rc
+}
+#[no_mangle]
+pub fn acp_explain(r:*ACPResult,out:*ACPChoice,n:u32,buf:*u8,capacity:u32)->i32 {
+    if r==0 as *ACPResult || out==0 as *ACPChoice || buf==0 as *u8 ||
+       n==0 || n>128 || r.n!=n || capacity==0 {return ACP_INVALID;}
+    let method:*u8=if (r.flags&ACP_LOCKED)!=0 {"fixed"} else if (r.flags&ACP_EXACT)!=0 {"exact"} else {"beam"};
+    let source:*u8=if (r.flags&ACP_PREVIOUS)!=0 {"previous"} else if (r.flags&ACP_FALLBACK)!=0 {"fallback"} else {"search"};
+    let mut count:i32=snprintf(buf,capacity as usize,
+        "method=%s selection=%s flags=%u groups=%u cost=%llu latency_ns=%llu period_ns=%llu peak=%llu energy_pj=%llu transfers=%u transfer_ns=%llu switches=%u visited=%u pruned=%u rejected=%u\n",
+        method,source,r.flags,r.groups,r.cost,r.latency_ns,r.period_ns,r.peak,r.energy_pj,
+        r.transfers,r.transfer_ns,r.switches,r.visited,r.pruned,r.rejected);
+    if count<0 || (count as u32)>=capacity {*buf=0;return ACP_BUFFER;}
+    let mut i:u32=0;
+    while i<n {
+        let step:*ACPChoice=out+i;
+        if step.id==0 || step.span==0 || step.span>n-i || step.domain>2 {*buf=0;return ACP_INVALID;}
+        let domain:*u8=if step.domain==0 {"CPU"} else if step.domain==1 {"Metal"} else {"Vulkan"};
+        let left:u32=capacity-(count as u32);
+        let len:i32=snprintf(buf+(count as u32),left as usize,
+            "node=%u span=%u id=%u domain=%s start_ns=%llu finish_ns=%llu input_transfer_ns=%llu\n",
+            i,step.span,step.id,domain,step.start_ns,step.finish_ns,step.transfer_ns);
+        if len<0 || (len as u32)>=left {*buf=0;return ACP_BUFFER;}
+        count+=len;i+=step.span;
+    }
+    count
+}
