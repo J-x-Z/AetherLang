@@ -1,0 +1,388 @@
+// Nonblocking resource lifetimes for one host-owned shared arena.
+// The serialized event owner posts ordered GPU completion watermarks.
+// No metadata allocation or unbounded retries on the frame path.
+use alloc::alloc_zeroed;
+extern "C" {
+    fn free(ptr:*void);
+    fn memmove(dst:*void,src:*void,n:usize)->*void;
+}
+
+pub const AG_POOL_OK:i32=0;
+pub const AG_POOL_INVALID:i32=-1;
+pub const AG_POOL_STALE:i32=-2;
+pub const AG_POOL_BUSY:i32=-3;
+pub const AG_POOL_AGAIN:i32=-4;
+pub const AG_POOL_LIMIT:i32=-5;
+pub const AG_POOL_FRAGMENTED:i32=-6;
+pub const AG_POOL_EXHAUSTED:i32=-7;
+pub const AG_POOL_QUEUES:u32=4;
+pub const AG_POOL_USED:u32=0;
+pub const AG_POOL_PEAK:u32=1;
+pub const AG_POOL_LIVE:u32=2;
+pub const AG_POOL_DEFERRED:u32=3;
+pub const AG_POOL_ALLOCATIONS:u32=4;
+pub const AG_POOL_RECLAIMED:u32=5;
+pub const AG_POOL_STALLS:u32=6;
+pub const AG_POOL_WRAPS:u32=7;
+pub const AG_POOL_MAPS:u32=8;
+pub const AG_POOL_REFS:u32=9;
+pub const AG_POOL_COPIES:u32=10;
+pub const AG_POOL_COPIED_BYTES:u32=11;
+pub const AG_POOL_SUBMISSIONS:u32=12;
+pub const AG_POOL_ROLLBACKS:u32=13;
+pub const AG_POOL_BUDGET:u32=14;
+pub const AG_POOL_WINDOW:u32=15;
+pub const AG_POOL_DEFERRED_BYTES:u32=16;
+pub const AG_POOL_PEAK_END:u32=17;
+pub const AG_POOL_PEAK_LIVE:u32=18;
+const NO_GAP:u64=18446744073709551615;
+
+struct Lease {
+    id:u64, offset:u64, bytes:u64, charge:u64, frame:u64, fence:[u64;4],
+    refs:u32, prev:u32, next:u32, mapped:bool, retired:bool, prepared:bool
+}
+struct Pool {
+    base:*u8, span:u64, cursor:u64, limit:u32, exhausted:u32,
+    head:u32, first_free:u32, last_free:u32, nodes:*Lease,
+    sent:[u64;4], done:[u64;4], stats:[u64;19],
+    batch:*u32, count:u32, queue:u32, fence:u64, ticket:u64
+}
+
+// IDs use the high half as namespace. Within a pool, IDs for slot i
+// form i, i+limit, i+2*limit, ... . Never wrap an exhausted generation.
+// The free FIFO spreads generations over the available metadata slots.
+#[no_mangle]
+pub fn ag_pool_new(base:*u8,window:u64,budget:u64,slots:u32,epoch:u32)->*void {
+    let max:u64=(((-1 as isize) as usize)>>1) as u64;
+    if epoch==0 || slots==0 || slots>65535 || base==0 as *u8 || window==0 ||
+       budget==0 || window>max || budget>max || (base as u64)>max*2+1-window {
+        return 0 as *void;
+    }
+    let p:*Pool=alloc_zeroed(1,size_of(Pool) as u64) as *Pool;
+    if p==0 as *Pool {return 0 as *void;}
+    p.nodes=alloc_zeroed((slots as u64)+1,size_of(Lease) as u64) as *Lease;
+    p.batch=alloc_zeroed(slots as u64,size_of(u32) as u64) as *u32;
+    if p.nodes==0 as *Lease || p.batch==0 as *u32 {
+        free(p.batch as *void);free(p.nodes as *void);free(p as *void);
+        return 0 as *void;
+    }
+    p.ticket=(epoch as u64)<<32;
+    p.base=base;p.limit=slots;p.first_free=1;p.last_free=slots;
+    // A caller may reserve a larger virtual aperture. Keep even the
+    // *union* of all touched bytes inside the physical backing budget.
+    p.span=if window<budget {window} else {budget};
+    p.stats[AG_POOL_BUDGET]=budget;p.stats[AG_POOL_WINDOW]=window;
+    let mut i:u32=1;
+    while i<=slots {
+        p.nodes[i].id=((epoch as u64)<<32)+(i as u64);
+        if i<slots {p.nodes[i].next=i+1;}
+        i+=1;
+    }
+    p as *void
+}
+
+#[no_mangle]
+pub fn ag_pool_destroy(raw:*void)->i32 {
+    let p:*Pool=raw as *Pool;
+    if p==0 as *Pool {return AG_POOL_INVALID;}
+    if p.head!=0 || p.count!=0 {return AG_POOL_BUSY;}
+    free(p.batch as *void);free(p.nodes as *void);free(raw);
+    0
+}
+
+fn lease_index(p:*Pool,h:u64)->u32 {
+    let low:u32=h as u32;
+    if p==0 as *Pool || low==0 {return 0;}
+    let i:u32=(low-1)%p.limit+1;
+    if p.nodes[i].id!=h || p.nodes[i].bytes==0 {return 0;}
+    i
+}
+
+fn rounded(n:u64,a:u64)->u64 {n+(a-n%a)%a}
+
+// The address-ordered live list includes deferred allocations. Holes
+// coalesce on unlink without an extra free-extent table.
+fn gap(p:*Pool,start:u64,n:u64,a:u64,left:*u32)->u64 {
+    let mut pos:u64=start;
+    let mut prev:u32=0;
+    let mut i:u32=p.head;
+    loop {
+        let stop:u64=if i==0 {p.span} else {p.nodes[i].offset};
+        let offset:u64=rounded(pos,a);
+        if offset<=stop && n<=stop-offset {*left=prev;return offset;}
+        if i==0 {break;}
+        let end:u64=stop+p.nodes[i].charge;
+        if end>pos {pos=end;}
+        prev=i;i=p.nodes[i].next;
+    }
+    NO_GAP
+}
+
+fn placement(p:*Pool,bytes:u64,a:u64,out:*u64,left:*u32)->i32 {
+    if p==0 as *Pool || out==0 as *u64 || a==0 || (a&(a-1))!=0 || bytes==0 {
+        return AG_POOL_INVALID;
+    }
+    if a>p.span || bytes>p.span {return AG_POOL_LIMIT;}
+    if (p.base as u64)%a!=0 {return AG_POOL_INVALID;}
+    let n:u64=rounded(bytes,a);
+    if n>p.span {return AG_POOL_LIMIT;}
+    if p.exhausted==p.limit {return AG_POOL_EXHAUSTED;}
+    if p.first_free==0 || n>p.span-p.stats[AG_POOL_USED] {return AG_POOL_AGAIN;}
+    let mut off:u64=gap(p,p.cursor,n,a,left);
+    if off==NO_GAP && p.cursor!=0 {off=gap(p,0,n,a,left);}
+    if off==NO_GAP {return AG_POOL_FRAGMENTED;}
+    *out=off;
+    0
+}
+
+#[no_mangle]
+pub fn ag_pool_plan(raw:*void,bytes:u64,a:u64,out:*u64)->i32 {
+    let mut prev:u32=0;
+    placement(raw as *Pool,bytes,a,out,&mut prev as *u32)
+}
+
+#[no_mangle]
+pub fn ag_pool_alloc(raw:*void,bytes:u64,a:u64,frame:u64,out:*u64)->i32 {
+    if out==0 as *u64 {return AG_POOL_INVALID;}
+    let p:*Pool=raw as *Pool;
+    let mut prev:u32=0;
+    let mut offset:u64=0;
+    let rc:i32=placement(p,bytes,a,&mut offset as *u64,&mut prev as *u32);
+    if rc!=0 {
+        if rc==AG_POOL_AGAIN || rc==AG_POOL_FRAGMENTED {p.stats[AG_POOL_STALLS]+=1;}
+        return rc;
+    }
+    let i:u32=p.first_free;
+    let r:*Lease=&mut p.nodes[i] as *Lease;
+    p.first_free=r.next;
+    if p.first_free==0 {p.last_free=0;}
+    r.prev=prev;r.next=if prev==0 {p.head} else {p.nodes[prev].next};
+    if r.next!=0 {p.nodes[r.next].prev=i;}
+    if prev==0 {p.head=i;} else {p.nodes[prev].next=i;}
+    r.offset=offset;r.bytes=bytes;r.charge=rounded(bytes,a);r.frame=frame;
+    if offset<p.cursor {p.stats[AG_POOL_WRAPS]+=1;}
+    p.cursor=offset+r.charge;
+    p.stats[AG_POOL_ALLOCATIONS]+=1;p.stats[AG_POOL_LIVE]+=1;
+    p.stats[AG_POOL_USED]+=r.charge;
+    if p.cursor>p.stats[AG_POOL_PEAK_END] {p.stats[AG_POOL_PEAK_END]=p.cursor;}
+    if p.stats[AG_POOL_USED]>p.stats[AG_POOL_PEAK] {p.stats[AG_POOL_PEAK]=p.stats[AG_POOL_USED];}
+    if p.stats[AG_POOL_LIVE]>p.stats[AG_POOL_PEAK_LIVE] {p.stats[AG_POOL_PEAK_LIVE]=p.stats[AG_POOL_LIVE];}
+    *out=r.id;
+    0
+}
+
+#[no_mangle]
+pub fn ag_pool_stat(raw:*void,key:u32)->u64 {
+    let p:*Pool=raw as *Pool;
+    if p==0 as *Pool || key>=19 {return 0;}
+    p.stats[key]
+}
+#[no_mangle]
+pub fn ag_pool_offset(raw:*void,h:u64)->u64 {
+    let p:*Pool=raw as *Pool;
+    let i:u32=lease_index(p,h);
+    if i==0 {return NO_GAP;}
+    p.nodes[i].offset
+}
+#[no_mangle]
+pub fn ag_pool_size(raw:*void,h:u64)->u64 {
+    let p:*Pool=raw as *Pool;
+    let i:u32=lease_index(p,h);
+    if i==0 {return 0;}
+    p.nodes[i].bytes
+}
+#[no_mangle]
+pub fn ag_pool_frame(raw:*void,h:u64)->u64 {
+    let p:*Pool=raw as *Pool;
+    let i:u32=lease_index(p,h);
+    if i==0 {return 0;}
+    p.nodes[i].frame
+}
+
+fn outstanding(p:*Pool,r:*Lease)->bool {
+    let mut q:u32=0;
+    while q<AG_POOL_QUEUES {
+        if r.fence[q]>p.done[q] {return true;}
+        q+=1;
+    }
+    false
+}
+
+// The only path back to the free FIFO. Reclamation is incremental on
+// unpin/unmap. Completion visits just the live list and never waits.
+fn reclaim(p:*Pool,i:u32) {
+    let r:*Lease=&mut p.nodes[i] as *Lease;
+    if !r.retired || r.mapped || r.refs!=0 || r.prepared || outstanding(p,r) {return;}
+    if r.prev==0 {p.head=r.next;} else {p.nodes[r.prev].next=r.next;}
+    if r.next!=0 {p.nodes[r.next].prev=r.prev;}
+    p.stats[AG_POOL_LIVE]-=1;p.stats[AG_POOL_DEFERRED]-=1;
+    p.stats[AG_POOL_RECLAIMED]+=1;
+    p.stats[AG_POOL_USED]-=r.charge;p.stats[AG_POOL_DEFERRED_BYTES]-=r.charge;
+    r.bytes=0;r.retired=false;r.next=0;
+    // A stale fence <= done is harmless until the next submission.
+    if (r.id as u32)>4294967295-p.limit {p.exhausted+=1;return;}
+    r.id+=p.limit as u64;
+    if p.last_free==0 {p.first_free=i;} else {p.nodes[p.last_free].next=i;}
+    p.last_free=i;
+}
+
+#[no_mangle]
+pub fn ag_pool_map(raw:*void,h:u64)->*u8 {
+    let p:*Pool=raw as *Pool;
+    let i:u32=lease_index(p,h);
+    if i==0 {return 0 as *u8;}
+    let r:*Lease=&mut p.nodes[i] as *Lease;
+    if r.retired || r.mapped || r.prepared || outstanding(p,r) {return 0 as *u8;}
+    r.mapped=true;p.stats[AG_POOL_MAPS]+=1;
+    p.base+r.offset
+}
+
+#[no_mangle]
+pub fn ag_pool_unmap(raw:*void,h:u64)->i32 {
+    let p:*Pool=raw as *Pool;
+    let i:u32=lease_index(p,h);
+    if i==0 {return AG_POOL_STALE;}
+    if !p.nodes[i].mapped {return AG_POOL_INVALID;}
+    p.nodes[i].mapped=false;p.stats[AG_POOL_MAPS]-=1;
+    reclaim(p,i);
+    0
+}
+
+#[no_mangle]
+pub fn ag_pool_stage(raw:*void,h:u64,data:*u8,bytes:u64)->i32 {
+    let p:*Pool=raw as *Pool;
+    let i:u32=lease_index(p,h);
+    if i==0 {return AG_POOL_STALE;}
+    if data==0 as *u8 || bytes==0 || bytes>p.nodes[i].bytes ||
+       bytes>NO_GAP-p.stats[AG_POOL_COPIED_BYTES] {return AG_POOL_INVALID;}
+    let dst:*u8=ag_pool_map(raw,h);
+    if dst==0 as *u8 {return AG_POOL_BUSY;}
+    memmove(dst as *void,data as *void,bytes as usize);
+    p.stats[AG_POOL_COPIES]+=1;p.stats[AG_POOL_COPIED_BYTES]+=bytes;
+    ag_pool_unmap(raw,h)
+}
+
+#[no_mangle]
+pub fn ag_pool_retain(raw:*void,h:u64)->i32 {
+    let p:*Pool=raw as *Pool;
+    let i:u32=lease_index(p,h);
+    if i==0 || p.nodes[i].retired {return AG_POOL_STALE;}
+    if p.nodes[i].refs==4294967295 {return AG_POOL_EXHAUSTED;}
+    p.nodes[i].refs+=1;p.stats[AG_POOL_REFS]+=1;
+    0
+}
+
+#[no_mangle]
+pub fn ag_pool_release(raw:*void,h:u64)->i32 {
+    let p:*Pool=raw as *Pool;
+    let i:u32=lease_index(p,h);
+    if i==0 {return AG_POOL_STALE;}
+    if p.nodes[i].refs==0 {return AG_POOL_INVALID;}
+    p.nodes[i].refs-=1;p.stats[AG_POOL_REFS]-=1;
+    reclaim(p,i);
+    0
+}
+
+#[no_mangle]
+pub fn ag_pool_retire(raw:*void,h:u64)->i32 {
+    let p:*Pool=raw as *Pool;
+    let i:u32=lease_index(p,h);
+    if i==0 || p.nodes[i].retired {return AG_POOL_STALE;}
+    if p.nodes[i].prepared {return AG_POOL_BUSY;}
+    p.nodes[i].retired=true;p.stats[AG_POOL_DEFERRED]+=1;
+    p.stats[AG_POOL_DEFERRED_BYTES]+=p.nodes[i].charge;
+    reclaim(p,i);
+    0
+}
+
+fn unprepare(p:*Pool) {
+    while p.count!=0 {
+        p.count-=1;
+        p.nodes[p.batch[p.count]].prepared=false;
+    }
+}
+
+// A prepared batch is private to the event owner. A rejected batch
+// cannot leave behind new fence dependencies or partially reserved slots.
+#[no_mangle]
+pub fn ag_pool_prepare(raw:*void,handles:*u64,count:u32,queue:u32,fence:u64,out:*u64)->i32 {
+    let p:*Pool=raw as *Pool;
+    if p==0 as *Pool || handles==0 as *u64 || count==0 || count>p.limit ||
+       queue>=AG_POOL_QUEUES || out==0 as *u64 || fence==0 {return AG_POOL_INVALID;}
+    if p.count!=0 {return AG_POOL_BUSY;}
+    if fence<=p.done[queue] || fence<p.sent[queue] {return AG_POOL_STALE;}
+    if (p.ticket as u32)==4294967295 {return AG_POOL_EXHAUSTED;}
+    while p.count<count {
+        let i:u32=lease_index(p,handles[p.count]);
+        if i==0 || p.nodes[i].retired {unprepare(p);return AG_POOL_STALE;}
+        if p.nodes[i].mapped || p.nodes[i].prepared {unprepare(p);return AG_POOL_BUSY;}
+        p.nodes[i].prepared=true;p.batch[p.count]=i;p.count+=1;
+    }
+    p.ticket+=1;p.queue=queue;p.fence=fence;
+    *out=p.ticket;
+    0
+}
+
+#[no_mangle]
+pub fn ag_pool_commit(raw:*void,ticket:u64)->i32 {
+    let p:*Pool=raw as *Pool;
+    if p==0 as *Pool || p.count==0 || ticket!=p.ticket {return AG_POOL_STALE;}
+    let mut i:u32=0;
+    while i<p.count {
+        p.nodes[p.batch[i]].fence[p.queue]=p.fence;
+        i+=1;
+    }
+    p.sent[p.queue]=p.fence;p.stats[AG_POOL_SUBMISSIONS]+=1;
+    unprepare(p);
+    0
+}
+#[no_mangle]
+pub fn ag_pool_rollback(raw:*void,ticket:u64)->i32 {
+    let p:*Pool=raw as *Pool;
+    if p==0 as *Pool || p.count==0 || ticket!=p.ticket {return AG_POOL_STALE;}
+    unprepare(p);p.stats[AG_POOL_ROLLBACKS]+=1;
+    0
+}
+#[no_mangle]
+pub fn ag_pool_submit(raw:*void,h:u64,queue:u32,fence:u64)->i32 {
+    let mut handle:u64=h;
+    let mut ticket:u64=0;
+    let rc:i32=ag_pool_prepare(raw,&mut handle as *u64,1,queue,fence,&mut ticket as *u64);
+    if rc!=0 {return rc;}
+    ag_pool_commit(raw,ticket)
+}
+
+// A watermark acknowledges every earlier submission on this queue only.
+// Reordered duplicate notifications never regress progress.
+#[no_mangle]
+pub fn ag_pool_complete(raw:*void,queue:u32,fence:u64)->i32 {
+    let p:*Pool=raw as *Pool;
+    if p==0 as *Pool || queue>=AG_POOL_QUEUES || fence==0 {return AG_POOL_INVALID;}
+    if fence>p.sent[queue] {return AG_POOL_STALE;}
+    if p.count!=0 && p.queue==queue && fence>=p.fence {return AG_POOL_BUSY;}
+    if fence<=p.done[queue] {return 0;}
+    p.done[queue]=fence;
+    if p.stats[AG_POOL_DEFERRED]==0 {return 0;}
+    let mut i:u32=p.head;
+    while i!=0 {
+        let next:u32=p.nodes[i].next;
+        if p.nodes[i].retired && p.nodes[i].fence[queue]<=fence {reclaim(p,i);}
+        i=next;
+    }
+    0
+}
+
+#[no_mangle]
+pub fn ag_pool_waiting(raw:*void,queue:u32)->u64 {
+    let p:*Pool=raw as *Pool;
+    if p==0 as *Pool || queue>=AG_POOL_QUEUES {return 0;}
+    let mut result:u64=0;
+    let mut i:u32=p.head;
+    while i!=0 {
+        let r:*Lease=&mut p.nodes[i] as *Lease;
+        let value:u64=r.fence[queue];
+        if r.retired && value>p.done[queue] && (result==0 || value<result) {result=value;}
+        i=r.next;
+    }
+    result
+}
