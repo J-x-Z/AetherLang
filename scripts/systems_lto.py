@@ -43,6 +43,7 @@ class Commands:
     def __init__(self, log, tmp):
         self.log, self.tmp = log, tmp
         self.env = dict(os.environ, TMPDIR=str(tmp), PYTHONDONTWRITEBYTECODE="1",
+                        RUSTUP_AUTO_INSTALL="0",
                         CLANG_MODULE_CACHE_PATH=str(tmp / "clang"),
                         SWIFT_MODULE_CACHE_PATH=str(tmp / "swift"))
         self.elapsed = {}
@@ -107,27 +108,87 @@ def clang_major(version):
     return int(match[1])
 
 
-def llvm_dir(run, cc, major, specified):
+def tool_version(text):
+    version = re.search(r"\b(?:(?:clang|LLVM) version|LLD) (\d+\.\d+(?:\.\d+)?)", text, re.I)
+    if not version:
+        raise Incompatible("unable to identify the LLVM tool version")
+    return version[1]
+
+
+def matches(version, wanted):
+    return version == str(wanted) or version.startswith(str(wanted)+".")
+
+
+def brew_opt():
+    return Path(os.environ.get("HOMEBREW_PREFIX", "/opt/homebrew" if platform.machine() == "arm64"
+                               else "/usr/local"))/"opt"
+
+
+def llvm_dir(run, cc, wanted, specified, *, need_clang=False, profile=False):
+    major = str(wanted).split(".")[0]
     roots = [Path(cc).parent]
+    if run.env.get("AETHER_LLVM_PREFIX"):
+        roots.insert(0, Path(run.env["AETHER_LLVM_PREFIX"]).absolute()/"bin")
     if shutil.which("llvm-dis"):
         roots.append(Path(shutil.which("llvm-dis")).parent)
     for key, val in os.environ.items():
         if key.startswith("LLVM_SYS_") and key.endswith("_PREFIX"):
             roots.append(Path(val)/"bin")
     if MAC:
-        prefix = Path(os.environ.get("HOMEBREW_PREFIX", "/opt/homebrew" if platform.machine() == "arm64" else "/usr/local"))
-        roots.extend([prefix/f"opt/llvm@{major}/bin", prefix/"opt/llvm/bin"])
+        roots.extend([brew_opt()/f"llvm@{major}/bin", brew_opt()/"llvm/bin"])
     else:
         roots.append(Path(f"/usr/lib/llvm-{major}/bin"))
-    for root in ([specified.resolve()] if specified else dict.fromkeys(roots)):
-        if not all((root / s).is_file() for s in ("llvm-dis", "llvm-bcanalyzer", "llvm-ar")):
+    names = ["llvm-dis", "llvm-bcanalyzer", "llvm-ar"]
+    if need_clang:
+        names.append("clang")
+    if profile:
+        names.append("llvm-profdata")
+    for root in ([specified] if specified else dict.fromkeys(roots)):
+        if not all(shutil.which(str(root/s)) for s in names):
             continue
-        if re.search(r"LLVM version " + str(major) + r"\.", run(root/"llvm-dis", "--version")):
+        if all(matches(tool_version(run(root/s, "--version")), wanted) for s in names):
             return root
-    raise Incompatible(f"LLVM {major} tools unavailable. Set --llvm-bin to a matching tool directory")
+    raise Incompatible(f"LLVM {wanted} tools unavailable. Set --llvm-bin to a matching tool directory")
 
 
-def bitcode(run, tools, path, dest, major):
+def rust_driver(run, explicit, wanted=None):
+    """Use an installed native toolchain. Never ask rustup to install one."""
+    candidates = [explicit or "rustc"]
+    if not explicit:
+        roots = [Path.home()/".rustup"]
+        if run.env.get("RUSTUP_HOME"):
+            roots.insert(0, Path(run.env["RUSTUP_HOME"]))
+        for root in dict.fromkeys(roots):
+            candidates += [p/"bin/rustc" for p in sorted((root/"toolchains").glob("*"), reverse=True)
+                           if p.is_dir() and not p.is_symlink()]
+    default = None
+    seen = set()
+    for candidate in candidates:
+        try:
+            path = tool(candidate)
+            if path in seen:
+                continue
+            seen.add(path)
+            text = run(path, "-vV")
+        except Incompatible:
+            if explicit:
+                raise
+            continue
+        version = re.search(r"^LLVM version: (\d+)\.([\d.]+)", text, re.M)
+        host = re.search(r"^host: (\S+)", text, re.M)
+        if not version or not host:
+            continue
+        data = dict(rustc_path=path, rustc=text.splitlines()[0], rust_host=host[1],
+                    rust_llvm=int(version[1]), rust_llvm_version=version[1]+"."+version[2])
+        default = default or data
+        if wanted is None or (data["rust_llvm"] == wanted and data["rust_host"] == default["rust_host"]):
+            return data
+    if default:
+        return default  # A mismatched major is still usable for the native ABI.
+    raise Incompatible("no installed rustc with a known host and LLVM version")
+
+
+def bitcode(run, tools, path, dest, major, *, reject_instrumented=False):
     """Read the producer before linking. Do not silently retarget foreign IR."""
     desc = run.tmp/"module.dump"
     run(tools/"llvm-bcanalyzer", "-dump", path, output=desc, phase="inspect")
@@ -149,6 +210,10 @@ def bitcode(run, tools, path, dest, major):
     run(tools/"llvm-dis", path, "-o", text, phase="inspect")
     with text.open(encoding="utf-8", errors="replace") as f:
         meta = target(f.read(65536))
+        if reject_instrumented:
+            f.seek(0)
+            if any("@__profc_" in line or "@llvm.instrprof." in line for line in f):
+                raise Incompatible("supply uninstrumented bitcode for PGO: "+path.name)
     check_target(meta, dest)
     return dict(meta, producer=producer, llvm_major=writer, thin_summary=thin, sha256=digest(path))
 
@@ -164,13 +229,17 @@ HOOKS = {
 }
 
 
-def prepare(ir, cpu_ir, dest, intrinsics):
+def prepare(ir, cpu_ir, dest, intrinsics, *, sample=False):
     check_target(target(ir), dest, generated=True)
     ir = re.sub(r'^target (?:triple|datalayout) = .*\n', "", ir, flags=re.M)
     cpu = re.search(r'^attributes #\d+ = .*?"target-cpu"="[^"]+".*$', cpu_ir, re.M)
-    attrs = re.findall(r'"target-(?:cpu|features)"="[^"]+"', cpu[0]) if cpu else []
-    if attrs:
-        ir = re.sub(r"^(define [^\n]+\)) \{$", lambda m: m[1]+" "+" ".join(attrs)+" {", ir, flags=re.M)
+    # LLVM 23 also compares tune-cpu for inlining on Apple Silicon. Take
+    # all three attributes from the same driver, including for local hooks.
+    attrs = re.findall(r'"(?:target-cpu|target-features|tune-cpu)"="[^"]+"', cpu[0]) if cpu else []
+    flags = attrs + (['"use-sample-profile"'] if sample else [])
+    if flags:
+        ir = re.sub(r"^(define [^\n]+\))((?: !dbg !\d+)?) \{$",
+                    lambda m: m[1]+" "+" ".join(flags)+m[2]+" {", ir, flags=re.M)
     applied = []
     if intrinsics:
         for name, (result, args, builtin) in HOOKS.items():
@@ -188,7 +257,7 @@ def prepare(ir, cpu_ir, dest, intrinsics):
             else:
                 body = f"%v = call {result} @{builtin}({actual})\n ret {result} %v"
             wrapper = (f"declare {result} @{builtin}({types})\n"
-                       f"define internal {result} @{name}({formal}) alwaysinline {{\n {body}\n}}")
+                       f"define internal {result} @{name}({formal}) alwaysinline {' '.join(attrs)} {{\n {body}\n}}")
             ir = re.sub(pattern, lambda m: wrapper, ir, flags=re.M)
             applied.append(name)
     return "".join(f'target {key} = "{value}"\n' for key, value in dest.items()) + ir, attrs, applied
@@ -210,43 +279,65 @@ endif()
 """)
 
 
-def configure(a, run, out):
-    cc = tool(a.cc)
-    compiler = tool(a.compiler)
-    language = a.lang
+def select_tools(a, run):
+    """Keep the linker, host and IR driver paired. Explicit paths are binding."""
+    pinned = a.cc or a.llvm_bin or a.llvm_version
+    default = os.environ.get("CC", "clang")
+    if a.llvm_bin and (a.llvm_bin/"clang").is_file():
+        default = a.llvm_bin/"clang"
+    cc = tool(a.cc or default)
     version = run(cc, "--version").splitlines()[0]
     major = clang_major(version)
-    result = dict(compiler=run(compiler, "--version"), cc=version, llvm_major=major,
-                  language=language, requested=a.mode, name=a.name, cpu=a.cpu)
-    rust = language == "rust"
-    ir_cc = cc
-    if rust:
-        rustc = tool(a.rustc)
-        rust_ver = run(rustc, "-vV")
-        result.update(rustc=rust_ver.splitlines()[0], rust_llvm=int(re.search(r"LLVM version: (\d+)", rust_ver)[1]))
-    if language == "swift":
+    result = {}
+    lto = a.mode in ("thin", "full")
+    want = a.llvm_version or str(major)
+    if a.lang == "rust":
+        target_major = int(want.split(".")[0]) if pinned else None
+        result.update(rust_driver(run, a.rustc, target_major))
+        if not pinned and lto:
+            want = str(result["rust_llvm"])
+    if lto or a.import_bc or a.llvm_version or a.profile:
+        try:
+            switch = not matches(tool_version(version), want) or (not a.cc and bool(a.llvm_version))
+            if switch and a.cc:
+                raise Incompatible(f"{version} does not match LLVM {want}")
+            tools = llvm_dir(run, cc, want, a.llvm_bin, need_clang=switch, profile=bool(a.profile))
+            if switch:
+                cc = tool(tools/"clang")
+                version = run(cc, "--version").splitlines()[0]
+                major = clang_major(version)
+            result["llvm_bin"] = str(tools)
+            if a.lang == "rust" and (lto or a.profile) and result["rust_llvm"] != major:
+                raise Incompatible(f"rustc LLVM {result['rust_llvm_version']} does not match LLVM {want}")
+        except Incompatible as error:
+            if a.profile or (not lto and a.llvm_version):
+                raise
+            result["fallback"] = str(error)
+    result.update(clang=cc, emitter=cc, cc=version, llvm_version=tool_version(version),
+                  llvm_major=major, requested_llvm=a.llvm_version)
+    if a.lang == "cpp":
+        sibling = Path(cc).with_name("clang++")
+        result["cxx"] = tool(a.cxx or (not pinned and os.environ.get("CXX")) or
+                             (sibling if sibling.is_file() else "clang++"))
+    if a.lang == "swift":
         result["swift"] = run(tool(a.swiftc), "-version").splitlines()[0]
+    return result
+
+
+def configure(a, run, out):
+    compiler = tool(a.compiler)
+    result = select_tools(a, run)
+    ir_cc = result["emitter"]
+    result.update(compiler=run(compiler, "--version"), language=a.lang, requested=a.mode,
+                  name=a.name, cpu=a.cpu)
     opts = []
     if MAC:
-        sdk = run("xcrun", "--show-sdk-path")
+        sdk = run("xcrun", "--sdk", "macosx", "--show-sdk-path")
+        run.env["SDKROOT"] = sdk
         opts = ["-isysroot", sdk]
-    if a.mode in ("thin", "full") or a.import_bc:
-        try:
-            wanted = result.get("rust_llvm", major)
-            tools = llvm_dir(run, cc, wanted, a.llvm_bin)
-            if wanted != major:
-                selected = tool(tools/"clang")
-                new_ver = run(selected, "--version").splitlines()[0]
-                if clang_major(new_ver) != wanted:
-                    raise Incompatible("mismatched LLVM frontend")
-                ir_cc = selected
-                result.update(llvm_major=wanted, ir_cc=new_ver)
-            result["llvm_bin"] = str(tools)
-        except Incompatible as error:
-            result["fallback"] = str(error)
     cpu_flags = []
-    if a.cpu == "native":
-        cpu_flags = ["-mcpu=native" if platform.machine() in ("arm64", "aarch64") else "-march=native"]
+    if a.cpu != "baseline":
+        cpu_flags = [("-mcpu=" if platform.machine() in ("arm64", "aarch64") else "-march=")+a.cpu]
     probe = run.tmp/"target.c"
     probe.write_text("int aether_cpu_probe(int x) { return x + 1; }\n")
     cpu_ir = run(ir_cc, *opts, *cpu_flags, "-O3", "-S", "-emit-llvm", probe, "-o", "-")
@@ -257,42 +348,90 @@ def configure(a, run, out):
         minimum = re.search(r"macosx([0-9.]+)$", dest["triple"])
         if minimum:
             run.env["MACOSX_DEPLOYMENT_TARGET"] = minimum[1]
-    if rust:
+    if a.lang == "rust" and result.get("rust_llvm") == result["llvm_major"] and not result.get("fallback"):
         probe = run.tmp/"target.rs"
         probe.write_text('#![no_std]\n#[no_mangle] pub extern "C" fn aether_probe(x:u32)->u32 {x.wrapping_add(1)}\n')
-        cpu_ir = run(a.rustc, "-O", "--crate-type=lib", "--emit=llvm-ir", probe,
-                     *(["-C", "target-cpu=native"] if cpu_flags else []), "-o", "-")
-        check_target(target(cpu_ir), dest)
-    result.update(target=dest, clang=cc, emitter=ir_cc, cpu_flags=cpu_flags)
+        rust_ir = run(result["rustc_path"], "-O", "--crate-type=lib", "--emit=llvm-ir", probe,
+                      *(["-C", "target-cpu="+a.cpu] if cpu_flags else []), "-o", "-")
+        try:
+            check_target(target(rust_ir), dest)
+            cpu_ir = rust_ir
+        except Incompatible as error:
+            if a.profile:
+                raise
+            result["fallback"] = str(error)
+    result.update(target=dest, sdk_flags=opts, cpu_flags=cpu_flags)
     raw = run.tmp/"source.ll"
     run(compiler, "build", a.source, "--sysroot", a.sysroot, "--backend", "llvm", "-O0",
-        *(v for item in a.include for v in ["-I", item]), "--emit-llvm", "-o", raw, phase="aether")
-    ir, attrs, hooks = prepare(raw.read_text(), cpu_ir, dest, a.intrinsics)
+        *(v for item in a.include for v in ["-I", item]), *(["-g"] if a.sample_use else []),
+        "--emit-llvm", "-o", raw, phase="aether")
+    ir, attrs, hooks = prepare(raw.read_text(), cpu_ir, dest, a.intrinsics, sample=bool(a.sample_use))
     result.update(cpu_attributes=attrs, intrinsics=hooks)
     ll = out/"bitcode"/(a.name+".ll")
     ll.write_text(ir)
-    return result, [ir_cc, *opts, *cpu_flags, "-O3", "-fPIC", "-x", "ir"], ll
+    clang = [ir_cc, *opts, *cpu_flags, "-O3", "-fPIC", "-x", "ir", *a.profile]
+    if a.profile_use:
+        clang.append("-Werror=profile-instr-out-of-date")
+    if a.profile:
+        result["profile"] = dict(flags=a.profile)
+    profile = a.profile_use or a.sample_use
+    if profile:
+        annotated = ll.with_suffix(".profile.ll")
+        run(*clang, "-S", "-emit-llvm", ll, "-o", annotated, phase="profile")
+        entries = profiled_entries(annotated.read_text())
+        if not entries:
+            raise Incompatible("the profile supplied no positive Aether function counts")
+        result["profile"].update(sha256=digest(profile), entries=entries)
+    return result, clang, ll
+
+
+def profiled_entries(ir):
+    counts = dict(re.findall(r'^!(\d+) = !\{!"function_entry_count", i64 ([1-9]\d*)', ir, re.M))
+    return {fn: int(counts[idx]) for fn, idx in
+            re.findall(r'^define .*?@([^ (]+)\(.*?!prof !(\d+)', ir, re.M) if idx in counts}
 
 
 def lld(run, state, selected):
     major = state["llvm_major"]
+    wanted = state.get("requested_llvm") or major
     kind = "ld64.lld" if MAC else "ld.lld"
     tools = Path(state["llvm_bin"])
-    candidates = [tools/kind, tools.parents[1]/f"lld@{major}/bin"/kind, kind]
-    for path in ([selected] if selected else candidates):
+    prefix = tools.parent
+    candidates = [tools/kind, prefix.parent/f"lld@{major}/bin"/kind, prefix.parent/"lld/bin"/kind]
+    if prefix.parent.name == "llvm":  # Parallel llvm/X.Y.Z and lld/X.Y.Z trees.
+        candidates.append(prefix.parent.parent/"lld"/prefix.name/"bin"/kind)
+    if MAC:
+        candidates += [brew_opt()/f"lld@{major}/bin"/kind, brew_opt()/"lld/bin"/kind]
+    candidates += [kind+f"-{major}", kind]
+    for path in ([selected] if selected else dict.fromkeys(candidates)):
         if shutil.which(str(path)):
             binary = tool(path)
             version = run(binary, "--version")
-            if re.search(r"LLD " + str(major) + r"\.", version, re.I):
+            if re.search(r"\bLLD ", version, re.I) and matches(tool_version(version), wanted):
                 state["lld"] = version.splitlines()[0]
                 return binary
-    raise Incompatible(f"missing matching {kind} for LLVM {major}")
+    raise Incompatible(f"missing matching {kind} for LLVM {wanted}")
 
 
 def product(out, name, mode):
     suffix = {"ffi": ".dylib" if MAC else ".so", "static": ".a",
               "thin": "_thin.a", "full": "_full.a"}[mode]
     return out/"lib"/("lib"+name+suffix)
+
+
+def rust_profile_flags(run, rust, a):
+    if not a.profile:
+        return []
+    option = a.profile[0][2:]
+    if not a.sample_use:
+        return ["-C"+option]
+    # Some older nightly releases expose sample PGO only as a -Z flag.
+    # Do not enable unstable options on stable compilers.
+    groups = ["-C", "-Z"] if "-nightly" in rust["rustc"] else ["-C"]
+    for group in groups:
+        if "profile-sample-use=" in run(rust["rustc_path"], group, "help"):
+            return ["-Cdebuginfo=1", group+option]
+    raise Incompatible("the selected rustc does not support sample PGO")
 
 
 def link_host(a, run, out, state, mode, host, binary, phase="host", probe=None):
@@ -310,9 +449,11 @@ def link_host(a, run, out, state, mode, host, binary, phase="host", probe=None):
         flags += ["-cache_path_lto", a.cache] if MAC else ["--thinlto-cache-dir="+str(a.cache)]
     link = [v for arg in flags for v in ("-Xlinker", str(arg))]
     if lang == "rust":
-        args = [a.rustc, "--edition=2021", "-C", "opt-level=3", "-C", "codegen-units=1"]
-        if a.cpu == "native":
-            args += ["-C", "target-cpu=native"]
+        args = [state["rustc_path"], "--edition=2021", "-C", "opt-level=3", "-C", "codegen-units=1"]
+        if a.cpu != "baseline":
+            args += ["-C", "target-cpu="+a.cpu]
+        if not probe:
+            args += rust_profile_flags(run, state, a)
         if lto:
             linker = state["linker"]
             args += ["-C", "linker-plugin-lto", "-C", "lto="+("thin" if mode == "thin" else "fat")]
@@ -334,8 +475,10 @@ def link_host(a, run, out, state, mode, host, binary, phase="host", probe=None):
             args += ["-lto=llvm-"+mode]
         run(*args, host, archive, *link, *flags_host, "-o", binary, phase=phase)
     else:
-        driver = tool(a.cxx) if lang == "cpp" else cc
-        args = [driver, "-O3", *state["cpu_flags"], "-I", out/"include"]
+        driver = state["cxx"] if lang == "cpp" else cc
+        args = [driver, "-O3", *state["sdk_flags"], *state["cpu_flags"], "-I", out/"include"]
+        if not probe:
+            args += a.profile
         if lto:
             args.append("-flto="+mode)
             if state.get("linker"):
@@ -345,15 +488,16 @@ def link_host(a, run, out, state, mode, host, binary, phase="host", probe=None):
 
 def probe_link(a, run, out, state, mode):
     """Exercise the requested linker even for an archive-only build."""
-    if a.lang == "rust" or (not MAC and a.lang in ("c", "cpp")):
+    if a.lang == "rust" or (a.lang in ("c", "cpp") and
+                            (not MAC or a.linker or "Apple clang" not in state["cc"])):
         state["linker"] = lld(run, state, a.linker)
     elif a.linker:
         if a.lang == "swift":
             raise Incompatible("Swift LTO uses the linker selected by swiftc")
         state["linker"] = tool(a.linker)
     if a.lang == "cpp":
-        compiler = run(a.cxx, "--version")
-        if clang_major(compiler) != state["llvm_major"]:
+        compiler = run(state["cxx"], "--version")
+        if not matches(tool_version(compiler), a.llvm_version or state["llvm_major"]):
             raise Incompatible("C++ and Aether LLVM versions differ")
     if a.lang == "swift":
         version = re.search(r"clang-(\d+)\.", state["swift"])
@@ -365,7 +509,7 @@ def probe_link(a, run, out, state, mode):
     # Use the requested language's actual frontend on an archive-only build.
     # No code from the user's library or host is executed by this tool.
     probe = run.tmp/"probe.o"
-    run(state["emitter"], "-O3", "-flto="+mode, "-c", run.tmp/"target.c", "-o", probe)
+    run(state["emitter"], *state["sdk_flags"], "-O3", "-flto="+mode, "-c", run.tmp/"target.c", "-o", probe)
     suffix, program = {
         "c": ("c", "extern int aether_cpu_probe(int); int main(void){return aether_cpu_probe(-1);}"),
         "cpp": ("cpp", 'extern "C" int aether_cpu_probe(int); int main(){return aether_cpu_probe(-1);}'),
@@ -395,7 +539,8 @@ def build(a, run, out):
         try:
             if "llvm_bin" not in state:
                 raise Incompatible(state["fallback"])
-            data = bitcode(run, Path(state["llvm_bin"]), path, state["target"], state["llvm_major"])
+            data = bitcode(run, Path(state["llvm_bin"]), path, state["target"], state["llvm_major"],
+                           reject_instrumented=bool(a.profile))
             run(*clang, "-c", path, "-o", obj, phase="native")
             modules.append(path)
         except Incompatible as error:
@@ -419,7 +564,7 @@ def build(a, run, out):
         image = product(out, a.name, mode)
         shared = (["-dynamiclib", "-Wl,-install_name,@rpath/"+image.name] if MAC else
                   ["-shared", "-Wl,-soname,"+image.name, "-lm"])
-        run(state["clang"], *objects, *shared, "-o", image, phase="shared")
+        run(state["clang"], *state["sdk_flags"], *a.profile, *objects, *shared, "-o", image, phase="shared")
     host = out/"bin/host"
     if mode in ("thin", "full"):
         try:
@@ -492,16 +637,33 @@ def parse(argv=None):
     p.add_argument("--compiler", default=os.environ.get("AETHC","aethc-native"))
     p.add_argument("--sysroot", type=Path, default=ROOT)
     p.add_argument("-I", dest="include", action="append", type=Path, default=[])
-    p.add_argument("--cc", default=os.environ.get("CC","clang"))
-    p.add_argument("--cxx", default=os.environ.get("CXX","clang++"))
-    p.add_argument("--rustc", default="rustc")
+    p.add_argument("--cc", help="pin the Clang driver")
+    p.add_argument("--cxx", help="pin clang++ instead of using the selected Clang directory")
+    p.add_argument("--rustc", help="pin rustc instead of matching an installed Rust toolchain")
     p.add_argument("--swiftc", default="swiftc")
     p.add_argument("--linker", help="override the LTO linker path")
     p.add_argument("--llvm-bin", type=Path, help="directory of matching LLVM tools")
+    p.add_argument("--llvm-major", "--llvm-version", dest="llvm_version",
+                   help="select an LLVM major or exact release (e.g. 22 or 23.1.8)")
+    profile = p.add_mutually_exclusive_group()
+    profile.add_argument("--profile-generate", action="store_true", help="instrument with LLVM IR counters")
+    profile.add_argument("--profile-use", type=Path, help="use merged LLVM instrumentation data")
+    profile.add_argument("--sample-use", type=Path, help="use LLVM sample data with Aether source locations")
     p.add_argument("--cache", type=Path, help="private ThinLTO cache for repeated host links")
-    p.add_argument("--cpu", choices=("baseline", "native"), default="baseline")
+    p.add_argument("--cpu", default=os.environ.get("AETHER_LLVM_CPU", "baseline"),
+                   help="baseline, native or a specific target CPU")
     p.add_argument("--intrinsics", action="store_true", help="lower explicit aether_lto_* hooks")
     a = p.parse_args(argv)
+    if not (a.cc or a.llvm_bin or a.llvm_version):
+        if os.environ.get("AETHER_LLVM_PREFIX"):
+            a.llvm_bin = Path(os.environ["AETHER_LLVM_PREFIX"])/"bin"
+        a.llvm_version = os.environ.get("AETHER_LLVM_VERSION")
+    if a.llvm_version and not re.fullmatch(r"\d+(?:\.\d+\.\d+)?", a.llvm_version):
+        p.error("--llvm-version expects a major or exact release")
+    if not re.fullmatch(r"[A-Za-z0-9][\w.+-]*", a.cpu):
+        p.error("invalid CPU name")
+    if a.llvm_bin:
+        a.llvm_bin = a.llvm_bin.absolute()
     if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", a.name) or not re.fullmatch(r"[\w.-]+\.h", a.header.name):
         p.error("use a C identifier and a plain .h file name")
     if a.import_object and len(a.import_bc) != len(a.import_object):
@@ -514,10 +676,19 @@ def parse(argv=None):
             p.error("use a .c, .cc, .cpp, .cxx, .rs or .swift host matching --lang")
         a.lang = inferred
     a.lang = a.lang or "c"
-    for field in ("source", "header", "sysroot", "host", "llvm_bin", "cache"):
+    for field in ("source", "header", "sysroot", "host", "cache", "profile_use", "sample_use"):
         path = getattr(a, field)
         if path:
             setattr(a, field, path.resolve())
+    a.profile = []
+    if a.profile_generate:
+        a.profile = ["-fprofile-generate"]
+    elif a.profile_use:
+        a.profile = ["-fprofile-use="+str(a.profile_use)]
+    elif a.sample_use:
+        a.profile = ["-fprofile-sample-use="+str(a.sample_use)]
+    if a.profile and a.lang == "swift":
+        p.error("PGO requires a C, C++ or Rust host")
     for field in ("include", "import_bc", "import_object"):
         setattr(a, field, [f.resolve(strict=True) for f in getattr(a, field)])
     for field in ("compiler", "cc", "rustc", "swiftc", "cxx", "linker"):

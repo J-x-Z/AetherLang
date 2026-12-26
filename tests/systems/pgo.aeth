@@ -1,0 +1,8 @@
+#![no_main]
+
+#[no_mangle]
+pub fn aq_step(v:u32,op:u32)->u32 {
+    if op==17 {return ((v<<11)|(v>>21))*1664525+1013904223;}
+    if op==5 {return (v<<24)|((v&65280)<<8)|((v>>8)&65280)|(v>>24);}
+    return v^op;
+}
