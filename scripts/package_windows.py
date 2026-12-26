@@ -19,6 +19,7 @@ import tomllib
 
 from windows_support import inspect_pe
 from package_web import WEB_INPUTS, stage_web
+from package_engineering import INPUTS, stage_engineering
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--compiler', required=True, type=Path, help='existing native Aether-built seed')
@@ -90,6 +91,10 @@ if a.quantum_seed and subprocess.check_output(
         ['git', 'ls-tree', '--name-only', commit, '--', 'stdlib/secure_asset.aeth'], cwd=repo):
     suite_files.extend(security)
 paths = ['src_aether/core', 'jxz/src', 'stdlib', *suite_files, *frozen_mcp]
+kit_files = subprocess.check_output(['git','ls-tree','-r','--name-only',commit,'--',*INPUTS],
+                                    cwd=repo,text=True).splitlines()
+if "tools/verify/aether-verify" in kit_files:
+    paths.extend(path for path in kit_files if path not in paths)
 web_launcher = 'scripts/aether-web.cmd'
 has_web = bool(subprocess.check_output(['git', 'ls-tree', '--name-only', commit, '--', web_launcher], cwd=repo))
 if has_web:
@@ -226,6 +231,7 @@ try:
     shutil.copytree(cross['jxz'][0]/'source',stage/'source/jxz')
     for path in [*suite_files, *frozen_mcp]:
         dest=stage/path;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source/path,dest)
+    stage_engineering(source,stage,kit_files,windows=True)
     if has_web:
         stage_web(source, stage, (p.relative_to(source).as_posix() for p in source.rglob("*") if p.is_file()), windows=True)
     if has_launcher:

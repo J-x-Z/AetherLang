@@ -1,0 +1,145 @@
+"""Exercise a source build or a relocated POSIX kit with only stdlib Python."""
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import tempfile
+
+from measure import ROOT,checksum,sample
+from incremental import parse
+from service import Local,ROW
+
+
+def exercise(args):
+    out=args.work_dir.resolve()
+    out.mkdir(parents=True,exist_ok=True)
+    work=Path(tempfile.mkdtemp(prefix="client Ω ",dir=out))
+    env={k:v for k,v in os.environ.items()
+         if not k.startswith(("AETHER_","JXZ_","PYTHON")) and k!="AETHC"}
+    env.update(TMPDIR=str(work),CC=str(Path(shutil.which(os.environ.get("CC","clang"))).absolute()),
+               JXZ_OFFLINE="1",AETHER_BACKEND="llvm")
+    result=dict(steps=[],source="package" if args.package else "tree")
+    def call(label,*cmd,cwd=work,local=None,accepted=(0,)):
+        data,meta=sample(cmd,cwd=cwd,env=env if local is None else local,accepted=accepted)
+        result["steps"].append(dict(name=label,**meta))
+        return data
+    if args.package:
+        package=args.package.resolve()
+        manifest=package/"manifest.json"
+        meta=json.loads(manifest.read_bytes())
+        prefix=work/"prefix"
+        call("isolated install","sh",ROOT/"install.sh","--package",package,"--prefix",prefix,
+             "--manifest-sha256",checksum(manifest))
+        root=(prefix/"bin").resolve()
+        expected={f["name"]:f["sha256"] for f in meta["artifacts"]}
+        expected.update(meta["stdlib"]["files"])
+        assert expected=={p.relative_to(root).as_posix():checksum(p) for p in root.rglob("*")
+                          if p.is_file() and p!=root/"manifest.json"}
+        for required in ["aether-verify","tools/verify/machine.py","scripts/build_inference.sh",
+                         "runtime/tasks/platform.c","examples/education/bb84_web.aeth",
+                         "examples/security/locker.aeth","examples/web/hybrid/models.mjs"]:
+            assert required in expected,required
+        assert not any(n.endswith((".db",".pem",".key",".anm",".p12")) for n in expected)
+        result.update(source_commit=meta["source_commit"],artifacts=len(expected),manifest=checksum(manifest))
+        compiler=root/"aethc-native"
+        jxz=root/"jxz-native"
+        env["PATH"]=str(prefix/"bin")+os.pathsep+env["PATH"]
+    else:
+        root=args.sysroot.resolve()
+        compiler=args.compiler.resolve(strict=True)
+        jxz=args.jxz.resolve(strict=True)
+        env["AETHER_PATH"]=str(root/"stdlib")
+        env["AETHER_VERIFY"]=str(root/"tools/verify/aether-verify")
+    version=call("compiler",compiler,"--version").decode().split()[1]
+    assert call("jxz",jxz,"--version").decode().strip()=="jxz "+version
+    result.update(version=version,compiler=checksum(compiler),jxz=checksum(jxz))
+    env["AETHC"]=str(compiler)
+    project=work/"consumers"
+    shutil.copytree(root/"examples/verified",project,ignore=shutil.ignore_patterns("target"))
+    workspace=[jxz,"workspace"]
+    app=[*workspace,"app"]
+    call("all members",*workspace,"--all","check","--frozen",cwd=project)
+    text=call("run",*app,"run","--frozen",cwd=project)
+    assert b"32 slots, cursor 3" in text,text
+    report={}
+    for i in range(2):
+        cmd=[*app,"verify","--strict","--json","--replay" if i else "--certificate","proof.json"]
+        # Check the shipping defaults. aethc is the seed; proof-ir is native.
+        local=env.copy()
+        if args.package:
+            local.pop("AETHC")
+        report=json.loads(call("replay" if i else "verify",*cmd,local=local,cwd=project))
+        assert report["counts"]=={"checked":5,"unknown":0,"counterexample":0}
+        assert report["binding"]["tools"][str(compiler)]==checksum(compiler)
+    assert report["replayed"]
+    result.update(verified=report["counts"],claims=sum(len(x["claims"]) for x in report["results"]))
+    builds=[]
+    file=project/"app/src/main.aeth"
+    for stage in ("cold","warm","edit"):
+        if stage=="edit":
+            assert "cursor 3" in file.read_text()
+            file.write_text(file.read_text().replace("cursor 3","cursor three"))
+        info=parse(call(stage,*app,"build","--incremental","--frozen","--explain","--jobs=2",cwd=project))
+        builds.append(info)
+    assert builds[0]["compiled"]>0 and builds[1]["compiled"]==0 and builds[2]["compiled"]>0,builds
+    result["units"]=builds
+    assert call("new binary",project/"app/target/app")==b"32 slots, cursor three\n"
+    denied=call("stale certificate",*app,"verify","--json","--replay","proof.json",cwd=project,accepted=(2,))
+    assert "certificate rejected" in json.loads(denied)["error"]
+    def build(name,example):
+        path=work/name
+        call(name,compiler,"build",root/"examples"/example,"--sysroot",root,"--backend","llvm","-O2","-o",path)
+        return path
+    trainer=build("train","learning/train.aeth")
+    models=[]
+    result["score"]=[]
+    for kind in ("1","3"):
+        ck=work/("checkpoint-"+kind)
+        model=work/("public-"+kind)
+        call("fit",trainer,"fit","1",kind,"11","4",ck)
+        call("export",trainer,"export",ck,"1",model)
+        score=json.loads(call("score",trainer,"score",model,"0","0","99","1"))
+        assert score["n"]==128 and score["kind"]==int(kind) and math.isfinite(score["loss"])
+        assert score["circuits"]==(128 if kind=="3" else 0)
+        result["score"].append(score)
+        models.append(model)
+    bad=work/"invalid"
+    bad.write_bytes(models[0].read_bytes()[:-1])
+    invalid=call("truncated",trainer,"score",bad,"0","0","99","1",accepted=(44,))
+    assert json.loads(invalid)=={"error":44}
+    bb=build("bb84","education/bb84.aeth")
+    edu=json.loads(call("education",bb,"4096","12","0","0","2500","731"))
+    assert edu["mode"]=="education.bb84.v1" and len(edu["rounds"])==12
+    result["education"]=edu["total"]
+    server=work/"inference"
+    call("build server","sh",root/"scripts/build_inference.sh",server)
+    process=Local(server,models)
+    try:
+        first=process.exchange({"op":"infer","x":ROW})
+        second=process.exchange({"op":"simulate","x":ROW})
+        assert first["status"]==second["status"]=="ok" and first["p"]!=second["p"]
+        future=process.submit(delay_ms=800)
+        assert process.cancel(future[2])=="cancelling"
+        process.finish(future,"cancelled")
+        result["closed"]=process.stop()
+    finally:
+        process.kill()
+    result["status"]="passed"
+    (out/"smoke.json").write_text(json.dumps(result,indent=2)+"\n")
+    print(f"SDK {version} passed {len(result['steps'])} steps, cold/warm/edited workspace, "
+          f"{result['claims']} claims, two models, BB84 and cancelled loopback job")
+
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--package",type=Path)
+    p.add_argument("--compiler",type=Path)
+    p.add_argument("--jxz",type=Path)
+    p.add_argument("--sysroot",type=Path,default=ROOT)
+    p.add_argument("--work-dir",required=True,type=Path)
+    args=p.parse_args()
+    if not args.package and not (args.compiler and args.jxz):
+        p.error("pass --package or --compiler and --jxz")
+    exercise(args)

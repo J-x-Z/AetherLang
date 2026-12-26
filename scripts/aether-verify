@@ -1,0 +1,6 @@
+#!/bin/sh
+# Use the interpreter only for explicit verification. Do not import the
+# caller's Python modules or write bytecode into an installed SDK.
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+exec "${AETHER_PYTHON:-python3}" -I -B "$root/tools/verify/aether-verify" "$@"

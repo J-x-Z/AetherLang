@@ -15,8 +15,14 @@ ln -s "$seed" bin/aethc
 ln -s "$root/stdlib" bin/stdlib
 ln -s "$root/tools/verify/aether-verify" bin/aether-verify
 src=$root/src_aether/core/aethc.aeth
-compile() { "$1" build "$src" --sysroot "$root" --backend llvm -O2 -o "$2"; }
-compile "$seed" "$out/bootstrap/stage1"
+case "${AETHER_SEED_BACKEND:-llvm}" in
+    c|llvm) ;;
+    *) echo 'AETHER_SEED_BACKEND must be c or llvm' >&2;exit 2;;
+esac
+compile() { "$1" build "$src" --sysroot "$root" --backend "${3:-llvm}" -O2 -o "$2"; }
+# Only this first invocation requires the Rust seed. Stage 1 writes LLVM IR
+# directly, so a C-only seed and Clang suffice without an LLVM SDK.
+compile "$seed" "$out/bootstrap/stage1" "${AETHER_SEED_BACKEND:-llvm}"
 compile "$out/bootstrap/stage1" "$out/bin/aethc-native"
 export AETHC="$out/bin/aethc-native" AETHER_BACKEND=llvm
 for ir in c llvm; do

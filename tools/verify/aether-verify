@@ -40,7 +40,7 @@ def binding(ir,cmd):
                 break
     dependencies={str(p):digest(p) if p.is_file() else None for p in sorted(paths|files)}
     tools={}
-    for tool in (cmd[0],os.environ.get("AETHC") or "aethc"):
+    for tool in (cmd[0],os.environ["AETHC"]):
         resolved=shutil.which(tool)
         if not resolved:
             raise ValueError("missing tool "+tool)
@@ -60,6 +60,15 @@ def module_name(m):
 
 
 def analyze(args):
+    # Choose the compiler once and bind the same executable JXZ will use.
+    # Windows ships the self-host as aethc.exe. POSIX also ships a seed.
+    if not os.environ.get("AETHC"):
+        name="aethc.exe" if os.name=="nt" else "aethc-native"
+        image=shutil.which(args.jxz)
+        if not image:
+            raise ValueError("missing JXZ executable")
+        sibling=Path(image).resolve().with_name(name)
+        os.environ["AETHC"]=str(sibling) if sibling.is_file() else name
     command=[args.jxz,"proof-ir","--frozen"]
     if args.target:
         command.extend(["--target",args.target])

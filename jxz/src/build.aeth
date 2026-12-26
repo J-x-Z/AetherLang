@@ -63,7 +63,10 @@ fn compiler_path_option(args:*CompilerArgs,flag:*u8,path:*u8)->bool {
     return compiler_option(args,flag,value);
 }
 fn compiler_begin(args:*CompilerArgs,command:*u8)->bool {
-    return compiler_arg(args,environment_tool("AETHC","aethc")) && compiler_arg(args,command);
+    // Released POSIX kits also contain a Rust seed named aethc. Checked
+    // IR and split LLVM emission are commands of the self-hosted compiler.
+    let name:*u8=if strcmp(command,"proof-ir")==0&&!host_windows_target(){"aethc-native"}else{"aethc"};
+    return compiler_arg(args,environment_tool("AETHC",name)) && compiler_arg(args,command);
 }
 // All source-facing commands consume the exact same module search graph.
 fn compiler_module_arguments(cfg:*Config,args:*CompilerArgs)->bool {
@@ -207,7 +210,7 @@ fn compile_incremental(cfg:*Config,source:*u8,output:*u8,release:bool,strip:bool
     let mut args:CompilerArgs=compiler_args_new();let driver:*CompilerArgs=&mut args as *CompilerArgs;
     let mut link:CompilerArgs=compiler_args_new();
     let opt:*u8=if release {"-O2"}else{"-O0"};
-    let mut ok:bool=compiler_arg(driver,environment_tool("AETHC","aethc-native")) &&
+    let mut ok:bool=compiler_arg(driver,environment_tool("AETHC",if host_windows_target(){"aethc.exe"}else{"aethc-native"})) &&
         compiler_arg(driver,"build") && compiler_arg(driver,opt) && compiler_arg(driver,"--emit-units") &&
         compiler_module_arguments(cfg,driver) && compiler_link_arguments(cfg,&mut link as *CompilerArgs);
     ok=ok && compiler_arg(driver,"-o");

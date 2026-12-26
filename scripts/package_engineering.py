@@ -1,0 +1,34 @@
+"""Curated source inputs of the 0.4 developer kit shared by both packagers."""
+import shutil
+from pathlib import Path
+
+# Enumerated by Git, never by copying a writable project or the test work
+# directory. No user model, generated certificate, database or key belongs here.
+INPUTS=("tools/verify","runtime/tasks","examples/verified","examples/learning",
+        "examples/inference","examples/security","examples/education",
+        "scripts/build_inference.sh","scripts/hybrid_fixture.py","docs/VERIFY.md",
+        "docs/BB84.md","docs/PROTECTED_RELEASES.md","docs/TENSOR04.md")
+
+
+def stage_engineering(root,stage,names,*,windows=False):
+    names=set(names)
+    if "tools/verify/aether-verify" not in names:
+        if windows:  # Frozen pre-0.4 revision
+            return
+        raise ValueError("missing verification companion")
+    if not {"tools/verify/kernel.py","tools/verify/machine.py"}<=names:
+        raise ValueError("incomplete verification companion")
+    for name in sorted(names):
+        if not any(name==entry or name.startswith(entry+"/") for entry in INPUTS):
+            continue
+        if Path(name).suffix not in {".aeth",".c",".py",".sh",".toml",".html",".css",
+                                      ".mjs",".md",".json"} and name!="tools/verify/aether-verify":
+            continue
+        path=root/name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("invalid kit input "+name)
+        dest=stage/name
+        dest.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copy2(path,dest)
+    if not windows:
+        shutil.copy2(root/"scripts/aether-verify",stage/"aether-verify")

@@ -206,3 +206,30 @@ use windows_api::win_valid_image;
 pub fn host_build_image(path:*u8,object:bool)->bool{
     !host_symbolic(path) && win_valid_image(path,object)
 }
+
+// CreateProcess does not understand POSIX shebangs. Use a vector, never a
+// shell command, and locate the checker next to the actual JXZ image.
+pub fn host_verify(argc:i32,argv:**u8)->i32 {
+    let configured:*u8=environment_tool("AETHER_VERIFY",0 as *u8);
+    let mut args:Vec<*u8>=vec_new();let list:*Vec<*u8>=&mut args as *Vec<*u8>;
+    let mut script:*u8=0 as *u8;let mut ok:bool=false;
+    if configured!=0 as *u8{ok=vec_push(list,configured);}
+    else{
+        let image:*u8=argv[0];let mut n:u64=strlen(image);
+        while n>0 && image[n-1]!=92 && image[n-1]!=47{n-=1;}
+        let tail:*u8="tools\\verify\\aether-verify";let len:u64=strlen(tail)+1;
+        script=malloc(n+len) as *u8;
+        if n>0 && script!=0 as *u8{
+            memcpy(script as *void,image as *void,n);
+            memcpy((script+n) as *void,tail as *void,len);
+            ok=access(script,0)==0 && vec_push(list,environment_tool("AETHER_PYTHON","python.exe"))
+                && vec_push(list,"-I") && vec_push(list,"-B") && vec_push(list,script);
+        }
+    }
+    ok=ok && vec_push(list,argv[0]);let mut i:i32=2;
+    while ok && i<argc{ok=vec_push(list,argv[i]);i+=1;}
+    let mut status:i32=1;
+    if ok && vec_push(list,0 as *u8){status=process_run(args.data,0 as *u8);}
+    else{host_error("jxz: cannot locate or start the optional proof checker");}
+    free(script as *void);vec_free(list);return status;
+}

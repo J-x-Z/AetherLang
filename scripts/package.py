@@ -14,6 +14,7 @@ import tempfile
 from build_selfhost import build as build_selfhost
 from linux_runtime import bundle_linux_llvm
 from package_web import WEB_INPUTS, stage_web
+from package_engineering import INPUTS, stage_engineering
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--output', type=Path, required=True, help='new local release directory')
@@ -67,7 +68,7 @@ def source_commit():
     changes = output('git', 'status', '--porcelain', '--', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml',
                      'src', 'stdlib', 'runtime', 'jxz', 'tests', 'scripts', 'install.sh', 'src_aether',
                      'tools/mcp', 'tools/quantum', 'tools/device', 'examples/vqpu', 'examples/math', 'examples/web',
-                     'examples/security', 'docs/SECURITY.md')
+                     'examples/security', 'docs/SECURITY.md', *INPUTS)
     if changes:
         sys.exit('Commit release inputs before packaging:\n' + changes)
     return output('git', 'rev-parse', 'HEAD')
@@ -87,9 +88,10 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
     for path in sorted((root/'stdlib/windows').glob('*.aeth')):
         shutil.copy2(path, stage/'stdlib/windows'/path.name)
     stage_web(root, stage, output("git", "ls-files", "--", *WEB_INPUTS).splitlines())
+    stage_engineering(root, stage, output("git","ls-files","--",*INPUTS).splitlines())
     shutil.copy2(root/'install.sh', stage/'install.sh')
     shutil.copy2(root/'tools/mcp/aether-mcp', stage/'aether-mcp')
-    for path in ('examples/security/protected_aqi.aeth', 'tests/security_assets.py', 'tests/security_asset_contract.aeth',
+    for path in ('tests/security_assets.py', 'tests/security_asset_contract.aeth',
                  'docs/SECURITY.md', 'examples/math/fit.aeth', 'examples/math/phase.aeth', 'examples/math/phase.json', 'examples/math/network.aeth',
                  'examples/math/native.json', 'tools/quantum/qplugins.aeth',
                  'examples/vqpu/grover.aeth', 'examples/vqpu/four_banks.aeth', 'examples/vqpu/two_spin.aeth', 'examples/vqpu/two_spin.json',

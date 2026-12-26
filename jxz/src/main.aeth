@@ -109,13 +109,7 @@ fn jxz_main(argc: i32, argv: **u8) -> i32 {
     if strcmp(command,"verify")==0 {
         // Pass our exact invocation to the optional checker. It calls our
         // offline proof-ir command and cannot substitute its own resolver.
-        let mut location:[u8;4096]=[0;4096];
-        let original:*u8=argv[0];
-        argv[0]=environment_tool("AETHER_VERIFY",tool_sibling(original,"aether-verify",&mut location[0] as *u8,4096));
-        argv[1]=original;
-        let status:i32=process_run(argv,0 as *u8);
-        argv[0]=original;argv[1]=command;
-        return status;
+        return host_verify(argc,argv);
     }
     if strcmp(command,"qisa")==0 || strcmp(command,"device")==0 || strcmp(command,"equiv")==0 {
         if strcmp(command,"qisa")==0 && argc>=3 &&

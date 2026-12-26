@@ -55,7 +55,7 @@ def install():
                                 "jxz", "jxz-c", "jxz-native", "jxz-native-c", "aether-mcp", "aether-web",
                                 "devicec", "aether-device", "qisac", "vqrun", "vqsample", "vqobserve",
                                 "qresume", "aether-equiv", "aq-broker", "aqprobe", "aether-qplugins",
-                                "aether-qplugins-sdk", "aether-schedule"}
+                                "aether-qplugins-sdk", "aether-schedule", "aether-verify"}
 
     prefix = args.prefix.resolve()
     prefix.mkdir(parents=True, exist_ok=True)

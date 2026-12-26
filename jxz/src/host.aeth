@@ -156,3 +156,13 @@ pub fn host_build_image(path:*u8,object:bool)->bool {
     b[0]==207 && b[1]==250 && b[2]==237 && b[3]==254 && b[12]==(if object {1 as u8} else {2 as u8}) &&
         b[13]==0 && b[14]==0 && b[15]==0
 }
+
+pub fn host_verify(argc:i32,argv:**u8)->i32 {
+    let mut location:[u8;4096]=[0;4096];
+    let original:*u8=argv[0];let command:*u8=argv[1];
+    argv[0]=environment_tool("AETHER_VERIFY",tool_sibling(original,"aether-verify",&mut location[0] as *u8,4096));
+    argv[1]=original;
+    let status:i32=process_run(argv,0 as *u8);
+    argv[0]=original;argv[1]=command;
+    return status;
+}
