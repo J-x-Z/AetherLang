@@ -21,7 +21,7 @@ import time
 ROOT=Path(__file__).resolve().parents[1]
 DRIVERS=ROOT/"scripts"
 SUITES=ROOT/"tests/engineering04"
-PROFILES=("cpu","full","web","device","graphics","systems","surface","long","scale","crypto","references","quality","kernel","linux")
+PROFILES=("cpu","full","web","device","graphics","systems","surface","composite","long","scale","crypto","references","quality","kernel","linux")
 
 
 def digest(path):
@@ -270,6 +270,22 @@ class Session:
     def surface(self):
         self.host_sdk("surface",self.args.surface_sdk,*(["--quick"] if self.args.quick else []))
 
+    def composite(self):
+        sdk=self.args.composite_sdk or self.compiler.parent/"composite"
+        if not self.args.composite_sdk and not (sdk/"sdk.json").is_file():
+            sdk=self.out/"sdk"
+            self.call("build-sdk",*self.py,DRIVERS/"build_composite.py","--compiler",self.compiler,"--out",sdk)
+        sdk=sdk.resolve(strict=True)
+        tests=ROOT/"tests/composite"
+        self.call("clients",*self.py,tests/"sdk.py","--sdk",sdk,"--work-dir",self.out/"clients")
+        self.call("oracle",*self.py,tests/"plan.py","--library",sdk/"lib/libaether_composite.a",
+                  "--include",sdk/"include","--cases",128,"--work-dir",self.out/"plans")
+        self.call("competition",*self.py,tests/"competition.py","--sdk",sdk,
+                  "--hardware",self.args.hardware,"--bin-dir",self.compiler.parent,
+                  "--work-dir",self.out/"tuning",timeout=1800)
+        self.call("queries",*self.py,ROOT/"tests/mcp_composite.py","--compiler",self.compiler,
+                  "--work-dir",self.out/"queries","--sdk",sdk,"--report",self.out/"tuning/online/report.json")
+
     def host_sdk(self,profile,sdk,*extra):
         options=[]
         for name,path in ((profile,sdk),("graphics",self.args.graphics_sdk)):
@@ -337,15 +353,18 @@ def main():
     p.add_argument("--browsers",nargs="+",choices=names,default=names)
     p.add_argument("--require-gpu",choices=names)
     p.add_argument("--hardware",choices=["none","metal","vulkan","both"],default="none",
-                   help="real hardware backends for graphics, systems or surface")
+                   help="real hardware backends for graphics, systems, surface or composite")
     p.add_argument("--systems-sdk",type=Path,help="host SDK for the systems profile")
     p.add_argument("--graphics-sdk",type=Path,help="graphics SDK used by the systems and surface profiles")
     p.add_argument("--surface-sdk",type=Path,help="host SDK for the surface profile")
+    p.add_argument("--composite-sdk",type=Path,help="native SDK for the composite profile")
     p.add_argument("--quick",action="store_true",help="short surface checks without the full resolution matrix")
     p.add_argument("--rotation",action="store_true",help="also run two 3,000-frame Metal rotation workloads")
     a=p.parse_args()
-    if a.profile not in ("graphics","systems","surface") and a.hardware!="none":
-        p.error("--hardware requires graphics, systems or surface")
+    if a.profile not in ("graphics","systems","surface","composite") and a.hardware!="none":
+        p.error("--hardware requires graphics, systems, surface or composite")
+    if a.profile!="composite" and a.composite_sdk:
+        p.error("--composite-sdk requires composite")
     if a.profile=="surface" and a.hardware not in ("none","metal"):
         p.error("the optional surface hardware path uses Metal")
     if a.profile!="graphics" and a.rotation:

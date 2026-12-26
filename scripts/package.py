@@ -27,6 +27,8 @@ p.add_argument('--bundle-systems', action='store_true',
                help='include the native Systems SDK, model and protocol compilers, examples and tests')
 p.add_argument('--bundle-surface', action='store_true',
                help='include the native Surface SDK, Wayland, transport and input compilers')
+p.add_argument('--bundle-composite', action='store_true',
+               help='include the Composite SDK, native generator, offline tuner and examples')
 p.add_argument('--bundle-cuda', action='store_true',
                help='include the Linux CUDA driver provider and compiled PTX workgroups')
 p.add_argument('--bundle-macos-runtime', action='store_true',
@@ -85,6 +87,11 @@ surface_inputs = ('tools/input', 'tools/protocol', 'tools/transport', 'runtime/s
                   'tests/graphics/sdk_manifest.py', 'tests/engineering04/linux_guest.py',
                   'tests/engineering04/cross_hosted.py', 'scripts/sdk_build.py', 'scripts/build_surface.py',
                   'scripts/verify_surface.py', 'scripts/windows_support.py', 'stdlib/native_cc.flags', 'LICENSE')
+composite_inputs = ('tools/composite', 'runtime/composite', 'examples/composite', 'docs/COMPOSITE*.md',
+                    'docs/LLVM_*.md', 'docs/LEXER_PERFORMANCE.md', 'docs/MCP.md', 'tests/composite',
+                    'tests/mcp_composite.py', 'scripts/build_composite.py', 'scripts/verify_composite.py',
+                    'scripts/sdk_build.py', 'scripts/aether-opt', 'scripts/aether-cc',
+                    'scripts/aether-ir', 'scripts/llvm-select.sh', 'stdlib/native_cc.flags', 'LICENSE')
 work, out = args.work_dir.resolve(), args.output.resolve()
 out.parent.mkdir(parents=True, exist_ok=True)
 work.mkdir(parents=True, exist_ok=True)
@@ -108,7 +115,7 @@ def source_commit():
     changes = output('git', 'status', '--porcelain', '--', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml',
                      'src', 'stdlib', 'runtime', 'jxz', 'tests', 'scripts', 'install.sh', 'src_aether',
                      'tools/mcp', 'tools/quantum', 'tools/device', 'examples/vqpu', 'examples/math', 'examples/web',
-                     *graphics_inputs, *systems_inputs, *surface_inputs,
+                     *graphics_inputs, *systems_inputs, *surface_inputs, *composite_inputs,
                      'examples/security', 'docs/SECURITY.md', *INPUTS, *POSIX_CHECKS)
     if changes:
         sys.exit('Commit release inputs before packaging:\n' + changes)
@@ -270,7 +277,8 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
         shutil.copy2(graphics/'bin/aether-graphics', stage/'aether-graphics')
     extras = ((graphics_inputs if args.bundle_graphics else ()) +
               (systems_inputs if args.bundle_systems else ()) +
-              (surface_inputs if args.bundle_surface else ()))
+              (surface_inputs if args.bundle_surface else ()) +
+              (composite_inputs if args.bundle_composite else ()))
     if extras:
         for name in output('git', 'ls-files', '--', *extras).splitlines():
             src = root/name
@@ -280,7 +288,7 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
             shutil.copy2(src, stage/name)
     # Build only from the staged, tracked tree. A local Cargo target or a
     # generated customer model must never be picked up by copy_tree.
-    sdk_names = [name for name in ('systems', 'surface') if getattr(args, 'bundle_' + name)]
+    sdk_names = [name for name in ('systems', 'surface', 'composite') if getattr(args, 'bundle_' + name)]
     for name in sdk_names:
         command(sys.executable, '-B', stage/'scripts'/f'build_{name}.py', '--compiler', native,
                 '--out', stage/name)

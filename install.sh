@@ -61,7 +61,14 @@ def install():
                                 "systems/bin/aether-blocks", "systems/bin/aether-dx",
                                 "surface/bin/aether-protocol", "surface/bin/aether-input", "surface/bin/aether-transport"}
 
-    executable_names.update(name for name in names if name.startswith("llvm/bin/"))
+    executable_names.update(name for name in names if name.startswith(("llvm/bin/", "composite/bin/")))
+    if "composite" in m:
+        required = {"composite/bin/" + name for name in (
+            "aethc-native", "aether-codegen", "aether-opt", "aether-cc", "aether-ir", "llvm-select.sh")}
+        required.update(("composite/sdk.json", "composite/lib/libaether_composite.a",
+                         "composite/include/ac_bundle.h", "composite/tools/composite/ac_tune.py"))
+        if not required <= names or m["composite"].get("abi") != 1:
+            raise ValueError("incomplete or unsupported composite SDK")
     if m.get("toolchain", {}).get("bundled"):
         required = {"aether04", "aether-cc", "llvm-select.sh", "llvm/bin/clang", "llvm/bin/opt", "llvm/bin/llvm-dis"}
         if not required <= names:

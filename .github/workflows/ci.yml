@@ -117,6 +117,11 @@ jobs:
         run: |
           python3 -B scripts/engineering04.py full --out "$RUNNER_TEMP/engineering" \
             --compiler "$PWD/target/bootstrap-core/aethc-native" --seed "$PWD/target/release/aethc"
+      - name: Compile and link mixed CPU kernels, replay profiles and check the planner
+        if: matrix.llvm == 23
+        run: |
+          python3 -B scripts/engineering04.py composite --out "$RUNNER_TEMP/engineering" \
+            --compiler "$PWD/target/bootstrap-core/aethc-native"
   windows-c-build:
     runs-on: windows-latest
     steps:

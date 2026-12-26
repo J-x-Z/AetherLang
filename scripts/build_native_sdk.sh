@@ -5,7 +5,12 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P)
 seed=$(command -v "${AETHC_SEED:-aethc}")
 case "$seed" in /*) ;; *) seed=$(cd "$(dirname "$seed")" && pwd -P)/$(basename "$seed");; esac
-case "${1:-}" in /*) ;; *) echo 'usage: sh scripts/build_native_sdk.sh ABS_NEW_DIRECTORY' >&2;exit 2;; esac
+case "${1:-}" in /*) ;; *) echo 'usage: sh scripts/build_native_sdk.sh ABS_NEW_DIRECTORY [--bundle-composite]' >&2;exit 2;; esac
+composite=${2:-}
+if [ "$#" -gt 2 ] || { [ -n "$composite" ] && [ "$composite" != --bundle-composite ]; }; then
+    echo 'expected --bundle-composite after the new directory' >&2
+    exit 2
+fi
 mkdir "$1"
 out=$(CDPATH= cd -- "$1" && pwd -P)
 if [ -f .aether-llvm ] || [ -n "${AETHER_LLVM_VERSION:-}${AETHER_LLVM_PREFIX:-}${AETHER_LLVM_CPU:-}" ]; then
@@ -60,5 +65,8 @@ for part in systems protocol dx profile blocks input transport; do
         -I "$root/src_aether/core" -o "$out/bin/aether-$tool"
     "$out/bin/aether-$tool" --version
 done
+if [ "$composite" = --bundle-composite ]; then
+    "${AETHER_PYTHON:-python3}" -B "$root/scripts/build_composite.py" --compiler "$AETHC" --out "$out/bin/composite"
+fi
 "$out/bin/jxz" --version
 echo "Self-hosted C and LLVM fixed point verified. Add $out/bin to PATH for this shell."

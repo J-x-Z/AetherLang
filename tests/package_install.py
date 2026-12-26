@@ -28,7 +28,9 @@ optional_tools = ('aethc-c', 'aethc-core', 'aethc-native', 'jxz-c', 'jxz-native'
                   'graphics/bin/aether-graphics', 'graphics/bin/devicec',
                   'systems/bin/aether-vdevice', 'systems/bin/aether-protocol', 'systems/bin/aether-profile',
                   'systems/bin/aether-blocks', 'systems/bin/aether-dx', 'surface/bin/aether-protocol',
-                  'surface/bin/aether-input', 'surface/bin/aether-transport')
+                  'surface/bin/aether-input', 'surface/bin/aether-transport', 'composite/bin/aether-codegen',
+                  'composite/bin/aether-opt', 'composite/bin/aethc-native', 'composite/bin/aether-ir',
+                  'composite/bin/aether-cc', 'composite/bin/llvm-select.sh')
 
 def package(version, tools=None):
     base = work / version
@@ -52,7 +54,7 @@ def package(version, tools=None):
         path.chmod(0o755)
         artifacts.append(dict(name=name, sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
     if tools is None:
-        for sdk in ('systems', 'graphics', 'surface'):
+        for sdk in ('systems', 'graphics', 'surface', 'composite'):
             name = sdk + '/sdk.json'
             (base/name).write_text('{}')
             artifacts.append(dict(name=name, sha256=hashlib.sha256(b'{}').hexdigest()))
@@ -84,10 +86,10 @@ def check(version):
             selector.symlink_to('prefix Ω/bin/aether04')
         assert Path(subprocess.check_output([selector, '--bin'], text=True).strip()) == (prefix/'bin').resolve()
         assert subprocess.check_output([selector, 'aether-graphics'], text=True).strip() == version
-        for sdk in ('graphics', 'systems', 'surface'):
+        for sdk in ('graphics', 'systems', 'surface', 'composite'):
             path = subprocess.check_output([selector, '--' + sdk + '-sdk'], text=True).strip()
             assert Path(path) == (prefix/'bin'/sdk).resolve()
-        for tool in ('aether-vdevice','aether-protocol','aether-input','aether-transport'):
+        for tool in ('aether-vdevice','aether-protocol','aether-input','aether-transport','aether-opt','aether-codegen'):
             assert subprocess.check_output([selector, tool], text=True).strip() == version
         assert subprocess.run([selector, 'systems/bin/aether-dx'], capture_output=True).returncode == 2
 
@@ -98,6 +100,12 @@ old = work/'systems only/bin/aether04'
 assert subprocess.check_output([old,'aether-protocol'],text=True).strip() == 'systems-legacy-systems'
 assert subprocess.run([old,'--surface-sdk'],capture_output=True).returncode == 1
 assert subprocess.run([old,'aether-input'],capture_output=True).returncode == 127
+assert subprocess.run([old,'--composite-sdk'],capture_output=True).returncode == 1
+assert subprocess.run([old,'aether-opt'],capture_output=True).returncode == 127
+incomplete = package('incomplete-composite')
+receipt = incomplete/'manifest.json'
+receipt.write_text(json.dumps(dict(json.loads(receipt.read_bytes()), composite={"abi":1})))
+invoke('incomplete-composite', incomplete, 1)
 invoke('install', one, extra=['--manifest-sha256', hashlib.sha256((one/'manifest.json').read_bytes()).hexdigest()])
 check('one')
 selector = work/'select kit'
