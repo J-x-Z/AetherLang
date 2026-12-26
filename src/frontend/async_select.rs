@@ -3,6 +3,19 @@
 //! arm executes, even if the subject or a guard has side effects.
 use super::*;
 
+pub(super) fn suspends(arms: &[MatchArm]) -> Result<bool> {
+    let mut suspends = false;
+    for arm in arms {
+        if let Some(g) = &arm.guard {
+            if nested_await(g)? {
+                return Err(invalid("a suspension-free match guard", g.span()));
+            }
+        }
+        suspends |= nested_await(&arm.body)?;
+    }
+    Ok(suspends)
+}
+
 impl Builder<'_> {
     fn payload_types(&self, ty: &Type, variant: &str) -> Option<Vec<Type>> {
         let base = match ty {
@@ -117,16 +130,7 @@ impl Builder<'_> {
         let Expr::Match { arms, .. } = candidate else {
             return Ok(None);
         };
-        let mut suspends = false;
-        for arm in arms.iter() {
-            if let Some(g) = &arm.guard {
-                if nested_await(g)? {
-                    return Err(invalid("a suspension-free match guard", g.span()));
-                }
-            }
-            suspends |= nested_await(&arm.body)?;
-        }
-        if !suspends {
+        if !suspends(arms)? {
             return Ok(None);
         }
         let mut joined = live.clone();

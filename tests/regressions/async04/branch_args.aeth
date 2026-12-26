@@ -1,0 +1,71 @@
+// Four suspension points in the arguments of one call.
+// A previous operand must be frozen before any arm calls mark().
+struct Pin {v:i32}
+static mut drops:i32=0;
+static mut seen:i32=0;
+fn pin(n:i32)->own Pin{unsafe{Pin{v:n} as own Pin}}
+@drop fn release(p:own Pin){drops=drops*10+p.v;}
+fn mark(n:i32)->i32{seen=seen*10+n;return n;}
+fn assemble(first:i32,middle:i32,t:i32,b:i32)->i32{return first*1000+middle*100+t*10+b;}
+async fn later(tag:i32,n:i32)->i32{mark(tag);await yield_now();return n;}
+async fn join(n:i32)->i32{
+ let parent:own Pin=pin(9);
+ return assemble(mark(1),
+  match await later(2,n){
+   0=>{return 81;},
+   v if v>0=>{let mid:own Pin=pin(7);await later(3,v)},
+   _=>mark(6)
+  },
+  if n>0 {await later(4,4)} else {mark(7)},
+  {let tail:own Pin=pin(8);await later(5,5)});
+}
+async fn rec(n:i32)->i32{
+ return await later(4,if n==0{await later(1,8)}else{await later(2,9)});
+}
+async fn again<T>(v:T)->T{await yield_now();return v;}
+async fn generic(n:i32)->i32{
+ return await again(if n==4 {await later(6,n)}else{n});
+}
+fn main()->i32{
+ let mut limit:i32=0;
+ while limit<=5{
+  seen=0;drops=0;
+  let mut task:_=join(3);
+  let mut i:i32=0;
+  while i<limit&&i<4{match task.poll(){Pending()=>{},_=>{return 1;}}i+=1;}
+  if limit<=4{task.cancel();}else{
+   match task.poll(){Ready(1345)=>{},_=>{return 2;}}
+   match task.poll(){Finished()=>{},_=>{return 3;}}
+  }
+  if limit==0{if seen!=0||drops!=0{return 4;}}
+  else if limit==1{if seen!=12||drops!=9{return 5;}}
+  else if limit==2{if seen!=123||drops!=79{return 6;}}
+  else if limit==3{if seen!=1234||drops!=79{return 7;}}
+  else if seen!=12345||drops!=789{return 8;}
+  limit+=1;
+ }
+ seen=0;drops=0;
+ let mut early:_=join(0);
+ match early.poll(){Pending()=>{},_=>{return 9;}}
+ match early.poll(){Ready(81)=>{},_=>{return 10;}}
+ if seen!=12||drops!=9{return 11;}
+ seen=0;drops=0;
+ let mut other:_=join(-1);
+ match other.poll(){Pending()=>{},_=>{return 12;}}
+ match other.poll(){Pending()=>{},_=>{return 13;}}
+ match other.poll(){Ready(1675)=>{},_=>{return 14;}}
+ if seen!=12675||drops!=89{return 15;}
+ seen=0;
+ let mut nested:_=rec(1);
+ match nested.poll(){Pending()=>{},_=>{return 16;}}
+ match nested.poll(){Pending()=>{},_=>{return 17;}}
+ match nested.poll(){Ready(9)=>{},_=>{return 18;}}
+ if seen!=24{return 19;}
+ seen=0;
+ let mut g:_=generic(4);
+ match g.poll(){Pending()=>{},_=>{return 20;}}
+ match g.poll(){Pending()=>{},_=>{return 21;}}
+ match g.poll(){Ready(4)=>{},_=>{return 22;}}
+ if seen!=6{return 23;}
+ return 0;
+}

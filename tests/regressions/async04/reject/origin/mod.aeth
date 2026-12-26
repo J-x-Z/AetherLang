@@ -1,0 +1,6 @@
+async fn flag()->bool{await yield_now();return true;}
+// The location is inside this module, after a four-byte scalar.
+pub async fn bad(n:i32)->i32{
+ let label:*u8="中文🌊";let answer:i32=await flag();
+ return n+answer;
+}

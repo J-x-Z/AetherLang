@@ -31,12 +31,27 @@ pub fn specialize(program: Program) -> Result<Program> {
 
 #[cfg(test)]
 pub fn specialize_for_width(program: Program, width: PointerWidth) -> Result<Program> {
-    specialize_with_templates(program, width, None)
+    specialize_with_templates(program, width, None, &mut Origins::default())
 }
 
-pub(super) fn specialize_with_templates(program: Program, width: PointerWidth, templates: Option<&mut Vec<Item>>) -> Result<Program> {
+/// Generated spans retain distinct IDs for name resolution and debug info.
+/// Only diagnostics follow these anchors back into the source program.
+#[derive(Default)]
+pub(super) struct Origins(HashMap<usize, Vec<(usize, Span)>>);
+
+impl Origins {
+    pub(super) fn source(&self, span: Span) -> Span {
+        let Some(ranges) = self.0.get(&span.file_id) else {
+            return span;
+        };
+        let count = ranges.partition_point(|&(start, _)| start <= span.start);
+        ranges[count - 1].1 // every file starts with the constructor's name at offset 0
+    }
+}
+
+pub(super) fn specialize_with_templates(program: Program, width: PointerWidth, templates: Option<&mut Vec<Item>>, origins: &mut Origins) -> Result<Program> {
     let program = interfaces::inherit_methods(program);
-    let program = async_tasks::lower(program, width)?;
+    let program = async_tasks::lower(program, width, origins)?;
     Specializer::new(&program, width)?.run(program, templates)
 }
 

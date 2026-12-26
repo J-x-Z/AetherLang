@@ -1,0 +1,6 @@
+async fn flag()->bool{await yield_now();return true;}
+fn add(x:i32,y:i32)->i32{x+y}
+async fn bad(n:i32)->i32{
+ return add(if n>0 {await flag()}else{n},2);
+}
+fn main()->i32{return 0;}

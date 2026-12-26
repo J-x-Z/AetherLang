@@ -1,0 +1,6 @@
+fn read(x:&i32)->i32{*x}
+async fn bad(n:i32)->i32{
+ let v:i32=4;
+ return read(if n>0 {await yield_now();&v}else{&v});
+}
+fn main()->i32{return 0;}

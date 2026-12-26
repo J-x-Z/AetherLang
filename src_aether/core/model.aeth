@@ -103,7 +103,12 @@ pub struct SourceBudget { modules:i32, depth:i32, bytes:u64, arena:u64 }
 pub const BC_PRE:i32=101;
 pub const BC_POST:i32=102;
 pub const BC_LOOP:i32=103;
+// Generated token identities remain separate from user symbols. Only
+// diagnostic presentation follows this reverse-ordered source map.
+pub struct BootAnchor {offset:u64,origin:*BootToken,previous:*BootAnchor}
+pub struct BootExpansion {tokens:*BootToken,text:*u8,length:u64,anchor:*BootAnchor,next:*BootExpansion}
 pub struct BootContext {
+ expansions:*BootExpansion,
  emit_units:bool,unit_id:i32,unit_refs:*BootCallEdge,unit_seen:*i32,unit_symbols:i32,
  proof_ir:bool,fold_identities:bool,predicates:*BootCallEdge,
  budget:SourceBudget,arena_free:*u8,arena_left:u64,

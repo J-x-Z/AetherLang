@@ -48,6 +48,7 @@ pub struct Session {
     // Owned declarations moved out of the executable AST for source-index consumers.
     pub(super) templates: Vec<Item>,
     script_map: Option<SourceMap>,
+    origins: super::specialize::Origins,
 }
 
 impl Session {
@@ -78,9 +79,10 @@ impl Session {
         let mut resolver = Resolver::new(search).with_overlays(overlays);
         let program = resolver.resolve(path, core).map_err(|e| Self::make_diagnostic(&resolver, script_map.as_ref(), &e))?;
         let mut templates = Vec::new();
-        let program = super::specialize::specialize_with_templates(program, width, index_templates.then_some(&mut templates))
-            .map_err(|e| Self::make_diagnostic(&resolver, script_map.as_ref(), &e))?;
-        Ok(Self { program, resolver, script_map, templates })
+        let mut origins = super::specialize::Origins::default();
+        let program = super::specialize::specialize_with_templates(program, width, index_templates.then_some(&mut templates), &mut origins)
+            .map_err(|e| Self::mapped_error(&resolver, script_map.as_ref(), &origins, &e))?;
+        Ok(Self { program, resolver, script_map, templates, origins })
     }
     pub fn check(&self, target: &str, llvm_backend: bool) -> Result<SemanticFacts, Diagnostic> {
         let mut analyzer = SemanticAnalyzer::for_target(target).map_err(Diagnostic::from)?;
@@ -89,11 +91,14 @@ impl Session {
         Ok(analyzer.into_facts())
     }
     pub fn diagnostic(&self, error: &Error) -> Diagnostic {
-        Self::make_diagnostic(&self.resolver, self.script_map.as_ref(), error)
+        Self::mapped_error(&self.resolver, self.script_map.as_ref(), &self.origins, error)
     }
     fn make_diagnostic(resolver: &Resolver, map: Option<&SourceMap>, error: &Error) -> Diagnostic {
+        Self::mapped_error(resolver, map, &super::specialize::Origins::default(), error)
+    }
+    fn mapped_error(resolver: &Resolver, map: Option<&SourceMap>, origins: &super::specialize::Origins, error: &Error) -> Diagnostic {
         let mut diagnostic = Diagnostic::message(error_code(error), error.to_string());
-        diagnostic.location = error.span().and_then(|span| location(resolver, map, span, None));
+        diagnostic.location = error.span().and_then(|span| location(resolver, map, origins.source(span), None));
         diagnostic
     }
     pub(super) fn indexed_location(&self, span: Span, lines: &LineIndex) -> Option<Location> {

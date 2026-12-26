@@ -366,15 +366,22 @@ impl Builder<'_> {
         }
         let Some(last) = last else { return Ok(()) };
         for (index, arg) in args.iter_mut().enumerate().take(last + 1) {
+            let hint = sig.and_then(|s| s.params.get(index)).cloned();
+            // Bind the whole branching argument. The statement splitter
+            // creates one join slot, evaluating only the selected branch.
+            let join = match arg {
+                Expr::If { .. } | Expr::Block(_) => nested_await(arg)?,
+                Expr::Match { arms, .. } => selection::suspends(arms)?,
+                _ => false,
+            };
+            if join && hint.is_some() {
+                self.freeze(arg, hint, live, prefix)?;
+                continue;
+            }
             let saved = await_value(arg).is_some();
             self.lift(arg, false, live, prefix)?;
             if index < last && !saved {
-                self.freeze(
-                    arg,
-                    sig.and_then(|s| s.params.get(index)).cloned(),
-                    live,
-                    prefix,
-                )?;
+                self.freeze(arg, hint, live, prefix)?;
             }
         }
         Ok(())

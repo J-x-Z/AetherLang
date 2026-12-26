@@ -1,0 +1,2 @@
+use origin::bad;
+fn main()->i32{let mut task:_=bad(1);task.cancel();return 0;}

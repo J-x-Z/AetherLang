@@ -1,0 +1,7 @@
+async fn permit(n:i32)->bool{await yield_now();return n>0;}
+async fn delay(n:i32)->i32{await yield_now();return n;}
+fn add(x:i32,y:i32)->i32{x+y}
+async fn bad(n:i32)->i32{
+ return add(1,match n{v if await permit(v)=>await delay(v),_=>2});
+}
+fn main()->i32{return 0;}

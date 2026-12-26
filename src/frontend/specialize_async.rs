@@ -80,7 +80,11 @@ fn asynchronous(f: &Function) -> bool {
 
 /// Run after name resolution, before generic expansion. Every emitted function
 /// is ordinary Aether AST and shares both existing backends and ownership flow.
-pub(super) fn lower(mut program: Program, width: PointerWidth) -> Result<Program> {
+pub(super) fn lower(
+    mut program: Program,
+    width: PointerWidth,
+    origins: &mut Origins,
+) -> Result<Program> {
     for item in &program.items {
         if let Item::Function(f) = item {
             if asynchronous(f)
@@ -165,7 +169,15 @@ pub(super) fn lower(mut program: Program, width: PointerWidth) -> Result<Program
                 let owner = program.module_owners.get(&f.span).copied().unwrap_or(0);
                 let mut builder = Builder::new(task.clone(), &tasks, &aliases, &inventory, serial)?;
                 serial += 1;
-                let items = builder.generate()?;
+                let first = builder.file;
+                let generated = builder.generate();
+                for file in first..=builder.file {
+                    origins.0.insert(file, vec![(0, f.name.span)]);
+                }
+                let items = generated?;
+                if let Some(map) = origins.0.get_mut(&builder.file) {
+                    map.append(&mut builder.phase_origins);
+                }
                 for i in &items {
                     let span = match i {
                         Item::Function(f) => f.span,
@@ -249,6 +261,7 @@ struct Builder<'a> {
     expressions: HashMap<String, Expr>,
     receiver: String,
     file: usize,
+    phase_origins: Vec<(usize, Span)>,
     seq: usize,
     used: HashSet<String>,
     suspensions: usize,
@@ -321,6 +334,7 @@ impl<'a> Builder<'a> {
             expressions: HashMap::new(),
             receiver,
             file: usize::MAX / 2 + serial * 65536,
+            phase_origins: Vec::new(),
             seq: 0,
             used: names,
             suspensions: 0,
@@ -965,6 +979,12 @@ impl<'a> Builder<'a> {
         // A Ready child advances in this same call. Pending saves the child once
         // and returns, retaining the parent's values in their existing slots.
         for (number, segment) in std::mem::take(&mut self.segments).into_iter().enumerate() {
+            let origin = match &segment.exit {
+                Exit::Suspend(edge, _) => edge.expression.span(),
+                Exit::Branch(cond, ..) | Exit::Select(cond, _) => cond.span(),
+                _ => f.name.span,
+            };
+            self.phase_origins.push((source.len(), origin));
             source += &self.phase(&mut dispatch, number * 2);
             for index in segment.incoming {
                 source += &self.restore(index);
@@ -1097,6 +1117,7 @@ impl<'a> Builder<'a> {
             }
         }
         dispatch += &format!("return {}::Finished;}}}}}}", self.task.poll);
+        self.phase_origins.push((source.len(), f.name.span));
         source += &dispatch;
         let mut items = self.parse(&source)?;
         // Keep the public constructor anchored at its source definition. Frame

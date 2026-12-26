@@ -21,7 +21,7 @@ CASES = (
     "imports/call.aeth", "closures.aeth", "try_local.aeth", "script_await.ath",
     "borrow_short.aeth", "borrow_iteration.aeth", "owner_transfer.aeth",
     "arg_owner.aeth", "recursive_box.aeth", "generic_recursive.aeth",
-    "depth_limit.aeth", "value_join.aeth", "selection.aeth",
+    "depth_limit.aeth", "value_join.aeth", "selection.aeth", "branch_args.aeth",
 )
 SMOKE = ("tail.aeth", "generic_composition.aeth", "recursive_box.aeth")
 
@@ -136,13 +136,13 @@ GROUPS = {
     ("E2100", "CORE", "conflicting generic type"): ("generic_conflict",),
     ("E2100", "CORE", "cannot infer all generic"): ("generic_noninfer",),
     ("E2100", "CORE", "condition must be bool"): ("wrong_await_condition",),
-    ("E2100", "CORE", "type mismatch"): ("wrong_await_return", "mismatch_error", "join_type", "sel_typen"),
+    ("E2100", "CORE", "type mismatch"): ("wrong_await_return", "mismatch_error", "join_type", "sel_typen", "arg_type", "arg_module"),
     ("E2104", "E2104", "non-exhaustive"): ("sel_missing",),
     ("E2104", "E2104", "unreachable match arm"): ("sel_redundant",),
-    ("E2406", "E2406", "suspension-free match guard"): ("sel_guard",),
+    ("E2406", "E2406", "suspension-free match guard"): ("sel_guard", "arg_guard"),
     ("E2406", "E2406", "typed subject"): ("sel_ref",),
     ("E2405", "CORE", "owned values cannot enter"): ("owner_result",),
-    ("E2405", "E2405", "checked references"): ("ref_mut", "borrow_nested", "generic_ref"),
+    ("E2405", "E2405", "checked references"): ("ref_mut", "borrow_nested", "generic_ref", "arg_reference"),
     ("E2405", "E2406", "checked references"): ("capture_nested_ref",),
     ("E2406", "CORE", "closure capture requires copyable"): ("closure_owner",),
     ("E2406", "CORE", "await requires an async function"): ("closure_sync", "sync_closure_await"),
@@ -164,6 +164,28 @@ if os.name == "nt":
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def source_location(path, diagnostic):
+    """The lowering may choose a different extent, but never a virtual file."""
+    expected = path.parent / "origin/mod.aeth" if path.stem == "arg_module" else path
+    location = diagnostic.get("location")
+    if not location or Path(location["file"]).resolve() != expected.resolve():
+        raise RuntimeError(f"missing or wrong source for {path}: {diagnostic}")
+    data = expected.read_bytes()
+    start, end = location["start"], location["end"]
+    if not 0 <= start < end <= len(data):
+        raise RuntimeError(f"bad source range for {path}: {location}")
+    for prefix, offset in [("", start), ("end_", end)]:
+        head = data[:offset].decode("utf-8")
+        row = head.rsplit("\n", 1)[-1]
+        for key, value in (("line", head.count("\n")+1), ("column", len(row)+1),
+                           ("utf16_column", len(row.encode("utf-16-le"))//2)):
+            if location[prefix+key] != value:
+                raise RuntimeError(f"wrong {prefix}{key} for {path}: {location}")
+    if path.stem in ("arg_module", "arg_type") and start != data.rindex(b"flag()"):
+        raise RuntimeError(f"wrong await origin for {path}: {location}")
+    return location
 
 
 class Matrix:
@@ -253,6 +275,7 @@ class Matrix:
             code = seed_code if name == "seed" else native_code
             if diagnostic.get("code") != code or (name == "native" and native_text not in diagnostic["message"]):
                 raise RuntimeError(f"unexpected rejection for {path} on {name}: {diagnostic}")
+            origin = source_location(path, diagnostic)
             if self.quick:
                 continue
             for backend in ("c", "llvm"):
@@ -260,7 +283,9 @@ class Matrix:
                 marker = b"previous user artifact\n"
                 output.write_bytes(marker)
                 result = self.run("reject.emit", [driver, "build", *flags, "--emit-"+backend, "-o", output], status=1)
-                if output.read_bytes() != marker or json.loads(result.stderr).get("code") != code:
+                emitted = json.loads(result.stderr)
+                if (output.read_bytes() != marker or emitted.get("code") != code or
+                        origin != source_location(path, emitted)):
                     raise RuntimeError(f"failed emission changed the artifact or diagnostic for {path}")
 
     def execute(self):
@@ -275,6 +300,8 @@ class Matrix:
             self.summary["oracle_rows"] = len(expected.splitlines())
             self.summary["files"][str(ROOT/"allocations.c")] = sha(ROOT/"allocations.c")
             self.summary["files"][str(ROOT/"imports/secondary.aeth")] = sha(ROOT/"imports/secondary.aeth")
+            extra = ROOT / "reject/origin/mod.aeth"
+            self.summary["files"][str(extra)] = sha(extra)
             negative = sorted((ROOT / "reject").glob("*.aeth")) + list(limits(self.work))
             if {p.stem for p in negative} != set(REJECTIONS):
                 raise RuntimeError("the rejection map and fixtures must agree")

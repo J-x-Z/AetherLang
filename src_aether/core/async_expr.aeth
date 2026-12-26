@@ -103,10 +103,16 @@ fn ae_operands(prefix:*AsyncPrefix,node:*BootNode){
  while item!=0 as *BootNode&&last!=0 as *BootNode&&!ctx.failed{
   let next:*BootNode=item.next;item.next=0 as *BootNode;
   if item==last{last=0 as *BootNode;}
-  let mut value:*BootNode=ae_lift(prefix,item,false);
-  if last!=0 as *BootNode&&!ae_stable(item)&&item.kind!=BN_AWAIT{
-   let mut hint:*BootType=0 as *BootType;if formal!=0 as *BootNode{hint=formal.ty;}
-   value=ae_save(prefix,value,hint,false);
+  let mut hint:*BootType=0 as *BootType;if formal!=0 as *BootNode{hint=formal.ty;}
+  // A branching operand needs its own typed join. Saving the whole value
+  // keeps unselected arms lazy and the resulting slot live for later args.
+  let join:bool=hint!=0 as *BootType&&boot_type_concrete(hint,0)&&
+   ((item.kind==BN_VALUE&&ae_one(item))||(item.kind==BN_MATCH&&ae_has(item.params)));
+  let mut value:*BootNode=item;
+  if join{value=ae_save(prefix,item,hint,false);}
+  else{
+   value=ae_lift(prefix,item,false);
+   if last!=0 as *BootNode&&!ae_stable(item)&&item.kind!=BN_AWAIT{value=ae_save(prefix,value,hint,false);}
   }
   if ctx.failed{return;}
   if prior==0 as *BootNode{node.params=value;}else{prior.next=value;}

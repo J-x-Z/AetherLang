@@ -3,10 +3,36 @@ pub fn boot_version()->*u8 { return "0.4.0-dev"; }
 pub fn boot_error(ctx:*BootContext,token:*BootToken,message:*u8) {
  boot_diagnostic(ctx,token,"CORE",message);
 }
+// Resolve only on failure, by token identity, not file name or line.
+// This keeps generated helpers out of editor and debugger name resolution.
+fn boot_diagnostic_source(ctx:*BootContext,token:*BootToken)->*BootToken{
+ if token==0 as *BootToken{return token;}
+ let mut file:*BootExpansion=ctx.expansions;
+ while file!=0 as *BootExpansion{
+  let mut t:*BootToken=file.tokens;
+  while t!=0 as *BootToken&&t!=token{t=t.next;}
+  if t==token{
+   let mut line:i32=1;let mut pos:u64=0;
+   while line<token.line&&pos<file.length{
+    if file.text[pos]==10{line+=1;}
+    pos+=1;
+   }
+   if token.column>1{pos+=(token.column-1) as u64;}
+   let mut mark:*BootAnchor=file.anchor;
+   while mark!=0 as *BootAnchor{
+    if mark.offset<=pos{return mark.origin;}
+    mark=mark.previous;
+   }
+   return token;
+  }
+  file=file.next;
+ }
+ return token;
+}
 pub fn boot_diagnostic(ctx:*BootContext,token:*BootToken,code:*u8,message:*u8) {
  if ctx.failed {return;}
  ctx.diagnostic_code=code;
- ctx.failed=true;ctx.diagnostic_token=token;ctx.diagnostic_message=message;
+ ctx.failed=true;ctx.diagnostic_token=boot_diagnostic_source(ctx,token);ctx.diagnostic_message=message;
 }
 pub fn boot_alloc(ctx:*BootContext,size:u64)->*void {
  if ctx.failed {return 0 as *void;}
