@@ -390,6 +390,7 @@ fn boot_p_contracts(ctx:*BootContext,iteration:bool)->*BootNode{
 }
 fn boot_p_statement(ctx:*BootContext)->*BootNode {
  let token:*BootToken=ctx.cursor;
+ if boot_p_word(ctx,"asm"){return boot_p_asm(ctx);}
  if boot_p_word(ctx,"for"){return boot_p_range_for(ctx);}
  if boot_p_word(ctx,"let") {
   boot_p_advance(ctx);let mut flags:i32=0;
@@ -1025,4 +1026,43 @@ fn boot_p_pattern(ctx:*BootContext,depth:i32)->*BootNode{
   }
   if !boot_p_expect(ctx,41,"expected ')' after pattern fields"){return 0 as *BootNode;}
  }return pattern;
+}
+
+// Turn the single output into an ordinary assignment, so mutability, loans,
+// volatility and writeback all go through the existing place machinery.
+fn boot_p_asm(ctx:*BootContext)->*BootNode{
+ let token:*BootToken=ctx.cursor;boot_p_advance(ctx);
+ if !boot_p_expect(ctx,33,"expected '!' after asm") || !boot_p_expect(ctx,40,"expected '(' after asm!"){return 0 as *BootNode;}
+ let text:*BootToken=ctx.cursor;
+ if !boot_p_expect(ctx,BT_STRING,"expected assembly template string"){return 0 as *BootNode;}
+ if (strlen(text.text) as u64)!=text.length{boot_error(ctx,text,"NUL byte in assembly template");return 0 as *BootNode;}
+ let code:*BootNode=boot_node(ctx,BN_ASM,token);
+ let stmt:*BootNode=boot_node(ctx,BN_EXPR,token);if ctx.failed{return 0 as *BootNode;}
+ code.name=text.text;stmt.left=code;
+ let mut tail:*BootNode=0 as *BootNode;
+ while boot_p_take(ctx,44) && boot_p_kind(ctx)!=41{
+  let part:*BootNode=boot_node(ctx,BN_ASM_ARG,ctx.cursor);if ctx.failed{return 0 as *BootNode;}
+  if boot_p_word(ctx,"in"){part.op=BA_IN;}else if boot_p_word(ctx,"out"){part.op=BA_OUT;}
+  else if boot_p_word(ctx,"inout"){part.op=BA_INOUT;}else if boot_p_word(ctx,"clobber"){part.op=BA_CLOBBER;}
+  else{boot_error(ctx,ctx.cursor,"expected in, out, inout or clobber");return 0 as *BootNode;}
+  boot_p_advance(ctx);if !boot_p_expect(ctx,40,"expected '(' before assembly constraint"){return 0 as *BootNode;}
+  if boot_p_kind(ctx)!=BT_IDENT && boot_p_kind(ctx)!=BT_STRING{boot_error(ctx,ctx.cursor,"expected assembly constraint");return 0 as *BootNode;}
+  part.name=ctx.cursor.text;
+  if (strlen(part.name) as u64)!=ctx.cursor.length{boot_error(ctx,ctx.cursor,"NUL byte in assembly constraint");return 0 as *BootNode;}
+  boot_p_advance(ctx);if !boot_p_expect(ctx,41,"expected ')' after assembly constraint"){return 0 as *BootNode;}
+  if part.op==BA_IN{part.left=boot_p_expression(ctx,0);}
+  else if part.op!=BA_CLOBBER{
+   if stmt.kind==BN_ASSIGN{boot_error(ctx,ctx.cursor,"self-host assembly supports one output");return 0 as *BootNode;}
+   let name:*BootToken=boot_p_name(ctx);if ctx.failed{return 0 as *BootNode;}
+   stmt.kind=BN_ASSIGN;stmt.left=boot_node(ctx,BN_IDENT,name);if ctx.failed{return 0 as *BootNode;}
+   stmt.left.name=name.text;stmt.right=code;
+   if part.op==BA_INOUT{
+    part.left=boot_node(ctx,BN_IDENT,name);if ctx.failed{return 0 as *BootNode;}part.left.name=name.text;
+   }
+  }
+  if tail==0 as *BootNode{code.params=part;}else{tail.next=part;}tail=part;
+ }
+ if !boot_p_expect(ctx,41,"expected ')' after assembly operands"){return 0 as *BootNode;}
+ if boot_p_kind(ctx)!=125&&!boot_p_expect(ctx,59,"expected ';' after assembly"){return 0 as *BootNode;}
+ return stmt;
 }

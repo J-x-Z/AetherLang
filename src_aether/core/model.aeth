@@ -132,6 +132,8 @@ pub struct BootInstance{source:*BootNode,arguments:*BootTypeArgument,function:*B
 
 pub const BN_MEMORY:i32=59;
 pub const BY_VECTOR:i32=30; pub const BN_VECTOR:i32=60;
+pub const BN_ASM:i32=61;pub const BN_ASM_ARG:i32=62;
+pub const BA_IN:i32=1;pub const BA_OUT:i32=2;pub const BA_INOUT:i32=3;pub const BA_CLOBBER:i32=4;
 
 pub const BF_VOLATILE:i32=4194304;
 pub const BF_INTERRUPT:i32=8388608;

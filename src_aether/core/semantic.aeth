@@ -13,6 +13,7 @@ use hosted::*;
 use native_abi::boot_win64_check;
 use memory::*;
 use vector::*;
+use assembly::*;
 use memory_volatile::*;
 use methods::*;
 use borrow::{boot_borrow_check,br_abi};
@@ -292,6 +293,29 @@ fn boot_check_expr_inner(ctx:*BootContext,node:*BootNode,expected:*BootType)->*B
    boot_error(ctx,node.token,"floating literal is outside its type range");return 0 as *BootType;
   }
   node.ty=ty;return ty;
+ }
+ if kind==BN_ASM{
+  if !ba_validate(ctx,node){return 0 as *BootType;}
+  if boot_in_interrupt(ctx){boot_error(ctx,node.token,"interrupt functions cannot use inline assembly");return 0 as *BootType;}
+  let unit:*BootType=boot_type(ctx,BY_VOID);node.ty=unit;
+  let mut p:*BootNode=node.params;
+  while p!=0 as *BootNode&&!ctx.failed{
+   p.ty=unit;
+   if p.op==BA_OUT || p.op==BA_INOUT{
+    if !boot_integer(expected) && (expected==0 as *BootType || expected.kind!=BY_PTR){
+     boot_error(ctx,p.token,"assembly output needs an integer or raw pointer binding");return 0 as *BootType;
+    }
+    node.ty=expected;p.ty=expected;
+   }
+   if p.left!=0 as *BootNode{
+    let ty:*BootType=boot_check_expr(ctx,p.left,0 as *BootType);if ctx.failed{return 0 as *BootType;}
+    if !boot_integer(ty)&&ty.kind!=BY_PTR{boot_error(ctx,p.token,"assembly input needs an integer or raw pointer");return 0 as *BootType;}
+    if p.op==BA_INOUT && !boot_expect(ctx,p.left,ty,expected){return 0 as *BootType;}
+    p.ty=ty;
+   }
+   p=p.next;
+  }
+  return node.ty;
  }
  if kind==BN_UNIT{node.ty=boot_type(ctx,BY_VOID);return node.ty;}
  if kind==BN_BOOL { node.ty=boot_type(ctx,BY_BOOL);return node.ty; }
