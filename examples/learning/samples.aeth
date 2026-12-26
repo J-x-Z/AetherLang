@@ -1,0 +1,58 @@
+// Fixed, balanced splits. Training seeds never select the examples.
+use nn::*;
+use nn_training::NNData;
+use result::Result;
+extern "C" {fn sin(x:f64)->f64;fn cos(x:f64)->f64;}
+pub struct Samples {data:[f64;3200],labels:[u32;128]}
+pub fn samples()->Samples {Samples{data:[0.0;3200],labels:[0;128]}}
+fn noise(r:*NNRandom)->f64 {nn_unit(r)+nn_unit(r)+nn_unit(r)-1.5}
+pub fn generate(task:u32,split:u32,buf:*Samples)->Result<NNData,i32> {
+    if task<1 || task>4 || split>2 {return Result::Err(NN_SHAPE);}
+    let rows:u32=if split==1 {48} else {128};
+    let columns:u32=if task==3 {25} else if task==4 {8} else {2};
+    let mut rng:NNRandom=nn_random(78351+323*(task as u64)+10193*(split as u64));
+    let r:*NNRandom=&mut rng as *NNRandom;
+    let pi:f64=3.141592653589793;
+    let mut i:u32=0;
+    while i<rows {
+        let x:*f64=&mut buf.data[i*columns] as *f64;
+        let y:u32=i%2;
+        buf.labels[i]=y;
+        if task==1 {
+            let phase:f64=pi*nn_unit(r);
+            x[0]=(if y==0 {cos(phase)-0.5} else {0.5-cos(phase)})+noise(r)*0.22;
+            x[1]=(if y==0 {sin(phase)-0.25} else {0.25-sin(phase)})+noise(r)*0.22;
+        } else if task==2 {
+            // Two successive position measurements of a freely decaying
+            // oscillator. The class selects the damped angular frequency.
+            let phase:f64=2.0*pi*nn_unit(r);
+            let amplitude:f64=0.8+0.4*nn_unit(r);
+            let omega:f64=if y==0 {pi*0.25} else {pi*0.75};
+            x[0]=amplitude*cos(phase)+noise(r)*0.10;
+            x[1]=amplitude*0.92*cos(phase+omega)+noise(r)*0.10;
+        } else if task==3 {
+            let location:u32=1+((3.0*nn_unit(r)) as u32);
+            let mut j:u32=0;
+            while j<25 {
+                let pos:u32=if y==0 {j/5} else {j%5};
+                x[j]=(if pos==location {1.0} else {0.0})+noise(r)*0.24;
+                j+=1;
+            }
+        } else {
+            // Read the sign at the marked position, with two distractors.
+            let marker:u32=(3.0*nn_unit(r)) as u32;
+            let mut t:u32=0;
+            while t<3 {
+                x[2*t]=if t==marker {1.0} else {-1.0};
+                let value:f64=if t==marker {if y==1 {0.9} else {-0.9}}
+                              else {if nn_unit(r)<0.5 {-0.9} else {0.9}};
+                x[2*t+1]=value+0.16*noise(r);
+                t+=1;
+            }
+            x[6]=0.5;x[7]=0.0;
+        }
+        i+=1;
+    }
+    Result::Ok(NNData{rows:rows,columns:columns,x:nn_span(&buf.data[0] as *f64,rows*columns),
+                      labels:&buf.labels[0] as *u32})
+}

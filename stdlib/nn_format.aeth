@@ -1,0 +1,249 @@
+// ANM1, operator set 1. All integer and IEEE-754 fields little endian.
+// No host pointers, string lookups, arbitrary graphs or executable payloads.
+// The SHA-256 trailer detects damage. Authenticate the complete byte string
+// independently BEFORE calling this decoder for any protected deployment.
+use nn::*;
+use nn_model::*;
+use result::Result;
+use sha256::{Sha256,sha256_new,sha256_update,sha256_digest};
+extern "C" {fn memcpy(dst:*void,src:*void,n:usize)->*void;}
+
+pub const ANM_FP64:u32=1;
+pub const ANM_FP32:u32=2;
+pub const ANM_INT8:u32=3;
+pub const ANM_MAX:u64=8192;
+const ANM_MAGIC:u32=0x314d4e41;
+
+fn put32(d:*u8,x:u32) {
+    let mut i:u32=0;
+    while i<4 {d[i]=(x>>(8*i)) as u8;i+=1;}
+}
+fn get32(d:*u8)->u32 {
+    let mut i:u32=0;
+    let mut x:u32=0;
+    while i<4 {x=x|((d[i] as u32)<<(8*i));i+=1;}
+    x
+}
+fn put64(d:*u8,x:u64) {put32(d,x as u32);put32(d+4,(x>>32) as u32);}
+fn get64(d:*u8)->u64 {(get32(d) as u64)|((get32(d+4) as u64)<<32)}
+fn put_double(d:*u8,x:f64) {
+    let mut bits:u64=0;
+    memcpy(&mut bits as *u64 as *void,&x as *f64 as *void,8);
+    put64(d,bits);
+}
+fn get_double(d:*u8)->f64 {
+    let bits:u64=get64(d);
+    let mut x:f64=0.0;
+    memcpy(&mut x as *f64 as *void,&bits as *u64 as *void,8);
+    x
+}
+fn put_float(d:*u8,x:f32) {
+    let mut bits:u32=0;
+    memcpy(&mut bits as *u32 as *void,&x as *f32 as *void,4);
+    put32(d,bits);
+}
+fn get_float(d:*u8)->f32 {
+    let bits:u32=get32(d);
+    let mut x:f32=0.0;
+    memcpy(&mut x as *f32 as *void,&bits as *u32 as *void,4);
+    x
+}
+fn anm_digest(data:*u8,n:u64)->[u8;32] {
+    let mut h:Sha256=sha256_new();
+    sha256_update(&mut h as *Sha256,data,n);
+    sha256_digest(h)
+}
+pub fn anm_name(id:u32)->*u8 {
+    if id==1 {return "dense.weight";}
+    if id==2 {return "dense.bias";}
+    if id==3 {return "layer.theta";}
+    if id==4 {return "conv.weight";}
+    if id==5 {return "conv.bias";}
+    if id==6 {return "query.weight";}
+    if id==7 {return "key.weight";}
+    if id==8 {return "value.weight";}
+    if id==9 {return "head.weight";}
+    if id==10 {return "head.bias";}
+    ""
+}
+fn anm_width(precision:u32)->u32 {
+    if precision==ANM_FP64 {return 8;}
+    if precision==ANM_FP32 {return 4;}
+    if precision==ANM_INT8 {return 1;}
+    0
+}
+fn anm_length(blocks:u32,len:u32,size:u32,checkpoint:bool)->u32 {
+    let state:u32=if checkpoint {32+16*len} else {0};
+    64+48*blocks+size*len+state+32
+}
+fn anm_scale(b:NNBlock,p:*NNParameters)->f64 {
+    let mut maxabs:f64=0.0;
+    let mut i:u32=b.offset;
+    while i<b.offset+b.rows*b.cols {
+        let x:f64=p.values[i];
+        if x>maxabs {maxabs=x;}
+        if -x>maxabs {maxabs= -x;}
+        i+=1;
+    }
+    let scale:f64=maxabs/127.0;
+    if scale==0.0 {return 1.0;}
+    scale
+}
+fn anm_quantize(x:f64,scale:f64)->i32 {
+    let f:f64=x/scale;
+    if f>=127.0 {return 127;}
+    if f<= -127.0 {return -127;}
+    if f>0.0 {return (f+0.5) as i32;}
+    (f-0.5) as i32
+}
+fn anm_opt_valid(m:*NNModel)->bool {
+    if m.order.state==0 || m.opt.step==18446744073709551615 || m.epoch>m.opt.step ||
+       (m.opt.step==0 && m.opt.algorithm!=0) || (m.opt.step!=0 && m.opt.algorithm==0) || m.opt.algorithm>NN_ADAMW ||
+       (m.opt.algorithm!=NN_ADAMW && (m.opt.b1!=1.0 || m.opt.b2!=1.0)) ||
+       (m.opt.algorithm==NN_ADAMW && (m.opt.b1>=1.0 || m.opt.b2>=1.0)) ||
+       !(m.opt.b1>=0.0 && m.opt.b1<=1.0 && m.opt.b2>=0.0 && m.opt.b2<=1.0) {return false;}
+    let mut i:u32=0;
+    while i<m.params.len {
+        if !nn_finite(m.opt.first[i]) || !nn_finite(m.opt.second[i]) ||
+           m.opt.second[i]<0.0 {return false;}
+        i+=1;
+    }
+    true
+}
+
+// Capacity is checked before writing. Compression never includes training
+// state. Callers retain ownership of the source model and the destination.
+pub fn anm_encode(m:*NNModel,precision:u32,checkpoint:bool,d:*u8,cap:u64)->Result<u64,i32> {
+    let size:u32=anm_width(precision);
+    if m==0 as *NNModel || m.dataset>65535 || d==0 as *u8 || size==0 || !nn_check(&m.params as *NNParameters) ||
+       (checkpoint && (m.readonly || size!=8 || !anm_opt_valid(m))) {return Result::Err(NN_STATE);}
+    let p:*NNParameters=&m.params as *NNParameters;
+    let n:u32=anm_length(p.count,p.len,size,checkpoint);
+    if n as u64>cap || n as u64>ANM_MAX {return Result::Err(NN_LIMIT);}
+    let mut i:u32=0;
+    while i<p.len {
+        let x:f64=p.values[i];
+        if !nn_finite(x) || (size==4 && !nn_finite((x as f32) as f64)) {return Result::Err(NN_NUMBER);}
+        i+=1;
+    }
+    i=0;
+    while i<n {d[i]=0;i+=1;}
+    put32(d,ANM_MAGIC);put32(d+4,1);put32(d+8,n);put32(d+12,1);
+    put32(d+16,m.kind);put32(d+20,m.width);put32(d+24,m.inputs);
+    put32(d+28,precision);put32(d+32,p.count);put32(d+36,p.len);
+    put32(d+40,checkpoint as u32);put32(d+44,1|(m.dataset<<16));
+    if checkpoint {put64(d+48,m.epoch);put64(d+56,m.order.state);}
+    let payload:*u8=d+((64+48*p.count) as u64);
+    i=0;
+    while i<p.count {
+        let b:NNBlock=p.blocks[i];
+        let entry:*u8=d+((64+48*i) as u64);
+        let name:*u8=anm_name(b.name);
+        if name[0]==0 {return Result::Err(NN_FORMAT);}
+        let mut k:u32=0;
+        while name[k]!=0 {entry[k]=name[k];k+=1;}
+        put32(entry+16,b.name);put32(entry+20,b.offset);put32(entry+24,b.rows);
+        put32(entry+28,b.cols);put32(entry+32,b.train as u32);put32(entry+36,1);
+        let scale:f64=if size==1 {anm_scale(b,p)} else {1.0};
+        put_double(entry+40,scale);
+        k=b.offset;
+        while k<b.offset+b.rows*b.cols {
+            let dst:*u8=payload+((k*size) as u64);
+            let v:f64=p.values[k];
+            if size==8 {put_double(dst,v);}
+            else if size==4 {put_float(dst,v as f32);}
+            else {dst[0]=anm_quantize(v,scale) as u8;}
+            k+=1;
+        }
+        i+=1;
+    }
+    if checkpoint {
+        let state:*u8=payload+((size*p.len) as u64);
+        put64(state,m.opt.step);put_double(state+8,m.opt.b1);put_double(state+16,m.opt.b2);
+        put32(state+24,m.opt.algorithm);put32(state+28,1);
+        i=0;
+        while i<p.len {
+            put_double(state+((32+i*16) as u64),m.opt.first[i]);
+            put_double(state+((40+i*16) as u64),m.opt.second[i]);
+            i+=1;
+        }
+    }
+    let digest:[u8;32]=anm_digest(d,(n-32) as u64);
+    i=0;
+    while i<32 {d[n-32+i]=digest[i];i+=1;}
+    Result::Ok(n as u64)
+}
+
+fn anm_read(m:*NNModel,d:*u8,size:u32,checkpoint:bool,resume:bool)->bool {
+    let p:*NNParameters=&mut m.params as *NNParameters;
+    if m.inputs!=get32(d+24) || p.count!=get32(d+32) || p.len!=get32(d+36) {return false;}
+    let payload:*u8=d+((64+48*p.count) as u64);
+    let mut i:u32=0;
+    while i<p.count {
+        let b:NNBlock=p.blocks[i];
+        let entry:*u8=d+((64+48*i) as u64);
+        let name:*u8=anm_name(b.name);
+        let mut k:u32=0;
+        while k<16 && name[k]!=0 {
+            if entry[k]!=name[k] {return false;}
+            k+=1;
+        }
+        while k<16 {if entry[k]!=0 {return false;}k+=1;}
+        if get32(entry+16)!=b.name || get32(entry+20)!=b.offset || get32(entry+24)!=b.rows ||
+           get32(entry+28)!=b.cols || get32(entry+32)!=(b.train as u32) ||
+           get32(entry+36)!=1 {return false;}
+        let scale:f64=get_double(entry+40);
+        if !nn_finite(scale) || scale<=0.0 || (size!=1 && scale!=1.0) {return false;}
+        k=b.offset;
+        while k<b.offset+b.rows*b.cols {
+            let src:*u8=payload+((k*size) as u64);
+            let mut value:f64=0.0;
+            if size==8 {value=get_double(src);}
+            else if size==4 {value=get_float(src) as f64;}
+            else {
+                if src[0]==128 {return false;}
+                value=((src[0] as i8) as f64)*scale;
+            }
+            if !nn_finite(value) {return false;}
+            p.values[k]=value;
+            k+=1;
+        }
+        i+=1;
+    }
+    if checkpoint {
+        let state:*u8=payload+((size*p.len) as u64);
+        if get32(state+28)!=1 {return false;}
+        m.opt.algorithm=get32(state+24);
+        m.epoch=get64(d+48);m.order.state=get64(d+56);
+        m.opt.step=get64(state);m.opt.b1=get_double(state+8);m.opt.b2=get_double(state+16);
+        i=0;
+        while i<p.len {
+            m.opt.first[i]=get_double(state+((32+i*16) as u64));
+            m.opt.second[i]=get_double(state+((40+i*16) as u64));i+=1;
+        }
+        if !anm_opt_valid(m) {return false;}
+    } else if get64(d+48)!=0 || get64(d+56)!=0 {return false;}
+    m.dataset=get32(d+44)>>16;
+    m.readonly= !resume;
+    if !resume {m.opt=nn_optimizer();}
+    true
+}
+
+pub fn anm_decode(d:*u8,len:u64,resume:bool)->Result<*NNModel,i32> {
+    if d==0 as *u8 || len<96 || len>ANM_MAX || get32(d)!=ANM_MAGIC ||
+       get32(d+4)!=1 || (get32(d+8) as u64)!=len || get32(d+12)!=1 ||
+       get32(d+40)>1 || (get32(d+44)&65535)!=1 {return Result::Err(NN_FORMAT);}
+    let checkpoint:bool=get32(d+40)==1;
+    let size:u32=anm_width(get32(d+28));
+    let blocks:u32=get32(d+32);
+    let count:u32=get32(d+36);
+    if blocks==0 || blocks>12 || count==0 || count>256 || size==0 ||
+       (resume && !checkpoint) || (checkpoint && size!=8) ||
+       (anm_length(blocks,count,size,checkpoint) as u64)!=len {return Result::Err(NN_FORMAT);}
+    let digest:[u8;32]=anm_digest(d,len-32);
+    let mut i:u64=0;
+    while i<32 {if d[len-32+i]!=digest[i] {return Result::Err(NN_FORMAT);}i+=1;}
+    let m:*NNModel=nn_open(get32(d+16),get32(d+20),1)?;
+    if !anm_read(m,d,size,checkpoint,resume) {nn_close(m);return Result::Err(NN_FORMAT);}
+    Result::Ok(m)
+}

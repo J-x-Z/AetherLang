@@ -1,0 +1,66 @@
+// Caller-owned, contiguous data. The last partial batch is legal.
+// Each update is atomic with respect to weights and optimizer moments.
+use nn::*;
+use nn_model::*;
+use result::Result;
+
+pub struct NNData {rows:u32,columns:u32,x:NNSpan,labels:*u32}
+pub struct NNMetrics {count:u32,correct:u32,loss:f64,variance:f64,norm:f64}
+pub struct NNUpdate {kind:u32,rate:f64,decay:f64,clip:f64}
+
+pub fn nn_data_valid(d:NNData,m:*NNModel)->bool {
+    m!=0 as *NNModel && d.columns==m.inputs && d.rows>0 && d.labels!=0 as *u32 &&
+    d.x.data!=0 as *f64 && (d.rows as u64)*(d.columns as u64)==(d.x.len as u64)
+}
+pub fn nn_metric()->NNMetrics {NNMetrics{count:0,correct:0,loss:0.0,variance:0.0,norm:0.0}}
+fn nn_account(r:*NNMetrics,result:NNResult,label:u32) {
+    r.count+=1;r.loss+=result.loss;
+    if (result.logit>=0.0)==(label==1) {r.correct+=1;}
+}
+
+pub fn nn_batch(m:*NNModel,d:NNData,order:*u32,n:u32,h:NNUpdate)->Result<NNMetrics,i32> {
+    if !nn_data_valid(d,m) || n==0 || n>d.rows || order==0 as *u32 || m.readonly ||
+       !nn_check(&m.params as *NNParameters) {return Result::Err(NN_STATE);}
+    let mut avg:[f64;256]=[0.0;256];
+    let mut grad:[f64;256]=[0.0;256];
+    let mut z:[f64;12]=[0.0;12];
+    let out:NNSpan=nn_span(&mut z[0] as *f64,m.width);
+    let g:NNSpan=nn_span(&mut grad[0] as *f64,m.params.len);
+    let mut r:NNMetrics=nn_metric();
+    let mut k:u32=0;
+    while k<n {
+        let row:u32=order[k];
+        if row>=d.rows {return Result::Err(NN_SHAPE);}
+        let x:NNSpan=nn_span(d.x.data+((row*d.columns) as u64),d.columns);
+        let y:NNResult=nn_evaluate(m,x,d.labels[row],out,g,0 as *NNSampling)?;
+        nn_account(&mut r as *NNMetrics,y,d.labels[row]);
+        let mut i:u32=0;
+        while i<g.len {
+            // Welford, summed over the trainable coordinates.
+            let delta:f64=grad[i]-avg[i];
+            avg[i]+=delta/((k+1) as f64);
+            r.variance+=delta*(grad[i]-avg[i]);
+            i+=1;
+        }
+        k+=1;
+    }
+    if n>1 {r.variance/=((n-1) as f64);}
+    if !nn_finite(r.variance) || !nn_finite(r.loss) {return Result::Err(NN_NUMBER);}
+    r.norm=nn_step(&mut m.params as *NNParameters,&mut m.opt as *NNOptimizer,
+                   nn_span(&avg[0] as *f64,g.len),h.kind,h.rate,h.decay,h.clip)?;
+    Result::Ok(r)
+}
+pub fn nn_score(m:*NNModel,d:NNData,sampling:*NNSampling)->Result<NNMetrics,i32> {
+    if !nn_data_valid(d,m) {return Result::Err(NN_SHAPE);}
+    let mut r:NNMetrics=nn_metric();
+    let mut z:[f64;12]=[0.0;12];
+    let features:NNSpan=nn_span(&mut z[0] as *f64,m.width);
+    let mut row:u32=0;
+    while row<d.rows {
+        let x:NNSpan=nn_span(d.x.data+((row*d.columns) as u64),d.columns);
+        let y:NNResult=nn_evaluate(m,x,d.labels[row],features,nn_span(0 as *f64,0),sampling)?;
+        nn_account(&mut r as *NNMetrics,y,d.labels[row]);row+=1;
+    }
+    if !nn_finite(r.loss) {return Result::Err(NN_NUMBER);}
+    Result::Ok(r)
+}

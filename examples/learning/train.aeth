@@ -1,0 +1,159 @@
+// One offline trainer for all model families. Explicitly separate fitting,
+// validation and held-out evaluation. This program never executes a model file.
+use nn::*;
+use nn_model::*;
+use nn_training::*;
+use nn_format::*;
+use nn_io::*;
+use samples::*;
+use result::Result;
+use posix_clock::{posix_monotonic_clock,posix_monotonic_ns};
+extern "C" {fn printf(format:*u8,...)->i32;fn strcmp(x:*u8,y:*u8)->i32;}
+fn number(s:*u8)->Result<u64,i32> {
+    if s[0]==0 {return Result::Err(64);}
+    let mut i:u32=0;let mut x:u64=0;
+    while s[i]!=0 {
+        if i>=18 || s[i]<48 || s[i]>57 {return Result::Err(64);}
+        x=x*10+((s[i]-48) as u64);i+=1;
+    }
+    Result::Ok(x)
+}
+fn small(s:*u8)->Result<u32,i32> {
+    let x:u64=number(s)?;
+    if x>4294967295 {return Result::Err(64);}
+    Result::Ok(x as u32)
+}
+fn compatible(kind:u32,task:u32)->bool {
+    if task==3 {return kind==NN_IMAGE;}
+    if task==4 {return kind==NN_SEQUENCE;}
+    (task==1 || task==2) && kind>=NN_MLP && kind<=NN_FROZEN
+}
+fn train(m:*NNModel,task:u32,limit:u32,budget:u64,out:*u8)->Result<(),i32> {
+    if !compatible(m.kind,task) || limit==0 || limit>65536 || m.readonly ||
+       (m.dataset!=0 && m.dataset!=task) {return Result::Err(NN_STATE);}
+    m.dataset=task;
+    let clock:i32=posix_monotonic_clock()?;
+    let start:u64=posix_monotonic_ns(clock)?;
+    let mut a:Samples=samples();
+    let mut b:Samples=samples();
+    let train:NNData=generate(task,0,&mut a as *Samples)?;
+    let valid:NNData=generate(task,1,&mut b as *Samples)?;
+    let mut order:[u32;128]=[0;128];
+    let h:NNUpdate=NNUpdate{kind:NN_ADAMW,rate:0.025,decay:0.001,clip:2.0};
+    let mut fit_ns:u64=0;
+    let mut valid_ns:u64=0;
+    let mut epoch:u32=0;
+    let mut trained:u64=0;
+    let mut evaluated:u64=0;
+    while epoch<limit {
+        let begin:u64=posix_monotonic_ns(clock)?;
+        nn_shuffle(&mut m.order as *NNRandom,&mut order[0] as *u32,train.rows)?;
+        let mut j:u32=0;
+        let mut loss:f64=0.0;
+        let mut variance:f64=0.0;
+        let mut correct:u32=0;
+        while j<train.rows {
+            let stats:NNMetrics=nn_batch(m,train,&order[j] as *u32,16,h)?;
+            loss+=stats.loss;variance+=stats.variance;correct+=stats.correct;
+            j+=stats.count;
+        }
+        epoch+=1;
+        m.epoch+=1;
+        let stop:u64=posix_monotonic_ns(clock)?;
+        fit_ns+=stop-begin;
+        trained=m.layer.circuits-evaluated;
+        let v:NNMetrics=nn_score(m,valid,0 as *NNSampling)?;
+        evaluated=m.layer.circuits-trained;
+        valid_ns+=posix_monotonic_ns(clock)?-stop;
+        printf("{\"type\":\"curve\",\"epoch\":%llu,\"loss\":%.17g,\"correct\":%u,\"variance\":%.17g,\"val_loss\":%.17g,\"val_correct\":%u,\"fit_ns\":%llu}\n",
+               m.epoch,loss/128.0,correct,variance/8.0,v.loss/48.0,v.correct,fit_ns);
+        if budget!=0 && fit_ns>=budget {break;}
+    }
+    let stopped:u64=posix_monotonic_ns(clock)?;
+    let bytes:u64=nn_save(m,out,ANM_FP64,true)?;
+    let saved:u64=posix_monotonic_ns(clock)?;
+    let peak:u64=if nn_is_quantum(m.kind) {m.layer.pool.peak_bytes} else {0};
+    printf("{\"type\":\"summary\",\"dataset\":%u,\"kind\":%u,\"width\":%u,\"params\":%u,\"trainable\":%u,\"epoch\":%llu,\"steps\":%llu,\"fit_ns\":%llu,\"validation_ns\":%llu,\"total_ns\":%llu,\"save_ns\":%llu,\"bytes\":%llu,\"circuits\":%llu,\"reverses\":%llu,\"validation_circuits\":%llu,\"pool_bytes\":%llu}\n",
+           task,m.kind,m.width,m.params.len,nn_trainable(m),m.epoch,m.opt.step,fit_ns,valid_ns,stopped-start,saved-stopped,bytes,
+           trained,m.layer.reverses,evaluated,peak);
+    Result::Ok(())
+}
+fn fit(kind:u32,seed:u64,task:u32,epochs:u32,budget:u64,out:*u8)->Result<(),i32> {
+    let w:u32=if kind==NN_MLP {3} else if kind==NN_SEQUENCE {2} else {4};
+    let m:*NNModel=nn_open(kind,w,seed)?;
+    let r:Result<(),i32>=train(m,task,epochs,budget,out);
+    nn_close(m);r
+}
+fn resume(task:u32,path:*u8,epochs:u32,out:*u8)->Result<(),i32> {
+    let m:*NNModel=nn_load(path,true)?;
+    let r:Result<(),i32>=train(m,task,epochs,0,out);
+    nn_close(m);r
+}
+fn export_file(path:*u8,precision:u32,out:*u8)->Result<(),i32> {
+    let m:*NNModel=nn_load(path,false)?;
+    let written:Result<u64,i32>=nn_save(m,out,precision,false);
+    nn_close(m);
+    let n:u64=written?;
+    printf("{\"precision\":%u,\"bytes\":%llu}\n",precision,n);
+    Result::Ok(())
+}
+fn held_out(m:*NNModel,shots:u32,ppm:u32,seed:u64,repeats:u32,clock:i32,loaded:u64)->Result<(),i32> {
+    if !compatible(m.kind,m.dataset) || repeats==0 || repeats>10000 || ppm>1000000 ||
+       (shots==0 && ppm!=0) || (shots as u64)*(repeats as u64)>1048576 {return Result::Err(NN_STATE);}
+    let mut data:Samples=samples();
+    let d:NNData=generate(m.dataset,2,&mut data as *Samples)?;
+    let mut sampling:NNSampling=NNSampling{shots:shots,flip:(ppm as f64)/1000000.0,rng:nn_random(seed),draws:0};
+    let use_sampling:*NNSampling=if shots==0 {0 as *NNSampling} else {&mut sampling as *NNSampling};
+    let mut i:u32=0;
+    let mut correct:u32=0;
+    let mut loss:f64=0.0;
+    let start:u64=posix_monotonic_ns(clock)?;
+    while i<repeats {
+        let r:NNMetrics=nn_score(m,d,use_sampling)?;
+        correct+=r.correct;loss+=r.loss;i+=1;
+    }
+    let end:u64=posix_monotonic_ns(clock)?;
+    let total:u32=repeats*d.rows;
+    printf("{\"dataset\":%u,\"kind\":%u,\"n\":%u,\"correct\":%u,\"loss\":%.17g,\"load_ns\":%llu,\"inference_ns\":%llu,\"circuits\":%llu,\"shots\":%llu}\n",
+           m.dataset,m.kind,total,correct,loss/(total as f64),loaded,end-start,m.layer.circuits,sampling.draws);
+    Result::Ok(())
+}
+fn score(path:*u8,shots:u32,ppm:u32,seed:u64,repeats:u32)->Result<(),i32> {
+    let clock:i32=posix_monotonic_clock()?;
+    let start:u64=posix_monotonic_ns(clock)?;
+    let m:*NNModel=nn_load(path,false)?;
+    let r:Result<(),i32>=held_out(m,shots,ppm,seed,repeats,clock,posix_monotonic_ns(clock)?-start);
+    nn_close(m);r
+}
+fn print_input(task:u32,split:u32)->Result<(),i32> {
+    let mut data:Samples=samples();
+    let d:NNData=generate(task,split,&mut data as *Samples)?;
+    let mut i:u32=0;
+    while i<d.rows {
+        printf("%u",d.labels[i]);
+        let mut j:u32=0;
+        while j<d.columns {printf(" %.17g",d.x.data[i*d.columns+j]);j+=1;}
+        puts("");i+=1;
+    }
+    Result::Ok(())
+}
+fn run(argc:i32,a:**u8)->Result<(),i32> {
+    if (argc==7 || argc==8) && strcmp(a[1],"fit")==0 {
+        let budget:u64=if argc==8 {number(a[7])?} else {0};
+        return fit(small(a[3])?,number(a[4])?,small(a[2])?,small(a[5])?,budget,a[6]);
+    }
+    if argc==6 && strcmp(a[1],"resume")==0 {return resume(small(a[2])?,a[3],small(a[4])?,a[5]);}
+    if argc==5 && strcmp(a[1],"export")==0 {return export_file(a[2],small(a[3])?,a[4]);}
+    if argc==7 && strcmp(a[1],"score")==0 {return score(a[2],small(a[3])?,small(a[4])?,number(a[5])?,small(a[6])?);}
+    if argc==4 && strcmp(a[1],"data")==0 {return print_input(small(a[2])?,small(a[3])?);}
+    puts("train fit TASK MODEL SEED EPOCHS CHECKPOINT [BUDGET_NS]");
+    puts("train resume TASK CHECKPOINT EPOCHS OUT | export INPUT PRECISION OUT");
+    puts("train score INPUT SHOTS FLIP_PPM SEED REPEATS | data TASK SPLIT");
+    Result::Err(64)
+}
+fn main(argc:i32,a:**u8)->i32 {
+    match run(argc,a) {
+        Result::Ok(_)=>0,
+        Result::Err(e)=>{printf("{\"error\":%d}\n",e);e}
+    }
+}

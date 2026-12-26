@@ -1,0 +1,22 @@
+// Host file I/O is separate from the portable decoder. For trusted public
+// models only. Protected assets enter via the authenticated byte callback.
+use result::Result;
+use nn_model::NNModel;
+use nn_format::*;
+use artifact_io::artifact_publish;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+use bytes::Bytes;
+pub fn nn_save(m:*NNModel,path:*u8,precision:u32,state:bool)->Result<u64,i32> {
+    let mut buf:[u8;8192]=[0;8192];
+    let raw:*u8=&mut buf[0] as *u8;
+    let len:u64=anm_encode(m,precision,state,raw,8192)?;
+    artifact_publish(path,Bytes{data:raw,len:len})?;
+    Result::Ok(len)
+}
+pub fn nn_load(path:*u8,resume:bool)->Result<*NNModel,i32> {
+    let mut data:Vec<u8>=read_path_bytes(path,ANM_MAX)?;
+    let result:Result<*NNModel,i32>=anm_decode(data.data,data.len,resume);
+    vec_free(&mut data as *Vec<u8>);
+    result
+}

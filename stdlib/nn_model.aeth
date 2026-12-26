@@ -23,7 +23,7 @@ pub const NN_IMAGE:u32=6;
 pub const NN_SEQUENCE:u32=7;
 
 pub struct NNModel {
-    kind:u32,width:u32,inputs:u32,readonly:bool,epoch:u64,
+    kind:u32,width:u32,inputs:u32,dataset:u32,readonly:bool,epoch:u64,
     params:NNParameters,opt:NNOptimizer,order:NNRandom,layer:QLayer
 }
 pub struct NNResult {logit:f64,probability:f64,loss:f64}

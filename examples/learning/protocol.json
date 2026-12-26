@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "data": {"tasks": ["two-moons", "oscillator", "bars", "marked-position"], "split_ids": [0, 1, 2], "sizes": [128, 48, 128]},
+  "seeds": [11, 23, 47, 83, 137],
+  "primary": "accuracy on held-out split 2 at the last epoch",
+  "tuning_trials": 0,
+  "batch": 16, "epochs": 32, "clip": 2.0, "rate": 0.025, "decay": 0.001,
+  "classifiers": {"mlp": 1, "sine": 2, "hybrid": 3, "no-entanglement": 4, "frozen": 5, "mlp-time": 1},
+  "other": {"cnn": 6, "attention": 7},
+  "time_budget": "Fit MLP until the paired hybrid's accumulated training time. Check after every whole epoch, maximum 65536. Record overshoot.",
+  "conditions": {"exact": [0, 0], "finite": [256, 0], "noisy": [256, 40000]},
+  "limits": {"torch_max_abs": 2e-10, "training_loss_abs": 2e-7, "quantum_central": 2e-8, "forward_pack_fp32": 2e-5, "browser_probability": 2e-10},
+  "repeats": 5,
+  "warmup": 1
+}
