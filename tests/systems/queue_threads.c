@@ -105,7 +105,9 @@ static void *driver(void *arg) {
             const unsigned wrap=avail(i*2)==AQ_AVAIL ? 32768 : 0;
             put32(f->driver,(AQ_DESC<<16)|wrap|(first+2*BATCH-1));
             assert(get32(f->device)==((AQ_DESC<<16)|wrap|first));
-            __atomic_store_n((uint16_t *)(f->ram+first*16+14),avail(i*2)|AQ_NEXT,__ATOMIC_RELEASE);
+            uint16_t *flags = (uint16_t *)(f->ram + first*16 + 14);
+            assert((uintptr_t)flags % _Alignof(uint16_t) == 0);
+            __atomic_store_n(flags,avail(i*2)|AQ_NEXT,__ATOMIC_RELEASE);
         } else {
             put16(f->driver+4+2*RING,i+BATCH-1);
             assert(get16(f->device+4+8*RING)==(uint16_t)i);
