@@ -8,7 +8,7 @@ const LAYOUT_WIN64:*u8="target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:6
 // Explicit 64-bit little-endian targets. Match the selected Clang layout
 // exactly, even when a tool returns success after overriding --target.
 pub fn boot_target(ctx:*BootContext,name:*u8)->bool {
- if strcmp(name,"x86_64-pc-windows-gnu")==0 {
+ if strcmp(name,"x86_64-pc-windows-gnu")==0 || strcmp(name,"x86_64-w64-windows-gnu")==0 {
   ctx.target=BootTarget{system:BT_WINDOWS_GNU,machine:EM_X86_64,argument:"--target=x86_64-pc-windows-gnu",
     triple_line:"target triple = \"x86_64-pc-windows-gnu\"",
     layout_line:LAYOUT_WIN64};

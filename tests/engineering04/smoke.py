@@ -5,6 +5,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 
 from measure import ROOT,checksum,sample
@@ -78,6 +79,27 @@ def exercise(args):
     result.update(verified=report["counts"],claims=sum(len(x["claims"]) for x in report["results"]))
     builds=[]
     file=project/"app/src/main.aeth"
+    artifacts=project/"app/target"
+    ordinary=checksum(artifacts/"app")
+    debug=artifacts/".jxz-debug"
+    program=debug/"program"
+    call("workspace debug",*app,"build","--frozen","-g",cwd=project,local=local)
+    assert call("debug image",program)==b"32 slots, cursor 3\n"
+    expected={program:checksum(program),artifacts/"app":ordinary}
+    if sys.platform=="darwin":
+        symbols=debug/"program.dSYM/Contents/Resources/DWARF/program"
+        expected[symbols]=checksum(symbols)
+    old=file.read_bytes()
+    file.write_bytes(b"fn main(")
+    call("failed debug build",*app,"build","--frozen","--debug",cwd=project,local=local,accepted=(1,))
+    file.write_bytes(old)
+    for flag in ("--strip","--incremental"):
+        call("reject debug "+flag,*app,"build","-g",flag,cwd=project,local=local,accepted=(2,))
+    assert all(checksum(p)==value for p,value in expected.items())
+    call("redeploy C debug",*app,"build","--debug","--frozen",cwd=project,
+         local={**local,"AETHER_BACKEND":"c"})
+    assert call("debug C image",program)==b"32 slots, cursor 3\n"
+    assert checksum(artifacts/"app")==ordinary
     for stage in ("cold","warm","edit"):
         if stage=="edit":
             assert "cursor 3" in file.read_text()
@@ -89,6 +111,28 @@ def exercise(args):
     assert call("new binary",project/"app/target/app")==b"32 slots, cursor three\n"
     denied=call("stale certificate",*app,"verify","--json","--replay","proof.json",cwd=project,accepted=(2,))
     assert "certificate rejected" in json.loads(denied)["error"]
+    if sys.platform=="darwin":
+        resources=debug/"program.dSYM/Contents/Resources"
+        original=resources.with_name("saved-resources")
+        resources.rename(original)
+        resources.symlink_to(original,target_is_directory=True)
+        protected=checksum(symbols)
+        call("reject redirected DWARF cleanup",*app,"clean",cwd=project,accepted=(1,))
+        assert checksum(symbols)==protected and program.is_file()
+        resources.unlink()
+        original.rename(resources)
+    keep=debug/"unregistered.txt"
+    keep.write_text("retain me")
+    call("clean managed debug and release builds",*app,"clean",cwd=project)
+    assert keep.read_text()=="retain me" and not program.exists() and not (debug/"program.dSYM").exists()
+    program.write_text("foreign program")
+    call("refuse unregistered debug output",*app,"build","-g",cwd=project,local=local,accepted=(1,))
+    assert program.read_text()=="foreign program"
+    shadow=artifacts/"external"
+    debug.rename(shadow)
+    debug.symlink_to(shadow,target_is_directory=True)
+    call("refuse redirected debug directory",*app,"build","-g",cwd=project,local=local,accepted=(1,))
+    assert (shadow/"program").read_text()=="foreign program"
     def build(name,example):
         path=work/name
         call(name,compiler,"build",root/"examples"/example,"--sysroot",root,"--backend","llvm","-O2","-o",path)

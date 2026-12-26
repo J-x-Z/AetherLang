@@ -32,6 +32,29 @@ Explicit exports and string literals can remain visible. Keep a separate
 unstripped build for debugging. The compiler rejects the flag for checks,
 bare targets and intermediate outputs. Zig cross builds already use `-s`.
 
+### Debugging a package
+
+```sh
+cd examples/verified
+jxz workspace app build -g --frozen
+lldb app/target/.jxz-debug/program
+```
+
+Run from the source or installed SDK root. `-g` and `--debug` select a
+whole native build and the self-hosted compiler. Set `AETHC` to its path
+if it is outside PATH. The default is LLVM. Set `AETHER_BACKEND=c` to use
+C. On Windows the executable is `program.exe`. This dedicated directory
+uses the configured target root and its existing lock. A normal build or
+`run` still uses the ordinary executable. `--strip`, `--incremental` and
+foreign targets conflict with project debugging. `--release -g` is legal,
+though optimizations can eliminate variables.
+
+The compiler publishes its macOS symbol bundle beside the executable.
+`jxz clean` removes the managed debug files and preserves unrelated entries.
+Remove a leftover directory only after checking its contents. JXZ refuses
+to overwrite an unowned debug directory or follow redirected build paths.
+See [source debugging](../docs/EDITOR04.md) for LLDB examples.
+
 ### Incremental native builds
 
 ```sh
@@ -108,9 +131,11 @@ source, install the tools together using `sh scripts/build_qisa.sh "$OUT/bin"`.
 
 ### Hosted cross builds
 
-Use the Rust seed as `AETHC` and install Zig on the build host. The self-hosted
-compiler covers freestanding x86-64 and AArch64 plus Web C emission.
-JXZ itself can be built by either compiler.
+Set `AETHC` to the self-hosted compiler or the Rust seed and install Zig
+on the build host. The LLVM code path also requires a Clang with support for
+the requested target. Both compilers can now build JXZ itself and the three
+hosted targets below. The self-hosted driver accepts the JXZ Windows alias
+and emits the canonical `x86_64-pc-windows-gnu` LLVM triple.
 
 ```sh
 jxz check --target x86_64-w64-windows-gnu

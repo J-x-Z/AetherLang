@@ -1,6 +1,7 @@
 use host::*;
 use policy::ResolvePolicy;
 use unit_cache::clean_units;
+use debug_output::{debug_output,clean_debug};
 use incremental::{Incremental,full_build,incremental_build};
 use targets::{BuildTarget,native_target,program_name};
 // The native driver owns linking. Explicit hosted targets use a separate Zig link.
@@ -63,9 +64,12 @@ fn compiler_path_option(args:*CompilerArgs,flag:*u8,path:*u8)->bool {
     return compiler_option(args,flag,value);
 }
 fn compiler_begin(args:*CompilerArgs,command:*u8)->bool {
+    return begin_driver(args,command,strcmp(command,"proof-ir")==0);
+}
+fn begin_driver(args:*CompilerArgs,command:*u8,self_hosted:bool)->bool {
     // Released POSIX kits also contain a Rust seed named aethc. Checked
-    // IR and split LLVM emission are commands of the self-hosted compiler.
-    let name:*u8=if strcmp(command,"proof-ir")==0&&!host_windows_target(){"aethc-native"}else{"aethc"};
+    // IR, source debugging and split LLVM emission use the native compiler.
+    let name:*u8=if self_hosted&&!host_windows_target(){"aethc-native"}else{"aethc"};
     return compiler_arg(args,environment_tool("AETHC",name)) && compiler_arg(args,command);
 }
 // All source-facing commands consume the exact same module search graph.
@@ -110,14 +114,15 @@ fn run_build_tool(args:**u8,lock:*void)->i32 {
     return status;
 }
 
-fn compile_input(cfg:*Config,source:*u8,output:*u8,release:bool,strip:bool,lock:*void,target:BuildTarget,backend:*u8)->i32 {
+fn compile_input(cfg:*Config,source:*u8,output:*u8,release:bool,strip:bool,lock:*void,target:BuildTarget,backend:*u8,debug:bool)->i32 {
     let mut args:CompilerArgs=compiler_args_new();
     let optimization:*u8=if release { "2" } else { "0" };
-    let mut ok:bool=compiler_begin(&mut args as *CompilerArgs,"build")
+    let mut ok:bool=begin_driver(&mut args as *CompilerArgs,"build",debug)
         && compiler_option(&mut args as *CompilerArgs,"-O",optimization)
         && compiler_option(&mut args as *CompilerArgs,"-o",output)
         && compiler_module_arguments(cfg,&mut args as *CompilerArgs);
     if target.triple[0]==0 {
+        if debug {ok=ok && compiler_arg(&mut args as *CompilerArgs,"-g");}
         if strip {ok=ok && compiler_arg(&mut args as *CompilerArgs,"--strip");}
         ok=ok && compiler_link_arguments(cfg,&mut args as *CompilerArgs);
     } else {
@@ -135,7 +140,7 @@ fn compile_input(cfg:*Config,source:*u8,output:*u8,release:bool,strip:bool,lock:
 }
 
 pub fn compile_source(cfg:*Config,source:*u8,output:*u8,release:bool,strip:bool,lock:*void)->i32 {
-    return compile_input(cfg,source,output,release,strip,lock,native_target(host_windows_target()),environment_tool("AETHER_BACKEND",""));
+    return compile_input(cfg,source,output,release,strip,lock,native_target(host_windows_target()),environment_tool("AETHER_BACKEND",""),false);
 }
 
 fn cross_build(cfg:*Config,source:*u8,transaction:*Publication,release:bool,lock:*void,target:BuildTarget)->i32 {
@@ -143,7 +148,7 @@ fn cross_build(cfg:*Config,source:*u8,transaction:*Publication,release:bool,lock
     let filename:*u8=if strcmp(backend,"c")==0 { "input.c" } else { "input.o" };
     let input:*u8=path_join(transaction.stage,filename);
     if input==0 as *u8 { return 1; }
-    let mut status:i32=compile_input(cfg,source,input,release,false,lock,target,backend);
+    let mut status:i32=compile_input(cfg,source,input,release,false,lock,target,backend,false);
     if status==0 {
         // Suppress out-of-transaction debug sidecars (notably program.pdb).
         let opt:*u8=if release { "-O2" } else { "-O0" };
@@ -151,7 +156,7 @@ fn cross_build(cfg:*Config,source:*u8,transaction:*Publication,release:bool,lock
         if !target.windows { args[9]="-lm"; }
         status=run_build_tool(&args[0] as **u8,lock);
         if status!=0 { config_error("jxz: cross link failed (check zig cc or set ZIG)"); }
-    } else { config_error("jxz: cross compilation failed (hosted targets require an AETHC seed with --target support)"); }
+    } else { config_error("jxz: cross compilation failed (select a compiler with hosted --target support)"); }
     free(input as *void);
     return status;
 }
@@ -223,7 +228,7 @@ fn compile_incremental(cfg:*Config,source:*u8,output:*u8,release:bool,strip:bool
     0
 }
 
-fn build_loaded(cfg: *Config, release: bool, strip:bool,target:BuildTarget,policy:ResolvePolicy,settings:Incremental) -> i32 {
+fn build_loaded(cfg: *Config, release: bool, strip:bool,debug:bool,target:BuildTarget,policy:ResolvePolicy,settings:Incremental) -> i32 {
     if target.triple[0]==0 {
         if !dependencies_resolve(cfg,policy) { return 1; }
     } else if !dependencies_resolve_cross(cfg,policy) { return 1; }
@@ -236,7 +241,7 @@ fn build_loaded(cfg: *Config, release: bool, strip:bool,target:BuildTarget,polic
     if !dependencies_record(cfg,cfg.target_dir) { output_unlock(lock); return 1; }
     let program:*u8=program_name(cfg.name,target);
     if program==0 as *u8 { config_error("jxz: cannot create executable name for this target"); output_unlock(lock); return 1; }
-    let output: *u8 = path_join(cfg.target_dir,program);
+    let output:*u8=if debug {debug_output(cfg.target_dir)}else{path_join(cfg.target_dir,program)};
     let mut source: *u8 = cfg.main_file;
     let mut owns_source: bool = false;
     if source == (0 as *u8) {
@@ -250,7 +255,12 @@ fn build_loaded(cfg: *Config, release: bool, strip:bool,target:BuildTarget,polic
         let same_source: bool = resolved_source != (0 as *u8) && resolved_output != (0 as *u8) && strcmp(resolved_source, resolved_output) == 0;
         free(resolved_source as *void); free(resolved_output as *void);
         if same_source { puts("jxz: output must not replace the input source\0" as *u8); }
-        else {
+        else if debug {
+            if output_recover(cfg.target_dir) {
+                status=compile_input(cfg,source,output,release,false,lock,target,environment_tool("AETHER_BACKEND","llvm"),true);
+                if status==0{puts(output);}
+            }
+        } else {
             let mut transaction: Publication = publication_prepare(cfg.target_dir, program);
             if transaction.valid {
                 puts("jxz: compiling\0" as *u8); puts(source);
@@ -280,7 +290,7 @@ fn build_loaded(cfg: *Config, release: bool, strip:bool,target:BuildTarget,polic
     return status;
 }
 
-pub fn project_output(target:BuildTarget,release:bool,strip:bool,clean:bool,policy:ResolvePolicy,settings:Incremental)->i32 {
+pub fn project_output(target:BuildTarget,release:bool,strip:bool,debug:bool,clean:bool,policy:ResolvePolicy,settings:Incremental)->i32 {
     if settings.jobs!=0 && (target.triple[0]!=0 || strcmp(environment_tool("AETHER_BACKEND","llvm"),"llvm")!=0){
         config_error("jxz: incremental builds require the native LLVM backend");return 2;
     }
@@ -301,7 +311,7 @@ pub fn project_output(target:BuildTarget,release:bool,strip:bool,clean:bool,poli
         }
         cfg.target_dir=directory;
     }
-    let status:i32=if clean { clean_directory(cfg.target_dir) } else { build_loaded(&mut cfg as *Config,release,strip,target,policy,settings) };
+    let status:i32=if clean { clean_directory(cfg.target_dir) } else { build_loaded(&mut cfg as *Config,release,strip,debug,target,policy,settings) };
     free(directory as *void);
     config_free(&mut cfg as *Config);
     return status;
@@ -312,7 +322,7 @@ pub fn run_project(argc: i32, argv: **u8,policy:ResolvePolicy) -> i32 {
     let mut status: i32 = 1;
     if cfg.valid {
         let target:BuildTarget=native_target(host_windows_target());
-        status = build_loaded(&cfg as *Config, false, false,target,policy,full_build());
+        status = build_loaded(&cfg as *Config, false, false,false,target,policy,full_build());
         if status == 0 {
             // Prefix relative output with ./ so execvp never searches PATH.
             let program:*u8=program_name(cfg.name,target);
@@ -393,7 +403,7 @@ fn clean_directory(directory:*u8)->i32 {
     }
     let lock: *void = output_lock(directory);
     if lock == (0 as *void) { return 1; }
-    if !output_recover(directory) || !dependencies_remove(directory) || !clean_units(directory,lock) { output_unlock(lock); return 1; }
+    if !output_recover(directory) || !dependencies_remove(directory) || !clean_units(directory,lock) || !clean_debug(directory,lock) { output_unlock(lock); return 1; }
     let mut status:i32 = 0;
     if !clean_owned_record(directory, ".jxz-outputs\0" as *u8, false) { status = 1; }
     if !clean_owned_record(directory, ".jxz-output-name\0" as *u8, true) { status = 1; }

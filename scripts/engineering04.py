@@ -179,6 +179,10 @@ class Session:
         # builds and select the guest compiler only for foreign objects.
         cross=self.env.get("AETHER_DEBUG_CC",self.env["CC"])
         self.suite("cross_hosted","--seed",self.seed,"--qemu","--cc",cross,*zig)
+        if self.args.zig:
+            self.call("jxz-cross",*self.py,ROOT/"jxz/tests/cross.py","--jxz",self.jxz,
+                      "--aethc",self.compiler,"--work-dir",self.out/"jxz-cross",
+                      extra={"CC":cross,"ZIG":str(self.args.zig)})
         self.suite("bootstrap_kernel_target","--qemu","--arm-qemu","--cc",cross,"--seed",self.seed)
         self.call("guest-debug",*self.py,ROOT/"tests/debug04.py","--compiler",self.compiler,
                   "--work",self.out/"guest-debug","--report",self.out/"guest.json","--emulated")

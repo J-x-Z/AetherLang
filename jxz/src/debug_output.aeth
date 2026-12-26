@@ -1,0 +1,92 @@
+// Build under the same target lock as ordinary JXZ output. Keep a stable
+// basename so the compiler can publish the executable and its sibling
+// dSYM using its own UUID checks. Never scan or recursively delete a tree.
+use host::*;
+use output::{marker_valid,presence,remove_owned};
+extern "C" {
+    fn free(p:*void);
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn fread(buf:*void,size:u64,count:u64,file:*void)->u64;
+    fn fclose(file:*void)->i32;
+    fn ferror(file:*void)->i32;
+}
+const DEBUG_OWNER:*u8="JXZ-DEBUG-1";
+
+fn debug_name()->*u8 {
+    if host_windows_target(){return "program.exe";}
+    "program"
+}
+fn debug_slot(dir:*u8,owner:*u8)->bool {
+    if host_symbolic(dir){return false;}
+    if presence(dir)==0 {
+        if mkdir(dir,448)!=0{return false;}
+        if host_marker_create(DEBUG_OWNER,owner)==0{return true;}
+        rmdir(dir);
+        return false;
+    }
+    marker_valid(owner,DEBUG_OWNER)
+}
+pub fn debug_output(root:*u8)->*u8 {
+    let dir:*u8=path_join(root,".jxz-debug");
+    if dir==0 as *u8{return 0 as *u8;}
+    let owner:*u8=path_join(dir,"owner");
+    let mut program:*u8=0 as *u8;
+    if owner!=0 as *u8 && debug_slot(dir,owner) {
+        program=path_join(dir,debug_name());
+        if program!=0 as *u8 && host_symbolic(program){free(program as *void);program=0 as *u8;}
+    }
+    free(owner as *void);free(dir as *void);
+    if program==0 as *u8{host_error("jxz: cannot use an unowned or redirected debug output");}
+    program
+}
+fn debug_tag(path:*u8,lock:*void)->bool {
+    if !host_regular(path,lock){return false;}
+    let f:*void=fopen(path,"rb");
+    if f==0 as *void{return false;}
+    let mut buf:[u8;17]=[0;17];
+    let n:u64=fread(&mut buf[0] as *u8 as *void,1,17,f);
+    let ok:bool=n==16 && ferror(f)==0 && strcmp(&buf[0] as *u8,"aether-c-dsym-v1")==0;
+    fclose(f)==0 && ok
+}
+fn debug_unlink(dir:*u8,name:*u8)->bool {
+    let file:*u8=path_join(dir,name);
+    if file==0 as *u8{return false;}
+    let ok:bool=!host_symbolic(file) && remove_owned(file);
+    free(file as *void);ok
+}
+fn clean_symbols(dir:*u8,lock:*void)->bool {
+    let paths:[*u8;5]=["program.dSYM","program.dSYM/Contents",
+        "program.dSYM/Contents/Resources","program.dSYM/Contents/Resources/DWARF",
+        "program.dSYM/Contents/.aether-c-v1"];
+    let mut parts:[*u8;5]=[0 as *u8;5];
+    let mut i:i32=0;let mut ok:bool=true;
+    while i<5 && ok {
+        parts[i]=path_join(dir,paths[i]);
+        ok=parts[i]!=0 as *u8 && !host_symbolic(parts[i]);
+        if i==0 && ok && presence(parts[i])==0{free(parts[i] as *void);return true;}
+        if ok && i<4 && presence(parts[i])!=0{ok=directory_exists(parts[i]);}
+        i+=1;
+    }
+    if ok {
+        ok=debug_tag(parts[4],lock) && debug_unlink(parts[3],"program") &&
+           debug_unlink(parts[1],"Info.plist") && remove_owned(parts[3]) &&
+           remove_owned(parts[2]) && remove_owned(parts[4]) && remove_owned(parts[1]) &&
+           remove_owned(parts[0]);
+    }
+    while i>0{i-=1;free(parts[i] as *void);}
+    ok
+}
+pub fn clean_debug(root:*u8,lock:*void)->bool {
+    let dir:*u8=path_join(root,".jxz-debug");
+    if dir==0 as *u8{return false;}
+    let owner:*u8=path_join(dir,"owner");
+    let mut ok:bool=owner!=0 as *u8;
+    if ok && !host_symbolic(dir) && marker_valid(owner,DEBUG_OWNER) {
+        if strcmp(host_os_name(),"macos")==0{ok=clean_symbols(dir,lock);}
+        ok=ok && debug_unlink(dir,debug_name()) && remove_owned(owner);
+        if ok{rmdir(dir);}
+    }
+    free(owner as *void);free(dir as *void);
+    if !ok{host_error("jxz: could not clean the managed debug output safely");}
+    ok
+}
