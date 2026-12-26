@@ -1,6 +1,7 @@
 """Exact CPU features vs FP64 central differences and PyTorch autograd."""
 import argparse
 import json
+import math
 from pathlib import Path
 from measure import ROOT, build, sample
 
@@ -60,6 +61,22 @@ def main(compiler,work,backends,reference):
                         circuits=int(circuits),reverse=int(reverse))
             assert int(circuits)==1+q*(2+6*q) and int(reverse)==q
             assert int(peak)==(32<<q)+q*(16 if tied else 24)
+            # Run the two native derivatives against one another even with no
+            # optional framework installed. Always reject NaN and missing lanes.
+            size=q*(2 if tied else 3)
+            assert all(len(row)==1+size*2 and all(map(math.isfinite,row)) for row in group)
+            delta=max(abs(row[i]-row[i+1]) for row in group for i in range(1,2*size,2))
+            assert delta<=LIMITS["adjoint_vs_shift"],(counts,delta)
+            counts.update(partials=q*size,max_abs={"adjoint_vs_shift":delta})
+            if q==1 or not ent:
+                # Independent rotations about Y on |0> compose by angle addition.
+                theta=[((n*43+7)%31)/11.-1.23 for n in range(size)]
+                for bit,row in enumerate(group):
+                    angle=theta[bit]+theta[q+bit]+theta[(1 if tied else 2)*q+bit]
+                    assert abs(row[0]-math.cos(angle))<=LIMITS["value"]
+                    for n in range(size):
+                        expected=0. if n%q!=bit else -math.sin(angle)*(2 if tied and n>=q else 1)
+                        assert abs(row[1+2*n]-expected)<=LIMITS["adjoint_vs_shift"]
             if reference:
                 rows=np.asarray(group)
                 x=((np.arange(q*(2 if tied else 3))*43+7)%31)/11.-1.23

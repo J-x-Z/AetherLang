@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""Rebuild and exercise the local 0.4 development candidate without installing it.
+
+The default cpu profile needs Rust, Clang, a POSIX host and Python 3.11+.
+No optional Python package, solver, GPU SDK or LLVM SDK is needed there.
+Each invocation writes a fresh, private run directory and a replay log.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT=Path(__file__).resolve().parents[1]
+SUITES=ROOT/"tests/engineering04"
+PROFILES=("cpu","full","web","device","long","scale","crypto","references","quality","kernel")
+
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f,"sha256").hexdigest()
+
+
+class Session:
+    def __init__(self,args):
+        self.args=args
+        if args.out:
+            args.out.mkdir(parents=True,exist_ok=True)
+        self.out=Path(tempfile.mkdtemp(prefix=args.profile+"-",dir=args.out)).resolve()
+        print("Evidence",self.out,flush=True)
+        tmp=self.out/"tmp"
+        tmp.mkdir()
+        self.env={k:v for k,v in os.environ.items() if k not in
+                  ("AETHC","AETHER_VERIFY","AETHER_PATH","AETHER_PROOF_OPT","JXZ_ARENA_MIB","PYTHONOPTIMIZE")}
+        self.env.update(TMPDIR=str(tmp),PYTHONDONTWRITEBYTECODE="1",AETHER_BACKEND="llvm",
+                        CLANG_MODULE_CACHE_PATH=str(tmp/"modules"),OMP_NUM_THREADS="1",
+                        OPENBLAS_NUM_THREADS="1",VECLIB_MAXIMUM_THREADS="1",MKL_NUM_THREADS="1")
+        self.env.setdefault("CARGO_TARGET_DIR",str(self.out/"cargo"))
+        self.env["CARGO_TARGET_DIR"]=str(Path(self.env["CARGO_TARGET_DIR"]).resolve())
+        self.env.setdefault("CC","clang")
+        self.py=[sys.executable,"-B"]
+        self.report=dict(profile=args.profile,host=platform.platform(),python=platform.python_version(),
+                         status="running",tools={},steps=[])
+        if (ROOT/".git").exists() and shutil.which("git"):
+            self.report["head"]=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
+            self.report["dirty"]=bool(subprocess.check_output(["git","status","--porcelain"],cwd=ROOT))
+        self.save()
+
+    def save(self):
+        temp=self.out/"run.tmp"
+        temp.write_text(json.dumps(self.report,indent=2)+"\n")
+        temp.replace(self.out/"run.json")
+
+    def call(self,name,*command,timeout=900,extra=None,cwd=ROOT):
+        argv=list(map(str,command))
+        log=self.out/(name+".log")
+        rec=dict(name=name,argv=argv,cwd=str(cwd),log=log.name)
+        self.report["steps"].append(rec)
+        self.save()
+        print("Run",name,flush=True)
+        start=time.monotonic()
+        try:
+            with log.open("xb") as f:
+                done=subprocess.run(argv,cwd=cwd,env={**self.env,**(extra or {})},stdout=f,
+                                    stderr=subprocess.STDOUT,timeout=timeout)
+            rec["exit"]=done.returncode
+            if done.returncode:
+                raise RuntimeError(f"{name} exited {done.returncode}")
+        except (OSError,RuntimeError,subprocess.TimeoutExpired):
+            if log.exists():
+                print(log.read_bytes()[-2400:].decode(errors="replace"),file=sys.stderr)
+            raise
+        finally:
+            rec["wall_s"]=round(time.monotonic()-start,4)
+            self.save()
+        print(f"OK  {name}  {rec['wall_s']:.2f}s",flush=True)
+
+    def prepare(self):
+        a=self.args
+        self.seed=a.seed.resolve(strict=True) if a.seed else None
+        needs_seed=a.profile in ("full","quality","kernel")
+        backend=a.seed_backend or ("llvm" if needs_seed else "c")
+        if not self.seed and (not a.compiler or needs_seed):
+            self.call("seed","sh","scripts/build.sh",backend)
+            self.seed=Path(self.env["CARGO_TARGET_DIR"])/"release/aethc"
+        if a.compiler:
+            self.compiler=a.compiler.resolve(strict=True)
+        else:
+            sdk=self.out/"dev"
+            self.call("bootstrap","sh","scripts/build_native_sdk.sh",sdk,
+                      extra={"AETHC_SEED":str(self.seed),"AETHER_SEED_BACKEND":backend})
+            self.compiler=sdk/"bin/aethc-native"
+        self.env.update(AETHC=str(self.compiler),AETHER_PATH=str(ROOT/"stdlib"),
+                        AETHER_VERIFY=str(ROOT/"tools/verify/aether-verify"))
+        if a.jxz:
+            self.jxz=a.jxz.resolve(strict=True)
+        elif a.compiler:
+            self.jxz=self.out/"bin/jxz"
+            self.call("jxz","sh","jxz/build.sh",self.jxz)
+        else:
+            self.jxz=self.compiler.with_name("jxz")
+        self.env["PATH"]=os.pathsep.join((str(self.jxz.parent),str(self.compiler.parent),self.env["PATH"]))
+        for name,path in (("compiler",self.compiler),("jxz",self.jxz),("seed",self.seed)):
+            if path:
+                self.report["tools"][name]=dict(path=str(path),sha256=digest(path))
+        self.save()
+        self.jargs=["--jxz",self.jxz]
+
+    def suite(self,test,*args,alias=None,timeout=900):
+        src=SUITES/(test+".py")
+        if not src.is_file():
+            src=ROOT/"tests"/(test+".py")
+        name=alias or test
+        self.call(name,*self.py,src,"--compiler",self.compiler,"--work-dir",self.out/name,
+                  *args,timeout=timeout)
+
+    def cpu(self):
+        self.suite("smoke",*self.jargs)
+        self.suite("gradients","--backends","llvm")
+        self.suite("operators","--backends","llvm","--opt","2")
+        self.suite("assembly")
+        self.suite("task_compute04")
+
+    def full(self):
+        self.cpu()
+        for test in ("contracts","control_flow","scopes","language_memory","language_patterns",
+                     "language_interfaces","async_combinations"):
+            self.suite(test,"--seed",self.seed,timeout=2400)
+        for test in ("verify","workspace","incremental"):
+            self.suite(test,*self.jargs,*(["--seed",self.seed] if test=="workspace" else []))
+        for test in ("graph","units","editor04","stdlib_surface"):
+            self.suite(test)
+        self.suite("simd_values","--selfhost")
+        self.suite("training")
+        self.suite("deploy","--models",self.out/"training")
+        for backend in ("llvm","c"):
+            self.suite("service","--models",self.out/"training","--backend",backend,alias="service-"+backend)
+        self.suite("bb84","--backends","llvm","c")
+        self.suite("mps04","--legacy")
+        self.suite("qisa04","--backends","llvm","c","--clang",shutil.which("clang"))
+        self.suite("task_compute04","--backends","llvm","c","--sanitize",alias="tasks-sanitized")
+        self.suite("playground04","--backends","llvm","c")
+
+    def references(self):
+        self.suite("gradients","--reference","torch")
+        self.suite("operators","--reference")
+        self.suite("tensor04","--legacy")
+        self.suite("training")
+        self.call("curves",*self.py,SUITES/"curves.py","--work-dir",self.out/"training")
+        for name in ("deploy","service_bench"):
+            more=["--onnx"] if name=="deploy" else self.jargs
+            self.suite(name,"--models",self.out/"training",*more)
+        if self.args.plugins:
+            self.suite("qisa04","--backends","llvm","c","--bench","3","--env",
+                       self.args.plugins.resolve(),"--plugins","stim","aer","--clang",shutil.which("clang"))
+
+    def quality(self):
+        self.suite("quality","--seed-compiler",self.seed)
+        self.suite("profile")
+        for test in ("language_memory","async_combinations"):
+            self.suite(test,"--seed",self.seed,"--sanitize",timeout=2400)
+        self.call("debug-info",*self.py,ROOT/"tests/debug04.py","--compiler",self.compiler,
+                  "--work",self.out/"debug","--report",self.out/"debug.json")
+
+    def kernel(self):
+        self.suite("assembly","--cross")
+        self.suite("bootstrap_kernel_target","--qemu","--arm-qemu","--seed",self.seed)
+        self.call("guest-debug",*self.py,ROOT/"tests/debug04.py","--compiler",self.compiler,
+                  "--work",self.out/"guest-debug","--report",self.out/"guest.json","--emulated")
+
+    def web(self):
+        browsers=["--browsers",*self.args.browsers]
+        self.suite("bb84","--web",*browsers)
+        self.suite("hybrid_web",*browsers)
+        gpu=["--require-gpu",self.args.require_gpu] if self.args.require_gpu else []
+        self.suite("playground04","--web","--backends","llvm","c",*browsers,*gpu)
+
+    def device(self):
+        if sys.platform!="darwin":
+            raise RuntimeError("the native device profile requires a real Metal device on macOS")
+        provider=self.out/"metal.dylib"
+        self.call("provider",self.env["CC"],"-fobjc-arc","-O2","-dynamiclib","runtime/metal/provider.m",
+                  "runtime/metal/bridge.m","-framework","Foundation","-framework","Metal","-o",provider)
+        self.suite("task_compute04","--metal","--sanitize","--backends","llvm","c")
+        self.suite("tensor04","--metal-provider",provider)
+        self.suite("hetero04","--provider",provider,"--metal","--widths",6,12,16,20,22,"--samples",5)
+
+    def long(self):
+        self.suite("service","--soak-seconds",3600,timeout=4000)
+
+    def scale(self):
+        self.suite("real_builds",*self.jargs,timeout=2400)
+        self.suite("scale",*self.jargs,"--sizes",10000,100000,500000,1000000,timeout=5400)
+
+    def crypto(self):
+        if not self.args.openssl or not self.args.libcrypto:
+            raise RuntimeError("crypto requires explicit --openssl and --libcrypto from the same installation")
+        if not all(self.jxz.with_name(tool).exists() for tool in ("qisac","vqobserve")):
+            folder=self.out/"qisa-tools"
+            self.call("qisa-tools","sh","scripts/build_qisa.sh",folder)
+            self.env["AETHER_QISAC"]=str(folder/"qisac")
+            self.env["PATH"]=str(folder)+os.pathsep+self.env["PATH"]
+        pair=["--openssl",self.args.openssl.resolve(),"--libcrypto",self.args.libcrypto.resolve()]
+        self.env["JXZ_OPENSSL"]=str(self.args.openssl.resolve())
+        self.suite("locker",*self.jargs,*pair)
+        self.suite("security_assets",*self.jargs,*pair)
+        gate=self.out/"gate"
+        shutil.copytree(ROOT/"examples/security/gate",gate,ignore=shutil.ignore_patterns("target"))
+        self.call("state-transitions",self.jxz,"run","--frozen",cwd=gate)
+        self.call("gate-proof",self.jxz,"verify","--strict","--json",cwd=gate)
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("profile",choices=PROFILES,nargs="?",default="cpu")
+    for opt in ("compiler","seed","jxz","libcrypto","openssl","out","plugins"):
+        p.add_argument("--"+opt,type=Path)
+    p.add_argument("--seed-backend",choices=["c","llvm"],help="seed backend to build or use for the first stage")
+    names=["chromium","firefox","webkit"]
+    p.add_argument("--browsers",nargs="+",choices=names,default=names)
+    p.add_argument("--require-gpu",choices=names)
+    a=p.parse_args()
+    if not __debug__:
+        p.error("run tests without -O")
+    if sys.version_info<(3,11):
+        p.error("use Python 3.11 or later")
+    if a.require_gpu and a.require_gpu not in a.browsers:
+        p.error("required GPU engine must be among the selected browsers")
+    s=Session(a)
+    try:
+        s.prepare()
+        getattr(s,a.profile)()
+    except (RuntimeError,OSError,subprocess.TimeoutExpired) as e:
+        s.report.update(status="failed",reason=str(e))
+        s.save()
+        raise SystemExit(str(e))
+    s.report.update(status="passed")
+    s.save()
+    print("Passed",a.profile,s.out/"run.json")
+
+
+if __name__=="__main__":
+    main()

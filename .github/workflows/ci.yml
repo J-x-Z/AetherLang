@@ -32,6 +32,10 @@ jobs:
           done
           echo "$tools" >> "$GITHUB_PATH"
       - run: sh scripts/test.sh c
+      - name: Run SDK-free workspace, inference, gradients, task and BB84 checks
+        run: |
+          python3 -B scripts/engineering04.py cpu --out "$RUNNER_TEMP/engineering" \
+            --compiler "$PWD/target/bootstrap-core/aethc-native"
       - name: Check encrypted assets with the self-hosted compiler
         if: runner.os == 'macOS'
         run: |
@@ -91,6 +95,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: sh scripts/test.sh llvm
       - run: cargo build --locked --release --features llvm
+      - name: Check both compilers, IR proofs, incremental builds and CPU research fixtures
+        run: |
+          python3 -B scripts/engineering04.py full --out "$RUNNER_TEMP/engineering" \
+            --compiler "$PWD/target/bootstrap-core/aethc-native" --seed "$PWD/target/release/aethc"
   windows-c-build:
     runs-on: windows-latest
     steps:
