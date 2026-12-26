@@ -1,0 +1,1089 @@
+// A bounded frame graph. The host serializes construction, compile and drops.
+// All ID tables use a zero sentinel. Execution order uses zero-based indices.
+use alloc::alloc_zeroed;
+extern "C" {
+    fn free(p:*void);
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+}
+
+pub const AG_R_BUFFER:u32=1;
+pub const AG_R_TEXTURE:u32=2;
+pub const AG_R_IMAGE:u32=3;
+pub const AG_R_SAMPLER:u32=4;
+
+pub const AG_R_IMPORT:u32=1;
+pub const AG_R_EXPORT:u32=2;
+pub const AG_R_HISTORY:u32=4;
+pub const AG_R_DEDICATED:u32=8;
+
+pub const AG_PASS_RENDER:u32=1;
+pub const AG_PASS_COMPUTE:u32=2;
+pub const AG_PASS_COPY:u32=3;
+pub const AG_PASS_CPU:u32=4;
+
+pub const AG_P_ELEMENTWISE:u32=1;
+pub const AG_P_SIDE_EFFECT:u32=2;
+pub const AG_P_GEOMETRY:u32=4;
+
+pub const AG_READ:u32=1;
+pub const AG_WRITE:u32=2;
+pub const AG_PARTIAL:u32=4;
+
+pub const AG_THROUGHPUT:u32=0;
+pub const AG_FUSE:u32=1;
+pub const AG_NO_ALIAS:u32=2;
+pub const AG_MEMORY:u32=4;
+pub const AG_POWER:u32=8;
+pub const AG_LATENCY:u32=16;
+
+pub const AG_RAW:u32=1;
+pub const AG_WAR:u32=2;
+pub const AG_WAW:u32=4;
+pub const AG_EXPLICIT:u32=8;
+pub const AG_QUEUE:u32=16;
+pub const AG_EFFECT:u32=32;
+pub const AG_SERIAL:u32=64;
+
+pub const AG_BARRIER:u32=1;
+pub const AG_FENCE:u32=2;
+pub const AG_SEMAPHORE:u32=3;
+pub const AG_TIMELINE:u32=4;
+
+pub const AG_INVALID:i32=-1;
+pub const AG_FULL:i32=-2;
+pub const AG_OOM:i32=-3;
+pub const AG_CYCLE:i32=-4;
+pub const AG_UNINITIALIZED:i32=-5;
+pub const AG_OVERFLOW:i32=-6;
+pub const AG_BUDGET:i32=-7;
+pub const AG_BOUNDS:i32=-8;
+pub const AG_DISABLED:i32=-9;
+
+pub const AG_NO_OFFSET:u64=18446744073709551615;
+pub const AG_UNUSED:u32=4294967295;
+
+struct AGResource {
+    root:u32,kind:u32,flags:u32,align:u32,subresource:u32,
+    start:u64,bytes:u64,bound:u64,
+    format:u32,layout:u32,stride:u64,precision:u32,color:u32,alpha:u32,
+    device:u32,space:u32,owner:u32,
+    first:u32,last:u32,history:u32,offset:u64,eliminated:u32,dynamic:u32,unordered:u32
+}
+struct AGPass {
+    kind:u32,queue:u32,flags:u32,tag:u64,enabled:u32,
+    pipeline:u32,stages:u32,commands:u32,surface:u32,swapchain:u32,
+    head:u32,tail:u32,bindings:u32,live:u32,invalid:u32,degree:u32,rank:u32,
+    group:u32,wave:u32,position:u32
+}
+struct AGUse {resource:u32,mode:u32,descriptor:u32,next:u32}
+struct AGEdge {flags:u32,kind:u32,value:u64}
+
+// Immutable structural data shared by snapshots with different parameters.
+struct AGSchedule {
+    refs:u32,nr:u32,np:u32,nu:u32,options:u32,count:u32,groups:u32,
+    res:*AGResource,passes:*AGPass,uses:*AGUse,edges:*AGEdge,order:*u32,
+    bytes:u64,unaliased:u64,align:u32
+}
+pub struct AGPlan {refs:u32,frame:u64,code:*AGSchedule,tags:*u64,sizes:*u64}
+pub struct AGGraph {
+    maxr:u32,maxp:u32,maxu:u32,nr:u32,np:u32,nu:u32,
+    res:*AGResource,passes:*AGPass,uses:*AGUse,edges:*AGEdge,
+    error:i32,hits:u64,frame:u64,dirty:u32,cache:*AGPlan
+}
+
+fn ag_release(s:*AGSchedule) {
+    if s==0 as *AGSchedule {return;}
+    s.refs-=1;
+    if s.refs==0 {
+        free(s.res as *void);free(s.passes as *void);free(s.uses as *void);
+        free(s.edges as *void);free(s.order as *void);free(s as *void);
+    }
+}
+#[no_mangle]
+pub fn ag_plan_drop(p:*AGPlan) {
+    if p==0 as *AGPlan {return;}
+    p.refs-=1;
+    if p.refs==0 {
+        ag_release(p.code);
+        free(p.tags as *void);free(p.sizes as *void);free(p as *void);
+    }
+}
+#[no_mangle]
+pub fn ag_graph_drop(g:*AGGraph) {
+    if g==0 as *AGGraph {return;}
+    ag_plan_drop(g.cache);
+    free(g.res as *void);free(g.passes as *void);
+    free(g.uses as *void);free(g.edges as *void);free(g as *void);
+}
+#[no_mangle]
+pub fn ag_graph_new(maxr:u32,maxp:u32,maxu:u32)->*AGGraph {
+    if maxr==0 || maxr>1024 || maxp==0 || maxp>256 || maxu==0 || maxu>4096 {
+        return 0 as *AGGraph;
+    }
+    let g:*AGGraph=alloc_zeroed(1,size_of(AGGraph) as u64) as *AGGraph;
+    if g==0 as *AGGraph {return g;}
+    g.maxr=maxr;g.maxp=maxp;g.maxu=maxu;
+    g.res=alloc_zeroed((maxr+1) as u64,size_of(AGResource) as u64) as *AGResource;
+    g.passes=alloc_zeroed((maxp+1) as u64,size_of(AGPass) as u64) as *AGPass;
+    g.uses=alloc_zeroed((maxu+1) as u64,size_of(AGUse) as u64) as *AGUse;
+    g.edges=alloc_zeroed(((maxp+1)*(maxp+1)) as u64,size_of(AGEdge) as u64) as *AGEdge;
+    if g.res==0 as *AGResource || g.passes==0 as *AGPass ||
+       g.uses==0 as *AGUse || g.edges==0 as *AGEdge {
+        ag_graph_drop(g);return 0 as *AGGraph;
+    }
+    g
+}
+fn ag_failure(g:*AGGraph,error:i32)->i32 {
+    if g!=0 as *AGGraph {g.error=error;}
+    error
+}
+fn ag_changed(g:*AGGraph)->i32 {
+    ag_plan_drop(g.cache);g.cache=0 as *AGPlan;
+    g.error=0;
+    0
+}
+#[no_mangle]
+pub fn ag_graph_error(g:*AGGraph)->i32 {
+    if g==0 as *AGGraph {return AG_INVALID;}
+    g.error
+}
+fn ag_root(g:*AGGraph,r:u32)->bool {
+    g!=0 as *AGGraph && r!=0 && r<=g.nr && g.res[r].root==r
+}
+fn ag_valid_pass(g:*AGGraph,p:u32)->bool {
+    g!=0 as *AGGraph && p!=0 && p<=g.np
+}
+#[no_mangle]
+pub fn ag_graph_resource(g:*AGGraph,kind:u32,flags:u32,bytes:u64,alignment:u32)->i32 {
+    if g==0 as *AGGraph || kind<AG_R_BUFFER || kind>AG_R_SAMPLER ||
+       flags>15 || bytes==0 || alignment==0 || (alignment & (alignment-1))!=0 {
+        return ag_failure(g,AG_INVALID);
+    }
+    if g.nr==g.maxr {return ag_failure(g,AG_FULL);}
+    g.nr+=1;
+    let r:*AGResource=&mut g.res[g.nr] as *AGResource;
+    r.root=g.nr;r.kind=kind;r.flags=flags;r.bytes=bytes;r.bound=bytes;r.align=alignment;
+    ag_changed(g);
+    g.nr as i32
+}
+#[no_mangle]
+pub fn ag_graph_view(g:*AGGraph,id:u32,start:u64,bytes:u64,subresource:u32)->i32 {
+    if !ag_root(g,id) || bytes==0 {return ag_failure(g,AG_INVALID);}
+    if start>=g.res[id].bytes || bytes>g.res[id].bytes-start {return ag_failure(g,AG_BOUNDS);}
+    if g.nr==g.maxr {return ag_failure(g,AG_FULL);}
+    g.nr+=1;
+    let r:*AGResource=&mut g.res[g.nr] as *AGResource;
+    r.root=id;r.start=start;r.bytes=bytes;r.bound=bytes;r.subresource=subresource;
+    ag_changed(g);
+    g.nr as i32
+}
+#[no_mangle]
+pub fn ag_graph_layout(g:*AGGraph,id:u32,format:u32,layout:u32,stride:u64,precision:u32,color:u32,alpha:u32)->i32 {
+    if !ag_root(g,id) {return ag_failure(g,AG_INVALID);}
+    let r:*AGResource=&mut g.res[id] as *AGResource;
+    if stride>r.bytes {return ag_failure(g,AG_BOUNDS);}
+    r.format=format;r.layout=layout;r.stride=stride;r.precision=precision;r.color=color;r.alpha=alpha;
+    ag_changed(g)
+}
+#[no_mangle]
+pub fn ag_graph_location(g:*AGGraph,id:u32,device:u32,space:u32,owner:u32)->i32 {
+    if !ag_root(g,id) {return ag_failure(g,AG_INVALID);}
+    let r:*AGResource=&mut g.res[id] as *AGResource;
+    r.device=device;r.space=space;r.owner=owner;
+    ag_changed(g)
+}
+#[no_mangle]
+pub fn ag_graph_bound(g:*AGGraph,id:u32,limit:u64)->i32 {
+    if !ag_root(g,id) {return ag_failure(g,AG_INVALID);}
+    if limit<g.res[id].bytes {return ag_failure(g,AG_BOUNDS);}
+    g.res[id].bound=limit;g.res[id].dynamic=1;
+    ag_changed(g)
+}
+#[no_mangle]
+pub fn ag_graph_resize(g:*AGGraph,id:u32,bytes:u64)->i32 {
+    if !ag_root(g,id) {return ag_failure(g,AG_INVALID);}
+    if bytes==0 || bytes>g.res[id].bound || bytes<g.res[id].stride {return ag_failure(g,AG_BOUNDS);}
+    let mut i:u32=1;
+    while i<=g.nr {
+        if i!=id && g.res[i].root==id && g.res[i].start+g.res[i].bytes>bytes {
+            return ag_failure(g,AG_BOUNDS);
+        }
+        i+=1;
+    }
+    if g.res[id].bytes!=bytes {
+        g.res[id].bytes=bytes;g.dirty=1;
+        if g.res[id].dynamic==0 {g.res[id].dynamic=1;ag_changed(g);}
+    }
+    g.error=0;
+    0
+}
+#[no_mangle]
+pub fn ag_graph_pass(g:*AGGraph,kind:u32,queue:u32,flags:u32,tag:u64)->i32 {
+    if g==0 as *AGGraph || kind<AG_PASS_RENDER || kind>AG_PASS_CPU || flags>7 ||
+       (flags & 5)==5 || ((flags & 5)!=0 && kind>AG_PASS_COMPUTE) {
+        return ag_failure(g,AG_INVALID);
+    }
+    if g.np==g.maxp {return ag_failure(g,AG_FULL);}
+    g.np+=1;
+    let p:*AGPass=&mut g.passes[g.np] as *AGPass;
+    p.kind=kind;p.queue=queue;p.flags=flags;p.tag=tag;p.enabled=1;
+    ag_changed(g);
+    g.np as i32
+}
+#[no_mangle]
+pub fn ag_graph_pipeline(g:*AGGraph,id:u32,pipeline:u32,stages:u32,commands:u32,surface:u32,swapchain:u32)->i32 {
+    if !ag_valid_pass(g,id) {return ag_failure(g,AG_INVALID);}
+    let p:*AGPass=&mut g.passes[id] as *AGPass;
+    p.pipeline=pipeline;p.stages=stages;p.commands=commands;p.surface=surface;p.swapchain=swapchain;
+    ag_changed(g)
+}
+#[no_mangle]
+pub fn ag_graph_enable(g:*AGGraph,id:u32,enabled:u32)->i32 {
+    if !ag_valid_pass(g,id) || enabled>1 {return ag_failure(g,AG_INVALID);}
+    if g.passes[id].enabled!=enabled {g.passes[id].enabled=enabled;return ag_changed(g);}
+    g.error=0;
+    0
+}
+#[no_mangle]
+pub fn ag_graph_tag(g:*AGGraph,id:u32,tag:u64)->i32 {
+    if !ag_valid_pass(g,id) {return ag_failure(g,AG_INVALID);}
+    if g.passes[id].tag!=tag {g.passes[id].tag=tag;g.dirty=1;}
+    g.error=0;
+    0
+}
+#[no_mangle]
+pub fn ag_graph_bind(g:*AGGraph,id:u32,r:u32,mode:u32,descriptor:u32)->i32 {
+    if !ag_valid_pass(g,id) || r==0 || r>g.nr || mode==0 || mode>7 ||
+       ((mode & AG_PARTIAL)!=0 && (mode & AG_WRITE)==0) ||
+       (g.res[g.res[r].root].kind==AG_R_SAMPLER && mode!=AG_READ) {
+        return ag_failure(g,AG_INVALID);
+    }
+    if g.nu==g.maxu {return ag_failure(g,AG_FULL);}
+    let p:*AGPass=&mut g.passes[id] as *AGPass;
+    g.nu+=1;
+    if p.head==0 {p.head=g.nu;} else {g.uses[p.tail].next=g.nu;}
+    p.tail=g.nu;p.bindings+=1;
+    g.uses[g.nu].resource=r;g.uses[g.nu].mode=mode;g.uses[g.nu].descriptor=descriptor;
+    ag_changed(g)
+}
+#[no_mangle]
+pub fn ag_graph_use(g:*AGGraph,id:u32,r:u32,mode:u32)->i32 {
+    ag_graph_bind(g,id,r,mode,AG_UNUSED)
+}
+#[no_mangle]
+pub fn ag_graph_sync(g:*AGGraph,a:u32,b:u32,kind:u32,value:u64)->i32 {
+    if !ag_valid_pass(g,a) || !ag_valid_pass(g,b) || a==b || kind<AG_BARRIER || kind>AG_TIMELINE {
+        return ag_failure(g,AG_INVALID);
+    }
+    let e:*AGEdge=&mut g.edges[a*(g.maxp+1)+b] as *AGEdge;
+    e.flags=AG_EXPLICIT;e.kind=kind;e.value=value;
+    ag_changed(g)
+}
+#[no_mangle]
+pub fn ag_graph_edge(g:*AGGraph,a:u32,b:u32)->i32 {
+    ag_graph_sync(g,a,b,AG_BARRIER,0)
+}
+
+// Version analysis. Split each root at every view boundary. An access to the
+// root spans its symbolic upper bound, so a cached resize cannot expose an
+// uninitialized tail. A partial write also reads the covered old contents.
+fn ag_snapshot(g:*AGGraph,options:u32)->*AGSchedule {
+    let s:*AGSchedule=alloc_zeroed(1,size_of(AGSchedule) as u64) as *AGSchedule;
+    if s==0 as *AGSchedule {return s;}
+    s.refs=1;s.options=options;s.align=1;s.nr=g.nr;s.np=g.np;s.nu=g.nu;
+    let n:u32=s.np+1;
+    s.res=alloc_zeroed((s.nr+1) as u64,size_of(AGResource) as u64) as *AGResource;
+    s.passes=alloc_zeroed(n as u64,size_of(AGPass) as u64) as *AGPass;
+    s.uses=alloc_zeroed((s.nu+1) as u64,size_of(AGUse) as u64) as *AGUse;
+    s.edges=alloc_zeroed((n*n) as u64,size_of(AGEdge) as u64) as *AGEdge;
+    s.order=alloc_zeroed(n as u64,size_of(u32) as u64) as *u32;
+    if s.res==0 as *AGResource || s.passes==0 as *AGPass || s.uses==0 as *AGUse ||
+       s.edges==0 as *AGEdge || s.order==0 as *u32 {
+        ag_release(s);return 0 as *AGSchedule;
+    }
+    memcpy(s.res as *void,g.res as *void,((s.nr+1) as usize)*size_of(AGResource));
+    memcpy(s.passes as *void,g.passes as *void,(n as usize)*size_of(AGPass));
+    memcpy(s.uses as *void,g.uses as *void,((s.nu+1) as usize)*size_of(AGUse));
+    let mut i:u32=1;
+    while i<=s.np {
+        s.passes[i].position=AG_UNUSED;
+        if s.passes[i].enabled!=0 && (s.passes[i].flags & AG_P_SIDE_EFFECT)!=0 {s.passes[i].live=1;}
+        let dst:*AGEdge=&mut s.edges[i*n] as *AGEdge;
+        let src:*AGEdge=&mut g.edges[i*(g.maxp+1)] as *AGEdge;
+        memcpy(dst as *void,src as *void,(n as usize)*size_of(AGEdge));
+        i+=1;
+    }
+    i=1;
+    while i<=s.nr {
+        s.res[i].first=AG_UNUSED;s.res[i].last=AG_UNUSED;s.res[i].offset=AG_NO_OFFSET;
+        i+=1;
+    }
+    s
+}
+fn ag_add(s:*AGSchedule,a:u32,b:u32,reason:u32) {
+    let e:*AGEdge=&mut s.edges[a*(s.np+1)+b] as *AGEdge;
+    e.flags=e.flags | reason;
+}
+fn ag_mode(s:*AGSchedule,p:u32,r:u32,x:u64)->u32 {
+    let mut u:u32=s.passes[p].head;
+    let mut mode:u32=0;
+    while u!=0 {
+        let v:*AGResource=&mut s.res[s.uses[u].resource] as *AGResource;
+        if v.root==r && v.start<=x && x<v.start+v.bound {mode=mode | s.uses[u].mode;}
+        u=s.uses[u].next;
+    }
+    mode
+}
+fn ag_segment(s:*AGSchedule,r:u32,x:u64,finalize:bool)->i32 {
+    let mut readers:[u32;257]=[0;257];
+    let mut n:u32=0;
+    let mut writer:u32=0;
+    let mut i:u32=1;
+    let flags:u32=s.res[r].flags;
+    while i<=s.np {
+        if s.passes[i].enabled!=0 && (!finalize || s.passes[i].live!=0) {
+            let mode:u32=ag_mode(s,i,r,x);
+            let read:bool=(mode & (AG_READ | AG_PARTIAL))!=0;
+            if finalize && (flags & AG_R_HISTORY)!=0 {
+                if read && writer==0 {s.res[r].history=s.res[r].history | AG_READ;}
+                if (mode & AG_WRITE)!=0 {s.res[r].history=s.res[r].history | AG_WRITE;}
+            }
+            if read {
+                if writer!=0 {ag_add(s,writer,i,AG_RAW);}
+                else if (flags & (AG_R_IMPORT | AG_R_HISTORY))==0 {s.passes[i].invalid=1;}
+            }
+            if (mode & AG_WRITE)!=0 {
+                if finalize {
+                    if writer!=0 {ag_add(s,writer,i,AG_WAW);}
+                    while n>0 {n-=1;ag_add(s,readers[n],i,AG_WAR);}
+                }
+                writer=i;
+            } else if finalize && read {readers[n]=i;n+=1;}
+        }
+        i+=1;
+    }
+    // Escaping roots keep the last writer of each segment, not every store.
+    if writer!=0 && (flags & 7)!=0 {s.passes[writer].live=1;}
+    if writer==0 && (flags & 7)==AG_R_EXPORT {return AG_UNINITIALIZED;}
+    0
+}
+fn ag_versions(s:*AGSchedule,finalize:bool)->i32 {
+    let mut r:u32=1;
+    while r<=s.nr {
+        if s.res[r].root==r {
+            let mut x:u64=0;
+            while x<s.res[r].bound {
+                let status:i32=ag_segment(s,r,x,finalize);
+                if status!=0 {return status;}
+                let mut end:u64=s.res[r].bound;
+                let mut j:u32=r+1;
+                while j<=s.nr {
+                    let v:*AGResource=&mut s.res[j] as *AGResource;
+                    if v.root==r {
+                        if v.start>x && v.start<end {end=v.start;}
+                        let stop:u64=v.start+v.bytes;
+                        if stop>x && stop<end {end=stop;}
+                    }
+                    j+=1;
+                }
+                x=end;
+            }
+        }
+        r+=1;
+    }
+    0
+}
+fn ag_liveness(s:*AGSchedule)->i32 {
+    let status:i32=ag_versions(s,false);
+    if status!=0 {return status;}
+    // Worklist of observable outputs and side effects. Follow data and
+    // explicit dependencies only. Ordering hazards are rebuilt after DCE.
+    let mut n:u32=0;
+    let mut i:u32=1;
+    while i<=s.np {
+        if s.passes[i].live!=0 {s.order[n]=i;n+=1;}
+        i+=1;
+    }
+    let mut head:u32=0;
+    while head<n {
+        let b:u32=s.order[head];
+        if s.passes[b].invalid!=0 {return AG_UNINITIALIZED;}
+        i=1;
+        while i<=s.np {
+            if s.edges[i*(s.np+1)+b].flags!=0 && s.passes[i].live==0 {
+                if s.passes[i].enabled==0 {return AG_DISABLED;}
+                s.passes[i].live=1;s.order[n]=i;n+=1;
+            }
+            i+=1;
+        }
+        head+=1;
+    }
+    s.count=n;
+    i=1;
+    while i<=s.np {
+        let mut j:u32=1;
+        while j<=s.np {
+            if s.passes[i].live==0 || s.passes[j].live==0 {s.edges[i*(s.np+1)+j].flags=0;}
+            else if i<j && ((s.passes[i].flags | s.passes[j].flags) & AG_P_SIDE_EFFECT)!=0 {
+                ag_add(s,i,j,AG_EFFECT);
+            }
+            j+=1;
+        }
+        i+=1;
+    }
+    ag_versions(s,true)
+}
+
+// Stable Kahn ordering. Latency prefers the longest remaining path. Power
+// keeps a ready queue active. Memory and power add real serialization edges.
+fn ag_prefer(s:*AGSchedule,a:u32,b:u32,prev:u32)->bool {
+    if b==0 {return true;}
+    if (s.options & AG_LATENCY)!=0 {return s.passes[a].rank>s.passes[b].rank;}
+    if (s.options & AG_MEMORY)!=0 {return s.passes[a].wave>s.passes[b].wave;}
+    if (s.options & AG_POWER)!=0 && prev!=0 {
+        return s.passes[a].queue==s.passes[prev].queue && s.passes[b].queue!=s.passes[prev].queue;
+    }
+    s.passes[a].wave<s.passes[b].wave
+}
+fn ag_sort(s:*AGSchedule)->i32 {
+    let n:u32=s.np+1;
+    let mut i:u32=1;
+    while i<n {
+        let p:*AGPass=&mut s.passes[i] as *AGPass;
+        p.degree=0;p.position=AG_UNUSED;p.wave=0;
+        let mut a:u32=1;
+        while a<n {
+            if s.edges[a*n+i].flags!=0 {p.degree+=1;}
+            a+=1;
+        }
+        i+=1;
+    }
+    i=0;
+    let mut prev:u32=0;
+    while i<s.count {
+        let mut next:u32=0;
+        let mut j:u32=1;
+        while j<n {
+            let p:*AGPass=&mut s.passes[j] as *AGPass;
+            if p.live!=0 && p.position==AG_UNUSED && p.degree==0 && ag_prefer(s,j,next,prev) {next=j;}
+            j+=1;
+        }
+        if next==0 {return AG_CYCLE;}
+        s.order[i]=next;s.passes[next].position=i;
+        let wave:u32=s.passes[next].wave+1;
+        j=1;
+        while j<n {
+            if s.edges[next*n+j].flags!=0 {
+                s.passes[j].degree-=1;
+                if s.passes[j].wave<wave {s.passes[j].wave=wave;}
+            }
+            j+=1;
+        }
+        prev=next;i+=1;
+    }
+    0
+}
+fn ag_order(s:*AGSchedule)->i32 {
+    let status:i32=ag_sort(s);
+    if status!=0 {return status;}
+    let n:u32=s.np+1;
+    if (s.options & AG_LATENCY)!=0 {
+        let mut k:u32=s.count;
+        while k>0 {
+            k-=1;
+            let a:u32=s.order[k];
+            let mut b:u32=1;
+            while b<n {
+                if s.edges[a*n+b].flags!=0 && s.passes[a].rank<=s.passes[b].rank {
+                    s.passes[a].rank=s.passes[b].rank+1;
+                }
+                b+=1;
+            }
+        }
+        let again:i32=ag_sort(s);
+        if again!=0 {return again;}
+    }
+    let mut i:u32=0;
+    while i<s.count {
+        let b:u32=s.order[i];
+        let mut j:u32=i;
+        while j>0 {
+            j-=1;
+            let a:u32=s.order[j];
+            if s.passes[a].queue==s.passes[b].queue {ag_add(s,a,b,AG_QUEUE);break;}
+        }
+        if i>0 && (s.options & (AG_MEMORY | AG_POWER))!=0 {ag_add(s,s.order[i-1],b,AG_SERIAL);}
+        i+=1;
+    }
+    0
+}
+
+// Fusion is a contract with the dispatch implementation. A geometry producer
+// may start a chain. Every subsequent pass consumes the preceding pixels and
+// may also sample one immutable, independent base at the same coordinate.
+fn ag_same_layout(a:*AGResource,b:*AGResource)->bool {
+    a.kind==b.kind && a.format==b.format && a.layout==b.layout && a.stride==b.stride &&
+    a.precision==b.precision && a.color==b.color && a.alpha==b.alpha &&
+    a.device==b.device && a.space==b.space && a.owner==b.owner
+}
+fn ag_written(s:*AGSchedule,id:u32)->bool {
+    let mut i:u32=0;
+    while i<s.count {
+        let mut u:u32=s.passes[s.order[i]].head;
+        while u!=0 {
+            if s.res[s.uses[u].resource].root==id && (s.uses[u].mode & AG_WRITE)!=0 {return true;}
+            u=s.uses[u].next;
+        }
+        i+=1;
+    }
+    false
+}
+fn ag_output(s:*AGSchedule,p:*AGPass)->u32 {
+    if p.flags!=AG_P_ELEMENTWISE && p.flags!=AG_P_GEOMETRY {return 0;}
+    let mut src:u32=0;
+    let mut base:u32=0;
+    let mut dst:u32=0;
+    let mut u:u32=p.head;
+    while u!=0 {
+        let id:u32=s.uses[u].resource;
+        let r:*AGResource=&mut s.res[id] as *AGResource;
+        if r.root!=id || r.dynamic!=0 || r.kind==AG_R_SAMPLER || (r.flags & AG_R_HISTORY)!=0 {return 0;}
+        if s.uses[u].mode==AG_READ {
+            if src==0 {src=id;} else if base==0 {base=id;} else {return 0;}
+        } else if s.uses[u].mode==AG_WRITE && dst==0 {dst=id;}
+        else {return 0;}
+        u=s.uses[u].next;
+    }
+    if src==0 || dst==0 || src==dst || base==dst {return 0;}
+    let output:*AGResource=&mut s.res[dst] as *AGResource;
+    let input:*AGResource=&mut s.res[src] as *AGResource;
+    if p.flags==AG_P_ELEMENTWISE && (input.bytes!=output.bytes || !ag_same_layout(input,output)) {return 0;}
+    if base!=0 {
+        let extra:*AGResource=&mut s.res[base] as *AGResource;
+        if base==src || extra.bytes!=output.bytes || !ag_same_layout(extra,output) || ag_written(s,base) {return 0;}
+    }
+    dst
+}
+fn ag_join(s:*AGSchedule,i:u32)->u32 {
+    let a:u32=s.order[i-1];
+    let b:u32=s.order[i];
+    let p:*AGPass=&mut s.passes[a] as *AGPass;
+    let q:*AGPass=&mut s.passes[b] as *AGPass;
+    if q.flags!=AG_P_ELEMENTWISE || p.kind!=q.kind || p.queue!=q.queue ||
+       p.surface!=q.surface || p.swapchain!=q.swapchain || p.commands!=q.commands ||
+       p.stages!=q.stages || p.pipeline!=q.pipeline {return 0;}
+    let tmp:u32=ag_output(s,p);
+    if tmp==0 || s.res[tmp].flags!=0 {return 0;}
+    let dst:u32=ag_output(s,q);
+    if dst==0 {return 0;}
+    let mut u:u32=q.head;
+    while u!=0 && s.uses[u].mode!=AG_READ {u=s.uses[u].next;}
+    if u==0 || s.uses[u].resource!=tmp {return 0;}
+    let n:u32=s.np+1;
+    if (s.edges[a*n+b].flags & AG_EXPLICIT)!=0 {return 0;}
+    let mut j:u32=0;
+    while j<s.count {
+        let id:u32=s.order[j];
+        // A fused dispatch has only one entry and one exit. Never move a
+        // required wait, an explicit barrier or a signal into its interior.
+        if (id!=b && s.edges[a*n+id].flags!=0) || (id!=a && s.edges[id*n+b].flags!=0) {return 0;}
+        u=s.passes[id].head;
+        while u!=0 {
+            let r:u32=s.res[s.uses[u].resource].root;
+            if id!=a && id!=b && r==tmp {return 0;}
+            if j<i && s.passes[id].group==p.group && r==dst {return 0;}
+            u=s.uses[u].next;
+        }
+        j+=1;
+    }
+    tmp
+}
+fn ag_groups(s:*AGSchedule) {
+    let mut i:u32=0;
+    while i<s.count {
+        let b:u32=s.order[i];
+        let p:*AGPass=&mut s.passes[b] as *AGPass;
+        let mut tmp:u32=0;
+        if i>0 && (s.options & AG_FUSE)!=0 {tmp=ag_join(s,i);}
+        if tmp==0 {
+            s.groups+=1;p.wave=0;
+            let mut a:u32=1;
+            while a<=s.np {
+                if s.edges[a*(s.np+1)+b].flags!=0 && p.wave<=s.passes[a].wave {p.wave=s.passes[a].wave+1;}
+                a+=1;
+            }
+        } else {
+            s.res[tmp].eliminated=1;
+            p.wave=s.passes[s.order[i-1]].wave;
+        }
+        p.group=s.groups;
+        i+=1;
+    }
+}
+
+// Reachability includes real queue order. A position in one chosen linear
+// extension, by itself, cannot prove non-overlap on different queues.
+fn ag_reach(s:*AGSchedule,reach:*u8) {
+    let n:u32=s.np+1;
+    let mut i:u32=s.count;
+    while i>0 {
+        i-=1;
+        let a:u32=s.order[i];
+        let mut j:u32=i+1;
+        while j<s.count {
+            let b:u32=s.order[j];
+            if s.edges[a*n+b].flags!=0 {
+                reach[a*n+b]=1;
+                let mut k:u32=1;
+                while k<n {
+                    if reach[b*n+k]!=0 {reach[a*n+k]=1;}
+                    k+=1;
+                }
+            }
+            j+=1;
+        }
+    }
+}
+fn ag_touch(s:*AGSchedule,reach:*u8,r:u32,i:u32) {
+    let v:*AGResource=&mut s.res[r] as *AGResource;
+    if v.first==AG_UNUSED {v.first=i;}
+    else if v.last!=i && reach[s.order[v.last]*(s.np+1)+s.order[i]]==0 {v.unordered=1;}
+    v.last=i;
+}
+fn ag_fits(s:*AGSchedule,reach:*u8,old:*AGResource,r:*AGResource)->bool {
+    if (s.options & AG_NO_ALIAS)!=0 || old.flags!=0 || r.flags!=0 ||
+       old.unordered!=0 || r.unordered!=0 || old.last>=r.first ||
+       old.offset%(r.align as u64)!=0 || !ag_same_layout(old,r) {return false;}
+    if old.kind!=AG_R_BUFFER && old.bound!=r.bound {return false;}
+    let a:u32=s.order[old.last];
+    let b:u32=s.order[r.first];
+    s.passes[a].group!=s.passes[b].group && reach[a*(s.np+1)+b]!=0
+}
+fn ag_extend(start:u64,r:*AGResource)->u64 {
+    let align:u64=r.align as u64;
+    let pad:u64=(align-start%align)%align;
+    if pad>AG_NO_OFFSET-start || r.bound>AG_NO_OFFSET-start-pad {return 0;}
+    start+pad+r.bound
+}
+fn ag_place(s:*AGSchedule,reach:*u8)->i32 {
+    // One cursor per physical slot. Chaining an alias is safe because each
+    // resource's uses form a happens-before chain, including the boundary
+    // between successive occupants. Unordered fan-out gets a private slot.
+    let mut slot:[u32;1025]=[0;1025];
+    let mut capacity:[u64;1025]=[0;1025];
+    let mut slots:u32=0;
+    let mut i:u32=0;
+    while i<s.count {
+        let mut id:u32=1;
+        while id<=s.nr {
+            let r:*AGResource=&mut s.res[id] as *AGResource;
+            if r.root==id && r.first==i && (r.flags & 7)==0 {
+                s.unaliased=ag_extend(s.unaliased,r);
+                if s.unaliased==0 {return AG_OVERFLOW;}
+                if r.eliminated==0 {
+                    if s.align<r.align {s.align=r.align;}
+                    let mut best:u32=0;
+                    let mut j:u32=1;
+                    while j<=slots {
+                        let old:*AGResource=&mut s.res[slot[j]] as *AGResource;
+                        if capacity[j]>=r.bound && (best==0 || capacity[best]>capacity[j]) && ag_fits(s,reach,old,r) {
+                            best=j;
+                        }
+                        j+=1;
+                    }
+                    if best==0 {
+                        s.bytes=ag_extend(s.bytes,r);
+                        if s.bytes==0 {return AG_OVERFLOW;}
+                        r.offset=s.bytes-r.bound;
+                        slots+=1;best=slots;capacity[best]=r.bound;
+                    } else {r.offset=s.res[slot[best]].offset;}
+                    slot[best]=id;
+                }
+            }
+            id+=1;
+        }
+        i+=1;
+    }
+    let mut j:u32=1;
+    while j<=s.nr {
+        let v:*AGResource=&mut s.res[j] as *AGResource;
+        if v.root!=j && v.first!=AG_UNUSED && s.res[v.root].offset!=AG_NO_OFFSET {
+            v.offset=s.res[v.root].offset+v.start;
+        }
+        j+=1;
+    }
+    0
+}
+fn ag_memory(s:*AGSchedule)->i32 {
+    let n:u32=s.np+1;
+    let reach:*u8=alloc_zeroed((n*n) as u64,1) as *u8;
+    if reach==0 as *u8 {return AG_OOM;}
+    ag_reach(s,reach);
+    let mut i:u32=0;
+    while i<s.count {
+        let mut u:u32=s.passes[s.order[i]].head;
+        while u!=0 {
+            let id:u32=s.uses[u].resource;
+            let root:u32=s.res[id].root;
+            ag_touch(s,reach,id,i);
+            if id!=root {ag_touch(s,reach,root,i);}
+            u=s.uses[u].next;
+        }
+        i+=1;
+    }
+    let status:i32=ag_place(s,reach);
+    free(reach as *void);
+    status
+}
+fn ag_analyze(s:*AGSchedule)->i32 {
+    let live:i32=ag_liveness(s);
+    if live!=0 {return live;}
+    let order:i32=ag_order(s);
+    if order!=0 {return order;}
+    ag_groups(s);
+    ag_memory(s)
+}
+
+// The graph retains a plan. A parameter change snapshots only sizes and
+// tags. Replacing the cached plan never mutates in-flight execution data.
+fn ag_instantiate(g:*AGGraph,s:*AGSchedule)->*AGPlan {
+    let p:*AGPlan=alloc_zeroed(1,size_of(AGPlan) as u64) as *AGPlan;
+    if p==0 as *AGPlan {ag_release(s);return p;}
+    p.refs=1;p.code=s;p.frame=g.frame;
+    p.tags=alloc_zeroed((s.np+1) as u64,size_of(u64) as u64) as *u64;
+    p.sizes=alloc_zeroed((s.nr+1) as u64,size_of(u64) as u64) as *u64;
+    if p.tags==0 as *u64 || p.sizes==0 as *u64 {
+        ag_plan_drop(p);return 0 as *AGPlan;
+    }
+    let mut i:u32=1;
+    while i<=s.np {p.tags[i]=g.passes[i].tag;i+=1;}
+    i=1;
+    while i<=s.nr {p.sizes[i]=g.res[i].bytes;i+=1;}
+    p
+}
+#[no_mangle]
+pub fn ag_graph_compile(g:*AGGraph,options:u32,budget:u64)->*AGPlan {
+    if g==0 as *AGGraph {return 0 as *AGPlan;}
+    let policy:u32=options & (AG_MEMORY | AG_POWER | AG_LATENCY);
+    if options>31 || (policy!=0 && (policy & (policy-1))!=0) {g.error=AG_INVALID;return 0 as *AGPlan;}
+    g.error=0;
+    let mut s:*AGSchedule=0 as *AGSchedule;
+    if g.cache!=0 as *AGPlan && g.cache.code.options==options {
+        s=g.cache.code;
+        if budget!=0 && s.bytes>budget {g.error=AG_BUDGET;return 0 as *AGPlan;}
+        if s.refs==AG_UNUSED || g.cache.refs==AG_UNUSED {g.error=AG_OVERFLOW;return 0 as *AGPlan;}
+        g.hits+=1;
+        if g.dirty==0 {g.cache.refs+=1;return g.cache;}
+        s.refs+=1;
+    } else {
+        s=ag_snapshot(g,options);
+        if s==0 as *AGSchedule {g.error=AG_OOM;return 0 as *AGPlan;}
+        g.error=ag_analyze(s);
+        if g.error==0 && budget!=0 && s.bytes>budget {g.error=AG_BUDGET;}
+        if g.error!=0 {ag_release(s);return 0 as *AGPlan;}
+    }
+    let p:*AGPlan=ag_instantiate(g,s);
+    if p==0 as *AGPlan {g.error=AG_OOM;return p;}
+    ag_plan_drop(g.cache);
+    g.cache=p;g.dirty=0;
+    p.refs+=1;
+    p
+}
+#[no_mangle]
+pub fn ag_graph_hits(g:*AGGraph)->u64 {
+    if g==0 as *AGGraph {return 0;}
+    g.hits
+}
+#[no_mangle]
+pub fn ag_plan_count(p:*AGPlan)->u32 {
+    if p==0 as *AGPlan {return 0;}
+    p.code.count
+}
+#[no_mangle]
+pub fn ag_plan_groups(p:*AGPlan)->u32 {
+    if p==0 as *AGPlan {return 0;}
+    p.code.groups
+}
+#[no_mangle]
+pub fn ag_plan_bytes(p:*AGPlan)->u64 {
+    if p==0 as *AGPlan {return 0;}
+    p.code.bytes
+}
+#[no_mangle]
+pub fn ag_plan_unaliased(p:*AGPlan)->u64 {
+    if p==0 as *AGPlan {return 0;}
+    p.code.unaliased
+}
+#[no_mangle]
+pub fn ag_plan_alignment(p:*AGPlan)->u32 {
+    if p==0 as *AGPlan {return 0;}
+    p.code.align
+}
+#[no_mangle]
+pub fn ag_plan_pass(p:*AGPlan,i:u32)->u32 {
+    if p==0 as *AGPlan || i>=p.code.count {return 0;}
+    p.code.order[i]
+}
+#[no_mangle]
+pub fn ag_plan_group(p:*AGPlan,i:u32)->u32 {
+    if p==0 as *AGPlan || i>=p.code.count {return 0;}
+    p.code.passes[p.code.order[i]].group
+}
+#[no_mangle]
+pub fn ag_plan_queue(p:*AGPlan,i:u32)->u32 {
+    if p==0 as *AGPlan || i>=p.code.count {return 0;}
+    p.code.passes[p.code.order[i]].queue
+}
+#[no_mangle]
+pub fn ag_plan_wave(p:*AGPlan,i:u32)->u32 {
+    if p==0 as *AGPlan || i>=p.code.count {return 0;}
+    p.code.passes[p.code.order[i]].wave
+}
+#[no_mangle]
+pub fn ag_plan_tag(p:*AGPlan,i:u32)->u64 {
+    if p==0 as *AGPlan || i>=p.code.count {return 0;}
+    p.tags[p.code.order[i]]
+}
+#[no_mangle]
+pub fn ag_plan_history(p:*AGPlan,id:u32)->u32 {
+    if p==0 as *AGPlan || id==0 || id>p.code.nr {return 0;}
+    p.code.res[p.code.res[id].root].history
+}
+#[no_mangle]
+pub fn ag_plan_first(p:*AGPlan,id:u32)->u32 {
+    if p==0 as *AGPlan || id==0 || id>p.code.nr {return AG_UNUSED;}
+    p.code.res[id].first
+}
+#[no_mangle]
+pub fn ag_plan_last(p:*AGPlan,id:u32)->u32 {
+    if p==0 as *AGPlan || id==0 || id>p.code.nr {return AG_UNUSED;}
+    p.code.res[id].last
+}
+#[no_mangle]
+pub fn ag_plan_offset(p:*AGPlan,id:u32)->u64 {
+    if p==0 as *AGPlan || id==0 || id>p.code.nr {return AG_NO_OFFSET;}
+    p.code.res[id].offset
+}
+#[no_mangle]
+pub fn ag_plan_size(p:*AGPlan,id:u32)->u64 {
+    if p==0 as *AGPlan || id==0 || id>p.code.nr {return 0;}
+    p.sizes[id]
+}
+#[no_mangle]
+pub fn ag_plan_dependency(p:*AGPlan,a:u32,b:u32)->u32 {
+    if p==0 as *AGPlan || a==0 || b==0 || a>p.code.np || b>p.code.np {return 0;}
+    p.code.edges[a*(p.code.np+1)+b].flags
+}
+#[no_mangle]
+pub fn ag_plan_wait(p:*AGPlan,a:u32,b:u32)->u32 {
+    if ag_plan_dependency(p,a,b)==0 {return 0;}
+    let s:*AGSchedule=p.code;
+    if s.passes[a].group==s.passes[b].group {return 0;}
+    let kind:u32=s.edges[a*(s.np+1)+b].kind;
+    if kind>AG_BARRIER {return kind;}
+    if s.passes[a].queue!=s.passes[b].queue {return AG_SEMAPHORE;}
+    AG_BARRIER
+}
+#[no_mangle]
+pub fn ag_plan_signal(p:*AGPlan,a:u32,b:u32)->u64 {
+    if ag_plan_wait(p,a,b)==0 {return 0;}
+    let e:*AGEdge=&mut p.code.edges[a*(p.code.np+1)+b] as *AGEdge;
+    if (e.flags & AG_EXPLICIT)!=0 {return e.value;}
+    (p.code.passes[a].position+1) as u64
+}
+
+#[no_mangle]
+pub fn ag_graph_frame(g:*AGGraph,frame:u64)->i32 {
+    if g==0 as *AGGraph {return AG_INVALID;}
+    if g.frame!=frame {g.frame=frame;g.dirty=1;}
+    g.error=0;
+    0
+}
+#[no_mangle]
+pub fn ag_plan_frame(p:*AGPlan)->u64 {
+    if p==0 as *AGPlan {return 0;}
+    p.frame
+}
+@repr(C)
+pub struct AGGraphInfo {
+    pub start:u64,pub bytes:u64,pub limit:u64,pub stride:u64,
+    pub root:u32,pub kind:u32,pub flags:u32,pub alignment:u32,pub subresource:u32,pub format:u32,pub layout:u32,
+    pub precision:u32,pub color:u32,pub alpha:u32,pub device:u32,pub space:u32,pub owner:u32,pub eliminated:u32
+}
+@repr(C)
+pub struct AGGraphCommand {
+    pub kind:u32,pub flags:u32,pub pipeline:u32,pub stages:u32,pub command_buffer:u32,pub surface:u32,pub swapchain:u32,pub bindings:u32
+}
+@repr(C)
+pub struct AGGraphBinding {pub resource:u32,pub mode:u32,pub descriptor:u32}
+#[no_mangle]
+pub fn ag_plan_info(p:*AGPlan,id:u32,out:*AGGraphInfo)->i32 {
+    if p==0 as *AGPlan || id==0 || id>p.code.nr || out==0 as *AGGraphInfo {return AG_INVALID;}
+    let v:*AGResource=&mut p.code.res[id] as *AGResource;
+    let r:*AGResource=&mut p.code.res[v.root] as *AGResource;
+    out.start=v.start;out.bytes=p.sizes[id];out.limit=v.bound;out.stride=r.stride;
+    out.root=v.root;out.kind=r.kind;out.flags=r.flags;out.alignment=r.align;
+    out.subresource=v.subresource;out.format=r.format;out.layout=r.layout;out.precision=r.precision;
+    out.color=r.color;out.alpha=r.alpha;out.device=r.device;out.space=r.space;out.owner=r.owner;
+    out.eliminated=r.eliminated;
+    0
+}
+#[no_mangle]
+pub fn ag_plan_command(p:*AGPlan,i:u32,out:*AGGraphCommand)->i32 {
+    if p==0 as *AGPlan || i>=p.code.count || out==0 as *AGGraphCommand {return AG_INVALID;}
+    let c:*AGPass=&mut p.code.passes[p.code.order[i]] as *AGPass;
+    out.kind=c.kind;out.flags=c.flags;out.pipeline=c.pipeline;out.stages=c.stages;
+    out.command_buffer=c.commands;out.surface=c.surface;out.swapchain=c.swapchain;out.bindings=c.bindings;
+    0
+}
+#[no_mangle]
+pub fn ag_plan_binding(p:*AGPlan,i:u32,ordinal:u32,out:*AGGraphBinding)->i32 {
+    if p==0 as *AGPlan || i>=p.code.count || out==0 as *AGGraphBinding {return AG_INVALID;}
+    let c:*AGPass=&mut p.code.passes[p.code.order[i]] as *AGPass;
+    if ordinal>=c.bindings {return AG_BOUNDS;}
+    let mut u:u32=c.head;
+    let mut j:u32=0;
+    while j<ordinal {u=p.code.uses[u].next;j+=1;}
+    out.resource=p.code.uses[u].resource;out.mode=p.code.uses[u].mode;out.descriptor=p.code.uses[u].descriptor;
+    0
+}
+
+// A size query and a truncated export walk exactly the same records.
+struct AGText {dst:*u8,capacity:u64,total:u64}
+fn ag_byte(t:*AGText,b:u8) {
+    if t.dst!=0 as *u8 && t.total+1<t.capacity {t.dst[t.total]=b;}
+    t.total+=1;
+}
+fn ag_text(t:*AGText,s:*u8) {
+    let mut i:u32=0;
+    while s[i]!=0 {ag_byte(t,s[i]);i+=1;}
+}
+fn ag_number(t:*AGText,label:*u8,value:u64) {
+    ag_text(t,label);
+    let mut digits:[u8;20]=[0;20];
+    let mut i:u32=0;
+    let mut x:u64=value;
+    while i==0 || x!=0 {
+        digits[i]=(48+x%10) as u8;x=x/10;i+=1;
+    }
+    while i>0 {i-=1;ag_byte(t,digits[i]);}
+}
+fn ag_end(t:*AGText)->u64 {
+    if t.dst!=0 as *u8 && t.capacity!=0 {
+        let n:u64=if t.total<t.capacity {t.total} else {t.capacity-1};
+        t.dst[n]=0;
+    }
+    t.total
+}
+fn ag_dump_use(t:*AGText,p:*AGPass,uses:*AGUse) {
+    let mut u:u32=p.head;
+    while u!=0 {
+        ag_number(t,"  bind r",uses[u].resource as u64);
+        ag_number(t," mode=",uses[u].mode as u64);
+        if uses[u].descriptor!=AG_UNUSED {ag_number(t," descriptor=",uses[u].descriptor as u64);}
+        ag_text(t,"\n");
+        u=uses[u].next;
+    }
+}
+fn ag_dump_resource(t:*AGText,r:*AGResource,id:u32,bytes:u64) {
+    ag_number(t,"r",id as u64);
+    if r.root!=id {
+        ag_number(t," view=r",r.root as u64);
+        ag_number(t," start=",r.start);ag_number(t," subresource=",r.subresource as u64);
+    } else {
+        ag_number(t," kind=",r.kind as u64);ag_number(t," flags=",r.flags as u64);
+        ag_number(t," align=",r.align as u64);ag_number(t," format=",r.format as u64);
+        ag_number(t," layout=",r.layout as u64);ag_number(t," stride=",r.stride);
+        ag_number(t," precision=",r.precision as u64);ag_number(t," color=",r.color as u64);
+        ag_number(t," alpha=",r.alpha as u64);ag_number(t," device=",r.device as u64);
+        ag_number(t," space=",r.space as u64);ag_number(t," owner=",r.owner as u64);
+    }
+    ag_number(t," bytes=",bytes);ag_number(t," bound=",r.bound);
+}
+fn ag_dump_command(t:*AGText,p:*AGPass,id:u32,tag:u64) {
+    ag_number(t,"p",id as u64);ag_number(t," kind=",p.kind as u64);
+    ag_number(t," flags=",p.flags as u64);ag_number(t," queue=",p.queue as u64);
+    ag_number(t," tag=",tag);ag_number(t," pipeline=",p.pipeline as u64);
+    ag_number(t," stages=",p.stages as u64);ag_number(t," cmd=",p.commands as u64);
+    ag_number(t," surface=",p.surface as u64);ag_number(t," swapchain=",p.swapchain as u64);
+}
+#[no_mangle]
+pub fn ag_graph_dump(g:*AGGraph,dst:*u8,capacity:u64)->u64 {
+    let mut text:AGText=AGText{dst:dst,capacity:capacity,total:0};
+    let t:*AGText=&mut text as *AGText;
+    if g==0 as *AGGraph {return ag_end(t);}
+    ag_number(t,"graph frame=",g.frame);ag_text(t,"\n");
+    let mut i:u32=1;
+    while i<=g.nr {
+        ag_dump_resource(t,&mut g.res[i] as *AGResource,i,g.res[i].bytes);
+        ag_text(t,"\n");i+=1;
+    }
+    i=1;
+    while i<=g.np {
+        let p:*AGPass=&mut g.passes[i] as *AGPass;
+        ag_dump_command(t,p,i,p.tag);
+        ag_number(t," enabled=",p.enabled as u64);ag_text(t,"\n");
+        ag_dump_use(t,p,g.uses);
+        let mut j:u32=1;
+        while j<=g.np {
+            let e:*AGEdge=&mut g.edges[i*(g.maxp+1)+j] as *AGEdge;
+            if e.flags!=0 {
+                ag_number(t,"  -> p",j as u64);ag_number(t," sync=",e.kind as u64);
+                ag_number(t," value=",e.value);ag_text(t,"\n");
+            }
+            j+=1;
+        }
+        i+=1;
+    }
+    ag_end(t)
+}
+#[no_mangle]
+pub fn ag_plan_dump(p:*AGPlan,dst:*u8,capacity:u64)->u64 {
+    let mut text:AGText=AGText{dst:dst,capacity:capacity,total:0};
+    let t:*AGText=&mut text as *AGText;
+    if p==0 as *AGPlan {return ag_end(t);}
+    let s:*AGSchedule=p.code;
+    ag_number(t,"plan frame=",p.frame);ag_number(t," options=",s.options as u64);
+    ag_number(t," live=",s.count as u64);ag_number(t," groups=",s.groups as u64);
+    ag_number(t," bytes=",s.bytes);ag_number(t," unaliased=",s.unaliased);
+    ag_number(t," alignment=",s.align as u64);ag_text(t,"\n");
+    let mut i:u32=1;
+    while i<=s.nr {
+        let r:*AGResource=&mut s.res[i] as *AGResource;
+        ag_dump_resource(t,r,i,p.sizes[i]);
+        if r.first==AG_UNUSED {ag_text(t," unused");}
+        else {
+            ag_number(t," first=",r.first as u64);ag_number(t," last=",r.last as u64);
+            if r.eliminated!=0 {ag_text(t," fused");}
+            else if r.offset==AG_NO_OFFSET {ag_number(t," external history=",ag_plan_history(p,i) as u64);}
+            else {ag_number(t," offset=",r.offset);}
+        }
+        ag_text(t,"\n");i+=1;
+    }
+    i=0;
+    while i<s.count {
+        let id:u32=s.order[i];
+        let c:*AGPass=&mut s.passes[id] as *AGPass;
+        ag_number(t,"step ",i as u64);ag_text(t," ");
+        ag_dump_command(t,c,id,p.tags[id]);
+        ag_number(t," group=",c.group as u64);ag_number(t," wave=",c.wave as u64);
+        ag_text(t,"\n");ag_dump_use(t,c,s.uses);
+        let mut j:u32=1;
+        while j<=s.np {
+            let reason:u32=ag_plan_dependency(p,id,j);
+            if reason!=0 {
+                ag_number(t,"  -> p",j as u64);ag_number(t," reasons=",reason as u64);
+                ag_number(t," wait=",ag_plan_wait(p,id,j) as u64);
+                ag_number(t," value=",ag_plan_signal(p,id,j));ag_text(t,"\n");
+            }
+            j+=1;
+        }
+        i+=1;
+    }
+    i=1;
+    while i<=s.np {
+        if s.passes[i].live==0 {ag_number(t,"culled p",i as u64);ag_text(t,"\n");}
+        i+=1;
+    }
+    ag_end(t)
+}

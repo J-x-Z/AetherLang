@@ -1,0 +1,37 @@
+// Two windows share an upload. Each presents an independent image.
+// Build with: aethc build examples/graphics/graph.aeth --sysroot .
+use gfx_graph::*;
+extern "C" {fn puts(text:*u8)->i32;}
+
+fn present(g:*AGGraph,source:u32,surface:u32)->bool {
+    let target:i32=ag_graph_resource(g,AG_R_IMAGE,AG_R_EXPORT,16384,256);
+    let pass:i32=ag_graph_pass(g,AG_PASS_RENDER,surface,0,surface as u64);
+    if target<0 || pass<0 {return false;}
+    let id:u32=pass as u32;
+    ag_graph_pipeline(g,id,7,3,surface,surface,surface)==0 &&
+        ag_graph_bind(g,id,source,AG_READ,0)==0 &&
+        ag_graph_bind(g,id,target as u32,AG_WRITE,1)==0
+}
+fn setup(g:*AGGraph)->bool {
+    let src:i32=ag_graph_resource(g,AG_R_BUFFER,AG_R_IMPORT,16384,256);
+    let tex:i32=ag_graph_resource(g,AG_R_TEXTURE,0,16384,256);
+    let copy:i32=ag_graph_pass(g,AG_PASS_COPY,0,0,42);
+    if src<0 || tex<0 || copy<0 {return false;}
+    ag_graph_use(g,copy as u32,src as u32,AG_READ)==0 &&
+        ag_graph_use(g,copy as u32,tex as u32,AG_WRITE)==0 &&
+        present(g,tex as u32,1) && present(g,tex as u32,2)
+}
+fn main()->i32 {
+    let g:*AGGraph=ag_graph_new(4,3,6);
+    if !setup(g) {ag_graph_drop(g);return 1;}
+    let p:*AGPlan=ag_graph_compile(g,AG_THROUGHPUT,16384);
+    ag_graph_drop(g);
+    if p==0 as *AGPlan {return 2;}
+    let mut output:[u8;4096]=[0;4096];
+    let dst:*u8=&mut output[0] as *u8;
+    let n:u64=ag_plan_dump(p,dst,4096);
+    ag_plan_drop(p);
+    if n>=4096 {return 3;}
+    puts(dst);
+    0
+}
