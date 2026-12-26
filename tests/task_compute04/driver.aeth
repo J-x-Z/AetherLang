@@ -1,0 +1,406 @@
+// A single supervisor owns a queue of real event-backed work and yielding
+// vQPU work. The worker receives exclusive ownership until group_join_free.
+use result::Result;
+use compute::*;
+use task_queue::*;
+use task_compute::*;
+use task_host::*;
+use qisa::*;
+use vqpu::{VQ_READY,VQ_YIELDED,VQ_WAITING,VQ_COMPLETE,VQ_FAILED,VQ_CANCELLED,VQ_FUEL};
+extern "C" {
+    fn printf(format:*u8,...)->i32;
+    fn strcmp(a:*u8,b:*u8)->i32;
+}
+fn require(ok:bool,n:i32)->Result<(),i32> {
+    if !ok {printf("failed %d\n",n);return Result::Err(n);}
+    Result::Ok(())
+}
+fn host<T>(r:Result<T,ComputeError>)->Result<T,i32> {
+    match r {
+        Result::Ok(v)=>Result::Ok(v),
+        Result::Err(e)=>{printf("compute %d %lld\n",e.code,e.native);Result::Err(e.code)}
+    }
+}
+fn error<T>(r:Result<T,i32>)->i32 {match r {Result::Ok(_)=>0,Result::Err(e)=>e}}
+fn window()->TaskWindow {TaskWindow{group:1,not_before:0,deadline:0}}
+fn log_row(name:*u8,r:TaskReceipt) {
+    let m:TaskMetrics=r.metrics;
+    printf("task %s %llu %llu %u %u %u %u %u %u %llu %llu %llu %llu ",name,
+           r.ticket.epoch,r.ticket.id,r.ticket.slot,r.slot.spec.kind,r.slot.state,r.slot.requested,
+           r.slot.progress,r.slot.spec.units,r.slot.spec.bytes,r.slot.admitted,r.slot.started,r.slot.ended);
+    printf("%d %llu %llu %llu %u %u %u %llu %llu %d %lld ",m.backend,m.device,m.sequence,
+           m.peak_bytes,m.attempts,m.submitted,m.completed,m.polls,m.waits,m.error,m.native);
+    printf("%d %u %u %u %u %u %u %u %u %u %u %u %u\n",m.state,m.pc,m.steps,m.spent,m.draws,
+           m.bits,m.defined,m.measurements,m.resets,m.requests,m.delivered,m.replies,m.yields);
+}
+fn done(h:*TaskCompute,k:Ticket,name:*u8,state:u32)->Result<TaskReceipt,i32> {
+    let before:TaskReceipt=task_compute_status(h,k)?;
+    require(before.slot.state==state,201)?;
+    let after:TaskReceipt=task_compute_wait(h,k)?;
+    require(after.slot.state==state && after.metrics.submitted==before.metrics.submitted &&
+            after.metrics.draws==before.metrics.draws && after.metrics.requests==before.metrics.requests &&
+            after.metrics.steps==before.metrics.steps && after.metrics.waits==before.metrics.waits,202)?;
+    let r:TaskReceipt=task_compute_release(h,k)?;
+    log_row(name,r);
+    require(error(task_compute_release(h,k))==TASK_STALE && error(task_compute_poll(h,k))==TASK_STALE,203)?;
+    Result::Ok(r)
+}
+struct Handoff {h:*TaskCompute,key:Ticket,status:i32}
+#[no_mangle]
+pub fn aether_task_worker(raw:*void,id:u32) {
+    let job:*Handoff=raw as *Handoff;
+    if id!=0 {job.status=204;return;}
+    job.status=match task_compute_wait(job.h,job.key) {
+        Result::Ok(row)=>row.slot.state as i32,
+        Result::Err(e)=>e
+    };
+}
+fn worker(h:*TaskCompute,k:Ticket)->Result<(),i32> {
+    let mut job:Handoff=Handoff{h:h,key:k,status:0};
+    let g:*void=group_new();
+    require(g!=0 as *void,205)?;
+    let ok:bool=group_launch(g,(&mut job as *Handoff) as *void,1);
+    group_join_free(g);
+    require(ok && job.status==TASK_OK as i32,206)
+}
+
+fn submit(h:*TaskCompute,image:*QImage,slice:u32,fuel:u32)->Result<Ticket,i32> {
+    let p:TaskProgram=TaskProgram{image:image.header as *u8,length:image.size as u64,budget:4096,seed:1,fuel:fuel,slice:slice};
+    task_compute_submit_qisa(h,window(),p)
+}
+fn sample(h:*TaskCompute,fuel:u32,malformed:bool)->Result<Ticket,i32> {
+    let im:*QImage=qisa_new(1,3,10,0)?;
+    im.code[0]=qword(QA_ALLOC,0,0,0);
+    im.code[1]=qword(QA_INIT,0,0,0);
+    im.code[2]=qword(1,0,0,0); // H on zero, then one observation.
+    im.code[3]=qword(QA_MZ,if malformed {1} else {0},0,0);
+    im.code[4]=qword(QA_YIELD,0,0,0);
+    im.code[5]=qword(QA_WAIT,7,1,0);
+    im.code[6]=qword(QA_WAIT,8,2,0);
+    im.code[7]=qword(QA_RESET,0,0,0);
+    im.code[8]=qword(QA_FREE,0,0,0);
+    im.code[9]=qword(QA_END,0,0,0);
+    let result:Result<Ticket,i32>=submit(h,im,2,fuel);
+    im.code[0]=qword(QA_END,0,0,0);
+    qisa_free(im);
+    result
+}
+fn interrupted(h:*TaskCompute,k:Ticket)->Result<TaskSignal,i32> {
+    let step:TaskReceipt=task_compute_poll(h,k)?;
+    require(step.slot.state==TASK_RUNNING && step.metrics.steps==2 && step.metrics.state==VQ_READY,101)?;
+    let r:TaskReceipt=task_compute_wait(h,k)?;
+    require(r.slot.state==TASK_RUNNING && r.metrics.state==VQ_YIELDED && r.metrics.bits==1 &&
+            r.metrics.draws==1 && r.metrics.measurements==1 && r.metrics.steps==5,102)?;
+    let ready:TaskReceipt=task_compute_wait(h,k)?;
+    require(ready.metrics.requests==1 && ready.metrics.state==VQ_WAITING && ready.metrics.steps==6,103)?;
+    let msg:TaskSignal=task_compute_signal(h,k)?;
+    require(msg.event.channel==7 && msg.event.serial==1 && msg.event.owner==k.id,104)?;
+    let paused:TaskReceipt=task_compute_poll(h,k)?;
+    require(error(task_compute_signal(h,k))==TASK_EMPTY && paused.metrics.steps==6 &&
+            paused.metrics.delivered==1 && paused.metrics.measurements==1,105)?;
+    Result::Ok(msg)
+}
+fn answer(h:*TaskCompute,msg:TaskSignal,name:*u8)->Result<(),i32> {
+    let k:Ticket=msg.key;
+    let mut bad:TaskSignal=msg;bad.event.channel=8;
+    require(error(task_compute_reply(h,bad,1))==TASK_STALE,106)?;
+    bad=msg;bad.event.epoch+=1;
+    require(error(task_compute_reply(h,bad,1))==TASK_STALE,107)?;
+    bad=msg;bad.event.owner+=1;
+    require(error(task_compute_reply(h,bad,1))==TASK_STALE && error(task_compute_reply(h,msg,2))==TASK_INVALID,108)?;
+    task_compute_reply(h,msg,1)?;
+    require(error(task_compute_reply(h,msg,1))==TASK_STALE,109)?;
+    task_compute_wait(h,k)?;
+    let next:TaskSignal=task_compute_signal(h,k)?;
+    require(next.event.channel==8 && next.event.serial==2 &&
+            error(task_compute_reply(h,msg,1))==TASK_STALE,110)?;
+    task_compute_reply(h,next,0)?;
+    task_compute_wait(h,k)?;
+    let r:TaskReceipt=done(h,k,name,TASK_OK)?;
+    require(r.metrics.bits==3 && r.metrics.defined==7 && r.metrics.state==VQ_COMPLETE &&
+            r.metrics.requests==2 && r.metrics.delivered==2 && r.metrics.replies==2 &&
+            r.metrics.measurements==1 && r.metrics.resets==1 && r.metrics.draws==2 &&
+            r.metrics.spent==10 && r.metrics.steps==10 && r.metrics.peak_bytes>0,111)
+}
+fn ring(h:*TaskCompute)->Result<(),i32> {
+    let im:*QImage=qisa_new(1,1,144,0)?;
+    im.code[0]=qword(QA_ALLOC,0,0,0);im.code[1]=qword(QA_INIT,0,0,0);
+    let mut i:u32=2;
+    while i<142 {im.code[i]=qword(QA_MZ,0,0,0);im.code[i+1]=qword(QA_RESET,0,0,0);i+=2;}
+    im.code[142]=qword(QA_FREE,0,0,0);im.code[143]=qword(QA_END,0,0,0);
+    require(error(submit(h,im,65,200))==TASK_INVALID && error(submit(h,im,0,200))==TASK_INVALID,112)?;
+    let huge:TaskProgram=TaskProgram{image:im.header as *u8,length:im.size as u64,
+            budget:18446744073709551615,seed:1,fuel:200,slice:64};
+    require(error(task_compute_submit_qisa(h,window(),huge))==TASK_INVALID,121)?;
+    let k:Ticket=submit(h,im,64,200)?;
+    qisa_free(im);
+    task_compute_take(h)?;
+    task_compute_wait(h,k)?;
+    let r:TaskReceipt=done(h,k,"ring",TASK_OK)?;
+    require(r.metrics.measurements==70 && r.metrics.resets==70 && r.metrics.draws==140 &&
+            r.metrics.steps==144 && r.metrics.waits==3,113)
+}
+fn quantum_edges(h:*TaskCompute,retired:TaskSignal)->Result<(),i32> {
+    let k:Ticket=sample(h,64,false)?;
+    task_compute_take(h)?;
+    let msg:TaskSignal=interrupted(h,k)?;
+    require(k.slot==retired.key.slot && k.id!=retired.key.id &&
+            error(task_compute_reply(h,retired,0))==TASK_STALE &&
+            error(task_compute_cancel(h,retired.key))==TASK_STALE,114)?;
+    task_compute_cancel(h,k)?;
+    require(error(task_compute_reply(h,msg,1))==TASK_STALE && error(task_compute_release(h,k))==TASK_LIVE,115)?;
+    task_compute_poll(h,k)?;
+    let r:TaskReceipt=done(h,k,"quantum_cancel",TASK_CANCELLED)?;
+    require(r.metrics.state==VQ_CANCELLED && r.metrics.requests==1 && r.metrics.replies==0 &&
+            r.metrics.measurements==1 && r.metrics.draws==1,116)?;
+    let fuel:Ticket=sample(h,4,false)?;
+    task_compute_take(h)?;
+    task_compute_wait(h,fuel)?;
+    let short:TaskReceipt=done(h,fuel,"fuel",TASK_PARTIAL)?;
+    require(short.metrics.state==VQ_FAILED && short.metrics.error==VQ_FUEL &&
+            short.metrics.measurements==1 && short.metrics.steps==4 && short.metrics.draws==1,117)?;
+    let bad:Ticket=sample(h,64,true)?;
+    task_compute_take(h)?;
+    let invalid:TaskReceipt=done(h,bad,"invalid_image",TASK_ERROR)?;
+    require(invalid.metrics.error==QA_OPERAND && invalid.metrics.pc==3 && invalid.metrics.submitted==0,118)?;
+    ring(h)?;
+    let lost:Ticket=sample(h,64,false)?;
+    task_compute_take(h)?;
+    let signal:TaskSignal=interrupted(h,lost)?;
+    task_compute_lost(h,TASK_QUANTUM)?;
+    require(error(task_compute_reply(h,signal,0))==TASK_STALE,119)?;
+    task_compute_wait(h,lost)?;
+    let loss:TaskReceipt=done(h,lost,"quantum_loss",TASK_LOST)?;
+    require(loss.metrics.draws==1 && loss.metrics.replies==0 && error(sample(h,64,false))==TASK_CLOSED,120)
+}
+
+fn values(name:*u8,b:*ComputeBuffer)->Result<(),i32> {
+    let mut data:[f32;4]=[0.0;4];
+    host(compute_download(&mut data[0] as *f32,b,4))?;
+    printf("data %s %.9g %.9g %.9g %.9g\n",name,data[0] as f64,data[1] as f64,data[2] as f64,data[3] as f64);
+    Result::Ok(())
+}
+fn common(h:*TaskCompute,q:*ComputeQueue,p:*TaskProduct)->Result<(),i32> {
+    // Keep a quantum wait live while a worker acknowledges the compute job.
+    let k:Ticket=sample(h,64,false)?;
+    let prod:Ticket=task_compute_submit_gemm(h,window(),p,2)?;
+    let first:Ticket=task_compute_take(h)?;
+    let second:Ticket=task_compute_take(h)?;
+    require(first.id!=second.id && first.id+second.id==k.id+prod.id && h.queue.running==2,1)?;
+    let pending:TaskReceipt=task_compute_poll(h,prod)?;
+    require(pending.slot.state==TASK_RUNNING && pending.metrics.polls==1 && pending.metrics.submitted==1,2)?;
+    let msg:TaskSignal=interrupted(h,k)?;
+    worker(h,prod)?;
+    let r:TaskReceipt=done(h,prod,"gemm",TASK_OK)?;
+    require(r.metrics.submitted==2 && r.metrics.completed==2 && r.metrics.sequence==2 &&
+            r.metrics.waits>=1 && r.metrics.peak_bytes>=64,3)?;
+    values("product",p[0].c)?;
+    values("chain",p[1].c)?;
+    answer(h,msg,"quantum")?;
+    quantum_edges(h,msg)?;
+    // A queued operation owns views but has no provider effects yet.
+    let delay:TaskWindow=TaskWindow{group:2,not_before:task_now()+60000,deadline:0};
+    let slow:Ticket=task_compute_submit_gemm(h,delay,p,1)?;
+    let immediate:TaskWindow=TaskWindow{group:3,not_before:0,deadline:task_now()};
+    let expired:Ticket=task_compute_submit_gemm(h,immediate,p,1)?;
+    require(error(task_compute_take(h))==TASK_EMPTY && task_compute_poll(h,slow)?.slot.state==TASK_READY,4)?;
+    task_compute_cancel_group(h,2);
+    done(h,slow,"before_start",TASK_CANCELLED)?;
+    done(h,expired,"expired",TASK_TIMEOUT)?;
+    require(compute_queue_stats(q).submitted==2,5)?;
+    // Cancel after command one was issued. It still owns the device event.
+    let cancel:Ticket=task_compute_submit_gemm(h,window(),p,2)?;
+    task_compute_take(h)?;
+    task_compute_cancel(h,cancel)?;
+    require(error(task_compute_release(h,cancel))==TASK_LIVE && error(task_compute_wait(h,prod))==TASK_STALE,6)?;
+    let c:TaskReceipt=task_compute_wait(h,cancel)?;
+    require(c.slot.state==TASK_CANCELLED && c.metrics.submitted==1 && c.metrics.completed==1 &&
+            c.slot.progress==1 && c.slot.spec.units==2,7)?;
+    done(h,cancel,"drain",TASK_CANCELLED)?;
+    // Reject aliasing first and after an irreversible product respectively.
+    let bad:TaskProduct=TaskProduct{a:p[0].a,b:p[0].b,c:p[0].a};
+    let badkey:Ticket=task_compute_submit_gemm(h,window(),&bad as *TaskProduct,1)?;
+    task_compute_take(h)?;
+    let zero:TaskReceipt=done(h,badkey,"alias",TASK_ERROR)?;
+    require(zero.metrics.error==COMPUTE_ALIAS && zero.metrics.submitted==0 && zero.metrics.attempts==1,8)?;
+    let mut mixed:[TaskProduct;2]=[p[0],bad];
+    let partial:Ticket=task_compute_submit_gemm(h,window(),&mut mixed[0] as *TaskProduct,2)?;
+    mixed[1]=p[1];
+    task_compute_take(h)?;
+    task_compute_wait(h,partial)?;
+    let one:TaskReceipt=done(h,partial,"partial",TASK_PARTIAL)?;
+    require(one.metrics.completed==1 && one.metrics.attempts==2 && one.metrics.submitted==1 &&
+            one.metrics.error==COMPUTE_ALIAS && compute_queue_stats(q).submitted==4,9)?;
+    // Slot and byte admission must not retain any view after rejection.
+    let mut tiny:*TaskCompute=task_compute_new(202,1,1)?;
+    require(error(task_compute_submit_gemm(tiny,window(),p,1))==TASK_FULL &&
+            error(sample(tiny,64,false))==TASK_FULL && tiny.queue.rejected==2 && tiny.queue.active==0,10)?;
+    task_compute_drop(&mut tiny as **TaskCompute)?;
+    let mut other:*TaskCompute=task_compute_new(203,1,65536)?;
+    let again:Ticket=task_compute_submit_gemm(other,window(),p,1)?;
+    require(again.id==k.id && again.slot==k.slot && again.epoch!=k.epoch &&
+            error(task_compute_cancel(other,k))==TASK_STALE &&
+            error(task_compute_submit_gemm(other,window(),p,1))==TASK_FULL &&
+            error(task_compute_drop(&mut other as **TaskCompute))==TASK_LIVE,11)?;
+    task_compute_cancel_group(other,0);
+    require(error(task_compute_submit_gemm(other,window(),p,1))==TASK_CLOSED,12)?;
+    task_compute_release(other,again)?;
+    task_compute_drop(&mut other as **TaskCompute)?;
+    Result::Ok(())
+}
+fn injected(h:*TaskCompute,q:*ComputeQueue,p:*TaskProduct)->Result<(),i32> {
+    let failure:Ticket=task_compute_submit_gemm(h,window(),p,2)?;
+    task_compute_take(h)?;
+    let pending:TaskReceipt=task_compute_poll(h,failure)?;
+    require(pending.slot.state==TASK_RUNNING && pending.metrics.submitted==1 &&
+            pending.metrics.completed==0 && error(task_compute_release(h,failure))==TASK_LIVE,20)?;
+    let mut buf:[f32;4]=[0.0;4];
+    require(error(host_expected(compute_download(&mut buf[0] as *f32,p[0].c,4)))==COMPUTE_BUSY,21)?;
+    task_compute_wait(h,failure)?;
+    let r:TaskReceipt=done(h,failure,"event_error",TASK_ERROR)?;
+    require(r.metrics.native==77 && r.metrics.error==COMPUTE_EXECUTION && r.metrics.submitted==1 &&
+            r.metrics.completed==0 && compute_queue_stats(q).failed==1 &&
+            error(host_expected(compute_download(&mut buf[0] as *f32,p[0].c,4)))==COMPUTE_EXECUTION,22)?;
+    let d:TaskWindow=TaskWindow{group:2,not_before:0,deadline:task_now()+50};
+    let slow:Ticket=task_compute_submit_gemm(h,d,p,2)?;
+    task_compute_take(h)?;
+    task_compute_wait(h,slow)?;
+    let later:TaskReceipt=done(h,slow,"event_timeout",TASK_TIMEOUT)?;
+    require(later.slot.ended>=d.deadline && later.metrics.submitted==1 && later.metrics.completed==1 &&
+            compute_queue_stats(q).submitted==2,23)?;
+    values("fixture",p[0].c)?;
+    let bad:Ticket=task_compute_submit_gemm(h,window(),p,2)?;
+    task_compute_take(h)?;
+    task_compute_cancel(h,bad)?;
+    let hold:TaskReceipt=task_compute_poll(h,bad)?;
+    require(hold.slot.state==TASK_RUNNING && hold.slot.requested==TASK_CANCELLED &&
+            error(task_compute_release(h,bad))==TASK_LIVE,24)?;
+    task_compute_wait(h,bad)?;
+    done(h,bad,"pending_cancel",TASK_CANCELLED)?;
+    let deferred:Ticket=task_compute_submit_gemm(h,window(),p,2)?;
+    task_compute_take(h)?;
+    let held:TaskReceipt=task_compute_wait(h,deferred)?;
+    require(held.slot.state==TASK_RUNNING && held.metrics.error==COMPUTE_EXECUTION &&
+            held.metrics.submitted==1 && held.metrics.completed==0 &&
+            error(task_compute_release(h,deferred))==TASK_LIVE,25)?;
+    task_compute_wait(h,deferred)?;
+    let sticky:TaskReceipt=done(h,deferred,"broken_wait",TASK_PARTIAL)?;
+    require(sticky.metrics.error==COMPUTE_EXECUTION && sticky.metrics.submitted==1 &&
+            sticky.metrics.completed==1 && compute_queue_stats(q).submitted==4,26)
+}
+fn host_expected(r:Result<(),ComputeError>)->Result<(),i32> {
+    match r {Result::Ok(_)=>Result::Ok(()),Result::Err(e)=>Result::Err(e.code)}
+}
+fn lost(h:*TaskCompute,q:*ComputeQueue,p:*TaskProduct)->Result<(),i32> {
+    let kind:u32=if compute_queue_stats(q).backend==COMPUTE_CPU {TASK_CPU} else {TASK_GPU};
+    let run:Ticket=task_compute_submit_gemm(h,window(),p,2)?;
+    let later:Ticket=task_compute_submit_gemm(h,TaskWindow{group:5,not_before:task_now()+60000,deadline:0},p,1)?;
+    task_compute_take(h)?;
+    task_compute_lost(h,kind)?;
+    require(error(task_compute_release(h,run))==TASK_LIVE &&
+            error(task_compute_submit_gemm(h,window(),p,1))==TASK_CLOSED,31)?;
+    done(h,later,"lost_before_start",TASK_LOST)?;
+    task_compute_wait(h,run)?;
+    let r:TaskReceipt=done(h,run,"lost_running",TASK_LOST)?;
+    require(r.metrics.submitted==1 && r.metrics.completed==1 && r.slot.progress==1 &&
+            r.slot.requested==TASK_LOST,32)
+}
+// One epoch, three simultaneous claims. Fence GPU work between an
+// observation and its external reply. Neither other kind can be replayed.
+fn mixed_kinds(p:*TaskProduct)->Result<(),i32> {
+    let mut h:*TaskCompute=task_compute_new(205,3,65536)?;
+    let mut q:*ComputeQueue=host(compute_queue_new(COMPUTE_CPU,4096))?;
+    let shape:[u64;2]=[2,2];
+    let mut a:*ComputeBuffer=host(compute_buffer_new(q,COMPUTE_F32,2,&shape[0] as *u64))?;
+    let mut b:*ComputeBuffer=host(compute_buffer_new(q,COMPUTE_F32,2,&shape[0] as *u64))?;
+    let mut c:*ComputeBuffer=host(compute_buffer_new(q,COMPUTE_F32,2,&shape[0] as *u64))?;
+    host(compute_copy(a,p[0].a))?;host(compute_copy(b,p[0].b))?;
+    let bad:TaskProduct=TaskProduct{a:a,b:p[0].b,c:c};
+    require(error(task_compute_submit_gemm(h,window(),&bad as *TaskProduct,1))==TASK_INVALID,41)?;
+    let product:TaskProduct=TaskProduct{a:a,b:b,c:c};
+    let program:Ticket=sample(h,64,false)?;
+    let cpu:Ticket=task_compute_submit_gemm(h,window(),&product as *TaskProduct,1)?;
+    let gpu:Ticket=task_compute_submit_gemm(h,window(),p,2)?;
+    task_compute_take(h)?;task_compute_take(h)?;task_compute_take(h)?;
+    require(h.queue.running==3 && h.queue.active==3,42)?;
+    let msg:TaskSignal=interrupted(h,program)?;
+    task_compute_lost(h,TASK_GPU)?;
+    let mut stale:TaskSignal=msg;stale.key.epoch=201;
+    require(error(task_compute_reply(h,stale,0))==TASK_STALE,43)?;
+    task_compute_wait(h,cpu)?;
+    task_compute_wait(h,gpu)?;
+    done(h,cpu,"shared_cpu",TASK_OK)?;
+    done(h,gpu,"shared_gpu",TASK_LOST)?;
+    answer(h,msg,"shared_quantum")?;
+    values("shared",c)?;
+    compute_buffer_free(&mut a as **ComputeBuffer);compute_buffer_free(&mut b as **ComputeBuffer);
+    compute_buffer_free(&mut c as **ComputeBuffer);
+    let stats:ComputeQueueStats=compute_queue_stats(q);
+    require(stats.used_bytes==0 && stats.submitted==1 && stats.observed_completed==1 &&
+            stats.failed==0 && h.queue.active==0 && h.queue.used==0 && h.queue.released==3,44)?;
+    printf("shared %llu %llu %llu %llu %llu\n",h.queue.released,h.queue.peak,
+           stats.submitted,stats.observed_completed,stats.used_bytes);
+    compute_queue_close(&mut q as **ComputeQueue);
+    task_compute_drop(&mut h as **TaskCompute)
+}
+fn retain(h:*TaskCompute,b:**ComputeBuffer)->Result<(),i32> {
+    let p:TaskProduct=TaskProduct{a:b[0],b:b[1],c:b[2]};
+    let k:Ticket=task_compute_submit_gemm(h,window(),&p as *TaskProduct,1)?;
+    compute_buffer_free(b);compute_buffer_free(b+1);
+    task_compute_take(h)?;
+    task_compute_wait(h,k)?;
+    let r:TaskReceipt=done(h,k,"retained",TASK_OK)?;
+    require(r.metrics.completed==1,33)?;
+    values("retained",b[2])?;
+    Result::Ok(())
+}
+fn run(q:*ComputeQueue,b:**ComputeBuffer,fixture:bool)->Result<(),i32> {
+    let shape:[u64;2]=[2,2];
+    let mut i:u32=0;
+    while i<4 {b[i]=host(compute_buffer_new(q,COMPUTE_F32,2,&shape[0] as *u64))?;i+=1;}
+    let av:[f32;4]=[1.0,2.0,3.0,4.0];
+    let bv:[f32;4]=[5.0,6.0,7.0,8.0];
+    host(compute_upload(b[0],&av[0] as *f32,4))?;
+    host(compute_upload(b[1],&bv[0] as *f32,4))?;
+    let list:[TaskProduct;2]=[TaskProduct{a:b[0],b:b[1],c:b[2]},TaskProduct{a:b[2],b:b[0],c:b[3]}];
+    let p:*TaskProduct=&list[0] as *TaskProduct;
+    let mut h:*TaskCompute=task_compute_new(201,4,1048576)?;
+    if fixture {injected(h,q,p)?;} else {common(h,q,p)?;}
+    lost(h,q,p)?;
+    require(h.queue.active==0 && h.queue.running==0 && h.queue.used==0 && h.queue.last==h.queue.released,34)?;
+    printf("queue %llu %llu %llu\n",h.queue.last,h.queue.released,h.queue.peak);
+    task_compute_drop(&mut h as **TaskCompute)?;
+    require(h==0 as *TaskCompute,35)?;
+    if !fixture {
+        if compute_queue_stats(q).backend==COMPUTE_METAL {mixed_kinds(p)?;}
+        h=task_compute_new(204,1,65536)?;
+        retain(h,b)?;
+        task_compute_drop(&mut h as **TaskCompute)?;
+    }
+    Result::Ok(())
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc<2 {return 2;}
+    let cpu:bool=strcmp(argv[1],"cpu")==0;
+    let fixture:bool=strcmp(argv[1],"fixture")==0;
+    if !cpu && (argc!=3 || (!fixture && strcmp(argv[1],"metal")!=0)) {return 2;}
+    let backend:i32=if cpu {COMPUTE_CPU} else {COMPUTE_METAL};
+    let path:*u8=if cpu {0 as *u8} else {argv[2]};
+    let mut q:*ComputeQueue=match compute_queue_with_provider(backend,1048576,path) {
+        Result::Ok(v)=>v,Result::Err(e)=>{printf("open %d %lld\n",e.code,e.native);return 3;}
+    };
+    if !cpu && !fixture {
+        let caps:ComputeDeviceCaps=compute_device_caps(q);
+        printf("adapter %s\n",&caps.name[0] as *u8);
+    }
+    let mut b:[*ComputeBuffer;4]=[0 as *ComputeBuffer;4];
+    let result:Result<(),i32>=run(q,&mut b[0] as **ComputeBuffer,fixture);
+    let mut i:u32=0;
+    while i<4 {compute_buffer_free(&mut b[i] as **ComputeBuffer);i+=1;}
+    let stats:ComputeQueueStats=compute_queue_stats(q);
+    printf("device %d %llu %llu %llu %llu %llu %llu\n",stats.backend,compute_device_id(q),stats.submitted,
+           stats.observed_completed,stats.failed,stats.used_bytes,stats.peak_bytes);
+    compute_queue_close(&mut q as **ComputeQueue);
+    if stats.used_bytes!=0 || stats.submitted!=stats.observed_completed {return 4;}
+    match result {Result::Ok(_)=>0,Result::Err(e)=>{printf("test %d\n",e);1}}
+}

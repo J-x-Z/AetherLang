@@ -1,0 +1,341 @@
+// One serialized supervisor for a task_queue and its retained operands.
+// Only tickets and value snapshots may outlive release. A caller may hand
+// ownership to a worker, but may not drive the same supervisor concurrently.
+use alloc::{alloc_bytes,alloc_zeroed};
+use result::Result;
+use task_host::task_now;
+use task_queue::*;
+use compute::*;
+use qisa::{QISA_MAX_WORDS,QA_MZ,QA_RESET,QA_WAIT,qisa_verify_bytes};
+use quantum::Q_ALLOC;
+use vqpu::*;
+extern "C" {
+    fn free(p:*void);
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+    fn memset(dst:*void,value:i32,n:usize)->*void;
+}
+
+pub struct TaskWindow {group:u64,not_before:u64,deadline:u64}
+pub struct TaskProduct {a:*ComputeBuffer,b:*ComputeBuffer,c:*ComputeBuffer}
+pub struct TaskProgram {image:*u8,length:u64,budget:u64,seed:u32,fuel:u32,slice:u32}
+pub struct TaskSignal {key:Ticket,event:VQTicket}
+pub struct TaskMetrics {
+    backend:i32,device:u64,sequence:u64,peak_bytes:u64,
+    attempts:u32,submitted:u32,completed:u32,polls:u64,waits:u64,error:i32,native:i64,
+    state:i32,pc:u32,steps:u32,spent:u32,draws:u32,bits:u32,defined:u32,
+    measurements:u32,resets:u32,requests:u32,delivered:u32,replies:u32,yields:u32
+}
+pub struct TaskReceipt {ticket:Ticket,slot:TaskSlot,metrics:TaskMetrics}
+struct TaskBinding {
+    id:u64,products:*TaskProduct,event:*ComputeEvent,
+    program:TaskProgram,vm:*VQTask,issued:u32,metrics:TaskMetrics
+}
+pub struct TaskCompute {queue:*TaskQueue,bindings:*TaskBinding}
+
+pub fn task_compute_new(epoch:u64,capacity:u32,limit:u64)->Result<*TaskCompute,i32> {
+    let q:*TaskQueue=task_new(epoch,capacity,limit)?;
+    let h:*TaskCompute=alloc_zeroed(1,size_of(TaskCompute) as u64) as *TaskCompute;
+    if h==0 as *TaskCompute {task_drop(q)?;return Result::Err(TASK_FULL);}
+    h.bindings=alloc_zeroed(capacity as u64,size_of(TaskBinding) as u64) as *TaskBinding;
+    if h.bindings==0 as *TaskBinding {free(h as *void);task_drop(q)?;return Result::Err(TASK_FULL);}
+    h.queue=q;
+    Result::Ok(h)
+}
+pub fn task_compute_drop(owner:**TaskCompute)->Result<(),i32> {
+    if owner==0 as **TaskCompute || *owner==0 as *TaskCompute {return Result::Err(TASK_INVALID);}
+    let h:*TaskCompute=*owner;
+    task_drop(h.queue)?;
+    free(h.bindings as *void);free(h as *void);*owner=0 as *TaskCompute;
+    Result::Ok(())
+}
+fn tc_binding(h:*TaskCompute,key:Ticket)->Result<*TaskBinding,i32> {
+    if h==0 as *TaskCompute {return Result::Err(TASK_INVALID);}
+    task_status(h.queue,key)?;
+    let b:*TaskBinding=&mut h.bindings[key.slot] as *TaskBinding;
+    if b.id!=key.id {return Result::Err(TASK_STALE);}
+    Result::Ok(b)
+}
+fn tc_receipt(h:*TaskCompute,key:Ticket,b:*TaskBinding)->TaskReceipt {
+    TaskReceipt{ticket:key,slot:h.queue.slots[key.slot],metrics:b.metrics}
+}
+pub fn task_compute_status(h:*TaskCompute,key:Ticket)->Result<TaskReceipt,i32> {
+    let b:*TaskBinding=tc_binding(h,key)?;
+    task_tick(h.queue,task_now());
+    Result::Ok(tc_receipt(h,key,b))
+}
+pub fn task_compute_cancel(h:*TaskCompute,key:Ticket)->Result<(),i32> {
+    tc_binding(h,key)?;
+    task_cancel(h.queue,key,task_now())
+}
+pub fn task_compute_cancel_group(h:*TaskCompute,group:u64) {
+    if h!=0 as *TaskCompute {task_cancel_group(h.queue,group,task_now());}
+}
+// Loss is an explicit supervisor signal. An arbitrary provider error does
+// not identify a lost device. The queue fences this entire kind until drop.
+pub fn task_compute_lost(h:*TaskCompute,kind:u32)->Result<(),i32> {
+    if h==0 as *TaskCompute {return Result::Err(TASK_INVALID);}
+    task_device_lost(h.queue,kind,task_now())
+}
+fn tc_spec(w:TaskWindow,kind:u32,bytes:u64,units:u32)->TaskSpec {
+    TaskSpec{kind:kind,group:w.group,not_before:w.not_before,deadline:w.deadline,bytes:bytes,units:units}
+}
+fn tc_free_products(owned:*TaskProduct,count:u32) {
+    if owned==0 as *TaskProduct {return;}
+    let mut i:u32=0;
+    while i<count {
+        compute_buffer_free(&mut owned[i].a as **ComputeBuffer);
+        compute_buffer_free(&mut owned[i].b as **ComputeBuffer);
+        compute_buffer_free(&mut owned[i].c as **ComputeBuffer);
+        i+=1;
+    }
+    free(owned as *void);
+}
+fn tc_charge(buffer:*ComputeBuffer,q:*ComputeQueue,bytes:*u64)->Result<(),i32> {
+    if buffer==0 as *ComputeBuffer || compute_buffer_queue(buffer)!=q {return Result::Err(TASK_INVALID);}
+    let count:u64=compute_buffer_layout(buffer).count;
+    if count>(18446744073709551615-*bytes)/4 {return Result::Err(TASK_INVALID);}
+    *bytes+=count*4;Result::Ok(())
+}
+fn tc_capture(src:*TaskProduct,dst:*TaskProduct,count:u32)->Result<(),ComputeError> {
+    let mut i:u32=0;
+    while i<count {
+        dst[i].a=compute_buffer_view(src[i].a,compute_buffer_layout(src[i].a))?;
+        dst[i].b=compute_buffer_view(src[i].b,compute_buffer_layout(src[i].b))?;
+        dst[i].c=compute_buffer_view(src[i].c,compute_buffer_layout(src[i].c))?;
+        i+=1;
+    }
+    Result::Ok(())
+}
+// Descriptor and view copies retain the underlying storage. The owner
+// must serialize mutations of that storage through completion.
+pub fn task_compute_submit_gemm(h:*TaskCompute,w:TaskWindow,src:*TaskProduct,count:u32)->Result<Ticket,i32> {
+    if h==0 as *TaskCompute || src==0 as *TaskProduct || count==0 || count>65536 ||
+       src[0].a==0 as *ComputeBuffer {return Result::Err(TASK_INVALID);}
+    let q:*ComputeQueue=compute_buffer_queue(src[0].a);
+    let stats:ComputeQueueStats=compute_queue_stats(q);
+    let kind:u32=if stats.backend==COMPUTE_CPU {TASK_CPU} else {TASK_GPU};
+    let mut bytes:u64=(count as u64)*((size_of(TaskProduct) as u64)+3*(size_of(ComputeBuffer) as u64));
+    let mut i:u32=0;
+    while i<count {
+        tc_charge(src[i].a,q,&mut bytes as *u64)?;
+        tc_charge(src[i].b,q,&mut bytes as *u64)?;
+        tc_charge(src[i].c,q,&mut bytes as *u64)?;
+        i+=1;
+    }
+    // Reserve before allocating retained views. Once admitted, capture
+    // errors follow the same ticketed completion path as launch errors.
+    let key:Ticket=task_submit(h.queue,tc_spec(w,kind,bytes,count),task_now())?;
+    let b:*TaskBinding=&mut h.bindings[key.slot] as *TaskBinding;
+    b.id=key.id;b.metrics.backend=stats.backend;
+    b.metrics.device=compute_device_id(q);b.metrics.peak_bytes=stats.used_bytes;
+    if h.queue.slots[key.slot].state==TASK_READY {
+        let owned:*TaskProduct=alloc_zeroed(count as u64,size_of(TaskProduct) as u64) as *TaskProduct;
+        if owned==0 as *TaskProduct {b.metrics.error=COMPUTE_ALLOCATION;return Result::Ok(key);}
+        match tc_capture(src,owned,count) {
+            Result::Ok(_)=>{b.products=owned;},
+            Result::Err(e)=>{tc_free_products(owned,count);b.metrics.error=e.code;b.metrics.native=e.native;}
+        }
+    }
+    Result::Ok(key)
+}
+// A unit is one complete program. Dynamic instruction counts, irreversible
+// effects and consumed fuel are independent of this completion count.
+pub fn task_compute_submit_qisa(h:*TaskCompute,w:TaskWindow,p:TaskProgram)->Result<Ticket,i32> {
+    if h==0 as *TaskCompute || p.image==0 as *u8 || p.length<32 ||
+       p.length>32+(QISA_MAX_WORDS as u64)*32 || p.budget==0 ||
+       p.fuel==0 || p.fuel>2147483647 || p.slice==0 || p.slice>64 {return Result::Err(TASK_INVALID);}
+    // Bound verifier scratch without trusting an unvalidated header.
+    let words:u32=((p.length-32)/24) as u32;
+    let staged:u64=p.length*2+qisa_verify_bytes(if words>QISA_MAX_WORDS {QISA_MAX_WORDS} else {words});
+    if p.budget>18446744073709551615-staged {return Result::Err(TASK_INVALID);}
+    let key:Ticket=task_submit(h.queue,tc_spec(w,TASK_QUANTUM,p.budget+staged,1),task_now())?;
+    let b:*TaskBinding=&mut h.bindings[key.slot] as *TaskBinding;
+    b.id=key.id;b.metrics.backend=COMPUTE_CPU;
+    if h.queue.slots[key.slot].state==TASK_READY {
+        let copy:*u8=alloc_bytes(p.length) as *u8;
+        if copy==0 as *u8 {b.metrics.error=Q_ALLOC;return Result::Ok(key);}
+        memcpy(copy as *void,p.image as *void,p.length as usize);
+        b.program=p;b.program.image=copy;
+    }
+    Result::Ok(key)
+}
+fn tc_end(h:*TaskCompute,key:Ticket,b:*TaskBinding,status:u32)->Result<(),i32> {
+    task_finish(h.queue,key,b.metrics.completed,status,task_now())?;
+    Result::Ok(())
+}
+fn tc_failure(h:*TaskCompute,key:Ticket,b:*TaskBinding,error:ComputeError)->Result<(),i32> {
+    b.metrics.error=error.code;b.metrics.native=error.native;
+    tc_end(h,key,b,if b.metrics.completed==0 {TASK_ERROR} else {TASK_PARTIAL})
+}
+fn tc_product_start(h:*TaskCompute,key:Ticket,b:*TaskBinding)->Result<(),i32> {
+    if task_progress(h.queue,key,b.metrics.completed,task_now())?!=0 {return tc_end(h,key,b,TASK_ERROR);}
+    let p:TaskProduct=b.products[b.metrics.completed];
+    let q:*ComputeQueue=compute_buffer_queue(p.a);
+    b.metrics.attempts+=1;
+    b.event=match compute_gemm(q,p.a,p.b,p.c) {
+        Result::Ok(v)=>v,Result::Err(e)=>{return tc_failure(h,key,b,e);}
+    };
+    b.metrics.submitted+=1;
+    b.metrics.sequence=compute_event_sequence(b.event);
+    let bytes:u64=compute_queue_stats(q).used_bytes;
+    if bytes>b.metrics.peak_bytes {b.metrics.peak_bytes=bytes;}
+    Result::Ok(())
+}
+fn tc_open(h:*TaskCompute,key:Ticket,b:*TaskBinding)->Result<(),i32> {
+    let p:TaskProgram=b.program;
+    b.metrics.attempts+=1;
+    let result:Result<*VQTask,i32>=vq_open(p.image,p.length,key.id,p.seed,p.budget,p.fuel,true,&mut b.metrics.pc as *u32);
+    free(p.image as *void);b.program.image=0 as *u8;
+    b.vm=match result {
+        Result::Ok(v)=>v,Result::Err(e)=>{b.metrics.error=e;return tc_end(h,key,b,TASK_ERROR);}
+    };
+    b.metrics.submitted=1;b.metrics.state=VQ_READY;
+    Result::Ok(())
+}
+// A failed start also returns its ticket so it can be inspected and released.
+pub fn task_compute_take(h:*TaskCompute)->Result<Ticket,i32> {
+    if h==0 as *TaskCompute {return Result::Err(TASK_INVALID);}
+    let key:Ticket=task_take(h.queue,task_now())?;
+    let b:*TaskBinding=tc_binding(h,key)?;
+    if b.metrics.error!=0 {tc_end(h,key,b,TASK_ERROR)?;}
+    else if b.products==0 as *TaskProduct {tc_open(h,key,b)?;}
+    else {tc_product_start(h,key,b)?;}
+    Result::Ok(key)
+}
+// A cancellation, deadline or loss does not revoke a submitted device
+// operation. Drain and retire its event before acknowledging the request.
+fn tc_product_step(h:*TaskCompute,key:Ticket,b:*TaskBinding,wait:bool)->Result<bool,i32> {
+    if b.event==0 as *ComputeEvent {tc_product_start(h,key,b)?;return Result::Ok(true);}
+    let mut poll:bool=!wait;
+    if wait {
+        b.metrics.waits+=1;
+        match compute_event_wait(b.event) {
+            Result::Ok(_)=>{},
+            Result::Err(e)=>{
+                // A failed wait is sticky, even if a broken provider
+                // leaves work pending and later reports completion.
+                b.metrics.error=e.code;b.metrics.native=e.native;poll=true;
+            }
+        }
+    }
+    if poll {
+        b.metrics.polls+=1;
+        match compute_event_poll(b.event) {
+            Result::Ok(state)=>{
+                if state==COMPUTE_PENDING {
+                    task_progress(h.queue,key,b.metrics.completed,task_now())?;
+                    return Result::Ok(false);
+                }
+            },
+            Result::Err(e)=>{b.metrics.error=e.code;b.metrics.native=e.native;}
+        }
+    }
+    let terminal:Result<(),ComputeError>=compute_event_free(&mut b.event as **ComputeEvent);
+    if b.event!=0 as *ComputeEvent {return Result::Ok(false);}
+    match terminal {
+        Result::Err(e)=>{tc_failure(h,key,b,e)?;return Result::Ok(false);},
+        Result::Ok(_)=>{}
+    }
+    b.metrics.completed+=1;
+    if b.metrics.error!=0 {tc_end(h,key,b,TASK_PARTIAL)?;return Result::Ok(false);}
+    if task_progress(h.queue,key,b.metrics.completed,task_now())?!=0 ||
+       b.metrics.completed==h.queue.slots[key.slot].spec.units {
+        tc_end(h,key,b,TASK_OK)?;
+        return Result::Ok(false);
+    }
+    Result::Ok(true)
+}
+fn tc_cancel_vm(h:*TaskCompute,key:Ticket,b:*TaskBinding)->Result<bool,i32> {
+    let code:i32=vq_cancel(b.vm,key.id);
+    if code!=0 {b.metrics.error=code;}
+    b.metrics.state=b.vm.frame.state;
+    tc_end(h,key,b,TASK_ERROR)?;
+    Result::Ok(false)
+}
+fn tc_quantum_step(h:*TaskCompute,key:Ticket,b:*TaskBinding,wait:bool)->Result<bool,i32> {
+    if task_progress(h.queue,key,0,task_now())?!=0 {return tc_cancel_vm(h,key,b);}
+    let vm:*VQTask=b.vm;
+    let f:*VQFrame=vm.frame;
+    if f.state==VQ_WAITING {return Result::Ok(false);}
+    let mut cursor:u32=f.events;
+    let m:*TaskMetrics=&mut b.metrics as *TaskMetrics;
+    if wait {m.waits+=1;} else {m.polls+=1;}
+    m.state=vq_run(vm,b.program.slice);
+    // A slice cannot overwrite more than the complete 64-entry trace ring.
+    while cursor<f.events {
+        let op:u32=f.history[cursor&63].op;
+        if op==QA_MZ {m.measurements+=1;}
+        else if op==QA_RESET {m.resets+=1;}
+        else if op==QA_WAIT {m.requests+=1;}
+        cursor+=1;
+    }
+    m.pc=f.pc;m.steps=f.steps;m.spent=vm.spent;m.draws=f.draws;
+    m.bits=f.bits;m.defined=f.defined;m.peak_bytes=vm.account.pool.peak_bytes;
+    if f.state==VQ_YIELDED {m.yields+=1;}
+    if f.state==VQ_COMPLETE {
+        m.completed=1;tc_end(h,key,b,TASK_OK)?;return Result::Ok(false);
+    }
+    if f.state==VQ_FAILED {
+        m.error=f.fault;
+        tc_end(h,key,b,if f.steps>0 {TASK_PARTIAL} else {TASK_ERROR})?;
+        return Result::Ok(false);
+    }
+    if task_progress(h.queue,key,0,task_now())?!=0 {return tc_cancel_vm(h,key,b);}
+    Result::Ok(f.state==VQ_READY)
+}
+fn tc_drive(h:*TaskCompute,key:Ticket,wait:bool)->Result<TaskReceipt,i32> {
+    let b:*TaskBinding=tc_binding(h,key)?;
+    let q:*TaskQueue=h.queue;
+    // Running paths sample the clock with task_progress at each
+    // boundary. Polling a live event need not rescan the whole queue.
+    if q.slots[key.slot].state==TASK_READY {task_tick(q,task_now());}
+    while q.slots[key.slot].state==TASK_RUNNING {
+        let more:bool=if b.products==0 as *TaskProduct {tc_quantum_step(h,key,b,wait)?}
+                      else {tc_product_step(h,key,b,wait)?};
+        if !wait || !more {break;}
+    }
+    Result::Ok(tc_receipt(h,key,b))
+}
+// Poll runs one cooperative transition. Wait drains an ordered product
+// batch or runs a program to its next explicit suspend, wait or terminal.
+pub fn task_compute_poll(h:*TaskCompute,key:Ticket)->Result<TaskReceipt,i32> {
+    tc_drive(h,key,false)
+}
+pub fn task_compute_wait(h:*TaskCompute,key:Ticket)->Result<TaskReceipt,i32> {
+    tc_drive(h,key,true)
+}
+fn tc_waiting(h:*TaskCompute,key:Ticket)->Result<*TaskBinding,i32> {
+    let b:*TaskBinding=tc_binding(h,key)?;
+    if b.vm==0 as *VQTask || b.metrics.state!=VQ_WAITING ||
+       task_progress(h.queue,key,0,task_now())?!=0 {return Result::Err(TASK_STALE);}
+    Result::Ok(b)
+}
+// Expose each external request once. A lost message requires explicit
+// cancellation or timeout. Re-polling never publishes a second request.
+pub fn task_compute_signal(h:*TaskCompute,key:Ticket)->Result<TaskSignal,i32> {
+    let b:*TaskBinding=tc_waiting(h,key)?;
+    let event:VQTicket=vq_ticket(b.vm)?;
+    if event.serial<=b.issued {return Result::Err(TASK_EMPTY);}
+    b.issued=event.serial;b.metrics.delivered+=1;
+    Result::Ok(TaskSignal{key:key,event:event})
+}
+pub fn task_compute_reply(h:*TaskCompute,signal:TaskSignal,bit:u32)->Result<(),i32> {
+    let b:*TaskBinding=tc_waiting(h,signal.key)?;
+    if bit>1 {return Result::Err(TASK_INVALID);}
+    if b.issued==0 || signal.event.serial!=b.issued ||
+       vq_reply(b.vm,signal.key.id,signal.event,bit)!=0 {return Result::Err(TASK_STALE);}
+    b.metrics.replies+=1;b.metrics.state=b.vm.frame.state;
+    b.metrics.bits=b.vm.frame.bits;b.metrics.defined=b.vm.frame.defined;
+    Result::Ok(())
+}
+pub fn task_compute_release(h:*TaskCompute,key:Ticket)->Result<TaskReceipt,i32> {
+    let b:*TaskBinding=tc_binding(h,key)?;
+    if b.event!=0 as *ComputeEvent {return Result::Err(TASK_LIVE);}
+    let slot:TaskSlot=task_release(h.queue,key)?;
+    let result:TaskReceipt=TaskReceipt{ticket:key,slot:slot,metrics:b.metrics};
+    tc_free_products(b.products,slot.spec.units);
+    if b.program.image!=0 as *u8 {free(b.program.image as *void);}
+    vq_destroy(b.vm);
+    memset(b as *void,0,size_of(TaskBinding));
+    Result::Ok(result)
+}
