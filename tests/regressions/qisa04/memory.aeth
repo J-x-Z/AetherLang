@@ -1,0 +1,75 @@
+use result::Result;
+use quantum::*;
+use qec::*;
+use qisa::qmask;
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+fn run(p:*QuantumPool)->Result<i32,i32> {
+    let mut f:[QECFault;3]=[QECFault{x:0,z:0,readout:0};3];
+    let faults:*QECFault=&mut f[0] as *QECFault;
+    let mut a:QECRecord=QECRecord{code:0,rounds:0,syndrome:[0;64],events:[0;65],data:0,observed:0};
+    let record:*QECRecord=&mut a as *QECRecord;
+    let mut code:u32=QEC_REPEAT;
+    while code<=QEC_SURFACE_X {
+        let wires:u32=if code==QEC_REPEAT {3} else {9};
+        let checks:u32=if code==QEC_REPEAT {2} else {8};
+        let clean:QECStats=qec_trials(p,code,3,32,43,0.0,0.0)?;
+        if clean.detections!=0 || clean.logical_errors!=0 || clean.raw_errors!=0 {return Result::Err(70);}
+        let mut r:u32=0;
+        while r<3 {
+            let mut k:u32=0;
+            while k<3*wires+checks+3 {
+                let mut fault:QECFault=QECFault{x:0,z:0,readout:0};
+                if k<wires {fault.x=qmask(k);}
+                else if k<2*wires {fault.z=qmask(k-wires);}
+                else if k<3*wires {fault.x=qmask(k-2*wires);fault.z=fault.x;}
+                else if k<3*wires+checks {fault.readout=qmask(k-3*wires);}
+                else if k==3*wires+checks {fault.x=if code==QEC_REPEAT {7} else {73};}
+                else if k==3*wires+checks+1 {fault.z=7;}
+                else {fault.x=3;fault.z=5;fault.readout=3;}
+                f[r]=fault;
+                let status:i32=qec_shot(p,code,faults,3,71+k+37*r,record);
+                if status!=0 || p.used_bytes!=0 || p.live_states!=0 {return Result::Err(71);}
+                let predicted:QECPrediction=qec_decode(code,&a.events[0] as *u32,4)?;
+                if k<3*wires+checks && (predicted.flip!=a.observed || predicted.tied) {return Result::Err(72);}
+                if (k==3*wires+checks && code!=QEC_SURFACE_X) || (k==3*wires+checks+1 && code==QEC_SURFACE_X) {
+                    // A logical string is invisible to stabilizers and must fail.
+                    if a.observed!=1 || predicted.flip!=0 || predicted.weight!=0 {return Result::Err(73);}
+                }
+                printf("%u %u %u %u %u  %u %u %u  %u %u %u %u  %u %u %u %u %u\n",
+                       code,r,fault.x,fault.z,fault.readout,a.syndrome[0],a.syndrome[1],a.syndrome[2],
+                       a.events[0],a.events[1],a.events[2],a.events[3],a.data,a.observed,predicted.flip,
+                       predicted.weight,predicted.tied as u32);
+                f[r]=QECFault{x:0,z:0,readout:0};k+=1;
+            }
+            r+=1;
+        }
+        code+=1;
+    }
+    let small:*QuantumPool=quantum_engine_pool(503,10,1)?;
+    if qec_shot(small,QEC_SURFACE_Z,faults,3,7,record)!=Q_LIMIT || small.used_bytes!=0 {return Result::Err(74);}
+    quantum_pool_close(small);
+    if qec_shot(p,0,faults,3,0,record)!=Q_INVALID || qec_shot(p,QEC_REPEAT,faults,65,0,record)!=Q_INVALID ||
+       qec_shot(p,QEC_REPEAT,0 as *QECFault,1,0,record)!=Q_INVALID {return Result::Err(75);}
+    f[0].x=8;
+    if qec_shot(p,QEC_REPEAT,faults,3,0,record)!=Q_INVALID {return Result::Err(76);}
+    f[0].x=0;f[2].readout=256;
+    if qec_shot(p,QEC_SURFACE_X,faults,3,0,record)!=Q_INVALID {return Result::Err(77);}
+    let invalid:[u32;2]=[16,0];
+    match qec_decode(QEC_SURFACE_Z,&invalid[0] as *u32,2) {
+        Result::Ok(_)=>{return Result::Err(78);},Result::Err(e)=>{if e!=Q_INVALID {return Result::Err(79);}},
+    }
+    match qec_trials(p,QEC_SURFACE_Z,10,1,8,1e-14,0.5) {
+        Result::Ok(_)=>{return Result::Err(80);},Result::Err(e)=>{if e!=Q_NUMERIC {return Result::Err(81);}},
+    }
+    let upper:QECStats=qec_trials(p,QEC_REPEAT,64,1,81,1.0,1.0)?;
+    if upper.shots!=1 || p.used_bytes!=0 {return Result::Err(82);}
+    Result::Ok(0)
+}
+fn main()->i32 {
+    let p:*QuantumPool=match quantum_engine_pool(504,10,1) {
+        Result::Ok(v)=>v,Result::Err(e)=>{return e;},
+    };
+    let result:Result<i32,i32>=run(p);
+    quantum_pool_close(p);
+    return match result {Result::Ok(v)=>v,Result::Err(e)=>e,};
+}

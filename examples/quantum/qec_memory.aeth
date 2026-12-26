@@ -1,0 +1,25 @@
+// Three distance-three memory experiments with reproducible phenomenological
+// noise. No external SDK or decoder required.
+use quantum::*;
+use qec::*;
+use result::Result;
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+fn run(p:*QuantumPool)->Result<i32,i32> {
+    let mut code:u32=QEC_REPEAT;
+    while code<=QEC_SURFACE_X {
+        let result:QECStats=qec_trials(p,code,5,2048,731+code,0.025,0.025)?;
+        printf("code=%u rounds=5 shots=%u detections=%u raw_errors=%u logical_errors=%u ties=%u\n",
+               code,result.shots,result.detections,result.raw_errors,result.logical_errors,result.ties);
+        code+=1;
+    }
+    printf("tableau_peak_bytes=%llu retained=%llu\n",p.peak_bytes,p.used_bytes);
+    Result::Ok(0)
+}
+fn main()->i32 {
+    let p:*QuantumPool=match quantum_engine_pool(4096,10,1) {
+        Result::Ok(v)=>v,Result::Err(e)=>{return e;},
+    };
+    let result:Result<i32,i32>=run(p);
+    quantum_pool_close(p);
+    return match result {Result::Ok(v)=>v,Result::Err(e)=>e,};
+}

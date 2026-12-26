@@ -1,0 +1,225 @@
+// Distance-three memory experiments. Each check uses the same reset ancilla.
+// Faults occur on data before each round and on the reported syndrome bits.
+// The final data readout is ideal. There is no circuit-level gate noise here.
+use result::Result;
+use quantum::*;
+use quantum_tableau::{QTableau,qt_new,qt_free,qt_apply,qt_measure};
+use qisa::qmask;
+use vqpu::{vq_random,vq_uniform};
+
+pub const QEC_REPEAT:u32=1;
+pub const QEC_SURFACE_Z:u32=2;
+pub const QEC_SURFACE_X:u32=3;
+pub const QEC_MAX_ROUNDS:u32=64;
+
+pub struct QECFault {x:u32,z:u32,readout:u32}
+pub struct QECRecord {
+    code:u32,rounds:u32,syndrome:[u32;64],events:[u32;65],data:u32,observed:u32
+}
+pub struct QECPrediction {flip:u32,weight:u32,tied:bool}
+pub struct QECStats {shots:u32,raw_errors:u32,logical_errors:u32,ties:u32,detections:u32}
+struct QECLayout {
+    data:u32,checks:u32,known:u32,logical:u32,x_basis:bool,support:[u32;8]
+}
+
+fn qe_layout(code:u32)->Result<QECLayout,i32> {
+    if code==QEC_REPEAT {
+        // Z0 Z1, Z1 Z2. Logical Z is read off data qubit 2.
+        return Result::Ok(QECLayout{data:3,checks:2,known:3,logical:4,x_basis:false,
+                                    support:[3,6,0,0,0,0,0,0]});
+    }
+    if code!=QEC_SURFACE_X && code!=QEC_SURFACE_Z {return Result::Err(Q_INVALID);}
+    // Rotated 3x3 patch. Data are numbered across rows. The low nibble
+    // measures Z checks, the high nibble X checks. Logical Z is the top
+    // row and logical X the left column. They cross on data 0.
+    let x:bool=code==QEC_SURFACE_X;
+    Result::Ok(QECLayout{data:9,checks:8,known:if x {240} else {15},
+                         logical:if x {73} else {7},x_basis:x,
+                         support:[27,36,72,432,3,54,216,384]})
+}
+fn qe_weight(mask:u32)->u32 {
+    let mut m:u32=mask;let mut n:u32=0;
+    while m!=0 {m=m&(m-1);n+=1;}
+    return n;
+}
+fn qe_syndrome(l:*QECLayout,data:u32)->u32 {
+    let mut s:u32=0;let mut i:u32=0;
+    while i<l.checks {
+        if (qe_weight(data&l.support[i])&1)!=0 {s=s|qmask(i);}
+        i+=1;
+    }
+    return s&l.known;
+}
+fn qe_gate(t:*QTableau,k:i32,a:u32,b:u32)->Result<(),i32> {
+    let rc:i32=qt_apply(t,QuantumGate{kind:k,target:a,control:b,angle:0.0});
+    if rc!=0 {return Result::Err(rc);}
+    Result::Ok(())
+}
+fn qe_measure(t:*QTableau,q:u32,seed:u32,draw:u32)->Result<u32,i32> {
+    let mut bit:u32=0;
+    let rc:i32=qt_measure(t,q,vq_uniform(vq_random(seed,draw)),true,&mut bit as *u32);
+    if rc!=0 {return Result::Err(rc);}
+    Result::Ok(bit)
+}
+fn qe_check(t:*QTableau,l:*QECLayout,i:u32,seed:u32,draw:u32)->Result<u32,i32> {
+    let anc:u32=l.data;let x:bool=i>=4;
+    if x {qe_gate(t,Q_H,anc,0)?;}
+    let mut q:u32=0;
+    while q<anc {
+        if (l.support[i]&qmask(q))!=0 {
+            if x {qe_gate(t,Q_CX,q,anc)?;} else {qe_gate(t,Q_CX,anc,q)?;}
+        }
+        q+=1;
+    }
+    if x {qe_gate(t,Q_H,anc,0)?;}
+    qe_measure(t,anc,seed,draw)
+}
+fn qe_run(t:*QTableau,l:*QECLayout,faults:*QECFault,seed:u32,out:*QECRecord)->Result<(),i32> {
+    let mut q:u32=0;
+    if l.x_basis {while q<l.data {qe_gate(t,Q_H,q,0)?;q+=1;}}
+    let mut r:u32=0;let mut previous:u32=0;let mut draw:u32=0;
+    while r<out.rounds {
+        let f:QECFault=faults[r];q=0;
+        while q<l.data {
+            if (f.x&qmask(q))!=0 {qe_gate(t,Q_X,q,0)?;}
+            if (f.z&qmask(q))!=0 {qe_gate(t,Q_Z,q,0)?;}
+            q+=1;
+        }
+        let mut s:u32=f.readout;let mut i:u32=0;
+        while i<l.checks {
+            let bit:u32=qe_check(t,l,i,seed,draw)?;
+            s=s^(bit<<i);i+=1;draw+=1;
+        }
+        out.syndrome[r]=s;
+        // Opposite-basis stabilizers have no deterministic initial value.
+        out.events[r]=if r==0 {s&l.known} else {s^previous};
+        previous=s;r+=1;
+    }
+    let mut data:u32=0;q=0;
+    while q<l.data {
+        if l.x_basis {qe_gate(t,Q_H,q,0)?;}
+        let bit:u32=qe_measure(t,q,seed,draw)?;
+        data=data|(bit<<q);draw+=1;q+=1;
+    }
+    out.data=data;out.observed=qe_weight(data&l.logical)&1;
+    out.events[r]=qe_syndrome(l,data)^(previous&l.known);
+    Result::Ok(())
+}
+
+// Exactly one fault record per round. All pointers are borrowed, not retained.
+// On failure the output must be discarded. No partially executed shot is retried.
+pub fn qec_shot(pool:*QuantumPool,code:u32,faults:*QECFault,rounds:u32,seed:u32,
+               out:*QECRecord)->i32 {
+    if out==0 as *QECRecord || faults==0 as *QECFault || rounds==0 || rounds>QEC_MAX_ROUNDS {
+        return Q_INVALID;
+    }
+    let l:QECLayout=match qe_layout(code) {Result::Ok(v)=>v,Result::Err(e)=>{return e;},};
+    let mut i:u32=0;
+    while i<rounds {
+        let f:QECFault=faults[i];
+        if (f.x|f.z)>=qmask(l.data) || f.readout>=qmask(l.checks) {return Q_INVALID;}
+        i+=1;
+    }
+    let t:*QTableau=match qt_new(pool,l.data+1) {Result::Ok(v)=>v,Result::Err(e)=>{return e;},};
+    out.code=code;out.rounds=rounds;
+    let result:Result<(),i32>=qe_run(t,&l as *QECLayout,faults,seed,out);
+    qt_free(t);
+    return match result {Result::Ok(_)=>0,Result::Err(e)=>e,};
+}
+
+fn qe_project(l:*QECLayout,bits:u32)->u32 {
+    if l.x_basis {return (bits&l.known)>>4;}
+    return bits&l.known;
+}
+// The decoder receives only detection events, including the terminal boundary.
+// A trellis state is (true syndrome, logical flip). Each data error toggles
+// its column with unit cost. A mismatching check costs one readout fault.
+// Retain the cheapest history to every state, including both logical cosets.
+pub fn qec_decode(code:u32,events:*u32,count:u32)->Result<QECPrediction,i32> {
+    if count<2 || count>QEC_MAX_ROUNDS+1 || events==0 as *u32 {return Result::Err(Q_INVALID);}
+    let l:QECLayout=qe_layout(code)?;
+    let layout:*QECLayout=&l as *QECLayout;
+    let logical:u32=if code==QEC_REPEAT {4} else {16};
+    let mut columns:[u32;9]=[0;9];let mut q:u32=0;
+    while q<l.data {
+        let s:u32=qe_project(layout,qe_syndrome(layout,qmask(q)));
+        columns[q]=if (l.logical&qmask(q))!=0 {s|logical} else {s};
+        q+=1;
+    }
+    let mut cost:[u32;32]=[65536;32];cost[0]=0;
+    let mut obs:u32=0;let mut r:u32=0;
+    while r<count {
+        let event:u32=events[r];
+        if event>=qmask(l.checks) || ((r==0 || r+1==count) && (event&l.known)!=event) {
+            return Result::Err(Q_INVALID);
+        }
+        obs=obs^qe_project(layout,event);
+        if r+1==count {break;}
+        q=0;
+        while q<l.data {
+            let mut i:u32=0;
+            while i<logical*2 {
+                let j:u32=i^columns[q];
+                if i<j {
+                    let a:u32=cost[i];let b:u32=cost[j];
+                    if a>b+1 {cost[i]=b+1;}
+                    if b>a+1 {cost[j]=a+1;}
+                }
+                i+=1;
+            }
+            q+=1;
+        }
+        let mut k:u32=0;
+        while k<logical*2 {cost[k]+=qe_weight((k&(logical-1))^obs);k+=1;}
+        r+=1;
+    }
+    let a:u32=cost[obs];let b:u32=cost[obs|logical];
+    Result::Ok(QECPrediction{flip:if b<a {1} else {0},weight:if b<a {b} else {a},tied:a==b})
+}
+
+fn qe_threshold(p:f64)->Result<u64,i32> {
+    if !(p>=0.0 && p<=1.0) {return Result::Err(Q_INVALID);}
+    let n:u64=(p*4294967296.0+0.5) as u64;
+    if (n==0 && p!=0.0) || (n==4294967296 && p!=1.0) {return Result::Err(Q_NUMERIC);}
+    Result::Ok(n)
+}
+// Independent X and Z faults at p_data per data wire per round, and
+// independent syndrome readout flips at p_readout. No postselection.
+pub fn qec_trials(pool:*QuantumPool,code:u32,rounds:u32,shots:u32,seed:u32,
+                 p_data:f64,p_readout:f64)->Result<QECStats,i32> {
+    if rounds==0 || rounds>QEC_MAX_ROUNDS || shots==0 || shots>65536 {return Result::Err(Q_INVALID);}
+    let l:QECLayout=qe_layout(code)?;
+    let p:u64=qe_threshold(p_data)?;let m:u64=qe_threshold(p_readout)?;
+    let mut fault:[QECFault;64]=[QECFault{x:0,z:0,readout:0};64];
+    let mut record:QECRecord=QECRecord{code:0,rounds:0,syndrome:[0;64],events:[0;65],data:0,observed:0};
+    let mut stats:QECStats=QECStats{shots:0,raw_errors:0,logical_errors:0,ties:0,detections:0};
+    let mut draw:u32=0;
+    while stats.shots<shots {
+        let mut r:u32=0;
+        while r<rounds {
+            let mut f:QECFault=QECFault{x:0,z:0,readout:0};let mut q:u32=0;
+            while q<l.data {
+                if (vq_random(seed,draw) as u64)<p {f.x=f.x|qmask(q);}
+                if (vq_random(seed,draw+1) as u64)<p {f.z=f.z|qmask(q);}
+                draw+=2;q+=1;
+            }
+            q=0;
+            while q<l.checks {
+                if (vq_random(seed,draw) as u64)<m {f.readout=f.readout|qmask(q);}
+                draw+=1;q+=1;
+            }
+            fault[r]=f;r+=1;
+        }
+        let rc:i32=qec_shot(pool,code,&fault[0] as *QECFault,rounds,vq_random(seed,draw),
+                            &mut record as *QECRecord);
+        if rc!=0 {return Result::Err(rc);}
+        draw+=1;
+        let pred:QECPrediction=qec_decode(code,&record.events[0] as *u32,rounds+1)?;
+        stats.shots+=1;stats.raw_errors+=record.observed;
+        stats.logical_errors+=pred.flip^record.observed;
+        if pred.tied {stats.ties+=1;}
+        r=0;
+        while r<=rounds {stats.detections+=qe_weight(record.events[r]);r+=1;}
+    }
+    Result::Ok(stats)
+}
