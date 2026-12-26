@@ -9,6 +9,8 @@ use result::Result;
 extern "C" {
     fn sqlite3_open_v2(name:*u8,db:**void,flags:i32,vfs:*u8)->i32;
     fn sqlite3_close_v2(db:*void)->i32;
+    fn sqlite3_file_control(db:*void,schema:*u8,op:i32,value:*void)->i32;
+    fn sqlite3_column_text(stmt:*void,col:i32)->*u8;
     fn sqlite3_busy_timeout(db:*void,ms:i32)->i32;
     fn sqlite3_limit(db:*void,category:i32,n:i32)->i32;
     fn sqlite3_exec(db:*void,sql:*u8,callback:*void,arg:*void,error:*void)->i32;
@@ -33,6 +35,25 @@ fn exec_sql(db:*void,sql:*u8)->bool {
     let nil:*void=0 as *void;
     sqlite3_exec(db,sql,nil,nil,nil)==0
 }
+// Preserve journal sidecars for a subsequent read-only process. Do not
+// change the database's journal mode or give readers write access.
+const PERSIST_WAL:i32=10;
+fn prepare_writer(db:*void)->bool {
+    let mut s:*void=0 as *void;
+    if sqlite3_prepare_v2(db,"PRAGMA journal_mode",-1,&mut s as **void,0 as *void)!=0 {
+        sqlite3_finalize(s);return false;
+    }
+    let mut ok:bool=false;
+    if sqlite3_step(s)==ROW {
+        let mode:*u8=sqlite3_column_text(s,0);
+        if mode!=0 as *u8 {
+            let mut keep:i32=1;
+            ok=strncmp(mode,"wal",4)!=0 ||
+                sqlite3_file_control(db,"main",PERSIST_WAL,&mut keep as *i32 as *void)==0;
+        }
+    }
+    sqlite3_finalize(s)==0 && ok
+}
 fn open_db(path:*u8,create:bool)->Result<*void,i32> {
     if path==0 as *u8 || path[0]==0 || path[0]==58 || strncmp(path,"file:",5)==0 {
         return Result::Err(STORE_FAILED);
@@ -40,7 +61,8 @@ fn open_db(path:*u8,create:bool)->Result<*void,i32> {
     let mut db:*void=0 as *void;
     let mode:i32=if create {6} else {1};
     if sqlite3_open_v2(path,&mut db as **void,mode,0 as *u8)!=0 ||
-       sqlite3_busy_timeout(db,3000)!=0 || !exec_sql(db,"PRAGMA trusted_schema=OFF") {
+       sqlite3_busy_timeout(db,3000)!=0 || !exec_sql(db,"PRAGMA trusted_schema=OFF") ||
+       (create && !prepare_writer(db)) {
         sqlite3_close_v2(db);return Result::Err(STORE_FAILED);
     }
     sqlite3_limit(db,0,16908288);
@@ -123,20 +145,49 @@ fn read_row<C>(s:*void,floor:ReleaseId,publisher:&own ProviderKey,
     if status!=0 {return Result::Err(status);}
     Result::Ok(r.generation)
 }
-pub fn store_read<C>(path:*u8,floor:ReleaseId,publisher:&own ProviderKey,
-                     recipient:&own ProviderKey,consume:&mut C)->Result<u64,i32> {
-    if !release_id_valid(floor) {return Result::Err(RELEASE_INVALID);}
-    let db:*void=open_db(path,false)?;
+fn read_on<C>(db:*void,floor:ReleaseId,publisher:&own ProviderKey,
+              recipient:&own ProviderKey,consume:&mut C)->Result<u64,i32> {
     let query:Result<*void,i32>=prepare(db,
         "SELECT kind,generation,manifest,sig,cms FROM installed WHERE id=?1",floor.id);
     let out:Result<u64,i32>=match query {
         Result::Ok(s)=>{
             let result:Result<u64,i32>=read_row(s,floor,publisher,recipient,consume);
-            sqlite3_finalize(s);
+            if sqlite3_finalize(s)!=0 {return Result::Err(STORE_FAILED);}
             result
         },
         Result::Err(e)=>Result::Err(e)
     };
-    sqlite3_close_v2(db);
+    out
+}
+pub fn store_read<C>(path:*u8,floor:ReleaseId,publisher:&own ProviderKey,
+                     recipient:&own ProviderKey,consume:&mut C)->Result<u64,i32> {
+    if !release_id_valid(floor) {return Result::Err(RELEASE_INVALID);}
+    let db:*void=open_db(path,false)?;
+    let result:Result<u64,i32>=read_on(db,floor,publisher,recipient,consume);
+    if sqlite3_close_v2(db)!=0 {return Result::Err(STORE_FAILED);}
+    result
+}
+
+// Both lookups share a read transaction. Callbacks may construct private
+// application state only. Publish it after success and discard it on error,
+// including when the second lookup fails. No callback pointer may escape.
+pub struct ReleaseVersions {first:u64,second:u64}
+fn read_both<A,B>(db:*void,first:ReleaseId,second:ReleaseId,publisher:&own ProviderKey,
+                  recipient:&own ProviderKey,a:&mut A,b:&mut B)->Result<ReleaseVersions,i32> {
+    if !exec_sql(db,"BEGIN") {return Result::Err(STORE_FAILED);}
+    let left:u64=read_on(db,first,publisher,recipient,a)?;
+    let right:u64=read_on(db,second,publisher,recipient,b)?;
+    if !exec_sql(db,"COMMIT") {return Result::Err(STORE_FAILED);}
+    Result::Ok(ReleaseVersions{first:left,second:right})
+}
+pub fn store_read_pair<A,B>(path:*u8,first:ReleaseId,second:ReleaseId,publisher:&own ProviderKey,
+                            recipient:&own ProviderKey,a:&mut A,b:&mut B)->Result<ReleaseVersions,i32> {
+    if first.id==second.id || !release_id_valid(first) || !release_id_valid(second) {
+        return Result::Err(RELEASE_INVALID);
+    }
+    let db:*void=open_db(path,false)?;
+    let out:Result<ReleaseVersions,i32>=read_both(db,first,second,publisher,recipient,a,b);
+    // Closing the last handle also rolls back an unfinished read transaction.
+    if sqlite3_close_v2(db)!=0 {return Result::Err(STORE_FAILED);}
     out
 }

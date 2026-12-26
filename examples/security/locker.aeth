@@ -1,6 +1,7 @@
 // Detached inventories, a trusted SQLite version floor and a bounded
 // authenticated consumer. Never emit key material, weights or plaintext.
 use provider_io::*;
+use protected_model::clean_model;
 use asset_store::*;
 use asset_release::*;
 use asset_profile::ASSET_MAX_ENVELOPE;
@@ -38,8 +39,7 @@ fn model_result(p:*u8,n:u64,state:bool,out:*Summary)->i32 {
         }
         crypto_clean(Bytes{data:&mut z[0] as *f64 as *u8,len:96});
     }
-    crypto_clean(Bytes{data:&mut m.params as *NNParameters as *u8,len:size_of(NNParameters) as u64});
-    crypto_clean(Bytes{data:&mut m.opt as *NNOptimizer as *u8,len:size_of(NNOptimizer) as u64});
+    clean_model(m);
     nn_close(m);
     rc
 }

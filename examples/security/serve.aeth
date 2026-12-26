@@ -1,0 +1,58 @@
+// This executable has no plain model path. The listening socket is created
+// only after validation of the two release identities and all worker copies.
+use provider_io::{pipe_key,public_key};
+use protected_model::clean_model;
+use asset_store::{ReleaseVersions,store_read_pair};
+use asset_release::{ReleaseId,ASSET_MODEL};
+use crypto_provider::{ProviderKey,crypto_clean};
+use bytes::Bytes;
+use result::Result;
+use parse_int::parse_bounded_i64;
+use workers::*;
+use protocol::Server;
+use reactor::serve_loopback;
+use nn::NN_FORMAT;
+
+fn positive(s:*u8)->Result<u64,i32> {
+    let mut value:i64=0;
+    if !parse_bounded_i64(s,9223372036854775807,&mut value as *i64) || value<=0 {
+        return Result::Err(64);
+    }
+    Result::Ok(value as u64)
+}
+fn decode(e:*Engine,slot:u32,p:*u8,n:u64)->i32 {
+    // A training checkpoint is never a deployment. The full ANM decoder
+    // independently validates header fields, digest, lengths and parameters.
+    if n<96 || p[40]!=0 {return NN_FORMAT;}
+    decode_workers(e,slot,p,n)
+}
+fn load(e:*Engine,a:**u8)->Result<(),i32> {
+    let first:ReleaseId=ReleaseId{id:positive(a[3])?,kind:ASSET_MODEL,generation:positive(a[4])?};
+    let second:ReleaseId=ReleaseId{id:positive(a[5])?,kind:ASSET_MODEL,generation:positive(a[6])?};
+    let publisher:own ProviderKey=public_key(a[2])?;
+    let key:own ProviderKey=pipe_key()?;
+    let mut left:_=|p:*u8,n:u64|decode(e,0,p,n);
+    let mut right:_=|p:*u8,n:u64|decode(e,1,p,n);
+    let pair:ReleaseVersions=store_read_pair(a[1],first,second,&publisher,&key,&mut left,&mut right)?;
+    e.generations[0]=pair.first;e.generations[1]=pair.second;
+    Result::Ok(())
+}
+fn start(e:*Engine,a:**u8)->i32 {
+    match load(e,a) {Result::Ok(_)=>0,Result::Err(err)=>err}
+}
+fn clear(s:*Server) {
+    let e:*Engine=&mut s.engine as *Engine;
+    let mut i:u32=0;
+    while i<8 {clean_model(e.models[i]);i+=1;}
+    close_models(e);
+    crypto_clean(Bytes{data:s as *u8,len:size_of(Server) as u64});
+}
+fn main(argc:i32,a:**u8)->i32 {
+    if argc<7 || argc>11 {
+        puts("secure-infer DB PUBLISHER.der MLP_ID MIN_1 HYBRID_ID MIN_2 [PORT [WORKERS [QUEUE [BUDGET]]]]");
+        return 64;
+    }
+    let mut prepare:_=|e:*Engine|start(e,a);
+    let mut dispose:_=|s:*Server|clear(s);
+    serve_loopback(argc-7,a+7,&mut prepare,&mut dispose)
+}

@@ -13,7 +13,7 @@ python3 -B tests/engineering04/locker.py --compiler "$BIN/aethc-native" \
   --work-dir "$OUT/locker"
 ```
 
-该命令会离线训练两个模型，生成一条实际的 QISA 线路，并创建一次性身份。可用 `--backend c` 或 `--peer /path/to/other/openssl`。保留两个程序和 `locker.json`。私钥不写进文件、进程参数、记录或测试快照。清单、密文、签名和版本数据库位于测试临时目录，结束后删除。单独核实提供方可用 `tests/engineering04/provider.py`，省略 `--jxz`。对不支持 CMS ML-KEM 的 3.5.10 另加 `--expect-cms-disabled`，要求 API 和外部命令真实地封装失败。
+该命令会离线训练两个模型，生成一条实际的 QISA 线路，并创建一次性身份。可用 `--backend c` 或 `--peer /path/to/other/openssl`。保留 `provider`、`locker`、`secure-infer` 和 `locker.json`。私钥不写进文件、进程参数、记录或测试快照。清单、密文、签名和版本数据库位于测试临时目录，结束后删除。单独核实提供方可用 `tests/engineering04/provider.py`，省略 `--jxz`。对不支持 CMS ML-KEM 的 3.5.10 另加 `--expect-cms-disabled`，要求 API 和外部命令真实地封装失败。
 
 实际部署应从可信密钥服务取得句柄或测试私钥管道。以下是已构建 CLI 的接口约定。文件路径须受调用者控制，输出允许原子替换。不要将给定输出指向输入、密钥或数据库。
 
@@ -38,6 +38,21 @@ locker read ID KIND MINIMUM_GENERATION PUBLISHER_SPKI_DER DB
 - 先验签，再解析清单。比对 ID、种类、代次、长度、密文 SHA-256、接收人 SPKI SHA-256 和 CMS 格式。清单上限 1 KiB，明文上限 16 MiB。认证前不解析明文。调用方保证整段密文在检查和消费期间不可被修改。BIO 只在认证和长度校验后向同步回调开放，回调禁止保留指针。验证回调不得发出外部效果，提交后才能交付结果。
 - 写入使用同一个受信 SQLite 文件与本地文件系统。先取写事务，再检查并[严格递增代次](https://www.sqlite.org/lang_upsert.html)，用[原子提交](https://www.sqlite.org/atomiccommit.html)同时替换密文、清单和签名。轮换需要调用者独立更新可信公钥并使用正确的新接收者。更高代次的错误文件不会覆盖旧记录。受信版本库被删除、替换或恢复到旧备份时需外部可信下限。离线无状态加载没有防回滚能力。
 - 显式清零可写的私钥输入、解密 BIO、模型参数与优化器的正常消费副本，不保证清除 Python 测试进程、系统缓冲、寄存器、异常退出或其他内存副本。解密后的宿主可以看到数据。记录的 SHA-256 是测试指纹。计算差分与模型准确率单独核对，均不能做身份认证。网页公开权重与 BB84 教学数据不参与这里的密钥管理。
+
+## 受保护的本机推理
+
+`locker.py` 会自动签发测试凭证，从数据库启动[受保护服务](../examples/security/serve.aeth)，用独立 FP64 实现核对结果并测试错误输入。加 `--soak-seconds 3600` 可在撤除临时文件后继续运行同一进程一小时，额外需要 psutil。一次性密钥由测试进程生成，程序通过标准输入接收 DER，不需要准备自己的密钥。
+
+已经用 `locker install` 安装两个模型时，可以单独构建和使用服务。下面假定 ID 15 是 MLP，ID 12 是混合模型，最低代次均为 2，发布者公钥由可信渠道提供。启动命令从标准输入读取一个接收者 DER 私钥直到 EOF，必须由可信提供方通过匿名管道输入。不要在命令行、环境变量或普通文件里传递私钥。
+
+```sh
+AETHC="$BIN/aethc-native" sh scripts/build_inference.sh --protected "$LIB" "$OUT/secure-infer"
+"$OUT/secure-infer" "$DB" "$PUBLISHER_DER" 15 2 12 2 18132 2 16 65536
+```
+
+两条记录在同一只读事务内逐份验证。回调只填充未对外可见的工作区。全部完成后才监听 IPv4 回环端口，首行 `generations` 为实际代次。检查点、模型类型或数据集不符、第二份验签失败、提供方不可用都会终止启动。程序不会改读明文。每个客户端仍按[原协议](TASKS04.md)连接。回环访问没有身份认证，同机可达进程可以调用服务。退出时先合并线程，再清零参数、优化器和服务结构。
+
+两个 ID 各有代次下限。读快照不把两次独立写入变成联合发布。协调轮换时先完成两条安装，更新受信的公钥、接收者和下限，再重启服务。已有进程继续使用原模型。默认日志模式不变。对于已启用 WAL 的本地数据库，写入器请求 [SQLite 持久保留 WAL 与共享内存文件](https://www.sqlite.org/c3ref/c_fcntl_begin_atomic_write.html#sqlitefcntlpersistwal)。移动和备份时请遵守 [SQLite 的 WAL 规则](https://www.sqlite.org/wal.html#the_wal_file)。外部程序移除辅助文件后，只读客户端在某些系统会报 66，须由受信写入端恢复。
 
 ## 检查证据与边界
 

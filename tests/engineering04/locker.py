@@ -1,5 +1,5 @@
 """Exercise the optional local encrypted release consumer end to end.
-No private fixtures, external services, network, model downloads or SDK keys.
+No private fixtures, external services, non-loopback network or SDK keys.
 """
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -7,6 +7,7 @@ import json
 import math
 import os
 from pathlib import Path
+import select
 import sqlite3
 import subprocess
 import tempfile
@@ -14,6 +15,7 @@ import time
 from measure import ROOT, build, checksum, sample
 from provider import Rig, options, prepare, vectors
 from training import unpack
+from service import Local, soak_running
 
 
 def predict(path):
@@ -66,7 +68,7 @@ def inputs(a,w,r):
     return {k:v.resolve() for k,v in paths.items()}
 
 
-def exercise(r,a,exe,peer):
+def exercise(r,a,exe,peer,server):
     w=r.w
     data=inputs(a,w,r)
     signer=r.generate("ED25519","issuer.pub")
@@ -122,6 +124,118 @@ def exercise(r,a,exe,peer):
                                   cipher_bytes=cmd[-1].stat().st_size,decoded=actual,
                                   abs_error=abs(actual["probability"]-expected),first=timing[0],
                                   process_and_load=timing[1:]))
+    checks=[]
+    boots=[]
+    def startup(new=False,ids=("15","1","12","1")):
+        return [db,w/("issuer2.pub" if new else "issuer.pub"),*ids]
+    def denied(label,code,*,key=private,cmd=None,env=None):
+        args=startup() if cmd is None else cmd
+        # No listener, ticket, decoded result or success message on failure.
+        assert r.call(server,*args,data=key,code=code,env=env)==b""
+        checks.append(dict(reason=label,exit=code))
+    def run_service(new,key):
+        generation="2" if new else "1"
+        start=time.perf_counter()
+        ready=Local(server,startup(new,("15",generation,"12",generation)),workers=4,identity=key)
+        try:
+            elapsed=(time.perf_counter()-start)*1000
+            assert ready.info["generations"]==[int(generation)]*2
+            def infer(version):
+                sample={"op":"infer" if version==1 else "simulate","x":[[.375,-.25]]*8}
+                reply=ready.exchange(sample)
+                assert reply["status"]=="ok" and reply["version"]==version
+                return max(abs(p-expect[version]) for p in reply["p"])
+            expect={1:predict(data["mlp"]),2:predict(data["hybrid"])}
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                errors=list(pool.map(infer,[1,2]*12))
+            assert max(errors)<2e-12
+            assert ready.exchange({"op":"switch","version":2})["status"]=="switched"
+            reply=ready.exchange({"op":"infer","x":[[.375,-.25]]})
+            assert reply["version"]==2 and abs(reply["p"][0]-expect[2])<2e-12
+            pending=ready.submit(delay_ms=500)
+            assert ready.cancel(pending[2])=="cancelling"
+            ready.finish(pending,"cancelled")
+            boots.append(dict(generations=ready.info["generations"],start_ms=elapsed,workers=4,
+                              max_abs=max(errors),closed=ready.stop()))
+        finally:
+            ready.kill()
+    report["protected_loopback"]={"boots":boots,"denied":checks}
+    run_service(False,private)
+    denied("no identity",61,key=b"")
+    denied("wrong recipient",65,key=private2)
+    denied("wrong issuer",64,cmd=startup(True))
+    denied("second below floor",67,cmd=startup(ids=("15","1","12","2")))
+    denied("second is a checkpoint",67,cmd=startup(ids=("15","1","13","1")))
+    denied("second absent",66,cmd=startup(ids=("15","1","100","1")))
+    denied("same identity twice",65,cmd=startup(ids=("15","1","15","1")))
+    denied("swapped model schema",44,cmd=startup(ids=("12","1","15","1")))
+    denied("raw file",66,cmd=[data["mlp"],*startup()[1:]])
+    with sqlite3.connect(db) as con:
+        sig_before=con.execute("SELECT sig FROM installed WHERE id=12").fetchone()[0]
+        con.execute("UPDATE installed SET sig=? WHERE id=12",(sig_before[:-1],))
+    con.close()
+    denied("second signature",64)
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE installed SET sig=? WHERE id=12",(sig_before,))
+    con.close()
+    # The first consumer pauses while a separate writer commits a valid
+    # new generation. Both callbacks must see generation 1. A fresh reader
+    # must then get generation 2. This also detects two independent reads.
+    other=w/"pair.sqlite"
+    with sqlite3.connect(db) as src,sqlite3.connect(other) as dst:
+        src.backup(dst)
+        assert dst.execute("pragma journal_mode=wal").fetchone()[0]=="wal"
+    src.close()
+    # Keep a WAL-aware writer handle open, also supporting SQLite hosts
+    # that require pre-existing -wal and -shm files for read-only clients.
+    assert dst.execute("select generation from installed where id=15").fetchone()==(1,)
+    assert json.loads(locker("read",15,2,1,"issuer.pub",other,key=private))["generation"]==1
+    reader=w/"pair"
+    build(a.compiler,ROOT/"tests/regressions/security04/pair_snapshot.aeth",reader,a.backend,
+          extra=("-I",ROOT/"examples/security","--link-object",a.libcrypto.resolve(),"-l","sqlite3"))
+    command=list(signed(12,2,2,data["hybrid"]))
+    command[5]=other
+    pipe=w/"resume"
+    os.mkfifo(pipe)
+    child=subprocess.Popen([reader],cwd=w,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL)
+    try:
+        child.stdin.write(private)
+        child.stdin.close()
+        assert select.select([child.stdout],[],[],10)[0], "pair reader did not reach barrier"
+        line=child.stdout.readline()
+        assert line==b"ready\n",(child.poll(),len(line))
+        assert json.loads(locker(*command,key=private))["generation"]==2
+        deadline=time.monotonic()+5
+        while True:
+            try:
+                fd=os.open(pipe,os.O_WRONLY|os.O_NONBLOCK)
+                break
+            except OSError:
+                if time.monotonic()>=deadline or child.poll() is not None:raise
+                time.sleep(.01)
+        with os.fdopen(fd,"wb") as stream:stream.write(bytes([1]))
+        assert child.wait(timeout=5)==0
+        newer=json.loads(locker("read",12,2,1,"issuer.pub",other,key=private))
+    finally:
+        if child.poll() is None:child.kill()
+        child.wait()
+        dst.close()
+    assert newer["generation"]==2
+    # After the last Python connection closes, an Aether writer alone must
+    # leave a WAL-mode store readable by the read-only process on macOS.
+    second=list(signed(15,2,2,data["mlp"]))
+    second[5]=other
+    assert json.loads(locker(*second,key=private))["generation"]==2
+    assert json.loads(locker("read",15,2,2,"issuer.pub",other,key=private))["generation"]==2
+    restarted=Local(server,[other,w/"issuer.pub","15","2","12","2"],identity=private)
+    try:
+        assert restarted.info["generations"]==[2,2]
+        assert restarted.exchange({"op":"simulate","x":[[0.0,0.5]]})["status"]=="ok"
+        restarted.stop()
+    finally:
+        restarted.kill()
+    report["snapshot"]={"pair":[1,1],"subsequent_read":newer["generation"],"wal_restart":[2,2]}
     old=locker(*read(12,2),key=private)
     reject("wrong recipient",65,*read(12,2),key=private2)
     reject("wrong publisher",64,*read(12,2,new=True))
@@ -202,12 +316,16 @@ def exercise(r,a,exe,peer):
     assert sorted(results)==[0,67,67,67]
     report["concurrent_publish"]=results
     assert json.loads(locker(*read(12,2,new=True),key=private2))==dict(json.loads(old),generation=2)
+    denied("incomplete publisher rotation",64)
     reject("old issuer after rotation",64,*read(12,2),key=private2)
     reject("old recipient after rotation",65,*read(12,2,new=True))
     reject("signed rollback",67,*signed(12,2,1,data["hybrid"]))
     for i,name,k in [(11,"file",1),(13,"checkpoint",3),(14,"circuit",4),(15,"mlp",2)]:
         result=locker(*signed(i,k,2,data[name],new=True),key=private2)
         assert locker(*read(i,k,2,True),key=private2)==result
+    run_service(True,private2)
+    denied("old issuer on restart",64,key=private2)
+    denied("old recipient on restart",65,key=private,cmd=startup(True))
     for path in w.glob("publications.sqlite*"):
         for f in data.values(): assert f.read_bytes() not in path.read_bytes()
     with sqlite3.connect(db) as con:
@@ -215,15 +333,22 @@ def exercise(r,a,exe,peer):
         con.execute("update installed set generation=3 where id=12")
     con.close()
     reject("tampered stored generation",65,*read(12,2,new=True),key=private2)
+    denied("tampered stored generation",65,key=private2,cmd=startup(True))
     cfg=w/"null.cnf"
     cfg.write_text("openssl_conf=init\n[init]\nproviders=p\n[p]\nnull=n\n[n]\nactivate=1\n")
     env=dict(os.environ,OPENSSL_CONF=str(cfg))
     assert not any(json.loads(r.op("probe",env=env)).values())
+    denied("provider unavailable",61,key=private2,cmd=startup(True),env=env)
     r.op("seal","local.der",data["file"],"forbidden",env=env,code=61)
     r.op("sign","inventory.json","forbidden",env=env,code=61,data=signer)
     assert not (w/"forbidden").exists()
     report["disabled"]="null provider, discovery false and no output"
-    return report
+    live=None
+    if a.soak_seconds:
+        # This store has a complete matching generation, with no open writers.
+        report["soak_inputs"]=[checksum(server),checksum(data["mlp"]),checksum(data["hybrid"])]
+        live=Local(server,[other,w/"issuer.pub","15","2","12","2"],identity=private)
+    return report,live
 
 
 if __name__=="__main__":
@@ -231,17 +356,28 @@ if __name__=="__main__":
     parser.add_argument("--jxz",type=Path,required=True)
     parser.add_argument("--peer",type=Path)
     parser.add_argument("--models",type=Path)
+    parser.add_argument("--soak-seconds",type=int,default=0)
     args=parser.parse_args()
+    if args.soak_seconds<0:
+        parser.error("invalid soak duration")
     work,program,meta=prepare(args)
     exe=work/"locker"
     loader=build(args.compiler,ROOT/"examples/security/locker.aeth",exe,args.backend,
                  extra=("--link-object",args.libcrypto.resolve(),"-l","sqlite3"))
+    server=work/"secure-infer"
+    _,srvmeta=sample(["sh",ROOT/"scripts/build_inference.sh","--protected",args.libcrypto.resolve(),server],
+                     env=dict(os.environ,AETHC=str(args.compiler.resolve()),AETHER_BACKEND=args.backend))
     with tempfile.TemporaryDirectory(dir=work) as d:
         rig=Rig(Path(d),args.openssl.resolve(),program)
         vectors(rig)
-        report=exercise(rig,args,exe,(args.peer or args.openssl).resolve())
+        report,live=exercise(rig,args,exe,(args.peer or args.openssl).resolve(),server)
+        report["protected_loopback"]["build"]=dict(**srvmeta,sha256=checksum(server),bytes=server.stat().st_size)
         report.update(build=loader,provider_build=meta,openssl=rig.tool("version").decode().strip(),
                       library=checksum(args.libcrypto),checks=rig.checks)
         (work/"locker.json").write_text(json.dumps(report,indent=2)+"\n")
         print(len(rig.checks),"provider checks,",len(report["loads"]),"encrypted fixtures,",
-              len(report["rejections"]),"rejections,",report["crash_before_commit"])
+              len(report["rejections"]),"rejections,",report["crash_before_commit"],flush=True)
+    if live:
+        # The transient database, plaintext files and test identities are
+        # gone before the first measured request reaches the live server.
+        soak_running(live,work,args.soak_seconds,report["soak_inputs"])

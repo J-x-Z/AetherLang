@@ -1,0 +1,12 @@
+use nn_model::NNModel;
+use nn::{NNParameters,NNOptimizer};
+use crypto_provider::crypto_clean;
+use bytes::Bytes;
+
+// Clear the two explicit stores. Internal arithmetic temporaries, allocator
+// copies, OS swap and the address space of a running process are outside it.
+pub fn clean_model(m:*NNModel) {
+    if m==0 as *NNModel {return;}
+    crypto_clean(Bytes{data:&mut m.params as *NNParameters as *u8,len:size_of(NNParameters) as u64});
+    crypto_clean(Bytes{data:&mut m.opt as *NNOptimizer as *u8,len:size_of(NNOptimizer) as u64});
+}
