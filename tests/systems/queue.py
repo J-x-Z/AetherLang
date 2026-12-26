@@ -81,7 +81,7 @@ def main():
         summary="nearest-rank over trial mean ns/request; 12 cases rotate; c-direct supports only the fixture")
     cc = [args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-I", NATIVE, "-pthread"]
     run(*cc, "-c", NATIVE / "queue_wait.c", "-o", out / "queue_wait.o")
-    raw, reference = [], None
+    raw, writes, reference = [], [], None
     for backend in (("llvm", "c") if args.backend == "both" else (args.backend,)):
         work = out / backend
         work.mkdir()
@@ -110,8 +110,18 @@ def main():
             samples, data["summary"] = summarize(run(work / "bench", str(trials), str(requests)),
                                                  backend, trials, requests)
             raw.extend(samples)
+        run(*cc, HERE / "queue_input.c", lib, "-o", work / "input")
+        trials, count = report["method"]["trials"], 256 if args.quick else report["method"]["requests"]
+        records = list(csv.reader(run(work / "input", str(trials), str(count)).splitlines()))
+        if len(records) != 12*trials:
+            raise ValueError("missing input records")
+        writes.extend([[backend, *row] for row in records])
         report["backends"][backend] = data
     if raw:
+        with (out / "input.csv").open("w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(COLUMNS[:-1])
+            w.writerows(writes)
         with (out / "samples.csv").open("w", newline="") as f:
             w = csv.writer(f)
             w.writerow(COLUMNS)

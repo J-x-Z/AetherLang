@@ -25,7 +25,7 @@ static void refuse(Fixture *f, int error) {
     assert(a.slots==b.slots && a.active==b.active);
 }
 static void sizes(void) {
-    assert(aq_abi()==1 && aq_capabilities()==127);
+    assert(aq_abi()==1 && (aq_capabilities()&127)==127 && (aq_capabilities()&AQ_CAP_WRITE_U64));
     AQLayout l;
     OK(aq_layout(AQ_SPLIT, 32768, AQ_EVENT_IDX, &l));
     assert(l.descriptor_bytes==524288 && l.driver_bytes==65542 && l.device_bytes==262150);
@@ -238,8 +238,46 @@ static void fixed(unsigned format) {
     }
     OK(aq_close(f.q,OWNER));
 }
+static void writable(unsigned format) {
+    Fixture f;
+    start(&f,4,format,AQ_EVENT_IDX,0);
+    const uint8_t data[25]={0,3,0,4,0,1,2,3,4,8,7,6,5,4,3,2,1,42,43,44,45,46,47,48,49};
+    uint64_t a=f.c.payload;
+    uint32_t n,irq;
+    int packed=format==AQ_PACKED;
+    memset(f.payload,0x55,32);
+    wire(f.ram,a+1,8,packed?91:AQ_WRITE,packed?AQ_AVAIL|AQ_WRITE:0);
+    wire(f.ram+16,a+9,9,packed?92:AQ_WRITE,packed?AQ_AVAIL|AQ_WRITE:0);
+    wire(f.ram+32,a+17,8,packed?93:AQ_WRITE,packed?AQ_AVAIL|AQ_WRITE:0);
+    if (!packed) for (int j=0;j<3;j++) offer(&f,j,j);
+    assert(aq_write_u64(f.q,0,data+1,3,&n,&irq)==AQ_OWNER && !n && !irq);
+    assert(aq_write_u64(f.q,OWNER,data+1,5,&n,&irq)==AQ_INVALID && !n && !irq);
+    assert(aq_write_u64(f.q,OWNER,data+1,3,&n,&irq)==AQ_VARIANT);
+    assert(n==1 && irq && !memcmp(f.payload+1,data+1,8) && f.payload[0]==0x55);
+    for (unsigned j=9;j<32;j++) assert(f.payload[j]==0x55);
+    if (packed) assert(get16(f.ram+12)==91 && get16(f.ram+14)==(AQ_AVAIL|AQ_USED|AQ_WRITE) &&
+                       get32(f.ram+8)==8 && get16(f.ram+30)==(AQ_AVAIL|AQ_WRITE));
+    else assert(get16(f.device+2)==1 && get32(f.device+4)==0 && get32(f.device+8)==8);
+    AQRequest other=take(&f);
+    assert(other.writable==9 && aq_write_u64(f.q,OWNER,data+9,1,&n,&irq)==AQ_BUSY && !n && !irq);
+    OK(aq_write(f.q,OWNER,other.ticket,0,data+9,8));
+    finish(&f,other,8);
+    wire(f.ram+32,UINT64_MAX-1,8,packed?93:AQ_WRITE,packed?AQ_AVAIL|AQ_WRITE:0);
+    assert(aq_write_u64(f.q,OWNER,data+17,1,&n,&irq)==AQ_GPA && !n && !irq);
+    wire(f.ram+32,a+17,8,packed?93:0,packed?AQ_AVAIL:0);
+    assert(aq_write_u64(f.q,OWNER,data+17,1,&n,&irq)==AQ_VARIANT && !n && !irq);
+    wire(f.ram+32,a+17,8,packed?93:AQ_WRITE,packed?AQ_AVAIL|AQ_WRITE:0);
+    if (packed) put32(f.driver,AQ_DISABLE<<16);
+    assert(aq_write_u64(f.q,OWNER,data+17,2,&n,&irq)==AQ_EMPTY && n==1 && !irq);
+    assert(!memcmp(f.payload+1,data+1,24) && f.payload[25]==0x55);
+    AQStats stats;
+    OK(aq_stats(f.q,OWNER,&stats));
+    assert(stats.completed==3 && !stats.active && stats.taken==3 && stats.rejected==1);
+    OK(aq_close(f.q,OWNER));
+}
 int main(void) {
     sizes();split();packed();bad_chains();fixed(AQ_SPLIT);fixed(AQ_PACKED);
+    writable(AQ_SPLIT);writable(AQ_PACKED);
     puts("queue wire, indirect, scatter/gather, reset, out-of-order, rollback and bounds passed");
     return 0;
 }

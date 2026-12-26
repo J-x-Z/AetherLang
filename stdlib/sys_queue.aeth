@@ -71,7 +71,7 @@ fn aq_little()->bool {
     size_of(usize)==8 && *(&mut one as *u16 as *u8)==1
 }
 #[no_mangle]
-pub fn aq_capabilities()->u32 {if aq_little() {127} else {0}}
+pub fn aq_capabilities()->u32 {if aq_little() {255} else {0}}
 fn aq_round(n:u64)->u64 {(n+127)&(~(127 as u64))}
 #[no_mangle]
 pub fn aq_layout(format:u32,n:u32,features:u32,out:*AQLayout)->i32 {
@@ -560,17 +560,19 @@ pub fn aq_arm(q:*AQQueue,owner:u64,after:u32,ready:*u32)->i32 {
     0
 }
 
-// Static 8-byte layout: validate the shape and range before the load, then
+// Static 8-byte layout: validate the shape and range before the copy, then
 // complete it immediately. No pin or ticket escapes, so an indirect node,
 // pending record, direction walk and completion preflight are unnecessary.
-fn aq_word(q:*AQQueue,d:*u8,out:*u64)->i32 {
+fn aq_word(q:*AQQueue,d:*u8,data:*u8,direction:u32)->i32 {
     if *((d+8) as *u32)!=8 {return AQ_VARIANT;}
     let address:u64=*(d as *u64);
     if !aq_contains(q.config.payload,q.config.payload_bytes,address,8) {return AQ_GPA;}
-    memcpy(out as *void,(q.config.ram+(address-q.config.guest)) as *void,8);
+    let peer:*void=(q.config.ram+(address-q.config.guest)) as *void;
+    if direction==0 {memcpy(data as *void,peer,8);}
+    else {memcpy(peer,data as *void,8);}
     0
 }
-fn aq_pull_split(q:*AQQueue,out:*u64,cap:u32,taken:*u32)->i32 {
+fn aq_words_split(q:*AQQueue,data:*u8,cap:u32,taken:*u32,direction:u32)->i32 {
     let n:u32=q.config.size;
     let at:u32=q.stats.available_cursor;
     let ready:u32=aq_split_ready(q);
@@ -584,12 +586,12 @@ fn aq_pull_split(q:*AQQueue,out:*u64,cap:u32,taken:*u32)->i32 {
         let id:u32=*((q.driver+4+slot*2) as *u16) as u32;
         if id>=n || q.busy[id]!=0 {rc=AQ_CHAIN;break;}
         let d:*u8=q.desc+id*16;
-        if *((d+12) as *u16)!=0 {rc=AQ_VARIANT;break;}
-        let code:i32=aq_word(q,d,out+i);
+        if (*((d+12) as *u16) as u32)!=direction {rc=AQ_VARIANT;break;}
+        let code:i32=aq_word(q,d,data+i*8,direction);
         if code!=0 {rc=code;break;}
         q.busy[id]=head+1;head=id;
         let u:*u32=(q.device+4+slot*8) as *u32;
-        u[0]=id;u[1]=0;
+        u[0]=id;u[1]=if direction==AQ_WRITE {8} else {0};
         i+=1;
     }
     while head!=n {
@@ -604,7 +606,7 @@ fn aq_pull_split(q:*AQQueue,out:*u64,cap:u32,taken:*u32)->i32 {
     *taken=i;
     rc
 }
-fn aq_pull_packed(q:*AQQueue,out:*u64,cap:u32,taken:*u32)->i32 {
+fn aq_words_packed(q:*AQQueue,data:*u8,cap:u32,taken:*u32,direction:u32)->i32 {
     let n:u32=q.config.size;
     let mut at:u32=q.stats.available_cursor;
     let mut i:u32=0;
@@ -613,13 +615,13 @@ fn aq_pull_packed(q:*AQQueue,out:*u64,cap:u32,taken:*u32)->i32 {
         let d:*u8=q.desc+aq_index(at,n)*16;
         let flags:u32=aq_load(d+14);
         if !aq_available(flags,at,n) {rc=AQ_EMPTY;break;}
-        if (flags&(~(AQ_AVAIL|AQ_USED)))!=0 {rc=AQ_VARIANT;break;}
-        let code:i32=aq_word(q,d,out+i);
+        if (flags&(~(AQ_AVAIL|AQ_USED)))!=direction {rc=AQ_VARIANT;break;}
+        let code:i32=aq_word(q,d,data+i*8,direction);
         if code!=0 {rc=code;break;}
         // The ID is already in the correct slot because there were no
         // outstanding requests and this path consumes exactly one entry.
-        *((d+8) as *u32)=0;
-        aq_store(d+14,if at<n {AQ_AVAIL|AQ_USED} else {0});
+        *((d+8) as *u32)=if direction==AQ_WRITE {8} else {0};
+        aq_store(d+14,direction|(if at<n {AQ_AVAIL|AQ_USED} else {0}));
         at=aq_advance(at,1,n);
         i+=1;
     }
@@ -627,21 +629,28 @@ fn aq_pull_packed(q:*AQQueue,out:*u64,cap:u32,taken:*u32)->i32 {
     *taken=i;
     rc
 }
-#[no_mangle]
-pub fn aq_pull_u64(q:*AQQueue,owner:u64,out:*u64,cap:u32,taken:*u32,interrupt:*u32)->i32 {
+fn aq_words(q:*AQQueue,owner:u64,data:*u8,cap:u32,taken:*u32,interrupt:*u32,direction:u32)->i32 {
     if taken==0 as *u32 || interrupt==0 as *u32 {return AQ_INVALID;}
     *taken=0;*interrupt=0;
     let rc:i32=aq_owned(q,owner);
     if rc!=0 {return rc;}
-    if out==0 as *u64 || cap==0 || cap>q.config.size {return AQ_INVALID;}
+    if data==0 as *u8 || cap==0 || cap>q.config.size {return AQ_INVALID;}
     if q.stats.active!=0 {return AQ_BUSY;}
     let old:u32=q.stats.used_cursor;
-    let code:i32=if q.config.format==AQ_SPLIT {aq_pull_split(q,out,cap,taken)}
-                 else {aq_pull_packed(q,out,cap,taken)};
+    let code:i32=if q.config.format==AQ_SPLIT {aq_words_split(q,data,cap,taken,direction)}
+                 else {aq_words_packed(q,data,cap,taken,direction)};
     if *taken!=0 {
         q.stats.taken+=(*taken as u64);
         aq_notice(q,old,*taken,interrupt);
     }
     if code<0 && code!=AQ_VARIANT {q.stats.rejected+=1;}
     code
+}
+#[no_mangle]
+pub fn aq_pull_u64(q:*AQQueue,owner:u64,out:*u64,cap:u32,taken:*u32,interrupt:*u32)->i32 {
+    aq_words(q,owner,out as *u8,cap,taken,interrupt,0)
+}
+#[no_mangle]
+pub fn aq_write_u64(q:*AQQueue,owner:u64,src:*void,count:u32,written:*u32,interrupt:*u32)->i32 {
+    aq_words(q,owner,src as *u8,count,written,interrupt,AQ_WRITE)
 }

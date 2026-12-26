@@ -22,7 +22,8 @@ enum { AQ_OK = 0, AQ_EMPTY = 1, AQ_FULL = 2, AQ_BUSY = 3, AQ_TIMEOUT = 4,
        AQ_CHAIN = -5, AQ_ORDER = -6, AQ_LENGTH = -7, AQ_STALE = -8, AQ_SYSTEM = -9, AQ_VARIANT = -10 };
 enum { AQ_SPSC = 1, AQ_MPSC = 2 };
 enum { AQ_CAP_SPLIT = 1, AQ_CAP_PACKED = 2, AQ_CAP_INDIRECT = 4,
-       AQ_CAP_EVENT_IDX = 8, AQ_CAP_SPSC = 16, AQ_CAP_MPSC = 32, AQ_CAP_PULL_U64 = 64 };
+       AQ_CAP_EVENT_IDX = 8, AQ_CAP_SPSC = 16, AQ_CAP_MPSC = 32, AQ_CAP_PULL_U64 = 64,
+       AQ_CAP_WRITE_U64 = 128 };
 typedef struct {
     uint64_t descriptor_bytes, driver_bytes, device_bytes;
     uint64_t driver_offset, device_offset, payload_offset; /* suggested, 128-byte aligned */
@@ -70,6 +71,12 @@ int32_t aq_complete(AQQueue *, uint64_t owner, const AQDone *, uint32_t count, u
  * the accepted prefix and its interrupt even if status is nonzero. */
 int32_t aq_pull_u64(AQQueue *, uint64_t owner, uint64_t *out, uint32_t capacity,
                     uint32_t *taken, uint32_t *interrupt);
+/* Reverse direction. src contains count consecutive eight-byte wire records,
+ * unaligned is fine. One writable descriptor of exactly eight bytes per record.
+ * written is a record count. Process the prefix and interrupt on every return,
+ * including AQ_VARIANT (retry from src + written*8 with the general path). */
+int32_t aq_write_u64(AQQueue *, uint64_t owner, const void *src, uint32_t count,
+                     uint32_t *written, uint32_t *interrupt);
 /* Request a kick after 'after' more ring entries, 0 suppresses kicks.
  * Recheck ready before sleeping. Use after=1 for idle queues. */
 int32_t aq_arm(AQQueue *, uint64_t owner, uint32_t after, uint32_t *ready);
