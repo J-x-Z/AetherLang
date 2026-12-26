@@ -1,0 +1,242 @@
+// Host-only planning and bounded AGC1 decoding. No native device or plugin
+// entry points are linked, and no command record is treated as executable.
+use gfx_graph::AG_NO_OFFSET;
+use gfx_image::*;
+use gfx_commands::*;
+use alloc::alloc_bytes;
+extern "C" {
+    fn free(p:*void);
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn printf(format:*u8,...)->i32;
+    fn snprintf(dst:*u8,n:usize,format:*u8,...)->i32;
+    fn write(fd:i32,buf:*u8,count:u64)->i64;
+    fn fopen(path:*u8,mode:*u8)->*void;
+    fn fread(dst:*void,size:usize,count:usize,file:*void)->usize;
+    fn ferror(file:*void)->i32;
+    fn fclose(file:*void)->i32;
+}
+
+fn same(a:*u8,b:*u8)->bool {strcmp(a,b)==0}
+fn usage() {
+    printf("%s","aether-graphics plan [--src-width N --src-height N] [--width N --height N]\n");
+    printf("%s","                     [--ops N] [--mode auto|fused|separate] [--budget N] [--json]\n");
+    printf("%s","aether-graphics inspect FILE.agc [--json]\n");
+    printf("%s","aether-graphics replay FILE.agc [--json]\n");
+    printf("%s","Dimensions 1..16384. Default 1920x1080. Ops is a decimal image mask (scale=512).\n");
+    printf("%s","Budget is transient bytes, 0 for unlimited. Replay optimizes AGC1 IR without device execution.\n");
+}
+fn fail(message:*u8,code:i32)->i32 {
+    let mut buffer:[u8;256]=[0;256];
+    let dst:*u8=&mut buffer[0] as *u8;
+    let n:i32=snprintf(dst,256,"aether-graphics: %s (status %d)\n",message,code);
+    if n>0 && n<256 {write(2,dst,n as u64);}
+    if code==2 {return 2;}
+    1
+}
+fn number(s:*u8,limit:u64,out:*u64)->bool {
+    let mut i:u32=0;
+    let mut value:u64=0;
+    while s[i]!=0 {
+        if s[i]<48 || s[i]>57 {return false;}
+        let digit:u64=(s[i]-48) as u64;
+        if value>limit/10 || (value==limit/10 && digit>limit%10) {return false;}
+        value=value*10+digit;i+=1;
+    }
+    if i==0 {return false;}
+    *out=value;
+    true
+}
+struct PlanOptions {sw:u32,sh:u32,w:u32,h:u32,ops:u32,mode:u32,budget:u64,json:bool}
+fn option(key:*u8)->u32 {
+    if same(key,"--src-width") {return 1;}
+    if same(key,"--src-height") {return 2;}
+    if same(key,"--width") {return 4;}
+    if same(key,"--height") {return 8;}
+    if same(key,"--ops") {return 16;}
+    if same(key,"--budget") {return 32;}
+    if same(key,"--mode") {return 64;}
+    if same(key,"--json") {return 128;}
+    0
+}
+fn parse_plan(o:*PlanOptions,argc:i32,argv:**u8)->bool {
+    let mut i:i32=2;
+    let mut seen:u32=0;
+    while i<argc {
+        let flag:u32=option(argv[i]);i+=1;
+        if flag==0 || (seen & flag)!=0 {return false;}
+        seen=seen | flag;
+        if flag==128 {o.json=true;}
+        else {
+            if i>=argc {return false;}
+            let value:*u8=argv[i];i+=1;
+            if flag==64 {
+                if same(value,"auto") {o.mode=AG_AUTO;}
+                else if same(value,"separate") {o.mode=AG_SEPARATE;}
+                else if same(value,"fused") {o.mode=AG_FUSED;}
+                else {return false;}
+            } else {
+                let limit:u64=if flag==32 {18446744073709551615} else if flag==16 {4095} else {16384};
+                let mut n:u64=0;
+                if !number(value,limit,&mut n as *u64) || (flag<16 && n==0) {return false;}
+                if flag==1 {o.sw=n as u32;}
+                else if flag==2 {o.sh=n as u32;}
+                else if flag==4 {o.w=n as u32;}
+                else if flag==8 {o.h=n as u32;}
+                else if flag==16 {o.ops=n as u32;}
+                else {o.budget=n;}
+            }
+        }
+    }
+    if o.w==0 {o.w=if o.sw!=0 {o.sw} else {1920};}
+    if o.h==0 {o.h=if o.sh!=0 {o.sh} else {1080};}
+    if o.sw==0 {o.sw=o.w;}
+    if o.sh==0 {o.sh=o.h;}
+    true
+}
+fn mode_name(mode:u32)->*u8 {
+    if mode==AG_SEPARATE {return "separate";}
+    if mode==AG_FUSED {return "fused";}
+    "auto"
+}
+fn json_offset(value:u64) {
+    if value==AG_NO_OFFSET {printf("%s","null");}
+    else {printf("%llu",value);}
+}
+fn show_image(img:*AGImage,o:*PlanOptions)->i32 {
+    let count:u32=ag_image_steps(img);
+    let passes:u32=ag_image_passes(img);
+    let bytes:u64=ag_image_bytes(img);
+    let base:u64=ag_image_unfused_bytes(img);
+    let mode:*u8=mode_name(o.mode);
+    if !o.json {
+        printf("%ux%u -> %ux%u  mode=%s ops=%u passes=%u steps=%u bytes=%llu unfused=%llu\n",
+               o.sw,o.sh,o.w,o.h,mode,ag_image_ops(img),passes,count,bytes,base);
+        let n:u64=ag_image_dump(img,0 as *u8,0);
+        let text:*u8=alloc_bytes(n+1) as *u8;
+        if text==0 as *u8 {return fail("cannot allocate plan text",-3);}
+        ag_image_dump(img,text,n+1);
+        printf("%s",text);free(text as *void);
+        return 0;
+    }
+    printf("{\"schemaVersion\":1,\"ok\":true,\"mode\":\"%s\",\"srcWidth\":%u,\"srcHeight\":%u,",mode,o.sw,o.sh);
+    printf("\"width\":%u,\"height\":%u,\"requestedOps\":%u,\"ops\":%u,\"budget\":%llu,",o.w,o.h,o.ops,ag_image_ops(img),o.budget);
+    printf("\"passes\":%u,\"steps\":%u,\"bytes\":%llu,\"unfusedBytes\":%llu,\"dispatches\":[",passes,count,bytes,base);
+    let mut step:AGImageStep=AGImageStep{p:[0;32],source_words:0,target_words:0,base_words:0,
+                                       lanes:0,source_offset:0,target_offset:0};
+    let mut i:u32=0;
+    while i<count {
+        let status:i32=ag_image_step(img,0 as *AGImageDesc,i,&mut step as *AGImageStep);
+        if status!=0 {return fail(ag_graphics_error(status),status);}
+        if i!=0 {printf("%s",",");}
+        printf("{\"index\":%u,\"ops\":%u,\"pixels\":%u,\"sourceWords\":%u,\"baseWords\":%u,\"targetWords\":%u,",
+               i,step.p[0],step.lanes,step.source_words,step.base_words,step.target_words);
+        printf("%s","\"sourceOffset\":");json_offset(step.source_offset);
+        printf("%s",",\"targetOffset\":");json_offset(step.target_offset);printf("%s","}");
+        i+=1;
+    }
+    printf("%s","]}\n");
+    0
+}
+fn image_plan(argc:i32,argv:**u8)->i32 {
+    let mut o:PlanOptions=PlanOptions{sw:0,sh:0,w:0,h:0,ops:0,mode:AG_AUTO,budget:0,json:false};
+    if !parse_plan(&mut o as *PlanOptions,argc,argv) {return fail("invalid plan option, see --help",2);}
+    let mut d:AGImageDesc=AGImageDesc{ops:0,sw:0,sh:0,src_stride:0,dw:0,dh:0,dst_stride:0,base_stride:0,
+        x:0,y:0,width:0,height:0,opacity:0,xx:0,xy:0,tx:0,yx:0,yy:0,ty:0};
+    let desc:*AGImageDesc=&mut d as *AGImageDesc;
+    let init:i32=ag_image_init(desc,o.sw,o.sh,o.w,o.h);
+    if init!=0 {return fail(ag_graphics_error(init),init);}
+    if (o.ops & AG_AFFINE)!=0 {d.ops=o.ops;} else {d.ops=d.ops | o.ops;}
+    let mut img:*AGImage=0 as *AGImage;
+    let status:i32=ag_image_compile(desc,o.mode,o.budget,&mut img as **AGImage);
+    if status!=0 {return fail(ag_graphics_error(status),status);}
+    let result:i32=show_image(img,&mut o as *PlanOptions);
+    ag_image_drop(img);
+    result
+}
+
+fn reason_name(code:u32)->*u8 {
+    if code==AG_CMD_DUP_BIND {return "repeated pipeline";}
+    if code==AG_CMD_DUP_DESCRIPTOR {return "repeated descriptor";}
+    if code==AG_CMD_DUP_STATE {return "repeated state";}
+    if code==AG_CMD_DUP_CLEAR {return "redundant clear";}
+    if code==AG_CMD_DUP_COPY {return "redundant copy";}
+    if code==AG_CMD_MERGE_BARRIER {return "merged barrier";}
+    if code==AG_CMD_MERGE_RENDER {return "merged render passes";}
+    if code==AG_CMD_MERGE_SUBMIT {return "merged submissions";}
+    if code==AG_CMD_SPECIALIZED {return "specialized pipeline";}
+    if code==AG_CMD_FALLBACK {return "opaque operation preserved";}
+    "kept"
+}
+fn show_commands(p:*AGCmdPlan,opt:u32,json:bool)->i32 {
+    let input:u32=ag_cmd_inputs(p);
+    let count:u32=ag_cmd_count(p);
+    let mode:*u8=if opt==0 {"inspect"} else {"replay"};
+    if json {
+        printf("{\"schemaVersion\":1,\"format\":\"AGC1\",\"mode\":\"%s\",\"deviceExecution\":false,",mode);
+        printf("\"inputs\":%u,\"count\":%u,\"submits\":%u,\"parameters\":%u,\"commands\":[",
+               input,count,ag_cmd_submits(p),ag_cmd_parameters(p));
+    } else {
+        printf("AGC1 %s  input=%u output=%u submits=%u parameters=%u  (IR only)\n",
+               mode,input,count,ag_cmd_submits(p),ag_cmd_parameters(p));
+    }
+    let mut i:u32=0;
+    let mut c:AGCmd=AGCmd{op:0,flags:0,a:0,b:0,c:0,d:0,e:0,f:0};
+    while i<count {
+        let status:i32=ag_cmd_get(p,i,0 as *u32,0,&mut c as *AGCmd);
+        if status!=0 {return fail("invalid command parameters",status);}
+        let origin:u32=ag_cmd_origin(p,i);
+        if json {
+            if i!=0 {printf("%s",",");}
+            printf("{\"origin\":%u,\"op\":%u,\"flags\":%u,\"args\":[%u,%u,%u,%u,%u,%u]}",
+                   origin,c.op,c.flags,c.a,c.b,c.c,c.d,c.e,c.f);
+        } else {
+            printf("  [%u] input=%u op=%u flags=%u args=%u,%u,%u,%u,%u,%u\n",
+                   i,origin,c.op,c.flags,c.a,c.b,c.c,c.d,c.e,c.f);
+        }
+        i+=1;
+    }
+    if json {printf("%s","],\"reasons\":[");}
+    i=0;
+    while i<input {
+        let reason:u32=ag_cmd_reason(p,i);
+        if json {
+            if i!=0 {printf("%s",",");}
+            printf("%u",reason);
+        } else if reason!=AG_CMD_KEEP {printf("  input %u  %s\n",i,reason_name(reason));}
+        i+=1;
+    }
+    if json {printf("%s","]}\n");}
+    0
+}
+fn commands(argc:i32,argv:**u8,opt:u32)->i32 {
+    if (argc!=3 && argc!=4) || (argc==4 && !same(argv[3],"--json")) {return fail("expected FILE.agc [--json]",2);}
+    let file:*void=fopen(argv[2],"rb");
+    if file==0 as *void {return fail("cannot open AGC1 input",-1);}
+    // Read a sentinel byte beyond the maximum to reject oversized captures.
+    let limit:u64=24+65536*36;
+    let raw:*u8=alloc_bytes(limit+1) as *u8;
+    if raw==0 as *u8 {fclose(file);return fail("cannot allocate capture",-3);}
+    let n:u64=fread(raw as *void,1,(limit+1) as usize,file) as u64;
+    let error:i32=ferror(file);
+    let closed:i32=fclose(file);
+    if n>limit || error!=0 || closed!=0 {
+        free(raw as *void);return fail("invalid or oversized AGC1 input",-5);
+    }
+    let mut p:*AGCmdPlan=0 as *AGCmdPlan;
+    let status:i32=ag_cmd_replay(raw,n,opt,&mut p as **AGCmdPlan);
+    free(raw as *void);
+    if status!=0 {return fail("invalid AGC1 stream",status);}
+    let code:i32=show_commands(p,opt,argc==4);
+    ag_cmd_drop(p);
+    code
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc<2 || (argc==2 && (same(argv[1],"--help") || same(argv[1],"-h"))) {usage();return 0;}
+    if argc==2 && (same(argv[1],"--version") || same(argv[1],"-V")) {
+        printf("%s","aether-graphics 0.4.0-dev\n");return 0;
+    }
+    if same(argv[1],"plan") {return image_plan(argc,argv);}
+    if same(argv[1],"inspect") {return commands(argc,argv,0);}
+    if same(argv[1],"replay") {return commands(argc,argv,AG_CMD_OPTIMIZE);}
+    return fail("expected plan, inspect or replay, see --help",2);
+}

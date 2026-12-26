@@ -35,7 +35,8 @@ enum Backend { C, Llvm }
 enum ErrorFormat { Human, Json }
 
 #[derive(Parser, Debug)]
-#[command(name = "aethc", version, about = "AetherLang compiler")]
+#[command(name = "aethc", version, about = "AetherLang compiler",
+          after_help = "For graphics, use aether-graphics plan|inspect|replay or devicec core SOURCE OUTPUT.")]
 struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,

@@ -161,12 +161,13 @@ def display_text(key, value, limit):
 
 
 class Project:
-    def __init__(self, root, compiler="aethc", entry=None, jxz="jxz"):
+    def __init__(self, root, compiler="aethc", entry=None, jxz="jxz", graphics=None):
         self.root = Path(root).resolve(strict=True)
         if not self.root.is_dir():
             raise ValueError("Project root must be a directory.")
         self.compiler = executable(compiler)
         self.jxz = jxz
+        self.graphics = executable(graphics) if graphics is not None else None
         self.entry = entry
         self.env = {**os.environ, "AETHC": self.compiler}
         status, version, _ = invoke([self.compiler, "--version"], self.root, self.env, 4096)
@@ -183,7 +184,28 @@ class Project:
             raise ValueError("Expected an existing .aeth or .ath file inside the project.")
         return path.relative_to(self.root).as_posix()
 
+    def graphics_plan(self, args):
+        if not self.graphics:
+            raise ValueError("The graphics planner is disabled.")
+        argv = [self.graphics, "plan", "--json"]
+        for key, flag in (("srcWidth", "--src-width"), ("srcHeight", "--src-height"),
+                          ("width", "--width"), ("height", "--height"),
+                          ("ops", "--ops"), ("mode", "--mode"), ("budget", "--budget")):
+            if key in args:
+                argv.extend([flag, str(args[key])])
+        status, stdout, stderr = invoke(argv, Path(self.graphics).parent, self.env, 65536, timeout=5)
+        if status:
+            raise ValueError(stderr.decode("utf-8", errors="replace")[:512].strip() or "Graphics planning failed.")
+        result = json.loads(stdout)
+        if (not isinstance(result, dict) or result.get("schemaVersion") != 1 or result.get("ok") is not True
+                or not isinstance(result.get("dispatches"), list)
+                or len(result["dispatches"]) != result.get("steps")):
+            raise ValueError("Invalid graphics planner response.")
+        return result
+
     def call(self, name, args):
+        if name == "graphics_plan":
+            return self.graphics_plan(args)
         cmd = "check" if name == "aether_check" else "symbols"
         entry = args.get("entry", self.entry)
         file = self.source_name(args["file"]) if "file" in args else None

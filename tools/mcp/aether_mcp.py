@@ -34,6 +34,18 @@ def object_schema(properties):
 def output_schema(name):
     text = {"type": "string"}
     number = {"type": "integer", "minimum": 0}
+    if name == "graphics_plan":
+        offset = {"type": ["integer", "null"], "minimum": 0}
+        step = object_schema({"index": number, "ops": number, "pixels": number,
+                              "sourceWords": number, "baseWords": number, "targetWords": number,
+                              "sourceOffset": offset, "targetOffset": offset})
+        plan = object_schema({"schemaVersion": {"const": 1}, "ok": {"const": True},
+                              "mode": {"enum": ["auto", "fused", "separate"]},
+                              "srcWidth": number, "srcHeight": number, "width": number, "height": number,
+                              "requestedOps": number, "ops": number, "budget": number, "passes": number,
+                              "steps": number, "bytes": number, "unfusedBytes": number,
+                              "dispatches": {"type": "array", "items": step}})
+        return {"type": "object", "oneOf": [plan, object_schema({"error": text})]}
     loc = {"$ref": "#/$defs/location"}
     pos = {"$ref": "#/$defs/position"}
     defs = {"position": object_schema({"line": number, "character": number}),
@@ -88,6 +100,18 @@ TOOLS = {item["name"]: item for item in (
 )}
 
 
+GRAPHICS_PLAN = tool(
+    "graphics_plan", "Plan a packed image pipeline and estimate transient bytes. No device execution.",
+    {"srcWidth": integer("Source width in pixels.", 1, 16384),
+     "srcHeight": integer("Source height in pixels.", 1, 16384),
+     "width": integer("Output width in pixels.", 1, 16384),
+     "height": integer("Output height in pixels.", 1, 16384),
+     "ops": integer("Image operation mask. Scaling is inferred from dimensions.", 0, 4095, default=0),
+     "mode": {**string("Execution grouping policy.", 8), "enum": ["auto", "fused", "separate"],
+              "default": "auto"},
+     "budget": integer("Transient bytes, zero for unlimited.", 0, 2**64-1, default=0)})
+
+
 def arguments_for(schema, arguments):
     properties = schema["properties"]
     for key in arguments:
@@ -106,6 +130,8 @@ def arguments_for(schema, arguments):
         if spec["type"] == "string":
             if not isinstance(value, str) or not spec["minLength"] <= len(value) <= spec["maxLength"]:
                 raise ValueError(f"{key} must be a string of 1 to {spec['maxLength']} characters.")
+            if "enum" in spec and value not in spec["enum"]:
+                raise ValueError(f"{key} must be one of {', '.join(spec['enum'])}.")
             if "\x00" in value:
                 raise ValueError(f"{key} contains a null character.")
             try:
@@ -134,6 +160,9 @@ def tool_result(data, failed=False):
 class Session:
     def __init__(self, project):
         self.project = project
+        self.tools = dict(TOOLS)
+        if getattr(project, "graphics", None):
+            self.tools["graphics_plan"] = GRAPHICS_PLAN
         self.phase = "new"
 
     def dispatch(self, message):
@@ -175,16 +204,16 @@ class Session:
         elif method == "tools/list":
             if "cursor" in params:
                 return error(request_id, -32602, "All tools are returned in one page. Omit cursor.")
-            result = {"tools": list(TOOLS.values())}
+            result = {"tools": list(self.tools.values())}
         elif method == "tools/call":
             name = params.get("name")
             arguments = params.get("arguments", {})
-            if not isinstance(name, str) or name not in TOOLS:
+            if not isinstance(name, str) or name not in self.tools:
                 return error(request_id, -32602, "Unknown tool. Use tools/list.")
             if not isinstance(arguments, dict):
                 return error(request_id, -32602, "Expected an arguments object.")
             try:
-                values = arguments_for(TOOLS[name]["inputSchema"], arguments)
+                values = arguments_for(self.tools[name]["inputSchema"], arguments)
                 result = tool_result(self.project.call(name, values))
             except (ValueError, OSError) as exc:
                 result = tool_result({"error": str(exc)[:2048]}, failed=True)
@@ -239,13 +268,21 @@ def main():
     parser.add_argument("--entry", help="Default entry relative to the project directory")
     parser.add_argument("--compiler", default=default_command("aethc"), help="Compiler executable (default: bundled aethc or PATH)")
     parser.add_argument("--jxz", default=default_command("jxz"), help="JXZ executable (default: bundled jxz or PATH)")
+    graphics = parser.add_mutually_exclusive_group()
+    graphics.add_argument("--graphics", help="Trusted aether-graphics executable for graphics_plan")
+    graphics.add_argument("--no-graphics", action="store_true", help="Disable the optional graphics_plan tool")
     args = parser.parse_args()
+    if not args.no_graphics and args.graphics is None:
+        # Only auto-enable a matched bundle. Never discover a project-local executable.
+        candidate = default_command("aether-graphics")
+        if Path(candidate).is_absolute():
+            args.graphics = candidate
     # Launching from a verified, unpacked release must preserve its inventory.
     sys.dont_write_bytecode = True
     from queries import Project
 
     try:
-        project = Project(args.root, args.compiler, args.entry, jxz=args.jxz)
+        project = Project(args.root, args.compiler, args.entry, jxz=args.jxz, graphics=args.graphics)
     except (ValueError, OSError) as exc:
         parser.exit(2, f"{parser.prog}: {exc}\n")
     try:
