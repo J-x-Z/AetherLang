@@ -27,29 +27,11 @@ impl SemanticAnalyzer {
         let mut explicit = false;
         let mut effects = vec![];
         for annotation in annotations {
-            match annotation.name.name.as_str() {
-                "pure" => explicit = true,
-                "read" | "reads" => {
-                    explicit = true;
-                    extend(&mut effects, &[Effect::Read]);
-                }
-                "write" | "writes" => {
-                    explicit = true;
-                    extend(&mut effects, &[Effect::Write]);
-                }
-                "io" => {
-                    explicit = true;
-                    extend(&mut effects, &[Effect::IO]);
-                }
-                "alloc" | "allocs" => {
-                    explicit = true;
-                    extend(&mut effects, &[Effect::Alloc]);
-                }
-                "panic" | "panics" => {
-                    explicit = true;
-                    extend(&mut effects, &[Effect::Panic]);
-                }
-                _ => {}
+            if annotation.name.name == "pure" {
+                explicit = true;
+            } else if let Some(effect) = Effect::from_name(&annotation.name.name) {
+                explicit = true;
+                extend(&mut effects, &[effect]);
             }
         }
         if let Some(known) = known {

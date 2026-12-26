@@ -43,7 +43,7 @@ pub enum GenericArg {
 #[derive(Debug, Clone)]
 pub struct Program {
     pub items: Vec<Item>,
-    /// Inner attributes: #![no_std], #![no_main], etc.
+    /// Inner attributes: #![no_std] and #![no_main].
     pub inner_attrs: Vec<Annotation>,
     /// Lexical module identity survives flattening and generic specialization.
     /// Parsed, unresolved programs leave this map empty (one module).
@@ -131,7 +131,7 @@ impl Default for Ownership {
 
 // ==================== AI-Native AST Extensions ====================
 
-/// Annotation (e.g., @inline, @test, @static)
+/// Checked declaration attributes, foreign effects and lowering-only markers.
 #[derive(Debug, Clone)]
 pub struct Annotation {
     pub name: Ident,
@@ -174,6 +174,20 @@ pub enum Effect {
     Panic,
 }
 
+impl Effect {
+    // The historical plural spellings are valid on foreign declarations.
+    // Keep parsing and whole-call-graph inference on the same vocabulary.
+    pub(super) fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "read" | "reads" => Self::Read,
+            "write" | "writes" => Self::Write,
+            "io" => Self::IO,
+            "alloc" | "allocs" => Self::Alloc,
+            "panic" | "panics" => Self::Panic,
+            _ => return None,
+        })
+    }
+}
 
 /// Struct definition
 #[derive(Debug, Clone)]
@@ -410,7 +424,7 @@ pub enum ForeignItem {
         name: Ident,
         params: Vec<Param>,
         ret_type: Option<Type>,
-        /// Annotations for AI understanding (@pure, @reads, @allocs, etc.)
+        /// Foreign effect declarations (@pure, @reads, @allocs, etc.)
         annotations: Vec<Annotation>,
         /// Whether this function is variadic (has ... at end of params)
         variadic: bool,

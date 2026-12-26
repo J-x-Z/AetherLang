@@ -937,7 +937,7 @@ impl<'a> Builder<'a> {
         }
         let output = self.type_name(self.task.output.clone());
         source += &format!(
-            "enum {}{{Pending,Ready({output}),Finished}}\n@async_frame struct {}{{phase:i32,",
+            "enum {}{{Pending,Ready({output}),Finished}}\nstruct {}{{phase:i32,",
             self.task.poll, self.task.frame
         );
         if self.inventory.heap.is_some() {
@@ -1148,6 +1148,17 @@ impl<'a> Builder<'a> {
         // Keep the public constructor anchored at its source definition. Frame
         // shape diagnostics then point at the async function, not a virtual file.
         for item in &mut items {
+            // Only this generated record is a frame. Source annotations must
+            // never be able to select the compiler's internal storage policy.
+            if let Item::Struct(frame) = item {
+                if frame.name.name == self.task.frame {
+                    frame.annotations.push(Annotation {
+                        name: Ident { name: "async_frame".into(), span: f.name.span },
+                        args: vec![],
+                        span: f.name.span,
+                    });
+                }
+            }
             if let Item::Function(constructor) = item {
                 if constructor.name.name == f.name.name {
                     constructor.name.span = f.name.span;

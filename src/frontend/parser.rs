@@ -214,12 +214,18 @@ impl Parser {
                 return Err(Error::UnexpectedToken { expected: "valid token".into(), got: message.clone(), span: token.span });
             }
         }
-        // Parse inner attributes: #![no_std], #![no_main], etc.
-        let mut inner_attrs = Vec::new();
+        let mut inner_attrs: Vec<Annotation> = Vec::new();
         while self.check(&TokenKind::Hash) {
             if let Some(next) = self.peek() {
                 if next.kind == TokenKind::Not {
-                    inner_attrs.push(self.parse_inner_attribute()?);
+                    let a = self.parse_inner_attribute()?;
+                    if !matches!(a.name.name.as_str(), "no_std" | "no_main") {
+                        return Err(Error::Expected("no_std or no_main inner attribute".into(), a.name.span));
+                    }
+                    if inner_attrs.iter().any(|prev| prev.name.name == a.name.name) {
+                        return Err(Error::Semantic { code: "E1000", message: format!("duplicate {} attribute", a.name.name), span: a.name.span });
+                    }
+                    inner_attrs.push(a);
                     continue;
                 }
             }
@@ -265,9 +271,9 @@ impl Parser {
         // Both annotation spellings may be mixed without changing their meaning.
         let mut attributes = Vec::new();
         while self.check(&TokenKind::Hash) || self.check(&TokenKind::At) {
-            attributes.push(if self.check(&TokenKind::Hash) { self.parse_attribute()? } else { self.parse_annotation()? });
+            attributes.push(self.parse_annotation()?);
         }
-        let repr = self.record_repr(&attributes)?;
+        let repr = self.check_attributes(&attributes)?;
         
         // Async remains an ordinary function until the state-machine lowering.
         let pub_async = self.check(&TokenKind::Pub) && self.peek().is_some_and(|t| matches!(&t.kind,TokenKind::Ident(n) if n=="async"));
@@ -295,7 +301,7 @@ impl Parser {
                             function.annotations = attributes;
                             Ok(Item::Function(function))
                         },
-                        TokenKind::Struct => Ok(Item::Struct(self.parse_struct_with_attrs(attributes)?)),
+                        TokenKind::Struct => Ok(Item::Struct(self.parse_struct_with_attrs(attributes, repr)?)),
                         TokenKind::Enum => {
                             self.advance(); // consume 'pub'
                             Ok(Item::Enum(self.parse_enum()?))
@@ -349,7 +355,7 @@ impl Parser {
                 func.annotations = attributes;
                 Ok(Item::Function(func))
             }
-            TokenKind::Struct => Ok(Item::Struct(self.parse_struct_with_attrs(attributes)?)),
+            TokenKind::Struct => Ok(Item::Struct(self.parse_struct_with_attrs(attributes, repr)?)),
             TokenKind::Enum => Ok(Item::Enum(self.parse_enum()?)),
             TokenKind::Impl => Ok(Item::Impl(self.parse_impl()?)),
             TokenKind::Interface => Ok(Item::Interface(self.parse_interface()?)),
@@ -383,17 +389,12 @@ impl Parser {
     }
 
     // Reject ambiguous ABI declarations before an item can discard annotations.
-    fn record_repr(&self, attributes: &[Annotation]) -> Result<Option<Repr>> {
+    fn record_repr(kind: Option<&TokenKind>, attributes: &[Annotation]) -> Result<Option<Repr>> {
         let mut representations = attributes.iter().filter(|a| a.name.name == "repr");
         let Some(first) = representations.next() else { return Ok(None) };
         if let Some(other) = representations.next() {
             return Err(Error::Expected("duplicate record representation".into(), other.span));
         }
-        let kind = if self.check(&TokenKind::Pub) {
-            self.peek().map(|t| &t.kind)
-        } else {
-            Some(self.current_kind())
-        };
         if !matches!(kind, Some(TokenKind::Struct | TokenKind::Union)) {
             return Err(Error::Expected("repr requires a struct or union".into(), first.span));
         }
@@ -405,30 +406,40 @@ impl Parser {
         }
     }
 
-    /// Parse an attribute: #[name] or #[name(args)]
-    fn parse_attribute(&mut self) -> Result<Annotation> {
-        let start_span = self.current().span;
-        self.expect(TokenKind::Hash)?;
-        self.expect(TokenKind::LBracket)?;
-        
-        let name = self.parse_annotation_name()?;
-        
-        let mut args = Vec::new();
-        if self.check(&TokenKind::LParen) {
-            self.advance(); // consume '('
-            while !self.check(&TokenKind::RParen) && !self.is_at_end() {
-                args.push(self.parse_expr()?);
-                if !self.consume(&TokenKind::Comma) {
-                    break;
-                }
+    // Validate before dispatch: several AST item kinds do not store attributes.
+    // Never allow a discarded attribute to appear to select a layout or ABI.
+    fn check_attributes(&self, attrs: &[Annotation]) -> Result<Option<Repr>> {
+        let kind = if self.check(&TokenKind::Pub) {
+            self.peek().map(|t| &t.kind)
+        } else {
+            Some(self.current_kind())
+        };
+        let repr = Self::record_repr(kind, attrs)?;
+        for (i, a) in attrs.iter().enumerate() {
+            let name = a.name.name.as_str();
+            let error = |message| Error::Semantic {
+                code: if name == "drop" { "E2405" } else { "E1000" },
+                message, span: a.name.span,
+            };
+            match name {
+                "repr" => continue, // record_repr also checks duplicate layouts
+                // Repeating a bare export marker has always been idempotent.
+                "no_mangle" if matches!(kind, Some(TokenKind::Fn | TokenKind::Static)) => continue,
+                "no_mangle" => return Err(error("no_mangle requires a function or static definition".into())),
+                "drop" | "simd" | "naked" | "interrupt" | "volatile" => (),
+                _ => return Err(error(format!("unknown declaration attribute '{name}'"))),
             }
-            self.expect(TokenKind::RParen)?;
+            if !matches!(kind, Some(TokenKind::Fn)) {
+                if matches!(kind, Some(TokenKind::Static)) && name != "drop" {
+                    return Err(Error::semantic_expected("E2202", "only #[no_mangle] is supported on static definitions", a.name.span));
+                }
+                return Err(error(format!("@{name} requires a function definition")));
+            }
+            if attrs[..i].iter().any(|other| other.name.name == name) {
+                return Err(error(format!("duplicate @{name} annotation")));
+            }
         }
-        
-        let end_token = self.expect(TokenKind::RBracket)?;
-        let span = start_span.merge(&end_token.span);
-        
-        Ok(Annotation { name, args, span })
+        Ok(repr)
     }
 
     /// Parse a function definition
@@ -545,20 +556,11 @@ impl Parser {
             
             while !self.check(&TokenKind::RBracket) && !self.is_at_end() {
                 if let TokenKind::Ident(ref name) = self.current_kind().clone() {
-                    let effect = match name.as_str() {
-                        "read" => Effect::Read,
-                        "write" => Effect::Write,
-                        "io" => Effect::IO,
-                        "alloc" => Effect::Alloc,
-                        "panic" => Effect::Panic,
-                        _ => {
-                            return Err(Error::UnexpectedToken {
-                                expected: "read, write, io, alloc, or panic".to_string(),
-                                got: name.clone(),
-                                span: self.current().span,
-                            });
-                        }
-                    };
+                    let effect = Effect::from_name(name).ok_or_else(|| Error::UnexpectedToken {
+                        expected: "read, write, io, alloc, or panic".to_string(),
+                        got: name.clone(),
+                        span: self.current().span,
+                    })?;
                     self.advance();
                     effects.push(effect);
                     if !self.consume(&TokenKind::Comma) { break; }
@@ -635,28 +637,36 @@ impl Parser {
         }
     }
 
-    /// Parse an annotation: @name or @name(args)
+    /// Both spellings share one parameter grammar. A bare marker cannot
+    /// silently accept even an empty argument list.
     fn parse_annotation(&mut self) -> Result<Annotation> {
         let start = self.current().span;
-        self.expect(TokenKind::At)?;
-        
-        let name = self.parse_annotation_name()?;
-        
-        // Parse optional arguments: @name(arg1, arg2)
-        let args = if self.consume(&TokenKind::LParen) {
-            let mut args = Vec::new();
-            while !self.check(&TokenKind::RParen) && !self.is_at_end() {
-                args.push(self.parse_expr()?);
-                if !self.consume(&TokenKind::Comma) {
-                    break;
-                }
-            }
-            self.expect(TokenKind::RParen)?;
-            args
+        let bracket = self.consume(&TokenKind::Hash);
+        if bracket {
+            self.expect(TokenKind::LBracket)?;
         } else {
-            Vec::new()
-        };
-        
+            self.expect(TokenKind::At)?;
+        }
+        let name = self.parse_annotation_name()?;
+        let mut args = Vec::new();
+        if self.check(&TokenKind::LParen) {
+            if name.name != "repr" {
+                return Err(Error::Semantic {
+                    code: if name.name == "drop" { "E2405" } else { "E1000" },
+                    message: format!("attribute '{}' does not take arguments", name.name),
+                    span: self.current().span,
+                });
+            }
+            self.advance();
+            let mut groups = 0;
+            while self.consume(&TokenKind::LParen) { groups += 1; }
+            args.push(Expr::Ident(self.parse_ident()?));
+            for _ in 0..groups { self.expect(TokenKind::RParen)?; }
+            self.consume(&TokenKind::Comma);
+            self.expect(TokenKind::RParen)?;
+        }
+        if bracket { self.expect(TokenKind::RBracket)?; }
+
         Ok(Annotation {
             name,
             args,
@@ -1789,7 +1799,7 @@ impl Parser {
 
     // ==================== Struct, Enum, Impl, Interface, Const ====================
 
-    fn parse_struct_with_attrs(&mut self, annotations: Vec<Annotation>) -> Result<StructDef> {
+    fn parse_struct_with_attrs(&mut self, annotations: Vec<Annotation>, repr: Option<Repr>) -> Result<StructDef> {
         let start = self.current().span;
 
         let is_pub = self.consume(&TokenKind::Pub);
@@ -1840,6 +1850,13 @@ impl Parser {
 
         self.expect(TokenKind::RBrace)?;
 
+        if matches!(repr, Some(Repr::Transparent)) && fields.len() != 1 {
+            return Err(Error::Semantic {
+                code: "E1000",
+                message: "repr(transparent) requires exactly one field".into(),
+                span: name.span,
+            });
+        }
         Ok(StructDef {
             name,
             generic_params,
@@ -2249,7 +2266,19 @@ impl Parser {
         // Parse any @annotations before the item
         let mut annotations = Vec::new();
         while self.check(&TokenKind::At) {
-            annotations.push(self.parse_annotation()?);
+            let a = self.parse_annotation()?;
+            let name = a.name.name.as_str();
+            if name != "pure" && Effect::from_name(name).is_none() {
+                return Err(Error::Semantic {
+                    code: if name == "drop" { "E2405" } else { "E1000" },
+                    message: format!("unknown foreign effect annotation '{name}'"),
+                    span: a.name.span,
+                });
+            }
+            annotations.push(a);
+        }
+        if !annotations.is_empty() && !self.check(&TokenKind::Fn) {
+            return Err(Error::Expected("effect annotation requires a function".into(), start));
         }
 
         match self.current_kind() {
