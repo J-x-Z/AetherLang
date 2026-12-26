@@ -1,0 +1,211 @@
+// One compute-only command list transaction. Work on a private state image
+// until every transition, binding, dispatch and submission has been checked.
+use alloc::alloc_zeroed;
+extern "C" {
+    fn free(p:*void);
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+}
+pub const ADX_FALLBACK:i32=1;
+pub const ADX_INVALID:i32=-1;
+pub const ADX_BOUNDS:i32=-2;
+pub const ADX_STATE:i32=-3;
+pub const ADX_HAZARD:i32=-4;
+pub const ADX_MEMORY:i32=-5;
+pub const ADX_SPACE:i32=-6;
+pub const ADX_NONE:u32=4294967295;
+pub const ADX_COMMON:u32=0;
+pub const ADX_UAV:u32=8;
+pub const ADX_SRV:u32=64;
+pub const ADX_PSO:u32=1;
+pub const ADX_CBV:u32=2;
+pub const ADX_READ:u32=3;
+pub const ADX_WRITE:u32=4;
+pub const ADX_TRANSITION:u32=5;
+pub const ADX_FENCE:u32=6;
+pub const ADX_DISPATCH:u32=7;
+pub const ADX_EXECUTE:u32=8;
+pub const ADX_NATIVE:u32=9;
+pub struct ADXResource {pub words:u32,pub state:u32,pub pending_uav:u32}
+pub struct ADXOp {pub op:u32,pub a:u32,pub b:u32,pub c:u32,pub d:u32,pub e:u32}
+pub struct ADXPacket {pub op:u32,pub flags:u32,pub a:u32,pub b:u32,pub c:u32,pub d:u32,pub e:u32,pub f:u32}
+pub struct ADXReport {
+    pub at:u32,pub packets:u32,pub dispatches:u32,pub binds:u32,
+    pub elided:u32,pub barriers:u32,pub variants:u32,pub submits:u32
+}
+struct DXState {
+    views:[ADXResource;64],count:u32,params:*u32,blocks:u32,pipelines:u32,
+    pso:*ADXOp,bound:u32,block:u32,srv:[u32;2],dst:u32,work:bool,
+    output:*ADXPacket,stats:*ADXReport
+}
+#[no_mangle]
+pub fn adx_abi()->u32 {1}
+fn valid_state(v:u32)->bool {v==ADX_COMMON || v==ADX_UAV || v==ADX_SRV}
+fn clear_bindings(s:*DXState) {
+    s.pso=0 as *ADXOp;
+    s.bound=ADX_NONE;s.block=ADX_NONE;s.srv[0]=ADX_NONE;s.srv[1]=ADX_NONE;s.dst=ADX_NONE;
+    s.work=false;
+}
+// AGCmd is kept at the link boundary so standalone users do not pull in a
+// second copy of the graphics SDK's command optimizer or native GPU drivers.
+fn emit(s:*DXState,op:u32,flags:u32,a:u32,b:u32,c:u32,d:u32,e:u32) {
+    s.output[s.stats.packets]=ADXPacket{op:op,flags:flags,a:a,b:b,c:c,d:d,e:e,f:0};
+    s.stats.packets+=1;
+}
+fn transition(s:*DXState,r:*ADXOp)->i32 {
+    if r.d!=0 || r.e!=0 {return ADX_FALLBACK;}
+    if r.op==ADX_TRANSITION {
+        if r.a>=s.count {return ADX_BOUNDS;}
+        if !valid_state(r.b) || !valid_state(r.c) {return ADX_FALLBACK;}
+        if s.views[r.a].state!=r.b || r.b==r.c {return ADX_STATE;}
+        s.views[r.a].state=r.c;
+        s.views[r.a].pending_uav=0;
+    } else {
+        if r.b!=0 || r.c!=0 {return ADX_FALLBACK;}
+        if r.a==ADX_NONE {
+            let mut i:u32=0;
+            while i<s.count {s.views[i].pending_uav=0;i+=1;}
+        } else {
+            if r.a>=s.count {return ADX_BOUNDS;}
+            if s.views[r.a].state!=ADX_UAV {return ADX_STATE;}
+            s.views[r.a].pending_uav=0;
+        }
+    }
+    // The target barrier covers the full compute queue. Adjacent resource
+    // transitions still update their states even when one barrier suffices.
+    if s.stats.packets!=0 && s.output[s.stats.packets-1].op==4 {s.stats.elided+=1;}
+    else {emit(s,4,0,0,0,0,0,0);s.stats.barriers+=1;}
+    0
+}
+fn dispatch(s:*DXState,r:*ADXOp)->i32 {
+    if r.b!=1 || r.c!=1 || r.d!=0 || r.e!=0 {return ADX_FALLBACK;}
+    let ps:*ADXOp=s.pso;
+    if ps==0 as *ADXOp || s.block==ADX_NONE || s.dst==ADX_NONE || s.srv[0]==ADX_NONE ||
+       (ps.b==2 && s.srv[1]==ADX_NONE) {return ADX_STATE;}
+    let a:u32=s.srv[0];
+    let b:u32=if ps.b==2 {s.srv[1]} else {a};
+    if s.views[a].state!=ADX_SRV || s.views[b].state!=ADX_SRV || s.views[s.dst].state!=ADX_UAV {
+        return ADX_STATE;
+    }
+    if s.views[s.dst].pending_uav!=0 {return ADX_HAZARD;}
+    let params:*u32=s.params+s.block*32;
+    let n:u32=params[0];
+    if n==0 || n>4194240 || r.a!=(n+63)/64 || n>s.views[a].words ||
+       n>s.views[b].words || n>s.views[s.dst].words {return ADX_BOUNDS;}
+    let mut pipeline:u32=ps.a;
+    if ps.c!=ADX_NONE && params[ps.d]==ps.e {pipeline=ps.c;s.stats.variants+=1;}
+    if s.bound!=pipeline {
+        emit(s,1,0,pipeline,0,0,0,0);
+        s.bound=pipeline;s.stats.binds+=1;
+    } else {s.stats.elided+=1;}
+    emit(s,5,0,s.block,a,b,s.dst,n);
+    s.views[s.dst].pending_uav=1;
+    s.stats.dispatches+=1;s.work=true;
+    0
+}
+fn lower_one(s:*DXState,r:*ADXOp)->i32 {
+    if r.op==ADX_PSO {
+        if r.a>=s.pipelines || (r.c!=ADX_NONE && r.c>=s.pipelines) {return ADX_BOUNDS;}
+        if r.b==0 || r.b>2 {return ADX_FALLBACK;}
+        if r.c==ADX_NONE {
+            if r.d!=0 || r.e!=0 {return ADX_INVALID;}
+        } else if r.d==0 || r.d>=32 || r.a==r.c {return ADX_INVALID;}
+        s.pso=r;
+        return 0;
+    }
+    if r.op==ADX_TRANSITION || r.op==ADX_FENCE {return transition(s,r);}
+    if r.op==ADX_DISPATCH {return dispatch(s,r);}
+    if r.c!=0 || r.d!=0 || r.e!=0 {return ADX_FALLBACK;}
+    if r.op==ADX_CBV {
+        if r.b!=0 {return ADX_FALLBACK;}
+        if r.a>=s.blocks {return ADX_BOUNDS;}
+        if s.block==r.a {s.stats.elided+=1;}
+        s.block=r.a;
+    } else if r.op==ADX_READ {
+        if r.a>1 {return ADX_FALLBACK;}
+        if r.b>=s.count {return ADX_BOUNDS;}
+        if s.srv[r.a]==r.b {s.stats.elided+=1;}
+        s.srv[r.a]=r.b;
+    } else if r.op==ADX_WRITE {
+        if r.a!=0 {return ADX_FALLBACK;}
+        if r.b>=s.count {return ADX_BOUNDS;}
+        if s.dst==r.b {s.stats.elided+=1;}
+        s.dst=r.b;
+    } else if r.op==ADX_EXECUTE {
+        if r.b>1 || r.a!=0 {return ADX_FALLBACK;}
+        if !s.work {return ADX_STATE;}
+        emit(s,6,r.b,r.a,0,0,0,0);
+        clear_bindings(s);
+        s.stats.submits+=1;
+    } else {return ADX_FALLBACK;}
+    0
+}
+fn lower_list(s:*DXState,ops:*ADXOp,count:u32)->i32 {
+    clear_bindings(s);
+    let mut i:u32=0;
+    while i<count {
+        s.stats.at=i;
+        let rc:i32=lower_one(s,ops+i);
+        if rc!=0 {return rc;}
+        i+=1;
+    }
+    if ops[count-1].op!=ADX_EXECUTE {return ADX_STATE;}
+    s.stats.at=count;
+    0
+}
+#[no_mangle]
+pub fn adx_lower(resources:*ADXResource,n:u32,params:*u32,blocks:u32,pipelines:u32,
+                ops:*ADXOp,count:u32,out:*ADXPacket,cap:u32,report:*ADXReport)->i32 {
+    if report==0 as *ADXReport {return ADX_INVALID;}
+    *report=ADXReport{at:0,packets:0,dispatches:0,binds:0,elided:0,barriers:0,variants:0,submits:0};
+    if resources==0 as *ADXResource || n==0 || n>64 || params==0 as *u32 ||
+       blocks==0 || blocks>1024 || pipelines==0 || pipelines>4096 ||
+       ops==0 as *ADXOp || count==0 || count>4096 || (cap!=0 && out==0 as *ADXPacket) {
+        return ADX_INVALID;
+    }
+    let mut i:u32=0;
+    while i<n {
+        if !valid_state(resources[i].state) {return ADX_FALLBACK;}
+        if resources[i].words==0 || resources[i].pending_uav>1 ||
+           (resources[i].state!=ADX_UAV && resources[i].pending_uav!=0) {return ADX_INVALID;}
+        i+=1;
+    }
+    let s:*DXState=alloc_zeroed(1,size_of(DXState) as u64) as *DXState;
+    if s==0 as *DXState {return ADX_MEMORY;}
+    s.output=alloc_zeroed((2*count) as u64,size_of(ADXPacket) as u64) as *ADXPacket;
+    if s.output==0 as *ADXPacket {free(s as *void);return ADX_MEMORY;}
+    s.count=n;s.params=params;s.blocks=blocks;s.pipelines=pipelines;s.stats=report;
+    let bytes:usize=(n as usize)*size_of(ADXResource);
+    memcpy(&mut s.views[0] as *ADXResource as *void,resources as *void,bytes);
+    let mut rc:i32=lower_list(s,ops,count);
+    if rc==0 && out!=0 as *ADXPacket {
+        if cap<report.packets {rc=ADX_SPACE;}
+        else {
+            memcpy(out as *void,s.output as *void,(report.packets as usize)*size_of(ADXPacket));
+            memcpy(resources as *void,&s.views[0] as *ADXResource as *void,bytes);
+        }
+    }
+    free(s.output as *void);free(s as *void);
+    rc
+}
+
+// Stop at the first ExecuteCommandLists boundary. Isolated lists can be
+// routed back to a native backend without losing their byte-for-byte input.
+// The host must resynchronize resource state before resuming after fallback.
+#[no_mangle]
+pub fn adx_next(resources:*ADXResource,n:u32,params:*u32,blocks:u32,pipelines:u32,
+               ops:*ADXOp,count:u32,out:*ADXPacket,cap:u32,report:*ADXReport,span:*u32)->i32 {
+    if span==0 as *u32 {return ADX_INVALID;}
+    *span=0;
+    if ops==0 as *ADXOp || count==0 {return ADX_INVALID;}
+    let mut i:u32=0;
+    while i<count && i<4096 {
+        if ops[i].op==ADX_EXECUTE {
+            *span=i+1;
+            let rc:i32=adx_lower(resources,n,params,blocks,pipelines,ops,i+1,out,cap,report);
+            if rc==0 && out!=0 as *ADXPacket {out[report.packets-1].flags=0;}
+            return rc;
+        }
+        i+=1;
+    }
+    ADX_STATE
+}

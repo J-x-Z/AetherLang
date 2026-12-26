@@ -1,0 +1,385 @@
+// Closed compute grammar. Bind numeric slots here, never splice HLSL names
+// or unparsed source into generated code. The device frontend checks it again.
+use model::*;
+use runtime::*;
+use async_model::AsyncText;
+use async_text::{at_text,at_new};
+
+const DX_VALUE:u32=1;
+const DX_PARAM:u32=2;
+const DX_SRV:u32=3;
+const DX_UAV:u32=4;
+const DX_TID:u32=5;
+const DX_INDEX:u32=6;
+const DX_LOCAL:u32=7;
+const DX_OP:u32=8;
+const DX_BLOCK:u32=9;
+
+struct DXBinding {name:*u8,kind:u32,id:u32}
+struct DXExpr {
+    kind:u32,id:u32,op:*u8,left:*DXExpr,right:*DXExpr,
+    depth:u32,unsigned:bool
+}
+pub struct DXShader {
+    ctx:*BootContext, source:*u8, size:u64, at:u64, line:u32, column:u32,
+    pub error:*u8, pub error_line:u32, pub error_column:u32,
+    token:*u8, ident:bool, literal:bool, unsigned:bool, number:u32,
+    symbols:[DXBinding;80], bindings:u32, srv_mask:u32, has_out:bool, locals:u32, nodes:u32,
+    pub fields:[*u8;32],pub params:u32,pub folded:u32,pub slot:i32,pub code:*AsyncText
+}
+fn bad(s:*DXShader,reason:*u8)->bool {
+    if s.error==0 as *u8 {s.error=reason;}
+    false
+}
+fn same(x:*u8,y:*u8)->bool {x!=0 as *u8 && y!=0 as *u8 && strcmp(x,y)==0}
+fn is_word(c:u8)->bool {(c>=65 && c<=90) || (c>=97 && c<=122) || c==95}
+fn is_digit(c:u8)->bool {c>=48 && c<=57}
+fn advance(s:*DXShader) {
+    if s.source[s.at]==10 {s.line+=1;s.column=1;} else {s.column+=1;}
+    s.at+=1;
+}
+fn token(s:*DXShader)->bool {
+    if s.error!=0 as *u8 || s.ctx.failed {return false;}
+    let p:*u8=s.source;
+    // device_read supplies the extra NUL byte, even for a full-size input.
+    while s.at<s.size {
+        let c:u8=p[s.at];
+        if c==32 || c==9 || c==10 || c==13 {advance(s);continue;}
+        if c==47 && p[s.at+1]==47 {
+            while s.at<s.size && p[s.at]!=10 {advance(s);}
+            continue;
+        }
+        if c==47 && p[s.at+1]==42 {
+            advance(s);advance(s);
+            while s.at<s.size && !(p[s.at]==42 && p[s.at+1]==47) {advance(s);}
+            if s.at==s.size {return bad(s,"unterminated comment");}
+            advance(s);advance(s);continue;
+        }
+        break;
+    }
+    s.error_line=s.line;s.error_column=s.column;
+    s.ident=false;s.literal=false;s.unsigned=false;
+    if s.at==s.size {s.token="";return true;}
+    let start:u64=s.at;
+    let first:u8=p[start];
+    if is_word(first) {
+        while is_word(p[s.at]) || is_digit(p[s.at]) {advance(s);}
+        s.ident=true;
+    } else if is_digit(first) {
+        let mut base:u64=10;
+        if first==48 && (p[start+1]==120 || p[start+1]==88) {
+            base=16;advance(s);advance(s);
+        } else if first==48 && is_digit(p[start+1]) {return bad(s,"octal literals unsupported");}
+        let begin:u64=s.at;
+        let mut v:u64=0;
+        while s.at<s.size {
+            let c:u8=p[s.at];
+            let mut d:u64=16;
+            if is_digit(c) {d=(c-48) as u64;}
+            if c>=65 && c<=70 {d=(c-55) as u64;}
+            if c>=97 && c<=102 {d=(c-87) as u64;}
+            if d>=base {break;}
+            v=v*base+d;
+            if v>4294967295 {return bad(s,"uint literal overflow");}
+            advance(s);
+        }
+        if s.at==begin {return bad(s,"empty numeric literal");}
+        if p[s.at]==85 || p[s.at]==117 {s.unsigned=true;advance(s);}
+        if is_word(p[s.at]) || is_digit(p[s.at]) || p[s.at]==46 {return bad(s,"unsupported literal");}
+        if !s.unsigned && v>2147483647 {return bad(s,"large uint requires a u suffix");}
+        s.literal=true;s.number=v as u32;
+    } else {
+        if first==0 || first>=128 {return bad(s,"non-ASCII token");}
+        advance(s);
+        if (first==60 || first==62) && (p[s.at]==first || p[s.at]==61) {advance(s);}
+    }
+    if s.at-start>63 {return bad(s,"token exceeds 63 bytes");}
+    s.token=boot_copy(s.ctx,p+start,s.at-start);
+    !s.ctx.failed
+}
+fn is(s:*DXShader,t:*u8)->bool {same(s.token,t)}
+fn need(s:*DXShader,t:*u8)->bool {
+    if !is(s,t) {return bad(s,"unsupported token or missing delimiter");}
+    token(s)
+}
+fn find_name(s:*DXShader,name:*u8)->*DXBinding {
+    let mut i:u32=0;
+    while i<s.bindings {
+        if same(s.symbols[i].name,name) {return &s.symbols[i] as *DXBinding;}
+        i+=1;
+    }
+    0 as *DXBinding
+}
+fn identifier(s:*DXShader)->*u8 {
+    if !s.ident || is(s,"uint") || is(s,"uint3") || is(s,"main") || is(s,"void") ||
+       is(s,"min") || is(s,"max") || is(s,"true") || is(s,"false") || is(s,"register") ||
+       is(s,"if") || is(s,"return") || is(s,"const") || is(s,"cbuffer") {
+        bad(s,"expected a non-reserved identifier");return 0 as *u8;
+    }
+    let name:*u8=s.token;
+    if !token(s) {return 0 as *u8;}
+    name
+}
+fn bind_name(s:*DXShader,name:*u8,kind:u32,id:u32)->bool {
+    if name==0 as *u8 || s.bindings>=80 || find_name(s,name)!=0 as *DXBinding {
+        return bad(s,"duplicate binding or excessive locals");
+    }
+    s.symbols[s.bindings]=DXBinding{name:name,kind:kind,id:id};
+    s.bindings+=1;
+    true
+}
+fn reg(s:*DXShader)->bool {need(s,":") && need(s,"register") && need(s,"(")}
+fn declaration(s:*DXShader)->bool {
+    if is(s,"cbuffer") {
+        if s.params!=0 || !token(s) {return bad(s,"only one b0 supported");}
+        let name:*u8=identifier(s);
+        if !bind_name(s,name,DX_BLOCK,0) || !reg(s) || !need(s,"b0") || !need(s,")") ||
+           !need(s,"{") {return false;}
+        while is(s,"uint") {
+            if s.params==32 || !token(s) {return bad(s,"cbuffer exceeds 32 uints");}
+            let field:*u8=identifier(s);
+            if !bind_name(s,field,DX_PARAM,s.params) || !need(s,";") {return false;}
+            s.fields[s.params]=field;
+            s.params+=1;
+        }
+        if s.params==0 || !need(s,"}") {return bad(s,"expected scalar uint fields");}
+        if is(s,";") {return token(s);}
+        return true;
+    }
+    let writable:bool=is(s,"RWStructuredBuffer");
+    if !writable && !is(s,"StructuredBuffer") {return bad(s,"unsupported resource type");}
+    if !token(s) || !need(s,"<") || !need(s,"uint") || !need(s,">") {return false;}
+    let name:*u8=identifier(s);
+    if name==0 as *u8 || !reg(s) {return false;}
+    if writable {
+        if s.has_out || !is(s,"u0") {return bad(s,"one output at u0 required");}
+        s.has_out=true;
+        if !bind_name(s,name,DX_UAV,0) {return false;}
+    } else {
+        let slot:u32=if is(s,"t0") {0} else {1};
+        let bit:u32=(1 as u32)<<slot;
+        if (!is(s,"t0") && !is(s,"t1")) || (s.srv_mask&bit)!=0 {
+            return bad(s,"only distinct t0 and t1 are supported");
+        }
+        s.srv_mask=s.srv_mask|bit;
+        if !bind_name(s,name,DX_SRV,slot) {return false;}
+    }
+    token(s) && need(s,")") && need(s,";")
+}
+pub fn dx_srv_count(s:*DXShader)->u32 {if s.srv_mask==3 {2} else {1}}
+fn index_expr(s:*DXShader)->bool {
+    let b:*DXBinding=find_name(s,s.token);
+    if b==0 as *DXBinding {return bad(s,"expected lane index");}
+    if b.kind==DX_TID {return token(s) && need(s,".") && need(s,"x");}
+    if b.kind==DX_INDEX {return token(s);}
+    bad(s,"index must be the current dispatch lane")
+}
+
+fn node(s:*DXShader,kind:u32,id:u32)->*DXExpr {
+    if s.nodes>=256 {bad(s,"expression budget exceeded");return 0 as *DXExpr;}
+    let p:*DXExpr=boot_alloc(s.ctx,size_of(DXExpr) as u64) as *DXExpr;
+    if p!=0 as *DXExpr {
+        s.nodes+=1;p.kind=kind;p.id=id;p.depth=1;p.unsigned=true;
+    }
+    p
+}
+fn precedence(s:*DXShader)->u32 {
+    if is(s,"|") {return 1;}
+    if is(s,"^") {return 2;}
+    if is(s,"&") {return 3;}
+    if is(s,"<<") || is(s,">>") {return 4;}
+    if is(s,"+") || is(s,"-") {return 5;}
+    if is(s,"*") || is(s,"/") || is(s,"%") {return 6;}
+    0
+}
+fn combine(s:*DXShader,op:*u8,a:*DXExpr,b:*DXExpr)->*DXExpr {
+    if a==0 as *DXExpr || b==0 as *DXExpr {return 0 as *DXExpr;}
+    let shift:bool=same(op,"<<") || same(op,">>");
+    let div:bool=same(op,"/") || same(op,"%");
+    if (shift && (b.kind!=DX_VALUE || b.id>=32)) || (div && (b.kind!=DX_VALUE || b.id==0)) {
+        bad(s,"shift or divisor must be a safe literal");return 0 as *DXExpr;
+    }
+    if a.kind==DX_VALUE && b.kind==DX_VALUE {
+        let x:u64=a.id as u64;
+        let y:u64=b.id as u64;
+        let mut v:u64=0;
+        if same(op,"+") {v=x+y;}
+        else if same(op,"-") {v=x+4294967296-y;}
+        else if same(op,"*") {v=x*y;}
+        else if same(op,"/") {v=x/y;}
+        else if same(op,"%") {v=x%y;}
+        else if same(op,"<<") {v=x<<y;}
+        else if same(op,">>") {v=x>>y;}
+        else if same(op,"|") {v=x|y;}
+        else if same(op,"^") {v=x^y;}
+        else if same(op,"&") {v=x&y;}
+        else if same(op,"min") {v=if x<y {x} else {y};}
+        else if same(op,"max") {v=if x>y {x} else {y};}
+        else {bad(s,"unsupported operator");return 0 as *DXExpr;}
+        let unsigned:bool=a.unsigned || (!shift && b.unsigned);
+        if !unsigned && ((same(op,"-") && x<y) || (!same(op,"-") && v>2147483647)) {
+            bad(s,"ambiguous signed constant expression");return 0 as *DXExpr;
+        }
+        a.id=v as u32;a.unsigned=unsigned;
+        s.folded+=1;
+        return a;
+    }
+    if b.kind==DX_VALUE && ((b.id==1 && same(op,"*")) ||
+       (b.id==0 && (same(op,"+") || same(op,"^")))) {s.folded+=1;return a;}
+    let depth:u32=if a.depth>b.depth {a.depth} else {b.depth};
+    if depth>=24 {bad(s,"expression nesting exceeds limit");return 0 as *DXExpr;}
+    let p:*DXExpr=node(s,DX_OP,0);
+    if p!=0 as *DXExpr {p.op=op;p.left=a;p.right=b;p.depth=depth+1;}
+    p
+}
+fn atom(s:*DXShader,depth:u32)->*DXExpr {
+    if s.literal {
+        let p:*DXExpr=node(s,DX_VALUE,s.number);
+        if p==0 as *DXExpr {return p;}
+        p.unsigned=s.unsigned;
+        if !token(s) {return 0 as *DXExpr;}
+        return p;
+    }
+    if is(s,"(") {
+        if !token(s) {return 0 as *DXExpr;}
+        let v:*DXExpr=expression(s,1,depth+1);
+        if !need(s,")") {return 0 as *DXExpr;}
+        return v;
+    }
+    if is(s,"min") || is(s,"max") {
+        let op:*u8=s.token;
+        if !token(s) || !need(s,"(") {return 0 as *DXExpr;}
+        let a:*DXExpr=expression(s,1,depth+1);
+        if !need(s,",") {return 0 as *DXExpr;}
+        let b:*DXExpr=expression(s,1,depth+1);
+        if !need(s,")") {return 0 as *DXExpr;}
+        return combine(s,op,a,b);
+    }
+    let b:*DXBinding=find_name(s,s.token);
+    if b==0 as *DXBinding || b.kind==DX_UAV || b.kind==DX_BLOCK {
+        bad(s,"invalid scalar or read from output");return 0 as *DXExpr;
+    }
+    if b.kind==DX_TID || b.kind==DX_INDEX {
+        if !index_expr(s) {return 0 as *DXExpr;}
+        return node(s,DX_INDEX,0);
+    }
+    if !token(s) {return 0 as *DXExpr;}
+    if b.kind==DX_SRV && (!need(s,"[") || !index_expr(s) || !need(s,"]")) {return 0 as *DXExpr;}
+    node(s,b.kind,b.id)
+}
+fn expression(s:*DXShader,min_prec:u32,depth:u32)->*DXExpr {
+    if depth>24 {bad(s,"expression nesting exceeds limit");return 0 as *DXExpr;}
+    let mut left:*DXExpr=atom(s,depth);
+    while left!=0 as *DXExpr && precedence(s)>=min_prec {
+        let level:u32=precedence(s);
+        let op:*u8=s.token;
+        if !token(s) {return 0 as *DXExpr;}
+        let right:*DXExpr=expression(s,level+1,depth+1);
+        left=combine(s,op,left,right);
+    }
+    left
+}
+
+fn put_u32(t:*AsyncText,v:u32) {
+    let mut buf:[u8;16]=[0;16];
+    snprintf(&mut buf[0] as *u8,16,"%u",v);
+    at_text(t,&buf[0] as *u8);
+}
+fn emit_expr(s:*DXShader,e:*DXExpr) {
+    let t:*AsyncText=s.code;
+    if e.kind==DX_VALUE {put_u32(t,e.id);}
+    else if e.kind==DX_LOCAL {at_text(t,"v");put_u32(t,e.id);}
+    else if e.kind==DX_INDEX {at_text(t,"i");}
+    else if e.kind==DX_SRV {at_text(t,if e.id==0 {"src[i]"} else {"base[i]"});}
+    else if e.kind==DX_PARAM {
+        if s.slot==e.id as i32 {at_text(t,"special");}
+        else {at_text(t,"p[");put_u32(t,e.id);at_text(t,"]");}
+    } else {
+        let call:bool=same(e.op,"min") || same(e.op,"max");
+        if call {at_text(t,e.op);}
+        at_text(t,"(");emit_expr(s,e.left);
+        at_text(t,if call {","} else {e.op});
+        emit_expr(s,e.right);at_text(t,")");
+    }
+}
+fn local(s:*DXShader)->bool {
+    if is(s,"const") && !token(s) {return false;}
+    if !need(s,"uint") {return false;}
+    let name:*u8=identifier(s);
+    if name==0 as *u8 || !need(s,"=") {return false;}
+    let e:*DXExpr=expression(s,1,0);
+    if e==0 as *DXExpr || !need(s,";") {return false;}
+    if e.kind==DX_VALUE {return bind_name(s,name,DX_VALUE,e.id);}
+    if !bind_name(s,name,DX_LOCAL,s.locals) {return false;}
+    at_text(s.code,"let v");put_u32(s.code,s.locals);at_text(s.code,":u32=");
+    emit_expr(s,e);at_text(s.code,";\n");
+    s.locals+=1;
+    true
+}
+fn dx_parse(s:*DXShader,field:*u8,default_value:u32)->bool {
+    if !token(s) {return false;}
+    while !is(s,"[") {
+        if !declaration(s) {return false;}
+    }
+    if !s.has_out || (s.srv_mask&1)==0 || s.params==0 {return bad(s,"need b0, t0, and u0");}
+    if !need(s,"[") || !need(s,"numthreads") || !need(s,"(") || !need(s,"64") ||
+       !need(s,",") || !need(s,"1") || !need(s,",") || !need(s,"1") || !need(s,")") ||
+       !need(s,"]") || !need(s,"void") || !need(s,"main") || !need(s,"(") ||
+       !need(s,"uint3") {return false;}
+    let tid:*u8=identifier(s);
+    if !bind_name(s,tid,DX_TID,0) || !need(s,":") || !need(s,"SV_DispatchThreadID") ||
+       !need(s,")") || !need(s,"{") {return false;}
+    if is(s,"uint") {
+        if !token(s) {return false;}
+        let lane:*u8=identifier(s);
+        if !need(s,"=") || !index_expr(s) || !need(s,";") ||
+           !bind_name(s,lane,DX_INDEX,0) {return false;}
+    }
+    // An exact upper bound in b0[0] makes the tail of the last group inert.
+    if !need(s,"if") || !need(s,"(") || !index_expr(s) {return false;}
+    let early:bool=is(s,">=");
+    if !need(s,if early {">="} else {"<"}) || !need(s,s.fields[0]) || !need(s,")") {return false;}
+    if early {
+        if !need(s,"return") || !need(s,";") {return false;}
+    } else if !need(s,"{") {return false;}
+    let t:*AsyncText=at_new(s.ctx);
+    if s.ctx.failed {return false;}
+    s.code=t;
+    at_text(t,"fn kernel(p:ReadU32, src:ReadU32, base:ReadU32, dst:WriteU32) {\nlet i:u32=global_id();\n");
+    if field!=0 as *u8 {
+        let selected:*DXBinding=find_name(s,field);
+        if selected==0 as *DXBinding || selected.kind!=DX_PARAM || selected.id==0 {
+            return bad(s,"specialization must name a non-count cbuffer field");
+        }
+        s.slot=selected.id as i32;
+        at_text(t,"let special:u32=special_u32(0,");put_u32(t,default_value);
+        at_text(t,");\nif special!=p[");put_u32(t,selected.id);
+        at_text(t,"] {if i==0 {dst[len(dst)]=0;}} else ");
+    }
+    at_text(t,"if i<p[0] {\n");
+    while is(s,"uint") || is(s,"const") {if !local(s) {return false;}}
+    let target:*DXBinding=find_name(s,s.token);
+    if target==0 as *DXBinding || target.kind!=DX_UAV {return bad(s,"expected one output assignment");}
+    if !token(s) || !need(s,"[") || !index_expr(s) || !need(s,"]") || !need(s,"=") {return false;}
+    let e:*DXExpr=expression(s,1,0);
+    if e==0 as *DXExpr || !need(s,";") {return false;}
+    at_text(t,"dst[i]=");emit_expr(s,e);at_text(t,";\n}\n}\n");
+    if !early && !need(s,"}") {return false;}
+    if !need(s,"}") || !is(s,"") {return bad(s,"unexpected trailing declarations");}
+    !s.ctx.failed
+}
+pub fn dx_hlsl(ctx:*BootContext,field:*u8,value:u32)->*DXShader {
+    let s:*DXShader=boot_alloc(ctx,size_of(DXShader) as u64) as *DXShader;
+    if s==0 as *DXShader {return s;}
+    s.ctx=ctx;s.source=ctx.source;s.size=ctx.length;
+    s.line=1;s.column=1;s.slot=-1;
+    let mut i:u64=0;
+    while i<s.size {
+        if s.source[i]==0 || s.source[i]==92 {
+            s.error="NUL and preprocessor continuations unsupported";return s;
+        }
+        i+=1;
+    }
+    if !dx_parse(s,field,value) {bad(s,"unsupported HLSL");}
+    s
+}
