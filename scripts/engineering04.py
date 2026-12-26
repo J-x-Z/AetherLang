@@ -171,8 +171,11 @@ class Session:
     def kernel(self):
         self.suite("assembly","--cross")
         zig=["--zig",self.args.zig] if self.args.zig else []
-        self.suite("cross_hosted","--seed",self.seed,"--qemu",*zig)
-        self.suite("bootstrap_kernel_target","--qemu","--arm-qemu","--seed",self.seed)
+        # A cross Clang may not have a native macOS SDK. Keep CC for host
+        # builds and select the guest compiler only for foreign objects.
+        cross=self.env.get("AETHER_DEBUG_CC",self.env["CC"])
+        self.suite("cross_hosted","--seed",self.seed,"--qemu","--cc",cross,*zig)
+        self.suite("bootstrap_kernel_target","--qemu","--arm-qemu","--cc",cross,"--seed",self.seed)
         self.call("guest-debug",*self.py,ROOT/"tests/debug04.py","--compiler",self.compiler,
                   "--work",self.out/"guest-debug","--report",self.out/"guest.json","--emulated")
 

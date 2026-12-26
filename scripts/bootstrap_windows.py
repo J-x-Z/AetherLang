@@ -61,11 +61,13 @@ def decode(command):
 for case in cases:
  r=run('host argv encoder oracle',[quote_binary,*case]);assert decode(r.stdout.decode())==case,(case,r.stdout)
 
-run('seed checks selected platform',[seed,'check',selected/'aethc.aeth'])
+# Select both the Windows host implementation and the Windows codegen ABI.
+target=['--target','x86_64-pc-windows-gnu']
+run('seed checks selected platform',[seed,'check',selected/'aethc.aeth',*target])
 products=[]
 for backend in ['c','llvm']:
  emitted=w/('compiler.c' if backend=='c' else 'compiler.ll')
- run('Aether emits '+backend,[seed,selected/'aethc.aeth','--emit-'+backend,'-o',emitted])
+ run('Aether emits '+backend,[seed,selected/'aethc.aeth',*target,'--emit-'+backend,'-o',emitted])
  for level in [0,2]:
   binary=w/f'aethc-{backend}-O{level}.exe'
   run(f'cross link {backend} O{level}',[a.zig,'cc','-target','x86_64-windows-gnu',f'-O{level}',emitted,'-lbcrypt','-lshell32','-o',binary]);products.append(inspect_pe(binary, {'CreateProcessW','GetCommandLineW','MoveFileExW','_errno'}))

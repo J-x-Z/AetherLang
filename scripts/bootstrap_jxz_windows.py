@@ -20,9 +20,10 @@ cache=base/'zig-cache';cache.mkdir(exist_ok=True);env={**os.environ,'TMPDIR':str
 def save():(w/'results.json').write_text(json.dumps(report,indent=2))
 def run(label,cmd):
  r=subprocess.run(list(map(str,cmd)),env=env,capture_output=True,timeout=240);records.append({'label':label,'command':list(map(str,cmd)),'status':r.returncode,'stdout':r.stdout.decode(errors='replace'),'stderr':r.stderr.decode(errors='replace')});save();assert r.returncode==0,(label,r.stdout,r.stderr)
-run('check Windows JXZ',[seed,'check',source/'main.aeth','-I',stdlib]);products=[]
+target=['--target','x86_64-pc-windows-gnu','-I',stdlib]
+run('check Windows JXZ',[seed,'check',source/'main.aeth',*target]);products=[]
 for backend in ['c','llvm']:
- emitted=w/('jxz.c' if backend=='c' else 'jxz.ll');run('emit '+backend,[seed,source/'main.aeth','-I',stdlib,'--emit-'+backend,'-o',emitted])
+ emitted=w/('jxz.c' if backend=='c' else 'jxz.ll');run('emit '+backend,[seed,source/'main.aeth',*target,'--emit-'+backend,'-o',emitted])
  for opt in [0,2]:
   out=w/f'jxz-{backend}-O{opt}.exe';run(f'cross link {backend} O{opt}',[a.zig,'cc','-target','x86_64-windows-gnu',f'-O{opt}',emitted,'-lbcrypt','-lshell32','-o',out]);products.append(inspect_pe(out,{'CreateProcessW','FindFirstFileW','GetCommandLineW','CreateHardLinkW','_errno'}))
 # Actual generated foreign-record offsets are checked against the target SDK.

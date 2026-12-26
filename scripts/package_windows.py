@@ -28,13 +28,14 @@ p.add_argument('--work-dir', required=True, type=Path, help='cross-build logs an
 p.add_argument('--revision', default='HEAD', help='committed source revision, resolved once')
 p.add_argument('--zig', default='zig')
 p.add_argument('--zig-cache', type=Path, help='reuse an existing Zig global cache')
-p.add_argument('--quantum-seed', type=Path, help='Rust LLVM seed for the optional QISA and Vulkan tools')
+p.add_argument('--quantum-seed', type=Path, help='Override the Aether-built compiler for optional QISA/Vulkan tools')
 p.add_argument('--vulkan-include', type=Path, help='directory containing vulkan/vulkan.h')
 p.add_argument('--vulkan-library', type=Path, help='Windows x64 Vulkan import library')
 a = p.parse_args()
-quantum = (a.quantum_seed, a.vulkan_include, a.vulkan_library)
-if any(quantum) and not all(quantum):
-    p.error('supply --quantum-seed, --vulkan-include and --vulkan-library together')
+if a.vulkan_include and a.vulkan_library:
+    a.quantum_seed = a.quantum_seed or a.compiler
+elif a.quantum_seed or a.vulkan_include or a.vulkan_library:
+    p.error('supply --vulkan-include and --vulkan-library together for the quantum kit')
 repo = Path(__file__).resolve().parents[1]
 out, base, seed = a.output.resolve(), a.work_dir.resolve(), a.compiler.resolve(strict=True)
 if out.exists():
@@ -222,10 +223,13 @@ try:
     for name, exe in [('compiler','aethc.exe'),('jxz','jxz.exe')]:
         shutil.copy2(cross[name][0]/exe, stage/exe)
     shutil.copytree(source/'stdlib',stage/'stdlib')
-    # Native self-hosted tools resolve platform modules at the library root.
+    # Current compilers resolve adapters by target. Keep POSIX originals for
+    # Linux cross builds. Frozen older revisions still need root overlays.
+    target_aware = b'BT_WINDOWS_GNU' in (source/'src_aether/core/model.aeth').read_bytes()
     platform_modules = {}
     for adapter in sorted((source/'stdlib/windows').glob('*.aeth')):
-        shutil.copy2(adapter, stage/'stdlib'/adapter.name)
+        if not target_aware:
+            shutil.copy2(adapter, stage/'stdlib'/adapter.name)
         platform_modules['stdlib/'+adapter.name] = 'stdlib/windows/'+adapter.name
     shutil.copytree(cross['compiler'][0]/'source',stage/'source/core')
     shutil.copytree(cross['jxz'][0]/'source',stage/'source/jxz')
@@ -349,7 +353,10 @@ run `python tests/package_quantum.py . --device vulkan` for the GPU comparison.
                   platform_selection={'source/core/host_platform.aeth':'platform_windows.aeth',
                                       'source/jxz/host.aeth':'host_windows.aeth'},
                   products=products, files=files)
-    manifest['platform_selection'].update(platform_modules)
+    if target_aware:
+        manifest['target_adapters']=platform_modules
+    else:
+        manifest['platform_selection'].update(platform_modules)
     if a.quantum_seed:
         manifest.update(quantum_seed_sha256=sha(a.quantum_seed), observation_devices=['cpu', 'vulkan'])
     (stage/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n')
