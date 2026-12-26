@@ -1,0 +1,8 @@
+ASX1
+# Divide EDX:EAX by ECX. Check the quotient, store it or trap on zero.
+f7 f1
+85 c0
+74 03
+89 07
+c3
+0f 0b

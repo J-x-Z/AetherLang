@@ -1,0 +1,275 @@
+// Restricted x86-64 numerical fixtures. The cache stores decoded data only.
+use sys_blocks_ops::*;
+use sys_wire::{sys_get};
+extern "C" {
+    fn calloc(count:usize,size:usize)->*void;
+    fn free(p:*void);
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+}
+@repr(C)
+pub struct ABBlock {
+    pub start:u32,pub end:u32,pub count:u32,pub fall:u32,pub taken:u32,pub reserved:u32,
+    pub visits:u64
+}
+@repr(C)
+pub struct ABStats {
+    pub bytes:u32,pub instructions:u32,pub blocks:u32,pub edges:u32,
+    pub interpreted:u64,pub cached:u64,pub translations:u64,pub hits:u64,pub evictions:u64
+}
+pub struct ABSlot {pub tag:u32,pub count:u32,pub ops:[ABOp;16]}
+pub struct ABProgram {
+    pub stats:ABStats,pub code:[u8;512],pub map:[u32;512],pub cfg:[ABBlock;512],
+    pub slots:[ABSlot;8]
+}
+pub fn ab_empty_op()->ABOp {
+    ABOp{pc:0,next:0,target:0,op:0,dst:0,src:0,width:0,reserved:0,imm:0}
+}
+fn ab_disp(x:u8)->u64 {((x as i8) as i64) as u64}
+fn ab_group(g:u32)->u32 {
+    if g==0 {return AB_ADD;} if g==1 {return AB_OR;}
+    if g==4 {return AB_AND;} if g==5 {return AB_SUB;}
+    if g==6 {return AB_XOR;} if g==7 {return AB_CMP;}
+    0
+}
+// Every byte access is preceded by a remaining-length check. Register fields
+// are exactly three bits. The only memory bases are RSI and RDI byte offsets.
+fn ab_read(buf:*u8,n:u32,at:u32,q:*ABOp)->bool {
+    if at>=n {return false;}
+    q.pc=at;q.target=AB_DONE;q.dst=0;q.src=0;q.imm=0;q.reserved=0;q.width=4;
+    let mut i:u32=at;
+    let mut tag:u32=buf[i] as u32;i+=1;
+    if tag==195 {q.op=AB_RET;q.next=i;return true;}
+    if tag==235 || (tag>=112 && tag<=127) {
+        if i>=n {return false;}
+        q.op=if tag==235 {AB_JMP} else {AB_JCC};q.dst=tag&15;
+        q.target=(i+1)+(ab_disp(buf[i]) as u32);q.next=i+1;
+        return true;
+    }
+    let mut prefix:u32=0;
+    if tag==72 || tag==243 || tag==102 {
+        if i>=n {return false;}
+        prefix=tag;tag=buf[i] as u32;i+=1;
+        if prefix==72 {q.width=8;}
+        if prefix!=72 && tag!=15 {return false;}
+    }
+    if tag>=184 && tag<=191 {
+        if n-i<q.width {return false;}
+        q.op=AB_MOV;q.dst=tag&7;q.src=8;q.imm=sys_get(buf+i,q.width,0);
+        q.next=i+q.width;return true;
+    }
+    let mut ext:u32=0;
+    if tag==15 {
+        if prefix==72 || i>=n {return false;}
+        ext=buf[i] as u32;i+=1;
+        if ext==11 && prefix==0 {q.op=AB_UD;q.next=i;return true;}
+    }
+    if i>=n {return false;}
+    let modrm:u32=buf[i] as u32;i+=1;
+    let m:u32=modrm>>6;
+    let r:u32=(modrm>>3)&7;
+    let base:u32=modrm&7;
+    q.next=i;
+    if m!=3 {
+        if m>1 || base<6 {return false;}
+        if tag==139 {q.op=AB_LOAD;}
+        else if tag==137 {q.op=AB_STORE;}
+        else if tag==15 && (ext==16 || ext==17) && prefix!=102 {
+            q.op=if ext==16 {AB_XLOAD} else {AB_XSTORE};
+            q.width=if prefix==243 {4} else {16};
+        } else {return false;}
+        q.dst=r;q.src=base;
+        if m==1 {
+            if i>=n {return false;}
+            q.imm=ab_disp(buf[i]);q.next=i+1;
+        }
+        return true;
+    }
+    q.dst=base;q.src=r;
+    if tag==15 {
+        q.dst=r;q.src=base;
+        if ext==175 && prefix==0 {q.op=AB_MUL;return true;}
+        if prefix==102 {
+            if ext!=254 && ext!=250 {return false;}
+            q.op=if ext==254 {AB_PADD} else {AB_PSUB};q.width=16;return true;
+        }
+        if ext==88 {q.op=AB_FADD;}
+        else if ext==92 {q.op=AB_FSUB;}
+        else if ext==89 {q.op=AB_FMUL;}
+        else {return false;}
+        q.width=if prefix==243 {4} else {16};return true;
+    }
+    if tag==247 && r==6 && prefix==0 {q.op=AB_DIV;return true;}
+    if tag==131 || tag==129 {
+        q.op=ab_group(r);q.src=8;
+        if q.op==0 || i>=n {return false;}
+        if tag==131 {q.imm=ab_disp(buf[i]);q.next=i+1;}
+        else {
+            if n-i<4 {return false;}
+            q.imm=((sys_get(buf+i,4,0) as i32) as i64) as u64;q.next=i+4;
+        }
+        return true;
+    }
+    if tag==133 {q.op=AB_TEST;return true;}
+    if (tag&2)!=0 {q.dst=r;q.src=base;}
+    if tag==137 || tag==139 {q.op=AB_MOV;return true;}
+    if tag>=64 || (tag&5)!=1 {return false;}
+    q.op=ab_group(tag>>3);q.op!=0
+}
+fn ab_decode(p:*ABProgram,pc:u32,q:*ABOp)->bool {
+    ab_read(&mut p.code[0] as *u8,p.stats.bytes,pc,q)
+}
+fn ab_validate(p:*ABProgram,bad:*u32)->i32 {
+    let n:u32=p.stats.bytes;
+    let mut leader:[u8;512]=[0;512];leader[0]=1;
+    let mut op:ABOp=ab_empty_op();
+    let q:*ABOp=&mut op as *ABOp;
+    let mut pc:u32=0;
+    while pc<n {
+        bad[0]=pc;
+        if !ab_decode(p,pc,q) {return AB_DECODE;}
+        p.map[pc]=1;p.stats.instructions+=1;
+        if q.op==AB_JMP || q.op==AB_JCC {
+            if q.target>=n {return AB_TARGET;}
+            leader[q.target]=1;
+        }
+        if q.op>=AB_JCC && q.next<n {leader[q.next]=1;}
+        if q.next==n && q.op!=AB_RET && q.op!=AB_UD && q.op!=AB_JMP {return AB_TARGET;}
+        pc=q.next;
+    }
+    pc=0;
+    let mut count:u32=0;
+    while pc<n {
+        bad[0]=pc;
+        if !ab_decode(p,pc,q) {return AB_DECODE;}
+        if q.target!=AB_DONE && p.map[q.target]==0 {return AB_TARGET;}
+        if leader[pc]!=0 || count==16 {
+            p.cfg[p.stats.blocks].start=pc;
+            p.stats.blocks+=1;count=0;
+        }
+        p.map[pc]=p.stats.blocks;
+        let b:*ABBlock=&mut p.cfg[p.stats.blocks-1] as *ABBlock;
+        count+=1;b.count=count;b.end=q.next;b.taken=q.target;
+        b.fall=if q.op>=AB_JMP {AB_DONE} else {q.next};
+        pc=q.next;
+    }
+    let mut j:u32=0;
+    while j<p.stats.blocks {
+        if p.cfg[j].fall!=AB_DONE {p.stats.edges+=1;}
+        if p.cfg[j].taken!=AB_DONE {p.stats.edges+=1;}
+        j+=1;
+    }
+    0
+}
+#[no_mangle]
+pub fn asys_blocks_abi()->u32 {1}
+#[no_mangle]
+pub fn asys_blocks_new(code:*u8,n:u32,out:**ABProgram,bad_pc:*u32)->i32 {
+    if code==0 as *u8 || n==0 || out==0 as **ABProgram {return AB_INVALID;}
+    if n>512 {return AB_LIMIT;}
+    let p:*ABProgram=calloc(1,size_of(ABProgram)) as *ABProgram;
+    if p==0 as *ABProgram {return AB_NOMEM;}
+    p.stats.bytes=n;
+    memcpy((&mut p.code[0] as *u8) as *void,code as *void,n as usize);
+    let mut bad:u32=0;
+    let rc:i32=ab_validate(p,&mut bad as *u32);
+    if rc!=0 {
+        if bad_pc!=0 as *u32 {bad_pc[0]=bad;}
+        free(p as *void);return rc;
+    }
+    out[0]=p;0
+}
+#[no_mangle]
+pub fn asys_blocks_drop(p:*ABProgram) {free(p as *void);}
+#[no_mangle]
+pub fn asys_blocks_instruction(p:*ABProgram,pc:u32,out:*ABOp)->i32 {
+    if p==0 as *ABProgram || out==0 as *ABOp {return AB_INVALID;}
+    if pc>=p.stats.bytes || p.map[pc]==0 {return AB_TARGET;}
+    if !ab_decode(p,pc,out) {return AB_DECODE;}
+    0
+}
+#[no_mangle]
+pub fn asys_blocks_block(p:*ABProgram,id:u32,out:*ABBlock)->i32 {
+    if p==0 as *ABProgram || out==0 as *ABBlock || id>=p.stats.blocks {return AB_INVALID;}
+    out[0]=p.cfg[id];0
+}
+#[no_mangle]
+pub fn asys_blocks_stats(p:*ABProgram,out:*ABStats)->i32 {
+    if p==0 as *ABProgram || out==0 as *ABStats {return AB_INVALID;}
+    out[0]=p.stats;0
+}
+#[no_mangle]
+pub fn asys_blocks_reset(p:*ABProgram)->i32 {
+    if p==0 as *ABProgram {return AB_INVALID;}
+    let mut i:u32=0;
+    while i<p.stats.blocks {p.cfg[i].visits=0;i+=1;}
+    i=0;while i<8 {p.slots[i].tag=0;i+=1;}
+    p.stats.interpreted=0;p.stats.cached=0;p.stats.translations=0;
+    p.stats.hits=0;p.stats.evictions=0;
+    0
+}
+fn ab_step(s:*ABState,data:*u8,n:u32,q:*ABOp)->i32 {
+    let mut pc:u32=q.next;
+    let mut status:i32=0;
+    if q.op<=AB_MUL {
+        let v:u64=if q.src==8 {q.imm} else {s.r[q.src]};
+        ab_integer(s,q.op,q.dst,v,q.width);
+    } else if q.op==AB_DIV {status=ab_divide(s,q.dst);}
+    else if q.op<=AB_XSTORE {status=ab_memory(s,data,n,q.op,q.dst,q.src,q.width,q.imm);}
+    else if q.op<=AB_PSUB {status=ab_vector(s,q.op,q.dst,q.src,q.width);}
+    else if q.op==AB_JCC {
+        let take:i32=ab_condition(s,q.dst);
+        if take<0 {return take;}
+        if take!=0 {pc=q.target;}
+    } else if q.op==AB_JMP {pc=q.target;}
+    else if q.op==AB_RET {pc=AB_DONE;}
+    else {return AB_TRAP;}
+    if status!=0 {return status;}
+    s.pc=pc;s.steps+=1;0
+}
+fn ab_promote(p:*ABProgram,id:u32,slot:*ABSlot)->i32 {
+    if slot.tag!=0 {p.stats.evictions+=1;}
+    slot.tag=0;slot.count=0;
+    let mut pc:u32=p.cfg[id].start;
+    while slot.count<p.cfg[id].count {
+        let op:*ABOp=&mut slot.ops[slot.count] as *ABOp;
+        if !ab_decode(p,pc,op) {return AB_DECODE;}
+        pc=op.next;slot.count+=1;
+    }
+    slot.tag=id+1;p.stats.translations+=1;0
+}
+#[no_mangle]
+pub fn asys_blocks_run(p:*ABProgram,s:*ABState,data:*u8,n:u32,budget:u64,mode:u32)->i32 {
+    if p==0 as *ABProgram || mode>1 {return AB_INVALID;}
+    let begin:i32=ab_begin(s,data,n,budget);if begin!=0 {return begin;}
+    let limit:u64=s.steps+budget;
+    let mut op:ABOp=ab_empty_op();
+    let q:*ABOp=&mut op as *ABOp;
+    while s.pc!=AB_DONE {
+        if s.pc>=p.stats.bytes || p.map[s.pc]==0 {return AB_TARGET;}
+        if s.steps==limit {return AB_YIELD;}
+        let id:u32=p.map[s.pc]-1;
+        let b:*ABBlock=&mut p.cfg[id] as *ABBlock;
+        if mode==1 && b.start==s.pc {
+            b.visits+=1;
+            let slot:*ABSlot=&mut p.slots[id&7] as *ABSlot;
+            if slot.tag==id+1 {p.stats.hits+=1;}
+            else if b.visits>=3 {
+                let rc:i32=ab_promote(p,id,slot);if rc!=0 {return rc;}
+            }
+            if slot.tag==id+1 {
+                let mut i:u32=0;
+                while i<slot.count {
+                    if s.steps==limit {return AB_YIELD;}
+                    let rc:i32=ab_step(s,data,n,&mut slot.ops[i] as *ABOp);
+                    if rc!=0 {return rc;}
+                    i+=1;p.stats.cached+=1;
+                }
+                continue;
+            }
+        }
+        if !ab_decode(p,s.pc,q) {return AB_DECODE;}
+        let rc:i32=ab_step(s,data,n,q);if rc!=0 {return rc;}
+        p.stats.interpreted+=1;
+    }
+    0
+}

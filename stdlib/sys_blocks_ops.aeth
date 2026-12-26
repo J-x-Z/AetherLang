@@ -1,0 +1,193 @@
+// ASB1 architectural state and checked semantics shared by the interpreter,
+// decoded blocks and offline Aether code. No host addresses in guest state.
+use sys_wire::{sys_get,sys_put,AS_MAX};
+use simd::{f32x4_load,f32x4_store,f32x4_add,f32x4_sub,f32x4_mul,i32x4_load,i32x4_store,i32x4_add,i32x4_sub};
+extern "C" {fn memcpy(dst:*void,src:*void,n:usize)->*void;}
+
+pub const AB_YIELD:i32=1;
+pub const AB_INVALID:i32=-1;
+pub const AB_DECODE:i32=-2;
+pub const AB_TARGET:i32=-3;
+pub const AB_MEMORY:i32=-4;
+pub const AB_ZERO:i32=-5;
+pub const AB_OVERFLOW:i32=-6;
+pub const AB_TRAP:i32=-7;
+pub const AB_FLAGS:i32=-8;
+pub const AB_FLOAT:i32=-9;
+pub const AB_LIMIT:i32=-10;
+pub const AB_NOMEM:i32=-11;
+pub const AB_DONE:u32=4294967295;
+pub const AB_CF:u32=1;
+pub const AB_PF:u32=4;
+pub const AB_AF:u32=16;
+pub const AB_ZF:u32=64;
+pub const AB_SF:u32=128;
+pub const AB_OF:u32=2048;
+pub const AB_MASK:u32=2261;
+pub const AB_MOV:u32=1;
+pub const AB_ADD:u32=2;
+pub const AB_SUB:u32=3;
+pub const AB_CMP:u32=4;
+pub const AB_XOR:u32=5;
+pub const AB_AND:u32=6;
+pub const AB_OR:u32=7;
+pub const AB_TEST:u32=8;
+pub const AB_MUL:u32=9;
+pub const AB_DIV:u32=10;
+pub const AB_LOAD:u32=11;
+pub const AB_STORE:u32=12;
+pub const AB_XLOAD:u32=13;
+pub const AB_XSTORE:u32=14;
+pub const AB_FADD:u32=15;
+pub const AB_FSUB:u32=16;
+pub const AB_FMUL:u32=17;
+pub const AB_PADD:u32=18;
+pub const AB_PSUB:u32=19;
+pub const AB_JCC:u32=20;
+pub const AB_JMP:u32=21;
+pub const AB_RET:u32=22;
+pub const AB_UD:u32=23;
+
+@repr(C)
+pub struct ABState {
+    pub r:[u64;8],pub x:[f32;32],pub pc:u32,pub flags:u32,pub defined:u32,
+    pub fault_size:u32,pub fault_address:u64,pub steps:u64
+}
+@repr(C)
+pub struct ABOp {
+    pub pc:u32,pub next:u32,pub target:u32,pub op:u32,pub dst:u32,pub src:u32,
+    pub width:u32,pub reserved:u32,pub imm:u64
+}
+
+pub fn ab_begin(s:*ABState,data:*u8,n:u32,budget:u64)->i32 {
+    if s==0 as *ABState || (n!=0 && data==0 as *u8) {return AB_INVALID;}
+    if n>16777216 || budget>AS_MAX-s.steps {return AB_LIMIT;}
+    if (s.defined&(~AB_MASK))!=0 || (s.flags&(~s.defined))!=0 {return AB_FLAGS;}
+    s.fault_size=0;s.fault_address=0;
+    0
+}
+pub fn ab_mask(w:u32)->u64 {if w==4 {4294967295} else {AS_MAX}}
+pub fn ab_integer(s:*ABState,op:u32,d:u32,v:u64,w:u32) {
+    let mask:u64=ab_mask(w);
+    let b:u64=v&mask;
+    if op==AB_MOV {s.r[d]=b;return;}
+    let a:u64=s.r[d]&mask;
+    if op==AB_MUL {
+        let product:i64=((a as i32) as i64)*((b as i32) as i64);
+        s.r[d]=(product as u64)&4294967295;
+        s.defined=AB_CF|AB_OF;
+        s.flags=if product!=((product as i32) as i64) {s.defined} else {0};
+        return;
+    }
+    let sign:u64=(mask>>1)+1;
+    let mut result:u64=0;
+    let mut f:u32=0;
+    s.defined=AB_MASK;
+    if op==AB_ADD {
+        result=(a+b)&mask;
+        if result<a {f=AB_CF;}
+        if (((~(a^b))&(a^result))&sign)!=0 {f=f|AB_OF;}
+    } else if op==AB_SUB || op==AB_CMP {
+        result=(a-b)&mask;
+        if a<b {f=AB_CF;}
+        if (((a^b)&(a^result))&sign)!=0 {f=f|AB_OF;}
+    } else {
+        s.defined=AB_MASK^AB_AF;
+        if op==AB_XOR {result=a^b;}
+        else if op==AB_OR {result=a|b;}
+        else {result=a&b;}
+    }
+    if ((a^b^result)&16)!=0 && (s.defined&AB_AF)!=0 {f=f|AB_AF;}
+    if result==0 {f=f|AB_ZF;}
+    if (result&sign)!=0 {f=f|AB_SF;}
+    let fold:u32=((result^(result>>4))&15) as u32;
+    if (((38505 as u32)>>fold)&1)!=0 {f=f|AB_PF;}
+    s.flags=f;
+    if op!=AB_CMP && op!=AB_TEST {s.r[d]=result;}
+}
+pub fn ab_divide(s:*ABState,d:u32)->i32 {
+    let divisor:u64=s.r[d]&4294967295;
+    if divisor==0 {return AB_ZERO;}
+    let high:u64=s.r[2]&4294967295;
+    if high>=divisor {return AB_OVERFLOW;}
+    let dividend:u64=(high<<32)|(s.r[0]&4294967295);
+    s.r[0]=dividend/divisor;s.r[2]=dividend%divisor;
+    s.defined=0;s.flags=0;
+    0
+}
+// The sixteen short Jcc forms use precisely the listed input flags.
+pub fn ab_condition(s:*ABState,cc:u32)->i32 {
+    let bits:u32=s.flags;
+    let pair:u32=cc>>1;
+    let mut need:u32=0;
+    let mut yes:bool=false;
+    if pair==0 {need=AB_OF;}
+    else if pair==1 {need=AB_CF;}
+    else if pair==2 {need=AB_ZF;}
+    else if pair==3 {need=AB_CF|AB_ZF;}
+    else if pair==4 {need=AB_SF;}
+    else if pair==5 {need=AB_PF;}
+    else {
+        need=AB_SF|AB_OF;
+        yes=((bits&AB_SF)!=0)!=((bits&AB_OF)!=0);
+        if pair==7 {need=need|AB_ZF;yes=yes || (bits&AB_ZF)!=0;}
+    }
+    if (s.defined&need)!=need {return AB_FLAGS;}
+    if pair<6 {yes=(bits&need)!=0;}
+    if yes!=((cc&1)!=0) {return 1;}
+    0
+}
+pub fn ab_memory(s:*ABState,data:*u8,n:u32,op:u32,d:u32,base:u32,w:u32,disp:u64)->i32 {
+    let addr:u64=s.r[base]+disp;
+    let overflow:bool=if disp<=127 {addr<s.r[base]} else {addr>s.r[base]};
+    if overflow || addr>(n as u64) || (w as u64)>(n as u64)-addr {
+        s.fault_address=addr;s.fault_size=w;return AB_MEMORY;
+    }
+    let p:*u8=data+(addr as usize);
+    if op==AB_LOAD {s.r[d]=sys_get(p,w,0);}
+    else if op==AB_STORE {sys_put(p,w,0,s.r[d]);}
+    else {
+        let x:*f32=&mut s.x[d*4] as *f32;
+        if op==AB_XLOAD {
+            memcpy(x as *void,p as *void,w as usize);
+            if w==4 {x[1]=0.0;x[2]=0.0;x[3]=0.0;}
+        } else {memcpy(p as *void,x as *void,w as usize);}
+    }
+    0
+}
+fn ab_finite(x:*f32)->bool {
+    let bits:u64=sys_get(x as *u8,4,0);
+    (bits&2139095040)!=2139095040
+}
+pub fn ab_vector(s:*ABState,op:u32,d:u32,src:u32,w:u32)->i32 {
+    let x:*f32=&mut s.x[d*4] as *f32;
+    let y:*f32=&mut s.x[src*4] as *f32;
+    if op==AB_PADD || op==AB_PSUB {
+        let a:i32x4=i32x4_load(x as *i32);
+        let b:i32x4=i32x4_load(y as *i32);
+        if op==AB_PADD {i32x4_store(x as *i32,i32x4_add(a,b));}
+        else {i32x4_store(x as *i32,i32x4_sub(a,b));}
+        return 0;
+    }
+    let mut i:u32=0;
+    while i<w/4 {
+        if !ab_finite(x+i) || !ab_finite(y+i) {return AB_FLOAT;}
+        i+=1;
+    }
+    let mut result:[f32;4]=[0.0;4];
+    let q:*f32=&mut result[0] as *f32;
+    if w==4 {
+        if op==AB_FADD {q[0]=x[0]+y[0];}
+        else if op==AB_FSUB {q[0]=x[0]-y[0];}
+        else {q[0]=x[0]*y[0];}
+    } else {
+        let a:f32x4=f32x4_load(x);
+        let b:f32x4=f32x4_load(y);
+        if op==AB_FADD {f32x4_store(q,f32x4_add(a,b));}
+        else if op==AB_FSUB {f32x4_store(q,f32x4_sub(a,b));}
+        else {f32x4_store(q,f32x4_mul(a,b));}
+    }
+    i=0;while i<w/4 {if !ab_finite(q+i) {return AB_FLOAT;}i+=1;}
+    memcpy(x as *void,q as *void,w as usize);
+    0
+}

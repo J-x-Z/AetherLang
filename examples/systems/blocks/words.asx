@@ -1,0 +1,13 @@
+ASX1
+# Unsigned 32-bit feedback over a bounded array. ESI=count, RDI=byte offset.
+b8 78 56 34 12    # mov eax, 0x12345678
+85 f6             # test esi, esi
+74 11             # jz done
+8b 0f             # loop: mov ecx, [rdi]
+01 c1             # add ecx, eax
+31 c8             # xor eax, ecx
+89 0f             # mov [rdi], ecx
+48 83 c7 04       # add rdi, 4
+83 ee 01          # sub esi, 1
+75 ef             # jnz loop
+c3                # done

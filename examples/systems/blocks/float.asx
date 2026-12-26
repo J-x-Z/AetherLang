@@ -1,0 +1,10 @@
+ASX1
+# Two four-lane vectors at offsets 0 and 16. Output needs 52 bytes.
+0f 10 07
+0f 10 4f 10
+0f 59 c1
+0f 58 c1
+f3 0f 5c c1
+0f 11 47 20
+f3 0f 11 4f 30
+c3
