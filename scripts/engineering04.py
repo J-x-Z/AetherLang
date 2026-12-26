@@ -123,6 +123,7 @@ class Session:
 
     def cpu(self):
         self.suite("smoke",*self.jargs)
+        self.suite("symbols",*(["--quick"] if self.args.profile=="cpu" else []))
         self.suite("host_abi",*(["--seed",self.seed] if self.seed else []),
                    *(["--quick"] if self.args.profile=="cpu" else []))
         self.suite("script_parity",*(["--seed",self.seed] if self.seed else []),

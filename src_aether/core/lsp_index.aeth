@@ -95,8 +95,11 @@ pub fn ls_at(ctx:*BootContext,index:*LspIndex,path:*u8,line:i64,column:i64)->*Ls
  while item!=0 as *LspOccurrence{if (item.token.line as i64)-1==line && strcmp(item.token.path,path)==0{let range:LspRange=ls_token_range(ctx,item.token);if range.line as i64==line&&column>=range.column as i64&&column<range.end_column as i64{return item;}}item=item.next;}return 0 as *LspOccurrence;
 }
 pub fn ls_same_symbol(a:*BootNode,b:*BootNode)->bool{
- let x:*BootToken=ls_name_token(ls_original(a));let y:*BootToken=ls_name_token(ls_original(b));
- return x!=0 as *BootToken&&y!=0 as *BootToken&&x.line==y.line&&x.column==y.column&&strcmp(x.path,y.path)==0;
+ return ls_same_token(ls_name_token(ls_original(a)),ls_name_token(ls_original(b)));
+}
+pub fn ls_same_token(x:*BootToken,y:*BootToken)->bool {
+ return x!=0 as *BootToken && y!=0 as *BootToken &&
+        (x==y || (x.line==y.line && x.column==y.column && strcmp(x.path,y.path)==0));
 }
 pub fn ls_type(out:*LspBuffer,ty:*BootType,depth:i32){
  if ty==0 as *BootType{ls_text(out,"?");return;}if depth>64{ls_text(out,"...");return;}

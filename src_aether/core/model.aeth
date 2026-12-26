@@ -126,7 +126,9 @@ pub struct BootContext {
 
 pub struct BootImport { alias:*u8,symbol:*u8,target:*BootModule,wildcard:bool,exported:bool,token:*BootToken,next:*BootImport }
 pub struct BootExport { name:*u8,item:*BootNode,next:*BootExport }
-pub struct BootModule { exports:*BootExport,has_reexports:bool,id:i32,inline_module:bool,path:*u8,directory:*u8,source:*u8,length:u64,tokens:*BootToken,items:*BootNode,imports:*BootImport,state:i32,next:*BootModule }
+// Lazy byte-to-Unicode index used by source tools. Never attached to tokens.
+pub struct SourceAnchor {at:u64,start:u64,line:i32,scalars:i32,units:i32}
+pub struct BootModule { anchors:*SourceAnchor,anchor_count:u64,exports:*BootExport,has_reexports:bool,id:i32,inline_module:bool,path:*u8,directory:*u8,source:*u8,length:u64,tokens:*BootToken,items:*BootNode,imports:*BootImport,state:i32,next:*BootModule }
 pub struct BootRoot { path:*u8,next:*BootRoot }
 
 pub struct BootMappedModule { name:*u8, path:*u8, scope:*u8, scope_len:u64, next:*BootMappedModule }

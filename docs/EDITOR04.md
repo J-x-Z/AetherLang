@@ -39,6 +39,33 @@ It rejects name collisions, captured references and missing uses. An index
 truncated at 262,144 occurrences cannot authorize a rename. Renames allow
 up to 4,096 sites and 16 MiB each of source and proposed text.
 
+## Command-line symbol index
+
+Use `aethc-native symbols FILE.aeth --sysroot "$ROOT"` for a standalone
+source graph, or `jxz symbols --frozen` from a package to resolve its exact
+dependency identities. The JSON has two arrays, `symbols` and `references`.
+Join a reference's `symbol` to its declaration's `id` in **that document**.
+Positions include zero-based UTF-8 byte offsets and UTF-16 columns, plus
+one-based physical lines and Unicode scalar columns. The end is exclusive.
+
+The CLI interns original declarations by file, line and byte column. It
+does not use a specialization's address as the symbol identity. Source
+tools cache positions at scalar boundaries roughly every 256 bytes.
+A request exceeding the traversal bounds (262,144 occurrences or depth
+512), output limit (128 MiB CLI) or arena budget returns an error rather
+than publishing an incomplete index. LSP frames are limited to 16 MiB.
+
+```sh
+python3 -B tests/engineering04/symbols.py --compiler "$AETHC" --work-dir "$OUT/symbols"
+```
+
+To compare byte-for-byte with an older native driver add
+`--reference-compiler "$OLD" --repeat 5`. Paths and inputs must be the
+same for both programs. The regression also checks each reference in a
+single line with 88,000 Unicode identifiers, a supplementary character in a
+comment, CRLF and a second line. A separate oversized case must fail with
+no JSON output.
+
 ## Formatting and fixes
 
 `textDocument/formatting` uses the open document. Core indentation follows
