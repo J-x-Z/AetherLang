@@ -1,0 +1,6 @@
+def inc(value: int) -> int:
+    result = value + 1
+    return result
+
+def main():
+    return inc(4) - 5

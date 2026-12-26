@@ -1,0 +1,27 @@
+use number::{keep,offset};
+
+async fn resume(input:i32)->i32 {
+    let saved:i32=input+2;
+    await yield_now();
+    let resumed:i32=saved+3;
+    return resumed;
+}
+
+fn outer(seed:i32)->i32 {
+    let value:i32=offset(seed);
+    let mut task:_=resume(value);
+    match task.poll(){Pending()=>{},_=>{return 1;}}
+    match task.poll(){Ready(answer)=>{return answer;},_=>{return 2;}}
+}
+
+fn main()->i32 {
+    let wide:i64=keep(5 as i64);
+    return outer(wide as i32)-17;
+}
+
+struct Pair { first:i32,second:i32 }
+#[no_mangle]
+fn a0_f7__export(value:i32)->i32 {
+    let pair:Pair=Pair{first:value,second:1};
+    return pair.first+pair.second;
+}

@@ -67,6 +67,57 @@ Clients that advertise `workspace.workspaceEdit.documentChanges` receive
 versioned text edits. Other clients receive a URI-keyed `changes` map.
 The client applies the edits. The server never writes source files.
 
+## Source debugging with LLDB
+
+The self-hosted compiler accepts `-g` for hosted C generation. Select
+`--backend c` for an executable or `--emit-obj`. A standalone `--emit-c -g`
+also emits the source directives and descriptive identifiers. Compile
+that file with debug information enabled in the host C compiler. LLVM,
+Web, bare-metal targets, check-only commands and `--strip` reject `-g`.
+
+```sh
+"$AETHC" build tests/regressions/debug04/app.aeth --backend c -g -O0 -o "$OUT/example"
+lldb "$OUT/example"
+```
+
+Set breakpoints by file and line. In this example the first stop is in a
+generic function, followed by an imported function, a second generic
+instantiation and finally the resumed async task.
+
+```text
+breakpoint set -f number.aeth -l 3
+breakpoint set -f number.aeth -l 10
+breakpoint set -f app.aeth -l 7
+run
+frame variable -r "__(value|copy)$"
+thread backtrace
+continue
+frame variable -r "__(input|adjusted)$"
+continue
+continue
+frame variable -r "__(saved|resumed)$"
+thread backtrace
+continue
+```
+
+- Source paths refer to the files used at build time. The mapping covers
+  Core and Script lines. Columns belong to the generated C expressions.
+  Lowering helpers can appear under `<aether-generated>`. Some statements,
+  including a yield, may have no individual stopping point.
+- Internal names retain a unique ID before a suffix such as `__adjusted`.
+  Use `frame variable -r` to find a local or inspect a field by its suffix.
+  Separate generic instantiations can resolve to the same source line.
+  A resumed task exposes a poll frame such as `__resume__poll` and restored
+  locals. The backtrace shows the physical callers active at this stop.
+  It cannot reconstruct callers from an earlier suspension.
+- Use `-O0` to inspect locals. Optimization can remove variables and frames.
+  Debug output contains source paths and symbol names.
+- On macOS, keep the adjacent `example.dSYM` with the executable. The
+  compiler checks the two UUIDs and serializes debug publication. It
+  rejects unmanaged or redirected bundles. A failed executable rename
+  restores the previous debug image. The two paths are updated separately,
+  so a reader should wait for the build to finish before attaching.
+
 ## Reproduce
 
 ```sh
@@ -79,3 +130,12 @@ applies proposed edits to independent copies and checks the copies through
 the CLI. It covers capture in both directions, stale and unsaved content,
 nested comments, CRLF, Script and nine formatting round trips. Raw protocol
 frames, response hashes and the compiler digest are under the work directory.
+
+The debug runner executes its own fixtures normally and inspects LLDB
+breakpoint locations offline. Supply `--launch` on a host with debugger
+authorization to check all four live stops, local values and caller frames.
+The JSON report leaves `live` null for an offline run.
+
+```sh
+python3 -B tests/debug04.py --compiler "$AETHC" --sysroot "$ROOT" --work "$OUT/debug" --report "$OUT/debug.json"
+```

@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""Exercise C source maps, Darwin publication, and optional live LLDB stops."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+FIX = ROOT / "tests/regressions/debug04"
+DARWIN = sys.platform == "darwin"
+
+
+def invoke(argv, *, fail=False, timeout=30, log=None):
+    proc = subprocess.run(argv, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          timeout=timeout)
+    if log:
+        log.write_text(proc.stdout)
+    assert (proc.returncode != 0) == fail and proc.returncode >= 0, (argv, proc.returncode, proc.stdout)
+    return proc.stdout
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def lldb(binary, commands, log):
+    args = [os.environ.get("LLDB", "lldb"), "-b", "-x", binary]
+    for command in commands + ["quit"]:
+        args.extend(["-o", command])
+    return invoke(args, log=log, timeout=90)
+
+
+BREAKS = ["breakpoint set -f number.aeth -l 3", "breakpoint set -f number.aeth -l 10",
+          "breakpoint set -f app.aeth -l 7"]
+
+
+def live(binary, log):
+    # Only run on request, using the test binary we just built.
+    stops = [
+        ("keep", 3, {"value": 5, "copy": 5}, ["main"]),
+        ("offset", 10, {"input": 5, "adjusted": 12}, ["outer", "main"]),
+        ("keep", 3, {"value": 12, "copy": 12}, ["offset", "outer", "main"]),
+        ("resume__poll", 7, {"saved": 14, "resumed": 17}, ["outer", "main"]),
+    ]
+    commands = BREAKS + ["run"]
+    for _, _, values, _ in stops:
+        names = "|".join(values)
+        commands.extend([f'frame variable -r "__({names})$"', "thread backtrace -c 6", "continue"])
+    text = lldb(binary, commands, log)
+    blocks = text.split("(lldb) frame variable -r ")[1:]
+    assert len(blocks) == len(stops), text
+    for block, (function, line, values, callers) in zip(blocks, stops):
+        block = block.split("(lldb) continue")[0]
+        file = "app.aeth" if function.endswith("poll") else "number.aeth"
+        assert re.search(r"frame #0: .*__" + function + r".* at " + re.escape(file) + f":{line}\\b", block), block
+        for key, value in values.items():
+            assert re.search(rf"__{key}\s*=\s*{value}\b", block), block
+        for depth, caller in enumerate(callers, 1):
+            assert re.search(rf"frame #{depth}: .*__{caller}\b", block), block
+    assert re.search(r"exited with status = 0\b", text), text
+    return stops
+
+
+def darwin_tests(work, build, program, optimized, checks):
+    def bundle(path):
+        return path.with_name(path.name + ".dSYM")
+
+    def image(path):
+        return bundle(path) / "Contents/Resources/DWARF" / path.name
+
+    def identity(path):
+        return digest(path), digest(image(path))
+
+    def uuid(path):
+        data = invoke(["xcrun", "dwarfdump", "--uuid", path])
+        return re.search(r"UUID: ([A-Fa-f0-9-]+)", data).group(1)
+
+    assert uuid(program) == uuid(image(program)) != uuid(optimized)
+    checks.append("matching UUID")
+    notes = bundle(program) / "Contents/notes"
+    notes.write_text("retain")
+    build(program)
+    assert notes.read_text() == "retain" and uuid(program) == uuid(image(program))
+    checks.append("repeat publication preserves sibling contents")
+    old = identity(program)
+
+    # Force a real successful link first, then return a stale image or fail.
+    wrapper = work / "cc-wrapper"
+    for mode in ("stale", "failure"):
+        wrapper.write_text(
+            "#!/usr/bin/env python3\nimport pathlib, shutil, subprocess, sys\n"
+            f"subprocess.check_call([{os.environ.get('CC', 'clang')!r}, *sys.argv[1:]])\n"
+            "p=pathlib.Path(sys.argv[sys.argv.index('-o')+1])\n" +
+            (f"shutil.copyfile({str(image(optimized))!r}, pathlib.Path(str(p)+'.dSYM')/"
+             "'Contents/Resources/DWARF'/p.name)\n" if mode == "stale" else "sys.exit(37)\n"))
+        wrapper.chmod(0o700)
+        msg = build(program, "--cc", wrapper, fail=True)
+        if mode == "stale":
+            assert "no matching Darwin .dSYM" in msg, msg
+        assert identity(program) == old
+        checks.append(mode + " after link preserves binary and DWARF")
+
+    lock = work / (program.name + ".dSYM.aethc-lock")
+    lock.write_text("busy")
+    assert "publication lock" in build(program, fail=True)
+    assert lock.read_text() == "busy" and identity(program) == old
+    lock.unlink()
+    checks.append("contended publication refused")
+
+    manual = work / "manual"
+    manual.write_text("original")
+    bundle(manual).mkdir()
+    (bundle(manual) / "contents").write_text("foreign")
+    assert "unmanaged" in build(manual, fail=True)
+    assert manual.read_text() == "original" and (bundle(manual) / "contents").read_text() == "foreign"
+    other = work / "other" / program.name
+    other.parent.mkdir()
+    bundle(other).symlink_to(bundle(program), target_is_directory=True)
+    assert "redirected" in build(other, fail=True)
+    assert not other.exists() and bundle(other).is_symlink() and identity(program) == old
+    checks.append("unmanaged and redirected bundles untouched")
+
+    # A non-empty directory at the executable destination forces failure
+    # after the compiler has already installed the new DWARF image.
+    saved = work / "saved-program"
+    program.rename(saved)
+    program.mkdir()
+    keep = program / "keep"
+    keep.write_text("untouched")
+    try:
+        assert "cannot publish" in build(program, "-O2", fail=True)
+        assert keep.read_text() == "untouched" and digest(image(program)) == old[1]
+    finally:
+        keep.unlink()
+        program.rmdir()
+        saved.rename(program)
+    assert identity(program) == old and notes.read_text() == "retain"
+    checks.append("rollback after failed executable rename")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--compiler", type=Path, required=True)
+    p.add_argument("--sysroot", type=Path, default=ROOT)
+    p.add_argument("--work", type=Path, required=True)
+    p.add_argument("--report", type=Path)
+    p.add_argument("--baseline", type=Path, help="Compare default C output against this compiler")
+    p.add_argument("--launch", action="store_true", help="Also launch the fixture in LLDB")
+    args = p.parse_args()
+    args.work.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="debug04-", dir=args.work.resolve()))
+    compiler = args.compiler.resolve()
+    roots = ["--sysroot", args.sysroot.resolve()]
+    checks = []
+    report = {"compiler": str(compiler), "sha256": digest(compiler), "work": str(work),
+              "version": invoke([compiler, "--version"]).strip(), "checks": checks, "live": None}
+    print(work, flush=True)
+
+    def build(out, *extra, src=FIX / "app.aeth", fail=False):
+        cmd = [compiler, "build", src, *roots, "--backend", "c", "-g", "-O0", *extra, "-o", out]
+        return invoke(cmd, fail=fail)
+
+    bad = [("build", ["--strip", "--backend", "c"], "conflicts with --strip"),
+           ("build", ["--backend", "llvm"], "requires --backend c"),
+           ("build", [], "requires --backend c"),
+           ("build", ["--emit-llvm"], "requires --backend c"),
+           ("build", ["--backend", "c", "-g"], "duplicate -g"),
+           ("build", ["--emit-c", "--target", "web"], "requires hosted C"),
+           ("build", ["--target", "aarch64-unknown-none"], "requires hosted C"),
+           ("check", [], "requires hosted C")]
+    untouched = work / "untouched"
+    untouched.write_text("unchanged")
+    for command, options, message in bad:
+        msg = invoke([compiler, command, FIX / "app.aeth", *roots, "-g", *options, "-o", untouched], fail=True)
+        assert message in msg and untouched.read_text() == "unchanged", msg
+        checks.append("diagnostic " + " ".join([command, "-g", *options]))
+
+    emitted = work / "app.c"
+    invoke([compiler, "build", FIX / "app.aeth", *roots, "-g", "--emit-c", "-o", emitted])
+    code = emitted.read_text()
+    for name in ["__adjusted", "__copy", "__resume__poll", "__saved", "__resumed", "__first"]:
+        assert name in code, name
+    assert "int32_t a0_f7__export(" in code and "<aether-generated>" in code
+    checks.append("source identifiers and no_mangle ABI")
+
+    plain = work / "plain.c"
+    emit = ["build", FIX / "app.aeth", *roots, "--emit-c"]
+    invoke([compiler, *emit, "-o", plain])
+    assert "#line" not in plain.read_text() and "__adjusted" not in plain.read_text()
+    checks.append("debug opt-in")
+    if args.baseline:
+        old = work / "old.c"
+        invoke([args.baseline.resolve(), *emit, "-o", old])
+        assert old.read_bytes() == plain.read_bytes()
+        checks.append("default C identical to baseline")
+
+    obj, program, optimized = work / "debug.o", work / "program", work / "fast"
+    build(obj, "--emit-obj")
+    build(program)
+    build(optimized, "-O2")
+    invoke([program])
+    invoke([optimized])
+    checks.append("debug object and O0/O2 executables")
+    if DARWIN:
+        darwin_tests(work, build, program, optimized, checks)
+        for label, path in [("object", obj), ("executable", work / "program.dSYM")]:
+            data = invoke(["xcrun", "dwarfdump", "--verify", path], log=work / (label + ".verify"))
+            assert "No errors" in data, data
+            checks.append("DWARF verify " + label)
+        lines = invoke(["xcrun", "dwarfdump", "--debug-line", work / "program.dSYM"], log=work / "lines.log")
+        entries = dict(re.findall(r'file_names\[\s*(\d+)\]:\s+name: "([^"]+)"', lines))
+        mapped = {(Path(entries[int_id]).name, int(line)) for line, int_id in
+                  re.findall(r"^0x\w+\s+(\d+)\s+\d+\s+(\d+)\s+", lines, re.M)}
+        assert ("number.aeth", 10) in mapped and ("app.aeth", 7) in mapped
+        assert not {("number.aeth", 8), ("number.aeth", 9), ("app.aeth", 2)} & mapped
+        if "=" not in str(work):
+            assert ".aethc.tmp." not in lines
+        info = invoke(["xcrun", "dwarfdump", "--debug-info", work / "program.dSYM"])
+        assert str(FIX / "number.aeth") in info and str(FIX / "app.aeth") in info
+        checks.append("no phantom source lines or staging unit")
+        quoted = work / 'source "名字" ?\\quoted'
+        quoted.mkdir()
+        for file in ("app.aeth", "number.aeth"):
+            shutil.copyfile(FIX / file, quoted / file)
+        build(quoted / "program", src=quoted / "app.aeth")
+        info = invoke(["xcrun", "dwarfdump", "--debug-info", quoted / "program.dSYM"])
+        assert str(quoted / "number.aeth") in info
+        checks.append("escaped UTF-8 source path")
+
+    static = lldb(program, BREAKS + ["breakpoint list", 'image lookup -rvn "__offset$"'], work / "static.log")
+    assert static.count("__keep +") >= 2 and "2 locations" in static, static
+    assert re.search(r"__offset .* at number.aeth:10:", static), static
+    assert re.search(r"__resume__poll .* at app.aeth:7:", static), static
+    assert re.search(r"__adjusted.*location = .*decl = number.aeth:7", static), static
+    checks.append("LLDB cross-module generic and resumed poll locations")
+    script = work / "script"
+    build(script, src=FIX / "step.ath")
+    invoke([script])
+    text = lldb(script, ["breakpoint set -f step.ath -l 3"], work / "script.log")
+    assert re.search(r"__inc .* at step.ath:3:", text), text
+    checks.append("Script source mapping")
+    assert not list(work.rglob(".aethc.tmp.*")) and not list(work.rglob("*.aethc-lock"))
+    checks.append("staging cleanup")
+    if args.launch:
+        report["live"] = live(program, work / "live.log")
+        checks.append("four live LLDB stops with locals and backtraces")
+    report["count"] = len(checks)
+    data = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
+    if args.report:
+        args.report.write_text(data)
+    print(data)
+
+
+if __name__ == "__main__":
+    main()
