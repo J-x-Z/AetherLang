@@ -377,14 +377,24 @@ def main():
     if os.name == "posix":
         # Also guard on older compilers that accepted numeric escapes in
         # #line. Include a real physical line break and a trigraph prefix.
-        tricky = work / 'a"b\\c??=\a\b\t\n\v\f\r9'
+        sys.path.insert(0, str(ROOT / "tests/engineering04"))
+        from profile04 import marker_path, source_instances
+
+        tricky = work / '名\u2028a"b\\t\\057??=\a\b\t\n\v\f\r9'
         tricky.mkdir()
-        (tricky / "lines.aeth").write_text("fn main()->i32 {return 0;}\n")
+        (tricky / "lines.aeth").write_text(
+            "fn keep<T>(x:T)->T {return x;}\n"
+            "fn main()->i32 {return keep(0)+(keep(0 as i64) as i32);}\n")
         build(work / "lines.c", "--emit-c", src=tricky / "lines.aeth")
-        lines = (work / "lines.c").read_text().splitlines()
+        lines = (work / "lines.c").read_text().split("\n")
         marker = next(line for line in lines if line.startswith("#line ") and "lines.aeth" in line)
-        assert marker.endswith(r'/a\"b\\c\?\?=\a\b\t\n\v\f\r9/lines.aeth"'), repr(marker)
+        assert marker.endswith(r'a\"b\\t\\057\?\?=\a\b\t\n\v\f\r9/lines.aeth"'), repr(marker)
+        assert marker_path(marker.split('"', 1)[1][:-1]) == tricky / "lines.aeth"
+        assert marker_path(r'旧\042\134t\134057\077\0129') == Path('旧"\\t\\057?\n9')
+        _, instances = source_instances(work / "lines.c")
+        assert len(set(instances["lines.aeth:1:keep"])) == 2, instances
         checks.append("C simple escapes in #line, including control bytes and trigraphs")
+        checks.append("profile paths round-trip both simple and legacy octal escapes")
 
     plain = work / "plain.c"
     emit = ["build", FIX / "app.aeth", *roots, "--emit-c"]

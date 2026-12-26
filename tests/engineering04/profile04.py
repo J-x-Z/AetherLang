@@ -90,11 +90,25 @@ def ir_metrics(path):
                 constrained=count(r"\bcall\b[^\n]+@llvm\.experimental\.constrained\.f"))
 
 
-def source_metadata(path, optimized):
+def marker_path(name):
+    # debug_c.aeth emits simple C escapes. Older SDKs used three octal
+    # digits. Decode in one pass so a literal backslash cannot start a
+    # second escape, and leave unescaped Unicode code points intact.
+    escapes = dict(zip('abtnvfr"\\?', '\a\b\t\n\v\f\r"\\?'))
+
+    def decode(m):
+        token = m[1]
+        return escapes[token] if len(token) == 1 else chr(int(token, 8))
+
+    return Path(re.sub(r'\\([abtnvfr"\\?]|[0-3][0-7]{2})', decode, name))
+
+
+def source_instances(path):
     # Restrict specialization counts to explicitly generic source functions.
     # Exclude prototypes and distinguish same-spelled functions across modules.
-    retained = set(re.findall(r"^define .*?@(a\d+_f\d+__\w+)\(", optimized.read_text(), re.M))
-    lines = path.read_text().splitlines()
+    # Only physical newlines advance C line numbers. For example U+2028
+    # is permitted in a file name and str.splitlines() would split it.
+    lines = path.read_text().split("\n")
     instances = defaultdict(list)
     files = {}
     function = "preamble"
@@ -105,14 +119,14 @@ def source_metadata(path, optimized):
         if marker:
             line = int(marker[1])
             if marker[2]:
-                source = Path(marker[2])
+                source = marker_path(marker[2])
             continue
         match = re.match(r"^static .*?\b(a\d+_f\d+__(\w+))\(", text)
         if match and not text.endswith(";"):
             function = match[2]
             if source and source.suffix == ".aeth" and source.is_file():
                 if source not in files:
-                    files[source] = source.read_text().splitlines()
+                    files[source] = source.read_text().split("\n")
                 if 0 < line <= len(files[source]) and re.search(r"\bfn\s+\w+\s*<", files[source][line-1]):
                     instances[f"{source.name}:{line}:{function}"].append(match[1])
         if text.startswith("__builtin_memcpy("):
@@ -120,6 +134,12 @@ def source_metadata(path, optimized):
         if text.startswith("if((uint64_t)") and text.endswith(")__builtin_trap();"):
             events.append((i, function, "array_guards"))
         line += 1
+    return events, instances
+
+
+def source_metadata(path, optimized):
+    events, instances = source_instances(path)
+    retained = set(re.findall(r"^define .*?@(a\d+_f\d+__\w+)\(", optimized.read_text(), re.M))
     generics = {key: dict(emitted=len(names), remaining_definitions=len(set(names) & retained))
                 for key, names in sorted(instances.items()) if len(names) > 1}
     return events, generics
