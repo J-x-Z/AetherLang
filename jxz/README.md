@@ -45,7 +45,7 @@ It still resolves the active graph, checks every source file and relinks all
 objects. The CPU build needs no Python process. Normal builds remain available
 for C, hosted cross builds and the Rust seed. Select 1 to 16 parallel compiler
 children, default 2. Set `JXZ_ARENA_MIB` for an explicitly larger frontend
-budget on this path. Use `JXZ_BUILD_SALT` to distinguish custom compiler
+budget with the self-hosted compiler, also for non-incremental checks and builds. Use `JXZ_BUILD_SALT` to distinguish custom compiler
 settings hidden behind an otherwise identical wrapper. Use absolute tool
 paths, especially on Windows. This mode has been executed on macOS arm64.
 

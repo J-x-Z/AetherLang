@@ -67,6 +67,8 @@ fn compiler_begin(args:*CompilerArgs,command:*u8)->bool {
 }
 // All source-facing commands consume the exact same module search graph.
 fn compiler_module_arguments(cfg:*Config,args:*CompilerArgs)->bool {
+    let arena:*u8=environment_get("JXZ_ARENA_MIB");
+    if arena!=0 as *u8 && !compiler_option(args,"--arena-mib",arena) {return false;}
     let mut i:u64=0;
     while !cfg.scoped && i<cfg.module_path_count {
         if !compiler_path_option(args,"-I",cfg.module_paths[i]) { return false; }
@@ -208,8 +210,6 @@ fn compile_incremental(cfg:*Config,source:*u8,output:*u8,release:bool,strip:bool
     let mut ok:bool=compiler_arg(driver,environment_tool("AETHC","aethc-native")) &&
         compiler_arg(driver,"build") && compiler_arg(driver,opt) && compiler_arg(driver,"--emit-units") &&
         compiler_module_arguments(cfg,driver) && compiler_link_arguments(cfg,&mut link as *CompilerArgs);
-    let arena:*u8=environment_get("JXZ_ARENA_MIB");
-    if arena!=0 as *u8{ok=ok && compiler_option(driver,"--arena-mib",arena);}
     ok=ok && compiler_arg(driver,"-o");
     let slot:u64=args.values.len;
     ok=ok && compiler_arg(driver,"") && compiler_option(driver,"--",source) &&
