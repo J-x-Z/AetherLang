@@ -4,7 +4,28 @@
 
 本机日常终端可直接运行 `aethc`、`aethc-native`、`jxz` 和 `jxz-native`。工具链安装在外置卷 `/Volumes/WINDOWS/work/aetherlang-toolchain`。
 
-## 0.4 LLVM 日用 · 2026-12-26
+## 0.4 暂停点 · 2026-12-26
+
+`work/aetherlang-04` 的最新源码为 `46812f5`。用户要求今天暂停。没有后台构建或待发版操作，旧日用安装、消费者工程和之前的 SDK 继续保留。下次从第七份补充的收尾继续，先查 `git status -sb`。以下是恢复环境和首项未完成的检查。
+
+~~~sh
+cd /Volumes/WINDOWS/work/AetherLang
+D=/Volumes/WINDOWS/work/aetherlang-upgrade-work/engineering-04-20261226
+. "$D/work/graphics-04/env.sh"
+. "$G/llvm-modern/env.sh"
+unset AETHC SEED JXZ AETHER_BACKEND AETHER_PATH
+export AETHER_WEB_CC="$P/bin/clang" AETHER_WEB_LD="$LD23/bin/wasm-ld"
+RAW="$G/daily-review7c/aether-0.4.0-dev-macos-arm64"
+QA="$G/qa-review7c"
+R="$G/review-07"
+python3 -B tests/engineering04/stdlib_surface.py --compiler "$RAW/aethc" --seed --work-dir "$(mktemp -d "$QA/seed-resume.XXXXXX")"
+~~~
+
+- `ec7bc92` 对应上述 macOS arm64 候选包，尚未包含最新修复。C 与 LLVM 两条自举链各 144 项，独立安装、Web、Metal 和 MoltenVK 已有记录。`$QA/full-27yhjnah/run.json` 前 31 组通过，含自举端标准库 209 个模块共 418 个目标文件。`seed-stdlib` 的 `-2` 是按用户要求发出的中断。保留原日志，继续 `scripts/engineering04.py` 的 `full` 中从 `simd_values` 到 `playground04` 的剩余组，勿把部分结果计作整套通过。
+- `$QA/kernel-yq2izmwe` 前八组通过。第九组暴露 Clang 23 拒绝 C 调试路径中的八进制转义。`46812f5` 修复后，单独构建的自举器通过 `$R/debug-lines/fix.json` 的 36 项检查，包括 QEMU ARM64 调试。Clang 21、22、23 均接受新夹具。待核对 `tests/engineering04/profile04.py` 对转义文件名的还原，再打独立新包、复验调试与受影响的 SDK。
+- `$G/status.md` 保留命令和证据入口。`$R/BRIEF7.md` 为收尾要求，`intro.md`、`body-edited.md`、`public-shipped/` 为报告草稿和数据。补齐回归、对照性能、迁移及边界后合入报告和主线清单。未经用户另行授权不发布、不替换日用版。
+
+## 0.4 LLVM 日用 · 此前基线
 
 分支 `work/aetherlang-04`。[累计任务](MAINLINE_TASKS.md) 覆盖七份补充。第七份接收时 HEAD 为 `60e605d`。只在外置卷新前缀验收，保留现用工具链和独立 SDK，不推送或发布。
 
@@ -23,7 +44,7 @@ sh scripts/build.sh llvm23
 - `6418a8f` 复合调优与链接，`9598130` 独立 SDK，`71bdd1b` 只读 MCP。`$L/composite-sdk/llvm-kit4` 为联调固定包。`competition-both4` 记录 31 轮 M4 实测，`$L/profiles/composite-qgbyhioe` 覆盖客户端、规划、缓存和只读查询。复验用 `python3 -B scripts/engineering04.py composite --out "$L/profiles" --compiler "$B/aethc-native" --jxz "$B/jxz-native"`。
 - `9d7c208` 独立合包与安装完成。包在 `$G/daily-llvm23b/aether-0.4.0-dev-macos-arm64`，清单 `3a6f8d1bb195aa6b6a79f6e7ac32844b7755b2b157eefd0dbe2db16e47d1abdc`。使用 `"$L/isolated-llvm23b Ω/bin/aether04" --toolchain` 查询两套编译器和私有 LLVM。双种子各 144 项，包外工作区 26 条命令、Metal/Vulkan 与安装后插桩通过。Windows ARM64 此次只生成目标文件。
 - `504bd8f` 字节重排，独立匹配 SDK 在 `$L/rgb/sdk-permute`，三个 LLVM 版本各 17100 次非空调用通过。M4 联合复测 AC1 在 62500 像素的批量 CPU 转换上与同轮 C/NEON 持平。复合回归在 `$G/qa-llvm23b/composite-tbu4hiau`。
-- 第七份在 `$G/review-07` 保存原始基线、对照程序及清理证据。当前原生 E2001 增加了缺失名称，四组 148 次执行和 12 次负例的结果在 `dev1/check`。接着对齐声明属性、Script 来源和编辑器。
+- 第七份在 `$G/review-07` 保存原始基线、对照程序及清理证据。原生 E2001 增加了缺失名称，四组 148 次执行和 12 次负例的结果在 `dev1/check`。声明属性、Script 来源和编辑器后续结果见上方暂停点。
 
 ## 0.4 Surface 与传输 · 2026-12-26
 
