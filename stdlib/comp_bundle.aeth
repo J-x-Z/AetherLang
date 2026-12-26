@@ -1,0 +1,156 @@
+// A fixed-shape native handle. Resolve once at open, then invoke without
+// probing hardware or parsing the offline profile on every call.
+use comp_run::{ACXStep,ACXSession,ACXStats,acx_prepare,acx_close,acx_run,acx_stats};
+use alloc::alloc_zeroed;
+extern "C" {
+    fn free(p:*void);
+    fn ac_host_info(buf:*u8,cap:u32)->i32;
+    fn acd_open(backend:i32,provider:*u8,budget:u64,adk:*void,len:u64,err:*i32)->*void;
+    fn acd_close(s:*void);
+    fn acd_load(s:*void,adk:*void,len:u64)->i32;
+}
+pub struct ACBImage {pub bytes:*void,pub size:u64}
+pub struct ACBVariant {
+    pub n:u64,pub steps:*ACXStep,pub count:u32,pub metal_count:u32,
+    pub vulkan_count:u32,pub reserved:u32,pub metal:*ACBImage,pub vulkan:*ACBImage
+}
+pub struct ACBModel {
+    pub abi:u32,pub kind:u32,pub count:u32,pub reserved:u32,
+    pub host:u64,pub variants:*ACBVariant,pub portable:*ACBVariant
+}
+pub struct ACBOptions {
+    pub budget:u64,pub flags:u32,pub reserved:u32,pub metal_provider:*u8,pub vulkan_provider:*u8
+}
+pub struct ACBSession {
+    model:*ACBModel,exec:*ACXSession,dev:[*void;3],n:u64,budget:u64,
+    index:i32,reason:i32,flags:u32,terminal:i32
+}
+// Cache discriminator, not an authentication primitive. Per-step feature
+// masks are enforced independently by acx_prepare.
+#[no_mangle] pub fn acb_host()->u64 {
+    let mut buf:[u8;2048]=[0;2048];
+    let len:i32=ac_host_info(&mut buf[0] as *u8,2048);
+    if len<=0 || len>=2048 {return 0;}
+    let mut h:u64=14695981039346656037;
+    for i in 0..len {h=(h^(buf[i] as u64))*1099511628211;}
+    h
+}
+fn drop_plan(s:*ACBSession) {
+    if s.exec!=0 as *ACXSession {acx_close(s.exec);s.exec=0 as *ACXSession;}
+    for j in 1..3 {
+        if s.dev[j]!=0 as *void {acd_close(s.dev[j]);s.dev[j]=0 as *void;}
+    }
+}
+#[no_mangle] pub fn acb_close(s:*ACBSession) {
+    if s==0 as *ACBSession {return;}
+    drop_plan(s);free(s as *void);
+}
+fn load_images(s:*ACBSession,d:u32,provider:*u8,images:*ACBImage,count:u32,ids:*i32)->i32 {
+    if count==0 {return 0;}
+    if (s.flags&4)!=0 || provider==0 as *u8 {return -203;}
+    if count>5 || images==0 as *ACBImage {return -101;}
+    let mut err:i32=0;
+    s.dev[d]=acd_open(d as i32,provider,s.budget,images[0].bytes,images[0].size,&mut err as *i32);
+    if s.dev[d]==0 as *void {return if err<0 {err} else {-108};}
+    ids[0]=0;
+    for i in 1..count {
+        let k:i32=acd_load(s.dev[d],images[i].bytes,images[i].size);
+        if k<0 {return k;}
+        ids[i]=k;
+    }
+    0
+}
+fn activate(s:*ACBSession,v:*ACBVariant,o:*ACBOptions)->i32 {
+    if v.steps==0 as *ACXStep || v.count==0 || v.count>128 || v.reserved!=0 {return -101;}
+    let mut ids:[i32;10]=[0;10];
+    let ptr:*i32=&mut ids[0] as *i32;
+    let rc:i32=load_images(s,1,o.metal_provider,v.metal,v.metal_count,ptr);
+    if rc!=0 {return rc;}
+    let status:i32=load_images(s,2,o.vulkan_provider,v.vulkan,v.vulkan_count,ptr+5);
+    if status!=0 {return status;}
+    let steps:*ACXStep=alloc_zeroed(v.count as u64,size_of(ACXStep) as u64) as *ACXStep;
+    if steps==0 as *ACXStep {return -104;}
+    for i in 0..v.count {
+        let mut op:ACXStep=v.steps[i];
+        if op.domain!=0 {
+            let n:u32=if op.domain==1 {v.metal_count} else {v.vulkan_count};
+            if op.domain>2 || op.kernel<0 || (op.kernel as u32)>=n {free(steps as *void);return -108;}
+            op.kernel=ids[(op.domain-1)*5+(op.kernel as u32)];
+        }
+        steps[i]=op;
+    }
+    let mut err:i32=0;
+    s.exec=acx_prepare(steps,v.count,s.model.kind,s.n,s.budget,s.dev[1],s.dev[2],&mut err as *i32);
+    free(steps as *void);
+    err
+}
+fn portable(s:*ACBSession,reason:i32)->i32 {
+    drop_plan(s);
+    s.index=0;s.reason=reason;
+    let v:*ACBVariant=s.model.portable;
+    if v==0 as *ACBVariant || v.n!=0 || v.metal_count!=0 || v.vulkan_count!=0 {return -101;}
+    let mut err:i32=0;
+    s.exec=acx_prepare(v.steps,v.count,s.model.kind,s.n,s.budget,0 as *void,0 as *void,&mut err as *i32);
+    s.terminal=err;
+    err
+}
+fn select_shape(s:*ACBSession,m:*ACBModel,o:*ACBOptions)->i32 {
+    if m==0 as *ACBModel || o==0 as *ACBOptions || m.abi!=1 || m.reserved!=0 ||
+       o.reserved!=0 || m.count>1024 || (m.count!=0 && m.variants==0 as *ACBVariant) ||
+       m.kind==0 || m.kind>2 || s.n==0 {return -101;}
+    s.model=m;s.flags=o.flags;s.budget=o.budget;
+    if o.flags>7 || (o.flags&3)==3 {return -204;}
+    if (o.flags&1)!=0 {return portable(s,0);}
+    let mut rc:i32=-201;
+    if m.host==0 || acb_host()!=m.host {rc=-202;}
+    else {
+        for i in 0..m.count {
+            if m.variants[i].n==s.n {
+                s.index=(i+1) as i32;
+                rc=activate(s,m.variants+i,o);
+                break;
+            }
+        }
+    }
+    if rc==0 || (o.flags&2)!=0 {return rc;}
+    portable(s,rc)
+}
+#[no_mangle] pub fn acb_open(m:*ACBModel,n:u64,o:*ACBOptions,err:*i32)->*ACBSession {
+    let s:*ACBSession=alloc_zeroed(1,size_of(ACBSession) as u64) as *ACBSession;
+    let mut rc:i32=-104;
+    if s!=0 as *ACBSession {s.n=n;rc=select_shape(s,m,o);}
+    if err!=0 as *i32 {*err=rc;}
+    if rc!=0 {acb_close(s);return 0 as *ACBSession;}
+    s
+}
+#[no_mangle] pub fn acb_selection(s:*ACBSession,reason:*i32)->i32 {
+    if s==0 as *ACBSession {return -101;}
+    if reason!=0 as *i32 {*reason=s.reason;}
+    if s.terminal!=0 {return s.terminal;}
+    s.index
+}
+#[no_mangle] pub fn acb_stats(s:*ACBSession,out:*ACXStats)->i32 {
+    if s==0 as *ACBSession {return -101;}
+    acx_stats(s.exec,out)
+}
+#[no_mangle] pub fn acb_run(s:*ACBSession,x:*void,y:*void,out:*void,n:u64)->i32 {
+    if s==0 as *ACBSession {return -101;}
+    if s.terminal!=0 {return s.terminal;}
+    let rc:i32=acx_run(s.exec,x,y,out,n);
+    if rc>=0 || rc<=-100 || s.index==0 || (s.flags&2)!=0 {return rc;}
+    // Only device failures can trigger a retry. ACX commits the final GPU
+    // result from staging and never mutates caller data on a failed dispatch.
+    let status:i32=portable(s,rc);
+    if status!=0 {return status;}
+    acx_run(s.exec,x,y,out,n)
+}
+// Repeat through the same checked entry as ordinary applications. The
+// offline tuner measures one batch without timing each foreign call.
+#[no_mangle] pub fn acb_repeat(s:*ACBSession,x:*void,y:*void,out:*void,n:u64,reps:u32)->i32 {
+    if reps==0 {return -101;}
+    for j in 0..reps {
+        let status:i32=acb_run(s,x,y,out,n);
+        if status!=0 {return status;}
+    }
+    0
+}

@@ -1,0 +1,23 @@
+#!/bin/sh
+# Local-only optimizer. Python is a build-time companion. The model, machine
+# code and graph executor link statically and do not run this program.
+set -eu
+here=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd -P)
+if [ -f "$here/../tools/composite/ac_tune.py" ]; then
+    root=$(CDPATH= cd -- "$here/.." && pwd -P)
+elif [ -f "$here/composite/tools/composite/ac_tune.py" ]; then
+    root=$here/composite
+else
+    echo "aether-opt: missing composite SDK" >&2; exit 2
+fi
+case "${1:-}" in
+    build|tune|inspect-ir|verify)
+        aether_kit=$here
+        if [ -f "$root/../llvm-select.sh" ]; then aether_kit=$root/..; fi
+        . "$aether_kit/llvm-select.sh"
+        aether_find_llvm driver || exit 2
+        export CC="$aether_kit/aether-cc" AETHER_IR_CC="$aether_kit/aether-cc"
+        export PATH="$AETHER_LLVM_PREFIX/bin:$here:$PATH"
+        if [ "$(uname -s)" = Darwin ]; then aether_macos_sdk || exit 2; fi ;;
+esac
+exec "${AETHER_PYTHON:-python3}" -I -B "$root/tools/composite/ac_tune.py" "$@"

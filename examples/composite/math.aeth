@@ -1,0 +1,3 @@
+// Each binary32 operation has its own rounding point.
+pub fn bias(x:f32, y:f32)->f32 { x + y }
+pub fn quadratic(x:f32, y:f32)->f32 { x * y + 0.25 }

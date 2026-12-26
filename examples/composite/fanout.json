@@ -1,0 +1,6 @@
+[
+  {"function":"swizzle","x":"x","y":"y"},
+  {"function":"blend","x":0,"y":"y"},
+  {"function":"difference","x":0,"y":"x"},
+  {"function":"blend","x":1,"y":2}
+]

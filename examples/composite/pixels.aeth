@@ -1,0 +1,11 @@
+// RGBA <-> BGRA in logical 32-bit words. Preserve G and A.
+pub fn swizzle(x:u32, y:u32)->u32 {
+    ((x & 255) << 16) | ((x >> 16) & 255) | (x & 4278255360)
+}
+
+// Floor the average of each byte independently, without cross-byte carry.
+pub fn blend(x:u32, y:u32)->u32 {
+    (x & y) + (((x ^ y) & 4278124286) >> 1)
+}
+
+pub fn difference(x:u32, y:u32)->u32 { x ^ y }

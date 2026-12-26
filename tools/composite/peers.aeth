@@ -42,8 +42,10 @@ pub fn ac_c_emit(f:*void,p:*ACProgram,symbol:*u8)->bool {
     if !ac_valid(p) {return false;}
     let t:*u8=if p.ty==AC_F32 {"float"} else {"unsigned"};
     fprintf(f,"%s","_Static_assert(sizeof(float)==4 && sizeof(unsigned)==4,\"AC1 requires 32-bit words\");\n");
-    fprintf(f,"void %s(const unsigned char *x,const unsigned char *y,unsigned char *z,unsigned long long n) {\n",symbol);
-    fprintf(f,"%s","    for (unsigned long long i=0;i<n;i++) {\n");
+    // The C peer must also be callable as an ACKernel on LP64 Linux,
+    // where uint64_t and unsigned long long have distinct C types.
+    fprintf(f,"void %s(const void *a,const void *b,void *out,__UINT64_TYPE__ n) {\n",symbol);
+    fprintf(f,"%s","    const unsigned char *x=a,*y=b;\n    unsigned char *z=out;\n    for (__UINT64_TYPE__ i=0;i<n;i++) {\n");
     for i in 0..p.count {
         let n:ACNode=p.nodes[i];
         if n.op<=AC_Y {

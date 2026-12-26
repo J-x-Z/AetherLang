@@ -15,43 +15,10 @@ from plan_ref import X, Y, NONE, best, score
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-U, V = ct.c_uint32, ct.c_uint64
-
-
-def fields(s, t):
-    return [(k, t) for k in s.split()]
-
-
-class Config(ct.Structure):
-    _fields_ = (fields("objective flags beam hysteresis_ppm input_domain output_domain features alignment", U)
-                +fields("memory_limit deadline_ns compile_divisor", V)+[("queue_ns", V*3)]
-                +fields("latency_weight energy_weight memory_weight x_bytes y_bytes", V))
-
-
-class Node(ct.Structure):
-    _fields_ = fields("x y flags contract", U)+fields("bytes", V)
-
-
-class Candidate(ct.Structure):
-    _fields_ = fields("node id domain flags contract alignment features span", U)+fields(
-        "ns scratch energy_pj dispatch_ns compile_ns", V)
-
-
-class Transfer(ct.Structure):
-    _fields_ = fields("fixed_ns ns_per_kib pj_per_kib", V)
-
-
-class Choice(ct.Structure):
-    _fields_ = fields("id domain span flags", U)+fields("start_ns finish_ns transfer_ns", V)
-
-
-class Result(ct.Structure):
-    _fields_ = fields("flags n visited pruned rejected groups transfers switches", U)+fields(
-        "cost latency_ns period_ns peak energy_pj transfer_ns", V)
-
-
-def array(kind, values):
-    return (kind*len(values))(*values)
+# Use the same public record layout as the offline driver. The event
+# timeline and exhaustive oracle remain independent in plan_ref.
+sys.path.insert(0, str(ROOT/"tools/composite"))
+from ac_abi import U, Config, Node, Candidate, Transfer, Choice, Result, array
 
 
 def verify(condition, detail):
