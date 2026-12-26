@@ -12,6 +12,8 @@ use crate::utils::Span;
 pub enum GenericParam {
     /// Type parameter: `T`, `U`
     Type(Ident),
+    /// A nominal interface constraint on a type parameter.
+    Bound { name: Ident, bounds: Vec<Ident> },
     /// Const parameter: `const N: usize`
     Const {
         name: Ident,
@@ -22,7 +24,7 @@ pub enum GenericParam {
 impl GenericParam {
     pub fn name(&self) -> &Ident {
         match self {
-            GenericParam::Type(name) => name,
+            GenericParam::Type(name) | GenericParam::Bound { name, .. } => name,
             GenericParam::Const { name, .. } => name,
         }
     }

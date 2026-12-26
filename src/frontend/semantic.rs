@@ -551,7 +551,8 @@ impl SemanticAnalyzer {
 
                 for param in &s.generic_params {
                     match param {
-                        crate::frontend::ast::GenericParam::Type(ident) => {
+                        crate::frontend::ast::GenericParam::Type(ident)
+                        | crate::frontend::ast::GenericParam::Bound {name: ident,..} => {
                             type_params.push(ident.name.clone());
                             self.symbols.define(Symbol {
                                 name: ident.name.clone(),
@@ -652,7 +653,8 @@ impl SemanticAnalyzer {
 
                 for param in &e.generic_params {
                     match param {
-                        crate::frontend::ast::GenericParam::Type(ident) => {
+                        crate::frontend::ast::GenericParam::Type(ident)
+                        | crate::frontend::ast::GenericParam::Bound {name: ident,..} => {
                             type_params.push(ident.name.clone());
                             self.symbols.define(Symbol {
                                 name: ident.name.clone(),

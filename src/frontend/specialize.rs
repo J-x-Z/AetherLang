@@ -16,6 +16,8 @@ mod closures;
 use closures::ClosureInfo;
 #[path = "specialize_async.rs"]
 mod async_tasks;
+#[path = "specialize_interfaces.rs"]
+mod interfaces;
 #[path="specialize_dyn.rs"]
 mod dynamic;
 use dynamic::DynamicObject;
@@ -165,6 +167,7 @@ impl Specializer {
             .chain(this.structs.values().map(|d| &d.generic_params))
             .chain(this.enums.values().map(|d| &d.generic_params)) {
             Bindings::parameters(generic,&[])?;
+            this.validate_bounds(generic)?;
             for parameter in generic {
                 if let GenericParam::Const {ty,..} = parameter {
                     super::semantic::SemanticAnalyzer::specialization_parameter(pointer_width,&aliases,ty)?;
@@ -626,6 +629,7 @@ impl Specializer {
         if let Some(name) = self.instances.get(&key) {
             return Ok(name.clone());
         }
+        self.check_bounds(template, bindings, span)?;
         let name = self.instance_name(&template.name.name, &args, span)?;
         self.instances.insert(key, name.clone());
         let mut function = template.clone();
@@ -1627,7 +1631,7 @@ fn is_float(ty: &Type) -> bool {
     matches!(ty, Type::Named(n, _) if matches!(n.as_str(), "f32"|"f64"))
 }
 fn type_params(generic: &[GenericParam], legacy: &[Ident], _span: Span) -> Result<Vec<Ident>> {
-    Ok(parameters(generic, legacy).iter().filter_map(|p| match p { GenericParam::Type(id) => Some(id.clone()), _ => None }).collect())
+    Ok(parameters(generic, legacy).iter().filter_map(|p| match p { GenericParam::Type(id) | GenericParam::Bound {name: id,..} => Some(id.clone()), _ => None }).collect())
 }
 fn bind_args(params: &[Ident], args: &[Type], base: &str, span: Span) -> Result<Bindings> {
     if params.len() != args.len() {

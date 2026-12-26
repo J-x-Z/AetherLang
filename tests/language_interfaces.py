@@ -7,6 +7,22 @@ STATIC = "interface I{fn make(n:i32)->Self;}struct A{x:i32}"
 CLONE = "interface I{fn clone(self:&Self)->Self;}struct A{x:i32}"
 DYNAMIC = "fn use_dyn(a:&A)->&dyn I{a as &dyn I}"
 REJECT = {
+    "missing_bound": ("fn f<T:Missing>(x:T){}", "E2104"),
+    "unused_bound": ("async fn f<T:Missing>(x:T)->i32{return 1;}", "E2104"),
+    "record_bound": ("struct S{x:i32}fn f<T:S>(x:T){}", "E2104"),
+    "twice_bound": ("interface I{}fn f<T:I+I>(x:T){}", "E2003"),
+    "struct_bound": ("interface I{}struct S<T:I>{x:T}", "E2104"),
+    "marker_bound": ("interface I{}struct S{x:i32}fn test<T:I>(x:T){}fn f(x:S){test(x);}", "E2104"),
+    "partial_bound": ("interface I{}interface J{}struct S{x:i32}impl I for S{}"
+                      "fn test<T:I+J>(x:T){}fn f(x:S){test(x);}", "E2104"),
+    "structural_bound": ("interface I{fn get(self:&Self)->i32;}struct S{x:i32}"
+                         "impl S{fn get(self:&Self)->i32{self.x}}"
+                         "fn test<T:I>(x:T){}fn f(x:S){test(x);}", "E2104"),
+    "async_bound": ("interface I{}struct S{x:i32}async fn test<T:I>(x:T)->i32{return 1;}"
+                    "fn f(x:S){let t:_=test(x);}", "E2104"),
+    "shape_bound": ("interface I{}struct S{x:i32}impl I for S{}"
+                    "fn test<T:I,const R:usize,const C:usize>(x:T,z:[u8;R*C],a:[u8;R],b:[u8;C]){}"
+                    "fn f(x:S){test(x,[0;7],[0;2],[0;3]);}", "E2100"),
     "parameter_twice": ("interface I{fn get(self:&Self,x:i32,x:i32)->i32;}", "E2003"),
     "declaration_twice": ("interface I{fn get(self:&Self);fn get(self:&Self);}", "E2003"),
     "bad_receiver": ("interface I{fn get(self:i32)->i32;}", "E2104"),
@@ -27,6 +43,7 @@ def main():
     suite = Matrix(options(__doc__))
     positives = [(REPO / "tests/regressions/interfaces/positive.aeth", ""),
                  (REPO / "tests/regressions/dynamic/borrowed.aeth", ""),
+                 (ROOT / "bounds.aeth", "bounds=ok\n"),
                  (ROOT / "static.aeth", "static-interfaces=ok\n")]
     negatives = []
     for name, (source, code) in REJECT.items():

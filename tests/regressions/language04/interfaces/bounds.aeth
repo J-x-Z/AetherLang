@@ -1,0 +1,26 @@
+extern "C"{fn puts(s:*u8)->i32;}
+trait Read{fn get(self:&Self)->i32;}
+interface Tagged{}
+struct Counter{value:i32}
+type Meter=Counter;
+impl Read for Counter{fn get(self:&Self)->i32{self.value}}
+impl Tagged for Counter{}
+fn twice<T:Read+Tagged>(x:&T)->i32{x.get()*2}
+fn shaped<T:Tagged+Read,const R:usize,const C:usize>(
+ x:&T,data:[i32;R*C],rows:[u8;R],columns:[u8;C]
+)->i32{
+ return twice(x)+data[R*C-1]+rows[0] as i32+columns[0] as i32;
+}
+async fn delayed<T:Read+Tagged>(x:T)->i32{
+ await yield_now();
+ return twice(&x);
+}
+fn main()->i32{
+ let c:Meter=Counter{value:18};
+ let buf:[i32;6]=[0,1,2,3,4,5];
+ if shaped(&c,buf,[1;2],[0;3])!=42{return 1;}
+ let mut task:_=delayed(c);
+ match task.poll(){Pending()=>{},_=>{return 2;}}
+ match task.poll(){Ready(36)=>{},_=>{return 3;}}
+ puts("bounds=ok");return 0;
+}

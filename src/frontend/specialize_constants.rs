@@ -18,9 +18,7 @@ impl Bindings {
         let mut result = Self::new();
         let mut names = HashSet::new();
         for parameter in parameters(generic, legacy) {
-            let name = match &parameter {
-                GenericParam::Type(name) | GenericParam::Const { name, .. } => name,
-            };
+            let name = parameter.name();
             if !names.insert(name.name.clone()) {
                 return Err(Error::DuplicateDefinition {
                     name: name.name.clone(),
@@ -91,7 +89,7 @@ pub(super) fn template_application(
         args: parameters(generic, legacy)
             .into_iter()
             .map(|p| match p {
-                GenericParam::Type(id) => GenericArg::Type(named(&id.name, id.span)),
+                GenericParam::Type(id) | GenericParam::Bound {name: id,..} => GenericArg::Type(named(&id.name, id.span)),
                 GenericParam::Const { name, .. } => GenericArg::Const(Expr::Ident(name)),
             })
             .collect(),
@@ -117,7 +115,7 @@ pub(super) fn bind_instance_args(
     let mut result = Bindings::parameters(params, &[])?;
     for (parameter, argument) in params.iter().zip(args) {
         match (parameter, argument) {
-            (GenericParam::Type(id), InstanceArg::Type(ty)) => {
+            (GenericParam::Type(id) | GenericParam::Bound {name: id,..}, InstanceArg::Type(ty)) => {
                 result.insert(id.name.clone(), ty.clone());
             }
             (GenericParam::Const { name, .. }, InstanceArg::Const(value)) => {
@@ -141,7 +139,7 @@ pub(super) fn required_instance_args(
 ) -> Result<Vec<InstanceArg>> {
     params.iter().map(|p| {
         let (name,value,kind) = match p {
-            GenericParam::Type(id) => (&id.name,bindings.get(&id.name).cloned().map(InstanceArg::Type),"type"),
+            GenericParam::Type(id) | GenericParam::Bound {name: id,..} => (&id.name,bindings.get(&id.name).cloned().map(InstanceArg::Type),"type"),
             GenericParam::Const {name,..} => (&name.name,bindings.constants.get(&name.name).cloned().map(InstanceArg::Const),"const argument"),
         };
         value.ok_or_else(|| problem(&format!("a concrete {kind} for '{name}' in '{base}'; add an argument or result type annotation"),span))
@@ -248,7 +246,7 @@ impl Specializer {
             .iter()
             .zip(args)
             .map(|(parameter, arg)| match parameter {
-                GenericParam::Type(_) => match arg {
+                GenericParam::Type(_) | GenericParam::Bound {..} => match arg {
                     GenericArg::Type(ty) => self.ty(ty, outer).map(InstanceArg::Type),
                     _ => Err(problem("type argument for a type parameter", span)),
                 },

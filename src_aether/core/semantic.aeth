@@ -2,6 +2,7 @@ use model::*;
 use runtime::*;
 use type_model::*;
 use specialize::*;
+use interface_bounds::*;
 use contracts::*;
 use const_eval::*;
 use tuple_model::*;
@@ -272,7 +273,7 @@ fn boot_check_expr_inner(ctx:*BootContext,node:*BootNode,expected:*BootType)->*B
   if kind==BN_REPEAT&&node.right!=0 as *BootNode{let extent:*BootType=ce_eval(ctx,node.right,0 as *BootTypeBinding,0 as *BootType,0);if extent==0 as *BootType{boot_error(ctx,node.token,"array repeat requires a concrete constant length");return 0 as *BootType;}node.value=ce_length(ctx,extent,node.token) as i64;if ctx.failed{return 0 as *BootType;}}
   let mut element:*BootType=0 as *BootType;
   if expected!=(0 as *BootType)&&expected.kind==BY_ARRAY{
-   if expected.expression==0 as *BootNode&&expected.extent!=(node.value as u64){boot_error(ctx,node.token,"array initializer length mismatch");return 0 as *BootType;}element=expected.inner;
+   if expected.expression==0 as *BootNode&&expected.extent!=(node.value as u64){boot_diagnostic(ctx,node.token,"E2100","array initializer length mismatch");return 0 as *BootType;}element=expected.inner;
   }
   let mut item:*BootNode=node.params;if kind==BN_REPEAT{item=node.left;}
   while item!=(0 as *BootNode){
@@ -725,6 +726,10 @@ pub fn boot_check(ctx:*BootContext)->bool {
   }
   let mut generic:*BootNode=item.generics;
   while generic!=0 as *BootNode{
+   if generic.ty.kind==BY_PARAMETER&&generic.ty.parameters!=0 as *BootNode&&(item.flags&BF_DROP)!=0{
+    boot_diagnostic(ctx,generic.token,"E2405","a generic destructor must cover every instance");return false;
+   }
+   if !ib_validate(ctx,generic.ty){return false;}
    if generic.ty.kind==BY_CONST_PARAMETER{generic.ty.inner=boot_normal_type(ctx,generic.ty.inner,0,generic.token);if ctx.failed{return false;}if !ce_integer(generic.ty.inner)&&generic.ty.inner.kind!=BY_BOOL{boot_error(ctx,generic.token,"const parameter requires an integer or bool type");return false;}}
    generic=generic.next;
   }

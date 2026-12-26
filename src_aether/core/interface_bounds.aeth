@@ -1,0 +1,44 @@
+use model::*;
+use runtime::*;
+use type_model::*;
+
+// Check the declaration even when no specialization is requested.
+pub fn ib_validate(ctx:*BootContext,parameter:*BootType)->bool{
+ if parameter.kind!=BY_PARAMETER{return true;}
+ let mut bound:*BootNode=parameter.parameters;
+ while bound!=0 as *BootNode{
+  bound.ty=boot_normal_type(ctx,bound.ty,0,bound.token);if ctx.failed{return false;}
+  if bound.ty.kind!=BY_INTERFACE{
+   boot_diagnostic(ctx,bound.token,"E2104","generic bound requires an interface");return false;
+  }
+  let mut prior:*BootNode=parameter.parameters;
+  while prior!=bound{
+   if prior.ty==bound.ty{boot_diagnostic(ctx,bound.token,"E2003","duplicate interface bound");return false;}
+   prior=prior.next;
+  }
+  bound=bound.next;
+ }
+ return true;
+}
+
+// Signature compatibility is checked for every impl in boot_dynamic_check.
+// Demand an actual nominal impl here, including for empty marker interfaces.
+pub fn ib_satisfies(ctx:*BootContext,binding:*BootTypeBinding,token:*BootToken)->bool{
+ if binding.formal.kind!=BY_PARAMETER||binding.formal.parameters==0 as *BootNode{return true;}
+ if !ib_validate(ctx,binding.formal){return false;}
+ let mut bound:*BootNode=binding.formal.parameters;
+ while bound!=0 as *BootNode{
+  let mut implementation:*BootDynImplementation=ctx.dynamic_impls;
+  while implementation!=0 as *BootDynImplementation&&!ctx.failed{
+   if boot_normal_type(ctx,implementation.contract,0,implementation.token)==bound.ty&&
+      boot_normal_type(ctx,implementation.target,0,implementation.token)==binding.actual{break;}
+   implementation=implementation.next;
+  }
+  if ctx.failed{return false;}
+  if implementation==0 as *BootDynImplementation{
+   boot_diagnostic(ctx,token,"E2104","generic argument does not implement the required interface");return false;
+  }
+  bound=bound.next;
+ }
+ return true;
+}

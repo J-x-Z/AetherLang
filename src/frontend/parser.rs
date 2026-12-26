@@ -37,7 +37,7 @@ impl Parser {
     }
 
     /// Parse generic parameters: <T, U> or <T, const N: usize>
-    fn parse_generic_params(&mut self) -> Result<Vec<GenericParam>> {
+    fn parse_generic_params(&mut self, allow_bounds: bool) -> Result<Vec<GenericParam>> {
         self.expect(TokenKind::Lt)?;
         let mut params = Vec::new();
         loop {
@@ -54,7 +54,23 @@ impl Parser {
             } else {
                 // Regular type parameter
                 let name = self.parse_ident()?;
-                params.push(GenericParam::Type(name));
+                if self.consume(&TokenKind::Colon) {
+                    if !allow_bounds {
+                        return Err(Error::semantic_expected("E2104", "interface bounds on a free function", name.span));
+                    }
+                    let mut bounds = Vec::new();
+                    loop {
+                        let ty = self.parse_type()?;
+                        let Type::Named(name, span) = ty else {
+                            return Err(Error::semantic_expected("E2104", "a named interface bound", ty.span()));
+                        };
+                        bounds.push(Ident { name, span });
+                        if !self.consume(&TokenKind::Plus) { break; }
+                    }
+                    params.push(GenericParam::Bound { name, bounds });
+                } else {
+                    params.push(GenericParam::Type(name));
+                }
             }
 
             if self.at_type_close() {
@@ -427,8 +443,8 @@ impl Parser {
 
         let name = self.parse_ident()?;
 
-        let generic_params = if self.check(&TokenKind::Lt) { self.parse_generic_params()? } else { Vec::new() };
-        let type_params = generic_params.iter().filter_map(|p|match p {GenericParam::Type(name)=>Some(name.clone()),_=>None}).collect();
+        let generic_params = if self.check(&TokenKind::Lt) { self.parse_generic_params(true)? } else { Vec::new() };
+        let type_params = generic_params.iter().filter_map(|p|match p {GenericParam::Type(name)|GenericParam::Bound{name,..}=>Some(name.clone()),_=>None}).collect();
 
         self.expect(TokenKind::LParen)?;
         let params = self.parse_params()?;
@@ -1782,7 +1798,7 @@ impl Parser {
         let name = self.parse_ident()?;
         
         let generic_params = if self.check(&TokenKind::Lt) {
-            self.parse_generic_params()?
+            self.parse_generic_params(false)?
         } else {
             Vec::new()
         };
@@ -1790,7 +1806,7 @@ impl Parser {
         // Extract type-only params for backward compatibility
         let type_params: Vec<Ident> = generic_params.iter()
             .filter_map(|p| match p {
-                GenericParam::Type(name) => Some(name.clone()),
+                GenericParam::Type(name) | GenericParam::Bound { name, .. } => Some(name.clone()),
                 GenericParam::Const { .. } => None,
             })
             .collect();
@@ -1842,7 +1858,7 @@ impl Parser {
         let name = self.parse_ident()?;
         
         let generic_params = if self.check(&TokenKind::Lt) {
-            self.parse_generic_params()?
+            self.parse_generic_params(false)?
         } else {
             Vec::new()
         };
@@ -1850,7 +1866,7 @@ impl Parser {
         // Extract type-only params for backward compatibility
         let type_params: Vec<Ident> = generic_params.iter()
             .filter_map(|p| match p {
-                GenericParam::Type(name) => Some(name.clone()),
+                GenericParam::Type(name) | GenericParam::Bound { name, .. } => Some(name.clone()),
                 GenericParam::Const { .. } => None,
             })
             .collect();
@@ -1907,7 +1923,11 @@ impl Parser {
 
         let mut methods = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
-            methods.push(self.parse_function()?);
+            let method = self.parse_function()?;
+            if method.generic_params.iter().any(|p| matches!(p, GenericParam::Bound { .. })) {
+                return Err(Error::semantic_expected("E2104", "interface bounds on a free function", method.span));
+            }
+            methods.push(method);
         }
 
         self.expect(TokenKind::RBrace)?;

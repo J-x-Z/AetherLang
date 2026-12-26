@@ -429,14 +429,20 @@ impl Rewriter<'_> {
         Ok(())
     }
     fn generic_types(&mut self, parameters: &mut [GenericParam]) -> Result<()> {
-        for parameter in parameters { if let GenericParam::Const {ty,..} = parameter { self.ty(ty)?; } }
+        for parameter in parameters {
+            match parameter {
+                GenericParam::Const {ty,..} => self.ty(ty)?,
+                GenericParam::Bound {bounds,..} => for bound in bounds { self.ident(bound); },
+                GenericParam::Type(_) => {}
+            }
+        }
         Ok(())
     }
     fn bind_generics(&mut self, parameters: &[GenericParam], legacy: &[Ident]) {
         for parameter in legacy { self.type_locals.insert(parameter.name.clone()); }
         for parameter in parameters {
             match parameter {
-                GenericParam::Type(name) => { self.type_locals.insert(name.name.clone()); }
+                GenericParam::Type(name) | GenericParam::Bound {name,..} => { self.type_locals.insert(name.name.clone()); }
                 GenericParam::Const { name, .. } => { self.locals.insert(name.name.clone()); self.const_locals.insert(name.name.clone()); }
             }
         }
