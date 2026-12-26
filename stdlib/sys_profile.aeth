@@ -1,0 +1,536 @@
+// Bounded single-writer capture. Only the offline reader groups paths or ranks
+// measured recipes. All timestamps are supplied by the embedding runtime.
+use alloc::alloc_zeroed;
+extern "C" {
+    fn free(p:*void);
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+    fn memset(dst:*void,c:i32,n:usize)->*void;
+}
+pub const AVP_ABI:u32=1;
+pub const AVP_MAX_TRIALS:u32=64;
+pub const AVP_MAX_EVENTS:u32=65536;
+pub const AVP_OK:i32=0;
+pub const AVP_DROPPED:i32=1;
+pub const AVP_INVALID:i32=-1;
+pub const AVP_LIMIT:i32=-2;
+pub const AVP_FORMAT:i32=-3;
+pub const AVP_SEQUENCE:i32=-4;
+pub const AVP_MEMORY:i32=-5;
+pub const AVP_NO_MATCH:i32=-6;
+pub const AVP_LOCAL:u32=1;
+pub const AVP_EXTERNAL:u32=2;
+pub const AVP_FIXTURE:u32=3;
+pub const AVP_VM_EXIT:u32=1;
+pub const AVP_INTERRUPT:u32=2;
+pub const AVP_MMIO:u32=3;
+pub const AVP_TIMER:u32=4;
+pub const AVP_QUEUE_DEPTH:u32=5;
+pub const AVP_DEVICE_LATENCY:u32=6;
+pub const AVP_PRESSURE:u32=7;
+pub const AVP_CPU:u32=8;
+pub const AVP_GPU:u32=9;
+pub const AVP_WAKE:u32=10;
+pub const AVP_LOCK_WAIT:u32=11;
+pub const AVP_DEADLINE:u32=12;
+pub const AVP_NOTIFY:u32=13;
+pub const AVP_REQUEST:u32=14;
+pub const AVP_ACCESS:u32=15;
+pub const AVP_MERGEABLE:u32=1;
+pub const AVP_WRITE:u32=2;
+pub const AVP_AVOIDABLE:u32=4;
+pub const AVP_BARRIER:u32=8;
+pub const AVP_PARTIAL:u32=1;
+pub const AVP_COALESCE:u32=2;
+pub const AVP_BATCH:u32=4;
+pub const AVP_RECHECK_WAKE:u32=8;
+pub const AVP_RECHECK_WAIT:u32=16;
+pub const AVP_IMBALANCE:u32=32;
+pub const AVP_MISSED:u32=64;
+pub const AVP_MMIO_REPEAT:u32=128;
+const MAX_U:u64=18446744073709551615;
+const HEADER:u64=200;
+const EVENT_BYTES:u64=48;
+
+@repr(C)
+pub struct AVPEvent {
+    pub time_ns:u64,pub key:u64,pub value:u64,pub duration_ns:u64,
+    pub kind:u32,pub source:u32,pub flags:u32,pub reserved:u32
+}
+@repr(C)
+pub struct AVPStats {
+    pub counts:[u64;16],pub events:u64,pub dropped:u64,pub filtered:u64,pub exported:u64,
+    pub batches:u64,pub workload:u64,pub origin:u32,pub period:u32,pub capacity:u32,pub queued:u32
+}
+@repr(C)
+pub struct AVPHot {pub key:u64,pub hits:u64,pub source:u32,pub kind:u32}
+@repr(C)
+pub struct AVPReport {
+    pub stats:AVPStats,pub exit_path:AVPHot,pub device_register:AVPHot,pub memory_page:AVPHot,
+    pub sampled:[u64;16],pub first_ns:u64,pub last_ns:u64,pub untracked:u64,pub repeats:u64,
+    pub coalescible:u64,pub batchable:u64,pub max_depth:u64,pub max_pressure:u64,pub device_ns:u64,
+    pub empty_wakes:u64,pub wait_ns:u64,pub avoidable_ns:u64,pub missed:u64,
+    pub cpu_bp:u32,pub gpu_bp:u32,pub hints:u32,pub reserved:u32
+}
+pub struct AVPCollector {
+    stats:AVPStats,records:*AVPEvent,last:u64,cursor:u32,remaining:[u32;16]
+}
+#[no_mangle]
+pub fn avp_abi()->u32 {AVP_ABI}
+#[no_mangle]
+pub fn avp_error(code:i32)->*u8 {
+    if code==0 {return "ok";}
+    if code==AVP_DROPPED {return "sample dropped, counter retained";}
+    if code==AVP_INVALID {return "invalid argument";}
+    if code==AVP_LIMIT {return "capacity or arithmetic limit";}
+    if code==AVP_FORMAT {return "invalid capture or trial layout";}
+    if code==AVP_SEQUENCE {return "batch or timestamp out of order";}
+    if code==AVP_MEMORY {return "out of memory";}
+    if code==AVP_NO_MATCH {return "no eligible measurement";}
+    "unknown profile status"
+}
+fn little()->bool {
+    let one:u16=1;
+    let p:*u8=(&one as *u16) as *u8;
+    p[0]==1
+}
+fn config(workload:u64,origin:u32,period:u32,cap:u32)->bool {
+    workload!=0 && origin>=1 && origin<=3 && period>0 && period<=1048576 && cap>0 && cap<=AVP_MAX_EVENTS
+}
+fn valid(e:*AVPEvent)->bool {
+    e!=0 as *AVPEvent && e.kind>=1 && e.kind<=15 && e.flags<=15 && e.reserved==0 &&
+    ((e.kind!=AVP_CPU && e.kind!=AVP_GPU) || e.value<=10000) &&
+    (e.kind!=AVP_DEADLINE || e.value!=0)
+}
+#[no_mangle]
+pub fn avp_new(workload:u64,origin:u32,period:u32,capacity:u32)->*AVPCollector {
+    if !config(workload,origin,period,capacity) || !little() ||
+       size_of(AVPStats)!=192 || size_of(AVPEvent)!=48 {return 0 as *AVPCollector;}
+    let c:*AVPCollector=alloc_zeroed(1,size_of(AVPCollector) as u64) as *AVPCollector;
+    if c==0 as *AVPCollector {return c;}
+    c.records=alloc_zeroed(capacity as u64,EVENT_BYTES) as *AVPEvent;
+    if c.records==0 as *AVPEvent {free(c as *void);return 0 as *AVPCollector;}
+    c.stats.workload=workload;c.stats.origin=origin;c.stats.period=period;c.stats.capacity=capacity;
+    c
+}
+#[no_mangle]
+pub fn avp_drop(c:*AVPCollector) {
+    if c!=0 as *AVPCollector {free(c.records as *void);free(c as *void);}
+}
+#[no_mangle]
+pub fn avp_count(c:*AVPCollector,kind:u32,by:u64)->i32 {
+    if c==0 as *AVPCollector || kind==0 || kind>15 {return AVP_INVALID;}
+    if by>MAX_U-c.stats.counts[kind] {return AVP_LIMIT;}
+    c.stats.counts[kind]+=by;
+    0
+}
+#[no_mangle]
+pub fn avp_record(c:*AVPCollector,e:*AVPEvent)->i32 {
+    if c==0 as *AVPCollector || !valid(e) {return AVP_INVALID;}
+    if e.time_ns<c.last {return AVP_SEQUENCE;}
+    let k:u32=e.kind;
+    if c.stats.counts[k]==MAX_U || c.stats.events==MAX_U {return AVP_LIMIT;}
+    c.stats.counts[k]+=1;c.stats.events+=1;c.last=e.time_ns;
+    // Sample the first event of every kind, then one in N independently.
+    if c.remaining[k]!=0 {
+        c.remaining[k]-=1;c.stats.filtered+=1;
+        return 0;
+    }
+    c.remaining[k]=c.stats.period-1;
+    if c.stats.queued==c.stats.capacity {c.stats.dropped+=1;return AVP_DROPPED;}
+    let mut at:u32=c.cursor+c.stats.queued;
+    if at>=c.stats.capacity {at-=c.stats.capacity;}
+    c.records[at]=*e;
+    c.stats.queued+=1;
+    0
+}
+#[no_mangle]
+pub fn avp_stats(c:*AVPCollector,out:*AVPStats)->i32 {
+    if c==0 as *AVPCollector || out==0 as *AVPStats {return AVP_INVALID;}
+    *out=c.stats;
+    0
+}
+fn prefix(dst:*u8,letter:u8,bytes:u32) {
+    dst[0]=65;dst[1]=86;dst[2]=letter;dst[3]=49;
+    memcpy((dst+4) as *void,&bytes as *u32 as *void,4);
+}
+fn length(p:*u8,letter:u8)->u32 {
+    if p[0]!=65 || p[1]!=86 || p[2]!=letter || p[3]!=49 {return 0;}
+    let mut n:u32=0;memcpy(&mut n as *u32 as *void,(p+4) as *void,4);
+    n
+}
+#[no_mangle]
+pub fn avp_export(c:*AVPCollector,limit:u32,dst:*u8,capacity:u64)->u64 {
+    if c==0 as *AVPCollector || limit==0 || c.stats.batches==MAX_U {return 0;}
+    let n:u32=if limit<c.stats.queued {limit} else {c.stats.queued};
+    let bytes:u64=HEADER+(n as u64)*EVENT_BYTES;
+    if dst==0 as *u8 {return bytes;}
+    if capacity<bytes {return 0;}
+    let first:u32=if c.cursor+n>c.stats.capacity {c.stats.capacity-c.cursor} else {n};
+    prefix(dst,80,bytes as u32);
+    if first>0 {
+        memcpy((dst+HEADER) as *void,(c.records+c.cursor) as *void,((first as u64)*EVENT_BYTES) as usize);
+    }
+    if first<n {
+        memcpy((dst+HEADER+(first as u64)*EVENT_BYTES) as *void,c.records as *void,
+               (((n-first) as u64)*EVENT_BYTES) as usize);
+    }
+    c.cursor+=n;
+    if c.cursor>=c.stats.capacity {c.cursor-=c.stats.capacity;}
+    c.stats.queued-=n;c.stats.exported+=n as u64;c.stats.batches+=1;
+    memcpy((dst+8) as *void,&mut c.stats as *AVPStats as *void,192);
+    bytes
+}
+
+// Offline analysis uses a fixed table. A collision budget bounds the cost of
+// unusual address distributions. untracked counts keys that missed the table.
+struct Scan {
+    result:AVPReport,stats:AVPStats,e:AVPEvent,prev:AVPEvent,seen:u64,
+    cpu:u64,gpu:u64,window:u64,table:[AVPHot;2048]
+}
+fn hot(s:*Scan,out:*AVPHot,key:u64) {
+    let e:*AVPEvent=&mut s.e as *AVPEvent;
+    let mix:u64=(key^(key>>32)^((e.source as u64)<<11)^(e.kind as u64))*11400714819323198485;
+    let mut index:u32=(mix>>53) as u32;
+    let mut probe:u32=0;
+    while probe<16 {
+        let entry:*AVPHot=&mut s.table[index] as *AVPHot;
+        if entry.kind==0 || (entry.kind==e.kind && entry.source==e.source && entry.key==key) {
+            entry.source=e.source;entry.key=key;entry.kind=e.kind;entry.hits+=1;
+            if entry.hits>out.hits {*out=*entry;}
+            return;
+        }
+        probe+=1;index=(index+1)&2047;
+    }
+    s.result.untracked+=1;
+}
+fn observe(s:*Scan)->i32 {
+    let e:*AVPEvent=&mut s.e as *AVPEvent;
+    let old:*AVPEvent=&mut s.prev as *AVPEvent;
+    let r:*AVPReport=&mut s.result as *AVPReport;
+    if !valid(e) {return AVP_FORMAT;}
+    if s.seen==0 {r.first_ns=e.time_ns;}
+    if e.time_ns<r.last_ns {return AVP_SEQUENCE;}
+    let k:u32=e.kind;
+    r.sampled[k]+=1;
+    if r.sampled[k]>s.stats.counts[k] {return AVP_FORMAT;}
+    if k==AVP_VM_EXIT {hot(s,&mut r.exit_path as *AVPHot,e.key);}
+    if k==AVP_MMIO {hot(s,&mut r.device_register as *AVPHot,e.key);}
+    if k==AVP_ACCESS {hot(s,&mut r.memory_page as *AVPHot,e.key>>12);}
+    if k==AVP_CPU {s.cpu+=e.value;}
+    if k==AVP_GPU {s.gpu+=e.value;}
+    if k==AVP_PRESSURE && e.value>r.max_pressure {r.max_pressure=e.value;}
+    if k==AVP_QUEUE_DEPTH && e.value>r.max_depth {r.max_depth=e.value;}
+    if k==AVP_WAKE && e.value==0 {r.empty_wakes+=1;}
+    if k==AVP_DEADLINE && e.duration_ns>e.value {r.missed+=1;}
+    if k==AVP_DEVICE_LATENCY {
+        if e.duration_ns>MAX_U-r.device_ns {return AVP_LIMIT;}
+        r.device_ns+=e.duration_ns;
+    }
+    if k==AVP_LOCK_WAIT {
+        if e.duration_ns>MAX_U-r.wait_ns {return AVP_LIMIT;}
+        r.wait_ns+=e.duration_ns;
+        if (e.flags&AVP_AVOIDABLE)!=0 {r.avoidable_ns+=e.duration_ns;}
+    }
+    // Count opportunities, never remove or reorder a device operation.
+    if old.kind==k && e.source==old.source && e.key==old.key &&
+       e.time_ns-old.time_ns<=s.window && ((old.flags|e.flags)&AVP_BARRIER)==0 {
+        if k==AVP_MMIO && e.value==old.value && ((old.flags^e.flags)&AVP_WRITE)==0 {r.repeats+=1;}
+        if (e.flags&old.flags&AVP_MERGEABLE)!=0 {
+            if k==AVP_INTERRUPT || k==AVP_NOTIFY {r.coalescible+=1;}
+            if k==AVP_REQUEST {r.batchable+=1;}
+        }
+    }
+    r.last_ns=e.time_ns;s.prev=*e;s.seen+=1;
+    0
+}
+fn batch(s:*Scan,src:*u8,n:u32)->i32 {
+    let a:*AVPStats=&mut s.result.stats as *AVPStats;
+    let b:*AVPStats=&mut s.stats as *AVPStats;
+    memcpy(b as *void,(src+8) as *void,192);
+    if !config(b.workload,b.origin,b.period,b.capacity) || b.counts[0]!=0 ||
+       n>b.capacity || b.queued>b.capacity-n || b.exported>b.events ||
+       b.dropped>b.events-b.exported || b.filtered>b.events-b.exported-b.dropped ||
+       b.events-b.exported-b.dropped-b.filtered!=(b.queued as u64) {return AVP_FORMAT;}
+    if b.batches!=a.batches+1 || b.exported!=s.seen+(n as u64) ||
+       b.events<a.events || b.filtered<a.filtered || b.dropped<a.dropped ||
+       (a.batches>0 && (b.workload!=a.workload || b.origin!=a.origin ||
+                        b.period!=a.period || b.capacity!=a.capacity)) {return AVP_SEQUENCE;}
+    let mut left:u64=b.events-a.events;
+    let mut k:u32=1;
+    while k<16 {
+        if b.counts[k]<a.counts[k] {return AVP_SEQUENCE;}
+        let extra:u64=b.counts[k]-a.counts[k];
+        if extra>=left {left=0;} else {left-=extra;}
+        k+=1;
+    }
+    if left!=0 {return AVP_FORMAT;}
+    let mut i:u32=0;
+    while i<n {
+        memcpy(&mut s.e as *AVPEvent as *void,(src+HEADER+(i as u64)*EVENT_BYTES) as *void,48);
+        let rc:i32=observe(s);
+        if rc!=0 {return rc;}
+        i+=1;
+    }
+    *a=*b;
+    0
+}
+fn complete(s:*Scan) {
+    let r:*AVPReport=&mut s.result as *AVPReport;
+    if r.sampled[AVP_CPU]>0 {r.cpu_bp=(s.cpu/r.sampled[AVP_CPU]) as u32;}
+    if r.sampled[AVP_GPU]>0 {r.gpu_bp=(s.gpu/r.sampled[AVP_GPU]) as u32;}
+    if r.sampled[AVP_CPU]>0 && r.sampled[AVP_GPU]>0 &&
+       (r.cpu_bp>=r.gpu_bp+3000 || r.gpu_bp>=r.cpu_bp+3000) {r.hints=r.hints|AVP_IMBALANCE;}
+    let mut i:u32=1;
+    while i<=15 {
+        if r.sampled[i]!=r.stats.counts[i] {r.hints=r.hints|AVP_PARTIAL;}
+        i+=1;
+    }
+    if r.untracked!=0 {r.hints=r.hints|AVP_PARTIAL;}
+    if r.empty_wakes!=0 {r.hints=r.hints|AVP_RECHECK_WAKE;}
+    if r.avoidable_ns!=0 {r.hints=r.hints|AVP_RECHECK_WAIT;}
+    if r.missed!=0 {r.hints=r.hints|AVP_MISSED;}
+    if (r.hints&AVP_PARTIAL)!=0 {
+        // Unobserved operations may lie between two samples.
+        r.coalescible=0;r.batchable=0;r.repeats=0;
+    }
+    if r.coalescible!=0 {r.hints=r.hints|AVP_COALESCE;}
+    if r.batchable!=0 {r.hints=r.hints|AVP_BATCH;}
+    if r.repeats!=0 {r.hints=r.hints|AVP_MMIO_REPEAT;}
+}
+#[no_mangle]
+pub fn avp_analyze(data:*u8,bytes:u64,window_ns:u64,out:*AVPReport)->i32 {
+    if data==0 as *u8 || out==0 as *AVPReport || !little() ||
+       size_of(AVPStats)!=192 || size_of(AVPEvent)!=48 {return AVP_INVALID;}
+    if bytes<HEADER || bytes>67108864 {return AVP_LIMIT;}
+    let s:*Scan=alloc_zeroed(1,size_of(Scan) as u64) as *Scan;
+    if s==0 as *Scan {return AVP_MEMORY;}
+    s.window=window_ns;
+    let mut at:u64=0;
+    let mut rc:i32=0;
+    while at<bytes {
+        if bytes-at<HEADER {rc=AVP_FORMAT;break;}
+        let len:u64=length(data+at,80) as u64;
+        if len<HEADER || len>bytes-at || (len-HEADER)%EVENT_BYTES!=0 {rc=AVP_FORMAT;break;}
+        rc=batch(s,data+at,((len-HEADER)/EVENT_BYTES) as u32);
+        if rc!=0 {break;}
+        at+=len;
+    }
+    if rc==0 {complete(s);*out=s.result;}
+    free(s as *void);
+    rc
+}
+
+// Recipe selection is deliberately outside the event path. Compare ranks
+// within one measured workload. Unknown metrics are not interpreted as zero.
+pub const AVP_PERFORMANCE:u32=1;
+pub const AVP_LOW_LATENCY:u32=2;
+pub const AVP_BALANCED:u32=3;
+pub const AVP_ENERGY_SAVING:u32=4;
+pub const AVP_BACKGROUND:u32=5;
+pub const AVP_BATTERY_POWERED:u32=6;
+pub const AVP_HEADLESS:u32=7;
+pub const AVP_MODEL:u32=1;
+pub const AVP_METER:u32=2;
+pub const AVP_POLL:u32=1;
+pub const AVP_EVENT:u32=2;
+pub const AVP_VERIFIED:u32=1;
+pub const AVP_DISPLAY:u32=2;
+pub const AVP_CPU_NS:u32=0;
+pub const AVP_GPU_NS:u32=1;
+pub const AVP_BYTES:u32=2;
+pub const AVP_CACHE_MISSES:u32=3;
+pub const AVP_WAKEUPS:u32=4;
+pub const AVP_SUBMITS:u32=5;
+pub const AVP_IPC:u32=6;
+pub const AVP_VM_IPC:u32=7;
+pub const AVP_COMPILE_NS:u32=8;
+pub const AVP_IDLE_NS:u32=9;
+
+@repr(C)
+pub struct AVPRecipe {
+    pub id:u32,pub batch:u32,pub threads:u32,pub gpu_percent:u32,pub fusion:u32,
+    pub depth:u32,pub wait:u32,pub merge:u32,pub cache:u32,pub flags:u32
+}
+@repr(C)
+pub struct AVPTrial {
+    pub recipe:AVPRecipe,pub workload:u64,pub origin:u32,pub runs:u32,
+    pub jobs:u64,pub elapsed_ns:u64,pub p50_ns:u64,pub p95_ns:u64,pub p99_ns:u64,
+    pub energy_nj:u64,pub known:u32,pub reserved:u32,pub cost:[u64;10]
+}
+@repr(C)
+pub struct AVPRequest {
+    pub workload:u64,pub max_p99_ns:u64,pub weight:[u64;10],pub goal:u32,pub basis:u32,
+    pub origin:u32,pub allow_gpu:u32,pub max_threads:u32,pub max_depth:u32,pub min_runs:u32,pub min_jobs:u32
+}
+@repr(C)
+pub struct AVPPlan {
+    pub trial:AVPTrial,pub per_job_ns:u64,pub model_points:u64,pub measured_nj:u64,pub score:u64,
+    pub eligible:u32,pub goal:u32,pub basis:u32,pub reserved:u32
+}
+#[no_mangle]
+pub fn avp_goal(goal:u32)->*u8 {
+    if goal==1 {return "performance";}
+    if goal==2 {return "low-latency";}
+    if goal==3 {return "balanced";}
+    if goal==4 {return "energy-saving";}
+    if goal==5 {return "background";}
+    if goal==6 {return "battery-powered";}
+    if goal==7 {return "headless";}
+    "invalid"
+}
+fn well_formed(p:*AVPRequest,t:*AVPTrial,n:u32)->bool {
+    if p==0 as *AVPRequest || t==0 as *AVPTrial || n==0 || n>64 || p.goal<1 || p.goal>7 ||
+       p.workload==0 || p.origin<1 || p.origin>3 || p.basis<1 || p.basis>2 || p.allow_gpu>1 ||
+       p.max_threads==0 || p.max_depth==0 || p.min_runs==0 || p.min_jobs==0 {return false;}
+    let mut weighted:bool=false;
+    let mut j:u32=0;
+    while j<10 {if p.weight[j]!=0 {weighted=true;}j+=1;}
+    if p.basis==AVP_MODEL && !weighted {return false;}
+    let mut i:u32=0;
+    while i<n {
+        let x:*AVPTrial=&mut t[i] as *AVPTrial;
+        let r:*AVPRecipe=&mut x.recipe as *AVPRecipe;
+        if r.id==0 || r.batch==0 || r.threads==0 || r.gpu_percent>100 || r.fusion>1 ||
+           r.depth==0 || r.wait<1 || r.wait>2 || r.merge>1 || r.cache>1 || r.flags>3 ||
+           x.workload==0 || x.origin<1 || x.origin>3 || x.runs==0 || x.jobs<(x.runs as u64) ||
+           x.elapsed_ns==0 || x.p50_ns==0 || x.p95_ns<x.p50_ns || x.p99_ns<x.p95_ns ||
+           x.known>1023 || x.reserved!=0 {return false;}
+        j=0;
+        while j<10 {
+            if (x.known&(1<<j))==0 && x.cost[j]!=0 {return false;}
+            j+=1;
+        }
+        j=0;
+        while j<i {if t[j].recipe.id==r.id {return false;}j+=1;}
+        i+=1;
+    }
+    true
+}
+struct RankRow {index:u32,interval:u64,tail:u64,latency:u64,cost:u64,cpu:u64,wake:u64}
+fn ceil_ratio(total:u64,jobs:u64)->u64 {
+    if total==0 {return 0;}
+    1+(total-1)/jobs
+}
+fn evaluate(p:*AVPRequest,t:*AVPTrial,row:*RankRow)->i32 {
+    let r:*AVPRecipe=&mut t.recipe as *AVPRecipe;
+    if (r.flags&AVP_VERIFIED)==0 || p.workload!=t.workload || p.origin!=t.origin ||
+       t.runs<p.min_runs || t.jobs<(p.min_jobs as u64) || r.threads>p.max_threads ||
+       r.depth>p.max_depth || (p.allow_gpu==0 && r.gpu_percent!=0) ||
+       (p.max_p99_ns!=0 && t.p99_ns>p.max_p99_ns) ||
+       (p.goal==AVP_HEADLESS && (r.flags&AVP_DISPLAY)!=0) {return AVP_NO_MATCH;}
+    let mut cost:u64=0;
+    if p.basis==AVP_METER {
+        if t.energy_nj==0 {return AVP_NO_MATCH;}
+        cost=t.energy_nj;
+    } else {
+        let mut j:u32=0;
+        while j<10 {
+            let w:u64=p.weight[j];
+            if w!=0 {
+                if (t.known&(1<<j))==0 {return AVP_NO_MATCH;}
+                if t.cost[j]>(MAX_U-cost)/w {return AVP_LIMIT;}
+                cost+=t.cost[j]*w;
+            }
+            j+=1;
+        }
+    }
+    if p.goal>=AVP_BACKGROUND && (t.known&1)==0 {return AVP_NO_MATCH;}
+    if p.goal==AVP_BACKGROUND || p.goal==AVP_BATTERY_POWERED {
+        if (t.known&(1<<AVP_WAKEUPS))==0 {return AVP_NO_MATCH;}
+        if t.cost[AVP_WAKEUPS]>MAX_U/1000000 {return AVP_LIMIT;}
+        row.wake=ceil_ratio(t.cost[AVP_WAKEUPS]*1000000,t.jobs);
+    }
+    row.interval=ceil_ratio(t.elapsed_ns,t.jobs);
+    row.tail=t.p99_ns;row.latency=t.p95_ns;
+    row.cost=ceil_ratio(cost,t.jobs);row.cpu=ceil_ratio(t.cost[AVP_CPU_NS],t.jobs);
+    0
+}
+// Each metric contributes one rank per strictly better eligible candidate.
+// Integer ranks avoid adding nanoseconds, wakeup rates and energy units.
+fn rank(goal:u32,a:*RankRow,b:*RankRow)->u64 {
+    let speed:u64=if a.interval>b.interval {1} else {0};
+    let tail:u64=if a.tail>b.tail {1} else {0};
+    let delay:u64=if a.latency>b.latency {1} else {0};
+    let cost:u64=if a.cost>b.cost {1} else {0};
+    let cpu:u64=if a.cpu>b.cpu {1} else {0};
+    let wake:u64=if a.wake>b.wake {1} else {0};
+    if goal==AVP_PERFORMANCE {return speed;}
+    if goal==AVP_LOW_LATENCY {return tail;}
+    if goal==AVP_BALANCED {return 4*speed+3*delay+3*cost;}
+    if goal==AVP_ENERGY_SAVING {return cost;}
+    if goal==AVP_BACKGROUND {return 4*cpu+3*wake+3*cost;}
+    if goal==AVP_BATTERY_POWERED {return 6*cost+2*wake+2*cpu;}
+    5*speed+3*cost+2*cpu
+}
+#[no_mangle]
+pub fn avp_select(p:*AVPRequest,t:*AVPTrial,n:u32,out:*AVPPlan)->i32 {
+    if out==0 as *AVPPlan || !well_formed(p,t,n) {return AVP_INVALID;}
+    let empty:RankRow=RankRow{index:0,interval:0,tail:0,latency:0,cost:0,cpu:0,wake:0};
+    let mut rows:[RankRow;64]=[empty;64];
+    let mut count:u32=0;
+    let mut i:u32=0;
+    while i<n {
+        let rc:i32=evaluate(p,&mut t[i] as *AVPTrial,&mut rows[count] as *RankRow);
+        if rc==0 {rows[count].index=i;count+=1;}
+        else if rc!=AVP_NO_MATCH {return rc;}
+        i+=1;
+    }
+    if count==0 {return AVP_NO_MATCH;}
+    let mut best:u32=0;
+    let mut score:u64=MAX_U;
+    i=0;
+    while i<count {
+        let mut now:u64=0;
+        let mut j:u32=0;
+        while j<count {
+            now+=rank(p.goal,&mut rows[i] as *RankRow,&mut rows[j] as *RankRow);j+=1;
+        }
+        if now<score || (now==score && (rows[i].tail<rows[best].tail ||
+           (rows[i].tail==rows[best].tail && t[rows[i].index].recipe.id<t[rows[best].index].recipe.id))) {
+            best=i;score=now;
+        }
+        i+=1;
+    }
+    let choice:*RankRow=&mut rows[best] as *RankRow;
+    *out=AVPPlan{trial:t[choice.index],per_job_ns:choice.interval,
+        model_points:if p.basis==AVP_MODEL {choice.cost} else {0},
+        measured_nj:if p.basis==AVP_METER {choice.cost} else {0},score:score,
+        eligible:count,goal:p.goal,basis:p.basis,reserved:0};
+    0
+}
+
+@repr(C)
+struct TrialSet {request:AVPRequest,rows:[AVPTrial;64]}
+#[no_mangle]
+pub fn avp_trials_write(p:*AVPRequest,t:*AVPTrial,count:u32,dst:*u8,capacity:u64)->u64 {
+    if !little() || size_of(AVPRequest)!=128 || size_of(AVPTrial)!=192 || !well_formed(p,t,count) {return 0;}
+    let bytes:u64=144+(count as u64)*192;
+    if dst==0 as *u8 {return bytes;}
+    if capacity<bytes {return 0;}
+    prefix(dst,84,bytes as u32);
+    memcpy((dst+8) as *void,&count as *u32 as *void,4);
+    memset((dst+12) as *void,0,4);
+    memcpy((dst+16) as *void,p as *void,128);
+    memcpy((dst+144) as *void,t as *void,(bytes-144) as usize);
+    bytes
+}
+#[no_mangle]
+pub fn avp_trials_read(data:*u8,bytes:u64,p:*AVPRequest,t:*AVPTrial,cap:u32,count:*u32)->i32 {
+    if data==0 as *u8 || p==0 as *AVPRequest || t==0 as *AVPTrial || count==0 as *u32 ||
+       !little() || size_of(AVPRequest)!=128 || size_of(AVPTrial)!=192 {return AVP_INVALID;}
+    if bytes<144 || bytes>12432 || (length(data,84) as u64)!=bytes {return AVP_FORMAT;}
+    let mut n:u64=0;
+    memcpy(&mut n as *u64 as *void,(data+8) as *void,8);
+    if n<1 || n>64 || bytes!=144+n*192 {return AVP_FORMAT;}
+    if n>(cap as u64) {return AVP_LIMIT;}
+    let tmp:*TrialSet=alloc_zeroed(1,size_of(TrialSet) as u64) as *TrialSet;
+    if tmp==0 as *TrialSet {return AVP_MEMORY;}
+    memcpy(tmp as *void,(data+16) as *void,(bytes-16) as usize);
+    if !well_formed(&mut tmp.request as *AVPRequest,&mut tmp.rows[0] as *AVPTrial,n as u32) {
+        free(tmp as *void);return AVP_FORMAT;
+    }
+    *p=tmp.request;
+    memcpy(t as *void,&mut tmp.rows[0] as *AVPTrial as *void,(bytes-144) as usize);
+    *count=n as u32;free(tmp as *void);
+    0
+}

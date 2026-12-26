@@ -1,0 +1,154 @@
+// Analyze caller-supplied captures and select a guarded static scheduling plan.
+// This tool never attaches to a process or opens a virtual machine.
+use sys_profile::*;
+use alloc::alloc_zeroed;
+extern "C" {
+    fn fopen(path:*u8,mode:*u8)->*void;fn fclose(f:*void)->i32;
+    fn fread(dst:*void,size:usize,n:usize,f:*void)->usize;fn ferror(f:*void)->i32;
+    fn free(ptr:*void);fn strcmp(a:*u8,b:*u8)->i32;
+    fn printf(fmt:*u8,...)->i32;fn snprintf(dst:*u8,n:usize,fmt:*u8,...)->i32;
+    fn write(fd:i32,p:*u8,n:u64)->i64;
+}
+fn same(a:*u8,b:*u8)->bool {strcmp(a,b)==0}
+fn fail(msg:*u8)->i32 {
+    let mut b:[u8;256]=[0;256];
+    let p:*u8=&mut b[0] as *u8;
+    let n:i32=snprintf(p,256,"aether-profile: %s\n",msg);
+    if n>0 && n<256 {write(2,p,n as u64);}
+    1
+}
+fn origin(k:u32)->*u8 {
+    if k==AVP_LOCAL {return "local";}
+    if k==AVP_EXTERNAL {return "external";}
+    "synthetic"
+}
+fn usage()->i32 {
+    printf("%s","aether-profile analyze FILE.avp [--window-ns N]\n");
+    printf("%s","aether-profile select FILE.avt GOAL [--meter|--model]\n");
+    printf("%s","goals: performance low-latency balanced energy-saving background battery-powered headless\n");
+    2
+}
+fn vector(p:*u64,n:u32) {
+    printf("%s","[");
+    let mut i:u32=0;
+    while i<n {printf("%s%llu",if i==0 {""} else {","},p[i]);i+=1;}
+    printf("%s","]");
+}
+fn hot(name:*u8,h:*AVPHot) {
+    printf("\"%s\":{\"source\":%u,\"key\":%llu,\"hits\":%llu},",name,h.source,h.key,h.hits);
+}
+fn advice(flag:u32)->*u8 {
+    if flag==AVP_PARTIAL {return "check_sampling_coverage";}
+    if flag==AVP_COALESCE {return "coalesce_approved_notifications";}
+    if flag==AVP_BATCH {return "batch_approved_requests";}
+    if flag==AVP_RECHECK_WAKE {return "review_empty_wakeups";}
+    if flag==AVP_RECHECK_WAIT {return "review_marked_waits";}
+    if flag==AVP_IMBALANCE {return "check_device_balance";}
+    if flag==AVP_MISSED {return "inspect_deadlines";}
+    "review_repeated_mmio"
+}
+fn analyze(src:*u8,n:u64,window:u64)->i32 {
+    let r:*AVPReport=alloc_zeroed(1,size_of(AVPReport) as u64) as *AVPReport;
+    if r==0 as *AVPReport {return AVP_MEMORY;}
+    let rc:i32=avp_analyze(src,n,window,r);
+    if rc!=0 {free(r as *void);return rc;}
+    let s:*AVPStats=&mut r.stats as *AVPStats;
+    printf("{\"abi\":1,\"origin\":\"%s\",\"workload\":%llu,\"window_ns\":%llu,",origin(s.origin),s.workload,window);
+    printf("\"period\":%u,\"events\":%llu,\"batches\":%llu,\"exported\":%llu,",s.period,s.events,s.batches,s.exported);
+    printf("\"dropped\":%llu,\"filtered\":%llu,\"queued\":%u,\"counts\":",s.dropped,s.filtered,s.queued);
+    vector(&mut s.counts[0] as *u64,16);
+    printf("%s",",\"sampled\":");vector(&mut r.sampled[0] as *u64,16);
+    printf(",\"first_ns\":%llu,\"last_ns\":%llu,\"untracked\":%llu,",r.first_ns,r.last_ns,r.untracked);
+    hot("exit_path",&mut r.exit_path as *AVPHot);
+    hot("device_register",&mut r.device_register as *AVPHot);
+    hot("memory_page",&mut r.memory_page as *AVPHot);
+    printf("\"repeats\":%llu,\"coalescible\":%llu,\"batchable\":%llu,",r.repeats,r.coalescible,r.batchable);
+    printf("\"max_depth\":%llu,\"max_pressure\":%llu,\"device_ns\":%llu,",r.max_depth,r.max_pressure,r.device_ns);
+    printf("\"empty_wakes\":%llu,\"wait_ns\":%llu,\"avoidable_ns\":%llu,",r.empty_wakes,r.wait_ns,r.avoidable_ns);
+    printf("\"missed\":%llu,\"cpu_bp\":",r.missed);
+    if r.sampled[AVP_CPU]==0 {printf("%s","null");} else {printf("%u",r.cpu_bp);}
+    printf("%s",",\"gpu_bp\":");
+    if r.sampled[AVP_GPU]==0 {printf("%s","null");} else {printf("%u",r.gpu_bp);}
+    printf(",\"hints\":%u,\"recommendations\":[",r.hints);
+    let mut k:u32=1;let mut comma:*u8="";
+    while k<=128 {
+        if (r.hints&k)!=0 {printf("%s\"%s\"",comma,advice(k));comma=",";}
+        k=k<<1;
+    }
+    printf("%s","]}\n");
+    free(r as *void);0
+}
+struct Storage {request:AVPRequest,trials:[AVPTrial;64],plan:AVPPlan}
+fn select_plan(src:*u8,n:u64,goal:u32,basis:u32)->i32 {
+    let tmp:*Storage=alloc_zeroed(1,size_of(Storage) as u64) as *Storage;
+    if tmp==0 as *Storage {return AVP_MEMORY;}
+    let p:*AVPRequest=&mut tmp.request as *AVPRequest;
+    let a:*AVPTrial=&mut tmp.trials[0] as *AVPTrial;
+    let o:*AVPPlan=&mut tmp.plan as *AVPPlan;
+    let mut count:u32=0;
+    let mut rc:i32=avp_trials_read(src,n,p,a,64,&mut count as *u32);
+    if rc==0 {
+        p.goal=goal;
+        if basis!=0 {p.basis=basis;}
+        rc=avp_select(p,a,count,o);
+    }
+    if rc!=0 {free(tmp as *void);return rc;}
+    let t:*AVPTrial=&mut o.trial as *AVPTrial;
+    let r:*AVPRecipe=&mut t.recipe as *AVPRecipe;
+    let label:*u8=if o.basis==AVP_MODEL {"model"} else if p.origin==AVP_FIXTURE {"synthetic-nj"} else {"meter"};
+    printf("{\"abi\":1,\"origin\":\"%s\",\"workload\":%llu,\"goal\":\"%s\",",origin(p.origin),p.workload,avp_goal(p.goal));
+    printf("\"basis\":\"%s\",\"eligible\":%u,\"score\":%llu,",label,o.eligible,o.score);
+    printf("\"id\":%u,\"batch\":%u,\"threads\":%u,\"gpu_percent\":%u,",r.id,r.batch,r.threads,r.gpu_percent);
+    printf("\"fusion\":%u,\"depth\":%u,\"wait\":\"%s\",\"merge\":%u,\"cache\":%u,",
+           r.fusion,r.depth,if r.wait==AVP_EVENT {"event"} else {"poll"},r.merge,r.cache);
+    printf("\"runs\":%u,\"jobs\":%llu,\"per_job_ns\":%llu,",t.runs,t.jobs,o.per_job_ns);
+    printf("\"p50_ns\":%llu,\"p95_ns\":%llu,\"p99_ns\":%llu,",t.p50_ns,t.p95_ns,t.p99_ns);
+    if o.basis==AVP_MODEL {
+        printf("\"model_points_per_job\":%llu,\"meter_nj_per_job\":null,",o.model_points);
+    } else if p.origin==AVP_FIXTURE {
+        printf("\"model_points_per_job\":null,\"meter_nj_per_job\":null,\"fixture_nj_per_job\":%llu,",o.measured_nj);
+    } else {printf("\"model_points_per_job\":null,\"meter_nj_per_job\":%llu,",o.measured_nj);}
+    printf("\"known\":%u,\"cost\":",t.known);vector(&mut t.cost[0] as *u64,10);
+    printf("%s",",\"weights\":");vector(&mut p.weight[0] as *u64,10);
+    printf("%s","}\n");
+    free(tmp as *void);0
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc==2 && same(argv[1],"--version") {printf("%s","aether-profile 1 (AVP1, AVT1)\n");return 0;}
+    if argc==2 && same(argv[1],"--help") {usage();return 0;}
+    if argc<3 || argc>5 {return usage();}
+    let mut goal:u32=0;let mut basis:u32=0;let mut window:u64=250000;
+    if same(argv[1],"analyze") {
+        if argc!=3 {
+            if argc!=5 || !same(argv[3],"--window-ns") {return usage();}
+            let text:*u8=argv[4];
+            if text[0]==0 {return usage();}
+            let mut i:u32=0;window=0;
+            while text[i]!=0 {
+                if text[i]<48 || text[i]>57 || i>=18 {return usage();}
+                window=window*10+((text[i]-48) as u64);i+=1;
+            }
+        }
+    } else if same(argv[1],"select") && argc>=4 {
+        goal=1;
+        while goal<=7 && !same(avp_goal(goal),argv[3]) {goal+=1;}
+        if goal>7 {return usage();}
+        if argc==5 {
+            if same(argv[4],"--meter") {basis=AVP_METER;}
+            else if same(argv[4],"--model") {basis=AVP_MODEL;}
+            else {return usage();}
+        }
+    } else {return usage();}
+    let f:*void=fopen(argv[2],"rb");
+    if f==0 as *void {return fail("cannot open input");}
+    let cap:u64=if goal==0 {67108864} else {12432};
+    let data:*u8=alloc_zeroed(cap+1,1) as *u8;
+    if data==0 as *u8 {fclose(f);return fail("out of memory");}
+    let n:usize=fread(data as *void,1,(cap+1) as usize,f);
+    let bad:i32=ferror(f);
+    if fclose(f)!=0 || bad!=0 || (n as u64)>cap {free(data as *void);return fail("read error or size limit");}
+    let rc:i32=if goal==0 {analyze(data,n as u64,window)} else {select_plan(data,n as u64,goal,basis)};
+    free(data as *void);
+    if rc!=0 {return fail(avp_error(rc));}
+    0
+}
