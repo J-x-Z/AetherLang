@@ -324,11 +324,25 @@ pub fn boot_owned_type(ctx:*BootContext,inner:*BootType)->*BootType{
 }
 pub fn boot_storage_type(ty:*BootType)->*BootType{if ty.kind==BY_OWN{return ty.inner;}return ty;}
 
+// Both semantic typing and the later borrow pass use the actual payloads,
+// independent of whether the emitter has built an enum layout yet.
+pub const BOOT_RAW_FIELD_ERROR:*u8="unsafe block is required to expose an owned resource raw pointer field";
 pub fn boot_raw_fields(ty:*BootType,depth:i32)->bool{
  if ty==0 as *BootType{return false;}if depth>256{return true;}
  if ty.kind==BY_PTR{return true;}if boot_reference(ty){return false;}
  if ty.kind==BY_OWN||ty.kind==BY_ARRAY||ty.kind==BY_ALIAS{return boot_raw_fields(ty.inner,depth+1);}
- if ty.kind==BY_STRUCT||ty.kind==BY_ENUM{let mut field:*BootNode=ty.fields;while field!=0 as *BootNode{if boot_raw_fields(field.ty,depth+1){return true;}field=field.next;}}
+ if ty.kind!=BY_STRUCT&&ty.kind!=BY_ENUM{return false;}
+ let mut field:*BootNode=ty.fields;
+ while field!=0 as *BootNode{
+  if ty.kind==BY_ENUM{
+   let mut payload:*BootNode=field.params;
+   while payload!=0 as *BootNode{
+    if boot_raw_fields(payload.ty,depth+1){return true;}
+    payload=payload.next;
+   }
+  }else if boot_raw_fields(field.ty,depth+1){return true;}
+  field=field.next;
+ }
  return false;
 }
 

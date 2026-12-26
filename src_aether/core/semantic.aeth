@@ -470,7 +470,7 @@ fn boot_check_expr_inner(ctx:*BootContext,node:*BootNode,expected:*BootType)->*B
   let mut field:*BootNode=base.fields;
   while field!=(0 as *BootNode) {
    if strcmp(field.name,node.name)==0 {
-    if owned_base&&boot_raw_fields(field.ty,0){if ctx.unsafe_depth==0{boot_error(ctx,node.token,"unsafe block is required to expose an owned resource raw pointer field");return 0 as *BootType;}node.flags=node.flags|BF_UNSAFE;}
+    if owned_base&&boot_raw_fields(field.ty,0){if ctx.unsafe_depth==0{boot_diagnostic(ctx,node.token,"E2405",BOOT_RAW_FIELD_ERROR);return 0 as *BootType;}node.flags=node.flags|BF_UNSAFE;}
     node.decl=field;node.ty=field.ty;return node.ty;
    }
    field=field.next;

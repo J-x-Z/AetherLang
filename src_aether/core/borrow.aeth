@@ -249,7 +249,7 @@ fn br_expr(state:*BootBorrowState,node:*BootNode,consume:bool)->*BootBorrowOrigi
   }
   return br_expr(state,node.left,consume);
  }
- if node.kind==BN_MEMBER&&(node.flags&BF_UNSAFE)==0&&br_raw_payload(node.ty,0)&&(node.left.ty.kind==BY_OWN||(boot_reference(node.left.ty)&&node.left.ty.inner.kind==BY_OWN)){boot_diagnostic(state.ctx,node.token,"E2405","unsafe block required to expose an owned raw pointer field");return 0 as *BootBorrowOrigin;}
+ if node.kind==BN_MEMBER&&(node.flags&BF_UNSAFE)==0&&boot_raw_fields(node.ty,0)&&(node.left.ty.kind==BY_OWN||(boot_reference(node.left.ty)&&node.left.ty.inner.kind==BY_OWN)){boot_diagnostic(state.ctx,node.token,"E2405",BOOT_RAW_FIELD_ERROR);return 0 as *BootBorrowOrigin;}
  if (node.kind==BN_MEMBER||node.kind==BN_INDEX)&&!boot_indirect(node.left.ty)&&!boot_place_form(node.left){
   let origins:*BootBorrowOrigin=br_before(state,node.left,false,node.right);
   if node.right!=0 as *BootNode&&br_contains(node.left.ty,0){br_hold(state,node,node.left,origins);}
