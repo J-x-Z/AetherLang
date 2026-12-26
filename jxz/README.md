@@ -1,10 +1,11 @@
 # JXZ local project driver
 
-JXZ 0.3.1 supports project-aware LSP, exact-version registry locks and QISA tools.
+This checkout is the 0.4 development candidate. The workspace, scoped
+resolver and incremental build commands below require matching development
+tools. The published 0.3.3 SDK can still consume exact single-version graphs.
 
 JXZ's active implementation is `src/main.aeth` and its imported Aether modules.
-Build it with the upgraded Rust compiler (historical checked-in `.c` files are
-not build inputs):
+Build it with either current compiler. The checked-in historical C files are not inputs.
 
 ```sh
 AETHC=/absolute/path/to/aethc ./jxz/build.sh /external/build/jxz
@@ -31,6 +32,53 @@ Explicit exports and string literals can remain visible. Keep a separate
 unstripped build for debugging. The compiler rejects the flag for checks,
 bare targets and intermediate outputs. Zig cross builds already use `-s`.
 
+### Incremental native builds
+
+```sh
+export AETHC=/absolute/path/to/aethc-native
+export CC=/absolute/path/to/clang
+jxz build --release --frozen --incremental --jobs=3 --explain
+```
+
+This mode uses the self-hosted compiler, Clang, and the shared LLVM emitter.
+It still resolves the active graph, checks every source file and relinks all
+objects. The CPU build needs no Python process. Normal builds remain available
+for C, hosted cross builds and the Rust seed. Select 1 to 16 parallel compiler
+children, default 2. Set `JXZ_ARENA_MIB` for an explicitly larger frontend
+budget on this path. Use `JXZ_BUILD_SALT` to distinguish custom compiler
+settings hidden behind an otherwise identical wrapper. Use absolute tool
+paths, especially on Windows. This mode has been executed on macOS arm64.
+
+Each small function gets a translation unit. Larger programs use consecutive
+power-of-two batches capped at 64 code units plus one data unit. Internal
+references use hidden linkage. Optimizations and binary size can differ from
+whole-program builds. A change to a private function typically remakes its
+unit. Changing an ABI remakes units containing its users. Changed shared
+types, import maps, package pins, compiler images, Clang version or target,
+ABI environment and build flags can invalidate every unit. Changes that
+renumber declarations or alter batch boundaries may cause extra misses.
+The emitted bytes include specialized generics, constants and any generated
+sources. Emit generated inputs before starting the build. JXZ never runs
+package-provided generators. External link objects participate in every link.
+Use stable inputs throughout a build.
+
+`target/.jxz-llvm-v1` is a trusted local build directory, separate from
+`JXZ_CACHE`. Keep it out of source distributions. Each hit rechecks the
+object and stamp SHA-256. These hashes detect damage, including interrupted
+publication. They do not authenticate a malicious cache owner. A second
+publisher fails while the output lock is held. A failed child leaves the prior
+executable available. The next lock holder removes abandoned temporaries.
+`jxz clean` removes owned units and preserves unrelated files.
+
+`--explain` emits per-unit hit or miss reasons. `graph.txt` records modules
+(`M` with hex UTF-8 paths and import IDs), units (`U`), lowered symbols
+(`F` or `G` with owner, local ID, public flag, generic origin, name, signature
+and body hashes), references (`R` with caller ID, referenced ID, module and
+name), and `K` with unit ID and six digests for tools, options, package
+inputs, common layout, referenced ABI, and definitions. Signatures are
+lowered ABI summaries. Source-level checking always runs. The stream limit
+is 256 MiB. The final link keeps the Mach-O UUID reproducible on Apple ld.
+
 ### Data assets
 
 Use `jxz asset pin FILE -o src/asset_pin.aeth` with trusted build inputs.
@@ -52,7 +100,7 @@ source, install the tools together using `sh scripts/build_qisa.sh "$OUT/bin"`.
 ### Hosted cross builds
 
 Use the Rust seed as `AETHC` and install Zig on the build host. The self-hosted
-compiler's explicit cross target currently covers freestanding x86-64 only.
+compiler covers freestanding x86-64 and AArch64 plus Web C emission.
 JXZ itself can be built by either compiler.
 
 ```sh
@@ -163,22 +211,58 @@ its existing aggregate status: 1 if any compilation or test program fails.
 geometry = { path = "../geometry" }
 ```
 
-The dependency key must match the library's `[package] name`. Its entry is
+By default the dependency key must match the library's `[package] name`. Its entry is
 `<build.src>/lib.aeth` (default `src/lib.aeth`). Paths are relative to the
 declaring package. Each canonical package is loaded once, including a library
-reached through both sides of a diamond. Cycles, different packages with the
-same name, and conflicting local module names are errors. Dependency aliases
-and target-specific dependency tables are unsupported.
+reached through both sides of a diamond. Cycles and conflicting unaliased
+identities are errors. Use `package` to opt into scoped identities and make
+the key the import name. The alias only applies inside the declaring package.
+
+```toml
+[dependencies]
+first = { package = "mathx", path = "../v1" }
+second = { package = "mathx", path = "../v2", target = "macos", feature = "bonus" }
+```
+
+Activate optional dependencies with `--features=bonus`. Unknown features
+are errors. `features = "x,y"` forwards features to a dependency. The same
+physical package must receive the same selection via every parent. `target`
+can be `macos`, `linux`, `windows` or an accepted hosted target triple. Use
+the same flags for `fetch`, `check`, `build`, `verify` and `lsp`. A lock records
+the active graph. Run `fetch` first when changing the selection. Pin and test
+each configuration separately when their active graphs differ.
+
+### Workspaces
+
+```toml
+[workspace]
+members = ["queue", "shape", "app"]
+```
+
+Member directories must be distinct and resolve under the workspace root.
+Each retains its own project, lock and target directory. A virtual workspace
+needs no `[package]`. From `examples/verified` run the following commands.
+
+```sh
+jxz workspace --all check --frozen
+jxz workspace app build --frozen --incremental
+jxz workspace app verify --strict --json
+jxz workspace app run --frozen
+```
+
+`--all` dispatches check, build, test, fetch or update in member order.
+Use a single member for interactive or machine-readable commands. If a
+library has no main, `check` and `symbols` default to `src/lib.aeth`.
 
 Build, run, test and LSP pass exact library entries to the compiler. Dependencies
 can provide module search directories and native link inputs relative to their
-own project. Search directories apply to the compilation unit. The sorted
+own project. In scoped graphs, each package keeps its own ordered search roots. The sorted
 `target/.jxz-dependencies` record describes the most recently resolved local
 graph. Compilation reads the actual sources on every build. Clean removes the
 project's owned outputs. Package names are single filenames of at most 255
 bytes. JXZ reserves the `.jxz-` prefix for its records.
 
-### Exact-version HTTP(S) packages
+### Locked HTTP(S) packages
 
 ```toml
 [dependencies]
@@ -193,8 +277,25 @@ resolution. Set `JXZ_CACHE=/external/build/jxz-cache` to choose cache storage;
 the default is `$HOME/.cache/jxz`. `jxz fetch` resolves and verifies the complete
 graph without compiling. Build, run and test fetch missing packages through the
 same graph. Versions are exactly three unsigned decimal components `x.y.z`,
-without leading zeros. Ranges, prereleases and build metadata are rejected.
-One package name has one version across the complete graph; conflicts are errors.
+without leading zeros, prereleases or build metadata. A string or `version`
+continues to require an exact version. Use `require` instead of `version`
+for up to 16 comma-separated constraints with `< <= = >= > ^ ~`.
+`~x.y.z` stays on that minor line, `^x.y.z` keeps the first nonzero
+component and all more significant components fixed.
+
+```toml
+[dependencies]
+old = { package = "mathx", require = ">=1.0.0, <2.0.0" }
+new = { package = "mathx", require = "^2.1.0" }
+```
+
+Existing pins are preferred. For fresh selection or update, the resolver
+tries descending numeric versions from the validated registry index.
+Explicit aliases may select different versions. Unaliased edges agree on
+one release. Only constraint conflicts permit backtracking. Integrity or
+publisher failures stop resolution. The search has a 128-attempt limit and
+a cumulative manifest budget. Conflict diagnostics include the dependency
+chain. The lock preserves an origin and a manifest digest for each release.
 
 The first successful resolution writes sorted `Jxz.lock` pins containing each
 name, version, package-manifest SHA-256 and registry origin. Check this file into
@@ -237,9 +338,8 @@ program or tests.
 LSP resolution only reads existing pins and verified cache entries. It neither
 fetches nor updates the lock; run `jxz fetch` before opening an uncached project.
 Registry packages require matching `[package] name/version`, relative source,
-module and native-object paths without dot/up-level components, and exact-version
-registry dependencies. A downloaded package cannot introduce local path
-dependencies outside its verified file set.
+module and native-object paths without dot/up-level components, and registry-only
+dependency edges. Downloaded packages cannot introduce arbitrary local paths.
 
 A registry is an ordinary static HTTP(S) directory. It needs no executable server
 API. All files below are UTF-8, tab-separated, LF-terminated, without blank rows:

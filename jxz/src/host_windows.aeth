@@ -198,3 +198,11 @@ pub fn host_chdir(path:*u8)->bool {
     true
 }
 pub fn host_image(image:*u8)->*u8 {return realpath(image,0 as *u8);}
+
+pub fn host_compile_start(argv:**u8)->*void{return spawn(argv,0 as *void) as *void;}
+pub fn host_compile_finish(child:*void)->bool{return wait_process(child as *WinProcess)==0;}
+
+use windows_api::win_valid_image;
+pub fn host_build_image(path:*u8,object:bool)->bool{
+    !host_symbolic(path) && win_valid_image(path,object)
+}

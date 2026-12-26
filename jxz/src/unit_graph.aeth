@@ -1,0 +1,85 @@
+// Read the compiler's tagged IR stream. The header contains transitive imports,
+// target types and intrinsics. The trailer of each unit contains exactly the
+// prototypes and globals referenced during lowering, in declaration order.
+// Do not parse source or attempt to reconstruct the language's lookup rules.
+use sha256::sha256_bytes;
+use vec::{Vec,vec_push};
+extern "C" {
+    fn strncmp(a:*u8,b:*u8,n:u64)->i32;
+    fn fprintf(file:*void,format:*u8,...)->i32;
+    fn fwrite(data:*void,size:u64,count:u64,file:*void)->u64;
+}
+pub struct IRPart { pub start:u64, pub decl:u64, pub end:u64 }
+
+fn line_end(text:*u8,i:u64,end:u64)->u64 {
+    let mut pos:u64=i;
+    while pos<end && text[pos]!=10 {pos+=1;}
+    if pos==end{return end;}
+    pos+1
+}
+// Reserve ;! at the start of a line. All literal bytes in emitted LLVM strings
+// are hex escaped. Reject truncation and unknown records before the first spawn.
+pub fn read_parts(text:*u8,len:u64,parts:*Vec<IRPart>)->bool {
+    if len<20 || strncmp(text,";!AETHER-LLVM-1 ",16)!=0 ||
+       (text[16]!=48 && text[16]!=49) || text[17]!=10 {return false;}
+    let mut pos:u64=18;
+    let mut start:u64=0;let mut decl:u64=0;
+    while pos<len {
+        let end:u64=line_end(text,pos,len);
+        if text[end-1]!=10{return false;}
+        if end-pos>=3 && text[pos]==59 && text[pos+1]==33 {
+            let tag:u8=text[pos+2];
+            if tag==85 || tag==90 {
+                if start!=0 {
+                    if decl==0 || !vec_push(parts,IRPart{start:start,decl:decl,end:pos}){return false;}
+                }
+                if tag==90{return parts.len!=0 && end==len && end-pos==4;}
+                if parts.len>=65 || end-pos<6 || text[pos+3]!=32{return false;}
+                let mut i:u64=pos+4;let mut number:u64=0;
+                while i<end-1{
+                    if text[i]<48 || text[i]>57 || number>65{return false;}
+                    number=number*10+(text[i] as u64)-48;i+=1;
+                }
+                if number!=parts.len+1{return false;}
+                start=pos;decl=0;
+            }else if tag==68 {
+                if start==0 || decl!=0 || end-pos!=4{return false;}
+                decl=pos;
+            }else if tag==77{
+                if start!=0{return false;}
+            }else if tag==70 || tag==71 || tag==82{
+                if start==0 || decl!=0 || end-pos<10{return false;}
+            }else{return false;}
+        }
+        pos=end;
+    }
+    false
+}
+
+// Durable audit index. A function's first line after the mark is its lowered
+// signature. Global definitions include initializers. Include the separate
+// common type and per-unit dependency digests when comparing interfaces.
+pub fn index_part(file:*void,text:*u8,start:u64,end:u64)->bool {
+    let mut pos:u64=start;
+    while pos<end {
+        let after:u64=line_end(text,pos,end);
+        if after-pos<4 || text[pos]!=59 || text[pos+1]!=33 {pos=after;continue;}
+        let tag:u8=text[pos+2];
+        if tag==77 || tag==85 || tag==82 {
+            if fwrite((text+pos+2) as *void,1,after-pos-2,file)!=after-pos-2 {return false;}
+        }else if tag==70 || tag==71 {
+            let first:u64=line_end(text,after,end);
+            let mut stop:u64=first;
+            while stop<end && !(stop+1<end && text[stop]==59 && text[stop+1]==33) {
+                stop=line_end(text,stop,end);
+            }
+            let signature:[u8;65]=sha256_bytes(text+after,first-after);
+            let body:[u8;65]=sha256_bytes(text+after,stop-after);
+            if fwrite((text+pos+2) as *void,1,after-pos-3,file)!=after-pos-3 ||
+               fprintf(file," %s %s\n",&signature[0] as *u8,&body[0] as *u8)<0{return false;}
+            pos=stop;continue;
+        }
+        pos=after;
+    }
+    true
+}

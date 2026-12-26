@@ -19,7 +19,7 @@ extern "C" {
  fn mkdtemp(path:*u8)->*u8;fn mkstemp(path:*u8)->i32;fn close(fd:i32)->i32;fn fdopen(fd:i32,mode:*u8)->*void;
  fn opendir(path:*u8)->*void;fn closedir(dir:*void)->i32;fn dirfd(dir:*void)->i32;fn fcntl(fd:i32,op:i32,...)->i32;fn flock(fd:i32,op:i32)->i32;
  fn symlink(value:*u8,path:*u8)->i32;fn readlink(path:*u8,out:*u8,size:u64)->i64;fn execvp(path:*u8,args:**u8)->i32;
- fn malloc(n:u64)->*void;fn memcpy(a:*void,b:*void,n:u64)->*void;fn strlen(text:*u8)->u64;fn write(fd:i32,text:*void,size:u64)->i64;fn perror(text:*u8);
+ fn free(p:*void);fn malloc(n:u64)->*void;fn memcpy(a:*void,b:*void,n:u64)->*void;fn strlen(text:*u8)->u64;fn write(fd:i32,text:*void,size:u64)->i64;fn perror(text:*u8);
 }
 pub fn host_lock(directory: *u8) -> *void {
     let handle: *void = opendir(directory);
@@ -120,4 +120,39 @@ extern "C"{fn clearerr(file:*void);}
 pub fn host_read_chunk(file:*void,data:*u8,size:u64)->Result<u64,i32>{
  loop{let n:u64=fread(data as *void,1,size,file);if ferror(file)==0{return Result::Ok(n);}let e:i32=host_errno();
  if e==4{clearerr(file);if n>0{return Result::Ok(n);}}else{return Result::Err(if e==0{5}else{e});}}
+}
+
+// Async compiler children use the same descriptor and wait contract as
+// host_capture. The target lock is set inheritable by the build transaction.
+pub fn host_compile_start(argv:**u8)->*void {
+    let child:*Child=malloc(size_of(Child) as u64) as *Child;
+    if child==0 as *Child{return 0 as *void;}
+    let mut command:Command=command_new(argv);
+    match process_spawn(&mut command as *Command) {
+        Result::Ok(value)=>{*child=value;},
+        Result::Err(_)=>{free(child as *void);return 0 as *void;},
+    }
+    child as *void
+}
+pub fn host_compile_finish(handle:*void)->bool {
+    let ok:bool=match child_wait(handle as *Child){
+        Result::Ok(status)=>process_status_code(status)==0,Result::Err(_)=>false,
+    };
+    free(handle);ok
+}
+
+extern "C" {fn fclose(f:*void)->i32;}
+// Do not cache an empty/truncated compiler output or publish text left by a
+// successful wrapper. The host linker remains responsible for object semantics.
+pub fn host_build_image(path:*u8,object:bool)->bool {
+    if host_symbolic(path){return false;}
+    let file:*void=fopen(path,"rb");if file==0 as *void{return false;}
+    let mut head:[u8;32]=[0;32];let b:*u8=&mut head[0] as *u8;
+    let n:u64=fread(b as *void,1,32,file);
+    if fclose(file)!=0 || n!=32{return false;}
+    if b[0]==127 && b[1]==69 && b[2]==76 && b[3]==70 && b[4]==2 && b[5]==1 && b[6]==1 && b[17]==0 {
+        return if object {b[16]==1} else {b[16]==2 || b[16]==3};
+    }
+    b[0]==207 && b[1]==250 && b[2]==237 && b[3]==254 && b[12]==(if object {1 as u8} else {2 as u8}) &&
+        b[13]==0 && b[14]==0 && b[15]==0
 }

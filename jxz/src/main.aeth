@@ -7,11 +7,13 @@ use test::{run_tests};
 use config::{Config,config_load,config_free};
 use dependencies::dependencies_fetch;
 use workspace::workspace_command;
+use incremental::{Incremental,full_build};
 use asset::asset_command;
 use policy::{ResolvePolicy,resolve_policy,resolve_flag};
 
 extern "C" {
     fn puts(s: *u8) -> i32;
+    fn strncmp(a:*u8,b:*u8,n:u64)->i32;
     fn strcmp(a: *u8, b: *u8) -> i32;
 }
 
@@ -38,6 +40,7 @@ fn print_help() {
     puts("Hosted cross builds require the Rust seed and zig cc. ZIG selects the Zig executable.");
     puts("Resolution: --locked requires an unchanged lock, --offline forbids downloads, --frozen combines both.");
     puts("Use with fetch, build, run (before --), test, check, symbols or lsp. Enable optional dependencies with --features=a,b.");
+    puts("jxz build --incremental [--jobs=1..16] [--explain] uses aethc-native with host LLVM");
     puts("jxz workspace <member-path|--all> <command> [arguments]");
     puts("Publisher checks: --trusted requires an external JXZ_TRUST policy and signed manifests.");
     puts(host_description());
@@ -49,6 +52,8 @@ fn project_command(argc:i32, argv:**u8)->i32 {
     let clean:bool=strcmp(command,"clean")==0;
     let mut release:bool=false;
     let mut strip:bool=false;
+    let mut settings:Incremental=full_build();
+    let mut incremental:bool=false;
     let mut target:BuildTarget=native_target(host_windows_target());
     let mut selected:bool=false;
     let mut policy:ResolvePolicy=resolve_policy();
@@ -62,6 +67,16 @@ fn project_command(argc:i32, argv:**u8)->i32 {
             target=parse_target(argv[i],host_windows_target());
             if target.triple==0 as *u8 { host_error("jxz: unsupported --target (see jxz help)"); return 2; }
             selected=true;
+        } else if build && !incremental && strcmp(argv[i],"--incremental")==0 {
+            incremental=true;
+        } else if build && !settings.explain && strcmp(argv[i],"--explain")==0 {
+            settings.explain=true;
+        } else if build && settings.jobs==0 && strncmp(argv[i],"--jobs=",7)==0 {
+            let mut j:u64=7;
+            while argv[i][j]>=48 && argv[i][j]<=57 && j<9 {
+                settings.jobs=settings.jobs*10+(argv[i][j] as u64)-48;j+=1;
+            }
+            if settings.jobs==0 || settings.jobs>16 || argv[i][j]!=0 {host_error("jxz: expected --jobs=1..16");return 2;}
         } else if build && !strip && strcmp(argv[i],"--strip")==0 {
             strip=true;
         } else if build && !release && strcmp(argv[i],"--release")==0 {
@@ -72,7 +87,9 @@ fn project_command(argc:i32, argv:**u8)->i32 {
         i+=1;
     }
     policy.target=target.triple;
-    if build || clean { return project_output(target,release,strip,clean,policy); }
+    if !incremental && (settings.explain || settings.jobs!=0) {host_error("jxz: --jobs and --explain require --incremental");return 2;}
+    if incremental && settings.jobs==0{settings.jobs=2;}
+    if build || clean { return project_output(target,release,strip,clean,policy,settings); }
     return analyze_project(command,source,target,policy);
 }
 

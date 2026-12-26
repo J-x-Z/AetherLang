@@ -1,0 +1,173 @@
+// Incremental host compilation for checked, partitioned LLVM IR. The frontend
+// and final link always run. Only translation units with complete stamps hit.
+use host::*;
+use unit_graph::{IRPart,read_parts,index_part};
+use unit_cache::{UnitStamp,empty_stamp,build_key,cache_safe,unit_path,lookup,commit_unit,index_stamp};
+use config::Config;
+use vec::{Vec,vec_new,vec_push,vec_free};
+use result::Result;
+extern "C" {
+    fn free(p:*void);fn fclose(f:*void)->i32;fn ferror(f:*void)->i32;
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn fwrite(data:*void,size:u64,count:u64,f:*void)->u64;
+    fn printf(format:*u8,...)->i32;
+}
+pub struct Incremental {pub jobs:u64,pub explain:bool}
+pub fn full_build()->Incremental {Incremental{jobs:0,explain:false}}
+struct Job {
+    child:*void,source:*u8,temp:*u8,object:*u8,record:*u8,stamp:UnitStamp,
+}
+struct Schedule {
+    cc:*u8,opt:*u8,directory:*u8,plan:*u8,prelude:u64,lock:*void,settings:Incremental,
+    jobs:Vec<Job>,rebuilt:u64,
+}
+fn temp_file(directory:*u8,pattern:*u8)->*u8 {
+    let name:*u8=path_join(directory,pattern);if name==0 as *u8{return name;}
+    let fd:i32=mkstemp(name);
+    if fd<0 {free(name as *void);return 0 as *u8;}
+    if close(fd)!=0 {remove(name);free(name as *void);return 0 as *u8;}
+    name
+}
+fn discard(path:*u8){if path!=0 as *u8 {remove(path);free(path as *void);}}
+fn free_jobs(s:*Schedule) {
+    for i in 0..(s.jobs.len as i64) {
+        let job:*Job=&mut s.jobs.data[i] as *Job;
+        discard(job.source);discard(job.temp);
+        free(job.object as *void);free(job.record as *void);
+    }
+    vec_free(&mut s.jobs as *Vec<Job>);
+}
+fn submit(s:*Schedule,job:*Job,part:IRPart)->bool {
+    job.source=temp_file(s.directory,".ir-XXXXXX");job.temp=temp_file(s.directory,".obj-XXXXXX");
+    if job.source==0 as *u8 || job.temp==0 as *u8{return false;}
+    let file:*void=fopen(job.source,"wb");if file==0 as *void{return false;}
+    let len:u64=part.end-part.start;
+    let ok:bool=fwrite(s.plan as *void,1,s.prelude,file)==s.prelude &&
+        fwrite((s.plan+part.start) as *void,1,len,file)==len;
+    if fclose(file)!=0 || !ok{return false;}
+    // Every unit uses the same explicit LLVM language, host and FP policy.
+    let args:[*u8;10]=[s.cc,s.opt,"-Wno-override-module","-x","ir","-c",job.source,"-o",job.temp,0 as *u8];
+    job.child=host_compile_start(&args[0] as **u8);
+    job.child!=0 as *void
+}
+fn finish(s:*Schedule,job:*Job)->bool {
+    if job.child==0 as *void{return true;}
+    let ok:bool=host_compile_finish(job.child);job.child=0 as *void;
+    discard(job.source);job.source=0 as *u8;
+    if !ok || !host_build_image(job.temp,true) || !commit_unit(s.directory,job.record,job.object,job.temp,&mut job.stamp as *UnitStamp){return false;}
+    free(job.temp as *void);job.temp=0 as *u8;true
+}
+fn schedule(s:*Schedule,parts:*Vec<IRPart>,base:UnitStamp,index:*void)->bool {
+    if !index_part(index,s.plan,0,s.prelude){return false;}
+    let mut next:u64=0;let mut running:u64=0;
+    let mut ok:bool=true;
+    for n in 0..(parts.len as i64) {
+        let i:u64=n as u64;let part:IRPart=parts.data[i];
+        if !vec_push(&mut s.jobs as *Vec<Job>,Job{child:0 as *void,source:0 as *u8,temp:0 as *u8,
+            object:0 as *u8,record:0 as *u8,stamp:base}) {ok=false;break;}
+        let job:*Job=&mut s.jobs.data[i] as *Job;
+        job.record=unit_path(s.directory,i,"stamp");job.object=unit_path(s.directory,i,"o");
+        if job.record==0 as *u8 || job.object==0 as *u8 {ok=false;break;}
+        let stamp:*UnitStamp=&mut job.stamp as *UnitStamp;
+        let reason:*u8=lookup(stamp,s.plan,part,job.record,job.object);
+        if !index_stamp(index,i,stamp) || !index_part(index,s.plan,part.start,part.decl){ok=false;break;}
+        if s.settings.explain {printf("jxz: unit %llu %s\n",i+1,if reason==0 as *u8 {"hit"}else{reason});}
+        if reason==0 as *u8 {continue;}
+        if running==s.settings.jobs {
+            while next<i && s.jobs.data[next].child==0 as *void {next+=1;}
+            if next==i || !finish(s,&mut s.jobs.data[next] as *Job){ok=false;break;}
+            running-=1;next+=1;
+        }
+        if !submit(s,job,part){ok=false;break;}
+        s.rebuilt+=1;running+=1;
+    }
+    // Even a failed child or interrupted write cannot leave another compiler
+    // running past output_unlock. Jobs are committed and linked in graph order.
+    while next<s.jobs.len {
+        if !finish(s,&mut s.jobs.data[next] as *Job){ok=false;}
+        next+=1;
+    }
+    ok
+}
+fn link_units(s:*Schedule,output:*u8,strip:bool,packed:bool,links:*Vec<*u8>)->bool {
+    let mut v:Vec<*u8>=vec_new();let args:*Vec<*u8>=&mut v as *Vec<*u8>;
+    let mut ok:bool=vec_push(args,s.cc) && vec_push(args,s.opt);
+    for i in 0..(s.jobs.len as i64){ok=ok && vec_push(args,s.jobs.data[i].object);}
+    // compiler_link_arguments owns path normalization. Only the operand of
+    // each --link-object pair is passed on to Clang. Never cache the link.
+    let mut j:u64=0;
+    while ok && j<links.len{
+        ok=j+1<links.len && strcmp(links.data[j],"--link-object")==0 && vec_push(args,links.data[j+1]);
+        j+=2;
+    }
+    if !host_windows_target(){ok=ok && vec_push(args,"-lm");}
+    if strip{ok=ok && vec_push(args,if host_windows_target(){"-Wl,--strip-all"}else{"-Wl,-x,-S"});}
+    if strcmp(host_os_name(),"macos")==0 {
+        ok=ok && vec_push(args,"-Wl,-reproducible");
+        if packed {ok=ok && vec_push(args,"-Wl,-no_fixup_chains");}
+    }
+    if ok && vec_push(args,"-o") && vec_push(args,output) && vec_push(args,0 as *u8) {
+        ok=process_run(args.data,0 as *u8)==0 && access(output,1)==0 && host_build_image(output,false);
+    }else{ok=false;}
+    vec_free(args);ok
+}
+fn build_units(s:*Schedule,parts:*Vec<IRPart>,stamp:UnitStamp,output:*u8,strip:bool,links:*Vec<*u8>)->bool {
+    let index:*u8=temp_file(s.directory,".index-XXXXXX");
+    if index==0 as *u8{return false;}
+    let file:*void=fopen(index,"wb");let mut ok:bool=file!=0 as *void;
+    if ok {
+        if host_inherit(s.lock,true){
+            ok=schedule(s,parts,stamp,file) && ferror(file)==0;
+            if ok {ok=link_units(s,output,strip,s.plan[16]==49,links);}
+            if !host_inherit(s.lock,false){ok=false;}
+        }else{ok=false;}
+        if fclose(file)!=0{ok=false;}
+    }
+    if ok {
+        let name:*u8=path_join(s.directory,"graph.txt");
+        ok=name!=0 as *u8 && rename(index,name)==0;
+        free(name as *void);
+    }
+    if ok {
+        printf("jxz: incremental units=%llu hits=%llu compiled=%llu jobs=%llu link=1\n",
+            parts.len,parts.len-s.rebuilt,s.rebuilt,s.settings.jobs);
+    }else{remove(index);}
+    free(index as *void);ok
+}
+
+pub fn incremental_build(cfg:*Config,compiler:**u8,plan_slot:u64,links:*Vec<*u8>,output:*u8,
+                         opt:*u8,strip:bool,settings:Incremental,features:*u8,lock:*void)->bool {
+    let root:*u8=path_join(cfg.target_dir,".jxz-llvm-v1");if root==0 as *u8{return false;}
+    if host_symbolic(root) || (mkdir(root,448)!=0 && !directory_exists(root)){free(root as *void);return false;}
+    let directory:*u8=realpath(root,0 as *u8);free(root as *void);
+    if directory==0 as *u8{return false;}
+    let mut text:Vec<u8>=vec_new();let mut parts:Vec<IRPart>=vec_new();let mut ok:bool=false;
+    if cache_safe(directory,lock,false) {
+        let plan:*u8=temp_file(directory,".plan-XXXXXX");
+        if plan!=0 as *u8 {
+            compiler[plan_slot]=plan;
+            if host_inherit(lock,true) {
+                let status:i32=process_run(compiler,0 as *u8);
+                if host_inherit(lock,false) && status==0 {
+                    match read_path_bytes(plan,268435456){
+                        Result::Ok(v)=>{text=v;ok=read_parts(text.data,text.len,&mut parts as *Vec<IRPart>);},
+                        Result::Err(_)=>{},
+                    }
+                }
+            }
+            compiler[plan_slot]=0 as *u8;discard(plan);
+        }
+        if !ok {host_error("jxz: check failed or no valid --emit-units stream (requires aethc-native 0.4, max 256 MiB)");}
+    }else{host_error("jxz: refusing unsafe build cache");}
+    if ok {
+        let mut s:Schedule=Schedule{cc:environment_tool("CC","clang"),opt:opt,directory:directory,
+            plan:text.data,prelude:parts.data[0].start,lock:lock,settings:settings,jobs:vec_new(),rebuilt:0};
+        let mut base:UnitStamp=empty_stamp();
+        ok=build_key(&mut base as *UnitStamp,cfg,compiler[0],s.cc,opt,strip,features,lock,text.data,s.prelude);
+        if !ok {host_error("jxz: cannot identify build inputs (set AETHC and CC to executable paths)");}
+        else {ok=build_units(&mut s as *Schedule,&parts as *Vec<IRPart>,base,output,strip,links);}
+        free_jobs(&mut s as *Schedule);
+    }
+    vec_free(&mut text as *Vec<u8>);vec_free(&mut parts as *Vec<IRPart>);free(directory as *void);
+    ok
+}

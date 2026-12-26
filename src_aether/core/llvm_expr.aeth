@@ -9,7 +9,14 @@ use llvm_common::*;
 // Top-level declarations have no expression register. During partitioned emission
 // a positive epoch marks an incoming reference, a negative one a local definition.
 fn ll_dependency(ctx:*BootContext,item:*BootNode){
- if ctx.emit_units && item.llvm_value!= -ctx.unit_id {item.llvm_value=ctx.unit_id;}
+ if !ctx.emit_units || ctx.failed{return;}
+ if item.llvm_value!= -ctx.unit_id {item.llvm_value=ctx.unit_id;}
+ if item.id<=0 || item.id>ctx.unit_symbols {boot_error(ctx,item.token,"unregistered LLVM dependency");return;}
+ if ctx.unit_seen[item.id]==ctx.function.id{return;}
+ ctx.unit_seen[item.id]=ctx.function.id;
+ let edge:*BootCallEdge=boot_alloc(ctx,size_of(BootCallEdge) as u64) as *BootCallEdge;
+ if ctx.failed{return;}
+ edge.callee=item;edge.next=ctx.unit_refs;ctx.unit_refs=edge;
 }
 pub fn ll_place(ctx:*BootContext,node:*BootNode)->i32{
  let id:i32=ll_id(ctx);

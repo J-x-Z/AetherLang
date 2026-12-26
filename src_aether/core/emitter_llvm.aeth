@@ -134,6 +134,51 @@ pub fn boot_llvm_supported(ctx:*BootContext)->bool {
 // A partition is a complete native TU when prefixed with the common type
 // prelude. Never infer dependencies by parsing source text or by scanning IR
 // string literals. LL references set membership while emitting actual calls.
+// This terminal emission pass no longer needs parser allocation IDs. Number
+// top-level symbols independently of body size. Locals and private string
+// symbols need to be unique within a unit only. Never follow .decl or .origin
+// backedges, which may point outside the function being numbered.
+fn ll_local_names(list:*BootNode,serial:*i32) {
+ let mut n:*BootNode=list;
+ while n!=0 as *BootNode {
+  *serial=*serial+1;n.id=*serial;
+  ll_local_names(n.left,serial);ll_local_names(n.right,serial);ll_local_names(n.third,serial);
+  ll_local_names(n.params,serial);ll_local_names(n.body,serial);n=n.next;
+ }
+}
+fn ll_unit_names(ctx:*BootContext,size:i32) {
+ let mut id:i32=0;let mut ty:*BootType=ctx.types;
+ while ty!=0 as *BootType {
+  if ty.kind==BY_STRUCT || ty.kind==BY_ENUM {id+=1;ty.id=id;}
+  ty=ty.next;
+ }
+ id=0;let mut item:*BootNode=ctx.program.body;
+ let mut remaining:i32=0;let mut local:i32=0;let mut storage:i32=0;
+ while item!=0 as *BootNode {
+  id+=1;item.id=id;item.llvm_value=0;
+  if item.kind==BN_FN && (item.flags&2)==0 && item.generics==0 as *BootNode {
+   if remaining==0 {local=0;remaining=size;}
+   remaining-=1;
+   ll_local_names(item.params,&mut local as *i32);
+   ll_local_names(item.body,&mut local as *i32);
+  }else if item.kind==BN_CONST || item.kind==BN_STATIC {
+   ll_local_names(item.left,&mut storage as *i32);
+  }
+  item=item.next;
+ }
+ ctx.unit_symbols=id;
+ ctx.unit_seen=boot_alloc(ctx,((id as u64)+1)*(size_of(i32) as u64)) as *i32;
+}
+fn ll_unit_edges(ctx:*BootContext,item:*BootNode) {
+ let mut edge:*BootCallEdge=ctx.unit_refs;
+ while edge!=0 as *BootCallEdge {
+  let dest:*BootNode=edge.callee;let mut module:i32=0;
+  if dest.owner!=0 as *BootModule{module=dest.owner.id;}
+  fprintf(ctx.output,";!R %d %d %d %s\n",item.id,dest.id,module,dest.name);
+  edge=edge.next;
+ }
+ ctx.unit_refs=0 as *BootCallEdge;
+}
 fn ll_unit_header(ctx:*BootContext) {
  fprintf(ctx.output,";!AETHER-LLVM-1 %d\n",if ctx.packed_relocation {1} else {0});
  let mut m:*BootModule=ctx.modules;
@@ -213,7 +258,8 @@ fn ll_entry(ctx:*BootContext,item:*BootNode){
 pub fn boot_emit_llvm(ctx:*BootContext)->bool{
  if ctx.failed||ctx.program==(0 as *BootNode)||ctx.output==(0 as *void){return false;}
  if !boot_choose_namespace(ctx){return false;}
- if ctx.emit_units {ll_unit_header(ctx);}
+ let mut batch:i32=0;let mut remaining:i32=0;
+ if ctx.emit_units {batch=ll_unit_batch(ctx);ll_unit_names(ctx,batch);if ctx.failed{return false;}ll_unit_header(ctx);}
  let mut item:*BootNode=ctx.program.body;
  if ctx.bare.machine!=0{
   ll_text(ctx,ctx.bare.triple_line);ll_text(ctx,"\n");
@@ -237,9 +283,8 @@ pub fn boot_emit_llvm(ctx:*BootContext)->bool{
    if ty.packed{ll_text(ctx," }>\n");}else{ll_text(ctx," }\n");}
   }ty=ty.next;
  }
- let mut batch:i32=0;let mut remaining:i32=0;
  if ctx.emit_units {
-  ctx.unit_id=1;batch=ll_unit_batch(ctx);ll_text(ctx,";!U 1\n");
+  ctx.unit_id=1;ll_text(ctx,";!U 1\n");
  }else{ll_globals(ctx,ctx.program.body);}
  item=ctx.program.body;
  while item!=(0 as *BootNode){
@@ -278,7 +323,7 @@ pub fn boot_emit_llvm(ctx:*BootContext)->bool{
    if !ctx.llvm_terminated{if item.ty.kind==BY_VOID{ll_return_void(ctx);}else{ll_text(ctx,"  unreachable\n");}}
    ll_text(ctx,"}\n");if (item.flags&BF_EXPORT)!=0 && boot_abi_needed(item){ll_export_wrapper(ctx,item);}
    if ctx.emit_units {
-    ll_globals(ctx,item.body);
+    ll_globals(ctx,item.body);ll_unit_edges(ctx,item);
     if !ctx.no_main && item.owner==ctx.root_module && strcmp(item.name,"main")==0 {ll_entry(ctx,item);}
    }
   }item=item.next;

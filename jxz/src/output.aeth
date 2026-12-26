@@ -65,10 +65,10 @@ pub fn publication_free(transaction: *Publication) {
     transaction.valid = false;
 }
 fn cleanup(transaction: *Publication) -> bool {
-    // A cross compiler or its linker can die between the two commands.
-    let inputs:[*u8;2]=["input.o","input.c"];
+    // Cross and incremental links can die before publishing the staged file.
+    let inputs:[*u8;3]=["input.o","input.c","program.exe"];
     let mut i:u64=0;
-    while i<2 {
+    while i<3 {
         let intermediate:*u8=path_join(transaction.stage,inputs[i]);
         if intermediate==0 as *u8 { return false; }
         let removed:bool=remove_owned(intermediate);
