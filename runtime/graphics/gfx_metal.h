@@ -61,7 +61,10 @@ typedef struct {
     uint32_t in_flight, peak_frames, cache_entries, compiling;
 } ag_metal_stats;
 
-/* Callback receives a borrowed snapshot on a Metal completion thread. */
+/* Callback receives a borrowed snapshot on a Metal completion thread.
+   It may query its own retained frame, including wait and frame_error.
+   Never wait for another unfinished frame here. Other threads see a
+   completed result only after the callback returns and releases user. */
 typedef void (*ag_metal_callback)(void *user, const ag_metal_timing *timing);
 
 uint32_t ag_metal_abi(void);

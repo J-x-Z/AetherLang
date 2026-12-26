@@ -14,6 +14,7 @@
 enum { N = 73, WORDS = 4*N + 2 };
 typedef struct {
     void *signal;
+    ag_metal_frame *frame;
     int calls;
     ag_metal_timing result;
 } Callback;
@@ -21,6 +22,14 @@ static void notify(void *user, const ag_metal_timing *timing) {
     Callback *cb = user;
     ++cb->calls;
     cb->result = *timing;
+    if (cb->frame) {
+        ag_metal_timing inner = {0};
+        CHECK(ag_metal_poll(cb->frame, &inner) == timing->status);
+        CHECK(inner.dispatches == timing->dispatches);
+        CHECK(ag_metal_wait(cb->frame, &inner) == timing->status);
+        if (timing->status == AG_METAL_FAULT)
+            CHECK(strstr(ag_metal_frame_error(cb->frame), "dispatch 2"));
+    }
     if (cb->signal) dispatch_semaphore_signal((__bridge dispatch_semaphore_t)cb->signal);
 }
 
@@ -123,7 +132,7 @@ int main(int argc, char **argv) {
         p[0] = 200;
         CHECK(!ag_metal_contents(alias) && ag_metal_read(b, 0, partial, 4) == AG_METAL_BUSY);
         CHECK(ag_metal_write(scratch, 0, partial, 4) == AG_METAL_BUSY);
-        Callback cb = {0};
+        Callback cb = {.frame = f};
         OK(ag_metal_submit(f, notify, &cb));
         CHECK(ag_metal_submit(f, NULL, NULL) == AG_METAL_STATE);
         ag_metal_timing timing;
@@ -148,9 +157,11 @@ int main(int argc, char **argv) {
         OK(ag_metal_dispatch(f, plain, p, src, base, dst, N, 256));
         OK(ag_metal_dispatch(f, special, p, (ag_metal_view){b, 1, 1}, base, tmp, N, 32));
         OK(ag_metal_dispatch(f, plain, p, src, base, result, N, 32));
-        OK(ag_metal_submit(f, NULL, NULL));
+        Callback fault_cb = {.frame = f};
+        OK(ag_metal_submit(f, notify, &fault_cb));
         ag_metal_timing fault;
         CHECK(ag_metal_wait(f, &fault) == AG_METAL_FAULT && fault.fault == 1 && fault.fault_dispatch == 2);
+        CHECK(fault_cb.calls == 1 && fault_cb.result.fault_dispatch == 2);
         CHECK(strstr(ag_metal_frame_error(f), "dispatch 2"));
         ag_metal_release(f);
         ag_metal_release(special);

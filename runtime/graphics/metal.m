@@ -576,6 +576,10 @@ static void complete(AGMetalFrame *frame, id<MTLCommandBuffer> command) {
     }
 }
 
+// A callback observes a completed result, but the outer wait must also
+// guarantee that user storage is no longer in use. Do not signal it early.
+static _Thread_local ag_metal_frame *notifying;
+
 int32_t ag_metal_submit(ag_metal_frame *f, ag_metal_callback callback, void *user) {
     if (!f) return AG_METAL_ARGUMENT;
     @autoreleasepool {
@@ -590,7 +594,12 @@ int32_t ag_metal_submit(ag_metal_frame *f, ag_metal_callback callback, void *use
         [command addCompletedHandler:^(id<MTLCommandBuffer> done) {
             @autoreleasepool {
                 complete(frame, done);
-                if (callback) callback(user, &frame->timing);
+                if (callback) {
+                    ag_metal_frame *previous = notifying;
+                    notifying = f;
+                    callback(user, &frame->timing);
+                    notifying = previous;
+                }
                 dispatch_group_leave(frame->ready);
             }
         }];
@@ -611,7 +620,7 @@ static int32_t frame_result(ag_metal_frame *f, ag_metal_timing *out, dispatch_ti
     if (!f) return AG_METAL_ARGUMENT;
     AGMetalFrame *frame = AG_HANDLE(AGMetalFrame, f);
     if (!frame->submitted) return AG_METAL_STATE;
-    if (dispatch_group_wait(frame->ready, until)) return AG_METAL_PENDING;
+    if (notifying != f && dispatch_group_wait(frame->ready, until)) return AG_METAL_PENDING;
     if (out) *out = frame->timing;
     return frame->timing.status;
 }
