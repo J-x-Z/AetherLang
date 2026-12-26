@@ -70,3 +70,46 @@ class Check:
     def save(self, name, report):
         (self.out/(name+".json")).write_text(json.dumps(report,indent=2)+"\n")
         print(json.dumps(report,ensure_ascii=False))
+
+
+def sdk_session(p, a):
+    '''Isolated SDK test commands, replayable logs and an incremental report.'''
+    import hashlib
+    import sys
+    compiler = Path(shutil.which(a.compiler) or a.compiler).resolve(strict=True)
+    graphics = a.graphics_sdk.resolve(strict=True) if a.graphics_sdk else None
+    work = a.work_dir.resolve()
+    sdk = a.sdk.resolve(strict=True) if a.sdk else work/"sdk"
+    if any(folder and (folder == work or folder in work.parents) for folder in (sdk,graphics)):
+        p.error("choose a work directory outside both SDKs")
+    work.mkdir(parents=True, exist_ok=True)
+    if any(work.iterdir()):
+        p.error("use an empty work directory")
+    tmp = work/"tmp"
+    tmp.mkdir()
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", TMPDIR=str(tmp))
+    for key in ("AETHER_PATH", "AETHER_BACKEND", "PYTHONOPTIMIZE"):
+        env.pop(key, None)
+    report = dict(compiler=hashlib.sha256(compiler.read_bytes()).hexdigest(), hardware=a.hardware, tasks=[], status="running")
+
+    def save():
+        (work/"checks.json").write_text(json.dumps(report,indent=2)+"\n")
+
+    def run(name, *cmd, timeout=480):
+        args = list(map(str, (sys.executable, "-B", *cmd)))
+        rec = dict(name=name, argv=args)
+        report["tasks"].append(rec)
+        save()
+        start = time.monotonic()
+        log = work/(name+".log")
+        with log.open("xb") as stream:
+            proc = subprocess.run(args, cwd=ROOT, env=env, stdout=stream, stderr=subprocess.STDOUT, timeout=timeout)
+        rec.update(seconds=round(time.monotonic()-start, 4), exit=proc.returncode)
+        if proc.returncode:
+            report["status"] = "failed"
+            save()
+            raise SystemExit(name+" failed in "+str(log)+"\n"+log.read_bytes()[-2200:].decode(errors="replace"))
+        save()
+        print("Passed", name, flush=True)
+
+    return compiler, graphics, work, sdk, report, run, save

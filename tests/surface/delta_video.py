@@ -66,6 +66,7 @@ def main():
     source.add_argument("--compiler", type=Path)
     source.add_argument("--sdk", type=Path)
     parser.add_argument("--graphics-sdk", type=Path, required=True)
+    parser.add_argument("--codec-prefix", type=Path, help="link an SDK built with LZ4 and Zstd")
     parser.add_argument("--work-dir", type=Path, required=True)
     parser.add_argument("--frames", type=int, default=121)
     parser.add_argument("--backend", choices=("llvm", "c"), default="llvm")
@@ -109,6 +110,8 @@ def main():
     frameworks = ("VideoToolbox", "CoreMedia", "CoreVideo", "CoreFoundation",
                   "Metal", "Foundation", "IOSurface")
     binary = out / "check-video"
+    if args.codec_prefix:
+        libs.extend(["-L",args.codec_prefix/"lib","-llz4","-lzstd"])
     run("clang", "-fobjc-arc", *flags, "-I", gfx / "include", Path(__file__).with_suffix(".m"),
         *libs, adapter, gfx / "lib/libaether_graphics.a",
         *(arg for f in frameworks for arg in ("-framework", f)), "-o", binary)

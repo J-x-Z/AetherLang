@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Resolve every public C function against the native Systems SDK archives."""
+"""Resolve every public C function against native Systems or Surface archives."""
 import json
 import os
+from pathlib import Path
 import platform
 import shutil
 import sys
@@ -69,6 +70,8 @@ def client(t, headers, names):
 
 def main():
     p = options(__doc__)
+    p.add_argument("--graphics-sdk", type=Path, help="include the optional Surface Metal bridge")
+    p.add_argument("--codec-prefix", type=Path)
     p.add_argument("--clang", default=os.environ.get("CLANG", "clang"))
     p.add_argument("--nm", default=shutil.which("llvm-nm") or "nm")
     args = p.parse_args()
@@ -80,8 +83,15 @@ def main():
     host = {"arm64": "aarch64", "AMD64": "x86_64"}.get(machine, machine)
     if (info["system"], info["arch"]) != (platform.system(), host):
         p.error("this test builds and runs a native host client, select a matching SDK")
-    if set(info["archives"]) != set(LIBS):
-        p.error("expected the complete 14-library Systems ABI")
+    surface = info.get("schema") == "aether.surface.sdk.v1"
+    libs = LIBS
+    if surface:
+        libs = ("wayland_protocol","wayland","surface_plan","surface","transport","region","pool",
+                "ir","transfer","protocol_io","protocol","commit","input","delta")
+        if sys.platform == "darwin":
+            libs = ("delta_video",*libs)
+    if set(info["archives"]) != set(libs):
+        p.error(f"expected all {len(libs)} SDK archives")
     if sys.platform == "darwin":
         t.env.setdefault("MACOSX_DEPLOYMENT_TARGET", info.get("deployment_target") or "12.0")
 
@@ -90,7 +100,16 @@ def main():
     expected = {name for name in info["files"] if name.startswith("include/") and name.endswith(".h")}
     if expected != {h.relative_to(t.sdk).as_posix() for h in headers}:
         p.error("installed C headers differ from the manifest")
-    headers.append(t.sdk / "examples/protocol/generated/protocol.h")
+    if surface:
+        if args.graphics_sdk:
+            flags.extend(["-I",args.graphics_sdk/"include"])
+        else:
+            headers.remove(t.sdk/"include/asurface_plan_graphics.h")
+        headers.extend(t.sdk/name for name in ("protocols/commit/protocol.h","protocols/wayland/protocol.h",
+                                               "protocols/routes/transport.h","protocols/input.generated.h"))
+        flags.extend(["-Wno-pragma-once-outside-header"])
+    else:
+        headers.append(t.sdk / "examples/protocol/generated/protocol.h")
     inventory = {h.relative_to(t.sdk).as_posix(): declarations(t, flags, h) for h in headers}
     names = sorted({name for h in inventory.values() for name in h["functions"]})
     if not names:
@@ -100,17 +119,24 @@ def main():
     obj = t.out / "public-api.o"
     t.run(*flags, "-I", t.sdk, "-O2", "-c", source, "-o", obj)
     unreferenced = sorted(set(names) - symbols(t, args.nm, obj, {"U"}))
-    paths = {k: t.sdk / "lib" / f"libaether_{k}.a" for k in LIBS}
+    paths = {k: t.sdk / "lib" / f"libaether_{k}.a" for k in libs}
     providers = {k: sorted(set(names) & symbols(t, args.nm, path, {"T", "W"}))
                  for k, path in paths.items()}
     exported = {name for entries in providers.values() for name in entries}
     missing = sorted(set(names) - exported)
-    unused = [k for k in LIBS if not providers[k]]
+    unused = [k for k in libs if not providers[k]]
     details = dict(headers=inventory, providers=providers)
     (t.out / "public-api.json").write_text(json.dumps(details, indent=2) + "\n")
 
     exe = t.out / ("public-api.exe" if os.name == "nt" else "public-api")
     system_libs = [] if os.name == "nt" else ["-pthread", "-lm"]
+    if surface and sys.platform == "darwin":
+        for framework in ("IOSurface","CoreFoundation","VideoToolbox","CoreMedia","CoreVideo"):
+            system_libs.extend(["-framework",framework])
+    if surface and info["features"]["codecs"]:
+        if args.codec_prefix:
+            system_libs.extend(["-L",args.codec_prefix/"lib"])
+        system_libs.extend(["-llz4","-lzstd"])
     failure = None
     try:
         t.run(args.clang, obj, *paths.values(), *system_libs, "-o", exe)
@@ -124,7 +150,7 @@ def main():
                   unreferenced=unreferenced, unused_archives=unused, client_passed=failure is None)
     t.save("abi_inventory", report)
     if failure or missing or unreferenced or unused:
-        raise SystemExit("Systems ABI inventory failed. See public-api.json and commands.json.\n"
+        raise SystemExit("SDK ABI inventory failed. See public-api.json and commands.json.\n"
                          + str(failure or report))
 
 
