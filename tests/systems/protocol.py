@@ -162,7 +162,10 @@ def main():
         package = folder / "generated guest"
         t.run(tool, "generate", schema, "--out", package)
         current = {p.name: digest(p) for p in package.iterdir()}
-        assert len(current) == 10 and (not hashes or hashes == current)
+        assert set(current) == {"schema.ap", "PROTOCOL.md", "layout.json", "protocol.ir.json",
+                                "protocol.h", "protocol.hpp", "protocol.rs", "module.modulemap",
+                                "Cargo.toml", "Protocol.swift", "protocol.aeth"}
+        assert not hashes or hashes == current
         hashes = current
         checks = check_schema(t, tool, schema, package, lib, folder)
         binary = folder / "protocol-test"
