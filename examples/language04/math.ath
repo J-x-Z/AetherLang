@@ -1,5 +1,4 @@
-from math_ops import MathStep, math_step, show_math
-from result import Result
+from math_ops import math_step, show_math
 
 def main():
     # The second run freezes only the bias. Both share the same CPU kernels.

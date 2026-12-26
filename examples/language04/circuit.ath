@@ -1,5 +1,4 @@
-from circuit_ops import BellPlan, BellSample, bell, sample_bell, show_bell
-from result import Result
+from circuit_ops import bell, sample_bell, show_bell
 
 def main():
     plan = bell(1.0471975511965976)
