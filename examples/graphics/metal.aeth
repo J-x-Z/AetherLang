@@ -1,0 +1,7 @@
+// The host can specialize slot 0 before dispatch, or use the wrapping default.
+fn kernel(p: ReadU32, src: ReadU32, base: ReadU32, out: WriteU32) {
+    let i: u32 = global_id();
+    if i < len(out) {
+        out[i] = udiv0(src[i], p[0]) + special_u32(0, 4294967295);
+    }
+}

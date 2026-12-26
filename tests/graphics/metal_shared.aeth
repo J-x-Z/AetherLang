@@ -1,0 +1,8 @@
+fn kernel(p: ReadU32, src: ReadU32, base: ReadU32, out: WriteU32) {
+    let tile: SharedU32 = shared();
+    let i: u32 = global_id();
+    let me: u32 = lane();
+    if i < len(out) { tile[me] = src[i] + base[i]; }
+    barrier();
+    if i < len(out) { out[i] = tile[me] + p[0]; }
+}
