@@ -201,26 +201,33 @@ def evaluate(exe, path, mode, seed):
                 total_shots=trials*first["shots"],total_circuits=trials*first["circuits"],process=info)
 
 
-def fit(exe, out, task, seed, variant, mode, budget=0):
+def fit(exe, out, task, seed, variant, mode, budget=0, *, elapsed=False):
     import gzip
     kind = CONFIG["classifiers"][variant]
     key = f"{task}-{variant}-{mode}-{seed}"
     file = out/(key+".anm")
     k,ppm = (0,0) if budget else CONFIG["conditions"][mode]
-    extra = [budget] if budget else ["--joint-train",k,ppm]
+    extra = ["--joint-train",k,ppm] if k else []
+    if budget:
+        extra = ["--elapsed-ns",budget] if elapsed else [budget]
     raw,info = sample([exe,"fit",task,kind,seed,65536 if budget else CONFIG["epochs"],file,*extra])
     history = rows(raw)
     total = history.pop()
     state = unpack(file)
     require(state["checkpoint"] and total["steps"]==8*len(history) and
             state["epoch"]==total["epoch"]==len(history), key)
-    require(total["joint_shots"]==k and total["flip_ppm"]==ppm and total["reverses"]==0,key)
+    reverses = len(history)*128 if kind in (3,4) and not k else 0
+    require(total["joint_shots"]==k and total["flip_ppm"]==ppm and total["reverses"]==reverses,key)
     for i,row in enumerate(history,1):
         require(row["epoch"]==i and all(math.isfinite(row[f]) for f in ("loss","val_loss","variance")), key)
     if budget:
-        require(history[-2]["fit_ns"]<budget<=total["fit_ns"] and total["training_words"]==0,key)
+        before = history[-2]["fit_ns"] if len(history)>1 else 0
+        charged = total["fit_ns"]
+        if elapsed:
+            before,charged = total["before_last_ns"],total["total_ns"]
+        require(before<budget<=charged and total["training_words"]==0,key)
     else:
-        calls = 0 if kind==5 else 16
+        calls = 16 if k and kind!=5 else 0
         count = CONFIG["epochs"]*128
         require(len(history)==CONFIG["epochs"] and total["circuits"]==(1+calls)*count and
                 total["training_words"]==(k+calls)*count and total["validation_circuits"]==48*len(history),key)
@@ -230,10 +237,35 @@ def fit(exe, out, task, seed, variant, mode, budget=0):
                   budget_ns=budget,sha256=checksum(file),order=state["order"],curve_sha256=checksum(curve),
                   variance=statistics.mean(r["variance"] for r in history))
     if budget:
-        record.update(first=history[0],previous=history[-2],last=history[-1])
+        record.update(first=history[0],previous=history[-2] if len(history)>1 else None,last=history[-1])
     else:
         record.update(curve=history)
     return record
+
+
+def elapsed_study(exe, out):
+    """Fresh pairs, including the cost of validating and reporting each epoch."""
+    out.mkdir()
+    pairs, summary = [], {}
+    for task,mode in product((1,2),CONFIG["conditions"]):
+        group = []
+        for seed in CONFIG["seeds"]:
+            hybrid = fit(exe,out,task,seed,"hybrid",mode)
+            target = hybrid["fit"]["total_ns"]
+            require(target>0,hybrid["key"])
+            mlp = fit(exe,out,task,seed,"mlp-time",mode,target,elapsed=True)
+            # Pick the stopping epoch before either held-out evaluation.
+            for row,condition in ((hybrid,mode),(mlp,"exact")):
+                require(row["fit"]["fit_ns"]+row["fit"]["validation_ns"]<=row["fit"]["total_ns"],row["key"])
+                row["eval"] = evaluate(exe,out/(row["key"]+".anm"),condition,seed)
+            group.append(dict(hybrid=hybrid,mlp=mlp,overrun_ns=mlp["fit"]["total_ns"]-target))
+        pairs.extend(group)
+        a = [p["hybrid"]["eval"]["accuracy"] for p in group]
+        b = [p["mlp"]["eval"]["accuracy"] for p in group]
+        summary[f"{task}-{mode}"] = dict(hybrid=statistic(a),mlp=statistic(b),
+            difference=statistic([x-y for x,y in zip(a,b)]),
+            overrun_ns=statistic([p["overrun_ns"] for p in group]))
+    return dict(config=CONFIG,pairs=pairs,summary=summary)
 
 
 def study(exe, out, models):
@@ -289,6 +321,7 @@ def main():
     p.add_argument("--seed",type=Path)
     p.add_argument("--work-dir",type=Path,required=True)
     p.add_argument("--models",type=Path,help="run the fixed 60 fits plus 20 time-matched MLP controls")
+    p.add_argument("--elapsed",action="store_true",help="30 additional pairs matched by total training duration")
     p.add_argument("--sanitize",action="store_true")
     args = p.parse_args()
     out = args.work_dir.resolve()
@@ -320,6 +353,8 @@ def main():
     report["recovery"] = smoke(exe,out)
     if args.models:
         report["study"] = study(exe,out,args.models.resolve())
+    if args.elapsed:
+        report["elapsed"] = elapsed_study(exe,out/"elapsed")
     (out/"shots.json").write_text(json.dumps(report,allow_nan=False,indent=2)+"\n")
     print("Sampled-risk checks passed",out/"shots.json")
 

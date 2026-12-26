@@ -148,6 +148,26 @@ def verify_files(exe,work):
     return {"resume":cases,"invalid":len(tests)+10,"preserved":21}
 
 
+def verify_duration(exe, out):
+    file = out/"duration.anm"
+    cmd = [exe,"fit",1,1,11,3,file,"--elapsed-ns"]
+    checks = []
+    # The budget is a stopping rule, not permission to run past the epoch cap.
+    for ns,epochs in ((1,1),(10**17,3)):
+        lines = sample([*cmd,ns])[0].splitlines()
+        total = json.loads(lines[-1])
+        assert total["epoch"] == len(lines)-1 == unpack(file)["epoch"] == epochs
+        assert (total["total_ns"] >= ns) == (epochs == 1)
+        assert 0 <= total["before_last_ns"] < min(ns,total["total_ns"])
+        assert total["fit_ns"] + total["validation_ns"] <= total["total_ns"]
+        checks.append(total)
+    last = checksum(file)
+    for extra in ([],[0],["-1"],["12x"],[123,"--full-jacobian"]):
+        must_fail(list(map(str,[*cmd,*extra])))
+        assert checksum(file) == last
+    return dict(cases=checks,rejected=5)
+
+
 def statistic(xs):
     n=len(xs)
     mean=statistics.mean(xs)
@@ -219,6 +239,7 @@ def run(args):
                   build=build(args.compiler.resolve(),SRC/"train.aeth",exe,args.backend),
                   inputs={},results=[],summary={},paired={})
     evidence["files"]=verify_files(exe,out/"format")
+    evidence["duration"]=verify_duration(exe,out)
     for task in range(1,5):
         blocks=[]
         for split,count in enumerate(CONFIG["data"]["sizes"]):
