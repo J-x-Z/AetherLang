@@ -1,6 +1,6 @@
 use model::*;
 use runtime::*;
-use emitter::{boot_choose_namespace,boot_storage_name};
+use emitter::boot_choose_namespace;
 use llvm_common::*;
 use memory_volatile::vm_function;
 use llvm_expr::ll_statement;
@@ -37,7 +37,7 @@ fn ll_intrinsics(ctx:*BootContext){
  }
 }
 fn ll_global_place(ctx:*BootContext,node:*BootNode){
- if node.kind==BN_IDENT{ll_text(ctx,"@");boot_storage_name(ctx,node.decl);return;}
+ if node.kind==BN_IDENT{ll_text(ctx,"@");ll_storage_name(ctx,node.decl);return;}
  ll_text(ctx,"getelementptr (i8, ptr ");ll_global_place(ctx,node.left);
  let mut offset:u64=0;if node.kind==BN_MEMBER{offset=node.decl.value as u64;}else{offset=(node.right.value as u64)*node.ty.layout_size;}
  fprintf(ctx.output,", i64 %llu)",offset);
@@ -115,7 +115,7 @@ fn ll_storage(ctx:*BootContext,item:*BootNode){
   let mut prior:*BootNode=ctx.program.body;
   while prior!=item{if prior.kind==BN_STATIC && (prior.flags&2)!=0 && strcmp(prior.name,item.name)==0{return;}prior=prior.next;}
  }
- ll_text(ctx,"@");boot_storage_name(ctx,item);ll_text(ctx," = ");
+ ll_text(ctx,"@");ll_storage_name(ctx,item);ll_text(ctx," = ");
  if foreign{ll_text(ctx,"external ");}else if !boot_c_symbol(item) && (item.flags&8)==0{if ctx.emit_units {ll_text(ctx,"hidden ");}else{ll_text(ctx,"internal ");}}
  if (item.flags&1)==0{ll_text(ctx,"constant ");}else{ll_text(ctx,"global ");}
  if !foreign && item.left!=0 as *BootNode && ll_has_union(item.ty){
@@ -232,7 +232,7 @@ fn ll_unit_end(ctx:*BootContext) {
    }else if item.kind==BN_STATIC || item.kind==BN_CONST {
     if item.kind==BN_CONST {fprintf(ctx.output,"@a%d_c%d = external hidden constant ",ctx.c_namespace,item.id);}
     else{
-     ll_text(ctx,"@");boot_storage_name(ctx,item);ll_text(ctx," = external ");
+     ll_text(ctx,"@");ll_storage_name(ctx,item);ll_text(ctx," = external ");
      if !boot_c_symbol(item) && (item.flags&8)==0{ll_text(ctx,"hidden ");}
      if (item.flags&1)==0{ll_text(ctx,"constant ");}else{ll_text(ctx,"global ");}
     }

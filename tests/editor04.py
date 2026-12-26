@@ -228,6 +228,21 @@ def rename(s):
     for key in (2, 4, 5):
         assert by[key]["error"]["code"] == -32803 and "save" in by[key]["error"]["message"], by
     assert len(by[3]["result"]["changes"]) == 3
+    # Different byte, scalar and UTF-16 lengths, plus two occurrences on one line.
+    text = "fn 测算(𝛕值:i32)->i32{𝛕值+𝛕值}\nfn main()->i32{测算(0)}"
+    language = s.file("app/unicode.aeth", text)
+    by, notes = s.session("rename-unicode", opened(language),
+        query(2, "rename", language, "𝛕值+", skip=1, newName="总数٢"),
+        query(3, "rename", language, "𝛕值+", newName="٢首"),
+        query(4, "rename", language, "𝛕值+", newName="尾🚀"),
+        query(5, "definition", language, "测算(0)"),
+        query(6, "completion", language, "测算(0)", skip=1))
+    assert not any(d["diagnostics"] for d in notes), notes
+    edits = by[2]["result"]["changes"][language.as_uri()]
+    assert len(edits)==3 and apply(text, edits)==text.replace("𝛕值","总数٢")
+    assert by[3]["error"]["code"]==by[4]["error"]["code"]==-32803
+    assert by[5]["result"]["range"]=={"start":position(text,3),"end":position(text,5)},by[5]
+    assert "测算" in [x["label"] for x in by[6]["result"]],by[6]
     local = s.file("app/local.aeth", "fn main()->i32{let x:i32=1;{let x:i32=2;x;}return x;}")
     by, _ = s.session("rename-shadow", opened(local),
         query(2, "rename", local, "x:i32=2", newName="nested"))

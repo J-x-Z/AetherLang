@@ -3,7 +3,6 @@ use vector::*;
 use assembly::*;
 use native_abi::boot_abi_needed;
 use llvm_native::ll_native_call;
-use emitter::boot_storage_name;
 use runtime::*;
 use memory::bm_ll_order;
 use memory_volatile::*;
@@ -22,7 +21,7 @@ fn ll_dependency(ctx:*BootContext,item:*BootNode){
 }
 pub fn ll_place(ctx:*BootContext,node:*BootNode)->i32{
  let id:i32=ll_id(ctx);
- if node.kind==BN_IDENT && node.decl.kind==BN_STATIC {ll_dependency(ctx,node.decl);ll_begin(ctx,id);ll_text(ctx,"getelementptr i8, ptr @");boot_storage_name(ctx,node.decl);ll_text(ctx,", i64 0\n");return id;}
+ if node.kind==BN_IDENT && node.decl.kind==BN_STATIC {ll_dependency(ctx,node.decl);ll_begin(ctx,id);ll_text(ctx,"getelementptr i8, ptr @");ll_storage_name(ctx,node.decl);ll_text(ctx,", i64 0\n");return id;}
  if node.kind==BN_IDENT{ll_begin(ctx,id);fprintf(ctx.output,"getelementptr i8, ptr %%v%d, i64 0\n",node.decl.id);return id;}
  if node.kind==BN_UNARY&&node.op==42{return ll_expr(ctx,node.left);}
  if node.kind==BN_MEMBER{

@@ -2,6 +2,7 @@ use model::*;
 use native_abi::{boot_abi_needed,ABI_WIN64};
 use host_posix::boot_windows_abi;
 use runtime::*;
+use emitter::boot_storage_name;
 use memory_volatile::{vm_function,vm_access};
 extern "C" {fn strtod(text:*u8,end:**u8)->f64;}
 // Direct opaque-pointer LLVM IR utilities. No LLVM/Rust emitter is invoked.
@@ -39,8 +40,24 @@ pub fn ll_signed(ty:*BootType)->bool{return ty.kind>=BY_I8&&ty.kind<=BY_I64&&(ty
 pub fn ll_reg(ctx:*BootContext,id:i32){fprintf(ctx.output,"%%r%d",id);}
 pub fn ll_begin(ctx:*BootContext,id:i32){fprintf(ctx.output,"  %%r%d = ",id);}
 pub fn ll_value(ctx:*BootContext,ty:*BootType,id:i32){ll_type(ctx,ty);ll_text(ctx," ");ll_reg(ctx,id);}
+// Unquoted LLVM identifiers have a smaller alphabet than the source.
+fn ll_quoted(name:*u8)->bool {
+ let mut i:u64=0;
+ while name[i]!=0 {if name[i]>=128{return true;}i+=1;}
+ false
+}
+pub fn ll_symbol(ctx:*BootContext,name:*u8) {
+ if ll_quoted(name){fprintf(ctx.output,"@\"%s\"",name);}
+ else{fprintf(ctx.output,"@%s",name);}
+}
+pub fn ll_storage_name(ctx:*BootContext,node:*BootNode) {
+ let quote:bool=(boot_c_symbol(node)||(node.flags&8)!=0)&&ll_quoted(node.name);
+ if quote{ll_text(ctx,"\"");}
+ boot_storage_name(ctx,node);
+ if quote{ll_text(ctx,"\"");}
+}
 pub fn ll_function(ctx:*BootContext,node:*BootNode){
- if boot_c_symbol(node) && ((node.flags&BF_EXPORT)==0 || !boot_abi_needed(node)){fprintf(ctx.output,"@%s",node.name);}else{fprintf(ctx.output,"@a%d_f%d",ctx.c_namespace,node.id);}
+ if boot_c_symbol(node) && ((node.flags&BF_EXPORT)==0 || !boot_abi_needed(node)){ll_symbol(ctx,node.name);}else{fprintf(ctx.output,"@a%d_f%d",ctx.c_namespace,node.id);}
 }
 pub fn ll_attr(ctx:*BootContext,ty:*BootType){
  // Generic AAPCS64 leaves upper bits unspecified, including i1.

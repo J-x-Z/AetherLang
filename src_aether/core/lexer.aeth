@@ -1,5 +1,7 @@
 use model::*;
 use runtime::*;
+use source_text::source_utf8;
+use identifier_data::unicode_class;
 // Bootstrap lexer: owned token text lives in the context arena. Keywords stay
 // identifiers; the parser gives them meaning. Columns count source bytes.
 struct BootLexer {
@@ -46,6 +48,22 @@ fn boot_lex_ident_start(value:i32)->bool {
  return (value>=65 && value<=90) || (value>=97 && value<=122) || value==95;
 }
 fn boot_lex_ident_part(value:i32)->bool { return boot_lex_ident_start(value) || boot_lex_digit(value); }
+// Same initial/continuation categories as the seed. Keep byte offsets
+// for source maps even when an identifier spans several UTF-8 scalars.
+pub fn boot_identifier_width(text:*u8,length:u64,at:u64,first:bool)->u64 {
+ if at>=length{return 0;}
+ let ch:i32=text[at] as i32;
+ if ch<128 {
+  if boot_lex_ident_start(ch) || (!first&&boot_lex_digit(ch)){return 1;}
+  return 0;
+ }
+ let mut scalar:i32=0;
+ let bytes:u64=source_utf8(text,length,at,&mut scalar as *i32);
+ if bytes==0{return 0;}
+ let kind:u32=unicode_class(scalar);
+ if kind==2 || (!first&&kind==1){return bytes;}
+ 0
+}
 fn boot_lex_digits(lexer:*BootLexer,hex:bool)->bool {
  let mut count:u64=0;
  let mut separator:bool=false;
@@ -80,7 +98,7 @@ fn boot_lex_number(lexer:*BootLexer)->bool {
    if !boot_lex_digits(lexer,false) { return false; }
   }
  }
- if boot_lex_ident_part(boot_lex_peek(lexer,0)) { return boot_lex_problem(lexer,"invalid number suffix\0" as *u8); }
+ if boot_lex_ident_part(boot_lex_peek(lexer,0)) || boot_lex_peek(lexer,0)>=128 { return boot_lex_problem(lexer,"invalid number suffix\0" as *u8); }
  let text:*u8=boot_alloc(lexer.context,lexer.position-start+1) as *u8;
  if text==(0 as *u8) { return false; }
  let mut index:u64=start;let mut length:u64=0;
@@ -248,9 +266,20 @@ fn boot_lex_mode(ctx:*BootContext,script:bool)->bool {
      depth=depth-1;boot_lex_advance(lexer);boot_lex_advance(lexer);
     } else { boot_lex_advance(lexer); } }
    }
-  } else { if boot_lex_ident_start(value) {
+  } else { if boot_lex_ident_start(value)||value>=128 {
    let start:u64=lexer.position;
-   while boot_lex_ident_part(boot_lex_peek(lexer,0)) { boot_lex_advance(lexer); }
+   while lexer.position<ctx.length {
+    let ch:i32=ctx.source[lexer.position] as i32;
+    if ch<128 {
+     if !boot_lex_ident_part(ch){break;}
+     boot_lex_advance(lexer);
+    }else{
+     let size:u64=boot_identifier_width(ctx.source,ctx.length,lexer.position,start==lexer.position);
+     if size==0{break;}
+     lexer.position+=size;lexer.column+=size as i32;
+    }
+   }
+   if lexer.position==start {return boot_lex_problem(lexer,"invalid Unicode identifier or malformed UTF-8");}
    let length:u64=lexer.position-start;
    if !boot_lex_token(lexer,BT_IDENT,boot_copy(ctx,ctx.source+start,length),length) { return false; }
   } else { if boot_lex_digit(value) {

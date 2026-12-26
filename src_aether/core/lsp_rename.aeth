@@ -4,6 +4,7 @@ use model::*;
 use runtime::*;
 use host_platform::*;
 use parser::boot_p_reserved;
+use lexer::boot_identifier_width;
 use lsp_model::*;
 use lsp_buffer::*;
 use lsp_analysis::*;
@@ -26,9 +27,9 @@ fn lr_name(node:*LspJson)->bool {
     if node==0 as *LspJson || node.kind!=LJ_STRING || node.length==0 {return false;}
     let mut i:u64=0;
     while i<node.length {
-        let c:u8=node.text[i];
-        if !((c>=65 && c<=90)||(c>=97 && c<=122)||c==95||(i>0 && c>=48 && c<=57)) {return false;}
-        i+=1;
+        let width:u64=boot_identifier_width(node.text,node.length,i,i==0);
+        if width==0 {return false;}
+        i+=width;
     }
     return !boot_p_reserved(node.text);
 }

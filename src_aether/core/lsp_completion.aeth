@@ -17,7 +17,9 @@ struct LcList {
     labels:[*LcLabel;256],seen:*LcSeen
 }
 fn lc_ident(c:u8)->bool {
-    return (c>=65 && c<=90) || (c>=97 && c<=122) || (c>=48 && c<=57) || c==95;
+    // Prefix scan only. Keep complete multibyte sequences together, then
+    // match against actual declarations already validated by the lexer.
+    return c>=128 || (c>=65 && c<=90) || (c>=97 && c<=122) || (c>=48 && c<=57) || c==95;
 }
 fn lc_add(list:*LcList,node:*BootNode,label:*u8) {
     if label==0 as *u8 || label[0]==64 || list.count>=4096 ||

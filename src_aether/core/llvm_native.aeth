@@ -48,7 +48,7 @@ fn ll_native_args(ctx:*BootContext,sig:*BootNativeSignature,form:i32)->bool{
  return any;
 }
 pub fn ll_native_declaration(ctx:*BootContext,node:*BootNode,sig:*BootNativeSignature){
- ll_native_result(ctx,sig.result,true);fprintf(ctx.output," @%s(",node.name);let any:bool=ll_native_args(ctx,sig,1);
+ ll_native_result(ctx,sig.result,true);ll_text(ctx," ");ll_symbol(ctx,node.name);ll_text(ctx,"(");let any:bool=ll_native_args(ctx,sig,1);
  if (node.flags&4)!=0{ll_comma(ctx,any);ll_text(ctx,"...");}ll_text(ctx,")");
 }
 fn ll_slot_address(ctx:*BootContext,slot:*BootNativeSlot,id:i32,role:*u8){
@@ -105,7 +105,7 @@ pub fn ll_native_call(ctx:*BootContext,node:*BootNode)->i32{
  let id:i32=ll_id(ctx);if ret.mode!=ABI_INDIRECT && ret.mode!=ABI_EMPTY{ll_begin(ctx,id);}else{ll_text(ctx,"  ");}
  ll_text(ctx,"call ");ll_native_result(ctx,ret,true);ll_text(ctx," ");
  if (node.decl.flags&4)!=0{ll_text(ctx,"(");let any:bool=ll_native_args(ctx,sig,0);ll_comma(ctx,any);ll_text(ctx,"...) ");}
- fprintf(ctx.output,"@%s(",node.decl.name);let mut any:bool=ll_native_args(ctx,sig,2);
+ ll_symbol(ctx,node.decl.name);ll_text(ctx,"(");let mut any:bool=ll_native_args(ctx,sig,2);
  while arg!=0 as *BootNode{
   ll_comma(ctx,any);any=true;let mut ty:*BootType=arg.ty;
   if ty.kind==BY_F32{ty=boot_type(ctx,BY_F64);}else if ty.kind!=BY_PTR && !ll_float(ty) && ll_bits(ty)<32{ty=boot_type(ctx,BY_I32);}
