@@ -308,6 +308,63 @@ def formatting(s):
     assert by[4]["error"]["code"] == -32801
 
 
+def linting(s):
+    code = ('fn main()->i32{\r\n'
+            '    let msg:*u8="😀 let mut x   "; let mut   x:i32=1;    \r\n'
+            '    {let mut x:i32=2;x+=1;x;}\r\n'
+            '    let mut a:i32=4; a=5;\r\n'
+            '    let mut b:i32=8;let p:*i32=&mut b as *i32;\r\n'
+            '    let mut /* keep */ blocked:i32=1;\r\n'
+            '    // let mut note:i32=1;   \r\n'
+            '    return x+a+*p+blocked;\t\r\n'
+            '}\r\n')
+    expected = code.replace("mut   x:", "x:").replace("=1;    \r", "=1;\r").replace(";\t\r", ";\r")
+    p = s.file("lint/core.aeth", code)
+    mut = position(code, code.index("mut   x"))
+    selection = dict(start=mut, end=mut)
+    def action(key, only, **args):
+        return query(key, "codeAction", p, context=dict(only=[only], diagnostics=[]), **args)
+    stale = action(6, "source")
+    stale["params"]["textDocument"]["version"] = 2
+    by, events = s.session("lint-core", opened(p, version=9),
+        action(2, "quickfix"), action(3, "source.fixAll.aether"),
+        action(4, "quickfix", range=selection), action(5, "refactor"), stale, versioned=True)
+    assert by[1]["result"]["capabilities"]["codeActionProvider"]["codeActionKinds"] == [
+        "quickfix", "source.fixAll.aether"]
+    warnings = events[-1]["diagnostics"]
+    assert [d["code"] for d in warnings] == ["unused_mut", "trailing_whitespace", "trailing_whitespace"], warnings
+    assert all(d["severity"] == 2 for d in warnings) and warnings[0]["range"]["start"] == mut
+    fixes = by[2]["result"]
+    assert all(item["isPreferred"] and item["kind"] == "quickfix" for item in fixes)
+    assert [item["diagnostics"][0] for item in fixes] == warnings
+    assert by[4]["result"] == [fixes[0]] and by[5]["result"] == [] and by[6]["error"]["code"] == -32801
+    batch = by[3]["result"]
+    assert len(batch) == 1 and batch[0]["kind"] == "source.fixAll.aether"
+    update, = batch[0]["edit"]["documentChanges"]
+    assert update["textDocument"] == dict(uri=p.as_uri(), version=9)
+    assert apply(code, update["edits"]) == expected
+    assert apply(code, fixes[0]["edit"]["documentChanges"][0]["edits"]) == code.replace("mut   x:", "x:")
+    fixed = s.file("lint/fixed.aeth", expected)
+    subprocess.run([s.compiler, "check", fixed, *s.flags], capture_output=True, check=True, timeout=30)
+    by, notes = s.session("lint-replay", opened(p, code), changed(p, expected), action(2, "source.fixAll"),
+        action(3, "quickfix"))
+    assert notes[-1]["diagnostics"] == [] and by[2]["result"] == by[3]["result"] == []
+    bad = "fn main()->i32{let mut x:i32=1; return missing;}  "
+    by, notes = s.session("lint-errors", opened(p, bad), action(2, "quickfix"), action(3, "source"))
+    assert by[2]["result"] == by[3]["result"] == []
+    diagnostic, = notes[-1]["diagnostics"]
+    assert diagnostic["severity"] == 1 and diagnostic["range"]["start"] == position(bad, bad.index("missing"))
+    script = s.file("lint/script.ath", "def f() -> int:\n    return 7   \n")
+    by, notes = s.session("lint-script", opened(script), query(2, "codeAction", script))
+    operation, = by[2]["result"]
+    assert operation["diagnostics"][0]["code"] == "trailing_whitespace"
+    assert apply(script.read_text(), operation["edit"]["changes"][script.as_uri()]) == "def f() -> int:\n    return 7\n"
+    over = "fn f()->i32{\n" + "    1;  \n"*513 + "    return 0;\n}\n"
+    by, notes = s.session("lint-limit", opened(p, over), action(2, "source.fixAll"), action(3, "quickfix"))
+    assert len(notes[-1]["diagnostics"]) == len(by[3]["result"]) == 512
+    assert by[2]["error"]["code"] == -32803
+
+
 def main():
     if not __debug__:
         raise SystemExit("Run without Python -O to enable differential checks")
@@ -319,6 +376,7 @@ def main():
     navigation(suite)
     rename(suite)
     formatting(suite)
+    linting(suite)
     suite.results["passed"] = len(suite.results["checks"])
     suite.report.write_text(json.dumps(suite.results, indent=2) + "\n")
     print(f"{suite.results['passed']} editor sessions passed. {suite.report}")

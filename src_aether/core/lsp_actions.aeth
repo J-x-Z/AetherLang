@@ -1,0 +1,77 @@
+use model::*;
+use runtime::*;
+use lsp_model::*;
+use lsp_json::*;
+use lsp_lint::*;
+use lsp_analysis::*;
+use lsp_buffer::*;
+use lsp_edits::*;
+
+fn la_requested(only:*LspJson,all:bool)->bool {
+    if only==0 as *LspJson {return !all;}
+    if only.kind!=LJ_ARRAY {return false;}
+    let mut kind:*LspJson=only.children;
+    while kind!=0 as *LspJson {
+        if all && (ls_is(kind,"source") || ls_is(kind,"source.fixAll") || ls_is(kind,"source.fixAll.aether")) {
+            return true;
+        }
+        if !all && ls_is(kind,"quickfix") {return true;}
+        kind=kind.next;
+    }
+    return false;
+}
+fn la_matches(range:*LspJson,item:*LspLint)->bool {
+    if range==0 as *LspJson {return true;}
+    let start:*LspJson=ls_get(range,"start");let end:*LspJson=ls_get(range,"end");
+    let sl:i64=ls_integer(ls_get(start,"line"),-1);let sc:i64=ls_integer(ls_get(start,"character"),-1);
+    let el:i64=ls_integer(ls_get(end,"line"),-1);let ec:i64=ls_integer(ls_get(end,"character"),-1);
+    let line:i64=item.range.line as i64;
+    return sl>=0 && sc>=0 && el>=0 && ec>=0 && (sl<el || (sl==el && sc<=ec)) &&
+        (line>sl || (line==sl && (item.range.end_column as i64)>=sc)) &&
+        (line<el || (line==el && (item.range.column as i64)<=ec));
+}
+fn la_action(server:*LspServer,out:*LspBuffer,path:*u8,first:*LspLint,all:bool) {
+    ls_text(out,"{\"title\":");
+    if all {ls_text(out,"\"Fix all safe Aether warnings\",\"kind\":\"source.fixAll.aether\"");}
+    else {
+        ls_cstring(out,first.title);
+        ls_text(out,",\"kind\":\"quickfix\",\"isPreferred\":true,\"diagnostics\":[");
+        ls_lint_diagnostic(out,first);ls_char(out,93);
+    }
+    ls_text(out,",\"edit\":");ls_edits_begin(server,out);ls_edits_file(server,out,path);
+    let mut item:*LspLint=first;
+    while item!=0 as *LspLint {
+        if item!=first {ls_char(out,44);}
+        ls_edit(out,item.range,"",0);
+        if !all {break;}item=item.next;
+    }
+    ls_edits_close_file(server,out);ls_edits_end(server,out);ls_char(out,125);
+}
+pub fn ls_actions(server:*LspServer,arena:*BootContext,out:*LspBuffer,doc:*BootOverlay,params:*LspJson)->*u8 {
+    let only:*LspJson=ls_get(ls_get(params,"context"),"only");
+    let quick:bool=la_requested(only,false);let all:bool=la_requested(only,true);
+    if !quick && !all {ls_text(out,"[]");return 0 as *u8;}
+    let ctx:*BootContext=ls_analyze(server,doc.path);
+    let list:*LspLints=ls_lints(arena,ctx,doc);boot_context_free(ctx);
+    if arena.failed {return "lint analysis budget exceeded";}
+    ls_char(out,91);let mut comma:bool=false;
+    if list!=0 as *LspLints && list.first!=0 as *LspLint {
+        if quick {
+            let mut item:*LspLint=list.first;
+            while item!=0 as *LspLint {
+                if la_matches(ls_get(params,"range"),item) {
+                    if comma {ls_char(out,44);}comma=true;
+                    la_action(server,out,doc.path,item,false);
+                }
+                item=item.next;
+            }
+        }
+        if all {
+            if list.truncated {return "too many lint findings for a single fix-all request";}
+            if comma {ls_char(out,44);}
+            la_action(server,out,doc.path,list.first,true);
+        }
+    }
+    ls_char(out,93);if out.failed {return "code actions exceed the message limit";}
+    return 0 as *u8;
+}

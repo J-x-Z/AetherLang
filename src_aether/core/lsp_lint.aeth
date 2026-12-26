@@ -1,0 +1,151 @@
+// Lints over a successfully checked graph. Mutability is tracked by the
+// resolved declaration's source token, including uses in lowered bodies.
+use model::*;
+use runtime::*;
+use project::boot_project;
+use semantic::boot_check;
+use lsp_model::*;
+use lsp_source::*;
+use lsp_utf16::*;
+
+struct LlBinding {line:i32,column:i32,blocked:bool,next:*LlBinding}
+struct LlWalk {arena:*BootContext,path:*u8,slots:[*LlBinding;256],complete:bool}
+fn ll_slot(line:i32,column:i32)->u64 {
+    return ((line as u64)*31+(column as u64))%256;
+}
+fn ll_lookup(walk:*LlWalk,token:*BootToken)->*LlBinding {
+    let mut entry:*LlBinding=walk.slots[ll_slot(token.line,token.column)];
+    while entry!=0 as *LlBinding {
+        if entry.line==token.line && entry.column==token.column {return entry;}
+        entry=entry.next;
+    }
+    return 0 as *LlBinding;
+}
+fn ll_mark(walk:*LlWalk,decl:*BootNode,blocked:bool) {
+    if decl==0 as *BootNode || decl.kind!=BN_LET || (decl.flags&1)==0 ||
+       decl.ty==0 as *BootType || decl.ty.kind<BY_BOOL || decl.ty.kind>BY_F64 {return;}
+    let start:*BootToken=decl.token;
+    if start==0 as *BootToken || start.kind!=BT_IDENT || strcmp(start.text,"let")!=0 ||
+       strcmp(start.path,walk.path)!=0 {return;}
+    let token:*BootToken=start.next;
+    if token==0 as *BootToken || token.kind!=BT_IDENT || strcmp(token.text,"mut")!=0 {return;}
+    let mut entry:*LlBinding=ll_lookup(walk,token);
+    if entry==0 as *LlBinding {
+        entry=boot_alloc(walk.arena,size_of(LlBinding) as u64) as *LlBinding;
+        if entry==0 as *LlBinding {walk.complete=false;return;}
+        let i:u64=ll_slot(token.line,token.column);
+        entry.line=token.line;entry.column=token.column;
+        entry.next=walk.slots[i];walk.slots[i]=entry;
+    }
+    if blocked {entry.blocked=true;}
+}
+fn ll_visit(walk:*LlWalk,first:*BootNode,depth:i32) {
+    if first==0 as *BootNode || !walk.complete {return;}
+    if depth>512 {walk.complete=false;return;}
+    let mut node:*BootNode=first;
+    while node!=0 as *BootNode && walk.complete {
+        if node.kind==BN_LET {ll_mark(walk,node,false);}
+        if (node.kind==BN_ASSIGN || (node.kind==BN_UNARY && node.op==38)) &&
+           node.left!=0 as *BootNode && node.left.kind==BN_IDENT {
+            ll_mark(walk,node.left.decl,true);
+        }
+        ll_visit(walk,node.left,depth+1);ll_visit(walk,node.right,depth+1);ll_visit(walk,node.third,depth+1);
+        ll_visit(walk,node.body,depth+1);ll_visit(walk,node.params,depth+1);node=node.next;
+    }
+}
+fn ll_add(arena:*BootContext,list:*LspLints,doc:*BootOverlay,row:i32,line:u64,
+          start:u64,end:u64,mutation:bool) {
+    if list.count>=512 {list.truncated=true;return;}
+    let item:*LspLint=boot_alloc(arena,size_of(LspLint) as u64) as *LspLint;
+    if item==0 as *LspLint {return;}
+    let mut column:i32=0;let mut scalar:i32=0;
+    ls_count_columns(doc.text,doc.length,line,start,&mut scalar as *i32,&mut column as *i32);
+    item.range=LspRange{line:row-1,column:column,end_line:row-1,end_column:column+((end-start) as i32)};
+    item.start=start;item.end=end;item.mutation=mutation;
+    if mutation {
+        item.code="unused_mut";item.message="This scalar binding never needs mutation";
+        item.title="Remove unnecessary mut";list.mut_count+=1;
+    }else {
+        item.code="trailing_whitespace";item.message="Trailing whitespace after the last token";
+        item.title="Remove trailing whitespace";
+    }
+    if list.first==0 as *LspLint {list.first=item;}else {list.last.next=item;}
+    list.last=item;list.count+=1;
+}
+fn ll_scan(arena:*BootContext,list:*LspLints,walk:*LlWalk,doc:*BootOverlay,first:*BootToken) {
+    let mut token:*BootToken=first;let mut row:i32=1;let mut at:u64=0;
+    while at<doc.length && !arena.failed && !list.truncated {
+        let start:u64=at;
+        while at<doc.length && doc.text[at]!=10 {at+=1;}
+        let mut end:u64=at;if end>start && doc.text[end-1]==13 {end-=1;}
+        let mut tail:u64=end;
+        while token!=0 as *BootToken && token.kind!=BT_EOF && token.line==row {
+            tail=start+((token.end_column-1) as u64);
+            if walk.complete && token.kind==BT_IDENT && strcmp(token.text,"mut")==0 &&
+               token.next!=0 as *BootToken && token.next.kind==BT_IDENT && token.next.line==row {
+                let entry:*LlBinding=ll_lookup(walk,token);
+                let next:u64=start+((token.next.column-1) as u64);
+                if entry!=0 as *LlBinding && !entry.blocked && tail<next && ls_space_only(doc.text,tail,next) {
+                    ll_add(arena,list,doc,row,start,tail-3,next,true);
+                }
+            }
+            token=token.next;
+        }
+        if tail<end && ls_space_only(doc.text,tail,end) {ll_add(arena,list,doc,row,start,tail,end,false);}
+        if at<doc.length {at+=1;}row+=1;
+    }
+}
+// Verify all proposed deletions together on an isolated overlay. A failed
+// or incomplete replay suppresses mutability suggestions.
+fn ll_verify(ctx:*BootContext,doc:*BootOverlay,list:*LspLints)->bool {
+    let check:*BootContext=boot_context_new(0 as *u8,0,doc.path);
+    if check==0 as *BootContext {return false;}
+    check.quiet=true;check.budget=ctx.budget;
+    if check.budget.arena>134217728 {check.budget.arena=134217728;}
+    check.roots=ctx.roots;check.mapped=ctx.mapped;
+    let data:*u8=boot_alloc(check,doc.length+1) as *u8;
+    if data==0 as *u8 {boot_context_free(check);return false;}
+    let mut at:u64=0;let mut written:u64=0;let mut item:*LspLint=list.first;
+    while item!=0 as *LspLint {
+        let count:u64=item.start-at;
+        memcpy((data+written) as *void,(doc.text+at) as *void,count as usize);
+        written+=count;at=item.end;item=item.next;
+    }
+    memcpy((data+written) as *void,(doc.text+at) as *void,(doc.length-at) as usize);
+    let mut patch:BootOverlay=BootOverlay{path:doc.path,text:data,length:written+doc.length-at,
+                                         version:doc.version,next:ctx.overlays};
+    check.overlays=&mut patch as *BootOverlay;
+    let ok:bool=boot_project(check,doc.path) && boot_check(check) && !check.failed;
+    boot_context_free(check);return ok;
+}
+pub fn ls_lints(arena:*BootContext,ctx:*BootContext,doc:*BootOverlay)->*LspLints {
+    if ctx==0 as *BootContext || ctx.failed || ctx.program==0 as *BootNode {return 0 as *LspLints;}
+    let list:*LspLints=boot_alloc(arena,size_of(LspLints) as u64) as *LspLints;
+    if list==0 as *LspLints {return list;}
+    let raw:*BootContext=boot_context_new(doc.text,doc.length,doc.path);
+    if raw==0 as *BootContext {return list;}
+    let script:bool=ls_script_name(doc.path);
+    if ls_lex_source(raw,script) {
+        let walk:*LlWalk=boot_alloc(raw,size_of(LlWalk) as u64) as *LlWalk;
+        if walk!=0 as *LlWalk {
+            walk.path=doc.path;walk.arena=raw;walk.complete=!script;
+            if !script {ll_visit(walk,ctx.program.body,0);}
+            ll_scan(arena,list,walk,doc,raw.tokens);
+        }
+    }
+    boot_context_free(raw);
+    if list.mut_count>0 && !ll_verify(ctx,doc,list) {
+        let mut item:*LspLint=list.first;list.first=0 as *LspLint;list.last=0 as *LspLint;
+        list.count-=list.mut_count;list.mut_count=0;
+        while item!=0 as *LspLint {
+            let next:*LspLint=item.next;
+            if !item.mutation {
+                item.next=0 as *LspLint;
+                if list.first==0 as *LspLint {list.first=item;}else {list.last.next=item;}
+                list.last=item;
+            }
+            item=next;
+        }
+    }
+    return list;
+}

@@ -3,6 +3,7 @@ use runtime::*;
 use project::*;
 use semantic::boot_check;
 use lsp_model::*;
+use lsp_lint::ls_lints;
 use lsp_buffer::*;
 use lsp_utf16::*;
 use lsp_vfs::*;
@@ -46,6 +47,11 @@ fn la_file(arena:*BootContext,first:**LspFileDiagnostics,path:*u8)->*LspFileDiag
 }
 fn la_same_range(a:LspRange,b:LspRange)->bool{return a.line==b.line&&a.column==b.column&&a.end_line==b.end_line&&a.end_column==b.end_column;}
 pub fn ls_free_published(server:*LspServer){let mut p:*LspPath=server.published;while p!=0 as *LspPath{let next:*LspPath=p.next;free(p.path as *void);free(p as *void);p=next;}server.published=0 as *LspPath;}
+pub fn ls_lint_diagnostic(out:*LspBuffer,item:*LspLint) {
+ ls_text(out,"{\"range\":");ls_range(out,item.range);
+ ls_text(out,",\"severity\":2,\"code\":");ls_cstring(out,item.code);
+ ls_text(out,",\"source\":\"aether-core\",\"message\":");ls_cstring(out,item.message);ls_char(out,125);
+}
 pub fn ls_diagnostics(server:*LspServer,arena:*BootContext)->bool{
  let mut files:*LspFileDiagnostics=0 as *LspFileDiagnostics;let mut previous:*LspPath=server.published;
  while previous!=0 as *LspPath{la_file(arena,&mut files as **LspFileDiagnostics,previous.path);previous=previous.next;}
@@ -59,9 +65,10 @@ pub fn ls_diagnostics(server:*LspServer,arena:*BootContext)->bool{
    if !arena.failed{
     file.active=true;let range:LspRange=ls_token_range(ctx,token);let mut old:*LspDiagnostic=file.diagnostics;let mut duplicate:bool=false;
     while old!=0 as *LspDiagnostic{if la_same_range(old.range,range)&&strcmp(old.message,ctx.diagnostic_message)==0{duplicate=true;}old=old.next;}
-    if !duplicate{let item:*LspDiagnostic=boot_alloc(arena,(size_of(LspDiagnostic) as u64)) as *LspDiagnostic;if !arena.failed{item.message=boot_copy(arena,ctx.diagnostic_message,(strlen(ctx.diagnostic_message) as u64));item.range=range;item.next=file.diagnostics;file.diagnostics=item;}}
+    if !duplicate{let item:*LspDiagnostic=boot_alloc(arena,(size_of(LspDiagnostic) as u64)) as *LspDiagnostic;if !arena.failed{let mut code:*u8=ctx.diagnostic_code;if code==0 as *u8{code="CORE";}
+     item.code=boot_copy(arena,code,strlen(code) as u64);item.message=boot_copy(arena,ctx.diagnostic_message,(strlen(ctx.diagnostic_message) as u64));item.range=range;item.next=file.diagnostics;file.diagnostics=item;}}
    }
-  }
+  }else{current.lints=ls_lints(arena,ctx,doc);}
   boot_context_free(ctx);doc=doc.next;
  }
  if arena.failed{return false;}ls_free_published(server);let mut file:*LspFileDiagnostics=files;
@@ -69,7 +76,14 @@ pub fn ls_diagnostics(server:*LspServer,arena:*BootContext)->bool{
   let out:*LspBuffer=ls_buffer_new();if out==0 as *LspBuffer{return false;}
   ls_text(out,"{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":");ls_uri(out,file.path);ls_text(out,",\"diagnostics\":[");
   let mut item:*LspDiagnostic=file.diagnostics;let mut first:bool=true;
-  while item!=0 as *LspDiagnostic{if !first{ls_char(out,44);}first=false;ls_text(out,"{\"range\":");ls_range(out,item.range);ls_text(out,",\"severity\":1,\"code\":\"CORE\",\"source\":\"aether-core\",\"message\":");ls_cstring(out,item.message);ls_char(out,125);item=item.next;}
+  while item!=0 as *LspDiagnostic{if !first{ls_char(out,44);}first=false;ls_text(out,"{\"range\":");ls_range(out,item.range);ls_text(out,",\"severity\":1,\"code\":");ls_cstring(out,item.code);ls_text(out,",\"source\":\"aether-core\",\"message\":");ls_cstring(out,item.message);ls_char(out,125);item=item.next;}
+  if file.lints!=0 as *LspLints {
+   let mut warning:*LspLint=file.lints.first;
+   while warning!=0 as *LspLint {
+    if !first {ls_char(out,44);}first=false;
+    ls_lint_diagnostic(out,warning);warning=warning.next;
+   }
+  }
   ls_text(out,"]}}");let sent:bool=ls_send(out);ls_buffer_free(out);if !sent{return false;}
   if file.active{
    let path:*LspPath=malloc((size_of(LspPath) as usize)) as *LspPath;if path==0 as *LspPath{return false;}let size:u64=(strlen(file.path) as u64);path.path=malloc((size+1) as usize) as *u8;if path.path==0 as *u8{free(path as *void);return false;}memcpy(path.path as *void,file.path as *void,(size+1) as usize);path.next=server.published;server.published=path;

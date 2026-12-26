@@ -3,6 +3,7 @@
 use model::*;use runtime::*;use project::*;
 use lsp_rename::ls_rename;
 use lsp_formatter::ls_format;
+use lsp_actions::ls_actions;
 use lsp_model::*;use lsp_buffer::*;use lsp_json::*;use lsp_io::*;use lsp_vfs::*;use lsp_analysis::*;use lsp_queries::*;
 fn ls_response(out:*LspBuffer,id:*LspJson){ls_text(out,"{\"jsonrpc\":\"2.0\",\"id\":");ls_json_emit(out,id);}
 fn ls_error(id:*LspJson,code:i64,message:*u8)->bool{
@@ -39,9 +40,9 @@ fn ls_handle(server:*LspServer,arena:*BootContext,message:*LspJson)->bool{
   server.versioned_edits=edits!=0 as *LspJson && edits.kind==LJ_BOOL && strcmp(edits.text,"true")==0;
   server.initialized=true;let root:*u8=ls_path(arena,ls_get(params,"rootUri"));
   if root!=0 as *u8{let entry:*BootRoot=boot_alloc(server.config,(size_of(BootRoot) as u64)) as *BootRoot;if entry==0 as *BootRoot{ls_buffer_free(out);return false;}entry.path=boot_copy(server.config,root,(strlen(root) as u64));if server.config.failed{ls_buffer_free(out);return false;}entry.next=server.config.roots;server.config.roots=entry;}
-  ls_text(out,"{\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":1},\"renameProvider\":{\"prepareProvider\":true},\"documentFormattingProvider\":true,\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"documentSymbolProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\":\",\".\"]}},\"serverInfo\":{\"name\":\"aether-core\",\"version\":");ls_cstring(out,boot_version());ls_text(out,"}}");
+  ls_text(out,"{\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":1},\"renameProvider\":{\"prepareProvider\":true},\"documentFormattingProvider\":true,\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\",\"source.fixAll.aether\"]},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"documentSymbolProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\":\",\".\"]}},\"serverInfo\":{\"name\":\"aether-core\",\"version\":");ls_cstring(out,boot_version());ls_text(out,"}}");
  }else if ls_is(method,"shutdown"){server.shutdown=true;ls_text(out,"null");}
- else if ls_is(method,"textDocument/formatting"){
+ else if ls_is(method,"textDocument/formatting")||ls_is(method,"textDocument/codeAction"){
   let document:*LspJson=ls_get(params,"textDocument");
   let path:*u8=ls_path(arena,ls_get(document,"uri"));
   if path==0 as *u8{ls_buffer_free(out);return ls_error(id,-32602,"expected canonical file URI");}
@@ -49,7 +50,9 @@ fn ls_handle(server:*LspServer,arena:*BootContext,message:*LspJson)->bool{
   if doc==0 as *BootOverlay || ls_integer(ls_get(document,"version"),doc.version)!=doc.version {
    ls_buffer_free(out);return ls_error(id,-32801,"open the current document version before editing");
   }
-  let problem:*u8=ls_format(doc,out,ls_get(params,"options"));
+  let mut problem:*u8=0 as *u8;
+  if ls_is(method,"textDocument/formatting"){problem=ls_format(doc,out,ls_get(params,"options"));}
+  else{problem=ls_actions(server,arena,out,doc,params);}
   if problem!=0 as *u8{ls_buffer_free(out);return ls_error(id,-32803,problem);}
  }
  else if ls_is(method,"textDocument/rename")||ls_is(method,"textDocument/prepareRename"){
