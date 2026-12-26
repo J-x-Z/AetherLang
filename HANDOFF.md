@@ -6,7 +6,20 @@
 
 ## 0.4 LLVM 日用 · 2026-12-26
 
-优先级已调整。沿用下节工程盘目录，`L=$G/llvm-modern`。本机现有 21.1.8、22.1.8、23.1.2 保留，23.1.8 来自上游正式版对应的 Homebrew arm64 瓶，下载目录 `$L/upstream`。下一步在独立前缀验证 Rust Seed 的 LLVM、原生编译器和 JXZ 的真实 Clang，再做三版本对照与两条自举链。旧 SDK 继续可用。图形、系统和 Surface 的日用合包按此切换，暂不发布。
+分支 `work/aetherlang-04`。最新检查点 `370cdac`，复合后端入口和 CPU / GPU 的按图调度正在集成。[累计任务](MAINLINE_TASKS.md) 覆盖六份补充。保留现有安装、各项目归档和独立 SDK，不推送或发布。
+
+~~~sh
+D=/Volumes/WINDOWS/work/aetherlang-upgrade-work/engineering-04-20261226
+. "$D/work/graphics-04/env.sh"
+. "$G/llvm-modern/env.sh"
+B="$L/selfhost-8444f08"
+"$B/aether04" --toolchain
+sh scripts/build.sh llvm23
+~~~
+
+- `a469dbf` 的 LLVM 21.1.8、22.1.8 和 23.1.8 都通过了位码、尺寸策略、目标文件、调试、JXZ 及数值测试。23.1.8 位于 `$L/toolchains`，原 23.1.2 仍在。Rust 种子 268 项通过。自举 `8444f08` 在 C 和 LLVM 各连续两代生成的 C、IR 一致，记录在 `$B/{c,llvm}/regular-bootstrap.json`。
+- `$L/isa/arm-one` 是 M4、ARM64 Linux TCG 的 Direct ISA 和显式向量 IR 对照。`$L/isa/x86` 区分 Rosetta 和 x86 Linux TCG。`$L/plan/verified`、`$L/device/verified`、`$L/egraph/first` 与 `$L/codegen` 保留独立穷举、设备、等式及多后端执行数据。
+- `$D/surface-macos-arm64-68ab244`、`$D/systems-macos-arm64-c761965` 独立校验及对方联测完成。下一步用实际候选测量驱动运行时、故障回退与 SDK 打包，再做干净安装和切换。
 
 ## 0.4 Surface 与传输 · 2026-12-26
 
