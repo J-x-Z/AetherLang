@@ -1,0 +1,244 @@
+{
+  "platform": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+  "machine": "arm64",
+  "backends": {
+    "c": {
+      "checks": {
+        "modes": 3,
+        "integer": 4241,
+        "jcc": 512,
+        "resumes": 97,
+        "vectors": 97,
+        "feedback": 2802394583,
+        "hash": 2340984683,
+        "float_hash": 3347447808
+      },
+      "fixtures": {
+        "words": {
+          "schema": "ASX1",
+          "abi": 1,
+          "bytes": 27,
+          "instructions": 11,
+          "blocks": 3,
+          "edges": 4,
+          "cfg": [
+            {
+              "start": 0,
+              "end": 9,
+              "count": 3,
+              "fall": 9,
+              "taken": 26
+            },
+            {
+              "start": 9,
+              "end": 26,
+              "count": 7,
+              "fall": 26,
+              "taken": 9
+            },
+            {
+              "start": 26,
+              "end": 27,
+              "count": 1,
+              "fall": 4294967295,
+              "taken": 4294967295
+            }
+          ],
+          "generated_sha256": "20d23f5aabc6d4f63ee00924affa208d613ed82eaf4438659f7b68ae6c477e31",
+          "object_bytes": 1688,
+          "object_sha256": "73e0131bb041e7b5e546671ecfed177013905d29248ff8828439b98024ac9a1b"
+        },
+        "float": {
+          "schema": "ASX1",
+          "abi": 1,
+          "bytes": 27,
+          "instructions": 8,
+          "blocks": 1,
+          "edges": 0,
+          "cfg": [
+            {
+              "start": 0,
+              "end": 27,
+              "count": 8,
+              "fall": 4294967295,
+              "taken": 4294967295
+            }
+          ],
+          "generated_sha256": "6f8fa6aa51f871f4df18837075f33ec6be7a3d3ccd09c85e08ceac5016b2cc04",
+          "object_bytes": 2024,
+          "object_sha256": "4baa7bdc07c2eb008a12fbf4d18c8f4d9e54f68e16f1b689b2aa3f5f214a60d1"
+        },
+        "divide": {
+          "schema": "ASX1",
+          "abi": 1,
+          "bytes": 11,
+          "instructions": 6,
+          "blocks": 3,
+          "edges": 2,
+          "cfg": [
+            {
+              "start": 0,
+              "end": 6,
+              "count": 3,
+              "fall": 6,
+              "taken": 9
+            },
+            {
+              "start": 6,
+              "end": 9,
+              "count": 2,
+              "fall": 4294967295,
+              "taken": 4294967295
+            },
+            {
+              "start": 9,
+              "end": 11,
+              "count": 1,
+              "fall": 4294967295,
+              "taken": 4294967295
+            }
+          ],
+          "generated_sha256": "9ea21200ad0a275cae6f45ca92462678fda6fef2dd533c179ccccb00c282125a",
+          "object_bytes": 1272,
+          "object_sha256": "ad65275506119d6ba44dd1a4a3a2d1a71e5e8293c82a695db68bd86579fb4852"
+        }
+      },
+      "library_sha256": "df8e622f098b09337156a7abbbcc1c9b40034f5c4fc26593b8d1452232a3c3ca",
+      "cli_sha256": "25fa85a5178081c42311376568fde08d3f9336c7ea6ec420046999171d03e7c6",
+      "median_ns_per_word": {
+        "interpreter": 65.33593781793024,
+        "cached": 31.17242501933016,
+        "aot": 6.735034387335694,
+        "native": 0.6307736133154275
+      },
+      "samples": "timing-c.csv"
+    },
+    "llvm": {
+      "checks": {
+        "modes": 3,
+        "integer": 4241,
+        "jcc": 512,
+        "resumes": 97,
+        "vectors": 97,
+        "feedback": 2802394583,
+        "hash": 2340984683,
+        "float_hash": 3347447808
+      },
+      "fixtures": {
+        "words": {
+          "schema": "ASX1",
+          "abi": 1,
+          "bytes": 27,
+          "instructions": 11,
+          "blocks": 3,
+          "edges": 4,
+          "cfg": [
+            {
+              "start": 0,
+              "end": 9,
+              "count": 3,
+              "fall": 9,
+              "taken": 26
+            },
+            {
+              "start": 9,
+              "end": 26,
+              "count": 7,
+              "fall": 26,
+              "taken": 9
+            },
+            {
+              "start": 26,
+              "end": 27,
+              "count": 1,
+              "fall": 4294967295,
+              "taken": 4294967295
+            }
+          ],
+          "generated_sha256": "20d23f5aabc6d4f63ee00924affa208d613ed82eaf4438659f7b68ae6c477e31",
+          "object_bytes": 1536,
+          "object_sha256": "bbcaf2ce9b5894c87cc0026d5181c5932fef80b15f9fc95352bc01a916aab875"
+        },
+        "float": {
+          "schema": "ASX1",
+          "abi": 1,
+          "bytes": 27,
+          "instructions": 8,
+          "blocks": 1,
+          "edges": 0,
+          "cfg": [
+            {
+              "start": 0,
+              "end": 27,
+              "count": 8,
+              "fall": 4294967295,
+              "taken": 4294967295
+            }
+          ],
+          "generated_sha256": "6f8fa6aa51f871f4df18837075f33ec6be7a3d3ccd09c85e08ceac5016b2cc04",
+          "object_bytes": 1864,
+          "object_sha256": "0ee33dcbe2efb90cda197f22f9735fb0ed4e25a64530d43080539dbcb7d9df38"
+        },
+        "divide": {
+          "schema": "ASX1",
+          "abi": 1,
+          "bytes": 11,
+          "instructions": 6,
+          "blocks": 3,
+          "edges": 2,
+          "cfg": [
+            {
+              "start": 0,
+              "end": 6,
+              "count": 3,
+              "fall": 6,
+              "taken": 9
+            },
+            {
+              "start": 6,
+              "end": 9,
+              "count": 2,
+              "fall": 4294967295,
+              "taken": 4294967295
+            },
+            {
+              "start": 9,
+              "end": 11,
+              "count": 1,
+              "fall": 4294967295,
+              "taken": 4294967295
+            }
+          ],
+          "generated_sha256": "9ea21200ad0a275cae6f45ca92462678fda6fef2dd533c179ccccb00c282125a",
+          "object_bytes": 1128,
+          "object_sha256": "74444a17b88fdecef68f800b743670947115e8823cf7ac4622840f4a50a05fb6"
+        }
+      },
+      "library_sha256": "a69013209f1ae496ad0d88f5ea0813832da517cda9e2c4c25c3c9ee1a316b4e1",
+      "cli_sha256": "59e131f99916fbce9bb4a5c4d38cb651eef1a0893de317f64c8406f37ce07d0f",
+      "median_ns_per_word": {
+        "interpreter": 70.23969397305986,
+        "cached": 32.047369063606396,
+        "aot": 6.775729459162496,
+        "native": 0.712163756969031
+      },
+      "samples": "timing-llvm.csv"
+    }
+  },
+  "input_sha256": {
+    "words": "b254e09bf0146fb0fb281a3b051beb0b3c1f83ac3b8885816f0a51a7adf7be9d",
+    "float": "f272a71c1e5115e673c225fbefd2d9619436de8c654d95babdb8982209776650",
+    "divide": "94674bb1da779c675c2f637a93aa4c99c34d219c017a63100fabec4a747b0247"
+  },
+  "x86": {
+    "words": "b87856341285f674118b0f01c131c8890f4883c70483ee0175efc3",
+    "float": "0f10070f104f100f59c10f58c1f30f5cc10f114720f30f114f30c3",
+    "feedback": 2802394583,
+    "hash": 2340984683,
+    "float_hash": 3347447808,
+    "execution": "Rosetta",
+    "sha256": "75c08ceb41c46bd06148f72a1f68b431a9f6022a4882df13b3cc9577164bd441"
+  },
+  "compiler": "aethc 0.4.0-dev (self-hosted)",
+  "status": "passed"
+}

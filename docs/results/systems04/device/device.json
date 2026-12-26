@@ -1,0 +1,34 @@
+{
+  "c": {
+    "rejected": 36,
+    "devices": {
+      "models": 6,
+      "dispatchers": 2,
+      "events": 8192,
+      "snapshot_rejections": 4,
+      "mmio": true
+    },
+    "rust": "console 32 31",
+    "ns_per_access": {
+      "static": 4.2324,
+      "c_bank": 1.1978,
+      "lookup": 15.0719
+    }
+  },
+  "llvm": {
+    "rejected": 36,
+    "devices": {
+      "models": 6,
+      "dispatchers": 2,
+      "events": 8192,
+      "snapshot_rejections": 4,
+      "mmio": true
+    },
+    "rust": "console 32 31",
+    "ns_per_access": {
+      "static": 3.8185,
+      "c_bank": 1.2035,
+      "lookup": 14.8983
+    }
+  }
+}

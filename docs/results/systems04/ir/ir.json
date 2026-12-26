@@ -1,0 +1,116 @@
+{
+  "c": {
+    "ir": {
+      "fields": 4096,
+      "ops": 15,
+      "optimized": 13,
+      "visible": 10,
+      "budget": 59801600
+    },
+    "region": {
+      "two_processes": 1,
+      "bytes": 4096,
+      "transfers": 3,
+      "rejected": 8
+    },
+    "traces": [
+      {
+        "code": 4608,
+        "projected": 59801600,
+        "extra": 7372800,
+        "actions": [
+          2,
+          2,
+          1
+        ],
+        "not_captured": [
+          "vm_identity",
+          "create_to_resource_id",
+          "map_to_allocation",
+          "per_resource_submit_complete",
+          "per_resource_wait_release_reuse",
+          "per_resource_aliases",
+          "native_object_lifetimes",
+          "allocation_failure_cause"
+        ]
+      },
+      {
+        "code": 4352,
+        "projected": 59801600,
+        "extra": 7372800,
+        "actions": [
+          2,
+          2,
+          1
+        ],
+        "not_captured": [
+          "vm_identity",
+          "create_to_resource_id",
+          "map_to_allocation",
+          "per_resource_submit_complete",
+          "per_resource_wait_release_reuse",
+          "per_resource_aliases",
+          "native_object_lifetimes",
+          "allocation_failure_cause"
+        ]
+      }
+    ]
+  },
+  "llvm": {
+    "ir": {
+      "fields": 4096,
+      "ops": 15,
+      "optimized": 13,
+      "visible": 10,
+      "budget": 59801600
+    },
+    "region": {
+      "two_processes": 1,
+      "bytes": 4096,
+      "transfers": 3,
+      "rejected": 8
+    },
+    "traces": [
+      {
+        "code": 4608,
+        "projected": 59801600,
+        "extra": 7372800,
+        "actions": [
+          2,
+          2,
+          1
+        ],
+        "not_captured": [
+          "vm_identity",
+          "create_to_resource_id",
+          "map_to_allocation",
+          "per_resource_submit_complete",
+          "per_resource_wait_release_reuse",
+          "per_resource_aliases",
+          "native_object_lifetimes",
+          "allocation_failure_cause"
+        ]
+      },
+      {
+        "code": 4352,
+        "projected": 59801600,
+        "extra": 7372800,
+        "actions": [
+          2,
+          2,
+          1
+        ],
+        "not_captured": [
+          "vm_identity",
+          "create_to_resource_id",
+          "map_to_allocation",
+          "per_resource_submit_complete",
+          "per_resource_wait_release_reuse",
+          "per_resource_aliases",
+          "native_object_lifetimes",
+          "allocation_failure_cause"
+        ]
+      }
+    ]
+  }
+}

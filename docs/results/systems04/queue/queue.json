@@ -1,0 +1,233 @@
+{
+  "machine": "arm64",
+  "system": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+  "backends": {
+    "llvm": {
+      "checks": {
+        "example": "split id=0 result=42 interrupt=1\npacked id=87 result=42 interrupt=1",
+        "wire": "queue wire, indirect, scatter/gather, reset, out-of-order, rollback and bounds passed",
+        "schedule": "random=split batches=32768 requests=84987 descriptors=279319 interrupts=2680\nrandom=packed batches=32768 requests=79957 descriptors=230515 interrupts=8835",
+        "threads": "fifo=SPSC producers=1 verified=65552\nfifo=MPSC producers=4 verified=262208\nring=split async=65552 workers=2 interrupts=8194\nring=packed async=65552 workers=2 interrupts=8194"
+      },
+      "archive_sha256": "dde6eceb8e7dbad7be3ad924cdfe9854e22c56077bc0c96953d8543ee009213c",
+      "summary": [
+        {
+          "engine": "aether",
+          "format": "split",
+          "batch": 1,
+          "p50_ns_per_request": 17.7406,
+          "p95_ns_per_request": 18.1468,
+          "p99_ns_per_request": 18.3172
+        },
+        {
+          "engine": "aether",
+          "format": "split",
+          "batch": 32,
+          "p50_ns_per_request": 14.2562,
+          "p95_ns_per_request": 14.8017,
+          "p99_ns_per_request": 15.3214
+        },
+        {
+          "engine": "aether",
+          "format": "packed",
+          "batch": 1,
+          "p50_ns_per_request": 17.4154,
+          "p95_ns_per_request": 17.7155,
+          "p99_ns_per_request": 17.7507
+        },
+        {
+          "engine": "aether",
+          "format": "packed",
+          "batch": 32,
+          "p50_ns_per_request": 14.1071,
+          "p95_ns_per_request": 14.6166,
+          "p99_ns_per_request": 14.7912
+        },
+        {
+          "engine": "aether-fixed",
+          "format": "split",
+          "batch": 1,
+          "p50_ns_per_request": 5.6257,
+          "p95_ns_per_request": 6.0806,
+          "p99_ns_per_request": 6.2224
+        },
+        {
+          "engine": "aether-fixed",
+          "format": "split",
+          "batch": 32,
+          "p50_ns_per_request": 2.5756,
+          "p95_ns_per_request": 2.8178,
+          "p99_ns_per_request": 2.8483
+        },
+        {
+          "engine": "aether-fixed",
+          "format": "packed",
+          "batch": 1,
+          "p50_ns_per_request": 6.032,
+          "p95_ns_per_request": 6.4106,
+          "p99_ns_per_request": 6.471
+        },
+        {
+          "engine": "aether-fixed",
+          "format": "packed",
+          "batch": 32,
+          "p50_ns_per_request": 1.7201,
+          "p95_ns_per_request": 1.8895,
+          "p99_ns_per_request": 1.907
+        },
+        {
+          "engine": "c-direct",
+          "format": "split",
+          "batch": 1,
+          "p50_ns_per_request": 1.9023,
+          "p95_ns_per_request": 2.1305,
+          "p99_ns_per_request": 2.2519
+        },
+        {
+          "engine": "c-direct",
+          "format": "split",
+          "batch": 32,
+          "p50_ns_per_request": 0.9648,
+          "p95_ns_per_request": 1.0538,
+          "p99_ns_per_request": 1.0866
+        },
+        {
+          "engine": "c-direct",
+          "format": "packed",
+          "batch": 1,
+          "p50_ns_per_request": 1.9786,
+          "p95_ns_per_request": 2.0844,
+          "p99_ns_per_request": 2.2459
+        },
+        {
+          "engine": "c-direct",
+          "format": "packed",
+          "batch": 32,
+          "p50_ns_per_request": 0.9708,
+          "p95_ns_per_request": 1.0754,
+          "p99_ns_per_request": 1.2223
+        }
+      ]
+    },
+    "c": {
+      "checks": {
+        "example": "split id=0 result=42 interrupt=1\npacked id=87 result=42 interrupt=1",
+        "wire": "queue wire, indirect, scatter/gather, reset, out-of-order, rollback and bounds passed",
+        "schedule": "random=split batches=32768 requests=84987 descriptors=279319 interrupts=2680\nrandom=packed batches=32768 requests=79957 descriptors=230515 interrupts=8835",
+        "threads": "fifo=SPSC producers=1 verified=65552\nfifo=MPSC producers=4 verified=262208\nring=split async=65552 workers=2 interrupts=8194\nring=packed async=65552 workers=2 interrupts=8194"
+      },
+      "archive_sha256": "e459d62478d71ce4eb32b2fc31013e6a3ca1c2dd6f0aa918cab07ea0ef9d9324",
+      "summary": [
+        {
+          "engine": "aether",
+          "format": "split",
+          "batch": 1,
+          "p50_ns_per_request": 16.8788,
+          "p95_ns_per_request": 17.4265,
+          "p99_ns_per_request": 17.9717
+        },
+        {
+          "engine": "aether",
+          "format": "split",
+          "batch": 32,
+          "p50_ns_per_request": 13.8346,
+          "p95_ns_per_request": 14.2819,
+          "p99_ns_per_request": 14.2956
+        },
+        {
+          "engine": "aether",
+          "format": "packed",
+          "batch": 1,
+          "p50_ns_per_request": 16.9106,
+          "p95_ns_per_request": 17.7873,
+          "p99_ns_per_request": 18.2788
+        },
+        {
+          "engine": "aether",
+          "format": "packed",
+          "batch": 32,
+          "p50_ns_per_request": 14.2743,
+          "p95_ns_per_request": 14.8646,
+          "p99_ns_per_request": 15.0153
+        },
+        {
+          "engine": "aether-fixed",
+          "format": "split",
+          "batch": 1,
+          "p50_ns_per_request": 5.8641,
+          "p95_ns_per_request": 6.1251,
+          "p99_ns_per_request": 6.299
+        },
+        {
+          "engine": "aether-fixed",
+          "format": "split",
+          "batch": 32,
+          "p50_ns_per_request": 2.5202,
+          "p95_ns_per_request": 2.7269,
+          "p99_ns_per_request": 2.7275
+        },
+        {
+          "engine": "aether-fixed",
+          "format": "packed",
+          "batch": 1,
+          "p50_ns_per_request": 6.0015,
+          "p95_ns_per_request": 6.4325,
+          "p99_ns_per_request": 6.8464
+        },
+        {
+          "engine": "aether-fixed",
+          "format": "packed",
+          "batch": 32,
+          "p50_ns_per_request": 1.6832,
+          "p95_ns_per_request": 1.8349,
+          "p99_ns_per_request": 1.9067
+        },
+        {
+          "engine": "c-direct",
+          "format": "split",
+          "batch": 1,
+          "p50_ns_per_request": 1.9026,
+          "p95_ns_per_request": 2.1391,
+          "p99_ns_per_request": 2.415
+        },
+        {
+          "engine": "c-direct",
+          "format": "split",
+          "batch": 32,
+          "p50_ns_per_request": 0.9626,
+          "p95_ns_per_request": 1.0316,
+          "p99_ns_per_request": 1.0338
+        },
+        {
+          "engine": "c-direct",
+          "format": "packed",
+          "batch": 1,
+          "p50_ns_per_request": 1.9608,
+          "p95_ns_per_request": 2.2303,
+          "p99_ns_per_request": 2.8337
+        },
+        {
+          "engine": "c-direct",
+          "format": "packed",
+          "batch": 32,
+          "p50_ns_per_request": 0.9486,
+          "p95_ns_per_request": 1.111,
+          "p99_ns_per_request": 1.3116
+        }
+      ]
+    }
+  },
+  "compiler_sha256": "7cc1c309c2aeaf0fabbf006ebe7436f2e313c0023de42397ed3d907fa84d6873",
+  "quick": false,
+  "compiler": "aethc 0.4.0-dev (self-hosted)",
+  "cc": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+  "cpu": "Apple M4",
+  "method": {
+    "trials": 31,
+    "requests": 131072,
+    "warmup": 1,
+    "wall_clock": "CLOCK_UPTIME_RAW",
+    "measure": "one thread, submit + read + complete one 8-byte record, resident RAM, no OS wakeup",
+    "summary": "nearest-rank over trial mean ns/request; 12 cases rotate; c-direct supports only the fixture"
+  }
+}

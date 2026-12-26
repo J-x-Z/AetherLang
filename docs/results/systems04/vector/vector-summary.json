@@ -1,0 +1,674 @@
+[
+  {
+    "backend": "c",
+    "kind": "be32",
+    "count": 3,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 2.978755991447465,
+      "auto": 2.9536028793280042,
+      "c_direct": 0.5584544020568808
+    },
+    "generic_over_auto": 1.0085160778706932
+  },
+  {
+    "backend": "c",
+    "kind": "be32",
+    "count": 31,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.39691552403858077,
+      "auto": 0.3506645966168418,
+      "c_direct": 0.18659725387800566
+    },
+    "generic_over_auto": 1.1318950583205742
+  },
+  {
+    "backend": "c",
+    "kind": "be32",
+    "count": 1024,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 0.07160472869873047,
+      "auto": 0.04092884063720703,
+      "c_direct": 0.14678668975830078
+    },
+    "generic_over_auto": 1.7494932078197452
+  },
+  {
+    "backend": "c",
+    "kind": "be32",
+    "count": 16383,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.11018269406842929,
+      "auto": 0.1094004573220834,
+      "c_direct": 0.1848773822771259
+    },
+    "generic_over_auto": 1.0071502145922748
+  },
+  {
+    "backend": "c",
+    "kind": "descriptor",
+    "count": 3,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 3.1484305411709954,
+      "auto": 3.136032798704531,
+      "c_direct": 0.6082046352298065
+    },
+    "generic_over_auto": 1.0039533204090167
+  },
+  {
+    "backend": "c",
+    "kind": "descriptor",
+    "count": 31,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.42020072362736816,
+      "auto": 0.3975516066091554,
+      "c_direct": 0.19104697093093115
+    },
+    "generic_over_auto": 1.0569715142428786
+  },
+  {
+    "backend": "c",
+    "kind": "descriptor",
+    "count": 1024,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 0.14781951904296875,
+      "auto": 0.1077260971069336,
+      "c_direct": 0.13768672943115234
+    },
+    "generic_over_auto": 1.3721792862897157
+  },
+  {
+    "backend": "c",
+    "kind": "descriptor",
+    "count": 16383,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.21887885660088555,
+      "auto": 0.22056165161823466,
+      "c_direct": 0.2191925025471995
+    },
+    "generic_over_auto": 0.9923704097924428
+  },
+  {
+    "backend": "c",
+    "kind": "xy16",
+    "count": 3,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 3.2007232652220434,
+      "auto": 3.1333710987642314,
+      "c_direct": 0.6518351519867859
+    },
+    "generic_over_auto": 1.0214951131975318
+  },
+  {
+    "backend": "c",
+    "kind": "xy16",
+    "count": 31,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.7266790386474996,
+      "auto": 0.3731144014052943,
+      "c_direct": 0.3221343383501525
+    },
+    "generic_over_auto": 1.9476038338658146
+  },
+  {
+    "backend": "c",
+    "kind": "xy16",
+    "count": 1024,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 0.7569389343261719,
+      "auto": 0.0737905502319336,
+      "c_direct": 0.31006336212158203
+    },
+    "generic_over_auto": 10.25793861066236
+  },
+  {
+    "backend": "c",
+    "kind": "xy16",
+    "count": 16383,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.7677987031585274,
+      "auto": 0.12512970762375633,
+      "c_direct": 0.3094981195329117
+    },
+    "generic_over_auto": 6.1360225140712945
+  },
+  {
+    "backend": "c",
+    "kind": "metadata",
+    "count": 3,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 3.074997758869631,
+      "auto": 2.9958028873388534,
+      "c_direct": 0.5591696564299461
+    },
+    "generic_over_auto": 1.0264352744519603
+  },
+  {
+    "backend": "c",
+    "kind": "metadata",
+    "count": 31,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.5211280500016212,
+      "auto": 0.44070413482280285,
+      "c_direct": 0.3007564328260567
+    },
+    "generic_over_auto": 1.1824895861509332
+  },
+  {
+    "backend": "c",
+    "kind": "metadata",
+    "count": 1024,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 0.2533988952636719,
+      "auto": 0.14583206176757812,
+      "c_direct": 0.24127960205078125
+    },
+    "generic_over_auto": 1.7376075754008737
+  },
+  {
+    "backend": "c",
+    "kind": "metadata",
+    "count": 16383,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.4490273688955249,
+      "auto": 0.37386315082707683,
+      "c_direct": 0.39233163833053963
+    },
+    "generic_over_auto": 1.201047409733124
+  },
+  {
+    "backend": "c",
+    "kind": "affine32",
+    "count": 3,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 2.8361829067556252,
+      "auto": 2.928807394395076,
+      "c_direct": 0.5768927061220053
+    },
+    "generic_over_auto": 0.9683746743412666
+  },
+  {
+    "backend": "c",
+    "kind": "affine32",
+    "count": 31,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.4800420749070671,
+      "auto": 0.3422000255577405,
+      "c_direct": 0.311206497006502
+    },
+    "generic_over_auto": 1.4028113356352396
+  },
+  {
+    "backend": "c",
+    "kind": "affine32",
+    "count": 1024,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 0.3394289016723633,
+      "auto": 0.07784366607666016,
+      "c_direct": 0.2814931869506836
+    },
+    "generic_over_auto": 4.360392036753446
+  },
+  {
+    "backend": "c",
+    "kind": "affine32",
+    "count": 16383,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.34659097845327475,
+      "auto": 0.0953540020377596,
+      "c_direct": 0.27138825893632706
+    },
+    "generic_over_auto": 3.6347816666994937
+  },
+  {
+    "backend": "c",
+    "kind": "rgba8",
+    "count": 3,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 3.3248599531937537,
+      "auto": 3.207558236011055,
+      "c_direct": 0.8031915603798668
+    },
+    "generic_over_auto": 1.0365704091872003
+  },
+  {
+    "backend": "c",
+    "kind": "rgba8",
+    "count": 31,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.4348229935743263,
+      "auto": 0.3619090487752311,
+      "c_direct": 0.19104697093093115
+    },
+    "generic_over_auto": 1.2014703557312254
+  },
+  {
+    "backend": "c",
+    "kind": "rgba8",
+    "count": 1024,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 0.07271766662597656,
+      "auto": 0.04220008850097656,
+      "c_direct": 0.0652475357055664
+    },
+    "generic_over_auto": 1.7231638418079096
+  },
+  {
+    "backend": "c",
+    "kind": "rgba8",
+    "count": 16383,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.09421867883688063,
+      "auto": 0.09265326628446936,
+      "c_direct": 0.08940599777442847
+    },
+    "generic_over_auto": 1.016895384428273
+  },
+  {
+    "backend": "c",
+    "kind": "header",
+    "count": 3,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 3.217412533926899,
+      "auto": 3.0998323443749536,
+      "c_direct": 0.5990255374421359
+    },
+    "generic_over_auto": 1.0379311448134638
+  },
+  {
+    "backend": "c",
+    "kind": "header",
+    "count": 31,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.5670623666086213,
+      "auto": 0.4945851921503405,
+      "c_direct": 0.3283330440604002
+    },
+    "generic_over_auto": 1.1465413352615088
+  },
+  {
+    "backend": "c",
+    "kind": "header",
+    "count": 1024,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 0.2864198684692383,
+      "auto": 0.1690387725830078,
+      "c_direct": 0.27890968322753906
+    },
+    "generic_over_auto": 1.6944033850493654
+  },
+  {
+    "backend": "c",
+    "kind": "header",
+    "count": 16383,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.426254231637861,
+      "auto": 0.3658811432113025,
+      "c_direct": 0.3699106484676893
+    },
+    "generic_over_auto": 1.1650073788899584
+  },
+  {
+    "backend": "llvm",
+    "kind": "be32",
+    "count": 3,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 3.5037136007049545,
+      "auto": 3.348979284326011,
+      "c_direct": 0.6795317086568667
+    },
+    "generic_over_auto": 1.0462034259522404
+  },
+  {
+    "backend": "llvm",
+    "kind": "be32",
+    "count": 31,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.4219888118130165,
+      "auto": 0.37279588329649077,
+      "c_direct": 0.19955064151835866
+    },
+    "generic_over_auto": 1.1319567375088253
+  },
+  {
+    "backend": "llvm",
+    "kind": "be32",
+    "count": 1024,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 0.06536674499511719,
+      "auto": 0.03727245330810547,
+      "c_direct": 0.1318063735961914
+    },
+    "generic_over_auto": 1.7537548294654965
+  },
+  {
+    "backend": "llvm",
+    "kind": "be32",
+    "count": 16383,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.08924917480127148,
+      "auto": 0.09065870344024528,
+      "c_direct": 0.16253527343071383
+    },
+    "generic_over_auto": 0.9844523627022436
+  },
+  {
+    "backend": "llvm",
+    "kind": "descriptor",
+    "count": 3,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 3.1305491818443643,
+      "auto": 3.1609074384547453,
+      "c_direct": 0.5586928201812359
+    },
+    "generic_over_auto": 0.990395714774482
+  },
+  {
+    "backend": "llvm",
+    "kind": "descriptor",
+    "count": 31,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.41968480058286906,
+      "auto": 0.3982267887080562,
+      "c_direct": 0.18321943608943683
+    },
+    "generic_over_auto": 1.053883898530352
+  },
+  {
+    "backend": "llvm",
+    "kind": "descriptor",
+    "count": 1024,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 0.14920997619628906,
+      "auto": 0.10553932189941406,
+      "c_direct": 0.13593769073486328
+    },
+    "generic_over_auto": 1.4137856252146097
+  },
+  {
+    "backend": "llvm",
+    "kind": "descriptor",
+    "count": 16383,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.20858864019457318,
+      "auto": 0.21156264232623873,
+      "c_direct": 0.20956714042229516
+    },
+    "generic_over_auto": 0.9859426877119473
+  },
+  {
+    "backend": "llvm",
+    "kind": "xy16",
+    "count": 3,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 3.326250407694993,
+      "auto": 3.271175820968969,
+      "c_direct": 0.6552521605450429
+    },
+    "generic_over_auto": 1.0168363272842087
+  },
+  {
+    "backend": "llvm",
+    "kind": "xy16",
+    "count": 31,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.7662153373144918,
+      "auto": 0.4270355119081905,
+      "c_direct": 0.31939260313215834
+    },
+    "generic_over_auto": 1.7942660878264907
+  },
+  {
+    "backend": "llvm",
+    "kind": "xy16",
+    "count": 1024,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 0.7883710861206055,
+      "auto": 0.07808208465576172,
+      "c_direct": 0.32790470123291016
+    },
+    "generic_over_auto": 10.096696183206108
+  },
+  {
+    "backend": "llvm",
+    "kind": "xy16",
+    "count": 16383,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.7899445485235633,
+      "auto": 0.12700782706276206,
+      "c_direct": 0.3218242174111063
+    },
+    "generic_over_auto": 6.219652495378927
+  },
+  {
+    "backend": "llvm",
+    "kind": "metadata",
+    "count": 3,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 3.2844080268706763,
+      "auto": 3.412359404832068,
+      "c_direct": 0.5623492005363454
+    },
+    "generic_over_auto": 0.9625035458515284
+  },
+  {
+    "backend": "llvm",
+    "kind": "metadata",
+    "count": 31,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.5219224379795653,
+      "auto": 0.47308808074720154,
+      "c_direct": 0.29447762076509193
+    },
+    "generic_over_auto": 1.1032246620021247
+  },
+  {
+    "backend": "llvm",
+    "kind": "metadata",
+    "count": 1024,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 0.2511739730834961,
+      "auto": 0.14738178253173828,
+      "c_direct": 0.2470417022705078
+    },
+    "generic_over_auto": 1.7042402986909622
+  },
+  {
+    "backend": "llvm",
+    "kind": "metadata",
+    "count": 16383,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.45536602200216925,
+      "auto": 0.3713981190633818,
+      "c_direct": 0.3807098352419722
+    },
+    "generic_over_auto": 1.226085967130215
+  },
+  {
+    "backend": "llvm",
+    "kind": "affine32",
+    "count": 3,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 2.999975204515067,
+      "auto": 3.187292695440873,
+      "c_direct": 0.5657662090946024
+    },
+    "generic_over_auto": 0.9412299061226017
+  },
+  {
+    "backend": "llvm",
+    "kind": "affine32",
+    "count": 31,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.518466421134344,
+      "auto": 0.36306105439030484,
+      "c_direct": 0.2998027857937109
+    },
+    "generic_over_auto": 1.4280419639198545
+  },
+  {
+    "backend": "llvm",
+    "kind": "affine32",
+    "count": 1024,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 0.34276676177978516,
+      "auto": 0.0805063247680664,
+      "c_direct": 0.2834796905517578
+    },
+    "generic_over_auto": 4.257637679614295
+  },
+  {
+    "backend": "llvm",
+    "kind": "affine32",
+    "count": 16383,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.3369656163283704,
+      "auto": 0.09691941459017087,
+      "c_direct": 0.2661454885223426
+    },
+    "generic_over_auto": 3.47676074760922
+  },
+  {
+    "backend": "llvm",
+    "kind": "rgba8",
+    "count": 3,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 3.368331206643664,
+      "auto": 3.3335622147327144,
+      "c_direct": 0.804224387694573
+    },
+    "generic_over_auto": 1.0104299814046631
+  },
+  {
+    "backend": "llvm",
+    "kind": "rgba8",
+    "count": 31,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.48508877500224107,
+      "auto": 0.3751809545243876,
+      "c_direct": 0.18913967686623956
+    },
+    "generic_over_auto": 1.2929461614520978
+  },
+  {
+    "backend": "llvm",
+    "kind": "rgba8",
+    "count": 1024,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 0.06937980651855469,
+      "auto": 0.041365623474121094,
+      "c_direct": 0.061392784118652344
+    },
+    "generic_over_auto": 1.6772334293948126
+  },
+  {
+    "backend": "llvm",
+    "kind": "rgba8",
+    "count": 16383,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.09011029256405562,
+      "auto": 0.08658881861591988,
+      "c_direct": 0.08956282074758544
+    },
+    "generic_over_auto": 1.040668922436231
+  },
+  {
+    "backend": "llvm",
+    "kind": "header",
+    "count": 3,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 3.1453311055543796,
+      "auto": 3.1823650696467025,
+      "c_direct": 0.5649708462317539
+    },
+    "generic_over_auto": 0.9883627543409297
+  },
+  {
+    "backend": "llvm",
+    "kind": "header",
+    "count": 31,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.513102156577399,
+      "auto": 0.44018821177830375,
+      "c_direct": 0.300677280122372
+    },
+    "generic_over_auto": 1.1656426565912166
+  },
+  {
+    "backend": "llvm",
+    "kind": "header",
+    "count": 1024,
+    "offset": 0,
+    "median_ns_per_record": {
+      "generic": 0.2539949417114258,
+      "auto": 0.15230941772460938,
+      "c_direct": 0.25804805755615234
+    },
+    "generic_over_auto": 1.66762466501365
+  },
+  {
+    "backend": "llvm",
+    "kind": "header",
+    "count": 16383,
+    "offset": 1,
+    "median_ns_per_record": {
+      "generic": 0.4309899098033139,
+      "auto": 0.3660764676329591,
+      "c_direct": 0.36572432023814555
+    },
+    "generic_over_auto": 1.1773220840718974
+  }
+]

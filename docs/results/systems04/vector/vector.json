@@ -1,0 +1,110 @@
+{
+  "machine": "arm64",
+  "platform": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+  "cc": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+  "backends": {
+    "c": {
+      "cases": 29376,
+      "guard_pages": 133,
+      "rejections": 33,
+      "native": 4,
+      "archive_sha256": "8c3e8752e3759dad40fc2d1e3de82d587c32c8eecd07296fa49d389f80c36252",
+      "portable": {
+        "cases": 29376,
+        "guard_pages": 133,
+        "rejections": 33,
+        "native": 0
+      },
+      "instruction_counts": [
+        5,
+        2,
+        2,
+        5,
+        7,
+        39
+      ],
+      "example": "5 queue entries -> 40 bytes, path 4",
+      "aether_client": true
+    },
+    "llvm": {
+      "cases": 29376,
+      "guard_pages": 133,
+      "rejections": 33,
+      "native": 4,
+      "archive_sha256": "b93e59529ec5718d221ca320bddd8815865d571d7693c09d135517523dbfc5ff",
+      "portable": {
+        "cases": 29376,
+        "guard_pages": 133,
+        "rejections": 33,
+        "native": 0
+      },
+      "instruction_counts": [
+        5,
+        2,
+        2,
+        5,
+        7,
+        39
+      ],
+      "example": "5 queue entries -> 40 bytes, path 4",
+      "aether_client": true
+    }
+  },
+  "assembly": true,
+  "processor": "Apple M4",
+  "compiler": "aethc 0.4.0-dev (self-hosted)",
+  "compiler_sha256": "7cc1c309c2aeaf0fabbf006ebe7436f2e313c0023de42397ed3d907fa84d6873",
+  "samples": 1512,
+  "cross": {
+    "aarch64-pc-windows-msvc": {
+      "linked": true,
+      "ran": false,
+      "sha256": "5db9ce4ddb3749fb19ca480f8d8563885fa07659c3f818f3571156cb5fa3b56a",
+      "exports": [
+        "asys_vector_abi",
+        "asys_vector_shape",
+        "asys_vector_paths",
+        "asys_vector_run"
+      ]
+    },
+    "aarch64-unknown-linux-gnu": {
+      "linked": true,
+      "ran": false,
+      "sha256": "ea3dc34ae31ec5ae44b637d6fc85e518505ff7edfd8909fafa67e0ccff5aea79",
+      "exports": [
+        "asys_vector_abi",
+        "asys_vector_shape",
+        "asys_vector_paths",
+        "asys_vector_run"
+      ]
+    },
+    "x86_64-pc-windows-msvc": {
+      "linked": true,
+      "ran": false,
+      "sha256": "6c9df8ab6bfcac2db18eac31a927221c2dd0b27aeaf6a8ebffea743649f90d3b",
+      "exports": [
+        "asys_vector_abi",
+        "asys_vector_shape",
+        "asys_vector_paths",
+        "asys_vector_run"
+      ]
+    },
+    "x86_64-unknown-linux-gnu": {
+      "linked": true,
+      "ran": false,
+      "sha256": "0f0ec0511122c3cad371da9adacbd589c450cbc0166f3239126c34e3ff49d0e9",
+      "exports": [
+        "asys_vector_abi",
+        "asys_vector_shape",
+        "asys_vector_paths",
+        "asys_vector_run"
+      ]
+    }
+  },
+  "rosetta": {
+    "cases": 29376,
+    "guard_pages": 133,
+    "rejections": 33,
+    "native": 8
+  }
+}

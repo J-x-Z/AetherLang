@@ -1,0 +1,954 @@
+{
+  "cache_line": 128,
+  "clients": {
+    "c-ffi": {
+      "archive_bytes": 33856,
+      "batch_ns_per_word": {
+        "p50": 0.06676535221584666,
+        "p95": 0.07391878281040166,
+        "p99": 0.07391878281040166
+      },
+      "build_ns": 215193834,
+      "build_phases": {
+        "aether": 4014667,
+        "host": 46814584,
+        "native": 45393583,
+        "probe": 41855958,
+        "shared": 28153667
+      },
+      "exe_bytes": 33912,
+      "fallback": null,
+      "hash": "fe635b7ed7fd2c603427cfdd3c5556c3ba8b06292839ff8e843f5434e226c4fb",
+      "incremental_ns": 47496125,
+      "language": "c",
+      "llvm_major": 21,
+      "mode": "ffi",
+      "requested": "ffi",
+      "scalar_ns_per_step": {
+        "p50": 1.606,
+        "p95": 1.82,
+        "p99": 1.82
+      },
+      "shared_bytes": 33856,
+      "shared_text_bytes": 1280,
+      "symbols": [
+        "aq_step",
+        "aq_transform",
+        "aq_version"
+      ],
+      "text_bytes": 760
+    },
+    "c-full": {
+      "archive_bytes": 11976,
+      "batch_ns_per_word": {
+        "p50": 0.062950189232084,
+        "p95": 0.07344188743743132,
+        "p99": 0.07344188743743132
+      },
+      "build_ns": 238321500,
+      "build_phases": {
+        "aether": 3719875,
+        "bitcode": 34316542,
+        "host": 54125417,
+        "inspect": 24202582,
+        "native": 44859750,
+        "probe": 64960208
+      },
+      "exe_bytes": 33768,
+      "fallback": null,
+      "hash": "5ebb398195424c35a224c08e9940fbed2f284e4693c993700cababaedd92b54e",
+      "incremental_ns": 86922500,
+      "language": "c",
+      "llvm_major": 21,
+      "mode": "full",
+      "requested": "full",
+      "scalar_ns_per_step": {
+        "p50": 1.374,
+        "p95": 1.414,
+        "p99": 1.414
+      },
+      "symbols": [],
+      "text_bytes": 1032
+    },
+    "c-reference": {
+      "batch_ns_per_word": {
+        "p50": 0.06247329385911366,
+        "p95": 0.06628845684287633,
+        "p99": 0.06628845684287633
+      },
+      "build_ns": 51254084,
+      "exe_bytes": 33768,
+      "hash": "087e6eae65de0ed7572cddd6b83ba585886a4639ad1f3a534d9ea276389b7998",
+      "incremental_ns": 51971792,
+      "language": "c",
+      "mode": "reference",
+      "requested": "reference",
+      "scalar_ns_per_step": {
+        "p50": 1.36,
+        "p95": 1.518,
+        "p99": 1.518
+      },
+      "symbols": [],
+      "text_bytes": 1056
+    },
+    "c-static": {
+      "archive_bytes": 2528,
+      "batch_ns_per_word": {
+        "p50": 0.065811561469906,
+        "p95": 0.06962672445366866,
+        "p99": 0.06962672445366866
+      },
+      "build_ns": 157582959,
+      "build_phases": {
+        "aether": 3735416,
+        "host": 47248875,
+        "native": 46473667,
+        "probe": 52366708
+      },
+      "exe_bytes": 33896,
+      "fallback": null,
+      "hash": "7b44756a66f3edcbfb1a19cd32ed93b9f2d33ab9327f8cfeb49157c8a9d182b3",
+      "incremental_ns": 52394833,
+      "language": "c",
+      "llvm_major": 21,
+      "mode": "static",
+      "requested": "static",
+      "scalar_ns_per_step": {
+        "p50": 1.59,
+        "p95": 1.812,
+        "p99": 1.812
+      },
+      "symbols": [
+        "aq_step",
+        "aq_transform",
+        "aq_version"
+      ],
+      "text_bytes": 1148
+    },
+    "c-thin": {
+      "archive_bytes": 8552,
+      "batch_ns_per_word": {
+        "p50": 0.06247329385911366,
+        "p95": 0.06962672445366866,
+        "p99": 0.06962672445366866
+      },
+      "build_ns": 230245625,
+      "build_phases": {
+        "aether": 4095125,
+        "bitcode": 32236750,
+        "host": 50720041,
+        "inspect": 23897500,
+        "native": 45046000,
+        "probe": 63357251
+      },
+      "cache_bytes_after_relink": 6296,
+      "exe_bytes": 33768,
+      "fallback": null,
+      "hash": "c464cc9b0bd224d9e173e1b1be1594377065aa60262214ab2e1ffaca6f5cf00a",
+      "incremental_ns": 59038959,
+      "language": "c",
+      "llvm_major": 21,
+      "mode": "thin",
+      "requested": "thin",
+      "scalar_ns_per_step": {
+        "p50": 1.364,
+        "p95": 1.578,
+        "p99": 1.578
+      },
+      "symbols": [],
+      "text_bytes": 1056
+    },
+    "cpp-ffi": {
+      "archive_bytes": 33856,
+      "batch_ns_per_word": {
+        "p50": 0.06628845684287633,
+        "p95": 0.06819603833475767,
+        "p99": 0.06819603833475767
+      },
+      "build_ns": 191088209,
+      "build_phases": {
+        "aether": 3898250,
+        "host": 50933375,
+        "native": 46561000,
+        "probe": 52523834,
+        "shared": 29195625
+      },
+      "exe_bytes": 34472,
+      "fallback": null,
+      "hash": "b145eb716b83259132be948ff2a29de9c10774f61e45efe1e657542c6098dc45",
+      "incremental_ns": 50011000,
+      "language": "cpp",
+      "llvm_major": 21,
+      "mode": "ffi",
+      "requested": "ffi",
+      "route": {
+        "indirect": true,
+        "sample": [
+          "100000590:     \tsub\tsp, sp, #0x30",
+          "100000594:     \tstp\tx20, x19, [sp, #0x10]",
+          "100000598:     \tstp\tx29, x30, [sp, #0x20]",
+          "10000059c:     \tadd\tx29, sp, #0x20",
+          "1000005a0:     \tmov\tx19, x0",
+          "1000005a4:     \tadrp\tx8, 0x100004000 <__ZTV7Current>",
+          "1000005a8:     \tadd\tx8, x8, #0x0",
+          "1000005ac:     \tadd\tx8, x8, #0x10",
+          "1000005b0:     \tstr\tx8, [sp, #0x8]",
+          "1000005b4:     \tadrp\tx8, 0x100004000 <__ZTV7Current>",
+          "1000005b8:     \tadd\tx8, x8, #0x40",
+          "1000005bc:     \tadd\tx8, x8, #0x10",
+          "1000005c0:     \tstr\tx8, [sp]",
+          "1000005c4:     \tbl\t0x100000934 <_strtoul+0x100000934>",
+          "1000005c8:     \tcmp\tw0, #0x1",
+          "1000005cc:     \tmov\tx8, sp",
+          "1000005d0:     \tadd\tx9, sp, #0x8",
+          "1000005d4:     \tcsel\tx0, x9, x8, eq"
+        ]
+      },
+      "scalar_ns_per_step": {
+        "p50": 1.616,
+        "p95": 1.748,
+        "p99": 1.748
+      },
+      "shared_bytes": 33856,
+      "shared_text_bytes": 1280,
+      "symbols": [
+        "aq_route",
+        "aq_step",
+        "aq_transform",
+        "aq_version"
+      ],
+      "text_bytes": 884
+    },
+    "cpp-full": {
+      "archive_bytes": 11976,
+      "batch_ns_per_word": {
+        "p50": 0.06342708460505433,
+        "p95": 0.07391878281040166,
+        "p99": 0.07391878281040166
+      },
+      "build_ns": 262981292,
+      "build_phases": {
+        "aether": 3590584,
+        "bitcode": 39317833,
+        "host": 58434583,
+        "inspect": 27329291,
+        "native": 52602374,
+        "probe": 66046958
+      },
+      "exe_bytes": 33768,
+      "fallback": null,
+      "hash": "ca4d8c16119214c1d85e779c9ddb44dbd01b38c9db4873fca663583abf5d535e",
+      "incremental_ns": 58909375,
+      "language": "cpp",
+      "llvm_major": 21,
+      "mode": "full",
+      "requested": "full",
+      "route": null,
+      "scalar_ns_per_step": {
+        "p50": 1.364,
+        "p95": 1.412,
+        "p99": 1.412
+      },
+      "symbols": [],
+      "text_bytes": 1032
+    },
+    "cpp-reference": {
+      "batch_ns_per_word": {
+        "p50": 0.06247329385911366,
+        "p95": 0.07725705042119399,
+        "p99": 0.07725705042119399
+      },
+      "build_ns": 71300542,
+      "exe_bytes": 33768,
+      "hash": "0e0a4b8bb927db72d3151f83ec1097c382e1cd542617bf251879499927b79504",
+      "incremental_ns": 51927417,
+      "language": "cpp",
+      "mode": "reference",
+      "requested": "reference",
+      "route": null,
+      "scalar_ns_per_step": {
+        "p50": 1.364,
+        "p95": 1.672,
+        "p99": 1.672
+      },
+      "symbols": [],
+      "text_bytes": 1056
+    },
+    "cpp-static": {
+      "archive_bytes": 2528,
+      "batch_ns_per_word": {
+        "p50": 0.06485777072396533,
+        "p95": 0.070103619826639,
+        "p99": 0.070103619826639
+      },
+      "build_ns": 161162417,
+      "build_phases": {
+        "aether": 3790875,
+        "host": 49167375,
+        "native": 45896042,
+        "probe": 54708625
+      },
+      "exe_bytes": 34456,
+      "fallback": null,
+      "hash": "f717e00e53f867e54453e77e7e16da9e16bf8cb7e7ad6a269d835460d048a573",
+      "incremental_ns": 56038500,
+      "language": "cpp",
+      "llvm_major": 21,
+      "mode": "static",
+      "requested": "static",
+      "route": {
+        "indirect": true,
+        "sample": [
+          "100000538:     \tsub\tsp, sp, #0x30",
+          "10000053c:     \tstp\tx20, x19, [sp, #0x10]",
+          "100000540:     \tstp\tx29, x30, [sp, #0x20]",
+          "100000544:     \tadd\tx29, sp, #0x20",
+          "100000548:     \tmov\tx19, x0",
+          "10000054c:     \tadrp\tx8, 0x100004000 <__ZTV7Current>",
+          "100000550:     \tadd\tx8, x8, #0x0",
+          "100000554:     \tadd\tx8, x8, #0x10",
+          "100000558:     \tstr\tx8, [sp, #0x8]",
+          "10000055c:     \tadrp\tx8, 0x100004000 <__ZTV7Current>",
+          "100000560:     \tadd\tx8, x8, #0x40",
+          "100000564:     \tadd\tx8, x8, #0x10",
+          "100000568:     \tstr\tx8, [sp]",
+          "10000056c:     \tbl\t0x1000008ac <_aq_version>",
+          "100000570:     \tcmp\tw0, #0x1",
+          "100000574:     \tmov\tx8, sp",
+          "100000578:     \tadd\tx9, sp, #0x8",
+          "10000057c:     \tcsel\tx0, x9, x8, eq"
+        ]
+      },
+      "scalar_ns_per_step": {
+        "p50": 1.594,
+        "p95": 1.786,
+        "p99": 1.786
+      },
+      "symbols": [
+        "aq_route",
+        "aq_step",
+        "aq_transform",
+        "aq_version"
+      ],
+      "text_bytes": 1272
+    },
+    "cpp-thin": {
+      "archive_bytes": 8552,
+      "batch_ns_per_word": {
+        "p50": 0.06342708460505433,
+        "p95": 0.06914982908069833,
+        "p99": 0.06914982908069833
+      },
+      "build_ns": 245920125,
+      "build_phases": {
+        "aether": 3646667,
+        "bitcode": 31066459,
+        "host": 55447375,
+        "inspect": 22842292,
+        "native": 45258625,
+        "probe": 76448792
+      },
+      "cache_bytes_after_relink": 6296,
+      "exe_bytes": 33768,
+      "fallback": null,
+      "hash": "8365c069e68ac54d7c25becb2bc28197ac9a8e35ab91ef3f4775437e67272354",
+      "incremental_ns": 58910292,
+      "language": "cpp",
+      "llvm_major": 21,
+      "mode": "thin",
+      "requested": "thin",
+      "route": null,
+      "scalar_ns_per_step": {
+        "p50": 1.374,
+        "p95": 1.532,
+        "p99": 1.532
+      },
+      "symbols": [],
+      "text_bytes": 1056
+    },
+    "rust-ffi": {
+      "archive_bytes": 33856,
+      "batch_ns_per_word": {
+        "p50": 0.064718517275058,
+        "p95": 0.06783836680502991,
+        "p99": 0.06783836680502991
+      },
+      "build_ns": 288258792,
+      "build_phases": {
+        "aether": 3750750,
+        "host": 103138667,
+        "native": 44808958,
+        "probe": 90921082,
+        "shared": 27816584
+      },
+      "exe_bytes": 492904,
+      "fallback": null,
+      "hash": "e11819c73ee35d2d3218e011d9cd9ff9ff0f9c0763d85595af2c58da693b21de",
+      "incremental_ns": 111440750,
+      "language": "rust",
+      "llvm_major": 21,
+      "mode": "ffi",
+      "requested": "ffi",
+      "scalar_ns_per_step": {
+        "p50": 1.638916,
+        "p95": 1.834082,
+        "p99": 1.834082
+      },
+      "shared_bytes": 33856,
+      "shared_text_bytes": 1280,
+      "symbols": [
+        "aq_step",
+        "aq_transform",
+        "aq_version"
+      ],
+      "text_bytes": 224680
+    },
+    "rust-full": {
+      "archive_bytes": 10776,
+      "batch_ns_per_word": {
+        "p50": 0.06122144350506654,
+        "p95": 0.06841445641557807,
+        "p99": 0.06841445641557807
+      },
+      "build_ns": 3501066750,
+      "build_phases": {
+        "aether": 4632792,
+        "bitcode": 54427167,
+        "host": 2704010292,
+        "inspect": 27914709,
+        "native": 74198999,
+        "probe": 603059500
+      },
+      "exe_bytes": 395344,
+      "fallback": null,
+      "hash": "2bfd85a5ec0026c5eb937d04647354760742f180e138f198054f424521806dfd",
+      "incremental_ns": 1943071500,
+      "language": "rust",
+      "llvm_major": 23,
+      "mode": "full",
+      "requested": "full",
+      "scalar_ns_per_step": {
+        "p50": 1.359168,
+        "p95": 1.431416,
+        "p99": 1.431416
+      },
+      "symbols": [],
+      "text_bytes": 205976
+    },
+    "rust-reference": {
+      "batch_ns_per_word": {
+        "p50": 0.060962966212916615,
+        "p95": 0.06793756104260774,
+        "p99": 0.06793756104260774
+      },
+      "build_ns": 751486417,
+      "exe_bytes": 492152,
+      "hash": "83b43d2a4908c2f587e417d8be3e974fb49185ccb81dce5f1f8fb0a752a0f586",
+      "incremental_ns": 111990959,
+      "language": "rust",
+      "mode": "reference",
+      "requested": "reference",
+      "scalar_ns_per_step": {
+        "p50": 1.359082,
+        "p95": 1.417834,
+        "p99": 1.417834
+      },
+      "symbols": [],
+      "text_bytes": 224616
+    },
+    "rust-static": {
+      "archive_bytes": 2528,
+      "batch_ns_per_word": {
+        "p50": 0.06551350186179954,
+        "p95": 0.07119618712611403,
+        "p99": 0.07119618712611403
+      },
+      "build_ns": 386558708,
+      "build_phases": {
+        "aether": 4008708,
+        "host": 178855333,
+        "native": 69950000,
+        "probe": 109520751
+      },
+      "exe_bytes": 492888,
+      "fallback": null,
+      "hash": "79e9ef3bd29b2d6da0ef7cad5e3b65c669380daf8fbf974e37e76c8192cbf468",
+      "incremental_ns": 149955542,
+      "language": "rust",
+      "llvm_major": 21,
+      "mode": "static",
+      "requested": "static",
+      "scalar_ns_per_step": {
+        "p50": 1.601166,
+        "p95": 1.691166,
+        "p99": 1.691166
+      },
+      "symbols": [
+        "aq_step",
+        "aq_transform",
+        "aq_version"
+      ],
+      "text_bytes": 225064
+    },
+    "rust-thin": {
+      "archive_bytes": 7368,
+      "batch_ns_per_word": {
+        "p50": 0.06092338389696008,
+        "p95": 0.06513627762178001,
+        "p99": 0.06513627762178001
+      },
+      "build_ns": 765186333,
+      "build_phases": {
+        "aether": 3981791,
+        "bitcode": 57513083,
+        "host": 387031542,
+        "inspect": 29540791,
+        "native": 66232583,
+        "probe": 192857878
+      },
+      "cache_bytes_after_relink": 22328,
+      "exe_bytes": 476656,
+      "fallback": null,
+      "hash": "776d188162a3a91c9cff780ca85ef62c3094297af381f1fafe1858f293c55d5f",
+      "incremental_ns": 899147917,
+      "language": "rust",
+      "llvm_major": 23,
+      "mode": "thin",
+      "requested": "thin",
+      "scalar_ns_per_step": {
+        "p50": 1.36375,
+        "p95": 1.431166,
+        "p99": 1.431166
+      },
+      "symbols": [],
+      "text_bytes": 218472
+    },
+    "swift-ffi": {
+      "archive_bytes": 33856,
+      "batch_ns_per_word": {
+        "p50": 0.06485777072396533,
+        "p95": 0.07534946892931266,
+        "p99": 0.07534946892931266
+      },
+      "build_ns": 1090527208,
+      "build_phases": {
+        "aether": 3514625,
+        "host": 864450291,
+        "native": 45425792,
+        "probe": 140751542,
+        "shared": 28970708
+      },
+      "exe_bytes": 55320,
+      "fallback": null,
+      "hash": "f13aed76533c31fa1ed218e0ca25dfce56ed09c325c62c141774e140e55ced6e",
+      "incremental_ns": 406668500,
+      "language": "swift",
+      "llvm_major": 21,
+      "mode": "ffi",
+      "requested": "ffi",
+      "scalar_ns_per_step": {
+        "p50": 2.32,
+        "p95": 2.48,
+        "p99": 2.48
+      },
+      "shared_bytes": 33856,
+      "shared_text_bytes": 1280,
+      "symbols": [
+        "aq_step",
+        "aq_transform",
+        "aq_version"
+      ],
+      "text_bytes": 4992
+    },
+    "swift-full": {
+      "archive_bytes": 11976,
+      "batch_ns_per_word": {
+        "p50": 0.06104260774020266,
+        "p95": 0.064380875350995,
+        "p99": 0.064380875350995
+      },
+      "build_ns": 1183472750,
+      "build_phases": {
+        "aether": 3508708,
+        "bitcode": 35362583,
+        "host": 916913125,
+        "inspect": 23327208,
+        "native": 45728292,
+        "probe": 146610125
+      },
+      "exe_bytes": 38536,
+      "fallback": null,
+      "hash": "4a85986e27180b40fd0ff13f510d5a03087936a77505cc3fa85cacae7b4c4024",
+      "incremental_ns": 459790750,
+      "language": "swift",
+      "llvm_major": 21,
+      "mode": "full",
+      "requested": "full",
+      "scalar_ns_per_step": {
+        "p50": 1.364,
+        "p95": 1.378,
+        "p99": 1.378
+      },
+      "symbols": [],
+      "text_bytes": 5316
+    },
+    "swift-reference": {
+      "batch_ns_per_word": {
+        "p50": 0.06104260774020266,
+        "p95": 0.062950189232084,
+        "p99": 0.062950189232084
+      },
+      "build_ns": 1134628292,
+      "exe_bytes": 55384,
+      "hash": "3c6904fa103175c2fe36ddc9f89dd25483a2cd4b987f0167e5c4ebf9c2d0eb3f",
+      "incremental_ns": 459937708,
+      "language": "swift",
+      "mode": "reference",
+      "requested": "reference",
+      "scalar_ns_per_step": {
+        "p50": 1.37,
+        "p95": 1.504,
+        "p99": 1.504
+      },
+      "symbols": [],
+      "text_bytes": 5800
+    },
+    "swift-static": {
+      "archive_bytes": 2528,
+      "batch_ns_per_word": {
+        "p50": 0.06485777072396533,
+        "p95": 0.06676535221584666,
+        "p99": 0.06676535221584666
+      },
+      "build_ns": 1060081542,
+      "build_phases": {
+        "aether": 3742208,
+        "host": 859031291,
+        "native": 45620666,
+        "probe": 144142416
+      },
+      "exe_bytes": 55320,
+      "fallback": null,
+      "hash": "f63db5c1913ead9978136029618ea530119ae39df7e815a4f33d24bc2bac2e26",
+      "incremental_ns": 410467416,
+      "language": "swift",
+      "llvm_major": 21,
+      "mode": "static",
+      "requested": "static",
+      "scalar_ns_per_step": {
+        "p50": 2.284,
+        "p95": 2.392,
+        "p99": 2.392
+      },
+      "symbols": [
+        "aq_step",
+        "aq_transform",
+        "aq_version"
+      ],
+      "text_bytes": 5380
+    },
+    "swift-thin": {
+      "archive_bytes": 8552,
+      "batch_ns_per_word": {
+        "p50": 0.06104260774020266,
+        "p95": 0.07201120131852033,
+        "p99": 0.07201120131852033
+      },
+      "build_ns": 1216088083,
+      "build_phases": {
+        "aether": 3521833,
+        "bitcode": 33054000,
+        "host": 947578375,
+        "inspect": 26737375,
+        "native": 46576042,
+        "probe": 148056209
+      },
+      "cache_bytes_after_relink": 26608,
+      "exe_bytes": 38008,
+      "fallback": null,
+      "hash": "ded903f026a86c936eea9f118381f4c2b0f3f546d7ee28869aa15c96c22da884",
+      "incremental_ns": 454589750,
+      "language": "swift",
+      "llvm_major": 21,
+      "mode": "thin",
+      "requested": "thin",
+      "scalar_ns_per_step": {
+        "p50": 1.372,
+        "p95": 1.432,
+        "p99": 1.432
+      },
+      "symbols": [],
+      "text_bytes": 5816
+    }
+  },
+  "compatibility": {
+    "import": {
+      "reason": null,
+      "selected": "thin"
+    },
+    "missing-linker": {
+      "reason": "missing executable (test fixture)",
+      "selected": "static"
+    },
+    "missing-tools": {
+      "reason": "LLVM 21 tools unavailable. Set --llvm-bin to a matching tool directory",
+      "selected": "static"
+    },
+    "no-native": {
+      "reason": "LLVM target or layout mismatch: {'triple': 'x86_64-unknown-linux-gnu', 'datalayout': 'e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128'} vs {'triple': 'arm64-apple-macosx12.0.0', 'datalayout': 'e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32'}. Supply a matching native --import-object for each input",
+      "selected": "rejected"
+    },
+    "strict": {
+      "reason": "LLVM target or layout mismatch: {'triple': 'x86_64-unknown-linux-gnu', 'datalayout': 'e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128'} vs {'triple': 'arm64-apple-macosx12.0.0', 'datalayout': 'e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32'}",
+      "selected": "rejected"
+    },
+    "target": {
+      "reason": "LLVM target or layout mismatch: {'triple': 'x86_64-unknown-linux-gnu', 'datalayout': 'e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128'} vs {'triple': 'arm64-apple-macosx12.0.0', 'datalayout': 'e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32'}",
+      "selected": "static"
+    },
+    "version": {
+      "reason": "other-version.bc: bitcode producer 'LLVM23.1.2' incompatible with LLVM 21",
+      "selected": "static"
+    }
+  },
+  "count": 500000,
+  "cpu": "Apple M4",
+  "integrations": {
+    "cargo": {
+      "batch": 2003470936,
+      "batch_ns": 5042,
+      "scalar_ns": 57750,
+      "step": 2333227065
+    },
+    "cmake-c": {
+      "batch": 2003470936,
+      "batch_ns": 10000,
+      "scalar_ns": 110000,
+      "step": 2333227065
+    },
+    "cmake-cpp": {
+      "batch": 2003470936,
+      "batch_ns": 5000,
+      "scalar_ns": 59000,
+      "step": 2333227065
+    },
+    "swiftpm": {
+      "batch": 2003470936,
+      "batch_ns": 11000,
+      "scalar_ns": 183000,
+      "step": 2333227065
+    }
+  },
+  "machine": "arm64",
+  "native": {
+    "baseline": {
+      "cpu_attributes": [
+        "\"target-cpu\"=\"apple-m1\"",
+        "\"target-features\"=\"+aes,+altnzcv,+bti,+ccdp,+ccidx,+ccpp,+complxnum,+crc,+dit,+dotprod,+flagm,+fp-armv8,+fp16fml,+fptoint,+fullfp16,+jsconv,+lse,+neon,+pauth,+perfmon,+predres,+ras,+rcpc,+rdm,+sb,+sha2,+sha3,+specrestrict,+ssbs,+v8.1a,+v8.2a,+v8.3a,+v8.4a,+v8.5a,+v8a\""
+      ],
+      "different_roundings": 4170,
+      "instructions": {
+        "atomic": {
+          "count": 1,
+          "sample": [
+            "468:      \tldaddal\tw1, w0, [x0]"
+          ]
+        },
+        "copy": {
+          "count": 1,
+          "sample": [
+            "0000000000000470:  ARM64_RELOC_BRANCH26\t_memcpy"
+          ]
+        },
+        "fill": {
+          "count": 1,
+          "sample": [
+            "0000000000000474:  ARM64_RELOC_BRANCH26\t_memset"
+          ]
+        },
+        "pc_relative": {
+          "count": 1,
+          "sample": [
+            "5c:      \tadrp\tx10, 0x0 <ltmp0>"
+          ]
+        },
+        "prefetch": {
+          "count": 1,
+          "sample": [
+            "4a0:      \tprfm\tpldl1keep, [x0, x13]"
+          ]
+        },
+        "rotate": {
+          "count": 1,
+          "sample": [
+            "10:      \tror\tw8, w0, #0x15"
+          ]
+        },
+        "select": {
+          "count": 1,
+          "sample": [
+            "30:      \tcsel\tw0, w8, w9, eq"
+          ]
+        },
+        "separate_add": {
+          "count": 5,
+          "sample": [
+            "324:      \tfadd.4s\tv1, v1, v5"
+          ]
+        },
+        "separate_mul": {
+          "count": 5,
+          "sample": [
+            "30c:      \tfmul.4s\tv1, v1, v0[0]"
+          ]
+        },
+        "simd_fma": {
+          "count": 5,
+          "sample": [
+            "21c:      \tfmla.4s\tv5, v1, v0[0]"
+          ]
+        },
+        "simd_swap": {
+          "count": 5,
+          "sample": [
+            "b4:      \trev32.16b\tv7, v7"
+          ]
+        },
+        "stack_reference": {
+          "count": 0,
+          "sample": []
+        },
+        "vector_conversion": {
+          "count": 5,
+          "sample": [
+            "3dc:      \tucvtf.4s\tv0, v0"
+          ]
+        }
+      },
+      "pic": {
+        "executable_pie": true,
+        "shared": "lib/libQueueKit.dylib"
+      },
+      "target": {
+        "datalayout": "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32",
+        "triple": "arm64-apple-macosx12.0.0"
+      }
+    },
+    "native": {
+      "cpu_attributes": [
+        "\"target-cpu\"=\"apple-m4\"",
+        "\"target-features\"=\"+aes,+bf16,+bti,+ccidx,+complxnum,+crc,+dit,+dotprod,+flagm,+fp-armv8,+fp16fml,+fpac,+fullfp16,+i8mm,+jsconv,+lse,+neon,+pauth,+perfmon,+predres,+ras,+rcpc,+rdm,+sb,+sha2,+sha3,+sme,+sme-f64f64,+sme-i16i64,+sme2,+spe-eef,+ssbs,+v8.1a,+v8.2a,+v8.3a,+v8.4a,+v8.5a,+v8.6a,+v8.7a,+v8a,+wfxt\""
+      ],
+      "different_roundings": 4170,
+      "instructions": {
+        "atomic": {
+          "count": 1,
+          "sample": [
+            "468:      \tldaddal\tw1, w0, [x0]"
+          ]
+        },
+        "copy": {
+          "count": 1,
+          "sample": [
+            "0000000000000470:  ARM64_RELOC_BRANCH26\t_memcpy"
+          ]
+        },
+        "fill": {
+          "count": 1,
+          "sample": [
+            "0000000000000474:  ARM64_RELOC_BRANCH26\t_memset"
+          ]
+        },
+        "pc_relative": {
+          "count": 1,
+          "sample": [
+            "5c:      \tadrp\tx10, 0x0 <ltmp0>"
+          ]
+        },
+        "prefetch": {
+          "count": 1,
+          "sample": [
+            "4a0:      \tprfm\tpldl1keep, [x0, x13]"
+          ]
+        },
+        "rotate": {
+          "count": 1,
+          "sample": [
+            "10:      \tror\tw8, w0, #0x15"
+          ]
+        },
+        "select": {
+          "count": 1,
+          "sample": [
+            "30:      \tcsel\tw0, w8, w9, eq"
+          ]
+        },
+        "separate_add": {
+          "count": 5,
+          "sample": [
+            "324:      \tfadd.4s\tv1, v1, v5"
+          ]
+        },
+        "separate_mul": {
+          "count": 5,
+          "sample": [
+            "30c:      \tfmul.4s\tv1, v1, v0[0]"
+          ]
+        },
+        "simd_fma": {
+          "count": 5,
+          "sample": [
+            "21c:      \tfmla.4s\tv5, v1, v0[0]"
+          ]
+        },
+        "simd_swap": {
+          "count": 5,
+          "sample": [
+            "b4:      \trev32.16b\tv7, v7"
+          ]
+        },
+        "stack_reference": {
+          "count": 0,
+          "sample": []
+        },
+        "vector_conversion": {
+          "count": 5,
+          "sample": [
+            "3dc:      \tucvtf.4s\tv0, v0"
+          ]
+        }
+      },
+      "pic": {
+        "executable_pie": true,
+        "shared": "lib/libQueueKit.dylib"
+      },
+      "target": {
+        "datalayout": "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32",
+        "triple": "arm64-apple-macosx12.0.0"
+      }
+    }
+  },
+  "platform": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+  "rounds": 256,
+  "skipped": {},
+  "sources": {
+    "examples/systems/lto/CMakeLists.txt": "a05babd64f595a8f46ede9bfde89655afa865497eaac877842a6b8379c4752fb",
+    "examples/systems/lto/Cargo.toml": "8092e0c1e1f7d445675285144923e005166c9f369dd0e5f2b907460c0c220c2a",
+    "examples/systems/lto/Package.swift": "a5fbaf35251908c63565f355ff8d3392f4f8aec83629f43d66ea298a597a8d06",
+    "examples/systems/lto/QueueKit.h": "ccaa315a71fdbb950323fefddc82ec91687a1306f944b6b87d6b815352381aa6",
+    "examples/systems/lto/build.rs": "4f6bff7b32449827cec3b4bad3b132a2905c853c8748c3dc1d1ed12b2764e41f",
+    "examples/systems/lto/host.c": "29a5dcbd12295bec38eb38ae9308397cc2c2f4163e59601fdf41159abc851c60",
+    "examples/systems/lto/host.cpp": "b8310bd2ddca8f578f16841a2710115a62d47b0329a5758f202f229bb334b085",
+    "examples/systems/lto/host.rs": "0075bcb1b63129b13bf059a157858e8395923d4cd3644ec41d7b054f7afd8b13",
+    "examples/systems/lto/host.swift": "d3d522553094ec69bcbd90e54ca19e7fa08e8dfe886b43f9e5633c94651b898c",
+    "examples/systems/lto/queue.aeth": "4d077215115c67aa15e82299dd0d1aa91a0b0a8c572ad99fe95644eea0a0ca3a",
+    "scripts/systems_lto.py": "ff7520d0cff2e4d8f5422d9c01fa33cfcd246ac3f7f744433494b69d407fd185",
+    "scripts/systems_lto_ld.py": "60ef3d77efb8c8e1efaf65ab7af339963533ef6361fe27c7f89d6452a99b1e80",
+    "tests/systems/lto.py": "fb73156a495a2cdae7ebeb39fff162ba071293086147b7624bbb32dfd8e35c06",
+    "tests/systems/lto_checks.py": "bad7a9f61724c4f56fa78c7653665c7547e7e97d27c753cacdd0c59b0ed0c1c3",
+    "tests/systems/lto_native.c": "fbb002e8dd15e2747ea79df3ab4d74dda06520034b93cdd3eda87f3a9aff376c"
+  },
+  "status": "passed",
+  "trials": 9,
+  "words": 8191
+}

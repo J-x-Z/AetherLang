@@ -1,0 +1,400 @@
+{
+  "blocks_median_ns_per_word": {
+    "c": {
+      "aot": 6.735,
+      "cached": 31.1724,
+      "interpreter": 65.3359,
+      "native": 0.6308
+    },
+    "llvm": {
+      "aot": 6.7757,
+      "cached": 32.0474,
+      "interpreter": 70.2397,
+      "native": 0.7122
+    }
+  },
+  "device_median_ns_per_access": {
+    "c": {
+      "c_bank": 1.1978,
+      "lookup": 15.0719,
+      "static": 4.2324
+    },
+    "llvm": {
+      "c_bank": 1.2035,
+      "lookup": 14.8983,
+      "static": 3.8185
+    }
+  },
+  "dx": {
+    "median_wall_gpu_ns": {
+      "metal/specialized=0/optimized=0": [
+        807584,
+        58457
+      ],
+      "metal/specialized=0/optimized=1": [
+        816209,
+        58457
+      ],
+      "metal/specialized=1/optimized=0": [
+        804958,
+        59748
+      ],
+      "metal/specialized=1/optimized=1": [
+        800708,
+        59873
+      ],
+      "vulkan/specialized=0/optimized=0": [
+        512334,
+        90791
+      ],
+      "vulkan/specialized=0/optimized=1": [
+        331875,
+        58083
+      ],
+      "vulkan/specialized=1/optimized=0": [
+        508500,
+        91125
+      ],
+      "vulkan/specialized=1/optimized=1": [
+        334875,
+        58375
+      ]
+    },
+    "verified_trials": 31
+  },
+  "host": {
+    "cc": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+    "compiler": "aethc 0.4.0-dev (self-hosted)",
+    "compiler_sha256": "7cc1c309c2aeaf0fabbf006ebe7436f2e313c0023de42397ed3d907fa84d6873",
+    "cpu": "Apple M4",
+    "system": "macOS-27.3.1-arm64-arm-64bit-Mach-O"
+  },
+  "ir_protocol": {
+    "anonymous_reservations": 2,
+    "relay_bytes": 96,
+    "ring_ns_per_frame": {
+      "c": 166.2,
+      "llvm": 203.6
+    }
+  },
+  "lto": {
+    "median_scalar_batch_ns_per_unit": {
+      "c-ffi": [
+        1.606,
+        0.066765
+      ],
+      "c-full": [
+        1.374,
+        0.06295
+      ],
+      "c-reference": [
+        1.36,
+        0.062473
+      ],
+      "c-static": [
+        1.59,
+        0.065812
+      ],
+      "c-thin": [
+        1.364,
+        0.062473
+      ],
+      "cpp-ffi": [
+        1.616,
+        0.066288
+      ],
+      "cpp-full": [
+        1.364,
+        0.063427
+      ],
+      "cpp-reference": [
+        1.364,
+        0.062473
+      ],
+      "cpp-static": [
+        1.594,
+        0.064858
+      ],
+      "cpp-thin": [
+        1.374,
+        0.063427
+      ],
+      "rust-ffi": [
+        1.638916,
+        0.064719
+      ],
+      "rust-full": [
+        1.359168,
+        0.061221
+      ],
+      "rust-reference": [
+        1.359082,
+        0.060963
+      ],
+      "rust-static": [
+        1.601166,
+        0.065514
+      ],
+      "rust-thin": [
+        1.36375,
+        0.060923
+      ],
+      "swift-ffi": [
+        2.32,
+        0.064858
+      ],
+      "swift-full": [
+        1.364,
+        0.061043
+      ],
+      "swift-reference": [
+        1.37,
+        0.061043
+      ],
+      "swift-static": [
+        2.284,
+        0.064858
+      ],
+      "swift-thin": [
+        1.372,
+        0.061043
+      ]
+    },
+    "native_median_total_ns": {
+      "baseline/fused/8191": 442000,
+      "baseline/prefetch_0/16385": 76000,
+      "baseline/prefetch_0/2097153": 215000,
+      "baseline/prefetch_128/16385": 100000,
+      "baseline/prefetch_128/2097153": 222000,
+      "baseline/prefetch_32/16385": 100000,
+      "baseline/prefetch_32/2097153": 224000,
+      "baseline/prefetch_512/16385": 101000,
+      "baseline/prefetch_512/2097153": 223000,
+      "baseline/separate/8191": 442000,
+      "native/fused/8191": 443000,
+      "native/prefetch_0/16385": 76000,
+      "native/prefetch_0/2097153": 223000,
+      "native/prefetch_128/16385": 100000,
+      "native/prefetch_128/2097153": 223000,
+      "native/prefetch_32/16385": 100000,
+      "native/prefetch_32/2097153": 223000,
+      "native/prefetch_512/16385": 101000,
+      "native/prefetch_512/2097153": 224000,
+      "native/separate/8191": 445000
+    }
+  },
+  "profile": {
+    "c": {
+      "cost": "model",
+      "events": 794,
+      "goals": {
+        "background": 4,
+        "balanced": 4,
+        "battery-powered": 4,
+        "energy-saving": 4,
+        "headless": 4,
+        "low-latency": 3,
+        "performance": 4
+      }
+    },
+    "llvm": {
+      "cost": "model",
+      "events": 794,
+      "goals": {
+        "background": 4,
+        "balanced": 4,
+        "battery-powered": 4,
+        "energy-saving": 4,
+        "headless": 4,
+        "low-latency": 3,
+        "performance": 3
+      }
+    }
+  },
+  "queue": {
+    "input_ns_per_request": {
+      "c/generic/packed/1": {
+        "p50": 19.7226,
+        "p95": 21.3839,
+        "p99": 21.8728
+      },
+      "c/generic/packed/32": {
+        "p50": 15.4104,
+        "p95": 17.7491,
+        "p99": 20.4617
+      },
+      "c/generic/packed/8": {
+        "p50": 15.392,
+        "p95": 16.1804,
+        "p99": 19.7865
+      },
+      "c/generic/split/1": {
+        "p50": 18.919,
+        "p95": 20.0173,
+        "p99": 21.0466
+      },
+      "c/generic/split/32": {
+        "p50": 15.0728,
+        "p95": 15.5315,
+        "p99": 15.5541
+      },
+      "c/generic/split/8": {
+        "p50": 15.1879,
+        "p95": 16.1673,
+        "p99": 16.3333
+      },
+      "c/write/packed/1": {
+        "p50": 8.4578,
+        "p95": 8.9992,
+        "p99": 9.0764
+      },
+      "c/write/packed/32": {
+        "p50": 2.8009,
+        "p95": 2.9869,
+        "p99": 3.2317
+      },
+      "c/write/packed/8": {
+        "p50": 3.1306,
+        "p95": 3.4545,
+        "p99": 3.822
+      },
+      "c/write/split/1": {
+        "p50": 7.9934,
+        "p95": 9.4833,
+        "p99": 10.403
+      },
+      "c/write/split/32": {
+        "p50": 2.9901,
+        "p95": 3.1665,
+        "p99": 3.5454
+      },
+      "c/write/split/8": {
+        "p50": 2.7523,
+        "p95": 3.095,
+        "p99": 3.1004
+      },
+      "llvm/generic/packed/1": {
+        "p50": 19.2928,
+        "p95": 20.5771,
+        "p99": 20.7961
+      },
+      "llvm/generic/packed/32": {
+        "p50": 15.8421,
+        "p95": 16.4817,
+        "p99": 16.8457
+      },
+      "llvm/generic/packed/8": {
+        "p50": 15.3551,
+        "p95": 15.7617,
+        "p99": 16.0437
+      },
+      "llvm/generic/split/1": {
+        "p50": 18.5264,
+        "p95": 19.6088,
+        "p99": 20.4515
+      },
+      "llvm/generic/split/32": {
+        "p50": 15.1024,
+        "p95": 15.5258,
+        "p99": 16.1231
+      },
+      "llvm/generic/split/8": {
+        "p50": 14.5915,
+        "p95": 15.5659,
+        "p99": 16.7389
+      },
+      "llvm/write/packed/1": {
+        "p50": 8.8549,
+        "p95": 9.6289,
+        "p99": 10.1337
+      },
+      "llvm/write/packed/32": {
+        "p50": 2.8191,
+        "p95": 3.0225,
+        "p99": 3.067
+      },
+      "llvm/write/packed/8": {
+        "p50": 3.3258,
+        "p95": 3.6109,
+        "p99": 3.6389
+      },
+      "llvm/write/split/1": {
+        "p50": 7.823,
+        "p95": 8.783,
+        "p99": 9.1251
+      },
+      "llvm/write/split/32": {
+        "p50": 3.1058,
+        "p95": 3.2899,
+        "p99": 3.3153
+      },
+      "llvm/write/split/8": {
+        "p50": 2.7138,
+        "p95": 2.9732,
+        "p99": 2.9761
+      }
+    },
+    "read_checksum": 377799087292416
+  },
+  "rows": {
+    "blocks/timing-c.csv": 36,
+    "blocks/timing-llvm.csv": 36,
+    "device/mmio.csv": 186,
+    "dx/samples.csv": 248,
+    "lto/native/baseline.csv": 91,
+    "lto/native/native.csv": 91,
+    "lto/samples.csv": 180,
+    "queue/input.csv": 744,
+    "queue/samples.csv": 744,
+    "vector/vector.csv": 1512
+  },
+  "sha256": {
+    "blocks/blocks.json": "f0d4440df2fc09182446f0b7ca16f2d61540c0bd88e3195875ad7affcf67df15",
+    "blocks/timing-c.csv": "298fb71487ac0a937d6548c720ffff2c85778b791c62c012ea9de039043a16da",
+    "blocks/timing-llvm.csv": "2f20327af7ddd4bbae3721cdd4608ec2caf193aabc65ccb304c050ebc91645fd",
+    "device/device.json": "f149e276fe24ba777b9855c8220163d1dde358b3c82348b737e90065c82b04b9",
+    "device/mmio.csv": "5eb2d09e0399d00adeca96d8a20ac83cc828ed90b9e79f3f038d0b9e1824ed1e",
+    "dx/dx.json": "fb2dd75fbf848586fde969379506ae520cd505581f302023862ef05333adfcc0",
+    "dx/samples.csv": "6d01a6b2f5fb2ad384f404927b8b2b291ff0ebe984e20350e46876748b94578a",
+    "ir/ir.json": "710692777f4fe90c6017bdc6cff723b057087c5e1f6e2ca956468aca864c37b7",
+    "lto/native/baseline.csv": "8f3c284aa675409d13d1ad8e8522e4f6213419a6b8bf0c6712990a0198e83279",
+    "lto/native/native.csv": "b219c4c3441f457d7e75d347eb2c7ae2f3453a121f12e1100171ccee27577ec3",
+    "lto/results.json": "97291b0213d1d64cdf3154c832c602369c30bc794d78d04c2fc20a0fbec3aade",
+    "lto/samples.csv": "db2a2fdd373230679884d3a34ac13cd400a12342d442195941d294777ce722cf",
+    "profile/c/queue.avp": "696040d658d14bef7edf87ca54e2b20211bf330db9ed8a2de531624ef6f1649c",
+    "profile/c/queue.avt": "e5e5427a7b9323db764cf845b35f1114dfd56dba33c0c900e6a64ac0209cba47",
+    "profile/llvm/queue.avp": "04a1c700ab8ec5541e87758144645c744829030dded8e6b99546c59d7b1dbd05",
+    "profile/llvm/queue.avt": "aed720bc612b7268f5924c6fad3cb1a91d8be6d8a8ded9d8c52060cd170cb1b1",
+    "profile/profile.json": "35e0747b16c5499cf741fa9abe04ce34da3eae934b3bfe46a19348b44ffb04cd",
+    "profile/synthetic.avp": "f7bab2b45ee0dd7470b86b47da90bc1109bbd21e7d0d852655322d8687c7cd08",
+    "profile/synthetic.avt": "de8da0e977d7b346ab20c5c09315f68dc80f41598b0cff53f48d6cdf29928255",
+    "protocol/final.apr": "f6e95cc152cdc9583ce2b660675f32e3cb87f0d91ddc1ded4a66ae8413bb5fd4",
+    "protocol/protocol.json": "331f703a802e5007e84ff902d1883f6f009112936d0be1a6ac41d50236ecbe16",
+    "queue/input.csv": "07c62ccd6afce09b8879f424ffbc17d0a714398fd100424b55836d28a5867a77",
+    "queue/queue.json": "09548454bc02467b228ad42026a0946f3f6b3b97f1fe1d0f928889e4a64b9c8b",
+    "queue/samples.csv": "50b702f8f3264545a5833c21e843c3194005b4c1d06abfed7848f2e9992a1286",
+    "vector/vector-summary.json": "ffcdaf53eba47bcfe8e54a6f35069caf80ed8edc1121a675dd1ed8d9abf38332",
+    "vector/vector.csv": "9c58583f89eb2139735f638c7a2d2259607814643012d945798d64e3b626f0e4",
+    "vector/vector.json": "fb2908d3f621488f4bedda36cb8835214898d46a0c130ea2475d68af3f1b248c"
+  },
+  "timing_rows": 3866,
+  "vector": {
+    "large_generic_over_auto": {
+      "c/affine32": 3.6348,
+      "c/be32": 1.0072,
+      "c/descriptor": 0.9924,
+      "c/header": 1.165,
+      "c/metadata": 1.201,
+      "c/rgba8": 1.0169,
+      "c/xy16": 6.136,
+      "llvm/affine32": 3.4768,
+      "llvm/be32": 0.9845,
+      "llvm/descriptor": 0.9859,
+      "llvm/header": 1.1773,
+      "llvm/metadata": 1.2261,
+      "llvm/rgba8": 1.0407,
+      "llvm/xy16": 6.2197
+    },
+    "verified_inputs": 28
+  }
+}
