@@ -24,11 +24,12 @@ from measure import ROOT, checksum, sample
 sys.path.insert(0, str(ROOT / "tests"))
 from ir_toolchain import emitted_source_compiler
 
-BASE = ["-O2", "-fno-fast-math", "-ffp-contract=off", "-fvectorize", "-fslp-vectorize"]
+C_FP = (ROOT / "stdlib/native_cc.flags").read_text().split()
+BASE = ["-O2", *C_FP, "-fvectorize", "-fslp-vectorize"]
 VARIANTS = {
     "base": BASE,
-    "scalar": BASE[:3] + ["-fno-vectorize", "-fno-slp-vectorize"],
-    "strict": ["-O2", "-ffp-model=strict", "-ffp-contract=off"],
+    "scalar": BASE[:-2] + ["-fno-vectorize", "-fno-slp-vectorize"],
+    "strict": ["-O2", *C_FP, "-ffp-model=strict"],
     "lto": BASE + ["-flto=full"],
     "thin": BASE + ["-flto=thin"],
     "pgo": BASE,
@@ -210,7 +211,7 @@ class Experiment:
     def inspect(self, app):
         c = self.w / (app + ".c")
         metrics = self.data["ir"][app] = {}
-        choices = {"before": ["-O0", "-ffp-contract=off"], "base": BASE}
+        choices = {"before": ["-O0", *C_FP], "base": BASE}
         choices.update({v: VARIANTS[v] for v in ("scalar", "strict") if v in self.args.variants})
         for name, flags in choices.items():
             path = self.w / f"{app}-{name}.ll"

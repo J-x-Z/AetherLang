@@ -10,7 +10,8 @@ p.add_argument('--work-dir',type=Path,required=True);p.add_argument('--no-saniti
 r=Path(__file__).resolve().parent.parent;base=a.work_dir.resolve();base.mkdir(parents=True,exist_ok=True);w=Path(tempfile.mkdtemp(prefix='run-',dir=base));(base/'latest.json').write_text(json.dumps({'run_dir':str(w),'results':str(w/'results.json')},indent=2));source=w/'source'
 if a.seed:
  shutil.copytree(r/'src_aether/core',source)
- shutil.copyfile(r/'stdlib/native_image.aeth',source/'native_image.aeth')
+ for name in ('native_image.aeth','native_cc.aeth'):
+  shutil.copyfile(r/'stdlib'/name,source/name)
 compiler_input=(a.seed or a.compiler).resolve()
 (w/'compiler.json').write_text(json.dumps({'mode':'seed' if a.seed else 'compiler','path':str(compiler_input),'sha256':hashlib.sha256(compiler_input.read_bytes()).hexdigest(),'sanitized_compiler':str(a.sanitized_compiler.resolve()) if a.sanitized_compiler else None},indent=2))
 fixtures=w/'fixtures';shutil.copytree(r/'tests/regressions/bootstrap/methods',fixtures);lib=w/'stdlib';shutil.copytree(r/'stdlib',lib)

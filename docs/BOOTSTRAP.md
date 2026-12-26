@@ -64,6 +64,14 @@ the preceding bootstrap generation. `-I`, exact module bindings, `AETHER_PATH`,
 and the installed standard library are supported. Directory roots never expose
 siblings of an exact `NAME=FILE.aeth` package binding.
 
+**C floating point.** Both drivers use the options in `stdlib/native_cc.flags`.
+They keep multiply/add rounding separate and preserve individual calls to
+`sin`, `cos`, `sinf` and `cosf`. On macOS a combined call can change low
+bits even with fast math off. When compiling emitted C manually, use e.g.
+`xargs clang -std=c11 -O2 program.c -lm -o program < stdlib/native_cc.flags`
+from the repository root. This is a same-toolchain check. Different math
+libraries and architectures can still produce different low bits.
+
 **LLVM passes and target selection.** In 0.4.0-dev, `aethc-native --emit-llvm`
 defaults to `-O0`. It writes the ISA, object format and data layout directly
 for supported 64-bit native hosts without running Clang. A native Darwin

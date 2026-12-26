@@ -25,7 +25,9 @@ pub(crate) fn bare_aarch64(target: &str) -> bool {
 /// Aether IR multiply and add are distinct, rounded operations. Some
 /// drivers enable cross-statement contraction even without fast math.
 pub(crate) fn c_language_flags(command: &mut std::process::Command) {
-    command.args(["-fno-fast-math", "-ffp-contract=off"]);
+    // Clang can replace two foreign calls with sincos even under
+    // -fno-fast-math. On Darwin this changes some results by one ulp.
+    command.args(include_str!("../../stdlib/native_cc.flags").split_ascii_whitespace());
 }
 
 pub(crate) fn c_machine_flags(command: &mut std::process::Command, target: &str, module: &IRModule) {

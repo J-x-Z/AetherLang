@@ -1,0 +1,6 @@
+-fno-fast-math
+-ffp-contract=off
+-fno-builtin-sin
+-fno-builtin-cos
+-fno-builtin-sinf
+-fno-builtin-cosf

@@ -9,7 +9,7 @@ import sys
 
 from measure import ROOT,checksum
 sys.path.insert(0,str(ROOT/"scripts"))
-from windows_support import inspect_pe
+from windows_support import inspect_pe,language_flags
 
 WIN="x86_64-pc-windows-gnu"
 X64="x86_64-unknown-linux-gnu"
@@ -179,8 +179,8 @@ class Test:
             source=self.work/("ucrt-"+name+".c")
             self.run(compiler,"build",src,"--sysroot",ROOT,"--target",WIN,
                      "--backend","c","--emit-c","-o",source)
-            self.run(self.zig,"cc","-target","x86_64-windows-gnu","-std=c11","-Werror",
-                     "-ffp-contract=off","-c",source,"-o",source.with_suffix(".obj"))
+            self.run(self.zig,"cc","-target","x86_64-windows-gnu",*language_flags("c"),
+                     "-Werror","-c",source,"-o",source.with_suffix(".obj"))
 
     def service(self,target,entry):
         zig=[self.zig,"cc","-target",target.replace("-pc","").replace("-unknown","")]
@@ -195,7 +195,7 @@ class Test:
             obj=stem+".o"
             if backend=="c":
                 self.run(*flags,"--emit-c","-o",stem+".c")
-                self.run(*zig,"-std=c11","-O2","-ffp-contract=off","-c",stem+".c","-o",obj)
+                self.run(*zig,*language_flags("c"),"-O2","-c",stem+".c","-o",obj)
             else:
                 self.run(*flags,"--cc",self.cc,"--emit-obj","-o",obj)
             img=self.work/(stem+(".exe" if target==WIN else ""))

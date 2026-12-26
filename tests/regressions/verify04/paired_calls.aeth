@@ -1,0 +1,22 @@
+// Both direct foreign calls are observable. On Darwin the combined C
+// intrinsic can differ by one ULP from the two separately linked routines.
+extern "C" {
+    fn sin(x:f64)->f64;
+    fn cos(x:f64)->f64;
+    fn sinf(x:f32)->f32;
+    fn cosf(x:f32)->f32;
+    fn printf(fmt:*u8,...)->i32;
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    let mut i:i32=0;
+    while i<4096 {
+        let x:f64=((i as f64)+0.75)/((argc as f64)*1013.0);
+        let s:f64=sin(x);
+        let c:f64=cos(x);
+        let sf:f32=sinf(x as f32);
+        let cf:f32=cosf(x as f32);
+        printf("%a %a %a %a %a\n",x,s,c,sf as f64,cf as f64);
+        i+=1;
+    }
+    0
+}

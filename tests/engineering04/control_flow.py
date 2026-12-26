@@ -19,6 +19,25 @@ def run(a):
                       "case \" $* \" in *' -ffp-contract=off '*) ;; *) exit 52;; esac\n"
                       "exec "+shlex.quote(os.environ.get("CC","clang"))+" -ffp-contract=fast \"$@\"\n")
         cc.chmod(0o755)
+    # The oracle invokes the host's four separate functions via volatile
+    # function pointers. Compare exact hex floats on this host only.
+    oracle=out/"independent.c"
+    oracle.write_text(r"""#include <stdio.h>
+#include <math.h>
+int main(void) {
+    double (*volatile s)(double)=sin, (*volatile c)(double)=cos;
+    float (*volatile sf)(float)=sinf, (*volatile cf)(float)=cosf;
+    for(int i=0;i<4096;i++){
+        double x=(i+0.75)/1013.0;
+        printf("%a %a %a %a %a\n",x,s(x),c(x),(double)sf(x),(double)cf(x));
+    }
+}
+""")
+    reference=out/"independent"
+    sample([os.environ.get("CC","clang"),"-std=c11","-O0","-fno-builtin",oracle,"-lm","-o",reference])
+    expected,_=sample([reference])
+    assert len(expected.splitlines())==4096
+    (out/"trig-reference.txt").write_bytes(expected)
     invalid={
         "no-return":"if false {return 2;}",
         "unselected-return":"if false {return true;} if true {return 2;}",
@@ -37,7 +56,7 @@ def run(a):
         def run(args,rc=0):
             stdout,m=sample([driver,*args,"--sysroot",ROOT],accepted=(rc,))
             cases.append(dict(command=list(map(str,args)),compiler=checksum(driver),**m))
-        for name in ("bootstrap/literal_control_flow","verify04/literal_exits","verify04/numeric_context","verify04/rounding"):
+        for name in ("bootstrap/literal_control_flow","verify04/literal_exits","verify04/numeric_context","verify04/rounding","verify04/paired_calls"):
             src=ROOT/("tests/regressions/"+name+".aeth")
             run(["check",src])
             for backend in ("llvm","c"):
@@ -46,7 +65,13 @@ def run(a):
                     opts=["--cc",cc] if os.name=="posix" and src.stem=="rounding" and backend=="c" else []
                     run(["build",src,"--backend",backend,opt,*opts,"-o",exe])
                     stdout,m=sample([exe])
-                    assert stdout==b""
+                    if src.stem=="paired_calls":
+                        path=exe.with_suffix(".txt")
+                        path.write_bytes(stdout)
+                        assert stdout==expected, (path, "foreign sin/cos calls changed")
+                        m["output"]=checksum(path)
+                    else:
+                        assert stdout==b""
                     cases.append(dict(executable=checksum(exe),**m))
         for label,body in invalid.items():
             path=out/(label+".aeth")

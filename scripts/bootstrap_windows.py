@@ -12,8 +12,9 @@ a=p.parse_args();repo=Path(__file__).resolve().parent.parent
 source=(a.core_source or repo/'src_aether/core').resolve();seed=a.compiler.resolve()
 base=a.work_dir.resolve();base.mkdir(parents=True,exist_ok=True);w=Path(tempfile.mkdtemp(prefix='run-',dir=base));(base/'latest.json').write_text(json.dumps(dict(run_dir=str(w),results=str(w/'results.json')),indent=2))
 selected=w/'source';shutil.copytree(source,selected)
-if not (selected/'native_image.aeth').is_file():
-    shutil.copyfile(source.parents[1]/'stdlib/native_image.aeth',selected/'native_image.aeth')
+for name in ('native_image.aeth','native_cc.aeth'):
+    if not (selected/name).is_file():
+        shutil.copyfile(source.parents[1]/'stdlib'/name,selected/name)
 # Platform selection is the only target-dependent source change.
 shutil.copyfile(selected/'platform_windows.aeth',selected/'host_platform.aeth')
 if not (selected/'windows_api.aeth').is_file():

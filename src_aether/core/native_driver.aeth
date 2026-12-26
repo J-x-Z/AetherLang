@@ -6,6 +6,7 @@ use runtime::*;
 use host_posix::boot_host_info;
 use debug_dsym::*;
 use target_info::boot_matches_triple;
+use native_cc::{native_fp_flags,NATIVE_FP_COUNT};
 extern "C" {fn fgetc(file:*void)->i32;}
 
 pub struct BootCommand {
@@ -60,7 +61,7 @@ fn boot_debug_prefix(ctx:*BootContext,source:*u8)->*u8 {
  return path;
 }
 pub fn boot_native_publish(ctx:*BootContext,options:*BootCommand,source:*u8,stage:*u8)->bool {
- let args:**u8=boot_alloc(ctx,((options.object_count as u64)+(options.library_count as u64)+24)*(size_of(*u8) as u64)) as **u8;
+ let args:**u8=boot_alloc(ctx,((options.object_count as u64)+(options.library_count as u64)+24+NATIVE_FP_COUNT)*(size_of(*u8) as u64)) as **u8;
  if ctx.failed {return false;}
  let mut cc:*u8=options.cc;if cc==0 as *u8{cc=platform_env(ctx,"CC");}let mut n:i32=0;
  if cc!=0 as *u8 && cc[0]!=0 {args[n]=cc;}else{args[n]="clang";}
@@ -80,7 +81,10 @@ pub fn boot_native_publish(ctx:*BootContext,options:*BootCommand,source:*u8,stag
  if options.llvm {args[n]="ir";}else{args[n]="c";}n=n+1;
  if !options.llvm {
   // Preserve separate IR operations even with a contracting host default.
-  args[n]="-std=c11";n+=1;args[n]="-fno-fast-math";n+=1;args[n]="-ffp-contract=off";n+=1;
+  args[n]="-std=c11";n+=1;
+  let count:u64=native_fp_flags(args+(n as u64),NATIVE_FP_COUNT);
+  if count!=NATIVE_FP_COUNT{boot_error(ctx,ctx.cursor,"cannot set strict C options");return false;}
+  n+=count as i32;
  }
  args[n]=input;n=n+1;
  if options.object_count>0 {args[n]="-x";n=n+1;args[n]="none";n=n+1;}

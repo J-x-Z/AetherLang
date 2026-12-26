@@ -1,9 +1,12 @@
 """Read actual PE headers/imports; does not execute the image."""
 import hashlib,struct
+from pathlib import Path
 
 def language_flags(backend):
  # LLVM inputs already encode whether each operation may contract.
- return ["-std=c11", "-fno-fast-math", "-ffp-contract=off"] if backend == "c" else []
+ if backend != "c":return []
+ flags=(Path(__file__).resolve().parents[1]/"stdlib/native_cc.flags").read_text().split()
+ return ["-std=c11", *flags]
 
 def inspect_pe(path, required=(), *, library=False):
  data=path.read_bytes();assert data[:2]==b'MZ';offset=struct.unpack_from('<I',data,60)[0];assert data[offset:offset+4]==b'PE\0\0';machine,sections,_,_,_,opt,flags=struct.unpack_from('<HHIIIHH',data,offset+4);assert machine==0x8664 and flags&2 and bool(flags&0x2000)==library;assert struct.unpack_from('<H',data,offset+24)[0]==0x20b

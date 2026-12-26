@@ -29,7 +29,8 @@ def build(a,d):
     shutil.copytree(ROOT/"examples/inference",ath/"src",ignore=shutil.ignore_patterns("target"))
     (ath/"Jxz.toml").write_text("[package]\nname='infer'\n[build]\nmain='src/server.aeth'\nlink_objects=['platform.o']\n")
     env=dict(os.environ,AETHC=str(a.compiler.resolve()),CC=cc,AETHER_PATH=str(ROOT/"stdlib"),AETHER_BACKEND="llvm")
-    flags=[cc,"-std=c11","-pthread","-O2","-Wall","-Wextra","-Werror","-ffp-contract=off"]
+    flags=[cc,"-std=c11","-pthread","-O2","-Wall","-Wextra","-Werror",
+           *(ROOT/"stdlib/native_cc.flags").read_text().split()]
     link=[cc,"-O2","-pthread","model.o","server.o","-lm","-o","infer"]
     if platform.system()=="Darwin":link.append("-Wl,-reproducible")
     parts={}
