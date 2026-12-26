@@ -1,0 +1,21 @@
+module CAetherSystems {
+    header "asys_ir.h"
+    header "asys_queue.h"
+    header "asys_device.h"
+    header "asys_region.h"
+    header "asys_endpoint.h"
+    header "asys_protocol.h"
+    header "asys_dx.h"
+    header "asys_blocks.h"
+    header "asys_profile.h"
+    header "asys_vector.h"
+    header "gfx_pool.h"
+    header "gfx_commands.h"
+    header "devices/console/device.h"
+    header "devices/timer/device.h"
+    header "devices/input/device.h"
+    header "devices/sensor/device.h"
+    header "devices/shared_mem/device.h"
+    header "devices/gpu/device.h"
+    export *
+}

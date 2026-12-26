@@ -1,0 +1,13 @@
+[package]
+name = "aether-systems"
+version = "0.4.0-dev"
+edition = "2021"
+rust-version = "1.71"
+publish = false
+links = "aether_systems"
+
+[features]
+default = ["ir"]
+ir = []
+queue = []
+devices = []
