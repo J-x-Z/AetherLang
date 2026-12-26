@@ -3,6 +3,9 @@ use std::{collections::{BTreeMap, HashMap, HashSet}, io::{self, BufRead, Write},
 use serde_json::{json,Value};
 use crate::frontend::{resolve::{ModuleSearch,Resolver}, session::{Diagnostic,Location,Session}, symbols::SymbolIndex};
 
+mod members;
+mod annotations;
+
 struct Document { text: String, version: i64 }
 struct Server { llvm_backend: bool, indexes: BTreeMap<PathBuf,SymbolIndex>, target: String, documents: BTreeMap<PathBuf,Document>, search: ModuleSearch, published: HashSet<String>, shutdown: bool }
 
@@ -71,18 +74,41 @@ fn uri_from_path(path:&str)->String{
 }
 fn range(loc:&Location)->Value{json!({"start":{"line":loc.line-1,"character":loc.utf16_column},"end":{"line":loc.end_line-1,"character":loc.end_utf16_column}})}
 fn location(loc:&Location)->Value{json!({"uri":uri_from_path(&loc.file),"range":range(loc)})}
-fn byte_at(text:&str,pos:&Value)->usize{
-    let line=pos["line"].as_u64().unwrap_or(0) as usize;
-    let character=pos["character"].as_u64().unwrap_or(0) as usize;
-    let start=text.split_inclusive('\n').take(line).map(str::len).sum::<usize>().min(text.len());
+fn byte_at(text:&str,pos:&Value)->Option<usize>{
+    let line=usize::try_from(pos["line"].as_u64()?).ok()?;
+    let character=usize::try_from(pos["character"].as_u64()?).ok()?;
+    let start=if line==0 {0} else {text.match_indices('\n').nth(line-1)?.0+1};
     let mut units=0;
-    for (i,c) in text[start..].char_indices(){if c=='\n'||units+c.len_utf16()>character{return start+i;}units+=c.len_utf16();if units==character{return start+i+c.len_utf8();}}
-    text.len()
+    for (i,c) in text[start..].char_indices(){
+        if units==character {return Some(start+i);}
+        if c=='\n'|| (c=='\r' && text[start+i..].starts_with("\r\n")) {return None;}
+        units+=c.len_utf16();
+        if units>character {return None;}
+    }
+    (units==character).then_some(text.len())
+}
+fn changed_text(doc:&Document, changes:&[Value])->Option<String>{
+    let mut text=doc.text.clone();
+    for change in changes {
+        let value=change["text"].as_str()?;
+        if let Some(r)=change.get("range") {
+            let a=byte_at(&text,&r["start"])?;
+            let b=byte_at(&text,&r["end"])?;
+            if a>b {return None;}
+            text.replace_range(a..b,value);
+        }else{text=value.into();}
+    }
+    Some(text)
 }
 impl Server {
     fn session(&self,path:&Path)->Result<Session,Diagnostic>{
         let source=match self.documents.get(path){Some(doc)=>doc.text.clone(),None=>std::fs::read_to_string(path).map_err(|e|Diagnostic::message("E9001",e.to_string()))?};
-        Session::parse_for_target(path,source,self.search.clone(),self.documents.iter().map(|(p,d)|(p.clone(),d.text.clone())).collect::<HashMap<_,_>>(),&self.target,true)
+        self.session_text(path,source)
+    }
+    fn session_text(&self,path:&Path,source:String)->Result<Session,Diagnostic>{
+        let mut overlays=self.documents.iter().map(|(p,d)|(p.clone(),d.text.clone())).collect::<HashMap<_,_>>();
+        overlays.insert(path.to_path_buf(),source.clone());
+        Session::parse_for_target(path,source,self.search.clone(),overlays,&self.target,true)
     }
     fn diagnostics(&mut self)->Vec<Value>{
         self.indexes.clear();
@@ -91,7 +117,7 @@ impl Server {
             let uri=uri_from_path(&path.to_string_lossy());diagnostics.entry(uri.clone()).or_default();
             let result = self.session(path).and_then(|session| {
                 let checked = session.check(&self.target, self.llvm_backend);
-                self.indexes.insert(path.clone(), SymbolIndex::new(&session, checked.as_ref().ok()));
+                self.indexes.insert(path.clone(), annotations::index(&session, checked.as_ref().ok()));
                 checked.map(|_| ())
             });
             if let Err(d)=result {
@@ -123,11 +149,14 @@ impl Server {
             }
             "textDocument/didChange"=>{
                 if let Some(path)=params["textDocument"]["uri"].as_str().and_then(path_from_uri){
-                    if let Some(doc)=self.documents.get_mut(&path){let version=params["textDocument"]["version"].as_i64().unwrap_or(doc.version+1);
-                        if version>doc.version {if let Some(changes)=params["contentChanges"].as_array(){for change in changes{
-                            // Full sync is advertised; accepting ranges also avoids losing edits from clients that send incremental updates.
-                            if let Some(text)=change["text"].as_str(){if let Some(r)=change.get("range"){let a=byte_at(&doc.text,&r["start"]);let b=byte_at(&doc.text,&r["end"]);if a<=b{doc.text.replace_range(a..b,text);}}else{doc.text=text.into();}}
-                        }}doc.version=version;}
+                    if let Some(doc)=self.documents.get_mut(&path){let version=params["textDocument"]["version"].as_i64().unwrap_or(doc.version.saturating_add(1));
+                        // Commit all edits together. Reject stale versions and ranges
+                        // in the middle of a surrogate pair without changing the buffer.
+                        if version>doc.version {
+                            if let Some(text)=params["contentChanges"].as_array().and_then(|v|changed_text(doc,v)) {
+                                doc.text=text;doc.version=version;
+                            }
+                        }
                     }
                 }self.diagnostics()
             }
@@ -135,10 +164,19 @@ impl Server {
             "textDocument/didSave"=>self.diagnostics(),
             "textDocument/hover"|"textDocument/definition"|"textDocument/references"|"textDocument/documentSymbol"|"textDocument/completion"=>{
                 let Some(path)=params["textDocument"]["uri"].as_str().and_then(path_from_uri)else{return error(-32602,"expected file URI");};
+                let disk_text;
+                let text=if let Some(doc)=self.documents.get(&path) { &doc.text } else { disk_text=std::fs::read_to_string(&path).unwrap_or_default(); &disk_text };
+                let byte=if params.get("position").is_some() {
+                    let Some(offset)=byte_at(text,&params["position"]) else {return reply(Value::Null);};
+                    offset
+                } else {0};
+                if method=="textDocument/completion" {
+                    if let Some(result)=members::complete(self,&path,text,byte) {return reply(result);}
+                }
                 let disk_index;
                 let index = if let Some(open) = self.indexes.get(&path) { open }
                     else if let Ok(session) = self.session(&path) {
-                        disk_index = SymbolIndex::new(&session, session.check(&self.target, self.llvm_backend).as_ref().ok());
+                        disk_index = annotations::index(&session, session.check(&self.target, self.llvm_backend).as_ref().ok());
                         &disk_index
                     } else { return reply(Value::Null); };
                 let file=path.to_string_lossy();
@@ -146,11 +184,23 @@ impl Server {
                     return reply(Value::Array(index.symbols.iter().filter(|s|s.definition.file==file).map(|s|json!({"name":s.name,"detail":s.type_name,"kind":match s.kind.as_str(){"function"|"method"|"extern function"=>12,"struct"|"union"=>23,"enum"=>10,"variant"=>22,"constant"=>14,_=>13},"range":range(&s.definition),"selectionRange":range(&s.definition)})).collect()));
                 }
                 if method=="textDocument/completion"{
-                    return reply(json!({"isIncomplete":false,"items":index.symbols.iter().map(|s|json!({"label":s.name,"detail":s.type_name,"kind":if s.kind.contains("function"){3}else{6}})).collect::<Vec<_>>()}));
+                    let prefix=&text[text[..byte].trim_end_matches(members::identifier).len()..byte];
+                    let mut labels=members::Labels::new();
+                    if path.extension().is_some_and(|x|x=="aeth") {
+                        if let Ok(session)=self.session(&path) {
+                            members::bindings(&session,"",prefix,&mut labels);
+                        }
+                    } else {
+                        for symbol in &index.symbols {
+                            if labels.len()>=4096 {break;}
+                            if symbol.definition.file==file && symbol.name.starts_with(prefix) {
+                                labels.insert(symbol.name.clone(),if symbol.kind.contains("function"){3}else{6});
+                            }
+                        }
+                    }
+                    let items=labels.into_iter().map(|(label,kind)|json!({"label":label,"kind":kind})).collect::<Vec<_>>();
+                    return reply(json!({"isIncomplete":false,"items":items}));
                 }
-                let disk_text;
-                let text=if let Some(doc)=self.documents.get(&path) { &doc.text } else { disk_text=std::fs::read_to_string(&path).unwrap_or_default(); &disk_text };
-                let byte=byte_at(text,&params["position"]);
                 let Some(symbol)=index.at(&file,byte)else{return reply(Value::Null);};
                 match method{
                     "textDocument/hover"=>reply(json!({"contents":{"kind":"plaintext","value":format!("{}: {}",symbol.name,symbol.type_name)}})),
@@ -184,7 +234,7 @@ mod tests{
     use super::*;
     #[test]
     fn utf16_position_and_file_uri_round_trip() {
-        assert_eq!(byte_at("a😀中x", &json!({"line":0,"character":3})), 5);
+        assert_eq!(byte_at("a😀中x", &json!({"line":0,"character":3})), Some(5));
         let name = format!("aether-lsp-{}-你好 😀%.aeth", std::process::id());
         let path = std::env::temp_dir().join(name);
         let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).unwrap();

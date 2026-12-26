@@ -17,7 +17,7 @@ fn lq_symbol(out:*LspBuffer,ctx:*BootContext,item:*LspOccurrence){
 pub fn ls_query(server:*LspServer,arena:*BootContext,out:*LspBuffer,method:*LspJson,params:*LspJson,path:*u8){
  let ctx:*BootContext=ls_analyze(server,path);if ctx==0 as *BootContext{ls_text(out,"null");return;}
  let position:*LspJson=ls_get(params,"position");let line:i64=ls_integer(ls_get(position,"line"),0);let column:i64=ls_integer(ls_get(position,"character"),0);
- if ls_is(method,"textDocument/completion"){ls_completions(out,ctx,path,line,column);boot_context_free(ctx);return;}
+ if ls_is(method,"textDocument/completion"){ls_completions(server,out,ctx,path,line,column);boot_context_free(ctx);return;}
  let index:*LspIndex=ls_editor_index(arena,ctx);if arena.failed{boot_context_free(ctx);ls_text(out,"null");return;}
  let hit:*LspOccurrence=ls_at(ctx,index,path,line,column);
  if ls_is(method,"textDocument/documentSymbol"){

@@ -9,6 +9,7 @@ use lsp_buffer::*;
 use lsp_analysis::*;
 use lsp_utf16::*;
 use project::boot_binding;
+use methods::boot_method_base;
 
 struct LcLabel {name:*u8,next:*LcLabel}
 struct LcSeen {module:*BootModule,next:*LcSeen}
@@ -40,6 +41,7 @@ fn lc_add(list:*LcList,node:*BootNode,label:*u8) {
     if node==0 as *BootNode {ls_text(out,"9}");return;}
     let mut kind:i32=6;
     if node.kind==BN_FN {kind=3;}if node.kind==BN_STRUCT {kind=22;}if node.kind==BN_ENUM {kind=13;}
+    if node.kind==BN_FIELD {kind=5;}if node.kind==BN_FN && (node.flags&BF_METHOD)!=0 {kind=2;}
     ls_number(out,kind as i64);
     let detail:*LspBuffer=ls_buffer_new();
     if detail!=0 as *LspBuffer {
@@ -85,13 +87,97 @@ fn lc_import(ctx:*BootContext,module:*BootModule,source:*u8,begin:u64,name:*u8)-
     if binding!=0 as *BootMappedModule {return ls_module(ctx,binding.path);}
     return 0 as *BootModule;
 }
-fn lc_select(list:*LcList,ctx:*BootContext,module:*BootModule,line:i64,column:i64) {
+// A member token belongs to its receiver expression, not to the set of
+// homonymous declarations in the module. Keep source coordinates in bytes
+// after the one UTF-16 conversion at the cursor.
+struct LcSite {path:*u8,line:i64,column:u64,remaining:u64}
+fn lc_receiver(site:*LcSite,nodes:*BootNode,depth:i32)->*BootType {
+    if depth>512 {return 0 as *BootType;}
+    let mut node:*BootNode=nodes;
+    while node!=0 as *BootNode && site.remaining>0 {
+        site.remaining-=1;
+        let token:*BootToken=node.token;
+        if token!=0 as *BootToken && token.kind==46 && token.line as i64==site.line &&
+           token.column as u64==site.column && token.path!=0 as *u8 && strcmp(token.path,site.path)==0 {
+            if (node.kind==BN_MEMBER || node.kind==BN_METHOD_CALL) && node.left!=0 as *BootNode {return node.left.ty;}
+            // Method lowering moves the receiver into the first argument.
+            if node.kind==BN_CALL && node.params!=0 as *BootNode {return node.params.ty;}
+        }
+        let mut result:*BootType=lc_receiver(site,node.left,depth+1);
+        if result==0 as *BootType {result=lc_receiver(site,node.right,depth+1);}
+        if result==0 as *BootType {result=lc_receiver(site,node.third,depth+1);}
+        if result==0 as *BootType {result=lc_receiver(site,node.body,depth+1);}
+        if result==0 as *BootType {result=lc_receiver(site,node.params,depth+1);}
+        if result!=0 as *BootType {return result;}
+        node=node.next;
+    }
+    return 0 as *BootType;
+}
+fn lc_members(list:*LcList,ctx:*BootContext,site:*LcSite)->bool {
+    if ctx.program==0 as *BootNode {return false;}
+    site.remaining=262144;
+    let mut ty:*BootType=lc_receiver(site,ctx.program.body,0);
+    if ty==0 as *BootType {return false;}
+    while boot_reference(ty) && boot_reference(ty.inner) {ty=ty.inner;}
+    if boot_indirect(ty) {ty=ty.inner;}
+    if ty==0 as *BootType {return true;}
+    let owned:bool=ty.kind==BY_OWN;
+    ty=boot_storage_type(ty);
+    if ty==0 as *BootType || ty.kind!=BY_STRUCT || ty.union_layout || ty.is_tuple {return true;}
+    let mut field:*BootNode=ty.fields;
+    while field!=0 as *BootNode && list.count<4096 && !list.arena.failed {
+        if field.token!=0 as *BootToken && (!owned || !boot_raw_fields(field.ty,0)) {lc_add(list,field,field.name);}
+        field=field.next;
+    }
+    let module:*BootModule=ls_module(ctx,site.path);
+    let mut method:*BootNode=ctx.methods;
+    while method!=0 as *BootNode && list.count<4096 && !list.arena.failed {
+        let f:*BootNode=method.decl;
+        if f!=0 as *BootNode && f.params!=0 as *BootNode && strcmp(f.params.name,"self")==0 &&
+           (method.owner==module || (f.flags&8)!=0) && boot_method_base(method.aux)==boot_method_base(ty) {
+            lc_add(list,f,method.name);
+        }
+        method=method.next;
+    }
+    return true;
+}
+fn lc_dot(list:*LcList,server:*LspServer,ctx:*BootContext,module:*BootModule,line:i64,dot:u64,start:u64) {
+    let source:*u8=module.source;
+    let mut begin:u64=dot;
+    while begin>0 && source[begin-1]!=10 {begin-=1;}
+    let mut site:LcSite=LcSite{path:module.path,line:line+1,column:dot-begin+1,remaining:0};
+    if lc_members(list,ctx,&mut site as *LcSite) || !ctx.failed {return;}
+    // A bare dot is not valid syntax. Give the checker one private overlay
+    // with a field at that exact site. It types the receiver before looking
+    // up the field. Never publish this overlay, its diagnostics or its edits.
+    let mut stop:u64=start;
+    while stop<module.length && lc_ident(source[stop]) {stop+=1;}
+    let mut next:u64=stop;
+    while next<module.length && (source[next]==32 || source[next]==9 || source[next]==13 || source[next]==10) {next+=1;}
+    let text:*LspBuffer=ls_buffer_new();if text==0 as *LspBuffer {return;}
+    ls_bytes(text,source,start);ls_text(text,"__aether_member");
+    if next==module.length {ls_text(text,";}");}
+    else if source[next]==125 {ls_char(text,59);}
+    ls_bytes(text,source+stop,module.length-stop);
+    if !text.failed {
+        let mut patch:BootOverlay=BootOverlay{path:module.path,text:text.data,length:text.length,version:0,next:server.documents};
+        let mut view:LspServer=*server;view.documents=&mut patch as *BootOverlay;
+        let trial:*BootContext=ls_analyze(&mut view as *LspServer,module.path);
+        if trial!=0 as *BootContext {lc_members(list,trial,&mut site as *LcSite);boot_context_free(trial);}
+    }
+    ls_buffer_free(text);
+}
+fn lc_select(list:*LcList,server:*LspServer,ctx:*BootContext,module:*BootModule,line:i64,column:i64) {
     let source:*u8=module.source;
     if source==0 as *u8 {return;}
-    let end:u64=ls_byte_position(source,module.length,line,column);
+    let end:u64=ls_edit_position(source,module.length,line,column);
+    if end>module.length {return;}
     let mut start:u64=end;
     while start>0 && lc_ident(source[start-1]) {start-=1;}
     list.prefix=source+start;list.length=end-start;
+    let mut before:u64=start;
+    while before>0 && (source[before-1]==32 || source[before-1]==9) {before-=1;}
+    if before>0 && source[before-1]==46 {lc_dot(list,server,ctx,module,line,before-1,start);return;}
     let mut begin:u64=start;
     while begin>=2 && source[begin-1]==58 && source[begin-2]==58 {
         let stop:u64=begin-2;begin=stop;
@@ -110,7 +196,7 @@ fn lc_select(list:*LcList,ctx:*BootContext,module:*BootModule,line:i64,column:i6
     }
     lc_visit(list,current,qualified,0);
 }
-pub fn ls_completions(out:*LspBuffer,ctx:*BootContext,path:*u8,line:i64,column:i64) {
+pub fn ls_completions(server:*LspServer,out:*LspBuffer,ctx:*BootContext,path:*u8,line:i64,column:i64) {
     ls_char(out,91);
     let module:*BootModule=ls_module(ctx,path);
     if module!=0 as *BootModule {
@@ -119,7 +205,7 @@ pub fn ls_completions(out:*LspBuffer,ctx:*BootContext,path:*u8,line:i64,column:i
             scratch.quiet=true;
             let list:*LcList=boot_alloc(scratch,size_of(LcList) as u64) as *LcList;
             if list!=0 as *LcList {
-                list.arena=scratch;list.out=out;lc_select(list,ctx,module,line,column);
+                list.arena=scratch;list.out=out;lc_select(list,server,ctx,module,line,column);
             }
             boot_context_free(scratch);
         }

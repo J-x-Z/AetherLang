@@ -22,6 +22,34 @@ its dependency has loaded, even when the current function body is incomplete.
 Completion lists are bounded at 4,096 labels. Wildcard traversal visits each
 selected module once with an import nesting limit of 128.
 
+### Core members and type annotations
+
+Both the self-hosted server and the Rust seed can complete an ordinary Core
+record receiver. For `let p: Packet = ...;`, `p.` offers named fields and
+visible inherent methods with a `self` receiver. `p.si` filters those names
+to the typed prefix. Module paths such as `wire::` use the public bindings
+of the selected module. A missing member can be checked on a temporary
+in-memory copy. The copy never changes the document version, diagnostics,
+or rename index. An unresolved receiver can yield an empty list. Completing
+a name does not check the arguments or borrowing rules of the eventual call.
+
+Definition and reference queries include explicit named Core types on
+locals, parameters, return values and record fields. For `p: wire::Packet`,
+place the cursor on `Packet`. These editor references leave CLI `symbols`
+output unchanged. This coverage excludes inferred type spellings, arbitrary
+generic projections, Script-generated type spans and union field completion.
+The Rust seed supports navigation and completion. The editing operations
+below require the self-hosted server.
+
+```sh
+python3 -B tests/engineering04/editor_parity.py \
+    --compiler "$AETHC_NATIVE" --seed "$AETHC_RUST" --work-dir "$OUT/editor"
+```
+
+Either compiler option can be omitted to exercise only the available server.
+
+### Rename scope
+
 Use `textDocument/prepareRename` and `textDocument/rename` on the exported
 spelling or an unaliased use. The server analyses the requested root, open
 document roots and their transitive dependencies. Open any other consumer
