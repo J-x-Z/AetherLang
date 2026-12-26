@@ -180,25 +180,50 @@ pub fn tensor_broadcast_advance(cursor: *TensorBroadcast) {
         cursor.coords[axis] = 0;
     }
 }
-fn binary(a: *Tensor, b: *Tensor, op: i32) -> Result<*Tensor, i32> {
+// A fresh output is compact. The same shape and strides on all non-singleton
+// axes give a single contiguous span even for a slice with a nonzero offset.
+fn matches_linear_span(t:*Tensor,out:*Tensor)->bool {
+    if t.rank!=out.rank || t.len!=out.len {return false;}
+    let mut axis:u64=0;
+    while axis<out.rank {
+        if t.shape[axis]!=out.shape[axis] ||
+           (t.shape[axis]>1 && t.strides[axis]!=out.strides[axis]) {return false;}
+        axis+=1;
+    }
+    true
+}
+fn binary(a: *Tensor, b: *Tensor, op: i32, linear:bool) -> Result<*Tensor, i32> {
     let mut cursor: TensorBroadcast = tensor_broadcast(a, b)?;
     let out: *Tensor = tensor_zeros(cursor.rank, &cursor.shape[0] as *u64)?;
+    if out.len==0 {return Result::Ok(out);}
     let mut i: u64 = 0;
+    if linear && matches_linear_span(a,out) && matches_linear_span(b,out) {
+        let x:*f64=a.storage.data+a.offset;
+        let y:*f64=b.storage.data+b.offset;
+        let z:*f64=out.storage.data;
+        let n:u64=out.len;
+        if op==0 {while i<n {z[i]=x[i]+y[i];i+=1;}}
+        else if op==1 {while i<n {z[i]=x[i]-y[i];i+=1;}}
+        else {while i<n {z[i]=x[i]*y[i];i+=1;}}
+        return Result::Ok(out);
+    }
     while i < out.len {
         let x: f64 = a.storage.data[cursor.left];
         let y: f64 = b.storage.data[cursor.right];
-        let mut value: f64 = x + y;
-        if op == 1 { value = x - y; }
-        if op == 2 { value = x * y; }
+        let value:f64=if op==0 {x+y} else if op==1 {x-y} else {x*y};
         out.storage.data[i] = value;
         tensor_broadcast_advance(&cursor as *TensorBroadcast);
         i += 1;
     }
     Result::Ok(out)
 }
-pub fn tensor_add(a: *Tensor, b: *Tensor) -> Result<*Tensor, i32> { binary(a, b, 0) }
-pub fn tensor_sub(a: *Tensor, b: *Tensor) -> Result<*Tensor, i32> { binary(a, b, 1) }
-pub fn tensor_mul(a: *Tensor, b: *Tensor) -> Result<*Tensor, i32> { binary(a, b, 2) }
+// Pass false to force the general broadcast cursor for this call only.
+pub fn tensor_add_mode(a:*Tensor,b:*Tensor,linear:bool)->Result<*Tensor,i32> { binary(a,b,0,linear) }
+pub fn tensor_sub_mode(a:*Tensor,b:*Tensor,linear:bool)->Result<*Tensor,i32> { binary(a,b,1,linear) }
+pub fn tensor_mul_mode(a:*Tensor,b:*Tensor,linear:bool)->Result<*Tensor,i32> { binary(a,b,2,linear) }
+pub fn tensor_add(a: *Tensor, b: *Tensor) -> Result<*Tensor, i32> { binary(a, b, 0, true) }
+pub fn tensor_sub(a: *Tensor, b: *Tensor) -> Result<*Tensor, i32> { binary(a, b, 1, true) }
+pub fn tensor_mul(a: *Tensor, b: *Tensor) -> Result<*Tensor, i32> { binary(a, b, 2, true) }
 pub fn tensor_tanh(a: *Tensor) -> Result<*Tensor, i32> {
     let out: *Tensor = tensor_zeros(a.rank, &a.shape[0] as *u64)?;
     let mut i: u64 = 0;

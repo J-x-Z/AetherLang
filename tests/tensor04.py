@@ -15,7 +15,7 @@ import time
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-TESTS = ["tensor04/" + name for name in ("core", "views", "linear", "queue", "sparse")]
+TESTS = ["tensor04/" + name for name in ("core", "views", "linear", "queue", "sparse", "contiguous")]
 if sys.platform == "darwin" or sys.platform.startswith("linux"):
     TESTS.append("tensor04/resident")
 LEGACY = ["math/layout_cases", "math/tensor_autodiff", "compute/runtime",

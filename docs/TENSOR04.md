@@ -5,6 +5,14 @@ Python and NumPy provide a separate numerical reference for the test runner.
 
 ## Shape and ownership
 
+`tensor_add`, `tensor_sub` and `tensor_mul` use a linear loop for equal
+shapes with contiguous data. Each input may have a different storage
+offset. Singleton strides do not affect contiguity. Empty outputs never
+dereference storage. Broadcast and noncontiguous inputs use the general
+cursor. To force that cursor on a particular call, pass `false` as the last
+argument to `tensor_add_mode(a,b,false)`, `tensor_sub_mode(a,b,false)`
+or `tensor_mul_mode(a,b,false)`. Each call still allocates a fresh result.
+
 `Tensor` remains an owned FP64 handle. `tensor_swap_axes` and
 `tensor_slice` retain shared storage. Release each handle once with
 `tensor_free`. `tensor_matmul` still requires two matrices. For rank 2 to 4,

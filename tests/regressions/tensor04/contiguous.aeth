@@ -1,0 +1,57 @@
+// Exercise the public defaults and the forced broadcast cursor over identical
+// inputs. Every result is checked against logical indexing of the two views.
+use tensor::*;
+use result::Result;
+
+fn check(a:*Tensor,b:*Tensor)->Result<(),i32> {
+    let add:*Tensor=tensor_add(a,b)?;
+    let sub:*Tensor=tensor_sub(a,b)?;
+    let mul:*Tensor=tensor_mul(a,b)?;
+    let slow_add:*Tensor=tensor_add_mode(a,b,false)?;
+    let slow_sub:*Tensor=tensor_sub_mode(a,b,false)?;
+    let slow_mul:*Tensor=tensor_mul_mode(a,b,false)?;
+    if !tensor_same_shape(add,a) || !tensor_same_shape(sub,a) || !tensor_same_shape(mul,a) ||
+       !tensor_same_shape(slow_add,a) || !tensor_same_shape(slow_sub,a) || !tensor_same_shape(slow_mul,a) {
+        return Result::Err(11);
+    }
+    let mut i:u64=0;
+    while i<a.len {
+        let x:f64=tensor_get(a,i)?;
+        let y:f64=tensor_get(b,i%b.len)?;
+        if tensor_get(add,i)?!=x+y || tensor_get(slow_add,i)?!=x+y {return Result::Err(12);}
+        if tensor_get(sub,i)?!=x-y || tensor_get(slow_sub,i)?!=x-y {return Result::Err(13);}
+        if tensor_get(mul,i)?!=x*y || tensor_get(slow_mul,i)?!=x*y {return Result::Err(14);}
+        i+=1;
+    }
+    tensor_free(add);tensor_free(sub);tensor_free(mul);
+    tensor_free(slow_add);tensor_free(slow_sub);tensor_free(slow_mul);
+    Result::Ok(())
+}
+fn verify()->Result<(),i32> {
+    let dims:[u64;2]=[5,6];
+    let a:*Tensor=tensor_zeros(2,&dims[0] as *u64)?;
+    let mut i:u64=0;
+    while i<a.len {tensor_set(a,i,(i as f64)*0.25-2.0)?;i+=1;}
+    let scalar:*Tensor=tensor_zeros(0,0 as *u64)?;
+    tensor_set(scalar,0,-2.0)?;
+    let row:*Tensor=tensor_slice(a,0,2,3,2)?;
+    let empty:*Tensor=tensor_slice(a,0,1,1,3)?;
+    let left:*Tensor=tensor_slice(a,0,1,4,1)?;
+    let right:*Tensor=tensor_slice(a,0,2,5,1)?;
+    let even:*Tensor=tensor_slice(a,1,0,6,2)?;
+    let odd:*Tensor=tensor_slice(a,1,1,6,2)?;
+    let transposed:*Tensor=tensor_transpose(a)?;
+    let compact:*Tensor=tensor_clone(transposed)?;
+    check(a,a)?;check(a,row)?;check(a,scalar)?;
+    check(row,row)?;check(empty,empty)?;check(scalar,scalar)?;
+    check(even,odd)?;check(transposed,compact)?;check(compact,transposed)?;
+    match tensor_add(a,transposed) {Result::Err(1)=>{},_=>{return Result::Err(15);}}
+    match tensor_add_mode(a,transposed,false) {Result::Err(1)=>{},_=>{return Result::Err(16);}}
+    tensor_free(a);
+    // Overlapping reads from two compact slices with independent offsets.
+    check(left,right)?;
+    tensor_free(left);tensor_free(right);tensor_free(even);tensor_free(odd);
+    tensor_free(transposed);tensor_free(compact);tensor_free(row);tensor_free(empty);tensor_free(scalar);
+    Result::Ok(())
+}
+fn main()->i32 {match verify(){Result::Ok(_)=>0,Result::Err(error)=>error}}
