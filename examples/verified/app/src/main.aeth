@@ -1,0 +1,16 @@
+use queue::next_slot;
+use shape::elements;
+use result::Result;
+fn check()->Result<u32,i32> {
+    let slots:u32=elements(4, 8);
+    let mut head:u32=0;
+    for i in 0..35 {head=next_slot(head,slots);}
+    if head != 3 {return Result::Err(1);}
+    Result::Ok(head)
+}
+fn main()->i32 {
+    match check() {
+        Result::Ok(v)=>{if v==3 {puts("32 slots, cursor 3");} 0},
+        Result::Err(e)=>e
+    }
+}

@@ -1,0 +1,91 @@
+{
+  "source": "70280e7673c0824e2f571f3ff2570fe750d67f55",
+  "machine": "Mac mini M4, macOS 27.3.1 arm64, 16 GiB",
+  "toolchain": {
+    "rust": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+    "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05)",
+    "llvm": "21.1.8",
+    "clang": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+    "openssl": "OpenSSL 4.0.3 29 Sep 2026 (Library: OpenSSL 4.0.3 29 Sep 2026)",
+    "python": "Python 3.13.5"
+  },
+  "lock": "07bf59a899d8ac0f84507bacf41a832a523e6e7186fa91b4ef12c0b86245c18e",
+  "method": "Clean git archive, offline cached crates, empty target, 3 jobs. /usr/bin/time -l. One sample per build. No timings compared across hardware.",
+  "build": {
+    "seed": {
+      "seconds": 49.28,
+      "peak_rss": 1154826240,
+      "bytes": 4487424,
+      "sha256": "aea4b8d3ed1a904ea76ae7a78d3b4c04c6e267ee3453368875ae41387d857d3f",
+      "warnings": [
+        "warning: associated items `parse` and `location` are never used",
+        "warning: function `specialize` is never used",
+        "warning: function `specialize_for_width` is never used",
+        "warning: methods `peek_next` and `calculate_indentation` are never used",
+        "warning: field `span` is never read",
+        "warning: struct `ComptimeEngine` is never constructed",
+        "warning: enum `ComptimeValue` is never used",
+        "warning: associated items `new`, `execute`, `set_global`, `take_generated_code`, and `emit_code` are never used",
+        "warning: struct `CFunctionDecl` is never constructed",
+        "warning: function `parse_c_header` is never used",
+        "warning: function `parse_function_decl` is never used",
+        "warning: function `parse_params` is never used",
+        "warning: function `map_c_type` is never used",
+        "warning: function `generate_extern_block` is never used",
+        "warning: `aether-lang` (bin \"aethc\") generated 14 warnings"
+      ]
+    },
+    "boot": {
+      "seconds": 26.0,
+      "peak_rss": 5013422080,
+      "bytes": 425368,
+      "sha256": "bd41a4c75cca8a6372e76dea7413e8cf7afeeb8534376a5d6338452e0c3b4937",
+      "warnings": [
+        "warning: overriding the module target triple with arm64-apple-macosx27.0.0 [-Woverride-module]"
+      ]
+    },
+    "jxz": {
+      "seconds": 0.89,
+      "peak_rss": 69959680,
+      "bytes": 121568,
+      "sha256": "c06d10dac687f0eb72c6c14adfb313b706295b0b7953448b4fb262725e210e19",
+      "warnings": [
+        "warning: overriding the module target triple with arm64-apple-macosx27.0.0 [-Woverride-module]"
+      ]
+    },
+    "app": {
+      "seconds": 0.74,
+      "peak_rss": 45760512,
+      "bytes": 33528,
+      "sha256": "15d4c14cd1accee8602a7da69ac14955e11eaef73f0297e79c2a32c103c94c25",
+      "warnings": [
+        "warning: overriding the module target triple with arm64-apple-macosx27.0.0 [-Woverride-module]"
+      ]
+    }
+  },
+  "fixed_point": {
+    "c": {
+      "sha256": "74a19bc18d12220013bd0dac4426f39d54a39f26a8ab5e243748f1117d928117",
+      "bytes": 3937770
+    },
+    "ll": {
+      "sha256": "ce36894cafee327acc25506c5de6048e57fb840518c6fdf05ae3d5c84496a82b",
+      "bytes": 5390343
+    }
+  },
+  "cases": {
+    "seed.contracts": 132,
+    "seed.math": 27,
+    "native.modules": 286,
+    "native.assets": 60,
+    "native.project": "32 slots, cursor 3"
+  },
+  "failures": [
+    {
+      "test": "native.requires",
+      "input": "fn test(x:u32)->u32 [requires x<8, ensures result<=8]{x+1} fn main()->i32{if test(2)==3{return 0;}1}\n",
+      "status": 1,
+      "diagnostic": "1:21: expected '{' to start block"
+    }
+  ]
+}

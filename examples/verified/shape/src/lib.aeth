@@ -1,0 +1,1 @@
+pub fn elements(rows:u32, columns:u32)->u32 {rows * columns}

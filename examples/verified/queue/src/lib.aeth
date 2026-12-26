@@ -1,0 +1,4 @@
+pub fn next_slot(head:u32, capacity:u32)->u32 {
+    if head + 1 == capacity {return 0;}
+    head + 1
+}
