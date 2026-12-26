@@ -1,0 +1,545 @@
+// APR1 portable framing and typed messages. Host buffers are always borrowed.
+// No struct casts on the wire, allocation, transport calls or platform handles.
+use atomic::{atomic_load_u64_acquire,atomic_store_u64_release};
+extern "C" {
+    fn memset(dst:*void,value:i32,len:usize)->*void;
+    fn memcpy(dst:*void,src:*void,len:usize)->*void;
+}
+pub const AP_ABI:u32=1;
+pub const AP_HEADER_BYTES:u32=56;
+pub const AP_OFFER_BYTES:u32=40;
+pub const AP_MIN_FRAME:u32=64;
+pub const AP_MAX_FRAME:u32=16777216;
+pub const AP_REQUEST:u32=1;
+pub const AP_RESPONSE:u32=2;
+pub const AP_EVENT:u32=3;
+pub const AP_STREAM:u32=4;
+pub const AP_FINAL:u32=1;
+pub const AP_OK:i32=0;
+pub const AP_MORE:i32=1;
+pub const AP_EMPTY:i32=2;
+pub const AP_AGAIN:i32=3;
+pub const AP_CLOSED:i32=4;
+pub const AP_INVALID:i32=-1;
+pub const AP_BOUNDS:i32=-2;
+pub const AP_FORMAT:i32=-3;
+pub const AP_VERSION:i32=-4;
+pub const AP_FEATURE:i32=-5;
+pub const AP_TYPE:i32=-6;
+pub const AP_HANDLE:i32=-7;
+pub const AP_ORDER:i32=-8;
+pub const AP_ACCESS:i32=-9;
+pub const AP_BUSY:i32=-10;
+pub const AP_IO:i32=-11;
+pub const AP_TRUNCATED:i32=-12;
+pub const AP_UNSUPPORTED:i32=-13;
+pub const AP_ALIAS:i32=-14;
+pub const AP_READ:u32=1;
+pub const AP_STABLE:u32=2;
+pub const AP_PRODUCER:u32=1;
+pub const AP_CONSUMER:u32=2;
+pub const AP_IN_PROCESS:u32=1;
+pub const AP_SHARED:u32=2;
+pub const AP_RING:u32=3;
+pub const AP_UNIX:u32=4;
+pub const AP_VSOCK:u32=5;
+pub const AP_TCP:u32=6;
+pub const AP_QUIC:u32=7;
+
+@repr(C)
+pub struct APProfile {
+    pub protocol:u32,pub first:u32,pub version:u32,pub limit:u32,pub features:u64,pub required:u64
+}
+@repr(C)
+pub struct APMeta {pub correlation:u64,pub sequence:u64,pub flags:u32,pub status:u32}
+@repr(C)
+pub struct APField {pub offset:u32,pub width:u32,pub since:u32,pub handle:u32}
+@repr(C)
+pub struct APMessage {
+    pub protocol:u32,pub id:u32,pub kind:u32,pub since:u32,pub version:u32,
+    pub reply_to:u32,pub max_tail:u32,pub count:u32,pub size:u32,pub first:u32,
+    pub features:u64,pub fields:*APField
+}
+@repr(C)
+pub struct APFrame {
+    pub meta:APMeta,pub protocol:u32,pub version:u32,pub id:u32,pub kind:u32,pub reply_to:u32,
+    pub fixed_bytes:u32,pub tail_bytes:u32,pub total:u32,pub features:u64,pub fixed:*u8,pub tail:*u8
+}
+@repr(C)
+pub struct APStream {
+    pub correlation:u64,pub next:u64,pub bytes:u64,pub protocol:u32,pub id:u32,pub version:u32,pub finished:u32
+}
+@repr(C)
+pub struct APReader {pub data:*u8,pub capacity:u32,pub used:u32,pub target:u32,pub status:i32}
+@repr(C)
+pub struct APRing {
+    pub base:*u8,pub bytes:u64,pub position:u64,pub ticket:u64,
+    pub slots:u32,pub stride:u32,pub capacity:u32,pub role:u32,pub held:u32,pub reserved:u32
+}
+@repr(C)
+pub struct APSpan {pub data:*u8,pub len:u32,pub capacity:u32,pub ticket:u64}
+
+#[no_mangle]
+pub fn ap_abi()->u32 {AP_ABI}
+#[no_mangle]
+pub fn ap_error(rc:i32)->*u8 {
+    if rc==0 {return "ok";}
+    if rc==AP_MORE {return "need more bytes";}
+    if rc==AP_EMPTY {return "no published frame";}
+    if rc==AP_AGAIN {return "retry later";}
+    if rc==AP_CLOSED {return "clean end of stream";}
+    if rc==AP_INVALID {return "invalid argument or schema descriptor";}
+    if rc==AP_BOUNDS {return "length outside limit";}
+    if rc==AP_FORMAT {return "malformed or noncanonical frame";}
+    if rc==AP_VERSION {return "incompatible schema version";}
+    if rc==AP_FEATURE {return "missing or mismatched features";}
+    if rc==AP_TYPE {return "protocol or message mismatch";}
+    if rc==AP_HANDLE {return "invalid or stale handle";}
+    if rc==AP_ORDER {return "unexpected sequence or ticket";}
+    if rc==AP_ACCESS {return "incompatible lease or permissions";}
+    if rc==AP_BUSY {return "release the current span first";}
+    if rc==AP_IO {return "transport failed";}
+    if rc==AP_TRUNCATED {return "truncated frame";}
+    if rc==AP_UNSUPPORTED {return "unsupported transport";}
+    if rc==AP_ALIAS {return "overlapping input and output";}
+    "unknown protocol status"
+}
+
+fn get32(p:*u8)->u32 {
+    (p[0] as u32)|((p[1] as u32)<<8)|((p[2] as u32)<<16)|((p[3] as u32)<<24)
+}
+fn put32(p:*u8,v:u32) {
+    p[0]=v as u8;p[1]=(v>>8) as u8;p[2]=(v>>16) as u8;p[3]=(v>>24) as u8;
+}
+fn get64(p:*u8)->u64 {(get32(p) as u64)|((get32(p+4) as u64)<<32)}
+fn put64(p:*u8,v:u64) {put32(p,v as u32);put32(p+4,(v>>32) as u32);}
+fn little()->bool {
+    let x:u16=1;
+    let b:*u8=(&x as *u16) as *u8;
+    b[0]==1
+}
+fn scalar(dst:*u8,src:*u8,width:u32) {
+    if little() {memcpy(dst as *void,src as *void,width as usize);}
+    else {
+        let mut i:u32=0;
+        while i<width {dst[i]=src[width-1-i];i+=1;}
+    }
+}
+fn overlap(a:*u8,n:u32,b:*u8,m:u32)->bool {
+    if n==0 || m==0 {return false;}
+    let x:u64=a as u64;
+    let y:u64=b as u64;
+    if x<=y {return y-x<(n as u64);}
+    x-y<(m as u64)
+}
+#[no_mangle]
+pub fn ap_handle(slot:u32,generation:u32)->u64 {
+    if slot==0 || generation==0 {return 0;}
+    ((generation as u64)<<32)|(slot as u64)
+}
+#[no_mangle]
+pub fn ap_resolve(handle:u64,slot:u32,generation:u32,granted:u32,requested:u32)->i32 {
+    if handle==0 || handle!=ap_handle(slot,generation) {return AP_HANDLE;}
+    if (requested&granted)!=requested {return AP_ACCESS;}
+    0
+}
+fn profile(p:*APProfile)->i32 {
+    if p==0 as *APProfile || p.protocol==0 {return AP_INVALID;}
+    if p.first==0 || p.version<p.first || p.version>65535 {return AP_VERSION;}
+    if p.limit<AP_MIN_FRAME || p.limit>AP_MAX_FRAME {return AP_BOUNDS;}
+    if (p.features&p.required)!=p.required {return AP_FEATURE;}
+    0
+}
+#[no_mangle]
+pub fn ap_offer_write(p:*APProfile,dst:*u8,capacity:u32)->i32 {
+    let rc:i32=profile(p);
+    if rc!=0 {return rc;}
+    if dst==0 as *u8 {return AP_INVALID;}
+    if capacity<AP_OFFER_BYTES {return AP_BOUNDS;}
+    dst[0]=65;dst[1]=80;dst[2]=79;dst[3]=49;
+    put32(dst+4,p.protocol);put32(dst+8,p.first);put32(dst+12,p.version);
+    put32(dst+16,p.limit);put32(dst+20,0);put64(dst+24,p.features);put64(dst+32,p.required);
+    0
+}
+#[no_mangle]
+pub fn ap_offer_read(src:*u8,n:u32,out:*APProfile)->i32 {
+    if src==0 as *u8 || out==0 as *APProfile {return AP_INVALID;}
+    if n!=AP_OFFER_BYTES {return AP_BOUNDS;}
+    if src[0]!=65 || src[1]!=80 || src[2]!=79 || src[3]!=49 || get32(src+20)!=0 {return AP_FORMAT;}
+    let p:APProfile=APProfile{protocol:get32(src+4),first:get32(src+8),version:get32(src+12),
+        limit:get32(src+16),features:get64(src+24),required:get64(src+32)};
+    let rc:i32=profile(&p as *APProfile);
+    if rc==0 {*out=p;}
+    rc
+}
+#[no_mangle]
+pub fn ap_negotiate(a:*APProfile,b:*APProfile,out:*APProfile)->i32 {
+    if out==0 as *APProfile {return AP_INVALID;}
+    let ra:i32=profile(a);if ra!=0 {return ra;}
+    let rb:i32=profile(b);if rb!=0 {return rb;}
+    if a.protocol!=b.protocol {return AP_TYPE;}
+    let v:u32=if a.version<b.version {a.version} else {b.version};
+    if v<a.first || v<b.first {return AP_VERSION;}
+    let need:u64=a.required|b.required;
+    let features:u64=a.features&b.features;
+    if (features&need)!=need {return AP_FEATURE;}
+    *out=APProfile{protocol:a.protocol,first:v,version:v,
+        limit:if a.limit<b.limit {a.limit} else {b.limit},features:features,required:need};
+    0
+}
+
+fn aligned(n:u32,a:u32)->u32 {(n+a-1)&(~(a-1))}
+fn shape(p:*APProfile,m:*APMessage,out:*u32)->i32 {
+    let rc:i32=profile(p);
+    if rc!=0 {return rc;}
+    if m==0 as *APMessage || m.id==0 || m.kind<1 || m.kind>4 || m.count==0 ||
+       m.count>64 || m.fields==0 as *APField || m.first==0 || m.since<m.first ||
+       m.since>m.version || m.version>65535 || m.max_tail>AP_MAX_FRAME ||
+       (m.kind==AP_RESPONSE)!=(m.reply_to!=0) {return AP_INVALID;}
+    if m.protocol!=p.protocol {return AP_TYPE;}
+    if p.version<m.since || p.version>m.version {return AP_VERSION;}
+    if (p.features&m.features)!=m.features {return AP_FEATURE;}
+    let mut pos:u32=0;
+    let mut boundary:u32=1;
+    let mut live:u32=0;
+    let mut v:u32=m.since;
+    let mut i:u32=0;
+    while i<m.count {
+        let f:*APField=&mut m.fields[i] as *APField;
+        let w:u32=f.width;
+        if (w!=1 && w!=2 && w!=4 && w!=8) || f.offset!=aligned(pos,w) ||
+           f.since<v || f.since>m.version || (i==0 && f.since!=m.since) ||
+           f.handle>1 || (f.handle!=0 && w!=8) {return AP_INVALID;}
+        v=f.since;pos=f.offset+w;
+        if w>boundary {boundary=w;}
+        if v<=p.version {live=pos;}
+        i+=1;
+    }
+    if aligned(pos,boundary)!=m.size {return AP_INVALID;}
+    *out=aligned(live,8);
+    0
+}
+fn metadata(kind:u32,meta:*APMeta,reply:u32)->i32 {
+    if kind<AP_REQUEST || kind>AP_STREAM {return AP_TYPE;}
+    if (kind!=AP_EVENT && meta.correlation==0) || (kind!=AP_STREAM && meta.flags!=0) ||
+       meta.flags>1 || (kind!=AP_RESPONSE && meta.status!=0) ||
+       (kind==AP_RESPONSE)!=(reply!=0) || (kind<=AP_RESPONSE && meta.sequence!=0) {return AP_FORMAT;}
+    0
+}
+#[no_mangle]
+pub fn ap_measure(p:*APProfile,m:*APMessage,tail_bytes:u32,total:*u32)->i32 {
+    if total==0 as *u32 {return AP_INVALID;}
+    let mut fixed:u32=0;
+    let rc:i32=shape(p,m,&mut fixed as *u32);
+    if rc!=0 {return rc;}
+    if tail_bytes>m.max_tail || AP_HEADER_BYTES+fixed+tail_bytes>p.limit {return AP_BOUNDS;}
+    *total=AP_HEADER_BYTES+fixed+tail_bytes;
+    0
+}
+fn valid_handle(p:*u8)->bool {get32(p)!=0 && get32(p+4)!=0}
+#[no_mangle]
+pub fn ap_pack(p:*APProfile,m:*APMessage,meta:*APMeta,value:*void,tail:*u8,tail_bytes:u32,
+               dst:*u8,capacity:u32,written:*u32)->i32 {
+    if meta==0 as *APMeta || value==0 as *void || dst==0 as *u8 || written==0 as *u32 ||
+       (tail_bytes!=0 && tail==0 as *u8) {return AP_INVALID;}
+    let mut n:u32=0;
+    let rc:i32=ap_measure(p,m,tail_bytes,&mut n as *u32);
+    if rc!=0 {return rc;}
+    if n>capacity {return AP_BOUNDS;}
+    let state:i32=metadata(m.kind,meta,m.reply_to);
+    if state!=0 {return state;}
+    let prefix:u32=n-tail_bytes;
+    let src:*u8=value as *u8;
+    if overlap(src,m.size,dst,n) || (tail!=dst+prefix && overlap(tail,tail_bytes,dst,n)) {return AP_ALIAS;}
+    let mut i:u32=0;
+    while i<m.count && m.fields[i].since<=p.version {
+        if m.fields[i].handle!=0 && !valid_handle(src+m.fields[i].offset) {return AP_HANDLE;}
+        i+=1;
+    }
+    // All failures precede the first output write, including handle checks.
+    dst[0]=65;dst[1]=80;dst[2]=82;dst[3]=49;
+    put32(dst+4,n);put32(dst+8,p.protocol);
+    dst[12]=p.version as u8;dst[13]=(p.version>>8) as u8;
+    dst[14]=m.kind as u8;dst[15]=meta.flags as u8;
+    put32(dst+16,m.id);put32(dst+20,prefix-AP_HEADER_BYTES);
+    put64(dst+24,m.features);put64(dst+32,meta.correlation);put64(dst+40,meta.sequence);
+    put32(dst+48,meta.status);put32(dst+52,m.reply_to);
+    let fixed:*u8=dst+AP_HEADER_BYTES;
+    memset(fixed as *void,0,(prefix-AP_HEADER_BYTES) as usize);
+    i=0;
+    while i<m.count && m.fields[i].since<=p.version {
+        let f:*APField=&mut m.fields[i] as *APField;
+        scalar(fixed+f.offset,src+f.offset,f.width);
+        i+=1;
+    }
+    if tail_bytes!=0 && tail!=dst+prefix {memcpy((dst+prefix) as *void,tail as *void,tail_bytes as usize);}
+    *written=n;
+    0
+}
+
+fn frame_size(src:*u8,limit:u32)->u32 {
+    if src[0]!=65 || src[1]!=80 || src[2]!=82 || src[3]!=49 {return 0;}
+    let n:u32=get32(src+4);
+    if n<AP_MIN_FRAME || n>limit {return 0;}
+    n
+}
+pub fn ap_frame()->APFrame {
+    APFrame{meta:APMeta{correlation:0,sequence:0,flags:0,status:0},protocol:0,version:0,id:0,
+        kind:0,reply_to:0,fixed_bytes:0,tail_bytes:0,total:0,features:0,fixed:0 as *u8,tail:0 as *u8}
+}
+#[no_mangle]
+pub fn ap_inspect(src:*u8,n:u32,out:*APFrame)->i32 {
+    if src==0 as *u8 || out==0 as *APFrame {return AP_INVALID;}
+    if n<AP_HEADER_BYTES {return AP_TRUNCATED;}
+    let total:u32=frame_size(src,AP_MAX_FRAME);
+    if total>n {return AP_TRUNCATED;}
+    if total!=n || get32(src+8)==0 || get32(src+16)==0 {return AP_FORMAT;}
+    let fixed:u32=get32(src+20);
+    let version:u32=(src[12] as u32)|((src[13] as u32)<<8);
+    if version==0 || fixed==0 || (fixed&7)!=0 || fixed>512 || fixed>n-AP_HEADER_BYTES {return AP_FORMAT;}
+    let k:u32=src[14] as u32;
+    let reply:u32=get32(src+52);
+    let meta:APMeta=APMeta{correlation:get64(src+32),sequence:get64(src+40),flags:src[15] as u32,
+                           status:get32(src+48)};
+    let state:i32=metadata(k,&meta as *APMeta,reply);
+    if state!=0 {return state;}
+    *out=APFrame{meta:meta,protocol:get32(src+8),version:version,id:get32(src+16),kind:k,
+        reply_to:reply,fixed_bytes:fixed,tail_bytes:n-AP_HEADER_BYTES-fixed,total:n,features:get64(src+24),
+        fixed:src+AP_HEADER_BYTES,tail:src+AP_HEADER_BYTES+fixed};
+    0
+}
+#[no_mangle]
+pub fn ap_validate(p:*APProfile,m:*APMessage,src:*u8,n:u32,out:*APFrame)->i32 {
+    if out==0 as *APFrame {return AP_INVALID;}
+    let mut frame:APFrame=ap_frame();
+    let rc:i32=ap_inspect(src,n,&mut frame as *APFrame);
+    if rc!=0 {return rc;}
+    let mut size:u32=0;
+    let status:i32=ap_measure(p,m,frame.tail_bytes,&mut size as *u32);
+    if status!=0 {return status;}
+    if frame.protocol!=p.protocol || frame.id!=m.id || frame.kind!=m.kind || frame.reply_to!=m.reply_to {
+        return AP_TYPE;
+    }
+    if frame.version!=p.version {return AP_VERSION;}
+    if frame.features!=m.features {return AP_FEATURE;}
+    if frame.total!=size {return AP_FORMAT;}
+    let mut i:u32=0;
+    let mut cursor:u32=0;
+    while i<m.count && m.fields[i].since<=p.version {
+        let f:*APField=&mut m.fields[i] as *APField;
+        while cursor<f.offset {if frame.fixed[cursor]!=0 {return AP_FORMAT;}cursor+=1;}
+        if f.handle!=0 && !valid_handle(frame.fixed+f.offset) {return AP_HANDLE;}
+        cursor=f.offset+f.width;
+        i+=1;
+    }
+    while cursor<frame.fixed_bytes {if frame.fixed[cursor]!=0 {return AP_FORMAT;}cursor+=1;}
+    *out=frame;
+    0
+}
+#[no_mangle]
+pub fn ap_unpack(p:*APProfile,m:*APMessage,src:*u8,n:u32,value:*void,out:*APFrame)->i32 {
+    if value==0 as *void || out==0 as *APFrame {return AP_INVALID;}
+    let mut frame:APFrame=ap_frame();
+    let status:i32=ap_validate(p,m,src,n,&mut frame as *APFrame);
+    if status!=0 {return status;}
+    let dst:*u8=value as *u8;
+    if overlap(src,n,dst,m.size) {return AP_ALIAS;}
+    memset(value,0,m.size as usize);
+    let mut i:u32=0;
+    while i<m.count && m.fields[i].since<=p.version {
+        let f:*APField=&mut m.fields[i] as *APField;
+        scalar(dst+f.offset,frame.fixed+f.offset,f.width);
+        i+=1;
+    }
+    *out=frame;
+    0
+}
+#[no_mangle]
+pub fn ap_borrow(p:*APProfile,m:*APMessage,src:*u8,n:u32,rights:u32,live:u64,
+                 expected:u64,out:*APFrame)->i32 {
+    if (rights&3)!=3 || live==0 || live!=expected || ((src as usize)&7)!=0 || !little() {return AP_ACCESS;}
+    if out==0 as *APFrame {return AP_INVALID;}
+    let mut frame:APFrame=ap_frame();
+    let rc:i32=ap_validate(p,m,src,n,&mut frame as *APFrame);
+    if rc!=0 {return rc;}
+    if m.fields[m.count-1].since>p.version || m.size>frame.fixed_bytes {return AP_VERSION;}
+    *out=frame;
+    0
+}
+#[no_mangle]
+pub fn ap_match(req:*APFrame,res:*APFrame)->i32 {
+    if req==0 as *APFrame || res==0 as *APFrame {return AP_INVALID;}
+    if req.kind!=AP_REQUEST || res.kind!=AP_RESPONSE || req.id!=res.reply_to ||
+       req.protocol!=res.protocol || req.version!=res.version {return AP_TYPE;}
+    if req.meta.correlation==0 || req.meta.correlation!=res.meta.correlation {return AP_ORDER;}
+    0
+}
+#[no_mangle]
+pub fn ap_stream_accept(s:*APStream,f:*APFrame,limit:u64)->i32 {
+    if s==0 as *APStream || f==0 as *APFrame {return AP_INVALID;}
+    if f.kind!=AP_STREAM {return AP_TYPE;}
+    if s.finished!=0 || s.next!=f.meta.sequence || s.next==18446744073709551615 ||
+       (s.next!=0 && (s.id!=f.id || s.protocol!=f.protocol || s.version!=f.version ||
+                      s.correlation!=f.meta.correlation)) {return AP_ORDER;}
+    if s.bytes>limit || (f.tail_bytes as u64)>limit-s.bytes {return AP_BOUNDS;}
+    s.correlation=f.meta.correlation;s.protocol=f.protocol;s.id=f.id;s.version=f.version;
+    s.next+=1;s.bytes+=f.tail_bytes as u64;s.finished=f.meta.flags&AP_FINAL;
+    0
+}
+
+#[no_mangle]
+pub fn ap_reader_reset(r:*APReader) {
+    if r!=0 as *APReader {r.used=0;r.target=8;r.status=AP_MORE;}
+}
+#[no_mangle]
+pub fn ap_reader_init(r:*APReader,storage:*u8,capacity:u32)->i32 {
+    if r==0 as *APReader || storage==0 as *u8 {return AP_INVALID;}
+    if capacity<AP_MIN_FRAME || capacity>AP_MAX_FRAME {return AP_BOUNDS;}
+    r.data=storage;r.capacity=capacity;
+    ap_reader_reset(r);
+    0
+}
+#[no_mangle]
+pub fn ap_feed(r:*APReader,data:*u8,count:u32,consumed:*u32)->i32 {
+    if r==0 as *APReader || consumed==0 as *u32 || (count!=0 && data==0 as *u8) {return AP_INVALID;}
+    *consumed=0;
+    if r.data==0 as *u8 || r.capacity<AP_MIN_FRAME || r.capacity>AP_MAX_FRAME ||
+       r.target>r.capacity || r.target<8 || r.used>r.target {return AP_INVALID;}
+    if r.status!=AP_MORE {return r.status;}
+    let mut done:u32=0;
+    while done<count {
+        let missing:u32=r.target-r.used;
+        let take:u32=if missing<count-done {missing} else {count-done};
+        if data+done!=r.data+r.used {
+            if overlap(data+done,take,r.data+r.used,take) {r.status=AP_ALIAS;return AP_ALIAS;}
+            memcpy((r.data+r.used) as *void,(data+done) as *void,take as usize);
+        }
+        done+=take;r.used+=take;*consumed=done;
+        if r.used==r.target {
+            if r.target==8 {
+                let size:u32=frame_size(r.data,r.capacity);
+                if size==0 {r.status=AP_FORMAT;return AP_FORMAT;}
+                r.target=size;
+            } else {
+                let mut frame:APFrame=ap_frame();
+                r.status=ap_inspect(r.data,r.used,&mut frame as *APFrame);
+                return r.status;
+            }
+        }
+    }
+    AP_MORE
+}
+#[no_mangle]
+pub fn ap_reader_finish(r:*APReader)->i32 {
+    if r==0 as *APReader {return AP_INVALID;}
+    if r.status!=AP_MORE {return r.status;}
+    if r.used!=0 {return AP_TRUNCATED;}
+    AP_CLOSED
+}
+
+// SPSC frame slots. Configuration and each cursor occupy separate cache lines.
+// Each endpoint snapshots geometry once, then trusts only bounded cursor deltas.
+#[no_mangle]
+pub fn ap_ring_bytes(slots:u32,capacity:u32)->u64 {
+    if slots==0 || slots>65536 || capacity<AP_MIN_FRAME || capacity>AP_MAX_FRAME {return 0;}
+    192+(slots as u64)*(aligned(capacity,64) as u64)
+}
+fn mapping(map:*void,bytes:u64)->bool {
+    let address:u64=map as u64;
+    address!=0 && (address&63)==0 && bytes>=192 && bytes<=((~(0 as usize)) as u64)-address
+}
+#[no_mangle]
+pub fn ap_ring_init(map:*void,bytes:u64,slots:u32,capacity:u32)->i32 {
+    if !mapping(map,bytes) {return AP_INVALID;}
+    let n:u64=ap_ring_bytes(slots,capacity);
+    if n==0 || n>bytes {return AP_BOUNDS;}
+    let p:*u8=map as *u8;
+    memset(map,0,192);
+    p[0]=65;p[1]=80;p[2]=81;p[3]=49;
+    put32(p+4,slots);put32(p+8,capacity);put32(p+12,aligned(capacity,64));
+    atomic_store_u64_release((p+64) as *u64,0);
+    atomic_store_u64_release((p+128) as *u64,0);
+    0
+}
+#[no_mangle]
+pub fn ap_ring_open(map:*void,bytes:u64,role:u32,r:*APRing)->i32 {
+    if !mapping(map,bytes) || r==0 as *APRing || (role!=AP_PRODUCER && role!=AP_CONSUMER) {
+        return AP_INVALID;
+    }
+    let p:*u8=map as *u8;
+    if p[0]!=65 || p[1]!=80 || p[2]!=81 || p[3]!=49 {return AP_FORMAT;}
+    let slots:u32=get32(p+4);
+    let capacity:u32=get32(p+8);
+    let n:u64=ap_ring_bytes(slots,capacity);
+    if n==0 || n>bytes || get32(p+12)!=aligned(capacity,64) {return AP_BOUNDS;}
+    *r=APRing{base:p,bytes:n,position:0,ticket:0,slots:slots,stride:aligned(capacity,64),
+              capacity:capacity,role:role,held:0,reserved:0};
+    0
+}
+fn slot_ptr(r:*APRing)->*u8 {
+    r.base+192+(r.position%(r.slots as u64))*(r.stride as u64)
+}
+fn claim(r:*APRing,out:*APSpan,role:u32)->i32 {
+    if r==0 as *APRing || out==0 as *APSpan || r.role!=role || r.base==0 as *u8 {return AP_INVALID;}
+    if r.held!=0 {return AP_BUSY;}
+    let head:u64=atomic_load_u64_acquire((r.base+64) as *u64);
+    let tail:u64=atomic_load_u64_acquire((r.base+128) as *u64);
+    if head<tail || head-tail>(r.slots as u64) || r.ticket==18446744073709551615 {return AP_ORDER;}
+    if role==AP_PRODUCER {
+        if head==18446744073709551615 {return AP_ORDER;}
+        if head-tail==(r.slots as u64) {return AP_AGAIN;}
+        r.position=head;
+    } else {
+        if head==tail {return AP_EMPTY;}
+        r.position=tail;
+    }
+    let ptr:*u8=slot_ptr(r);
+    let mut n:u32=0;
+    if role==AP_CONSUMER {
+        n=frame_size(ptr,r.capacity);
+        let mut tmp:APFrame=ap_frame();
+        if n==0 || ap_inspect(ptr,n,&mut tmp as *APFrame)!=0 {
+            // Discard just the malformed slot, never skip a following frame.
+            atomic_store_u64_release((r.base+128) as *u64,tail+1);
+            return AP_FORMAT;
+        }
+    }
+    r.ticket+=1;r.held=1;
+    *out=APSpan{data:ptr,len:n,capacity:r.capacity,ticket:r.ticket};
+    0
+}
+#[no_mangle]
+pub fn ap_reserve(r:*APRing,out:*APSpan)->i32 {claim(r,out,AP_PRODUCER)}
+#[no_mangle]
+pub fn ap_acquire(r:*APRing,out:*APSpan)->i32 {claim(r,out,AP_CONSUMER)}
+#[no_mangle]
+pub fn ap_publish(r:*APRing,ticket:u64,size:u32)->i32 {
+    if r==0 as *APRing || r.role!=AP_PRODUCER {return AP_INVALID;}
+    if r.held==0 || ticket!=r.ticket {return AP_ORDER;}
+    if size>r.capacity {return AP_BOUNDS;}
+    let mut tmp:APFrame=ap_frame();
+    let rc:i32=ap_inspect(slot_ptr(r),size,&mut tmp as *APFrame);
+    if rc!=0 {return rc;}
+    atomic_store_u64_release((r.base+64) as *u64,r.position+1);
+    r.held=0;
+    0
+}
+#[no_mangle]
+pub fn ap_release(r:*APRing,ticket:u64)->i32 {
+    if r==0 as *APRing {return AP_INVALID;}
+    if r.held==0 || r.ticket!=ticket {return AP_ORDER;}
+    if r.role==AP_CONSUMER {atomic_store_u64_release((r.base+128) as *u64,r.position+1);}
+    r.held=0;
+    0
+}
+#[no_mangle]
+pub fn ap_choose(available:u32,allowed:u32,preference:*u32,count:u32)->u32 {
+    if preference==0 as *u32 || count>7 {return 0;}
+    let mut i:u32=0;
+    while i<count {
+        let k:u32=preference[i];
+        if k>=1 && k<=7 && ((1<<k)&available&allowed)!=0 {return k;}
+        i+=1;
+    }
+    0
+}

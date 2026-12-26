@@ -1,0 +1,111 @@
+// Generated C descriptors are immutable. Both C++ and Swift call the same ABI.
+use schema::*;
+use sys_protocol::*;
+extern "C" {fn fprintf(f:*void,fmt:*u8,...)->i32;}
+
+fn emit_struct(f:*void,s:*ProtoSchema,m:*ProtoMsg) {
+    let p:*u8=s.name;let n:*u8=m.name;let r:*APMessage=&mut m.rule as *APMessage;
+    fprintf(f,"\n#define AP_%s_id_%s %uu\ntypedef struct {\n",p,n,r.id);
+    let mut i:u32=0;
+    while i<r.count {
+        let sign:*u8=if m.fields[i].ty[0]==105 {"int"} else {"uint"};
+        fprintf(f,"    %s%u_t f_%s;\n",sign,m.layout[i].width*8,m.fields[i].name);
+        i+=1;
+    }
+    fprintf(f,"} ap_%s_msg_%s;\n",p,n);
+    fprintf(f,"AP_%s_ASSERT(sizeof(ap_%s_msg_%s)==%u,\"host struct size\");\n",p,p,n,r.size);
+    i=0;
+    while i<r.count {
+        fprintf(f,"AP_%s_ASSERT(offsetof(ap_%s_msg_%s,f_%s)==%u,\"field offset\");\n",
+                p,p,n,m.fields[i].name,m.layout[i].offset);
+        i+=1;
+    }
+    fprintf(f,"static inline const APMessage *ap_%s_spec_%s(void) {\n    static const APField fields[]={\n",p,n);
+    i=0;
+    while i<r.count {
+        let x:*APField=&mut m.layout[i] as *APField;
+        fprintf(f,"        {%u,%u,%u,%u},\n",x.offset,x.width,x.since,x.handle);
+        i+=1;
+    }
+    fprintf(f,"    };\n    static const APMessage spec={%uu,%uu,%u,%u,%u,%uu,%u,%u,%u,%u,UINT64_C(%llu),fields};\n",
+            s.id,r.id,r.kind,r.since,s.version,r.reply_to,r.max_tail,r.count,r.size,s.first,r.features);
+    fprintf(f,"%s","    return &spec;\n}\n");
+    fprintf(f,"static inline int32_t ap_%s_encode_%s(const APProfile *p,const APMeta *meta,\n",p,n);
+    fprintf(f,"    const ap_%s_msg_%s *v,const uint8_t *tail,uint32_t len,uint8_t *dst,uint32_t cap,uint32_t *used) {\n",p,n);
+    fprintf(f,"    return ap_pack(p,ap_%s_spec_%s(),meta,v,tail,len,dst,cap,used);\n}\n",p,n);
+    fprintf(f,"static inline int32_t ap_%s_decode_%s(const APProfile *p,const uint8_t *src,uint32_t len,\n",p,n);
+    fprintf(f,"    ap_%s_msg_%s *v,APFrame *frame) {\n",p,n);
+    fprintf(f,"    return ap_unpack(p,ap_%s_spec_%s(),src,len,v,frame);\n}\n",p,n);
+}
+pub fn emit_c(f:*void,s:*ProtoSchema) {
+    let p:*u8=s.name;
+    fprintf(f,"/* Generated APR1 schema. Link libaether_protocol.a. */\n#ifndef AP_%s_GENERATED_H\n#define AP_%s_GENERATED_H\n",p,p);
+    fprintf(f,"#include <stddef.h>\n#include \"asys_protocol.h\"\n#ifdef __cplusplus\n#define AP_%s_ASSERT static_assert\n#else\n#define AP_%s_ASSERT _Static_assert\n#endif\n",p,p);
+    fprintf(f,"static inline APProfile ap_%s_profile(void) {\n",p);
+    fprintf(f,"    APProfile p={%uu,%u,%u,AP_MAX_FRAME,UINT64_C(%llu),0}; return p;\n}\n",s.id,s.first,s.version,s.features);
+    let mut i:u32=0;
+    while i<s.nfeatures {
+        fprintf(f,"#define AP_%s_feature_%s UINT64_C(%llu)\n",p,s.feature[i].name,s.feature[i].value);i+=1;
+    }
+    i=0;
+    while i<s.nerrors {
+        fprintf(f,"#define AP_%s_error_%s %lluu\n",p,s.error[i].name,s.error[i].value);i+=1;
+    }
+    fprintf(f,"static inline const char *ap_%s_error_name(uint32_t status) {\n    switch (status) {\n    case 0: return \"ok\";\n",p);
+    i=0;
+    while i<s.nerrors {
+        fprintf(f,"    case %lluu: return \"%s\";\n",s.error[i].value,s.error[i].name);i+=1;
+    }
+    fprintf(f,"%s","    default: return \"unknown\";\n    }\n}\n");
+    i=0;
+    while i<s.count {emit_struct(f,s,&mut s.messages[i] as *ProtoMsg);i+=1;}
+    fprintf(f,"\nstatic inline const APMessage *ap_%s_message(uint32_t id) {\n    switch (id) {\n",p);
+    i=0;
+    while i<s.count {
+        fprintf(f,"    case %uu: return ap_%s_spec_%s();\n",s.messages[i].rule.id,p,s.messages[i].name);i+=1;
+    }
+    fprintf(f,"    default: return NULL;\n    }\n}\n#undef AP_%s_ASSERT\n#endif\n",p);
+}
+
+pub fn emit_cpp(f:*void,s:*ProtoSchema) {
+    let p:*u8=s.name;
+    fprintf(f,"#pragma once\n#include \"protocol.h\"\nnamespace ap_%s {\n",p);
+    fprintf(f,"inline APProfile profile() noexcept { return ap_%s_profile(); }\n",p);
+    let mut i:u32=0;
+    while i<s.count {
+        let n:*u8=s.messages[i].name;
+        fprintf(f,"struct %s_codec {\n    using value_type = ::ap_%s_msg_%s;\n",n,p,n);
+        fprintf(f,"%s","    static int32_t encode(const APProfile& p,const APMeta& meta,const value_type& v,\n");
+        fprintf(f,"%s","        const uint8_t *tail,uint32_t len,uint8_t *dst,uint32_t cap,uint32_t& used) noexcept {\n");
+        fprintf(f,"        return ap_%s_encode_%s(&p,&meta,&v,tail,len,dst,cap,&used);\n    }\n",p,n);
+        fprintf(f,"%s","    static int32_t decode(const APProfile& p,const uint8_t *src,uint32_t len,\n");
+        fprintf(f,"%s","        value_type& v,APFrame& frame) noexcept {\n");
+        fprintf(f,"        return ap_%s_decode_%s(&p,src,len,&v,&frame);\n    }\n};\n",p,n);
+        i+=1;
+    }
+    fprintf(f,"%s","}\n");
+}
+
+pub fn emit_swift(f:*void,s:*ProtoSchema) {
+    let p:*u8=s.name;
+    fprintf(f,"import AP_%s\npublic struct AP_%s_error: Error { public let code: Int32 }\n",p,p);
+    fprintf(f,"private func checked(_ rc: Int32) throws { if rc != 0 { throw AP_%s_error(code: rc) } }\n",p);
+    let mut i:u32=0;
+    while i<s.count {
+        let n:*u8=s.messages[i].name;
+        fprintf(f,"\npublic extension ap_%s_msg_%s {\n",p,n);
+        fprintf(f,"%s","    func encoded(_ profile: APProfile, _ meta: APMeta, tail: [UInt8] = []) throws -> [UInt8] {\n");
+        fprintf(f,"        guard let count = UInt32(exactly: tail.count) else { throw AP_%s_error(code: -2) }\n",p);
+        fprintf(f,"%s","        var p = profile, m = meta, value = self, n: UInt32 = 0\n");
+        fprintf(f,"        try checked(ap_measure(&p, ap_%s_spec_%s(), count, &n))\n",p,n);
+        fprintf(f,"%s","        var data = [UInt8](repeating: 0, count: Int(n)), written: UInt32 = 0\n");
+        fprintf(f,"        try checked(ap_%s_encode_%s(&p, &m, &value, tail, count, &data, n, &written))\n",p,n);
+        fprintf(f,"%s","        return data\n    }\n");
+        fprintf(f,"%s","    static func decoded(_ data: [UInt8], _ profile: APProfile) throws -> (Self, APMeta, [UInt8]) {\n");
+        fprintf(f,"        guard let n = UInt32(exactly: data.count) else { throw AP_%s_error(code: -2) }\n",p);
+        fprintf(f,"%s","        var p = profile, value = Self(), frame = APFrame()\n");
+        fprintf(f,"        try checked(ap_%s_decode_%s(&p, data, n, &value, &frame))\n",p,n);
+        fprintf(f,"%s","        return (value, frame.meta, Array(data.suffix(Int(frame.tail_bytes))))\n    }\n}\n");
+        i+=1;
+    }
+}

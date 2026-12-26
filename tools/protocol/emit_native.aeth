@@ -1,0 +1,137 @@
+// Aether source bindings and a dependency-free Rust crate. Field names carry
+// a prefix so schema names that are language keywords remain usable.
+use schema::*;
+use sys_protocol::*;
+extern "C" {fn fprintf(f:*void,fmt:*u8,...)->i32;}
+
+fn emit_type(f:*void,p:*u8,m:*ProtoMsg,rust:bool) {
+    if rust {fprintf(f,"%s","\n#[repr(C)]\n#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]\n");}
+    else {fprintf(f,"%s","\n@repr(C)\n");}
+    fprintf(f,"pub struct ap_%s_msg_%s {\n",p,m.name);
+    let mut i:u32=0;
+    while i<m.rule.count {
+        let ty:*u8=if m.layout[i].handle!=0 {"u64"} else {m.fields[i].ty};
+        fprintf(f,"    pub f_%s: %s",m.fields[i].name,ty);
+        i+=1;
+        if i<m.rule.count {fprintf(f,"%s",",");}
+        fprintf(f,"%s","\n");
+    }
+    fprintf(f,"%s","}\n");
+}
+fn native_prelude(f:*void,s:*ProtoSchema,rust:bool) {
+    let p:*u8=s.name;
+    fprintf(f,"pub fn ap_%s_profile() -> APProfile {\n",p);
+    fprintf(f,"    APProfile{protocol:%u, first:%u, version:%u, limit:16777216, features:%llu, required:0}\n}\n",
+            s.id,s.first,s.version,s.features);
+    let mut i:u32=0;
+    while i<s.nfeatures {
+        fprintf(f,"pub const AP_%s_feature_%s:u64=%llu;\n",p,s.feature[i].name,s.feature[i].value);i+=1;
+    }
+    i=0;
+    while i<s.nerrors {
+        fprintf(f,"pub const AP_%s_error_%s:u32=%llu;\n",p,s.error[i].name,s.error[i].value);i+=1;
+    }
+    i=0;
+    while i<s.count {
+        fprintf(f,"pub const AP_%s_id_%s:u32=%u;\n",p,s.messages[i].name,s.messages[i].rule.id);i+=1;
+    }
+    fprintf(f,"pub fn ap_%s_error_name(status:u32) -> %s {\n    if status==0 {return \"ok\";}\n",
+            p,if rust {"&'static str"} else {"*u8"});
+    i=0;
+    while i<s.nerrors {
+        fprintf(f,"    if status==%llu {return \"%s\";}\n",s.error[i].value,s.error[i].name);i+=1;
+    }
+    fprintf(f,"%s","    \"unknown\"\n}\n");
+}
+fn spec(f:*void,p:*u8,m:*ProtoMsg,rust:bool) {
+    let a:*APMessage=&mut m.rule as *APMessage;
+    let mut i:u32=0;
+    if rust {
+        fprintf(f,"    fn spec() -> APMessage {\n        static FIELDS: [APField; %u] = [\n",a.count);
+    } else {
+        fprintf(f,"pub fn ap_%s_spec_%s(fields:*APField) -> APMessage {\n",p,m.name);
+    }
+    while i<a.count {
+        let x:*APField=&mut m.layout[i] as *APField;
+        if !rust {fprintf(f,"    fields[%u]=",i);}
+        else {fprintf(f,"%s","            ");}
+        fprintf(f,"APField{offset:%u,width:%u,since:%u,handle:%u}%s\n",
+                x.offset,x.width,x.since,x.handle,if rust {","} else {";"});
+        i+=1;
+    }
+    if rust {fprintf(f,"%s","        ];\n    ");}
+    fprintf(f,"    APMessage{protocol:%u,id:%u,kind:%u,since:%u,version:%u,reply_to:%u,\n",
+            a.protocol,a.id,a.kind,a.since,a.version,a.reply_to);
+    fprintf(f,"        max_tail:%u,count:%u,size:",a.max_tail,a.count);
+    if rust {fprintf(f,"%s","core::mem::size_of::<Self>() as u32");}
+    else {fprintf(f,"size_of(ap_%s_msg_%s) as u32",p,m.name);}
+    fprintf(f,",first:%u,features:%llu,fields:%s}\n",a.first,a.features,if rust {"FIELDS.as_ptr()"} else {"fields"});
+    if rust {fprintf(f,"%s","    ");}
+    fprintf(f,"%s","}\n");
+}
+fn aether_spec(f:*void,p:*u8,m:*ProtoMsg) {
+    fprintf(f,"    let mut fs:[APField;%u]=[APField{offset:0,width:0,since:0,handle:0};%u];\n",m.rule.count,m.rule.count);
+    fprintf(f,"    let schema:APMessage=ap_%s_spec_%s(&mut fs[0] as *APField);\n",p,m.name);
+}
+pub fn emit_aether(f:*void,s:*ProtoSchema) {
+    fprintf(f,"%s","// Generated APR1 bindings. Use with sys_protocol from the SDK.\nuse sys_protocol::*;\n");
+    native_prelude(f,s,false);
+    let p:*u8=s.name;
+    let mut i:u32=0;
+    while i<s.count {
+        let m:*ProtoMsg=&mut s.messages[i] as *ProtoMsg;
+        let n:*u8=m.name;
+        emit_type(f,p,m,false);spec(f,p,m,false);
+        fprintf(f,"pub fn ap_%s_encode_%s(p:*APProfile,meta:*APMeta,v:*ap_%s_msg_%s,\n",p,n,p,n);
+        fprintf(f,"%s","    tail:*u8,len:u32,dst:*u8,cap:u32,used:*u32)->i32 {\n");
+        aether_spec(f,p,m);
+        fprintf(f,"%s","    ap_pack(p,&schema as *APMessage,meta,v as *void,tail,len,dst,cap,used)\n}\n");
+        fprintf(f,"pub fn ap_%s_decode_%s(p:*APProfile,src:*u8,len:u32,v:*ap_%s_msg_%s,frame:*APFrame)->i32 {\n",p,n,p,n);
+        aether_spec(f,p,m);
+        fprintf(f,"%s","    ap_unpack(p,&schema as *APMessage,src,len,v as *void,frame)\n}\n");
+        i+=1;
+    }
+}
+fn rust_abi(f:*void) {
+    fprintf(f,"%s","// Generated APR1 types. The typed entry points validate all slice sizes.\n");
+    fprintf(f,"%s","#![allow(non_camel_case_types, non_upper_case_globals)]\n");
+    fprintf(f,"%s","#[repr(C)] #[derive(Debug,Clone,Copy,Default,PartialEq,Eq)]\n");
+    fprintf(f,"%s","pub struct APProfile { pub protocol:u32,pub first:u32,pub version:u32,pub limit:u32,pub features:u64,pub required:u64 }\n");
+    fprintf(f,"%s","#[repr(C)] #[derive(Debug,Clone,Copy,Default,PartialEq,Eq)]\n");
+    fprintf(f,"%s","pub struct APMeta { pub correlation:u64,pub sequence:u64,pub flags:u32,pub status:u32 }\n");
+    fprintf(f,"%s","#[repr(C)] struct APField { offset:u32,width:u32,since:u32,handle:u32 }\n");
+    fprintf(f,"%s","#[repr(C)] struct APMessage { protocol:u32,id:u32,kind:u32,since:u32,version:u32,reply_to:u32,\n");
+    fprintf(f,"%s","    max_tail:u32,count:u32,size:u32,first:u32,features:u64,fields:*const APField }\n");
+    fprintf(f,"%s","#[repr(C)] struct APFrame { meta:APMeta,protocol:u32,version:u32,id:u32,kind:u32,reply_to:u32,\n");
+    fprintf(f,"%s","    fixed_bytes:u32,tail_bytes:u32,total:u32,features:u64,fixed:*const u8,tail:*const u8 }\n");
+    fprintf(f,"%s","#[link(name=\"aether_protocol\",kind=\"static\")]\nextern \"C\" {\n");
+    fprintf(f,"%s","    fn ap_negotiate(a:&APProfile,b:&APProfile,out:&mut APProfile)->i32;\n");
+    fprintf(f,"%s","    fn ap_pack(p:&APProfile,m:&APMessage,meta:&APMeta,v:*const u8,tail:*const u8,len:u32,\n");
+    fprintf(f,"%s","               dst:*mut u8,capacity:u32,written:&mut u32)->i32;\n");
+    fprintf(f,"%s","    fn ap_unpack(p:&APProfile,m:&APMessage,src:*const u8,len:u32,value:*mut u8,out:*mut APFrame)->i32;\n}\n");
+    fprintf(f,"%s","pub fn negotiate(a:&APProfile,b:&APProfile)->Result<APProfile,i32> {\n");
+    fprintf(f,"%s","    let mut p=APProfile::default();\n    let rc=unsafe { ap_negotiate(a,b,&mut p) };\n");
+    fprintf(f,"%s","    if rc==0 {Ok(p)} else {Err(rc)}\n}\n");
+    fprintf(f,"%s","fn len32(n:usize)->Result<u32,i32> {u32::try_from(n).map_err(|_| -2)}\n");
+}
+pub fn emit_rust(f:*void,s:*ProtoSchema) {
+    rust_abi(f);native_prelude(f,s,true);
+    let mut i:u32=0;
+    while i<s.count {
+        let m:*ProtoMsg=&mut s.messages[i] as *ProtoMsg;
+        emit_type(f,s.name,m,true);
+        fprintf(f,"impl ap_%s_msg_%s {\n",s.name,m.name);
+        spec(f,s.name,m,true);
+        fprintf(f,"%s","    pub fn encode(&self,p:&APProfile,meta:&APMeta,tail:&[u8],dst:&mut [u8])->Result<usize,i32> {\n");
+        fprintf(f,"%s","        let mut used=0;\n        let rc=unsafe { ap_pack(p,&Self::spec(),meta,(self as *const Self).cast(),\n");
+        fprintf(f,"%s","            tail.as_ptr(),len32(tail.len())?,dst.as_mut_ptr(),len32(dst.len())?,&mut used) };\n");
+        fprintf(f,"%s","        if rc==0 {Ok(used as usize)} else {Err(rc)}\n    }\n");
+        fprintf(f,"%s","    pub fn decode<'a>(p:&APProfile,src:&'a [u8])->Result<(Self,APMeta,&'a [u8]),i32> {\n");
+        fprintf(f,"%s","        let mut v=Self::default();\n        let mut frame=core::mem::MaybeUninit::<APFrame>::uninit();\n");
+        fprintf(f,"%s","        let rc=unsafe { ap_unpack(p,&Self::spec(),src.as_ptr(),len32(src.len())?,\n");
+        fprintf(f,"%s","            (&mut v as *mut Self).cast(),frame.as_mut_ptr()) };\n");
+        fprintf(f,"%s","        if rc!=0 {return Err(rc);}\n        let result=unsafe {frame.assume_init()};\n");
+        fprintf(f,"%s","        Ok((v,result.meta,&src[src.len()-result.tail_bytes as usize..]))\n    }\n}\n");
+        i+=1;
+    }
+}

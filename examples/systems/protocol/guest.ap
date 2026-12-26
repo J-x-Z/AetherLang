@@ -1,0 +1,95 @@
+# Independent guest/host reference schema. Numeric IDs have no host pointer meaning.
+protocol guest 1196773458 1 3
+feature clipboard 1
+feature launch 2
+feature surfaces 4
+feature gpu 8
+feature audio 16
+error denied 1
+error busy 2
+error invalid_resource 3
+error unsupported 4
+
+message window_event 1 event 1 0
+field window handle 1
+field action u32 1
+field x i32 1
+field y i32 1
+field width u32 1
+field height u32 1
+field time_ns u64 2
+field scale_q16 u32 3
+end
+
+message input_event 2 event 1 0
+field window handle 1
+field time_ns u64 1
+field action u16 1
+field modifiers u16 1
+field x i32 1
+field y i32 1
+field key u32 1
+field delta_x i16 2
+field delta_y i16 2
+end
+
+message clipboard 3 stream 1 1
+field selection u32 1
+field mime u32 1
+bytes content 65536
+end
+
+message application_launch 4 request 1 2
+field flags u32 1
+field profile u32 1
+bytes application_id 4096
+end
+
+message launch_result 5 response 1 2 4
+field process_id u64 1
+field elapsed_ns u64 3
+end
+
+message surface_metadata 6 event 1 4
+field window handle 1
+field surface handle 1
+field width u32 1
+field height u32 1
+field stride_bytes u32 1
+field format u32 1
+field damage_x u32 2
+field damage_y u32 2
+field damage_width u32 2
+field damage_height u32 2
+end
+
+message gpu_command 7 stream 2 12
+field queue handle 2
+field submit_id u64 2
+field encoding u32 2
+bytes commands 262144
+end
+
+message resource_handle 8 event 1 4
+field resource handle 1
+field length u64 1
+field rights u32 1
+field resource_type u32 1
+end
+
+message fence_completion 9 event 1 4
+field fence handle 1
+field value u64 1
+field result i32 1
+field queue_time_ns u64 3
+end
+
+message audio_buffer 10 stream 2 16
+field track handle 2
+field time_ns u64 2
+field sample_rate u32 2
+field channels u16 2
+field format u8 2
+field frames u32 2
+bytes samples 262144
+end

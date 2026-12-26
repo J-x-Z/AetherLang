@@ -1,0 +1,136 @@
+use schema::*;
+use sys_protocol::*;
+extern "C" {
+    fn fprintf(file:*void,format:*u8,...)->i32;
+    fn printf(format:*u8,...)->i32;
+    fn free(p:*void);
+}
+fn sep(i:u32)->*u8 {if i==0 {return "";} ","}
+pub fn emit_schema(f:*void,s:*ProtoSchema) {
+    fprintf(f,"protocol %s %u %u %u\n",s.name,s.id,s.first,s.version);
+    let mut i:u32=0;
+    while i<s.nfeatures {fprintf(f,"feature %s %llu\n",s.feature[i].name,s.feature[i].value);i+=1;}
+    i=0;
+    while i<s.nerrors {fprintf(f,"error %s %llu\n",s.error[i].name,s.error[i].value);i+=1;}
+    i=0;
+    while i<s.count {
+        let m:*ProtoMsg=&mut s.messages[i] as *ProtoMsg;
+        fprintf(f,"\nmessage %s %u %s %u %llu",m.name,m.rule.id,kind_name(m.rule.kind),m.rule.since,m.rule.features);
+        if m.rule.reply_to!=0 {fprintf(f," %u",m.rule.reply_to);}
+        fprintf(f,"%s","\n");
+        let mut j:u32=0;
+        while j<m.rule.count {
+            fprintf(f,"field %s %s %u\n",m.fields[j].name,m.fields[j].ty,m.layout[j].since);j+=1;
+        }
+        if m.rule.max_tail!=0 {fprintf(f,"bytes %s %u\n",m.tail,m.rule.max_tail);}
+        fprintf(f,"%s","end\n");i+=1;
+    }
+}
+pub fn emit_json(f:*void,s:*ProtoSchema) {
+    fprintf(f,"%s","{\n  \"wire\":\"APR1\",\"endian\":\"little\",\"header_bytes\":56,\"fixed_alignment\":8,\n");
+    fprintf(f,"  \"protocol\":\"%s\",\"id\":%u,\"first\":%u,\"version\":%u,\n",s.name,s.id,s.first,s.version);
+    fprintf(f,"%s","  \"features\":{");
+    let mut i:u32=0;
+    while i<s.nfeatures {fprintf(f,"%s\"%s\":%llu",sep(i),s.feature[i].name,s.feature[i].value);i+=1;}
+    fprintf(f,"%s","},\"errors\":{");
+    i=0;
+    while i<s.nerrors {fprintf(f,"%s\"%s\":%llu",sep(i),s.error[i].name,s.error[i].value);i+=1;}
+    fprintf(f,"%s","},\n  \"messages\":[");
+    i=0;
+    while i<s.count {
+        let m:*ProtoMsg=&mut s.messages[i] as *ProtoMsg;
+        let r:*APMessage=&mut m.rule as *APMessage;
+        fprintf(f,"%s\n    {\"message\":\"%s\",\"id\":%u,\"kind\":\"%s\",\"features\":%llu,",sep(i),m.name,r.id,kind_name(r.kind),r.features);
+        fprintf(f,"\"since\":%u,\"reply_to\":%u,\"host_bytes\":%u,\"fixed_bytes\":%u,\n",r.since,r.reply_to,r.size,(r.size+7)&(~(7 as u32)));
+        fprintf(f,"     \"tail\":\"%s\",\"max_tail\":%u,\"fields\":[",if r.max_tail==0 {""} else {m.tail},r.max_tail);
+        let mut j:u32=0;
+        while j<r.count {
+            fprintf(f,"%s{\"name\":\"%s\",\"type\":\"%s\",\"offset\":%u,\"size\":%u,\"since\":%u}",
+                    sep(j),m.fields[j].name,m.fields[j].ty,m.layout[j].offset,m.layout[j].width,m.layout[j].since);
+            j+=1;
+        }
+        fprintf(f,"%s","]}");i+=1;
+    }
+    fprintf(f,"%s","\n  ]\n}\n");
+}
+pub fn emit_doc(f:*void,s:*ProtoSchema) {
+    fprintf(f,"# %s wire protocol\n\nProtocol %u supports versions %u through %u. ",s.name,s.id,s.first,s.version);
+    fprintf(f,"%s","Exchange 40-byte APO1 offers and call ap_negotiate before use. APR1 frames start with a 56-byte header. ");
+    fprintf(f,"%s","All offsets below are relative to byte 56. Multi-byte fields use little endian. ");
+    fprintf(f,"%s","Use only the prefix available in the selected version. Round its end up to eight bytes and zero all padding. ");
+    fprintf(f,"%s","One optional byte tail follows this prefix. Decoders zero fields added in later versions.\n\n");
+    fprintf(f,"%s","## Build\n\nLink libaether_protocol.a from the matching SDK. Add the SDK include path for C11, C++17 and Swift. ");
+    fprintf(f,"Include protocol.h or protocol.hpp, or import AP_%s and compile Protocol.swift. ",s.name);
+    fprintf(f,"%s","Rust uses Cargo.toml with the SDK lib directory on the native search path. ");
+    fprintf(f,"%s","Aether imports protocol and sys_protocol. Generated members have the f_ prefix.\n\n");
+    fprintf(f,"%s","## Features and response codes\n\n|Category|Name|Value|\n|---|---|---|\n|Status|ok|0|\n");
+    let mut i:u32=0;
+    while i<s.nfeatures {fprintf(f,"|Feature|%s|%llu|\n",s.feature[i].name,s.feature[i].value);i+=1;}
+    i=0;
+    while i<s.nerrors {fprintf(f,"|Status|%s|%llu|\n",s.error[i].name,s.error[i].value);i+=1;}
+    i=0;
+    while i<s.count {
+        let m:*ProtoMsg=&mut s.messages[i] as *ProtoMsg;
+        let r:*APMessage=&mut m.rule as *APMessage;
+        fprintf(f,"\n## %s\n\nMessage %u is a %s available since v%u with feature mask %llu.",m.name,r.id,kind_name(r.kind),r.since,r.features);
+        if r.reply_to!=0 {fprintf(f," It responds to message %u.",r.reply_to);}
+        if r.max_tail!=0 {fprintf(f," The %s tail allows up to %u bytes.",m.tail,r.max_tail);}
+        fprintf(f,"%s","\n\n|Field|Type|Offset|Bytes|Since|\n|---|---|---|---|---|\n");
+        let mut j:u32=0;
+        while j<r.count {
+            fprintf(f,"|%s|%s|%u|%u|%u|\n",m.fields[j].name,m.fields[j].ty,m.layout[j].offset,m.layout[j].width,m.layout[j].since);j+=1;
+        }
+        i+=1;
+    }
+}
+fn inspect_bytes(s:*ProtoSchema,src:*u8,n:u32)->i32 {
+    let mut frame:APFrame=APFrame{meta:APMeta{correlation:0,sequence:0,flags:0,status:0},
+        protocol:0,version:0,id:0,kind:0,reply_to:0,fixed_bytes:0,tail_bytes:0,total:0,
+        features:0,fixed:0 as *u8,tail:0 as *u8};
+    let rc:i32=ap_inspect(src,n,&mut frame as *APFrame);
+    if rc!=0 {return rc;}
+    let m:*ProtoMsg=find_msg(s,frame.id);
+    if m==0 as *ProtoMsg {return AP_TYPE;}
+    let p:APProfile=APProfile{protocol:s.id,first:s.first,version:frame.version,
+                              limit:AP_MAX_FRAME,features:s.features,required:0};
+    let valid:i32=ap_validate(&p as *APProfile,&mut m.rule as *APMessage,src,n,&mut frame as *APFrame);
+    if valid!=0 {return valid;}
+    let mut label:*u8=if frame.meta.status==0 {"ok"} else {"unknown"};
+    let mut k:u32=0;
+    while k<s.nerrors {if s.error[k].value==(frame.meta.status as u64) {label=s.error[k].name;}k+=1;}
+    printf("{\"protocol\":\"%s\",\"version\":%u,\"message\":\"%s\",\"kind\":\"%s\",\"id\":%u,",
+           s.name,frame.version,m.name,kind_name(frame.kind),frame.id);
+    printf("\"correlation\":%llu,\"sequence\":%llu,\"flags\":%u,\"status\":%u,\"status_name\":\"%s\",",
+           frame.meta.correlation,frame.meta.sequence,frame.meta.flags,frame.meta.status,label);
+    printf("\"features\":%llu,\"reply_to\":%u,\"bytes\":%u,\"tail_bytes\":%u,\"fields\":{",
+           frame.features,frame.reply_to,frame.total,frame.tail_bytes);
+    let mut i:u32=0;
+    while i<m.rule.count {
+        let field:*APField=&mut m.layout[i] as *APField;
+        printf("%s\"%s\":",sep(i),m.fields[i].name);
+        if field.since>frame.version {printf("%s","null");}
+        else {
+            let mut v:u64=0;let mut j:u32=field.width;
+            while j!=0 {j-=1;v=(v<<8)|(frame.fixed[field.offset+j] as u64);}
+            if m.fields[i].ty[0]==105 {
+                let mut x:i64=v as i64;
+                if field.width==1 {x=(v as i8) as i64;}
+                if field.width==2 {x=(v as i16) as i64;}
+                if field.width==4 {x=(v as i32) as i64;}
+                printf("%lld",x);
+            } else {printf("%llu",v);}
+        }
+        i+=1;
+    }
+    printf("%s","}}\n");
+    0
+}
+pub fn inspect_file(s:*ProtoSchema,path:*u8)->i32 {
+    let mut n:u32=0;
+    let src:*u8=read_limit(path,AP_MAX_FRAME,&mut n as *u32);
+    if src==0 as *u8 {return report(path,0,"cannot read frame or size limit exceeded");}
+    let rc:i32=inspect_bytes(s,src,n);
+    free(src as *void);
+    if rc!=0 {return report(path,0,ap_error(rc));}
+    0
+}

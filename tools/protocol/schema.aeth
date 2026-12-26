@@ -1,0 +1,269 @@
+// Bounded line-oriented schema parser. Names are data, never source fragments.
+use sys_protocol::*;
+use alloc::alloc_zeroed;
+extern "C" {
+    fn fopen(path:*u8,mode:*u8)->*void;fn fread(dst:*void,w:usize,n:usize,fp:*void)->usize;
+    fn ferror(fp:*void)->i32;fn fclose(fp:*void)->i32;fn free(ptr:*void);
+    fn strcmp(a:*u8,b:*u8)->i32;fn snprintf(dst:*u8,n:usize,fmt:*u8,...)->i32;
+    fn write(fd:i32,data:*u8,n:u64)->i64;
+}
+pub struct ProtoLabel {pub name:*u8,pub value:u64}
+pub struct ProtoField {pub name:*u8,pub ty:*u8}
+pub struct ProtoMsg {
+    pub name:*u8,pub tail:*u8,pub rule:APMessage,pub align:u32,pub fields:[ProtoField;64],
+    pub layout:[APField;64]
+}
+pub struct ProtoSchema {
+    pub name:*u8,pub id:u32,pub first:u32,pub version:u32,pub features:u64,
+    pub text:*u8,pub path:*u8,pub line:u32,pub nfeatures:u32,pub nerrors:u32,pub count:u32,
+    pub feature:[ProtoLabel;64],pub error:[ProtoLabel;64],pub messages:[ProtoMsg;128]
+}
+pub fn eq(a:*u8,b:*u8)->bool {a==b || (a!=0 as *u8 && b!=0 as *u8 && strcmp(a,b)==0)}
+pub fn report(path:*u8,line:u32,msg:*u8)->i32 {
+    let mut buf:[u8;768]=[0;768];
+    let dst:*u8=&mut buf[0] as *u8;
+    let n:i32=snprintf(dst,768,"aether-protocol: %.400s:%u: %.300s\n",path,line,msg);
+    if n>0 && n<768 {write(2,dst,n as u64);}
+    1
+}
+pub fn read_limit(path:*u8,max:u32,size:*u32)->*u8 {
+    let f:*void=fopen(path,"rb");
+    if f==0 as *void {return 0 as *u8;}
+    let p:*u8=alloc_zeroed((max as u64)+1,1) as *u8;
+    if p==0 as *u8 {fclose(f);return p;}
+    let n:usize=fread(p as *void,1,(max+1) as usize,f);
+    let failed:i32=ferror(f);
+    if fclose(f)!=0 || failed!=0 || n>(max as usize) {free(p as *void);return 0 as *u8;}
+    *size=n as u32;
+    p
+}
+fn name_ok(t:*u8)->bool {
+    if t[0]<97 || t[0]>122 {return false;}
+    let mut i:u32=1;
+    while t[i]!=0 {
+        let c:u8=t[i];
+        if i>=40 || !((c>=97 && c<=122) || (c>=48 && c<=57) ||
+                     (c==95 && t[i-1]!=95 && t[i+1]!=0)) {return false;}
+        i+=1;
+    }
+    true
+}
+fn decimal(s:*u8,out:*u64)->bool {
+    let mut x:u64=0;let mut i:u32=0;
+    while s[i]!=0 {
+        if s[i]<48 || s[i]>57 {return false;}
+        let digit:u64=(s[i]-48) as u64;
+        if x>1844674407370955161 || (x==1844674407370955161 && digit>5) {return false;}
+        x=x*10+digit;i+=1;
+    }
+    *out=x;
+    i>0
+}
+fn positive(s:*u8)->u32 {
+    let mut v:u64=0;
+    if !decimal(s,&mut v as *u64) || v>4294967295 {return 0;}
+    v as u32
+}
+pub fn kind_name(k:u32)->*u8 {
+    if k==AP_REQUEST {return "request";}
+    if k==AP_RESPONSE {return "response";}
+    if k==AP_EVENT {return "event";}
+    "stream"
+}
+fn parse_kind(s:*u8)->u32 {
+    let mut i:u32=1;
+    while i<=4 {if eq(s,kind_name(i)) {return i;} i+=1;}
+    0
+}
+fn width(ty:*u8)->u32 {
+    if eq(ty,"u8") || eq(ty,"i8") {return 1;}
+    if eq(ty,"u16") || eq(ty,"i16") {return 2;}
+    if eq(ty,"u32") || eq(ty,"i32") {return 4;}
+    if eq(ty,"u64") || eq(ty,"i64") || eq(ty,"handle") {return 8;}
+    0
+}
+pub fn find_msg(s:*ProtoSchema,id:u32)->*ProtoMsg {
+    let mut i:u32=0;
+    while i<s.count {if s.messages[i].rule.id==id {return &mut s.messages[i] as *ProtoMsg;}i+=1;}
+    0 as *ProtoMsg
+}
+fn add_label(s:*ProtoSchema,t:**u8,feature:bool)->bool {
+    let mut v:u64=0;
+    if !name_ok(t[1]) || !decimal(t[2],&mut v as *u64) || v==0 {return false;}
+    let labels:*ProtoLabel=if feature {&mut s.feature[0] as *ProtoLabel} else {&mut s.error[0] as *ProtoLabel};
+    let n:u32=if feature {s.nfeatures} else {s.nerrors};
+    if n>=64 || (feature && (v&(v-1))!=0) || (!feature && v>4294967295) {return false;}
+    let mut i:u32=0;
+    while i<n {if labels[i].value==v || eq(labels[i].name,t[1]) {return false;}i+=1;}
+    labels[n]=ProtoLabel{name:t[1],value:v};
+    if feature {s.features=s.features|v;s.nfeatures+=1;} else {s.nerrors+=1;}
+    true
+}
+fn begin(s:*ProtoSchema,t:**u8,n:u32)->bool {
+    if s.count>=128 || n<6 || n>7 || !name_ok(t[1]) {return false;}
+    let id:u32=positive(t[2]);let kind:u32=parse_kind(t[3]);let since:u32=positive(t[4]);
+    let mut mask:u64=0;
+    if id==0 || kind==0 || since<s.first || since>s.version ||
+       !decimal(t[5],&mut mask as *u64) || (mask&s.features)!=mask {return false;}
+    if (kind==AP_RESPONSE)!=(n==7) {return false;}
+    let reply:u32=if n==7 {positive(t[6])} else {0};
+    if n==7 && reply==0 {return false;}
+    let mut i:u32=0;
+    while i<s.count {
+        if id==s.messages[i].rule.id || eq(t[1],s.messages[i].name) {return false;}
+        i+=1;
+    }
+    let m:*ProtoMsg=&mut s.messages[s.count] as *ProtoMsg;
+    m.name=t[1];m.align=1;
+    m.rule=APMessage{protocol:s.id,id:id,kind:kind,since:since,version:s.version,
+         reply_to:reply,max_tail:0,count:0,size:0,first:s.first,features:mask,
+         fields:&mut m.layout[0] as *APField};
+    true
+}
+fn up(n:u32,a:u32)->u32 {(n+a-1)&(~(a-1))}
+fn add_field(m:*ProtoMsg,t:**u8,tail:bool)->bool {
+    if m.tail!=0 as *u8 || !name_ok(t[1]) {return false;}
+    let k:u32=m.rule.count;
+    let mut i:u32=0;
+    while i<k {if eq(m.fields[i].name,t[1]) {return false;}i+=1;}
+    if tail {
+        m.tail=t[1];m.rule.max_tail=positive(t[2]);
+        return k>0 && m.rule.max_tail!=0 && m.rule.max_tail<=AP_MAX_FRAME-56-up(m.rule.size,8);
+    }
+    let w:u32=width(t[2]);let since:u32=positive(t[3]);
+    if w==0 || k>=64 || since<m.rule.since || since>m.rule.version ||
+       (k==0 && since!=m.rule.since) || (k>0 && since<m.layout[k-1].since) {return false;}
+    let off:u32=up(m.rule.size,w);
+    if w>m.align {m.align=w;}
+    m.fields[k]=ProtoField{name:t[1],ty:t[2]};
+    m.layout[k]=APField{offset:off,width:w,since:since,handle:if eq(t[2],"handle") {1} else {0}};
+    m.rule.size=off+w;m.rule.count+=1;
+    true
+}
+fn parse(s:*ProtoSchema,n:u32)->*u8 {
+    let mut pos:u32=0;
+    let mut active:bool=false;
+    while pos<n {
+        s.line+=1;
+        let start:u32=pos;
+        while pos<n && s.text[pos]!=10 {
+            if s.text[pos]==0 {return "embedded NUL";}
+            pos+=1;
+        }
+        s.text[pos]=0;pos+=1;
+        let mut words:[*u8;8]=[0 as *u8;8];
+        let t:**u8=&mut words[0] as **u8;
+        let mut count:u32=0;let mut i:u32=start;
+        while s.text[i]!=0 {
+            let ch:u8=s.text[i];
+            if ch==35 {s.text[i]=0;break;}
+            if ch==32 || ch==9 || ch==13 {s.text[i]=0;}
+            else if i==start || s.text[i-1]==0 {
+                if count==8 {return "too many tokens";}
+                t[count]=s.text+i;count+=1;
+            }
+            i+=1;
+        }
+        if count==0 {continue;}
+        if s.name==0 as *u8 {
+            if count!=5 || !eq(t[0],"protocol") || !name_ok(t[1]) {return "expected protocol NAME ID FIRST VERSION";}
+            s.name=t[1];s.id=positive(t[2]);s.first=positive(t[3]);s.version=positive(t[4]);
+            if s.id==0 || s.first==0 || s.first>s.version || s.version>65535 {return "invalid protocol ID or version range";}
+        } else if active {
+            let m:*ProtoMsg=&mut s.messages[s.count] as *ProtoMsg;
+            if count==1 && eq(t[0],"end") {
+                if m.rule.count==0 {return "a message needs at least one fixed field";}
+                m.rule.size=up(m.rule.size,m.align);
+                s.count+=1;active=false;
+            } else if count==4 && eq(t[0],"field") {
+                if !add_field(m,t,false) {return "invalid, duplicate or out-of-order field";}
+            } else if count==3 && eq(t[0],"bytes") {
+                if !add_field(m,t,true) {return "invalid variable tail or limit";}
+            } else {return "expected field NAME TYPE SINCE, bytes NAME LIMIT, or end";}
+        } else if eq(t[0],"message") {
+            if !begin(s,t,count) {return "invalid or duplicate message declaration";}
+            active=true;
+        } else if s.count==0 && count==3 && (eq(t[0],"feature") || eq(t[0],"error")) {
+            if !add_label(s,t,eq(t[0],"feature")) {return "invalid or duplicate feature or error";}
+        } else {return "unexpected declaration";}
+    }
+    if active || s.count==0 {return "missing message or end";}
+    let mut i:u32=0;
+    while i<s.count {
+        let rule:*APMessage=&mut s.messages[i].rule as *APMessage;
+        if rule.kind==AP_RESPONSE {
+            let req:*ProtoMsg=find_msg(s,rule.reply_to);
+            if req==0 as *ProtoMsg || req.rule.kind!=AP_REQUEST || req.rule.since!=rule.since ||
+               req.rule.features!=rule.features {return "response must reference a request with the same gates";}
+        }
+        if rule.kind==AP_REQUEST {
+            let mut j:u32=0;
+            while j<s.count && s.messages[j].rule.reply_to!=rule.id {j+=1;}
+            if j==s.count {return "request has no response";}
+        }
+        i+=1;
+    }
+    0 as *u8
+}
+pub fn drop_schema(s:*ProtoSchema) {
+    if s!=0 as *ProtoSchema {free(s.text as *void);free(s as *void);}
+}
+pub fn load_schema(path:*u8)->*ProtoSchema {
+    let s:*ProtoSchema=alloc_zeroed(1,size_of(ProtoSchema) as u64) as *ProtoSchema;
+    if s==0 as *ProtoSchema {report(path,0,"out of memory");return s;}
+    let mut n:u32=0;s.path=path;
+    s.text=read_limit(path,262144,&mut n as *u32);
+    let msg:*u8=if s.text==0 as *u8 {"cannot read schema (maximum 256 KiB)"} else {parse(s,n)};
+    if msg!=0 as *u8 {report(path,s.line,msg);drop_schema(s);return 0 as *ProtoSchema;}
+    s
+}
+
+fn preserves(old:*ProtoLabel,n:u32,newer:*ProtoLabel,m:u32)->bool {
+    let mut i:u32=0;
+    while i<n {
+        let mut j:u32=0;
+        while j<m && newer[j].value!=old[i].value {j+=1;}
+        if j==m || !eq(old[i].name,newer[j].name) {return false;}
+        i+=1;
+    }
+    true
+}
+pub fn compatible(a:*ProtoSchema,b:*ProtoSchema)->*u8 {
+    if a.id!=b.id || !eq(a.name,b.name) || b.first>a.first || b.version<a.version {
+        return "protocol identity or supported version range changed";
+    }
+    if !preserves(&mut a.feature[0] as *ProtoLabel,a.nfeatures,&mut b.feature[0] as *ProtoLabel,b.nfeatures) ||
+       !preserves(&mut a.error[0] as *ProtoLabel,a.nerrors,&mut b.error[0] as *ProtoLabel,b.nerrors) {
+        return "feature bit or error code was removed or reassigned";
+    }
+    let mut i:u32=0;
+    while i<a.count {
+        let old:*ProtoMsg=&mut a.messages[i] as *ProtoMsg;
+        let fresh:*ProtoMsg=find_msg(b,old.rule.id);
+        if fresh==0 as *ProtoMsg || !eq(old.name,fresh.name) || old.rule.kind!=fresh.rule.kind ||
+           old.rule.since!=fresh.rule.since || old.rule.reply_to!=fresh.rule.reply_to ||
+           old.rule.features!=fresh.rule.features || old.rule.max_tail!=fresh.rule.max_tail ||
+           !eq(old.tail,fresh.tail) || old.rule.count>fresh.rule.count {
+            return "message contract changed or disappeared";
+        }
+        let mut j:u32=0;
+        while j<fresh.rule.count {
+            if j<old.rule.count {
+                if !eq(old.fields[j].ty,fresh.fields[j].ty) || !eq(old.fields[j].name,fresh.fields[j].name) ||
+                   old.layout[j].since!=fresh.layout[j].since || old.layout[j].offset!=fresh.layout[j].offset {
+                    return "existing field changed";
+                }
+            } else if fresh.layout[j].since<=a.version {return "added field lacks a new version gate";}
+            j+=1;
+        }
+        i+=1;
+    }
+    i=0;
+    while i<b.count {
+        if find_msg(a,b.messages[i].rule.id)==0 as *ProtoMsg && b.messages[i].rule.since<=a.version {
+            return "added message lacks a new version gate";
+        }
+        i+=1;
+    }
+    0 as *u8
+}

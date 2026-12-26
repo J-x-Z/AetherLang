@@ -1,0 +1,35 @@
+// Place this file beside the generated protocol.aeth before compiling.
+use sys_protocol::*;
+use protocol::*;
+extern "C" {
+    fn fopen(path:*u8,mode:*u8)->*void;fn fclose(file:*void)->i32;
+    fn fread(dst:*void,width:usize,n:usize,file:*void)->usize;
+    fn fwrite(src:*void,width:usize,n:usize,file:*void)->usize;
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=3 {return 2;}
+    let input:*void=fopen(argv[1],"rb");
+    if input==0 as *void {return 3;}
+    let mut buf:[u8;512]=[0;512];
+    let mut out:[u8;512]=[0;512];
+    let src:*u8=&mut buf[0] as *u8;
+    let dst:*u8=&mut out[0] as *u8;
+    let n:usize=fread(src as *void,1,512,input);
+    if fclose(input)!=0 || n==512 {return 4;}
+    let profile:APProfile=ap_guest_profile();
+    let mut frame:APFrame=ap_frame();
+    let mut audio:ap_guest_msg_audio_buffer=ap_guest_msg_audio_buffer{
+        f_track:0,f_time_ns:0,f_sample_rate:0,f_channels:0,f_format:0,f_frames:0};
+    if ap_guest_decode_audio_buffer(&profile as *APProfile,src,n as u32,
+            &mut audio as *ap_guest_msg_audio_buffer,&mut frame as *APFrame)!=0 {return 5;}
+    if frame.tail_bytes!=8 || frame.tail[7]!=204 || audio.f_track!=ap_handle(7,9) {return 6;}
+    audio.f_time_ns+=1;
+    let mut written:u32=0;
+    if ap_guest_encode_audio_buffer(&profile as *APProfile,&mut frame.meta as *APMeta,
+            &audio as *ap_guest_msg_audio_buffer,frame.tail,frame.tail_bytes,dst,512,&mut written as *u32)!=0 {return 7;}
+    let output:*void=fopen(argv[2],"wb");
+    if output==0 as *void {return 8;}
+    let count:usize=fwrite(dst as *void,1,written as usize,output);
+    if fclose(output)!=0 || count!=(written as usize) {return 9;}
+    0
+}
