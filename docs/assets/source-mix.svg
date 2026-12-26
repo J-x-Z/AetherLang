@@ -1,54 +1,54 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="744" height="194" viewBox="0 0 744 194" role="img" aria-labelledby="title desc">
   <title id="title">AetherLang repository by source bytes</title>
-  <desc id="desc">1,217 files at 0b72483, 6,286,564 bytes. AetherLang 42.5%, Rust 25.9%, Python 18.1%, C / C++ / Obj-C 6.6%, JS / TS 3.6%, Other 3.2%.</desc>
+  <desc id="desc">1,642 files at 8f314f40fb17, 8,407,694 bytes. AetherLang 44.7%, Python 22.3%, Rust 21.1%, C / C++ / Obj-C 5.3%, JS / TS 3.6%, Other 2.9%.</desc>
   <defs><clipPath id="bar"><rect x="25" y="23" width="694" height="19" rx="9.5"/></clipPath></defs>
   <rect x="0.5" y="0.5" width="743" height="193" rx="16" fill="#101b27" stroke="#324154"/>
   <g clip-path="url(#bar)">
-    <rect x="25.00" y="23" width="294.98" height="19" fill="#37d5bf"/>
-    <rect x="319.98" y="23" width="179.97" height="19" fill="#f3ac83"/>
-    <rect x="499.94" y="23" width="125.80" height="19" fill="#6daef9"/>
-    <rect x="625.74" y="23" width="45.90" height="19" fill="#be9cf7"/>
-    <rect x="671.64" y="23" width="25.17" height="19" fill="#f4d269"/>
-    <rect x="696.81" y="23" width="22.19" height="19" fill="#9caec2"/>
-    <path d="M319.98 23v19 M499.94 23v19 M625.74 23v19 M671.64 23v19 M696.81 23v19" stroke="#101b27" stroke-width="2.5"/>
+    <rect x="25.00" y="23" width="310.27" height="19" fill="#37d5bf"/>
+    <rect x="335.27" y="23" width="154.95" height="19" fill="#6daef9"/>
+    <rect x="490.22" y="23" width="146.55" height="19" fill="#f3ac83"/>
+    <rect x="636.77" y="23" width="36.50" height="19" fill="#be9cf7"/>
+    <rect x="673.28" y="23" width="25.31" height="19" fill="#f4d269"/>
+    <rect x="698.58" y="23" width="20.42" height="19" fill="#9caec2"/>
+    <path d="M335.27 23v19 M490.22 23v19 M636.77 23v19 M673.28 23v19 M698.58 23v19" stroke="#101b27" stroke-width="2.5"/>
   </g>
   <path d="M372 63v107" stroke="#324154"/>
   <g font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="21">
     <g transform="translate(30 80)">
-      <title>AetherLang · 717 files · 2,672,036 bytes</title>
+      <title>AetherLang · 1,030 files · 3,758,926 bytes</title>
       <circle cx="3" cy="-6" r="7" fill="#37d5bf"/>
       <text x="23" fill="#f0f5fb" font-weight="700">AetherLang</text>
-      <text x="308" fill="#37d5bf" text-anchor="end" font-weight="700">42.5%</text>
+      <text x="308" fill="#37d5bf" text-anchor="end" font-weight="700">44.7%</text>
     </g>
     <g transform="translate(30 122)">
-      <title>Rust · 114 files · 1,630,204 bytes</title>
-      <circle cx="3" cy="-6" r="7" fill="#f3ac83"/>
-      <text x="23" fill="#f0f5fb" font-weight="500">Rust</text>
-      <text x="308" fill="#f3ac83" text-anchor="end" font-weight="700">25.9%</text>
-    </g>
-    <g transform="translate(30 164)">
-      <title>Python · 162 files · 1,139,551 bytes</title>
+      <title>Python · 232 files · 1,877,139 bytes</title>
       <circle cx="3" cy="-6" r="7" fill="#6daef9"/>
       <text x="23" fill="#f0f5fb" font-weight="500">Python</text>
-      <text x="308" fill="#6daef9" text-anchor="end" font-weight="700">18.1%</text>
+      <text x="308" fill="#6daef9" text-anchor="end" font-weight="700">22.3%</text>
+    </g>
+    <g transform="translate(30 164)">
+      <title>Rust · 124 files · 1,775,461 bytes</title>
+      <circle cx="3" cy="-6" r="7" fill="#f3ac83"/>
+      <text x="23" fill="#f0f5fb" font-weight="500">Rust</text>
+      <text x="308" fill="#f3ac83" text-anchor="end" font-weight="700">21.1%</text>
     </g>
     <g transform="translate(405 80)">
-      <title>C / C++ / Obj-C · 120 files · 415,772 bytes</title>
+      <title>C / C++ / Obj-C · 129 files · 442,246 bytes</title>
       <circle cx="3" cy="-6" r="7" fill="#be9cf7"/>
       <text x="23" fill="#f0f5fb" font-weight="500">C / C++ / Obj-C</text>
-      <text x="308" fill="#be9cf7" text-anchor="end" font-weight="700">6.6%</text>
+      <text x="308" fill="#be9cf7" text-anchor="end" font-weight="700">5.3%</text>
     </g>
     <g transform="translate(405 122)">
-      <title>JS / TS · 36 files · 227,957 bytes</title>
+      <title>JS / TS · 45 files · 306,586 bytes</title>
       <circle cx="3" cy="-6" r="7" fill="#f4d269"/>
       <text x="23" fill="#f0f5fb" font-weight="500">JS / TS</text>
       <text x="308" fill="#f4d269" text-anchor="end" font-weight="700">3.6%</text>
     </g>
     <g transform="translate(405 164)">
-      <title>Other · 68 files · 201,044 bytes</title>
+      <title>Other · 82 files · 247,336 bytes</title>
       <circle cx="3" cy="-6" r="7" fill="#9caec2"/>
       <text x="23" fill="#f0f5fb" font-weight="500">Other</text>
-      <text x="308" fill="#9caec2" text-anchor="end" font-weight="700">3.2%</text>
+      <text x="308" fill="#9caec2" text-anchor="end" font-weight="700">2.9%</text>
     </g>
   </g>
 </svg>

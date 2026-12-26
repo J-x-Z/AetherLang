@@ -2,6 +2,8 @@
 
 [简体中文](README.zh-CN.md) · [Download 0.3.3](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.3) · [Examples](examples) · [Language features](docs/FEATURES.md) · [JXZ](jxz/README.md)
 
+**Development tree · 0.4.0-dev**　The [engineering guide (Chinese)](docs/ENGINEERING04.md) covers bootstrapping from a Rust seed with just the C backend, local contract checking, incremental workspaces, and offline model training. The [capability matrix](docs/results/engineering04/matrix.json) lists the tested platforms and limits. Downloads below are for stable 0.3.3.
+
 AetherLang compiles typed programs to native executables through LLVM or C.
 Write a command-line tool in **Script** (`.ath`), use **Core** (`.aeth`) for
 explicit memory layout and C interfaces, or compile a quantum circuit for
@@ -15,27 +17,30 @@ to host the same examples. Desktop kits include `aether-web` for building your o
 
 ## Source by language
 
-![AetherLang 42.5%, Rust 25.9%, Python 18.1%, C / C++ / Obj-C 6.6%, JS / TS 3.6%, Other 3.2%](docs/assets/source-mix.svg)
+![AetherLang 44.7%, Python 22.3%, Rust 21.1%, C / C++ / Obj-C 5.3%, JS / TS 3.6%, Other 2.9%](docs/assets/source-mix.svg)
 
-At the [charted revision](https://github.com/J-x-Z/AetherLang/tree/0b7248355c098aa7cd4e18975b8e7a346f6769b7), the repository contained **717 AetherLang source files**, including 66 Core files in the
-[self-hosted compiler](src_aether/core). The [Rust seed](src) builds the first generation.
+This snapshot contains **1,030 AetherLang source files**, including 995 Core files and 35 Script files.
+The [self-hosted compiler](src_aether/core) contains 101 of those Core files.
+The [Rust seed](src) builds the first generation.
 The AetherLang compiler then [rebuilds itself and checks for a fixed point](scripts/build_selfhost.py).
 
 <details>
 <summary>Counting method and full breakdown</summary>
 
-At [0b72483](https://github.com/J-x-Z/AetherLang/tree/0b7248355c098aa7cd4e18975b8e7a346f6769b7), GitHub’s language bar did not list `.aeth` or `.ath`.
-This chart counts Git blob sizes for the files below, including examples and tests.
-The denominator is **6,286,564 bytes across 1,217 files**. Percentages are rounded independently.
+The chart uses commit `8f314f40fb1764ec0de546c0d4873c6718cc3ca9`.
+It counts Git blob sizes from `git ls-tree -rl --full-tree` for the listed suffixes and paths, including examples and tests.
+Each path counts once. Symlinks contribute only the stored link text.
+The first line from `git show` identifies extensionless Python and shell scripts.
+The denominator is **8,407,694 bytes across 1,642 files**. Percentages are rounded independently.
 
 | Language | Extensions or paths | Files | Bytes | Share |
 | --- | --- | ---: | ---: | ---: |
-| AetherLang | `.aeth` `.ath` | 717 | 2,672,036 | 42.5% |
-| Rust | `.rs` | 114 | 1,630,204 | 25.9% |
-| Python | `.py` `scripts/aether-web` `tools/mcp/aether-mcp` | 162 | 1,139,551 | 18.1% |
-| C / C++ / Obj-C | `.c` `.h` `.cpp` `.m` | 120 | 415,772 | 6.6% |
-| JS / TS | `.js` `.mjs` `.cjs` `.ts` | 36 | 227,957 | 3.6% |
-| Other | `.sh` `.ps1` `.cmd` `.jq` `.S` `.inc` `.ld` `.comp` `.wgsl` `.html` `.css` `tests/web/standalone/CMakeLists.txt` | 68 | 201,044 | 3.2% |
+| AetherLang | `.aeth` `.ath` | 1,030 | 3,758,926 | 44.7% |
+| Python | `.py` `scripts/aether-web` `tools/mcp/aether-mcp` `tools/verify/aether-verify` | 232 | 1,877,139 | 22.3% |
+| Rust | `.rs` | 124 | 1,775,461 | 21.1% |
+| C / C++ / Obj-C | `.c` `.h` `.cpp` `.m` | 129 | 442,246 | 5.3% |
+| JS / TS | `.js` `.mjs` `.cjs` `.ts` | 45 | 306,586 | 3.6% |
+| Other | `.sh` `.ps1` `.cmd` `.jq` `.S` `.s` `.inc` `.ld` `.comp` `.wgsl` `.qasm` `.html` `.css` `scripts/aether-verify` `src/host_abi.def` `tests/web/standalone/CMakeLists.txt` | 82 | 247,336 | 2.9% |
 
 </details>
 

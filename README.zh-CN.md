@@ -2,6 +2,8 @@
 
 [English](README.md) · [下载 0.3.3](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.3) · [示例](examples) · [语言特性](docs/FEATURES.md) · [JXZ](jxz/README.md)
 
+**开发分支 · 0.4.0-dev**　[工程验收与上手指南](docs/ENGINEERING04.md)涵盖使用仅启用 C 后端的 Rust 种子完成自举、局部契约验证、增量工作区和离线模型训练。[能力矩阵](docs/results/engineering04/matrix.json)列出实测平台和边界。以下下载链接仍指向正式版 0.3.3。
+
 AetherLang 通过 LLVM 或 C 把有类型的程序编译为原生可执行文件。
 可以用 **Script**（`.ath`）写命令行工具，用 **Core**（`.aeth`）控制内存布局和 C 接口，也可以把量子电路编译给内置的 CPU 或 GPU 模拟器运行。两种语法编写的原生程序共用类型检查器。
 
@@ -12,23 +14,23 @@ AetherLang 通过 LLVM 或 C 把有类型的程序编译为原生可执行文件
 
 ## 源码语言构成
 
-![AetherLang 占 42.5%，Rust 占 25.9%，Python 占 18.1%，C / C++ / Obj-C 占 6.6%，JS / TS 占 3.6%，其他占 3.2%](docs/assets/source-mix.svg)
+![AetherLang 占 44.7%，Python 占 22.3%，Rust 占 21.1%，C / C++ / Obj-C 占 5.3%，JS / TS 占 3.6%，其他占 2.9%](docs/assets/source-mix.svg)
 
-[图表统计时](https://github.com/J-x-Z/AetherLang/tree/0b7248355c098aa7cd4e18975b8e7a346f6769b7)仓库中有 **717 个 AetherLang 源文件**，包括[自举编译器目录](src_aether/core)中的 66 个 Core 文件。[Rust 种子编译器](src) 构建第一代编译器，随后 AetherLang 编译器会[重新编译自身并核对结果](scripts/build_selfhost.py)。
+这次统计包含 **1,030 个 AetherLang 源文件**，其中 995 个 Core 文件和 35 个 Script 文件。[自举编译器目录](src_aether/core)中有 101 个 Core 文件。[Rust 种子编译器](src) 构建第一代编译器，随后 AetherLang 编译器会[重新编译自身并核对结果](scripts/build_selfhost.py)。
 
 <details>
 <summary>统计方法和完整数据</summary>
 
-在提交 [0b72483](https://github.com/J-x-Z/AetherLang/tree/0b7248355c098aa7cd4e18975b8e7a346f6769b7) 中，GitHub 的语言栏没有单独列出 `.aeth` 和 `.ath`。图中按下表从 Git 统计源码字节，包含示例和测试，共 **1,217 个文件，6,286,564 字节**。只计入列出的文件，百分比独立四舍五入。
+统计提交为 `8f314f40fb1764ec0de546c0d4873c6718cc3ca9`。按 `git ls-tree -rl --full-tree` 列出的 Git 对象字节数统计下表中的路径和后缀，包含示例与测试。每个路径计一次，符号链接只计链接文本。用 `git show` 读取无后缀脚本的首行，区分 Python 和 shell。共 **1,642 个文件，8,407,694 字节**，各项占比独立四舍五入。
 
 | 语言 | 后缀或路径 | 文件数 | 字节数 | 占比 |
 | --- | --- | ---: | ---: | ---: |
-| AetherLang | `.aeth` `.ath` | 717 | 2,672,036 | 42.5% |
-| Rust | `.rs` | 114 | 1,630,204 | 25.9% |
-| Python | `.py` `scripts/aether-web` `tools/mcp/aether-mcp` | 162 | 1,139,551 | 18.1% |
-| C / C++ / Obj-C | `.c` `.h` `.cpp` `.m` | 120 | 415,772 | 6.6% |
-| JS / TS | `.js` `.mjs` `.cjs` `.ts` | 36 | 227,957 | 3.6% |
-| 其他 | `.sh` `.ps1` `.cmd` `.jq` `.S` `.inc` `.ld` `.comp` `.wgsl` `.html` `.css` `tests/web/standalone/CMakeLists.txt` | 68 | 201,044 | 3.2% |
+| AetherLang | `.aeth` `.ath` | 1,030 | 3,758,926 | 44.7% |
+| Python | `.py` `scripts/aether-web` `tools/mcp/aether-mcp` `tools/verify/aether-verify` | 232 | 1,877,139 | 22.3% |
+| Rust | `.rs` | 124 | 1,775,461 | 21.1% |
+| C / C++ / Obj-C | `.c` `.h` `.cpp` `.m` | 129 | 442,246 | 5.3% |
+| JS / TS | `.js` `.mjs` `.cjs` `.ts` | 45 | 306,586 | 3.6% |
+| 其他 | `.sh` `.ps1` `.cmd` `.jq` `.S` `.s` `.inc` `.ld` `.comp` `.wgsl` `.qasm` `.html` `.css` `scripts/aether-verify` `src/host_abi.def` `tests/web/standalone/CMakeLists.txt` | 82 | 247,336 | 2.9% |
 
 </details>
 

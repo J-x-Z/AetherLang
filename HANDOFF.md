@@ -6,13 +6,22 @@
 
 ## 0.4.0-dev 本地候选 · 2026-12-26
 
-当前分支 `work/aetherlang-04` 以 `70280e7` 为起点。公开与日用安装保留 0.3.3。运行 `git rev-parse --short HEAD` 查看最新提交，在本机仓库根用 `. ../aetherlang-upgrade-work/engineering-04-20261226/env.sh` 读取构建环境。测试输出、装包与记录均在外置卷 `$D` 下。
+分支 `work/aetherlang-04`，基线 `70280e7`。本轮源码和三个本地包固定在 `8f314f40fb1764ec0de546c0d4873c6718cc3ca9`。离线网页收集器见 `097842d`，最终验收记录见 `e2d77a1`。未发布、未推送，未替换 0.3.3。详见[中文结论和直接运行入口](docs/ENGINEERING04.md)、[分目标能力矩阵](docs/results/engineering04/matrix.json)及[性能表](docs/results/engineering04/metrics.md)。
 
-- 从源码运行 `python3 -B scripts/engineering04.py cpu --out "$D/work/replay"`。复用开发编译器时加 `--compiler "$D/bin/aethc-native" --jxz "$D/bin/jxz" --seed "$D/target/release/aethc"`，完整模式用 `full`。
-- 自举与种子在 `e602318` 完成带模式绑定的异步分支，`369ec83` 包含多输出汇编，`6e80605` 支持 C 内核。种子内存优化 `bc35490`，增量构建 `bb6af14`，跨目标 `a5679e7`，LLVM 调试 `7232e0e`，JXZ 调试 `f6bfa87`，统一 C ABI `43dc80d`。C 和 LLVM 客户机实断点见 `$D/work/accept/kernel-6jn5sktq`，无盘 Linux 双架构客体的编译器输出、训练和服务见 `linux-glwcjbda`。Mac 直接调试仍受系统权限限制。
-- 普通与受保护服务各一小时，分别接收、完成、释放 62,153 和 61,973 个任务，零遗漏。记录见 `$D/work/accept/long-0chn0zk_` 和 `$D/work/protected-long` 指向的目录。不要保存临时密钥。
-- `99903d5` 的伴随梯度和 `5e982a1` 的关联采样见 `$D/work/{study-v3,projection,joint}`。Web 任务在 `f82bf18` 增加路由与预算检查，浏览器对照见 `$D/work/web_mixed/last-play` 指向的目录。各端证据见 `$D/work/{scale,finite,check-images,c-headers,accept}`、`$D/evidence`，实验入口见 `docs/*04.md`。
-- 下一步按 `$D/brief.md` 与 `$D/notes.md` 核对剩余边界。重新验收干净自举、浏览器与发布目录，归档结果并更新[基线](docs/results/engineering04/baseline.json)旁的[能力矩阵](docs/results/engineering04/matrix.json)。已生成的早期开发包有独立清单，不代表当前源码。
+从源码根目录复验。`env.sh` 仅对应本机的外置工具链。目录 `R` 下保留原始日志、复跑脚本和干净源码引导，`R/final/archives` 有 macOS arm64、Windows x64 与离线网页包及 SHA256SUMS。
+
+```sh
+. ../aetherlang-upgrade-work/engineering-04-20261226/env.sh
+R="$D/work/resume.LdYTR7"
+KIT="$R/final/aether-0.4.0-dev-macos-arm64"
+python3 -B scripts/engineering04.py cpu --out "$D/work/replay"
+python3 -B scripts/engineering04.py full --compiler "$KIT/aethc-native" --jxz "$KIT/jxz-native" --seed "$KIT/aethc" --out "$D/work/replay"
+python3 -B tests/engineering04/receipts.py
+python3 -B tests/engineering04/metrics.py
+```
+
+- 两套自举、JXZ 多包、局部契约、增量与源码调试均有实跑。时间匹配新增 `--elapsed-ns`，30 对补充实验覆盖验证和曲线输出，默认仍建议经典模型。两轮独立的一小时 CPU 服务共接收和回收 124,126 项任务。
+- macOS 正式使用的工具路径保持原样。0.4 的 Windows 包仅交叉链接。下一项为在有授权的原生 x64 Windows 开发机解压该包，用带完整 Windows 运行库的 Clang 跑包内 `Test-Native.ps1`。原生 Linux 与移动真机的覆盖边界见矩阵。
 
 ## 0.3.3 正式版与日用安装 · 2026-12-23
 
