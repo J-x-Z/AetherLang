@@ -4,7 +4,13 @@
 
 本机日常终端可直接运行 `aethc`、`aethc-native`、`jxz` 和 `jxz-native`。工具链安装在外置卷 `/Volumes/WINDOWS/work/aetherlang-toolchain`。
 
-## 0.4.0-dev 本地候选 · 2026-12-26
+## 0.4 图形与系统增量 · 2026-12-26
+
+`work/aetherlang-04` 以 `6086afc` 续做。图形执行和打包源码 `8bd3d59`，测量与指南 `25a809c`。外置目录 `D=/Volumes/WINDOWS/work/aetherlang-upgrade-work/engineering-04-20261226`。Cocoa-Way 可只读使用 `$D/graphics-macos-arm64-8bd3d59`，其 sdk.json SHA-256 为 `204ec6b9df1abb3ae3bd6a20c9055ed68bc2a2f4f2b2dbd6b5c550084c30ca1b`。见[图形实测](docs/GFX.md)与[接入指南](docs/COCOA_WAY_3.md)。本机 `. "$D/work/graphics-04/env.sh"` 后执行 `python3 -B tests/graphics/results.py` 复核原始数据。`scripts/engineering04.py graphics --compiler "$AETHC" --jxz "$JXZ" --hardware both --rotation --out "$G/test"` 的完整记录位于 `$G/test/graphics-s2jrbm0c`。
+
+继续 `$G/BRIEF2.md`。先对系统布局、共享区域和设备生成进行两后端差分，整合队列、协议和链接工具。日用开发版采用独立前缀，保留 0.3.3，未推送或公开发布。Cocoa-Way 工作树保持只读。
+
+## 0.4.0-dev 初期本地候选 · 2026-12-26
 
 分支 `work/aetherlang-04`，基线 `70280e7`。本轮源码和三个本地包固定在 `8f314f40fb1764ec0de546c0d4873c6718cc3ca9`。离线网页收集器见 `097842d`，最终验收记录见 `e2d77a1`。未发布、未推送，未替换 0.3.3。详见[中文结论和直接运行入口](docs/ENGINEERING04.md)、[分目标能力矩阵](docs/results/engineering04/matrix.json)及[性能表](docs/results/engineering04/metrics.md)。
 
