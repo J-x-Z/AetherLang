@@ -6,7 +6,7 @@
 
 ## 0.4 图形与系统增量 · 2026-12-26
 
-可直接接入的 macOS arm64 Systems SDK 固定在 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/engineering-04-20261226/systems-macos-arm64-a374320`。Systems / AQ ABI 1，sdk.json SHA-256 `03ea219a595d7320599267ba3da06567d5f9aa4aba06dc82870ba15f6af38d64`。用 `python3 -B "$S/verify.py" --native --sha256 "$SHA"` 核对。只需输入队列可仅链接 `lib/libaether_queue.a`。保持 `AQ_CAP_WRITE_U64` 和原先的前缀及中断语义。预览版构建编译器 SHA-256 记录在 sdk.json，完整日用包独立存放。
+可直接接入的 macOS arm64 Systems SDK 固定在 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/engineering-04-20261226/systems-macos-arm64-acce1c0`。Systems / AQ ABI 1，sdk.json SHA-256 `61c96ef84d2fb4f631647e9c6e2b01c7aaa2a8bab8fec93174e2c216a830c077`。用 `python3 -B "$S/verify.py" --native --sha256 "$SHA"` 核对。只需输入队列可仅链接 `lib/libaether_queue.a`。保持 `AQ_CAP_WRITE_U64` 和原先的前缀及中断语义。已由 19 份头文件生成真实链接客户程序，178 个外部入口全部可解析。旧版 a374320 仅供输入队列原对照，缺少 ag_pace_* 及部分独立示例模块，请新集成使用 acce1c0。
 
 首选 macOS arm64 Graphics SDK `/Volumes/WINDOWS/work/aetherlang-upgrade-work/engineering-04-20261226/graphics-macos-arm64-9b1ec0e`，AG_PRESENT_ABI 1，sdk.json SHA-256 `f705e5b20bacbfb9f0949f934fc925144fedf2615417afcb3a06239d55ca487e`。保留 0ab8dfe 的逐像素加速，解除了 CAMetalDrawable 报告 managed 时的 AG_UNAVAILABLE。源码树 `tests/graphics/drawable.m` 在 M4、Metal 验证层上检查 6,220,800 像素，storage=1 usage=23。宿主仅把 managed 用作 GPU 颜色附件。输入仍要求 shared。
 
