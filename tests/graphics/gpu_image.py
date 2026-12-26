@@ -11,7 +11,7 @@ class View(c.Structure):
 class Stats(c.Structure):
     _fields_=[(k,Q) for k in ("plans idle dispatches lookups hits promoted specialized background pending generic "
                 "evicted compile_failures guard_rejections input_pixels output_pixels scratch_peak logical_io_bytes "
-                "parameter_bytes").split()]+[("native_status",I),("group",U)]
+                "parameter_bytes tiled threadgroup_loads").split()]+[("native_status",I),("group",U)]
 
 class Device:
     def __init__(self,lib,target,src):
@@ -39,6 +39,7 @@ class Device:
         self.wait=provider("wait",P,P)
         self.encode=get("renderer_encode",I,P,P,P,P,P)
         self.warm=get("renderer_warm",I,P,P,P)
+        self.tile=get("renderer_tile",I,P,P,Q)
         self.destroy=get("renderer_drop",None,P)
         self.stats=get("renderer_stats",I,P,P)
         create=get("renderer_new",I,U,P,P,Q,U,U,U,pp)
@@ -114,6 +115,7 @@ def main():
     p.add_argument("lib",type=Path)
     p.add_argument("target",choices=("metal","vulkan"))
     p.add_argument("shader",type=Path)
+    p.add_argument("--tile",type=Path)
     p.add_argument("--cases",type=int,default=128)
     args=p.parse_args()
     lib=openlib(args.lib)
@@ -140,6 +142,22 @@ def main():
                         assert gpu.execute(plan,d,src,bg,dst,0,1)==oracle(d,src,bg,dst)
             finally:
                 lib.ag_image_drop(plan)
+        if args.tile:
+            gpu.mode=0
+            tile=args.tile.read_bytes()
+            assert not gpu.tile(gpu.renderers[0],tile,len(tile))
+            for i,mask in enumerate((128,129,160,192,225)):
+                d,src,bg,dst=fixture(4217,i)
+                d.ops=mask
+                if i%2: d.x,d.y,d.width,d.height=2,4,17,13
+                if i==2: d.width=d.height=1
+                plan=P()
+                assert not lib.ag_image_compile(c.byref(d),1,0,c.byref(plan))
+                try:
+                    assert gpu.execute(plan,d,src,bg,dst,0,1)==oracle(d,src,bg,dst)
+                finally: lib.ag_image_drop(plan)
+            assert gpu.report()[0]["tiled"]==5
+            assert not gpu.tile(gpu.renderers[0],None,0)
         rows=gpu.report()
         assert not any(x["compile_failures"] for x in rows)
         assert rows[0]["generic"]==result["steps"] and not rows[0]["specialized"]

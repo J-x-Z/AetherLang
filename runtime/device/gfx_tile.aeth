@@ -1,0 +1,53 @@
+// Cooperative 3x3 box filter. 64 lanes load an 8x8 tile including the halo.
+// The interior 6x6 lanes write disjoint pixels. Physical workgroup size = 64.
+// The renderer restricts this kernel to equal dimensions and the flags below.
+fn kernel(p:ReadU32,src:ReadU32,base:ReadU32,dst:WriteU32) {
+    let tile:SharedU32=shared();
+    let id:u32=group_id();
+    if id<p[19]*p[20] {
+        let ytile:u32=udiv0(id,p[19]);
+        let xtile:u32=id-ytile*p[19];
+        let i:u32=lane();
+        let lx:u32=i&7;
+        let ly:u32=i>>3;
+        let x:u32=p[8]+xtile*6+lx;
+        let y:u32=p[9]+ytile*6+ly;
+        let sx:u32=min(max(1,x)-1,p[1]-1);
+        let sy:u32=min(max(1,y)-1,p[2]-1);
+        tile[i]=src[sy*p[3]+sx];
+        barrier();
+        if lx>0 && lx<7 && ly>0 && ly<7 && x<=p[8]+p[10] && y<=p[9]+p[11] {
+            let mut rb:u32=0;
+            let mut ga:u32=0;
+            for row in 0..3 {
+                for col in 0..3 {
+                    let pixel:u32=tile[i-9+row*8+col];
+                    rb=rb+(pixel&16711935);
+                    ga=ga+((pixel>>8)&16711935);
+                }
+            }
+            let mut r:u32=((rb&65535)+4)/9;
+            let mut g:u32=((ga&65535)+4)/9;
+            let mut b:u32=((rb>>16)+4)/9;
+            let mut a:u32=((ga>>16)+4)/9;
+            let flags:u32=p[0];
+            if (flags&1)!=0 {
+                let tmp:u32=r;r=b;b=tmp;
+            }
+            if (flags&32)!=0 {
+                r=(r*a+127)/255;
+                g=(g*a+127)/255;
+                b=(b*a+127)/255;
+            }
+            if (flags&64)!=0 {
+                let q:u32=base[(y-1)*p[7]+x-1];
+                let inv:u32=255-a;
+                r=min(255,r+((q&255)*inv+127)/255);
+                g=min(255,g+(((q>>8)&255)*inv+127)/255);
+                b=min(255,b+(((q>>16)&255)*inv+127)/255);
+                a=min(255,a+((q>>24)*inv+127)/255);
+            }
+            dst[(y-1)*p[6]+x-1]=r|(g<<8)|(b<<16)|(a<<24);
+        }
+    }
+}

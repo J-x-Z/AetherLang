@@ -18,7 +18,7 @@ typedef struct {
     void *pipeline;
 } Variant;
 struct AGRenderer {
-    void *context, *source, *generic;
+    void *context, *source, *generic, *tile;
     uint64_t bytes;
     uint32_t backend, mode, hot;
     Variant entries[CACHE];
@@ -38,6 +38,7 @@ void ag_renderer_drop(AGRenderer *r) {
     if (!r) return;
     for (unsigned i=0;i<CACHE;i++) release(r,r->entries[i].pipeline);
     release(r,r->generic);
+    release(r,r->tile);
     free(r->source);
     free(r);
 }
@@ -117,6 +118,39 @@ int32_t ag_renderer_new(uint32_t backend,void *context,const void *shader,uint64
     return 0;
 }
 
+int32_t ag_renderer_tile(AGRenderer *r,const void *shader,uint64_t bytes) {
+    if (!r || (!bytes)!=(!shader) || bytes>16777216) return AG_INVALID;
+    void *k=NULL;
+    if (shader) {
+        int rc=AG_UNAVAILABLE;
+#ifdef AG_WITH_METAL
+        if (r->backend==AG_METAL) {
+            ag_metal_pipeline *m=NULL;
+            rc=ag_metal_prepare(r->context,shader,bytes,AG_METAL_GROUP64,&m);
+            k=m;
+        }
+#endif
+#ifdef AG_WITH_VULKAN
+        if (r->backend==AG_VULKAN) {
+            ag_vk_pipeline *v=NULL;
+            rc=ag_vk_prepare(r->context,shader,bytes,&v);
+            k=v;
+        }
+#endif
+        if (rc) {
+            r->stats.native_status=rc;
+            release(r,k);
+            return AG_NATIVE;
+        }
+    }
+    release(r,r->tile);
+    r->tile=k;
+    return 0;
+}
+static int tiled(const AGRenderer *r,const AGImageStep *s) {
+    const uint32_t supported=AG_BOX3|AG_READ_BGRA|AG_PREMULTIPLY|AG_OVER;
+    return r->tile && (s->p[0]&AG_BOX3) && !(s->p[0]&~supported);
+}
 // The context and immutable shader identify device, driver, precision,
 // instruction stream and binding layout. Each entry further guards two
 // specialized arguments. A pending entry never replaces a usable program.
@@ -175,6 +209,7 @@ int32_t ag_renderer_warm(AGRenderer *r,const AGImage *im,const AGImageDesc *d) {
         int rc=ag_image_step(im,d,i,&s);
         if (rc) return rc;
         if (!s.lanes) break;
+        if (tiled(r,&s)) continue;
         if (select_program(r,&s,1)==r->generic && r->mode!=AG_GENERIC) return AG_NATIVE;
     }
     return 0;
@@ -211,7 +246,8 @@ static int dispatch(AGRenderer *r,void *frame,void *k,AGImageStep *s,AGView src,
 #ifdef AG_WITH_METAL
 #define M(x) (ag_metal_view){x.buffer,x.offset,x.count}
     if (r->backend==AG_METAL)
-        return ag_metal_dispatch(frame,k,s->p,M(src),M(base),M(dst),s->lanes,r->stats.group);
+        return ag_metal_dispatch(frame,k,s->p,M(src),M(base),M(dst),s->lanes,
+                                 k==r->tile ? 64 : r->stats.group);
 #undef M
 #endif
 #ifdef AG_WITH_VULKAN
@@ -245,13 +281,28 @@ int32_t ag_renderer_encode(AGRenderer *r,void *frame,const AGImage *image,
         AGView src=slice(v,0,s->source_offset,s->source_words);
         AGView base=s->base_words ? slice(v,1,AG_NO_OFFSET,s->base_words) : src;
         AGView dst=slice(v,2,s->target_offset,s->target_words);
-        void *k=select_program(r,s,0);
+        void *k;
+        uint32_t pixels=s->lanes;
+        if (tiled(r,s)) {
+            k=r->tile;
+            s->p[19]=(s->p[10]+5)/6;
+            s->p[20]=(s->p[11]+5)/6;
+            s->lanes=s->p[19]*s->p[20]*64;
+        } else k=select_program(r,s,0);
         int status=dispatch(r,frame,k,s,src,base,dst);
         if (status) {r->stats.native_status=status;return AG_NATIVE;}
-        if (k==r->generic) r->stats.generic++; else r->stats.specialized++;
+        if (k==r->tile) {
+            r->stats.tiled++;
+            r->stats.threadgroup_loads+=s->lanes;
+            r->stats.logical_io_bytes+=(uint64_t)s->lanes*4;
+            r->stats.logical_io_bytes+=(uint64_t)pixels*4*(1+(s->base_words!=0));
+        } else {
+            if (k==r->generic) r->stats.generic++; else r->stats.specialized++;
+            r->stats.logical_io_bytes+=(uint64_t)pixels*4*(2+(s->base_words!=0)+((s->p[0]&AG_BOX3)?8:0));
+        }
+        s->lanes=pixels;
         r->stats.dispatches++;
         r->stats.parameter_bytes+=sizeof s->p;
-        r->stats.logical_io_bytes+=(uint64_t)s->lanes*4*(2+(s->base_words!=0)+((s->p[0]&AG_BOX3)?8:0));
     }
     r->stats.plans++;
     r->stats.input_pixels+=(uint64_t)steps[0].p[1]*steps[0].p[2];

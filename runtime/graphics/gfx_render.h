@@ -16,6 +16,7 @@ typedef struct {
     uint64_t plans, idle, dispatches, lookups, hits, promoted, specialized,
         background, pending, generic, evicted, compile_failures, guard_rejections,
         input_pixels, output_pixels, scratch_peak, logical_io_bytes, parameter_bytes;
+    uint64_t tiled, threadgroup_loads;
     int32_t native_status;
     uint32_t group;
 } AGRenderStats;
@@ -28,6 +29,9 @@ int32_t ag_renderer_new(uint32_t backend, void *context, const void *shader, uin
                         uint32_t mode, uint32_t group, uint32_t hot, AGRenderer **out);
 void ag_renderer_drop(AGRenderer *);
 int32_t ag_renderer_stats(const AGRenderer *, AGRenderStats *out);
+/* Opt in with the matching gfx_tile shader, or pass NULL,0 to disable.
+   Installation is transactional. Unsupported jobs keep their ordinary plan. */
+int32_t ag_renderer_tile(AGRenderer *, const void *shader, uint64_t bytes);
 /* Optional, synchronous AOT variant preparation outside the hot loop. */
 int32_t ag_renderer_warm(AGRenderer *, const AGImage *, const AGImageDesc *dynamic);
 /* Encode an entire chain into a borrowed, unsubmitted provider frame.
