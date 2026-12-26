@@ -4,6 +4,10 @@
 
 本机日常终端可直接运行 `aethc`、`aethc-native`、`jxz` 和 `jxz-native`。工具链安装在外置卷 `/Volumes/WINDOWS/work/aetherlang-toolchain`。
 
+## 0.4.0-dev 本地候选 · 2026-12-26
+
+分支 `work/aetherlang-04` 从 `70280e7` 开始，公开版与安装版保持 0.3.3。工作目录 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/engineering-04-20261226`。从仓库根执行 `. ../aetherlang-upgrade-work/engineering-04-20261226/env.sh`。用 `git rev-parse HEAD` 核对当前代码。[基线](docs/results/engineering04/baseline.json)与[能力矩阵](docs/results/engineering04/matrix.json)分开记录，原始运行日志在 `$D/base`。种子、两代自举和三包应用已通过。下一项是消除自举编译器的源图固定上限并补齐函数契约。
+
 ## 0.3.3 正式版与日用安装 · 2026-12-23
 
 [正式发行版](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.3) 对应 `8fa8005b43c2a0f14ea71e37db7afa6a31da796c`，从 `b1c22f2` 升级。[主线](https://github.com/J-x-Z/AetherLang/actions/runs/51370287152)、[Linux 双架构](https://github.com/J-x-Z/AetherLang/actions/runs/51367381130)和 [Windows 发行包与 ABI](https://github.com/J-x-Z/AetherLang/actions/runs/51369724829) 通过。7 个包和 3 个清单共 170,575,537 字节，匿名下载逐字节核对通过。FileVeil 签名覆盖独立 TOML 校验清单。[复测数据](docs/results/security-release-0.3.3.json) · [用法与迁移](docs/SECURITY.md)
