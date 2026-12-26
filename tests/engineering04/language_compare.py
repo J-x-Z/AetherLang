@@ -3,7 +3,8 @@
 
 Compare Core, Rust and C++ for pixel layout and descriptor cleanup. Compare
 Script, Python and Rust for ring positions and matrix transposition. Requires a
-POSIX host with clang, clang++ and rustc on PATH. No third-party Python packages.
+POSIX host with clang, clang++ and rustc on PATH. Add --zig for a fourth
+files implementation using defer. No third-party Python packages.
 """
 import argparse
 from dataclasses import dataclass
@@ -163,6 +164,26 @@ struct Handle {
 }
 """, (1, 8, 4, 2)),
 }
+
+ZIG_FILES = Sample("""extern fn acquire(which: i32, phase: i32) i32;
+extern fn read_byte(fd: i32) i32;
+extern fn release(fd: i32) void;
+
+""", """export fn read_pair(mode: i32) i32 {
+    if (mode < 0 or mode > 4) return -5;
+    const first = acquire(1, mode);
+    if (first < 0) return -1;
+    defer release(first);
+    const second = acquire(2, mode);
+    if (second < 0) return -2;
+    defer release(second);
+    if (mode == 3) return -3;
+    const a = read_byte(first);
+    const b = read_byte(second);
+    if (a < 0 or b < 0) return -4;
+    return a + b;
+}
+""", (0, 5, 3, 0))
 
 RING = {
     "ath": Sample("", """def ring(head: int, capacity: int, step: int) -> int:
@@ -360,7 +381,7 @@ TASKS = {
 }
 
 # Common lexical convention, not the native parser's token count. No comments
-# or escaped newlines appear in the 12 measured fragments.
+# or escaped newlines appear in the measured fragments.
 TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|[A-Za-z_][A-Za-z_0-9]*|\d+|\.\.=|\.\.|->|::|!=|==|<=|>=|&&|\|\||\+\+|\+=|\S')
 TYPE_NAMES = ("fields", "parameters", "nonvoid_returns", "locals")
 
@@ -403,6 +424,11 @@ def diagnose(work, sample, key, lang, driver, check, phase):
             raise ValueError(text)
         line = int(re.findall(r'File ".*bad\.py", line (\d+)', text)[-1])
         message = f"NameError: name '{key}' is not defined"
+    elif lang == "zig":
+        match = re.search(r"bad\.zig:(\d+):\d+: error: (.*)", text)
+        if not match or f"undeclared identifier '{key}'" not in match[2] or int(match[1]) != first_use:
+            raise ValueError(text)
+        line, message = int(match[1]), match[2]
     elif lang == "rs":
         errors = [json.loads(row) for row in text.splitlines()]
         first = next(d for d in errors if d.get("level") == "error")
@@ -431,6 +457,8 @@ def one(work, opt, task, cc, cxx, rust):
         run(cc + ["-O2", "-std=c11", "-UNDEBUG", "-Wall", "-Wextra", "-Werror",
                   "-c", "caller.c", "-o", "caller.o"], work)
     if task == "files":
+        if opt.zig:
+            samples = {**samples, "zig": ZIG_FILES}
         for name, data in (("a", b"\x07"), ("b", b"\x0b"), ("empty", b"")):
             (work / f"{name}.bin").write_bytes(data)
     report = {"cases": len(expected), "checked_output": expected, "samples": {}}
@@ -455,6 +483,11 @@ def one(work, opt, task, cc, cxx, rust):
             builds["rustc"] = rust + crate + (["--emit=obj"] if caller else []) + ["-O", source, "-o", target]
             def check(bad):
                 return rust + crate + ["--emit=metadata", "--error-format=json", bad, "-o", "bad.rmeta"]
+        elif lang == "zig":
+            zig = [opt.zig, "build-obj", "-O", "ReleaseFast", "-fno-compiler-rt", "--color", "off"]
+            builds["zig"] = zig + [source, f"-femit-bin={target}"]
+            def check(bad):
+                return zig + [bad, "-fno-emit-bin"]
         elif lang == "cpp":
             builds["clang++"] = cxx + ["-O2", "-fno-exceptions", "-fno-rtti", "-c", source, "-o", target]
             def check(bad):
@@ -481,7 +514,7 @@ def one(work, opt, task, cc, cxx, rust):
 
 METHOD = {
     "scope": "每例仅统计函数、必要声明与包装。测试输入、C 调用端、打印、断言都不计。使用 POSIX 文件接口。",
-    "lines": "非空物理行，忽略仅含花括号和分号的行。12 个源片段无注释。",
+    "lines": "非空物理行，忽略仅含花括号和分号的行。所有源片段无注释。",
     "support_lines": "人工划分的支撑声明行，含头文件、属性、数据类型、资源包装及外部声明。包含在总行数内。",
     "tokens": "用统一正则逐项匹配字符串、标识符、数字、组合运算符和标点。忽略空白及缩进，未使用各语言词法器。",
     "token_regex": TOKEN.pattern,
@@ -525,10 +558,17 @@ def main():
                    help="Aether sysroot (default tree containing this script)")
     p.add_argument("--backend", default="both", choices=("llvm", "c", "both"),
                    help="Aether -O2 builds to check (default both)")
+    p.add_argument("--zig", nargs="?", const="zig", metavar="PATH",
+                   help="also compare Zig on files (default executable zig on PATH)")
     p.add_argument("--work-dir", type=Path, required=True, metavar="DIR",
                    help="build in a temporary subdirectory and save results.json here")
     opt = p.parse_args()
     opt.repo, opt.compiler = opt.repo.resolve(strict=True), opt.compiler.resolve(strict=True)
+    if opt.zig is not None:
+        path = shutil.which(opt.zig)
+        if not path:
+            p.error(f"cannot find Zig executable: {opt.zig}")
+        opt.zig = Path(path).absolute()
     dst = opt.work_dir.resolve()
     dst.mkdir(exist_ok=True, parents=True)
     binaries = {k: shutil.which(k) for k in ("clang", "clang++", "rustc")}
@@ -539,6 +579,11 @@ def main():
     with tempfile.TemporaryDirectory(dir=dst) as tmp:
         work = Path(tmp)
         os.environ.update(TMPDIR=tmp, CLANG_MODULE_CACHE_PATH=str(work / "modules"), LC_ALL="C")
+        # Both Aether front ends search AETHER_PATH before the requested sysroot.
+        os.environ.pop("AETHER_PATH", None)
+        if opt.zig:
+            os.environ.update(ZIG_LOCAL_CACHE_DIR=str(work / "zig-local"),
+                              ZIG_GLOBAL_CACHE_DIR=str(work / "zig-global"))
         sdk = []
         if sys.platform == "darwin":
             root = os.environ.get("SDKROOT") or run(["xcrun", "--sdk", "macosx", "--show-sdk-path"], work).strip()
@@ -550,11 +595,16 @@ def main():
         versions = {k: run([v, "--version"], work).splitlines()[0] for k, v in binaries.items()}
         versions.update(python=platform.python_version(), aethc=run([opt.compiler, "--version"], work).strip(),
                         compiler_sha256=hashlib.sha256(opt.compiler.read_bytes()).hexdigest())
+        if opt.zig:
+            versions["zig"] = run([opt.zig, "version"], work).strip()
         tasks = {name: {**NOTES[name], **one(work / name, opt, name, cc, cxx, rust)}
                  for name in TASKS}
         report = {"schema": 1, "host": [platform.system(), platform.machine()], "tools": versions,
                   "build": "Aether -O2, C11/C++17 -O2, Rust 2021 -O panic=abort, Python -B",
                   "method": METHOD, "tasks": tasks}
+        if opt.zig:
+            report["build"] += ", Zig build-obj -O ReleaseFast -fno-compiler-rt (files)"
+            tasks["files"]["reading"] += " Zig 在每个文件成功打开后用 defer 登记关闭，离开作用域时逆序执行。"
         result = work / "results.json"
         result.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         result.replace(dst / result.name)

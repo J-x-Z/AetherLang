@@ -42,7 +42,7 @@ def main():
     parser.add_argument("--compiler", type=Path, required=True)
     parser.add_argument("--seed", type=Path)
     parser.add_argument("--base-compiler", type=Path,
-                        help="also check the original Git blobs with the installed 0.3.3 toolchain")
+                        help="also check the original Git blobs and execute the seven working 0.3.3 examples")
     parser.add_argument("--backends", nargs="+", choices=("llvm", "c"), default=("llvm", "c"))
     parser.add_argument("--work-dir", type=Path, required=True)
     args = parser.parse_args()
@@ -97,11 +97,13 @@ def main():
                 continue
             assert all(row["exit"] == 0 for row in info["current"].values()), info
             for tool, (cc, root) in tools.items():
-                if tool == "baseline":
+                if tool == "baseline" and name not in ORIGINAL:
                     continue
+                # The historical compiler sees the unmodified Git blob, not the current example.
+                program = entry if tool == "baseline" else source
                 for backend in args.backends:
                     exe = Path(tmp) / f"{tool}-{backend}-{source.stem}-{source.suffix[1:]}"
-                    p = run(cc, "build", source, "--sysroot", root, "--backend", backend, "-O0", "-o", exe)
+                    p = run(cc, "build", program, "--sysroot", root, "--backend", backend, "-O0", "-o", exe)
                     assert p.returncode == 0, p
                     p = run(exe)
                     assert p.returncode == (42 if name == "simple.aeth" else 0), p
