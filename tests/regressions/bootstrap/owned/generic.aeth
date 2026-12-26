@@ -1,0 +1,25 @@
+// One nominal destructor is materialized per payload. A second family
+// becomes concrete only while checking the first destructor's body.
+struct Buffer<T,const K:usize>{marker:T,id:i32}
+struct Audit<T>{marker:T,id:i32}
+static mut ledger:i32=0;
+@drop fn record<U>(x:own Audit<U>){ledger=ledger*10+x.id;}
+@drop fn release<U,const N:usize>(x:own Buffer<U,N>){
+    let raw:Buffer<U,N>=unsafe {x as Buffer<U,N>};
+    let inner:own Audit<U>=unsafe {Audit{marker:raw.marker,id:raw.id} as own Audit<U>};
+    ledger=ledger*10+(N as i32);
+}
+fn pass<T,const K:usize>(b:own Buffer<T,K>)->own Buffer<T,K>{b}
+fn early(stop:bool)->i32{
+    let a:own Buffer<i32,2>=unsafe {Buffer{marker:300,id:1} as own Buffer<i32,2>};
+    let b:own Buffer<u8,3>=unsafe {Buffer{marker:17 as u8,id:4} as own Buffer<u8,3>};
+    if stop {return 9;}
+    let c:own Buffer<i32,2>=pass(a);
+    c.id+b.id
+}
+fn main()->i32 {
+    if early(true)!=9 || ledger!=3421 {return 1;}
+    ledger=0;
+    if early(false)!=5 || ledger!=2134 {return 2;}
+    0
+}

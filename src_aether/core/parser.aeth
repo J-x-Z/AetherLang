@@ -654,7 +654,10 @@ pub fn boot_parse(ctx:*BootContext)->bool {
    }else if boot_p_word(ctx,"volatile"){
     if volatility{boot_error(ctx,ctx.cursor,"duplicate volatile attribute");return false;}
     boot_p_advance(ctx);volatility=true;
-   }else if boot_p_word(ctx,"drop"){boot_p_advance(ctx);destructor=true;}
+   }else if boot_p_word(ctx,"drop"){
+    if destructor{boot_diagnostic(ctx,ctx.cursor,"E2405","duplicate @drop annotation");return false;}
+    boot_p_advance(ctx);destructor=true;
+   }
    else{boot_error(ctx,ctx.cursor,"expected @drop, @repr(C) or @repr(packed)");return false;}
    if bracket && !boot_p_expect(ctx,93,"expected ']' after declaration attribute"){return false;}
   }

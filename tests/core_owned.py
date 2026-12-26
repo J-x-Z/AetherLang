@@ -22,14 +22,14 @@ def run(command,status=0):
     (work/'results.json').write_text(json.dumps(dict(core_sha256=hashlib.sha256(core.read_bytes()).hexdigest(),seed_sha256=hashlib.sha256(seed.read_bytes()).hexdigest(),checks=records),indent=2))
     assert r.returncode==status,(command,r.returncode,r.stdout,r.stderr)
     return r
-for name in ['cleanup','descriptors','error_paths','heap','packed','temporary_arguments','result','optional']:
+for name in ['cleanup','descriptors','error_paths','heap','packed','temporary_arguments','result','optional','generic']:
     source=a.fixtures/f'{name}.aeth'
     run([seed,'check',source]);run([core,source,'--check'])
     for backend in ['c','llvm']:
         generated=work/f'{name}.{ "c" if backend=="c" else "ll"}'
         run([core,source,'-o',generated,'--emit-'+backend])
         for level in [0,2]:
-            if name in ('result','optional') and backend in a.seed_backends:
+            if name in ('result','optional','generic') and backend in a.seed_backends:
                 seed_binary=work/f'seed-{name}-{backend}-{level}'
                 run([seed,'build',source,'--backend',backend,f'-O{level}','-o',seed_binary])
                 r=run([seed_binary]);assert r.stdout=='' and r.stderr==''
@@ -97,6 +97,24 @@ negative={
  'raw_field_requires_unsafe':'struct R{data:*i32}fn bad(value:own R)->*i32{return value.data;}',
  'nested_raw_field':'struct Inner{data:*i32}struct R{inner:Inner}fn bad(value:own R)->Inner{return value.inner;}',
 }
+# The old generic_destructor rejection was a self-host limitation. Preserve
+# that exact declaration as a legal unused template and test malformed
+# templates on both compilers, including those without a concrete caller.
+generic=work/'generic_destructor.aeth'
+generic.write_text('struct Box<T>{value:T}@drop fn bad<T>(value:own Box<T>){}fn main()->i32{return 0;}')
+run([seed,'check',generic]);run([core,generic,'--check'])
+negative.update({
+ 'drop_unused':'struct Box<T>{v:T}@drop fn bad<T,U>(x:own Box<T>){}',
+ 'drop_reorder':'struct Box<A,B>{a:A,b:B}@drop fn bad<T,U>(x:own Box<U,T>){}',
+ 'drop_fixed':'struct Box<T>{v:T}@drop fn bad<T>(x:own Box<i32>){}',
+ 'drop_const':'struct Box<const N:usize>{v:u8}@drop fn bad<const N:u8>(x:own Box<N>){}',
+ 'drop_duplicate':'struct Box<T>{v:T}@drop fn a<T>(x:own Box<T>){}@drop fn b<U>(x:own Box<U>){}',
+ 'drop_intersect':'struct Box<T>{v:T}@drop fn a<T>(x:own Box<T>){}@drop fn b(x:own Box<i32>){}',
+ 'drop_twice':prefix+'@drop @drop fn twice(x:own R){}',
+ 'drop_contract':prefix+'@drop fn bad(x:own R) [requires true] {}',
+ 'borrowed_owner_bad_pointer':prefix+'fn bad(x:&own R)->*i32{unsafe{x as *i32}}',
+ 'generic_drop_effect':'struct Box<T>{v:T}static mut n:i32=0;@drop fn a<T>(x:own Box<T>){n+=1;}fn discard(x:own Box<i32>) pure{}',
+})
 for name,source in negative.items():
     path=work/f'{name}.aeth';path.write_text(source+'fn main()->i32{return 0;}')
     run([seed,'check',path],1);run([core,path,'--check'],1);run([core,path,'-o',work/'rejected.c'],1)
@@ -104,7 +122,6 @@ for name,source in negative.items():
 boundaries={
  'owner_array':prefix+'fn bad(){let a:own R=make();let values:[own R;1]=[a];}',
  'owner_record':prefix+'struct Box{value:own R}fn bad(){let a:own R=make();let b:Box=Box{value:a};}',
- 'generic_destructor':'struct Box<T>{value:T}@drop fn bad<T>(value:own Box<T>){}',
  'drop_on_record':'@drop struct Bad{x:i32}',
  'repr_on_drop':'@repr(C) @drop fn bad(){}',
  'drop_before_inner_attribute':'@drop #![no_main] fn bad(){}',

@@ -209,9 +209,8 @@ fn ow_relevant(node:*BootNode)->bool{
 pub fn boot_own_lower(ctx:*BootContext)->bool{
  let mut drops:*OwnDrop=0 as *OwnDrop;let mut function:*BootNode=ctx.program.body;
  while function!=0 as *BootNode&&!ctx.failed{
-  if (function.flags&BF_DROP)!=0{
-   if function.kind!=BN_FN||(function.flags&2)!=0||function.generics!=0 as *BootNode||boot_c_symbol(function)||function.ty.kind!=BY_VOID||function.params==0 as *BootNode||function.params.next!=0 as *BootNode||function.params.ty.kind!=BY_OWN{boot_error(ctx,function.token,"@drop requires an internal non-generic function (own T) -> void");return false;}
-   let mut prior:*OwnDrop=drops;while prior!=0 as *OwnDrop{if prior.ty==function.params.ty{boot_error(ctx,function.token,"only one destructor may be declared for an owned type");return false;}prior=prior.next;}
+  if (function.flags&BF_DROP)!=0 && function.generics==0 as *BootNode{
+   let mut prior:*OwnDrop=drops;while prior!=0 as *OwnDrop{if prior.ty==function.params.ty{boot_diagnostic(ctx,function.token,"E2405","only one destructor may be declared for an owned type");return false;}prior=prior.next;}
    let item:*OwnDrop=boot_alloc(ctx,size_of(OwnDrop) as u64) as *OwnDrop;if item==0 as *OwnDrop{return false;}item.ty=function.params.ty;item.function=function;item.next=drops;drops=item;
   }function=function.next;
  }

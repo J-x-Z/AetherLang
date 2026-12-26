@@ -1,0 +1,94 @@
+// A destructor template covers one whole nominal family. Its concrete
+// instances join the ordinary body-check worklist before borrow analysis.
+use model::*;
+use runtime::*;
+use specialize::boot_function_instance;
+use type_model::{boot_type_bindings,boot_type_concrete,boot_normal_type};
+
+pub struct DropTemplate {family:*BootType,source:*BootNode,next:*DropTemplate}
+
+fn drop_family(ctx:*BootContext,fn_def:*BootNode)->*BootType {
+ let owned:*BootType=fn_def.params.ty;
+ let applied:*BootType=owned.inner;
+ if applied.kind!=BY_APPLICATION || applied.base==0 as *BootType ||
+    applied.base.kind!=BY_TEMPLATE || applied.base.is_enum || applied.base.is_alias || applied.base.union_layout {
+  boot_diagnostic(ctx,fn_def.token,"E2405","generic @drop requires own Record<T>");return 0 as *BootType;
+ }
+ let mut actual:*BootTypeArgument=applied.arguments;
+ let mut formal:*BootNode=fn_def.generics;
+ let mut definition:*BootNode=applied.base.parameters;
+ while actual!=0 as *BootTypeArgument && formal!=0 as *BootNode && definition!=0 as *BootNode {
+  if actual.ty!=formal.ty || formal.ty.kind!=definition.ty.kind ||
+     (formal.ty.kind==BY_PARAMETER && formal.ty.parameters!=0 as *BootNode) {
+   boot_diagnostic(ctx,formal.token,"E2405","@drop must cover all parameters in declaration order");return 0 as *BootType;
+  }
+  if formal.ty.kind==BY_CONST_PARAMETER &&
+     boot_normal_type(ctx,formal.ty.inner,0,formal.token)!=boot_normal_type(ctx,definition.ty.inner,0,definition.token) {
+   boot_diagnostic(ctx,formal.token,"E2405","@drop const parameter type mismatch");return 0 as *BootType;
+  }
+  formal=formal.next;definition=definition.next;actual=actual.next;
+ }
+ if actual!=0 as *BootTypeArgument || formal!=0 as *BootNode || definition!=0 as *BootNode {
+  boot_diagnostic(ctx,fn_def.token,"E2405","@drop parameter count mismatch");return 0 as *BootType;
+ }
+ return applied.base;
+}
+
+pub fn collect_drop_templates(ctx:*BootContext)->*DropTemplate {
+ let mut first:*DropTemplate=0 as *DropTemplate;
+ let mut item:*BootNode=ctx.program.body;
+ while item!=0 as *BootNode && !ctx.failed {
+  if (item.flags&BF_DROP)!=0 {
+   if item.kind!=BN_FN || boot_c_symbol(item) || item.ty.kind!=BY_VOID || item.params==0 as *BootNode ||
+      item.params.next!=0 as *BootNode || item.params.ty.kind!=BY_OWN || item.left!=0 as *BootNode {
+    boot_diagnostic(ctx,item.token,"E2405","@drop requires an internal function (own T) -> void without contracts");
+    return first;
+   }
+   if item.generics!=0 as *BootNode {
+    let family:*BootType=drop_family(ctx,item);if ctx.failed{return first;}
+    let mut prior:*DropTemplate=first;
+    while prior!=0 as *DropTemplate {
+     if prior.family==family {
+      boot_diagnostic(ctx,item.token,"E2405","only one generic destructor per nominal family");return first;
+     }
+     prior=prior.next;
+    }
+    let entry:*DropTemplate=boot_alloc(ctx,size_of(DropTemplate) as u64) as *DropTemplate;
+    if ctx.failed{return first;}
+    entry.family=family;entry.source=item;entry.next=first;first=entry;
+   }
+  }
+  item=item.next;
+ }
+ return first;
+}
+
+// Interned types are prepended. Inspect only new entries at the end of
+// each worklist pass. A destructor body may itself introduce another owner.
+pub fn instantiate_drops(ctx:*BootContext,items:*DropTemplate,stop:*BootType) {
+ let mut ty:*BootType=ctx.types;
+ while ty!=stop && !ctx.failed {
+  if ty.kind==BY_OWN && ty.inner.kind==BY_STRUCT && ty.inner.base!=0 as *BootType && boot_type_concrete(ty,0) {
+   let mut entry:*DropTemplate=items;
+   while entry!=0 as *DropTemplate && entry.family!=ty.inner.base {entry=entry.next;}
+   if entry!=0 as *DropTemplate {
+    let source:*BootNode=entry.source;
+    let bindings:*BootTypeBinding=boot_type_bindings(ctx,source.generics);if ctx.failed{return;}
+    let mut binding:*BootTypeBinding=bindings;
+    let mut arg:*BootTypeArgument=ty.inner.arguments;
+    while binding!=0 as *BootTypeBinding && arg!=0 as *BootTypeArgument {
+     binding.actual=arg.ty;arg=arg.next;binding=binding.next;
+    }
+    if binding!=0 as *BootTypeBinding || arg!=0 as *BootTypeArgument {
+     boot_diagnostic(ctx,source.token,"E2405","incorrect concrete @drop arity");return;
+    }
+    let instance:*BootNode=boot_function_instance(ctx,source,bindings,source.token);
+    if ctx.failed{return;}
+    if instance.params.ty!=ty {
+     boot_diagnostic(ctx,source.token,"E2405","@drop instance has a different owned type");return;
+    }
+   }
+  }
+  ty=ty.next;
+ }
+}
