@@ -154,9 +154,9 @@ pub fn boot_flow(node:*BootNode)->i32{
   return boot_flow_then(boot_expr_flow(node.left),boot_flow(node.body)|boot_flow(node.third));
  }
  if node.kind==BN_WHILE{
-  if node.left.kind==BN_BOOL&&node.left.value==0{return 1;}
+  if (node.left.kind==BN_BOOL&&node.left.value==0)||(node.op==BC_LOOP&&node.value==0){return 1;}
   let body:i32=boot_flow(node.body);let mut result:i32=body&2;
-  if (body&4)!=0||node.left.kind!=BN_BOOL||node.left.value==0{result=result|1;}return boot_flow_then(boot_expr_flow(node.left),result);
+  if (body&4)!=0||(node.left.kind!=BN_BOOL&&node.op!=BC_LOOP){result=result|1;}return boot_flow_then(boot_expr_flow(node.left),result);
  }
  return 1;
 }

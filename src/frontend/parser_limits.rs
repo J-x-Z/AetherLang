@@ -98,7 +98,9 @@ impl ParseLimits {
                     .map(|block| self.block_depth(block))
                     .unwrap_or(0),
             ),
-            Expr::While { cond, body, .. } => self.depth(cond).max(self.block_depth(body)),
+            Expr::While { cond, invariants, body, .. } => invariants.iter()
+                .map(|clause| self.depth(&clause.condition)).max().unwrap_or(0)
+                .max(self.depth(cond)).max(self.block_depth(body)),
             Expr::For { iter, body, .. } => self.depth(iter).max(self.block_depth(body)),
             Expr::Match { expr, arms, .. } => arms
                 .iter()

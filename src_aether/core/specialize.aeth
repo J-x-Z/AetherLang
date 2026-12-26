@@ -57,7 +57,7 @@ fn boot_clone_nodes(ctx:*BootContext,source:*BootNode,bindings:*BootTypeBinding)
   if tail==(0 as *BootNode){first=node;}else{tail.next=node;}tail=node;old=old.next;
  }return first;
 }
-fn boot_clone_node(ctx:*BootContext,source:*BootNode,bindings:*BootTypeBinding)->*BootNode{
+pub fn boot_clone_node(ctx:*BootContext,source:*BootNode,bindings:*BootTypeBinding)->*BootNode{
  let node:*BootNode=boot_alloc(ctx,size_of(BootNode) as u64) as *BootNode;if node==(0 as *BootNode){return node;}
  memcpy(node as *void,source as *void,size_of(BootNode) as usize);node.id=boot_id(ctx);node.origin=source;node.next=0 as *BootNode;node.decl=0 as *BootNode;node.llvm_value=0;
  node.ty=boot_substitute_type(ctx,source.ty,bindings,0,source.token);node.aux=boot_substitute_type(ctx,source.aux,bindings,0,source.token);

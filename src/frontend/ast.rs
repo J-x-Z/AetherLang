@@ -138,8 +138,9 @@ pub struct Annotation {
 }
 
 /// Contract clause (requires/ensures/invariant)
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Contract {
+    pub snapshots: Vec<Ident>,
     pub kind: ContractKind,
     pub condition: Expr,
     pub span: Span,
@@ -560,6 +561,7 @@ pub enum Expr {
     },
     /// While loop
     While {
+        invariants: Vec<Contract>,
         cond: Box<Expr>,
         body: Block,
         span: Span,

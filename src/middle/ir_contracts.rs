@@ -18,13 +18,22 @@ impl IRGenerator {
             parameters: self.locals.clone(),
             addresses: self.local_addresses.clone(),
         };
+        for id in function.contracts.iter().flat_map(|c| &c.snapshots) {
+            let key = format!("@old:{}", id.name);
+            if self.return_contracts.parameters.contains_key(&key) { continue; }
+            let (ptr, ty) = self.locals[&id.name].clone();
+            let entry = self.load_address(ptr, ty.clone());
+            let slot = self.allocate_local(&ty, Some(entry));
+            self.return_contracts.addresses.insert(key.clone(), slot.clone());
+            self.return_contracts.parameters.insert(key, (slot, ty));
+        }
         for contract in &function.contracts {
             if contract.kind == ast::ContractKind::Requires { self.emit_contract_check(&contract.condition)?; }
         }
         Ok(())
     }
 
-    fn emit_contract_check(&mut self, predicate: &Expr) -> Result<()> {
+    pub(super) fn emit_contract_check(&mut self, predicate: &Expr) -> Result<()> {
         let condition = self.generate_expr_expected(predicate, Some(&IRType::Bool))?;
         if self.get_current_terminator().is_some() {
             return Err(crate::utils::Error::CodeGen("checked contract predicate unexpectedly diverged".into()));

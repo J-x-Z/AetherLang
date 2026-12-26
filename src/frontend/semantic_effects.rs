@@ -123,6 +123,24 @@ impl SemanticAnalyzer {
         effects
     }
 
+    pub(super) fn check_loop_contract_effects(&self, name: &str, function: &Function) -> Result<()> {
+        let mut error = None;
+        let walker = EffectWalker { facts: &self.facts, function: name };
+        walker.block(&function.body, &mut |node, _| {
+            if let Expr::While { invariants, .. } = node {
+                for clause in invariants {
+                    let effects = self.contract_expression_effects(name, &clause.condition);
+                    if !effects.is_empty() || function.annotations.iter().any(|a| a.name.name == "volatile") {
+                        error = Some(Error::EffectViolation {
+                            message: "loop invariant must be pure".into(), span: clause.span,
+                        });
+                    }
+                }
+            }
+        });
+        error.map_or(Ok(()), Err)
+    }
+
     pub(super) fn infer_effects(&mut self, program: &Program) -> Result<()> {
         let mut functions = vec![];
         for item in &program.items {
@@ -276,7 +294,9 @@ impl EffectWalker<'_> {
                 self.expr(cond, Access::Read, visitor); self.block(then_block, visitor);
                 if let Some(body) = else_block { self.block(body, visitor); }
             }
-            Expr::While { cond, body, .. } => { self.expr(cond, Access::Read, visitor); self.block(body, visitor); }
+            Expr::While { cond, invariants, body, .. } => {
+                for clause in invariants { self.expr(&clause.condition, Access::Read, visitor); }
+                self.expr(cond, Access::Read, visitor); self.block(body, visitor); }
             Expr::For { iter, body, .. } => { self.expr(iter, Access::Read, visitor); self.block(body, visitor); }
             Expr::Match { expr, arms, .. } => {
                 self.expr(expr, Access::Read, visitor);

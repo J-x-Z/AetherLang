@@ -17,6 +17,7 @@ pub struct Parser {
     pos: usize,
     allow_struct_literal: bool,
     limits: limits::ParseLimits,
+    contract: Option<(ContractKind, Vec<Ident>)>,
 }
 
 impl Parser {
@@ -26,13 +27,13 @@ impl Parser {
             tokens: lexer.tokenize(),
             pos: 0,
             allow_struct_literal: true,
-            limits: limits::ParseLimits::default(),
+            limits: limits::ParseLimits::default(), contract: None,
         }
     }
 
     /// Create a parser from pre-tokenized input
     pub fn from_tokens(tokens: Vec<Token>) -> Self {
-        Self { tokens, pos: 0, allow_struct_literal: true, limits: limits::ParseLimits::default() }
+        Self { tokens, pos: 0, allow_struct_literal: true, limits: limits::ParseLimits::default(), contract: None }
     }
 
     /// Parse generic parameters: <T, U> or <T, const N: usize>
@@ -496,11 +497,14 @@ impl Parser {
                 }
             };
             
-            let condition = self.parse_expr()?;
+            let enclosing = self.contract.replace((kind, Vec::new()));
+            let parsed = self.parse_expr();
+            let (_, snapshots) = std::mem::replace(&mut self.contract, enclosing).unwrap();
+            let condition = parsed?;
             let end_span = self.tokens[self.pos.saturating_sub(1)].span;
             
             contracts.push(Contract {
-                kind,
+                kind, snapshots,
                 condition,
                 span: start.merge(&end_span),
             });
@@ -1068,6 +1072,21 @@ impl Parser {
     // Keep recursive prefix parsing outside the large atom match. In debug
     // builds that match has a sizeable frame even when just parsing a '-'.
     fn parse_primary_inner(&mut self) -> Result<Expr> {
+        if self.contract.is_some() && matches!(self.current_kind(), TokenKind::Ident(n) if n == "old")
+            && self.peek().is_some_and(|t| t.kind == TokenKind::LParen) {
+            let span = self.current().span;
+            self.advance();
+            self.advance();
+            let param = self.parse_ident()?;
+            self.expect(TokenKind::RParen)?;
+            let (kind, snapshots) = self.contract.as_mut().unwrap();
+            if *kind != ContractKind::Ensures {
+                return Err(Error::semantic_expected("E2104", "old(parameter) in a postcondition", span));
+            }
+            let name = format!("@old:{}", param.name);
+            snapshots.push(param);
+            return Ok(Expr::Ident(Ident { name, span }));
+        }
         if matches!(self.current_kind(), TokenKind::Ident(n) if n == "async")
             && self.peek().is_some_and(|t| matches!(t.kind, TokenKind::Or | TokenKind::OrOr))
         {
@@ -1242,9 +1261,14 @@ impl Parser {
             // While
             TokenKind::While => {
                 self.advance();
+                let invariants = if self.check(&TokenKind::LBracket)
+                    && self.peek().is_some_and(|t| t.kind == TokenKind::Invariant) {
+                    self.parse_contract_block()?
+                } else { Vec::new() };
                 let cond = self.parse_control_expr()?;
                 let body = self.parse_block()?;
                 Expr::While {
+                    invariants,
                     cond: Box::new(cond),
                     span: token.span.merge(&body.span),
                     body,

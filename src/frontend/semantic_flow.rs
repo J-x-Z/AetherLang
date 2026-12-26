@@ -1723,15 +1723,15 @@ impl<'a> Flow<'a> {
                 self.state = Self::merge(&states);
                 return Ok(result);
             }
-            Expr::Loop { body, .. } => return self.loop_expr(None, body, None, live),
-            Expr::While { cond, body, .. } => return self.loop_expr(Some(cond), body, None, live),
+            Expr::Loop { body, .. } => return self.loop_expr(None, &[], body, None, live),
+            Expr::While { cond, invariants, body, .. } => return self.loop_expr(Some(cond), invariants, body, None, live),
             Expr::For {
                 var, iter, body, ..
             } => {
                 if self.expr(iter, true, live)?.is_none() {
                     return Ok(None);
                 }
-                return self.loop_expr(None, body, Some(var), live);
+                return self.loop_expr(None, &[], body, Some(var), live);
             }
             Expr::ArrayRepeat {value,..} => {
                 let Some(value)=self.expr(value,true,live)? else{return Ok(None)};
@@ -1874,6 +1874,7 @@ impl<'a> Flow<'a> {
     fn loop_expr(
         &mut self,
         condition: Option<&Expr>,
+        invariants: &[Contract],
         body: &Block,
         var: Option<&Ident>,
         live: &HashSet<String>,
@@ -1882,6 +1883,7 @@ impl<'a> Flow<'a> {
         let mut head = entry.clone();
         let mut loop_live = live.clone();
         block_names(body, &mut loop_live);
+        for clause in invariants { expression_names(&clause.condition, &mut loop_live); }
         if let Some(cond) = condition {
             expression_names(cond, &mut loop_live);
         }
@@ -1889,6 +1891,9 @@ impl<'a> Flow<'a> {
             || condition.is_some_and(|cond| !matches!(cond, Expr::Literal(Literal::Bool(true, _))));
         loop {
             self.state = head.clone();
+            for clause in invariants {
+                if self.condition(&clause.condition, &loop_live)?.is_none() { return Ok(None); }
+            }
             if let Some(cond) = condition {
                 if self.condition(cond, &loop_live)?.is_none() {
                     return Ok(None);
@@ -2389,7 +2394,8 @@ fn expression_names(expression: &Expr, names: &mut HashSet<String>) {
                 block_names(body, names);
             }
         }
-        Expr::While { cond, body, .. } => {
+        Expr::While { cond, invariants, body, .. } => {
+            for clause in invariants { expression_names(&clause.condition, names); }
             expression_names(cond, names);
             block_names(body, names);
         }

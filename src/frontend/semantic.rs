@@ -1218,7 +1218,8 @@ impl SemanticAnalyzer {
                 Ok(if has_break { ResolvedType::UNIT } else { ResolvedType::NEVER })
             }
 
-            Expr::While { cond, body, .. } => {
+            Expr::While { cond, invariants, body, .. } => {
+                for clause in invariants { self.check_loop_invariant(clause)?; }
                 let cond_ty = self.check_expr(cond)?;
                 if cond_ty != ResolvedType::bool() && cond_ty != ResolvedType::Unknown && cond_ty != ResolvedType::NEVER {
                     self.errors.push(Error::TypeMismatch {

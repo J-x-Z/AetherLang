@@ -66,7 +66,8 @@ fn expressions(block: &Block) -> Vec<&Expr> {
                     add_block(block, &mut pending);
                 }
             }
-            Expr::While { cond, body, .. } => {
+            Expr::While { cond, invariants, body, .. } => {
+                pending.extend(invariants.iter().map(|c| &c.condition));
                 pending.push(cond);
                 add_block(body, &mut pending);
             }

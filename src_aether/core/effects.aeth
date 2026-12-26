@@ -32,7 +32,7 @@ fn boot_external_place(node:*BootNode)->bool{
 fn boot_effect_walk(ctx:*BootContext,function:*BootNode,node:*BootNode,access:i32){
  if node==0 as *BootNode || ctx.failed{return;}
  if boot_external_place(node){function.effect_bits=function.effect_bits|access;}
- if node.kind==BN_HALT{function.effect_bits=function.effect_bits|FX_PANIC;}
+ if node.kind==BN_HALT&&node.value==0{function.effect_bits=function.effect_bits|FX_PANIC;}
  if node.kind==BN_MEMORY{function.effect_bits=function.effect_bits|node.host_effect;}
  if node.kind==BN_ERRNO{function.effect_bits=function.effect_bits|FX_READ;}
  if node.kind==BN_CALL && node.decl!=0 as *BootNode{if node.host_effect!=0{function.effect_bits=function.effect_bits|node.host_effect;}else{boot_effect_edge(ctx,function,node.decl);}}
@@ -50,7 +50,7 @@ pub fn boot_check_effects(ctx:*BootContext)->bool{
  while f!=0 as *BootNode{
   if f.kind==BN_FN && f.generics==0 as *BootNode && (f.flags&2)==0 && f.effect_explicit{check=true;break;}f=f.next;
  }
- if !check{return true;}
+ if !check&&ctx.predicates==0 as *BootCallEdge{return true;}
  f=ctx.program.body;
  while f!=0 as *BootNode && !ctx.failed{
   if f.kind==BN_FN && f.generics==0 as *BootNode{
@@ -77,6 +77,17 @@ pub fn boot_check_effects(ctx:*BootContext)->bool{
    while edge!=0 as *BootCallEdge{bits=bits|edge.callee.effect_bits;edge=edge.next;}
    if bits!=f.effect_bits{f.effect_bits=bits;changed=true;}f=f.next;
   }
+ }
+ // Check predicates against final transitive effects, even when the
+ // containing function is intentionally impure.
+ let mut predicate:*BootCallEdge=ctx.predicates;
+ while predicate!=0 as *BootCallEdge&&!ctx.failed{
+  let probe:*BootNode=boot_node(ctx,BN_FN,predicate.callee.token);if ctx.failed{return false;}
+  boot_effect_walk(ctx,probe,predicate.callee,FX_READ);
+  let mut edge:*BootCallEdge=probe.calls;
+  while edge!=0 as *BootCallEdge{probe.effect_bits=probe.effect_bits|edge.callee.effect_bits;edge=edge.next;}
+  if probe.effect_bits!=0{boot_diagnostic(ctx,probe.token,"E2200","contract predicate must be pure");return false;}
+  predicate=predicate.next;
  }
  f=ctx.program.body;
  while f!=0 as *BootNode{

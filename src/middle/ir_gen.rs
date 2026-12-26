@@ -878,10 +878,11 @@ impl IRGenerator {
                 self.current_block = exit_block;
                 Ok(Value::Unit)
             }
-            Expr::While { cond, body, .. } => {
+            Expr::While { cond, invariants, body, .. } => {
                 let cond_block = self.add_block("while_cond");
                 self.set_terminator_current(Terminator::Jump { target: cond_block });
                 self.current_block = cond_block;
+                for clause in invariants { self.emit_contract_check(&clause.condition)?; }
                 let temporary_start=self.owned_checkpoint();
                 let cond_val = self.generate_expr(cond)?;
                 self.cleanup_owned_temporaries(temporary_start,self.owned.depth,None)?;

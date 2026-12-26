@@ -392,6 +392,11 @@ impl Specializer {
         self.return_type = Some(f.ret_type.clone().unwrap_or(Type::Unit(f.span)));
         let expected = self.return_type.clone();
         for c in &mut f.contracts {
+            for id in &c.snapshots {
+                if let Some(ty) = self.locals.get(&id.name).cloned() {
+                    self.locals.insert(format!("@old:{}", id.name), ty);
+                }
+            }
             let is_ensures = c.kind == ContractKind::Ensures;
             let previous = if is_ensures { self.locals.insert("result".into(), expected.clone().unwrap()) } else { None };
             let checked = self.expr(&mut c.condition, Some(&named("bool", c.span)));
@@ -1033,7 +1038,10 @@ impl Specializer {
                 self.block(body, None)?;
                 Ok(Some(Type::Unit(span)))
             }
-            Expr::While { cond, body, .. } => {
+            Expr::While { cond, invariants, body, .. } => {
+                for clause in invariants {
+                    self.expr(&mut clause.condition, Some(&named("bool", clause.span)))?;
+                }
                 self.expr(cond, Some(&named("bool", span)))?;
                 self.block(body, None)?;
                 Ok(Some(Type::Unit(span)))

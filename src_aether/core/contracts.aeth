@@ -1,0 +1,89 @@
+// Contract lowering owns no evaluator. It constructs ordinary typed blocks
+// before borrow, ownership and effect checks, shared by both code generators.
+use model::*;
+use runtime::*;
+use enum_model::*;
+
+pub struct ContractList{first:*BootNode,last:*BootNode}
+pub fn bc_append(list:*ContractList,n:*BootNode){
+ if n==0 as *BootNode{return;}
+ if list.last==0 as *BootNode{list.first=n;}else{list.last.next=n;}
+ list.last=n;while list.last.next!=0 as *BootNode{list.last=list.last.next;}
+}
+fn bc_old(ctx:*BootContext,node:*BootNode,old_values:*ContractList){
+ let arg:*BootNode=node.params;
+ if old_values==0 as *ContractList||arg==0 as *BootNode||arg.next!=0 as *BootNode||arg.kind!=BN_IDENT||arg.lookup!=0 as *BootModule{
+  boot_error(ctx,node.token,"old requires one scalar parameter in a postcondition");return;
+ }
+ let mut p:*BootNode=ctx.function.params;
+ while p!=0 as *BootNode&&strcmp(p.name,arg.name)!=0{p=p.next;}
+ if p==0 as *BootNode||p.ty.kind<BY_BOOL||p.ty.kind>BY_F64||p.ty.volatile_access{
+  boot_error(ctx,arg.token,"old supports scalar by-value parameters only");return;
+ }
+ let mut snap:*BootNode=old_values.first;
+ while snap!=0 as *BootNode&&snap.left.decl!=p{snap=snap.next;}
+ if snap==0 as *BootNode{
+  snap=boot_node(ctx,BN_LET,node.token);if ctx.failed{return;}
+  snap.ty=p.ty;snap.left=boot_enum_reference(ctx,p);snap.name=boot_numbered_name(ctx,"@old",p.id as u64);
+  if ctx.failed{return;}bc_append(old_values,snap);
+ }
+ node.kind=BN_IDENT;node.name=snap.name;node.params=0 as *BootNode;node.left=0 as *BootNode;
+}
+// Reject control effects before desugaring, including ? hidden inside a call.
+// The effect pass later validates every resolved call and external read.
+pub fn bc_validate(ctx:*BootContext,first:*BootNode,old_values:*ContractList){
+ let mut node:*BootNode=first;
+ while node!=0 as *BootNode&&!ctx.failed{
+  let k:i32=node.kind;
+  if k==BN_ASSIGN||k==BN_LET||k==BN_RETURN||k==BN_TRY||k==BN_AWAIT||k==BN_WHILE||
+     k==BN_BREAK||k==BN_CONTINUE||k==BN_RANGE_FOR||k==BN_CLOSURE||k==BN_BLOCK_ON||
+     (k==BN_BLOCK&&(node.flags&BF_UNSAFE)!=0){
+   let code:*u8=if k==BN_ASSIGN{"E2200"}else{"E2104"};
+   boot_diagnostic(ctx,node.token,code,"control flow, mutation or unsafe block in contract predicate");return;
+  }
+  if k==BN_CALL&&node.name!=0 as *u8&&node.lookup==0 as *BootModule&&strcmp(node.name,"old")==0{
+   bc_old(ctx,node,old_values);
+  }else{
+   bc_validate(ctx,node.left,old_values);bc_validate(ctx,node.right,old_values);
+   bc_validate(ctx,node.third,old_values);bc_validate(ctx,node.body,old_values);
+   bc_validate(ctx,node.params,old_values);
+  }
+  node=node.next;
+ }
+}
+pub fn bc_guard(ctx:*BootContext,clause:*BootNode,pred:*BootNode)->*BootNode{
+ let guard:*BootNode=boot_node(ctx,BN_IF,clause.token);
+ let neg:*BootNode=boot_node(ctx,BN_UNARY,clause.token);
+ let trap:*BootNode=boot_node(ctx,BN_HALT,clause.token);
+ let entry:*BootCallEdge=boot_alloc(ctx,size_of(BootCallEdge) as u64) as *BootCallEdge;
+ if ctx.failed{return 0 as *BootNode;}
+ guard.op=clause.op;guard.left=neg;neg.left=pred;neg.op=33;neg.ty=pred.ty;
+ trap.op=1;trap.value=clause.op as i64;guard.body=boot_enum_block(ctx,trap);
+ entry.callee=pred;entry.next=ctx.predicates;ctx.predicates=entry;
+ return guard;
+}
+pub fn bc_head(ctx:*BootContext,node:*BootNode,guards:*ContractList){
+ // Continue jumps to the same head. Evaluate even on a zero-trip loop.
+ let condition:*BootNode=boot_node(ctx,BN_VALUE,node.token);
+ let y:*BootNode=boot_node(ctx,BN_YIELD,node.token);
+ if ctx.failed{return;}
+ if node.left.kind==BN_BOOL{node.op=BC_LOOP;node.value=node.left.value;}
+ y.left=node.left;bc_append(guards,y);
+ condition.body=boot_enum_block(ctx,guards.first);condition.ty=y.left.ty;
+ node.left=condition;node.right=0 as *BootNode;
+}
+pub fn bc_collect_exits(ctx:*BootContext,first:*BootNode,head:**BootCallEdge){
+ let mut n:*BootNode=first;
+ while n!=0 as *BootNode&&!ctx.failed{
+  if n.kind!=BN_CLOSURE&&n.kind!=BN_FN {
+   if n.kind==BN_RETURN{
+    let edge:*BootCallEdge=boot_alloc(ctx,size_of(BootCallEdge) as u64) as *BootCallEdge;if ctx.failed{return;}
+    edge.callee=n;edge.next=*head;*head=edge;
+   }
+   bc_collect_exits(ctx,n.left,head);bc_collect_exits(ctx,n.right,head);
+   bc_collect_exits(ctx,n.third,head);bc_collect_exits(ctx,n.body,head);
+   bc_collect_exits(ctx,n.params,head);
+  }
+  n=n.next;
+ }
+}

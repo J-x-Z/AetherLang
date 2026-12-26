@@ -1,7 +1,11 @@
 use model::*;
 pub fn boot_version()->*u8 { return "0.4.0-dev"; }
 pub fn boot_error(ctx:*BootContext,token:*BootToken,message:*u8) {
+ boot_diagnostic(ctx,token,"CORE",message);
+}
+pub fn boot_diagnostic(ctx:*BootContext,token:*BootToken,code:*u8,message:*u8) {
  if ctx.failed {return;}
+ ctx.diagnostic_code=code;
  ctx.failed=true;ctx.diagnostic_token=token;ctx.diagnostic_message=message;
 }
 pub fn boot_alloc(ctx:*BootContext,size:u64)->*void {

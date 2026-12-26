@@ -52,6 +52,19 @@ fn contract_block<'a>(block: &'a Block, pending: &mut Vec<&'a Expr>) -> Result<(
 }
 
 impl SemanticAnalyzer {
+    pub(super) fn check_loop_invariant(&mut self, clause: &Contract) -> Result<()> {
+        if clause.kind != ContractKind::Invariant || !clause.snapshots.is_empty() {
+            return Err(Error::semantic_expected("E2104", "invariant at a while head", clause.span));
+        }
+        contract_expression(&clause.condition)?;
+        let actual = self.check_expr(&clause.condition)?;
+        if actual != ResolvedType::BOOL {
+            return Err(Error::TypeMismatch { expected: "bool contract predicate".into(),
+                got: Self::type_identity(&actual), span: clause.span });
+        }
+        Ok(())
+    }
+
     pub(super) fn check_function_contracts(&mut self, function: &Function, return_type: &ResolvedType) -> Result<()> {
         if !function.contracts.is_empty() && function.annotations.iter().any(|a| a.name.name == "volatile") {
             return Err(Error::EffectViolation { message: "volatile functions cannot execute pure contract predicates".into(), span: function.span });
@@ -63,7 +76,20 @@ impl SemanticAnalyzer {
             contract_expression(&contract.condition)?;
             let ensures = contract.kind == ContractKind::Ensures;
             if ensures {
+                // Resolve entry identities before introducing the result binding.
+                let mut snapshots = HashMap::new();
+                for id in &contract.snapshots {
+                    let symbol = self.symbols.lookup(&id.name).filter(|s|
+                        matches!(s.kind, SymbolKind::Param { .. }) &&
+                        (s.ty == ResolvedType::BOOL || matches!(s.ty, ResolvedType::Primitive(_)) && Self::is_numeric(&s.ty))
+                    ).ok_or_else(|| Error::semantic_expected("E2104", "old of a scalar parameter", id.span))?;
+                    snapshots.insert(format!("@old:{}", id.name), symbol.ty.clone());
+                }
                 self.symbols.enter_scope();
+                for (name, ty) in snapshots {
+                    self.symbols.define(Symbol { name, ty, kind: SymbolKind::Variable,
+                        span: contract.span, mutable: false })?;
+                }
                 self.symbols.define(Symbol { name: "result".into(), kind: SymbolKind::Variable,
                     ty: return_type.clone(), span: contract.span, mutable: false })?;
             }
@@ -88,6 +114,7 @@ impl SemanticAnalyzer {
                 _ => continue,
             };
             for (name, function) in functions {
+                self.check_loop_contract_effects(&name, function)?;
                 for contract in &function.contracts {
                     let effects = self.contract_expression_effects(&name, &contract.condition);
                     if !effects.is_empty() {

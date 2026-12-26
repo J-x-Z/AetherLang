@@ -552,7 +552,8 @@ pub(super) fn walk_free(
                 walk_block(b, bound, call_writes, visit)
             }
         }
-        Expr::While { cond, body, .. } => {
+        Expr::While { cond, invariants, body, .. } => {
+            for c in invariants { walk_free(&mut c.condition, bound, false, call_writes, visit); }
             walk_free(cond, bound, false, call_writes, visit);
             walk_block(body, bound, call_writes, visit)
         }

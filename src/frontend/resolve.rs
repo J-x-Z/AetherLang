@@ -549,7 +549,9 @@ impl Rewriter<'_> {
             Expr::Index { expr, index, .. } => { self.expr(expr)?; self.expr(index)?; }
             Expr::Block(b) | Expr::Loop { body: b, .. } | Expr::Unsafe { body: b, .. } => self.block(b)?,
             Expr::If { cond, then_block, else_block, .. } => { self.expr(cond)?; self.block(then_block)?; if let Some(b) = else_block { self.block(b)?; } }
-            Expr::While { cond, body, .. } => { self.expr(cond)?; self.block(body)?; }
+            Expr::While { cond, invariants, body, .. } => {
+                for clause in invariants { self.expr(&mut clause.condition)?; }
+                self.expr(cond)?; self.block(body)?; }
             Expr::For { var, iter, body, .. } => { self.expr(iter)?; let saved = self.locals.clone(); self.locals.insert(var.name.clone()); self.block(body)?; self.locals = saved; }
             Expr::Match { expr, arms, .. } => { self.expr(expr)?; for a in arms { let saved = self.locals.clone(); self.pattern(&mut a.pattern); if let Some(g) = &mut a.guard { self.expr(g)?; } self.expr(&mut a.body)?; self.locals = saved; } }
             Expr::StructLit { name, fields, .. } => { self.ident(name); for (_, e) in fields { self.expr(e)?; } }

@@ -360,6 +360,24 @@ fn boot_p_if_inner(ctx:*BootContext)->*BootNode {
  }
  return node;
 }
+// Store a clause list on the function until generic substitution. A loop
+// invariant is evaluated at the head, including the final false test.
+fn boot_p_contracts(ctx:*BootContext,iteration:bool)->*BootNode{
+ if !boot_p_take(ctx,91){return 0 as *BootNode;}
+ let mut head:*BootNode=0 as *BootNode;let mut tail:*BootNode=0 as *BootNode;
+ loop{
+  let clause:*BootNode=boot_node(ctx,BN_EXPR,ctx.cursor);if ctx.failed{return 0 as *BootNode;}
+  if iteration&&boot_p_word(ctx,"invariant"){clause.op=BC_LOOP;}
+  else if !iteration&&boot_p_word(ctx,"requires"){clause.op=BC_PRE;}
+  else if !iteration&&boot_p_word(ctx,"ensures"){clause.op=BC_POST;}
+  else{boot_diagnostic(ctx,ctx.cursor,"E2104","expected requires or ensures on a function, invariant on a while loop");return 0 as *BootNode;}
+  boot_p_advance(ctx);clause.left=boot_p_expression(ctx,0);if ctx.failed{return 0 as *BootNode;}
+  if tail==0 as *BootNode{head=clause;}else{tail.next=clause;}tail=clause;
+  if !boot_p_take(ctx,44)||boot_p_kind(ctx)==93{break;}
+ }
+ if !boot_p_expect(ctx,93,"expected ']' after contract"){return 0 as *BootNode;}
+ return head;
+}
 fn boot_p_statement(ctx:*BootContext)->*BootNode {
  let token:*BootToken=ctx.cursor;
  if boot_p_word(ctx,"for"){return boot_p_range_for(ctx);}
@@ -387,13 +405,17 @@ fn boot_p_statement(ctx:*BootContext)->*BootNode {
  }
  if boot_p_word(ctx,"while") {
   boot_p_advance(ctx);
+  let mut invariants:*BootNode=0 as *BootNode;
+  if boot_p_kind(ctx)==91&&ctx.cursor.next.kind==BT_IDENT&&strcmp(ctx.cursor.next.text,"invariant")==0{
+   invariants=boot_p_contracts(ctx,true);if ctx.failed{return 0 as *BootNode;}
+  }
   let saved_condition:bool=ctx.parse_condition;ctx.parse_condition=true;
  let condition:*BootNode=boot_p_expression(ctx,0);ctx.parse_condition=saved_condition;
   if condition==0 as *BootNode {return condition;}
   let body:*BootNode=boot_p_block(ctx);
   if body==0 as *BootNode {return body;}
   let node:*BootNode=boot_node(ctx,BN_WHILE,token);
-  if node!=0 as *BootNode {node.left=condition;node.body=body;}
+  if node!=0 as *BootNode {node.left=condition;node.body=body;node.right=invariants;}
   return node;
  }
  if boot_p_word(ctx,"return") {
@@ -496,6 +518,7 @@ fn boot_p_function(ctx:*BootContext,foreign:bool)->*BootNode {
  node.ty=boot_type(ctx,BY_VOID);
  if boot_p_take(ctx,BT_ARROW) {node.ty=boot_p_type(ctx);}
  if ctx.failed {return 0 as *BootNode;}
+ if !foreign && boot_p_kind(ctx)==91{node.left=boot_p_contracts(ctx,false);if ctx.failed{return 0 as *BootNode;}}
  if boot_p_word(ctx,"pure"){node.effect_explicit=true;boot_p_advance(ctx);}
  else if boot_p_word(ctx,"effect"){
   node.effect_explicit=true;boot_p_advance(ctx);
@@ -510,7 +533,9 @@ fn boot_p_function(ctx:*BootContext,foreign:bool)->*BootNode {
  if foreign {
   if boot_p_kind(ctx)==123 {boot_error(ctx,ctx.cursor,"foreign function requires ';', not a body");return 0 as *BootNode;}
   boot_p_take(ctx,59);
- } else {node.body=boot_p_block(ctx);}
+ } else {
+  if !ctx.failed{node.body=boot_p_block(ctx);}
+ }
  ctx.type_parameters=saved_parameters;return node;
 }
 fn boot_p_struct(ctx:*BootContext,packed:bool)->*BootNode {
@@ -655,7 +680,7 @@ pub fn boot_parse(ctx:*BootContext)->bool {
    }
    if !boot_p_expect(ctx,125,"expected '}' after foreign declarations") {return false;}
   } else {
-   if boot_p_word(ctx,"async"){boot_p_advance(ctx);node=boot_p_function(ctx,false);if !ctx.failed{node.flags=node.flags|BF_ASYNC;}}
+   if boot_p_word(ctx,"async"){boot_p_advance(ctx);node=boot_p_function(ctx,false);if !ctx.failed{if node.left!=0 as *BootNode{boot_error(ctx,node.token,"async contracts need a completion policy");return false;}node.flags=node.flags|BF_ASYNC;}}
    else if boot_p_word(ctx,"fn") {node=boot_p_function(ctx,false);}
    else if boot_p_word(ctx,"struct") || boot_p_word(ctx,"union") {node=boot_p_struct(ctx,packed);}
    else if boot_p_word(ctx,"enum") {node=boot_p_enum(ctx);}

@@ -233,7 +233,7 @@ impl Builder<'_> {
             Expr::Index { expr, index, .. } => { self.expr(expr);self.expr(index); }
             Expr::Block(block) | Expr::Unsafe { body: block, .. } | Expr::Loop { body: block, .. } => self.block(block),
             Expr::If { cond, then_block, else_block, .. } => {self.expr(cond);self.block(then_block);if let Some(b)=else_block{self.block(b);} }
-            Expr::While {cond,body,..} => {self.expr(cond);self.block(body);}
+            Expr::While {cond,invariants,body,..} => {for c in invariants {self.expr(&c.condition);} self.expr(cond);self.block(body);}
             Expr::For {var,iter,body,..} => {
                 self.expr(iter);self.scopes.push(HashMap::new());
                 self.define(&var.name,&var.name,"variable","iteration value".into(),var.span);self.block(body);self.scopes.pop();
