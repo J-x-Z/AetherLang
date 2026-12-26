@@ -1,0 +1,12 @@
+// Plain-pointer test bridge lets an independent host generate input graphs.
+use comp_ir::*;
+use comp_egraph::*;
+#[no_mangle]
+pub fn egraph_saturate(input:*ACProgram,out:*ACProgram,stats:*ACRewriteStats,limits:*ACRewriteLimits)->bool {
+    if limits==0 as *ACRewriteLimits {return ac_saturate(input,out,stats);}
+    ac_saturate_with(input,out,stats,limits)
+}
+#[no_mangle]
+pub fn egraph_valid(p:*ACProgram)->bool {ac_valid(p)}
+#[no_mangle]
+pub fn egraph_defaults(limits:*ACRewriteLimits) {*limits=ac_rewrite_limits();}

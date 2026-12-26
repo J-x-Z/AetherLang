@@ -1,0 +1,67 @@
+// Checked, side-effect-free, pointwise arithmetic DAG. Node indices are
+// topological, zero based. Integer operations wrap. Constant shifts are <32.
+// Float constants carry IEEE binary32 bits. No contraction in strict programs.
+pub const AC_U32:u32=7;
+pub const AC_F32:u32=10;
+pub const AC_X:u32=1;
+pub const AC_Y:u32=2;
+pub const AC_K:u32=3;
+pub const AC_ADD:u32=4;
+pub const AC_SUB:u32=5;
+pub const AC_MUL:u32=6;
+pub const AC_AND:u32=7;
+pub const AC_OR:u32=8;
+pub const AC_XOR:u32=9;
+pub const AC_SHL:u32=10;
+pub const AC_SHR:u32=11;
+pub const AC_LIMIT:u32=128;
+pub const AC_BAD:u32=4294967295;
+pub struct ACNode {pub op:u32,pub a:u32,pub b:u32,pub value:u32}
+pub struct ACProgram {pub nodes:[ACNode;128],pub count:u32,pub root:u32,pub ty:u32}
+
+pub fn ac_empty()->ACProgram {
+    let z:ACNode=ACNode{op:0,a:0,b:0,value:0};
+    ACProgram{nodes:[z;128],count:0,root:AC_BAD,ty:0}
+}
+
+pub fn ac_valid_node(p:*ACProgram,i:u32,n:ACNode)->bool {
+    if p==0 as *ACProgram || i>=AC_LIMIT || i>p.count {return false;}
+    if p.ty!=AC_U32 && p.ty!=AC_F32 {return false;}
+    if n.op<AC_X || n.op>AC_SHR {return false;}
+    if n.op<=AC_K {return n.a==0 && n.b==0 && (n.op==AC_K || n.value==0);}
+    if n.value!=0 || n.a>=i || n.b>=i {return false;}
+    if p.ty==AC_F32 && n.op>AC_MUL {return false;}
+    if n.op==AC_SHL || n.op==AC_SHR {return p.nodes[n.b].op==AC_K && p.nodes[n.b].value<32;}
+    true
+}
+pub fn ac_valid(p:*ACProgram)->bool {
+    if p==0 as *ACProgram || p.count>AC_LIMIT || p.root>=p.count {return false;}
+    for i in 0..p.count {if !ac_valid_node(p,i,p.nodes[i]){return false;}}
+    true
+}
+// Hash-consing is bounded by the small function budget, never by input length.
+pub fn ac_intern(p:*ACProgram,op:u32,a:u32,b:u32,value:u32)->u32 {
+    if p==0 as *ACProgram || p.count>AC_LIMIT{return AC_BAD;}
+    for i in 0..p.count {
+        let n:ACNode=p.nodes[i];
+        if n.op==op && n.a==a && n.b==b && n.value==value {return i;}
+    }
+    let node:ACNode=ACNode{op:op,a:a,b:b,value:value};
+    if !ac_valid_node(p,p.count,node){return AC_BAD;}
+    let slot:u32=p.count;p.nodes[slot]=node;p.count+=1;
+    slot
+}
+pub fn ac_compose(left:*ACProgram,right:*ACProgram,out:*ACProgram)->bool {
+    // A chain feeds the previous result to X. Y remains a shared read-only input.
+    if !ac_valid(left) || !ac_valid(right) || left.ty!=right.ty || out==0 as *ACProgram {return false;}
+    let mut t:ACProgram=*left;
+    let mut ids:[u32;128]=[0;128];
+    for i in 0..right.count {
+        let n:ACNode=right.nodes[i];
+        let a:u32=if n.op<=AC_K {0} else {ids[n.a]};
+        let b:u32=if n.op<=AC_K {0} else {ids[n.b]};
+        ids[i]=if n.op==AC_X {left.root} else {ac_intern(&mut t as *ACProgram,n.op,a,b,n.value)};
+        if ids[i]==AC_BAD{return false;}
+    }
+    t.root=ids[right.root];*out=t;true
+}

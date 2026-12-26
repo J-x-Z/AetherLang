@@ -1,0 +1,411 @@
+// Bounded equality saturation for comp_ir. Every class starts with one
+// node. Merges change membership without overwriting earlier candidates.
+use comp_ir::*;
+use c_abi::CLong;
+extern "C" { fn clock()->CLong; }
+
+pub const AC_E_NODES:u32=1;
+pub const AC_E_ROUNDS:u32=2;
+pub const AC_E_STEPS:u32=4;
+pub const AC_E_TIME:u32=8;
+pub const AC_E_OUTPUT:u32=16;
+pub const AC_E_COST:u32=32;
+pub const AC_E_CONFLICT:u32=64;
+
+pub struct ACRewriteStats {
+    pub nodes:u32,pub rounds:u32,pub unions:u32,pub before:u32,pub after:u32,
+    pub steps:u32,pub limited:u32,pub before_cost:u32,pub after_cost:u32
+}
+pub struct ACRewriteLimits {
+    pub nodes:u32,pub rounds:u32,pub steps:u32,pub ticks:u32,
+    pub mul_cost:u32,pub shift_cost:u32
+}
+pub fn ac_rewrite_limits()->ACRewriteLimits {
+    ACRewriteLimits{nodes:256,rounds:6,steps:250000,ticks:0,mul_cost:4,shift_cost:1}
+}
+pub fn ac_rewrite_stats()->ACRewriteStats {
+    ACRewriteStats{nodes:0,rounds:0,unions:0,before:0,after:0,
+        steps:0,limited:0,before_cost:0,after_cost:0}
+}
+
+struct ACG {
+    ns:[ACNode;256],parent:[u32;256],literal:[u32;256],table:[u32;512],
+    best:[u32;256],score:[u32;256],emitted:[u32;256],
+    limits:ACRewriteLimits,stats:ACRewriteStats,start:u32
+}
+
+fn acg_clock(g:*ACG)->bool {
+    if g.limits.ticks==0{return true;}
+    let now:u32=clock() as u32;
+    if now==AC_BAD || now-g.start>=g.limits.ticks {
+        g.stats.limited=AC_E_TIME;return false;
+    }
+    true
+}
+fn acg_step(g:*ACG)->bool {
+    if g.stats.limited!=0{return false;}
+    if g.stats.steps>=g.limits.steps {g.stats.limited=AC_E_STEPS;return false;}
+    g.stats.steps+=1;
+    if (g.stats.steps&31)==0{return acg_clock(g);}
+    true
+}
+fn acg_rep(g:*ACG,id:u32)->u32 {
+    let mut i:u32=id;
+    while g.parent[i]!=i {
+        g.parent[i]=g.parent[g.parent[i]];i=g.parent[i];
+    }
+    i
+}
+fn acg_union(g:*ACG,x:u32,y:u32) {
+    if x==AC_BAD || y==AC_BAD || g.stats.limited!=0{return;}
+    let a:u32=acg_rep(g,x);let b:u32=acg_rep(g,y);
+    if a==b{return;}
+    let dst:u32=if a<b {a} else {b};
+    let src:u32=if a<b {b} else {a};
+    let l:u32=g.literal[dst];let r:u32=g.literal[src];
+    if l!=AC_BAD && r!=AC_BAD && g.ns[l].value!=g.ns[r].value {
+        g.stats.limited=AC_E_CONFLICT;return;
+    }
+    if l==AC_BAD {g.literal[dst]=r;}
+    g.parent[src]=dst;g.stats.unions+=1;
+}
+fn acg_commutes(op:u32)->bool {
+    op==AC_ADD || op==AC_MUL || op==AC_AND || op==AC_OR || op==AC_XOR
+}
+fn acg_key(g:*ACG,n:ACNode)->ACNode {
+    if n.op<=AC_K{return n;}
+    let a:u32=acg_rep(g,n.a);let b:u32=acg_rep(g,n.b);
+    if acg_commutes(n.op) && a>b {return ACNode{op:n.op,a:b,b:a,value:0};}
+    ACNode{op:n.op,a:a,b:b,value:0}
+}
+// At most 256 live entries in 512 slots. Validate all fields on hash hits.
+fn acg_slot(g:*ACG,n:ACNode)->u32 {
+    let mut h:u32=((n.op*131)^(n.a*259)^(n.b*61)^n.value^(n.value>>16))&511;
+    while g.table[h]!=AC_BAD {
+        let old:ACNode=g.ns[g.table[h]];
+        if old.op==n.op && old.a==n.a && old.b==n.b && old.value==n.value{return h;}
+        h=(h+1)&511;
+    }
+    h
+}
+fn acg_add(g:*ACG,op:u32,a:u32,b:u32,v:u32)->u32 {
+    if a==AC_BAD || b==AC_BAD || !acg_step(g){return AC_BAD;}
+    let n:ACNode=acg_key(g,ACNode{op:op,a:a,b:b,value:v});
+    let slot:u32=acg_slot(g,n);
+    if g.table[slot]!=AC_BAD{return acg_rep(g,g.table[slot]);}
+    let i:u32=g.stats.nodes;
+    if i>=g.limits.nodes{g.stats.limited=AC_E_NODES;return AC_BAD;}
+    g.ns[i]=n;g.parent[i]=i;
+    if op==AC_K{g.literal[i]=i;}
+    g.table[slot]=i;g.stats.nodes+=1;
+    i
+}
+fn acg_k(g:*ACG,k:u32)->u32 {acg_add(g,AC_K,0,0,k)}
+fn acg_pair(g:*ACG,op:u32,a:u32,b:u32)->u32 {acg_add(g,op,a,b,0)}
+
+// A union can make previously different parents congruent. Re-index against
+// representatives until a whole sweep produces no further merges.
+fn acg_rebuild(g:*ACG)->bool {
+    while g.stats.limited==0 {
+        let unions:u32=g.stats.unions;
+        for h in 0..512 {g.table[h]=AC_BAD;}
+        for i in 0..g.stats.nodes {
+            if !acg_step(g){return false;}
+            let n:ACNode=acg_key(g,g.ns[i]);
+            g.ns[i]=n;
+            let h:u32=acg_slot(g,n);
+            if g.table[h]==AC_BAD {g.table[h]=i;} else {acg_union(g,i,g.table[h]);}
+        }
+        if g.stats.unions==unions{return g.stats.limited==0;}
+    }
+    false
+}
+fn acg_constant(op:u32,a:u32,b:u32)->u32 {
+    if op==AC_ADD{return a+b;}
+    if op==AC_SUB{return a-b;}
+    if op==AC_MUL{return a*b;}
+    if op==AC_AND{return a&b;}
+    if op==AC_OR{return a|b;}
+    if op==AC_XOR{return a^b;}
+    if op==AC_SHL{return a<<b;}
+    a>>b
+}
+fn acg_power(k:u32)->bool {k!=0 && (k&(k-1))==0}
+fn acg_shift(g:*ACG,x:u32,power:u32)->u32 {
+    let mut amount:u32=0;let mut p:u32=power;
+    while p>1 {p=p>>1;amount+=1;}
+    acg_pair(g,AC_SHL,x,acg_k(g,amount))
+}
+
+// Multiplication and shift/add alternatives coexist in the same class.
+// The target's cost model decides whether to keep the original multiply.
+fn acg_literal_rules(g:*ACG,i:u32,op:u32,x:u32,k:u32) {
+    if k==0 {
+        if op==AC_MUL || op==AC_AND {acg_union(g,i,acg_k(g,0));}
+        else {acg_union(g,i,x);}
+        return;
+    }
+    if (op==AC_AND && k==AC_BAD) || (op==AC_MUL && k==1) {acg_union(g,i,x);return;}
+    if op==AC_OR && k==AC_BAD {acg_union(g,i,acg_k(g,k));return;}
+    if op==AC_MUL {
+        if acg_power(k) {acg_union(g,i,acg_shift(g,x,k));}
+        else if acg_power(k-1) {
+            let p:u32=acg_shift(g,x,k-1);
+            acg_union(g,i,acg_pair(g,AC_ADD,p,x));
+        } else if acg_power(k+1) {
+            let p:u32=acg_shift(g,x,k+1);
+            acg_union(g,i,acg_pair(g,AC_SUB,p,x));
+        }
+    }
+    if op==AC_SHL && k<32 {
+        let factor:u32=(1 as u32)<<k;
+        acg_union(g,i,acg_pair(g,AC_MUL,x,acg_k(g,factor)));
+        if k==1 {acg_union(g,i,acg_pair(g,AC_ADD,x,x));}
+    }
+}
+fn acg_simple(g:*ACG,i:u32) {
+    let n:ACNode=acg_key(g,g.ns[i]);
+    if n.op<=AC_K || g.literal[acg_rep(g,i)]!=AC_BAD {return;}
+    let left:u32=g.literal[n.a];let right:u32=g.literal[n.b];
+    if left!=AC_BAD && right!=AC_BAD {
+        let value:u32=acg_constant(n.op,g.ns[left].value,g.ns[right].value);
+        acg_union(g,i,acg_k(g,value));return;
+    }
+    if n.a==n.b {
+        if n.op==AC_SUB || n.op==AC_XOR {acg_union(g,i,acg_k(g,0));}
+        if n.op==AC_AND || n.op==AC_OR {acg_union(g,i,n.a);}
+        if n.op==AC_ADD {acg_union(g,i,acg_shift(g,n.a,2));}
+        return;
+    }
+    if right!=AC_BAD {acg_literal_rules(g,i,n.op,n.a,g.ns[right].value);}
+    else if left!=AC_BAD && acg_commutes(n.op) {
+        acg_literal_rules(g,i,n.op,n.b,g.ns[left].value);
+    }
+}
+
+// Match both operands in their e-classes. Factor only operations which
+// distribute in Z/2^32 or in the bitwise Boolean algebra.
+fn acg_factor(g:*ACG,i:u32,op:u32,a:ACNode,b:ACNode) {
+    if a.op!=b.op {return;}
+    let mut common:u32=AC_BAD;let mut x:u32=0;let mut y:u32=0;
+    if a.a==b.a {common=a.a;x=a.b;y=b.b;}
+    else if a.a==b.b {common=a.a;x=a.b;y=b.a;}
+    else if a.b==b.a {common=a.b;x=a.a;y=b.b;}
+    else if a.b==b.b {common=a.b;x=a.a;y=b.a;}
+    if common==AC_BAD{return;}
+    let rest:u32=acg_pair(g,op,x,y);
+    acg_union(g,i,acg_pair(g,a.op,common,rest));
+}
+fn acg_chain(g:*ACG,i:u32,op:u32,m:ACNode,r:u32) {
+    if m.op<=AC_K{return;}
+    if op==AC_SUB && m.op==AC_ADD {
+        if m.a==r {acg_union(g,i,m.b);}
+        if m.b==r {acg_union(g,i,m.a);}
+    }
+    if op==AC_ADD && m.op==AC_SUB && m.b==r {acg_union(g,i,m.a);}
+    if (op==AC_OR && m.op==AC_AND) || (op==AC_AND && m.op==AC_OR) {
+        if m.a==r || m.b==r {acg_union(g,i,r);}
+    }
+    let c:u32=g.literal[r];
+    if op==m.op && acg_commutes(op) {
+        if op==AC_XOR {
+            if m.a==r {acg_union(g,i,m.b);}
+            if m.b==r {acg_union(g,i,m.a);}
+        }
+        if c!=AC_BAD {
+            let l:u32=if g.literal[m.a]!=AC_BAD {m.a} else {m.b};
+            let value:u32=g.literal[l];
+            if value!=AC_BAD {
+                let other:u32=if l==m.a {m.b} else {m.a};
+                let k:u32=acg_constant(op,g.ns[value].value,g.ns[c].value);
+                acg_union(g,i,acg_pair(g,op,other,acg_k(g,k)));
+            }
+        }
+    }
+    if (op==AC_SHL || op==AC_SHR) && (m.op==AC_SHL || m.op==AC_SHR) && c!=AC_BAD {
+        let d:u32=g.literal[m.b];
+        if d==AC_BAD{return;}
+        let a:u32=g.ns[d].value;let b:u32=g.ns[c].value;
+        if op==m.op {
+            if a+b>=32 {acg_union(g,i,acg_k(g,0));}
+            else {acg_union(g,i,acg_pair(g,op,m.a,acg_k(g,a+b)));}
+        } else if a==b {
+            let mask:u32=if op==AC_SHL {AC_BAD<<a} else {AC_BAD>>a};
+            acg_union(g,i,acg_pair(g,AC_AND,m.a,acg_k(g,mask)));
+        }
+    }
+}
+fn acg_patterns(g:*ACG,i:u32,end:u32) {
+    let n:ACNode=acg_key(g,g.ns[i]);
+    if n.op<=AC_K{return;}
+    let root:u32=acg_rep(g,i);
+    if g.literal[root]!=AC_BAD || root==n.a || root==n.b {return;}
+    for j in 0..end {
+        if !acg_step(g){return;}
+        let side:u32=acg_rep(g,j);
+        let l:u32=acg_rep(g,n.a);let r:u32=acg_rep(g,n.b);
+        if side==l {
+            let m:ACNode=acg_key(g,g.ns[j]);
+            acg_chain(g,i,n.op,m,r);
+            if ((n.op==AC_ADD || n.op==AC_SUB) && m.op==AC_MUL) ||
+               ((n.op==AC_OR || n.op==AC_XOR) && m.op==AC_AND) ||
+               (n.op==AC_AND && m.op==AC_OR) {
+                for k in 0..end {
+                    if !acg_step(g){return;}
+                    if acg_rep(g,k)==acg_rep(g,r) {
+                        acg_factor(g,i,n.op,acg_key(g,m),acg_key(g,g.ns[k]));
+                    }
+                }
+            }
+        }
+        if side==r && acg_commutes(n.op) {
+            acg_chain(g,i,n.op,acg_key(g,g.ns[j]),acg_rep(g,l));
+        }
+    }
+}
+
+fn acg_weight(limits:*ACRewriteLimits,op:u32)->u32 {
+    if op==AC_X || op==AC_Y{return 0;}
+    if op==AC_MUL{return limits.mul_cost;}
+    if op==AC_SHL || op==AC_SHR{return limits.shift_cost;}
+    1
+}
+fn acg_cost(limits:*ACRewriteLimits,p:*ACProgram,live:*u32)->u32 {
+    let mut cost:u32=0;let mut i:u32=p.count;
+    live[p.root]=1;
+    while i!=0 {
+        i-=1;
+        if live[i]!=0 {
+            let n:ACNode=p.nodes[i];
+            cost+=acg_weight(limits,n.op);
+            if n.op>AC_K {live[n.a]=1;live[n.b]=1;}
+        }
+    }
+    cost
+}
+// Relax the longest dependency path of each candidate. Operators have
+// positive weight, so an extracted edge strictly decreases the score.
+fn acg_extract(g:*ACG)->bool {
+    for pass in 0..g.stats.nodes {
+        let mut changed:bool=false;
+        for i in 0..g.stats.nodes {
+            if !acg_step(g){return false;}
+            let n:ACNode=g.ns[i];let cls:u32=acg_rep(g,i);
+            let mut score:u32=acg_weight(&mut g.limits as *ACRewriteLimits,n.op);
+            if n.op>AC_K {
+                let a:u32=g.score[acg_rep(g,n.a)];let b:u32=g.score[acg_rep(g,n.b)];
+                if a==AC_BAD || b==AC_BAD {continue;}
+                score+=if a>b {a} else {b};
+            }
+            if score<g.score[cls] {
+                g.score[cls]=score;g.best[cls]=i;changed=true;
+            }
+        }
+        if !changed{return true;}
+    }
+    true
+}
+fn acg_emit(g:*ACG,cls:u32,out:*ACProgram,depth:u32)->u32 {
+    if g.emitted[cls]!=AC_BAD{return g.emitted[cls];}
+    if depth>=AC_LIMIT || !acg_step(g){return AC_BAD;}
+    let choice:u32=g.best[cls];
+    if choice==AC_BAD{return AC_BAD;}
+    let n:ACNode=g.ns[choice];
+    let mut a:u32=0;let mut b:u32=0;
+    if n.op>AC_K {
+        let l:u32=acg_rep(g,n.a);let r:u32=acg_rep(g,n.b);
+        if g.score[l]>=g.score[cls] || g.score[r]>=g.score[cls] {return AC_BAD;}
+        a=acg_emit(g,l,out,depth+1);
+        if a==AC_BAD{return AC_BAD;}
+        if n.op==AC_SHL || n.op==AC_SHR {
+            let k:u32=g.literal[r];
+            if k==AC_BAD || g.ns[k].value>=32 {return AC_BAD;}
+            b=ac_intern(out,AC_K,0,0,g.ns[k].value);
+        } else {b=acg_emit(g,r,out,depth+1);}
+        if b==AC_BAD{return AC_BAD;}
+    }
+    let id:u32=ac_intern(out,n.op,a,b,n.value);
+    g.emitted[cls]=id;id
+}
+
+fn acg_run(g:*ACG,input:*ACProgram,out:*ACProgram,live:*u32) {
+    let mut ids:[u32;128]=[0;128];
+    for i in 0..input.count {
+        if live[i]!=0 {
+            let n:ACNode=input.nodes[i];
+            let a:u32=if n.op<=AC_K {0} else {ids[n.a]};
+            let b:u32=if n.op<=AC_K {0} else {ids[n.b]};
+            ids[i]=acg_add(g,n.op,a,b,n.value);
+            if ids[i]==AC_BAD{return;}
+        }
+    }
+    let mut saturated:bool=false;
+    while g.stats.rounds<g.limits.rounds {
+        if !acg_clock(g){return;}
+        g.stats.rounds+=1;
+        let count:u32=g.stats.nodes;let unions:u32=g.stats.unions;
+        // Run cheap identities first. Each round inspects only the snapshot
+        // present at its start so a chain of new nodes cannot starve a sibling.
+        for i in 0..count {
+            if !acg_step(g){return;}
+            acg_simple(g,i);
+        }
+        if !acg_rebuild(g){return;}
+        for i in 0..count {
+            if !acg_step(g){return;}
+            acg_patterns(g,i,count);
+        }
+        if !acg_rebuild(g){return;}
+        if count==g.stats.nodes && unions==g.stats.unions {saturated=true;break;}
+    }
+    if !acg_extract(g){return;}
+    let mut candidate:ACProgram=ac_empty();candidate.ty=input.ty;
+    let program:*ACProgram=&mut candidate as *ACProgram;
+    candidate.root=acg_emit(g,acg_rep(g,ids[input.root]),program,0);
+    if g.stats.limited!=0{return;}
+    if !ac_valid(program){g.stats.limited=AC_E_OUTPUT;return;}
+    let mut seen:[u32;128]=[0;128];
+    let cost:u32=acg_cost(&mut g.limits as *ACRewriteLimits,program,&mut seen[0] as *u32);
+    if !acg_clock(g){return;}
+    if !saturated {g.stats.limited=AC_E_ROUNDS;}
+    // The graph score counts shared nodes only once. Keep the original if
+    // latency-oriented extraction duplicated work or lost on equal cost.
+    if cost>g.stats.before_cost || (cost==g.stats.before_cost && candidate.count>input.count) {
+        g.stats.limited=g.stats.limited|AC_E_COST;return;
+    }
+    g.stats.after_cost=cost;g.stats.after=candidate.count;
+    *out=candidate;
+}
+
+// Invalid inputs leave outputs untouched. Valid inputs always have a safe
+// baseline, also when an optional time or search limit is reached.
+pub fn ac_saturate_with(input:*ACProgram,out:*ACProgram,stats:*ACRewriteStats,limits:*ACRewriteLimits)->bool {
+    if !ac_valid(input) || out==0 as *ACProgram || stats==0 as *ACRewriteStats ||
+       limits==0 as *ACRewriteLimits{return false;}
+    if limits.nodes==0 || limits.nodes>256 || limits.rounds==0 || limits.rounds>16 ||
+       limits.steps==0 || limits.steps>1000000 || limits.ticks>2147483647 ||
+       limits.mul_cost==0 || limits.mul_cost>65535 || limits.shift_cost==0 || limits.shift_cost>65535 {
+        return false;
+    }
+    let start:u32=if limits.ticks==0 {0} else {clock() as u32};
+    let mut s:ACRewriteStats=ac_rewrite_stats();
+    let mut live:[u32;128]=[0;128];
+    s.before=input.count;s.after=input.count;
+    s.before_cost=acg_cost(limits,input,&mut live[0] as *u32);s.after_cost=s.before_cost;
+    if input!=out {*out=*input;}
+    // Preserve strict floating-point operations, bit patterns and order.
+    if input.ty==AC_F32 {*stats=s;return true;}
+    if start==AC_BAD {s.limited=AC_E_TIME;*stats=s;return true;}
+    let nil:ACNode=ACNode{op:0,a:0,b:0,value:0};
+    let mut graph:ACG=ACG{
+        ns:[nil;256],parent:[0;256],literal:[AC_BAD;256],table:[AC_BAD;512],
+        best:[AC_BAD;256],score:[AC_BAD;256],emitted:[AC_BAD;256],
+        limits:*limits,stats:s,start:start
+    };
+    acg_run(&mut graph as *ACG,input,out,&mut live[0] as *u32);
+    *stats=graph.stats;true
+}
+pub fn ac_saturate(input:*ACProgram,out:*ACProgram,stats:*ACRewriteStats)->bool {
+    let mut limits:ACRewriteLimits=ac_rewrite_limits();
+    ac_saturate_with(input,out,stats,&mut limits as *ACRewriteLimits)
+}
