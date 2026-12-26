@@ -1,0 +1,8 @@
+module CAetherComposite {
+    header "ac_plan.h"
+    header "ac_host.h"
+    header "ac_device.h"
+    header "ac_run.h"
+    header "ac_bundle.h"
+    export *
+}
