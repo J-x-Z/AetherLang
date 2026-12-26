@@ -338,8 +338,11 @@ fn native_compile(cli: &Cli, target: &EffectiveTarget, input: &Path, output: &Pa
             if cli.strip {
                 command.arg(if is_mingw_target(&target.triple) { "-Wl,--strip-all" } else { "-Wl,-x,-S" });
             }
-            if target.macos_deployment.is_some() && ir.has_packed_relocations() {
-                command.arg("-Wl,-no_fixup_chains");
+            if target.macos_deployment.is_some() {
+                // Recent Apple linkers can choose a fresh LC_UUID even for
+                // identical object bytes. Keep the UUID for dSYM matching.
+                command.arg("-Wl,-reproducible");
+                if ir.has_packed_relocations() { command.arg("-Wl,-no_fixup_chains"); }
             }
             command.args(&cli.link_object);
             for library in &cli.link_library { command.arg(format!("-l{}", library)); }

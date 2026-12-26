@@ -15,6 +15,30 @@ fn success(output: &Output) { assert!(output.status.success(), "stdout={}\nstder
 fn run(exe: &Path, code: i32) { assert_eq!(Command::new(exe).status().unwrap().code(), Some(code)); }
 
 #[test]
+#[cfg(target_os = "macos")]
+fn identical_relinks_keep_mach_o_uuid_and_signature() {
+    let p = Project::new();
+    p.source("app.aeth", r#"extern "C" { fn extra()->i32; } fn main()->i32{extra()}"#);
+    p.source("extra.c", "int extra(void) {return 0;}\n");
+    success(&Command::new(std::env::var_os("CC").unwrap_or_else(|| "clang".into()))
+        .current_dir(&p.0).args(["-c", "extra.c", "-o", "extra.o"]).output().unwrap());
+    for backend in backends() {
+        for strip in [false, true] {
+            let mut args = vec!["build", "app.aeth", "--backend", backend, "--link-object", "extra.o", "-O2", "-o", "app"];
+            if strip { args.push("--strip"); }
+            let link = || {
+                success(&p.compiler(&args));
+                fs::read(p.0.join("app")).unwrap()
+            };
+            assert!(link() == link(), "UUID changed for {backend}, strip={strip}");
+            if cfg!(target_arch = "aarch64") {
+                success(&Command::new("codesign").args(["--verify", "--strict"]).arg(p.0.join("app")).output().unwrap());
+            }
+        }
+    }
+}
+
+#[test]
 fn local_array_layouts_are_reproducible_across_compiler_processes() {
     let p = Project::new();
     p.source("main.aeth", r#"

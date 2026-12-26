@@ -97,9 +97,11 @@ pub fn boot_native_publish(ctx:*BootContext,options:*BootCommand,source:*u8,stag
    if platform_windows(){args[n]="-Wl,--strip-all";}else{args[n]="-Wl,-x,-S";}
    n+=1;
   }
-  if ctx.packed_relocation {
-   let info:*u8=boot_host_info(ctx);if ctx.failed{return false;}
-   if strcmp(info,"Darwin")==0 {args[n]="-Wl,-no_fixup_chains";n=n+1;}
+  let info:*u8=boot_host_info(ctx);if ctx.failed{return false;}
+  if strcmp(info,"Darwin")==0 {
+   // Derive LC_UUID from the linked image, even with a new Apple linker.
+   args[n]="-Wl,-reproducible";n+=1;
+   if ctx.packed_relocation {args[n]="-Wl,-no_fixup_chains";n+=1;}
   }
  }
  args[n]="-o";n=n+1;args[n]=boot_tool_path(ctx,stage);n=n+1;args[n]=0 as *u8;
