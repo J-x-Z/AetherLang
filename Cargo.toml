@@ -8,8 +8,11 @@ license = "Apache-2.0"
 repository = "https://github.com/J-x-Z/AetherLang"
 
 [features]
-default = ["llvm"]  # LLVM is the primary backend (like Rust)
+default = ["llvm23"]
+# Keep the original --no-default-features --features llvm entry point for 21.1.
 llvm = ["dep:llvm-sys"]
+llvm21 = ["llvm"]
+llvm22 = ["dep:llvm-sys-22"]
 llvm23 = ["dep:llvm-sys-23"]
 c-only = []  # C backend fallback for environments without LLVM
 
@@ -17,8 +20,9 @@ c-only = []  # C backend fallback for environments without LLVM
 # Error handling
 thiserror = "1.0"
 
-# Select one LLVM C API. LLVM 21 is the default for existing builds.
+# Select exactly one LLVM C API. The patch version comes from the linked library.
 llvm-sys = { version = "211", optional = true, features = ["prefer-dynamic", "strict-versioning"] }
+llvm-sys-22 = { package = "llvm-sys", version = "221", optional = true, features = ["prefer-dynamic", "strict-versioning"] }
 llvm-sys-23 = { package = "llvm-sys", version = "231", optional = true, features = ["prefer-dynamic", "strict-versioning"] }
 
 # CLI

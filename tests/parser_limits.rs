@@ -198,7 +198,7 @@ fn ordinary_expression_depth_and_wide_programs_remain_supported() {
         String::from_utf8_lossy(&result.stderr)
     );
     let mut backends = vec!["c"];
-    if cfg!(any(feature = "llvm", feature = "llvm23")) {
+    if cfg!(any(feature = "llvm", feature = "llvm22", feature = "llvm23")) {
         backends.push("llvm");
     }
     for backend in backends {
@@ -245,7 +245,7 @@ fn full_depth_infix_and_postfix_chains_reach_codegen() {
     let excessive = project.file("over-limit.aeth", &source.replacen("=1+", "=1+1+", 1));
     assert_limit(check(&excessive), &excessive);
     for backend in ["c", "llvm"] {
-        if backend == "llvm" && !cfg!(any(feature = "llvm", feature = "llvm23")) {
+        if backend == "llvm" && !cfg!(any(feature = "llvm", feature = "llvm22", feature = "llvm23")) {
             continue;
         }
         let executable = project.0.join(format!("limit-{backend}{}", std::env::consts::EXE_SUFFIX));
@@ -417,7 +417,7 @@ fn script_limits_report_original_locations_and_keep_ordinary_programs() {
         String::from_utf8_lossy(&output.stderr)
     );
     let mut backends = vec!["c"];
-    if cfg!(any(feature = "llvm", feature = "llvm23")) {
+    if cfg!(any(feature = "llvm", feature = "llvm22", feature = "llvm23")) {
         backends.push("llvm");
     }
     for backend in backends {

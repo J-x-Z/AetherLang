@@ -2,11 +2,11 @@
 //!
 //! Translates Aether IR to LLVM IR and generates machine code.
 
+use super::compat::{self, api as llvm_sys};
 use llvm_sys::core::*;
 use llvm_sys::prelude::*;
 use llvm_sys::target::*;
 use llvm_sys::target_machine::*;
-use llvm_sys::analysis::*;
 use llvm_sys::LLVMIntPredicate;
 
 use std::collections::HashMap;
@@ -42,6 +42,7 @@ struct FunctionAbi {
 /// LLVM-based code generator
 pub struct LLVMCodeGen {
     target_triple: String,
+    target_cpu: CString,
     opt_level: u8,
     context: LLVMContextRef,
     module: LLVMModuleRef,
@@ -77,6 +78,7 @@ impl LLVMCodeGen {
             
             let codegen = Self {
                 target_triple: target.to_string(),
+                target_cpu: c"generic".to_owned(),
                 opt_level: 0,
                 context,
                 module,
@@ -104,21 +106,6 @@ impl LLVMCodeGen {
     pub fn with_opt_level(mut self, opt_level: u8) -> Self {
         self.opt_level = opt_level.min(3);
         self
-    }
-
-    /// Initialize LLVM targets
-    fn init_targets() {
-        // LLVM target registration mutates process-global lists. Concurrent
-        // registration can corrupt them even when every module has its own
-        // context. Publish the complete registry exactly once per process.
-        static INITIALIZE: std::sync::Once = std::sync::Once::new();
-        INITIALIZE.call_once(|| unsafe {
-            LLVM_InitializeAllTargetInfos();
-            LLVM_InitializeAllTargets();
-            LLVM_InitializeAllTargetMCs();
-            LLVM_InitializeAllAsmParsers();
-            LLVM_InitializeAllAsmPrinters();
-        });
     }
 
     /// Convert IR type to LLVM type
@@ -176,6 +163,7 @@ impl LLVMCodeGen {
             let abi = self.abi.get(&func.name).cloned().ok_or_else(|| Error::CodeGen("function ABI missing".into()))?;
             let name = CString::new(func.name.as_str()).unwrap();
             let llvm_func = LLVMGetNamedFunction(self.module, name.as_ptr());
+            compat::cpu_attribute(llvm_func, &self.target_cpu);
             self.current_function = Some(llvm_func);
             self.current_abi = Some(abi.clone());
             self.return_slot = None;
@@ -864,7 +852,13 @@ impl LLVMCodeGen {
                 else { LLVMBuildSExt(self.builder, val, dest_ty, name) }
             }
             (LLVMPointerTypeKind, LLVMIntegerTypeKind) => LLVMBuildPtrToInt(self.builder, val, dest_ty, name),
-            (LLVMIntegerTypeKind, LLVMPointerTypeKind) => LLVMBuildIntToPtr(self.builder, val, dest_ty, name),
+            (LLVMIntegerTypeKind, LLVMPointerTypeKind) => {
+                // LLVM inttoptr always zero-extends narrower integers. Aether
+                // first widens signed sources as signed, using the target width.
+                let intptr = LLVMIntPtrTypeInContext(self.context, self.target_data);
+                let address = LLVMBuildIntCast2(self.builder, val, intptr, (!unsigned).into(), name);
+                LLVMBuildIntToPtr(self.builder, address, dest_ty, name)
+            }
             (LLVMPointerTypeKind, LLVMPointerTypeKind) => val,
             (LLVMFloatTypeKind, LLVMDoubleTypeKind) => LLVMBuildFPExt(self.builder, val, dest_ty, name),
             (LLVMDoubleTypeKind, LLVMFloatTypeKind) => LLVMBuildFPTrunc(self.builder, val, dest_ty, name),
@@ -952,166 +946,20 @@ impl LLVMCodeGen {
         }
     }
 
-    /// Verify the generated module
-    fn verify_module(&self) -> Result<()> {
-        unsafe {
-            let mut error_msg = ptr::null_mut();
-            let result = LLVMVerifyModule(
-                self.module,
-                LLVMVerifierFailureAction::LLVMReturnStatusAction,
-                &mut error_msg
-            );
-            
-            if result != 0 {
-                let msg = if error_msg.is_null() {
-                    "Unknown verification error".to_string()
-                } else {
-                    let c_str = CStr::from_ptr(error_msg);
-                    let msg = c_str.to_string_lossy().to_string();
-                    LLVMDisposeMessage(error_msg);
-                    msg
-                };
-                return Err(Error::CodeGen(msg));
-            }
-        }
-        Ok(())
-    }
-
-    fn initialize_target(&mut self) -> Result<()> {
-        unsafe {
-            let triple = CString::new(self.target_triple.as_str()).unwrap();
-            LLVMSetTarget(self.module, triple.as_ptr());
-            
-            let mut target: LLVMTargetRef = ptr::null_mut();
-            let mut error_msg = ptr::null_mut();
-            
-            if LLVMGetTargetFromTriple(triple.as_ptr(), &mut target, &mut error_msg) != 0 {
-                let msg = if error_msg.is_null() {
-                    "Failed to get target".to_string()
-                } else {
-                    let c_str = CStr::from_ptr(error_msg);
-                    let msg = c_str.to_string_lossy().to_string();
-                    LLVMDisposeMessage(error_msg);
-                    msg
-                };
-                return Err(Error::CodeGen(msg));
-            }
-            
-            let cpu = CString::new("generic").unwrap();
-            let features = CString::new(if crate::backend::system_attributes::bare_aarch64(&self.target_triple) {
-                "+strict-align"
-            } else {
-                ""
-            }).unwrap();
-            // Hosted Linux linkers commonly produce PIE executables by
-            // default. Static text relocations (notably R_X86_64_32 for a
-            // string address) cannot participate in that link. Keep the
-            // target default for freestanding none/elf and other platforms.
-            let relocation = if self.target_triple.split('-').any(|part| part == "linux") {
-                LLVMRelocMode::LLVMRelocPIC
-            } else {
-                LLVMRelocMode::LLVMRelocDefault
-            };
-            
-            let target_machine = LLVMCreateTargetMachine(
-                target,
-                triple.as_ptr(),
-                cpu.as_ptr(),
-                features.as_ptr(),
-                match self.opt_level {
-                    0 => LLVMCodeGenOptLevel::LLVMCodeGenLevelNone,
-                    1 => LLVMCodeGenOptLevel::LLVMCodeGenLevelLess,
-                    2 => LLVMCodeGenOptLevel::LLVMCodeGenLevelDefault,
-                    _ => LLVMCodeGenOptLevel::LLVMCodeGenLevelAggressive,
-                },
-                relocation,
-                LLVMCodeModel::LLVMCodeModelDefault
-            );
-            
-            if target_machine.is_null() {
-                return Err(Error::CodeGen("Failed to create target machine".to_string()));
-            }
-            
-            // Get data layout
-            let data_layout = LLVMCreateTargetDataLayout(target_machine);
-            LLVMSetModuleDataLayout(self.module, data_layout);
-            self.target_data = data_layout;
-            self.target_machine = target_machine;
-            LLVMSetTarget(self.module, triple.as_ptr());
-
-        }
-        Ok(())
-    }
-
-    fn optimize_module(&self) -> Result<()> {
-        unsafe {
-            use llvm_sys::transforms::pass_builder::*;
-            // A whole array loaded and stored as one SSA value can overwhelm x86
-            // instruction selection. Lower memory copies even at -O0.
-            let passes = if self.opt_level == 0 {
-                "memcpyopt".into()
-            } else {
-                format!("function(memcpyopt),default<O{}>", self.opt_level)
-            };
-            let pipeline = CString::new(passes).unwrap();
-            let options = LLVMCreatePassBuilderOptions();
-            let error = LLVMRunPasses(self.module, pipeline.as_ptr(), self.target_machine, options);
-            LLVMDisposePassBuilderOptions(options);
-            if !error.is_null() {
-                let message = llvm_sys::error::LLVMGetErrorMessage(error);
-                let detail = CStr::from_ptr(message).to_string_lossy().into_owned();
-                llvm_sys::error::LLVMDisposeErrorMessage(message);
-                return Err(Error::CodeGen(format!("LLVM optimization failed: {}", detail)));
-            }
-
-        }
-        self.verify_module()
-    }
-
-    /// Return verified target-layout IR before machine emission can rewrite it.
-    pub fn generate_llvm_ir(&mut self, module: &IRModule) -> Result<String> {
+    /// Keep all emission modes on the same verified, target-specific pipeline.
+    fn prepare_output(&mut self, module: &IRModule) -> Result<()> {
         self.prepare_module(module)?;
-        self.optimize_module()?;
+        unsafe { compat::optimize(self.module, self.target_machine, self.opt_level) }
+    }
+
+    pub fn generate_llvm_ir(&mut self, module: &IRModule) -> Result<String> {
+        self.prepare_output(module)?;
         Ok(self.print_ir())
     }
 
-    /// Emit object file
-    fn emit_object(&self) -> Result<Vec<u8>> {
-        unsafe {
-            let target_machine = self.target_machine;
-            // Emit to memory buffer
-            let mut mem_buf: LLVMMemoryBufferRef = ptr::null_mut();
-            let mut error_msg = ptr::null_mut();
-            
-            let result = LLVMTargetMachineEmitToMemoryBuffer(
-                target_machine,
-                self.module,
-                LLVMCodeGenFileType::LLVMObjectFile,
-                &mut error_msg,
-                &mut mem_buf
-            );
-            
-            
-            if result != 0 {
-                let msg = if error_msg.is_null() {
-                    "Failed to emit object file".to_string()
-                } else {
-                    let c_str = CStr::from_ptr(error_msg);
-                    let msg = c_str.to_string_lossy().to_string();
-                    LLVMDisposeMessage(error_msg);
-                    msg
-                };
-                return Err(Error::CodeGen(msg));
-            }
-            
-            // Copy buffer to Vec
-            let size = LLVMGetBufferSize(mem_buf);
-            let start = LLVMGetBufferStart(mem_buf) as *const u8;
-            let bytes = std::slice::from_raw_parts(start, size).to_vec();
-            LLVMDisposeMemoryBuffer(mem_buf);
-            
-            Ok(bytes)
-        }
+    pub fn generate_bitcode(&mut self, module: &IRModule) -> Result<Vec<u8>> {
+        self.prepare_output(module)?;
+        unsafe { compat::bitcode(self.module) }
     }
 
     /// Print LLVM IR to string (for debugging)
@@ -1128,8 +976,13 @@ impl LLVMCodeGen {
 impl LLVMCodeGen {
     fn prepare_module(&mut self, module: &IRModule) -> Result<()> {
         crate::backend::system_attributes::validate(module, &self.target_triple)?;
-        Self::init_targets();
-        self.initialize_target()?;
+        if !self.target_machine.is_null() {
+            return Err(Error::CodeGen("an LLVM code generator owns one module".into()));
+        }
+        self.target_cpu = compat::selected_cpu(&self.target_triple)?;
+        (self.target_machine, self.target_data) = unsafe {
+            compat::initialize_target(self.module, &self.target_triple, self.opt_level, &self.target_cpu)?
+        };
         let bytes = unsafe { llvm_sys::target::LLVMPointerSize(self.target_data) } as usize;
         if bytes != module.pointer_width.bytes() {
             return Err(Error::CodeGen(format!("LLVM target '{}' has {bytes}-byte pointers, expected {}",
@@ -1214,10 +1067,7 @@ impl LLVMCodeGen {
             self.generate_function(func, no_red_zone, strict_align)?;
         }
         
-        // Verify
-        self.verify_module()?;
-        
-        self.verify_module()
+        unsafe { compat::verify(self.module) }
     }
     
 
@@ -1225,9 +1075,8 @@ impl LLVMCodeGen {
 
 impl CodeGen for LLVMCodeGen {
     fn generate(&mut self, module: &IRModule) -> Result<Vec<u8>> {
-        self.prepare_module(module)?;
-        self.optimize_module()?;
-        self.emit_object()
+        self.prepare_output(module)?;
+        unsafe { compat::object(self.module, self.target_machine) }
     }
     fn target_triple(&self) -> &str {
         &self.target_triple
@@ -1275,7 +1124,7 @@ mod tests {
             let barrier = barrier.clone();
             std::thread::spawn(move || {
                 barrier.wait();
-                LLVMCodeGen::init_targets();
+                compat::init_targets();
             })
         }).collect();
         for thread in threads { thread.join().unwrap(); }

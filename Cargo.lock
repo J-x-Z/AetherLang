@@ -9,6 +9,7 @@ dependencies = [
  "clap",
  "env_logger",
  "llvm-sys 211.1.1",
+ "llvm-sys 221.1.4",
  "llvm-sys 231.0.2",
  "log",
  "pretty_assertions",
@@ -244,6 +245,20 @@ name = "llvm-sys"
 version = "211.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aaee56c721bdfbf4adffffa0756a34bd65df4b0aaf65a2539082a5650e521028"
+dependencies = [
+ "anyhow",
+ "cc",
+ "lazy_static",
+ "libc",
+ "regex-lite",
+ "semver",
+]
+
+[[package]]
+name = "llvm-sys"
+version = "221.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01bad3bfea8bff68c8367ce431a269cc2463c0661de0c0e6157642992e7ba276"
 dependencies = [
  "anyhow",
  "cc",

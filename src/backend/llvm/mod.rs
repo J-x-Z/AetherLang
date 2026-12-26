@@ -1,15 +1,14 @@
-//! LLVM Backend
+//! LLVM backend. The selected C API is isolated in compat.
 #![allow(unused_imports, dead_code)]
 
+mod compat;
 mod llvm_codegen;
 
+pub use compat::{linked_version, target_triple};
 pub use llvm_codegen::LLVMCodeGen;
 
 #[test]
 fn linked_llvm_matches_selected_feature() {
-    let mut major = 0;
-    let mut minor = 0;
-    unsafe { llvm_sys::core::LLVMGetVersion(&mut major, &mut minor, std::ptr::null_mut()) };
-    let expected_major = if cfg!(feature = "llvm23") { 23 } else { 21 };
-    assert_eq!((major, minor), (expected_major, 1));
+    let (major, minor, _) = linked_version();
+    assert_eq!((major, minor), (compat::SELECTED_MAJOR, 1));
 }

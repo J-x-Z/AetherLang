@@ -1,10 +1,4 @@
 //! AetherLang compiler driver: one frontend for checking and building.
-#[cfg(all(feature = "llvm", feature = "llvm23"))]
-compile_error!("select one LLVM version: use the default LLVM 21 build, or use --no-default-features --features llvm23 for LLVM 23");
-
-#[cfg(all(feature = "llvm23", not(feature = "llvm")))]
-extern crate llvm_sys_23 as llvm_sys;
-
 mod asm_template;
 mod intrinsics;
 mod frontend;
@@ -25,7 +19,7 @@ use frontend::{resolve::{ModuleSearch, Resolver}, session::{Session, Diagnostic}
 use middle::{ir_gen::IRGenerator, optimize::Optimizer, ir_printer::print_ir};
 use backend::CCodeGen;
 use driver_output::{write, OutputFile};
-#[cfg(any(feature = "llvm", feature = "llvm23"))]
+#[cfg(any(feature = "llvm", feature = "llvm22", feature = "llvm23"))]
 use backend::codegen::CodeGen;
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -40,6 +34,9 @@ enum ErrorFormat { Human, Json }
 struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,
+    /// Print the linked LLVM version as MAJOR.MINOR.PATCH
+    #[arg(long, exclusive = true)]
+    llvm_version: bool,
     #[arg(value_name = "FILE")]
     input: Option<PathBuf>,
     /// Output file (also applies to --emit-ir and --emit-c)
@@ -55,6 +52,10 @@ struct Cli {
     /// Emit verified LLVM IR after optimization (requires the LLVM backend)
     #[arg(long, global = true, conflicts_with = "emit_obj")]
     emit_llvm: bool,
+    /// Emit verified LLVM bitcode after optimization (requires the LLVM backend)
+    #[arg(long, alias = "emit-bitcode", global = true,
+          conflicts_with_all = ["emit_c", "emit_ir", "emit_llvm", "emit_obj"])]
+    emit_bc: bool,
     #[arg(short = 'O', default_value_t = 0, global = true, value_parser = clap::value_parser!(u8).range(0..=3))]
     opt_level: u8,
     /// Strip a hosted executable at link time (macOS, Linux or MinGW)
@@ -104,7 +105,7 @@ enum Commands {
     Version,
 }
 
-fn default_backend() -> &'static str { if cfg!(any(feature = "llvm", feature = "llvm23")) { "llvm" } else { "c" } }
+fn default_backend() -> &'static str { if cfg!(any(feature = "llvm", feature = "llvm22", feature = "llvm23")) { "llvm" } else { "c" } }
 
 fn main() {
     env_logger::init();
@@ -144,7 +145,17 @@ fn main() {
 }
 
 fn run(cli: &Cli) -> Result<(), Diagnostic> {
-    if cli.strip && (cli.emit_ir || cli.emit_llvm || cli.emit_obj || cli.emit_c ||
+    if cli.llvm_version {
+        #[cfg(any(feature = "llvm", feature = "llvm22", feature = "llvm23"))]
+        {
+            let (major, minor, patch) = backend::llvm::linked_version();
+            println!("{major}.{minor}.{patch}");
+            return Ok(());
+        }
+        #[cfg(not(any(feature = "llvm", feature = "llvm22", feature = "llvm23")))]
+        return Err("LLVM is unavailable in this C-only build".into());
+    }
+    if cli.strip && (cli.emit_ir || cli.emit_llvm || cli.emit_bc || cli.emit_obj || cli.emit_c ||
         cli.linker_script.is_some() || !matches!(&cli.command, None | Some(Commands::Build { .. }))) {
         return Err("--strip requires a hosted executable build".into());
     }
@@ -185,11 +196,13 @@ fn run(cli: &Cli) -> Result<(), Diagnostic> {
         if cli.emit_c { input.with_extension("c") }
         else if cli.emit_obj { input.with_extension("o") }
         else if cli.emit_llvm { input.with_extension("ll") }
+        else if cli.emit_bc { input.with_extension("bc") }
         else { input.with_extension(if cfg!(windows) { "exe" } else { "" }) }
     });
     protect_sources(&resolver, &output)?;
-    if cli.emit_llvm && matches!(cli.backend, Backend::C) {
-        return Err("--emit-llvm requires --backend llvm".into());
+    if (cli.emit_llvm || cli.emit_bc) && matches!(cli.backend, Backend::C) {
+        let flag = if cli.emit_bc { "--emit-bc" } else { "--emit-llvm" };
+        return Err(format!("{flag} requires --backend llvm").into());
     }
     let target = effective_target(&cli.target)?;
     if cli.strip && target.macos_deployment.is_none() && !is_linux_target(&target.triple)
@@ -204,13 +217,16 @@ fn run(cli: &Cli) -> Result<(), Diagnostic> {
             native_compile(cli, &target, &temp.path, &output, cli.emit_obj, &ir)?;
         }
     } else {
-        #[cfg(any(feature = "llvm", feature = "llvm23"))]
+        #[cfg(any(feature = "llvm", feature = "llvm22", feature = "llvm23"))]
         {
-            let triple = target_triple(&target.triple);
+            let triple = backend::llvm::target_triple(&target.triple).map_err(|e| e.to_string())?;
             let mut codegen = backend::llvm::LLVMCodeGen::new(&triple).with_opt_level(cli.opt_level);
             if cli.emit_llvm {
                 let text = codegen.generate_llvm_ir(&ir).map_err(|e| e.to_string())?;
                 write(&output, text.as_bytes())?;
+            } else if cli.emit_bc {
+                let bytes = codegen.generate_bitcode(&ir).map_err(|e| e.to_string())?;
+                write(&output, &bytes)?;
             } else {
                 let bytes = codegen.generate(&ir).map_err(|e| e.to_string())?;
                 if cli.emit_obj { write(&output, &bytes)?; }
@@ -220,8 +236,8 @@ fn run(cli: &Cli) -> Result<(), Diagnostic> {
                 }
             }
         }
-        #[cfg(not(any(feature = "llvm", feature = "llvm23")))]
-        return Err("LLVM backend is not built; use --backend c, rebuild with --features llvm (LLVM 21), or rebuild with --no-default-features --features llvm23 (LLVM 23)".into());
+        #[cfg(not(any(feature = "llvm", feature = "llvm22", feature = "llvm23")))]
+        return Err("LLVM backend is not built. Use --backend c or rebuild with --no-default-features --features llvm21, llvm22 or llvm23".into());
     }
     if !cli.quiet { println!("Output: {}", output.display()); }
     Ok(())
@@ -365,17 +381,6 @@ fn native_compile(cli: &Cli, target: &EffectiveTarget, input: &Path, output: &Pa
         }
     }
     Err(format!("no C compiler found (tried {}); set --cc or CC", compilers.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")))
-}
-
-#[cfg(any(feature = "llvm", feature = "llvm23"))]
-fn target_triple(target: &str) -> String {
-    if target != "native" { return target.into(); }
-    unsafe {
-        let raw = llvm_sys::target_machine::LLVMGetDefaultTargetTriple();
-        let target = std::ffi::CStr::from_ptr(raw).to_string_lossy().into_owned();
-        llvm_sys::core::LLVMDisposeMessage(raw);
-        target
-    }
 }
 
 /// One macOS deployment choice is shared by code generation and the C driver.

@@ -8,8 +8,8 @@ pub mod linker;
 // C Backend (always available)
 pub mod c;
 
-// Both supported LLVM versions use this backend.
-#[cfg(any(feature = "llvm", feature = "llvm23"))]
+// The C-only bootstrap never imports the LLVM bindings.
+#[cfg(any(feature = "llvm", feature = "llvm22", feature = "llvm23"))]
 pub mod llvm;
 
 pub use codegen::CodeGen;
