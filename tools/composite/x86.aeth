@@ -1,0 +1,248 @@
+// x86-64 pointwise selector. Emit AT&T syntax for LLVM MC. Keep the host's
+// ISA separate from the target, especially when building on an ARM host.
+use comp_ir::*;
+extern "C" {
+    fn fprintf(f:*void,format:*u8,...)->i32;
+    fn ferror(f:*void)->i32;
+}
+
+// A home below 16 is an XMM/YMM register. Other homes refer to reusable
+// stack slots starting at 16. The same allocation serves both loop bodies.
+struct AXPlan {
+    last:[u32;128], home:[u32;128], swap:[bool;128],
+    regs:u32, lanes:u32, slots:u32, frame:u32
+}
+struct AXWriter {
+    f:*void,plan:*AXPlan,lanes:u32,reg:*u8,x:*u8,y:*u8,out:*u8,n:*u8
+}
+fn ax_shift(op:u32)->bool {op==AC_SHL || op==AC_SHR}
+fn ax_live(p:*ACProgram,z:*AXPlan)->bool {
+    // Index zero cannot consume another node, so zero also denotes dead.
+    // The shift operand becomes an immediate, with no live register.
+    for i in 0..p.count {z.last[i]=0;z.swap[i]=false;}
+    z.last[p.root]=p.count;
+    let mut i:u32=p.count;
+    let mut mul:bool=false;
+    while i!=0 {
+        i-=1;
+        let v:ACNode=p.nodes[i];
+        if z.last[i]!=0 && v.op>AC_K {
+            if z.last[v.a]==0 {z.last[v.a]=i;}
+            if !ax_shift(v.op) && z.last[v.b]==0 {z.last[v.b]=i;}
+            if v.op==AC_MUL && p.ty==AC_U32 {mul=true;}
+        }
+    }
+    mul
+}
+fn ax_plan(p:*ACProgram,z:*AXPlan,platform:u32,lanes:u32)->bool {
+    let mul:bool=ax_live(p,z);
+    // Reserve two spill temporaries and two more only for SSE2 dword
+    // multiply. On Win64, never touch the preserved XMM6..XMM15 registers.
+    let available:u32=if platform==3 {6} else {16};
+    z.regs=available-(if mul && lanes==4 {4} else {2});
+    z.lanes=lanes;z.slots=0;z.frame=0;
+    let mut until:[u32;144]=[0;144];
+    for i in 0..p.count {
+        if z.last[i]==0 {continue;}
+        let node:ACNode=p.nodes[i];
+        let mut h:u32=AC_BAD;
+        if node.op>AC_K {
+            if z.last[node.a]==i && z.home[node.a]<z.regs {h=z.home[node.a];}
+            else if p.ty==AC_U32 && node.op!=AC_SUB && !ax_shift(node.op) &&
+                    z.last[node.b]==i && z.home[node.b]<z.regs {
+                // An integer commutative op may consume its right operand.
+                // Preserve argument order for every floating point operation.
+                h=z.home[node.b];z.swap[i]=true;
+            }
+        }
+        if h==AC_BAD {
+            h=0;
+            while h<z.regs && until[h]>i {h+=1;}
+            if h==z.regs {
+                h=16;
+                while h<144 && until[h]>i {h+=1;}
+                if h==144 {return false;}
+                if h-15>z.slots {z.slots=h-15;}
+            }
+        }
+        z.home[i]=h;until[h]=z.last[i]+1;
+    }
+    if z.slots!=0 {z.frame=z.slots*lanes*4+8;}
+    // One page is ample for a reachable 128-node binary DAG. These leaf
+    // functions never call a stack probe or rely on a red zone.
+    z.frame<4096
+}
+
+fn ax_move(lanes:u32)->*u8 {
+    if lanes==1 {return "movd";}
+    if lanes==4 {return "movdqu";}
+    "vmovdqu"
+}
+fn ax_reload(w:*AXWriter,h:u32,scratch:u32)->u32 {
+    if h<16 {return h;}
+    let offset:u32=(h-16)*w.plan.lanes*4;
+    fprintf(w.f,"\t%s %u(%%rsp), %s%u\n",ax_move(w.lanes),offset,w.reg,scratch);
+    scratch
+}
+fn ax_spill(w:*AXWriter,h:u32,d:u32) {
+    if h>=16 {
+        let offset:u32=(h-16)*w.plan.lanes*4;
+        fprintf(w.f,"\t%s %s%u, %u(%%rsp)\n",ax_move(w.lanes),w.reg,d,offset);
+    }
+}
+fn ax_imm(w:*AXWriter,d:u32,bits:u32) {
+    if bits==0 {
+        if w.lanes==8 {fprintf(w.f,"\tvpxor %%ymm%u, %%ymm%u, %%ymm%u\n",d,d,d);}
+        else {fprintf(w.f,"\tpxor %%xmm%u, %%xmm%u\n",d,d);}
+        return;
+    }
+    fprintf(w.f,"\tmovl $%u, %%eax\n",bits);
+    if w.lanes==8 {
+        fprintf(w.f,"\tvmovd %%eax, %%xmm%u\n",d);
+        fprintf(w.f,"\tvpbroadcastd %%xmm%u, %%ymm%u\n",d,d);
+    } else {
+        fprintf(w.f,"\tmovd %%eax, %%xmm%u\n",d);
+        if w.lanes==4 {fprintf(w.f,"\tpshufd $0, %%xmm%u, %%xmm%u\n",d,d);}
+    }
+}
+fn ax_rr(w:*AXWriter,op:*u8,src:u32,dst:u32) {
+    fprintf(w.f,"\t%s %%xmm%u, %%xmm%u\n",op,src,dst);
+}
+fn ax_mul_sse2(w:*AXWriter,b:u32,d:u32) {
+    // pmuludq multiplies even dwords. Shift a copy of each qword to put
+    // odd dwords in the even lanes. Keep each product's low 32 bits.
+    let ta:u32=w.plan.regs+2;let tb:u32=ta+1;
+    ax_rr(w,"movdqa",d,ta);ax_rr(w,"movdqa",b,tb);
+    fprintf(w.f,"\tpsrlq $32, %%xmm%u\n",ta);
+    fprintf(w.f,"\tpsrlq $32, %%xmm%u\n",tb);
+    ax_rr(w,"pmuludq",b,d);ax_rr(w,"pmuludq",tb,ta);
+    fprintf(w.f,"\tpshufd $136, %%xmm%u, %%xmm%u\n",d,d);
+    fprintf(w.f,"\tpshufd $136, %%xmm%u, %%xmm%u\n",ta,ta);
+    ax_rr(w,"punpckldq",ta,d);
+}
+fn ax_op(ty:u32,op:u32,lanes:u32)->*u8 {
+    if ty==AC_F32 {
+        if lanes==1 {
+            if op==AC_ADD {return "addss";}
+            if op==AC_SUB {return "subss";}
+            return "mulss";
+        }
+        if op==AC_ADD {return "addps";}
+        if op==AC_SUB {return "subps";}
+        return "mulps";
+    }
+    if op==AC_ADD {return "paddd";}
+    if op==AC_SUB {return "psubd";}
+    if op==AC_AND {return "pand";}
+    if op==AC_OR {return "por";}
+    if op==AC_XOR {return "pxor";}
+    if op==AC_SHL {return "pslld";}
+    if op==AC_SHR {return "psrld";}
+    if lanes==8 {return "pmulld";}
+    "pmuludq"
+}
+fn ax_binary(w:*AXWriter,p:*ACProgram,i:u32,d:u32) {
+    let z:*AXPlan=w.plan;
+    let v:ACNode=p.nodes[i];
+    let left:u32=if z.swap[i] {v.b} else {v.a};
+    let right:u32=if z.swap[i] {v.a} else {v.b};
+    let a:u32=ax_reload(w,z.home[left],z.regs);
+    let op:*u8=ax_op(p.ty,v.op,w.lanes);
+    if w.lanes!=8 && a!=d {ax_rr(w,"movdqa",a,d);}
+    if ax_shift(v.op) {
+        let bits:u32=p.nodes[right].value;
+        if w.lanes==8 {fprintf(w.f,"\tv%s $%u, %%ymm%u, %%ymm%u\n",op,bits,a,d);}
+        else if bits!=0 {fprintf(w.f,"\t%s $%u, %%xmm%u\n",op,bits,d);}
+        return;
+    }
+    let b:u32=ax_reload(w,z.home[right],z.regs+1);
+    if w.lanes==8 {
+        fprintf(w.f,"\tv%s %%ymm%u, %%ymm%u, %%ymm%u\n",op,b,a,d);
+    } else if p.ty==AC_U32 && w.lanes==4 && v.op==AC_MUL {
+        ax_mul_sse2(w,b,d);
+    } else {ax_rr(w,op,b,d);}
+}
+fn ax_body(w:*AXWriter,p:*ACProgram,lanes:u32) {
+    let z:*AXPlan=w.plan;
+    w.lanes=lanes;w.reg=if lanes==8 {"%ymm"} else {"%xmm"};
+    for i in 0..p.count {
+        if z.last[i]==0 {continue;}
+        let n:ACNode=p.nodes[i];
+        let h:u32=z.home[i];
+        let d:u32=if h<16 {h} else {z.regs};
+        if n.op==AC_X || n.op==AC_Y {
+            let input:*u8=if n.op==AC_X {w.x} else {w.y};
+            fprintf(w.f,"\t%s (%s,%%r10,4), %s%u\n",ax_move(lanes),input,w.reg,d);
+        } else if n.op==AC_K {ax_imm(w,d,n.value);}
+        else {ax_binary(w,p,i,d);}
+        ax_spill(w,h,d);
+    }
+    let result:u32=ax_reload(w,z.home[p.root],z.regs);
+    fprintf(w.f,"\t%s %s%u, (%s,%%r10,4)\n",ax_move(lanes),w.reg,result,w.out);
+}
+fn ax_start(w:*AXWriter,name:*u8,platform:u32) {
+    let f:*void=w.f;
+    let prefix:*u8=if platform==1 {"_"} else {""};
+    fprintf(f,".text\n.globl %s%s\n",prefix,name);
+    if platform==2 {fprintf(f,".type %s,@function\n",name);}
+    if platform==3 {
+        fprintf(f,".def %s\n.scl 2\n.type 32\n.endef\n",name);
+    }
+    fprintf(f,"%s",".p2align 4\n");
+    if platform==3 {fprintf(f,".seh_proc %s\n",name);}
+    fprintf(f,"%s%s:\n",prefix,name);
+    if platform!=3 {fprintf(f,"%s",".cfi_startproc\n");}
+    let frame:u32=w.plan.frame;
+    if frame!=0 {
+        fprintf(f,"\tsubq $%u, %%rsp\n",frame);
+        if platform==3 {fprintf(f,".seh_stackalloc %u\n",frame);}
+        else {fprintf(f,".cfi_adjust_cfa_offset %u\n",frame);}
+    }
+    if platform==3 {fprintf(f,"%s",".seh_endprologue\n");}
+}
+fn ax_end(w:*AXWriter,name:*u8,platform:u32) {
+    let f:*void=w.f;
+    let frame:u32=w.plan.frame;
+    if frame!=0 {
+        fprintf(f,"\taddq $%u, %%rsp\n",frame);
+        if platform!=3 {fprintf(f,".cfi_adjust_cfa_offset -%u\n",frame);}
+    }
+    fprintf(f,"%s","\tretq\n");
+    if platform==3 {fprintf(f,"%s",".seh_endproc\n");}
+    else {fprintf(f,"%s",".cfi_endproc\n");}
+    if platform==2 {
+        fprintf(f,".size %s, .-%s\n",name,name);
+        fprintf(f,"%s",".section .note.GNU-stack,\"\",@progbits\n");
+    }
+}
+
+// The caller has validated the symbol, target features, byte extents and
+// the absence of partial overlaps. Exact in-place inputs remain legal.
+// Each block reads both inputs before its sole externally visible store.
+pub fn ac_x86_emit(f:*void,p:*ACProgram,symbol:*u8,platform:u32,lanes:u32)->bool {
+    if f==0 as *void || symbol==0 as *u8 || symbol[0]==0 || platform<1 || platform>3 ||
+       (lanes!=4 && lanes!=8) || !ac_valid(p) {return false;}
+    let mut plan:AXPlan=AXPlan{last:[0;128],home:[0;128],swap:[false;128],
+                                  regs:0,lanes:lanes,slots:0,frame:0};
+    let z:*AXPlan=&mut plan as *AXPlan;
+    if !ax_plan(p,z,platform,lanes) {return false;}
+    let mut writer:AXWriter=AXWriter{f:f,plan:z,lanes:lanes,reg:"%xmm",x:"%rdi",y:"%rsi",out:"%rdx",n:"%rcx"};
+    let w:*AXWriter=&mut writer as *AXWriter;
+    if platform==3 {w.x="%rcx";w.y="%rdx";w.out="%r8";w.n="%r9";}
+    ax_start(w,symbol,platform);
+    // R10 is an element index. R11 is the largest full-vector boundary.
+    fprintf(f,"%s","\txorl %r10d, %r10d\n");
+    fprintf(f,"\tmovq %s, %%r11\n",w.n);
+    fprintf(f,"\tandq $-%u, %%r11\n",lanes);
+    fprintf(f,"%s","\tjz 2f\n1:\n");
+    ax_body(w,p,lanes);
+    fprintf(f,"\taddq $%u, %%r10\n",lanes);
+    fprintf(f,"%s","\tcmpq %r11, %r10\n\tjb 1b\n");
+    if lanes==8 {fprintf(f,"%s","\tvzeroupper\n");}
+    fprintf(f,"2:\n\tcmpq %s, %%r10\n\tjae 4f\n3:\n",w.n);
+    ax_body(w,p,1);
+    fprintf(f,"%s","\tincq %r10\n");
+    fprintf(f,"\tcmpq %s, %%r10\n\tjb 3b\n4:\n",w.n);
+    ax_end(w,symbol,platform);
+    ferror(f)==0
+}
