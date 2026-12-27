@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from hetero04 import MIB, check, digest, headroom, parse, save, task
+from hetero04 import MIB, case, check, digest, evaluate, headroom, parse, save, task
 
 
 def deep(n):
@@ -31,6 +31,10 @@ def main():
     p.add_argument("--before",required=True,type=Path,help="same native.aeth built with the earlier library")
     p.add_argument("--work-dir",required=True,type=Path)
     p.add_argument("--pairs",type=int,default=2,help="alternating matched pairs of fresh processes")
+    p.add_argument("--metal-dir", type=Path,
+                   help="replay the Metal matrix against one pinned runtime/device directory")
+    p.add_argument("--samples", type=int, default=3, choices=range(1,32))
+    p.add_argument("--only", nargs="+", help="focus repeat measurements on IDs in the matrix")
     args = p.parse_args()
     if not 1 <= args.pairs <= 64:
         p.error("--pairs must be 1..64")
@@ -44,13 +48,32 @@ def main():
     check(run["status"]=="passed" and digest(programs["after"])==run["build"]["native"]["sha256"],
           "unverified candidate binary")
     cases = json.loads((root/"cases.json").read_text())
+    device_files = {}
+    if args.metal_dir:
+        for name in ("metal.dylib", "statevector-metal.adk", "vqpu-metal.adk", "pauli-metal.adk"):
+            path = (args.metal_dir/name).resolve(strict=True)
+            sha = digest(path)
+            check(sha == run["build"][name]["sha256"], name)
+            device_files[str(path)] = sha
+        # These fixtures have a separate reduced-space numerical oracle. The
+        # additional CPU depth-only pair below has no Metal acceptance record.
+        for job in cases:
+            check(job == case(job["n"], job["batch"]), job["id"])
     if max(job["n"] for job in cases) >= 20:
         if sys.platform in ("darwin","linux"):
             check(headroom()[1]>=1024*MIB,"insufficient physical headroom")
-        cases.extend([deep(14),deep(18)])
+        if not args.metal_dir:
+            cases.extend([deep(14),deep(18)])
+    if args.only:
+        selected = [job for job in cases if job["id"] in args.only]
+        if len(selected) != len(args.only) or len(args.only) != len(set(args.only)):
+            p.error("each --only ID must occur exactly once in the selected matrix")
+        cases = selected
     order = [k for i in range(args.pairs) for k in
              (("after","before") if i%2 else ("before","after"))]
-    report = dict(status="running",samples=3,warmup=1,order=order, pairs=args.pairs,
+    device_id = None
+    report = dict(status="running",backend="metal" if args.metal_dir else "cpu",
+                  devices=device_files,samples=args.samples,warmup=1,order=order, pairs=args.pairs,
                   sha256={k:digest(v) for k,v in programs.items()},rows=[],medians={})
     try:
         for job in cases:
@@ -60,12 +83,18 @@ def main():
             ref = None
             times = {k:[] for k in programs}
             for key in report["order"]:
-                cmd = [str(programs[key]),str(path),str(report["samples"])]
+                cmd = [str(programs[key]),str(path),str(report["samples"]),*device_files]
                 start = time.monotonic()
                 proc = subprocess.run(cmd,capture_output=True,text=True,timeout=180)
                 report["rows"].append(dict(id=name,binary=key,command=cmd,seconds=time.monotonic()-start,
                                            stdout=proc.stdout,stderr=proc.stderr,status=proc.returncode))
                 check(proc.returncode==0,(name,key,proc.returncode,proc.stdout[-400:]))
+                if args.metal_dir:
+                    record = evaluate(proc.stdout,job,"metal",report["samples"])
+                    ids = {v["device_id"] for v in record["raw"]["open"]}
+                    check(len(ids)==1 and (device_id is None or device_id in ids), ids)
+                    device_id = ids.pop()
+                    report["rows"][-1]["warm"] = record["warm_medians"]
                 records = [parse(s) for s in proc.stdout.splitlines()]
                 rows = [r for tag,r in records if tag=="row"]
                 check(len(rows)==job["task"]["batch"] and (ref is None or ref==rows), (name,key,rows,ref))
@@ -76,6 +105,10 @@ def main():
             a,b = [statistics.median(times[k]) for k in ("before","after")]
             report["medians"][name] = dict(before_ns=a,after_ns=b,ratio=a/b)
             print(name,a,b,round(a/b,3),flush=True)
+        for file, expected in device_files.items():
+            check(digest(Path(file)) == expected, file)
+        for key, path in programs.items():
+            check(digest(path) == report["sha256"][key], key)
         report["status"]="passed"
     except Exception as e:
         report.update(status="failed",error=str(e))
