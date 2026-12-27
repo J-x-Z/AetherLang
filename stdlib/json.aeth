@@ -3,7 +3,7 @@
 // document. Number tokens stay exact until a typed conversion is requested.
 use bytes::{Bytes, bytes_equal, bytes_append, BYTES_MEMORY};
 use text::{utf8_valid, utf8_prefix, utf8_encode, TEXT_UTF8};
-use map::{ByteMap, map_new, map_put, map_free};
+use map::{ByteMap, map_new, map_reserve, map_put, map_free};
 use vec::{Vec, vec_new, vec_free, vec_push};
 use option::Option;
 use result::Result;
@@ -91,7 +91,20 @@ fn js_scalar(d: *JsonDoc) -> Result<u32, i32> {
 fn js_string(d: *JsonDoc) -> Result<Bytes, i32> {
     if !js_take(d, 34) { return Result::Err(JSON_SYNTAX); }
     let start: u64 = d.at;
+    // Up to the first escape the decoded bytes are already in place.
+    // Advance locally, preserving the source offset even on an error.
     let mut out: u64 = start;
+    while out < d.len {
+        let c: u8 = d.data[out];
+        if c == 34 {
+            d.data[out] = 0;
+            d.at = out + 1;
+            return Result::Ok(Bytes { data: d.data + start, len: out - start });
+        }
+        if c < 32 || c == 92 { break; }
+        out += 1;
+    }
+    d.at = out;
     while d.at < d.len {
         if js_take(d, 34) {
             d.data[out] = 0;
@@ -146,6 +159,33 @@ fn js_literal(d: *JsonDoc, word: *u8) -> bool {
     }
     true
 }
+// Decoded keys already live in the document. Reuse the sibling list for
+// small objects. A bounded scan avoids one allocation per short key.
+// Larger objects keep the map so scans cannot grow quadratically with input.
+fn js_duplicate(node: *JsonValue, keys: *ByteMap, key: Bytes) -> Result<bool, i32> {
+    if keys.len == 0 {
+        let mut prev: *JsonValue = node.first;
+        if node.count < 16 && key.len <= 64 {
+            while prev != 0 as *JsonValue {
+                if bytes_equal(prev.key, key) { return Result::Ok(true); }
+                prev = prev.next;
+            }
+            return Result::Ok(false);
+        }
+        // Promote once, including every earlier decoded key. The caller
+        // owns the map and frees it even if an insertion fails partway.
+        map_reserve(keys, (node.count as u64) + 1)?;
+        while prev != 0 as *JsonValue {
+            map_put(keys, prev.key, 1)?;
+            prev = prev.next;
+        }
+    }
+    let old: Option<i64> = map_put(keys, key, 1)?;
+    match old {
+        Option::Some(_) => Result::Ok(true),
+        Option::None => Result::Ok(false),
+    }
+}
 fn js_children(d: *JsonDoc, node: *JsonValue, depth: u32, keys: *ByteMap) -> Result<(), i32> {
     let object: bool = node.kind == JSON_OBJECT;
     let end: u8 = if object { 125 } else { 93 };
@@ -158,10 +198,9 @@ fn js_children(d: *JsonDoc, node: *JsonValue, depth: u32, keys: *ByteMap) -> Res
             if node.count >= JSON_MAX_KEYS { return Result::Err(JSON_LIMIT); }
             let pos: u64 = d.at;
             key = js_string(d)?;
-            let old: Option<i64> = map_put(keys, key, 1)?;
-            match old {
-                Option::Some(_) => { d.at = pos; return Result::Err(JSON_DUPLICATE); },
-                Option::None => {},
+            if js_duplicate(node, keys, key)? {
+                d.at = pos;
+                return Result::Err(JSON_DUPLICATE);
             }
             js_space(d);
             if !js_take(d, 58) { return Result::Err(JSON_SYNTAX); }

@@ -1,0 +1,43 @@
+// Parse and release the same immutable document. The first parse is warmup.
+// The caller observes node counts on every iteration, including the last.
+use json::*;
+use binary_io::read_path_bytes;
+use parse_int::parse_bounded_i64;
+use vec::{Vec,vec_free};
+use result::Result;
+extern "C" {
+    fn cons_clock()->u64;
+    fn printf(fmt:*u8,...)->i32;
+}
+
+fn measure(data:*u8,n:u64,repeats:i64)->Result<(),i32> {
+    let mut round:i64=0;
+    while round<25 {
+        let mut nodes:u64=0;
+        let mut i:i64=0;
+        let start:u64=cons_clock();
+        while i<repeats {
+            let doc:*JsonDoc=json_parse(data,n)?;
+            nodes+=doc.used;
+            json_free(doc);
+            i+=1;
+        }
+        let elapsed:u64=cons_clock()-start;
+        printf("%llu %llu\n",elapsed,nodes);
+        round+=1;
+    }
+    Result::Ok(())
+}
+
+fn run(args:**u8)->Result<(),i32> {
+    let mut repeats:i64=0;
+    if !parse_bounded_i64(args[2],4096,&mut repeats as *i64) || repeats<1 {return Result::Err(64);}
+    let mut data:Vec<u8>=read_path_bytes(args[1],JSON_MAX_BYTES)?;
+    let r:Result<(),i32>=measure(data.data,data.len,repeats);
+    vec_free(&mut data as *Vec<u8>);
+    r
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=3 {return 64;}
+    match run(argv) {Result::Ok(_)=>0,Result::Err(e)=>e}
+}

@@ -77,6 +77,27 @@ def samples():
         yield raw, 20, None
     for raw in (b'{"x":1,"\\u0078":3}', b'{"a\\u0000":1,"a\\u0000":5}', b'{"":[{"":1,"":2}]}'):
         yield raw, 22, None
+    # Preserve byte offsets before and after the first decoded escape.
+    for prefix in ('"中😀'.encode(), b'"abc', b'"xx\\u0041yy', b'{"a":"str\\n'):
+        for suffix,offset in [(b'',len(prefix)),(b'\x01"',len(prefix)),(b'\\',len(prefix)+1)]:
+            yield prefix + suffix, 20, f"offset={offset}\n".encode()
+    # Verify the short-key list, promotion to a map, and duplicate rejection
+    # across that boundary, before even looking at the later value.
+    for n in (1, 15, 16, 17, 32, 4096):
+        obj = {f"a{i}": {"a0": i} for i in range(n)}
+        data = json.dumps(obj, separators=(",", ":")).encode()
+        yield data, 0, obj
+        prefix = data[:-1] + b", "
+        bad = prefix + b'"\\u00610":}'  # the same decoded key as the first one
+        yield bad, 21 if n==4096 else 22, f"offset={len(prefix)}\n".encode()
+    for n in (64, 65, 2048):
+        key = "q"*n
+        obj = {"": 0, "a\0b": False, key: None, "next": []}
+        data = json.dumps(obj, separators=(",", ":")).encode()
+        yield data, 0, obj
+        prefix = data[:-1] + b","
+        for later in ('""', '"a\\u0000b"', json.dumps(key), '"next"'):
+            yield prefix + later.encode() + b":1}", 22, f"offset={len(prefix)}\n".encode()
     for malformed in (b"\xc0\x80", b"\xed\xa0\x80", b"\xf5\x80\x80\x80", b"\x80", b"\xf0\x9f\x8d"):
         yield b'["a' + malformed + b'"]', 4, b"offset=3\n"
     yield b"[" * 65 + b"]" * 65, 21, None
@@ -113,6 +134,7 @@ def shot_reports():
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--compiler", type=Path, required=True)
+    p.add_argument("--sysroot", type=Path, default=ROOT)
     p.add_argument("--work-dir", type=Path, required=True)
     p.add_argument("--backends", nargs="+", choices=["c", "llvm"], default=["c", "llvm"])
     args = p.parse_args()
@@ -120,7 +142,7 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     cc = os.environ.get("CC", "clang")
     env = dict(os.environ, TMPDIR=str(work), UBSAN_OPTIONS="halt_on_error=1")
-    compiler = [args.compiler.resolve(), "--sysroot", ROOT]
+    compiler = [args.compiler.resolve(), "--sysroot", args.sysroot.resolve()]
     log = []
 
     def run(cmd, rc=0, data=None):
