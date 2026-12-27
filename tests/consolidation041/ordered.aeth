@@ -63,7 +63,7 @@ fn readout(v:*QuantumState,q:u32)->Result<i32,i32> {
     Result::Ok(0)
 }
 fn check()->Result<u32,i32> {
-    let mut n:u32=2;let mut total:u32=0;
+    let mut n:u32=1;let mut total:u32=0;
     while n<=12 {
         let v:*QuantumState=quantum_state_new(n,12)?;
         let refv:*QuantumState=quantum_state_new(n,12)?;
@@ -76,15 +76,18 @@ fn check()->Result<u32,i32> {
         let mut q:u32=0;
         while q<n {
             let mut kind:i32=1;
-            while kind<=10 {
+            while kind<=10 && (n>1 || kind<Q_CX) {
                 let mut j:u32=0;
-                while j<5 {
-                    let control:u32=(q+1+(j*3)%(n-1))%n;
+                while j<7 {
+                    let control:u32=if n==1 {4294967295} else {(q+1+(j*3)%(n-1))%n};
                     let g:QuantumGate=QuantumGate{kind:kind,target:q,control:control,angle:0.157*(q+j) as f64-0.314};
-                    let exclude:u64=(1 as u64)<<(q as u64) | ((1 as u64)<<(control as u64));
+                    // Also force a single selected pair at both ends. An
+                    // unbounded, ignored control does not consume a wire.
+                    let mut exclude:u64=(1 as u64)<<(q as u64);
+                    if n>1 && (j<5 || kind>=Q_CX) {exclude=exclude|((1 as u64)<<(control as u64));}
                     let mut mask:u64=(v.length-1)^exclude;
-                    if j==0 {mask=0;}else if j>1 {mask=mask&(17783*(j as u64));}
-                    let bits:u64=if j==2 {mask} else {mask&21845};
+                    if j==0 {mask=0;}else if j>1 && j<5 {mask=mask&(17783*(j as u64));}
+                    let bits:u64=if j==2 || j==6 {mask} else if j==5 {0} else {mask&21845};
                     if quantum_apply_if(v,g,mask,bits)!=0 {return Result::Err(93);}
                     reference(refv,g,mask,bits);
                     if memcmp(v.amplitudes as *void,refv.amplitudes as *void,(16*v.length) as usize)!=0 {

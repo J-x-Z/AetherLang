@@ -278,20 +278,19 @@ fn q_apply_mask(state:*QuantumState,gate:QuantumGate,mask:u64,bits:u64) {
     let matrix:[Complex64;4]=quantum_gate_matrix(gate);
     let amp:*Complex64=state.amplitudes;
     let len:u64=state.length;
-    let mut stride:u64=1;let mut width:u64=1;
-    if fixed+1<len && len>4 {
-        stride=free_bits&(fixed+1);
-        let outer:u64=(fixed&(fixed+1))|len;
-        width=outer&((~outer)+1);
-    }
+    // The length bit is free even if every wire is fixed. In that case
+    // stride and width both equal len and the sole pair is visited once.
+    let stride:u64=free_bits&(fixed+1);
+    let outer:u64=(fixed&(fixed+1))|len;
+    let width:u64=outer&((~outer)+1);
     let mut base:u64=pattern;
-    // Single-pair and two-pair views use the original scalar carry.
-    // Otherwise each run spans the first group of free bits, with a
-    // single masked carry. The two ranges differ only in fixed bits.
-    while base<len {
+    // Validated controls give pattern < len and 0 < stride <= width.
+    // The two ranges differ only in fixed bits. Check the next offset
+    // and carry after the first pair, including for very short runs.
+    while true {
         let other:u64=base^step;
         let mut offset:u64=0;
-        while offset<width {
+        while true {
             let i:u64=base+offset;
             let j:u64=other+offset;
             let x:Complex64=amp[i];let y:Complex64=amp[j];
@@ -308,8 +307,10 @@ fn q_apply_mask(state:*QuantumState,gate:QuantumGate,mask:u64,bits:u64) {
                 amp[j]=complex_dot2(matrix[2],x,matrix[3],y);
             }
             offset+=stride;
+            if offset>=width {break;}
         }
         base=(((base|fixed)+width)&free_bits)|pattern;
+        if base>=len {break;}
     }
 }
 // A wire untouched since |0> is provably zero. Keep this exact fact only
