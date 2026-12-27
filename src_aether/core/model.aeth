@@ -134,7 +134,7 @@ pub struct BootExport { name:*u8,item:*BootNode,next:*BootExport }
 // Lazy byte-to-Unicode index used by source tools. Never attached to tokens.
 pub struct SourceAnchor {at:u64,start:u64,line:i32,scalars:i32,units:i32}
 // First import edge is retained for source diagnostics only.
-pub struct BootModule { imported_from:*BootModule,source_name:*u8,anchors:*SourceAnchor,anchor_count:u64,exports:*BootExport,has_reexports:bool,id:i32,inline_module:bool,path:*u8,directory:*u8,source:*u8,length:u64,tokens:*BootToken,items:*BootNode,imports:*BootImport,state:i32,next:*BootModule }
+pub struct BootModule { imported_from:*BootModule,source_name:*u8,anchors:*SourceAnchor,anchor_count:u64,exports:*BootExport,has_reexports:bool,id:i32,inline_module:bool,path:*u8,directory:*u8,source:*u8,length:u64,tokens:*BootToken,items:*BootNode,source_tail:*BootNode,project_tail:*BootNode,imports:*BootImport,state:i32,next:*BootModule }
 pub struct BootRoot { path:*u8,next:*BootRoot }
 
 pub struct BootMappedModule { name:*u8, path:*u8, scope:*u8, scope_len:u64, next:*BootMappedModule }

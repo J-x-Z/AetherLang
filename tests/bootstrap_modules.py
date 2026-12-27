@@ -29,7 +29,9 @@ if not cc:
     raise SystemExit(f'C compiler not found: {args.cc}')
 records = []
 resource.setrlimit(resource.RLIMIT_CORE,(0,0))
-emit_flags = ['--emit-llvm'] if args.format == 'llvm' else []
+# The standalone driver defaults to a native program even when the output
+# name ends in .c. Compare source with source on both bootstrap drivers.
+emit_flags = ['--emit-' + args.format]
 env = {**os.environ, 'TMPDIR': str(work)}
 
 
@@ -116,6 +118,17 @@ positive('diamond', {
  'a.aeth':'use common::*;pub fn value()->i32{return number;}',
  'b.aeth':'use common as via_b;pub fn value()->i32{return via_b::number;}',
  'common.aeth':'pub const number:i32=21;'})
+# Later modules contain unrelated declarations with the same private
+# spelling. The first imported module also contributes generated async
+# functions after the original source lists have already been joined.
+async_modules = root / 'tests/regressions/async04/imports'
+positive('generated-after-foreign-modules', {
+ 'main.aeth': (async_modules/'call.aeth').read_text().replace(
+     'use secondary::run;', 'use secondary::run; use middle::*; use last::*;'),
+ 'secondary.aeth': (async_modules/'secondary.aeth').read_text(),
+ 'middle.aeth':'fn helper()->i32{return 31;} pub fn left()->i32{return helper();}',
+ 'last.aeth':'fn helper()->i32{return 11;} pub fn right()->i32{return helper();}'},
+ levels=('0','2'))
 # Both aliases resolve to the same canonical file; its nominal type must be shared.
 folder = files('canonical', {
  'main.aeth':'use original;use alias;fn main()->i32{let p:*original::Value=0 as *original::Value;alias::take(p);return 0;}',

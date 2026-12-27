@@ -164,16 +164,13 @@ pub fn vf_parse(ctx:*BootContext,w:*WebFiles)->bool {
     if !vf_load(ctx,w,ctx.root_module) {return false;}
     // Preserve the compiler's canonical module identity on every node.
     // The final list enables one shared boot_check across all source files.
-    let mut tail:*BootNode=0 as *BootNode;
     let mut m:*BootModule=ctx.modules;
     while m!=0 as *BootModule {
         if m.state!=2 {
             vf_context(ctx,m);boot_error(ctx,0 as *BootToken,"file not reachable through explicit imports");return false;
         }
-        if tail==0 as *BootNode {ctx.program.body=m.items;} else {tail.next=m.items;}
-        tail=m.items;
-        while tail.next!=0 as *BootNode {tail=tail.next;}
         m=m.next;
     }
+    ctx.program.body=boot_join_modules(ctx.modules);
     vf_context(ctx,ctx.root_module);true
 }

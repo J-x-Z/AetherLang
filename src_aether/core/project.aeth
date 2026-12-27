@@ -324,14 +324,7 @@ pub fn boot_project(ctx:*BootContext,path:*u8)->bool {
  let root:*BootModule=boot_project_load(ctx,owned);if root==(0 as *BootModule) {return false;}
  boot_project_context(ctx,root);ctx.cursor=root.tokens;
  let program:*BootNode=boot_node(ctx,BN_PROGRAM,root.tokens);if program==(0 as *BootNode) {return false;}
- let mut module:*BootModule=ctx.modules;let mut tail:*BootNode=0 as *BootNode;
- while module!=(0 as *BootModule) {
-  if module.items!=(0 as *BootNode) {
-   if tail==(0 as *BootNode) {program.body=module.items;}else{tail.next=module.items;}
-   tail=module.items;while tail.next!=(0 as *BootNode) {tail=tail.next;}
-  }
-  module=module.next;
- }
+ program.body=boot_join_modules(ctx.modules);
  ctx.program=program;return boot_script_lower(ctx)&&boot_async_lower(ctx);
 }
 pub fn boot_project_output(ctx:*BootContext,path:*u8)->bool {
