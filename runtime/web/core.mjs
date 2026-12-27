@@ -61,15 +61,40 @@ export async function openModule(source, {budget=256*MB, host={}}={}) {
   // correctly rounded decimal -> binary64 conversion to its C ABI.
   env.strtod = (p, end) => {
     const encoded = span(p, Math.min(4096,api.memory.buffer.byteLength-(p>>>0)));
-    let i=0;
-    while (i<encoded.length && ((encoded[i]>=48 && encoded[i]<=57) ||
-       [43,45,46,69,101].includes(encoded[i]))) i++;
-    const number=/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/.exec(chars.decode(encoded.subarray(0,i)));
+    // Short fixed-point literals need no string or regexp. With at most
+    // 15 digits the integer numerator and power of ten are exact in f64.
+    // Round only the final division and preserve the sign of zero.
+    const negative=encoded[0]===45;
+    let i=negative||encoded[0]===43?1:0, digits=0, value=0, scale=1, fraction=false;
+    while(i<encoded.length){
+      const c=encoded[i];
+      if(c>=48 && c<=57){
+        if(++digits<=15){
+          value=value*10+(c-48);
+          if(fraction)scale*=10;
+        }
+      }else if(c===46 && !fraction)fraction=true;
+      else break;
+      i++;
+    }
+    if(!digits)i=0;
+    else if(digits<=15 && encoded[i]!==69 && encoded[i]!==101){
+      value=(negative?-value:value)/scale;
+    }else{
+      // Longer mantissas and exponents still use the engine's decimal
+      // conversion. An incomplete exponent is outside the matched prefix.
+      if(encoded[i]===69 || encoded[i]===101){
+        let j=i+1;
+        if(encoded[j]===43 || encoded[j]===45)j++;
+        while(encoded[j]>=48 && encoded[j]<=57)i=++j;
+      }
+      value=Number(chars.decode(encoded.subarray(0,i)));
+    }
     if(end) {
       const slot=span(end,4);
-      new DataView(slot.buffer,slot.byteOffset,4).setUint32(0,p+(number?number[0].length:0),true);
+      new DataView(slot.buffer,slot.byteOffset,4).setUint32(0,p+i,true);
     }
-    return number?Number(number[0]):0;
+    return value;
   };
   if (host.log) env.aw_log=(p,n)=>post("log",p,n);
   if (host.write) env.aw_write=(p,n)=>post("write",p,n);

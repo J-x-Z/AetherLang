@@ -12,17 +12,37 @@ enum { NEW, IDLE, STAGED, RUNNING, READY, CLOSED };
 
 void *memset(void *d,int v,size_t n) {
     unsigned char *out=d;
-    for(size_t i=0;i<n;i++)out[i]=(unsigned char)v;
+    size_t i=0;
+#ifndef __wasm_simd128__
+    // MVP has unaligned i64 loads/stores but no bulk memory operations.
+    // Use inline copies to keep byte alignment and avoid libc recursion.
+    uint64_t word=(unsigned char)v*UINT64_C(0x0101010101010101);
+    for(;n-i>=8;i+=8)__builtin_memcpy_inline(out+i,&word,8);
+#endif
+    for(;i<n;i++)out[i]=(unsigned char)v;
+    return d;
+}
+static void *copy_forward(void *d,const void *s,size_t n) {
+    unsigned char *out=d;
+    const unsigned char *in=s;
+    size_t i=0;
+#ifndef __wasm_simd128__
+    for(;n-i>=8;i+=8) {
+        // memmove also uses this path when the destination precedes the
+        // source. Read the entire word before writing overlapping bytes.
+        uint64_t word;
+        __builtin_memcpy_inline(&word,in+i,8);
+        __builtin_memcpy_inline(out+i,&word,8);
+    }
+#endif
+    for(;i<n;i++)out[i]=in[i];
     return d;
 }
 void *memcpy(void *d,const void *s,size_t n) {
-    unsigned char *out=d;
-    const unsigned char *in=s;
-    for(size_t i=0;i<n;i++)out[i]=in[i];
-    return d;
+    return copy_forward(d,s,n);
 }
 void *memmove(void *d,const void *s,size_t n) {
-    if ((uintptr_t)d<=(uintptr_t)s) return memcpy(d,s,n);
+    if ((uintptr_t)d<=(uintptr_t)s) return copy_forward(d,s,n);
     unsigned char *out=d;
     const unsigned char *in=s;
     while(n) {n--;out[n]=in[n];}

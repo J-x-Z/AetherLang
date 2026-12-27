@@ -16,6 +16,7 @@ node tests/web/editor.mjs "$pkg/public/lab/playground.wasm" "$pkg/public/lab/sca
 if [ "${MINIMAL:-0}" = 1 ]; then
     MINIMAL=1 ENGINES=chromium node tests/web/ui.cjs "$pkg" "$results/ui.json"
 else
+    node tests/web/memory.mjs >"$results/memory.json"
     python3 -B tests/web/compiler.py
     python3 -B scripts/aether-web.py tests/web/capabilities.aeth --scalar-only --out-dir "$results/capabilities"
     node tests/web/capabilities.cjs "$results/capabilities"

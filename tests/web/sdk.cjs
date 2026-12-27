@@ -114,6 +114,18 @@ async function verify({task,needGpu}) {
     check(merged.metrics.submits>gpu.metrics.submits && merged.p1===gpu.p1 &&
       merged.amplitudes.every((v,i)=>v===gpu.amplitudes[i]),"unfused differential");
     info.submit=[merged.metrics,gpu.metrics];
+    // Same shape and decimal width. A plan hit must never retain the old
+    // rotation after a parameter change, even with reusable GPU buffers.
+    const rotate=angle=>b.simulate({...task,program:{qubits:2,gates:[{op:"ry",q:[0],angle}]}},forced);
+    const firstAngle=await rotate(.125),sameAngle=await rotate(.125),changed=await rotate(.625);
+    check(sameAngle.metrics.planHit && sameAngle.metrics.uploadBytes===0 &&
+      firstAngle.p1===sameAngle.p1,"repeated angle");
+    check(!changed.metrics.planHit && changed.metrics.uploadBytes>0 &&
+      Math.abs(changed.p1-Math.sin(.625/2)**2)<2e-6,"changed angle");
+    const restored=await rotate(.125);
+    check(firstAngle.amplitudes.every((v,i)=>v===restored.amplitudes[i]) &&
+      firstAngle.counts.join()===restored.counts.join(),"restored angle and sample stream");
+    info.planChange=[sameAngle.metrics,changed.metrics,restored.metrics];
     const shader=await createAether({test:true,inject:"shader"});
     await reject(()=>shader.simulate(task,forced),"SHADER");
     await shader.dispose();
