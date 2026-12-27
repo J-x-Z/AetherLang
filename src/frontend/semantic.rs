@@ -2258,8 +2258,15 @@ mod tests {
             }
         }
         assert!(analyze("#[no_mangle] static mut ABI:i64=1; #[no_mangle] static mut ABI:i64=2;").is_err());
-        let error = analyze("#[volatile] static mut ABI:i64=1;").unwrap_err();
-        assert!(error.to_string().contains("only #[no_mangle]"), "{error}");
+        for source in ["#[volatile] static mut ABI:i64=1;", "@volatile static mut ABI:i64=1;"] {
+            let error = analyze(source).unwrap_err();
+            let Error::Semantic { code, message, span } = error else {
+                panic!("expected a static ABI diagnostic, got {error}");
+            };
+            assert_eq!(code, "E2202");
+            assert_eq!(&source[span.start..span.end], "volatile");
+            assert_eq!(message, "static definitions only accept #[no_mangle], found function attribute 'volatile'");
+        }
     }
 
     #[test]
