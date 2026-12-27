@@ -1,0 +1,11 @@
+// AC1 split arrays, one f32 component of each amplitude in a pair.
+pub fn h_plus(a:f32,b:f32)->f32 { (a+b)*0.7071067811865476 }
+pub fn h_minus(a:f32,b:f32)->f32 { (a-b)*0.7071067811865476 }
+pub fn probability(re:f32,im:f32)->f32 { re*re + im*im }
+
+// Keep a rounding point after the multiplication, including cancellation.
+pub fn scale_add(x:f32,y:f32)->f32 { x*y + x }
+
+// Prepare labels, never addresses. These operations wrap modulo 2^32.
+pub fn remap_bits(x:u32,y:u32)->u32 { ((x << 1) | (x >> 31)) ^ y }
+pub fn imag_lane(x:u32,y:u32)->u32 { x*2 + 1 }
