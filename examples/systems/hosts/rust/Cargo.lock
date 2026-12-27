@@ -4,7 +4,7 @@ version = 3
 
 [[package]]
 name = "aether-systems"
-version = "0.4.0-dev"
+version = "0.4.1"
 
 [[package]]
 name = "systems-host"

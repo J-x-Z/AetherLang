@@ -1,5 +1,5 @@
 use model::*;
-pub fn boot_version()->*u8 { return "0.4.0-dev"; }
+pub fn boot_version()->*u8 { return "0.4.1"; }
 pub fn boot_error(ctx:*BootContext,token:*BootToken,message:*u8) {
  boot_diagnostic(ctx,token,"CORE",message);
 }
