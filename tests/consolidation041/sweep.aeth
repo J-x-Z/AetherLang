@@ -99,6 +99,11 @@ fn check_batch(s:*DeviceSession,n:u32)->Result<(),i32> {
     bad_topology(p,c)?;
     let h:*SVHost=sv_host(p,67108864)?;
     let reference:*SVHost=sv_host(p,67108864)?;
+    let pairs:u32=p.plan[0];
+    p.plan[0]=0;
+    let invalid:i32=sv_cpu(p,h);
+    p.plan[0]=pairs;
+    if invalid!=Q_INVALID {return Result::Err(77);}
     let mut b:*SVBinding=0 as *SVBinding;
     let mut idle:u64=0;
     if s!=0 as *DeviceSession {
@@ -110,7 +115,8 @@ fn check_batch(s:*DeviceSession,n:u32)->Result<(),i32> {
         h.ticks[p.groups-1]=0;
         ok(sv_upload(b,h))?;
         ok(sv_submit(b))?;
-        if sv_rebind_device_f32(b,c)!=COMPUTE_BUSY {return Result::Err(72);}
+        if sv_rebind_device_f32(b,c)!=COMPUTE_BUSY || sv_upload(b,h)!=COMPUTE_BUSY ||
+           sv_release(b)!=COMPUTE_BUSY {return Result::Err(72);}
         ok(sv_wait(b))?;
     }
     let mut i:u32=0;
@@ -145,9 +151,23 @@ fn check_batch(s:*DeviceSession,n:u32)->Result<(),i32> {
            sv_submit(b)!=COMPUTE_ARGUMENT {return Result::Err(75);}
         c.gates.data[c.gates.len-1].kind=Q_SWAP;
         ok(sv_upload(b,h))?;ok(sv_submit(b))?;ok(sv_wait(b))?;
+        // Refusing a replacement request must revoke the previous result
+        // and permission to resubmit, even before the first transfer.
+        let capacity:u32=h.capacity;
+        h.capacity=p.elements-1;
+        let refusal:i32=sv_upload(b,h);
+        h.capacity=capacity;
+        if refusal!=COMPUTE_ARGUMENT || sv_read(b,h,true)!=COMPUTE_ARGUMENT ||
+           sv_submit(b)!=COMPUTE_ARGUMENT {return Result::Err(78);}
+        ok(sv_upload(b,h))?;ok(sv_submit(b))?;ok(sv_wait(b))?;
         ok(device_reset(s))?;
         if sv_rebind_device_f32(b,c)!=DEV_STALE || sv_submit(b)!=COMPUTE_ARGUMENT ||
            sv_release(b)!=DEV_STALE || s.queue.used!=idle {return Result::Err(76);}
+        let ready:*SVBinding=sv_bind(s,p)?;
+        ok(sv_upload(ready,h))?;
+        ok(device_reset(s))?;
+        if sv_submit(ready)!=DEV_STALE || sv_submit(ready)!=COMPUTE_ARGUMENT ||
+           sv_release(ready)!=DEV_STALE || s.queue.used!=idle {return Result::Err(79);}
     }
     sv_host_free(reference);sv_host_free(h);sv_free(p);quantum_free(c);
     Result::Ok(())

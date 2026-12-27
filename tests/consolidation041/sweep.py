@@ -88,7 +88,7 @@ def suite(args, out):
             log, info = sample(cmd)
             assert b"batches=108 rows=324 shapes=3" in log
             if device!="cpu":
-                assert b"faults=0" in log and b"submits=114 " in log
+                assert b"faults=0" in log and b"submits=117 " in log
             name = f"{backend}-{device}"
             case = meta["cases"][name] = dict(functional=log.decode().splitlines(),run=info)
             print(name,*case["functional"],flush=True)

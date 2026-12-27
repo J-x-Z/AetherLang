@@ -48,10 +48,13 @@ pub fn sv_bind(s:*DeviceSession,p:*SVPlan)->Result<*SVBinding,i32> {
     }
 }
 pub fn sv_upload(b:*SVBinding,h:*SVHost)->i32 {
-    if b==0 as *SVBinding || !sv_fits(b.plan,h) {return COMPUTE_ARGUMENT;}
-    let p:*SVPlan=b.plan;
+    if b==0 as *SVBinding {return COMPUTE_ARGUMENT;}
     if b.pending {return COMPUTE_BUSY;}
+    // Once a replacement starts, even a host capacity rejection must
+    // revoke the previous result and the right to submit its old inputs.
     b.loaded=false;b.complete=false;
+    let p:*SVPlan=b.plan;
+    if !sv_fits(p,h) {return COMPUTE_ARGUMENT;}
     // Only a full fresh launch is defined for this image. A nonzero turn
     // would bypass initialization and could reuse an earlier task's state.
     if h.ticks==0 as *u32 {return COMPUTE_ARGUMENT;}
@@ -87,12 +90,14 @@ pub fn sv_submit(b:*SVBinding)->i32 {
     if b.pending {return COMPUTE_BUSY;}
     b.complete=false;
     let rc:i32=device_submit(b.session,&b.keys[0] as *DeviceKey,5,b.plan.groups,b.plan.rounds);
+    if rc==DEV_STALE || b.session.lost {b.loaded=false;}
     b.pending=rc==0;rc
 }
 pub fn sv_wait(b:*SVBinding)->i32 {
     if b==0 as *SVBinding || !b.pending {return COMPUTE_ARGUMENT;}
     let rc:i32=device_wait(b.session);
     if rc==COMPUTE_BUSY {return rc;}
+    if rc!=0 {b.loaded=false;}
     b.complete=rc==0;b.pending=false;
     rc
 }
