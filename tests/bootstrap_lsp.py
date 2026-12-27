@@ -59,11 +59,6 @@ p=file('unicode Ω.aeth',t);pos=query(2,'definition',p,t,'answer();');byte=t.ind
 change=note('textDocument/didChange',dict(textDocument=dict(uri=p.as_uri(),version=2),contentChanges=[dict(range=dict(start=dict(line=0,character=col),end=dict(line=0,character=col+1)),text='true')]))
 r=run('utf16',[init,opened(p,t),pos,change,changed(p,t,1),changed(p,t,3),*end]);by=replies(r);assert by[2]['result']['range']['start']==dict(line=0,character=3)
 diags=[m['params']['diagnostics'] for m in r if m.get('method')=='textDocument/publishDiagnostics'];assert any(diags) and diags[-1]==[]
-# Diagnostic locations after astral text are UTF16 rather than UTF8 bytes.
-bad='fn main()->i32{let s:*u8="😀é";return true;}'
-bp=file('utf16-error.aeth',bad);r=run('utf16-diagnostic',[init,opened(bp,bad),*end]);d=next(m['params']['diagnostics'][0] for m in r if m.get('method')=='textDocument/publishDiagnostics' and m['params']['diagnostics']);expected=len(bad[:bad.index('return')].encode('utf-16-le'))//2;assert d['range']['start']['character']==expected,d
-# Qualified names and JSON diagnostics use only the source spelling under the cursor.
-lib=file('qualified_lib.aeth','pub fn answer()->i32{7}')
 def source_coords(text,token):
  start=text.index(token);prefix=text[:start].rsplit('\n',1)[-1]
  byte=len(text[:start].encode());units=lambda part:len(part.encode('utf-16-le'))//2
@@ -72,6 +67,24 @@ def source_coords(text,token):
      utf16_column=units(prefix),end_utf16_column=units(prefix+token))
 def assert_coords(loc,expected):
  assert {key:loc[key] for key in expected}==expected,(loc,expected)
+# E2100 points at the mistyped expression, not the return keyword. Require the
+# entire span after an astral character in both the CLI and editor encodings.
+bad='fn main()->i32{let s:*u8="😀é";return true;}'
+bp=file('utf16-error.aeth',bad)
+expected=source_coords(bad,'true')
+q=subprocess.run([compiler,'check','--error-format','json',bp],capture_output=True,timeout=30)
+assert q.returncode==1 and not q.stdout,q
+diagnostic=json.loads(q.stderr)
+assert diagnostic['code']=='E2100',diagnostic
+assert_coords(diagnostic['location'],expected)
+r=run('utf16-diagnostic',[init,opened(bp,bad),*end])
+ds=[d for m in r if m.get('method')=='textDocument/publishDiagnostics'
+    and m['params']['uri']==bp.as_uri() for d in m['params']['diagnostics']]
+assert len(ds)==1 and ds[0]['code']==diagnostic['code'],ds
+assert ds[0]['range']==dict(start=dict(line=0,character=expected['utf16_column']),
+                           end=dict(line=0,character=expected['end_utf16_column'])),ds
+# Qualified names and JSON diagnostics use only the source spelling under the cursor.
+lib=file('qualified_lib.aeth','pub fn answer()->i32{7}')
 for label, newline in [('lf', '\n'), ('crlf', '\r\n')]:
  t='mod qualified_lib;'+newline+'fn main()->i32{let text:*u8="😀é";return qualified_lib::answer();}'
  p=file('qualified-'+label+'.aeth',t)
