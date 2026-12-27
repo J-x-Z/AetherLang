@@ -1,2 +1,13 @@
 *.aeth text
 *.ath text
+
+# Exclude regression and benchmark drivers from GitHub's language totals.
+# Keep their diffs visible and count the Python tools shipped with the compiler.
+tests/**/*.py -linguist-detectable
+jxz/tests/**/*.py -linguist-detectable
+scripts/test_*.py -linguist-detectable
+scripts/validate.py -linguist-detectable
+scripts/validate_windows.py -linguist-detectable
+scripts/benchmark.py -linguist-detectable
+scripts/benchmark_host.py -linguist-detectable
+scripts/measure_service.py -linguist-detectable

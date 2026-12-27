@@ -4,7 +4,7 @@
 
 **源码版 0.4.1**　[实机数据与安装复验](docs/CONSOLIDATION041.md#日用验收) · [安全检查与使用边界](docs/SECURITY041.md)
 
-编译器和 JXZ 已在 Apple 芯片 Mac 和 x86_64 Linux 上通过日用验收。运行 `aether04 --toolchain` 查看所选 LLVM 和 CPU。JXZ 可在 [CUDA、Metal 和 Vulkan](docs/DEVICE_KERNEL.md) 上原生执行采样和观测。
+编译器和 JXZ 已在 Apple 芯片 Mac、x86_64 Linux 和 [Windows x64](docs/CONSOLIDATION041.md#windows-041-日用复验) 上通过日用验收。macOS 和 Linux 可运行 `aether04 --toolchain` 查看所选 LLVM 和 CPU。JXZ 可在 [CUDA、Metal 和 Vulkan](docs/DEVICE_KERNEL.md) 上原生执行采样和观测。
 
 [工程验收与上手指南](docs/ENGINEERING04.md)涵盖使用仅启用 C 后端的 Rust 种子完成自举、局部契约验证、增量工作区和离线模型训练。[能力矩阵](docs/results/engineering04/matrix.json)列出实测平台和边界。以下下载链接仍指向正式版 0.3.3。
 
@@ -20,25 +20,27 @@ AetherLang 通过 LLVM 或 C 把有类型的程序编译为原生可执行文件
 [静态目录包](https://github.com/J-x-Z/AetherLang/releases/download/v0.3.3/aetherlang-v0.3.3-web.zip)。桌面 SDK 提供 `aether-web`。
 [构建和嵌入指南](docs/WEB.md) · [三个示例](examples/web) · [0.3.2 发行复测](docs/results/web-release-0.3.2.json) · [首轮基准](docs/results/web-0.3.2.json)
 
-## 源码语言构成
+## 实现与示例的语言构成
 
-![AetherLang 占 44.7%，Python 占 22.3%，Rust 占 21.1%，C / C++ / Obj-C 占 5.3%，JS / TS 占 3.6%，其他占 2.9%](docs/assets/source-mix.svg)
+![按源码字节统计，不含测试。AetherLang 51.8%，Rust 26.0%，C / C++ / Obj-C 9.0%，Python 7.9%，JS / TS 2.3%，其他 3.0%](docs/assets/source-mix.svg)
 
-这次统计包含 **1,030 个 AetherLang 源文件**，其中 995 个 Core 文件和 35 个 Script 文件。[自举编译器目录](src_aether/core)中有 101 个 Core 文件。[Rust 种子编译器](src) 构建第一代编译器，随后 AetherLang 编译器会[重新编译自身并核对结果](scripts/build_selfhost.py)。
+**AetherLang 占 51.8%**，包括 522 个 Core 文件和 6 个 Script 文件。其中 103 个 Core 文件位于[自举编译器](src_aether/core)中。[Rust 种子](src)构建第一代，随后编译器用 AetherLang [重新构建自身并核对结果](scripts/build_selfhost.py)。
+
+GitHub 侧栏尚未单列 `.aeth` 和 `.ath`。上图直接按文件后缀统计，所有语言统一排除测试目录。构建工具、MCP 和运行时使用的 Python 仍计入。
 
 <details>
 <summary>统计方法和完整数据</summary>
 
-统计提交为 `8f314f40fb1764ec0de546c0d4873c6718cc3ca9`。按 `git ls-tree -rl --full-tree` 列出的 Git 对象字节数统计下表中的路径和后缀，包含示例与测试。每个路径计一次，符号链接只计链接文本。用 `git show` 读取无后缀脚本的首行，区分 Python 和 shell。共 **1,642 个文件，8,407,694 字节**，各项占比独立四舍五入。
+以 `301bc55495ffb2b132dd8fdfd1a46b5683084596` 为准，按 `git ls-tree -rl --full-tree` 统计下表列出的路径和后缀。排除 `tests/`、`jxz/tests/`，以及 `scripts/` 下的 `test_build_paths.py`, `validate.py`, `validate_windows.py`, `benchmark.py`, `benchmark_host.py`, `measure_service.py`。每个路径计一次，符号链接只计链接文本。共 **954 个文件，6,874,756 字节**，各项占比独立四舍五入。加入测试后，同一组后缀和路径下 AetherLang 占 38.6%。
 
 | 语言 | 后缀或路径 | 文件数 | 字节数 | 占比 |
 | --- | --- | ---: | ---: | ---: |
-| AetherLang | `.aeth` `.ath` | 1,030 | 3,758,926 | 44.7% |
-| Python | `.py` `scripts/aether-web` `tools/mcp/aether-mcp` `tools/verify/aether-verify` | 232 | 1,877,139 | 22.3% |
-| Rust | `.rs` | 124 | 1,775,461 | 21.1% |
-| C / C++ / Obj-C | `.c` `.h` `.cpp` `.m` | 129 | 442,246 | 5.3% |
-| JS / TS | `.js` `.mjs` `.cjs` `.ts` | 45 | 306,586 | 3.6% |
-| 其他 | `.sh` `.ps1` `.cmd` `.jq` `.S` `.s` `.inc` `.ld` `.comp` `.wgsl` `.qasm` `.html` `.css` `scripts/aether-verify` `src/host_abi.def` `tests/web/standalone/CMakeLists.txt` | 82 | 247,336 | 2.9% |
+| AetherLang | `.aeth` `.ath` | 528 | 3,564,128 | 51.8% |
+| Rust | `.rs` | 132 | 1,784,278 | 26.0% |
+| C / C++ / Obj-C | `.c` `.h` `.cpp` `.m` | 133 | 615,476 | 9.0% |
+| Python | `.py` `scripts/aether-web` `tools/mcp/aether-mcp` `tools/verify/aether-verify` | 63 | 543,797 | 7.9% |
+| JS / TS | `.js` `.mjs` `.cjs` `.ts` | 20 | 160,281 | 2.3% |
+| 其他 | `.sh` `.ps1` `.cmd` `.jq` `.S` `.s` `.inc` `.ld` `.comp` `.hlsl` `.wgsl` `.qasm` `.html` `.css` `.swift` `.cmake` `.modulemap` `scripts/aether-cc` `scripts/aether-ir` `scripts/aether-opt` `scripts/aether-verify` `scripts/aether04` `src/host_abi.def` | 78 | 206,796 | 3.0% |
 
 </details>
 

@@ -4,7 +4,7 @@
 
 **0.4.1 from source**　[Native tests and setup](docs/CONSOLIDATION041.md#日用验收) · [Security checks and limits](docs/SECURITY041.md)
 
-The 0.4.1 compiler and JXZ were tested as daily tools on Apple silicon and x86-64 Linux. Run `aether04 --toolchain` to see the selected LLVM and CPU. JXZ supports native sampling and observables on [CUDA, Metal and Vulkan](docs/DEVICE_KERNEL.md).
+The 0.4.1 compiler and JXZ were tested as daily tools on Apple silicon, x86-64 Linux and [Windows x64](docs/CONSOLIDATION041.md#windows-041-日用复验). On macOS and Linux, run `aether04 --toolchain` to see the selected LLVM and CPU. JXZ supports native sampling and observables on [CUDA, Metal and Vulkan](docs/DEVICE_KERNEL.md).
 
 The [engineering guide (Chinese)](docs/ENGINEERING04.md) covers bootstrapping from a Rust seed with just the C backend, local contract checking, incremental workspaces, and offline model training. The [capability matrix](docs/results/engineering04/matrix.json) lists the tested platforms and limits. Downloads below are for stable 0.3.3.
 
@@ -23,32 +23,37 @@ run locally. Visitors need no toolchain. Use the [static site bundle](https://gi
 to host the same examples. Desktop kits include `aether-web` for building your own apps.
 [Examples](examples/web) · [Build and embedding guide in Chinese](docs/WEB.md) · [0.3.2 device results](docs/results/web-release-0.3.2.json)
 
-## Source by language
+## Implementation and examples by language
 
-![AetherLang 44.7%, Python 22.3%, Rust 21.1%, C / C++ / Obj-C 5.3%, JS / TS 3.6%, Other 2.9%](docs/assets/source-mix.svg)
+![Source bytes excluding tests. AetherLang 51.8%, Rust 26.0%, C / C++ / Obj-C 9.0%, Python 7.9%, JS / TS 2.3%, Other 3.0%](docs/assets/source-mix.svg)
 
-This snapshot contains **1,030 AetherLang source files**, including 995 Core files and 35 Script files.
-The [self-hosted compiler](src_aether/core) contains 101 of those Core files.
-The [Rust seed](src) builds the first generation.
-The AetherLang compiler then [rebuilds itself and checks for a fixed point](scripts/build_selfhost.py).
+**AetherLang accounts for 51.8%** of these bytes across 522 Core and 6 Script files.
+The [self-hosted compiler](src_aether/core) contains 103 of those Core files.
+The [Rust seed](src) builds the first generation. The compiler then
+[rebuilds itself and checks for a fixed point](scripts/build_selfhost.py).
+
+GitHub's language bar does not list `.aeth` and `.ath` separately.
+This chart counts them directly and excludes test directories for every language.
+Python used for builds, MCP and the runtime still counts.
 
 <details>
 <summary>Counting method and full breakdown</summary>
 
-The chart uses commit `8f314f40fb1764ec0de546c0d4873c6718cc3ca9`.
-It counts Git blob sizes from `git ls-tree -rl --full-tree` for the listed suffixes and paths, including examples and tests.
+Snapshot `301bc55495ffb2b132dd8fdfd1a46b5683084596`. We use the Git blob sizes from
+`git ls-tree -rl --full-tree` for the paths and suffixes below. We exclude
+`tests/`, `jxz/tests/` and six drivers under `scripts/` (`test_build_paths.py`, `validate.py`, `validate_windows.py`, `benchmark.py`, `benchmark_host.py`, `measure_service.py`).
 Each path counts once. Symlinks contribute only the stored link text.
-The first line from `git show` identifies extensionless Python and shell scripts.
-The denominator is **8,407,694 bytes across 1,642 files**. Percentages are rounded independently.
+The denominator is **6,874,756 bytes across 954 files**. Percentages are rounded independently.
+Including tests, AetherLang accounts for 38.6% of the bytes under the same suffix and path rules.
 
 | Language | Extensions or paths | Files | Bytes | Share |
 | --- | --- | ---: | ---: | ---: |
-| AetherLang | `.aeth` `.ath` | 1,030 | 3,758,926 | 44.7% |
-| Python | `.py` `scripts/aether-web` `tools/mcp/aether-mcp` `tools/verify/aether-verify` | 232 | 1,877,139 | 22.3% |
-| Rust | `.rs` | 124 | 1,775,461 | 21.1% |
-| C / C++ / Obj-C | `.c` `.h` `.cpp` `.m` | 129 | 442,246 | 5.3% |
-| JS / TS | `.js` `.mjs` `.cjs` `.ts` | 45 | 306,586 | 3.6% |
-| Other | `.sh` `.ps1` `.cmd` `.jq` `.S` `.s` `.inc` `.ld` `.comp` `.wgsl` `.qasm` `.html` `.css` `scripts/aether-verify` `src/host_abi.def` `tests/web/standalone/CMakeLists.txt` | 82 | 247,336 | 2.9% |
+| AetherLang | `.aeth` `.ath` | 528 | 3,564,128 | 51.8% |
+| Rust | `.rs` | 132 | 1,784,278 | 26.0% |
+| C / C++ / Obj-C | `.c` `.h` `.cpp` `.m` | 133 | 615,476 | 9.0% |
+| Python | `.py` `scripts/aether-web` `tools/mcp/aether-mcp` `tools/verify/aether-verify` | 63 | 543,797 | 7.9% |
+| JS / TS | `.js` `.mjs` `.cjs` `.ts` | 20 | 160,281 | 2.3% |
+| Other | `.sh` `.ps1` `.cmd` `.jq` `.S` `.s` `.inc` `.ld` `.comp` `.hlsl` `.wgsl` `.qasm` `.html` `.css` `.swift` `.cmake` `.modulemap` `scripts/aether-cc` `scripts/aether-ir` `scripts/aether-opt` `scripts/aether-verify` `scripts/aether04` `src/host_abi.def` | 78 | 206,796 | 3.0% |
 
 </details>
 

@@ -39,5 +39,11 @@ ir_output.txt
 CLAUDE.md
 .claude/
 
-# Python regression runner cache
+# Local Python test artifacts
 __pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
