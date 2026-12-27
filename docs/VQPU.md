@@ -289,6 +289,12 @@ scale.json 记录每个进程的内存预估、余量、运行结果和耗时，
 
 同一 Vulkan 程序可在多个厂商和代际间复用。每台设备的驱动、可用堆、最大缓冲和内核正确性需要分别验收。通用 Vulkan 路径不依赖 CUDA-Q。厂商插件的 SDK 和设备要求单独核验。
 
+### 大块读回
+
+`device_read` 和 `sv_read` 保留 1 MiB 的中转上限。有余量的调用方可用 `device_read_window(s,key,offset,count,dst,DEVICE_STAGE_LARGE)` 或 `sv_read_window(binding,host,true,DEVICE_STAGE_LARGE)` 显式申请 4 MiB 的上限。偏移和数量仍以 32 位元素计，窗口以字节计。只接受 `DEVICE_STAGE_WINDOW` 和 `DEVICE_STAGE_LARGE`。前者维持原行为。
+
+中转只用于需要它的 Vulkan 独显缓冲区。使用大窗口时为队列额外预留 3 MiB，现有预算放不下时先尝试原有 1 MiB 窗口。提供程序可以在尚未发出复制命令时选择一致映射。提交失败、设备丢失或同步失败均返回错误。已提交的中转数据要等待成功才复制给调用者。整个读取返回错误时不得使用部分结果。内存上限较紧或任务只取少量采样值时，保留默认读取。
+
 ### Android arm64 日用工具
 
 在已安装 NDK、glslc 和 SPIR-V Tools 的构建机上，`BIN` 指向本机 LLVM 种子及 devicec，`OUT` 指向可写外置目录。

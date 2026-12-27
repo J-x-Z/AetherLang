@@ -142,12 +142,15 @@ fn run(s:*DeviceSession,n:u32,batch:u32,shots:u32,depth:u32)->Result<(),i32> {
             ok(sv_wait(bind))?;
             elapsed=aether_gpu_elapsed(s.queue.provider,&mut queue as *u64);
             must(sv_wait(bind)==COMPUTE_ARGUMENT,67)?;
-            ok(sv_read(bind,h,false))?;
+            let window:u64=if repeat==0 {DEVICE_STAGE_WINDOW} else {DEVICE_STAGE_LARGE};
+            must(sv_read_window(bind,h,false,0)==COMPUTE_ARGUMENT,76)?;
+            if repeat==0 {ok(sv_read(bind,h,false))?;}
+            else {ok(sv_read_window(bind,h,false,window))?;}
             if shots!=0 {
                 ok(sv_sample(p,h))?;
                 let mut i:u32=0;
                 while i<batch*2 {must(h.hist[i]==bins[i],68)?;i+=1;}
-                ok(sv_read(bind,h,true))?;
+                ok(sv_read_window(bind,h,true,window))?;
             }
             actual=reference(h,p,c,s.queue.backend,repeat)?;
             repeat+=1;

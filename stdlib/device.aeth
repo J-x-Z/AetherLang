@@ -207,12 +207,16 @@ fn dev_free(s:*DeviceSession,key:DeviceKey)->i32 {
 // The event owns one bounded allocation until the host finishes copying.
 pub const DEVICE_STAGE_MIN:u64=16384;
 pub const DEVICE_STAGE_WINDOW:u64=1048576;
-fn dev_download(s:*DeviceSession,slot:DeviceSlot,offset:u64,bytes:u64,host:*u8)->i32 {
+pub const DEVICE_STAGE_LARGE:u64=4194304;
+fn dev_download(s:*DeviceSession,slot:DeviceSlot,offset:u64,bytes:u64,host:*u8,window:u64)->i32 {
     let q:*ComputeQueue=s.queue;
     let mut done:u64=0;
     while q.backend==COMPUTE_VULKAN && bytes-done>=DEVICE_STAGE_MIN {
         let mut n:u64=bytes-done;
-        if n>DEVICE_STAGE_WINDOW {n=DEVICE_STAGE_WINDOW;}
+        if n>window {n=window;}
+        // A caller may keep the original plan's one MiB reservation. A
+        // wider request must not force an uncached direct read in that case.
+        if n>DEVICE_STAGE_WINDOW && n>q.limit-q.used {n=DEVICE_STAGE_WINDOW;}
         let mut mapped:*void=0 as *void;
         let mut charge:u64=0;
         let mut code:i32=0;
@@ -247,25 +251,32 @@ fn dev_download(s:*DeviceSession,slot:DeviceSlot,offset:u64,bytes:u64,host:*u8)-
     }
     return 0;
 }
-fn dev_copy(s:*DeviceSession,key:DeviceKey,offset:u32,count:u32,host:*void,upload:bool)->i32 {
+fn dev_copy(s:*DeviceSession,key:DeviceKey,offset:u32,count:u32,host:*void,upload:bool,window:u64)->i32 {
     let status:i32=dev_validate_key(s,key);
     if status!=0 {return status;}
     if s.lost {return COMPUTE_DEVICE;}
     let slot:DeviceSlot=s.slots[key.slot];
     if host==0 as *void || offset>slot.length || count>slot.length-offset {return COMPUTE_BOUNDS;}
     let bytes:u64=(count as u64)*4;
-    if !upload {return dev_download(s,slot,(offset as u64)*4,bytes,host as *u8);}
+    if !upload {return dev_download(s,slot,(offset as u64)*4,bytes,host as *u8,window);}
     let device:*void=(slot.buffer.storage.data+(offset as u64)) as *void;
     memcpy(device,host,bytes as usize);s.uploaded+=bytes;
     return 0;
 }
 pub fn device_upload(s:*DeviceSession,key:DeviceKey,offset:u32,n:u32,data:*void)->i32 {
     if !dev_enter(s) {return COMPUTE_BUSY;}
-    return dev_finish(s,dev_copy(s,key,offset,n,data,true));
+    return dev_finish(s,dev_copy(s,key,offset,n,data,true,0));
 }
 pub fn device_read(s:*DeviceSession,key:DeviceKey,offset:u32,n:u32,data:*void)->i32 {
+    return device_read_window(s,key,offset,n,data,DEVICE_STAGE_WINDOW);
+}
+// Explicit bulk reads can trade a larger temporary window for fewer copy
+// submissions. Both options stay within the same queue budget. If staging
+// is unavailable the coherent mapping still returns the requested data.
+pub fn device_read_window(s:*DeviceSession,key:DeviceKey,offset:u32,n:u32,data:*void,window:u64)->i32 {
+    if window!=DEVICE_STAGE_WINDOW && window!=DEVICE_STAGE_LARGE {return COMPUTE_ARGUMENT;}
     if !dev_enter(s) {return COMPUTE_BUSY;}
-    return dev_finish(s,dev_copy(s,key,offset,n,data,false));
+    return dev_finish(s,dev_copy(s,key,offset,n,data,false,window));
 }
 pub fn device_submit(s:*DeviceSession,bindings:*DeviceKey,count:u32,groups:u32,rounds:u32)->i32 {
     if !dev_enter(s) {return COMPUTE_BUSY;}

@@ -1,0 +1,94 @@
+// Compare two temporary window sizes on the same resident 32 MiB buffer.
+// No numerical kernel or transfer is timed during verification.
+use result::Result;
+use compute::*;
+use device::*;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn calloc(n:u64,m:u64)->*void;
+    fn free(p:*void);
+    fn memcmp(a:*void,b:*void,n:usize)->i32;
+    fn memset(p:*void,c:i32,n:usize)->*void;
+    fn vqb_time()->u64;
+    fn vqb_peak_rss()->u64;
+}
+const WORDS:u32=8388608;
+const GUARD:u32=347090168;
+fn check(s:*DeviceSession,k:DeviceKey,src:*u32,dst:*u32,first:bool)->i32 {
+    let mut i:u32=0;
+    while i<WORDS {src[i]=(i*277)^(i>>3)^GUARD;i+=1;}
+    let rc:i32=device_upload(s,k,0,WORDS,src as *void);
+    if rc!=0 {return rc;}
+    let used:u64=s.queue.used;
+    let start:u64=s.downloaded;
+    if device_read_window(s,k,0,1,dst as *void,0)!=COMPUTE_ARGUMENT ||
+       device_read_window(s,k,0,1,dst as *void,DEVICE_STAGE_LARGE+4)!=COMPUTE_ARGUMENT ||
+       device_read_window(s,k,1,WORDS,dst as *void,DEVICE_STAGE_LARGE)!=COMPUTE_BOUNDS ||
+       s.downloaded!=start {return 65;}
+    let mut round:u32=0;
+    while round<9 {
+        let mut arm:u32=0;
+        while arm<2 {
+            let wide:bool=((round+arm)%2==0)==first;
+            let window:u64=if wide {DEVICE_STAGE_LARGE} else {DEVICE_STAGE_WINDOW};
+            let n:u32=if round==0 {2097159} else {WORDS};
+            let offset:u32=if round==0 {7} else {0};
+            let bytes:u64=4*(n as u64);
+            dst[0]=GUARD;dst[n+1]=GUARD;
+            let data:*void=(dst+1) as *void;
+            memset(data,173,bytes as usize);
+            let copies:u64=s.transfer_submits;
+            let volume:u64=s.transfer_bytes;
+            let done:u64=s.downloaded;
+            let before:u64=vqb_time();
+            let status:i32=if wide {device_read_window(s,k,offset,n,data,window)}
+                else {device_read(s,k,offset,n,data)};
+            let elapsed:u64=vqb_time()-before;
+            if status!=0 {return status;}
+            if dst[0]!=GUARD || dst[n+1]!=GUARD || memcmp(data,(src+offset) as *void,bytes as usize)!=0 ||
+               s.queue.used!=used || s.queue.submitted!=s.queue.completed || s.downloaded-done!=bytes ||
+               s.queue.peak>s.queue.limit || elapsed==0 {return 66;}
+            printf("read round=%u arm=%u bytes=%llu window=%llu ns=%llu copies=%llu staged=%llu peak=%llu rss=%llu\n",
+                round,arm,bytes,window,elapsed,s.transfer_submits-copies,s.transfer_bytes-volume,s.queue.peak,vqb_peak_rss());
+            arm+=1;
+        }
+        round+=1;
+    }
+    return 0;
+}
+fn run(s:*DeviceSession,first:bool)->Result<(),i32> {
+    let base:u64=s.queue.used;
+    let caps:ComputeDeviceCaps=compute_device_caps(s.queue);
+    printf("device id=%llu heap=%llu available=%llu\n",caps.device_id,caps.heap_bytes,caps.available_bytes);
+    if caps.available_bytes!=0 && caps.available_bytes<100663296 {return Result::Err(COMPUTE_BUDGET);}
+    let key:DeviceKey=device_alloc(s,DEV_U32,WORDS)?;
+    let src:*u32=calloc(WORDS as u64,4) as *u32;
+    let dst:*u32=calloc((WORDS+2) as u64,4) as *u32;
+    let code:i32=if src==0 as *u32 || dst==0 as *u32 {COMPUTE_ALLOCATION}
+        else {check(s,key,src,dst,first)};
+    free(src as *void);free(dst as *void);
+    let rc:i32=device_free(s,key);
+    if code!=0 {return Result::Err(code);}
+    if rc!=0 || s.queue.used!=base || s.queue.failed!=0 {return Result::Err(67);}
+    printf("ok remaining=%llu\n",s.queue.used-base);
+    Result::Ok(())
+}
+fn bench(argv:**u8)->Result<(),i32> {
+    let mut file:Vec<u8>=read_path_bytes(argv[2],1048576)?;
+    let budget:u64=if argv[3][0]>=50 {36700160} else {50331648};
+    let opened:Result<*DeviceSession,i32>=device_open(17,COMPUTE_VULKAN,argv[1],budget,file.data,file.len);
+    vec_free(&mut file as *Vec<u8>);
+    let s:*DeviceSession=opened?;
+    let status:Result<(),i32>=run(s,(argv[3][0]&1)==1);
+    device_close(s);
+    status
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=4 {return 64;}
+    match bench(argv) {
+        Result::Ok(_)=>0,
+        Result::Err(code)=>{printf("failed %d\n",code);code}
+    }
+}

@@ -107,7 +107,14 @@ pub fn sv_wait(b:*SVBinding)->i32 {
     rc
 }
 pub fn sv_read(b:*SVBinding,h:*SVHost,full:bool)->i32 {
+    sv_read_window(b,h,full,DEVICE_STAGE_WINDOW)
+}
+// Keep the existing one MiB read path and plan reservation by default.
+// DEVICE_STAGE_LARGE permits a four MiB temporary for explicit bulk reads.
+pub fn sv_read_window(b:*SVBinding,h:*SVHost,full:bool,window:u64)->i32 {
     if b==0 as *SVBinding || !b.complete || !sv_fits(b.plan,h) {return COMPUTE_ARGUMENT;}
-    if full || b.plan.output==SV_STATE {return device_read(b.session,b.keys[2],0,b.plan.elements,h.psi as *void);}
-    device_read(b.session,b.keys[3],0,b.plan.parts,h.partial as *void)
+    if full || b.plan.output==SV_STATE {
+        return device_read_window(b.session,b.keys[2],0,b.plan.elements,h.psi as *void,window);
+    }
+    device_read_window(b.session,b.keys[3],0,b.plan.parts,h.partial as *void,window)
 }
