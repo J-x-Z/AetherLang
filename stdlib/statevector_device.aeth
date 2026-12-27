@@ -4,6 +4,7 @@ use result::Result;
 use compute::*;
 use device::*;
 use statevector::*;
+use quantum::Circuit;
 extern "C" {fn calloc(n:u64,m:u64)->*void;fn free(p:*void);}
 pub struct SVBinding {
     session:*DeviceSession,keys:[DeviceKey;5],used:u32,loaded:bool,pending:bool,complete:bool,
@@ -51,9 +52,33 @@ pub fn sv_upload(b:*SVBinding,h:*SVHost)->i32 {
     let p:*SVPlan=b.plan;
     if b.pending {return COMPUTE_BUSY;}
     b.loaded=false;b.complete=false;
+    // Only a full fresh launch is defined for this image. A nonzero turn
+    // would bypass initialization and could reuse an earlier task's state.
+    if h.ticks==0 as *u32 {return COMPUTE_ARGUMENT;}
+    let mut group:u32=0;
+    while group<p.groups {
+        if h.ticks[group]!=0 {return COMPUTE_ARGUMENT;}
+        group+=1;
+    }
     let mut rc:i32=device_upload(b.session,b.keys[0],0,b.words,(&p.plan[0] as *u32) as *void);
     if rc==0 {rc=device_upload(b.session,b.keys[1],0,b.coeffs,(&p.matrix[0] as *f32) as *void);}
     if rc==0 {rc=device_upload(b.session,b.keys[4],0,p.groups,h.ticks as *void);}
+    b.loaded=rc==0;
+    rc
+}
+// Only for the standard statevector image. Each completed launch resets
+// every turn to zero. The next launch initializes all amplitudes afresh.
+// Give one binding exclusive ownership of its plan during the sweep. No
+// calls may overlap on the same binding. A failed transfer requires a
+// full upload or a new session; no stale result or resubmit is authorized.
+pub fn sv_rebind_device_f32(b:*SVBinding,c:*Circuit)->i32 {
+    if b==0 as *SVBinding {return COMPUTE_ARGUMENT;}
+    if b.pending || b.session.command!=0 as *void {return COMPUTE_BUSY;}
+    if b.session.lost {b.loaded=false;b.complete=false;return COMPUTE_DEVICE;}
+    if !b.loaded || !b.complete {return COMPUTE_ARGUMENT;}
+    b.loaded=false;b.complete=false;
+    if sv_rebind_f32(b.plan,c)!=0 {return COMPUTE_ARGUMENT;}
+    let rc:i32=device_upload(b.session,b.keys[1],0,b.coeffs,(&b.plan.matrix[0] as *f32) as *void);
     b.loaded=rc==0;
     rc
 }

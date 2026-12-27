@@ -39,6 +39,28 @@ pub fn sv_compile_f32(c:*Circuit,batch:u32,axis:u32,shots:u32,seed:u32)->Result<
     p.plan[0]=pairs;p.plan[1]=shift;p.plan[2]=p.gates;
     if shots!=0 {p.plan[3]=(1 as u32)<<axis;p.output=SV_SAMPLE;}
     p.rounds=1+p.gates+p.output;
+    sv_pack(p,c,true);
+    p.host_bytes=(size_of(SVPlan) as u64)+(size_of(SVHost) as u64)+4*((p.elements as u64)+(p.parts as u64)+(p.groups as u64))+16*(batch as u64);
+    // Includes per-buffer rounding (six 16 KiB pages), meta and the
+    // optional 1 MiB Vulkan staging slice. The queue enforces actual charges.
+    p.device_bytes=4*((p.elements+p.parts+p.groups+4+11*p.gates+16) as u64)+98304+1048576;
+    Result::Ok(p)
+}
+
+fn sv_pair(p:*SVPlan,i:u32,g:QuantumGate,initialize:bool)->bool {
+    let bit:u32=(1 as u32)<<g.target;
+    let ctrl:u32=if g.kind>=Q_CX {(1 as u32)<<g.control} else {0};
+    let toggle:u32=if g.kind==Q_SWAP {bit|ctrl} else {bit};
+    let at:u32=4+3*i;
+    if !initialize {
+        return p.plan[at]==bit && p.plan[at+1]==ctrl && p.plan[at+2]==toggle;
+    }
+    p.plan[at]=bit;p.plan[at+1]=ctrl;p.plan[at+2]=toggle;
+    if ctrl!=0 {p.controlled+=1;}
+    true
+}
+fn sv_pack(p:*SVPlan,c:*Circuit,initialize:bool) {
+    p.rotations=0;
     let mut i:u32=0;
     while i<p.gates {
         let g:QuantumGate=c.gates.data[i];
@@ -49,19 +71,26 @@ pub fn sv_compile_f32(c:*Circuit,batch:u32,axis:u32,shots:u32,seed:u32)->Result<
             p.matrix[8*i+2*j+1]=m[j].im as f32;
             j+=1;
         }
-        let bit:u32=(1 as u32)<<g.target;
-        let ctrl:u32=if g.kind>=Q_CX {(1 as u32)<<g.control} else {0};
-        p.plan[4+i*3]=bit;p.plan[5+i*3]=ctrl;
-        p.plan[6+i*3]=if g.kind==Q_SWAP {bit|ctrl} else {bit};
+        if initialize {sv_pair(p,i,g,true);}
         if quantum_rotation(g.kind) {p.rotations+=1;}
-        if ctrl!=0 {p.controlled+=1;}
         i+=1;
     }
-    p.host_bytes=(size_of(SVPlan) as u64)+(size_of(SVHost) as u64)+4*((p.elements as u64)+(p.parts as u64)+(p.groups as u64))+16*(batch as u64);
-    // Includes per-buffer rounding (six 16 KiB pages), meta and the
-    // optional 1 MiB Vulkan staging slice. The queue enforces actual charges.
-    p.device_bytes=4*((p.elements+p.parts+p.groups+4+11*p.gates+16) as u64)+98304+1048576;
-    Result::Ok(p)
+}
+
+// Exclusive access to an unbound plan from sv_compile_f32. Its batch,
+// precision, readout mask, draw stream and physical wire pairs stay fixed.
+// Check the complete topology before changing even the first coefficient.
+// All matrices are replaced, including constants on unchanged wire pairs.
+pub fn sv_rebind_f32(p:*SVPlan,c:*Circuit)->i32 {
+    if p==0 as *SVPlan || c==0 as *Circuit || p.n>31 || p.gates>254 ||
+       p.n!=c.qubits || p.gates as u64!=c.gates.len || !quantum_validate(c) {return Q_INVALID;}
+    let mut i:u32=0;
+    while i<p.gates {
+        if !sv_pair(p,i,c.gates.data[i],false) {return Q_INVALID;}
+        i+=1;
+    }
+    sv_pack(p,c,false);
+    0
 }
 pub struct SVHost {
     psi:*f32,partial:*f32,hist:*u64,ticks:*u32,capacity:u32,groups:u32,batch:u32,

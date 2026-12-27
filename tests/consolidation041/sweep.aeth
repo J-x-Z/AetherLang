@@ -1,0 +1,270 @@
+// Retain only physical wire layout, never amplitudes or draw results.
+use result::Result;
+use quantum::*;
+use statevector::*;
+use statevector_device::*;
+use device::*;
+use compute::*;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn memcmp(a:*void,b:*void,n:usize)->i32;
+    fn cons_clock()->u64;
+    fn fabs(x:f64)->f64;
+    fn aether_gpu_elapsed(ctx:*void,lead:*u64)->u64;
+}
+fn ok(rc:i32)->Result<(),i32> {
+    if rc!=0 {return Result::Err(rc);}
+    Result::Ok(())
+}
+fn circuit(n:u32)->Result<*Circuit,i32> {
+    let c:*Circuit=quantum_new(n)?;
+    let mut i:u32=0;
+    while i<n {
+        ok(quantum_gate(c,Q_RY,i,0,0.171+(i as f64)*0.042))?;
+        i+=1;
+    }
+    ok(quantum_gate(c,Q_RX,0,0,1.0))?;
+    ok(quantum_gate(c,Q_RZ,n-1,0,0.5))?;
+    ok(quantum_gate(c,Q_CX,n-1,0,0.0))?;
+    ok(quantum_gate(c,Q_SWAP,1,n-1,0.0))?;
+    Result::Ok(c)
+}
+fn configure(c:*Circuit,i:u32)->Result<(),i32> {
+    // Return to old inputs periodically, exercise a changed constant too.
+    let theta:f64=((i*17+3)%29) as f64;
+    ok(quantum_set_angle(c,0,theta*0.213-2.25))?;
+    ok(quantum_set_angle(c,c.qubits as u64,theta*0.314))?;
+    c.gates.data[c.qubits+2].kind=if (i&1)==0 {Q_CX} else {Q_CZ};
+    c.gates.data[2].kind=if i%3==1 {Q_X} else {Q_RY};
+    Result::Ok(())
+}
+fn fresh(c:*Circuit)->Result<*SVPlan,i32> {
+    sv_compile_f32(c,3,c.qubits-1,257,731)
+}
+fn compare(a:*SVPlan,b:*SVPlan)->Result<(),i32> {
+    if memcmp(a as *void,b as *void,size_of(SVPlan) as usize)!=0 {return Result::Err(61);}
+    Result::Ok(())
+}
+fn bad_topology(p:*SVPlan,c:*Circuit)->Result<(),i32> {
+    let before:*SVPlan=fresh(c)?;
+    let prior:f64=c.gates.data[0].angle;
+    ok(quantum_set_angle(c,0,1.78))?;
+    let i:u64=c.gates.len-1;
+    let g:QuantumGate=c.gates.data[i];
+    c.gates.data[i].kind=Q_CX;
+    if sv_rebind_f32(p,c)!=Q_INVALID {return Result::Err(62);}
+    compare(before,p)?;
+    c.gates.data[i]=g;
+    c.gates.data[i].control=0;
+    if sv_rebind_f32(p,c)!=Q_INVALID {return Result::Err(63);}
+    compare(before,p)?;
+    c.gates.data[i]=g;
+    c.gates.data[i].target=0;
+    if sv_rebind_f32(p,c)!=Q_INVALID {return Result::Err(64);}
+    compare(before,p)?;
+    c.gates.data[i]=g;
+    c.gates.data[i].angle=0.0/0.0;
+    if sv_rebind_f32(p,c)!=Q_INVALID {return Result::Err(65);}
+    compare(before,p)?;
+    c.gates.data[i]=g;
+    c.gates.len-=1;
+    if sv_rebind_f32(p,c)!=Q_INVALID {return Result::Err(66);}
+    compare(before,p)?;
+    c.gates.len+=1;
+    ok(quantum_set_angle(c,0,prior))?;
+    sv_free(before);
+    Result::Ok(())
+}
+fn compare_output(p:*SVPlan,base:*SVHost,h:*SVHost)->Result<(),i32> {
+    let mut i:u32=0;
+    while i<p.elements {
+        if !(fabs((base.psi[i] as f64)-(h.psi[i] as f64))<=0.000002) {return Result::Err(67);}
+        i+=1;
+    }
+    i=0;
+    while i<p.parts {
+        if !(fabs((base.partial[i] as f64)-(h.partial[i] as f64))<=0.000002) {return Result::Err(68);}
+        i+=1;
+    }
+    ok(sv_sample(p,h))?;
+    if memcmp(h.hist as *void,base.hist as *void,(p.batch as usize)*16)!=0 {return Result::Err(69);}
+    Result::Ok(())
+}
+fn check_batch(s:*DeviceSession,n:u32)->Result<(),i32> {
+    let c:*Circuit=circuit(n)?;
+    let p:*SVPlan=fresh(c)?;
+    bad_topology(p,c)?;
+    let h:*SVHost=sv_host(p,67108864)?;
+    let reference:*SVHost=sv_host(p,67108864)?;
+    let mut b:*SVBinding=0 as *SVBinding;
+    let mut idle:u64=0;
+    if s!=0 as *DeviceSession {
+        idle=s.queue.used;
+        b=sv_bind(s,p)?;
+        if sv_rebind_device_f32(b,c)!=COMPUTE_ARGUMENT {return Result::Err(70);}
+        h.ticks[p.groups-1]=1;
+        if sv_upload(b,h)!=COMPUTE_ARGUMENT || sv_submit(b)!=COMPUTE_ARGUMENT {return Result::Err(71);}
+        h.ticks[p.groups-1]=0;
+        ok(sv_upload(b,h))?;
+        ok(sv_submit(b))?;
+        if sv_rebind_device_f32(b,c)!=COMPUTE_BUSY {return Result::Err(72);}
+        ok(sv_wait(b))?;
+    }
+    let mut i:u32=0;
+    while i<36 {
+        configure(c,i)?;
+        let q:*SVPlan=fresh(c)?;
+        ok(sv_cpu(q,reference))?;
+        ok(sv_sample(q,reference))?;
+        if b==0 as *SVBinding {
+            ok(sv_rebind_f32(p,c))?;
+            ok(sv_cpu(p,h))?;
+            if memcmp(h.psi as *void,reference.psi as *void,(p.elements as usize)*4)!=0 {
+                return Result::Err(73);
+            }
+        } else {
+            let up:u64=s.uploaded;
+            ok(sv_rebind_device_f32(b,c))?;
+            if s.uploaded-up!=(b.coeffs as u64)*4 || sv_read(b,h,true)!=COMPUTE_ARGUMENT {
+                return Result::Err(74);
+            }
+            ok(sv_submit(b))?;ok(sv_wait(b))?;
+            ok(sv_read(b,h,false))?;ok(sv_read(b,h,true))?;
+        }
+        compare(p,q)?;
+        compare_output(p,reference,h)?;
+        sv_free(q);
+        i+=1;
+    }
+    if b!=0 as *SVBinding {
+        c.gates.data[c.gates.len-1].kind=Q_CX;
+        if sv_rebind_device_f32(b,c)!=COMPUTE_ARGUMENT || sv_read(b,h,true)!=COMPUTE_ARGUMENT ||
+           sv_submit(b)!=COMPUTE_ARGUMENT {return Result::Err(75);}
+        c.gates.data[c.gates.len-1].kind=Q_SWAP;
+        ok(sv_upload(b,h))?;ok(sv_submit(b))?;ok(sv_wait(b))?;
+        ok(device_reset(s))?;
+        if sv_rebind_device_f32(b,c)!=DEV_STALE || sv_submit(b)!=COMPUTE_ARGUMENT ||
+           sv_release(b)!=DEV_STALE || s.queue.used!=idle {return Result::Err(76);}
+    }
+    sv_host_free(reference);sv_host_free(h);sv_free(p);quantum_free(c);
+    Result::Ok(())
+}
+
+
+
+// Compare the old public path (compile a changed circuit and bind fresh
+// device buffers) to a private, already-resident plan. Both reuse SVHost and
+// the same queue. Include release for each fresh item; report the resident
+// setup separately. No output or benchmark allocation inside a timed block.
+struct Trial {
+    total:u64,plan:u64,transfer:u64,submit:u64,wait:u64,read:u64,run:u64,draw:u64,
+    close:u64,lead:u64,uploaded:u64,downloaded:u64,a:u64,b:u64,c:u64
+}
+extern "C" {
+    fn calloc(n:usize,size:usize)->*void;
+    fn free(ptr:*void);
+}
+fn block(s:*DeviceSession,n:u32,hot:bool)->Result<(),i32> {
+    let c:*Circuit=circuit(n)?;
+    let p:*SVPlan=fresh(c)?;
+    let h:*SVHost=sv_host(p,67108864)?;
+    let rows:*Trial=calloc(106,size_of(Trial) as usize) as *Trial;
+    if rows==0 as *Trial {return Result::Err(81);}
+    let mut resident:*SVBinding=0 as *SVBinding;
+    let mut idle:u64=0;
+    let mut setup:u64=0;
+    if s!=0 as *DeviceSession {
+        idle=s.queue.used;
+        if hot {
+            let begin:u64=cons_clock();
+            resident=sv_bind(s,p)?;
+            ok(sv_upload(resident,h))?;ok(sv_submit(resident))?;ok(sv_wait(resident))?;
+            setup=cons_clock()-begin;
+        }
+    }
+    let mut i:u32=0;
+    while i<106 {
+        configure(c,i)?;
+        let t:*Trial=rows+i;
+        let mut up:u64=0;let mut down:u64=0;
+        if s!=0 as *DeviceSession {up=s.uploaded;down=s.downloaded;}
+        let start:u64=cons_clock();
+        let mut q:*SVPlan=p;
+        if !hot {q=fresh(c)?;}
+        else if s==0 as *DeviceSession {ok(sv_rebind_f32(p,c))?;}
+        let mut at:u64=cons_clock();t.plan=at-start;
+        let mut b:*SVBinding=resident;
+        if s==0 as *DeviceSession {
+            ok(sv_cpu(q,h))?;t.run=cons_clock()-at;
+        } else {
+            if hot {ok(sv_rebind_device_f32(b,c))?;}
+            else {b=sv_bind(s,q)?;ok(sv_upload(b,h))?;}
+            t.transfer=cons_clock()-at;
+            at=cons_clock();ok(sv_submit(b))?;t.submit=cons_clock()-at;
+            at=cons_clock();ok(sv_wait(b))?;t.wait=cons_clock()-at;
+            t.run=aether_gpu_elapsed(s.queue.provider,&mut t.lead as *u64);
+            at=cons_clock();ok(sv_read(b,h,false))?;t.read=cons_clock()-at;
+            t.uploaded=s.uploaded-up;t.downloaded=s.downloaded-down;
+        }
+        at=cons_clock();ok(sv_sample(q,h))?;t.draw=cons_clock()-at;
+        if !hot {
+            at=cons_clock();
+            if b!=0 as *SVBinding {ok(sv_release(b))?;}
+            sv_free(q);t.close=cons_clock()-at;
+        }
+        t.total=cons_clock()-start;
+        t.a=h.hist[1];t.b=h.hist[3];t.c=h.hist[5];i+=1;
+    }
+    if resident!=0 as *SVBinding {ok(sv_release(resident))?;}
+    if s!=0 as *DeviceSession && s.queue.used!=idle {return Result::Err(82);}
+    printf("setup %u %u %llu %llu %llu\n",n,hot as u32,setup,p.host_bytes,p.device_bytes);
+    i=0;
+    while i<106 {
+        let t:*Trial=rows+i;
+        printf("trial %u %u %u %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu\n",
+          n,hot as u32,i,t.total,t.plan,t.transfer,t.submit,t.wait,t.read,t.run,t.draw,
+          t.close,t.lead,t.uploaded,t.downloaded,t.a,t.b,t.c);
+        i+=1;
+    }
+    free(rows as *void);sv_host_free(h);sv_free(p);quantum_free(c);
+    Result::Ok(())
+}
+fn bench(s:*DeviceSession,first:*u8)->Result<(),i32> {
+    let hot:bool=strcmp(first,"resident")==0;
+    block(s,3,hot)?;block(s,3,!hot)?;
+    block(s,8,!hot)?;block(s,8,hot)?;
+    block(s,12,hot)?;block(s,12,!hot)?;
+    Result::Ok(())
+}
+
+fn run_cases(s:*DeviceSession)->Result<(),i32> {
+    check_batch(s,3)?;
+    check_batch(s,8)?;
+    check_batch(s,12)?;
+    printf("sweep batches=108 rows=324 shapes=3\n");
+    Result::Ok(())
+}
+fn run(n:i32,v:**u8)->Result<(),i32> {
+    if n==1 {return run_cases(0 as *DeviceSession);}
+    if n==2 {return bench(0 as *DeviceSession,v[1]);}
+    if n<4 {return Result::Err(80);}
+    let backend:i32=if strcmp(v[1],"metal")==0 {2} else if strcmp(v[1],"vulkan")==0 {3} else {0};
+    let mut file:Vec<u8>=read_path_bytes(v[3],1048576)?;
+    let mut q:*ComputeQueue=match compute_program_queue(backend,67108864,v[2]) {
+        Result::Ok(queue)=>queue,Result::Err(e)=>{return Result::Err(e.code);}
+    };
+    let s:*DeviceSession=device_adopt(1234,&mut q as **ComputeQueue,file.data,file.len)?;
+    vec_free(&mut file as *Vec<u8>);
+    let result:Result<(),i32>=if n==5 {bench(s,v[4])} else {run_cases(s)};
+    printf("device=%d submits=%llu copies=%llu uploaded=%llu downloaded=%llu peak=%llu faults=%llu\n",
+           s.queue.backend,s.queue.submitted-s.transfer_submits,s.transfer_submits,
+           s.uploaded,s.downloaded,s.queue.peak,s.queue.failed);
+    device_close(s);
+    result
+}
+fn main(n:i32,v:**u8)->i32 {
+    match run(n,v) {Result::Ok(_)=>0,Result::Err(e)=>{printf("failed %d\n",e);e}}
+}
