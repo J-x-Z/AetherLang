@@ -58,6 +58,8 @@ fn main()->i32 {
             test_fail_after(-1);
             if trial("{\"ok\":{\"\\u006b\":\"1\",\"k\":}")!=JSON_DUPLICATE || test_live()!=0 {return 83;}
             if trial("[{\"k\":{\"deep\": [1,2,3,]}}]")!=JSON_SYNTAX || test_live()!=0 {return 84;}
+            if trial("{\"qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq\":0,\"qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq\":1}")!=JSON_DUPLICATE ||
+               test_live()!=0 {return 94;}
             return check_promoted();
         }
         if code!=BYTES_MEMORY {return 85;}

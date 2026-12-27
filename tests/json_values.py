@@ -90,6 +90,11 @@ def samples():
         prefix = data[:-1] + b", "
         bad = prefix + b'"\\u00610":}'  # the same decoded key as the first one
         yield bad, 21 if n==4096 else 22, f"offset={len(prefix)}\n".encode()
+    # When the first 16 keys move into the map, the last sibling must
+    # match the same code points even if the wire encodings differ.
+    before = json.dumps({str(i): i for i in range(15)}).encode()[:-1]
+    prefix = before + b',"\\ud83d\\ude00\\u0000x":0,'
+    yield prefix + '"😀\\u0000x":}'.encode(), 22, f"offset={len(prefix)}\n".encode()
     for n in (64, 65, 2048):
         key = "q"*n
         obj = {"": 0, "a\0b": False, key: None, "next": []}
