@@ -1,6 +1,7 @@
 """Export independent contrasts with sample counts and predeclared review thresholds.
 
-Pass directories produced by cpu.py, passes.py or security_cost.py. CPU and
+Pass directories produced by cpu.py, model.py, representations.py, passes.py
+or security_cost.py. CPU and
 protection tables use process means for paired comparisons. The FP32 pass
 study uses its predeclared within-process medians. Never combine runs.
 """
@@ -27,30 +28,81 @@ def paired(lhs,rhs):
 
 def read_cpu(folder):
     meta=data(folder/"context.json")
+    if "matrix" in meta:
+        yield from read_structures(folder,meta)
+        return
+    is_model="arms" in meta
+    if is_model:
+        from model import agree, WORK
+        work={name:(program,iters) for program,name,_,iters in WORK}
     summary=data(folder/"summary.json")
     raw=defaultdict(list)
     for line in (folder/"raw.jsonl").read_text().splitlines():
         record=json.loads(line)
-        raw[record["key"]].append(record)
+        raw[record["work" if is_model else "key"]].append(record)
     assert raw.keys()==summary.keys()
     for key,entry in summary.items():
         records=raw[key]
         assert len(records)==meta["pairs"]
+        if is_model:
+            program,iters=work[key]
+            assert entry["iterations_per_sample"]==iters
+            builds=[k for k,v in meta["builds"].items() if program in v["programs"]]
+            suite,samples="model",25
+        else:
+            builds=meta["builds"]
+            iters,samples=entry["work"][3],1+entry["work"][-1]
+            suite="cpu-"+meta["args"]["suite"]
         for i,r in enumerate(records):
             assert r["round"]==i
-            assert sorted(r["order"])==sorted(meta["builds"])==sorted(r["results"])
-            assert all(len(v["wall_ns"])==1+entry["work"][-1] for v in r["results"].values())
+            assert sorted(r["order"])==sorted(builds)==sorted(r["results"])
+            assert all(len(v["wall_ns"])==samples for v in r["results"].values())
+            if is_model:
+                agree(r["results"],lambda v:(v["values"],v.get("parameters")))
+                continue
             for name,values in r["results"].items():
                 backend=name.split("-")[-1]
                 assert all(values["values"]==other["values"] for peer,other in r["results"].items()
                            if peer.endswith("-"+backend)), (key,name,i,"output drift")
-        metrics=analyze(records,entry["work"][3])
+        metrics=analyze(records,iters)
         assert metrics==entry["stats"]
         for column,result in entry["pairs"].items():
             arms,be=column.split("-")
             a,b=(metrics[v+"-"+be] for v in arms)
             assert result==paired(a,b)
-            yield ("cpu-"+meta["args"]["suite"],be,key,arms,a,b)
+            yield (suite,be,key,arms,a,b)
+
+
+def read_structures(folder,meta):
+    from representations import summarize
+    assert meta["measured"] and sorted(meta["builds"]["binaries"])==["C","D"]
+    summary=data(folder/"summary.json")
+    raw=defaultdict(list)
+    for line in (folder/"raw.jsonl").read_text().splitlines():
+        row=json.loads(line)
+        raw[row["key"]].append(row)
+    assert raw.keys()==summary.keys()=={n+"/"+m for n,m,_,_ in meta["matrix"]}
+    for index,(name,mode,err,_) in enumerate(meta["matrix"]):
+        key=name+"/"+mode
+        rows=raw[key]
+        assert len(rows)==(1 if err else meta["rounds"])
+        for i,row in enumerate(rows):
+            assert row["seed"]==meta["seed"]+101*i and row["pair"]==i
+            assert row["order"]==(["C","D"] if (index+i)%2==0 else ["D","C"])
+            assert sorted(row["results"])==["C","D"]
+            a,b=(row["results"][k] for k in "CD")
+            if err:
+                assert a["status"]==b["status"]=="rejected"
+                continue
+            assert len(a["wall_ns"])==len(b["wall_ns"])==meta["samples"]
+            if a["selected"]==b["selected"]:
+                assert a["semantic_sha256"]==b["semantic_sha256"], (key,i,"output drift")
+        metrics=summarize(rows,["C","D"],True)
+        assert metrics=={k:v for k,v in summary[key].items() if k!="inputs"}
+        if metrics["comparable_costs"]:
+            a,b=(metrics["arms"][k] for k in "CD")
+            assert paired(a,b)==metrics["comparable_costs"]
+            yield "structure",meta["backend"],key,"CD",a,b
 
 
 def metric(blocks,aggregate):
