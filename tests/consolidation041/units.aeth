@@ -1,0 +1,62 @@
+// The normal JXZ graph reader, including the interface and body index.
+use unit_graph::{IRPart,read_parts,index_part};
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_new,vec_free};
+use result::Result;
+use parse_int::parse_bounded_i64;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn fopen(p:*u8,mode:*u8)->*void;
+    fn fclose(f:*void)->i32;
+    fn cons_clock()->u64;
+}
+fn parse(bytes:Vec<u8>,file:*u8,repeat:u64)->i32 {
+    let mut parts:Vec<IRPart>=vec_new();
+    let mut i:u64=0;
+    while i<=repeat {
+        parts.len=0;
+        let t:u64=cons_clock();
+        if !read_parts(bytes.data,bytes.len,&mut parts as *Vec<IRPart>) {
+            vec_free(&mut parts as *Vec<IRPart>);
+            return 1;
+        }
+        let parse:u64=cons_clock()-t;
+        let index:*void=fopen(file,"wb");
+        if index==0 as *void {
+            vec_free(&mut parts as *Vec<IRPart>);
+            return 2;
+        }
+        let start:u64=cons_clock();
+        let mut success:bool=index_part(index,bytes.data,0,parts.data[0].start);
+        let mut j:u64=0;
+        while j<parts.len && success {
+            let p:IRPart=parts.data[j];
+            success=index_part(index,bytes.data,p.start,p.decl);
+            j+=1;
+        }
+        if fclose(index)!=0 || !success {
+            vec_free(&mut parts as *Vec<IRPart>);
+            return 3;
+        }
+        printf("time %llu %llu\n",parse,cons_clock()-start);
+        i+=1;
+    }
+    i=0;
+    while i<parts.len {
+        let part:IRPart=parts.data[i];
+        printf("part %llu %llu %llu\n",part.start,part.decl,part.end);
+        i+=1;
+    }
+    vec_free(&mut parts as *Vec<IRPart>);
+    0
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    let mut repeat:i64=0;
+    if argc!=4 || !parse_bounded_i64(argv[3],200,&mut repeat as *i64) || repeat<0 {return 4;}
+    let mut bytes:Vec<u8>=match read_path_bytes(argv[1],268435456) {
+        Result::Ok(v)=>v,Result::Err(e)=>{return e;},
+    };
+    let rc:i32=parse(bytes,argv[2],repeat as u64);
+    vec_free(&mut bytes as *Vec<u8>);
+    rc
+}
