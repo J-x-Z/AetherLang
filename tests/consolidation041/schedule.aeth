@@ -1,0 +1,123 @@
+// CPU-only adapter for aether.cost/1 replay. Inputs are unsigned ASCII words
+// emitted by schedule.py after checking the pinned receipts. No device opens.
+use compute_placement::*;
+use sys_profile::*;
+extern "C" {
+    fn getchar()->i32;
+    fn printf(s:*u8,...)->i32;
+    fn exit(code:i32);
+    fn calloc(n:usize,bytes:usize)->*void;
+    fn free(p:*void);
+}
+fn word()->u64 {
+    let mut x:u64=0;
+    let mut c:i32=getchar();
+    if c<48 || c>57 {exit(91);}
+    while c>=48 && c<=57 {
+        x=x*10+((c-48) as u64);
+        c=getchar();
+    }
+    if c!=32 {exit(91);}
+    x
+}
+fn num()->u32 {
+    let x:u64=word();
+    if x>4294967295 {exit(92);}
+    x as u32
+}
+fn shape()->WorkShape {
+    WorkShape{algorithm:num(),precision:num(),scale:num(),batch:num(),layers:num(),rotations:num(),
+              controlled:num(),readout:num(),shots:num(),resident:num()}
+}
+fn trial(id:u32,batch:u32,bytes:u64,mean:u64,p50:u64,p95:u64,tail:u64)->AVPTrial {
+    let recipe:AVPRecipe=AVPRecipe{id:id,batch:batch,threads:1,gpu_percent:if id==1 {0} else {100},
+        fusion:0,depth:1,wait:AVP_EVENT,merge:0,cache:1,flags:AVP_VERIFIED};
+    // One projected request. The resource model uses planned bytes only.
+    let mut t:AVPTrial=AVPTrial{recipe:recipe,workload:1,origin:AVP_FIXTURE,runs:1,jobs:1,
+        elapsed_ns:mean,p50_ns:p50,p95_ns:p95,p99_ns:tail,energy_nj:0,
+        known:1<<AVP_BYTES,reserved:0,cost:[0;10]};
+    t.cost[AVP_BYTES]=bytes;
+    t
+}
+fn balance(rows:*AVPTrial,n:u32)->u32 {
+    if n==0 {return 0;}
+    let mut req:AVPRequest=AVPRequest{workload:1,max_p99_ns:0,weight:[0;10],goal:AVP_BALANCED,
+        basis:AVP_MODEL,origin:AVP_FIXTURE,allow_gpu:1,max_threads:1,max_depth:1,min_runs:1,min_jobs:1};
+    req.weight[AVP_BYTES]=1;
+    let mut out:AVPPlan=AVPPlan{trial:rows[0],per_job_ns:0,model_points:0,measured_nj:0,
+        score:0,eligible:0,goal:0,basis:0,reserved:0};
+    if avp_select(&mut req as *AVPRequest,rows,n,&mut out as *AVPPlan)!=AVP_OK ||
+       out.eligible!=n || out.measured_nj!=0 {exit(93);}
+    let id:u32=out.trial.recipe.id;
+    // No meter evidence is supplied. Nonzero time and model weights must
+    // never make a trial eligible for a measured-energy objective.
+    req.goal=AVP_ENERGY_SAVING;req.basis=AVP_METER;
+    if avp_select(&mut req as *AVPRequest,rows,n,&mut out as *AVPPlan)!=AVP_NO_MATCH {exit(94);}
+    id
+}
+fn main()->i32 {
+    if PLACE_LATENCY!=1 || PLACE_THROUGHPUT!=2 || PLACE_CPU!=1 ||
+       AVP_ABI!=1 || AVP_BALANCED!=3 || AVP_ENERGY_SAVING!=4 {return 95;}
+    let n:u32=num();let count:u32=num();
+    if n>4096 || count>100000 {return 96;}
+    let t:*CostPoint=calloc((n+1) as usize,size_of(CostPoint)) as *CostPoint;
+    let aux:*CostPoint=calloc((n+1) as usize,size_of(CostPoint)) as *CostPoint;
+    let high:*CostPoint=calloc((n+1) as usize,size_of(CostPoint)) as *CostPoint;
+    if t==0 as *CostPoint || aux==0 as *CostPoint || high==0 as *CostPoint {return 97;}
+    let mut i:u32=0;
+    while i<n {
+        t[i]=CostPoint{shape:shape(),engine:num(),signature:word(),setup:word(),first:word(),
+                       p50:word(),p95:word()};
+        // Supplemental warm mean and nearest-rank p99 come from the archive.
+        // Use the same workload/signature matcher and interpolation as p50/p95.
+        aux[i]=t[i];aux[i].p50=word();aux[i].p95=aux[i].p50;
+        high[i]=t[i];high[i].p95=word();
+        i+=1;
+    }
+    i=0;
+    while i<count {
+        let s:WorkShape=shape();
+        let mut p:Preference=Preference{fixed:num(),previous:num(),goal:PLACE_LATENCY,repeats:1,warm:num()!=0};
+        let mut devices:[Capacity;4]=[Capacity{engine:0,signature:0,precision:0,state:1,
+            load:0,required:0,limit:0,available:0};4];
+        let d:*Capacity=&mut devices[0] as *Capacity;
+        let mut j:u32=0;
+        while j<4 {
+            d[j]=Capacity{engine:j+1,signature:word(),precision:num(),state:num(),load:num(),
+                         required:word(),limit:word(),available:word()};
+            j+=1;
+        }
+        let empty:Estimate=Estimate{engine:0,reason:0,cost:0.0,lo:0,hi:0,measured:false};
+        let mut fast:[Estimate;4]=[empty;4];let mut tail:[Estimate;4]=[empty;4];
+        let latency:Placement=place_select(s,d,4,p,t,n,&mut tail[0] as *Estimate);
+        p.goal=PLACE_THROUGHPUT;
+        let throughput:Placement=place_select(s,d,4,p,t,n,&mut fast[0] as *Estimate);
+        printf("%u %s %u %s",latency.engine,latency.reason,throughput.engine,throughput.reason);
+        let mut rows:[AVPTrial;4]=[trial(1,1,1,1,1,1,1);4];
+        let mut m:u32=0;
+        j=0;
+        while j<4 {
+            let x:Estimate=fast[j];let y:Estimate=tail[j];
+            if x.reason!=y.reason || x.measured!=y.measured {return 98;}
+            printf(" %s %u %u %.12g %.12g",place_reason(x.reason),x.lo,x.hi,x.cost,y.cost);
+            if x.measured && x.reason==PLACE_READY && p.warm && p.fixed==0 && p.previous==0 {
+                p.goal=PLACE_THROUGHPUT;
+                let avg:Estimate=place_estimate(s,d[j],p,aux,n);
+                p.goal=PLACE_LATENCY;
+                let hi:Estimate=place_estimate(s,d[j],p,high,n);
+                if !avg.measured || !hi.measured {return 99;}
+                rows[m]=trial(j+1,s.batch,d[j].required,(avg.cost+0.5) as u64,
+                    (x.cost+0.5) as u64,(y.cost+0.5) as u64,(hi.cost+0.5) as u64);
+                printf(" %llu %llu",rows[m].elapsed_ns,rows[m].p99_ns);
+                m+=1;
+            } else {printf(" 0 0");}
+            j+=1;
+        }
+        if latency.engine==PLACE_CPU && tail[0].reason==PLACE_READY && !tail[0].measured {m=0;}
+        printf(" %u\n",balance(&mut rows[0] as *AVPTrial,m));
+        i+=1;
+    }
+    free(t as *void);free(aux as *void);free(high as *void);
+    if getchar()!=-1 {return 100;}
+    0
+}
