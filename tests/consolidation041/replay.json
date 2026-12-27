@@ -1,0 +1,105 @@
+{
+  "scope": "Synthetic charts and input values. Pinned source hashes identify optional original callers. No external source or output is bundled.",
+  "convention": "Wire zero is least significant. Angles in radians. Compare finite FP64 values with absolute error at most 1e-12.",
+  "controlled_phase_8": {
+    "wires": 8,
+    "operations": "|0>, RY(theta[q]), RZ(phi[q]) on each q. For c=0..7, t=(c+1)%8: RZ(c,a/2) then RZ(t,a) conditioned on bit c=1. Read Pauli X,Y,Z on each q before the QFT. Forward positive-sign QFT with bit reversal included. Sum the final squared moduli in contiguous bins of 8.",
+    "theta": [0.71, 1.17, 0.98, 1.51, 1.44, 0.97, 1.77, 1.28],
+    "phi": [0.23, -0.37, 0.95, -1.09, 0.04, -0.82, 1.33, -0.12],
+    "ring_angles": [0.3, 0.5, 0.25, 0.6, 0.1, 0.26, 0.7, 0.8],
+    "pauli_xyz_before_qft": [
+      [0.494234756078243, 0.338465220902488, 0.758361875990508],
+      [0.874134582625374, -0.200436620160941, 0.39015168430823],
+      [0.277186206471935, 0.752977813432198, 0.557022546766217],
+      [0.67800710566525, -0.664319637380973, 0.060758881219386],
+      [0.891425769573646, 0.318268184629889, 0.130423708738146],
+      [0.664782495833458, -0.475257752695371, 0.565299531160354],
+      [-0.056256797796991, 0.918796218763337, -0.197888814609109],
+      [0.806582523846194, 0.333281421534452, 0.286715209631955]
+    ],
+    "probability_bins_after_qft": [0.233238553526561, 0.025131472466939, 0.007947022315825, 0.019022824962846, 0.072148475258272, 0.020475464948403, 0.005457592884657, 0.0062129924482, 0.013041121219579, 0.001435541497981, 0.000301106045652, 0.001983499750845, 0.016240899352858, 0.01509724259622, 0.007776361771728, 0.026726314250455, 0.084781940120649, 0.011264211905152, 0.00432416211776, 0.013436151992737, 0.065293424922721, 0.02191808054103, 0.006164969129719, 0.006509314674843, 0.016630315037884, 0.002831665990199, 0.000795505333648, 0.011767340873589, 0.08120753562564, 0.07103473887106, 0.031317161250088, 0.098486996316258],
+    "method": "Product amplitudes and exact diagonal phase factors, then independent 256-point direct DFT. Checked against decomposed QFT up to a global phase."
+  },
+  "local_path_4": {
+    "wires": 4,
+    "operations": "RY then RZ using the first four theta and phi values above. CZ on adjacent pairs, then RX on even and RY on odd q. Read Z and central connected pair.",
+    "final_angles": [0.8, -0.4, 0.91, -0.6],
+    "z": [0.569946596683618, 0.500566960854067, 0.354513162696086, 0.195337971600979],
+    "connected_1_2": 0.133114093447341
+  },
+  "signed_amplitude_4": {
+    "wires": 4,
+    "operations": "H on all, negate amplitudes with bit i set in word, H on all. Read 16 signed real values.",
+    "hex_word_to_expected_real": {
+      "0000": [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+      "ff0f": [-0.5, 0.0, 0.0, 0.0, -0.5, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, -0.5, 0.0, 0.0, 0.0],
+      "69a5": [0.0, 0.0, 0.0, 0.0, 0.0, -0.5, 0.0, -0.5, 0.0, 0.0, 0.0, 0.0, 0.0, -0.5, 0.0, 0.5],
+      "965a": [0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, -0.5],
+      "ffff": [-1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    },
+    "method": "Exact integer Walsh transform divided by 16."
+  },
+  "dual_rotation_2": {
+    "wires": 2,
+    "operations": "H, RZ(theta), H on each wire for theta=2*pi*k/18, k=0..17. Bind both angles before each fresh run.",
+    "p11": [0.0, 0.000909244996918, 0.013683800648877, 0.0625, 0.170714333568296, 0.344362511235227, 0.5625, 0.779728243767855, 0.940601865782826, 1.0, 0.940601865782826, 0.779728243767855, 0.5625, 0.344362511235227, 0.170714333568296, 0.0625, 0.013683800648877, 0.000909244996918],
+    "level": [0, 0, 0, 1, 3, 5, 8, 12, 14, 15, 14, 12, 8, 5, 3, 1, 0, 0],
+    "method": "sin(theta/2)^4"
+  },
+  "bell_queue_2": {
+    "operations": "H(0), CX(0 -> 1). Read all amplitudes after completion.",
+    "state_real": [0.7071067811865476, 0, 0, 0.7071067811865476],
+    "state_imag": [0, 0, 0, 0],
+    "abs_error_bound_fp32": 1e-06,
+    "negative_case": "Cancel a separate 16-wire request, 64 repeats of the same two gates. Do not infer number of completed gates from the request size."
+  },
+  "local_cache": {
+    "logical_wires": [4, 9, 14],
+    "time_s": [0, 0.03125, 0.125, 0.1875, 0.75, 0.75],
+    "fresh_endpoints_per_active_band": [2, 0, 1, 0, 2, 0],
+    "expected_units": "Only calls to a persistent two-endpoint interpolator. Distinguish from a one-frame per-thread band cache."
+  },
+  "legacy": {
+    "source_tag": "v0.3.3",
+    "sha256": {
+      "examples/vqpu/grover.aeth": "8ba0d628b0de3c0a7e5e972db8976668756e5098a69d5d460b72431114225bd7",
+      "examples/web/mote.aeth": "d0e06ac34ec7e838445b198d9e76204f5a456a8b0e1705b1f23410500f7eada9",
+      "examples/web/mote/motion.mjs": "8274620dda99c2cf78c49d0a9779129b06611dc45d4a00870ca98b9e415abf31"
+    }
+  },
+  "glass_field": {
+    "sha256": "a0cfb6c059e8688a4bd6257a7aad7d23d9b187de2dc55550d8732ef56a3e5eca",
+    "inputs": ["wires", "seconds", "x", "y", "drive"],
+    "frames": [
+      [1, 0, 0.5, 0.6, 0],
+      [2, 0.125, 0.1, 0.9, 0.3],
+      [3, 1.25, 0.8, 0.2, 0.63],
+      [4, 4.5, 0.9, 0.1, 0.7],
+      [5, 7, 0, 1, 0.2],
+      [6, 17.25, 0.3, 0.7, 1],
+      [6, 17.375, 0.3, 0.7, 1],
+      [6, 17.25, 0.3, 0.7, 1]
+    ],
+    "invalid_wires": [0, 7],
+    "error": 401
+  },
+  "mote": {
+    "drive": [0.25, 0.25, 0.7, 0.45, 0.45],
+    "seed": 731,
+    "precision": 64,
+    "shots": 128,
+    "hz": 12
+  },
+  "bell_axes_2": {
+    "states": 4,
+    "axes": ["X", "Y", "Z"],
+    "probability_order": [0, 2, 1, 3],
+    "weight_sum": 4
+  },
+  "json_controls": [
+    ["", 20],
+    ["{\"id\":1,\"id\":2}", 22],
+    ["{\"mode\":\"local\",\"text\":\"清晨\"}", 0],
+    ["{\"x\":}", 20]
+  ]
+}
