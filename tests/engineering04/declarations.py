@@ -69,6 +69,8 @@ def invalid():
     yield '@drop static X:i32=0;'
     yield '#[naked] static X:i32=0;'
     yield '@volatile static X:i32=0;'
+    yield '#![no_main] @volatile'
+    yield '#[volatile] pub'
     yield '#![no_main] #![no_main] fn f(){}'
     yield '@simd #![no_main] fn f(){}'
     yield 'fn f(){} #![no_std] fn g(){}'
@@ -83,6 +85,9 @@ ANCHORS = {
     '#[no_mangle] pub struct Packet{x:u8}': ('E1000', 'no_mangle'),
     '@drop pub struct Packet{x:u8}': ('E2405', 'drop'),
     '@no_mangle #[interrupt] static X:i32=0;': ('E2202', 'interrupt'),
+    '@volatile static X:i32=0;': ('E2202', 'volatile'),
+    '#![no_main] @volatile': ('E1000', 'volatile'),
+    '#[volatile] pub': ('E1000', 'volatile'),
     'extern "C"{@pure @reads static X:i32;}': ('E1000', 'pure'),
     '#![no_main] #![no_main] fn f(){}': ('E1000', 'no_main'),
 }
@@ -156,6 +161,10 @@ def run(a):
                     assert (error["code"], loc["start"], loc["end"]) == (
                         code, start, start+len(token.encode())), (kind, text, error)
                     checked.add(text)
+                    if token == "volatile":
+                        detail = ("static definitions only accept #[no_mangle], found function attribute"
+                                  if code == "E2202" else "expected a function declaration for attribute")
+                        assert error["message"] == f"{detail} '{token}'", (kind, text, error)
                 result["rejected"].append(dict(text=text, code=error["code"], start=loc["start"], end=loc["end"]))
                 if 'no_mangle(' in text:
                     for backend in ('llvm', 'c'):

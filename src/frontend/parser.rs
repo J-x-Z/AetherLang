@@ -446,13 +446,17 @@ impl Parser {
                 _ => return Err(error(format!("unknown declaration attribute '{name}'"))),
             }
             if !matches!(kind, Some(TokenKind::Fn)) {
-                if matches!(kind, Some(TokenKind::Static)) && name != "drop" {
+                if name == "drop" {
+                    return Err(error("@drop requires a function definition".into()));
+                }
+                if matches!(kind, Some(TokenKind::Static)) {
                     return Err(Error::Semantic {
-                        code: "E2202", message: "only #[no_mangle] is supported on static definitions".into(),
+                        code: "E2202",
+                        message: format!("static definitions only accept #[no_mangle], found function attribute '{name}'"),
                         span: a.name.span,
                     });
                 }
-                return Err(error(format!("@{name} requires a function definition")));
+                return Err(error(format!("expected a function declaration for attribute '{name}'")));
             }
             if attrs[..i].iter().any(|other| other.name.name == name) {
                 return Err(error(format!("duplicate @{name} annotation")));

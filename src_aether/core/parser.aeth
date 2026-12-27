@@ -717,8 +717,8 @@ fn boot_p_attr_target(ctx:*BootContext,a:*BootDeclAttrs)->bool {
  if bad==0 as *BootToken{return true;}
  if strcmp(bad.text,"no_mangle")==0{return boot_p_attr_error(ctx,bad,"no_mangle requires a function or static definition");}
  if strcmp(bad.text,"drop")==0{boot_diagnostic(ctx,bad,"E2405","@drop requires a function definition");}
- else if global{boot_diagnostic(ctx,bad,"E2202","only #[no_mangle] is supported on static definitions");}
- else{boot_name_error(ctx,bad,"E1000","expected a function for attribute");}
+ else if global{boot_name_error(ctx,bad,"E2202","static definitions only accept #[no_mangle], found function attribute");}
+ else{boot_name_error(ctx,bad,"E1000","expected a function declaration for attribute");}
  return false;
 }
 pub fn boot_parse(ctx:*BootContext)->bool {
