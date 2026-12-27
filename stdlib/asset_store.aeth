@@ -211,7 +211,13 @@ pub fn store_read_pair<A,B>(path:*u8,first:ReleaseId,second:ReleaseId,publisher:
 // The stream format is opt-in and uses separate tables. A caller must
 // never retry a failed stream as a legacy file or an unsigned asset.
 fn stream_begin(db:*void,r:ReleaseId)->Result<(),i32> {
-    if !exec_sql(db,"PRAGMA synchronous=FULL") || !exec_sql(db,"BEGIN IMMEDIATE") ||
+    // The default spill threshold on some platforms is tens of thousands
+    // of pages. Bound the stream writer's page cache hint on its own connection
+    // and let SQLite spill encrypted pages once above that target. Keep FULL,
+    // the journal mode and the single generation transaction unchanged.
+    if !exec_sql(db,"PRAGMA main.cache_size=-2048") ||
+       !exec_sql(db,"PRAGMA main.cache_spill=2") ||
+       !exec_sql(db,"PRAGMA synchronous=FULL") || !exec_sql(db,"BEGIN IMMEDIATE") ||
        !exec_sql(db,"CREATE TABLE IF NOT EXISTS stream_head(id INTEGER PRIMARY KEY,kind INTEGER NOT NULL,generation INTEGER NOT NULL,length INTEGER NOT NULL,digests BLOB NOT NULL,sig BLOB NOT NULL)") ||
        !exec_sql(db,"CREATE TABLE IF NOT EXISTS stream_body(id INTEGER NOT NULL,generation INTEGER NOT NULL,part INTEGER NOT NULL,record BLOB NOT NULL,PRIMARY KEY(id,generation,part)) WITHOUT ROWID") {
         return Result::Err(STORE_FAILED);

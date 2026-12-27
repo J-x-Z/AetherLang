@@ -215,6 +215,16 @@ def exercise(r, peer=None, large=False):
         check("large", "write", db, 3, big, "next.der", path, key=new)
         check("large read", "read", db, 3, 3, "issuer2.pub", key=second, count=big, program=peer)
         audit(r, db, second, big, 3, "next.pub", "issuer2.pub")
+        # Even a crash after earlier pages have reached SQLite must not
+        # publish the pending generation, in either journal mode.
+        for journal in ("delete", "wal"):
+            with contextlib.closing(sqlite3.connect(db)) as conn:
+                assert conn.execute("PRAGMA journal_mode=" + journal).fetchone() == (journal,)
+            check(f"{journal} late interruption", "interrupt", db, 4, 6 * CHUNK + 1, "next.der",
+                  path, key=new, rc=73)
+            check(f"{journal} owner recovery", "recover", db, 0, 0, "-", key=b"")
+            check(f"{journal} still generation 3", "read", db, 3, 3, "issuer2.pub",
+                  key=second, count=big, program=peer)
         sizes.append(big)
     return dict(exercises=results, sizes=sizes, engine=checksum(r.bin),
                 peer=checksum(peer) if peer else None, cli=r.tool("version").decode().strip())

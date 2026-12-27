@@ -34,7 +34,9 @@ fn run(argc:i32,a:**u8,seen:*u64)->Result<(),i32> {
         let cert:own Loaded=load_file(a[5],65536)?;
         let hard:bool=strcmp(op,"interrupt")==0;
         let mut supply:_=|offset:u64,p:*u8,len:u64|->i32 {
-            if offset>=2*STREAM_CHUNK {
+            // Drop just before supplying the last piece. Large fixtures
+            // have already exceeded the writer's page-cache target by now.
+            if offset+len==n {
                 if hard {_Exit(73);}
                 return 72 as i32;
             }

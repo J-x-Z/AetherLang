@@ -107,6 +107,7 @@ cp -R examples/security/gate/Jxz.toml examples/security/gate/src "$GATE/"
 - `store_stream_write` 要求已认证的收件人证书、发行方私钥、长度和同步源。源必须填满指定区域，否则返回非零状态。[文件适配器](../examples/security/stream_file.aeth) 检查短读和多余字节。调用方应提供稳定的源快照。单个流为 1 字节到 32 GiB，每块最多 1 MiB，摘要表最多 1 MiB。32 GiB 是格式上限。事务日志、SQLite 页缓存和提供方工作区需另算。
 - 每块通过 OpenSSL 生成独立的标准 CMS 信封，沿用既有的收件人和 AES-256-GCM 参数。[清单](../stdlib/asset_stream.aeth)由发行方签名，绑定格式、编号、用途、代次、总长度、分块大小、收件人 SPKI 和有序摘要表。摘要覆盖完整 DER。库不会从输入推导可信发行方，也不负责证书链、到期或吊销策略。
 - `store_stream_read` 在同一 SQLite 读事务内先验清单和全部信封，再逐块重新认证后同步回调。末块损坏时不会提前交付首块。回调仅在调用期间借用指针，不得重入数据库或保留指针。第二遍仍可能遇到设备、读取或应用中止。应用应暂存输出，只有最终 `Ok` 才提交。`VerifiedStream` 是该次成功读取的回执，不能再次授权。`EncryptedAsset` 是密文视图，可以复制其描述符，所有者必须保存底层存储。
+- 流式写入和轮换使用独立的 SQLite 连接，将 [页缓存目标](https://sqlite.org/pragma.html#pragma_cache_size) 设为约 2 MiB。超过目标后允许[提前写出脏页](https://sqlite.org/pragma.html#pragma_cache_spill)，页内只有密文和公开元数据。保留 `synchronous=FULL` 和现有日志模式。页缓存是建议值，不能据此限制进程峰值。回滚日志模式下，写入者可能更早申请排他锁。需要并发快照的应用应由数据库所有者提前配置和验证 WAL，并为新旧两代与日志预留空间。
 - `store_stream_rotate` 在同一写事务中核对当前代次和签名，认证全部旧块，分块更换收件人，重签新代次并清理旧索引。新发行方和收件人的授权由宿主负责。切换前应保留旧密钥和可用的受信备份，轮换不会撤销已分发的副本或擦除介质中的旧页。失败后重试整个事务，不续写半成品。
 - 发生异常中止或外部写入器清走 WAL 辅助文件时，授权宿主可显式调用 `store_recover` 以读写模式打开已有库，交给 SQLite 恢复日志。此操作既不创建文件库，也不认证内容。随后仍须执行完整的可信读取。只读加载器不会自动提权、降级到明文或接受旧版本。参见 [SQLite 只读 WAL 条件](https://www.sqlite.org/wal.html#read_only_databases)。
 - `secret` 的 `own SecretBytes` 持有固定容量内存。传值移动，借用期内不得移交，显式清理和析构均调用 `OPENSSL_cleanse`。`with_secret` 的回调失败会清理缓冲。没有默认内容格式化或持久化接口。通过裸指针复制、系统换页、崩溃转储与硬件残留都超出此保证。生产密钥优先由系统或可信提供方持有。
