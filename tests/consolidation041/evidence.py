@@ -6,6 +6,7 @@ protection tables use process means for paired comparisons. The FP32 pass
 study uses its predeclared within-process medians. Never combine runs.
 """
 from collections import defaultdict
+from fractions import Fraction
 from pathlib import Path
 import csv
 import argparse
@@ -24,6 +25,37 @@ def paired(lhs,rhs):
     a,b=lhs["means"],rhs["means"]
     assert len(a)==len(b) and len(a)>=PROTOCOL["min_pairs"]
     return compare({"a":lhs,"b":rhs},"a","b")
+
+
+def review(a, b):
+    """Apply strict thresholds to recorded values before rounding percentages.
+
+    For example, 2625/2500-1 is slightly larger than 0.05 in binary64.
+    Keep receipts bit-for-bit reproducible and compare the ratios separately.
+
+    >>> def cell(ns, rss, mean_ns):
+    ...     return dict(ns=dict(p95=ns), peak_bytes=dict(median=rss), means=[mean_ns])
+    >>> old = cell(2500, 100, 95)
+    >>> review(old, cell(2625, 110, 100))
+    ''
+    >>> review(old, cell(2626, 111, 101))
+    'p95 rss throughput'
+    >>> review(old, cell(2624, 109, 99))
+    ''
+    """
+    def exceeded(key, x, y):
+        return 100 * Fraction(y) > (100 + PROTOCOL[key]) * Fraction(x)
+
+    alerts = []
+    if "p95" in a["ns"] and exceeded("p95_regression_percent", a["ns"]["p95"], b["ns"]["p95"]):
+        alerts.append("p95")
+    if a["peak_bytes"] and b["peak_bytes"] and exceeded(
+            "peak_regression_percent", a["peak_bytes"]["median"], b["peak_bytes"]["median"]):
+        alerts.append("rss")
+    speeds = [Fraction(x) / Fraction(y) for x, y in zip(a["means"], b["means"])]
+    if 100 * median(speeds) < 100 - PROTOCOL["throughput_regression_percent"]:
+        alerts.append("throughput")
+    return " ".join(alerts)
 
 
 def read_cpu(folder):
@@ -170,14 +202,7 @@ def export(folder):
                 out[k+"_"+limit]=report[k][limit]
         out["p95_rise_pct"]=report.get("p95_rise_pct")
         out["rss_rise_pct"]=report.get("rss_rise_pct")
-        alerts=[]
-        if (out["p95_rise_pct"] or 0)>PROTOCOL["p95_regression_percent"]:
-            alerts.append("p95")
-        if (out["rss_rise_pct"] or 0)>PROTOCOL["peak_regression_percent"]:
-            alerts.append("rss")
-        if out["throughput_gain_pct"] < -PROTOCOL["throughput_regression_percent"]:
-            alerts.append("throughput")
-        yield dict(out,review=" ".join(alerts),source_sha256=pin)
+        yield dict(out,review=review(a,b),source_sha256=pin)
 
 
 def main():
