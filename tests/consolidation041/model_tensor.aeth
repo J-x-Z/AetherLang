@@ -1,0 +1,101 @@
+// Public FP64 operations common to 0.3.3 and 0.4. The two tape leaves
+// snapshot overlapping source views. They are independent variables.
+use tensor::*;
+use autodiff::*;
+use result::Result;
+use parse_int::parse_bounded_i64;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn cons_clock()->u64;
+    fn cons_cpu()->u64;
+}
+
+fn objective(t:*Tape,x:u64,b:u64)->Result<u64,i32> {
+    let y:u64=ad_tanh(t,ad_add(t,x,b)?)?;
+    ad_sum(t,ad_add(t,ad_mul(t,y,y)?,ad_mul(t,x,y)?)?)
+}
+
+fn evaluate(x:*Tensor,b:*Tensor)->Result<f64,i32> {
+    let z:*Tensor=tensor_add(x,b)?;
+    let y:*Tensor=tensor_tanh(z)?;
+    let u:*Tensor=tensor_mul(y,y)?;
+    let v:*Tensor=tensor_mul(x,y)?;
+    let a:*Tensor=tensor_add(u,v)?;
+    let s:*Tensor=tensor_sum(a)?;
+    let loss:f64=tensor_get(s,0)?;
+    tensor_free(s);tensor_free(a);tensor_free(v);tensor_free(u);tensor_free(y);tensor_free(z);
+    Result::Ok(loss)
+}
+
+fn dump(g:*Tensor)->Result<(),i32> {
+    let mut i:u64=0;
+    while i<tensor_len(g) {printf(" %.17g",tensor_get(g,i)?);i+=1;}
+    printf("\n");
+    Result::Ok(())
+}
+
+fn exercise(t:*Tape,x:*Tensor,b:*Tensor,mode:i64,repeats:i64,samples:i64)->Result<(),i32> {
+    let a:u64=ad_variable(t,x)?;
+    let bias:u64=ad_variable(t,b)?;
+    let loss:u64=objective(t,a,bias)?;
+    let value:f64=tensor_get(ad_value(t,loss)?,0)?;
+    if evaluate(x,b)?!=value {return Result::Err(70);}
+    let old:f64=tensor_get(b,0)?;
+    tensor_set(x,0,2.0)?;
+    if tensor_get(b,0)?!=2.0 || tensor_get(ad_value(t,a)?,0)?!=old ||
+       tensor_get(ad_value(t,bias)?,0)?!=old {return Result::Err(71);}
+    tensor_set(b,0,old)?;
+    let empty:*Tensor=tensor_slice(x,0,1,1,1)?;
+    let zero:*Tensor=tensor_add(empty,b)?;
+    if tensor_dim(zero,0)?!=0 || tensor_dim(zero,1)?!=32 {return Result::Err(72);}
+    tensor_free(zero);tensor_free(empty);
+    match tensor_get(x,1024) {Result::Err(3)=>{},_=>{return Result::Err(73);}}
+    ad_backward(t,loss)?;
+    let dx:*Tensor=ad_gradient(t,a)?;
+    let db:*Tensor=ad_gradient(t,bias)?;
+    let first:f64=tensor_get(db,0)?;
+    ad_backward(t,loss)?;
+    if tensor_get(db,0)?!=first {return Result::Err(74);}
+    if samples==0 {
+        printf("tensor %.17g\n",value);
+        dump(dx)?;dump(db)?;
+        return Result::Ok(());
+    }
+    let mut round:i64=0;
+    while round<=samples {
+        let start:u64=cons_clock();let cpu:u64=cons_cpu();
+        let mut result:f64=0.0;let mut i:i64=0;
+        while i<repeats {
+            if mode==0 {result+=evaluate(x,b)?;}
+            else {ad_backward(t,loss)?;result+=tensor_get(db,(i as u64)%32)?;}
+            i+=1;
+        }
+        let used:u64=cons_cpu()-cpu;let elapsed:u64=cons_clock()-start;
+        printf("%llu %llu %.17g\n",elapsed,used,result);
+        round+=1;
+    }
+    Result::Ok(())
+}
+fn run(args:**u8)->Result<(),i32> {
+    let mut mode:i64=0;let mut repeats:i64=0;let mut samples:i64=0;
+    if !parse_bounded_i64(args[1],1,&mut mode as *i64) || mode<0 ||
+       !parse_bounded_i64(args[2],1024,&mut repeats as *i64) || repeats<1 ||
+       !parse_bounded_i64(args[3],512,&mut samples as *i64) || samples<0 {return Result::Err(65);}
+    let dims:[u64;2]=[65,32];
+    let parent:*Tensor=tensor_zeros(2,&dims[0] as *u64)?;
+    let mut i:u64=0;
+    while i<tensor_len(parent) {tensor_set(parent,i,(((i%29) as f64)-14.0)/17.0)?;i+=1;}
+    let trans:*Tensor=tensor_transpose(parent)?;
+    let x:*Tensor=tensor_slice(trans,1,1,65,2)?;
+    let b:*Tensor=tensor_slice(x,0,0,1,1)?;
+    tensor_free(trans);tensor_free(parent);
+    if x.offset!=32 || x.strides[0]!=1 || x.strides[1]!=64 || tensor_len(x)!=1024 {return Result::Err(66);}
+    let t:*Tape=ad_new()?;
+    let result:Result<(),i32>=exercise(t,x,b,mode,repeats,samples);
+    ad_free(t);tensor_free(x);tensor_free(b);
+    result
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=4 {return 64;}
+    match run(argv){Result::Ok(_)=>0,Result::Err(e)=>e}
+}

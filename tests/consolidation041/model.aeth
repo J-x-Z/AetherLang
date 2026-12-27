@@ -1,0 +1,161 @@
+// Public FP64 training, inference and backward replay, available since 0.4.
+// samples=0 checks one invocation without taking any timings.
+use result::Result;
+use parse_int::parse_bounded_i64;
+use nn::*;
+use nn_model::*;
+use nn_training::*;
+use tensor::*;
+use autodiff::*;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn cons_clock()->u64;
+    fn cons_cpu()->u64;
+}
+
+fn vector(p:*f64,n:u32) {
+    let mut i:u32=0;
+    while i<n {printf(" %.17g",p[i]);i+=1;}
+    printf("\n");
+}
+fn dump_tensor(x:*Tensor)->Result<(),i32> {
+    let mut i:u64=0;
+    while i<tensor_len(x) {printf(" %.17g",tensor_get(x,i)?);i+=1;}
+    printf("\n");Result::Ok(())
+}
+fn graph(t:*Tape,op:i64,repeats:i64,samples:i64)->Result<(),i32> {
+    let shape:[u64;2]=[16,32];
+    let a:*Tensor=tensor_zeros(2,&shape[0] as *u64)?;
+    let b:*Tensor=tensor_zeros(1,&shape[1] as *u64)?;
+    let mut k:u64=0;
+    while k<512 {tensor_set(a,k,(((k%23) as f64)-11.0)/32.0)?;k+=1;}
+    k=0;while k<32 {tensor_set(b,k,0.75+(k%3) as f64/32.0)?;k+=1;}
+    let x:u64=ad_variable(t,a)?;
+    let w:u64=ad_variable(t,b)?;
+    tensor_free(a);tensor_free(b);
+    let mark:u64=ad_mark(t);
+    let mut state:u64=x;
+    // Four residual blocks. Only the block input and weight cross each cut.
+    k=0;
+    while k<4 {
+        let start:u64=state;
+        let boundary:u64=ad_mark(t);
+        let mut layer:u32=0;
+        while layer<3 {
+            state=ad_tanh(t,ad_add(t,ad_mul(t,state,w)?,start)?)?;
+            layer+=1;
+        }
+        if op==9 {state=ad_checkpoint(t,boundary,start,w)?;}
+        k+=1;
+    }
+    let sum:u64=ad_sum(t,ad_mul(t,state,state)?)?;
+    let loss:u64=if op==1 {ad_checkpoint(t,mark,x,w)?} else {sum};
+    let nodes:u64=ad_mark(t);
+    let mut round:i64=0;
+    while round<=samples {
+        let start:u64=if samples!=0 {cons_clock()} else {0};
+        let cpu:u64=if samples!=0 {cons_cpu()} else {0};
+        let mut result:f64=0.0;
+        let mut j:i64=0;
+        while j<repeats {
+            if op==0 {ad_backward_retained(t,loss)?;} else {ad_backward(t,loss)?;}
+            result+=tensor_get(ad_gradient(t,w)?,(j as u64)%32)?;
+            j+=1;
+        }
+        if samples!=0 {
+            let used:u64=cons_cpu()-cpu;let elapsed:u64=cons_clock()-start;
+            printf("%llu %llu %.17g\n",elapsed,used,result);
+        }
+        if ad_mark(t)!=nodes {return Result::Err(72);}
+        round+=1;
+    }
+    let dx:*Tensor=ad_gradient(t,x)?;
+    let dw:*Tensor=ad_gradient(t,w)?;
+    let first:f64=tensor_get(dw,0)?;
+    if op!=0 {
+        match ad_backward_retained(t,loss) {
+            Result::Err(e) if e==AD_REPLAY=>{},
+            _=>{return Result::Err(73);}
+        }
+        if tensor_get(dw,0)?!=first {return Result::Err(74);}
+    }
+    if samples==0 {
+        printf("graph %llu %.17g\n",nodes,tensor_get(ad_value(t,loss)?,0)?);
+        dump_tensor(dx)?;dump_tensor(dw)?;
+        ad_vjp(t,loss,0 as *Tensor,true)?;
+        if tensor_get(dw,0)?-2.0*first>1e-11 || tensor_get(dw,0)?-2.0*first< -1e-11 {
+            return Result::Err(75);
+        }
+        ad_jvp(t,w,ad_value(t,w)?)?;
+        printf("jvp %.17g\n",tensor_get(ad_gradient(t,loss)?,0)?);
+    }
+    ad_release(t,mark)?;
+    match ad_value(t,loss) {Result::Err(_)=>{},Result::Ok(_)=>{return Result::Err(76);}}
+    Result::Ok(())
+}
+
+fn network(m:*NNModel,op:i64,repeats:i64,samples:i64)->Result<(),i32> {
+    let points:[f64;16]=[-0.5,0.75,0.125,-0.25,0.25,0.625,-1.0,0.0,0.75,0.5,0.25,-0.875,-0.25,0.375,1.0,-0.125];
+    let labels:[u32;8]=[1,0,1,0,1,1,0,0];
+    let order:[u32;8]=[7,2,4,5,3,0,6,1];
+    let rows:NNData=NNData{rows:8,columns:2,x:nn_span(&points[0] as *f64,16),labels:&labels[0] as *u32};
+    let h:NNUpdate=NNUpdate{kind:NN_SGD,rate:0.05,decay:0.0,clip:100.0};
+    let mut seen:u64=0;
+    if samples==0 {vector(&m.params.values[0] as *f64,m.params.len);}
+    if op>=7 {
+        let mut features:[f64;4]=[0.0;4];let mut g:[f64;17]=[0.0;17];
+        let r:NNResult=nn_evaluate(m,nn_span(&points[0] as *f64,2),labels[0],nn_span(&mut features[0] as *f64,4),
+            nn_span(&mut g[0] as *f64,m.params.len),0 as *NNSampling)?;
+        printf("gradient %.17g %.17g\n",r.logit,r.loss);
+        vector(&g[0] as *f64,m.params.len);seen=1;
+    } else {
+        let mut round:i64=0;
+        while round<=samples {
+            let start:u64=if samples!=0 {cons_clock()} else {0};
+            let cpu:u64=if samples!=0 {cons_cpu()} else {0};
+            let mut result:f64=0.0;let mut i:i64=0;
+            while i<repeats {
+                let r:NNMetrics=if op==3 || op==5 {nn_score(m,rows,0 as *NNSampling)?}
+                    else {nn_batch_mode(m,rows,&order[0] as *u32,8,h,op!=6)?};
+                seen+=r.count as u64;result+=r.loss;i+=1;
+            }
+            if samples!=0 {
+                let used:u64=cons_cpu()-cpu;let elapsed:u64=cons_clock()-start;
+                printf("%llu %llu %.17g\n",elapsed,used,result);
+            } else {
+                printf("batch %.17g\n",result);
+                vector(&m.params.values[0] as *f64,m.params.len);
+            }
+            round+=1;
+        }
+    }
+    let mut peak:u64=0;
+    if nn_is_quantum(m.kind){
+        if m.layer.pool.used_bytes!=0 || m.layer.pool.live_states!=0 {return Result::Err(77);}
+        peak=m.layer.pool.peak_bytes;
+    }
+    if samples!=0 {vector(&m.params.values[0] as *f64,m.params.len);}
+    printf("counts %llu %llu %llu %llu %llu %llu\n",seen,m.opt.step,m.layer.applications,
+           m.layer.circuits,m.layer.reverses,peak);
+    Result::Ok(())
+}
+fn run(args:**u8)->Result<(),i32> {
+    let mut op:i64=0;let mut repeats:i64=0;let mut samples:i64=0;
+    if !parse_bounded_i64(args[1],9,&mut op as *i64) || op<0 ||
+       !parse_bounded_i64(args[2],2048,&mut repeats as *i64) || repeats<1 ||
+       !parse_bounded_i64(args[3],512,&mut samples as *i64) || samples<0 ||
+       ((op==7 || op==8) && samples!=0) || (samples==0 && repeats!=1) {return Result::Err(65);}
+    if op<2 || op==9 {
+        let t:*Tape=ad_new()?;
+        let r:Result<(),i32>=graph(t,op,repeats,samples);
+        ad_free(t);return r;
+    }
+    let kind:u32=if op==2 || op==3 || op==7 {NN_MLP} else {NN_HYBRID};
+    let m:*NNModel=nn_open(kind,4,137)?;
+    let result:Result<(),i32>=network(m,op,repeats,samples);
+    nn_close(m);result
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=4 {return 64;}
+    match run(argv){Result::Ok(_)=>0,Result::Err(e)=>e}
+}
