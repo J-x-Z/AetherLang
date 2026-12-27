@@ -27,16 +27,34 @@ def verify(rows, vendor, staged, first, tight):
         raise ValueError("expected a warmup pair and eight measured pairs")
     if rows[-1]["remaining"] != 0 or rows[0]["id"] >> 32 != vendor:
         raise ValueError("device or cleanup mismatch")
+    limit = (35 if tight else 48) * MIB
+    if "held" not in rows[1]:
+        raise ValueError("missing held bytes, rebuild the readback fixture with --cc")
+    held = rows[1]["held"]
+    if not 32 * MIB < held <= 34 * MIB:
+        raise ValueError("resident data and metadata must leave room for the narrow window")
     observations = {1: [], 4: []}
     for index, row in enumerate(rows[1:-1]):
         r, arm = divmod(index, 2)
         m = 4 if (r + arm) % 2 == (1 - first) else 1
         size = 32 if r else 8
-        used = 1 if tight else m
-        expected = dict(round=r, arm=arm, bytes=size*MIB + (0 if r else 28), window=m*MIB,
-                        copies=size//used if staged else 0, staged=size*MIB if staged else 0)
-        if (any(row[k] != v for k, v in expected.items()) or
-                not 0 < row["peak"] <= (35 if tight else 48)*MIB or row["ns"] <= 0):
+        length = size * MIB + (0 if r else 28)
+        window = m * MIB
+        room = limit - held
+        # Each oversized window uses a 1 MiB reservation. As soon as the
+        # remainder fits, it can be staged in one piece, including a short
+        # partial tail. A separate fragment below 16 KiB is read directly.
+        if window > room:
+            whole = (length - room + MIB - 1) // MIB
+            tail = length - whole * MIB
+        else:
+            whole, tail = divmod(length, window)
+        extra = int(tail >= 16384)
+        expected = dict(round=r, arm=arm, bytes=length, window=window, held=held,
+                        copies=whole+extra if staged else 0,
+                        staged=length-(0 if extra else tail) if staged else 0)
+        if (any(row.get(k) != v for k, v in expected.items()) or
+                not held <= row["peak"] <= limit or row["ns"] <= 0):
             raise ValueError(f"inconsistent read: {row}, expected {expected}")
         if r:
             observations[m].append(row["ns"])
@@ -51,7 +69,7 @@ def main():
     p.add_argument("--readback", required=True, choices=("mapped", "staged"))
     p.add_argument("--backends", nargs="+", choices=("llvm", "c"), default=["llvm", "c"])
     p.add_argument("--sessions", type=int, default=6)
-    p.add_argument("--tight", action="store_true", help="35 MiB cap forces 1 MiB staging")
+    p.add_argument("--tight", action="store_true", help="35 MiB cap forces smaller windows until the remainder fits")
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--prebuilt", type=Path)
     g.add_argument("--cc", type=Path)

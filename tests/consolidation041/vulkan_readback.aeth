@@ -50,8 +50,8 @@ fn check(s:*DeviceSession,k:DeviceKey,src:*u32,dst:*u32,first:bool)->i32 {
             if dst[0]!=GUARD || dst[n+1]!=GUARD || memcmp(data,(src+offset) as *void,bytes as usize)!=0 ||
                s.queue.used!=used || s.queue.submitted!=s.queue.completed || s.downloaded-done!=bytes ||
                s.queue.peak>s.queue.limit || elapsed==0 {return 66;}
-            printf("read round=%u arm=%u bytes=%llu window=%llu ns=%llu copies=%llu staged=%llu peak=%llu rss=%llu\n",
-                round,arm,bytes,window,elapsed,s.transfer_submits-copies,s.transfer_bytes-volume,s.queue.peak,vqb_peak_rss());
+            printf("read round=%u arm=%u bytes=%llu window=%llu ns=%llu copies=%llu staged=%llu held=%llu peak=%llu rss=%llu\n",
+                round,arm,bytes,window,elapsed,s.transfer_submits-copies,s.transfer_bytes-volume,used,s.queue.peak,vqb_peak_rss());
             arm+=1;
         }
         round+=1;
