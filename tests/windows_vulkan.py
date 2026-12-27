@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -28,10 +29,15 @@ native.add_argument('--scale', action='store_true', help='also prepare the quant
 test = sub.add_parser('run', help='require actual GPU dispatch and record the results')
 test.add_argument('--report', type=Path, help='separate report path when reusing binaries across GPUs')
 test.add_argument('--vendor', default='0', help='expected PCI vendor in hexadecimal, or 0 for any')
+for cmd in (native, test):
+    cmd.add_argument('--states', action='store_true',
+                     help='select the budget and full 22-qubit FP64 reference suite instead of the smoke suite')
 for cmd in (build, native, test):
     cmd.add_argument('--dir', type=Path, required=True, help='Windows executable and provider directory')
     cmd.add_argument('--backends', nargs='+', choices=['c','llvm'], default=['c','llvm'])
 args = parser.parse_args()
+if getattr(args, 'states', False):
+    fixtures = ('sv_budget', 'sv_cases')
 out = args.dir.resolve()
 dll = out/'aether_vulkan.dll'
 loader = out/'loader.obj'
@@ -49,7 +55,13 @@ if args.action == 'native':
     t.env.pop('AETHER_PATH', None)
     shutil.copyfile(assets/'vulkan.dll', dll)
     t.run([cc, '-std=c11', '-O2', '-c', kit/'runtime/compute/loader.c', '-o', loader])
-    programs = [(f, src/'compute'/f'{f}.aeth', ['--link-object', loader]) for f in fixtures]
+    if args.states:
+        image = 'statevector-vulkan.adk'
+        shutil.copyfile(assets/image, out/image)
+        programs = [('sv_budget', src/'math/sv_budget.aeth', []),
+                    ('sv_cases', src/'math/sv_cases.aeth', ['--link-object', loader])]
+    else:
+        programs = [(f, src/'compute'/f'{f}.aeth', ['--link-object', loader]) for f in fixtures]
     if args.scale:
         from quantum_scale import cases, feedback
         timing = out/'timing.obj'
@@ -104,6 +116,10 @@ else:
         env.pop('AETHER_VK_DEVICE', None)
         env.pop('AETHER_VK_INDEX', None)
     files = [dll, loader, *(out/f'{f}-{b}.exe' for f in fixtures for b in args.backends)]
+    if args.states:
+        from quantum_scale import MIB, allowance, headroom
+        image = out/'statevector-vulkan.adk'
+        files.append(image)
     output = args.report.resolve() if args.report else out/'windows-vulkan-results.json'
     if args.report:
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -120,7 +136,27 @@ else:
         output.write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
         if result.returncode!=expected or any(value not in result.stdout for value in matches):
             raise SystemExit(f'{binary.name} {argv}: {result.returncode}\n{result.stdout}{result.stderr}')
+        return result.stdout
     for backend in args.backends:
+        if args.states:
+            run('sv_budget', backend, [], 0, ['preflight q=22 batch=1 ', 'preflight q=28 batch=1 '])
+            # 64 MiB FP64 reference, 32 MiB host and 32 MiB device FP32,
+            # 32 MiB for staging, control and reductions, 320 MiB for driver/process.
+            total, available = headroom()
+            if allowance(total, available, 512*MIB) < 480*MIB:
+                raise SystemExit('insufficient memory for full-state validation')
+            text = run('sv_cases', backend, ['vulkan', str(dll), str(image), 'large'], 0,
+                       ['q=6 batch=64 ', 'q=17 batch=1 ', 'failed=0\n'])
+            device = re.search(r'^device=.+ id=(\d+)$', text, re.MULTILINE)
+            if not device or (vendor and int(device[1]) >> 32 != vendor):
+                raise SystemExit('selected device mismatch')
+            rows = [json.loads(s) for s in text.splitlines() if s.startswith('{"engine":')]
+            expected = [(g, e, r) for g in (10, 22, 48) for e, r in ((1, 0), (3, 0), (3, 1))]
+            if ([(x['gates'], x['engine'], x['repeat']) for x in rows] != expected or
+                    any(x['amplitudes'] != 4194304 or (x['gates'] >= 22 and x['nonzero'] != 4194304)
+                        for x in rows)):
+                raise SystemExit('incomplete 22-qubit reference comparison')
+            continue
         run('provider_abi',backend,[r'.\aether_vulkan.dll',args.vendor],0,['gpu=','checked=99'])
         run('provider_abi',backend,[dll.name,args.vendor],3,['open error 1 native 0'])
         run('provider_abi',backend,[r'.\missing-aether-provider.dll',args.vendor],3,['open error 10 native 126'])

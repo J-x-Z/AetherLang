@@ -181,7 +181,7 @@ fn check(n:i32,v:**u8)->Result<(),i32> {
     };
     let caps:ComputeDeviceCaps=compute_device_caps(queue);
     let driver:u64=aether_gpu_profile(queue.provider);
-    printf("device=%s driver=%llu\n",&caps.name[0] as *u8,driver);
+    printf("device=%s driver=%llu id=%llu\n",&caps.name[0] as *u8,driver,caps.device_id);
     let s:*DeviceSession=device_adopt(891,&mut queue as **ComputeQueue,file.data,file.len)?;
     must(queue==0 as *ComputeQueue,70)?;
     vec_free(&mut file as *Vec<u8>);
