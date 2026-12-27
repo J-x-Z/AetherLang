@@ -1,0 +1,114 @@
+// An independent scalar traversal. Visit every index, masking each,
+// then pair by bit flips. Do not use the optimized range enumerators.
+use quantum::*;
+use result::Result;
+use complex::complex_dot2;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn memcmp(a:*void,b:*void,n:usize)->i32;
+}
+
+fn reference(v:*QuantumState,g:QuantumGate,mask:u64,bits:u64) {
+    let m:[Complex64;4]=quantum_gate_matrix(g);
+    let bit:u64=(1 as u64)<<(g.target as u64);
+    let aux:u64=if g.kind>=Q_CX {(1 as u64)<<(g.control as u64)} else {0};
+    let mut i:u64=0;
+    while i<v.length {
+        if (i&mask)==bits && (i&bit)==0 && (i&aux)==aux {
+            let mut j:u64=i|bit;
+            if g.kind==Q_SWAP {j=j^aux;}
+            let x:Complex64=v.amplitudes[i];let y:Complex64=v.amplitudes[j];
+            if g.kind==Q_SWAP || g.kind==Q_X || g.kind==Q_CX {
+                v.amplitudes[i]=y;v.amplitudes[j]=x;
+            } else if g.kind==Q_Z || g.kind==Q_CZ || g.kind==Q_RZ {
+                v.amplitudes[i]=q_mul(m[0],x);v.amplitudes[j]=q_mul(m[3],y);
+            } else if g.kind==Q_H || g.kind==Q_RY {
+                v.amplitudes[i]=q_add(q_scale(x,m[0].re),q_scale(y,m[1].re));
+                v.amplitudes[j]=q_add(q_scale(x,m[2].re),q_scale(y,m[3].re));
+            } else {
+                v.amplitudes[i]=complex_dot2(m[0],x,m[1],y);
+                v.amplitudes[j]=complex_dot2(m[2],x,m[3],y);
+            }
+        }
+        i+=1;
+    }
+}
+
+fn readout(v:*QuantumState,q:u32)->Result<i32,i32> {
+    let mut sums:[f64;2]=[0.0;2];let mut got:[f64;2]=[0.0;2];
+    let mut obs:[f64;3]=[0.0;3];
+    let bit:u64=(1 as u64)<<(q as u64);
+    let mut i:u64=0;
+    while i<v.length {
+        let a:Complex64=v.amplitudes[i];
+        let k:u64=(i>>(q as u64))&1;
+        sums[k]+=a.re*a.re+a.im*a.im;
+        if k==0 {
+            let b:Complex64=v.amplitudes[i+bit];
+            obs[0]=obs[0]+a.re*a.re+a.im*a.im-b.re*b.re-b.im*b.im;
+            obs[1]+=2.0*(a.re*b.re+a.im*b.im);
+            obs[2]+=2.0*(a.re*b.im-a.im*b.re);
+        }
+        i+=1;
+    }
+    let select:[u32;1]=[q];
+    quantum_marginal(v,&select[0] as *u32,1,&mut got[0] as *f64,2)?;
+    if memcmp((&sums[0] as *f64) as *void,(&got[0] as *f64) as *void,16)!=0 {return Result::Err(91);}
+    let mut axis:i32=0;
+    while axis<3 {
+        let value:f64=quantum_expect(v,q,axis)?;
+        if memcmp((&value as *f64) as *void,(&obs[axis] as *f64) as *void,8)!=0 {return Result::Err(92);}
+        axis+=1;
+    }
+    Result::Ok(0)
+}
+fn check()->Result<u32,i32> {
+    let mut n:u32=2;let mut total:u32=0;
+    while n<=12 {
+        let v:*QuantumState=quantum_state_new(n,12)?;
+        let refv:*QuantumState=quantum_state_new(n,12)?;
+        let mut i:u64=0;
+        while i<v.length {
+            let x:f64=if i%5==0 {-0.0} else {((i*19)%101) as f64*0.004-0.13};
+            let y:f64=if i%7==0 {0.0} else {0.003*(((i+3)*23)%67) as f64-0.12};
+            v.amplitudes[i]=q_complex(x,y);refv.amplitudes[i]=v.amplitudes[i];i+=1;
+        }
+        let mut q:u32=0;
+        while q<n {
+            let mut kind:i32=1;
+            while kind<=10 {
+                let mut j:u32=0;
+                while j<5 {
+                    let control:u32=(q+1+(j*3)%(n-1))%n;
+                    let g:QuantumGate=QuantumGate{kind:kind,target:q,control:control,angle:0.157*(q+j) as f64-0.314};
+                    let exclude:u64=(1 as u64)<<(q as u64) | ((1 as u64)<<(control as u64));
+                    let mut mask:u64=(v.length-1)^exclude;
+                    if j==0 {mask=0;}else if j>1 {mask=mask&(17783*(j as u64));}
+                    let bits:u64=if j==2 {mask} else {mask&21845};
+                    if quantum_apply_if(v,g,mask,bits)!=0 {return Result::Err(93);}
+                    reference(refv,g,mask,bits);
+                    if memcmp(v.amplitudes as *void,refv.amplitudes as *void,(16*v.length) as usize)!=0 {
+                        printf("gate %u %u %d %u\n",n,q,kind,j);return Result::Err(94);
+                    }
+                    total+=1;
+                    j+=1;
+                }
+                kind+=1;
+            }
+            readout(v,q)?;
+            q+=1;
+        }
+        let bad:QuantumGate=QuantumGate{kind:Q_X,target:0,control:0,angle:0.0};
+        if quantum_apply_if(v,bad,1,1)!=Q_INVALID ||
+           quantum_apply_if(v,bad,v.length,0)!=Q_INVALID ||
+           memcmp(v.amplitudes as *void,refv.amplitudes as *void,(16*v.length) as usize)!=0 {
+            return Result::Err(95);
+        }
+        quantum_state_free(v);quantum_state_free(refv);
+        n+=1;
+    }
+    Result::Ok(total)
+}
+fn main()->i32 {
+    return match check(){Result::Ok(n)=>{printf("pairs %u\n",n);0},Result::Err(e)=>{printf("error %d\n",e);e}};
+}
