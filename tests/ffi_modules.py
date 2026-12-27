@@ -83,7 +83,13 @@ for backend in args.backends:
 prefix = os.getenv('AETHER_LLVM_PREFIX') or os.getenv('LLVM_SYS_211_PREFIX')
 config = args.llvm_config or (Path(prefix) / 'bin/llvm-config' if prefix else shutil.which('llvm-config-21'))
 if config:
-    assert run([config,'--version']).startswith(('21.1.', '23.1.'))
+    version = run([config, '--version'])
+    assert re.fullmatch(r'2[123]\.1\.(0|[1-9][0-9]*)', version), f'unsupported LLVM SDK {version}'
+    # scripts/llvm-select.sh exports the exact version used to build the seed.
+    # Standalone runs may instead pin only the major or specify an independent SDK.
+    pin = os.getenv('AETHER_LLVM_VERSION')
+    if pin and not args.llvm_config:
+        assert pin in (version, version.split('.')[0]), f'expected LLVM {pin}, found {config} {version}'
     includes = run([config, '--includedir'])
     libdir = Path(run([config, '--libdir']))
     libraries = run([config, '--libnames', '--link-shared']).split()
