@@ -130,7 +130,7 @@ def identity(m, files, commit, version):
         require({"llvm/bin/clang", "llvm/bin/opt", "llvm/bin/llvm-dis"} <= files.keys(), "bundled_llvm")
 
 
-def git_sources(repo, commit):
+def git_sources(repo, commit, extra=()):
     # Local Git identities only. Do not fetch missing objects or run checkout filters.
     def git(*args):
         env = dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_OPTIONAL_LOCKS="0")
@@ -142,7 +142,7 @@ def git_sources(repo, commit):
     require(git("rev-parse", "--verify", commit+"^{commit}").strip().decode() == commit, "source_object")
     records = {}
     for line in git("ls-tree", "-rz", "--full-tree", commit, "--", *sorted(SOURCES),
-                    "src_aether/core", "LICENSE", "install.sh").split(b"\0"):
+                    "src_aether/core", "LICENSE", "install.sh", *extra).split(b"\0"):
         if line:
             fields, name = line.split(b"\t", 1)
             mode, kind, oid = fields.split()

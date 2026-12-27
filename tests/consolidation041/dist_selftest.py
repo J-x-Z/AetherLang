@@ -1,6 +1,6 @@
 """Small generated POSIX fixtures. No installed kit, credential or signing tool is used."""
 import argparse
-from hashlib import sha256
+from hashlib import sha1, sha256
 import json
 from pathlib import Path
 import struct
@@ -9,7 +9,9 @@ import sys
 from types import SimpleNamespace
 import tempfile
 from unittest.mock import patch
+import zipfile
 import dist
+import public_records
 
 
 def digest(data):
@@ -51,6 +53,30 @@ def fixture(root):
     return a, m, add
 
 
+def check_release(root):
+    # The published Web ZIP has a virtual manifest prefix. Source comparison
+    # uses the release commit's blob ids even when the package path changes.
+    arc = root / "aetherlang-v1-web.zip"
+    source = b"fn demo() {}"
+    manifest = b"{}"
+    with zipfile.ZipFile(arc, "x") as z:
+        z.writestr("release.json", manifest)
+        z.writestr("demo.aeth", source)
+    blob = sha1(f"blob {len(source)}\0".encode() + source).hexdigest()
+    refs = {"web/release.json": digest(manifest)}
+    record = public_records.walk(arc, refs, {blob}, None)
+    assert not refs and record["source_counts"] == {"source_equal_git_blob": 1}
+    reviewed = public_records.walk(arc, {"web/release.json": digest(manifest)}, set(), None)
+    assert reviewed["markers"]["source_review"] == 1
+    for other, why in ((digest(b"wrong"), "manifest mismatch"), (None, "no expected manifest")):
+        try:
+            public_records.walk(arc, {"web/release.json": other} if other else {}, {blob}, None)
+        except SystemExit as exc:
+            assert str(exc) == why
+        else:
+            raise AssertionError(why)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--work-dir", type=Path, required=True)
@@ -60,6 +86,7 @@ def main():
     args.work_dir.mkdir(parents=True, exist_ok=True)
     checks = 0
     with tempfile.TemporaryDirectory(dir=args.work_dir) as tmp:
+        check_release(Path(tmp))
         root = Path(tmp)/"kit"
         a, m, add = fixture(root)
         foreign = {"system": "Darwin", "machine": "arm64"}
