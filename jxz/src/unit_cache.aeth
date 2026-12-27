@@ -5,7 +5,7 @@ use host::*;
 use config::Config;
 use secure_io::{ContentDigest,content_digest,stage_bytes};
 use sha256::{Sha256,sha256_new,sha256_update,sha256_digest,sha256_hex,sha256_bytes};
-use vec::{Vec,vec_free};
+use vec::{Vec,vec_new,vec_free};
 use result::Result;
 use posix::ENOENT;
 use unit_graph::IRPart;
@@ -41,14 +41,29 @@ fn include_tool(state:*Sha256,name:*u8)->bool {
     let ok:bool=include(state,name) && include(state,image) && include_file(state,image,1073741824);
     free(image as *void);ok
 }
+fn probe_digest(state:*Sha256,bytes:*Vec<u8>)->bool {
+    let digest:[u8;65]=sha256_bytes(bytes.data,bytes.len);
+    bytes.len!=0 && include(state,&digest[0] as *u8)
+}
 fn probe(state:*Sha256,cc:*u8,flag:*u8,lock:*void)->bool {
     let args:[*u8;3]=[cc,flag,0 as *u8];
     let mut bytes:Vec<u8>=match host_capture(&args[0] as **u8,65536,lock){
         Result::Ok(v)=>v,Result::Err(_)=>{return false;},
     };
-    let digest:[u8;65]=sha256_bytes(bytes.data,bytes.len);
-    let ok:bool=bytes.len!=0 && include(state,&digest[0] as *u8);
+    let ok:bool=probe_digest(state,&mut bytes as *Vec<u8>);
     vec_free(&mut bytes as *Vec<u8>);ok
+}
+// Digest order is part of jxz.llvm.units.2, independent of completion order.
+fn include_cc_probes(state:*Sha256,cc:*u8,lock:*void,paired:bool)->bool {
+    if paired {
+        let mut version:Vec<u8>=vec_new();let mut machine:Vec<u8>=vec_new();
+        let a:*Vec<u8>=&mut version as *Vec<u8>;let b:*Vec<u8>=&mut machine as *Vec<u8>;
+        let result:i32=host_probe_pair(cc,lock,a,b);
+        let ok:bool=result>0 && probe_digest(state,a) && probe_digest(state,b);
+        vec_free(a);vec_free(b);
+        if result!=0 {return ok;}
+    }
+    probe(state,cc,"--version",lock) && probe(state,cc,"-dumpmachine",lock)
 }
 // A Clang driver can expand response files and implicit configuration that
 // neither --version nor -dumpmachine describes. Keep real and dry-run argv
@@ -80,12 +95,16 @@ fn include_driver_options(state:*Sha256,cc:*u8,opt:*u8,lock:*void)->bool {
 }
 pub fn build_key(stamp:*UnitStamp,cfg:*Config,compiler:*u8,cc:*u8,opt:*u8,strip:bool,
                  features:*u8,lock:*void,header:*u8,size:u64)->bool {
+    build_key_for_driver(stamp,cfg,compiler,cc,opt,strip,features,lock,header,size,false)
+}
+pub fn build_key_for_driver(stamp:*UnitStamp,cfg:*Config,compiler:*u8,cc:*u8,opt:*u8,strip:bool,
+                            features:*u8,lock:*void,header:*u8,size:u64,paired:bool)->bool {
     // Include both launchers and the actual Clang driver identity (xcrun,
     // wrapper scripts). Always re-run the compiler and link from fresh inputs.
     let mut digest:Sha256=sha256_new();let state:*Sha256=&mut digest as *Sha256;
     if !include(state,"jxz.llvm.units.2") || !include_tool(state,compiler) ||
-       !probe(state,compiler,"--version",lock) || !include_tool(state,cc) || !probe(state,cc,"--version",lock) ||
-       !probe(state,cc,"-dumpmachine",lock) {return false;}
+       !probe(state,compiler,"--version",lock) || !include_tool(state,cc) ||
+       !include_cc_probes(state,cc,lock,paired) {return false;}
     stamp.tools=sha256_hex(sha256_digest(digest));
     digest=sha256_new();
     if !include(state,host_os_name()) || !include(state,opt) ||

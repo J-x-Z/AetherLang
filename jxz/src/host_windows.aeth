@@ -145,6 +145,8 @@ pub fn process_run(args:**u8,stdout_path:*u8)->i32{
  let child:*WinProcess=spawn(args,output);let error:i32=host_errno();if output!=0 as *void{CloseHandle(output);}if child==0 as *WinProcess{return if error==2{127}else{126};}return wait_process(child);
 }
 pub fn host_execute(args:**u8,failure:*u8)->i32{let child:*WinProcess=spawn(args,0 as *void);if child==0 as *WinProcess{let error:i32=host_errno();host_error(failure);return if error==2{127}else{126};}return wait_process(child);}
+// The Darwin probe pair is optional. Keep the existing Windows path.
+pub fn host_probe_pair(cc:*u8,lock:*void,version:*Vec<u8>,machine:*Vec<u8>)->i32 {0}
 pub fn host_capture(args:**u8,limit:u64,lock:*void)->Result<Vec<u8>,i32>{
  capture(args,limit,lock,false)
 }

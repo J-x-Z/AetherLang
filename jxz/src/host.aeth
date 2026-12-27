@@ -1,5 +1,5 @@
 // Native project-host boundary. POSIX implementation selected by default.
-use vec::{Vec,vec_new,vec_free,vec_push};use result::Result;
+use vec::{Vec,vec_new,vec_free,vec_push,vec_reserve};use option::Option;use result::Result;
 pub use path::{path_join,make_directories,make_directories_result,directory_exists};
 pub use fs::dir_probe;pub use binary_io::read_path_bytes;
 pub use process::{process_run,environment_get,environment_tool};
@@ -8,9 +8,9 @@ use tool_path::tool_executable;
 pub fn host_image(image:*u8)->*u8 {
     match tool_executable(image) {Result::Ok(path)=>path,Result::Err(_)=>0 as *u8,}
 }
-use fd::{Descriptor,Pipe,fd_pipe,fd_close};use binary_io::fd_read_bytes;
-use process::{Command,Child,command_new,process_spawn,child_wait,child_signal,process_status_code};
-use posix::{SIGKILL,F_SETFD,FD_CLOEXEC,LOCK_EX,LOCK_NB};
+use fd::{Descriptor,Pipe,fd_pipe,fd_close,fd_read};use binary_io::fd_read_bytes;
+use process::{Command,Child,PROCESS_PIPE,command_new,process_spawn,child_wait,child_poll,child_signal,process_status_code};
+use posix::{EINTR,EMFILE,SIGKILL,F_SETFD,FD_CLOEXEC,LOCK_EX,LOCK_NB};
 extern "C" {
  fn uname(buffer:*void)->i32;fn strcmp(a:*u8,b:*u8)->i32;fn chdir(path:*u8)->i32;
  fn fopen(path:*u8,mode:*u8)->*void;fn fseek(file:*void,offset:i64,origin:i32)->i32;fn ftell(file:*void)->i64;
@@ -77,6 +77,130 @@ fn capture(argv:**u8,limit:u64,lock:*void,both:bool)->Result<Vec<u8>,i32> {
     if lock!=(0 as *void) && !host_inherit(lock,false) { failed=true; }
     if failed { vec_free(&mut bytes as *Vec<u8>); return Result::Err(1); }
     Result::Ok(bytes)
+}
+
+// Darwin has a 32-bit nfds_t. Other hosts keep serial probes.
+// fd_pipe sets CLOEXEC on both ends. Only stdout is duplicated into each
+// child, so the peer never keeps a writer alive across exec.
+struct ProbePoll {fd:i32,events:u16,returned:u16}
+extern "C" {fn poll(entries:*void,count:u32,timeout:i32)->i32;}
+struct ProbeJob {stream:Pipe,child:Child,live:bool,bytes:*Vec<u8>}
+fn probe_close(d:*Descriptor)->bool {
+    match fd_close(d){Result::Ok(_)=>true,Result::Err(_)=>false,}
+}
+fn probe_dispose(stream:*Pipe)->bool {
+    let writer:bool=probe_close(&mut stream.writer as *Descriptor);
+    probe_close(&mut stream.reader as *Descriptor) && writer
+}
+fn probe_start(job:*ProbeJob,cc:*u8,flag:*u8)->i32 {
+    let args:[*u8;3]=[cc,flag,0 as *u8];
+    let mut cmd:Command=command_new(&args[0] as **u8);
+    cmd.stdout_fd=job.stream.writer.value;
+    match process_spawn(&mut cmd as *Command){
+        Result::Ok(child)=>{job.child=child;job.live=true;},
+        // PROCESS_PIPE means the child error channel failed before fork.
+        // A descriptor error can occur after fork and cannot be retried.
+        Result::Err(failure)=>{
+            if failure.stage==PROCESS_PIPE && failure.code==EMFILE {return 0;}
+            return -1;
+        },
+    }
+    if probe_close(&mut job.stream.writer as *Descriptor) {1}else{-1}
+}
+fn probe_read(job:*ProbeJob)->bool {
+    let out:*Vec<u8>=job.bytes;
+    let remaining:u64=65536-out.len;
+    let request:u64=if remaining<4096 {remaining+1}else{4096};
+    let n:u64=match fd_read(job.stream.reader.value,out.data+out.len,request) {
+        Result::Ok(count)=>count,Result::Err(_)=>{return false;},
+    };
+    if n==0 {return probe_close(&mut job.stream.reader as *Descriptor) && out.len>0;}
+    if n>remaining {return false;}
+    out.len+=n;true
+}
+// Check exit without blocking on one process while the other fills its pipe.
+fn probe_status(job:*ProbeJob)->bool {
+    if !job.live {return true;}
+    match child_poll(&mut job.child as *Child){
+        Result::Ok(found)=>match found {
+            Option::None=>true,
+            Option::Some(status)=>{job.live=false;process_status_code(status)==0},
+        },
+        // Non-EINTR wait errors do not give us an owned PID to signal.
+        Result::Err(_)=>{job.live=false;false},
+    }
+}
+fn probe_drain(a:*ProbeJob,b:*ProbeJob)->bool {
+    let jobs:[*ProbeJob;2]=[a,b];
+    loop {
+        let mut fds:[ProbePoll;2]=[
+            ProbePoll{fd:a.stream.reader.value,events:1,returned:0},
+            ProbePoll{fd:b.stream.reader.value,events:1,returned:0}
+        ];
+        let closed:bool=fds[0].fd<0 && fds[1].fd<0;
+        if closed && (!a.live || !b.live) {return true;}
+        // If a probe closed stdout before exiting, still observe nonzero
+        // status while its peer is blocked. This is not an execution timeout.
+        let timeout:i32=if closed {1}else if (fds[0].fd<0 && a.live) || (fds[1].fd<0 && b.live) {32}else{-1};
+        let ready:i32=poll((&mut fds[0] as *ProbePoll) as *void,2,timeout);
+        if ready<0 {if host_errno()==EINTR {continue;}return false;}
+        for i in 0..2 {
+            let job:*ProbeJob=jobs[i];
+            let flags:u16=fds[i].returned;
+            // POLLERR / POLLNVAL are fatal. POLLHUP can carry unread bytes.
+            if flags!=0 && ((flags & 40)!=0 || !probe_read(job)){return false;}
+            if !probe_status(job){return false;}
+        }
+    }
+}
+// 0 permits serial fallback only before either child starts. After launch,
+// no probe is retried and no partial result can enter an incremental stamp.
+pub fn host_probe_pair(cc:*u8,lock:*void,version:*Vec<u8>,machine:*Vec<u8>)->i32 {
+    if strcmp(host_os_name(),"macos")!=0 || size_of(ProbePoll)!=8 {return 0;}
+    if !vec_reserve(version,65537) || !vec_reserve(machine,65537){return 0;}
+    let mut first:Pipe=match fd_pipe(){Result::Ok(p)=>p,Result::Err(_)=>{return 0;},};
+    let second:Pipe=match fd_pipe(){
+        Result::Ok(p)=>p,
+        Result::Err(_)=>{return if probe_dispose(&mut first as *Pipe){0}else{-1};},
+    };
+    let idle:Child=Child{pid:0,reaped:true,status:0};
+    let mut a:ProbeJob=ProbeJob{stream:first,child:idle,live:false,bytes:version};
+    let mut b:ProbeJob=ProbeJob{stream:second,child:idle,live:false,bytes:machine};
+    let left:*ProbeJob=&mut a as *ProbeJob;let right:*ProbeJob=&mut b as *ProbeJob;
+    let mut ok:bool=host_inherit(lock,true);
+    if ok {
+        let started:i32=probe_start(left,cc,"--version");
+        ok=started>0 && probe_start(right,cc,"-dumpmachine")>0;
+        let restored:bool=host_inherit(lock,false);
+        if started==0 {
+            let released:bool=probe_dispose(&mut left.stream as *Pipe);
+            if probe_dispose(&mut right.stream as *Pipe) && released && restored {return 0;}
+            return -1;
+        }
+        if !restored {ok=false;}
+        if ok {ok=probe_drain(left,right);}
+    }
+    let jobs:[*ProbeJob;2]=[left,right];
+    for i in 0..2 {
+        let job:*ProbeJob=jobs[i];
+        if !probe_dispose(&mut job.stream as *Pipe){ok=false;}
+    }
+    if !ok {
+        for i in 0..2 {
+            let job:*ProbeJob=jobs[i];
+            if job.live {child_signal(&mut job.child as *Child,SIGKILL);}
+        }
+    }
+    for i in 0..2 {
+        let job:*ProbeJob=jobs[i];
+        if job.live {
+            match child_wait(&mut job.child as *Child){
+                Result::Ok(status)=>{if process_status_code(status)!=0 {ok=false;}},
+                Result::Err(_)=>{ok=false;},
+            }
+        }
+    }
+    if ok {1}else{-1}
 }
 
 pub fn host_errno()->i32{return __errno_get();}

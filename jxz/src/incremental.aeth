@@ -2,7 +2,7 @@
 // and final link always run. Only translation units with complete stamps hit.
 use host::*;
 use unit_graph::{IRPart,read_parts,index_part};
-use unit_cache::{UnitStamp,empty_stamp,build_key,unit_args,cache_safe,unit_path,lookup,commit_unit,index_stamp};
+use unit_cache::{UnitStamp,empty_stamp,build_key_for_driver,unit_args,cache_safe,unit_path,lookup,commit_unit,index_stamp};
 use config::Config;
 use vec::{Vec,vec_new,vec_push,vec_free};
 use result::Result;
@@ -166,7 +166,12 @@ pub fn incremental_build(cfg:*Config,compiler:**u8,plan_slot:u64,links:*Vec<*u8>
         let mut s:Schedule=Schedule{cc:environment_tool("CC",driver),opt:opt,directory:directory,
             plan:text.data,prelude:parts.data[0].start,lock:lock,settings:settings,jobs:vec_new(),rebuilt:0};
         let mut base:UnitStamp=empty_stamp();
-        ok=build_key(&mut base as *UnitStamp,cfg,compiler[0],s.cc,opt,strip,features,lock,text.data,s.prelude);
+        // Only a colocated driver with two available job slots may overlap
+        // its version and target checks. Keep arbitrary wrappers serial.
+        let paired:bool=settings.jobs>=2 && sibling==&mut local[0] as *u8 &&
+            !host_windows_target() && strcmp(s.cc,sibling)==0 && !host_symbolic(s.cc);
+        ok=build_key_for_driver(&mut base as *UnitStamp,cfg,compiler[0],s.cc,opt,strip,
+            features,lock,text.data,s.prelude,paired);
         if !ok {host_error("jxz: cannot identify build inputs (set AETHC and CC to executable paths)");}
         else {ok=build_units(&mut s as *Schedule,&parts as *Vec<IRPart>,base,output,strip,links);}
         free_jobs(&mut s as *Schedule);
