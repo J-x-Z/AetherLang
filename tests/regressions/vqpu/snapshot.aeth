@@ -72,6 +72,17 @@ fn run()->Result<i32,i32> {
     let raw:*u8=b.data as *u8;
     let header:*u32=b.data as *u32;
     let before:u32=header[330];
+    // Recompute the digest so format checks are exercised independently.
+    let magic:u32=header[0];
+    if magic!=0x31535141 || header[1]!=1 {return Result::Err(66);}
+    header[0]=0x31535641; // AVS1 dense checkpoint
+    hash(raw,b.bytes);
+    if reject(im,b,caller,2,8192,128)!=VQ_SNAPSHOT {return Result::Err(64);}
+    header[0]=magic;header[1]=2;
+    hash(raw,b.bytes);
+    if reject(im,b,caller,2,8192,128)!=VQ_SNAPSHOT {return Result::Err(65);}
+    header[1]=1;
+    hash(raw,b.bytes);
     header[330]=25;
     if reject(im,b,caller,2,8192,128)!=VQ_SNAPSHOT {return Result::Err(56);}
     hash(raw,b.bytes);

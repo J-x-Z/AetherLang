@@ -22,7 +22,9 @@ export async function openGpu(shader, {inject, allowSoftware=false}={}) {
   let problem=null, current=null, closed=false, previousPlan=null, previousDigest=null;
   let submitted=0, allocations=0;
   device.lost.then(info=>{if(!closed)problem=failure("DEVICE_LOST",info.message||"WebGPU device lost");});
-  device.addEventListener("uncapturederror",e=>{problem=failure("DEVICE",e.error.message);});
+  device.addEventListener("uncapturederror",e=>{
+    if(problem?.code!=="DEVICE_LOST")problem=failure("DEVICE",e.error.message);
+  });
   const check=()=>{if(closed)throw failure("CLOSED","device closed"); if(problem)throw problem;};
   function release(){
     if (current) for(const buffer of current.buffers)buffer.destroy();
@@ -48,7 +50,7 @@ export async function openGpu(shader, {inject, allowSoftware=false}={}) {
     pipelines=await Promise.all(["initialize","gate","probability"].map(entryPoint=>
         device.createComputePipelineAsync({layout,compute:{module,entryPoint}})));
     check();
-  } catch(e) {close();throw failure(e.code||"SHADER","WebGPU initialization: "+e.message);}
+  } catch(e) {close();throw failure(e?.code||"SHADER","WebGPU initialization: "+(e?.message??e));}
   const setupMs=clock()-init;
   const cache=(param,states,part,read,gates,budget)=>{
     const table=stride*Math.max(1,gates);
@@ -144,6 +146,7 @@ export async function openGpu(shader, {inject, allowSoftware=false}={}) {
       check();
       await staging.mapAsync(GPUMapMode.READ);
       mapped=true;
+      check(); // Loss can be reported while the readback is being mapped.
       const t4=clock();
       const dataOut=new Uint8Array(staging.getMappedRange()).slice();
       staging.unmap();mapped=false;
@@ -153,9 +156,13 @@ export async function openGpu(shader, {inject, allowSoftware=false}={}) {
         deviceBytes:total,planHit,resident,allocations,setupMs,encodeMs:t2-t1-submitMs,
         submitMs,queueWaitMs:t3-t2,mapMs:t4-t3,copyMs:t5-t4,deviceRoundtripMs:t5-t0}};
     } catch(e) {
-      if(mapped)current.staging.unmap();
+      if(mapped)current?.staging.unmap();
       if(validation)await Promise.allSettled([device.popErrorScope(),device.popErrorScope()]);
-      release();throw e;
+      release();
+      // A rejected queue or map promise may carry only a DOMException.
+      // Classify loss only when device.lost actually notified this owner.
+      if(closed || (problem?.code==="DEVICE_LOST" && typeof e?.code!=="string"))check();
+      throw e??failure("EXECUTION","WebGPU operation failed");
     }
   }
   return {run,close,holds,accept(checkpoint){previousDigest=checkpoint.length?checkpoint.slice(-32):null;},

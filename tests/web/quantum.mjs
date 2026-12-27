@@ -1,6 +1,7 @@
 // Run with node tests/web/quantum.mjs <bundle> <native-reference> [results.json].
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import {createHash} from "node:crypto";
 import path from "node:path";
 import os from "node:os";
 import {spawnSync} from "node:child_process";
@@ -19,7 +20,7 @@ function ref(input,previous,tick=0,expect=true,op=0){
   const p=spawnSync(native,[file("in"),previous?file("prior"):"-",file("out"),file("save"),op,42,tick,0,0,1<<20],{encoding:"utf8"});
   assert.equal(p.status,expect?0:1,p.stderr);
   stats.native++;
-  if(!expect)return;
+  if(!expect)return p.stderr;
   return {output:Uint8Array.from(fs.readFileSync(file("out"))),checkpoint:Uint8Array.from(fs.readFileSync(file("save")))};
 }
 function diff(a,b,tol){
@@ -96,6 +97,23 @@ for(const variant of ["scalar","simd"]){
     assert.deepEqual(split,all.rows);
     const cp={...s,output:"checkpoint"};
     const first=ref(cp);
+    assert.deepEqual([...new Uint32Array(first.checkpoint.buffer,0,8)],
+      [0x31535641,1,cp.program.qubits,cp.batch,precision,cp.seed,1,first.checkpoint.length-64]);
+    // A valid transport digest alone cannot authorize an unknown AVS1
+    // version, a foreign checkpoint family, or non-normalized amplitudes.
+    for(const [offset,word] of [[0,0x31535141],[4,0],[4,2],[28,0],[32,null]]){
+      const bad=first.checkpoint.slice();
+      if(word===null)bad.fill(0,32,bad.length-32);
+      else new DataView(bad.buffer).setUint32(offset,word,true);
+      bad.set(createHash("sha256").update(bad.subarray(0,-32)).digest(),bad.length-32);
+      const status=word===null?406:405;
+      for(const op of offset===4?[0,4,5,...(precision===32?[1]:[])]:[4]){
+        assert.throws(()=>perform(cp,{op,previous:bad,tick:1}),{code:status===405?"CORRUPT":"NUMERIC"});
+        assert.deepEqual(JSON.parse(ref(cp,bad,1,false,op)),{code:status,written:0,saved:0});
+        assert.equal(core.memory().live,0);
+        stats.negative++;
+      }
+    }
     const phaseOnly={...cp,program:{qubits:2,gates:[flip(1,"z")]}};
     const next={previous:first.checkpoint,tick:1};
     const draw=perform(phaseOnly,next);
