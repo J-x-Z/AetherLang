@@ -5,6 +5,7 @@ from pathlib import Path
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--compiler',type=Path,required=True,help='Aether-written Core compiler')
 p.add_argument('--seed',type=Path,required=True,help='Rust compiler used as a shared-semantics oracle')
+p.add_argument('--seed-backends',nargs='+',choices=['c','llvm'],default=['c','llvm'])
 p.add_argument('--work-dir',type=Path,required=True)
 a=p.parse_args();work=a.work_dir.resolve();work.mkdir(parents=True,exist_ok=True)
 core=a.compiler.resolve();seed=a.seed.resolve();root=Path(__file__).resolve().parents[1];records=[]
@@ -42,12 +43,21 @@ fn main()->i32 {
  add({2},r)-5
 }
 """)
-for driver in (core,seed):
+for role,driver in (('core',core),('seed',seed)):
  run([driver,'check',nested])
  for backend in ('c','llvm'):
   for opt in ('-O0','-O2'):
-   exe=work/('operand-'+driver.name+'-'+backend+opt)
-   run([driver,'build',nested,'--backend',backend,opt,'-o',exe])
+   exe=work/('operand-'+role+'-'+backend+opt)
+   command=[driver,'build',nested,'--backend',backend,opt]
+   # A C-only Rust seed must reject LLVM. Both self-hosted backends still run.
+   if role=='seed' and backend=='llvm' and backend not in a.seed_backends:
+    rejected=exe.with_suffix('.unavailable')
+    r=run([*command,'--error-format','json','-o',rejected],1)
+    d=json.loads(r.stderr)
+    assert not r.stdout and d['code']=='E9000' and 'LLVM backend is not built' in d['message'], d
+    assert not rejected.exists(), rejected
+    continue
+   run([*command,'-o',exe])
    run([exe])
 negative={
  'argument_block':'fn g(p:&mut i32,n:i32,q:&i32)->i32{*p=n;*q} fn f()->i32{let mut x:i32=1;g(&mut x,{2},&x)}',
