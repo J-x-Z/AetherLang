@@ -6,12 +6,13 @@
 
 ## 0.4.1 巩固 · 2026-12-27 UTC
 
-`work/aetherlang-04` 从 `f85e930` 开始。`83fd9e4484ed20dc1050f667dc2f9a919e13afba` 对应最终开发包。`5425d1d` 固定[实测结果](docs/CONSOLIDATION041.md)、[安全与平台矩阵](docs/SECURITY041.md)、[更新清单](docs/CONSUMERS041.md)和[数据](docs/results/consolidation041/README.md)。最新交接提交用 `git rev-parse HEAD` 查询。0.4.1 是工程代号，实际版本串 `0.4.0-dev`。保持原有语法、ABI、日用 0.3.3 与冻结的 0.4 候选。没有推送或发布。
+`work/aetherlang-04` 从 `f85e930` 开始。macOS D9 打包源码 `83fd9e4`，Windows x64 打包源码 `17acd15`。`5425d1d` 固定 M4 结果，`d93229f` 补充[Windows 实测与命令](docs/CONSOLIDATION041.md#windows-x64-实测)、[安全与平台矩阵](docs/SECURITY041.md)和[离线复核](docs/results/consolidation041/README.md#windows-实机数据)。[消费者清单](docs/CONSUMERS041.md)保留原有观察版本。最新交接提交用 `git rev-parse HEAD` 查询。0.4.1 是工程代号，实际版本串 `0.4.0-dev`。保持原有语法、ABI、日用 0.3.3 与冻结的 0.4 候选。没有推送或发布。
 
 - M4 上两条自举链和旧程序回放通过。多数模拟收益来自共享库，需要重新编译链接或替换整套 Web 包。没有对外部应用作改动。校准未选中 Direct ISA，不强制 GPU。
 - 两项一小时长测已结束。冻结、候选、受保护三组回环服务各归还 62,508 个任务。Metal 80 个会话重开 79 次，完成 603,440 条轨迹和 12,880 条分组任务，任务释放后计量残留 0 B。设备丢失采用注入。
 - 本地原始记录从 `$BASE/PROGRESS.md`、`$BASE/integrated/logs` 及数据目录的 `samples.csv` 继续查。安装源包在 `$R/dist/aether-0.4.0-dev-macos-arm64`。`$R/web-D/SHA256SUMS` 的 SHA-256 为 `94be45acc825b23a7937dc4013dbd4f1f5163e2ad2a6f739c494cc82866ffb67`。
-- 下一次具备 Windows x64 真机条件时，先用[复验命令](docs/CONSOLIDATION041.md#其它设备的下一次验收)完成原生执行、系统密钥和 Vulkan 回归。另需 Linux 真机与移动浏览器验证。正式分发前处理上游 compiler-rt 路径标记、复核包内容并以可信身份签署。不要凭包版本串、清单自检或本地临时签名作发行判定。
+- Windows 实机 `D:\AetherLang-work\qa041-83fd9e4-1227\daily-17acd15\aethc.exe` 与同目录 `jxz.exe` 已验。`manifest.json` 的 SHA-256 为 `f8057d691a389113d630c283d53ff3d23de9921ecb3a04111c2243204afa1cda`。657 文件可复现，原生自举、Win64 ABI、工具、DPAPI 与 OpenSSL、两块 GPU 的 22q 全态和 24q 解析压力档通过。26q 和 28q 超出 512 MiB 试验上限未分配。独立包未更改旧版本入口。原始记录在 `$BASE/windows-victus6-20261227/raw`，本地包副本在同级 `sdk-17acd15-a`。
+- 仅需摘要的任务保留原路径。核显可按预算试用 `AETHER_VK_HEAP=shared`，独显可显式请求 `DEVICE_STAGE_LARGE`。两者有额外内存成本。Windows 首次 Vulkan 枚举约 14 s，批处理优先复用会话。下一项是用[原生 Linux 命令](docs/CONSOLIDATION041.md#其它设备的下一次验收)单独对照默认堆与显式读回、核对成本缓存。移动浏览器另验。正式分发前处理上游 compiler-rt 路径标记、复核包内容并以可信身份签署。
 
 快速 CPU 复验在新 shell 中运行。只在这次命令内使用候选。硬件、长测、单项复验和重建入口见[完整步骤](docs/CONSOLIDATION041.md#使用与复验)。
 
