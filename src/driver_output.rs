@@ -43,8 +43,10 @@ impl OutputFile {
         if !metadata.is_file() {
             return Err(format!("compiler did not produce a regular output file: {}", destination.display()));
         }
-        // Catch deferred write errors before replacing any previous artifact.
-        fs::File::open(&self.path).and_then(|file| file.sync_all())
+        // FlushFileBuffers requires write access. Reopen without creating or
+        // truncating, and drop the handle before the atomic replacement.
+        fs::File::options().read(true).write(cfg!(windows)).open(&self.path)
+            .and_then(|file| file.sync_all())
             .map_err(|e| format!("syncing output {}: {e}", destination.display()))?;
         fs::rename(&self.path, destination)
             .map_err(|e| format!("publishing output {}: {e}", destination.display()))
@@ -62,6 +64,25 @@ pub fn write(destination: &Path, bytes: &[u8]) -> Result<(), String> {
     file.write_all(bytes).map_err(|e| format!("writing {}: {e}", destination.display()))?;
     drop(file);
     staged.publish(destination)
+}
+
+#[test]
+fn publish_flushes_generated_and_linked_outputs_before_replacement() {
+    let file = OutputFile::temporary("c", b"old").unwrap();
+    write(&file.path, b"generated").unwrap();
+    assert_eq!(fs::read(&file.path).unwrap(), b"generated");
+
+    // Linkers write the staged path themselves, outside write().
+    let linked = OutputFile::new(&file.path).unwrap();
+    fs::write(&linked.path, b"linked").unwrap();
+    linked.publish(&file.path).unwrap();
+    assert_eq!(fs::read(&file.path).unwrap(), b"linked");
+
+    let missing = OutputFile::new(&file.path).unwrap();
+    let scratch = missing.directory.clone();
+    assert!(missing.publish(&file.path).is_err());
+    assert!(!scratch.exists());
+    assert_eq!(fs::read(&file.path).unwrap(), b"linked");
 }
 
 #[test]
