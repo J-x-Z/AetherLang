@@ -1,0 +1,250 @@
+// A single circuit enters every engine. The first execution only verifies
+// the result. Clock calls and further executions require an explicit count.
+use quantum::*;
+use quantum_density::*;
+use quantum_mps::*;
+use quantum_mps_route::*;
+use quantum_open::*;
+use quantum_pauli::PauliTerm;
+use qisa::*;
+use qregister::*;
+use vqpu::*;
+use vq_migrate::vq_migrate;
+use vec::{Vec,vec_free};
+use binary_io::read_path_bytes;
+use result::Result;
+extern "C" {
+    fn cons_clock()->u64;fn cons_cpu()->u64;
+    fn printf(fmt:*u8,...)->i32;
+    fn strtoul(s:*u8,end:**u8,base:i32)->u64;
+    fn fopen(path:*u8,mode:*u8)->*void;fn fclose(f:*void)->i32;
+    fn fwrite(ptr:*void,size:u64,count:u64,f:*void)->u64;
+}
+// Wire order and layout are shared with runtime/quantum/portable.py GATE.
+@repr(C) struct InputGate {kind:i32,target:u32,control:u32,reserved:u32,angle:f64}
+const DENSE:u32=10;
+const TRAJECTORY:u32=11;
+const LINDBLAD:u32=12;
+const BOND_ONE:u32=13;
+const OWNER:u64=37;
+struct Case {
+    mode:u32, target:u32, seed:u32, shots:u32, budget:u64,
+    output:*u8, timed:bool
+}
+struct Trial {
+    clock:[u64;8], phase:u32, selected:u32, reason:u32,
+    before:u64, after:u64, peak_execute:u64, peak_convert:u64, peak_final:u64,
+    components:u32, support:u32, cap:u32, bond:u32, swaps:u32,
+    x:f64,z:f64, true_ones:u32, reported:u32, draws:u64, jumps:u32,
+    phase_flips:u32, pair_flips:u32, m2:f64
+}
+
+fn stamp(a:*Case,r:*Trial,stage:u32) {
+    r.phase=stage;
+    if a.timed {r.clock[stage]=cons_clock();}
+}
+fn save(a:*Case,values:*Complex64,count:u64)->bool {
+    if a.timed {return true;}
+    let f:*void=fopen(a.output,"wb");
+    if f==0 as *void {return false;}
+    let written:u64=fwrite(values as *void,16,count,f);
+    fclose(f)==0 && written==count
+}
+fn chain_stats(r:*Trial,s:*QMps)->bool {
+    r.cap=s.cap;r.bond=s.peak_bond;
+    !s.approximate && s.truncations==0 && s.sum_loss==0.0
+}
+fn inspect_bank(r:*Trial,b:*QBank)->bool {
+    if r.selected==VQ_BLOCKS {
+        let mut i:u32=0;
+        while i<b.limit {if b.slots[i].axis==0 {r.components+=1;}i+=1;}
+    }
+    if r.selected==VQ_SPARSE {r.support=b.sparse.len;r.cap=b.sparse.capacity;}
+    if r.selected==VQ_MPS {return chain_stats(r,b.chain);}
+    if r.selected==VQ_ROUTED {
+        r.swaps=b.route.swaps;
+        return chain_stats(r,b.route.chain);
+    }
+    true
+}
+fn open_task(im:*QImage,a:*Case)->Result<*VQTask,i32> {
+    if a.mode==BOND_ONE {return vq_chain(im,OWNER,a.seed,a.budget,4096,1,false);}
+    if a.mode==VQ_ROUTED {return vq_routed(im,OWNER,a.seed,a.budget,4096,0,false,512,2048);}
+    vq_planned(im,OWNER,a.seed,a.budget,4096,a.mode)
+}
+fn task_body(t:*VQTask,a:*Case,r:*Trial)->Result<i32,i32> {
+    stamp(a,r,1);
+    if vq_run(t,4096)!=VQ_YIELDED {
+        if t.frame.state!=VQ_FAILED {return Result::Err(80);}
+        return Result::Err(t.frame.fault);
+    }
+    let p:*QuantumPool=t.account.pool;
+    r.before=p.used_bytes;r.peak_execute=p.peak_bytes;
+    stamp(a,r,2);
+    if a.target!=0 {
+        let old:*QBank=t.frame.bank;
+        let pc:u32=t.frame.pc;let draws:u32=t.frame.draws;
+        let err:i32=vq_migrate(t,OWNER,a.target,0);
+        if t.frame.pc!=pc || t.frame.draws!=draws {return Result::Err(81);}
+        if err!=0 {
+            if t.frame.bank!=old || p.used_bytes!=r.before {return Result::Err(82);}
+            return Result::Err(err);
+        }
+        if t.representation!=a.target {return Result::Err(83);}
+    }
+    r.after=p.used_bytes;r.peak_convert=p.peak_bytes;
+    r.selected=t.representation;r.reason=t.reason;
+    stamp(a,r,3);
+    stamp(a,r,4);
+    let b:*QBank=t.frame.bank;
+    r.x=qbank_expect(b,0,1)?;r.z=qbank_expect(b,0,0)?;
+    stamp(a,r,5);
+    if t.representation==VQ_DENSITY {
+        // No pure vector is requested for a density operator.
+        let n:u64=b.density.width as u64;
+        if !save(a,b.density.items,n*n) {return Result::Err(84);}
+    }else{
+        let packed_state:*QuantumLease=qbank_dense(b,OWNER)?;
+        let ok:bool=save(a,packed_state.state.amplitudes,packed_state.state.length);
+        quantum_lease_free(packed_state);
+        if !ok {return Result::Err(84);}
+    }
+    stamp(a,r,6);
+    if !a.timed && !inspect_bank(r,b) {return Result::Err(85);}
+    Result::Ok(0)
+}
+fn bank_trial(c:*Circuit,a:*Case,r:*Trial)->Result<i32,i32> {
+    let im:*QImage=qisa_circuit(c)?;
+    let selected:Result<*VQTask,i32>=open_task(im,a);
+    qisa_free(im);
+    let t:*VQTask=selected?;
+    let result:Result<i32,i32>=task_body(t,a,r);
+    r.peak_final=t.account.pool.peak_bytes;
+    let ok:bool=vq_cancel(t,OWNER)==0 && t.account.pool.used_bytes==0 && t.account.pool.live_states==0;
+    vq_destroy(t);
+    if !ok {return Result::Err(86);}
+    result
+}
+
+fn noisy_matrix(a:*Case,r:*Trial,d:*QDensity,noise:QNoiseBin)->Result<i32,i32>{
+    stamp(a,r,3);
+    let rc:i32=qo_lindblad(d,noise);
+    if rc!=0 {return Result::Err(rc);}
+    stamp(a,r,4);
+    r.x=qd_expect(d,0,1)?;r.z=qd_expect(d,0,0)?;
+    stamp(a,r,5);
+    let n:u64=d.width as u64;
+    if !save(a,d.items,n*n) {return Result::Err(84);}
+    stamp(a,r,6);
+    Result::Ok(0)
+}
+fn direct_body(p:*QuantumPool,s:*QuantumState,a:*Case,r:*Trial)->Result<i32,i32> {
+    r.before=p.used_bytes;r.peak_execute=p.peak_bytes;
+    stamp(a,r,2);
+    let mut noise:QNoiseBin=QNoiseBin{dt:0.5,wire:0,peer:1,omega:0.0,relax:0.42,dephase:0.12,pair:0.10};
+    if a.mode==LINDBLAD {
+        let d:*QDensity=qd_from_dense(p,s)?;
+        r.after=p.used_bytes;r.peak_convert=p.peak_bytes;
+        let result:Result<i32,i32>=noisy_matrix(a,r,d,noise);
+        qd_free(d);
+        return result;
+    }
+    r.after=p.used_bytes;r.peak_convert=p.peak_bytes;
+    stamp(a,r,3);
+    if a.mode==TRAJECTORY {
+        let probe:QOpenProbe=QOpenProbe{wire:0,readout:QReadoutError{p01:0.03,p10:0.04},
+            observable:PauliTerm{x:1,z:0,weight:1.0}};
+        let v:QTrajectoryStats=qo_batch(p,s,&mut noise as *QNoiseBin,1,probe,a.seed,0,a.shots)?;
+        stamp(a,r,4);
+        if v.shots!=a.shots || v.draws!=5*(a.shots as u64) {return Result::Err(87);}
+        r.x=v.mean;r.m2=v.m2;r.z=1.0-2.0*(v.true_ones as f64)/(v.shots as f64);
+        r.draws=v.draws;r.jumps=v.jumps;r.phase_flips=v.phase_flips;r.pair_flips=v.pair_flips;
+        r.true_ones=v.true_ones;r.reported=v.reported_ones;
+        stamp(a,r,5);
+    }else{
+        stamp(a,r,4);
+        r.x=quantum_expect(s,0,1)?;r.z=quantum_expect(s,0,0)?;
+        stamp(a,r,5);
+        if !save(a,s.amplitudes,s.length) {return Result::Err(84);}
+    }
+    stamp(a,r,6);
+    Result::Ok(0)
+}
+fn direct(c:*Circuit,a:*Case,r:*Trial)->Result<i32,i32> {
+    let p:*QuantumPool=quantum_engine_pool(a.budget,c.qubits,8)?;
+    stamp(a,r,1);
+    let lease:*QuantumLease=match quantum_simulate_in_pool(c,p) {
+        Result::Ok(v)=>v,Result::Err(e)=>{quantum_pool_close(p);return Result::Err(e);},
+    };
+    let result:Result<i32,i32>=direct_body(p,lease.state,a,r);
+    quantum_lease_free(lease);
+    r.peak_final=p.peak_bytes;
+    let ok:bool=p.used_bytes==0 && p.live_states==0;
+    quantum_pool_close(p);
+    if !ok {return Result::Err(86);}
+    result
+}
+fn trial(c:*Circuit,a:*Case,r:*Trial)->i32 {
+    stamp(a,r,0);
+    let status:Result<i32,i32>=if a.mode==DENSE || a.mode==TRAJECTORY || a.mode==LINDBLAD {
+        direct(c,a,r)
+    }else{bank_trial(c,a,r)};
+    if a.timed {r.clock[7]=cons_clock();}
+    match status {Result::Ok(value)=>value,Result::Err(e)=>e,}
+}
+fn run_all(c:*Circuit,a:*Case,iterations:u32)->i32 {
+    let mut out:Trial=Trial{clock:[0;8],phase:0,selected:a.mode,reason:0,before:0,after:0,
+        peak_execute:0,peak_convert:0,peak_final:0,components:0,support:0,cap:0,bond:0,swaps:0,x:0.0,z:0.0,
+        true_ones:0,reported:0,draws:0,jumps:0,phase_flips:0,pair_flips:0,m2:0.0};
+    let r:*Trial=&mut out as *Trial;
+    let status:i32=trial(c,a,r);
+    if status!=0 {printf("rejected %d %u\n",status,r.phase);return 0;}
+    printf("route %u %u %u %u %u %u %u\n",r.selected,r.reason,r.components,r.support,r.cap,r.bond,r.swaps);
+    printf("pool %llu %llu %llu %llu %llu\n",r.before,r.after,r.peak_execute,r.peak_convert,r.peak_final);
+    printf("result %.17g %.17g %u %u %llu %u %u %u %.17g\n",r.x,r.z,r.true_ones,r.reported,r.draws,
+           r.jumps,r.phase_flips,r.pair_flips,r.m2);
+    let x:f64=r.x;let z:f64=r.z;let selected:u32=r.selected;
+    let mut i:u32=0;
+    a.timed=true;
+    while i<iterations {
+        let cpu:u64=cons_cpu();
+        let rc:i32=trial(c,a,r);
+        let used:u64=cons_cpu()-cpu;
+        if rc!=0 || r.x!=x || r.z!=z || r.selected!=selected {return 88;}
+        let mut j:u32=0;
+        printf("ns");
+        while j<7 {printf(" %llu",r.clock[j+1]-r.clock[j]);j+=1;}
+        printf(" %llu\n",used);i+=1;
+    }
+    0
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=10 || size_of(InputGate)!=24 || size_of(Complex64)!=16 {return 90;}
+    let mut vals:[u32;7]=[0;7];
+    let mut i:u32=0;
+    while i<7 {
+        let v:u64=strtoul(argv[i+2],0 as **u8,10);
+        if v>4294967295 {return 91;}
+        vals[i]=v as u32;i+=1;
+    }
+    if vals[0]<2 || vals[0]>12 || vals[4]>1048576 || vals[5]>536870912 || vals[6]>1024 {return 92;}
+    let mut a:Case=Case{mode:vals[1],target:vals[2],seed:vals[3],shots:vals[4],budget:vals[5] as u64,
+                        output:argv[9],timed:false};
+    let mut gates:Vec<u8>=match read_path_bytes(argv[1],49152){
+        Result::Ok(v)=>v,Result::Err(e)=>{return 93;},
+    };
+    let c:*Circuit=match quantum_new(vals[0]){
+        Result::Ok(v)=>v,Result::Err(e)=>{vec_free(&mut gates as *Vec<u8>);return 94;},
+    };
+    let mut rc:i32=0;
+    if gates.len==0 || gates.len%24!=0 {rc=95;}
+    let mut j:u64=0;
+    while rc==0 && j<gates.len {
+        let g:*InputGate=(gates.data+j) as *InputGate;
+        if g.reserved!=0 || quantum_gate(c,g.kind,g.target,g.control,g.angle)!=0 {rc=96;}
+        j+=24;
+    }
+    vec_free(&mut gates as *Vec<u8>);
+    if rc==0 {rc=run_all(c,&mut a as *Case,vals[6]);}
+    quantum_free(c);rc
+}
