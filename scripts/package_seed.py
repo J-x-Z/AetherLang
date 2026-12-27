@@ -1,6 +1,7 @@
 """Scope source-path remapping and developer lookups to distribution seeds."""
 import json
 import os
+import sys
 from pathlib import Path
 
 
@@ -23,6 +24,11 @@ def seed_environment(base, roots, *, linux_llvm=False):
     # rustc applies the last matching prefix. Remap the most specific last.
     args = [f"--remap-path-prefix={src}={dst}"
             for src, dst in sorted(roots.items(), key=lambda pair: len(pair[0].parts))]
+    # Apple ld hashes its debug map into LC_UUID before Rust strips the
+    # finished LTO image. Omit the map at link time for distribution seeds.
+    # Keep the UUID, symbols and code signature on the shipped executable.
+    if sys.platform == "darwin" and not linux_llvm:
+        args.append("-Clink-arg=-Wl,-S")
     if linux_llvm:
         args.append("-Clink-arg=-Wl,-rpath,$ORIGIN/lib")
     if "CARGO_ENCODED_RUSTFLAGS" in env or "RUSTFLAGS" in env:

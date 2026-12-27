@@ -46,9 +46,10 @@ fn main(){
         pass
     else:
         raise AssertionError("literal source prefix admitted")
-    for extra in ({}, {"RUSTFLAGS": "--cfg retain_me"},
-                  {"CARGO_ENCODED_RUSTFLAGS": "--cfg\x1fretain_me", "RUSTFLAGS": "--bad"}):
-        env = seed_environment(dict(base, **extra), roots)
+
+    def build(dest, extra):
+        roots = seed_roots(base, root, dest, vendor)
+        env = seed_environment(dict(base, CARGO_TARGET_DIR=str(dest), **extra), roots)
         assert env["AETHER_PACKAGED_SEED"] == "1"
         cargo = ["sh", "-ec", '. ./scripts/toolchain.sh; cd "$1"; shift; aether_cargo "$@"',
                  "seed-test", root, "build", "--offline", "--release", "--quiet"]
@@ -56,10 +57,28 @@ fn main(){
             cargo.extend(["--config", env["AETHER_SEED_CARGO_CONFIG"]])
         assert "AETHER_PACKAGED_SEED" not in base
         subprocess.run(cargo, check=True, cwd=ROOT, env=env)
-        exe = target / "release/seedtest"
+        exe = dest / "release/seedtest"
         check_seed(exe, roots)
         observed = subprocess.check_output([exe], text=True).strip()
         assert observed.endswith("/rust-deps/path-test/leaf.rs"), observed
+        return exe
+
+    for extra in ({}, {"RUSTFLAGS": "--cfg retain_me"},
+                  {"CARGO_ENCODED_RUSTFLAGS": "--cfg\x1fretain_me", "RUSTFLAGS": "--bad"}):
+        build(target, extra)
+    # Debug-map paths can enter LC_UUID even when later processing strips
+    # every debug section. Compare complete signed images, including LC_UUID.
+    if sys.platform == "darwin":
+        expected = None
+        for dest in (work / "out", work / "other-path"):
+            image = build(dest, {"CARGO_PROFILE_RELEASE_LTO": "true",
+                                 "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "1"})
+            subprocess.run(["codesign", "--verify", "--strict", image], check=True)
+            assert "UUID:" in subprocess.check_output(["dwarfdump", "--uuid", image], text=True)
+            if expected is None:
+                expected = image.read_bytes()
+            assert image.read_bytes() == expected, "distribution seed changed across output roots"
+        print("Darwin: full bytes and signatures agree across clean target roots")
     linux = seed_environment(base, roots, linux_llvm=True)
     flags = json.loads(linux["AETHER_SEED_CARGO_CONFIG"].split("=", 1)[1])
     assert flags[-1] == "-Clink-arg=-Wl,-rpath,$ORIGIN/lib"
