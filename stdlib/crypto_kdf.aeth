@@ -1,0 +1,60 @@
+// Optional OpenSSL 3+ HKDF binding. See RFC 5869 section 2 and EVP_KDF-HKDF(7).
+use bytes::Bytes;
+use result::Result;
+use crypto_provider::{crypto_clean,CRYPTO_PROFILE,CRYPTO_MEMORY,CRYPTO_UNAVAILABLE};
+
+// Public OSSL_PARAM layout from openssl/core.h. OpenSSL constructs each entry.
+#[repr(C)]
+struct KdfParam { key:*u8, data_type:u32, data:*void, data_size:usize, return_size:usize }
+extern "C" {
+    fn EVP_KDF_fetch(ctx:*void,name:*u8,props:*u8)->*void;
+    fn EVP_KDF_free(kdf:*void);
+    fn EVP_KDF_CTX_new(kdf:*void)->*void;
+    fn EVP_KDF_CTX_free(ctx:*void);
+    fn EVP_KDF_derive(ctx:*void,out:*u8,n:usize,params:*KdfParam)->i32;
+    fn OSSL_PARAM_construct_utf8_string(key:*u8,data:*u8,n:usize)->KdfParam;
+    fn OSSL_PARAM_construct_octet_string(key:*u8,data:*void,n:usize)->KdfParam;
+    fn OSSL_PARAM_construct_end()->KdfParam;
+}
+
+fn range_ok(view:Bytes)->bool {
+    let max:u64=(-1 as usize) as u64;
+    view.data!=0 as *u8 && view.len<=max/2 && view.len<=max-(view.data as u64)
+}
+fn input_ok(view:Bytes,out:Bytes)->bool {
+    if view.len==0 {return true;}
+    if !range_ok(view) {return false;}
+    let a:u64=view.data as u64;
+    let b:u64=out.data as u64;
+    if a<=b {return b-a>=view.len;}
+    a-b>=out.len
+}
+fn octets(name:*u8,view:Bytes)->KdfParam {
+    let data:*u8=if view.len==0 {""} else {view.data};
+    OSSL_PARAM_construct_octet_string(name,data as *void,view.len as usize)
+}
+
+// Extract and expand into a separate writable buffer. All inputs are borrowed.
+// Use nonempty key material, optional salt, 0..1024 info bytes, 1..8160 output
+// bytes. Invalid views leave output untouched. Provider failures wipe it.
+// The caller owns and clears the derived key after its last use.
+pub fn crypto_hkdf_sha256(ikm:Bytes,salt:Bytes,info:Bytes,out:Bytes)->Result<(),i32> {
+    if !range_ok(out) || out.len==0 || out.len>8160 || ikm.len==0 || info.len>1024 ||
+       !input_ok(ikm,out) || !input_ok(salt,out) || !input_ok(info,out) {
+        return Result::Err(CRYPTO_PROFILE);
+    }
+    let kdf:*void=EVP_KDF_fetch(0 as *void,"HKDF",0 as *u8);
+    if kdf==0 as *void {crypto_clean(out);return Result::Err(CRYPTO_UNAVAILABLE);}
+    let ctx:*void=EVP_KDF_CTX_new(kdf);
+    EVP_KDF_free(kdf);
+    if ctx==0 as *void {crypto_clean(out);return Result::Err(CRYPTO_MEMORY);}
+    let params:[KdfParam;5]=[
+        OSSL_PARAM_construct_utf8_string("digest","SHA256",0),
+        octets("key",ikm),octets("salt",salt),octets("info",info),
+        OSSL_PARAM_construct_end()
+    ];
+    let ok:bool=EVP_KDF_derive(ctx,out.data,out.len as usize,&params[0] as *KdfParam)==1;
+    EVP_KDF_CTX_free(ctx);
+    if !ok {crypto_clean(out);return Result::Err(CRYPTO_UNAVAILABLE);}
+    Result::Ok(())
+}

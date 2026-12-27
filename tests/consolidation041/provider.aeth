@@ -1,0 +1,135 @@
+// Public RFC 5869 Appendix A and NIST GCM-AES256 example 5 only.
+// The fixed IV and public key material belong to these known-answer tests.
+use bytes::Bytes;
+use crypto_kdf::crypto_hkdf_sha256;
+use crypto_provider::{CRYPTO_PROFILE,CRYPTO_UNAVAILABLE,crypto_clean};
+use result::Result;
+extern "C" {
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn CRYPTO_memcmp(a:*void,b:*void,n:usize)->i32;
+    fn OPENSSL_hexstr2buf_ex(buf:*u8,n:usize,used:*usize,text:*u8,sep:i8)->i32;
+    fn EVP_CIPHER_CTX_new()->*void;
+    fn EVP_CIPHER_CTX_free(ctx:*void);
+    fn EVP_aes_256_gcm()->*void;
+    fn EVP_CipherInit_ex2(ctx:*void,cipher:*void,key:*u8,iv:*u8,enc:i32,params:*void)->i32;
+    fn EVP_CipherUpdate(ctx:*void,out:*u8,n:*i32,src:*u8,len:i32)->i32;
+    fn EVP_CipherFinal_ex(ctx:*void,out:*u8,n:*i32)->i32;
+    fn EVP_CIPHER_CTX_ctrl(ctx:*void,cmd:i32,n:i32,data:*void)->i32;
+}
+fn hex(text:*u8,out:*u8,n:usize)->bool {
+    let mut used:usize=0;
+    OPENSSL_hexstr2buf_ex(out,n,&mut used as *usize,text,0)==1 && used==n
+}
+fn view(data:*u8,n:u64)->Bytes {Bytes{data:data,len:n}}
+fn derive(key:Bytes,salt:Bytes,info:Bytes,out:Bytes)->i32 {
+    match crypto_hkdf_sha256(key,salt,info,out) {Result::Ok(_)=>0,Result::Err(e)=>e}
+}
+fn vector(key:Bytes,salt:Bytes,info:Bytes,n:u64,text:*u8)->bool {
+    let mut want:[u8;82]=[0;82];
+    let mut got:[u8;84]=[165;84];
+    let out:Bytes=view(&mut got[1] as *u8,n);
+    let ok:bool=n<=82 && hex(text,&mut want[0] as *u8,n as usize) &&
+        derive(key,salt,info,out)==0 && got[0]==165 && got[n+1]==165 &&
+        CRYPTO_memcmp(out.data as *void,&want[0] as *u8 as *void,n as usize)==0;
+    crypto_clean(out);
+    ok
+}
+fn hkdf(unavailable:bool)->i32 {
+    let ikm:[u8;22]=[11;22];
+    let key:Bytes=view(&ikm[0] as *u8,22);
+    let nil:Bytes=view(0 as *u8,0);
+    let mut buf:[u8;8161]=[165;8161];
+    let out:*u8=&mut buf[0] as *u8;
+    if unavailable {
+        if derive(key,nil,nil,view(out,42))!=CRYPTO_UNAVAILABLE {return 11;}
+        let mut j:u64=0;
+        while j<42 {if buf[j]!=0 {return 12;} j+=1;}
+        if buf[42]!=165 {return 13;}
+        return 0;
+    }
+    let salt:[u8;13]=[0,1,2,3,4,5,6,7,8,9,10,11,12];
+    let info:[u8;10]=[240,241,242,243,244,245,246,247,248,249];
+    if !vector(key,view(&salt[0] as *u8,13),view(&info[0] as *u8,10),42,
+        "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865") {return 21;}
+    let mut a:[u8;80]=[0;80];
+    let mut b:[u8;80]=[0;80];
+    let mut c:[u8;80]=[0;80];
+    let mut i:u64=0;
+    while i<80 {a[i]=i as u8;b[i]=(i+96) as u8;c[i]=(i+176) as u8;i+=1;}
+    if !vector(view(&a[0] as *u8,80),view(&b[0] as *u8,80),view(&c[0] as *u8,80),82,
+        "b11e398dc80327a1c8e7f78c596a49344f012eda2d4efad8a050cc4c19afa97c59045a99cac7827271cb41c65e590e09da3275600c2f09b8367793a9aca3db71cc30c58179ec3e87c14c01d5c1f3434f1d87") {return 22;}
+    if !vector(key,nil,nil,42,
+        "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8") {return 23;}
+    let dest:Bytes=view(out,42);
+    let bad:Bytes=view(0 as *u8,1);
+    let context:[u8;1025]=[1;1025];
+    if derive(nil,nil,nil,dest)!=CRYPTO_PROFILE || derive(bad,nil,nil,dest)!=CRYPTO_PROFILE ||
+       derive(view(key.data,18446744073709551615),nil,nil,dest)!=CRYPTO_PROFILE ||
+       derive(key,bad,nil,dest)!=CRYPTO_PROFILE || derive(key,nil,bad,dest)!=CRYPTO_PROFILE ||
+       derive(key,nil,nil,bad)!=CRYPTO_PROFILE || derive(key,nil,nil,view(out,0))!=CRYPTO_PROFILE ||
+       derive(key,nil,nil,view(out,8161))!=CRYPTO_PROFILE ||
+       derive(key,nil,view(&context[0] as *u8,1025),dest)!=CRYPTO_PROFILE ||
+       derive(view(out,22),nil,nil,view(out+1,42))!=CRYPTO_PROFILE ||
+       derive(key,view(out+41,2),nil,dest)!=CRYPTO_PROFILE ||
+       derive(key,nil,dest,dest)!=CRYPTO_PROFILE {return 24;}
+    i=0;
+    while i<8161 {if buf[i]!=165 {return 25;} i+=1;}
+    if derive(key,nil,view(&context[0] as *u8,1024),view(out,8160))!=0 || buf[8160]!=165 {return 26;}
+    crypto_clean(view(out,8160));
+    0
+}
+
+// One 60-byte message with 20 bytes of associated data and a 128-bit tag.
+const GET_TAG:i32=16;
+const SET_TAG:i32=17;
+fn gcm_case(enc:i32,bad_tag:bool)->bool {
+    let mut key:[u8;32]=[0;32];
+    let mut iv:[u8;12]=[0;12];
+    let mut aad:[u8;20]=[0;20];
+    let mut plain:[u8;60]=[0;60];
+    let mut cipher:[u8;60]=[0;60];
+    let mut tag:[u8;16]=[0;16];
+    if !hex("feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308",&mut key[0] as *u8,32) ||
+       !hex("cafebabefacedbaddecaf888",&mut iv[0] as *u8,12) ||
+       !hex("3ad77bb40d7a3660a89ecaf32466ef97f5d3d585",&mut aad[0] as *u8,20) ||
+       !hex("d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",&mut plain[0] as *u8,60) ||
+       !hex("522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662",&mut cipher[0] as *u8,60) ||
+       !hex("e097195f4532da895fb917a5a55c6aa0",&mut tag[0] as *u8,16) {return false;}
+    if bad_tag {tag[0]=tag[0]^1;}
+    let src:*u8=if enc==1 {&plain[0] as *u8} else {&cipher[0] as *u8};
+    let want:*u8=if enc==1 {&cipher[0] as *u8} else {&plain[0] as *u8};
+    let mut buf:[u8;96]=[0;96];
+    let mut mac:[u8;16]=[0;16];
+    let out:*u8=&mut buf[0] as *u8;
+    let mut n:i32=0;
+    let ctx:*void=EVP_CIPHER_CTX_new();
+    if ctx==0 as *void {return false;}
+    let mut ok:bool=EVP_CipherInit_ex2(ctx,EVP_aes_256_gcm(),&key[0] as *u8,&iv[0] as *u8,enc,0 as *void)==1 &&
+        EVP_CipherUpdate(ctx,0 as *u8,&mut n as *i32,&aad[0] as *u8,20)==1 &&
+        EVP_CipherUpdate(ctx,out,&mut n as *i32,src,60)==1 && n==60;
+    if ok && enc==0 {ok=EVP_CIPHER_CTX_ctrl(ctx,SET_TAG,16,&mut tag[0] as *u8 as *void)==1;}
+    if ok {
+        let status:i32=EVP_CipherFinal_ex(ctx,out+60,&mut n as *i32);
+        if bad_tag {ok=status==0;}
+        else {
+            ok=status==1 && n==0 && CRYPTO_memcmp(out as *void,want as *void,60)==0;
+            if ok && enc==1 {
+                ok=EVP_CIPHER_CTX_ctrl(ctx,GET_TAG,16,&mut mac[0] as *u8 as *void)==1 &&
+                   CRYPTO_memcmp(&mac[0] as *u8 as *void,&tag[0] as *u8 as *void,16)==0;
+            }
+        }
+    }
+    EVP_CIPHER_CTX_free(ctx);
+    crypto_clean(view(out,96));
+    ok
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc==2 && strcmp(argv[1],"--expect-unavailable")==0 {return hkdf(true);}
+    if argc!=1 {return 2;}
+    let status:i32=hkdf(false);
+    if status!=0 {return status;}
+    if !gcm_case(1,false) {return 31;}
+    if !gcm_case(0,false) {return 32;}
+    if !gcm_case(0,true) {return 33;}
+    0
+}
