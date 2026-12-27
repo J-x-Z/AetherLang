@@ -2,6 +2,10 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 static unsigned fills;
 #ifndef SECRET_TEST_DIRECT
@@ -11,6 +15,10 @@ static unsigned releases;
 #endif
 int32_t secret_test_fill(uint8_t *p, uint64_t length) {
     if (!p || length != 257) return 61;
+#ifdef _WIN32
+    /* Both test paths read binary frames. Disable CRLF and Ctrl-Z handling. */
+    if (!fills && _setmode(_fileno(stdin), _O_BINARY) == -1) return 60;
+#endif
 #ifndef SECRET_TEST_DIRECT
     if (watched && p != watched) return 61;
     watched = p;
