@@ -9,7 +9,7 @@ use bytes::bytes_from_vec;
 use json::*;
 use vq_format::literal;
 use quantum_portable::{qp_name,qp_uint};
-use statevector::SV_REVISION;
+use statevector::{SV_REVISION,SVLayout,sv_layout_f32};
 use compute_placement::{CostPoint,place_same_key,PLACE_CPU};
 use compute::COMPUTE_VULKAN;
 use device::{DEVICE_STAGE_MIN,DEVICE_STAGE_WINDOW};
@@ -19,19 +19,21 @@ extern "C" {fn printf(s:*u8,...)->i32;}
 
 // Legacy schedule/1 samples lack the entire split. Once present, all three
 // fields describe exactly one sv_submit followed by at most one sv_read.
-fn validate_transfers(row:*JsonValue,engine:u32,total:u64)->Result<(),i32> {
+fn validate_transfers(row:*JsonValue,engine:u32,total:u64,upload:u64,download:u64)->Result<(),i32> {
     if json_get(row,"compute_submits")==0 as *JsonValue &&
        json_get(row,"transfer_submits")==0 as *JsonValue &&
        json_get(row,"transfer_bytes")==0 as *JsonValue {return Result::Ok(());}
     let dispatch:u64=timing(row,"compute_submits")?;
     let copies:u64=timing(row,"transfer_submits")?;
     let staged:u64=timing(row,"transfer_bytes")?;
+    let up:u64=timing(row,"bytes_up")?;
+    let down:u64=timing(row,"bytes_down")?;
+    if up!=upload || down!=download {return Result::Err(JSON_RANGE);}
     let expected:u64=if engine==PLACE_CPU {0 as u64} else {1 as u64};
     if dispatch!=expected || copies+dispatch!=total {return Result::Err(JSON_RANGE);}
     if copies==0 {
         if staged!=0 {return Result::Err(JSON_RANGE);}
     } else {
-        let down:u64=timing(row,"bytes_down")?;
         // Only the final window can be short. A coherent tail may follow.
         if (engine as i32)!=COMPUTE_VULKAN || staged>down || staged%4!=0 ||
            (staged<down && staged%DEVICE_STAGE_WINDOW!=0) ||
@@ -67,6 +69,16 @@ fn receipt(r:*JsonValue)->Result<CostPoint,i32> {
     }
     let mut row:*JsonValue=rows.first;
     let split:bool=json_get(row,"compute_submits")!=0 as *JsonValue;
+    let mut upload:u64=0;
+    let mut download:u64=0;
+    if split && p.engine!=PLACE_CPU {
+        let layout:SVLayout=match sv_layout_f32(p.shape.scale,p.shape.batch,p.shape.layers) {
+            Result::Ok(x)=>x,
+            Result::Err(_)=>{return Result::Err(JSON_RANGE);}
+        };
+        upload=4*((layout.words+layout.coeffs+layout.groups) as u64);
+        download=4*(if p.shape.shots==0 {layout.elements as u64} else {layout.parts as u64});
+    }
     let mut durations:[u64;101]=[0;101];
     let mut i:u32=0;
     while row!=0 as *JsonValue {
@@ -74,7 +86,8 @@ fn receipt(r:*JsonValue)->Result<CostPoint,i32> {
         let submits:u64=timing(row,"submits")?;
         let passes:u64=timing(row,"passes")?;
         if split!=(json_get(row,"compute_submits")!=0 as *JsonValue) {return Result::Err(JSON_RANGE);}
-        validate_transfers(row,p.engine,submits)?;
+        validate_transfers(row,p.engine,submits,upload,download)?;
+        if p.shape.resident!=0 {upload=0;}
         if ns==0 || (i==0 && p.first!=ns) {return Result::Err(JSON_RANGE);}
         if p.engine==PLACE_CPU {
             if submits!=0 || passes!=0 {return Result::Err(JSON_RANGE);}

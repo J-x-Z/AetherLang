@@ -37,6 +37,10 @@ fn trials()->Result<(),i32> {
     verify(12,1025,false)?;
     let c:*Circuit=quantum_new(8)?;
     let p:*SVPlan=sv_compile_f32(c,1,7,4,731)?;
+    // Empty circuits still bind an eight-float coefficient buffer. Count
+    // every word, not just the state and the nonempty-gate formula.
+    let expected:u64=4*(512+4+2+4+8+16)+98304+1048576;
+    if p.device_bytes!=expected {sv_free(p);quantum_free(c);return Result::Err(74);}
     let h:*SVHost=sv_host(p,65536)?;
     // A negative stripe must not cancel an invalid positive stripe.
     h.partial[0]= -0.5;h.partial[2]=1.5;

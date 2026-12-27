@@ -124,6 +124,13 @@ fn run(s:*DeviceSession,n:u32,batch:u32,shots:u32,depth:u32)->Result<(),i32> {
     let mut elapsed:u64=0;let mut queue:u64=0;
     if s!=0 as *DeviceSession {
         let before:u64=s.queue.used;
+        p.parts+=1;
+        let refused:bool=match sv_bind(s,p) {
+            Result::Err(code)=>code==COMPUTE_ARGUMENT,
+            Result::Ok(unexpected)=>{sv_release(unexpected);false}
+        };
+        p.parts-=1;
+        must(refused && s.queue.used==before,75)?;
         let bind:*SVBinding=sv_bind(s,p)?;
         must(sv_submit(bind)==COMPUTE_ARGUMENT,64)?;
         ok(sv_upload(bind,h))?;

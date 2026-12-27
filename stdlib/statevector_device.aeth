@@ -25,7 +25,12 @@ fn bind_buffer(b:*SVBinding,kind:u32,n:u32)->Result<(),i32> {
     b.keys[b.used]=device_alloc(b.session,kind,n)?;b.used+=1;Result::Ok(())
 }
 fn allocate(b:*SVBinding,p:*SVPlan)->Result<(),i32> {
-    b.plan=p;b.words=4+3*p.gates;b.coeffs=if p.gates==0 {8} else {8*p.gates};
+    let layout:SVLayout=sv_layout_f32(p.n,p.batch,p.gates)?;
+    if p.elements!=layout.elements || p.parts!=layout.parts || p.groups!=layout.groups ||
+       p.plan[0]!=layout.pairs || p.plan[1]!=layout.shift || p.plan[2]!=p.gates {
+        return Result::Err(COMPUTE_ARGUMENT);
+    }
+    b.plan=p;b.words=layout.words;b.coeffs=layout.coeffs;
     bind_buffer(b,DEV_U32,b.words)?;
     bind_buffer(b,DEV_F32,b.coeffs)?;
     bind_buffer(b,DEV_F32,p.elements)?;

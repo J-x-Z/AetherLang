@@ -65,6 +65,7 @@ def verify(raw, vendor, runtime, readback):
           first_ns=rows[0]["total_ns"], p50_ns=warm[1], p95_ns=warm[2])
     check(raw, cold_ns=profile["first_ns"] + profile["setup_ns"])
     return dict(device=gpu["device"], device_id=gpu["device_id"], driver=gpu["driver"],
+                device_available_bytes=gpu["device_available_bytes"],
                 selected=raw["selected"], fallback=raw["fallback"], profile=profile,
                 norm_error=raw["norm_error"], max_cpu_delta=raw["max_cpu_delta"],
                 cold_ns=raw["cold_ns"], cold_including_selection_ns=raw["cold_including_selection_ns"],
@@ -84,7 +85,7 @@ def main():
     kit, cc, out = args.kit.resolve(), args.cc.resolve(), args.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
     report = dict(status="failed", stage="preflight", vendor=args.vendor, readback=args.readback,
-                  heap=os.environ.get("AETHER_VK_HEAP") or "default",
+                  heap_requested=os.environ.get("AETHER_VK_HEAP") or "default",
                   generate=GENERATE, bench=BENCH, exit_codes={})
     env = dict(os.environ, CC=str(cc), AETHER_PATH=str(kit / "stdlib"), AETHER_VK_VENDOR=args.vendor,
                TMP=str(out), TEMP=str(out), TMPDIR=str(out), PATH=str(cc.parent) + os.pathsep + os.environ["PATH"])
@@ -109,10 +110,15 @@ def main():
         if not source.is_file():
             source = here.parent / "schedule" / "circuit.aeth"
         scheduler = kit / "aether-schedule.exe"
-        report.update(source_sha256=digest(source), runtime_sha256=digest(scheduler))
+        provider = kit / "runtime/device/vulkan.dll"
+        report.update(source_sha256=digest(source), runtime_sha256=digest(scheduler),
+                      provider_sha256=digest(provider))
         if (kit / "manifest.json").is_file():
             manifest = json.loads((kit / "manifest.json").read_bytes())
             report.update(version=manifest.get("version"), source_commit=manifest.get("source_commit"))
+            pins = {entry["name"]: entry["sha256"] for entry in manifest["files"]}
+            check(pins, **{"aether-schedule.exe": report["runtime_sha256"],
+                           "runtime/device/vulkan.dll": report["provider_sha256"]})
         generator = out / "generate.exe"
         run("compile", kit / "aethc.exe", "build", source, "--sysroot", kit, "--cc", cc,
             "--backend", "llvm", "-O2", "-l", "bcrypt", "-l", "shell32", "-o", generator)
@@ -128,7 +134,8 @@ def main():
         check(cost, schema="aether.cost/1", points=[raw["profile"]])
         original = digest(out / "costs.json")
         invalid = out / "invalid.json"
-        for key, value in (("transfer_bytes", 4), ("transfer_submits", 1), ("compute_submits", 2)):
+        for key, value in (("transfer_bytes", 4), ("transfer_submits", 1), ("compute_submits", 2),
+                           ("bytes_down", TRANSFER["bytes_down"] + 4), ("bytes_up", 0)):
             corrupt = dict(raw, samples=raw["samples"].copy())
             corrupt["samples"][1] = dict(corrupt["samples"][1], **{key: value})
             invalid.write_text(json.dumps(corrupt), encoding="utf-8")

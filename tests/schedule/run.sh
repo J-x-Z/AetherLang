@@ -185,6 +185,7 @@ jq -ne --slurpfile legacy legacy-costs.json --slurpfile cur "$training" \
 for change in '.profile.p95_ns+=1' '.samples|=.[1:]' '.profile.readout=2' \
               '.candidates[0].signature=0' '.requested="auto"' '.samples[1].submits=1' \
               '.samples[1].compute_submits=1' '.samples[1].transfer_bytes=4' \
+              '.samples[1].bytes_down+=4' 'del(.samples[1].bytes_up)' \
               'del(.samples[1].transfer_submits)' 'del(.samples[0] | .compute_submits,.transfer_submits,.transfer_bytes)'; do
     jq "$change" "$training" >inconsistent.json
     bad_cache inconsistent.json
