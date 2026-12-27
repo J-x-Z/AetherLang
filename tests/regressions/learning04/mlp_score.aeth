@@ -1,0 +1,92 @@
+// Compare aggregate scoring to the ordinary single-row forward path,
+// including the exact order of addition and ties at zero.
+use nn::*;
+use nn_model::*;
+use nn_training::*;
+use equivalence::{eq_bits,eq_from_bits};
+use result::Result;
+
+fn check(m:*NNModel,d:NNData)->Result<(),i32> {
+    let mut r:NNMetrics=nn_metric();
+    let mut z:[f64;12]=[0.0;12];
+    let mut old:[u64;49]=[0;49];
+    let mut i:u32=0;
+    while i<m.params.len {old[i]=eq_bits(m.params.values[i]);i+=1;}
+    i=0;
+    while i<d.rows {
+        let x:NNSpan=nn_span(d.x.data+((2*i) as u64),2);
+        let y:NNResult=nn_evaluate(m,x,d.labels[i],nn_span(&mut z[0] as *f64,m.width),
+                                  nn_span(0 as *f64,0),0 as *NNSampling)?;
+        r.loss+=y.loss;
+        r.count+=1;
+        if (y.logit>=0.0)==(d.labels[i]==1) {r.correct+=1;}
+        i+=1;
+    }
+    let got:NNMetrics=nn_score(m,d,0 as *NNSampling)?;
+    if got.count!=r.count || got.correct!=r.correct || eq_bits(got.loss)!=eq_bits(r.loss) ||
+       got.norm!=0.0 || got.variance!=0.0 {return Result::Err(61);}
+    i=0;
+    while i<m.params.len {
+        if old[i]!=eq_bits(m.params.values[i]) {return Result::Err(62);}
+        i+=1;
+    }
+    Result::Ok(())
+}
+
+fn error(m:*NNModel,d:NNData,s:*NNSampling,joint:bool)->i32 {
+    match nn_score_mode(m,d,s,joint) {Result::Ok(_)=>0,Result::Err(e)=>e}
+}
+
+fn test(m:*NNModel)->Result<(),i32> {
+    let mut inputs:[f64;14]=[0.5,-0.125,1.0,0.0,-1.0,2.0,3.0,-7.0,
+        eq_from_bits(0x8000000000000000),eq_from_bits(1),1.0e300,-1.0e300,0.125,0.125];
+    let mut labels:[u32;7]=[0,1,0,0,1,0,1];
+    let mut d:NNData=NNData{rows:1,columns:2,x:nn_span(&mut inputs[0] as *f64,2),labels:&mut labels[0] as *u32};
+    check(m,d)?;
+    d.rows=7;d.x.len=14;
+    m.readonly=true;
+    check(m,d)?;
+    let none:*NNSampling=0 as *NNSampling;
+    let mut s:NNSampling=NNSampling{shots:2,flip:0.0,rng:nn_random(19),draws:0};
+    if error(m,d,&mut s as *NNSampling,false)!=NN_STATE || error(m,d,none,true)!=NN_STATE ||
+       s.draws!=0 || !m.readonly {return Result::Err(63);}
+    d.x.len=13;
+    if error(m,d,none,false)!=NN_SHAPE {return Result::Err(64);}
+    d.x.len=14;
+    let inf:f64=eq_from_bits(0x7ff0000000000000);
+    let nan:f64=eq_from_bits(0x7ff8000000000001);
+    inputs[13]=nan;
+    if error(m,d,none,false)!=NN_STATE {return Result::Err(65);}
+    inputs[13]=0.125;inputs[0]=inf;
+    if error(m,d,none,false)!=NN_STATE {return Result::Err(66);}
+    inputs[0]=0.5;labels[4]=2;
+    if error(m,d,none,false)!=NN_STATE {return Result::Err(67);}
+    let k:u32=m.params.len-1;
+    m.params.values[k]=nan;
+    // Numeric error on row zero precedes the bad label on a later row.
+    if error(m,d,none,false)!=NN_NUMBER {return Result::Err(68);}
+    labels[4]=1;
+    m.params.values[k]=1.7e308;
+    if error(m,d,none,false)!=NN_NUMBER {return Result::Err(69);}
+    let mut i:u32=0;
+    while i<m.params.len {m.params.values[i]=0.0;i+=1;}
+    check(m,d)?;
+    Result::Ok(())
+}
+
+fn run()->Result<(),i32> {
+    let mut w:u32=1;
+    while w<=12 {
+        let mut seed:u64=1;
+        while seed<=9 {
+            let m:*NNModel=nn_open(NN_MLP,w,seed*137)?;
+            let result:Result<(),i32>=test(m);
+            nn_close(m);
+            result?;
+            seed+=1;
+        }
+        w+=1;
+    }
+    Result::Ok(())
+}
+fn main()->i32 {match run() {Result::Ok(_)=>0,Result::Err(e)=>e}}

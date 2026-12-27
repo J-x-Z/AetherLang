@@ -240,7 +240,7 @@ def validate(dest,info):
             raw[name]=lines
             if program=='tensor':
                 detail=tensor(lines)
-            elif program=='layouts':
+            elif program in ('layouts','mlp_cases'):
                 assert not lines
                 detail={'passed':True}
             elif program in NUMERIC:
@@ -256,7 +256,7 @@ def validate(dest,info):
     if 'model' in info['programs']:
         assert raw['retained'][1:]==raw['replay'][1:]==raw['segmented'][1:]
         for kind in ('mlp','hybrid'):
-            assert len({data[0] for op,data in raw.items() if op.startswith(kind)})==1
+            assert len({data[0] for op,data in raw.items() if op in MODES and op.startswith(kind)})==1
         error(floats(raw['hybrid_train'][2]),floats(raw['hybrid_jacobian'][2]))
     return out
 
@@ -271,13 +271,13 @@ def agree(results,field):
         assert signatures.setdefault(group,value)==value,(key,'result drift')
 
 
-def timed(exe,mode,iters,n):
-    data,meta=sample([exe,mode,iters,n])
+def timed(exe,mode,iters,n,width=None):
+    data,meta=sample([exe,mode,iters,n,*([width] if width else [])])
     lines=data.decode('ascii').splitlines()
     if 2<=mode<=6:
         meta['counts']=counts(lines.pop(),mode,iters*(n+1))
         params=lines.pop()
-        assert len(params.split())==(17 if mode<4 else 13) and all(map(math.isfinite,floats(params)))
+        assert len(params.split())==(4*(width or 4)+1 if mode<4 else 13) and all(map(math.isfinite,floats(params)))
         meta['parameters']=params
     assert len(lines)==n+1
     wall,cpu,values=zip(*(line.split() for line in lines))
@@ -288,14 +288,17 @@ def timed(exe,mode,iters,n):
 def benchmark(a,d,builds):
     summary={}
     with (d/'raw.jsonl').open('w') as raw:
-        for idx,(program,name,mode,iters) in enumerate(WORK):
+        probes=[(*case,None) for case in WORK]
+        if a.score_widths:
+            probes.extend(('model',f'mlp_score_w{w}',3,128,w) for w in (1,2,8,12))
+        for idx,(program,name,mode,iters,width) in enumerate(probes):
             keys=[k for k,v in builds.items() if program in v['programs']]
             if not keys:
                 continue
             rows=[]
             for i in range(a.pairs):
                 order=keys if (i+idx)%2==0 else keys[::-1]
-                results={k:timed(d/k/program,mode,iters,24) for k in order}
+                results={k:timed(d/k/program,mode,iters,24,width) for k in order}
                 row=dict(work=name,round=i,order=order,results=results)
                 raw.write(json.dumps(row,separators=(',',':'),allow_nan=False)+'\n')
                 raw.flush()
@@ -323,6 +326,7 @@ def main():
     p.add_argument('--heap',action='store_true',help='also meter generated-module live heap on functional runs')
     p.add_argument('--numeric',action='store_true',help='also run tensor04 mixed views, BMM and solve against NumPy')
     p.add_argument('--bench',action='store_true',help='run interleaved timing after validation')
+    p.add_argument('--score-widths',action='store_true',help='check widths 1..12, then time four additional sizes with --bench')
     p.add_argument('--pairs',type=int,default=PROTOCOL['target_pairs'])
     a=p.parse_args()
     if not __debug__ or not 1<=a.pairs<=40 or any(len(set(s))!=len(s) for s in (a.arms,a.backends)):
@@ -336,11 +340,13 @@ def main():
         import tensor04
         SOURCES.update({x:HERE.parent/f'regressions/tensor04/{x}.aeth' for x in NUMERIC})
         files.append(Path(tensor04.__file__))
+    if a.score_widths:
+        SOURCES['mlp_cases']=HERE.parent/'regressions/learning04/mlp_score.aeth'
     files.extend(SOURCES.values())
     spec=dict(schema=1,host=platform.platform(),optimization='-O2',arms=a.arms,backends=a.backends,
               files={x.name:checksum(x) for x in files},heap=a.heap,numpy=tensor04.np.__version__ if a.numeric else None,
               cpu=os.getenv('AETHER_LLVM_CPU','default'),llvm=os.getenv('AETHER_LLVM_VERSION'),
-              pairs=a.pairs if a.bench else 0,seed=137,precision='fp64',builds=build(a,d))
+              pairs=a.pairs if a.bench else 0,seed=137,score_widths=a.score_widths,precision='fp64',builds=build(a,d))
     dump(d/'context.json',spec)
     report={key:validate(d/key,v) for key,v in spec['builds'].items()}
     dump(d/'checks.json',report)

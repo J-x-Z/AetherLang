@@ -4,6 +4,7 @@ use nn::*;
 use nn_model::*;
 use nn_shots::{NNShotGradient,nn_shot_gradient};
 use result::Result;
+extern "C" {@pure fn tanh(x:f64)->f64;}
 
 pub struct NNData {rows:u32,columns:u32,x:NNSpan,labels:*u32}
 pub struct NNMetrics {count:u32,correct:u32,loss:f64,variance:f64,norm:f64}
@@ -71,11 +72,43 @@ fn update_batch(m:*NNModel,d:NNData,order:*u32,n:u32,h:NNUpdate,linear:bool,s:*N
     if s!=0 as *NNSampling {*s=stream;}
     Result::Ok(r)
 }
+// For a validated two-input MLP the last layer consumes every hidden
+// value once, in order. Preserve the nn_forward / nn_classify_features
+// evaluation order without materializing z. Row errors must precede any
+// errors from later rows. nn_data_valid bounds 2*row+1 by the u32 span.
+fn score_mlp(m:*NNModel,d:NNData)->Result<NNMetrics,i32> {
+    let mut r:NNMetrics=nn_metric();
+    let w:u32=m.width;
+    let p:*f64=&m.params.values[0] as *f64;
+    let mut row:u32=0;
+    while row<d.rows {
+        let label:u32=d.labels[row];
+        let x:f64=d.x.data[2*row];
+        let y:f64=d.x.data[2*row+1];
+        if !nn_finite(x) || !nn_finite(y) || label>1 {return Result::Err(NN_STATE);}
+        let mut score:f64=p[4*w];
+        let mut i:u32=0;
+        while i<w {
+            let hidden:f64=tanh(x*p[i]+y*p[w+i]+p[2*w+i]);
+            score+=p[3*w+i]*hidden;
+            i+=1;
+        }
+        let result:NNResult=nn_classify(score,label)?;
+        nn_account(&mut r as *NNMetrics,result,label);
+        row+=1;
+    }
+    if !nn_finite(r.loss) {return Result::Err(NN_NUMBER);}
+    Result::Ok(r)
+}
 pub fn nn_score(m:*NNModel,d:NNData,sampling:*NNSampling)->Result<NNMetrics,i32> {
     nn_score_mode(m,d,sampling,false)
 }
 pub fn nn_score_mode(m:*NNModel,d:NNData,sampling:*NNSampling,joint:bool)->Result<NNMetrics,i32> {
     if !nn_data_valid(d,m) {return Result::Err(NN_SHAPE);}
+    if !joint && sampling==0 as *NNSampling && m.kind==NN_MLP && d.columns==2 &&
+       m.width>0 && m.width<=12 && m.params.len==4*m.width+1 {
+        return score_mlp(m,d);
+    }
     let mut r:NNMetrics=nn_metric();
     let mut z:[f64;12]=[0.0;12];
     let features:NNSpan=nn_span(&mut z[0] as *f64,m.width);
