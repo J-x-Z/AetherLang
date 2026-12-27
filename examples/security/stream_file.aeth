@@ -1,0 +1,61 @@
+// A file source must stay stable for the whole operation. Use a private
+// staging directory for SQLite and pin the public certificate externally.
+// No size-dependent plaintext allocation and no plaintext temporary file.
+use result::Result;
+use asset_store::*;
+use asset_release::ReleaseId;
+use crypto_provider::*;
+use bytes::Bytes;
+use stdio_binary::fdopen_binary_read;
+use secret::{SecretBytes,secret_new};
+extern "C" {
+    fn fopen(path:*u8,mode:*u8)->*void;
+    fn fread(p:*void,size:usize,n:usize,fp:*void)->usize;
+    fn fgetc(fp:*void)->i32;
+    fn ferror(fp:*void)->i32;
+    fn fclose(fp:*void)->i32;
+}
+
+pub fn seal_file(db:*u8,r:ReleaseId,source:*u8,size:u64,certificate:Bytes,
+                 signer:&own ProviderKey)->Result<(),i32> {
+    let file:*void=fopen(source,"rb");
+    if file==0 as *void {return Result::Err(STORE_FAILED);}
+    let mut supply:_=|offset:u64,p:*u8,n:u64|->i32 {
+        if fread(p as *void,1,n as usize,file)!=n as usize {return STORE_FAILED;}
+        if offset+n==size && (fgetc(file)!=-1 || ferror(file)!=0) {return STORE_FAILED;}
+        return 0 as i32;
+    };
+    let out:Result<(),i32>=store_stream_write(db,r,size,certificate,signer,&mut supply);
+    fclose(file);
+    out
+}
+
+// Local example framing for two disposable DER inputs on one binary pipe.
+// Neither the store nor the public inventory contains private keys.
+fn frame(fp:*void)->Result<own ProviderKey,i32> {
+    let hi:i32=fgetc(fp);
+    let lo:i32=fgetc(fp);
+    if hi<0 || lo<0 {return Result::Err(CRYPTO_PROFILE);}
+    let n:u64=(hi as u64)*256+lo as u64;
+    if n==0 || n>16384 {return Result::Err(CRYPTO_PROFILE);}
+    let buf:own SecretBytes=secret_new(n)?;
+    let p:*u8=unsafe {buf.data};
+    if fread(p as *void,1,n as usize,fp)!=n as usize {return Result::Err(CRYPTO_PROFILE);}
+    crypto_import_der(Bytes{data:p,len:n},true)
+}
+
+fn rotate(db:*u8,current:ReleaseId,next:ReleaseId,former:&own ProviderKey,
+          new_cert:Bytes,fp:*void)->Result<(),i32> {
+    let reader:own ProviderKey=frame(fp)?;
+    let signer:own ProviderKey=frame(fp)?;
+    if fgetc(fp)!=-1 || ferror(fp)!=0 {return Result::Err(CRYPTO_PROFILE);}
+    store_stream_rotate(db,current,next,former,&reader,new_cert,&signer)
+}
+pub fn rotate_from_pipe(db:*u8,current:ReleaseId,next:ReleaseId,former:&own ProviderKey,
+                         new_cert:Bytes)->Result<(),i32> {
+    let fp:*void=fdopen_binary_read(0);
+    if fp==0 as *void {return Result::Err(CRYPTO_PROFILE);}
+    let out:Result<(),i32>=rotate(db,current,next,former,new_cert,fp);
+    fclose(fp);
+    out
+}

@@ -19,6 +19,8 @@ POSIX_CHECKS=tuple("tests/engineering04/"+n+".py" for n in (
     "measure","incremental","service","training","joint","shots",
     "provider","locker","hybrid_web","smoke","verification_cost","ordinary_language","numerical_language",
     "contract_language","deployment_types","type_language"))+(
+    "tests/consolidation041/stream.aeth","tests/consolidation041/stream.py",
+    "tests/consolidation041/provider.aeth","tests/consolidation041/provider.py","tests/fileveil/openssl_kat.aeth",
     "tests/engineering04/hybrid_web.mjs","tests/regressions/language04/typed.aeth",
     "tests/regressions/language04/evaluation.aeth","tests/regressions/script04/precedence.ath",
     "tests/regressions/learning04/joint.aeth","tests/regressions/learning04/shots.aeth",

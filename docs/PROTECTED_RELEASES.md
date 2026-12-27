@@ -99,3 +99,23 @@ cp -R examples/security/gate/Jxz.toml examples/security/gate/src "$GATE/"
 三个函数实际用于 [secure_asset](../stdlib/secure_asset.aeth)。[局部检查器](VERIFY.md) 验证返回许可需要三个条件、长度受两个上界限制、成功释放后剩余计数为零。测试另外穷举全部 8 个状态组合。调用次序、外部释放结果、清理降低及加密实现仍受信，回调顺序与错误处理由 `tests/security_assets.py` 验收。
 
 本机 macOS arm64 使用 [RFC 8032 第一组向量](https://www.rfc-editor.org/rfc/rfc8032.html#section-7.1)、SHA-256 的 abc 向量及 OpenSSL CLI 双向互操作。CLI 复用了同一系列库。3.5.10 可发现算法并通过签名测试，实际封装失败。3.6.5 与 4.0.3 均完成签名、CMS、旧版格式互读和事务测试。4.1.1 完成签名、封装与 CLI 解密测试。四进程同代发布恰有一个成功。独立测试在真实更新写入回滚日志、尚未提交时杀死子进程，随后校验完整性并重新加载上一代。此项覆盖进程中断，断电及损坏存储介质未测。
+
+## 分块安装和轮换
+
+`asset_store` 的分块接口只处理字节流，模型、检查点和 QISA 仍须各自的解析和语义校验。旧版单文件接口、`installed` 和清单格式不变。分块使用独立的 `stream_head` 和 `stream_body` 表及独立版本下限。迁移时从受信任的部署状态传入最低代次，不能凭空从旧表推导版本。
+
+- `store_stream_write` 要求已认证的收件人证书、发行方私钥、长度和同步源。源必须填满指定区域，否则返回非零状态。[文件适配器](../examples/security/stream_file.aeth) 检查短读和多余字节。调用方应提供稳定的源快照。单个流为 1 字节到 32 GiB，每块最多 1 MiB，摘要表最多 1 MiB。32 GiB 是格式上限。事务日志、SQLite 页缓存和提供方工作区需另算。
+- 每块通过 OpenSSL 生成独立的标准 CMS 信封，沿用既有的收件人和 AES-256-GCM 参数。[清单](../stdlib/asset_stream.aeth)由发行方签名，绑定格式、编号、用途、代次、总长度、分块大小、收件人 SPKI 和有序摘要表。摘要覆盖完整 DER。库不会从输入推导可信发行方，也不负责证书链、到期或吊销策略。
+- `store_stream_read` 在同一 SQLite 读事务内先验清单和全部信封，再逐块重新认证后同步回调。末块损坏时不会提前交付首块。回调仅在调用期间借用指针，不得重入数据库或保留指针。第二遍仍可能遇到设备、读取或应用中止。应用应暂存输出，只有最终 `Ok` 才提交。`VerifiedStream` 是该次成功读取的回执，不能再次授权。`EncryptedAsset` 是密文视图，可以复制其描述符，所有者必须保存底层存储。
+- `store_stream_rotate` 在同一写事务中核对当前代次和签名，认证全部旧块，分块更换收件人，重签新代次并清理旧索引。新发行方和收件人的授权由宿主负责。切换前应保留旧密钥和可用的受信备份，轮换不会撤销已分发的副本或擦除介质中的旧页。失败后重试整个事务，不续写半成品。
+- 发生异常中止或外部写入器清走 WAL 辅助文件时，授权宿主可显式调用 `store_recover` 以读写模式打开已有库，交给 SQLite 恢复日志。此操作既不创建文件库，也不认证内容。随后仍须执行完整的可信读取。只读加载器不会自动提权、降级到明文或接受旧版本。参见 [SQLite 只读 WAL 条件](https://www.sqlite.org/wal.html#read_only_databases)。
+- `secret` 的 `own SecretBytes` 持有固定容量内存。传值移动，借用期内不得移交，显式清理和析构均调用 `OPENSSL_cleanse`。`with_secret` 的回调失败会清理缓冲。没有默认内容格式化或持久化接口。通过裸指针复制、系统换页、崩溃转储与硬件残留都超出此保证。生产密钥优先由系统或可信提供方持有。
+
+以下测试只用一次性密钥和合成数据。日志只记状态、长度与版本，密钥走管道。测试命令依赖 Python，原生接口不依赖 Python。
+
+```sh
+python3 -B tests/consolidation041/provider.py --compiler "$BIN/aethc-native" \
+  --openssl "$O/bin/openssl" --libcrypto "$LIB" --work-dir "$OUT/evp"
+python3 -B tests/consolidation041/stream.py --compiler "$BIN/aethc-native" \
+  --openssl "$O/bin/openssl" --libcrypto "$LIB" --work-dir "$OUT/stream" --large
+```

@@ -2,8 +2,11 @@
 // signatures and CMS. A client must protect this directory against rollback.
 // Read callbacks are synchronous and must not re-enter the database.
 use asset_release::*;
-use asset_profile::ASSET_MAX_ENVELOPE;
+use asset_stream::*;
+use asset_profile::{ASSET_MAX_ENVELOPE,asset_content_length};
 use crypto_provider::*;
+use secret::{SecretBytes,secret_new,secret_clear};
+use vec::{Vec,vec_free};
 use bytes::Bytes;
 use result::Result;
 extern "C" {
@@ -25,6 +28,7 @@ extern "C" {
     fn sqlite3_column_bytes(stmt:*void,col:i32)->i32;
     fn sqlite3_finalize(stmt:*void)->i32;
     fn strncmp(a:*u8,b:*u8,n:usize)->i32;
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
 }
 pub const STORE_FAILED:i32=66;
 pub const STORE_STALE:i32=67;
@@ -55,18 +59,30 @@ fn prepare_writer(db:*void)->bool {
     sqlite3_finalize(s)==0 && ok
 }
 fn open_db(path:*u8,create:bool)->Result<*void,i32> {
+    open_mode(path,if create {6 as i32} else {1 as i32})
+}
+fn open_mode(path:*u8,mode:i32)->Result<*void,i32> {
     if path==0 as *u8 || path[0]==0 || path[0]==58 || strncmp(path,"file:",5)==0 {
         return Result::Err(STORE_FAILED);
     }
     let mut db:*void=0 as *void;
-    let mode:i32=if create {6} else {1};
     if sqlite3_open_v2(path,&mut db as **void,mode,0 as *u8)!=0 ||
        sqlite3_busy_timeout(db,3000)!=0 || !exec_sql(db,"PRAGMA trusted_schema=OFF") ||
-       (create && !prepare_writer(db)) {
+       (mode!=1 && !prepare_writer(db)) {
         sqlite3_close_v2(db);return Result::Err(STORE_FAILED);
     }
     sqlite3_limit(db,0,16908288);
     Result::Ok(db)
+}
+// Explicit owner-only recovery. Ask SQLite to recover a hot journal or
+// reopen WAL sidecars after an external writer closed. No CREATE, schema
+// changes, trust decisions or content access. Readers stay read-only.
+pub fn store_recover(path:*u8)->Result<(),i32> {
+    let db:*void=open_mode(path,2)?;
+    let ok:bool=exec_sql(db,"BEGIN IMMEDIATE") && exec_sql(db,"COMMIT");
+    if !ok {exec_sql(db,"ROLLBACK");}
+    if sqlite3_close_v2(db)!=0 || !ok {return Result::Err(STORE_FAILED);}
+    Result::Ok(())
 }
 fn prepare(db:*void,sql:*u8,id:u64)->Result<*void,i32> {
     let mut stmt:*void=0 as *void;
@@ -88,8 +104,8 @@ fn blob(stmt:*void,i:i32,limit:u64)->Result<Bytes,i32> {
     if p==0 as *u8 || n<=0 || n as u64>limit {return Result::Err(STORE_FAILED);}
     Result::Ok(Bytes{data:p,len:n as u64})
 }
-fn fresh(db:*void,r:ReleaseId)->Result<(),i32> {
-    let s:*void=prepare(db,"SELECT kind,generation FROM installed WHERE id=?1",r.id)?;
+fn fresh(db:*void,r:ReleaseId,sql:*u8)->Result<(),i32> {
+    let s:*void=prepare(db,sql,r.id)?;
     let rc:i32=sqlite3_step(s);
     let ok:bool=rc==DONE || (rc==ROW && sqlite3_column_int64(s,0)==r.kind as i64 &&
         sqlite3_column_int64(s,1)<r.generation as i64);
@@ -113,7 +129,7 @@ fn transaction<C>(db:*void,r:ReleaseId,b:ReleaseData,publisher:&own ProviderKey,
        !exec_sql(db,"CREATE TABLE IF NOT EXISTS installed(id INTEGER PRIMARY KEY,kind INTEGER NOT NULL,generation INTEGER NOT NULL,manifest BLOB NOT NULL,sig BLOB NOT NULL,cms BLOB NOT NULL)") {
         return Result::Err(STORE_FAILED);
     }
-    fresh(db,r)?;
+    fresh(db,r,"SELECT kind,generation FROM installed WHERE id=?1")?;
     let status:i32=with_release(r,b,publisher,recipient,validate)?;
     if status!=0 {return Result::Err(status);}
     persist(db,r,b)
@@ -190,4 +206,267 @@ pub fn store_read_pair<A,B>(path:*u8,first:ReleaseId,second:ReleaseId,publisher:
     // Closing the last handle also rolls back an unfinished read transaction.
     if sqlite3_close_v2(db)!=0 {return Result::Err(STORE_FAILED);}
     out
+}
+
+// The stream format is opt-in and uses separate tables. A caller must
+// never retry a failed stream as a legacy file or an unsigned asset.
+fn stream_begin(db:*void,r:ReleaseId)->Result<(),i32> {
+    if !exec_sql(db,"PRAGMA synchronous=FULL") || !exec_sql(db,"BEGIN IMMEDIATE") ||
+       !exec_sql(db,"CREATE TABLE IF NOT EXISTS stream_head(id INTEGER PRIMARY KEY,kind INTEGER NOT NULL,generation INTEGER NOT NULL,length INTEGER NOT NULL,digests BLOB NOT NULL,sig BLOB NOT NULL)") ||
+       !exec_sql(db,"CREATE TABLE IF NOT EXISTS stream_body(id INTEGER NOT NULL,generation INTEGER NOT NULL,part INTEGER NOT NULL,record BLOB NOT NULL,PRIMARY KEY(id,generation,part)) WITHOUT ROWID") {
+        return Result::Err(STORE_FAILED);
+    }
+    fresh(db,r,"SELECT kind,generation FROM stream_head WHERE id=?1")
+}
+fn stream_finish(db:*void,status:Result<(),i32>)->Result<(),i32> {
+    let mut result:Result<(),i32>=status;
+    match status {
+        Result::Ok(_)=>{if !exec_sql(db,"COMMIT") {result=Result::Err(STORE_FAILED);}},
+        Result::Err(_)=>{},
+    }
+    match result {Result::Ok(_)=>{},Result::Err(_)=>{exec_sql(db,"ROLLBACK");}}
+    if sqlite3_close_v2(db)!=0 {return Result::Err(STORE_FAILED);}
+    result
+}
+fn stream_part_sql(db:*void,sql:*u8,r:ReleaseId,part:u64)->Result<*void,i32> {
+    let s:*void=prepare(db,sql,r.id)?;
+    if sqlite3_bind_int64(s,2,r.generation as i64)!=0 || sqlite3_bind_int64(s,3,part as i64)!=0 {
+        sqlite3_finalize(s);return Result::Err(STORE_FAILED);
+    }
+    Result::Ok(s)
+}
+fn stream_insert(db:*void,v:StreamIndex,part:u64,der:Bytes)->Result<(),i32> {
+    let n:u64=stream_extent(v.length,part);
+    if n==0 || asset_content_length(der.data,der.len)!=n {return Result::Err(RELEASE_INVALID);}
+    stream_set_digest(v,part,der)?;
+    let s:*void=stream_part_sql(db,
+        "INSERT INTO stream_body(id,generation,part,record) VALUES(?1,?2,?3,?4)",v.identity,part)?;
+    let ok:bool=bind(s,4,der) && sqlite3_step(s)==DONE && sqlite3_changes(db)==1;
+    if sqlite3_finalize(s)!=0 || !ok {return Result::Err(STORE_FAILED);}
+    Result::Ok(())
+}
+fn stream_seal_one(db:*void,v:StreamIndex,part:u64,cert:&own RecipientCertificate,plain:Bytes)->Result<(),i32> {
+    let mut der:Vec<u8>=crypto_seal_for(cert,plain)?;
+    let wrote:Result<(),i32>=stream_insert(db,v,part,Bytes{data:der.data,len:der.len});
+    vec_free(&mut der as *Vec<u8>);
+    wrote
+}
+fn stream_replace(db:*void,v:StreamIndex,sig:Bytes)->Result<(),i32> {
+    let r:ReleaseId=v.identity;
+    let s:*void=prepare(db,
+        "INSERT INTO stream_head(id,kind,generation,length,digests,sig) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO UPDATE SET generation=excluded.generation,length=excluded.length,digests=excluded.digests,sig=excluded.sig WHERE stream_head.kind=excluded.kind AND stream_head.generation<excluded.generation",r.id)?;
+    let ok:bool=sqlite3_bind_int64(s,2,r.kind as i64)==0 && sqlite3_bind_int64(s,3,r.generation as i64)==0 &&
+        sqlite3_bind_int64(s,4,v.length as i64)==0 && bind(s,5,v.digests) && bind(s,6,sig) &&
+        sqlite3_step(s)==DONE && sqlite3_changes(db)==1;
+    if sqlite3_finalize(s)!=0 || !ok {return Result::Err(STORE_FAILED);}
+    let obsolete:*void=prepare(db,"DELETE FROM stream_body WHERE id=?1 AND generation<>?2",r.id)?;
+    let clean:bool=sqlite3_bind_int64(obsolete,2,r.generation as i64)==0 && sqlite3_step(obsolete)==DONE;
+    if sqlite3_finalize(obsolete)!=0 || !clean {return Result::Err(STORE_FAILED);}
+    Result::Ok(())
+}
+fn stream_publish(db:*void,v:StreamIndex,cert:&own RecipientCertificate,publisher:&own ProviderKey)->Result<(),i32> {
+    let public_key:own ProviderKey=crypto_recipient_key(cert)?;
+    let mut sig:Vec<u8>=stream_signature(v,&public_key,publisher)?;
+    let result:Result<(),i32>=stream_replace(db,v,Bytes{data:sig.data,len:sig.len});
+    vec_free(&mut sig as *Vec<u8>);
+    result
+}
+fn stream_write<R>(db:*void,r:ReleaseId,n:u64,cert:&own RecipientCertificate,
+                   publisher:&own ProviderKey,source:&mut R)->Result<(),i32> {
+    stream_begin(db,r)?;
+    let parts:u64=stream_count(n);
+    let table:own SecretBytes=secret_new(32*parts)?;
+    let hashes:Bytes=unsafe {Bytes{data:table.data,len:table.length}};
+    let index:StreamIndex=StreamIndex{identity:r,length:n,digests:hashes};
+    let mut buf:own SecretBytes=secret_new(stream_extent(n,0))?;
+    let mut i:u64=0;
+    while i<parts {
+        let extent:u64=stream_extent(n,i);
+        let plain:Bytes=unsafe {Bytes{data:buf.data,len:extent}};
+        let rc:i32=source(i*STREAM_CHUNK,plain.data,extent);
+        if rc!=0 {return Result::Err(rc);}
+        stream_seal_one(db,index,i,cert,plain)?;
+        secret_clear(&mut buf);
+        i+=1;
+    }
+    stream_publish(db,index,cert,publisher)
+}
+// A synchronous source(offset, buffer, extent) fills exactly extent
+// bytes and returns zero, or a nonzero error to roll back the generation.
+// The caller supplies a stable source and an authenticated certificate.
+pub fn store_stream_write<R>(path:*u8,r:ReleaseId,n:u64,cert:Bytes,publisher:&own ProviderKey,
+                             source:&mut R)->Result<(),i32> {
+    if !release_id_valid(r) || stream_count(n)==0 || !publisher.private_key ||
+       (publisher.algorithm!=ALG_ED25519 && publisher.algorithm!=ALG_ML_DSA65) {
+        return Result::Err(RELEASE_INVALID);
+    }
+    let recipient:own RecipientCertificate=crypto_recipient(cert)?;
+    let db:*void=open_db(path,true)?;
+    let status:Result<(),i32>=stream_write(db,r,n,&recipient,publisher,source);
+    stream_finish(db,status)
+}
+
+const INTEGER:i32=1;
+fn stream_head(db:*void,id:u64)->Result<*void,i32> {
+    prepare(db,"SELECT kind,generation,length,digests,sig FROM stream_head WHERE id=?1",id)
+}
+// The digest table borrows its row until the caller finalizes the statement.
+fn stream_metadata(s:*void,floor:ReleaseId,publisher:&own ProviderKey,
+                   recipient:&own ProviderKey)->Result<StreamIndex,i32> {
+    if sqlite3_step(s)!=ROW || sqlite3_column_type(s,0)!=INTEGER ||
+       sqlite3_column_type(s,1)!=INTEGER || sqlite3_column_type(s,2)!=INTEGER {
+        return Result::Err(STORE_FAILED);
+    }
+    let generation:i64=sqlite3_column_int64(s,1);
+    if sqlite3_column_int64(s,0)!=floor.kind as i64 || generation<floor.generation as i64 {
+        return Result::Err(STORE_STALE);
+    }
+    let n:i64=sqlite3_column_int64(s,2);
+    if n<=0 || n as u64>STREAM_MAX {return Result::Err(RELEASE_INVALID);}
+    let r:ReleaseId=ReleaseId{id:floor.id,kind:floor.kind,generation:generation as u64};
+    let table:Bytes=blob(s,3,STREAM_MAX_INDEX)?;
+    let sig:Bytes=blob(s,4,8192)?;
+    let index:StreamIndex=StreamIndex{identity:r,length:n as u64,digests:table};
+    stream_verify(index,sig,recipient,publisher)?;
+    Result::Ok(index)
+}
+fn stream_records(db:*void,v:StreamIndex)->Result<*void,i32> {
+    let s:*void=prepare(db,
+        "SELECT part,record FROM stream_body WHERE id=?1 AND generation=?2 ORDER BY part",v.identity.id)?;
+    if sqlite3_bind_int64(s,2,v.identity.generation as i64)!=0 {
+        sqlite3_finalize(s);return Result::Err(STORE_FAILED);
+    }
+    Result::Ok(s)
+}
+fn stream_one<C>(s:*void,v:StreamIndex,i:u64,recipient:&own ProviderKey,
+                 receive:&mut C)->Result<(),i32> {
+    if sqlite3_step(s)!=ROW || sqlite3_column_type(s,0)!=INTEGER ||
+       sqlite3_column_int64(s,0)!=i as i64 {return Result::Err(STORE_FAILED);}
+    let record:Bytes=blob(s,1,STREAM_RECORD_MAX)?;
+    stream_check_digest(v,i,record)?;
+    let expected:u64=stream_extent(v.length,i);
+    let mut pin:_=|data:*u8,n:u64|data!=0 as *u8 && n==expected;
+    let rc:i32=crypto_open(recipient,EncryptedAsset{data:record},&mut pin,receive)?;
+    if rc!=0 {return Result::Err(rc);}
+    Result::Ok(())
+}
+fn stream_walk<C>(db:*void,v:StreamIndex,recipient:&own ProviderKey,receive:&mut C)->Result<(),i32> {
+    let s:*void=stream_records(db,v)?;
+    let parts:u64=stream_count(v.length);
+    let mut i:u64=0;
+    while i<parts {
+        match stream_one(s,v,i,recipient,receive) {
+            Result::Ok(_)=>{},
+            Result::Err(e)=>{sqlite3_finalize(s);return Result::Err(e);},
+        }
+        i+=1;
+    }
+    let rc:i32=sqlite3_step(s);
+    if sqlite3_finalize(s)!=0 || rc!=DONE {return Result::Err(STORE_FAILED);}
+    Result::Ok(())
+}
+fn stream_checked(db:*void,s:*void,floor:ReleaseId,publisher:&own ProviderKey,
+                  recipient:&own ProviderKey)->Result<StreamIndex,i32> {
+    let index:StreamIndex=stream_metadata(s,floor,publisher,recipient)?;
+    // Authenticate the entire generation before returning any plaintext.
+    let mut discard:_=|p:*u8,n:u64|0 as i32;
+    stream_walk(db,index,recipient,&mut discard)?;
+    Result::Ok(index)
+}
+// A receipt describes this completed read only. No loader accepts a receipt
+// as a substitute for authenticating the next input.
+pub struct VerifiedStream {identity:ReleaseId,length:u64}
+
+fn stream_consume<C>(db:*void,floor:ReleaseId,publisher:&own ProviderKey,recipient:&own ProviderKey,
+                     consume:&mut C)->Result<VerifiedStream,i32> {
+    if !exec_sql(db,"BEGIN") {return Result::Err(STORE_FAILED);}
+    let s:*void=stream_head(db,floor.id)?;
+    let checked:Result<StreamIndex,i32>=stream_checked(db,s,floor,publisher,recipient);
+    let v:StreamIndex=match checked {
+        Result::Ok(index)=>index,
+        Result::Err(e)=>{sqlite3_finalize(s);return Result::Err(e);},
+    };
+    let consumed:Result<(),i32>=stream_walk(db,v,recipient,consume);
+    if sqlite3_finalize(s)!=0 {return Result::Err(STORE_FAILED);}
+    consumed?;
+    if !exec_sql(db,"COMMIT") {return Result::Err(STORE_FAILED);}
+    Result::Ok(VerifiedStream{identity:v.identity,length:v.length})
+}
+// Both passes share the same SQLite read transaction. Publish only after
+// success. A failed device, database, or callback can abort the second pass.
+// The consumer borrows each block synchronously and must stage any effects.
+pub fn store_stream_read<C>(path:*u8,floor:ReleaseId,publisher:&own ProviderKey,
+                            recipient:&own ProviderKey,consume:&mut C)->Result<VerifiedStream,i32> {
+    if !release_id_valid(floor) || !recipient.private_key || recipient.algorithm!=ALG_ML_KEM768 {
+        return Result::Err(RELEASE_INVALID);
+    }
+    let db:*void=open_db(path,false)?;
+    let out:Result<VerifiedStream,i32>=stream_consume(db,floor,publisher,recipient,consume);
+    if sqlite3_close_v2(db)!=0 {return Result::Err(STORE_FAILED);}
+    out
+}
+
+// No live scan over a table being changed. Read a single verified part,
+// close the cursor, and only then insert its replacement under a new key.
+fn stream_rotate_part(db:*void,old:StreamIndex,next:StreamIndex,part:u64,
+                      reader:&own ProviderKey,target:&own RecipientCertificate,
+                      scratch:&mut own SecretBytes)->Result<(),i32> {
+    let n:u64=stream_extent(old.length,part);
+    if n==0 || n>scratch.length {return Result::Err(RELEASE_INVALID);}
+    let dst:*u8=unsafe {scratch.data};
+    let mut receive:_=|p:*u8,count:u64|->i32 {
+        if count!=n {return RELEASE_INVALID;}
+        memcpy(dst as *void,p as *void,count as usize);
+        return 0 as i32;
+    };
+    let s:*void=stream_part_sql(db,
+        "SELECT part,record FROM stream_body WHERE id=?1 AND generation=?2 AND part=?3",old.identity,part)?;
+    let checked:Result<(),i32>=stream_one(s,old,part,reader,&mut receive);
+    if sqlite3_finalize(s)!=0 {return Result::Err(STORE_FAILED);}
+    checked?;
+    let sealed:Result<(),i32>=stream_seal_one(db,next,part,target,Bytes{data:dst,len:n});
+    secret_clear(scratch);
+    sealed
+}
+fn stream_rotate_body(db:*void,s:*void,current:ReleaseId,next:ReleaseId,old_key:&own ProviderKey,
+                      reader:&own ProviderKey,target:&own RecipientCertificate,
+                      hashes:*u8)->Result<StreamIndex,i32> {
+    let old:StreamIndex=stream_checked(db,s,current,old_key,reader)?;
+    if old.identity.generation!=current.generation {return Result::Err(STORE_STALE);}
+    let replacement:StreamIndex=StreamIndex{identity:next,length:old.length,
+        digests:Bytes{data:hashes,len:old.digests.len}};
+    let mut scratch:own SecretBytes=secret_new(stream_extent(old.length,0))?;
+    let mut part:u64=0;
+    while part<stream_count(old.length) {
+        stream_rotate_part(db,old,replacement,part,reader,target,&mut scratch)?;
+        part+=1;
+    }
+    Result::Ok(replacement)
+}
+fn stream_rekey(db:*void,current:ReleaseId,next:ReleaseId,old_key:&own ProviderKey,
+                reader:&own ProviderKey,target:&own RecipientCertificate,
+                signer:&own ProviderKey)->Result<(),i32> {
+    stream_begin(db,next)?;
+    let hashes:own SecretBytes=secret_new(STREAM_MAX_INDEX)?;
+    let s:*void=stream_head(db,current.id)?;
+    let staged:Result<StreamIndex,i32>=stream_rotate_body(db,s,current,next,old_key,reader,target,
+                                                         unsafe {hashes.data});
+    if sqlite3_finalize(s)!=0 {return Result::Err(STORE_FAILED);}
+    stream_publish(db,staged?,target,signer)
+}
+// The caller authorizes both publisher identities and the next recipient.
+// Rotation compares the exact current generation inside the writer lock.
+// All records, the inventory, and the floor change in a single transaction.
+pub fn store_stream_rotate(path:*u8,current:ReleaseId,next:ReleaseId,old_key:&own ProviderKey,
+                           reader:&own ProviderKey,new_cert:Bytes,signer:&own ProviderKey)->Result<(),i32> {
+    if !release_id_valid(current) || !release_id_valid(next) || next.id!=current.id ||
+       next.kind!=current.kind || next.generation<=current.generation ||
+       !reader.private_key || reader.algorithm!=ALG_ML_KEM768 || !signer.private_key ||
+       (signer.algorithm!=ALG_ED25519 && signer.algorithm!=ALG_ML_DSA65) {
+        return Result::Err(RELEASE_INVALID);
+    }
+    let target:own RecipientCertificate=crypto_recipient(new_cert)?;
+    let db:*void=open_db(path,true)?;
+    let status:Result<(),i32>=stream_rekey(db,current,next,old_key,reader,&target,signer);
+    stream_finish(db,status)
 }

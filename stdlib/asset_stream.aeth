@@ -1,0 +1,86 @@
+// A signed, ordered inventory of existing CMS objects. One identity per
+// stream, no keys or trust policy supplied by the inventory. Chunking is a
+// storage property. Each piece is standard provider-generated CMS DER.
+use asset_release::{ReleaseId,release_id_valid,RELEASE_INVALID};
+use crypto_provider::*;
+use bytes::Bytes;
+use result::Result;
+use sha256::sha256_hex;
+use vec::{Vec,vec_new,vec_free,vec_reserve};
+extern "C" {
+    fn snprintf(dst:*u8,len:usize,format:*u8,...)->i32;
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+}
+
+// One MiB per piece. Bound the ordered list of SHA-256 digests to one MiB
+// as well. The signed length fixes both the count and the final extent.
+pub const STREAM_CHUNK:u64=1048576;
+pub const STREAM_MAX:u64=34359738368;
+pub const STREAM_MAX_INDEX:u64=1048576;
+pub const STREAM_RECORD_MAX:u64=1114112;
+pub struct StreamIndex {identity:ReleaseId,length:u64,digests:Bytes}
+
+pub fn stream_count(length:u64)->u64 {
+    if length==0 || length>STREAM_MAX {return 0;}
+    1+(length-1)/STREAM_CHUNK
+}
+pub fn stream_extent(length:u64,part:u64)->u64 {
+    if part>=stream_count(length) {return 0;}
+    let available:u64=length-part*STREAM_CHUNK;
+    if available>STREAM_CHUNK {return STREAM_CHUNK;}
+    available
+}
+pub fn stream_index_valid(v:StreamIndex)->bool {
+    let n:u64=stream_count(v.length);
+    n!=0 && release_id_valid(v.identity) && v.digests.data!=0 as *u8 && v.digests.len==32*n
+}
+pub fn stream_set_digest(v:StreamIndex,part:u64,record:Bytes)->Result<(),i32> {
+    if !stream_index_valid(v) || part>=v.digests.len/32 || record.len==0 || record.len>STREAM_RECORD_MAX {
+        return Result::Err(RELEASE_INVALID);
+    }
+    let hash:AssetDigest=crypto_digest(record)?;
+    memcpy((v.digests.data+part*32) as *void,(&hash.bytes[0] as *u8) as *void,32);
+    Result::Ok(())
+}
+pub fn stream_check_digest(v:StreamIndex,part:u64,record:Bytes)->Result<(),i32> {
+    if !stream_index_valid(v) || part>=v.digests.len/32 || record.len==0 || record.len>STREAM_RECORD_MAX {
+        return Result::Err(RELEASE_INVALID);
+    }
+    let mut expected:AssetDigest=AssetDigest{bytes:[0;32]};
+    memcpy((&mut expected.bytes[0] as *u8) as *void,(v.digests.data+part*32) as *void,32);
+    if !crypto_equal(expected,crypto_digest(record)?) {return Result::Err(CRYPTO_REJECT);}
+    Result::Ok(())
+}
+
+// Reconstruct identical signed bytes on each side. The schema differs from
+// release_inventory so a directory cannot be used as a single file or vice versa.
+pub fn stream_inventory(v:StreamIndex,recipient:&own ProviderKey)->Result<Vec<u8>,i32> {
+    if !stream_index_valid(v) || recipient.algorithm!=ALG_ML_KEM768 {return Result::Err(RELEASE_INVALID);}
+    let k:AssetDigest=crypto_key_id(recipient)?;
+    let d:AssetDigest=crypto_digest(v.digests)?;
+    let spki:[u8;65]=sha256_hex(k.bytes);
+    let root:[u8;65]=sha256_hex(d.bytes);
+    let mut text:Vec<u8>=vec_new();
+    if !vec_reserve(&mut text as *Vec<u8>,512) {return Result::Err(CRYPTO_MEMORY);}
+    let count:i32=snprintf(text.data,512,
+        "{\"format\":\"aether.stream.1\",\"id\":%llu,\"kind\":%u,\"generation\":%llu,\"length\":%llu,\"chunk\":%llu,\"recipient\":\"%s\",\"index_sha256\":\"%s\"}\n",
+        v.identity.id,v.identity.kind,v.identity.generation,v.length,STREAM_CHUNK,&spki[0] as *u8,&root[0] as *u8);
+    if count<=0 || count>=512 {vec_free(&mut text as *Vec<u8>);return Result::Err(RELEASE_INVALID);}
+    text.len=count as u64;
+    Result::Ok(text)
+}
+pub fn stream_signature(v:StreamIndex,recipient:&own ProviderKey,publisher:&own ProviderKey)->Result<Vec<u8>,i32> {
+    let mut text:Vec<u8>=stream_inventory(v,recipient)?;
+    let result:Result<Vec<u8>,i32>=crypto_sign(publisher,Bytes{data:text.data,len:text.len});
+    vec_free(&mut text as *Vec<u8>);
+    result
+}
+pub fn stream_verify(v:StreamIndex,signature:Bytes,recipient:&own ProviderKey,
+                     publisher:&own ProviderKey)->Result<(),i32> {
+    let mut text:Vec<u8>=stream_inventory(v,recipient)?;
+    let sig:AssetSignature=AssetSignature{algorithm:publisher.algorithm,data:signature};
+    let ok:bool=crypto_verify(publisher,Bytes{data:text.data,len:text.len},sig);
+    vec_free(&mut text as *Vec<u8>);
+    if !ok {return Result::Err(CRYPTO_REJECT);}
+    Result::Ok(())
+}

@@ -1,0 +1,83 @@
+// No payload or keys on stdout. The test input is byte i modulo 251.
+use asset_store::*;
+use asset_stream::*;
+use asset_release::*;
+use provider_io::*;
+use stream_file::*;
+use crypto_provider::*;
+use result::Result;
+use parse_int::parse_bounded_i64;
+extern "C" {
+    fn printf(format:*u8,...)->i32;
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn _Exit(rc:i32);
+}
+fn number(s:*u8)->Result<u64,i32> {
+    let mut n:i64=0;
+    if !parse_bounded_i64(s,9223372036854775807,&mut n as *i64) || n<0 {return Result::Err(2);}
+    Result::Ok(n as u64)
+}
+fn run(argc:i32,a:**u8,seen:*u64)->Result<(),i32> {
+    if argc!=7 {return Result::Err(2);}
+    let op:*u8=a[1];
+    let db:*u8=a[2];
+    if strcmp(op,"recover")==0 {return store_recover(db);}
+    let r:ReleaseId=ReleaseId{id:17,kind:ASSET_CHECKPOINT,generation:number(a[3])?};
+    let n:u64=number(a[4])?;
+    if strcmp(op,"write")==0 {
+        let signer:own ProviderKey=pipe_key()?;
+        let cert:own Loaded=load_file(a[5],65536)?;
+        return seal_file(db,r,a[6],n,view(&cert),&signer);
+    }
+    if strcmp(op,"cancel")==0 || strcmp(op,"interrupt")==0 {
+        let signer:own ProviderKey=pipe_key()?;
+        let cert:own Loaded=load_file(a[5],65536)?;
+        let hard:bool=strcmp(op,"interrupt")==0;
+        let mut supply:_=|offset:u64,p:*u8,len:u64|->i32 {
+            if offset>=2*STREAM_CHUNK {
+                if hard {_Exit(73);}
+                return 72 as i32;
+            }
+            let mut i:u64=0;
+            while i<len {p[i]=((offset+i)%251) as u8;i+=1;}
+            return 0 as i32;
+        };
+        return store_stream_write(db,r,n,view(&cert),&signer,&mut supply);
+    }
+    let publisher:own ProviderKey=public_key(a[5])?;
+    if strcmp(op,"rotate")==0 {
+        let next:ReleaseId=ReleaseId{id:r.id,kind:r.kind,generation:n};
+        let cert:own Loaded=load_file(a[6],65536)?;
+        return rotate_from_pipe(db,r,next,&publisher,view(&cert));
+    }
+    if strcmp(op,"read")==0 || strcmp(op,"stop")==0 {
+        let recipient:own ProviderKey=pipe_key()?;
+        let stop:bool=strcmp(op,"stop")==0;
+        let mut check:_=|p:*u8,len:u64|->i32 {
+            let offset:u64=seen[0];
+            seen[0]+=len;
+            let mut i:u64=0;
+            while i<len {
+                if p[i]!=((offset+i)%251) as u8 {return 74 as i32;}
+                i+=1;
+            }
+            if stop {return 75 as i32;}
+            return 0 as i32;
+        };
+        let v:VerifiedStream=store_stream_read(db,r,&publisher,&recipient,&mut check)?;
+        if v.identity.generation!=n || v.identity.kind!=r.kind || v.identity.id!=r.id ||
+           v.length!=seen[0] || v.length==0 {return Result::Err(76);}
+        return Result::Ok(());
+    }
+    Result::Err(2)
+}
+fn main(argc:i32,a:**u8)->i32 {
+    if stream_count(0)!=0 || stream_count(STREAM_MAX)!=32768 ||
+       stream_extent(STREAM_MAX,32767)!=STREAM_CHUNK ||
+       stream_extent(STREAM_MAX,32768)!=0 || stream_count(STREAM_MAX+1)!=0 ||
+       stream_count(-1 as u64)!=0 {return 77;}
+    let mut seen:u64=0;
+    let rc:i32=match run(argc,a,&mut seen as *u64) {Result::Ok(_)=>0,Result::Err(e)=>e};
+    printf("%llu\n",seen);
+    rc
+}

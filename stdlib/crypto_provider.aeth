@@ -20,6 +20,7 @@ pub struct ProviderKey {key:*void,algorithm:u32,private_key:bool}
 pub struct AssetDigest {bytes:[u8;32]}
 pub struct AssetSignature {algorithm:u32,data:Bytes}
 pub struct EncryptedAsset {data:Bytes}
+pub struct RecipientCertificate {certificate:*void}
 extern "C" {
     fn OpenSSL_version(kind:i32)->*u8;
     fn OPENSSL_cleanse(ptr:*void,n:u64);
@@ -192,17 +193,39 @@ fn cms_encode(info:*void,len:u64)->Result<Vec<u8>,i32> {
     out.len=n as u64;
     Result::Ok(out)
 }
-// The DER certificate must have been authenticated by the caller. The
-// provider owns KEM, wrap, CEK generation, nonces, AEAD and CMS encoding.
-pub fn crypto_seal(cert:Bytes,plain:Bytes)->Result<Vec<u8>,i32> {
-    if cert.data==0 as *u8 || cert.len==0 || cert.len>65536 ||
-       plain.data==0 as *u8 || plain.len==0 || plain.len>ASSET_MAX_BYTES {return Result::Err(CRYPTO_PROFILE);}
+fn parse_recipient(cert:Bytes)->Result<*void,i32> {
+    if cert.data==0 as *u8 || cert.len==0 || cert.len>65536 {return Result::Err(CRYPTO_PROFILE);}
     let nil:*void=0 as *void;
     let mut cursor:*u8=cert.data;
     let x:*void=d2i_X509(nil,&mut cursor as **u8,cert.len as CLong);
     if x==nil || cursor!=cert.data+cert.len || key_kind(X509_get0_pubkey(x))!=ALG_ML_KEM768 {
         X509_free(x);ERR_clear_error();return Result::Err(CRYPTO_PROFILE);
     }
+    Result::Ok(x)
+}
+@drop
+fn release_recipient(cert:own RecipientCertificate) {unsafe {X509_free(cert.certificate);}}
+
+// The host authenticates the DER certificate. Parse one immutable snapshot
+// for a sequence of envelopes, with no need for a recipient private key.
+pub fn crypto_recipient(cert:Bytes)->Result<own RecipientCertificate,i32> {
+    let x:*void=parse_recipient(cert)?;
+    let handle:own RecipientCertificate=unsafe {RecipientCertificate{certificate:x} as own RecipientCertificate};
+    Result::Ok(handle)
+}
+pub fn crypto_recipient_key(cert:&own RecipientCertificate)->Result<own ProviderKey,i32> {
+    crypto_retain(X509_get0_pubkey(unsafe {cert.certificate}),false)
+}
+// The provider owns KEM, wrap, CEK generation, nonces, AEAD and CMS encoding.
+pub fn crypto_seal(cert:Bytes,plain:Bytes)->Result<Vec<u8>,i32> {
+    if plain.data==0 as *u8 || plain.len==0 || plain.len>ASSET_MAX_BYTES {return Result::Err(CRYPTO_PROFILE);}
+    let recipient:own RecipientCertificate=crypto_recipient(cert)?;
+    crypto_seal_for(&recipient,plain)
+}
+pub fn crypto_seal_for(recipient:&own RecipientCertificate,plain:Bytes)->Result<Vec<u8>,i32> {
+    if plain.data==0 as *u8 || plain.len==0 || plain.len>ASSET_MAX_BYTES {return Result::Err(CRYPTO_PROFILE);}
+    let nil:*void=0 as *void;
+    let x:*void=unsafe {recipient.certificate};
     let stack:*void=OPENSSL_sk_new_null();
     let src:*void=BIO_new_mem_buf(plain.data as *void,plain.len as i32);
     let mut info:*void=nil;
@@ -210,7 +233,7 @@ pub fn crypto_seal(cert:Bytes,plain:Bytes)->Result<Vec<u8>,i32> {
         info=CMS_encrypt(stack,src,EVP_aes_256_gcm(),128);
     }
     let result:Result<Vec<u8>,i32>=cms_encode(info,plain.len);
-    CMS_ContentInfo_free(info);BIO_free(src);OPENSSL_sk_free(stack);X509_free(x);ERR_clear_error();
+    CMS_ContentInfo_free(info);BIO_free(src);OPENSSL_sk_free(stack);ERR_clear_error();
     result
 }
 
