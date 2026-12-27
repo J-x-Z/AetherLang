@@ -11,12 +11,12 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def options(p, *, compiler_required=True):
+def options(p, *, compiler_required=True, devices=("metal", "vulkan")):
     p.add_argument("--compiler", type=Path, required=compiler_required)
     p.add_argument("--work-dir", type=Path, required=True)
     p.add_argument("--backends", nargs="+", choices=["c", "llvm"], default=["c", "llvm"])
     p.add_argument("--devicec", type=Path)
-    p.add_argument("--device", choices=["metal", "vulkan"])
+    p.add_argument("--device", choices=devices)
     p.add_argument("--provider", type=Path)
     p.add_argument("--spirv", action="store_true", help="require glslc even for the CPU suite")
 
@@ -52,7 +52,8 @@ class Tools(Runner):
             args.bin_dir = args.bin_dir.resolve(strict=True)
             args.devicec = args.bin_dir / "devicec"
             if self.device and not args.provider:
-                name = "metal.dylib" if self.device == "metal" else ("vulkan.dll" if os.name == "nt" else "vulkan.so")
+                name = {"metal": "metal.dylib", "cuda": "cuda.so",
+                        "vulkan": "vulkan.dll" if os.name == "nt" else "vulkan.so"}[self.device]
                 args.provider = (args.bin_dir / "runtime/device" / name).resolve(strict=True)
         self.sysroot = getattr(args, "bin_dir", None) or ROOT
         self.driver = self.sysroot / "aether-device" if self.sysroot != ROOT else self.out / "aether-device"

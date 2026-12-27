@@ -21,6 +21,7 @@ REQUIRED = (*range(1, 9), 12, 16, 17, 20, 22)
 PRESSURE = (24, 26, 28)
 CPU_DEPTH = {16: 384, 20: 160, 22: 128}
 EQUAL = ((22, 1), (16, 64), (14, 256), (12, 1024))
+DEVICE_BACKENDS = {"metal": 2, "vulkan": 3, "cuda": 4}
 
 
 def headroom():
@@ -255,7 +256,7 @@ def verify(rows, kind, q, count, caps, plan):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    options(parser, compiler_required=False)
+    options(parser, compiler_required=False, devices=tuple(DEVICE_BACKENDS))
     parser.add_argument(
         "--prebuilt", type=Path, help="trusted test programs and images, no compiler required"
     )
@@ -280,6 +281,8 @@ def main():
     parser.add_argument("--cap-mib", type=int, default=16384, help="extra ceiling, never overrides headroom")
     parser.add_argument("--strict-stress", action="store_true")
     a = parser.parse_args()
+    if a.device == "cuda" and not (a.bin_dir or a.prebuilt):
+        parser.error("CUDA requires a --bin-dir SDK with --bundle-cuda or --prebuilt with --provider")
     if a.vulkan_vendor is not None and (a.device != "vulkan" or not 0 < a.vulkan_vendor <= 0xffff):
         parser.error("--vulkan-vendor requires --device vulkan and a nonzero 16-bit PCI vendor")
     if a.bin_dir:
@@ -386,7 +389,7 @@ def main():
             if check(dict(combined=320 * MIB, queue=0), {})["reason"]:
                 raise RuntimeError("insufficient headroom for device initialization")
             caps = parse(t.run([*base, 1, 8 * MIB, "caps"]))[0]
-            assert caps["backend"] == {"metal": 2, "vulkan": 3}[a.device]
+            assert caps["backend"] == DEVICE_BACKENDS[a.device]
             if a.vulkan_vendor is not None:
                 report["requested_vendor"] = a.vulkan_vendor
                 assert caps["id"] >> 32 == a.vulkan_vendor, caps
