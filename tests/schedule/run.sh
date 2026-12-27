@@ -8,6 +8,7 @@ out=$3
 case "$out" in /*) ;; *) echo 'need fresh absolute output path' >&2; exit 2;; esac
 case "$mode" in quick|full) ;; *) exit 2;; esac
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd -P)
+. "$root/tests/sha256.sh"
 mkdir -p "$(dirname "$out")"; mkdir "$out"
 mkdir "$out/inputs" "$out/raw"
 export MVK_CONFIG_LOG_LEVEL=1
@@ -76,8 +77,9 @@ if [ "$mode" = full ]; then
 fi
 native schedule cache phase-costs.json "$@" >phase-merge.json
 native schedule run auto inputs/folded.aqi fp32 auto.f32 --cache phase-costs.json --checksum sha256 >folded.json
-jq -e --arg image "$(shasum -a 256 inputs/folded.aqi | awk '{print $1}')" \
-      --arg digest "$(shasum -a 256 auto.f32 | awk '{print $1}')" \
+image_sha=$(aether_file_sha256 inputs/folded.aqi)
+output_sha=$(aether_file_sha256 auto.f32)
+jq -e --arg image "$image_sha" --arg digest "$output_sha" \
     '.status=="ok" and .program_sha256==$image and .output_bytes==32 and .output_sha256==$digest and
      .publish_ns>0 and (.runtime_sha256|length)==64 and .reason=="measured_with_setup" and
      (.selected as $chosen | any(.candidates[]; .engine==$chosen and .estimate_ns>0))' folded.json >/dev/null

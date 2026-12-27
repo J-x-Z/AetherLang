@@ -40,7 +40,7 @@ elif [ "$FV_METAL" != 0 ]; then
     exit 2
 fi
 export HOME="$OUT/home" XDG_CACHE_HOME="$OUT/tmp" XDG_CONFIG_HOME="$OUT/home"
-sha() { shasum -a 256 "$1" | awk '{print $1}'; }
+. "$ROOT/tests/sha256.sh"
 for test in capacity risk wall; do aethc build "$HERE/$test.aeth" -O2 -o "work/$test"; done
 work/risk > theory.json
 if [ -f "$LIBCRYPTO" ]; then
@@ -68,10 +68,15 @@ jq -e --slurpfile job "$ROOT/examples/math/phase.json" '
    $job[0].bindings[$i] as [$x,$y] | ($y+0.125) as $z |
    [($r[$i].energy-($x|sin)*($z|cos)),($r[$i].gradient[0]-($x|cos)*($z|cos)),
     ($r[$i].gradient[1]+($x|sin)*($z|sin))] | all(.[];fabs<1e-11)))' phase.expected.json >/dev/null
+compiler_sha=$(aether_file_sha256 "$AETHER_BIN/aethc")
+fit_sha=$(aether_file_sha256 "$fit")
+phase_sha=$(aether_file_sha256 "$phase")
+ir_sha=$(aether_file_sha256 fit.ll)
+qisa_sha=$(aether_file_sha256 phase.aqi)
 jq -n --arg commit "$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)" \
-    --arg compiler "$(aethc --version)" --arg compiler_sha "$(sha "$AETHER_BIN/aethc")" \
-    --arg os "$(uname -srm)" --arg fit "$(sha "$fit")" --arg phase "$(sha "$phase")" \
-    --arg ll "$(sha fit.ll)" --arg qisa "$(sha phase.aqi)" --slurpfile answer fit.expected.json '
+    --arg compiler "$(aethc --version)" --arg compiler_sha "$compiler_sha" \
+    --arg os "$(uname -srm)" --arg fit "$fit_sha" --arg phase "$phase_sha" \
+    --arg ll "$ir_sha" --arg qisa "$qisa_sha" --slurpfile answer fit.expected.json '
   {checkout:$commit,compiler:$compiler,compiler_sha256:$compiler_sha,host:$os,
    fit:{source_sha256:$fit,command:"aethc examples/math/fit.aeth -O2 --emit-llvm -o fit.ll",
         ir:"fit.ll",ir_sha256:$ll,exit:0,expected:$answer[0]},

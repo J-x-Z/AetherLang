@@ -5,6 +5,7 @@
 set -eu
 case "${1:-}:${2:-}" in /*:/*) ;; *) echo 'usage: sh tests/native_limits.sh ABS_BIN ABS_NEW_OUTPUT' >&2; exit 2;; esac
 bin=$(CDPATH= cd -- "$1" && pwd -P)
+. "$(dirname "$0")/sha256.sh"
 mkdir "$2"
 cd "$2"
 native() { PATH="$bin" "$bin/aether-qplugins" run native "$1.json" --binary "$2.bin"; }
@@ -14,7 +15,7 @@ zero() { printf '\000\000\000\000\000\000\000\000'; }
 check() {
     id=$1
     native "$id" "$id" >"$id.receipt"
-    digest=$(shasum -a 256 "$id.bin"|awk '{print $1}')
+    digest=$(aether_file_sha256 "$id.bin")
     jq -e --arg d "$digest" --argjson n "$(wc -c <"$id.bin")" '
         (.worker.python==false and .worker.device=="cpu" and .sha256==$d and .bytes==$n)
     ' "$id.receipt" >/dev/null

@@ -11,7 +11,8 @@ mode=$1
 mkdir "$2"
 out=$(CDPATH= cd -- "$2" && pwd -P)
 cc=${CC:-clang}
-for tool in jq git shasum "$cc" "${AETHC_SEED:-aethc}";do command -v "$tool" >/dev/null;done
+. "$root/tests/sha256.sh"
+for tool in jq git "$cc" "${AETHC_SEED:-aethc}";do command -v "$tool" >/dev/null;done
 mkdir "$out/logs" "$out/tmp" "$out/cases"
 export TMPDIR="$out/tmp" CLANG_MODULE_CACHE_PATH="$out/tmp/modules" MVK_CONFIG_LOG_LEVEL=1
 export LC_ALL=C
@@ -28,7 +29,6 @@ step() {
         exit "$rc"
     }
 }
-sha() { shasum -a 256 "$1" | awk '{print $1}'; }
 skip() {
     jq -nc --arg name "$1" --arg why "$2" '{engine:$name,reason:$why}' >>"$out/skips.jsonl"
     if [ "${AETHER_REQUIRE_DEVICES:-0}" = 1 ];then echo "$1 required, $2" >&2;exit 1;fi
@@ -152,7 +152,8 @@ for dev in $available;do
     if [ "$dev" != cuda ];then
         step "applications-$dev" "$out/cases/applications-llvm" "$dev" "$lib"
     fi
-    jq -ce --arg dev "$dev" --arg hash "$(sha "$lib")" '
+    provider_sha=$(aether_file_sha256 "$lib")
+    jq -ce --arg dev "$dev" --arg hash "$provider_sha" '
         . as $r | .candidates[] | select(.engine==$dev and $r.selected==$dev) |
         {backend:$dev,name:.device,driver,provider_sha256:$hash,device_id,verified_qubits:22,
          execution:"hardware",evidence:("reference-"+$dev+".jsonl")}' "$receipt" >>"$out/hardware.jsonl"
@@ -175,10 +176,14 @@ git status --short >"$out/status-final.txt"
 cmp "$out/status.txt" "$out/status-final.txt"
 ptx=null;test ! -f "$out/ptx/summary.json" || ptx=$(cat "$out/ptx/summary.json")
 driver=null;test ! -f "$out/ptx/driver.json" || driver=$(cat "$out/ptx/driver.json")
+seed_sha=$(aether_file_sha256 "$seed")
+self_sha=$(aether_file_sha256 "$AETHC")
+c_sha=$(aether_file_sha256 "$out/sdk/bootstrap/second.c")
+ir_sha=$(aether_file_sha256 "$out/sdk/bootstrap/second.llvm")
 jq -ne --arg revision "$commit" --arg mode "$mode" --rawfile dirty "$out/status.txt" \
     --arg host "$(uname -srm)" --rawfile toolchain "$out/toolchain.txt" \
-    --arg seed "$(sha "$seed")" --arg self "$(sha "$AETHC")" --arg c "$(sha "$out/sdk/bootstrap/second.c")" \
-    --arg ir "$(sha "$out/sdk/bootstrap/second.llvm")" --argjson field "$field_run" \
+    --arg seed "$seed_sha" --arg self "$self_sha" --arg c "$c_sha" \
+    --arg ir "$ir_sha" --argjson field "$field_run" \
     --argjson ptx "$ptx" --argjson driver "$driver" --argjson preview "$preview" \
     --slurpfile fit "$out/fit/summary.json" --slurpfile eq "$out/equivalence.jsonl" \
     --slurpfile rt "$out/runtime.json" --slurpfile gpu "$out/hardware.jsonl" \

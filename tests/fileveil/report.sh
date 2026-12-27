@@ -3,12 +3,12 @@
 set -eu
 cd "$OUT"
 HERE=$(CDPATH= cd "$(dirname "$0")" && pwd -P)
-sha() { shasum -a 256 "$1" | awk '{print $1}'; }
+. "$HERE/../sha256.sh"
 inspect() {
     image=$1; name=$2; family=$3
-    before=$(sha "$image")
+    before=$(aether_file_sha256 "$image")
     work/capacity "$image" > work/analysis.json
-    test "$(sha "$image")" = "$before"
+    test "$(aether_file_sha256 "$image")" = "$before"
     jq -ce --arg id "$name" --arg kind "$family" --arg sha "$before" '
         select(.adjacent_candidates==(.independent_local_pairs+([.excluded[]]|add))) |
         . + {name:$id,kind:$kind,sha256:$sha,input_unchanged:true,
@@ -30,7 +30,10 @@ if [ -n "$FV_WORKFLOW" ]; then
     aethc build "$ROOT/tests/schedule/readback.aeth" -O2 -o work/readback
     work/readback result.f32 > work/components.json
     check_phase() {
-        jq -ne --arg input "$(sha phase.aqi)" --arg image "$(sha folded.aqi)" --arg bytes "$(sha result.f32)" \
+        input_sha=$(aether_file_sha256 phase.aqi)
+        folded_sha=$(aether_file_sha256 folded.aqi)
+        state_sha=$(aether_file_sha256 result.f32)
+        jq -ne --arg input "$input_sha" --arg image "$folded_sha" --arg bytes "$state_sha" \
             --slurpfile run "$FV_WORKFLOW/folded.json" --slurpfile eq "$1" \
             --slurpfile observable "$FV_WORKFLOW/phase-process.json" --slurpfile operator "$2" \
             --slurpfile prices "$3" --slurpfile value "$4" --slurpfile cap work/analysis.json \
@@ -58,7 +61,8 @@ if [ -n "$FV_WORKFLOW" ]; then
 fi
 for program in fit ordinary; do
     case "$program" in fit) file=$ROOT/examples/math/fit.aeth ;; ordinary) file=$ROOT/examples/upgrade/benchmark.aeth ;; esac
-    jq -nc --arg name "$program" --arg sha "$(sha "$file")" '
+    program_sha=$(aether_file_sha256 "$file")
+    jq -nc --arg name "$program" --arg sha "$program_sha" '
         {name:$name,kind:"classic",sha256:$sha,adjacent_candidates:0,excluded:{},independent_local_pairs:0,
          net_payload_bits:0,code_overhead_used:0,reason:"no_quantum_circuit"}' >> work/capacity.ndjson
 done
@@ -103,4 +107,4 @@ if [ -n "$FV_TREE" ]; then
         reference/data/linked/example*/*.json controls/blocks.ndjson package/paired.ndjson package/*.tar \
         llvm/*.ll llvm/*/*.check llvm/*/*.ns
 fi
-shasum -a 256 "$@" > SHA256SUMS
+aether_sha256sum "$@" > SHA256SUMS
