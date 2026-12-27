@@ -16,6 +16,9 @@ fn ls_handle(server:*LspServer,arena:*BootContext,message:*LspJson)->bool{
  if notification&&id!=0 as *LspJson{return ls_error(id,-32600,"notification method must not carry an id");}
  if server.shutdown{if id!=0 as *LspJson{return ls_error(id,-32600,"server has shut down");}return true;}
  if ls_is(method,"initialized")||ls_is(method,"$/cancelRequest")||ls_is(method,"$/setTrace"){return true;}
+ let query:bool=ls_is(method,"textDocument/hover")||ls_is(method,"textDocument/definition")||ls_is(method,"textDocument/references")||ls_is(method,"textDocument/documentSymbol")||ls_is(method,"textDocument/completion");
+ // Drop before changing the overlay, even for a rejected or stale edit.
+ if !query{ls_drop_checked(server);}
  if ls_is(method,"textDocument/didSave"){return ls_diagnostics(server,arena);}
  if ls_is(method,"textDocument/didOpen")||ls_is(method,"textDocument/didChange")||ls_is(method,"textDocument/didClose"){
   let document:*LspJson=ls_get(params,"textDocument");let path:*u8=ls_path(arena,ls_get(document,"uri"));let mut ok:bool=path!=0 as *u8;
@@ -61,7 +64,7 @@ fn ls_handle(server:*LspServer,arena:*BootContext,message:*LspJson)->bool{
   let problem:*u8=ls_rename(server,arena,out,params,path,ls_is(method,"textDocument/prepareRename"));
   if problem!=0 as *u8{ls_buffer_free(out);return ls_error(id,-32803,problem);}
  }
- else if ls_is(method,"textDocument/hover")||ls_is(method,"textDocument/definition")||ls_is(method,"textDocument/references")||ls_is(method,"textDocument/documentSymbol")||ls_is(method,"textDocument/completion"){
+ else if query{
   let path:*u8=ls_path(arena,ls_get(ls_get(params,"textDocument"),"uri"));if path==0 as *u8{ls_buffer_free(out);return ls_error(id,-32602,"expected canonical file URI");}
   ls_query(server,arena,out,method,params,path);
  }else{ls_buffer_free(out);return ls_error(id,-32601,"method not found");}
@@ -79,5 +82,6 @@ pub fn boot_lsp(config:*BootContext)->i32{
   }
   let ok:bool=ls_handle(server,arena,message);boot_context_free(arena);ls_buffer_free(body);if !ok{status=1;break;}
  }
+ ls_drop_checked(server);
  while server.documents!=0 as *BootOverlay{ls_document_close(server,server.documents.path);}ls_free_published(server);free(server as *void);return status;
 }

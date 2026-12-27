@@ -1,31 +1,51 @@
 use model::*;use runtime::*;
 use lsp_completion::ls_completions;
 use lsp_model::*;use lsp_buffer::*;use lsp_json::*;use lsp_analysis::*;use lsp_index::*;use lsp_vfs::*;
-fn lq_add(arena:*BootContext,locations:**LspLocation,ctx:*BootContext,token:*BootToken){
- let range:LspRange=ls_token_range(ctx,token);let mut prior:*LspLocation=*locations;
+fn lq_add(arena:*BootContext,locations:**LspLocation,token:*BootToken,range:LspRange){
+ let mut prior:*LspLocation=*locations;
  while prior!=0 as *LspLocation{if prior.range.line==range.line&&prior.range.column==range.column&&prior.range.end_column==range.end_column&&strcmp(prior.path,token.path)==0{return;}prior=prior.next;}
  let entry:*LspLocation=boot_alloc(arena,(size_of(LspLocation) as u64)) as *LspLocation;if arena.failed{return;}
  entry.path=boot_copy(arena,token.path,(strlen(token.path) as u64));entry.range=range;entry.next=*locations;*locations=entry;
 }
 fn lq_references(arena:*BootContext,locations:**LspLocation,ctx:*BootContext,index:*LspIndex,target:*BootNode,include:bool){
  let mut item:*LspOccurrence=index.first;
- while item!=0 as *LspOccurrence{if (include||!item.definition)&&ls_same_symbol(item.decl,target){lq_add(arena,locations,ctx,item.token);}item=item.next;}
+ while item!=0 as *LspOccurrence{if (include||!item.definition)&&ls_same_symbol(item.decl,target){lq_add(arena,locations,item.token,ls_token_range(ctx,item.token));}item=item.next;}
 }
-fn lq_symbol(out:*LspBuffer,ctx:*BootContext,item:*LspOccurrence){
- ls_text(out,"{\"name\":");ls_string(out,item.token.text,item.token.length);ls_text(out,",\"kind\":");ls_number(out,ls_symbol_kind(item.node) as i64);ls_text(out,",\"range\":");let range:LspRange=ls_token_range(ctx,item.token);ls_range(out,range);ls_text(out,",\"selectionRange\":");ls_range(out,range);ls_char(out,125);
+fn lq_symbol(out:*LspBuffer,item:*LspOccurrence,range:LspRange){
+ ls_text(out,"{\"name\":");ls_string(out,item.token.text,item.token.length);ls_text(out,",\"kind\":");ls_number(out,ls_symbol_kind(item.node) as i64);ls_text(out,",\"range\":");ls_range(out,range);ls_text(out,",\"selectionRange\":");ls_range(out,range);ls_char(out,125);
 }
 pub fn ls_query(server:*LspServer,arena:*BootContext,out:*LspBuffer,method:*LspJson,params:*LspJson,path:*u8){
- let ctx:*BootContext=ls_analyze(server,path);if ctx==0 as *BootContext{ls_text(out,"null");return;}
+ if server.checked!=0 as *BootContext && strcmp(server.checked.root_module.path,path)!=0 {ls_drop_checked(server);}
+ let mut ctx:*BootContext=server.checked;
+ if ctx==0 as *BootContext {ctx=ls_analyze(server,path);}
+ if ctx==0 as *BootContext{ls_text(out,"null");return;}
+ lq_answer(server,arena,out,method,params,path,ctx);
+ if server.checked!=ctx {boot_context_free(ctx);}
+ else if ctx.failed || ctx.allocated>LS_CHECKED_LIMIT {ls_drop_checked(server);}
+}
+fn lq_answer(server:*LspServer,arena:*BootContext,out:*LspBuffer,method:*LspJson,params:*LspJson,path:*u8,ctx:*BootContext){
  let position:*LspJson=ls_get(params,"position");let line:i64=ls_integer(ls_get(position,"line"),0);let column:i64=ls_integer(ls_get(position,"character"),0);
- if ls_is(method,"textDocument/completion"){ls_completions(server,out,ctx,path,line,column);boot_context_free(ctx);return;}
- let index:*LspIndex=ls_editor_index(arena,ctx);if arena.failed{boot_context_free(ctx);ls_text(out,"null");return;}
- let hit:*LspOccurrence=ls_at(ctx,index,path,line,column);
+ if ls_is(method,"textDocument/completion"){ls_completions(server,out,ctx,path,line,column);return;}
+ let index:*LspIndex=ls_editor_index(arena,ctx);if arena.failed{ls_text(out,"null");return;}
  if ls_is(method,"textDocument/documentSymbol"){
-  ls_char(out,91);let mut entry:*LspOccurrence=index.first;let mut first:bool=true;let mut locations:*LspLocation=0 as *LspLocation;
-  while entry!=0 as *LspOccurrence{if entry.definition&&entry.node.origin==0 as *BootNode&&strcmp(entry.token.path,path)==0{
-   let old:*LspLocation=locations;lq_add(arena,&mut locations as **LspLocation,ctx,entry.token);if old!=locations{if !first{ls_char(out,44);}first=false;lq_symbol(out,ctx,entry);}
-  }entry=entry.next;}ls_char(out,93);
- }else if hit==0 as *LspOccurrence{
+  // Preserve traversal order. Check duplicate source spans only in the
+  // corresponding bucket, comparing the complete location on collisions.
+  let mut buckets:[*LspLocation;1024]=[0 as *LspLocation;1024];
+  ls_char(out,91);let mut entry:*LspOccurrence=index.first;let mut first:bool=true;
+  while entry!=0 as *LspOccurrence && !arena.failed {
+   if entry.definition && entry.node.origin==0 as *BootNode && strcmp(entry.token.path,path)==0 {
+    let range:LspRange=ls_token_range(ctx,entry.token);
+    let slot:u64=((range.line as u64)*131+(range.column as u64))%1024;
+    let old:*LspLocation=buckets[slot];
+    lq_add(arena,&mut buckets[slot] as **LspLocation,entry.token,range);
+    if old!=buckets[slot]{if !first{ls_char(out,44);}first=false;lq_symbol(out,entry,range);}
+   }
+   entry=entry.next;
+  }
+  ls_char(out,93);return;
+ }
+ let hit:*LspOccurrence=ls_at(ctx,index,path,line,column);
+ if hit==0 as *LspOccurrence{
   if ls_is(method,"textDocument/references"){ls_text(out,"[]");}else{ls_text(out,"null");}
  }else if ls_is(method,"textDocument/definition"){
   let token:*BootToken=ls_name_token(ls_original(hit.decl));if token==0 as *BootToken{ls_text(out,"null");}else{ls_location(out,token.path,ls_token_range(ctx,token));}
@@ -44,6 +64,5 @@ pub fn ls_query(server:*LspServer,arena:*BootContext,out:*LspBuffer,method:*LspJ
   ls_char(out,91);let mut location:*LspLocation=locations;let mut first:bool=true;
   while location!=0 as *LspLocation{if !first{ls_char(out,44);}first=false;ls_location(out,location.path,location.range);location=location.next;}ls_char(out,93);
  }
- boot_context_free(ctx);
 }
 fn ls_is_bool_true(node:*LspJson)->bool{return node!=0 as *LspJson&&node.kind==LJ_BOOL&&strcmp(node.text,"true")==0;}
