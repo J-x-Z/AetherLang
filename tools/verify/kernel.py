@@ -6,7 +6,7 @@ might wrap carry no affine constraints. No unknown condition proves a goal.
 """
 from dataclasses import dataclass
 
-VERSION = "zone-3"
+VERSION = "zone-4"
 INF = float("inf")
 COMPLEMENT = {60: 260, 62: 259, 259: 62, 260: 60, 257: 258, 258: 257}
 
@@ -28,6 +28,17 @@ def limits(t):
 
 def const(v):
     return 0, v
+
+
+def unsigned_division_range(op, x, y, u, v):
+    """Enclose [x,y] / or % [u,v] with 0 <= x <= y and 0 < u <= v."""
+    if op == 47:
+        return x // v, y // u
+    # Remainder wraps to zero at each multiple. Endpoint residues alone
+    # cannot bound the intervening values, even with a constant divisor.
+    if y < u:
+        return x, y
+    return 0, min(y, v - 1)
 
 
 @dataclass(frozen=True)
@@ -228,6 +239,10 @@ class Kernel:
             if u<=0<=v or lo<0 and x<=lo<=y and u<=-1<=v:
                 raise Unknown(n, "division trap not excluded")
             self.claim(n,"defined-division")
+            if lo == 0 and 0 <= x <= y <= hi and 0 < u <= v <= hi:
+                l,h = unsigned_division_range(op, x, y, u, v)
+                self.claim(n,"unsigned-divmod",bounds=[l,h])
+                return z.fresh(n, l, h)
             return z.fresh(n)
         else:
             raise Unknown(n,"unmodelled arithmetic")
