@@ -65,8 +65,8 @@ def read_cpu(folder):
         return
     is_model="arms" in meta
     if is_model:
-        from model import agree, WORK
-        work={name:(program,iters) for program,name,_,iters in WORK}
+        from model import agree, probes
+        work={name:(program,iters) for program,name,_,iters,_ in probes(meta.get("score_widths",False))}
     summary=data(folder/"summary.json")
     raw=defaultdict(list)
     for line in (folder/"raw.jsonl").read_text().splitlines():

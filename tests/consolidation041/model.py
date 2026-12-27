@@ -285,13 +285,18 @@ def timed(exe,mode,iters,n,width=None):
     return dict(**meta,wall_ns=list(map(int,wall)),cpu_ns=list(map(int,cpu)),values=values)
 
 
+def probes(score_widths=False):
+    for case in WORK:
+        yield (*case,None)
+    if score_widths:
+        for width in (1,2,8,12):
+            yield ('model',f'mlp_score_w{width}',3,128,width)
+
+
 def benchmark(a,d,builds):
     summary={}
     with (d/'raw.jsonl').open('w') as raw:
-        probes=[(*case,None) for case in WORK]
-        if a.score_widths:
-            probes.extend(('model',f'mlp_score_w{w}',3,128,w) for w in (1,2,8,12))
-        for idx,(program,name,mode,iters,width) in enumerate(probes):
+        for idx,(program,name,mode,iters,width) in enumerate(probes(a.score_widths)):
             keys=[k for k,v in builds.items() if program in v['programs']]
             if not keys:
                 continue
