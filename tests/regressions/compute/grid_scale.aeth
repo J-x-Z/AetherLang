@@ -23,6 +23,8 @@ extern "C" {
     fn sqrt(x:f64)->f64;
     fn vqb_time()->u64;
     fn vqb_waited()->u64;
+    fn vqb_open_ns()->u64;
+    fn vqb_compile_ns()->u64;
     fn vqb_peak_rss()->u64;
 }
 fn number(a:*u8,limit:i64)->Result<u64,i32> {
@@ -194,8 +196,9 @@ fn run(argv:**u8)->Result<i32,i32> {
     let ready:u64=vqb_time();
     let caps:ComputeDeviceCaps=compute_device_caps(s.queue);
     let retained:u64=s.queue.used;
-    printf("device backend=%d id=%llu max_buffer=%llu heap=%llu available=%llu pipeline_ns=%llu name=%s\n",
-        s.queue.backend,caps.device_id,caps.max_buffer_bytes,caps.heap_bytes,caps.available_bytes,ready-start,&caps.name[0] as *u8);
+    printf("device backend=%d id=%llu max_buffer=%llu heap=%llu available=%llu pipeline_ns=%llu open_ns=%llu compile_ns=%llu name=%s\n",
+        s.queue.backend,caps.device_id,caps.max_buffer_bytes,caps.heap_bytes,caps.available_bytes,
+        ready-start,vqb_open_ns(),vqb_compile_ns(),&caps.name[0] as *u8);
     let buf:*f32=calloc((4*WINDOW+2) as u64,4) as *f32;
     if buf==0 as *f32 {device_close(s);return Result::Err(Q_ALLOC);}
     let result:Result<i32,i32>=if strcmp(argv[6],"caps")==0 {Result::Ok(0)}

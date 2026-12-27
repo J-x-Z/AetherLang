@@ -21,12 +21,16 @@
 #define aether_device_dispatch real_dispatch
 #endif
 #define aether_gpu_event_wait provider_wait
+#define aether_gpu_open provider_open
+#define aether_device_compile provider_compile
 #ifdef AETHER_INSTALLED_LOADER
 #include <runtime/compute/loader.c>
 #else
 #include "../../../runtime/compute/loader.c"
 #endif
 #undef aether_gpu_event_wait
+#undef aether_gpu_open
+#undef aether_device_compile
 #ifdef VQB_FAULT_TEST
 #undef aether_device_dispatch
 #include <stdio.h>
@@ -100,6 +104,27 @@ uint64_t vqb_time(void) {
 #endif
 }
 uint64_t vqb_waited(void) { return waiting; }
+
+// This harness runs a single session on one thread. Measure the existing calls
+// in place so the cold path still validates the image before loading a driver.
+static uint64_t opened, compiled;
+uint64_t vqb_open_ns(void) { return opened; }
+uint64_t vqb_compile_ns(void) { return compiled; }
+
+void *aether_gpu_open(int32_t backend, const char *path, int32_t *code, int64_t *native) {
+    uint64_t start = vqb_time();
+    void *ctx = provider_open(backend, path, code, native);
+    opened += vqb_time() - start;
+    return ctx;
+}
+
+void *aether_device_compile(void *ctx, const void *data, uint64_t bytes, uint32_t bindings,
+                            int32_t *code, int64_t *native) {
+    uint64_t start = vqb_time();
+    void *program = provider_compile(ctx, data, bytes, bindings, code, native);
+    compiled += vqb_time() - start;
+    return program;
+}
 
 int32_t aether_gpu_event_wait(void *ctx, void *event, int64_t *native) {
     uint64_t start=vqb_time();

@@ -264,6 +264,8 @@ def main():
         "--bin-dir", type=Path, help="use installed compiler, libraries, provider and GPU images"
     )
     parser.add_argument("--qisac", type=Path)
+    parser.add_argument("--vulkan-vendor", type=lambda s: int(s, 16),
+                        help="select a PCI vendor (hex) and check each backend's actual device ID")
     parser.add_argument("--mode", choices=["acceptance", "stress"], default="acceptance")
     parser.add_argument("--only", nargs="+", choices=["core", "dense", "tasks", "pressure"])
     parser.add_argument(
@@ -278,12 +280,14 @@ def main():
     parser.add_argument("--cap-mib", type=int, default=16384, help="extra ceiling, never overrides headroom")
     parser.add_argument("--strict-stress", action="store_true")
     a = parser.parse_args()
+    if a.vulkan_vendor is not None and (a.device != "vulkan" or not 0 < a.vulkan_vendor <= 0xffff):
+        parser.error("--vulkan-vendor requires --device vulkan and a nonzero 16-bit PCI vendor")
     if a.bin_dir:
         if a.prebuilt:
             parser.error("--bin-dir builds test programs and cannot be used with --prebuilt")
         a.bin_dir = a.bin_dir.resolve(strict=True)
-        a.compiler = a.compiler or a.bin_dir / "aethc-native"
-        a.qisac = a.qisac or a.bin_dir / "qisac"
+        a.compiler = a.compiler or a.bin_dir / ("aethc.exe" if os.name == "nt" else "aethc-native")
+        a.qisac = a.qisac or a.bin_dir / ("qisac.exe" if os.name == "nt" else "qisac")
     if bool(a.prebuilt) == bool(a.compiler):
         parser.error("choose exactly one of --compiler and --prebuilt")
     if a.prebuilt and (a.qisac or a.devicec or a.spirv or (a.device and not a.provider)):
@@ -300,6 +304,10 @@ def main():
     assert estimate("tasks", 12, 1024)["state"] == estimate("tasks", 22, 1)["state"] == 32 * MIB
     assert denial(estimate("analytic", 28, 1), 1 << 30, {})
     t = Runner(a) if a.prebuilt else Tools(a)
+    if a.vulkan_vendor is not None:
+        t.env["AETHER_VK_VENDOR"] = format(a.vulkan_vendor, "x")
+        t.env.pop("AETHER_VK_DEVICE", None)
+        t.env.pop("AETHER_VK_INDEX", None)
     programs = a.prebuilt.resolve(strict=True) if a.prebuilt else t.out
     suffix = ".exe" if os.name == "nt" else ""
     report = dict(
@@ -316,6 +324,8 @@ def main():
         blocked=0,
     )
     out = t.out / "scale.json"
+    if a.device == "vulkan":
+        report["heap_policy"] = t.env.get("AETHER_VK_HEAP") or "default"
 
     def save():
         out.write_text(json.dumps(report, indent=2) + "\n")
@@ -377,6 +387,10 @@ def main():
                 raise RuntimeError("insufficient headroom for device initialization")
             caps = parse(t.run([*base, 1, 8 * MIB, "caps"]))[0]
             assert caps["backend"] == {"metal": 2, "vulkan": 3}[a.device]
+            if a.vulkan_vendor is not None:
+                report["requested_vendor"] = a.vulkan_vendor
+                assert caps["id"] >> 32 == a.vulkan_vendor, caps
+            report.setdefault("devices", {})[backend] = caps
             report["caps"] = caps
         for kind, q, count in cases(a):
             plan = estimate(kind, q, count)
