@@ -126,6 +126,8 @@ jobs:
             --compiler "$PWD/target/bootstrap-core/aethc-native"
   windows-c-build:
     runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -134,3 +136,29 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked --release --no-default-features
       - run: cargo test --locked --no-default-features --bin aethc
+      - name: Emit the Windows compiler from the Rust C seed
+        run: |
+          python -B scripts/bootstrap_windows.py --emit-stage1-c --compiler target/release/aethc.exe --work-dir "$env:RUNNER_TEMP/boot"
+      - name: Cache the pinned Windows driver archive
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/llvm-mingw-20251216-ucrt-x86_64.zip
+          key: aether-llvm-mingw-20251216-ucrt-x86_64-2d96a4b7
+      - name: Run Windows C and LLVM self-hosts, ABI fixtures and LSP
+        run: |
+          # Use the same UCRT driver as windows-release.yml. Check cached bytes too.
+          $name = 'llvm-mingw-20251216-ucrt-x86_64'
+          $archive = Join-Path $env:RUNNER_TEMP "$name.zip"
+          if (!(Test-Path -LiteralPath $archive)) {
+            curl.exe --fail --silent --show-error --location "https://github.com/mstorsjo/llvm-mingw/releases/download/20251216/$name.zip" --output $archive
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          if ((Get-FileHash $archive).Hash -ne '2d96a4b758f7f8deaec5065833fe025aa53cfc5f704d0524002510984da0ccf4') { throw 'Toolchain SHA-256 mismatch' }
+          7z x $archive "-o$env:RUNNER_TEMP" -bso0 -bsp0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $cc = Join-Path $env:RUNNER_TEMP "$name/bin/x86_64-w64-mingw32-clang.exe"
+          $stage = (Get-Content -Raw "$env:RUNNER_TEMP/boot/latest.json" | ConvertFrom-Json).run_dir
+          $flags = Get-Content stdlib/native_cc.flags
+          & $cc -std=c11 -O1 @flags "$stage/stage1.c" -lbcrypt -lshell32 -o "$stage/aethc.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B tests/bootstrap_windows_native.py --compiler "$stage/aethc.exe" --cc $cc --core-source "$stage/source" --work-dir "$env:RUNNER_TEMP/native" --lsp-runner tests/bootstrap_lsp.py

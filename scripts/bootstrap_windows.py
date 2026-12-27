@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Prepare and cross-link the Aether-written compiler for Windows x64; never run it."""
+"""Prepare the Windows compiler sources, then emit a C seed or cross-link for x64."""
 import argparse,hashlib,json,os,re,shutil,subprocess,tempfile
 from pathlib import Path
 from windows_support import inspect_pe, package_link
 p=argparse.ArgumentParser(description=__doc__)
-p.add_argument('--compiler',required=True,type=Path,help='Existing native Aether-built seed')
+p.add_argument('--compiler',required=True,type=Path,help='Aether-built seed, or the Rust compiler with --emit-stage1-c')
 p.add_argument('--work-dir',required=True,type=Path)
 p.add_argument('--core-source',type=Path)
 p.add_argument('--zig',default='zig')
 p.add_argument('--strip',action='store_true',help='omit path-dependent debug records when linking package fixtures')
+p.add_argument('--emit-stage1-c',action='store_true',help='only generate stage1.c for a native Windows bootstrap')
 a=p.parse_args();repo=Path(__file__).resolve().parent.parent
 source=(a.core_source or repo/'src_aether/core').resolve();seed=a.compiler.resolve()
 base=a.work_dir.resolve();base.mkdir(parents=True,exist_ok=True);w=Path(tempfile.mkdtemp(prefix='run-',dir=base));(base/'latest.json').write_text(json.dumps(dict(run_dir=str(w),results=str(w/'results.json')),indent=2))
@@ -22,6 +23,15 @@ if not (selected/'windows_api.aeth').is_file():
     shutil.copyfile(source.parents[1]/'stdlib/windows/windows_api.aeth',selected/'windows_api.aeth')
 if not (selected/'host_command.aeth').is_file():
     shutil.copyfile(source.parents[1]/'stdlib/windows/host_command.aeth',selected/'host_command.aeth')
+target=['--target','x86_64-pc-windows-gnu']
+if a.emit_stage1_c:
+    emitted=w/'stage1.c'
+    subprocess.run([seed,'build',selected/'aethc.aeth','--backend','c',*target,
+                    '--emit-c','-o',emitted],check=True,timeout=240)
+    (w/'results.json').write_text(json.dumps(dict(
+        status='C source emitted',native_windows_executed=False,
+        sha256=hashlib.sha256(emitted.read_bytes()).hexdigest()),indent=2))
+    raise SystemExit(0)
 cache=base/'zig-cache';cache.mkdir(exist_ok=True);local=w/'zig-local';local.mkdir()
 env={**os.environ,'ZIG_GLOBAL_CACHE_DIR':str(cache),'ZIG_LOCAL_CACHE_DIR':str(local),'TMPDIR':str(w)}
 records=[]
@@ -66,7 +76,6 @@ for case in cases:
  r=run('host argv encoder oracle',[quote_binary,*case]);assert decode(r.stdout.decode())==case,(case,r.stdout)
 
 # Select both the Windows host implementation and the Windows codegen ABI.
-target=['--target','x86_64-pc-windows-gnu']
 run('seed checks selected platform',[seed,'check',selected/'aethc.aeth',*target])
 products=[]
 for backend in ['c','llvm']:
