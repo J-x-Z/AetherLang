@@ -198,6 +198,44 @@ fn unused_branch() -> Result<(), i32> {
     if gradient != 1.0 { return Result::Err(204); }
     Result::Ok(())
 }
+// A linearly stored length-5 variable can be broadcast against [1,5]
+// without expanding either operand. Both edges of x*x update the same
+// gradient. In reverse, each half-ulp separately rounds back to one.
+fn paired_edges(checkpoint:bool)->Result<(),i32> {
+    let dims:[u64;2]=[1,5];
+    let data:[f64;5]=[1.0/9007199254740992.0,-3.0,0.0,4.0,-2.25];
+    let ones:[f64;5]=[1.0,1.0,1.0,1.0,1.0];
+    let slope:[f64;5]=[1.0,-5.0,1.0,9.0,-3.5];
+    let input:*Tensor=tensor_from_data(1,&dims[1] as *u64,&data[0] as *f64)?;
+    let tangent:*Tensor=tensor_from_data(1,&dims[1] as *u64,&ones[0] as *f64)?;
+    let cotangent:*Tensor=tensor_from_data(2,&dims[0] as *u64,&ones[0] as *f64)?;
+    let tape:*Tape=ad_new()?;
+    let x:u64=ad_variable(tape,input)?;
+    let b:u64=ad_variable(tape,cotangent)?;
+    let mark:u64=ad_mark(tape);
+    let square:u64=ad_mul(tape,x,x)?;
+    let z:u64=ad_sub(tape,ad_add(tape,square,x)?,b)?;
+    let output:u64=if checkpoint {ad_checkpoint(tape,mark,x,b)?} else {z};
+    ad_vjp(tape,output,cotangent,false)?;
+    let mut i:u64=0;
+    while i<5 {
+        if tensor_get(ad_gradient(tape,x)?,i)?!=slope[i] ||
+           tensor_get(ad_gradient(tape,b)?,i)?!= -1.0 {return Result::Err(211);}
+        i+=1;
+    }
+    ad_jvp(tape,x,tangent)?;
+    i=0;
+    while i<5 {
+        // Forward mode adds the two contributions before adding one.
+        let expected:f64=if i==0 {1.0+1.0/4503599627370496.0} else {slope[i]};
+        if tensor_get(ad_gradient(tape,output)?,i)?!=expected {return Result::Err(212);}
+        i+=1;
+    }
+    ad_free(tape);
+    tensor_free(input);tensor_free(tangent);tensor_free(cotangent);
+    Result::Ok(())
+}
+
 fn train() -> Result<(), i32> {
     let weight: *Tensor = tensor_zeros(0, 0 as *u64)?;
     let input: *Tensor = tensor_zeros(0, 0 as *u64)?;
@@ -233,5 +271,5 @@ fn train() -> Result<(), i32> {
     if initial < 0.1 || final_loss > 0.00000001 || abs(fitted - 1.2) > 0.001 { return Result::Err(301); }
     Result::Ok(())
 }
-fn run() -> Result<(), i32> { tensor_cases()?; broadcast_cases()?; finite_difference()?; unused_branch()?; train()?; Result::Ok(()) }
+fn run() -> Result<(), i32> { tensor_cases()?; broadcast_cases()?; finite_difference()?; unused_branch()?; paired_edges(false)?; paired_edges(true)?; train()?; Result::Ok(()) }
 fn main() -> i32 { match run() { Result::Ok(_) => 0, Result::Err(error) => { printf("failure=%d\n", error); error } } }

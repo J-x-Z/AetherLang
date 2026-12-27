@@ -183,6 +183,18 @@ fn ad_edge(backward:bool,out:*f64,i:u64,input:*f64,j:u64,d:f64) {
     if backward {input[j]+=out[i]*d;}
     else {out[i]+=input[j]*d;}
 }
+// Keep the two edge updates in order, including when both operands
+// alias the same gradient. Rounding a combined coefficient could differ.
+fn binary_edge(op:i32,backward:bool,out:*f64,i:u64,
+               a:*f64,x:u64,left:*Tensor,b:*f64,y:u64,right:*Tensor) {
+    if op==3 {
+        ad_edge(backward,out,i,a,x,right.storage.data[y]);
+        ad_edge(backward,out,i,b,y,left.storage.data[x]);
+    } else {
+        ad_edge(backward,out,i,a,x,1.0);
+        ad_edge(backward,out,i,b,y,if op==2 {-1.0} else {1.0});
+    }
+}
 // A replayed segment never contains nested checkpoints. Keep the elementary
 // derivative rules separate from the evaluator for checkpoint recipes.
 fn propagate_retained(tape:*Tape, n:u64, backward:bool)->Result<(),i32> {
@@ -249,16 +261,18 @@ fn propagate_retained(tape:*Tape, n:u64, backward:bool)->Result<(),i32> {
             while i<right.value.len {ad_edge(backward,out,left.value.len+i,b,i,1.0);i+=1;}
         } else {
             let mut cursor:TensorBroadcast=tensor_broadcast(left.value,right.value)?;
-            while i<node.value.len {
-                let x:u64=cursor.left;
-                let y:u64=cursor.right;
-                if node.operation==3 {
-                    ad_edge(backward,out,i,a,x,right.value.storage.data[y]);
-                    ad_edge(backward,out,i,b,y,left.value.storage.data[x]);
-                } else {
-                    ad_edge(backward,out,i,a,x,1.0);
-                    ad_edge(backward,out,i,b,y,if node.operation==2 {-1.0} else {1.0});
+            // Recorded values and gradients are compact snapshots. After
+            // broadcast validation equal lengths exclude any expanded axis
+            // on nonempty output, including leading singleton dimensions.
+            if left.value.len==node.value.len && right.value.len==node.value.len {
+                while i<node.value.len {
+                    binary_edge(node.operation,backward,out,i,a,i,left.value,b,i,right.value);
+                    i+=1;
                 }
+                return Result::Ok(());
+            }
+            while i<node.value.len {
+                binary_edge(node.operation,backward,out,i,a,cursor.left,left.value,b,cursor.right,right.value);
                 tensor_broadcast_advance(&cursor as *TensorBroadcast);
                 i+=1;
             }
