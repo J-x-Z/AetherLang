@@ -299,9 +299,11 @@ def type_origins(compiler, directory):
 
 
 def diagnostic(compiler, directory):
-    for name, text in (
-        ("unicode.aeth", 'fn main()->i32{let s:*u8="😀é";return 缺失;}\n'),
-        ("script.ath", 'def calc() -> int:\n    名 = 3\n    return 名 + 缺失\n'),
+    for name, text, token, code, repair in (
+        ("unicode.aeth", 'fn main()->i32{let s:*u8="😀é";return 缺失;}\n', "缺失", "E2001", ("缺失", "1")),
+        ("script.ath", 'def calc() -> int:\n    名 = 3\n    return 名 + 缺失\n', "缺失", "E2001", ("缺失", "1")),
+        ("naked.aeth", "#[naked]\npub fn /* 😀 */ 入口()->i32{return 1;}\nfn main(){}\n",
+         "入口", "E2402", ("#[naked]", "")),
     ):
         req = Requests(directory / name, text)
         result = subprocess.run([compiler, "check", "--error-format", "json", req.path],
@@ -311,14 +313,14 @@ def diagnostic(compiler, directory):
         loc = cli["location"]
         expected = dict(start=dict(line=loc["line"]-1, character=loc["utf16_column"]),
                         end=dict(line=loc["end_line"]-1, character=loc["end_utf16_column"]))
-        if name.endswith(".aeth"):
-            assert expected == span(text, "缺失", 2)
-        req.change(2, text.replace("缺失", "1"))
+        assert cli["code"] == code and expected == span(text, token, len(token)), cli
+        assert text.encode()[loc["start"]:loc["end"]] == token.encode(), cli
+        req.change(2, text.replace(*repair))
         _, diagnostics = req.run(compiler)
         assert len(diagnostics[0]) == 1 and diagnostics[-1] == []
         first = diagnostics[0][0]
         assert first["code"] == cli["code"] and first["range"] == expected, first
-    return 2
+    return 3
 
 
 def main():

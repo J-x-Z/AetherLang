@@ -169,10 +169,11 @@ impl SemanticAnalyzer {
                 .iter()
                 .any(|annotation| annotation.name.name == "naked");
             if interrupt || naked {
+                let signature = if naked { function.name.span } else { function.span };
                 if interrupt && naked {
                     return Err(error(
                         "interrupt and naked cannot be combined",
-                        function.span,
+                        signature,
                     ));
                 }
                 let Some(Symbol {
@@ -185,24 +186,24 @@ impl SemanticAnalyzer {
                 if *ret != ResolvedType::UNIT {
                     return Err(error(
                         "interrupt/naked functions must return void",
-                        function.span,
+                        signature,
                     ));
                 }
                 if !function.contracts.is_empty() {
                     return Err(error(
                         "interrupt/naked functions cannot have runtime contracts",
-                        function.span,
+                        signature,
                     ));
                 }
                 if naked {
                     if !matches!(arch, "x86_64" | "aarch64" | "arm64") {
                         return Err(error(
                             "naked functions currently support x86_64 and aarch64 targets",
-                            function.span,
+                            signature,
                         ));
                     }
                     if !params.is_empty() {
-                        return Err(error("naked functions must have no parameters; assembly owns register inputs",function.span));
+                        return Err(error("naked functions must have no parameters; assembly owns register inputs", signature));
                     }
                     if naked_body(&function.body)? == 0 {
                         return Err(error(

@@ -76,7 +76,7 @@ impl Session {
                 // final resolution, including editor overlays.
                 for file in imported.sources.into_iter().skip(1) {overlays.insert(file.path,file.text);}
             }
-            let core = transpiler.transpile(&module).map_err(|e| script_error(path, &source, "E1101", e, transpiler.error_span))?;
+            let core = transpiler.transpile(&module).map_err(|e| script_error(path, &source, transpiler.error_code, e, transpiler.error_span))?;
             let map = SourceMap::new(source, &core, &transpiler.source_lines);
             (core, Some(map))
         } else { (source, None) };

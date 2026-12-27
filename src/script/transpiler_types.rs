@@ -214,7 +214,7 @@ impl Transpiler {
         let function = self
             .definitions
             .get(name)
-            .ok_or_else(|| format!("unknown Script function '{name}'"))?;
+            .ok_or_else(|| LowerError::unknown("function", name))?;
         let result = self
             .functions
             .get(name)

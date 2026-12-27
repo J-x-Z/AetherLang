@@ -122,13 +122,15 @@ fn ba_naked_body(ctx:*BootContext,block:*BootNode)->bool{
  return found;
 }
 pub fn ba_naked(ctx:*BootContext,item:*BootNode)->bool{
+ // Core keeps the fn token on the declaration. Its successor is the parsed name.
+ let name:*BootToken=item.token.next;
  if ctx.web || (item.flags&(BF_INTERRUPT|BF_VOLATILE|BF_DROP|BF_ASYNC|4))!=0 ||
     item.params!=0 as *BootNode || item.generics!=0 as *BootNode || item.left!=0 as *BootNode ||
     item.ty.kind!=BY_VOID || (!ctx.no_main && strcmp(item.name,"main")==0){
-  boot_diagnostic(ctx,item.token,"E2402","naked requires a native, non-generic, parameterless void function without contracts");return false;
+  boot_diagnostic(ctx,name,"E2402","naked requires a native, non-generic, parameterless void function without contracts");return false;
  }
  if ctx.code_machine!=EM_X86_64 && ctx.code_machine!=EM_AARCH64 {
-  boot_diagnostic(ctx,item.token,"E2402","naked requires x86-64 or AArch64");return false;
+  boot_diagnostic(ctx,name,"E2402","naked requires x86-64 or AArch64");return false;
  }
  return ba_naked_body(ctx,item.body);
 }

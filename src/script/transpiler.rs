@@ -12,11 +12,20 @@ use super::token::Span;
 // and temporary lambda contexts. Render text only at the public boundary.
 #[derive(Clone, Debug)]
 struct LowerError {
+    code: &'static str,
     message: String,
     span: Option<Span>,
 }
 
 impl LowerError {
+    fn new(code: &'static str, message: String) -> Self {
+        Self { code, message, span: None }
+    }
+
+    fn unknown(kind: &str, name: &str) -> Self {
+        Self::new("E2001", format!("unknown {kind} '{name}'"))
+    }
+
     fn at(mut self, span: Span) -> Self {
         self.span.get_or_insert(span);
         self
@@ -24,7 +33,7 @@ impl LowerError {
 }
 
 impl From<String> for LowerError {
-    fn from(message: String) -> Self { Self { message, span: None } }
+    fn from(message: String) -> Self { Self::new("E1101", message) }
 }
 
 impl From<&str> for LowerError {
@@ -58,6 +67,7 @@ pub struct Transpiler {
     imported:ImportedApi,
     output: String,
     pub source_lines: Vec<usize>,
+    pub(crate) error_code: &'static str,
     pub(crate) error_span: Option<Span>,
     source_line: usize,
     indent: usize,
@@ -79,7 +89,7 @@ pub struct Transpiler {
 
 impl Transpiler {
     pub fn new() -> Self {
-        Self { imported:ImportedApi::default(), output: String::new(), source_lines: Vec::new(), error_span: None, source_line: 1, indent: 0, source_file: None,
+        Self { imported:ImportedApi::default(), output: String::new(), source_lines: Vec::new(), error_code: "E1101", error_span: None, source_line: 1, indent: 0, source_file: None,
             functions: HashMap::new(), locals: BTreeMap::new(), assigned: HashSet::new(),
             return_type: "void".into(), is_main: false, current_async:false, async_declarations:BTreeMap::new(), async_helpers:HashMap::new(), loop_depth: 0, temporary: 0, reserved_names: HashSet::new(), definitions: HashMap::new(), const_parameters: HashMap::new() }
     }
@@ -90,8 +100,10 @@ impl Transpiler {
     }
 
     pub fn transpile(&mut self, module: &ScriptModule) -> std::result::Result<String, String> {
+        self.error_code = "E1101";
         self.error_span = None;
         self.lower(module).map_err(|error| {
+            self.error_code = error.code;
             self.error_span = error.span;
             error.to_string()
         })
@@ -233,7 +245,7 @@ impl Transpiler {
                 *core=Some(name.clone());generic_parameters.push(name);
             }
             if self.const_parameters.contains_key(&param.name) || self.locals.insert(param.name.clone(), ty.clone()).is_some() {
-                return Err(LowerError::from(format!("duplicate parameter '{}'", param.name)).at(param.span));
+                return Err(LowerError::new("E2003", format!("duplicate parameter '{}'", param.name)).at(param.span));
             }
             self.assigned.insert(param.name.clone());
             let internal = self.fresh_name("arg");
@@ -433,7 +445,7 @@ impl Transpiler {
             Expr::Lambda {params,ret_type,body,span} => self.lambda_parts(params,ret_type.as_ref(),body,*span)?.0,
             Expr::Integer { .. } => "i64".into(), Expr::Float { .. } => "f64".into(),
             Expr::Boolean { .. } => "bool".into(), Expr::String { .. } => "*u8".into(),
-            Expr::Identifier { name, .. } => self.locals.get(name).or_else(||self.const_parameters.get(name)).or_else(||self.imported.values.get(name)).cloned().ok_or_else(|| format!("unknown Script variable '{}'", name))?,
+            Expr::Identifier { name, .. } => self.locals.get(name).or_else(||self.const_parameters.get(name)).or_else(||self.imported.values.get(name)).cloned().ok_or_else(|| LowerError::unknown("value name", name))?,
             Expr::Unary { op: UnaryOp::Not, .. } => "bool".into(),
             Expr::Unary { expr, .. } => self.infer_type(expr)?,
             Expr::Binary { op: BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::And | BinOp::Or, .. } => "bool".into(),
@@ -479,7 +491,10 @@ impl Transpiler {
         Ok(match expr {
             Expr::Lambda {params,ret_type,body,span} => self.lambda_parts(params,ret_type.as_ref(),body,*span)?.1,
             Expr::Identifier { name, .. } => {
-                if !self.assigned.contains(name)&&!self.imported.values.contains_key(name) { return Err(format!("Script variable '{}' may be used before assignment", name).into()); }
+                if !self.assigned.contains(name) && !self.imported.values.contains_key(name) {
+                    if !self.locals.contains_key(name) { return Err(LowerError::unknown("value name", name)); }
+                    return Err(format!("Script variable '{}' may be used before assignment", name).into());
+                }
                 name.clone()
             }
             Expr::Integer { value, .. } => value.to_string(),
@@ -534,7 +549,7 @@ impl Transpiler {
                         _ => return Err("Script print requires a scalar value".into()),
                     }
                 } else {
-                    if !self.functions.contains_key(name) { return Err(format!("unknown Script function '{}'", name).into()); }
+                    if !self.functions.contains_key(name) { return Err(LowerError::unknown("function", name)); }
                     self.check_named_callbacks(name,args)?;
                     format!("{}({})", name, values.join(", "))
                 }

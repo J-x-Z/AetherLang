@@ -20,7 +20,11 @@ fn bs_literal(ctx:*BootContext,kind:i32,text:*u8,origin:*BootToken)->*BootNode{
 fn bs_identifier(ctx:*BootContext,name:*u8,token:*BootToken)->*BootNode{let node:*BootNode=boot_node(ctx,BN_IDENT,token);if !ctx.failed{node.name=name;}return node;}
 fn bs_bind(state:*BootScriptState,name:*u8,ty:*BootType,token:*BootToken,param:*BootNode)->*BootScriptLocal{
  let ctx:*BootContext=state.context;let old:*BootScriptLocal=bs_local(state,name);
- if old!=0 as *BootScriptLocal{if old.ty!=ty{boot_error(ctx,token,"Script local keeps its first inferred type");}return old;}
+ if old!=0 as *BootScriptLocal{
+  if param!=0 as *BootNode{boot_name_error(ctx,token,"E2003","duplicate function parameter");}
+  else if old.ty!=ty{boot_error(ctx,token,"Script local keeps its first inferred type");}
+  return old;
+ }
  let local:*BootScriptLocal=boot_alloc(ctx,size_of(BootScriptLocal) as u64) as *BootScriptLocal;
  let binding:*BootBinding=boot_alloc(ctx,size_of(BootBinding) as u64) as *BootBinding;if ctx.failed{return 0 as *BootScriptLocal;}
  local.name=name;local.ty=ty;local.token=token;local.parameter=param;
@@ -59,7 +63,7 @@ fn bs_prepare_expr(state:*BootScriptState,node:*BootNode)->bool{
   let ok:bool=bs_prepare_expr(child,node.body.body.left);ctx.bindings=saved;return ok;
  }
  if node.kind==BN_IDENT{
-  let local:*BootScriptLocal=bs_local(state,node.name);if local!=0 as *BootScriptLocal&&!local.assigned{boot_error(ctx,node.token,"Script variable may be used before assignment");return false;}return true;
+  let local:*BootScriptLocal=bs_local(state,node.name);if local!=0 as *BootScriptLocal&&!local.assigned{boot_diagnostic(ctx,node.token,"E1101","Script variable may be used before assignment");return false;}return true;
  }
  if node.kind==BN_CALL{
   if node.left==0 as *BootNode&&node.lookup==0 as *BootModule&&node.name!=0 as *u8&&bs_local(state,node.name)!=0 as *BootScriptLocal{node.left=bs_identifier(ctx,node.name,node.token);}
@@ -161,7 +165,8 @@ fn bs_statement(state:*BootScriptState,node:*BootNode)->bool{
  if node.kind==BN_ASSIGN{
   if node.left.kind==BN_IDENT{
    let local:*BootScriptLocal=bs_local(state,node.left.name);
-   if node.op!=0&&(local==0 as *BootScriptLocal||!local.assigned){boot_error(ctx,node.token,"compound assignment requires an assigned Script local");return false;}
+   if node.op!=0&&local==0 as *BootScriptLocal{boot_name_error(ctx,node.left.token,"E2001","unknown value name");return false;}
+   if node.op!=0&&!local.assigned{boot_diagnostic(ctx,node.left.token,"E1101","compound assignment requires an assigned Script local");return false;}
    let actual:*BootType=bs_typed(state,node.right,0 as *BootType);if ctx.failed{return false;}
    if actual.kind==BY_VOID{boot_error(ctx,node.token,"Script cannot bind a void value");return false;}
    let binding:*BootScriptLocal=bs_bind(state,node.left.name,actual,node.token,0 as *BootNode);if ctx.failed{return false;}binding.assigned=true;

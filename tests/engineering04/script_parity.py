@@ -77,12 +77,18 @@ def check_locations(tool, compiler, out):
         "index": "def calc() -> int:\n    xs = [1, 2]\n    return xs[«missing»]\n",
         "unary": "def calc() -> int:\n    return -«missing»\n",
         "inference": "def calc() -> int:\n    return int(«missing»)\n",
+        "inferred-call": "def calc() -> int:\n    return int(«absent»(3))\n",
+        "self-init": "def calc() -> int:\n    x = «x» + 1\n    return x\n",
         "branch": "def calc(ok: bool) -> int:\n    if ok:\n        later = 3\n    return 1 + «later»\n",
+        "zero-trips": "def calc() -> int:\n    for i in range(0):\n        pass\n    return «i»\n",
+        "branch-write": "def calc(ok: bool) -> int:\n    if ok:\n        x = 3\n    «x» += 1\n    return x\n",
         "compound": "def calc() -> int:\n    x = 1\n    x += «缺失»\n    return x\n",
         "target": "def calc() -> int:\n    «missing» += 1\n    return 2\n",
         "lambda": "def calc() -> int:\n    f = lambda (x: int): x + «missing»\n    return f(2)\n",
         "call": "def calc() -> int:\n    return 1 + «absent»(3)\n",
         "parameter": "def calc(名: int, «名»: int) -> int:\n    return 名\n",
+        "parameter-type": "def calc(名: int, «名»: bool) -> int:\n    return missing\n",
+        "lambda-parameter": "def calc() -> int:\n    f = lambda (x: int, «x»: int): x\n    return f(1, 2)\n",
         "function": "def calc() -> int:\n    return 1\ndef «calc»() -> int:\n    return 0\n",
         "arity": "def calc() -> int:\n    «print»(1, 2)\n    return 0\n",
         "break": "def calc() -> int:\n    «break»\n    return 0\n",
@@ -114,7 +120,13 @@ def check_locations(tool, compiler, out):
         assert p.returncode == 1 and not p.stdout, (tool, name, p)
         diagnostic = json.loads(p.stderr)
         assert diagnostic["severity"] == "error" and diagnostic["code"], diagnostic
-        if tool == "seed":
+        if name in {"parameter", "parameter-type", "lambda-parameter"}:
+            assert diagnostic["code"] == "E2003", diagnostic
+        elif name in {"branch", "zero-trips", "branch-write"}:
+            assert diagnostic["code"] == "E1101", diagnostic
+        elif name in cases and name not in {"function", "arity", "break", "for"}:
+            assert diagnostic["code"] == "E2001", diagnostic
+        elif tool == "seed":
             assert diagnostic["code"] == ("E1100" if name in syntax else "E1101"), diagnostic
         if name == "name":
             assert "缺失" in diagnostic["message"], diagnostic

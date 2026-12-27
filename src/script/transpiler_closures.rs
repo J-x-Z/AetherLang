@@ -107,7 +107,7 @@ impl Transpiler {
         let mut seen = HashSet::new();
         for p in params {
             if !seen.insert(p.name.clone()) {
-                return Err(LowerError::from(format!("duplicate lambda parameter '{}'", p.name)).at(p.span));
+                return Err(LowerError::new("E2003", format!("duplicate lambda parameter '{}'", p.name)).at(p.span));
             }
             let ty = Self::map_type(p.type_hint.as_ref().ok_or("lambda parameters need types")?)?;
             if ty.anonymous_callable() {
