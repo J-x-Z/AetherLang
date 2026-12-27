@@ -1,0 +1,206 @@
+// One serial TaskQueue owner. One ticket covers exactly one CPU QISA slice.
+// Each live VQTask owns a private verified image, bank and random stream.
+use task_queue::*;
+use vqpu::*;
+use qisa::*;
+use quantum::Q_H;
+use result::Result;
+use parse_int::parse_bounded_i64;
+use posix_clock::{posix_monotonic_clock,posix_monotonic_ns};
+use alloc::alloc_zeroed;
+extern "C" {fn free(p:*void);fn printf(format:*u8,...)->i32;}
+
+const QUOTA:u64=4096;
+const TURNS:u32=16;
+struct Observation {
+    id:u64,slot:u32,owner:u64,seed:u32,draws:u32,bits:u32,steps:u32,
+    admitted:u64,taken:u64,begin:u64,ended:u64,released:u64
+}
+struct Probe {
+    image:*QImage,q:*TaskQueue,tasks:[*VQTask;100],rows:[Observation;1600],
+    slots:u32,rotation:u32,clock_id:i32,peak:u64
+}
+
+fn spec(owner:u64,units:u32,charge:u64)->TaskSpec {
+    TaskSpec{kind:TASK_QUANTUM,group:owner,units:units,bytes:charge,not_before:0,deadline:0}
+}
+fn chunk(turn:u32)->u32 {
+    if turn==0 {return 34;}
+    if turn==TURNS-1 {return 35;}
+    return 32;
+}
+fn prepare(p:*Probe)->Result<(),i32> {
+    let image:*QImage=qisa_new(1,16,517,0)?;
+    p.image=image;
+    image.code[0]=qword(QA_ALLOC,0,0,0);
+    image.code[1]=qword(QA_INIT,0,0,0);
+    let mut i:u32=0;
+    while i<256 {
+        image.code[2+2*i]=qword(Q_H as u32,0,0,0);
+        image.code[3+2*i]=qword(QA_MZ,0,i%16,0);
+        i+=1;
+    }
+    image.code[514]=qword(QA_RESET,0,0,0);
+    image.code[515]=qword(QA_FREE,0,0,0);
+    image.code[516]=qword(QA_END,0,0,0);
+    let mut bad:u32=0;
+    if qisa_verify(image,&mut bad as *u32)!=0 {return Result::Err(71);}
+    i=0;
+    while i<p.slots {
+        let owner:u32=1+(i+p.rotation)%p.slots;
+        let task:*VQTask=vq_start(image,owner as u64,246811+owner*2053,QUOTA,517)?;
+        p.tasks[i]=task;
+        if task.image==image || task.frame.state!=VQ_READY || task.frame.bank.owner!=owner as u64 {
+            return Result::Err(72);
+        }
+        let mut j:u32=0;
+        while j<i {
+            let other:*VQTask=p.tasks[j];
+            if other.image==task.image || other.frame==task.frame || other.frame.bank==task.frame.bank ||
+               other.account.pool==task.account.pool || other.frame.seed==task.frame.seed {return Result::Err(73);}
+            j+=1;
+        }
+        i+=1;
+    }
+    qisa_free(image);p.image=0 as *QImage;
+    Result::Ok(())
+}
+
+// Capacity controls use their own queue, outside all admission intervals.
+fn controls(p:*Probe)->Result<(),i32> {
+    let q:*TaskQueue=task_new(1,p.slots,QUOTA*(p.slots as u64))?;
+    p.q=q;
+    match task_submit(q,spec(1,1,q.limit+1),0) {
+        Result::Err(e)=>{if e!=TASK_FULL {return Result::Err(74);}},_=>{return Result::Err(75);},
+    }
+    let mut i:u32=0;
+    while i<p.slots {task_submit(q,spec(1+i as u64,1,QUOTA),0)?;i+=1;}
+    // Zero charge fits the byte budget even when all slots are occupied.
+    match task_submit(q,spec(101,1,0),0) {
+        Result::Err(e)=>{if e!=TASK_FULL {return Result::Err(76);}},_=>{return Result::Err(77);},
+    }
+    if q.rejected!=2 || q.used!=q.limit || q.active!=p.slots {return Result::Err(78);}
+    task_cancel_group(q,0,1);
+    i=0;
+    while i<p.slots {
+        let key:Ticket=task_ticket(q,i);
+        if task_release(q,key)?.state!=TASK_CANCELLED {return Result::Err(79);}
+        match task_status(q,key) {
+            Result::Err(e)=>{if e!=TASK_STALE {return Result::Err(80);}},_=>{return Result::Err(81);},
+        }
+        i+=1;
+    }
+    task_drop(q)?;p.q=0 as *TaskQueue;
+    Result::Ok(())
+}
+
+fn admit(p:*Probe,i:u32,turn:u32)->Result<(),i32> {
+    let s:TaskSpec=spec(p.tasks[i].frame.bank.owner,chunk(turn),QUOTA);
+    let key:Ticket=task_submit(p.q,s,posix_monotonic_ns(p.clock_id)?)?;
+    if key.slot!=i {return Result::Err(82);}
+    Result::Ok(())
+}
+
+fn dispatch(p:*Probe)->Result<(),i32> {
+    let n:u32=p.slots;
+    let q:*TaskQueue=task_new(2,n,QUOTA*(n as u64))?;
+    p.q=q;
+    // No work until all tasks are ready. Queue timestamps are the host
+    // monotonic samples passed directly into task_submit and task_take.
+    let mut i:u32=0;
+    while i<n {admit(p,i,0)?;i+=1;}
+    if q.active!=n || q.running!=0 || q.used!=q.limit {return Result::Err(83);}
+    let mut k:u32=0;
+    while k<n*TURNS {
+        let turn:u32=k/n;
+        let key:Ticket=task_take(q,posix_monotonic_ns(p.clock_id)?)?;
+        if key.slot!=k%n || key.id!=(k as u64)+1 {return Result::Err(84);}
+        let task:*VQTask=p.tasks[key.slot];
+        let units:u32=chunk(turn);
+        let begin:u64=posix_monotonic_ns(p.clock_id)?;
+        let state:i32=vq_run(task,units);
+        let end:u64=posix_monotonic_ns(p.clock_id)?;
+        if (turn+1<TURNS && state!=VQ_READY) || (turn+1==TURNS && state!=VQ_COMPLETE) {
+            return Result::Err(85);
+        }
+        if task_finish(q,key,units,TASK_OK,end)?!=TASK_OK {return Result::Err(86);}
+        let a:TaskSlot=task_release(q,key)?;
+        let retired:u64=posix_monotonic_ns(p.clock_id)?;
+        if a.progress!=units || a.spec.group!=task.frame.bank.owner {return Result::Err(87);}
+        p.rows[k]=Observation{id:key.id,slot:key.slot,owner:a.spec.group,seed:task.frame.seed,
+            draws:task.frame.draws,bits:task.frame.bits,steps:task.frame.steps,
+            admitted:a.admitted,taken:a.started,begin:begin,ended:a.ended,released:retired};
+        if turn+1<TURNS {admit(p,key.slot,turn+1)?;}
+        k+=1;
+    }
+    if q.terminal[TASK_OK]!=k as u64 || q.released!=q.last || q.last!=k as u64 ||
+       q.rejected!=0 || q.active!=0 || q.running!=0 || q.used!=0 || q.peak!=q.limit {
+        return Result::Err(88);
+    }
+    i=0;
+    while i<n {
+        let task:*VQTask=p.tasks[i];
+        if task.spent!=517 || task.frame.pc!=517 || task.frame.draws!=257 ||
+           task.frame.defined!=65535 || task.frame.fault!=0 || task.frame.bank.live!=0 ||
+           task.account.pool.used_bytes!=0 || task.account.pool.live_states!=0 ||
+           task.account.peak==0 || task.account.peak>QUOTA {return Result::Err(89);}
+        if task.account.peak>p.peak {p.peak=task.account.peak;}
+        i+=1;
+    }
+    Result::Ok(())
+}
+
+fn show(p:*Probe) {
+    let mut k:u32=0;
+    while k<p.slots*TURNS {
+        let a:Observation=p.rows[k];
+        printf("%llu,%u,%llu,%u,%u,%u,%u,%llu,%llu,%llu,%llu,%llu\n",
+               a.id,a.slot,a.owner,a.seed,a.draws,a.bits,a.steps,
+               a.admitted,a.taken,a.begin,a.ended,a.released);
+        k+=1;
+    }
+    let q:*TaskQueue=p.q;
+    printf("done,%llu,%llu,%llu,%llu,%llu,%llu\n",
+           q.last,q.terminal[TASK_OK],q.released,q.used,q.peak,p.peak);
+}
+fn cleanup(p:*Probe)->i32 {
+    let mut i:u32=0;
+    let q:*TaskQueue=p.q;
+    if q!=0 as *TaskQueue {
+        if q.active!=0 {
+            task_cancel_group(q,0,q.now);
+            while i<q.capacity {
+                let key:Ticket=task_ticket(q,i);
+                if q.slots[i].state==TASK_RUNNING {task_finish(q,key,q.slots[i].progress,TASK_ERROR,q.now);}
+                if q.slots[i].state>=TASK_OK {task_release(q,key);}
+                i+=1;
+            }
+        }
+    }
+    i=0;
+    while i<p.slots {vq_destroy(p.tasks[i]);i+=1;}
+    if p.image!=0 as *QImage {qisa_free(p.image);}
+    free(p as *void);
+    if q!=0 as *TaskQueue {return match task_drop(q) {Result::Ok(_)=>0,Result::Err(e)=>e};}
+    return 0;
+}
+fn run(p:*Probe)->Result<(),i32> {
+    p.clock_id=posix_monotonic_clock()?;
+    controls(p)?;
+    prepare(p)?;
+    dispatch(p)
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    let mut n:i64=0;let mut rotation:i64=0;
+    if argc!=3 || !parse_bounded_i64(argv[1],100,&mut n as *i64) ||
+       (n!=1 && n!=10 && n!=50 && n!=100) ||
+       !parse_bounded_i64(argv[2],10000,&mut rotation as *i64) || rotation<0 {return 64;}
+    let p:*Probe=alloc_zeroed(1,size_of(Probe) as u64) as *Probe;
+    if p==0 as *Probe {return 70;}
+    p.slots=n as u32;p.rotation=rotation as u32;
+    let status:i32=match run(p) {Result::Ok(_)=>0,Result::Err(e)=>e};
+    if status==0 {show(p);}
+    let released:i32=cleanup(p);
+    if status!=0 {return status;}
+    return released;
+}
