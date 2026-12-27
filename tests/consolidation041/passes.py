@@ -1,6 +1,7 @@
 """Compare CPU state traversals, including every output byte and an independent small oracle."""
 import argparse
 import hashlib
+import json
 import math
 import os
 from pathlib import Path
@@ -135,6 +136,32 @@ def oracle(payload,n,kind,size,full):
             assert abs(exact-math.fsum(part[b::2]))<=2e-5
 
 
+def sources(root):
+    return {f:checksum(root/"stdlib"/f) for f in ("statevector.aeth","quantum_pauli.aeth","quantum.aeth")}
+
+
+def reuse(a,report):
+    """Run verified local products again. Preserve the original build and driver in its own receipt."""
+    folder=a.reuse.resolve(strict=True)
+    receipt=folder/"results.json"
+    previous=json.loads(receipt.read_bytes())
+    assert all(report[k]==previous[k] for k in ("host","compiler","backend","optimization"))
+    # The measuring script may have changed, the compiled inputs must match.
+    assert all(previous["source"][k]==report["source"][k] for k in ("passes.aeth","timer.c","emit.c"))
+    assert len(a.root)==len(previous["versions"])
+    bins={}
+    for label,root in a.root:
+        assert label.isidentifier() and label not in bins
+        data=previous["versions"][label]
+        exe=folder/label
+        assert not exe.is_symlink() and data["binary"]==checksum(exe)
+        assert data["lib"]==sources(Path(root).resolve(strict=True))
+        report["versions"][label]={k:data[k] for k in ("binary","lib","size")}
+        bins[label]=exe
+    report["reused"]=dict(run=folder.name,sha256=checksum(receipt))
+    return bins
+
+
 def compile_all(a,folder,report):
     env=dict(os.environ)
     for key in ("AETHER_PATH","AETHC","AETHER_SYSROOT","AETHER_BACKEND"):
@@ -153,9 +180,7 @@ def compile_all(a,folder,report):
         command=[a.compiler,"build",HERE/"passes.aeth","--sysroot",lib,
                  "--backend",a.backend,"-O"+a.opt,*common,"-o",exe]
         _,info=sample(command,env=env)
-        report[label]=dict(binary=checksum(exe),size=exe.stat().st_size,
-                           lib={f:checksum(lib/"stdlib"/f) for f in
-                                ("statevector.aeth","quantum_pauli.aeth","quantum.aeth")})
+        report[label]=dict(binary=checksum(exe),size=exe.stat().st_size,lib=sources(lib))
         if not a.check:
             report[label]["build"]=info
         versions[label]=exe
@@ -169,6 +194,7 @@ def main():
     ap.add_argument("--compiler",required=True,type=Path)
     ap.add_argument("--root",action="append",nargs=2,metavar=("NAME","SYSROOT"),required=True)
     ap.add_argument("--work-dir",type=Path,required=True)
+    ap.add_argument("--reuse",type=Path,help="local, previously compiled passes directory")
     ap.add_argument("--backend",default="llvm",choices=("llvm","c"))
     ap.add_argument("--opt",default="2",choices=("0","2","3"))
     ap.add_argument("--pairs",type=int,default=6)
@@ -185,7 +211,7 @@ def main():
     report=dict(host=platform.platform(),compiler=identity(a.compiler),backend=a.backend,state=a.state,
                 optimization=a.opt,source={f:checksum(HERE/f) for f in
                     ("passes.aeth","passes.py","timer.c","emit.c")},versions={},cases={})
-    versions=compile_all(a,folder,report["versions"])
+    versions=reuse(a,report) if a.reuse else compile_all(a,folder,report["versions"])
     cases=[row for row in (CHECK if a.check else SCAN+PAULI)
            if VARIETIES[row[1]] in a.only and row[0] in a.widths]
     assert cases
