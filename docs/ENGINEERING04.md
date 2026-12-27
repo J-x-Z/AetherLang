@@ -1,5 +1,7 @@
 # AetherLang 0.4.0-dev 工程验收
 
+这是 0.4 的工程基线。当前工具链、平台实测和回滚步骤见 [0.4.1 日用验收](CONSOLIDATION041.md#日用验收)。
+
 本分支提供[图形编译和运行时](GFX.md)、[独立系统 SDK](SYSTEMS.md)、[虚拟化接入指南](COCOA_WAY_SYSTEMS.md)、[Surface](COCOA_WAY_SURFACE.md)和[复合内核](COMPOSITE.md)。开发包可直接使用，也可以安装到独立的 `--prefix`。以下命令把可执行文件 `aether04` 作为入口，也可直接传入其绝对路径。旧项目保留原工具和包。
 
 ~~~sh
@@ -232,7 +234,7 @@ python3 -B scripts/engineering04_web.py "$WEB_RUN" "$OUT/offline-replay"
 export LLVM_SYS_231_PREFIX="$LLVM_ROOT" AETHER_LLVM_PREFIX="$LLVM_ROOT" AETHER_LLVM_VERSION=23.1.8
 export PATH="$LLVM_ROOT/bin:$LLD_ROOT/bin:$PATH" CC="$PWD/scripts/aether-cc"
 export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
-python3 -B scripts/package.py --output "$OUT/aether-0.4.0-dev-macos-arm64" \
+python3 -B scripts/package.py --output "$OUT/aether-0.4.1-macos-arm64" \
   --work-dir "$OUT/mac-receipts" --bundle-macos-runtime --bundle-vulkan \
   --llvm-feature llvm23 --bundle-clang --lld-prefix "$LLD_ROOT" \
   --bundle-graphics --bundle-composite --bundle-systems --bundle-surface \

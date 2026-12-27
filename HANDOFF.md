@@ -4,15 +4,23 @@
 
 本机日常终端可直接运行 `aethc`、`aethc-native`、`jxz` 和 `jxz-native`。工具链安装在外置卷 `/Volumes/WINDOWS/work/aetherlang-toolchain`。
 
-## 0.4.1 巩固 · 2026-12-27 UTC
+## 0.4.1 日用 · 2026-12-27 UTC
 
-`work/aetherlang-04` 从 `f85e930` 开始。macOS D9 打包源码 `83fd9e4`，Windows x64 打包源码 `17acd15`。`5425d1d` 固定 M4 结果，`d93229f` 补充[Windows 实测与命令](docs/CONSOLIDATION041.md#windows-x64-实测)、[安全与平台矩阵](docs/SECURITY041.md)和[离线复核](docs/results/consolidation041/README.md#windows-实机数据)。[消费者清单](docs/CONSUMERS041.md)保留原有观察版本。最新交接提交用 `git rev-parse HEAD` 查询。0.4.1 是工程代号，实际版本串 `0.4.0-dev`。保持原有语法、ABI、日用 0.3.3 与冻结的 0.4 候选。没有推送或发布。
+产品源码 `3df66b8`，Windows 种子 CI `1044cee`，原始记录与复核入口 `f25fa0c`。当前文档提交以 `git rev-parse HEAD` 为准。Mac mini M4 和 CachyOS x86_64 已切换 0.4.1，普通登录环境下的编译、运行、设备采样与 MCP 入口通过。旧安装目录保留。尚未签发正式发行包。
+
+- 日用入口为 `aether04 --toolchain` 和 `aether04 --bin`。快速复核用 `python3 -B tests/consolidation041/daily_receipts.py`，实际构建与回滚见[日用命令](docs/CONSOLIDATION041.md#复验日用包)。
+- [双平台数据](docs/results/consolidation041/daily.json)固定包指纹。完整工作目录从下文 `$BASE/daily-linux-1227` 继续，源包在 `final`，本地日志在 `logs`，Linux 接收记录在 `linux`。两端原安装切换脚本均在本机工作目录的 `final/switch.sh`，仅适用于本次已核对的前缀。
+- 下一项是对摘要前缀 `950742e27d5d` 的独立 Windows 包运行 `Test-Native.ps1` 并核对 GPU 和默认入口。MacBook Air 另行校准。两项均未记为完成。
+
+### 历史开发包与长测
+
+`work/aetherlang-04` 从 `f85e930` 开始。macOS D9 打包源码 `83fd9e4`，Windows x64 打包源码 `17acd15`。`5425d1d` 固定 M4 结果，`d93229f` 补充[Windows 实测与命令](docs/CONSOLIDATION041.md#windows-x64-实测)、[安全与平台矩阵](docs/SECURITY041.md)和[离线复核](docs/results/consolidation041/README.md#windows-实机数据)。[消费者清单](docs/CONSUMERS041.md)保留原有观察版本。最新交接提交用 `git rev-parse HEAD` 查询。
 
 - M4 上两条自举链和旧程序回放通过。多数模拟收益来自共享库，需要重新编译链接或替换整套 Web 包。没有对外部应用作改动。校准未选中 Direct ISA，不强制 GPU。
 - 两项一小时长测已结束。冻结、候选、受保护三组回环服务各归还 62,508 个任务。Metal 80 个会话重开 79 次，完成 603,440 条轨迹和 12,880 条分组任务，任务释放后计量残留 0 B。设备丢失采用注入。
 - 本地原始记录从 `$BASE/PROGRESS.md`、`$BASE/integrated/logs` 及数据目录的 `samples.csv` 继续查。安装源包在 `$R/dist/aether-0.4.0-dev-macos-arm64`。`$R/web-D/SHA256SUMS` 的 SHA-256 为 `94be45acc825b23a7937dc4013dbd4f1f5163e2ad2a6f739c494cc82866ffb67`。
-- Windows 实机 `D:\AetherLang-work\qa041-83fd9e4-1227\daily-17acd15\aethc.exe` 与同目录 `jxz.exe` 已验。`manifest.json` 的 SHA-256 为 `f8057d691a389113d630c283d53ff3d23de9921ecb3a04111c2243204afa1cda`。657 文件可复现，原生自举、Win64 ABI、工具、DPAPI 与 OpenSSL、两块 GPU 的 22q 全态和 24q 解析压力档通过。26q 和 28q 超出 512 MiB 试验上限未分配。独立包未更改旧版本入口。原始记录在 `$BASE/windows-victus6-20261227/raw`，本地包副本在同级 `sdk-17acd15-a`。
-- 仅需摘要的任务保留原路径。核显可按预算试用 `AETHER_VK_HEAP=shared`，独显可显式请求 `DEVICE_STAGE_LARGE`。两者有额外内存成本。Windows 首次 Vulkan 枚举约 14 s，批处理优先复用会话。下一项是用[原生 Linux 命令](docs/CONSOLIDATION041.md#其它设备的下一次验收)单独对照默认堆与显式读回、核对成本缓存。移动浏览器另验。正式分发前处理上游 compiler-rt 路径标记、复核包内容并以可信身份签署。
+- Windows 实机 `$KIT\aethc.exe` 与同目录 `jxz.exe` 已验。`manifest.json` 的 SHA-256 为 `f8057d691a389113d630c283d53ff3d23de9921ecb3a04111c2243204afa1cda`。657 文件可复现，原生自举、Win64 ABI、工具、DPAPI 与 OpenSSL、两块 GPU 的 22q 全态和 24q 解析压力档通过。26q 和 28q 超出 512 MiB 试验上限未分配。独立包未更改旧版本入口。原始记录在外置 Windows 验收目录的 `raw`，本地包副本在同级 `sdk-17acd15-a`。
+- 仅需摘要的任务保留原路径。核显可按预算试用 `AETHER_VK_HEAP=shared`，独显可显式请求 `DEVICE_STAGE_LARGE`。两者有额外内存成本。Windows 首次 Vulkan 枚举约 14 s，批处理优先复用会话。[原生 Linux 对照已完成](docs/CONSOLIDATION041.md#日用验收)。移动浏览器另验。正式分发前处理上游 compiler-rt 路径标记、复核包内容并以可信身份签署。
 
 快速 CPU 复验在新 shell 中运行。只在这次命令内使用候选。硬件、长测、单项复验和重建入口见[完整步骤](docs/CONSOLIDATION041.md#使用与复验)。
 
@@ -170,7 +178,7 @@ sh tests/native_math.sh quick "$M/quick-next"
 - `6bc4cb8` 上的完整验收见 `$M/full-1`。两代自举、16 组拟合、102 条等价判断、同进程故障注入、22q FP64 对照、M4 Metal 和 MoltenVK 均已验证。CPU 参考工作组在 61.536 秒内完成 6,144 次，取消 2,048 次，零重复。原实验重放见 `full-1/fileveil/fileveil.json`。统一门序后计算保持，编号全部拒识。
 - `727e1f6` 解压包复测见 `$M/kit-727e1f6`。两种种子各 144 项、包内 239 个文件摘要、60 项留出集及解析解核对。调度从默认 CPU 改为实测后选 CPU 的回执见 `match.json`。与 FileVeil 原实验核对三个文件内容一致。另有 `limits/bounds.json` 和 `mobile/preview.json`。公开预览的五个成品相同，Godot 4.8 无界面运行通过。现场受控预览入口是 `$M/start-plyra-preview.command`。
 - `d069579` 已在 CachyOS RTX 3060 Laptop 上通过原生数学全套测试。CUDA 和 Vulkan 均在同一块 GPU 执行 22q 状态向量对照，未回退。见[实测摘要](docs/results/math-cachyos-2026-12-16.json)与[复现命令](docs/MATH_UPGRADE.md#cachyos-实机验收)。原始记录在 `$M/cachyos-1216/evidence.tar.gz`，Linux OpenSSL 补测在同目录的 `linux-openssl.json`。远端临时目录已清理。
-- 若继续调度优化，先对冷启动和已驻留两种情形重复交错测量，区分选错后端与计时波动。原要求见 `/Users/jiaxi/Downloads/AetherLang-Math-Equivalence-Scheduling.md`。
+- 若继续调度优化，先对冷启动和已驻留两种情形重复交错测量，区分选错后端与计时波动。
 
 ## 0.3.0 正式分发
 

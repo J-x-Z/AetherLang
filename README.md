@@ -2,7 +2,11 @@
 
 [简体中文](README.zh-CN.md) · [Download 0.3.3](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.3) · [Examples](examples) · [Language features](docs/FEATURES.md) · [JXZ](jxz/README.md)
 
-**Development tree · 0.4.1**　The [engineering guide (Chinese)](docs/ENGINEERING04.md) covers bootstrapping from a Rust seed with just the C backend, local contract checking, incremental workspaces, and offline model training. The [capability matrix](docs/results/engineering04/matrix.json) lists the tested platforms and limits. Downloads below are for stable 0.3.3.
+**0.4.1 from source**　[Native tests and setup](docs/CONSOLIDATION041.md#日用验收) · [Security checks and limits](docs/SECURITY041.md)
+
+The 0.4.1 compiler and JXZ were tested as daily tools on Apple silicon and x86-64 Linux. Run `aether04 --toolchain` to see the selected LLVM and CPU. JXZ supports native sampling and observables on [CUDA, Metal and Vulkan](docs/DEVICE_KERNEL.md).
+
+The [engineering guide (Chinese)](docs/ENGINEERING04.md) covers bootstrapping from a Rust seed with just the C backend, local contract checking, incremental workspaces, and offline model training. The [capability matrix](docs/results/engineering04/matrix.json) lists the tested platforms and limits. Downloads below are for stable 0.3.3.
 
 The [0.4 graphics kit](docs/GFX_SDK.md) includes a frame graph compiler, CPU / Metal / Vulkan image kernels, and an embeddable Metal render pass. See the [M4 measurements](docs/GFX.md) and [Cocoa-Way integration guide](docs/COCOA_WAY_3.md).
 

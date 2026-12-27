@@ -2,7 +2,11 @@
 
 [English](README.md) · [下载 0.3.3](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.3) · [示例](examples) · [语言特性](docs/FEATURES.md) · [JXZ](jxz/README.md)
 
-**开发分支 · 0.4.1**　[工程验收与上手指南](docs/ENGINEERING04.md)涵盖使用仅启用 C 后端的 Rust 种子完成自举、局部契约验证、增量工作区和离线模型训练。[能力矩阵](docs/results/engineering04/matrix.json)列出实测平台和边界。以下下载链接仍指向正式版 0.3.3。
+**源码版 0.4.1**　[实机数据与安装复验](docs/CONSOLIDATION041.md#日用验收) · [安全检查与使用边界](docs/SECURITY041.md)
+
+编译器和 JXZ 已在 Apple 芯片 Mac 和 x86_64 Linux 上通过日用验收。运行 `aether04 --toolchain` 查看所选 LLVM 和 CPU。JXZ 可在 [CUDA、Metal 和 Vulkan](docs/DEVICE_KERNEL.md) 上原生执行采样和观测。
+
+[工程验收与上手指南](docs/ENGINEERING04.md)涵盖使用仅启用 C 后端的 Rust 种子完成自举、局部契约验证、增量工作区和离线模型训练。[能力矩阵](docs/results/engineering04/matrix.json)列出实测平台和边界。以下下载链接仍指向正式版 0.3.3。
 
 [0.4 图形 SDK](docs/GFX_SDK.md) 提供帧图编译、CPU / Metal / Vulkan 图像内核和可接入已有命令缓冲的 Metal 渲染通道。参见 [M4 实测与复现](docs/GFX.md)、[Cocoa-Way 接入指南](docs/COCOA_WAY_3.md)。
 

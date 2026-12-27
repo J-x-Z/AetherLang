@@ -1,6 +1,6 @@
 # AetherLang · 在浏览器本机运行
 
-0.3.3 桌面 SDK 和网页包沿用下方的安装与嵌入示例。`0.4.0-dev` 源码须配合同版本的自举编译器、标准库和 Web 打包脚本。请将两个版本的站点放在不同目录。
+0.3.3 桌面 SDK 和网页包沿用下方的安装与嵌入示例。`0.4.1` 源码须配合同版本的自举编译器、标准库和 Web 打包脚本。请将两个版本的站点放在不同目录。
 
 **离线体验**　从构建产物里双击 `offline/mote.html`。选「月兔」或「星鳐」，固定相机，拖动旋转角。冻结模拟后，几何仍会绘制，步数与 ⟨Z⟩ 停住。`offline/lab.html` 可改线路、运行、保存和恢复。`offline/fit.html` 用五个点做拟合。这三个文件都能单独拷走。
 
@@ -49,7 +49,7 @@ aether-web "$src/lab.aeth" --ui "$src/lab" --profile quantum \
 
 ## 从干净检出构建
 
-在 `0.4.0-dev` 源码根目录执行。复现 0.3.3 时请使用 `v0.3.3` 标签下的脚本和源码。以下使用 POSIX shell。准备仓库锁定的 Rust 1.100.0、宿主 C 工具链、Python 3、含 wasm32 目标的 Clang 和 `wasm-ld`。首次构建需可取得 Cargo.lock 的依赖。系统 Clang 可能没有 WebAssembly 目标。此前的 macOS arm64 构建使用 Homebrew LLVM 21 的 clang 和 LLD 23。可通过 `CC`、`AETHER_WEB_CC`、`AETHER_WEB_LD` 分别指定。只构建原生程序无需任何 Web 工具。
+在 `0.4.1` 源码根目录执行。复现 0.3.3 时请使用 `v0.3.3` 标签下的脚本和源码。以下使用 POSIX shell。准备仓库锁定的 Rust 1.100.0、宿主 C 工具链、Python 3、含 wasm32 目标的 Clang 和 `wasm-ld`。首次构建需可取得 Cargo.lock 的依赖。系统 Clang 可能没有 WebAssembly 目标。此前的 macOS arm64 构建使用 Homebrew LLVM 21 的 clang 和 LLD 23。可通过 `CC`、`AETHER_WEB_CC`、`AETHER_WEB_LD` 分别指定。只构建原生程序无需任何 Web 工具。
 
 ```sh
 out="$(mktemp -d "$PWD/aether-web.XXXXXX")"
@@ -163,7 +163,7 @@ try {
 
 ## 量子任务与编辑器
 
-0.3.3 便携任务的量子线数上限为 22，`density` 最多 8 线。下表按 `0.4.0-dev` 源码说明。新增的 `mps-routed` 和扩展的 `density` 仅在 CPU 上运行。它们各自的上限不适用于实验台编辑器或原生插件。
+0.3.3 便携任务的量子线数上限为 22，`density` 最多 8 线。下表按 `0.4.1` 源码说明。新增的 `mps-routed` 和扩展的 `density` 仅在 CPU 上运行。它们各自的上限不适用于实验台编辑器或原生插件。
 
 [AWT1 样例](../examples/web/bell.json) 与上文 SDK 的 `task` 都是 UTF-8 JSON。`version:1` 的字段封闭，`requires` 指定数学方法，`backend` 由调用方选择。`program` 经过共享的 [portable → QISA](../stdlib/quantum_portable.aeth) 验证，禁止未知指令、悬空参数、重复键、越界线号和无界循环。程序最多 64 KiB、254 个门，通常为 1–22 根量子线。显式路由的 MPS 可到 31 线，单行 1–1,048,576 shots，1–1,024 个批次，总 shots 不超过 16,777,216。`budget` 和 `work` 最大各 536,870,912，实际还受实例和设备约束。这里给出本版便携格式的界限，原生后端有各自的限制。
 

@@ -2,7 +2,7 @@
 
 2026-12-27 UTC · `work/aetherlang-04` · 起点 `f85e930` · macOS arm64 `83fd9e4` / LLVM 23.1.8 · Windows x64 `17acd15` / LLVM-MinGW Clang 21.1.8
 
-**M4 和 Windows x64 已通过隔离试用验收。** 两台主机保留 0.3.3 日用安装和冻结的 0.4。0.4.1 是工程代号，工具仍报告 `0.4.0-dev`。用包的清单摘要区分修订。没有推送、发布、切换系统工具链或修改外部项目。
+**Mac mini M4 和 CachyOS x86_64 日用版本为 0.4.1。** 两套独立 SDK 的产品源码固定在 `3df66b8`，切换后在普通登录环境重跑了编译、运行和设备采样。工作区后续提交补充 CI、测量记录和文档。本文用 D9、`17acd15` 标注版本号仍为 `0.4.0-dev` 的历史开发包。下文的 D9 性能数据来自原始测量，没有更换标签。详见[日用验收](#日用验收)和[安全报告](SECURITY041.md)。
 
 **[Windows 追加验证](#windows-x64-实测)**。独立 SDK 完成双后端自举、工具、Win64 ABI 和实际 Vulkan 执行。RTX 3060 Laptop 用更大窗口读回 32 MiB，六对进程的耗时中位降幅为 LLVM 56.9%、C 58.2%，队列峰值多约 3 MiB。Radeon 核显默认堆有两项双 22q 任务超出预算，显式共享堆全部通过。首轮枚举物理设备约需 14 秒，频繁启动子进程的应用仍受影响。两项内存优化都保留为显式选项。下文未另行指定平台的旧对照数据均为 M4。
 
@@ -23,6 +23,29 @@
 **4. 开发本身改善了多少？** 编译器自检约 286 → 78 ms，生成 LLVM IR 约 632 → 311 ms，整次 LLVM 自编译约 3 s，未稳定变快。自举工程的热增量与热整包约 681 对 2,761 ms。JXZ 两作业探测优化的配对耗时下降 18.34%。工程补全约 10.62 → 0.38 ms。JSON 成本表解析 151 → 89 µs。LLVM 张量反传、四宽 MLP 评分吞吐分别提高 55.6%、48.5%，同一 MLP 训练下降 1.6%。库收益需要重编，工具侧收益需要更新对应的 JXZ、LSP 或驱动。
 
 **5. 采用与否如何决定？** 默认保留精确遍历、紧凑梯度、解释一致的 JSON 和模块扫描、可失效的编辑器复用、失效结果拒绝。设备驻留、检查点重算、性能档案和大文件接口按场景启用。未启用近似替代、强制 GPU、跨设备复用性能档案或普遍套用 Direct ISA。撤回造成短任务退化的循环试验。正式发行仍要完成原生平台验收、处置工具包中保留的上游路径标记、签署可信发布清单并复核分发物。没有测得可信的能耗收益。
+
+## 日用验收
+
+| 平台 | 包清单 SHA-256 前缀 | 实际执行范围 |
+|---|---|---|
+| Mac mini M4 | `9bb1725ac9b8` | LLVM 23.1.8 随包，C、LLVM、Metal、MoltenVK、MCP 和四个 SDK，旧 0.3.3 可回滚 |
+| CachyOS x86_64 | `7345eec520da` | Ryzen 7 5800H，系统 LLVM 23.1.5，RTX 3060 Laptop 的 CUDA 与 Vulkan、Radeon 核显的 Vulkan，旧 0.3.2 可回滚 |
+| Windows x64 | `950742e27d5d` | 最终包两次构建的 657 个文件相同。下方实机结果属于 `17acd15`。新版 Windows 安装待验证 |
+| Web | `f24092c79093` | 50 项清单。44 个在线与离线页面文件与三浏览器实测版本逐字节一致。本机对照程序另验 |
+
+[完整清单与测试记录](results/consolidation041/daily.json)保存两轮包指纹。[离线复核方法](results/consolidation041/README.md#041-日用实测)列出每个数据表的口径。macOS 上游 compiler-rt 有已核对的构建路径标记，未做正式签发。Linux 包依赖本机 LLVM 动态库及驱动。切换只更新 AetherLang 前缀，保留旧版目录及系统默认 Rust、Clang 配置。
+
+**日常命令。** 两台主机都在独立前缀中演练旧→新→旧，再更新默认工具链。使用普通终端的 `aethc`、`aethc-native`、`jxz` 与 `aether04`，把包内 `examples/language04/circuit` 的 Core 和 Script 文件拷到源码树以外，用 C、LLVM 两后端构建并逐字节比较输出，另与 Rust 种子编译结果对照。两台主机的 JXZ 分支采样各跑 4,096 次，固定种子 731，计数 `[2098, 0, 0, 1998]`，计量残留 0 B。M4 同时复制 SDK 和打包时 MCP 首次探测 LLVM 超过 5 秒，错开后连续三次 0.13 秒，原超时设置下通过。Systems、Surface、Composite 和项目查询在两机都通过。
+
+**本轮修正。** 原生 CUDA 的直方图过去返回 Vulkan 的模式编号。现在 `jxz qisa sample --json` 和 `jxz qisa observe` 都能选择原生 CUDA。新增模式 15–18，依次为普通、奇偶、共享和分支，旧编号与 ABI 不变。设备与镜像不匹配时终止。五个设备与提供程序组合各通过 177 项采样检查和 22q 观测、梯度与清理检查。这条路径使用 ADK1，不依赖 Python 或 CUDA-Q。张量求和回归也改用补偿求和契约，`1e16 + 1 − 1e16` 返回 1，并保留顺序累加得到 0 的独立反例。
+
+**Linux 量子规模。** `bc40dba` 先验三路设备，每路 80 项，包含 CPU 对照及 11+11q 合并与回滚。C、LLVM 及三路设备共 [54 次 22q 独立对照](results/consolidation041/linux-reference.csv)，每次比较 4,194,304 个复振幅。最大分量误差 5.38e−8 以内，范数误差 4.44e−7 以内，概率 L1 误差 4.73e−7 以内。修改设备选择后，`3df66b8` 对每路重验 44 项，包括最深 384 门的七层对照、跨高位交换、1×22q、64×16q、256×14q、1024×12q 和取消恢复。所有任务组均得到服务。三条路径在预估后还分别完成了 24、26、28q 的解析参考压力档。28q 预估 2,494,693,376 B，每路一次，不能据此给设备排名。
+
+**读回有条件地变快。** 在 Linux/Vulkan 上读回 32 MiB，每次比较 1 MiB 和 4 MiB 窗口。RTX 的 48 MiB 上限下，LLVM 合并样本中位数从 60.46 降到 28.38 ms，C 从 59.02 降到 28.58 ms。六对进程的降幅中位数分别为 52.43% 和 51.42%。收紧到 35 MiB 后只剩约 2%–3%（各一次）。Radeon 走映射路径，两档都约 163 ms，未见收益。大暂存窗口继续按需申请。
+
+**自动调度。** 两机各校准 162 条记录并执行 60 个留出请求，全部选择 CPU。M4 本轮 60 次与最快强制路径一致。CachyOS 有一次 `test-deep-17-1-warm-throughput` 选慢，CPU 0.752 ms、CUDA 0.593 ms，相差 26.76%。不要将这组短任务结论套用到长驻 GPU、改变量子规模或不同负载的机器。
+
+**Web。** Chromium 160 和 WebKit 27.2 各 68 项 SDK 检查，使用 Apple GPU。Firefox 162 走无 GPU 的显式回退，46 项。三者各覆盖 9 个页面与打开方式组合。Node 复核 180 次本机和 138 次 Web 调用、108 项负例，另对 Mote 的 13 组输入分别核对标量与 SIMD。设备丢失走模拟测试，未据此宣称移动端实测。
 
 ## 优先看代价和退化
 
@@ -473,7 +496,60 @@ python -IB tests\consolidation041\vulkan_readback.py @vk --prebuilt "$Out\cap" -
 
 ## 使用与复验
 
-### 固定当前开发包
+### 复验日用包
+
+在 0.4.1 源码根目录用 POSIX shell 运行。`OUT` 指向新的绝对路径，建议放在工程盘。`aether04` 位于安装前缀的 `bin` 下。没有现成 SDK 时，先按[打包步骤](ENGINEERING04.md)构建与宿主匹配的版本。Linux 这次使用系统 Clang 和 LLVM 23.1.5、CUDA 13.4 及 Vulkan 头文件，`scripts/package.py` 同时启用了 `--llvm-feature llvm23 --bundle-vulkan --bundle-cuda --bundle-graphics --bundle-systems --bundle-composite --bundle-surface`。
+
+~~~sh
+set -eu
+KIT=$(aether04 --bin)
+export KIT AETHC="$KIT/aethc-native" PATH="$KIT:$PATH"
+export CC="$KIT/aether-cc"
+mkdir "${OUT:?set OUT to a fresh directory}"
+aether04 --toolchain
+python3 -B tests/consolidation041/daily_receipts.py
+sh tests/consolidation041/run.sh ordered "$KIT" "$OUT"
+sh tests/consolidation041/run.sh edges "$KIT" "$OUT"
+# 设置匹配的 OPENSSL 和 LIBCRYPTO，见安全报告
+sh tests/consolidation041/run.sh security "$KIT" "$OUT"
+~~~
+
+以下 Linux 命令要求本次两家显卡、提供程序及对应镜像齐备。单设备环境可分别运行。压力档在评估后另开工作目录，追加 `--mode stress --only pressure --cap-mib 2560 --backends llvm`，替换原有同名选项。压力档被跳过时不计为通过。
+
+~~~sh
+export CC=/usr/bin/clang
+for card in cuda 10de 1002; do
+  unset AETHER_VK_VENDOR
+  set --
+  case "$card" in
+    cuda) engine=cuda ;;
+    *) engine=vulkan; export AETHER_VK_VENDOR="$card"; set -- --vulkan-vendor "$card" ;;
+  esac
+  python3 -B tests/quantum_scale.py --bin-dir "$KIT" --device "$engine" "$@" \
+    --work-dir "$OUT/scale-$card" --cap-mib 512 --backends llvm c
+  for op in sample observe; do
+    python3 -B "tests/quantum_$op.py" --compiler "$AETHC" --bin-dir "$KIT" \
+      --device "$engine" --wide --work-dir "$OUT/$op-$card"
+  done
+done
+unset AETHER_VK_VENDOR
+python3 -B tests/consolidation041/vulkan_readback.py --kit "$KIT" --cc "$CC" \
+  --vendor 10de --readback staged --work-dir "$OUT/staged"
+python3 -B tests/consolidation041/vulkan_readback.py --kit "$KIT" --cc "$CC" \
+  --vendor 1002 --readback mapped --work-dir "$OUT/mapped"
+AETHER_VK_VENDOR=10de AETHER_REQUIRE_DEVICES=1 sh tests/schedule/run.sh full "$KIT" "$OUT/schedule"
+~~~
+
+安装器接受已固定清单的旧目录。回滚时先确认实际安装前缀和旧清单 SHA-256，再用该包切换同一前缀。不要将新旧版本的标准库与设备镜像混用。
+
+~~~sh
+PREFIX=$(aether04 --prefix)
+OLD="$PREFIX/.aether-releases/${OLD_SHA256:?set the previous manifest SHA-256}"
+sh "$KIT/install.sh" --package "$OLD" --prefix "$PREFIX" --manifest-sha256 "$OLD_SHA256"
+"$PREFIX/bin/aethc-native" --version
+~~~
+
+### 固定 D9 对照包
 
 以下命令在本机外置卷的 zsh 中分段执行。先开一个新 shell，运行本节的环境设置。下文的单项复验都沿用它。使用已完成的隔离安装，只给当前 shell 选择 SDK。关闭它即可回到原来的日用环境。SDK 安装目录和生成 Web 的目录分开。
 

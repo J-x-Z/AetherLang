@@ -1,6 +1,21 @@
 # AetherLang 0.4.1 安全巩固与联合验收
 
-2026-12-27 UTC · macOS `83fd9e4` · Windows `17acd15` · [性能与复验入口](CONSOLIDATION041.md) · [接口和错误约定](PROTECTED_RELEASES.md) · [原始数据说明](results/consolidation041/README.md)
+2026-12-27 UTC · 日用包 `3df66b8` · 长测 `83fd9e4` · Windows 实机 `17acd15` · [性能与复验入口](CONSOLIDATION041.md) · [接口和错误约定](PROTECTED_RELEASES.md) · [原始数据说明](results/consolidation041/README.md)
+
+## 日用验收增量
+
+Mac mini M4 与 CachyOS x86_64 已切换 0.4.1。检查针对独立安装目录完成，原有安装与回滚入口保留。两机用普通终端再次执行 C、LLVM、Script、Core 和设备采样。[逐项结果与包摘要](results/consolidation041/daily.json)中 `mac_daily`、`daily` 对应这两份包。此前三臂长测、FileVeil 和 Windows 记录保留原修订号。
+
+| 检查 | 本次结果 | 使用边界 |
+|---|---|---|
+| 编译与生命周期 | 两机各 12 个生命周期组合，12 项敏感缓冲检查，32,640 个区间检查，签名整数和无符号复合内核边界均通过 | 覆盖测试契约。没有建立通用内存安全证明 |
+| 成熟库互操作 | M4 用 OpenSSL 4.0.3，Linux 用 4.1.1。各 24 项互操作及 70 项流式检查，最大 17,825,799 B。ML-DSA-65 的用例 35 接受、40 拒绝，ML-KEM-768 使用用例 26 | 用例编号不表示覆盖率。未建立全套标准认证或任意大小文件保证 |
+| 设备身份与恢复 | CUDA、Metal 和三个 Vulkan 组合核对模式编号、错误输入、快照恢复与资源归还。新增 CUDA 编号保留原有数值约定 | 仅代表已验的设备、驱动与镜像。Web 设备丢失检查为注入场景 |
+| 交付清单 | Linux 1,737 项，检查器返回 `verified`。Mac 2,123 项，71 个 ad hoc 签名，返回 `review` | 唯一命中仍是下文[分架构核对](results/consolidation041/d9-runtime-origin.json)的 compiler-rt 文件，摘要相同。两包均无正式发行者签署 |
+
+Linux 动态库可用性与会话密钥服务分开探测。该会话有 libsecret，未发现正在运行的 Secret Service，未创建持久化密钥。依赖该服务的部署应先提供并验证服务，认证失败仍停止读取。
+
+## 适用范围
 
 **可以沿用的生产路径**是在已有可信发布者、接收者和受控主机的部署中，使用原有格式完成验签、认证读取、版本检查和显式资源释放。本轮以兼容测试和实际执行核对这些机制。新开发包可以在 M4 和 Windows x64 上隔离使用，没有完成正式签发。新增大文件流、Direct ISA 和 FileVeil 的部分验证结果应分别按下表边界试用。
 
@@ -193,6 +208,7 @@ Rust 种子走 C 后端生成的程序与自举驱动分别在 OpenSSL 3.6.5 和
 | 平台 | 实际跑了什么 | 不能据此声称的能力 |
 |---|---|---|
 | Mac mini M4，macOS 27.3.1，arm64 | LLVM 23.1.8 与 C，Rust 种子和自举前端。OpenSSL 3.6.5、4.0.3 的标准向量、签验、CMS 互操作、敏感缓冲生命周期和密钥轮换。系统 Security 临时 P-256 和 CryptoKit Ed25519 实测 | 未使用个人钥匙串、持久化系统密钥、硬件信任根、正式签名身份或公证 |
+| CachyOS x86_64 实机 | LLVM 23.1.5、C、OpenSSL 4.1.1、CMS、版本轮换、中断恢复，NVIDIA CUDA、Vulkan 与 AMD Vulkan | 会话 Secret Service 未运行。没有持久化密钥、GPU 硬件故障和功耗实测 |
 | x86_64 / arm64 Linux | [无盘 Linux 客体](../tests/consolidation041/portable.py)，QEMU TCG，Debian 13 用户态，OpenSSL 3.5.9。两个架构各 20 个程序，C / LLVM、O0 / O3、顺序计算、敏感字节、HKDF 与 GCM、Ed25519、ML-KEM 和 ML-DSA 公开样本。另跑编译器、JXZ、模型及服务 | 该组没有跑 CMS 大文件。没有桌面总线、Secret Service 解锁、GPU 驱动、原生机器时延或功耗结果 |
 | Windows x64 | [原生运行](#windows-原生复验)公开向量、拒绝路径、DPAPI、缓冲区清理与流式轮换。独立 SDK 完成自举、JXZ、两种 GPU 的 Vulkan 实测 | 未测跨账号恢复、硬件密钥托管、真实发行签署或 Windows 长时间服务。此处没有 Windows 三组性能对照 |
 | Apple M4 图形和 Web | 硬件 Metal、经 MoltenVK 的 Vulkan，浏览器与 Node 验证 Web 状态隔离和显式故障处理。版本与试验范围见[性能报告](CONSOLIDATION041.md) | 注入设备丢失不会断开实体硬件。Web 运行时未提供与原生 OpenSSL/CMS 等价的密钥保管功能 |
@@ -236,7 +252,7 @@ python -IB "$T\windows_pe.py" --pe-dir "$Pe" --dll-dir "$Ssl\bin" --out "$Out\pe
 
 ## 单项复验
 
-使用[主报告的环境设置](CONSOLIDATION041.md#固定当前开发包)。下列测试全部使用一次性测试身份或公开向量。`T` 指源码树下的测试目录。生成的结果保存在独立目录中。不要提供个人密钥。
+使用[主报告的环境设置](CONSOLIDATION041.md#固定-d9-对照包)。下列测试全部使用一次性测试身份或公开向量。`T` 指源码树下的测试目录。生成的结果保存在独立目录中。不要提供个人密钥。
 
 ~~~sh
 T=tests/consolidation041
