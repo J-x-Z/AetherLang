@@ -10,7 +10,22 @@ ROOT=Path(__file__).resolve().parents[2]
 holder = 'struct Holder<F>{callable:F}\n'
 def main(body):
     return holder+'fn main()->i32{'+body+'return 0;}\n'
+
+def typed_pair(fields, pre=''):
+    return ('struct R<F,T>{a:T,b:T,cb:F}\n'
+            'fn main()->i32{let v:u8=7;'+pre+'let r:_=R{'+fields+',cb:||true};'
+            'let first:u8=r.a;if first!=1||r.b!=7||!r.cb(){return 1;}return 0;}\n')
+
+def projected(mutate):
+    return main('let mut n:i64=4;{let p:&i64=&n;let h:_=Holder{callable:||*p};'
+                'let k:_=Holder{callable:h.callable};'+('n=5;' if mutate else '')+
+                'if k.callable()!=4{return 1;}}n=6;if n!=6{return 2;}')
+
 plus={
+    'literal_first':typed_pair('a:1,b:v'),
+    'typed_first':typed_pair('b:v,a:1'),
+    'expression_first':typed_pair('a:2-1,b:v'),
+    'released_projection':projected(False),
     'minimal':main('let base:i64=99; let h:_=Holder{callable:|x:i64|base+x}; if h.callable(1)!=100{return 1;}'),
     'existing':main('let cb:_=|x:i64|x+1; let h:_=Holder{callable:cb}; let other:_=h; if other.callable(1)!=2{return 1;}'),
     'factory_copy':'struct Holder<F>{callable:F}\nfn make<F>(f:F)->Holder<F>{Holder{callable:f}}\nfn main()->i32{\n  let base:i64=99;\n  let h:_=make(|x:i64|base+x);\n  let other:_=h;\n  if other.callable(1)!=100{return 1;}\n  return 0;\n}\n',
@@ -21,6 +36,9 @@ plus={
 }
 controls={'explicit':'struct Holder<F>{callable:F}\nfn apply<F>(f:F)->i64{\n  let h:Holder<F>=Holder{callable:f};\n  h.callable(1)\n}\nfn main()->i32{\n  let base:i64=99;\n  if apply(|x:i64|base+x)!=100{return 1;}\n  return 0;\n}\n'}
 minus={
+    'outside_u8':typed_pair('a:256,b:v'),
+    'typed_conflict':typed_pair('a:typed,b:v','let typed:i16=1;'),
+    'live_projection':projected(True),
     'ordinary':main('let n:_=7;'),
     'ordinary_record':main('let h:_=Holder{callable:3};'),
     'noncallable_factory':holder+'fn make()->Holder<i64>{Holder{callable:3}} fn main(){let h:_=make();}',
@@ -66,6 +84,8 @@ def check(args,out,role,cc):
                     if tag=="original":
                         # The capture diagnostic points to the binding's declaration.
                         assert "let exclusive:&mut i64=" in original.splitlines()[err["location"]["line"]-1]
+                elif tag=="live_projection":
+                    assert err["code"]=="E2302"
                 elif tag=="no_annotation":
                     assert err["code"]=="E2403"
             elif args.execute and tag in plus|controls:

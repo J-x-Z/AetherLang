@@ -189,7 +189,9 @@ def changes():
     test('records',suite/'closure_records.py','--native',sdk/'aethc-native','--seed',sdk/'aethc',
          '--sysroot',sdk,*(['--execute'] if args.execute_records else []))
     records=data(next(out.glob('records-*/records.json')))
-    require(len(records)==104,'record coverage')
+    require(len(records)==132,'record coverage')
+    if args.execute_records:
+        require(sum('ran' in row for row in records)==48,'record execution coverage')
     # closure_returns.py derives sysroot from its own path. Give it an SDK-only
     # root, with copies of the exact test harness and fixtures it expects.
     stage=out/'return-root'
