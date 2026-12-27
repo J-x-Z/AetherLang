@@ -222,6 +222,7 @@ fn qt_affine(t:*QTableau,rows:*u64,origin:*u64)->Result<u64,i32> {
     while i<t.n {
         let r:*u64=qt_row(t,t.n+i);
         let mut row:[u64;3]=[r[0],r[1],r[2]];
+        if ((row[0]|row[1])>>(t.n as u64))!=0 || row[2]>3 {return Result::Err(Q_NUMERIC);}
         let mut j:u32=t.n;
         while j>0 && row[0]!=0 {
             j-=1;
@@ -298,47 +299,42 @@ pub fn qt_sparse(t:*QTableau,requested:u32)->Result<*QSparse,i32> {
     Result::Ok(out)
 }
 
-// Diagnostic export of a small tableau. Pick a supported basis vector by
-// sequential projection on a clone. Apply each (I+S) in place. A stabilizer
-// group specifies a ray, so the lowest nonzero amplitude is chosen positive.
+// Export the same ray as qt_sparse: the first supported amplitude is real
+// and positive. qt_affine provides one independent X generator per pivot.
+// Traverse their subsets in Gray order. Step i toggles generator ctz(i);
+// multiplying by it a second time is its inverse, including its phase.
+// Only supported keys are written. The lease was zeroed except for |0>.
 pub fn qt_dense(t:*QTableau)->Result<*QuantumLease,i32> {
     if t==0 as *QTableau {return Result::Err(Q_INVALID);}
-    // The one-word projector below is safe for every dense pool width.
     if t.n>t.storage.pool.dense_limit || t.words!=1 {return Result::Err(Q_LIMIT);}
-    let tmp:*QTableau=qt_copy(t)?;
-    let mut basis:u64=0;
-    let mut i:u32=t.n;
-    while i>0 {
-        i-=1;
-        let mut b:u32=0;
-        let rc:i32=qt_measure(tmp,i,0.0,false,&mut b as *u32);
-        if rc!=0 {qt_free(tmp);return Result::Err(rc);}
-        basis=basis | ((b as u64)<<(i as u64));
-    }
-    qt_free(tmp);
-    let lease:*QuantumLease=quantum_pool_state(t.storage.pool,t.n)?;
-    let state:*QuantumState=lease.state;let a:*Complex64=state.amplitudes;
-    a[0]=q_complex(0.0,0.0);a[basis]=q_complex(1.0,0.0);
-    while i<t.n {
-        let row:*u64=qt_row(t,t.n+i);
-        let x:u64=row[0];let z:u64=row[1];
-        let mut j:u64=0;
-        while j<state.length {
-            let k:u64=j^x;
-            if j<=k {
-                let phase:Complex64=q_pow_i((row[2]+2*qt_parity(j&z)) as u32);
-                let v:Complex64=a[j];let w:Complex64=a[k];
-                a[j]=q_add(v,q_mul(q_conj(phase),w));
-                if k!=j {a[k]=q_add(w,q_mul(phase,v));}
-            }
-            j+=1;
+    let mut rows:[u64;186]=[0;186];let mut key:u64=0;
+    let count:u64=qt_affine(t,&mut rows[0] as *u64,&mut key as *u64)?;
+    let mut rank:u32=0;
+    let mut q:u32=0;
+    while q<t.n {
+        if rows[3*q]!=0 {
+            rows[3*rank]=rows[3*q];
+            rows[3*rank+1]=rows[3*q+1];
+            rows[3*rank+2]=rows[3*q+2];
+            rank+=1;
         }
+        q+=1;
+    }
+    let lease:*QuantumLease=quantum_pool_state(t.storage.pool,t.n)?;
+    let a:*Complex64=lease.state.amplitudes;
+    let scale:f64=1.0/sqrt(count as f64);
+    a[0]=q_complex(0.0,0.0);
+    a[key]=q_complex(scale,0.0);
+    let mut exponent:u64=0;
+    let mut i:u64=1;
+    while i<count {
+        let mut bits:u64=i;
+        let mut j:u32=0;
+        while (bits&1)==0 {bits=bits>>1;j+=3;}
+        exponent=(exponent+rows[j+2]+2*qt_parity(rows[j+1]&key))&3;
+        key=key^rows[j];
+        a[key]=q_scale(q_pow_i(exponent as u32),scale);
         i+=1;
     }
-    let mut norm:f64=0.0;let mut at:u64=0;
-    while at<state.length {norm+=q_abs2(a[at]);at+=1;}
-    if !(norm>0.0) {quantum_lease_free(lease);return Result::Err(Q_NUMERIC);}
-    let scale:f64=1.0/sqrt(norm);at=0;
-    while at<state.length {a[at]=q_scale(a[at],scale);at+=1;}
     Result::Ok(lease)
 }

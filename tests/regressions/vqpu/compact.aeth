@@ -6,9 +6,120 @@ use quantum_provider::aq_difference;
 use qisa::*;
 use qregister::*;
 use vqpu::*;
-extern "C" {fn printf(fmt:*u8,...)->i32;fn fabs(x:f64)->f64;}
+extern "C" {fn printf(fmt:*u8,...)->i32;fn fabs(x:f64)->f64;fn sqrt(x:f64)->f64;fn memcmp(a:*void,b:*void,n:usize)->i32;}
 fn gate(op:i32,q:u32,c:u32,a:f64)->QuantumGate {
     QuantumGate{kind:op,target:q,control:c,angle:a}
+}
+// Retain the original independent projector as a test oracle. Unlike
+// the affine exports, it obtains the first positive amplitude by cloning
+// and measuring a tableau, then projects onto each stabilizer in turn.
+fn projected(t:*QTableau)->Result<*QuantumLease,i32> {
+    let tmp:*QTableau=qt_copy(t)?;
+    let mut basis:u64=0;
+    let mut i:u32=t.n;
+    while i>0 {
+        i-=1;
+        let mut b:u32=0;
+        let rc:i32=qt_measure(tmp,i,0.0,false,&mut b as *u32);
+        if rc!=0 {qt_free(tmp);return Result::Err(rc);}
+        basis=basis | ((b as u64)<<(i as u64));
+    }
+    qt_free(tmp);
+    let lease:*QuantumLease=quantum_pool_state(t.storage.pool,t.n)?;
+    let state:*QuantumState=lease.state;let a:*Complex64=state.amplitudes;
+    a[0]=q_complex(0.0,0.0);a[basis]=q_complex(1.0,0.0);
+    while i<t.n {
+        let row:*u64=t.data+(((t.n+i)*t.stride) as u64);
+        let x:u64=row[0];let z:u64=row[1];
+        let mut j:u64=0;
+        while j<state.length {
+            let k:u64=j^x;
+            if j<=k {
+                let mut overlap:u64=j&z;
+                let mut power:u32=row[2] as u32;
+                while overlap!=0 {overlap=overlap&(overlap-1);power+=2;}
+                let phase:Complex64=q_pow_i(power);
+                let v:Complex64=a[j];let w:Complex64=a[k];
+                a[j]=q_add(v,q_mul(q_conj(phase),w));
+                if k!=j {a[k]=q_add(w,q_mul(phase,v));}
+            }
+            j+=1;
+        }
+        i+=1;
+    }
+    let mut norm:f64=0.0;let mut at:u64=0;
+    while at<state.length {norm+=q_abs2(a[at]);at+=1;}
+    if !(norm>0.0) {quantum_lease_free(lease);return Result::Err(Q_NUMERIC);}
+    let scale:f64=1.0/sqrt(norm);at=0;
+    while at<state.length {a[at]=q_scale(a[at],scale);at+=1;}
+    Result::Ok(lease)
+}
+fn exact(t:*QTableau,a:*QuantumLease)->Result<i32,i32> {
+    let oracle:*QuantumLease=projected(t)?;
+    let n:usize=(a.state.length*(size_of(Complex64) as u64)) as usize;
+    let diff:i32=memcmp(a.state.amplitudes as *void,oracle.state.amplitudes as *void,n);
+    quantum_lease_free(oracle);
+    if diff!=0 {return Result::Err(83);}
+    Result::Ok(0)
+}
+// 72 bytes for the single-wire tableau and 32 for its charged view.
+// No auxiliary tableau is necessary for export, even at this exact limit.
+fn tight()->Result<i32,i32> {
+    let mut limit:u64=103;
+    while limit<=104 {
+        let pool:*QuantumPool=quantum_engine_pool(limit,1,2)?;
+        let t:*QTableau=qt_new(pool,1)?;
+        let status:i32=match qt_dense(t) {
+            Result::Ok(d)=>{
+                if d.state.amplitudes[0].re!=1.0 || pool.live_states!=2 || pool.used_bytes!=104 {
+                    return Result::Err(89);
+                }
+                quantum_lease_free(d);0
+            },
+            Result::Err(e)=>e,
+        };
+        if (limit==103 && status!=Q_LIMIT) || (limit==104 && status!=0) ||
+           pool.live_states!=1 || pool.used_bytes!=72 || pool.peak_bytes>limit {return Result::Err(90);}
+        qt_free(t);
+        if pool.live_states!=0 || pool.used_bytes!=0 {return Result::Err(91);}
+        quantum_pool_close(pool);
+        limit+=1;
+    }
+    Result::Ok(0)
+}
+fn support(p:*QuantumPool)->Result<i32,i32> {
+    let t:*QTableau=qt_new(p,12)?;
+    let mut i:u32=0;
+    while i<12 {
+        if qt_apply(t,gate(Q_X,i,0,0.0))!=0 {return Result::Err(84);}
+        i+=1;
+    }
+    // All ranks, nonzero origins, imaginary phases and a control crossing
+    // the high bit. Exercise a deterministic and a random projection.
+    i=0;
+    while i<=12 {
+        let d:*QuantumLease=qt_dense(t)?;
+        exact(t,d)?;
+        quantum_lease_free(d);
+        if i==12 {break;}
+        if qt_apply(t,gate(Q_H,i,0,0.0))!=0 || qt_phase(t,i,(i&1)==1)!=0 {return Result::Err(85);}
+        if i>0 && qt_apply(t,gate(Q_CX,0,i,0.0))!=0 {return Result::Err(86);}
+        i+=1;
+    }
+    i=0;
+    while i<2 {
+        let mut b:u32=0;
+        if qt_measure(t,11,0.78,i==1,&mut b as *u32)!=0 {return Result::Err(87);}
+        let d:*QuantumLease=qt_dense(t)?;
+        exact(t,d)?;quantum_lease_free(d);
+        i+=1;
+    }
+    let before:u64=p.used_bytes;
+    t.data[t.n*t.stride]=(1 as u64)<<12;
+    let status:i32=match qt_dense(t) {Result::Err(e)=>e,Result::Ok(v)=>{quantum_lease_free(v);0},};
+    if status!=Q_NUMERIC || p.used_bytes!=before {return Result::Err(88);}
+    qt_free(t);
+    Result::Ok(0)
 }
 fn differential(pool:*QuantumPool)->Result<i32,i32> {
     let t:*QTableau=qt_new(pool,5)?;
@@ -28,8 +139,9 @@ fn differential(pool:*QuantumPool)->Result<i32,i32> {
         } else if qt_apply(t,g)!=0 {return Result::Err(52);}
         if qs_apply(s,g)!=0 || quantum_apply(d.state,g)!=0 {return Result::Err(53);}
         let a:*QuantumLease=qt_dense(t)?;
-        // Compare the signed affine orbit with the independent sequence
-        // of stabilizer projectors, including its global-phase convention.
+        exact(t,a)?;
+        // The orbit must also be sorted and keep the same phase
+        // convention as the independent projector above.
         let orbit:*QSparse=qt_sparse(t,0)?;
         let support:u64=qt_support_size(t)?;
         if (orbit.len as u64)!=support || orbit.capacity!=orbit.len {return Result::Err(41);}
@@ -196,7 +308,7 @@ fn retire()->Result<i32,i32> {
 
 fn run()->Result<i32,i32> {
     let p:*QuantumPool=quantum_engine_pool(1048576,64,16)?;
-    differential(p)?;high(p)?;sparse(p)?;trajectory()?;retire()?;
+    differential(p)?;support(p)?;tight()?;high(p)?;sparse(p)?;trajectory()?;retire()?;
     if p.live_states!=0 || p.used_bytes!=0 {return Result::Err(80);}
     let one:*QTableau=qt_new(p,1)?;
     quantum_pool_close(p);
