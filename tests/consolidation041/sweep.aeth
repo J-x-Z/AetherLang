@@ -13,6 +13,8 @@ extern "C" {
     fn memcmp(a:*void,b:*void,n:usize)->i32;
     fn cons_clock()->u64;
     fn fabs(x:f64)->f64;
+    fn sin(x:f64)->f64;
+    fn cos(x:f64)->f64;
     fn aether_gpu_elapsed(ctx:*void,lead:*u64)->u64;
 }
 fn ok(rc:i32)->Result<(),i32> {
@@ -93,6 +95,45 @@ fn compare_output(p:*SVPlan,base:*SVHost,h:*SVHost)->Result<(),i32> {
     if memcmp(h.hist as *void,base.hist as *void,(p.batch as usize)*16)!=0 {return Result::Err(69);}
     Result::Ok(())
 }
+// Wire 1 is independent until the final swap onto the measured wire.
+// Only basis row 2 starts it in |1>. At pi/3 count the 257 draws in
+// each absolute seed-731 row above 3/4, 3/4, 1/4 respectively.
+// Every draw is over 0.0008 away from its corresponding threshold.
+fn check_readout(p:*SVPlan,h:*SVHost,step:u32)->Result<(),i32> {
+    let quarter:[u64;3]=[54,52,197];
+    let groups:u32=p.groups/3;
+    let mut row:u32=0;
+    while row<3 {
+        let x:f64=if step==0 {0.0} else if step==1 {0.25} else {1.0};
+        let want:f64=if row==2 {1.0-x} else {x};
+        let ones:u64=if step==1 {quarter[row]} else if want==1.0 {257} else {0};
+        let mut high:f64=0.0;let mut j:u32=0;
+        while j<groups {
+            high+=h.partial[2*(row*groups+j)+1] as f64;
+            j+=1;
+        }
+        if !(fabs(high-want)<=0.00002) || h.hist[2*row+1]!=ones ||
+           h.hist[2*row]!=(257 as u64)-ones {return Result::Err(83);}
+        row+=1;
+    }
+    Result::Ok(())
+}
+// RX(t) then RZ(p) has X=sin(t)sin(p), Y=-sin(t)cos(p).
+// The shifts must also survive when the spacing between adjacent angles exceeds pi/2.
+fn check_gradient(t:f64,p:f64)->Result<(),i32> {
+    let c:*Circuit=quantum_new(1)?;
+    ok(quantum_gate(c,Q_RX,0,0,t))?;
+    ok(quantum_gate(c,Q_RZ,0,0,p))?;
+    let dx:f64=quantum_gradient(c,0,0,1,1)?;
+    let dy:f64=quantum_gradient(c,0,0,2,1)?;
+    let px:f64=quantum_gradient(c,1,0,1,1)?;
+    let py:f64=quantum_gradient(c,1,0,2,1)?;
+    let unchanged:bool=c.gates.data[0].angle==t && c.gates.data[1].angle==p;
+    quantum_free(c);
+    if !unchanged || !(fabs(dx-cos(t)*sin(p))<=1e-12 && fabs(dy+cos(t)*cos(p))<=1e-12 &&
+       fabs(px-sin(t)*cos(p))<=1e-12 && fabs(py-sin(t)*sin(p))<=1e-12) {return Result::Err(84);}
+    Result::Ok(())
+}
 fn check_batch(s:*DeviceSession,n:u32)->Result<(),i32> {
     let c:*Circuit=circuit(n)?;
     let p:*SVPlan=fresh(c)?;
@@ -122,6 +163,9 @@ fn check_batch(s:*DeviceSession,n:u32)->Result<(),i32> {
     let mut i:u32=0;
     while i<36 {
         configure(c,i)?;
+        let step:u32=i%3;
+        let angle:f64=if step==0 {0.0} else if step==1 {1.0471975511965976} else {3.141592653589793};
+        ok(quantum_set_angle(c,1,angle))?;
         let q:*SVPlan=fresh(c)?;
         ok(sv_cpu(q,reference))?;
         ok(sv_sample(q,reference))?;
@@ -142,6 +186,7 @@ fn check_batch(s:*DeviceSession,n:u32)->Result<(),i32> {
         }
         compare(p,q)?;
         compare_output(p,reference,h)?;
+        check_readout(p,h,step)?;
         sv_free(q);
         i+=1;
     }
@@ -261,6 +306,10 @@ fn bench(s:*DeviceSession,first:*u8)->Result<(),i32> {
 }
 
 fn run_cases(s:*DeviceSession)->Result<(),i32> {
+    if s==0 as *DeviceSession {
+        check_gradient(0.731,-0.412)?;
+        check_gradient(1e20,-1e20)?;
+    }
     check_batch(s,3)?;
     check_batch(s,8)?;
     check_batch(s,12)?;
