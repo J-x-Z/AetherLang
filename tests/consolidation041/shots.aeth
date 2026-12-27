@@ -1,0 +1,86 @@
+// The public sampler cannot retain parameters, replies or random draws.
+// Check every histogram bin against separate owner/seed trajectories.
+use result::Result;
+use qisa::*;
+use vqpu::*;
+use vq_sample::*;
+use quantum::{Q_RY,Q_LIMIT};
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+
+fn compare(p:*VQExperiment,mode:u32)->Result<i32,i32> {
+    let all:*VQHistogram=vq_sample(p,mode,262144)?;
+    if all.length!=4 || all.shots!=p.shots || all.parallel!=1 || all.batches!=p.shots {return Result::Err(100);}
+    let mut bins:[u32;4]=[0;4];
+    let mut one:VQExperiment=*p;
+    one.shots=1;
+    let mut s:u32=0;
+    let mut peak:u64=0;
+    while s<p.shots {
+        one.seed=((p.seed as u64)+(s as u64)) as u32;
+        let h:*VQHistogram=vq_sample(&mut one as *VQExperiment,mode,262144)?;
+        if h.mode!=all.mode || h.reason!=all.reason {return Result::Err(101);}
+        if h.peak>peak {peak=h.peak;}
+        let mut k:u32=0;
+        while k<4 {bins[k]+=h.counts[k];k+=1;}
+        vq_histogram_free(h);
+        s+=1;
+    }
+    if all.peak!=peak {return Result::Err(102);}
+    let mut i:u32=0;
+    while i<4 {if all.counts[i]!=bins[i] {return Result::Err(103);}i+=1;}
+    printf("%u %u %u %u %u %llu\n",mode,bins[0],bins[1],bins[2],bins[3],peak);
+    vq_histogram_free(all);
+    Result::Ok(0)
+}
+fn check()->Result<i32,i32> {
+    let im:*QImage=qisa_new(1,2,9,1)?;
+    im.code[0]=qword(11,0,0,0);
+    im.code[1]=qword(QA_INIT,0,0,0);
+    im.code[2]=qword(Q_RY as u32,0,0,0);
+    im.code[3]=qword(QA_MZ,0,0,0);
+    im.code[4]=qword(QA_YIELD,0,0,0);
+    im.code[5]=qword(QA_WAIT,17,1,0);
+    im.code[6]=qword(QA_RESET,0,0,0);
+    im.code[7]=qword(QA_FREE,0,0,0);
+    im.code[8]=qword(QA_END,0,0,0);
+    im.angles[0]=1.5707963267948966;
+    let mut reply:VQInput=VQInput{channel:17,value:1};
+    let mut x:VQExperiment=VQExperiment{image:im,shots:257,seed:4294967290,mask:3,
+        inputs:&mut reply as *VQInput,count:1,fuel:9};
+    let p:*VQExperiment=&mut x as *VQExperiment;
+    compare(p,VQ_BLOCKS)?;
+    compare(p,VQ_AUTO)?;
+    compare(p,VQ_SPARSE)?;
+    compare(p,VQ_MPS)?;
+    compare(p,VQ_DENSITY)?;
+    p.fuel=8;
+    match vq_sample(p,VQ_BLOCKS,262144) {
+        Result::Err(e)=>{if e!=VQ_FUEL {return Result::Err(104);}},
+        Result::Ok(h)=>{vq_histogram_free(h);return Result::Err(105);},
+    }
+    p.fuel=9;
+    p.inputs[0].channel=2;
+    match vq_sample(p,VQ_BLOCKS,262144) {
+        Result::Err(e)=>{if e!=VQ_EVENT {return Result::Err(106);}},
+        Result::Ok(h)=>{vq_histogram_free(h);return Result::Err(107);},
+    }
+    p.inputs[0].channel=17;p.inputs[0].value=0;
+    im.angles[0]=0.0;
+    let h:*VQHistogram=vq_sample(p,VQ_BLOCKS,64)?;
+    if h.counts[0]!=257 || h.peak!=64 {return Result::Err(108);}
+    vq_histogram_free(h);
+    match vq_sample(p,VQ_BLOCKS,63) {
+        Result::Err(e)=>{if e!=Q_LIMIT {return Result::Err(109);}},
+        Result::Ok(v)=>{vq_histogram_free(v);return Result::Err(110);},
+    }
+    im.code[2]=qword(99,0,0,0);
+    match vq_sample(p,VQ_BLOCKS,262144) {
+        Result::Ok(bad)=>{vq_histogram_free(bad);return Result::Err(111);},
+        Result::Err(e)=>{if e!=QA_OPERAND {return Result::Err(112);}},
+    }
+    qisa_free(im);
+    Result::Ok(0)
+}
+fn main()->i32 {
+    return match check(){Result::Ok(v)=>v,Result::Err(e)=>{printf("error %d\n",e);e}};
+}

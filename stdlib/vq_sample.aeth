@@ -5,10 +5,11 @@ use result::Result;
 use quantum::{Q_LIMIT,Q_INVALID,Q_ALLOC,QuantumPool,QuantumStorage,quantum_storage,quantum_storage_free};
 use qisa::*;
 use vqpu::*;
-use qregister::VQ_STALE;
+use qregister::{VQ_STALE,QAccount,QBank};
 use alloc::{alloc_zeroed};
 extern "C" {
     fn free(data:*void);
+    fn memset(data:*void,value:i32,size:usize)->*void;
 }
 pub const VQ_METAL:u32=6;
 pub const VQ_VULKAN:u32=7;
@@ -107,6 +108,27 @@ pub fn vq_sample_routed(p:*VQExperiment,budget:u64,bond:u32,trace:u32,values:u32
     if trace==0 {return Result::Err(Q_INVALID);}
     return sample_impl(p,VQ_ROUTED,budget,bond,trace,values);
 }
+// Only the sampler owns this task. Its verified image is a private copy
+// for this call. No address, ticket, handle or checkpoint can escape.
+// A successful END has already released every block. Start a new epoch
+// with a clean frame, independent seed and a full instruction budget.
+fn next_blocks_shot(t:*VQTask,shot:u32,seed:u32)->i32 {
+    let b:*QBank=t.frame.bank;
+    let pool:*QuantumPool=t.account.pool;
+    if t.frame.state!=VQ_COMPLETE || t.representation!=VQ_BLOCKS ||
+       b.live!=0 || b.ready!=0 || pool.live_states!=0 || pool.used_bytes!=0 ||
+       pool.refs!=1 || pool.closed || t.saved!=0 as *VQFrame || t.samples!=0 {
+        return VQ_STALE;
+    }
+    memset(b as *void,0,size_of(QBank) as usize);
+    b.owner=1;b.account=&mut t.account as *QAccount;
+    b.epoch=(shot as u64)+1;b.limit=t.image.header.qubits;
+    memset(t.frame as *void,0,size_of(VQFrame) as usize);
+    t.frame.bank=b;t.frame.seed=seed;t.frame.state=VQ_READY;
+    t.spent=0;t.serial=0;t.fence=0;t.saved_fence=0;
+    t.account.peak=0;pool.peak_bytes=0;
+    return 0;
+}
 fn sample_impl(p:*VQExperiment,mode:u32,budget:u64,bond:u32,trace:u32,values:u32)->Result<*VQHistogram,i32> {
     let n:u32=vq_bin_count(p)?;
     let bytes:u64=((n+4) as u64)*4;
@@ -119,10 +141,16 @@ fn sample_impl(p:*VQExperiment,mode:u32,budget:u64,bond:u32,trace:u32,values:u32
         let t:*VQTask=match task {
             Result::Ok(v)=>v,Result::Err(e)=>{vq_histogram_free(h);return Result::Err(e);},
         };
-        let rc:i32=vq_record(h,t,p);
-        h.mode=t.representation;h.reason=t.reason;
-        let live:u64=t.account.pool.peak_bytes+bytes;
-        if h.peak<live {h.peak=live;}
+        let mut rc:i32=0;
+        loop {
+            rc=vq_record(h,t,p);
+            h.mode=t.representation;h.reason=t.reason;
+            let live:u64=t.account.pool.peak_bytes+bytes;
+            if h.peak<live {h.peak=live;}
+            if rc!=0 || h.shots==p.shots || t.representation!=VQ_BLOCKS {break;}
+            rc=next_blocks_shot(t,h.shots,((p.seed as u64)+(h.shots as u64)) as u32);
+            if rc!=0 {break;}
+        }
         vq_destroy(t);
         if rc!=0 {vq_histogram_free(h);return Result::Err(rc);}
     }
