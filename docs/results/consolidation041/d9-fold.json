@@ -1,0 +1,2164 @@
+{
+  "kit": "58dfb22843c0ef387642dfc0239c9864b039dfc460c2b11b0f691bfc18f8b83e",
+  "driver": "da30d4d386888d58f29843aa88b65c90721f794397d6d83bc43e0133ec635f67",
+  "pairs": 8,
+  "repeats": 21,
+  "angles": [
+    0.3125,
+    -0.1875
+  ],
+  "sizes": {
+    "4": {
+      "programs": {
+        "original": {
+          "file": "pairs-original.aqi",
+          "bytes": 912,
+          "sha256": "5b0d196cd2a400340730e0d1e489276e8019aa382853ab073a119616cb058853",
+          "gates": 15
+        },
+        "folded": {
+          "file": "pairs-folded.aqi",
+          "bytes": 848,
+          "sha256": "8079c93f192f7abf8204976b1e695d5d7dd28e998a51ef5333b8357f9ceca13f",
+          "gates": 11
+        }
+      },
+      "engines": {
+        "cpu": {
+          "original": {
+            "reference": {
+              "amplitudes": 16,
+              "max_component": 1.4021451383294803e-07,
+              "norm": 6.157650308535878e-07,
+              "probability_l1": 6.157650309229767e-07
+            },
+            "sha256": "418d0a5ad6b967c5a817607f23f96fb4008d8c69bb80b8555cfc42b842d480cd",
+            "state_bytes": 128,
+            "host_plan_bytes": 11468,
+            "queue_peak_bytes": 0,
+            "passes": 0
+          },
+          "folded": {
+            "reference": {
+              "amplitudes": 16,
+              "max_component": 7.348874764279145e-08,
+              "norm": 1.9522034755414808e-07,
+              "probability_l1": 2.137145020536524e-07
+            },
+            "sha256": "ba7e0cc1aad9da122d21bf30e703dbc6366539349351a42066562b60a7eac8f8",
+            "state_bytes": 128,
+            "host_plan_bytes": 11468,
+            "queue_peak_bytes": 0,
+            "passes": 0
+          },
+          "difference": {
+            "amplitudes": 16,
+            "max_component": 1.1920928955078125e-07,
+            "norm": 1.9522034755414808e-07,
+            "probability_l1": 4.205446833271953e-07
+          },
+          "timing": {
+            "original": {
+              "ns": {
+                "n": 168,
+                "median": 125.0,
+                "min": 83.0,
+                "max": 333.0,
+                "p95": 208.0
+              },
+              "means": [
+                122.9047619047619,
+                148.8095238095238,
+                136.9047619047619,
+                138.9047619047619,
+                129.0952380952381,
+                128.9047619047619,
+                140.85714285714286,
+                146.8095238095238
+              ],
+              "peak_bytes": {
+                "n": 8,
+                "median": 1605632.0,
+                "min": 1589248,
+                "max": 1605632
+              },
+              "first_ns": {
+                "n": 8,
+                "median": 604.5,
+                "min": 541.0,
+                "max": 792.0
+              },
+              "plan_ns": {
+                "n": 8,
+                "median": 20916.5,
+                "min": 18292,
+                "max": 26667
+              },
+              "queue_peak_bytes": {
+                "n": 8,
+                "median": 0.0,
+                "min": 0,
+                "max": 0
+              },
+              "host_plan_bytes": {
+                "n": 8,
+                "median": 11468.0,
+                "min": 11468,
+                "max": 11468
+              },
+              "cold_including_selection_ns": {
+                "n": 8,
+                "median": 95188.0,
+                "min": 87125,
+                "max": 112292
+              },
+              "submit_ns": {
+                "n": 168,
+                "median": 0.0,
+                "min": 0,
+                "max": 0,
+                "p95": 0
+              },
+              "kernel_ns": {
+                "n": 168,
+                "median": 125.0,
+                "min": 83,
+                "max": 333,
+                "p95": 208
+              },
+              "wait_ns": {
+                "n": 168,
+                "median": 0.0,
+                "min": 0,
+                "max": 0,
+                "p95": 0
+              },
+              "read_ns": {
+                "n": 168,
+                "median": 0.0,
+                "min": 0,
+                "max": 0,
+                "p95": 0
+              }
+            },
+            "folded": {
+              "ns": {
+                "n": 168,
+                "median": 83.0,
+                "min": 41.0,
+                "max": 250.0,
+                "p95": 167.0
+              },
+              "means": [
+                97.23809523809524,
+                97.23809523809524,
+                87.19047619047619,
+                99.23809523809524,
+                99.19047619047619,
+                95.28571428571429,
+                101.19047619047619,
+                95.28571428571429
+              ],
+              "peak_bytes": {
+                "n": 8,
+                "median": 1605632.0,
+                "min": 1605632,
+                "max": 1605632
+              },
+              "first_ns": {
+                "n": 8,
+                "median": 541.5,
+                "min": 458.0,
+                "max": 584.0
+              },
+              "plan_ns": {
+                "n": 8,
+                "median": 19167.0,
+                "min": 17625,
+                "max": 23125
+              },
+              "queue_peak_bytes": {
+                "n": 8,
+                "median": 0.0,
+                "min": 0,
+                "max": 0
+              },
+              "host_plan_bytes": {
+                "n": 8,
+                "median": 11468.0,
+                "min": 11468,
+                "max": 11468
+              },
+              "cold_including_selection_ns": {
+                "n": 8,
+                "median": 90730.0,
+                "min": 87083,
+                "max": 102251
+              },
+              "submit_ns": {
+                "n": 168,
+                "median": 0.0,
+                "min": 0,
+                "max": 0,
+                "p95": 0
+              },
+              "kernel_ns": {
+                "n": 168,
+                "median": 83.0,
+                "min": 41,
+                "max": 250,
+                "p95": 125
+              },
+              "wait_ns": {
+                "n": 168,
+                "median": 0.0,
+                "min": 0,
+                "max": 0,
+                "p95": 0
+              },
+              "read_ns": {
+                "n": 168,
+                "median": 0.0,
+                "min": 0,
+                "max": 0,
+                "p95": 0
+              }
+            }
+          },
+          "paired": {
+            "latency_drop_pct": {
+              "n": 8,
+              "median": 28.358827956607918,
+              "min": 20.88337853545137,
+              "max": 36.313043478260866
+            },
+            "throughput_gain_pct": {
+              "n": 8,
+              "median": 39.58560460652591,
+              "min": 26.395690499510273,
+              "max": 57.018022938285085
+            },
+            "p95_rise_pct": -19.71153846153846,
+            "rss_rise_pct": 0.0
+          },
+          "review": "",
+          "faster_pairs": 8
+        },
+        "metal": {
+          "original": {
+            "reference": {
+              "amplitudes": 16,
+              "max_component": 8.06098690575574e-08,
+              "norm": 3.8451949035955835e-07,
+              "probability_l1": 3.8451949037343613e-07
+            },
+            "sha256": "70d58720e233613a3fc10e7834bc350d8f215fda604ffd56f2ca528040eab72a",
+            "state_bytes": 128,
+            "host_plan_bytes": 11468,
+            "queue_peak_bytes": 98304,
+            "passes": 16
+          },
+          "folded": {
+            "reference": {
+              "amplitudes": 16,
+              "max_component": 4.368642525509614e-08,
+              "norm": 1.331158275830191e-07,
+              "probability_l1": 1.5160998205476783e-07
+            },
+            "sha256": "93ae8654371f4deb68caf5ab570d9e010b85e97db50b37eefba0ae1acc1ef273",
+            "state_bytes": 128,
+            "host_plan_bytes": 11468,
+            "queue_peak_bytes": 98304,
+            "passes": 12
+          },
+          "difference": {
+            "amplitudes": 16,
+            "max_component": 5.960464477539063e-08,
+            "norm": 1.331158275830191e-07,
+            "probability_l1": 2.5140366277653925e-07
+          },
+          "timing": {
+            "original": {
+              "ns": {
+                "n": 168,
+                "median": 286958.5,
+                "min": 204292.0,
+                "max": 1402958.0,
+                "p95": 678125.0
+              },
+              "means": [
+                400065.5238095238,
+                357882.95238095237,
+                320462.3333333333,
+                315646.8095238095,
+                397533.71428571426,
+                365888.95238095237,
+                294119.04761904763,
+                432533.6666666667
+              ],
+              "peak_bytes": {
+                "n": 8,
+                "median": 16236544.0,
+                "min": 16187392,
+                "max": 16285696
+              },
+              "first_ns": {
+                "n": 8,
+                "median": 1730895.5,
+                "min": 1467666.0,
+                "max": 2077875.0
+              },
+              "plan_ns": {
+                "n": 8,
+                "median": 22083.0,
+                "min": 20541,
+                "max": 33084
+              },
+              "queue_peak_bytes": {
+                "n": 8,
+                "median": 98304.0,
+                "min": 98304,
+                "max": 98304
+              },
+              "host_plan_bytes": {
+                "n": 8,
+                "median": 11468.0,
+                "min": 11468,
+                "max": 11468
+              },
+              "cold_including_selection_ns": {
+                "n": 8,
+                "median": 33544562.5,
+                "min": 31477000,
+                "max": 36953874
+              },
+              "submit_ns": {
+                "n": 168,
+                "median": 9041.5,
+                "min": 6750,
+                "max": 51667,
+                "p95": 36416
+              },
+              "kernel_ns": {
+                "n": 168,
+                "median": 60499.0,
+                "min": 37375,
+                "max": 108166,
+                "p95": 75333
+              },
+              "wait_ns": {
+                "n": 168,
+                "median": 275458.5,
+                "min": 193375,
+                "max": 1393708,
+                "p95": 668125
+              },
+              "read_ns": {
+                "n": 168,
+                "median": 83.0,
+                "min": 0,
+                "max": 792,
+                "p95": 208
+              }
+            },
+            "folded": {
+              "ns": {
+                "n": 168,
+                "median": 265250.0,
+                "min": 213917.0,
+                "max": 1399333.0,
+                "p95": 658833.0
+              },
+              "means": [
+                381347.14285714284,
+                348962.2380952381,
+                326732.2380952381,
+                350890.85714285716,
+                346293.5714285714,
+                321881.0,
+                266843.2380952381,
+                308381.0
+              ],
+              "peak_bytes": {
+                "n": 8,
+                "median": 16203776.0,
+                "min": 16187392,
+                "max": 16269312
+              },
+              "first_ns": {
+                "n": 8,
+                "median": 1933041.5,
+                "min": 1467250.0,
+                "max": 2073250.0
+              },
+              "plan_ns": {
+                "n": 8,
+                "median": 22145.5,
+                "min": 21541,
+                "max": 24708
+              },
+              "queue_peak_bytes": {
+                "n": 8,
+                "median": 98304.0,
+                "min": 98304,
+                "max": 98304
+              },
+              "host_plan_bytes": {
+                "n": 8,
+                "median": 11468.0,
+                "min": 11468,
+                "max": 11468
+              },
+              "cold_including_selection_ns": {
+                "n": 8,
+                "median": 32344625.0,
+                "min": 30910583,
+                "max": 37422874
+              },
+              "submit_ns": {
+                "n": 168,
+                "median": 7771.0,
+                "min": 5709,
+                "max": 52292,
+                "p95": 34916
+              },
+              "kernel_ns": {
+                "n": 168,
+                "median": 46082.5,
+                "min": 31041,
+                "max": 116874,
+                "p95": 58000
+              },
+              "wait_ns": {
+                "n": 168,
+                "median": 253125.0,
+                "min": 205125,
+                "max": 1391250,
+                "p95": 652542
+              },
+              "read_ns": {
+                "n": 168,
+                "median": 83.0,
+                "min": 0,
+                "max": 875,
+                "p95": 208
+              }
+            }
+          },
+          "paired": {
+            "latency_drop_pct": {
+              "n": 8,
+              "median": 6.976279939424179,
+              "min": -11.165659387534262,
+              "max": 28.703584537928073
+            },
+            "throughput_gain_pct": {
+              "n": 8,
+              "median": 7.565074475367705,
+              "min": -10.04416242304621,
+              "max": 40.25950582774771
+            },
+            "p95_rise_pct": -2.84490322580645,
+            "rss_rise_pct": -0.20181634712411745
+          },
+          "review": "",
+          "faster_pairs": 6
+        },
+        "vulkan": {
+          "original": {
+            "reference": {
+              "amplitudes": 16,
+              "max_component": 5.203576816659172e-08,
+              "norm": 2.360411296420395e-07,
+              "probability_l1": 2.3604112968367286e-07
+            },
+            "sha256": "5c201e45fcbe23fc1e1675558c8e2b3b1964ba74a9f06183492fb246bf046ccc",
+            "state_bytes": 128,
+            "host_plan_bytes": 11468,
+            "queue_peak_bytes": 848,
+            "passes": 16
+          },
+          "folded": {
+            "reference": {
+              "amplitudes": 16,
+              "max_component": 4.368642525509614e-08,
+              "norm": 1.3334624049399224e-07,
+              "probability_l1": 1.518403949518632e-07
+            },
+            "sha256": "53ea884347b2f3ff28c3ee0f8a5640d0305a5aa6806d97d619d67a5ac9718328",
+            "state_bytes": 128,
+            "host_plan_bytes": 11468,
+            "queue_peak_bytes": 672,
+            "passes": 12
+          },
+          "difference": {
+            "amplitudes": 16,
+            "max_component": 2.9802322387695312e-08,
+            "norm": 1.3334624049399224e-07,
+            "probability_l1": 1.6183447308637522e-07
+          },
+          "timing": {
+            "original": {
+              "ns": {
+                "n": 168,
+                "median": 623542.0,
+                "min": 492542.0,
+                "max": 1982167.0,
+                "p95": 1082625.0
+              },
+              "means": [
+                956240.0,
+                551644.8571428572,
+                746142.8095238095,
+                705200.4285714285,
+                673055.619047619,
+                644865.0,
+                669432.4761904762,
+                680410.619047619
+              ],
+              "peak_bytes": {
+                "n": 8,
+                "median": 25001984.0,
+                "min": 24821760,
+                "max": 25133056
+              },
+              "first_ns": {
+                "n": 8,
+                "median": 2260896.0,
+                "min": 2047042.0,
+                "max": 2515375.0
+              },
+              "plan_ns": {
+                "n": 8,
+                "median": 22375.0,
+                "min": 21209,
+                "max": 25375
+              },
+              "queue_peak_bytes": {
+                "n": 8,
+                "median": 848.0,
+                "min": 848,
+                "max": 848
+              },
+              "host_plan_bytes": {
+                "n": 8,
+                "median": 11468.0,
+                "min": 11468,
+                "max": 11468
+              },
+              "cold_including_selection_ns": {
+                "n": 8,
+                "median": 16845521.0,
+                "min": 16797377,
+                "max": 17522416
+              },
+              "submit_ns": {
+                "n": 168,
+                "median": 50562.0,
+                "min": 43333,
+                "max": 92333,
+                "p95": 75708
+              },
+              "kernel_ns": {
+                "n": 168,
+                "median": 262333.0,
+                "min": 196750,
+                "max": 1413208,
+                "p95": 390125
+              },
+              "wait_ns": {
+                "n": 168,
+                "median": 574583.0,
+                "min": 434584,
+                "max": 1934083,
+                "p95": 1029459
+              },
+              "read_ns": {
+                "n": 168,
+                "median": 83.0,
+                "min": 0,
+                "max": 417,
+                "p95": 208
+              }
+            },
+            "folded": {
+              "ns": {
+                "n": 168,
+                "median": 494917.0,
+                "min": 417375.0,
+                "max": 2018000.0,
+                "p95": 909375.0
+              },
+              "means": [
+                625523.7619047619,
+                601410.7142857143,
+                570103.1428571428,
+                514013.90476190473,
+                468833.28571428574,
+                571640.9047619047,
+                450988.09523809527,
+                533305.5714285715
+              ],
+              "peak_bytes": {
+                "n": 8,
+                "median": 24895488.0,
+                "min": 24838144,
+                "max": 24952832
+              },
+              "first_ns": {
+                "n": 8,
+                "median": 2357729.0,
+                "min": 1937500.0,
+                "max": 2622166.0
+              },
+              "plan_ns": {
+                "n": 8,
+                "median": 21771.0,
+                "min": 21125,
+                "max": 26250
+              },
+              "queue_peak_bytes": {
+                "n": 8,
+                "median": 672.0,
+                "min": 672,
+                "max": 672
+              },
+              "host_plan_bytes": {
+                "n": 8,
+                "median": 11468.0,
+                "min": 11468,
+                "max": 11468
+              },
+              "cold_including_selection_ns": {
+                "n": 8,
+                "median": 17043791.0,
+                "min": 16526708,
+                "max": 17293416
+              },
+              "submit_ns": {
+                "n": 168,
+                "median": 40708.5,
+                "min": 36958,
+                "max": 88625,
+                "p95": 66542
+              },
+              "kernel_ns": {
+                "n": 168,
+                "median": 158791.5,
+                "min": 139417,
+                "max": 1532958,
+                "p95": 266709
+              },
+              "wait_ns": {
+                "n": 168,
+                "median": 450708.0,
+                "min": 378083,
+                "max": 1977792,
+                "p95": 868500
+              },
+              "read_ns": {
+                "n": 168,
+                "median": 83.0,
+                "min": 0,
+                "max": 250,
+                "p95": 167
+              }
+            }
+          },
+          "paired": {
+            "latency_drop_pct": {
+              "n": 8,
+              "median": 25.352121161799623,
+              "min": -9.021357944060286,
+              "max": 34.58506631130659
+            },
+            "throughput_gain_pct": {
+              "n": 8,
+              "median": 34.036690026619624,
+              "min": -8.274853766442003,
+              "max": 52.8702917836702
+            },
+            "p95_rise_pct": -16.00277104260478,
+            "rss_rise_pct": -0.4259501965923951
+          },
+          "review": "",
+          "faster_pairs": 7
+        }
+      },
+      "unitary": {
+        "checked": 512,
+        "requested_columns": 0,
+        "max_abs": 5.551115123125783e-17,
+        "max_abs_at": 16,
+        "max_rel": 1,
+        "max_rel_at": 5
+      },
+      "process": {
+        "checked": 6,
+        "step_limit": 65536,
+        "max_abs": 0,
+        "max_abs_at": 0,
+        "max_rel": 0,
+        "max_rel_at": 0
+      },
+      "fold_cli": [
+        {
+          "ms": 5.868,
+          "rss_bytes": 1687552
+        },
+        {
+          "ms": 5.941,
+          "rss_bytes": 1687552
+        },
+        {
+          "ms": 5.745,
+          "rss_bytes": 1687552
+        },
+        {
+          "ms": 6.179,
+          "rss_bytes": 1687552
+        },
+        {
+          "ms": 6.123,
+          "rss_bytes": 1687552
+        },
+        {
+          "ms": 6.269,
+          "rss_bytes": 1687552
+        },
+        {
+          "ms": 5.577,
+          "rss_bytes": 1687552
+        },
+        {
+          "ms": 5.962,
+          "rss_bytes": 1687552
+        }
+      ]
+    },
+    "12": {
+      "programs": {
+        "original": {
+          "file": "pairs-original.aqi",
+          "bytes": 2256,
+          "sha256": "0d9aadf1cdff1753739d68c5cfb36ea6b2ab5c209ba374f5e962bb97cb29b7b5",
+          "gates": 39
+        },
+        "folded": {
+          "file": "pairs-folded.aqi",
+          "bytes": 2064,
+          "sha256": "f22819d3259135b6c7d20dc81a6d38a0e9544574c5beba48bdbc49bd7a2b74b9",
+          "gates": 27
+        }
+      },
+      "engines": {
+        "cpu": {
+          "original": {
+            "reference": {
+              "amplitudes": 4096,
+              "max_component": 1.5421615554012114e-08,
+              "norm": 9.965104066367303e-07,
+              "probability_l1": 9.96510407583022e-07
+            },
+            "sha256": "4e7bdb8f5b1da9c75afeffc4c21c09c4731a34374de35e62e20731031efe04a2",
+            "state_bytes": 32768,
+            "host_plan_bytes": 44480,
+            "queue_peak_bytes": 0,
+            "passes": 0
+          },
+          "folded": {
+            "reference": {
+              "amplitudes": 4096,
+              "max_component": 5.06748108058952e-09,
+              "norm": 7.887167563502828e-08,
+              "probability_l1": 2.6100076901776e-07
+            },
+            "sha256": "d42e6e88b75e93704b275a03a58210bedba0c3ac11872313bbf49cc371a56f7c",
+            "state_bytes": 32768,
+            "host_plan_bytes": 44480,
+            "queue_peak_bytes": 0,
+            "passes": 0
+          },
+          "difference": {
+            "amplitudes": 4096,
+            "max_component": 1.862645149230957e-08,
+            "norm": 7.887167563502828e-08,
+            "probability_l1": 1.075382082398827e-06
+          },
+          "timing": {
+            "original": {
+              "ns": {
+                "n": 168,
+                "median": 58083.0,
+                "min": 57666.0,
+                "max": 78666.0,
+                "p95": 65917.0
+              },
+              "means": [
+                59176.52380952381,
+                58126.90476190476,
+                58781.71428571428,
+                60621.0,
+                58926.57142857143,
+                58162.80952380953,
+                58067.47619047619,
+                62988.04761904762
+              ],
+              "peak_bytes": {
+                "n": 8,
+                "median": 1638400.0,
+                "min": 1638400,
+                "max": 1638400
+              },
+              "first_ns": {
+                "n": 8,
+                "median": 59937.5,
+                "min": 59708.0,
+                "max": 62667.0
+              },
+              "plan_ns": {
+                "n": 8,
+                "median": 23729.0,
+                "min": 21542,
+                "max": 27708
+              },
+              "queue_peak_bytes": {
+                "n": 8,
+                "median": 0.0,
+                "min": 0,
+                "max": 0
+              },
+              "host_plan_bytes": {
+                "n": 8,
+                "median": 44480.0,
+                "min": 44480,
+                "max": 44480
+              },
+              "cold_including_selection_ns": {
+                "n": 8,
+                "median": 158479.5,
+                "min": 152834,
+                "max": 163708
+              },
+              "submit_ns": {
+                "n": 168,
+                "median": 0.0,
+                "min": 0,
+                "max": 0,
+                "p95": 0
+              },
+              "kernel_ns": {
+                "n": 168,
+                "median": 58042.0,
+                "min": 57666,
+                "max": 78625,
+                "p95": 65917
+              },
+              "wait_ns": {
+                "n": 168,
+                "median": 0.0,
+                "min": 0,
+                "max": 0,
+                "p95": 0
+              },
+              "read_ns": {
+                "n": 168,
+                "median": 0.0,
+                "min": 0,
+                "max": 0,
+                "p95": 0
+              }
+            },
+            "folded": {
+              "ns": {
+                "n": 168,
+                "median": 31959.0,
+                "min": 31625.0,
+                "max": 44666.0,
+                "p95": 36291.0
+              },
+              "means": [
+                32198.428571428572,
+                33095.28571428572,
+                31952.333333333332,
+                32113.04761904762,
+                31964.333333333332,
+                32152.809523809523,
+                36293.57142857143,
+                31873.0
+              ],
+              "peak_bytes": {
+                "n": 8,
+                "median": 1638400.0,
+                "min": 1638400,
+                "max": 1638400
+              },
+              "first_ns": {
+                "n": 8,
+                "median": 34104.0,
+                "min": 33542.0,
+                "max": 38958.0
+              },
+              "plan_ns": {
+                "n": 8,
+                "median": 24125.0,
+                "min": 22416,
+                "max": 28042
+              },
+              "queue_peak_bytes": {
+                "n": 8,
+                "median": 0.0,
+                "min": 0,
+                "max": 0
+              },
+              "host_plan_bytes": {
+                "n": 8,
+                "median": 44480.0,
+                "min": 44480,
+                "max": 44480
+              },
+              "cold_including_selection_ns": {
+                "n": 8,
+                "median": 132083.5,
+                "min": 126541,
+                "max": 152125
+              },
+              "submit_ns": {
+                "n": 168,
+                "median": 0.0,
+                "min": 0,
+                "max": 0,
+                "p95": 0
+              },
+              "kernel_ns": {
+                "n": 168,
+                "median": 31958.0,
+                "min": 31583,
+                "max": 44625,
+                "p95": 36291
+              },
+              "wait_ns": {
+                "n": 168,
+                "median": 0.0,
+                "min": 0,
+                "max": 0,
+                "p95": 0
+              },
+              "read_ns": {
+                "n": 168,
+                "median": 0.0,
+                "min": 0,
+                "max": 0,
+                "p95": 0
+              }
+            }
+          },
+          "paired": {
+            "latency_drop_pct": {
+              "n": 8,
+              "median": 45.615789192076875,
+              "min": 37.497591061958296,
+              "max": 49.39833634347862
+            },
+            "throughput_gain_pct": {
+              "n": 8,
+              "median": 83.87694230382698,
+              "min": 59.993833356294246,
+              "max": 97.62196096711205
+            },
+            "p95_rise_pct": -44.94439977547522,
+            "rss_rise_pct": 0.0
+          },
+          "review": "",
+          "faster_pairs": 8
+        },
+        "metal": {
+          "original": {
+            "reference": {
+              "amplitudes": 4096,
+              "max_component": 1.4351342572660464e-08,
+              "norm": 7.796565850703985e-07,
+              "probability_l1": 7.796565859997766e-07
+            },
+            "sha256": "808a4e04e4d3e1bdf31ba1107693522f83f268b7f20a4b43e68a3ba30c6ae0ae",
+            "state_bytes": 32768,
+            "host_plan_bytes": 44480,
+            "queue_peak_bytes": 114688,
+            "passes": 40
+          },
+          "folded": {
+            "reference": {
+              "amplitudes": 4096,
+              "max_component": 4.9446317838819365e-09,
+              "norm": 1.6829158644426911e-07,
+              "probability_l1": 2.194415707618136e-07
+            },
+            "sha256": "7c4df9ca20d8a1d8e68c7d82bc578cd8f2b9120894135164810347626f7b58c7",
+            "state_bytes": 32768,
+            "host_plan_bytes": 44480,
+            "queue_peak_bytes": 114688,
+            "passes": 28
+          },
+          "difference": {
+            "amplitudes": 4096,
+            "max_component": 1.6763806343078613e-08,
+            "norm": 1.6829158644426911e-07,
+            "probability_l1": 9.479481714916825e-07
+          },
+          "timing": {
+            "original": {
+              "ns": {
+                "n": 168,
+                "median": 459521.0,
+                "min": 280958.0,
+                "max": 2143916.0,
+                "p95": 832584.0
+              },
+              "means": [
+                742355.1904761905,
+                688345.2380952381,
+                590668.619047619,
+                511827.4285714286,
+                332154.6666666667,
+                495787.61904761905,
+                514214.3333333333,
+                361680.5714285714
+              ],
+              "peak_bytes": {
+                "n": 8,
+                "median": 16318464.0,
+                "min": 16302080,
+                "max": 16351232
+              },
+              "first_ns": {
+                "n": 8,
+                "median": 1682229.5,
+                "min": 1595417.0,
+                "max": 2267834.0
+              },
+              "plan_ns": {
+                "n": 8,
+                "median": 27375.0,
+                "min": 24542,
+                "max": 35084
+              },
+              "queue_peak_bytes": {
+                "n": 8,
+                "median": 114688.0,
+                "min": 114688,
+                "max": 114688
+              },
+              "host_plan_bytes": {
+                "n": 8,
+                "median": 44480.0,
+                "min": 44480,
+                "max": 44480
+              },
+              "cold_including_selection_ns": {
+                "n": 8,
+                "median": 31534167.0,
+                "min": 31219626,
+                "max": 35348292
+              },
+              "submit_ns": {
+                "n": 168,
+                "median": 16917.0,
+                "min": 12667,
+                "max": 57084,
+                "p95": 51375
+              },
+              "kernel_ns": {
+                "n": 168,
+                "median": 153104.0,
+                "min": 96874,
+                "max": 1078625,
+                "p95": 189749
+              },
+              "wait_ns": {
+                "n": 168,
+                "median": 438458.0,
+                "min": 259416,
+                "max": 2090000,
+                "p95": 805458
+              },
+              "read_ns": {
+                "n": 168,
+                "median": 1166.5,
+                "min": 542,
+                "max": 6750,
+                "p95": 2833
+              }
+            },
+            "folded": {
+              "ns": {
+                "n": 168,
+                "median": 376646.0,
+                "min": 269500.0,
+                "max": 1832584.0,
+                "p95": 736458.0
+              },
+              "means": [
+                482089.1904761905,
+                498698.4285714286,
+                485428.61904761905,
+                471835.3333333333,
+                334168.6666666667,
+                473807.4285714286,
+                516456.38095238095,
+                342585.1904761905
+              ],
+              "peak_bytes": {
+                "n": 8,
+                "median": 16343040.0,
+                "min": 16220160,
+                "max": 16400384
+              },
+              "first_ns": {
+                "n": 8,
+                "median": 1622166.5,
+                "min": 1554917.0,
+                "max": 2015000.0
+              },
+              "plan_ns": {
+                "n": 8,
+                "median": 26229.0,
+                "min": 24250,
+                "max": 29291
+              },
+              "queue_peak_bytes": {
+                "n": 8,
+                "median": 114688.0,
+                "min": 114688,
+                "max": 114688
+              },
+              "host_plan_bytes": {
+                "n": 8,
+                "median": 44480.0,
+                "min": 44480,
+                "max": 44480
+              },
+              "cold_including_selection_ns": {
+                "n": 8,
+                "median": 31599187.5,
+                "min": 30916375,
+                "max": 33086208
+              },
+              "submit_ns": {
+                "n": 168,
+                "median": 12291.5,
+                "min": 9583,
+                "max": 56792,
+                "p95": 47125
+              },
+              "kernel_ns": {
+                "n": 168,
+                "median": 109791.0,
+                "min": 67916,
+                "max": 135833,
+                "p95": 134666
+              },
+              "wait_ns": {
+                "n": 168,
+                "median": 357167.0,
+                "min": 252208,
+                "max": 1821000,
+                "p95": 716125
+              },
+              "read_ns": {
+                "n": 168,
+                "median": 1145.5,
+                "min": 541,
+                "max": 3333,
+                "p95": 2375
+              }
+            }
+          },
+          "paired": {
+            "latency_drop_pct": {
+              "n": 8,
+              "median": 6.546607775970166,
+              "min": -0.6063440324989161,
+              "max": 35.05949757461116
+            },
+            "throughput_gain_pct": {
+              "n": 8,
+              "median": 7.024882905074447,
+              "min": -0.6026896597127629,
+              "max": 53.98710552769677
+            },
+            "p95_rise_pct": -11.545501715142258,
+            "rss_rise_pct": 0.1506024096385561
+          },
+          "review": "",
+          "faster_pairs": 6
+        },
+        "vulkan": {
+          "original": {
+            "reference": {
+              "amplitudes": 4096,
+              "max_component": 9.962050906420217e-09,
+              "norm": 5.712319578465852e-07,
+              "probability_l1": 5.712319587595919e-07
+            },
+            "sha256": "f7ac61c55d3a41718716167d138ff14d2af48f3062c5df8bca1dab0bc47418e8",
+            "state_bytes": 32768,
+            "host_plan_bytes": 44480,
+            "queue_peak_bytes": 34916,
+            "passes": 40
+          },
+          "folded": {
+            "reference": {
+              "amplitudes": 4096,
+              "max_component": 6.123999436030703e-09,
+              "norm": 1.936897837673257e-07,
+              "probability_l1": 2.3810709308500367e-07
+            },
+            "sha256": "fbcca599eedc1a665323f951f7ad81a181f33802c3dbd2e4fbc7fe692ef2a9d8",
+            "state_bytes": 32768,
+            "host_plan_bytes": 44480,
+            "queue_peak_bytes": 34388,
+            "passes": 28
+          },
+          "difference": {
+            "amplitudes": 4096,
+            "max_component": 1.1175870895385742e-08,
+            "norm": 1.936897837673257e-07,
+            "probability_l1": 7.649217415245727e-07
+          },
+          "timing": {
+            "original": {
+              "ns": {
+                "n": 168,
+                "median": 1156687.5,
+                "min": 952334.0,
+                "max": 2349708.0,
+                "p95": 1939708.0
+              },
+              "means": [
+                1311914.6666666667,
+                1254537.7142857143,
+                1210890.857142857,
+                1196051.619047619,
+                1158809.4761904762,
+                1203741.9523809524,
+                1211583.380952381,
+                1306883.0
+              ],
+              "peak_bytes": {
+                "n": 8,
+                "median": 25526272.0,
+                "min": 25427968,
+                "max": 25591808
+              },
+              "first_ns": {
+                "n": 8,
+                "median": 2827041.5,
+                "min": 2674541.0,
+                "max": 4114958.0
+              },
+              "plan_ns": {
+                "n": 8,
+                "median": 27666.5,
+                "min": 25416,
+                "max": 32875
+              },
+              "queue_peak_bytes": {
+                "n": 8,
+                "median": 34916.0,
+                "min": 34916,
+                "max": 34916
+              },
+              "host_plan_bytes": {
+                "n": 8,
+                "median": 44480.0,
+                "min": 44480,
+                "max": 44480
+              },
+              "cold_including_selection_ns": {
+                "n": 8,
+                "median": 17903312.5,
+                "min": 17290124,
+                "max": 18794541
+              },
+              "submit_ns": {
+                "n": 168,
+                "median": 88541.5,
+                "min": 79417,
+                "max": 134750,
+                "p95": 114125
+              },
+              "kernel_ns": {
+                "n": 168,
+                "median": 664271.0,
+                "min": 570708,
+                "max": 1915500,
+                "p95": 1241958
+              },
+              "wait_ns": {
+                "n": 168,
+                "median": 1064187.5,
+                "min": 862833,
+                "max": 2262583,
+                "p95": 1839542
+              },
+              "read_ns": {
+                "n": 168,
+                "median": 750.0,
+                "min": 583,
+                "max": 3542,
+                "p95": 3000
+              }
+            },
+            "folded": {
+              "ns": {
+                "n": 168,
+                "median": 899354.0,
+                "min": 725167.0,
+                "max": 2031083.0,
+                "p95": 1635875.0
+              },
+              "means": [
+                1027922.6666666666,
+                904458.2857142857,
+                957753.8095238095,
+                1040986.0,
+                883593.2857142857,
+                1080093.1904761905,
+                893029.7619047619,
+                921126.9523809524
+              ],
+              "peak_bytes": {
+                "n": 8,
+                "median": 25280512.0,
+                "min": 25198592,
+                "max": 25378816
+              },
+              "first_ns": {
+                "n": 8,
+                "median": 2561583.5,
+                "min": 2453375.0,
+                "max": 2753750.0
+              },
+              "plan_ns": {
+                "n": 8,
+                "median": 28041.5,
+                "min": 25333,
+                "max": 31042
+              },
+              "queue_peak_bytes": {
+                "n": 8,
+                "median": 34388.0,
+                "min": 34388,
+                "max": 34388
+              },
+              "host_plan_bytes": {
+                "n": 8,
+                "median": 44480.0,
+                "min": 44480,
+                "max": 44480
+              },
+              "cold_including_selection_ns": {
+                "n": 8,
+                "median": 17517479.0,
+                "min": 17283250,
+                "max": 17858333
+              },
+              "submit_ns": {
+                "n": 168,
+                "median": 69645.5,
+                "min": 60917,
+                "max": 114875,
+                "p95": 90042
+              },
+              "kernel_ns": {
+                "n": 168,
+                "median": 446229.5,
+                "min": 382709,
+                "max": 1608541,
+                "p95": 811458
+              },
+              "wait_ns": {
+                "n": 168,
+                "median": 830271.0,
+                "min": 650542,
+                "max": 1944792,
+                "p95": 1554542
+              },
+              "read_ns": {
+                "n": 168,
+                "median": 729.5,
+                "min": 583,
+                "max": 7250,
+                "p95": 3000
+              }
+            }
+          },
+          "paired": {
+            "latency_drop_pct": {
+              "n": 8,
+              "median": 22.698524083947827,
+              "min": 10.272032279027053,
+              "max": 29.51725958781678
+            },
+            "throughput_gain_pct": {
+              "n": 8,
+              "median": 29.387571460939363,
+              "min": 11.447971619027397,
+              "max": 41.878705928855474
+            },
+            "p95_rise_pct": -15.663852497386198,
+            "rss_rise_pct": -0.9627727856225898
+          },
+          "review": "",
+          "faster_pairs": 8
+        }
+      },
+      "fold_cli": [
+        {
+          "ms": 5.933,
+          "rss_bytes": 1687552
+        },
+        {
+          "ms": 5.725,
+          "rss_bytes": 1671168
+        },
+        {
+          "ms": 5.685,
+          "rss_bytes": 1687552
+        },
+        {
+          "ms": 5.881,
+          "rss_bytes": 1687552
+        },
+        {
+          "ms": 5.417,
+          "rss_bytes": 1687552
+        },
+        {
+          "ms": 5.843,
+          "rss_bytes": 1687552
+        },
+        {
+          "ms": 5.737,
+          "rss_bytes": 1687552
+        },
+        {
+          "ms": 5.562,
+          "rss_bytes": 1687552
+        }
+      ]
+    },
+    "16": {
+      "programs": {
+        "original": {
+          "file": "pairs-original.aqi",
+          "bytes": 2928,
+          "sha256": "16f54710295a9b1ef162e1679b7431ccbbed4a93822d69196e4fe4f394a3362b",
+          "gates": 51
+        },
+        "folded": {
+          "file": "pairs-folded.aqi",
+          "bytes": 2672,
+          "sha256": "1dbcdd6debdd8bda999f038abdd64ddf81b444a24d52094a2fc92ac940edcb78",
+          "gates": 35
+        }
+      },
+      "engines": {
+        "cpu": {
+          "original": {
+            "reference": {
+              "amplitudes": 65536,
+              "max_component": 4.796491100134137e-09,
+              "norm": 1.1534887739417243e-06,
+              "probability_l1": 1.1534887749761074e-06
+            },
+            "sha256": "0a7f27e9443bedb8cc7404bb02f81e015ca06a13a8d7c4d3926f5c326cc30619",
+            "state_bytes": 524288,
+            "host_plan_bytes": 541760,
+            "queue_peak_bytes": 0,
+            "passes": 0
+          },
+          "folded": {
+            "reference": {
+              "amplitudes": 65536,
+              "max_component": 2.1884282068798666e-09,
+              "norm": 2.5412329285323665e-07,
+              "probability_l1": 3.4398955771168527e-07
+            },
+            "sha256": "7ddec57a54c3c0dbd7569664e353d4f4e44c74356ba5266afcbb05f8845448d4",
+            "state_bytes": 524288,
+            "host_plan_bytes": 541760,
+            "queue_peak_bytes": 0,
+            "passes": 0
+          },
+          "difference": {
+            "amplitudes": 65536,
+            "max_component": 6.05359673500061e-09,
+            "norm": 2.5412329285323665e-07,
+            "probability_l1": 1.4076120667243252e-06
+          },
+          "timing": {
+            "original": {
+              "ns": {
+                "n": 168,
+                "median": 1298667.0,
+                "min": 1198250.0,
+                "max": 1624708.0,
+                "p95": 1421333.0
+              },
+              "means": [
+                1310303.5714285714,
+                1302210.380952381,
+                1296142.857142857,
+                1273648.857142857,
+                1369335.2857142857,
+                1306236.1904761905,
+                1305394.857142857,
+                1291502.0952380951
+              ],
+              "peak_bytes": {
+                "n": 8,
+                "median": 2146304.0,
+                "min": 2146304,
+                "max": 2146304
+              },
+              "first_ns": {
+                "n": 8,
+                "median": 1244374.5,
+                "min": 1220542.0,
+                "max": 1285417.0
+              },
+              "plan_ns": {
+                "n": 8,
+                "median": 26271.0,
+                "min": 25291,
+                "max": 31958
+              },
+              "queue_peak_bytes": {
+                "n": 8,
+                "median": 0.0,
+                "min": 0,
+                "max": 0
+              },
+              "host_plan_bytes": {
+                "n": 8,
+                "median": 541760.0,
+                "min": 541760,
+                "max": 541760
+              },
+              "cold_including_selection_ns": {
+                "n": 8,
+                "median": 1349375.0,
+                "min": 1321542,
+                "max": 1391667
+              },
+              "submit_ns": {
+                "n": 168,
+                "median": 0.0,
+                "min": 0,
+                "max": 0,
+                "p95": 0
+              },
+              "kernel_ns": {
+                "n": 168,
+                "median": 1298667.0,
+                "min": 1198250,
+                "max": 1624708,
+                "p95": 1421291
+              },
+              "wait_ns": {
+                "n": 168,
+                "median": 0.0,
+                "min": 0,
+                "max": 0,
+                "p95": 0
+              },
+              "read_ns": {
+                "n": 168,
+                "median": 0.0,
+                "min": 0,
+                "max": 0,
+                "p95": 0
+              }
+            },
+            "folded": {
+              "ns": {
+                "n": 168,
+                "median": 691771.0,
+                "min": 641292.0,
+                "max": 769167.0,
+                "p95": 717833.0
+              },
+              "means": [
+                681835.2857142857,
+                695980.1428571428,
+                685200.4285714285,
+                693057.4761904762,
+                696414.6666666666,
+                692301.619047619,
+                693839.380952381,
+                687728.1904761905
+              ],
+              "peak_bytes": {
+                "n": 8,
+                "median": 2146304.0,
+                "min": 2146304,
+                "max": 2146304
+              },
+              "first_ns": {
+                "n": 8,
+                "median": 670270.5,
+                "min": 662291.0,
+                "max": 683834.0
+              },
+              "plan_ns": {
+                "n": 8,
+                "median": 26375.0,
+                "min": 23666,
+                "max": 29125
+              },
+              "queue_peak_bytes": {
+                "n": 8,
+                "median": 0.0,
+                "min": 0,
+                "max": 0
+              },
+              "host_plan_bytes": {
+                "n": 8,
+                "median": 541760.0,
+                "min": 541760,
+                "max": 541760
+              },
+              "cold_including_selection_ns": {
+                "n": 8,
+                "median": 771874.5,
+                "min": 767873,
+                "max": 781916
+              },
+              "submit_ns": {
+                "n": 168,
+                "median": 0.0,
+                "min": 0,
+                "max": 0,
+                "p95": 0
+              },
+              "kernel_ns": {
+                "n": 168,
+                "median": 691729.5,
+                "min": 641292,
+                "max": 769167,
+                "p95": 717833
+              },
+              "wait_ns": {
+                "n": 168,
+                "median": 0.0,
+                "min": 0,
+                "max": 0,
+                "p95": 0
+              },
+              "read_ns": {
+                "n": 168,
+                "median": 0.0,
+                "min": 0,
+                "max": 0,
+                "p95": 0
+              }
+            }
+          },
+          "paired": {
+            "latency_drop_pct": {
+              "n": 8,
+              "median": 46.92429313455328,
+              "min": 45.58488610862543,
+              "max": 49.14213677745139
+            },
+            "throughput_gain_pct": {
+              "n": 8,
+              "median": 88.41050046153197,
+              "min": 83.77247211064125,
+              "max": 96.62642837039893
+            },
+            "p95_rise_pct": -49.495790219463,
+            "rss_rise_pct": 0.0
+          },
+          "review": "",
+          "faster_pairs": 8
+        },
+        "metal": {
+          "original": {
+            "reference": {
+              "amplitudes": 65536,
+              "max_component": 4.520877546453084e-09,
+              "norm": 9.274881228593657e-07,
+              "probability_l1": 9.274881238457186e-07
+            },
+            "sha256": "ce7082ced996b29bdd435efcc25fd1baf8cd4e248c814b8a2441eb018a342600",
+            "state_bytes": 524288,
+            "host_plan_bytes": 541760,
+            "queue_peak_bytes": 606208,
+            "passes": 52
+          },
+          "folded": {
+            "reference": {
+              "amplitudes": 65536,
+              "max_component": 1.823437764062602e-09,
+              "norm": 3.350991801820413e-07,
+              "probability_l1": 3.524916953404078e-07
+            },
+            "sha256": "7eb6f2b9ab488ddd38620750feb1473340435046c08ded949f0c8169641de65e",
+            "state_bytes": 524288,
+            "host_plan_bytes": 541760,
+            "queue_peak_bytes": 606208,
+            "passes": 36
+          },
+          "difference": {
+            "amplitudes": 65536,
+            "max_component": 6.05359673500061e-09,
+            "norm": 3.350991801820413e-07,
+            "probability_l1": 1.2625873030587271e-06
+          },
+          "timing": {
+            "original": {
+              "ns": {
+                "n": 168,
+                "median": 1075104.0,
+                "min": 593458.0,
+                "max": 2298667.0,
+                "p95": 1555334.0
+              },
+              "means": [
+                1279410.8095238095,
+                1121841.2857142857,
+                1025039.6666666666,
+                930660.8095238095,
+                869297.4761904762,
+                1103382.857142857,
+                1225277.761904762,
+                1162410.857142857
+              ],
+              "peak_bytes": {
+                "n": 8,
+                "median": 17784832.0,
+                "min": 17760256,
+                "max": 17825792
+              },
+              "first_ns": {
+                "n": 8,
+                "median": 2432208.0,
+                "min": 2143417.0,
+                "max": 3045708.0
+              },
+              "plan_ns": {
+                "n": 8,
+                "median": 29708.0,
+                "min": 27416,
+                "max": 33125
+              },
+              "queue_peak_bytes": {
+                "n": 8,
+                "median": 606208.0,
+                "min": 606208,
+                "max": 606208
+              },
+              "host_plan_bytes": {
+                "n": 8,
+                "median": 541760.0,
+                "min": 541760,
+                "max": 541760
+              },
+              "cold_including_selection_ns": {
+                "n": 8,
+                "median": 32914229.0,
+                "min": 31812999,
+                "max": 35124334
+              },
+              "submit_ns": {
+                "n": 168,
+                "median": 28541.5,
+                "min": 15584,
+                "max": 54209,
+                "p95": 40833
+              },
+              "kernel_ns": {
+                "n": 168,
+                "median": 640145.0,
+                "min": 370583,
+                "max": 1740083,
+                "p95": 935374
+              },
+              "wait_ns": {
+                "n": 168,
+                "median": 1021437.0,
+                "min": 565958,
+                "max": 2243166,
+                "p95": 1504083
+              },
+              "read_ns": {
+                "n": 168,
+                "median": 27708.0,
+                "min": 7500,
+                "max": 45875,
+                "p95": 34917
+              }
+            },
+            "folded": {
+              "ns": {
+                "n": 168,
+                "median": 791416.5,
+                "min": 490167.0,
+                "max": 1968583.0,
+                "p95": 1285917.0
+              },
+              "means": [
+                1094668.6666666667,
+                794301.619047619,
+                614988.0952380953,
+                722518.0476190476,
+                874045.8095238095,
+                1030612.9523809524,
+                535146.7619047619,
+                956057.5714285715
+              ],
+              "peak_bytes": {
+                "n": 8,
+                "median": 17809408.0,
+                "min": 17760256,
+                "max": 17858560
+              },
+              "first_ns": {
+                "n": 8,
+                "median": 2077208.0,
+                "min": 1856125.0,
+                "max": 2301666.0
+              },
+              "plan_ns": {
+                "n": 8,
+                "median": 28979.5,
+                "min": 27375,
+                "max": 34500
+              },
+              "queue_peak_bytes": {
+                "n": 8,
+                "median": 606208.0,
+                "min": 606208,
+                "max": 606208
+              },
+              "host_plan_bytes": {
+                "n": 8,
+                "median": 541760.0,
+                "min": 541760,
+                "max": 541760
+              },
+              "cold_including_selection_ns": {
+                "n": 8,
+                "median": 32113437.5,
+                "min": 31573751,
+                "max": 40037876
+              },
+              "submit_ns": {
+                "n": 168,
+                "median": 19520.5,
+                "min": 11959,
+                "max": 56333,
+                "p95": 32709
+              },
+              "kernel_ns": {
+                "n": 168,
+                "median": 403895.0,
+                "min": 254541,
+                "max": 1254000,
+                "p95": 632083
+              },
+              "wait_ns": {
+                "n": 168,
+                "median": 745562.5,
+                "min": 463625,
+                "max": 1917375,
+                "p95": 1207208
+              },
+              "read_ns": {
+                "n": 168,
+                "median": 27583.0,
+                "min": 7542,
+                "max": 52375,
+                "p95": 34833
+              }
+            }
+          },
+          "paired": {
+            "latency_drop_pct": {
+              "n": 8,
+              "median": 20.05861612540989,
+              "min": -0.5462265177786878,
+              "max": 56.32445323476314
+            },
+            "throughput_gain_pct": {
+              "n": 8,
+              "median": 25.195869545325245,
+              "min": -0.5432590925549041,
+              "max": 128.96107182702528
+            },
+            "p95_rise_pct": -17.322131452151112,
+            "rss_rise_pct": 0.13818516812529325
+          },
+          "review": "",
+          "faster_pairs": 7
+        },
+        "vulkan": {
+          "original": {
+            "reference": {
+              "amplitudes": 65536,
+              "max_component": 3.4001716772008583e-09,
+              "norm": 7.132444548307859e-07,
+              "probability_l1": 7.13244455868281e-07
+            },
+            "sha256": "12875f279b5e83c159f75a5f4cce8ff610a1ac6ed26c1d1e90e4660d0b3252db",
+            "state_bytes": 524288,
+            "host_plan_bytes": 541760,
+            "queue_peak_bytes": 532724,
+            "passes": 52
+          },
+          "folded": {
+            "reference": {
+              "amplitudes": 65536,
+              "max_component": 2.1255138595369094e-09,
+              "norm": 3.136762760647116e-07,
+              "probability_l1": 3.3731557327072167e-07
+            },
+            "sha256": "aa89906e69164a53c3adb0209e42f8f13c7c704fec5795d60735e5477c56f47c",
+            "state_bytes": 524288,
+            "host_plan_bytes": 541760,
+            "queue_peak_bytes": 532020,
+            "passes": 36
+          },
+          "difference": {
+            "amplitudes": 65536,
+            "max_component": 4.6566128730773926e-09,
+            "norm": 3.136762760647116e-07,
+            "probability_l1": 1.0269207308082616e-06
+          },
+          "timing": {
+            "original": {
+              "ns": {
+                "n": 168,
+                "median": 1495646.0,
+                "min": 1268834.0,
+                "max": 3895333.0,
+                "p95": 2316292.0
+              },
+              "means": [
+                1944722.1904761905,
+                1541408.761904762,
+                1458460.3333333333,
+                1563797.6666666667,
+                1578116.9523809524,
+                1527166.6666666667,
+                1526698.4761904762,
+                1599279.857142857
+              ],
+              "peak_bytes": {
+                "n": 8,
+                "median": 27000832.0,
+                "min": 26951680,
+                "max": 27131904
+              },
+              "first_ns": {
+                "n": 8,
+                "median": 3345083.5,
+                "min": 3117500.0,
+                "max": 4342583.0
+              },
+              "plan_ns": {
+                "n": 8,
+                "median": 29645.5,
+                "min": 28708,
+                "max": 32458
+              },
+              "queue_peak_bytes": {
+                "n": 8,
+                "median": 532724.0,
+                "min": 532724,
+                "max": 532724
+              },
+              "host_plan_bytes": {
+                "n": 8,
+                "median": 541760.0,
+                "min": 541760,
+                "max": 541760
+              },
+              "cold_including_selection_ns": {
+                "n": 8,
+                "median": 18501292.0,
+                "min": 17856666,
+                "max": 19098874
+              },
+              "submit_ns": {
+                "n": 168,
+                "median": 109229.0,
+                "min": 100042,
+                "max": 154709,
+                "p95": 132625
+              },
+              "kernel_ns": {
+                "n": 168,
+                "median": 959146.0,
+                "min": 827500,
+                "max": 3132250,
+                "p95": 1793542
+              },
+              "wait_ns": {
+                "n": 168,
+                "median": 1372979.5,
+                "min": 1148292,
+                "max": 3774500,
+                "p95": 2180500
+              },
+              "read_ns": {
+                "n": 168,
+                "median": 8042.0,
+                "min": 7292,
+                "max": 37333,
+                "p95": 14416
+              }
+            },
+            "folded": {
+              "ns": {
+                "n": 168,
+                "median": 1154916.5,
+                "min": 941292.0,
+                "max": 2657250.0,
+                "p95": 1689875.0
+              },
+              "means": [
+                1212563.4761904762,
+                1116813.4285714286,
+                1091698.4285714286,
+                1135164.761904762,
+                1171190.380952381,
+                1287329.380952381,
+                1177113.0476190476,
+                1456085.380952381
+              ],
+              "peak_bytes": {
+                "n": 8,
+                "median": 26722304.0,
+                "min": 26673152,
+                "max": 26820608
+              },
+              "first_ns": {
+                "n": 8,
+                "median": 2777792.0,
+                "min": 2639417.0,
+                "max": 4001250.0
+              },
+              "plan_ns": {
+                "n": 8,
+                "median": 27958.0,
+                "min": 27291,
+                "max": 34917
+              },
+              "queue_peak_bytes": {
+                "n": 8,
+                "median": 532020.0,
+                "min": 532020,
+                "max": 532020
+              },
+              "host_plan_bytes": {
+                "n": 8,
+                "median": 541760.0,
+                "min": 541760,
+                "max": 541760
+              },
+              "cold_including_selection_ns": {
+                "n": 8,
+                "median": 17734895.5,
+                "min": 17417001,
+                "max": 18661375
+              },
+              "submit_ns": {
+                "n": 168,
+                "median": 84771.5,
+                "min": 76792,
+                "max": 121750,
+                "p95": 104500
+              },
+              "kernel_ns": {
+                "n": 168,
+                "median": 638667.0,
+                "min": 560459,
+                "max": 2007417,
+                "p95": 1062500
+              },
+              "wait_ns": {
+                "n": 168,
+                "median": 1062041.5,
+                "min": 846083,
+                "max": 2550458,
+                "p95": 1596542
+              },
+              "read_ns": {
+                "n": 168,
+                "median": 7917.0,
+                "min": 7291,
+                "max": 21458,
+                "p95": 13333
+              }
+            }
+          },
+          "paired": {
+            "latency_drop_pct": {
+              "n": 8,
+              "median": 25.466387698409,
+              "min": 8.953684719464643,
+              "max": 37.64849899236434
+            },
+            "throughput_gain_pct": {
+              "n": 8,
+              "median": 34.17011590191868,
+              "min": 9.834208767127151,
+              "max": 60.381062819568456
+            },
+            "p95_rise_pct": -27.04395646144787,
+            "rss_rise_pct": -1.0315533980582492
+          },
+          "review": "",
+          "faster_pairs": 8
+        }
+      },
+      "fold_cli": [
+        {
+          "ms": 5.901,
+          "rss_bytes": 1687552
+        },
+        {
+          "ms": 5.776,
+          "rss_bytes": 1687552
+        },
+        {
+          "ms": 5.626,
+          "rss_bytes": 1687552
+        },
+        {
+          "ms": 5.874,
+          "rss_bytes": 1671168
+        },
+        {
+          "ms": 6.076,
+          "rss_bytes": 1687552
+        },
+        {
+          "ms": 6.085,
+          "rss_bytes": 1687552
+        },
+        {
+          "ms": 6.06,
+          "rss_bytes": 1687552
+        },
+        {
+          "ms": 6.432,
+          "rss_bytes": 1687552
+        }
+      ]
+    }
+  }
+}
