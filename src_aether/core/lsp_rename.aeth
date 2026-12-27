@@ -2,6 +2,7 @@
 // Name lookup is replayed on private overlays before returning any edits.
 use model::*;
 use runtime::*;
+use project::boot_disk_matches;
 use host_platform::*;
 use parser::boot_p_reserved;
 use lexer::boot_identifier_width;
@@ -32,21 +33,6 @@ fn lr_name(node:*LspJson)->bool {
         i+=width;
     }
     return !boot_p_reserved(node.text);
-}
-// Compare exact bytes rather than relying on a didSave notification.
-fn lr_saved(file:*LrFile)->bool {
-    let stream:*void=fopen(file.path,"rb");
-    if stream==0 as *void {return false;}
-    let mut block:[u8;4096]=[0;4096];let mut at:u64=0;let mut ok:bool=true;
-    loop {
-        let n:u64=fread((&mut block[0] as *u8) as *void,1,4096,stream);
-        if n>file.length-at || (n>0 && memcmp((&block[0] as *u8) as *void,(file.source+at) as *void,n)!=0) {
-            ok=false;break;
-        }
-        at+=n;if n<4096 {break;}
-    }
-    let failed:i32=ferror(stream);let closed:i32=fclose(stream);
-    return ok && failed==0 && closed==0 && at==file.length;
 }
 fn lr_file(plan:*LrPlan,path:*u8)->*LrFile {
     let mut file:*LrFile=plan.files;
@@ -249,7 +235,7 @@ pub fn ls_rename(server:*LspServer,arena:*BootContext,out:*LspBuffer,params:*Lsp
     let mut shadow:LspServer=*server;
     let mut file:*LrFile=plan.files;
     while file!=0 as *LrFile {
-        if !lr_saved(file) {return "save all affected documents before renaming";}
+        if !boot_disk_matches(file.path,file.source,file.length) {return "save all affected documents before renaming";}
         if !prepare && !lr_overlay(plan,file,name,&mut shadow as *LspServer) {return "rename exceeds edit budget";}
         file=file.next;
     }
@@ -271,7 +257,7 @@ pub fn ls_rename(server:*LspServer,arena:*BootContext,out:*LspBuffer,params:*Lsp
             if !site.seen {return "rename would lose an existing reference";}
             site=site.next;
         }
-        if !lr_saved(file) {return "source changed while preparing the rename";}
+        if !boot_disk_matches(file.path,file.source,file.length) {return "source changed while preparing the rename";}
         file=file.next;
     }
     lr_emit(plan,server,out,name);

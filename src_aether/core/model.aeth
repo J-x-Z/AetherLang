@@ -1,6 +1,7 @@
 // Shared model of the independently loaded Core compiler modules. Source loading,
 // imports, lexing, parsing, checking and C emission all run in Aether.
 extern "C" {
+ fn memcmp(a:*void,b:*void,n:u64)->i32;
  fn strncmp(a:*u8,b:*u8,n:usize)->i32; fn snprintf(dst:*u8,n:u64,fmt:*u8,...)->i32;
  fn malloc(size:usize)->*void; fn free(pointer:*void);
  fn memset(pointer:*void,value:i32,size:usize)->*void;
@@ -107,7 +108,13 @@ pub const BC_LOOP:i32=103;
 // diagnostic presentation follows this reverse-ordered source map.
 pub struct BootAnchor {offset:u64,origin:*BootToken,previous:*BootAnchor}
 pub struct BootExpansion {tokens:*BootToken,text:*u8,length:u64,anchor:*BootAnchor,next:*BootExpansion}
+// Optional recording for an editor snapshot. The server owns the log,
+// while its paths, names and origins belong to one checked source arena.
+pub struct BootLookup {origin:*BootModule,name:*u8,path:*u8}
+pub const BOOT_LOOKUPS:u32=128;
+pub struct BootLookupLog {used:u32,entries:[BootLookup;128]}
 pub struct BootContext {
+ lookups:*BootLookupLog,
  expansions:*BootExpansion,
  emit_units:bool,unit_id:i32,unit_refs:*BootCallEdge,unit_seen:*i32,unit_symbols:i32,
  proof_ir:bool,fold_identities:bool,predicates:*BootCallEdge,

@@ -3,7 +3,6 @@ use runtime::*;
 use lsp_model::*;
 use lsp_buffer::*;
 use lsp_utf16::*;
-extern "C"{fn memcmp(a:*void,b:*void,n:u64)->i32;}
 fn lj_error(p:*LspParser,text:*u8){boot_error(p.arena,0 as *BootToken,text);}
 fn lj_peek(p:*LspParser)->i32{if p.position>=p.length{return -1;}return p.text[p.position] as i32;}
 fn lj_space(p:*LspParser){while p.position<p.length{let c:i32=lj_peek(p);if c!=32&&c!=9&&c!=10&&c!=13{break;}p.position=p.position+1;}}

@@ -87,7 +87,21 @@ pub fn boot_binding(ctx:*BootContext,directory:*u8,name:*u8)->*BootMappedModule 
  if local!=0 as *BootMappedModule {return local;}
  global
 }
+// Record path decisions where they happen. An import binding may name a
+// re-export, a nested module, an alias, or a child already loaded elsewhere.
+// Reconstructing the search from the final binding could miss shadowing.
 fn boot_project_find(ctx:*BootContext,module:*BootModule,name:*u8,token:*BootToken)->*u8 {
+ let result:*u8=boot_project_resolve(ctx,module,name,token);
+ let log:*BootLookupLog=ctx.lookups;
+ if log!=0 as *BootLookupLog && result!=0 as *u8 && log.used<=BOOT_LOOKUPS {
+  if log.used<BOOT_LOOKUPS {
+   log.entries[log.used]=BootLookup{origin:module,name:name,path:result};
+  }
+  log.used+=1;
+ }
+ result
+}
+fn boot_project_resolve(ctx:*BootContext,module:*BootModule,name:*u8,token:*BootToken)->*u8 {
  let binding:*BootMappedModule=boot_binding(ctx,module.directory,name);
  if binding!=0 as *BootMappedModule {
   let flat:*u8=boot_project_join(ctx,module.directory,name,".aeth");
@@ -143,6 +157,48 @@ fn boot_project_read(ctx:*BootContext,module:*BootModule,token:*BootToken)->bool
  let count:u64=fread(module.source as *void,1,module.length,file);let failed:i32=ferror(file);let closed:i32=fclose(file);
  if count!=module.length || failed!=0 || closed!=0 {boot_error(ctx,token,"cannot completely read module source");return false;}
  module.source[module.length]=0;ctx.source_total=ctx.source_total+module.length;return true;
+}
+// Compare exact bytes rather than relying on a didSave notification.
+pub fn boot_disk_matches(path:*u8,source:*u8,length:u64)->bool {
+    let stream:*void=fopen(path,"rb");
+    if stream==0 as *void {return false;}
+    if fseek(stream,0,2)!=0 || ftell(stream)!=(length as i64) || fseek(stream,0,0)!=0 {
+        fclose(stream);return false;
+    }
+    let mut block:[u8;4096]=[0;4096];let mut at:u64=0;let mut ok:bool=true;
+    loop {
+        let n:u64=fread((&mut block[0] as *u8) as *void,1,4096,stream);
+        if n>length-at || (n>0 && memcmp((&block[0] as *u8) as *void,(source+at) as *void,n)!=0) {
+            ok=false;break;
+        }
+        at+=n;if n<4096 {break;}
+    }
+    let failed:i32=ferror(stream);let closed:i32=fclose(stream);
+    return ok && failed==0 && closed==0 && at==length;
+}
+// Check a single open overlay and its disk dependencies using the same
+// lookup and seekable files as a new build. Temporary buffers never enter the
+// original arena. A failed check simply requests a normal fresh analysis.
+pub fn boot_project_matches(ctx:*BootContext,old:*BootContext,log:*BootLookupLog)->bool {
+ if log.used>BOOT_LOOKUPS || !boot_prepare_target(ctx){return false;}
+ let path:*u8=old.root_module.path;
+ let resolved:*u8=boot_source_realpath(ctx,path);
+ if resolved==0 as *u8{return false;}
+ let same:bool=strcmp(path,resolved)==0;free(resolved as *void);
+ if !same{return false;}
+ let mut i:u32=0;
+ while i<log.used {
+  let edge:BootLookup=log.entries[i];
+  let found:*u8=boot_project_resolve(ctx,edge.origin,edge.name,0 as *BootToken);
+  if ctx.failed || found==0 as *u8 || strcmp(found,edge.path)!=0{return false;}
+  i+=1;
+ }
+ let mut m:*BootModule=old.modules;
+ while m!=0 as *BootModule {
+  if !m.inline_module && m!=old.root_module && !boot_disk_matches(m.path,m.source,m.length){return false;}
+  m=m.next;
+ }
+ true
 }
 fn boot_project_context(ctx:*BootContext,module:*BootModule) {
  ctx.module=module;ctx.path=module.path;ctx.source=module.source;ctx.length=module.length;ctx.tokens=module.tokens;

@@ -15,7 +15,7 @@ fn lq_symbol(out:*LspBuffer,item:*LspOccurrence,range:LspRange){
  ls_text(out,"{\"name\":");ls_string(out,item.token.text,item.token.length);ls_text(out,",\"kind\":");ls_number(out,ls_symbol_kind(item.node) as i64);ls_text(out,",\"range\":");ls_range(out,range);ls_text(out,",\"selectionRange\":");ls_range(out,range);ls_char(out,125);
 }
 pub fn ls_query(server:*LspServer,arena:*BootContext,out:*LspBuffer,method:*LspJson,params:*LspJson,path:*u8){
- if server.checked!=0 as *BootContext && strcmp(server.checked.root_module.path,path)!=0 {ls_drop_checked(server);}
+ if server.checked!=0 as *BootContext && !ls_still_current(server,path) {ls_drop_checked(server);}
  let mut ctx:*BootContext=server.checked;
  if ctx==0 as *BootContext {ctx=ls_analyze(server,path);}
  if ctx==0 as *BootContext{ls_text(out,"null");return;}

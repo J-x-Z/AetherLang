@@ -7,26 +7,47 @@ use lsp_lint::ls_lints;
 use lsp_buffer::*;
 use lsp_utf16::*;
 use lsp_vfs::*;
-pub fn ls_analyze(server:*LspServer,path:*u8)->*BootContext{
+fn la_context(server:*LspServer,path:*u8)->*BootContext{
  let ctx:*BootContext=boot_context_new(0 as *u8,0,path);if ctx==0 as *BootContext{return ctx;}
  ctx.budget=server.config.budget;ctx.quiet=true;ctx.index_patterns=true;ctx.overlays=server.documents;ctx.roots=server.config.roots;ctx.mapped=server.config.mapped;
- if boot_project(ctx,path){boot_check(ctx);}return ctx;
+ return ctx;
 }
-// Only diagnostics may retain one successful, self-contained overlay.
-// boot_project owns a copy of its canonical path and text. A disk dependency
-// can change without any editor notification, so never retain an import graph.
+fn la_load(server:*LspServer,path:*u8,log:*BootLookupLog)->*BootContext{
+ let ctx:*BootContext=la_context(server,path);if ctx==0 as *BootContext{return ctx;}
+ ctx.lookups=log;
+ if boot_project(ctx,path){boot_check(ctx);}
+ ctx.lookups=0 as *BootLookupLog;
+ return ctx;
+}
+pub fn ls_analyze(server:*LspServer,path:*u8)->*BootContext{
+ la_load(server,path,0 as *BootLookupLog)
+}
+// Keep one immutable overlay only. Non-query messages always invalidate it.
+// Do not rely on editor notifications, mtimes or hashes for disk imports.
 pub const LS_CHECKED_LIMIT:u64=8388608;
 pub fn ls_drop_checked(server:*LspServer){
+ server.log.used=0;
  boot_context_free(server.checked);server.checked=0 as *BootContext;
+}
+pub fn ls_still_current(server:*LspServer,path:*u8)->bool{
+ let old:*BootContext=server.checked;
+ if strcmp(old.root_module.path,path)!=0{return false;}
+ if old.module_count==1 && server.log.used==0{return true;}
+ let probe:*BootContext=la_context(server,path);
+ if probe==0 as *BootContext{return false;}
+ if probe.budget.arena>LS_CHECKED_LIMIT{probe.budget.arena=LS_CHECKED_LIMIT;}
+ let same:bool=boot_project_matches(probe,old,&mut server.log as *BootLookupLog);
+ boot_context_free(probe);
+ same
 }
 fn la_finish(server:*LspServer,ctx:*BootContext,doc:*BootOverlay){
  let root:*BootModule=ctx.root_module;
  if !ctx.failed && ctx.allocated<=LS_CHECKED_LIMIT && server.documents==doc &&
-    doc.next==0 as *BootOverlay && ctx.module_count==1 && root!=0 as *BootModule &&
-    root.imports==0 as *BootImport && ctx.hosted_module==0 as *BootModule &&
+    doc.next==0 as *BootOverlay && root!=0 as *BootModule &&
+    server.log.used<=BOOT_LOOKUPS && ctx.hosted_module==0 as *BootModule &&
     strcmp(root.path,doc.path)==0 {
   ctx.overlays=0 as *BootOverlay;server.checked=ctx;
- }else{boot_context_free(ctx);}
+ }else{server.log.used=0;boot_context_free(ctx);}
 }
 pub fn ls_module(ctx:*BootContext,path:*u8)->*BootModule{
  let mut module:*BootModule=ctx.modules;while module!=0 as *BootModule{if strcmp(module.path,path)==0{return module;}module=module.next;}return 0 as *BootModule;
@@ -124,7 +145,8 @@ pub fn ls_diagnostics(server:*LspServer,arena:*BootContext)->bool{
  let mut doc:*BootOverlay=server.documents;
  while doc!=0 as *BootOverlay&&!arena.failed{
   let current:*LspFileDiagnostics=la_file(arena,&mut files as **LspFileDiagnostics,doc.path);if arena.failed{break;}current.active=true;
-  let ctx:*BootContext=ls_analyze(server,doc.path);if ctx==0 as *BootContext{boot_error(arena,0 as *BootToken,"out of memory");break;}
+  server.log.used=0;
+  let ctx:*BootContext=la_load(server,doc.path,&mut server.log as *BootLookupLog);if ctx==0 as *BootContext{boot_error(arena,0 as *BootToken,"out of memory");break;}
   if ctx.failed{
    let token:*BootToken=ctx.diagnostic_token;let mut path:*u8=ctx.path;if token!=0 as *BootToken&&token.path!=0 as *u8{path=token.path;}
    let file:*LspFileDiagnostics=la_file(arena,&mut files as **LspFileDiagnostics,path);
