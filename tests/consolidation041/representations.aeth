@@ -29,7 +29,7 @@ const BOND_ONE:u32=13;
 const OWNER:u64=37;
 struct Case {
     mode:u32, target:u32, seed:u32, shots:u32, budget:u64,
-    output:*u8, timed:bool
+    output:*u8, timed:bool, batch:u32
 }
 struct Trial {
     clock:[u64;8], phase:u32, selected:u32, reason:u32,
@@ -41,7 +41,7 @@ struct Trial {
 
 fn stamp(a:*Case,r:*Trial,stage:u32) {
     r.phase=stage;
-    if a.timed {r.clock[stage]=cons_clock();}
+    if a.timed && a.batch==1 {r.clock[stage]=cons_clock();}
 }
 fn save(a:*Case,values:*Complex64,count:u64)->bool {
     if a.timed {return true;}
@@ -189,7 +189,7 @@ fn trial(c:*Circuit,a:*Case,r:*Trial)->i32 {
     let status:Result<i32,i32>=if a.mode==DENSE || a.mode==TRAJECTORY || a.mode==LINDBLAD {
         direct(c,a,r)
     }else{bank_trial(c,a,r)};
-    if a.timed {r.clock[7]=cons_clock();}
+    if a.timed && a.batch==1 {r.clock[7]=cons_clock();}
     match status {Result::Ok(value)=>value,Result::Err(e)=>e,}
 }
 fn run_all(c:*Circuit,a:*Case,iterations:u32)->i32 {
@@ -208,6 +208,20 @@ fn run_all(c:*Circuit,a:*Case,iterations:u32)->i32 {
     a.timed=true;
     while i<iterations {
         let cpu:u64=cons_cpu();
+        if a.batch>1 {
+            // Short jobs can last only a handful of clock ticks. Keep the
+            // full lifecycle and check each result without timing each stage.
+            let start:u64=cons_clock();
+            let mut j:u32=0;
+            while j<a.batch {
+                if trial(c,a,r)!=0 || r.x!=x || r.z!=z || r.selected!=selected {return 88;}
+                j+=1;
+            }
+            let elapsed:u64=cons_clock()-start;
+            printf("block %llu %llu\n",elapsed,cons_cpu()-cpu);
+            i+=1;
+            continue;
+        }
         let rc:i32=trial(c,a,r);
         let used:u64=cons_cpu()-cpu;
         if rc!=0 || r.x!=x || r.z!=z || r.selected!=selected {return 88;}
@@ -219,7 +233,7 @@ fn run_all(c:*Circuit,a:*Case,iterations:u32)->i32 {
     0
 }
 fn main(argc:i32,argv:**u8)->i32 {
-    if argc!=10 || size_of(InputGate)!=24 || size_of(Complex64)!=16 {return 90;}
+    if (argc!=10 && argc!=11) || size_of(InputGate)!=24 || size_of(Complex64)!=16 {return 90;}
     let mut vals:[u32;7]=[0;7];
     let mut i:u32=0;
     while i<7 {
@@ -228,8 +242,11 @@ fn main(argc:i32,argv:**u8)->i32 {
         vals[i]=v as u32;i+=1;
     }
     if vals[0]<2 || vals[0]>12 || vals[4]>1048576 || vals[5]>536870912 || vals[6]>1024 {return 92;}
+    let mut batch:u64=1;
+    if argc==11 {batch=strtoul(argv[10],0 as **u8,10);}
+    if batch<1 || batch>256 {return 92;}
     let mut a:Case=Case{mode:vals[1],target:vals[2],seed:vals[3],shots:vals[4],budget:vals[5] as u64,
-                        output:argv[9],timed:false};
+                        output:argv[9],timed:false,batch:batch as u32};
     let mut gates:Vec<u8>=match read_path_bytes(argv[1],49152){
         Result::Ok(v)=>v,Result::Err(e)=>{return 93;},
     };

@@ -76,6 +76,8 @@ def read_cpu(folder):
 def read_structures(folder,meta):
     from representations import summarize
     assert meta["measured"] and sorted(meta["builds"]["binaries"])==["C","D"]
+    batch=meta.get("batch",1)
+    assert 1<=batch<=256
     summary=data(folder/"summary.json")
     raw=defaultdict(list)
     for line in (folder/"raw.jsonl").read_text().splitlines():
@@ -95,6 +97,10 @@ def read_structures(folder,meta):
                 assert a["status"]==b["status"]=="rejected"
                 continue
             assert len(a["wall_ns"])==len(b["wall_ns"])==meta["samples"]
+            if batch>1:
+                for arm in (a,b):
+                    assert arm["wall_ns"]==[x["wall"]/batch for x in arm["blocks_ns"]]
+                    assert arm["stages_ns"]["cpu"]==[x["cpu"]/batch for x in arm["blocks_ns"]]
             if a["selected"]==b["selected"]:
                 assert a["semantic_sha256"]==b["semantic_sha256"], (key,i,"output drift")
         metrics=summarize(rows,["C","D"],True)
@@ -102,7 +108,8 @@ def read_structures(folder,meta):
         if metrics["comparable_costs"]:
             a,b=(metrics["arms"][k] for k in "CD")
             assert paired(a,b)==metrics["comparable_costs"]
-            yield "structure",meta["backend"],key,"CD",a,b
+            suite="structure" if batch==1 else f"structure-block-{batch}"
+            yield suite,meta["backend"],key,"CD",a,b
 
 
 def metric(blocks,aggregate):

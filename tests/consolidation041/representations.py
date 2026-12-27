@@ -9,6 +9,8 @@ python3 -B representations.py --frozen SDK_C --candidate SDK_D --work-dir DIR \
 Every cell runs in a fresh process. One untimed run exports the complete
 verification payload. Timed repeats stay in process and exclude output I/O.
 The stages include instrument overhead. Compare the same mode and output only.
+With --batch > 1, each sample is a block average including result checks,
+not a single request latency. Only the outer wall and CPU clocks are active.
 """
 import argparse
 import csv
@@ -217,6 +219,8 @@ def invoke(directory, arm, circuit_name, inputs, spec, seed, args, cells, env):
     assert not output.exists()
     cmd = [directory/arm,gates,c["qubits"],NAMES[source],NAMES[dest] if dest else 0,seed,
            args.shots,budget,iterations,output]
+    if args.batch > 1:
+        cmd.append(args.batch)
     if measured:
         buf, process = cpu.sample(cmd,cwd=directory,env=env,timeout=240)
     else:
@@ -255,7 +259,13 @@ def invoke(directory, arm, circuit_name, inputs, spec, seed, args, cells, env):
     result = dict(status="ok",selected=selected,route=route,pool_bytes=pool,observation=obs,
                   output_bytes=len(data),error=errors,output_sha256=hashlib.sha256(data).hexdigest(),
                   semantic_sha256=hashlib.sha256(lines[2].encode()+data).hexdigest())
-    if measured:
+    if measured and args.batch > 1:
+        blocks = [fields(line,"block",("wall","cpu")) for line in lines[3:]]
+        assert all(b["wall"] > 0 and b["cpu"] >= 0 for b in blocks)
+        result.update(blocks_ns=blocks, wall_ns=[b["wall"]/args.batch for b in blocks],
+                      process_rss_bytes=process["rss_bytes"],
+                      stages_ns={"cpu":[b["cpu"]/args.batch for b in blocks]})
+    elif measured:
         times = [fields(line,"ns",STAGES) for line in lines[3:]]
         totals = [sum(t[k] for k in STAGES[:-1]) for t in times]
         assert all(total > 0 for total in totals)
@@ -348,6 +358,7 @@ def main():
     p.add_argument("--measure",action="store_true",help="enable timed repeats and process RSS")
     p.add_argument("--pairs",type=int,default=cpu.PROTOCOL["target_pairs"])
     p.add_argument("--samples",type=int,default=24)
+    p.add_argument("--batch",type=int,default=1,help="1..256 complete trials per clock interval")
     p.add_argument("--shots",type=int)
     p.add_argument("--seed",type=int,default=53)
     p.add_argument("--alternate-kits",action="store_true")
@@ -357,6 +368,7 @@ def main():
     if args.shots is None:
         args.shots = 4096 if args.measure else 128
     if (not __debug__ or sys.byteorder!="little" or not 2 <= args.shots <= 1048576
+            or not 1 <= args.batch <= 256 or (args.batch != 1 and not args.measure)
             or not 1 <= args.samples <= 1024 or not 1 <= args.pairs <= 40
             or not 0 <= args.seed <= 900000 or (args.runtime and not args.candidate)):
         p.error("use assertions on a little-endian host, valid bounds and --candidate with --runtime")
@@ -375,7 +387,7 @@ def main():
         env.pop(k,None)
     context = dict(schema=1,platform=platform.platform(),backend=args.backend,optimization=2,
                    suite=args.suite,seed=args.seed,shots=args.shots,rounds=rounds,measured=args.measure,
-                   samples=args.samples if args.measure else 0,sampling_cells=cells,matrix=matrix,
+                   samples=args.samples if args.measure else 0,sampling_cells=cells,matrix=matrix,batch=args.batch,
                    sources={n:cpu.checksum(HERE/n) for n in
                             ("representations.py","representations.aeth","timer.c","protocol.json","cpu.py")},
                    references={n:cpu.checksum(HERE.parent/n) for n in ("quantum_measure.py","quantum_reference.py")},
@@ -412,7 +424,8 @@ def main():
                         assert c["semantic_sha256"] == d["semantic_sha256"],(key,r,"bitwise drift")
                 rows.append(row)
             summary[key] = summarize(rows,args.arms,args.measure)
-            summary[key]["inputs"] = describe(inputs[name],mode,cap,args.shots)
+            summary[key]["inputs"] = dict(describe(inputs[name],mode,cap,args.shots),
+                                          trials_per_sample=args.batch)
             cpu.dump(dest/"summary.json",summary)
             print(key,summary[key]["arms"]["C"]["status"],flush=True)
     table(dest/"cost.csv",summary)
