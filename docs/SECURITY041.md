@@ -1,10 +1,10 @@
 # AetherLang 0.4.1 安全巩固与联合验收
 
-2026-12-27 UTC · 日用包 `3df66b8` · 长测 `83fd9e4` · Windows 实机 `17acd15` · [性能与复验入口](CONSOLIDATION041.md) · [接口和错误约定](PROTECTED_RELEASES.md) · [原始数据说明](results/consolidation041/README.md)
+2026-12-27 UTC · 日用包 `4354385` · 长测 `83fd9e4` · Windows 实机 `17acd15` · [性能与复验入口](CONSOLIDATION041.md) · [接口和错误约定](PROTECTED_RELEASES.md) · [原始数据说明](results/consolidation041/README.md)
 
 ## 日用验收增量
 
-Mac mini M4 与 CachyOS x86_64 已切换 0.4.1。检查针对独立安装目录完成，原有安装与回滚入口保留。两机用普通终端再次执行 C、LLVM、Script、Core 和设备采样。[逐项结果与包摘要](results/consolidation041/daily.json)中 `mac_daily`、`daily` 对应这两份包。此前三臂长测、FileVeil 和 Windows 记录保留原修订号。
+Mac mini M4 与 CachyOS x86_64 已切换 0.4.1。检查针对独立安装目录完成，原有安装与回滚入口保留。两机用普通终端再次执行 C、LLVM、Script、Core 和设备采样。[日用包指纹与复验](results/consolidation041/daily-update.json)关联[测量包](results/consolidation041/daily.json)中的 `mac_daily` 和 `daily`。修正输出文件刷新和属性诊断后，两机均重新执行顺序、边界和安全测试。此前三臂长测、FileVeil 和 Windows 记录保留原修订号。
 
 | 检查 | 本次结果 | 使用边界 |
 |---|---|---|

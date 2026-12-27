@@ -1,0 +1,254 @@
+{
+  "schema": "aether.consolidation041.update/1",
+  "source_commit": "4354385c83c84c90065876df3c329db706c6398c",
+  "macos": {
+    "version": "0.4.1",
+    "commit": "4354385c83c84c90065876df3c329db706c6398c",
+    "manifest_sha256": "99e3a83c048915b1d0b03572503fe48b72782d82c2994f25929f5a551249b76b",
+    "files": 2123,
+    "payload_bytes": 334065103,
+    "git_source_matches": 1095,
+    "status": "review",
+    "signatures": {
+      "ad_hoc": 71
+    },
+    "publisher_signature": "not established",
+    "review": {
+      "private_build_directory/bundled_llvm": 1
+    },
+    "measured_manifest_sha256": "9bb1725ac9b8cab281bedbb123c6ac2455d3f889a9f7723472dea20990343d84",
+    "changed_payloads": [
+      "aethc",
+      "aethc-c",
+      "aethc-core",
+      "aethc-native",
+      "composite/bin/aethc-native",
+      "composite/sdk.json",
+      "devicec",
+      "graphics/bin/devicec",
+      "graphics/sdk.json",
+      "qisac",
+      "runtime/device/born-metal.adk.json",
+      "runtime/device/born-vulkan.adk.json",
+      "runtime/device/branch-metal.adk.json",
+      "runtime/device/branch-vulkan.adk.json",
+      "runtime/device/parity-metal.adk.json",
+      "runtime/device/parity-vulkan.adk.json",
+      "runtime/device/pauli-metal.adk.json",
+      "runtime/device/pauli-vulkan.adk.json",
+      "runtime/device/qlayer-metal.adk.json",
+      "runtime/device/qlayer-vulkan.adk.json",
+      "runtime/device/sample-metal.adk.json",
+      "runtime/device/sample-vulkan.adk.json",
+      "runtime/device/statevector-metal.adk.json",
+      "runtime/device/statevector-vulkan.adk.json",
+      "runtime/device/vqpu-metal.adk.json",
+      "runtime/device/vqpu-vulkan.adk.json",
+      "src_aether/core/parser.aeth",
+      "surface/sdk.json",
+      "systems/bin/aether-dx",
+      "systems/sdk.json"
+    ],
+    "llvm": "23.1.8",
+    "smoke": {
+      "backend": "metal-branch",
+      "mode": 13,
+      "counts": [
+        2098,
+        0,
+        0,
+        1998
+      ],
+      "retained": 0
+    },
+    "regressions": [
+      "ordered",
+      "edges",
+      "security",
+      "constructor_diagnostics",
+      "atomic_output",
+      "package_quantum",
+      "mcp_systems",
+      "mcp_surface",
+      "mcp_composite",
+      "mcp_queries"
+    ]
+  },
+  "linux": {
+    "version": "0.4.1",
+    "commit": "4354385c83c84c90065876df3c329db706c6398c",
+    "manifest_sha256": "3c6517c3ca1d32b92b4226201cb892b69b8099b9400117fe46d5c9079ac1d59c",
+    "files": 1737,
+    "payload_bytes": 30196962,
+    "git_source_matches": 1095,
+    "status": "verified",
+    "signatures": {},
+    "publisher_signature": "not established",
+    "review": {},
+    "measured_manifest_sha256": "7345eec520da9efaa4dd7466ec124e2c610ec0efbcc9e21e854e4d4a738b7f5a",
+    "changed_payloads": [
+      "aethc",
+      "aethc-c",
+      "aethc-core",
+      "aethc-native",
+      "composite/bin/aethc-native",
+      "composite/sdk.json",
+      "devicec",
+      "graphics/bin/devicec",
+      "graphics/sdk.json",
+      "qisac",
+      "runtime/device/born-vulkan.adk.json",
+      "runtime/device/branch-vulkan.adk.json",
+      "runtime/device/parity-vulkan.adk.json",
+      "runtime/device/pauli-vulkan.adk.json",
+      "runtime/device/qlayer-vulkan.adk.json",
+      "runtime/device/sample-vulkan.adk.json",
+      "runtime/device/statevector-vulkan.adk.json",
+      "runtime/device/vqpu-vulkan.adk.json",
+      "src_aether/core/parser.aeth",
+      "surface/sdk.json",
+      "systems/bin/aether-dx",
+      "systems/sdk.json"
+    ],
+    "llvm": "23.1.5",
+    "smoke": {
+      "backend": "cuda-branch",
+      "mode": 18,
+      "counts": [
+        2098,
+        0,
+        0,
+        1998
+      ],
+      "retained": 0
+    },
+    "regressions": [
+      "ordered",
+      "edges",
+      "security",
+      "constructor_diagnostics",
+      "atomic_output",
+      "package_quantum",
+      "mcp_systems",
+      "mcp_surface",
+      "mcp_composite",
+      "mcp_queries"
+    ]
+  },
+  "windows_rebuild": {
+    "source_commit": "4354385c83c84c90065876df3c329db706c6398c",
+    "same_commit": true,
+    "files": 657,
+    "manifest_sha256": "31a8a6c48e7c056204a533bd3ecbb96237fcd4412430df0d41cc8695dc6e8977",
+    "differing": []
+  },
+  "web": {
+    "catalog_sha256": "a04ca1e6682266ff0f09f0b4a4e5ac465c43499a15ccf57ff3c8fedfa8c09354",
+    "files": 50,
+    "measured_catalog_sha256": "f24092c79093d2e8cb60dba0bc974269c3725efccb4c8cb570702d95cdf2c6e8",
+    "changed_payloads": [
+      "build.json",
+      "native/editor",
+      "offline/lab.html",
+      "public/lab/manifest.json",
+      "public/lab/playground.wasm"
+    ],
+    "editor": {
+      "runs": 18,
+      "native": true,
+      "changedP1": 0.13415556556308955,
+      "editor": {
+        "pages": 51,
+        "live": 0,
+        "peak": 3322320
+      },
+      "compilerImports": [
+        "strtod"
+      ]
+    },
+    "browsers": [
+      {
+        "engine": "chromium",
+        "version": "160.0.8195.19",
+        "sdk": 68,
+        "ui": 9,
+        "modes": [
+          "file",
+          "file-default",
+          "http"
+        ],
+        "adapter": "metal-3"
+      },
+      {
+        "engine": "firefox",
+        "version": "162.0",
+        "sdk": 46,
+        "ui": 9,
+        "modes": [
+          "file",
+          "file-default",
+          "http"
+        ],
+        "adapter": null
+      },
+      {
+        "engine": "webkit",
+        "version": "27.2",
+        "sdk": 68,
+        "ui": 9,
+        "modes": [
+          "file",
+          "file-default",
+          "http"
+        ],
+        "adapter": "apple"
+      }
+    ],
+    "replay": [
+      {
+        "engine": "chromium",
+        "backend": "simd",
+        "precision": 64,
+        "steps": 192,
+        "maxZ": 0,
+        "maxP": 0,
+        "maxDifference": 0,
+        "maxNormError": 3.3306690738754696e-15,
+        "countsMismatch": 0
+      },
+      {
+        "engine": "chromium",
+        "backend": "webgpu",
+        "precision": 32,
+        "steps": 48,
+        "maxZ": 4.1350722312927246e-07,
+        "maxP": 2.086162567138672e-07,
+        "maxDifference": 2.384185791015625e-07,
+        "maxNormError": 6.556510925292969e-07,
+        "countsMismatch": 0
+      },
+      {
+        "engine": "firefox",
+        "backend": "simd",
+        "precision": 64,
+        "steps": 192,
+        "maxZ": 0,
+        "maxP": 0,
+        "maxDifference": 0,
+        "maxNormError": 3.3306690738754696e-15,
+        "countsMismatch": 0
+      },
+      {
+        "engine": "webkit",
+        "backend": "simd",
+        "precision": 64,
+        "steps": 192,
+        "maxZ": 0,
+        "maxP": 0,
+        "maxDifference": 0,
+        "maxNormError": 3.3306690738754696e-15,
+        "countsMismatch": 0
+      }
+    ]
+  }
+}

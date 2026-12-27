@@ -2,7 +2,7 @@
 
 2026-12-27 UTC · `work/aetherlang-04` · 起点 `f85e930` · macOS arm64 `83fd9e4` / LLVM 23.1.8 · Windows x64 `17acd15` / LLVM-MinGW Clang 21.1.8
 
-**Mac mini M4 和 CachyOS x86_64 日用版本为 0.4.1。** 两套独立 SDK 的产品源码固定在 `3df66b8`，切换后在普通登录环境重跑了编译、运行和设备采样。工作区后续提交补充 CI、测量记录和文档。本文用 D9、`17acd15` 标注版本号仍为 `0.4.0-dev` 的历史开发包。下文的 D9 性能数据来自原始测量，没有更换标签。详见[日用验收](#日用验收)和[安全报告](SECURITY041.md)。
+**Mac mini M4 和 CachyOS x86_64 日用版本为 0.4.1。** 两套独立 SDK 由 `4354385` 构建，已在普通登录环境核对默认入口、编译、运行和设备采样。本文用 D9、`17acd15` 标注版本号仍为 `0.4.0-dev` 的历史开发包。下文的 D9 性能数据来自原始测量，没有更换标签。详见[日用验收](#日用验收)和[安全报告](SECURITY041.md)。
 
 **[Windows 追加验证](#windows-x64-实测)**。独立 SDK 完成双后端自举、工具、Win64 ABI 和实际 Vulkan 执行。RTX 3060 Laptop 用更大窗口读回 32 MiB，六对进程的耗时中位降幅为 LLVM 56.9%、C 58.2%，队列峰值多约 3 MiB。Radeon 核显默认堆有两项双 22q 任务超出预算，显式共享堆全部通过。首轮枚举物理设备约需 14 秒，频繁启动子进程的应用仍受影响。两项内存优化都保留为显式选项。下文未另行指定平台的旧对照数据均为 M4。
 
@@ -26,14 +26,16 @@
 
 ## 日用验收
 
+`4354385` 收录日用集成期间的四项修正。Windows 在原子替换前以可刷新方式打开新文件。两个编译器统一拒绝异步构造器上的入口属性，并指明缺少函数声明或误用于静态变量的属性。FFI 测试覆盖 LLVM 21、22、23，检查实际 SDK 与版本选择相符。两个前端各执行 8 个布局程序，对 63 个非法声明核对错误码和字节区间。
+
 | 平台 | 包清单 SHA-256 前缀 | 实际执行范围 |
 |---|---|---|
-| Mac mini M4 | `9bb1725ac9b8` | LLVM 23.1.8 随包，C、LLVM、Metal、MoltenVK、MCP 和四个 SDK，旧 0.3.3 可回滚 |
-| CachyOS x86_64 | `7345eec520da` | Ryzen 7 5800H，系统 LLVM 23.1.5，RTX 3060 Laptop 的 CUDA 与 Vulkan、Radeon 核显的 Vulkan，旧 0.3.2 可回滚 |
-| Windows x64 | `950742e27d5d` | 最终包两次构建的 657 个文件相同。下方实机结果属于 `17acd15`。新版 Windows 安装待验证 |
-| Web | `f24092c79093` | 50 项清单。44 个在线与离线页面文件与三浏览器实测版本逐字节一致。本机对照程序另验 |
+| Mac mini M4 | `99e3a83c0489` | LLVM 23.1.8 随包，C、LLVM、Metal、MoltenVK、MCP 和四个 SDK，旧 0.3.3 可回滚 |
+| CachyOS x86_64 | `3c6517c3ca1d` | Ryzen 7 5800H，系统 LLVM 23.1.5，RTX 3060 Laptop 的 CUDA 与 Vulkan、Radeon 核显的 Vulkan，旧 0.3.2 可回滚 |
+| Windows x64 | `31a8a6c48e7c` | 两次交叉构建的 657 个文件相同。Windows CI 验证种子、自举和 Win64 FFI。下方 GPU 实测属于 `17acd15`，新包待实装 |
+| Web | `a04ca1e66822` | 50 项清单。编辑器 WASM 和原生对照程序同步更新。18 项编辑器检查，以及 Chromium、Firefox、WebKit 的 SDK 和在线与离线页面实测均通过 |
 
-[完整清单与测试记录](results/consolidation041/daily.json)保存两轮包指纹。[离线复核方法](results/consolidation041/README.md#041-日用实测)列出每个数据表的口径。macOS 上游 compiler-rt 有已核对的构建路径标记，未做正式签发。Linux 包依赖本机 LLVM 动态库及驱动。切换只更新 AetherLang 前缀，保留旧版目录及系统默认 Rust、Clang 配置。
+[日用包记录](results/consolidation041/daily-update.json)列出相对[测量包](results/consolidation041/daily.json)的全部变动文件。两机各跑 C、LLVM 两条自举链，每链 144 项。重验设备加载、声明诊断、输出替换、MCP、运算顺序、边界和保护接口。已测的标准库、JXZ、调度与量子执行程序、GPU 内核二进制未变，沿用原版本标注的扩展测量。[离线复核方法](results/consolidation041/README.md#041-日用实测)列出每个数据表的口径。macOS 上游 compiler-rt 有已核对的构建路径标记，未做正式签发。Linux 包依赖本机 LLVM 动态库及驱动。切换只更新 AetherLang 前缀，保留旧版目录及系统默认 Rust、Clang 配置。
 
 **日常命令。** 两台主机都在独立前缀中演练旧→新→旧，再更新默认工具链。使用普通终端的 `aethc`、`aethc-native`、`jxz` 与 `aether04`，把包内 `examples/language04/circuit` 的 Core 和 Script 文件拷到源码树以外，用 C、LLVM 两后端构建并逐字节比较输出，另与 Rust 种子编译结果对照。两台主机的 JXZ 分支采样各跑 4,096 次，固定种子 731，计数 `[2098, 0, 0, 1998]`，计量残留 0 B。M4 同时复制 SDK 和打包时 MCP 首次探测 LLVM 超过 5 秒，错开后连续三次 0.13 秒，原超时设置下通过。Systems、Surface、Composite 和项目查询在两机都通过。
 
@@ -45,7 +47,7 @@
 
 **自动调度。** 两机各校准 162 条记录并执行 60 个留出请求，全部选择 CPU。M4 本轮 60 次与最快强制路径一致。CachyOS 有一次 `test-deep-17-1-warm-throughput` 选慢，CPU 0.752 ms、CUDA 0.593 ms，相差 26.76%。不要将这组短任务结论套用到长驻 GPU、改变量子规模或不同负载的机器。
 
-**Web。** Chromium 160 和 WebKit 27.2 各 68 项 SDK 检查，使用 Apple GPU。Firefox 162 走无 GPU 的显式回退，46 项。三者各覆盖 9 个页面与打开方式组合。Node 复核 180 次本机和 138 次 Web 调用、108 项负例，另对 Mote 的 13 组输入分别核对标量与 SIMD。设备丢失走模拟测试，未据此宣称移动端实测。
+**Web。** Chromium 160 和 WebKit 27.2 各 68 项 SDK 检查，使用 Apple GPU。Firefox 162 走无 GPU 的显式回退，46 项。三者各覆盖 9 个页面与打开方式组合。三种引擎还分别用 SIMD 回放了 192 步，Chromium 另以 WebGPU 回放 48 步，最大 Z 偏差 4.14e−7 以内，四组采样计数均一致。上述检查已对新包重跑。保留未变运行时的原始对照，Node 复核 180 次本机和 138 次 Web 调用、108 项负例，另对 Mote 的 13 组输入分别核对标量与 SIMD。设备丢失走模拟测试，未据此宣称移动端实测。
 
 ## 优先看代价和退化
 

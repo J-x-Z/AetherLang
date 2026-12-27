@@ -6,11 +6,12 @@
 
 ## 0.4.1 日用 · 2026-12-27 UTC
 
-产品源码 `3df66b8`，Windows 种子 CI `1044cee`，原始记录与复核入口 `f25fa0c`。当前文档提交以 `git rev-parse HEAD` 为准。Mac mini M4 和 CachyOS x86_64 已切换 0.4.1，普通登录环境下的编译、运行、设备采样与 MCP 入口通过。旧安装目录保留。尚未签发正式发行包。
+产品源码 `4354385`，首次日用测量 `3df66b8`，Windows 种子 CI `1044cee`，原始记录与复核入口 `f25fa0c`。当前文档提交以 `git rev-parse HEAD` 为准。Mac mini M4 和 CachyOS x86_64 已切换 0.4.1，普通登录环境下的编译、运行、设备采样与 MCP 入口通过。旧安装目录保留。尚未签发正式发行包。
 
 - 日用入口为 `aether04 --toolchain` 和 `aether04 --bin`。快速复核用 `python3 -B tests/consolidation041/daily_receipts.py`，实际构建与回滚见[日用命令](docs/CONSOLIDATION041.md#复验日用包)。
-- [双平台数据](docs/results/consolidation041/daily.json)固定包指纹。完整工作目录从下文 `$BASE/daily-linux-1227` 继续，源包在 `final`，本地日志在 `logs`，Linux 接收记录在 `linux`。两端原安装切换脚本均在本机工作目录的 `final/switch.sh`，仅适用于本次已核对的前缀。
-- 下一项是对摘要前缀 `950742e27d5d` 的独立 Windows 包运行 `Test-Native.ps1` 并核对 GPU 和默认入口。MacBook Air 另行校准。两项均未记为完成。
+- [日用记录](docs/results/consolidation041/daily-update.json)固定包指纹。完整工作目录从下文 `$BASE/daily-linux-1227` 继续。最新包在 `checked`，本地日志在 `logs`，Linux 回执在 `linux`。Linux 工作目录为 `$HOME/.local/state/aether-041-20261227-1123`。各机工作目录中 `checked/apply-macos.sh` 或 `checked/apply-linux.sh` 只接受已核对的本机前缀和包，`rollback` 回上一份日用包，`restore-stable` 切回原稳定工具链前缀。若要同时撤回新增的终端入口，用下方逐步回滚。
+- 逐步回滚时在对应主机的验收工作目录内操作。Mac 用 `sh checked/apply-macos.sh rollback`。Linux 用 `sh checked/apply-linux.sh rollback`，再用 `sh promoted/apply-linux.sh rollback`。此时均回到 `3df66b8`。如需回到 0.3 系列，再运行 `sh final/switch.sh rollback`，它只撤回本次添加且仍指向该前缀的链接。
+- 下一项是对摘要前缀 `31a8a6c48e7c` 的独立 Windows 包运行 `Test-Native.ps1` 并核对 GPU 和默认入口。MacBook Air 另行校准。两项均未记为完成。
 
 ### 历史开发包与长测
 

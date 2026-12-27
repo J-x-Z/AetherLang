@@ -99,10 +99,54 @@ def check_readback(report):
               "median paired reduction %.2f%%" % median(changes))
 
 
+def check_update(base):
+    """Tie the corrected SDKs to the actual measurement builds, without retiming them."""
+    update = json.loads((DATA / "daily-update.json").read_text())
+    assert update["schema"] == "aether.consolidation041.update/1"
+    rev = update["source_commit"]
+    assert len(rev) == 40 and len(bytes.fromhex(rev)) == 20
+    for platform, key, device, mode in (
+        ("macos", "mac_daily", "metal-branch", 13),
+        ("linux", "daily", "cuda-branch", 18),
+    ):
+        old = base["packages"][key]
+        sdk = update[platform]
+        assert sdk["commit"] == rev and sdk["version"] == old["version"]
+        assert sdk["measured_manifest_sha256"] == old["manifest_sha256"]
+        assert len(bytes.fromhex(sdk["manifest_sha256"])) == 32
+        assert sdk["manifest_sha256"] != old["manifest_sha256"]
+        assert all(sdk[k] == old[k] for k in ("files", "status", "review", "signatures"))
+        changed = set(sdk["changed_payloads"])
+        assert {"aethc", "aethc-native", "src_aether/core/parser.aeth"} <= changed
+        # Only provenance sidecars can differ under runtime/. A kernel or stdlib
+        # change requires new device measurements, even within the same version.
+        assert all(k.endswith(".adk.json") for k in changed if k.startswith("runtime/"))
+        assert not any(k.startswith(("stdlib/", "llvm/")) for k in changed)
+        assert changed.isdisjoint({"jxz", "vqobserve", "vqsample", "aether-schedule"})
+        assert sdk["smoke"] == dict(backend=device, mode=mode, counts=[2098, 0, 0, 1998], retained=0)
+    win = update["windows_rebuild"]
+    assert win["same_commit"] and win["source_commit"] == rev and not win["differing"]
+    assert win["files"] == base["windows_rebuild"]["files"]
+    web = update["web"]
+    assert web["measured_catalog_sha256"] == base["web"]["catalog_sha256"]
+    assert web["changed_payloads"] == [
+        "build.json", "native/editor", "offline/lab.html", "public/lab/manifest.json", "public/lab/playground.wasm"
+    ]
+    assert web["browsers"] == base["web"]["browsers"]
+    assert web["editor"]["native"] and web["editor"]["editor"]["live"] == 0
+    assert {(r["engine"], r["backend"], r["steps"]) for r in web["replay"]} == {
+        ("chromium", "simd", 192), ("firefox", "simd", 192), ("webkit", "simd", 192),
+        ("chromium", "webgpu", 48),
+    }
+    assert all(r["countsMismatch"] == 0 for r in web["replay"])
+    print("SDK receipt links and smoke results checked", rev[:12])
+
+
 def main():
     if not __debug__:
         raise SystemExit("Assertions required")
     d = json.loads((DATA / "daily.json").read_text())
+    check_update(d)
     check_devices(d["linux"])
     check_readback(d["linux"])
     for platform, run, path in [("macos", "daily", "mac"), ("linux", "daily", "linux"), ("linux", "gate", "linux")]:

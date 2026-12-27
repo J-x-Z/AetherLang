@@ -8,7 +8,8 @@
 
 在仓库根目录运行 `python3 -B tests/consolidation041/daily_receipts.py`。脚本只读本目录，按设备、后端、进程与轮次复算读回中位数，并检查 22q 层次、任务回收及调度选择。它不启动设备。重新实跑见[日用验收](../../CONSOLIDATION041.md#日用验收)。
 
-- [daily.json](daily.json) 固定源码、SDK 摘要、两台主机的检查结果、最终 Web 清单和 Windows 双构建。`gate` 是 `bc40dba` 的独立包，`daily` 是 `3df66b8`。最终包的工具、标准库、复合库与文档改动列在 `changed_payloads` 和 `linux_changed_payloads`。两个 Linux 包使用同一驱动、设备库和内核镜像。`pressure` 是前一包的压力实验。版本字段相同的包应对照摘要。
+- [daily-update.json](daily-update.json) 固定 `4354385` 的安装包和复验结果。`measured_manifest_sha256` 指向首次日用测量包。`changed_payloads` 列出清单中摘要变化的文件，设备目录仅有构建来源记录变化。`smoke` 来自两机普通终端 4,096 次采样。离线脚本复核记录之间的关系，实物仍需用 `dist.py` 验证。
+- [daily.json](daily.json) 固定测量时的源码、SDK 摘要、两台主机的检查结果、Web 清单和 Windows 双构建。`gate` 是 `bc40dba` 的独立包，`daily` 是 `3df66b8`。这两轮的工具、标准库、复合库与文档改动列在 `changed_payloads` 和 `linux_changed_payloads`。两个 Linux 包使用同一驱动、设备库和内核镜像。`pressure` 是前一包的压力实验。版本字段相同的包应对照摘要。
 - [linux-scale.csv](linux-scale.csv) 每行一次进程，按 `run/provider/backend/kind/q/count/rep` 区分。`cuda` 与 `10de` 分别用 RTX 3060 的 CUDA、Vulkan，`1002` 用 Radeon Vulkan。`gate` 每路 80 项，`daily` 针对变更重验每路 44 项，`pressure` 每路 3 项。各路包含重复的 CPU 对照，不能把行数解读为不同 GPU 电路数。`preflight_B` 是预算估计，`peak` 是设备计量峰值，`rss` 是进程驻留量，三者不同。空单元格代表该记录未采集。时间单位为 ns，内存与传输单位为 B。
 - [linux-reference.csv](linux-reference.csv) 保留 54 次独立参考对照的误差。[linux-states.csv](linux-states.csv) 保留深档、交换和压力线路逐层指标，深档每个进程七行，共享进程时间。`analytic` 在 24、26、28q 使用解析参考。[linux-tasks.csv](linux-tasks.csv) 记录批内公平性、反馈、取消、恢复和快照大小。
 - [linux-readback.csv](linux-readback.csv) 每个进程先预热一对，再交替测八对，保留原始顺序。`round=0` 的预热不计时。两档各自的汇总耗时是合并样本的中位数。降幅先对每个进程分别计算 `1 − median(4 MiB) / median(1 MiB)`，再取进程中位数。`10de-tight` 每个后端仅一个进程。
