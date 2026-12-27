@@ -247,19 +247,24 @@ The optional [browser development page](tools/web-studio/README.md) builds from 
 
 ### Build the Rust seed
 
-On macOS or Linux use the [pinned Rust toolchain](rust-toolchain.toml), Python 3,
-Clang and LLVM 21.1. Set `LLVM_SYS_211_PREFIX` if LLVM is outside the search path.
+On macOS or Linux use the [pinned Rust toolchain](rust-toolchain.toml), Python 3
+and an LLVM 23.1 developer installation with matching `clang` and `llvm-config`.
+If needed, set `AETHER_LLVM_PREFIX` to its installation root. The Clang driver
+below keeps both bootstrap generations on LLVM 23.
 
 ```sh
-sh scripts/build.sh llvm
+sh scripts/build.sh llvm23
 build="${CARGO_TARGET_DIR:-target}"
+CC="$PWD/scripts/aether-cc" AETHER_LLVM_VERSION=23 \
 python3 scripts/build_selfhost.py --seed "$build/release/aethc" \
   --work-dir "$build/selfhost" --output "$build/aethc-native"
-sh scripts/test.sh llvm
+sh scripts/test.sh llvm23
 ```
 
 The [bootstrap](docs/BOOTSTRAP.md) compares the C and LLVM IR emitted by
-two consecutive generations of the Aether compiler. For a C-only Rust seed,
-use `sh scripts/build.sh c`. [Upgrade notes](docs/UPGRADE.md)
+two consecutive generations of the Aether compiler. The build and test scripts
+also accept `llvm22`, `llvm21` and `c`. Their legacy `llvm` argument selects LLVM 21.
+With no argument or project pin, they try 23, 22 and 21 in order.
+[Upgrade notes](docs/UPGRADE.md)
 
 [Apache License 2.0](LICENSE)

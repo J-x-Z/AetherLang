@@ -202,16 +202,17 @@ od -An -t u8 "$build/math-sdk/counts.u64"
 
 ### 从 Rust 种子构建
 
-在 macOS 或 Linux 上准备[指定版本的 Rust](rust-toolchain.toml)、Python 3、Clang 和 LLVM 21.1。如果 LLVM 不在自动搜索路径中，请设置 `LLVM_SYS_211_PREFIX`。
+在 macOS 或 Linux 上准备[指定版本的 Rust](rust-toolchain.toml)、Python 3 和 LLVM 23.1 开发套件。检查 `clang` 与 `llvm-config` 版本一致。自动搜索不到时，将 `AETHER_LLVM_PREFIX` 设为安装根目录。下面的 Clang 驱动让两代自举都使用 LLVM 23。
 
 ```sh
-sh scripts/build.sh llvm
+sh scripts/build.sh llvm23
 build="${CARGO_TARGET_DIR:-target}"
+CC="$PWD/scripts/aether-cc" AETHER_LLVM_VERSION=23 \
 python3 scripts/build_selfhost.py --seed "$build/release/aethc" \
   --work-dir "$build/selfhost" --output "$build/aethc-native"
-sh scripts/test.sh llvm
+sh scripts/test.sh llvm23
 ```
 
-[自举流程](docs/BOOTSTRAP.md) 会逐字节比较连续两代编译器生成的 C 和 LLVM IR。只需要 C 后端的 Rust 种子时，可以运行 `sh scripts/build.sh c`。[升级记录](docs/UPGRADE.md)
+[自举流程](docs/BOOTSTRAP.md) 会逐字节比较连续两代编译器生成的 C 和 LLVM IR。构建和测试脚本也支持 `llvm22`、`llvm21` 和 `c`。旧参数 `llvm` 固定选择 LLVM 21。省略参数且未固定版本时，脚本依次查找 23、22、21。[升级记录](docs/UPGRADE.md)
 
 [Apache License 2.0](LICENSE)
