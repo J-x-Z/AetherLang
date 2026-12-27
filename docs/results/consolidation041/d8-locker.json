@@ -1,0 +1,729 @@
+{
+  "peer": "OpenSSL 4.0.3 29 Sep 2026 (Library: OpenSSL 4.0.3 29 Sep 2026)",
+  "loads": [
+    {
+      "asset": "file",
+      "plaintext_sha256": "2316cb6f71fd1b897b8122c4253a2d3a48074be79c5238da7b83677491c0a24d",
+      "cipher_bytes": 116024,
+      "decoded": {
+        "id": 11,
+        "kind": 1,
+        "generation": 1,
+        "bytes": 114688,
+        "entries": 0,
+        "epoch": 0,
+        "probability": 0
+      },
+      "abs_error": 0,
+      "first": {
+        "ms": 8.321,
+        "rss_bytes": 6324224,
+        "exit": 0,
+        "warnings": []
+      },
+      "process_and_load": [
+        {
+          "ms": 8.699,
+          "rss_bytes": 6275072,
+          "exit": 0,
+          "warnings": []
+        },
+        {
+          "ms": 7.732,
+          "rss_bytes": 6340608,
+          "exit": 0,
+          "warnings": []
+        },
+        {
+          "ms": 6.983,
+          "rss_bytes": 6275072,
+          "exit": 0,
+          "warnings": []
+        },
+        {
+          "ms": 7.281,
+          "rss_bytes": 6275072,
+          "exit": 0,
+          "warnings": []
+        },
+        {
+          "ms": 7.357,
+          "rss_bytes": 6275072,
+          "exit": 0,
+          "warnings": []
+        }
+      ]
+    },
+    {
+      "asset": "hybrid",
+      "plaintext_sha256": "42e49ea014f9510556f3a36b1699a3d39d663980e1fb5eeeef3ae0786ec94a94",
+      "cipher_bytes": 1675,
+      "decoded": {
+        "id": 12,
+        "kind": 2,
+        "generation": 1,
+        "bytes": 344,
+        "entries": 13,
+        "epoch": 0,
+        "probability": 0.5824174459003901
+      },
+      "abs_error": 0.0,
+      "first": {
+        "ms": 6.854,
+        "rss_bytes": 5537792,
+        "exit": 0,
+        "warnings": []
+      },
+      "process_and_load": [
+        {
+          "ms": 6.996,
+          "rss_bytes": 5455872,
+          "exit": 0,
+          "warnings": []
+        },
+        {
+          "ms": 6.573,
+          "rss_bytes": 5521408,
+          "exit": 0,
+          "warnings": []
+        },
+        {
+          "ms": 7.129,
+          "rss_bytes": 5455872,
+          "exit": 0,
+          "warnings": []
+        },
+        {
+          "ms": 6.497,
+          "rss_bytes": 5455872,
+          "exit": 0,
+          "warnings": []
+        },
+        {
+          "ms": 6.149,
+          "rss_bytes": 5505024,
+          "exit": 0,
+          "warnings": []
+        }
+      ]
+    },
+    {
+      "asset": "checkpoint",
+      "plaintext_sha256": "dd952f574966569282640bf7745ee02898d90f5cb6a77f6a2c62fe4473dfe4a0",
+      "cipher_bytes": 1915,
+      "decoded": {
+        "id": 13,
+        "kind": 3,
+        "generation": 1,
+        "bytes": 584,
+        "entries": 13,
+        "epoch": 32,
+        "probability": 0.5824174459003901
+      },
+      "abs_error": 0.0,
+      "first": {
+        "ms": 6.733,
+        "rss_bytes": 5537792,
+        "exit": 0,
+        "warnings": []
+      },
+      "process_and_load": [
+        {
+          "ms": 6.63,
+          "rss_bytes": 5537792,
+          "exit": 0,
+          "warnings": []
+        },
+        {
+          "ms": 6.829,
+          "rss_bytes": 5537792,
+          "exit": 0,
+          "warnings": []
+        },
+        {
+          "ms": 7.193,
+          "rss_bytes": 5537792,
+          "exit": 0,
+          "warnings": []
+        },
+        {
+          "ms": 7.25,
+          "rss_bytes": 5472256,
+          "exit": 0,
+          "warnings": []
+        },
+        {
+          "ms": 7.49,
+          "rss_bytes": 5472256,
+          "exit": 0,
+          "warnings": []
+        }
+      ]
+    },
+    {
+      "asset": "circuit",
+      "plaintext_sha256": "33ea8ab11fee59cc4ac054a6787f1ba9cdd616b5febc1e7b3836c4da785ac898",
+      "cipher_bytes": 1771,
+      "decoded": {
+        "id": 14,
+        "kind": 4,
+        "generation": 1,
+        "bytes": 440,
+        "entries": 16,
+        "epoch": 0,
+        "probability": 0
+      },
+      "abs_error": 0,
+      "first": {
+        "ms": 7.127,
+        "rss_bytes": 5488640,
+        "exit": 0,
+        "warnings": []
+      },
+      "process_and_load": [
+        {
+          "ms": 6.816,
+          "rss_bytes": 5488640,
+          "exit": 0,
+          "warnings": []
+        },
+        {
+          "ms": 6.816,
+          "rss_bytes": 5505024,
+          "exit": 0,
+          "warnings": []
+        },
+        {
+          "ms": 7.297,
+          "rss_bytes": 5521408,
+          "exit": 0,
+          "warnings": []
+        },
+        {
+          "ms": 6.731,
+          "rss_bytes": 5455872,
+          "exit": 0,
+          "warnings": []
+        },
+        {
+          "ms": 6.981,
+          "rss_bytes": 5455872,
+          "exit": 0,
+          "warnings": []
+        }
+      ]
+    },
+    {
+      "asset": "mlp",
+      "plaintext_sha256": "24a270ab6361564f26c27af34bba7ee01548bf3a52f4dc5c6dfb78cf8faab798",
+      "cipher_bytes": 1723,
+      "decoded": {
+        "id": 15,
+        "kind": 2,
+        "generation": 1,
+        "bytes": 392,
+        "entries": 13,
+        "epoch": 0,
+        "probability": 0.9291301709161147
+      },
+      "abs_error": 2.220446049250313e-16,
+      "first": {
+        "ms": 6.297,
+        "rss_bytes": 5455872,
+        "exit": 0,
+        "warnings": []
+      },
+      "process_and_load": [
+        {
+          "ms": 6.698,
+          "rss_bytes": 5455872,
+          "exit": 0,
+          "warnings": []
+        },
+        {
+          "ms": 7.48,
+          "rss_bytes": 5521408,
+          "exit": 0,
+          "warnings": []
+        },
+        {
+          "ms": 7.068,
+          "rss_bytes": 5455872,
+          "exit": 0,
+          "warnings": []
+        },
+        {
+          "ms": 6.945,
+          "rss_bytes": 5505024,
+          "exit": 0,
+          "warnings": []
+        },
+        {
+          "ms": 7.117,
+          "rss_bytes": 5455872,
+          "exit": 0,
+          "warnings": []
+        }
+      ]
+    }
+  ],
+  "rejections": [
+    [
+      "repeat file",
+      67
+    ],
+    [
+      "repeat hybrid",
+      67
+    ],
+    [
+      "repeat checkpoint",
+      67
+    ],
+    [
+      "repeat circuit",
+      67
+    ],
+    [
+      "repeat mlp",
+      67
+    ],
+    [
+      "wrong recipient",
+      65
+    ],
+    [
+      "wrong publisher",
+      64
+    ],
+    [
+      "minimum version",
+      67
+    ],
+    [
+      "kind mismatch",
+      67
+    ],
+    [
+      "missing key",
+      61
+    ],
+    [
+      "in-memory db",
+      66
+    ],
+    [
+      "model as checkpoint",
+      44
+    ],
+    [
+      "checkpoint as deployment",
+      44
+    ],
+    [
+      "unrecognized model",
+      44
+    ],
+    [
+      "unrecognized circuit",
+      68
+    ],
+    [
+      "signature",
+      64
+    ],
+    [
+      "truncated",
+      65
+    ],
+    [
+      "envelope digest",
+      65
+    ],
+    [
+      "authenticated inventory, damaged tag",
+      23
+    ],
+    [
+      "signed invalid format",
+      65
+    ],
+    [
+      "signed invalid length",
+      65
+    ],
+    [
+      "signed invalid kind",
+      65
+    ],
+    [
+      "signed invalid id",
+      65
+    ],
+    [
+      "signed invalid generation",
+      65
+    ],
+    [
+      "signed invalid sha256",
+      65
+    ],
+    [
+      "signed invalid recipient",
+      65
+    ],
+    [
+      "signed invalid extra",
+      65
+    ],
+    [
+      "old issuer after rotation",
+      64
+    ],
+    [
+      "old recipient after rotation",
+      65
+    ],
+    [
+      "signed rollback",
+      67
+    ],
+    [
+      "tampered stored generation",
+      65
+    ]
+  ],
+  "store": "SQLite",
+  "runtime": "OpenSSL 4.0.3 29 Sep 2026",
+  "async": [
+    {
+      "build": {
+        "ms": 505.861,
+        "rss_bytes": 74366976,
+        "exit": 0,
+        "warnings": [
+          "warning: overriding the module target triple with arm64-apple-macosx27.0.0 [-Woverride-module]"
+        ],
+        "compiler": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+        "source": "5e68b668909b8f7e8e4f244202a97e846375ea8eab4b6c0d9af2f7681f86a32c",
+        "sha256": "5027ed96402189ad9d4ee87232f267045aeb4a21c28a0eae74f287816adcd35d",
+        "bytes": 434664,
+        "backend": "llvm",
+        "opt": "0"
+      },
+      "cases": [
+        [
+          "public model",
+          0
+        ],
+        [
+          "local model",
+          0
+        ],
+        [
+          "immediate deadline",
+          75
+        ],
+        [
+          "cancel after 0 polls",
+          75
+        ],
+        [
+          "cancel after 1 polls",
+          75
+        ],
+        [
+          "cancel after 2 polls",
+          75
+        ],
+        [
+          "early return from nn_predict",
+          42
+        ],
+        [
+          "wrong schema after decode",
+          40
+        ],
+        [
+          "checkpoint as deployment",
+          67
+        ],
+        [
+          "below floor",
+          67
+        ],
+        [
+          "wrong recipient",
+          65
+        ],
+        [
+          "outside domain",
+          64
+        ]
+      ],
+      "public_sha256": "42e49ea014f9510556f3a36b1699a3d39d663980e1fb5eeeef3ae0786ec94a94",
+      "xy": [
+        0.37,
+        -0.25
+      ],
+      "probability": 0.5852287930575958,
+      "reference": 0.5852287930575958
+    },
+    {
+      "build": {
+        "ms": 640.879,
+        "rss_bytes": 103874560,
+        "exit": 0,
+        "warnings": [
+          "warning: overriding the module target triple with arm64-apple-macosx27.0.0 [-Woverride-module]"
+        ],
+        "compiler": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+        "source": "5e68b668909b8f7e8e4f244202a97e846375ea8eab4b6c0d9af2f7681f86a32c",
+        "sha256": "955d6abb4fc868c704782474b435c1c65339a2cc07bd71fc8f4f7643537b3553",
+        "bytes": 70904,
+        "backend": "llvm",
+        "opt": "2"
+      },
+      "cases": [
+        [
+          "public model",
+          0
+        ],
+        [
+          "local model",
+          0
+        ],
+        [
+          "immediate deadline",
+          75
+        ],
+        [
+          "cancel after 0 polls",
+          75
+        ],
+        [
+          "cancel after 1 polls",
+          75
+        ],
+        [
+          "cancel after 2 polls",
+          75
+        ],
+        [
+          "early return from nn_predict",
+          42
+        ],
+        [
+          "wrong schema after decode",
+          40
+        ],
+        [
+          "checkpoint as deployment",
+          67
+        ],
+        [
+          "below floor",
+          67
+        ],
+        [
+          "wrong recipient",
+          65
+        ],
+        [
+          "outside domain",
+          64
+        ]
+      ],
+      "public_sha256": "42e49ea014f9510556f3a36b1699a3d39d663980e1fb5eeeef3ae0786ec94a94",
+      "xy": [
+        0.37,
+        -0.25
+      ],
+      "probability": 0.5852287930575958,
+      "reference": 0.5852287930575958
+    }
+  ],
+  "protected_loopback": {
+    "boots": [
+      {
+        "generations": [
+          1,
+          1
+        ],
+        "start_ms": 356.0543750063516,
+        "workers": 4,
+        "max_abs": 2.220446049250313e-16,
+        "closed": {
+          "status": "closed",
+          "submitted": 26,
+          "released": 26,
+          "terminal": 26,
+          "bytes": 0
+        }
+      },
+      {
+        "generations": [
+          2,
+          2
+        ],
+        "start_ms": 5.296000017551705,
+        "workers": 4,
+        "max_abs": 2.220446049250313e-16,
+        "closed": {
+          "status": "closed",
+          "submitted": 26,
+          "released": 26,
+          "terminal": 26,
+          "bytes": 0
+        }
+      }
+    ],
+    "denied": [
+      {
+        "reason": "no identity",
+        "exit": 61
+      },
+      {
+        "reason": "wrong recipient",
+        "exit": 65
+      },
+      {
+        "reason": "wrong issuer",
+        "exit": 64
+      },
+      {
+        "reason": "second below floor",
+        "exit": 67
+      },
+      {
+        "reason": "second is a checkpoint",
+        "exit": 67
+      },
+      {
+        "reason": "second absent",
+        "exit": 66
+      },
+      {
+        "reason": "same identity twice",
+        "exit": 65
+      },
+      {
+        "reason": "swapped model schema",
+        "exit": 44
+      },
+      {
+        "reason": "raw file",
+        "exit": 66
+      },
+      {
+        "reason": "second signature",
+        "exit": 64
+      },
+      {
+        "reason": "incomplete publisher rotation",
+        "exit": 64
+      },
+      {
+        "reason": "old issuer on restart",
+        "exit": 64
+      },
+      {
+        "reason": "old recipient on restart",
+        "exit": 65
+      },
+      {
+        "reason": "tampered stored generation",
+        "exit": 65
+      },
+      {
+        "reason": "provider unavailable",
+        "exit": 61
+      }
+    ],
+    "build": {
+      "ms": 955.481,
+      "rss_bytes": 112476160,
+      "exit": 0,
+      "warnings": [
+        "warning: overriding the module target triple with arm64-apple-macosx27.0.0 [-Woverride-module]"
+      ],
+      "sha256": "2e4909248a65a521afb348396369a70c38a381d54dab5a70154c89f51fc37b55",
+      "bytes": 90592
+    }
+  },
+  "snapshot": {
+    "pair": [
+      1,
+      1
+    ],
+    "subsequent_read": 2,
+    "wal_restart": [
+      2,
+      2
+    ]
+  },
+  "crash_before_commit": "previous signed model loaded, database integrity ok",
+  "concurrent_publish": [
+    67,
+    67,
+    0,
+    67
+  ],
+  "disabled": "null provider, discovery false and no output",
+  "build": {
+    "ms": 640.44,
+    "rss_bytes": 105660416,
+    "exit": 0,
+    "warnings": [
+      "warning: overriding the module target triple with arm64-apple-macosx27.0.0 [-Woverride-module]"
+    ],
+    "compiler": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+    "source": "d1ab352af541eb43c873b4c8971870179964c3725ac6ec9ddafdb73b7aa02569",
+    "sha256": "2bc157638f71364704e6608f339b1fd830bfe69c434b68bfa171a4daf06e7bc3",
+    "bytes": 71656,
+    "backend": "llvm",
+    "opt": "2"
+  },
+  "provider_build": {
+    "ms": 224.335,
+    "rss_bytes": 70615040,
+    "exit": 0,
+    "warnings": [
+      "warning: overriding the module target triple with arm64-apple-macosx27.0.0 [-Woverride-module]"
+    ],
+    "compiler": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+    "source": "a15b8572245b8d4d0e3a1bcc50c3357eb3473e34968c88a3e383d9888fcb6062",
+    "sha256": "883af4cc5ba1ba652c2d8577ce1a3510cc08333d7a174ac3adc0faab18cb1b39",
+    "bytes": 36808,
+    "backend": "llvm",
+    "opt": "2"
+  },
+  "openssl": "OpenSSL 4.0.3 29 Sep 2026 (Library: OpenSSL 4.0.3 29 Sep 2026)",
+  "library": "eb4e14b7f6ef10df40a60f7a078920c44e6b24be23f76eb1f657142becfeb4e7",
+  "checks": [
+    "SHA-256 abc",
+    "RFC8032/7.1/1",
+    "changed message",
+    "ED25519 Aether -> CLI",
+    "ED25519 CLI -> Aether",
+    "ED25519 wrong key",
+    "ED25519 trailing",
+    "ED25519 missing",
+    "ED25519 truncated",
+    "ED25519 oversized",
+    "ED25519 public for private",
+    "ML-DSA-65 Aether -> CLI",
+    "ML-DSA-65 CLI -> Aether",
+    "ML-DSA-65 wrong key",
+    "ML-DSA-65 trailing",
+    "ML-DSA-65 missing",
+    "ML-DSA-65 truncated",
+    "ML-DSA-65 oversized",
+    "ML-DSA-65 public for private",
+    "wrong operation",
+    "empty plaintext",
+    "invalid certificate",
+    "CMS Aether -> CLI",
+    "fresh envelope"
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "archive": "llvm/lib/clang/23/lib/darwin/libclang_rt.osx.a",
+  "sha256": "559549cf0fff0ec1638ab299d53bb56e529423d1125d3423d182929281574a15",
+  "architectures": [
+    "i386",
+    "x86_64",
+    "x86_64h",
+    "arm64",
+    "arm64e"
+  ],
+  "matches": [
+    "installed LLVM 23.1.8",
+    "frozen SDK",
+    "D9"
+  ],
+  "method": "lipo -archs, llvm-objdump --macho --arch=all --section-headers, otool -arch all -v -s __TEXT __cstring",
+  "debug_named_sections": 0,
+  "text_named_sections": 1024,
+  "matching_cstrings": 75,
+  "source_suffixes": [
+    "lib/builtins/absvdi2.c",
+    "lib/builtins/absvsi2.c",
+    "lib/builtins/absvti2.c",
+    "lib/builtins/addvdi3.c",
+    "lib/builtins/addvsi3.c",
+    "lib/builtins/addvti3.c",
+    "lib/builtins/gcc_personality_v0.c",
+    "lib/builtins/int_mulv_impl.inc",
+    "lib/builtins/negvdi2.c",
+    "lib/builtins/negvsi2.c",
+    "lib/builtins/negvti2.c",
+    "lib/builtins/subvdi3.c",
+    "lib/builtins/subvsi3.c",
+    "lib/builtins/subvti3.c"
+  ],
+  "decision": "review"
+}

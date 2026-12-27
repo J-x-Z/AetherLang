@@ -1,0 +1,75 @@
+{
+  "commit": "83fd9e4484ed20dc1050f667dc2f9a919e13afba",
+  "components": {
+    "composite": 263,
+    "graphics": 45,
+    "surface": 134,
+    "systems": 154
+  },
+  "coverage": {
+    "digest_only/bundled_llvm": 326,
+    "digest_only/composite": 261,
+    "digest_only/device_build": 32,
+    "digest_only/docs": 129,
+    "digest_only/examples": 179,
+    "digest_only/graphics": 42,
+    "digest_only/manifest": 1,
+    "digest_only/packaged_source": 12,
+    "digest_only/runtime": 139,
+    "digest_only/runtime_dependency": 12,
+    "digest_only/scripts": 24,
+    "digest_only/stdlib": 221,
+    "digest_only/surface": 132,
+    "digest_only/systems": 150,
+    "digest_only/tests": 239,
+    "digest_only/tools": 49,
+    "digest_only/web_core_source": 103,
+    "macho/bundled_llvm": 22,
+    "macho/composite": 3,
+    "macho/device_build": 2,
+    "macho/driver": 21,
+    "macho/graphics": 4,
+    "macho/runtime_dependency": 11,
+    "macho/surface": 3,
+    "macho/systems": 5,
+    "universal_archive/bundled_llvm": 2
+  },
+  "extra": {},
+  "files": 2123,
+  "fixed_point": "receipt chain checked, no rebuild",
+  "git_scope": "tracked source copies only",
+  "git_source_matches": 1095,
+  "inventory_sha256": "2900607344c1e9bb33351923d7c5c4b4285ae7c9ec16158491a12ad4e5d1f360",
+  "manifest_pin_match": true,
+  "manifest_sha256": "58dfb22843c0ef387642dfc0239c9864b039dfc460c2b11b0f691bfc18f8b83e",
+  "missing": {},
+  "payload_bytes": 334050571,
+  "publisher_signature": "not established",
+  "repository_checks": {
+    "composite": true,
+    "graphics": true,
+    "surface": true,
+    "systems": true
+  },
+  "review": {
+    "private_build_directory/bundled_llvm": 1
+  },
+  "runtime_libraries": 11,
+  "schema": "aether.posix.distribution.v1",
+  "signature_groups": {
+    "ad_hoc/bundled_llvm": 22,
+    "ad_hoc/composite": 3,
+    "ad_hoc/device_build": 2,
+    "ad_hoc/driver": 21,
+    "ad_hoc/graphics": 4,
+    "ad_hoc/runtime_dependency": 11,
+    "ad_hoc/surface": 3,
+    "ad_hoc/systems": 5
+  },
+  "signature_scope": "individual Mach-O images only",
+  "signatures": {
+    "ad_hoc": 71
+  },
+  "status": "review",
+  "version": "0.4.0-dev"
+}

@@ -1,0 +1,142 @@
+{
+  "provider": {
+    "compiler": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+    "library": "6c7139ae515b274286b2f62d662a173e32d34854e1fc26cca46ee08efe16ae45",
+    "cli": "b03f2e68b47deed8084008b548a50e95eca6bb952154e5d95daf813a833bba3b",
+    "kdf_source": "1e6eea37570a6316152faf4b684db24880d20b56d96e08789c270ec2974d8408",
+    "backend": "llvm",
+    "key_api": {
+      "host": "Darwin",
+      "reached": true,
+      "scope": "symbol lookup only",
+      "library": "/System/Library/Frameworks/Security.framework/Security",
+      "symbol": "SecItemCopyMatching"
+    },
+    "builds": {
+      "examples/security/provider.aeth": {
+        "source": "a15b8572245b8d4d0e3a1bcc50c3357eb3473e34968c88a3e383d9888fcb6062",
+        "executable": "d4ee791d801d5e83bd996c4535330bea3c50fbaed221c14e048267de52976d17"
+      },
+      "tests/consolidation041/provider.aeth": {
+        "source": "86aad5d0daecabef57573f6eb78265c65656eebfc0246ee555c109ab6a3e1625",
+        "executable": "eec751717ecfa948a8220c0bbc792e23cc045c04ee19c38712afc931a9f80466"
+      },
+      "tests/fileveil/openssl_kat.aeth": {
+        "source": "f7b91ac85b06da140280dd1c9fc98e2a337cd4943d41e5c10437f1cd5391b6a6",
+        "executable": "c2834231b0c147d8f0deff1acd0ab0d8e1528e8414292e60151f1fdf53c4032a"
+      }
+    },
+    "cms": "ML-KEM-768 Aether seal to CLI open",
+    "version": "OpenSSL 3.6.5 29 Sep 2026",
+    "cli_version": "OpenSSL 3.6.5 29 Sep 2026 (Library: OpenSSL 3.6.5 29 Sep 2026)",
+    "discovery": {
+      "random": 1,
+      "ed25519": 1,
+      "ml_dsa65": 1,
+      "ml_kem768": 1,
+      "gcm": 1
+    },
+    "ed25519": {
+      "library": "OpenSSL 3.6.5 29 Sep 2026",
+      "external_Ed25519_RFC8032": true,
+      "invalid_rejected": 3,
+      "external_SHA256_abc": true,
+      "native_SHA256_abc": true
+    },
+    "known_answers": [
+      "RFC 5869 A.1, A.2, A.3",
+      "NIST GCM-AES256 #5",
+      "RFC 8032 7.1 #1",
+      "SHA-256 abc"
+    ],
+    "guards": [
+      "invalid HKDF ranges",
+      "overlap",
+      "output bounds",
+      "null provider and output wipe",
+      "GCM tag rejection"
+    ],
+    "interop": [
+      "SHA-256 abc",
+      "RFC8032/7.1/1",
+      "changed message",
+      "ED25519 Aether -> CLI",
+      "ED25519 CLI -> Aether",
+      "ED25519 wrong key",
+      "ED25519 trailing",
+      "ED25519 missing",
+      "ED25519 truncated",
+      "ED25519 oversized",
+      "ED25519 public for private",
+      "ML-DSA-65 Aether -> CLI",
+      "ML-DSA-65 CLI -> Aether",
+      "ML-DSA-65 wrong key",
+      "ML-DSA-65 trailing",
+      "ML-DSA-65 missing",
+      "ML-DSA-65 truncated",
+      "ML-DSA-65 oversized",
+      "ML-DSA-65 public for private",
+      "wrong operation",
+      "empty plaintext",
+      "invalid certificate",
+      "CMS Aether -> CLI",
+      "fresh envelope"
+    ]
+  },
+  "acvp": {
+    "compiler": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+    "library": "6c7139ae515b274286b2f62d662a173e32d34854e1fc26cca46ee08efe16ae45",
+    "version": "OpenSSL 3.6.5 29 Sep 2026",
+    "backend": "llvm",
+    "executable": "d541f3b35997b0816fb15e81e075d56a0862a080be67beffe6ca4e8b6d3ea7b0",
+    "source": "599fd49f4797159c926028c717f0554b654b8a211801d09c5bf884b1ddba5a81",
+    "provider": "7a164e463153a0bc8f62c65b03b901e201b601be861c9ce0dd37cd662287ff74",
+    "fixture": "f8289f34f4c7522565e97a2fd97463342d9648b4a5aa7988181a823317d8f795",
+    "checked_original_files": false,
+    "cases": [
+      {
+        "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/112690e8484dba7077709a05b1f3af58ddefdd5d/gen-val/json-files/ML-DSA-sigVer-FIPS204/",
+        "sha256": {
+          "prompt.json": "2a9b7fcbefdd8e69dd6fbe6b4abb7130d855e8429aaa6f4904385e68b7e63d3a",
+          "expectedResults.json": "33e0ea7dd9c3b0206712da50286ad746864371433977225ab77e8aae76358842"
+        },
+        "tgId": 3,
+        "tcId": 35
+      },
+      {
+        "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/3adf0837732eab0f801b387692b2db2166687208/gen-val/json-files/ML-DSA-sigVer-FIPS204/",
+        "sha256": {
+          "prompt.json": "c079f98addbde09bb8a577fa37683fa592a32e82ea116f1de21c91eda8c8c9bb",
+          "expectedResults.json": "09404115e6ae01df4d7da39d26923f5e7d0f4f4aa8337968e06151ec322e4013"
+        },
+        "tgId": 3,
+        "tcId": 40
+      },
+      {
+        "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/3adf0837732eab0f801b387692b2db2166687208/gen-val/json-files/ML-KEM-encapDecap-FIPS203/",
+        "sha256": {
+          "prompt.json": "ace9bd00814c71c9b1043438533c28c81f57b880d795ff1ab0d0b5a5edc2f29d",
+          "expectedResults.json": "47709884b4d8b462f5fa7de8b5f88a06b9a774e223c55f32c004351c65fcf122"
+        },
+        "tgId": 2,
+        "tcId": 26
+      }
+    ],
+    "ml_dsa_65": {
+      "pure_empty_context": true,
+      "accepted": [
+        35
+      ],
+      "rejected": [
+        40
+      ]
+    },
+    "ml_kem_768": {
+      "encapsulation": 26,
+      "ciphertext_bytes": 1088,
+      "shared_output_bytes": 32
+    },
+    "cms": "not exercised",
+    "certification": false
+  }
+}

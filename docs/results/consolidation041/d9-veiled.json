@@ -1,0 +1,915 @@
+{
+  "fileveil": "d56243357e4273bbf800e1f87b2e50e9ebb3c836fdc450ccbc14d336a4e5f92f",
+  "fixture": "8ba0d628b0de3c0a7e5e972db8976668756e5098a69d5d460b72431114225bd7",
+  "output": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca",
+  "pass_llvm": "21.1.8",
+  "platform": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+  "plugin": "2012b484b9eb2e167fce3bd7a27db609dceb7b288532d611106bb8e838295ab2",
+  "qisa": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+  "rows": [
+    {
+      "backend": "llvm",
+      "bytes": 51080,
+      "compiler": "aethc",
+      "conversion": {
+        "assembler": "8507670d9940c2710b3ff567ca7c0ebfed95062ab100983359848630b2df4811",
+        "bitcode": "5b168eb6bc89eed37d42d42565bb5bd74d3d8453d5bcc79ce235cdf6ebc4196f",
+        "count": 22
+      },
+      "issued": false,
+      "level": "O2",
+      "original": "1ca06f62345698bde8a29eba7e8f4c1f0573ea0d854af1a05b31c5e6cad5e3a6",
+      "provider_status": "partially_verified",
+      "sha256": "fa1baad39581f80bf161018c6e0cf87c41fd2855d60abd90621dd711025ce83b",
+      "source": "c28afcac14b3c2f2fd3628d8c6ededa2742b736a55053662de6c23c8b028cf04",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base",
+      "verified_packet": null
+    },
+    {
+      "backend": "llvm",
+      "bytes": 68040,
+      "compiler": "aethc",
+      "conversion": {
+        "assembler": "8507670d9940c2710b3ff567ca7c0ebfed95062ab100983359848630b2df4811",
+        "bitcode": "5b168eb6bc89eed37d42d42565bb5bd74d3d8453d5bcc79ce235cdf6ebc4196f",
+        "count": 22
+      },
+      "issued": true,
+      "level": "O2",
+      "original": "1ca06f62345698bde8a29eba7e8f4c1f0573ea0d854af1a05b31c5e6cad5e3a6",
+      "provider_status": "partially_verified",
+      "sha256": "94f9685a6ee4e215e3929bd2b110625f18f50492d47af2049fbd39359ca4a006",
+      "source": "c28afcac14b3c2f2fd3628d8c6ededa2742b736a55053662de6c23c8b028cf04",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued",
+      "verified_packet": "187cd673cd3be9e4a227748f65841f0699d2bfb16f781b8519ecc3cbc39f508c"
+    },
+    {
+      "backend": "llvm",
+      "bytes": 50560,
+      "compiler": "aethc",
+      "conversion": {
+        "assembler": "8507670d9940c2710b3ff567ca7c0ebfed95062ab100983359848630b2df4811",
+        "bitcode": "5b168eb6bc89eed37d42d42565bb5bd74d3d8453d5bcc79ce235cdf6ebc4196f",
+        "count": 22
+      },
+      "issued": false,
+      "level": "O2",
+      "original": "1ca06f62345698bde8a29eba7e8f4c1f0573ea0d854af1a05b31c5e6cad5e3a6",
+      "provider_status": "partially_verified",
+      "sha256": "bd5eff249cc4d591fdc1743e91283544920756944da1ddc2c75b399cd815e97b",
+      "source": "c28afcac14b3c2f2fd3628d8c6ededa2742b736a55053662de6c23c8b028cf04",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base-s",
+      "verified_packet": null
+    },
+    {
+      "backend": "llvm",
+      "bytes": 67232,
+      "compiler": "aethc",
+      "conversion": {
+        "assembler": "8507670d9940c2710b3ff567ca7c0ebfed95062ab100983359848630b2df4811",
+        "bitcode": "5b168eb6bc89eed37d42d42565bb5bd74d3d8453d5bcc79ce235cdf6ebc4196f",
+        "count": 22
+      },
+      "issued": true,
+      "level": "O2",
+      "original": "1ca06f62345698bde8a29eba7e8f4c1f0573ea0d854af1a05b31c5e6cad5e3a6",
+      "provider_status": "partially_verified",
+      "sha256": "5b03fc4dbcee2897c405411ebfe25bd25eb1be44c47cc6fb922ad41077dfa791",
+      "source": "c28afcac14b3c2f2fd3628d8c6ededa2742b736a55053662de6c23c8b028cf04",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued-s",
+      "verified_packet": "187cd673cd3be9e4a227748f65841f0699d2bfb16f781b8519ecc3cbc39f508c"
+    },
+    {
+      "backend": "llvm",
+      "bytes": 67560,
+      "compiler": "aethc",
+      "conversion": {
+        "assembler": "8507670d9940c2710b3ff567ca7c0ebfed95062ab100983359848630b2df4811",
+        "bitcode": "5b168eb6bc89eed37d42d42565bb5bd74d3d8453d5bcc79ce235cdf6ebc4196f",
+        "count": 22
+      },
+      "issued": false,
+      "level": "O3",
+      "original": "1ca06f62345698bde8a29eba7e8f4c1f0573ea0d854af1a05b31c5e6cad5e3a6",
+      "provider_status": "partially_verified",
+      "sha256": "6c159a0ecd45c7d0d6ce1ef0d2305d916adacfff00500ce9afa3d60853d8f0a1",
+      "source": "c28afcac14b3c2f2fd3628d8c6ededa2742b736a55053662de6c23c8b028cf04",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base",
+      "verified_packet": null
+    },
+    {
+      "backend": "llvm",
+      "bytes": 67992,
+      "compiler": "aethc",
+      "conversion": {
+        "assembler": "8507670d9940c2710b3ff567ca7c0ebfed95062ab100983359848630b2df4811",
+        "bitcode": "5b168eb6bc89eed37d42d42565bb5bd74d3d8453d5bcc79ce235cdf6ebc4196f",
+        "count": 22
+      },
+      "issued": true,
+      "level": "O3",
+      "original": "1ca06f62345698bde8a29eba7e8f4c1f0573ea0d854af1a05b31c5e6cad5e3a6",
+      "provider_status": "partially_verified",
+      "sha256": "d32508df6d6d1b09490b9c82d171a274b42ad317ea9144a1440546416e163f75",
+      "source": "c28afcac14b3c2f2fd3628d8c6ededa2742b736a55053662de6c23c8b028cf04",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued",
+      "verified_packet": "c8a40316eee890c1119e95a8df797f1df44eba9cf9959a3786c66e5c02b1fc44"
+    },
+    {
+      "backend": "llvm",
+      "bytes": 67072,
+      "compiler": "aethc",
+      "conversion": {
+        "assembler": "8507670d9940c2710b3ff567ca7c0ebfed95062ab100983359848630b2df4811",
+        "bitcode": "5b168eb6bc89eed37d42d42565bb5bd74d3d8453d5bcc79ce235cdf6ebc4196f",
+        "count": 22
+      },
+      "issued": false,
+      "level": "O3",
+      "original": "1ca06f62345698bde8a29eba7e8f4c1f0573ea0d854af1a05b31c5e6cad5e3a6",
+      "provider_status": "partially_verified",
+      "sha256": "f3936814482fe54250b16f62bafa4f718991b3df6576c09fb6544e4da7200777",
+      "source": "c28afcac14b3c2f2fd3628d8c6ededa2742b736a55053662de6c23c8b028cf04",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base-s",
+      "verified_packet": null
+    },
+    {
+      "backend": "llvm",
+      "bytes": 67232,
+      "compiler": "aethc",
+      "conversion": {
+        "assembler": "8507670d9940c2710b3ff567ca7c0ebfed95062ab100983359848630b2df4811",
+        "bitcode": "5b168eb6bc89eed37d42d42565bb5bd74d3d8453d5bcc79ce235cdf6ebc4196f",
+        "count": 22
+      },
+      "issued": true,
+      "level": "O3",
+      "original": "1ca06f62345698bde8a29eba7e8f4c1f0573ea0d854af1a05b31c5e6cad5e3a6",
+      "provider_status": "partially_verified",
+      "sha256": "d1b66ce36cc24d212e7920e97f79fd87141690f5312a82347e4b1b459b48db7a",
+      "source": "c28afcac14b3c2f2fd3628d8c6ededa2742b736a55053662de6c23c8b028cf04",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued-s",
+      "verified_packet": "c8a40316eee890c1119e95a8df797f1df44eba9cf9959a3786c66e5c02b1fc44"
+    },
+    {
+      "backend": "llvm",
+      "bytes": 67560,
+      "compiler": "aethc",
+      "conversion": {
+        "assembler": "8507670d9940c2710b3ff567ca7c0ebfed95062ab100983359848630b2df4811",
+        "bitcode": "5b168eb6bc89eed37d42d42565bb5bd74d3d8453d5bcc79ce235cdf6ebc4196f",
+        "count": 22
+      },
+      "issued": false,
+      "level": "LTO",
+      "original": "1ca06f62345698bde8a29eba7e8f4c1f0573ea0d854af1a05b31c5e6cad5e3a6",
+      "provider_status": "partially_verified",
+      "sha256": "5241b24b9716f4841c9fd31d7085b566f0d79a4bc4f9b4547c5c4ea57b3bcf97",
+      "source": "c28afcac14b3c2f2fd3628d8c6ededa2742b736a55053662de6c23c8b028cf04",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base",
+      "verified_packet": null
+    },
+    {
+      "backend": "llvm",
+      "bytes": 67992,
+      "compiler": "aethc",
+      "conversion": {
+        "assembler": "8507670d9940c2710b3ff567ca7c0ebfed95062ab100983359848630b2df4811",
+        "bitcode": "5b168eb6bc89eed37d42d42565bb5bd74d3d8453d5bcc79ce235cdf6ebc4196f",
+        "count": 22
+      },
+      "issued": true,
+      "level": "LTO",
+      "original": "1ca06f62345698bde8a29eba7e8f4c1f0573ea0d854af1a05b31c5e6cad5e3a6",
+      "provider_status": "partially_verified",
+      "sha256": "ab4821b98e723237a755c8ad9f81f2098c784842c8015029a2c1200cd99d19d2",
+      "source": "c28afcac14b3c2f2fd3628d8c6ededa2742b736a55053662de6c23c8b028cf04",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued",
+      "verified_packet": "717fcb2127c0a957f577927530a14aab74773c7c8e2f09de4f41ab2d54cd6087"
+    },
+    {
+      "backend": "llvm",
+      "bytes": 67072,
+      "compiler": "aethc",
+      "conversion": {
+        "assembler": "8507670d9940c2710b3ff567ca7c0ebfed95062ab100983359848630b2df4811",
+        "bitcode": "5b168eb6bc89eed37d42d42565bb5bd74d3d8453d5bcc79ce235cdf6ebc4196f",
+        "count": 22
+      },
+      "issued": false,
+      "level": "LTO",
+      "original": "1ca06f62345698bde8a29eba7e8f4c1f0573ea0d854af1a05b31c5e6cad5e3a6",
+      "provider_status": "partially_verified",
+      "sha256": "66b20933ea9f4fb982fc838c891c179dc6e27ad90ed895ec4ae147c264e22c37",
+      "source": "c28afcac14b3c2f2fd3628d8c6ededa2742b736a55053662de6c23c8b028cf04",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base-s",
+      "verified_packet": null
+    },
+    {
+      "backend": "llvm",
+      "bytes": 67232,
+      "compiler": "aethc",
+      "conversion": {
+        "assembler": "8507670d9940c2710b3ff567ca7c0ebfed95062ab100983359848630b2df4811",
+        "bitcode": "5b168eb6bc89eed37d42d42565bb5bd74d3d8453d5bcc79ce235cdf6ebc4196f",
+        "count": 22
+      },
+      "issued": true,
+      "level": "LTO",
+      "original": "1ca06f62345698bde8a29eba7e8f4c1f0573ea0d854af1a05b31c5e6cad5e3a6",
+      "provider_status": "partially_verified",
+      "sha256": "15a9c5a52b58d63c09076a74150555f2eecf3127de7a10708e477833066362e5",
+      "source": "c28afcac14b3c2f2fd3628d8c6ededa2742b736a55053662de6c23c8b028cf04",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued-s",
+      "verified_packet": "717fcb2127c0a957f577927530a14aab74773c7c8e2f09de4f41ab2d54cd6087"
+    },
+    {
+      "backend": "c",
+      "bytes": 53928,
+      "compiler": "aethc",
+      "conversion": {
+        "count": 0
+      },
+      "issued": false,
+      "level": "O2",
+      "original": "e1f2d5c4786daf466a67a08a957ab4f45addf3cd4adde4182c8101f6f269da58",
+      "provider_status": "partially_verified",
+      "sha256": "5ac220a0f052186f2a0ef7e020570e558de04eb7f9095cea43b855be6996b1b8",
+      "source": "84b1b9d2d2dc6f974ce6f1258be8df738c8f90baf7908d16df66c0811007e095",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base",
+      "verified_packet": null
+    },
+    {
+      "backend": "c",
+      "bytes": 70888,
+      "compiler": "aethc",
+      "conversion": {
+        "count": 0
+      },
+      "issued": true,
+      "level": "O2",
+      "original": "e1f2d5c4786daf466a67a08a957ab4f45addf3cd4adde4182c8101f6f269da58",
+      "provider_status": "partially_verified",
+      "sha256": "6673c7affaa2f6aa294b8afc87d7c800b277835d787add9f7812cde59ec85f0e",
+      "source": "84b1b9d2d2dc6f974ce6f1258be8df738c8f90baf7908d16df66c0811007e095",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued",
+      "verified_packet": "e392a153c6a1e33d47eeab26a238f79b794375b4f3b6b20fc2645265d068d2b2"
+    },
+    {
+      "backend": "c",
+      "bytes": 50704,
+      "compiler": "aethc",
+      "conversion": {
+        "count": 0
+      },
+      "issued": false,
+      "level": "O2",
+      "original": "e1f2d5c4786daf466a67a08a957ab4f45addf3cd4adde4182c8101f6f269da58",
+      "provider_status": "partially_verified",
+      "sha256": "c81fed616b4d9bb6cf1023048d792971242d231d81fb43f0935644f7f4baf394",
+      "source": "84b1b9d2d2dc6f974ce6f1258be8df738c8f90baf7908d16df66c0811007e095",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base-s",
+      "verified_packet": null
+    },
+    {
+      "backend": "c",
+      "bytes": 67360,
+      "compiler": "aethc",
+      "conversion": {
+        "count": 0
+      },
+      "issued": true,
+      "level": "O2",
+      "original": "e1f2d5c4786daf466a67a08a957ab4f45addf3cd4adde4182c8101f6f269da58",
+      "provider_status": "partially_verified",
+      "sha256": "5dd33d30e50b7ba1989f5f0e0a150c159ad66be4f7080bc665e75f857e29e982",
+      "source": "84b1b9d2d2dc6f974ce6f1258be8df738c8f90baf7908d16df66c0811007e095",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued-s",
+      "verified_packet": "e392a153c6a1e33d47eeab26a238f79b794375b4f3b6b20fc2645265d068d2b2"
+    },
+    {
+      "backend": "c",
+      "bytes": 53944,
+      "compiler": "aethc",
+      "conversion": {
+        "count": 0
+      },
+      "issued": false,
+      "level": "O3",
+      "original": "e1f2d5c4786daf466a67a08a957ab4f45addf3cd4adde4182c8101f6f269da58",
+      "provider_status": "partially_verified",
+      "sha256": "5c34f8c4e53aa372d58039b225ea66aa0aeedbb3f908c4a12dc3126b94e42ccc",
+      "source": "84b1b9d2d2dc6f974ce6f1258be8df738c8f90baf7908d16df66c0811007e095",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base",
+      "verified_packet": null
+    },
+    {
+      "backend": "c",
+      "bytes": 70888,
+      "compiler": "aethc",
+      "conversion": {
+        "count": 0
+      },
+      "issued": true,
+      "level": "O3",
+      "original": "e1f2d5c4786daf466a67a08a957ab4f45addf3cd4adde4182c8101f6f269da58",
+      "provider_status": "partially_verified",
+      "sha256": "30940643b3aa74b7051a8e5d77ba902794e26c9e6c7a0522e906ba61eaaa2f7a",
+      "source": "84b1b9d2d2dc6f974ce6f1258be8df738c8f90baf7908d16df66c0811007e095",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued",
+      "verified_packet": "a484c40195180ad6257a4a827096d0e0d57be8af30fc3499f40810f4c87d5514"
+    },
+    {
+      "backend": "c",
+      "bytes": 50720,
+      "compiler": "aethc",
+      "conversion": {
+        "count": 0
+      },
+      "issued": false,
+      "level": "O3",
+      "original": "e1f2d5c4786daf466a67a08a957ab4f45addf3cd4adde4182c8101f6f269da58",
+      "provider_status": "partially_verified",
+      "sha256": "b1e0376c7898a6926ee71d220edea5859291ad9d79b346ebd910549a78fa1e56",
+      "source": "84b1b9d2d2dc6f974ce6f1258be8df738c8f90baf7908d16df66c0811007e095",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base-s",
+      "verified_packet": null
+    },
+    {
+      "backend": "c",
+      "bytes": 67376,
+      "compiler": "aethc",
+      "conversion": {
+        "count": 0
+      },
+      "issued": true,
+      "level": "O3",
+      "original": "e1f2d5c4786daf466a67a08a957ab4f45addf3cd4adde4182c8101f6f269da58",
+      "provider_status": "partially_verified",
+      "sha256": "194eb5cbfa73e7382aebe35b91ee7b9d059c843fa7b3c37b22c1d14d2d5d5827",
+      "source": "84b1b9d2d2dc6f974ce6f1258be8df738c8f90baf7908d16df66c0811007e095",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued-s",
+      "verified_packet": "a484c40195180ad6257a4a827096d0e0d57be8af30fc3499f40810f4c87d5514"
+    },
+    {
+      "backend": "c",
+      "bytes": 53928,
+      "compiler": "aethc",
+      "conversion": {
+        "count": 0
+      },
+      "issued": false,
+      "level": "LTO",
+      "original": "e1f2d5c4786daf466a67a08a957ab4f45addf3cd4adde4182c8101f6f269da58",
+      "provider_status": "partially_verified",
+      "sha256": "6fd7a5497d21769d0f56cb295216f761b58df3bdd98472bf11e7e067163406a6",
+      "source": "84b1b9d2d2dc6f974ce6f1258be8df738c8f90baf7908d16df66c0811007e095",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base",
+      "verified_packet": null
+    },
+    {
+      "backend": "c",
+      "bytes": 70888,
+      "compiler": "aethc",
+      "conversion": {
+        "count": 0
+      },
+      "issued": true,
+      "level": "LTO",
+      "original": "e1f2d5c4786daf466a67a08a957ab4f45addf3cd4adde4182c8101f6f269da58",
+      "provider_status": "partially_verified",
+      "sha256": "db807d07a2ab11d29c50bea7b4cafebbc5aec3ce46b3a54f41f23babec8bf9aa",
+      "source": "84b1b9d2d2dc6f974ce6f1258be8df738c8f90baf7908d16df66c0811007e095",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued",
+      "verified_packet": "6246f1d9c0f76eaaa1f0343ed626d1ea84d799a23294ce8d8bda73a519f679ce"
+    },
+    {
+      "backend": "c",
+      "bytes": 50704,
+      "compiler": "aethc",
+      "conversion": {
+        "count": 0
+      },
+      "issued": false,
+      "level": "LTO",
+      "original": "e1f2d5c4786daf466a67a08a957ab4f45addf3cd4adde4182c8101f6f269da58",
+      "provider_status": "partially_verified",
+      "sha256": "a01b2a0c90f8ec1684418b34cf1365b053d6b1676bdda54853f401eab506a3cd",
+      "source": "84b1b9d2d2dc6f974ce6f1258be8df738c8f90baf7908d16df66c0811007e095",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base-s",
+      "verified_packet": null
+    },
+    {
+      "backend": "c",
+      "bytes": 67360,
+      "compiler": "aethc",
+      "conversion": {
+        "count": 0
+      },
+      "issued": true,
+      "level": "LTO",
+      "original": "e1f2d5c4786daf466a67a08a957ab4f45addf3cd4adde4182c8101f6f269da58",
+      "provider_status": "partially_verified",
+      "sha256": "46c2aa304a1bdddc029e9876da2bbcef4f5973f3ff78e1bc22fdbd073622ef9e",
+      "source": "84b1b9d2d2dc6f974ce6f1258be8df738c8f90baf7908d16df66c0811007e095",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued-s",
+      "verified_packet": "6246f1d9c0f76eaaa1f0343ed626d1ea84d799a23294ce8d8bda73a519f679ce"
+    },
+    {
+      "backend": "llvm",
+      "bytes": 50856,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": false,
+      "level": "O2",
+      "original": "19ded7281c4b810601b477ebe0f85616ae850fefb1691a42113dfd9c5f924913",
+      "provider_status": "partially_verified",
+      "sha256": "b4272367f81abc8a743bfdca3a33e8fb4455b95e0cfe07e7650d750c7934aa05",
+      "source": "82c52ecf60f5a3ab8eeb0c15f16fcbad15a638bcad83c9a1d56b741fb192bd3d",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base",
+      "verified_packet": null
+    },
+    {
+      "backend": "llvm",
+      "bytes": 51304,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": true,
+      "level": "O2",
+      "original": "19ded7281c4b810601b477ebe0f85616ae850fefb1691a42113dfd9c5f924913",
+      "provider_status": "partially_verified",
+      "sha256": "1e90109b908a8d1478a35406912b0e96fdf95a18f63a0a7b80b150288c813f65",
+      "source": "82c52ecf60f5a3ab8eeb0c15f16fcbad15a638bcad83c9a1d56b741fb192bd3d",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued",
+      "verified_packet": "e883ec5dafabf45c4e8e1ccfee7b947ecd6ba83c31638309ecb6ddef55057c9a"
+    },
+    {
+      "backend": "llvm",
+      "bytes": 50528,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": false,
+      "level": "O2",
+      "original": "19ded7281c4b810601b477ebe0f85616ae850fefb1691a42113dfd9c5f924913",
+      "provider_status": "partially_verified",
+      "sha256": "49e461ae6e7b798b82a36ea375e92de51b9e2ce543f722b022893836f35eca85",
+      "source": "82c52ecf60f5a3ab8eeb0c15f16fcbad15a638bcad83c9a1d56b741fb192bd3d",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base-s",
+      "verified_packet": null
+    },
+    {
+      "backend": "llvm",
+      "bytes": 50672,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": true,
+      "level": "O2",
+      "original": "19ded7281c4b810601b477ebe0f85616ae850fefb1691a42113dfd9c5f924913",
+      "provider_status": "partially_verified",
+      "sha256": "2f1b6642135967113ce4325a308dd9bb748e1e410ae61ed0da307995bc29a809",
+      "source": "82c52ecf60f5a3ab8eeb0c15f16fcbad15a638bcad83c9a1d56b741fb192bd3d",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued-s",
+      "verified_packet": "e883ec5dafabf45c4e8e1ccfee7b947ecd6ba83c31638309ecb6ddef55057c9a"
+    },
+    {
+      "backend": "llvm",
+      "bytes": 50824,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": false,
+      "level": "O3",
+      "original": "19ded7281c4b810601b477ebe0f85616ae850fefb1691a42113dfd9c5f924913",
+      "provider_status": "partially_verified",
+      "sha256": "917fe5639f15687ad076d803c00e6b8e8861e3cdb920882ad01e38851c29945d",
+      "source": "82c52ecf60f5a3ab8eeb0c15f16fcbad15a638bcad83c9a1d56b741fb192bd3d",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base",
+      "verified_packet": null
+    },
+    {
+      "backend": "llvm",
+      "bytes": 51272,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": true,
+      "level": "O3",
+      "original": "19ded7281c4b810601b477ebe0f85616ae850fefb1691a42113dfd9c5f924913",
+      "provider_status": "partially_verified",
+      "sha256": "3fed98ad33d4bfadaf79d8ea9794c588725cfe2ee3e4bed46fdf6cc1f5eca3a4",
+      "source": "82c52ecf60f5a3ab8eeb0c15f16fcbad15a638bcad83c9a1d56b741fb192bd3d",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued",
+      "verified_packet": "17138ea40324b58ccbb592670c84c96c96f0ff65c6d550dc3b0897c52924e130"
+    },
+    {
+      "backend": "llvm",
+      "bytes": 50512,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": false,
+      "level": "O3",
+      "original": "19ded7281c4b810601b477ebe0f85616ae850fefb1691a42113dfd9c5f924913",
+      "provider_status": "partially_verified",
+      "sha256": "8c8f955a4c21d6554e1e06d74a27a0815b017fba82cf78e260651f3842e67e1a",
+      "source": "82c52ecf60f5a3ab8eeb0c15f16fcbad15a638bcad83c9a1d56b741fb192bd3d",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base-s",
+      "verified_packet": null
+    },
+    {
+      "backend": "llvm",
+      "bytes": 50672,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": true,
+      "level": "O3",
+      "original": "19ded7281c4b810601b477ebe0f85616ae850fefb1691a42113dfd9c5f924913",
+      "provider_status": "partially_verified",
+      "sha256": "ad91c306f5cceb45aaf31400d280e188ed595acbd2154bcd402e426b32847afc",
+      "source": "82c52ecf60f5a3ab8eeb0c15f16fcbad15a638bcad83c9a1d56b741fb192bd3d",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued-s",
+      "verified_packet": "17138ea40324b58ccbb592670c84c96c96f0ff65c6d550dc3b0897c52924e130"
+    },
+    {
+      "backend": "llvm",
+      "bytes": 50824,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": false,
+      "level": "LTO",
+      "original": "19ded7281c4b810601b477ebe0f85616ae850fefb1691a42113dfd9c5f924913",
+      "provider_status": "partially_verified",
+      "sha256": "4ec2450dc47ae2b97a7906068c5b9d0f7a7cf956ac72e6bfed8977d7190fd80c",
+      "source": "82c52ecf60f5a3ab8eeb0c15f16fcbad15a638bcad83c9a1d56b741fb192bd3d",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base",
+      "verified_packet": null
+    },
+    {
+      "backend": "llvm",
+      "bytes": 51272,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": true,
+      "level": "LTO",
+      "original": "19ded7281c4b810601b477ebe0f85616ae850fefb1691a42113dfd9c5f924913",
+      "provider_status": "partially_verified",
+      "sha256": "5d7da5c7136abd3da1c3018292d663bbaf5a5ebba6cdc56b79636d0526fffc37",
+      "source": "82c52ecf60f5a3ab8eeb0c15f16fcbad15a638bcad83c9a1d56b741fb192bd3d",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued",
+      "verified_packet": "198baf4a70b0178b1df6a83cc28104c7e801058069833c1c0d0ef54e1c31b2f3"
+    },
+    {
+      "backend": "llvm",
+      "bytes": 50512,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": false,
+      "level": "LTO",
+      "original": "19ded7281c4b810601b477ebe0f85616ae850fefb1691a42113dfd9c5f924913",
+      "provider_status": "partially_verified",
+      "sha256": "73d17da7aca53d19b93499d0433d78a487178e4271d3e375f1616ba9274f2f4e",
+      "source": "82c52ecf60f5a3ab8eeb0c15f16fcbad15a638bcad83c9a1d56b741fb192bd3d",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base-s",
+      "verified_packet": null
+    },
+    {
+      "backend": "llvm",
+      "bytes": 50672,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": true,
+      "level": "LTO",
+      "original": "19ded7281c4b810601b477ebe0f85616ae850fefb1691a42113dfd9c5f924913",
+      "provider_status": "partially_verified",
+      "sha256": "d61926159579c8abc062f0cddd154646c1362b9f4a9f49ed58fcd7a2899ea2a6",
+      "source": "82c52ecf60f5a3ab8eeb0c15f16fcbad15a638bcad83c9a1d56b741fb192bd3d",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued-s",
+      "verified_packet": "198baf4a70b0178b1df6a83cc28104c7e801058069833c1c0d0ef54e1c31b2f3"
+    },
+    {
+      "backend": "c",
+      "bytes": 52840,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": false,
+      "level": "O2",
+      "original": "9962127ddfb4f62ee9e97cac70e1abcab6b22515610c8630f419aceda8c97053",
+      "provider_status": "partially_verified",
+      "sha256": "92a4383e47b39cdc8f697285ec45746c3ec9ec8ec46163d721499ba0d5157f3a",
+      "source": "4ee293701e48b1ca6806e37cd173cbe0bffb44a1383e278fa07336456b76c427",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base",
+      "verified_packet": null
+    },
+    {
+      "backend": "c",
+      "bytes": 69784,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": true,
+      "level": "O2",
+      "original": "9962127ddfb4f62ee9e97cac70e1abcab6b22515610c8630f419aceda8c97053",
+      "provider_status": "partially_verified",
+      "sha256": "8d1780374b176a88c713c923f690448dea314fc38069c6077a9f498d9374acce",
+      "source": "4ee293701e48b1ca6806e37cd173cbe0bffb44a1383e278fa07336456b76c427",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued",
+      "verified_packet": "d21c3a7738e91d34c78053702a0e48b59f02cad0547ba659827890c63820225b"
+    },
+    {
+      "backend": "c",
+      "bytes": 50720,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": false,
+      "level": "O2",
+      "original": "9962127ddfb4f62ee9e97cac70e1abcab6b22515610c8630f419aceda8c97053",
+      "provider_status": "partially_verified",
+      "sha256": "161637fc23dcb87825c6f6a79161b78a46c2c83ca574804734d46e310230aac1",
+      "source": "4ee293701e48b1ca6806e37cd173cbe0bffb44a1383e278fa07336456b76c427",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base-s",
+      "verified_packet": null
+    },
+    {
+      "backend": "c",
+      "bytes": 67376,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": true,
+      "level": "O2",
+      "original": "9962127ddfb4f62ee9e97cac70e1abcab6b22515610c8630f419aceda8c97053",
+      "provider_status": "partially_verified",
+      "sha256": "686bd9c43a8df4882ec90447e1260160ac57193263974315ecfa8cec993404a1",
+      "source": "4ee293701e48b1ca6806e37cd173cbe0bffb44a1383e278fa07336456b76c427",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued-s",
+      "verified_packet": "d21c3a7738e91d34c78053702a0e48b59f02cad0547ba659827890c63820225b"
+    },
+    {
+      "backend": "c",
+      "bytes": 52840,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": false,
+      "level": "O3",
+      "original": "9962127ddfb4f62ee9e97cac70e1abcab6b22515610c8630f419aceda8c97053",
+      "provider_status": "partially_verified",
+      "sha256": "fb5ec9690b71ce491b3b8c67d2fbaa71f5ebe0c0c34437a167378e3796838429",
+      "source": "4ee293701e48b1ca6806e37cd173cbe0bffb44a1383e278fa07336456b76c427",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base",
+      "verified_packet": null
+    },
+    {
+      "backend": "c",
+      "bytes": 69800,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": true,
+      "level": "O3",
+      "original": "9962127ddfb4f62ee9e97cac70e1abcab6b22515610c8630f419aceda8c97053",
+      "provider_status": "partially_verified",
+      "sha256": "100b148e5bc8f5c1784dd0759c8748789356405200141e8cabfcba59f804539e",
+      "source": "4ee293701e48b1ca6806e37cd173cbe0bffb44a1383e278fa07336456b76c427",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued",
+      "verified_packet": "a2bd7e904be50cb80516b0bc4e8a3fff1ee4b33b6909d6e0e21f09dd5e7e9e3a"
+    },
+    {
+      "backend": "c",
+      "bytes": 50720,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": false,
+      "level": "O3",
+      "original": "9962127ddfb4f62ee9e97cac70e1abcab6b22515610c8630f419aceda8c97053",
+      "provider_status": "partially_verified",
+      "sha256": "d828547ea9e4e19824d05c94c6ee880d47bcbe48b7af9712185f8dd3dd1cefa2",
+      "source": "4ee293701e48b1ca6806e37cd173cbe0bffb44a1383e278fa07336456b76c427",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base-s",
+      "verified_packet": null
+    },
+    {
+      "backend": "c",
+      "bytes": 67376,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": true,
+      "level": "O3",
+      "original": "9962127ddfb4f62ee9e97cac70e1abcab6b22515610c8630f419aceda8c97053",
+      "provider_status": "partially_verified",
+      "sha256": "273010ed558d46990ff822ff58123bc1d75afc1fe4429da672ad1b609960aa92",
+      "source": "4ee293701e48b1ca6806e37cd173cbe0bffb44a1383e278fa07336456b76c427",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued-s",
+      "verified_packet": "a2bd7e904be50cb80516b0bc4e8a3fff1ee4b33b6909d6e0e21f09dd5e7e9e3a"
+    },
+    {
+      "backend": "c",
+      "bytes": 52840,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": false,
+      "level": "LTO",
+      "original": "9962127ddfb4f62ee9e97cac70e1abcab6b22515610c8630f419aceda8c97053",
+      "provider_status": "partially_verified",
+      "sha256": "6accc37d582f1ad012d9dc902218c52f07426aec5fbce8576670ca5dbb6a9fd7",
+      "source": "4ee293701e48b1ca6806e37cd173cbe0bffb44a1383e278fa07336456b76c427",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base",
+      "verified_packet": null
+    },
+    {
+      "backend": "c",
+      "bytes": 69784,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": true,
+      "level": "LTO",
+      "original": "9962127ddfb4f62ee9e97cac70e1abcab6b22515610c8630f419aceda8c97053",
+      "provider_status": "partially_verified",
+      "sha256": "8c6c3bf66db73edae9fb665134f48fdf055677a826545bc68bba8c983a221650",
+      "source": "4ee293701e48b1ca6806e37cd173cbe0bffb44a1383e278fa07336456b76c427",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued",
+      "verified_packet": "8893ed220d0abc51074329cfd14eaf0e457a2a5f708c34f450a43ce33a4949dc"
+    },
+    {
+      "backend": "c",
+      "bytes": 50720,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": false,
+      "level": "LTO",
+      "original": "9962127ddfb4f62ee9e97cac70e1abcab6b22515610c8630f419aceda8c97053",
+      "provider_status": "partially_verified",
+      "sha256": "49060dd29b656e7d3ed6771c179f793ea99a915ad8f293f50da88536c8807b7d",
+      "source": "4ee293701e48b1ca6806e37cd173cbe0bffb44a1383e278fa07336456b76c427",
+      "strict_codesign": true,
+      "structure": "not_detected",
+      "variant": "base-s",
+      "verified_packet": null
+    },
+    {
+      "backend": "c",
+      "bytes": 67376,
+      "compiler": "aethc-native",
+      "conversion": {
+        "count": 0
+      },
+      "issued": true,
+      "level": "LTO",
+      "original": "9962127ddfb4f62ee9e97cac70e1abcab6b22515610c8630f419aceda8c97053",
+      "provider_status": "partially_verified",
+      "sha256": "eb81b817efe9470d79209c6142deadc03317850ed37c42539364e4e0310f7a07",
+      "source": "4ee293701e48b1ca6806e37cd173cbe0bffb44a1383e278fa07336456b76c427",
+      "strict_codesign": true,
+      "structure": "detected",
+      "variant": "issued-s",
+      "verified_packet": "8893ed220d0abc51074329cfd14eaf0e457a2a5f708c34f450a43ce33a4949dc"
+    }
+  ],
+  "scope": "Disposable local identity, public example, no distribution or external trust.",
+  "status": "passed",
+  "tools": {
+    "aethc": {
+      "manifest": "58dfb22843c0ef387642dfc0239c9864b039dfc460c2b11b0f691bfc18f8b83e",
+      "sha256": "51ef4dfc87c6d67d350893173c2983952aafff5d8f69a9b457be275b0ff76665",
+      "source": "83fd9e4484ed20dc1050f667dc2f9a919e13afba",
+      "version": "aethc 0.4.0-dev"
+    },
+    "aethc-native": {
+      "manifest": "58dfb22843c0ef387642dfc0239c9864b039dfc460c2b11b0f691bfc18f8b83e",
+      "sha256": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+      "source": "83fd9e4484ed20dc1050f667dc2f9a919e13afba",
+      "version": "aethc 0.4.0-dev (self-hosted)"
+    }
+  }
+}

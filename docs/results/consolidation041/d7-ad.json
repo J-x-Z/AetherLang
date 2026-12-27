@@ -1,0 +1,695 @@
+{
+  "runs": {
+    "self-llvm": {
+      "build": {
+        "ms": 475.208,
+        "rss_bytes": 78069760,
+        "exit": 0,
+        "warnings": [
+          "warning: overriding the module target triple with arm64-apple-macosx27.0.0 [-Woverride-module]"
+        ],
+        "compiler": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+        "source": "5dff0b93fb293baacaa70ef979b7fe997910acea71d367fe36092376027ecf3f",
+        "sha256": "2c145229ba9386f5bfa8649ae0ae6ba21266f812d22539d16e2cf62d4fb1f032",
+        "bytes": 51056,
+        "backend": "llvm",
+        "opt": "2"
+      },
+      "instrumented": {
+        "emit": {
+          "ms": 12.415,
+          "rss_bytes": 5586944,
+          "exit": 0,
+          "warnings": []
+        },
+        "cc": {
+          "ms": 195.419,
+          "rss_bytes": 79314944,
+          "exit": 0,
+          "warnings": [
+            "warning: overriding the module target triple with arm64-apple-macosx27.0.0 [-Woverride-module]"
+          ]
+        },
+        "link": {
+          "ms": 233.225,
+          "rss_bytes": 73318400,
+          "exit": 0,
+          "warnings": []
+        },
+        "sha256": "5b5059904ddf719dd293524980e175dfab3f86cc46d45cc8f8ae3ddeae3e8f35"
+      },
+      "fault_build": {
+        "emit": {
+          "ms": 18.718,
+          "rss_bytes": 5259264,
+          "exit": 0,
+          "warnings": []
+        },
+        "cc": {
+          "ms": 175.399,
+          "rss_bytes": 77086720,
+          "exit": 0,
+          "warnings": [
+            "warning: overriding the module target triple with arm64-apple-macosx27.0.0 [-Woverride-module]"
+          ]
+        },
+        "link": {
+          "ms": 126.623,
+          "rss_bytes": 73564160,
+          "exit": 0,
+          "warnings": []
+        },
+        "sha256": "29d3264e16646e06fb2b2386128b0d68eb16c2af1cc98a9e4dd3bfd5873e6ec5"
+      },
+      "fault_heap": {
+        "peak_requested_bytes": 3784,
+        "calls": 3066,
+        "live_after": 0
+      },
+      "rejected_per_sweep": [
+        42,
+        45,
+        42
+      ],
+      "saved": {
+        "stride": 128,
+        "nodes": 198,
+        "heap": {
+          "peak_requested_bytes": 13009480,
+          "calls": 1454,
+          "live_after": 0
+        },
+        "output": "replay 96 4096 128 198 1.7817665620712908 303.58597925943451 2.3274784592028173 -0.81340174361420325",
+        "samples": [
+          {
+            "ms": 14.745,
+            "rss_bytes": 14680064,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 15.0,
+            "rss_bytes": 14663680,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 14.828,
+            "rss_bytes": 14663680,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 15.059,
+            "rss_bytes": 14663680,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 14.676,
+            "rss_bytes": 14680064,
+            "exit": 0,
+            "warnings": []
+          }
+        ],
+        "warmup": {
+          "ms": 14.767,
+          "rss_bytes": 14663680,
+          "exit": 0,
+          "warnings": []
+        },
+        "median_ms": 14.828
+      },
+      "checkpoint": {
+        "stride": 8,
+        "nodes": 18,
+        "heap": {
+          "peak_requested_bytes": 2739624,
+          "calls": 7558,
+          "live_after": 0
+        },
+        "output": "replay 96 4096 8 18 1.7817665620712908 303.58597925943451 2.3274784592028173 -0.81340174361420325",
+        "samples": [
+          {
+            "ms": 20.432,
+            "rss_bytes": 4341760,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 19.786,
+            "rss_bytes": 4341760,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 21.184,
+            "rss_bytes": 4341760,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 20.778,
+            "rss_bytes": 4358144,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 19.948,
+            "rss_bytes": 4341760,
+            "exit": 0,
+            "warnings": []
+          }
+        ],
+        "warmup": {
+          "ms": 19.957,
+          "rss_bytes": 4341760,
+          "exit": 0,
+          "warnings": []
+        },
+        "median_ms": 20.432
+      }
+    },
+    "self-c": {
+      "build": {
+        "ms": 401.595,
+        "rss_bytes": 99893248,
+        "exit": 0,
+        "warnings": [],
+        "compiler": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+        "source": "5dff0b93fb293baacaa70ef979b7fe997910acea71d367fe36092376027ecf3f",
+        "sha256": "5d7dfb4ed0cad1238074a6554b7361671cab79ebdce84af85ec5fd1834ba11bd",
+        "bytes": 51216,
+        "backend": "c",
+        "opt": "2"
+      },
+      "instrumented": {
+        "emit": {
+          "ms": 14.312,
+          "rss_bytes": 5554176,
+          "exit": 0,
+          "warnings": []
+        },
+        "cc": {
+          "ms": 518.966,
+          "rss_bytes": 129613824,
+          "exit": 0,
+          "warnings": []
+        },
+        "link": {
+          "ms": 120.951,
+          "rss_bytes": 73334784,
+          "exit": 0,
+          "warnings": []
+        },
+        "sha256": "1769ec71c00be4c7366add76f4469bc574827b78feb81c4a21140974b6b3fa85"
+      },
+      "fault_build": {
+        "emit": {
+          "ms": 11.555,
+          "rss_bytes": 5226496,
+          "exit": 0,
+          "warnings": []
+        },
+        "cc": {
+          "ms": 401.842,
+          "rss_bytes": 121372672,
+          "exit": 0,
+          "warnings": []
+        },
+        "link": {
+          "ms": 120.352,
+          "rss_bytes": 73580544,
+          "exit": 0,
+          "warnings": []
+        },
+        "sha256": "bba85bcc8f4f1bffbc9d3d5b8a35587aa7643729ac4d2688ab64e3be9901d4f0"
+      },
+      "fault_heap": {
+        "peak_requested_bytes": 3784,
+        "calls": 3066,
+        "live_after": 0
+      },
+      "rejected_per_sweep": [
+        42,
+        45,
+        42
+      ],
+      "saved": {
+        "stride": 128,
+        "nodes": 198,
+        "heap": {
+          "peak_requested_bytes": 13009480,
+          "calls": 1454,
+          "live_after": 0
+        },
+        "output": "replay 96 4096 128 198 1.7817665620712908 303.58597925943451 2.3274784592028173 -0.81340174361420325",
+        "samples": [
+          {
+            "ms": 14.592,
+            "rss_bytes": 14663680,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 14.476,
+            "rss_bytes": 14663680,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 14.747,
+            "rss_bytes": 14680064,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 14.089,
+            "rss_bytes": 14663680,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 13.925,
+            "rss_bytes": 14663680,
+            "exit": 0,
+            "warnings": []
+          }
+        ],
+        "warmup": {
+          "ms": 14.026,
+          "rss_bytes": 14663680,
+          "exit": 0,
+          "warnings": []
+        },
+        "median_ms": 14.476
+      },
+      "checkpoint": {
+        "stride": 8,
+        "nodes": 18,
+        "heap": {
+          "peak_requested_bytes": 2739624,
+          "calls": 7558,
+          "live_after": 0
+        },
+        "output": "replay 96 4096 8 18 1.7817665620712908 303.58597925943451 2.3274784592028173 -0.81340174361420325",
+        "samples": [
+          {
+            "ms": 20.074,
+            "rss_bytes": 4341760,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 20.008,
+            "rss_bytes": 4341760,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 19.596,
+            "rss_bytes": 4341760,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 19.583,
+            "rss_bytes": 4341760,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 20.166,
+            "rss_bytes": 4341760,
+            "exit": 0,
+            "warnings": []
+          }
+        ],
+        "warmup": {
+          "ms": 19.987,
+          "rss_bytes": 4341760,
+          "exit": 0,
+          "warnings": []
+        },
+        "median_ms": 20.008
+      }
+    },
+    "seed-llvm": {
+      "build": {
+        "ms": 6517.749,
+        "rss_bytes": 84066304,
+        "exit": 0,
+        "warnings": [],
+        "compiler": "51ef4dfc87c6d67d350893173c2983952aafff5d8f69a9b457be275b0ff76665",
+        "source": "5dff0b93fb293baacaa70ef979b7fe997910acea71d367fe36092376027ecf3f",
+        "sha256": "8d809410043e6e18a73aa32ddc3a0748ff4a0443ff6006c1af29580473956ed2",
+        "bytes": 51504,
+        "backend": "llvm",
+        "opt": "2"
+      },
+      "instrumented": {
+        "emit": {
+          "ms": 440.013,
+          "rss_bytes": 56508416,
+          "exit": 0,
+          "warnings": []
+        },
+        "cc": {
+          "ms": 233.667,
+          "rss_bytes": 82149376,
+          "exit": 0,
+          "warnings": [
+            "warning: overriding the module target triple with arm64-apple-macosx27.0.0 [-Woverride-module]"
+          ]
+        },
+        "link": {
+          "ms": 148.101,
+          "rss_bytes": 73449472,
+          "exit": 0,
+          "warnings": []
+        },
+        "sha256": "71613e826e25658b89d6e5de75a06385e4e355e897862a8df311ee848169532d"
+      },
+      "fault_build": {
+        "emit": {
+          "ms": 548.446,
+          "rss_bytes": 54427648,
+          "exit": 0,
+          "warnings": []
+        },
+        "cc": {
+          "ms": 218.959,
+          "rss_bytes": 77512704,
+          "exit": 0,
+          "warnings": [
+            "warning: overriding the module target triple with arm64-apple-macosx27.0.0 [-Woverride-module]"
+          ]
+        },
+        "link": {
+          "ms": 134.901,
+          "rss_bytes": 73482240,
+          "exit": 0,
+          "warnings": []
+        },
+        "sha256": "6d52b578f6da7cfe61f2924f825e7e2b09624ae0f84a9cf742191591046edcc9"
+      },
+      "fault_heap": {
+        "peak_requested_bytes": 3784,
+        "calls": 3066,
+        "live_after": 0
+      },
+      "rejected_per_sweep": [
+        42,
+        45,
+        42
+      ],
+      "saved": {
+        "stride": 128,
+        "nodes": 198,
+        "heap": {
+          "peak_requested_bytes": 13009480,
+          "calls": 1454,
+          "live_after": 0
+        },
+        "output": "replay 96 4096 128 198 1.7817665620712908 303.58597925943451 2.3274784592028173 -0.81340174361420325",
+        "samples": [
+          {
+            "ms": 12.595,
+            "rss_bytes": 14663680,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 12.434,
+            "rss_bytes": 14663680,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 12.912,
+            "rss_bytes": 14663680,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 12.694,
+            "rss_bytes": 14663680,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 12.719,
+            "rss_bytes": 14680064,
+            "exit": 0,
+            "warnings": []
+          }
+        ],
+        "warmup": {
+          "ms": 13.276,
+          "rss_bytes": 14663680,
+          "exit": 0,
+          "warnings": []
+        },
+        "median_ms": 12.694
+      },
+      "checkpoint": {
+        "stride": 8,
+        "nodes": 18,
+        "heap": {
+          "peak_requested_bytes": 2739624,
+          "calls": 7558,
+          "live_after": 0
+        },
+        "output": "replay 96 4096 8 18 1.7817665620712908 303.58597925943451 2.3274784592028173 -0.81340174361420325",
+        "samples": [
+          {
+            "ms": 17.946,
+            "rss_bytes": 4358144,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 18.314,
+            "rss_bytes": 4341760,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 18.035,
+            "rss_bytes": 4358144,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 18.087,
+            "rss_bytes": 4341760,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 18.453,
+            "rss_bytes": 4341760,
+            "exit": 0,
+            "warnings": []
+          }
+        ],
+        "warmup": {
+          "ms": 18.139,
+          "rss_bytes": 4358144,
+          "exit": 0,
+          "warnings": []
+        },
+        "median_ms": 18.087
+      }
+    },
+    "seed-c": {
+      "build": {
+        "ms": 563.533,
+        "rss_bytes": 114294784,
+        "exit": 0,
+        "warnings": [],
+        "compiler": "51ef4dfc87c6d67d350893173c2983952aafff5d8f69a9b457be275b0ff76665",
+        "source": "5dff0b93fb293baacaa70ef979b7fe997910acea71d367fe36092376027ecf3f",
+        "sha256": "c0b380fa6562acd7b361df89f8e628254c1712ef724000d961098196d851da7f",
+        "bytes": 51616,
+        "backend": "c",
+        "opt": "2"
+      },
+      "instrumented": {
+        "emit": {
+          "ms": 316.931,
+          "rss_bytes": 46907392,
+          "exit": 0,
+          "warnings": []
+        },
+        "cc": {
+          "ms": 488.098,
+          "rss_bytes": 138625024,
+          "exit": 0,
+          "warnings": []
+        },
+        "link": {
+          "ms": 156.056,
+          "rss_bytes": 73449472,
+          "exit": 0,
+          "warnings": []
+        },
+        "sha256": "9eae10ea9a4b41a3ace44623d874eb71a281adf4b6a81ef274cb8a685f12e313"
+      },
+      "fault_build": {
+        "emit": {
+          "ms": 404.087,
+          "rss_bytes": 43401216,
+          "exit": 0,
+          "warnings": []
+        },
+        "cc": {
+          "ms": 430.765,
+          "rss_bytes": 127631360,
+          "exit": 0,
+          "warnings": []
+        },
+        "link": {
+          "ms": 121.768,
+          "rss_bytes": 73367552,
+          "exit": 0,
+          "warnings": []
+        },
+        "sha256": "e3abbcd40083b26cae3754a613331d6ecaf8f6ba447574c32bc8fa55cb643e7b"
+      },
+      "fault_heap": {
+        "peak_requested_bytes": 3784,
+        "calls": 3066,
+        "live_after": 0
+      },
+      "rejected_per_sweep": [
+        42,
+        45,
+        42
+      ],
+      "saved": {
+        "stride": 128,
+        "nodes": 198,
+        "heap": {
+          "peak_requested_bytes": 13009480,
+          "calls": 1454,
+          "live_after": 0
+        },
+        "output": "replay 96 4096 128 198 1.7817665620712908 303.58597925943451 2.3274784592028173 -0.81340174361420325",
+        "samples": [
+          {
+            "ms": 13.872,
+            "rss_bytes": 14680064,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 14.278,
+            "rss_bytes": 14663680,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 13.657,
+            "rss_bytes": 14663680,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 13.697,
+            "rss_bytes": 14663680,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 13.928,
+            "rss_bytes": 14663680,
+            "exit": 0,
+            "warnings": []
+          }
+        ],
+        "warmup": {
+          "ms": 15.23,
+          "rss_bytes": 14680064,
+          "exit": 0,
+          "warnings": []
+        },
+        "median_ms": 13.872
+      },
+      "checkpoint": {
+        "stride": 8,
+        "nodes": 18,
+        "heap": {
+          "peak_requested_bytes": 2739624,
+          "calls": 7558,
+          "live_after": 0
+        },
+        "output": "replay 96 4096 8 18 1.7817665620712908 303.58597925943451 2.3274784592028173 -0.81340174361420325",
+        "samples": [
+          {
+            "ms": 20.298,
+            "rss_bytes": 4341760,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 18.897,
+            "rss_bytes": 4341760,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 18.959,
+            "rss_bytes": 4341760,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 19.17,
+            "rss_bytes": 4341760,
+            "exit": 0,
+            "warnings": []
+          },
+          {
+            "ms": 19.674,
+            "rss_bytes": 4341760,
+            "exit": 0,
+            "warnings": []
+          }
+        ],
+        "warmup": {
+          "ms": 19.756,
+          "rss_bytes": 4358144,
+          "exit": 0,
+          "warnings": []
+        },
+        "median_ms": 19.17
+      }
+    }
+  },
+  "shared_result": {
+    "loss_dotw_dotx_gw0": [
+      "1.7817665620712908",
+      "303.58597925943451",
+      "2.3274784592028173",
+      "-0.81340174361420325"
+    ],
+    "partials": 8192,
+    "hex_sha256": "c713c99a3272e54e8926692832ce384bcb8a1b88f8eaf82d4ea40254572fccab"
+  },
+  "host": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+  "cpu": "arm64",
+  "layers": 96,
+  "width": 4096,
+  "threads": 1,
+  "precision": "f64",
+  "sanitizer_flags": true,
+  "compiler_flags": "-O2",
+  "workload": "forward, VJP x3, JVP x2, analytic oracle and small edge cases",
+  "measurement": "wall ms, new process, one warm-up per mode then alternating order; RSS includes startup",
+  "meter": "separate O0 emission + clang -O2. Requested bytes from generated allocator calls only",
+  "allocator": "6888941cf756b41534769394ef4255f235cd6c011a889f92b6568689b196302c",
+  "fault_source": "336c76fc742387f7c300ab82aafabddd5f0b03c76be04f06a8d8b17c2c603513",
+  "library": "b9f24234623ec3fcbc56514cd92e6f582fb66c56a4c11951a05a0240fb6b4a38",
+  "clang": "Homebrew clang version 23.1.8"
+}

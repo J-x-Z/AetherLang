@@ -1,0 +1,18 @@
+{
+  "host": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+  "compiler": {
+    "version": "aethc 0.4.0-dev (self-hosted)",
+    "sha256": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+    "source": "95020f576fe3d7e9a8099709440332fc61d20fa2",
+    "manifest": "8b1d15769ae5d59eb8e9ac52946ecc3b248630ac8311251d628276e1252fd848"
+  },
+  "backend": "llvm",
+  "crypto": "eb4e14b7f6ef10df40a60f7a078920c44e6b24be23f76eb1f657142becfeb4e7",
+  "openssl": "OpenSSL 4.0.3 29 Sep 2026",
+  "security_transient_p256": true,
+  "cryptokit_ed25519_both_ways": true,
+  "wrong_message_rejected": true,
+  "persistent": false,
+  "keychain_access": false,
+  "secure_enclave": "unverified"
+}

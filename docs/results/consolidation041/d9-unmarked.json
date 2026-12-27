@@ -1,0 +1,2039 @@
+{
+  "status": "passed",
+  "platform": "Darwin",
+  "machine": "arm64",
+  "fileveil_sha256": "d56243357e4273bbf800e1f87b2e50e9ebb3c836fdc450ccbc14d336a4e5f92f",
+  "fileveil_positive": "not_tested",
+  "scope": "Synthetic signed amplitudes. Only unmarked native binaries go to FileVeil.",
+  "inputs": {
+    "sha256": "c6a696f8bb54eebe32821572e210cd48e483bff552baa3f7c64547aa71102f8a",
+    "positive": 16,
+    "background": 256,
+    "distinct_background": 254
+  },
+  "tools": {
+    "aethc": {
+      "sha256": "51ef4dfc87c6d67d350893173c2983952aafff5d8f69a9b457be275b0ff76665",
+      "version": "aethc 0.4.0-dev"
+    },
+    "aethc-native": {
+      "sha256": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+      "version": "aethc 0.4.0-dev (self-hosted)"
+    }
+  },
+  "sysroot": "kit",
+  "sources": {
+    "tests/consolidation041/mark.py": "4ee9b41b58d0de2d960b3a3db104d9f227f826fb58d67df85f79afe51cb0013e",
+    "examples/vqpu/grover.aeth": "8ba0d628b0de3c0a7e5e972db8976668756e5098a69d5d460b72431114225bd7",
+    "tests/consolidation041/mark.aeth": "ebee2fa30183968cfc6824b4687a85d6933f9df6d2abded69ede9053832ae9d5",
+    "tests/fileveil/capacity.aeth": "a5ddf7cfaa4ce2ad52d255320e3ceb75cb175492722152d9ec3832f29cc97926",
+    "tests/fileveil/reference.sh": "e9c0f9110abb968ffaf3ad905daba84bddf3defab8a957d5476e3cf8242fc970"
+  },
+  "stdlib": {
+    "quantum": "30cc98630c5f0593e71284a22d99cd83a55e6d0f3971d664edae873928769806",
+    "qisa": "91f647d9d808e79a4c235bf3354aab45313dcbe60aaab6202b38d7235b072a72",
+    "quantum_transform": "6ddebc85028d9de8a9101f02e3173f22ddfeeb75fc16a41abe5b8f38cf189e24",
+    "quantum_synthesis": "7101d0a4295f357e8c0282d11bdefd9f4667ba949a82d782bcef236ab975697b"
+  },
+  "rows": [
+    {
+      "program": "program",
+      "tool": "aethc",
+      "backend": "c",
+      "opt": 0,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "98947ddb17fa90abb4ccb7dfe6116ef5c7207fc4c6d957022d6349d7000296fb",
+          "bytes": 136776,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        },
+        {
+          "binary_sha256": "98947ddb17fa90abb4ccb7dfe6116ef5c7207fc4c6d957022d6349d7000296fb",
+          "bytes": 136776,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": true,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "98947ddb17fa90abb4ccb7dfe6116ef5c7207fc4c6d957022d6349d7000296fb",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "spectrum",
+      "tool": "aethc",
+      "backend": "c",
+      "opt": 0,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "ba8d3e5b064f592cb716e14bfd6015088bb8f3323eb4cbaca2b3ba8f48a13e62",
+          "bytes": 68648,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        },
+        {
+          "binary_sha256": "ba8d3e5b064f592cb716e14bfd6015088bb8f3323eb4cbaca2b3ba8f48a13e62",
+          "bytes": 68648,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": null,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "ba8d3e5b064f592cb716e14bfd6015088bb8f3323eb4cbaca2b3ba8f48a13e62",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "program",
+      "tool": "aethc",
+      "backend": "c",
+      "opt": 2,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "147f0a63191022784c511931b8f57b7ad520317946f512432a508a0474a9aaf8",
+          "bytes": 34600,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        },
+        {
+          "binary_sha256": "147f0a63191022784c511931b8f57b7ad520317946f512432a508a0474a9aaf8",
+          "bytes": 34600,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": true,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "147f0a63191022784c511931b8f57b7ad520317946f512432a508a0474a9aaf8",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "spectrum",
+      "tool": "aethc",
+      "backend": "c",
+      "opt": 2,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "1c45e46256e500b8719a7cdd29ed1f407a611fe2e615a097c2d9a1e46e0390b5",
+          "bytes": 34104,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        },
+        {
+          "binary_sha256": "1c45e46256e500b8719a7cdd29ed1f407a611fe2e615a097c2d9a1e46e0390b5",
+          "bytes": 34104,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": null,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "1c45e46256e500b8719a7cdd29ed1f407a611fe2e615a097c2d9a1e46e0390b5",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "program",
+      "tool": "aethc",
+      "backend": "c",
+      "opt": 3,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "74a0e2c66167e529df07d018522d1b52a08d97ee5750c09b27ffc9a6a86af060",
+          "bytes": 34568,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        },
+        {
+          "binary_sha256": "74a0e2c66167e529df07d018522d1b52a08d97ee5750c09b27ffc9a6a86af060",
+          "bytes": 34568,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": true,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "74a0e2c66167e529df07d018522d1b52a08d97ee5750c09b27ffc9a6a86af060",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "spectrum",
+      "tool": "aethc",
+      "backend": "c",
+      "opt": 3,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "f8d73def3f2e72eff5a5bc85c297931b2f1e1ce254f915e2dc6e8f2e2fda8815",
+          "bytes": 34104,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        },
+        {
+          "binary_sha256": "f8d73def3f2e72eff5a5bc85c297931b2f1e1ce254f915e2dc6e8f2e2fda8815",
+          "bytes": 34104,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": null,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "f8d73def3f2e72eff5a5bc85c297931b2f1e1ce254f915e2dc6e8f2e2fda8815",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "program",
+      "tool": "aethc",
+      "backend": "c",
+      "opt": 2,
+      "strip": true,
+      "builds": [
+        {
+          "binary_sha256": "b5e40bb24c18936bcfb74fe268dd01a0face8a542492cc1512f851929cad996c",
+          "bytes": 34136,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        },
+        {
+          "binary_sha256": "b5e40bb24c18936bcfb74fe268dd01a0face8a542492cc1512f851929cad996c",
+          "bytes": 34136,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": true,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "b5e40bb24c18936bcfb74fe268dd01a0face8a542492cc1512f851929cad996c",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "spectrum",
+      "tool": "aethc",
+      "backend": "c",
+      "opt": 2,
+      "strip": true,
+      "builds": [
+        {
+          "binary_sha256": "6ec14c908e006a7707d6d77800a7cba4e15ca850655c58445ce982e6410eb206",
+          "bytes": 34072,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        },
+        {
+          "binary_sha256": "6ec14c908e006a7707d6d77800a7cba4e15ca850655c58445ce982e6410eb206",
+          "bytes": 34072,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": null,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "6ec14c908e006a7707d6d77800a7cba4e15ca850655c58445ce982e6410eb206",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "program",
+      "tool": "aethc",
+      "backend": "llvm",
+      "opt": 0,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "950d5592194eceef018a2061a16fd808d82e470dcff9a77316d2f1457b204d27",
+          "bytes": 159464,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        },
+        {
+          "binary_sha256": "950d5592194eceef018a2061a16fd808d82e470dcff9a77316d2f1457b204d27",
+          "bytes": 159464,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": true,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "950d5592194eceef018a2061a16fd808d82e470dcff9a77316d2f1457b204d27",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "spectrum",
+      "tool": "aethc",
+      "backend": "llvm",
+      "opt": 0,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "a5eed11b90d7396ad1a6317c058c9879be028ebf41c74d0eaa7a83d2c8a88847",
+          "bytes": 72152,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        },
+        {
+          "binary_sha256": "a5eed11b90d7396ad1a6317c058c9879be028ebf41c74d0eaa7a83d2c8a88847",
+          "bytes": 72152,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": null,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "a5eed11b90d7396ad1a6317c058c9879be028ebf41c74d0eaa7a83d2c8a88847",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "program",
+      "tool": "aethc",
+      "backend": "llvm",
+      "opt": 2,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "550ca33e87e55e6af2eaa637bea97441a59c512d4379bd40147606b3875215af",
+          "bytes": 34520,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        },
+        {
+          "binary_sha256": "550ca33e87e55e6af2eaa637bea97441a59c512d4379bd40147606b3875215af",
+          "bytes": 34520,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": true,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "550ca33e87e55e6af2eaa637bea97441a59c512d4379bd40147606b3875215af",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "spectrum",
+      "tool": "aethc",
+      "backend": "llvm",
+      "opt": 2,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "543f047cecbbcef95a672205b8362c215cafee3cb34e676ec34c1e047b70f568",
+          "bytes": 33976,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        },
+        {
+          "binary_sha256": "543f047cecbbcef95a672205b8362c215cafee3cb34e676ec34c1e047b70f568",
+          "bytes": 33976,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": null,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "543f047cecbbcef95a672205b8362c215cafee3cb34e676ec34c1e047b70f568",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "program",
+      "tool": "aethc",
+      "backend": "llvm",
+      "opt": 3,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "961585e5461e111270d00d5246a25ea55b29f07130c36f2e6eca84fed2492391",
+          "bytes": 34488,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        },
+        {
+          "binary_sha256": "961585e5461e111270d00d5246a25ea55b29f07130c36f2e6eca84fed2492391",
+          "bytes": 34488,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": true,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "961585e5461e111270d00d5246a25ea55b29f07130c36f2e6eca84fed2492391",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "spectrum",
+      "tool": "aethc",
+      "backend": "llvm",
+      "opt": 3,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "8288919ad825cacd0af6f952906c2a8137e7b85824483256d3bb083f1533b347",
+          "bytes": 33976,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        },
+        {
+          "binary_sha256": "8288919ad825cacd0af6f952906c2a8137e7b85824483256d3bb083f1533b347",
+          "bytes": 33976,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": null,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "8288919ad825cacd0af6f952906c2a8137e7b85824483256d3bb083f1533b347",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "program",
+      "tool": "aethc",
+      "backend": "llvm",
+      "opt": 2,
+      "strip": true,
+      "builds": [
+        {
+          "binary_sha256": "9c4af8dca9fabad469dcb01deffa782a0a1c49bfbac521b554356eec5813558c",
+          "bytes": 34056,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        },
+        {
+          "binary_sha256": "9c4af8dca9fabad469dcb01deffa782a0a1c49bfbac521b554356eec5813558c",
+          "bytes": 34056,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": true,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "9c4af8dca9fabad469dcb01deffa782a0a1c49bfbac521b554356eec5813558c",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "spectrum",
+      "tool": "aethc",
+      "backend": "llvm",
+      "opt": 2,
+      "strip": true,
+      "builds": [
+        {
+          "binary_sha256": "3d5f4b806c0cdad0624e73bb7136515cad0d579236836f704e6565af3074605d",
+          "bytes": 33944,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        },
+        {
+          "binary_sha256": "3d5f4b806c0cdad0624e73bb7136515cad0d579236836f704e6565af3074605d",
+          "bytes": 33944,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": null,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "3d5f4b806c0cdad0624e73bb7136515cad0d579236836f704e6565af3074605d",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "program",
+      "tool": "aethc-native",
+      "backend": "c",
+      "opt": 0,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "c4f4edc3af00628aa96b505cd3d7f43083e24439582d5c589684e3919be4e9b5",
+          "bytes": 102536,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        },
+        {
+          "binary_sha256": "c4f4edc3af00628aa96b505cd3d7f43083e24439582d5c589684e3919be4e9b5",
+          "bytes": 102536,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": true,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "c4f4edc3af00628aa96b505cd3d7f43083e24439582d5c589684e3919be4e9b5",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "spectrum",
+      "tool": "aethc-native",
+      "backend": "c",
+      "opt": 0,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "ca7206ec102a46a9b7e63e81ad03acabe59a15584e975edb012d8d5b6d550247",
+          "bytes": 51640,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        },
+        {
+          "binary_sha256": "ca7206ec102a46a9b7e63e81ad03acabe59a15584e975edb012d8d5b6d550247",
+          "bytes": 51640,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": null,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "ca7206ec102a46a9b7e63e81ad03acabe59a15584e975edb012d8d5b6d550247",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "program",
+      "tool": "aethc-native",
+      "backend": "c",
+      "opt": 2,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "eba79ef7459b44f1ba7d8f76eadd921d02cdb6d80238487b9bae6d2f18b25455",
+          "bytes": 34392,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        },
+        {
+          "binary_sha256": "eba79ef7459b44f1ba7d8f76eadd921d02cdb6d80238487b9bae6d2f18b25455",
+          "bytes": 34392,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": true,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "eba79ef7459b44f1ba7d8f76eadd921d02cdb6d80238487b9bae6d2f18b25455",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "spectrum",
+      "tool": "aethc-native",
+      "backend": "c",
+      "opt": 2,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "9ab43de019c3e5022f92c22760b59f24ac39d1d7836c89c3e61943cbdcc84a1a",
+          "bytes": 34104,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        },
+        {
+          "binary_sha256": "9ab43de019c3e5022f92c22760b59f24ac39d1d7836c89c3e61943cbdcc84a1a",
+          "bytes": 34104,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": null,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "9ab43de019c3e5022f92c22760b59f24ac39d1d7836c89c3e61943cbdcc84a1a",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "program",
+      "tool": "aethc-native",
+      "backend": "c",
+      "opt": 3,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "4942fc09ff5d9cf0e847fa7403a2529f2a006306065d9c27a00af803b998a40e",
+          "bytes": 34360,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        },
+        {
+          "binary_sha256": "4942fc09ff5d9cf0e847fa7403a2529f2a006306065d9c27a00af803b998a40e",
+          "bytes": 34360,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": true,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "4942fc09ff5d9cf0e847fa7403a2529f2a006306065d9c27a00af803b998a40e",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "spectrum",
+      "tool": "aethc-native",
+      "backend": "c",
+      "opt": 3,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "28041d09e405412b1821a3d0924e907b008c5191cd1d98a2962269418ae338fb",
+          "bytes": 34104,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        },
+        {
+          "binary_sha256": "28041d09e405412b1821a3d0924e907b008c5191cd1d98a2962269418ae338fb",
+          "bytes": 34104,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": null,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "28041d09e405412b1821a3d0924e907b008c5191cd1d98a2962269418ae338fb",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "program",
+      "tool": "aethc-native",
+      "backend": "c",
+      "opt": 2,
+      "strip": true,
+      "builds": [
+        {
+          "binary_sha256": "e4c0b3b105c19fba39319b5c437822e05be85e81c052eb1dbf1acd8139830a9e",
+          "bytes": 34120,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        },
+        {
+          "binary_sha256": "e4c0b3b105c19fba39319b5c437822e05be85e81c052eb1dbf1acd8139830a9e",
+          "bytes": 34120,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": true,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "e4c0b3b105c19fba39319b5c437822e05be85e81c052eb1dbf1acd8139830a9e",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "spectrum",
+      "tool": "aethc-native",
+      "backend": "c",
+      "opt": 2,
+      "strip": true,
+      "builds": [
+        {
+          "binary_sha256": "aae18c988f4b73350a9e81b705003edda4ed4ff7a7f901fdc478365bc2ec2c4a",
+          "bytes": 34072,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        },
+        {
+          "binary_sha256": "aae18c988f4b73350a9e81b705003edda4ed4ff7a7f901fdc478365bc2ec2c4a",
+          "bytes": 34072,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": null,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "aae18c988f4b73350a9e81b705003edda4ed4ff7a7f901fdc478365bc2ec2c4a",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "program",
+      "tool": "aethc-native",
+      "backend": "llvm",
+      "opt": 0,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "8defdd9cf0bdf2666c95d139409f737067020417272477fc5b3f01d7bdeb5e2f",
+          "bytes": 155976,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        },
+        {
+          "binary_sha256": "8defdd9cf0bdf2666c95d139409f737067020417272477fc5b3f01d7bdeb5e2f",
+          "bytes": 155976,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": true,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "8defdd9cf0bdf2666c95d139409f737067020417272477fc5b3f01d7bdeb5e2f",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "spectrum",
+      "tool": "aethc-native",
+      "backend": "llvm",
+      "opt": 0,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "23ffe1266f448f05420148414f23a1388fa41650091b757f739570347a68eb5a",
+          "bytes": 86712,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        },
+        {
+          "binary_sha256": "23ffe1266f448f05420148414f23a1388fa41650091b757f739570347a68eb5a",
+          "bytes": 86712,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": null,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "23ffe1266f448f05420148414f23a1388fa41650091b757f739570347a68eb5a",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "program",
+      "tool": "aethc-native",
+      "backend": "llvm",
+      "opt": 2,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "e99c89700dc7b58f628b7078400ed471ce09cc4364595fcc5eb4e2f4df2b5d70",
+          "bytes": 34296,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        },
+        {
+          "binary_sha256": "e99c89700dc7b58f628b7078400ed471ce09cc4364595fcc5eb4e2f4df2b5d70",
+          "bytes": 34296,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": true,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "e99c89700dc7b58f628b7078400ed471ce09cc4364595fcc5eb4e2f4df2b5d70",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "spectrum",
+      "tool": "aethc-native",
+      "backend": "llvm",
+      "opt": 2,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "2e22ef2962853557eb7a60bb6cf173a133edeacc0b8a7612b17b885573a9f8a5",
+          "bytes": 33960,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        },
+        {
+          "binary_sha256": "2e22ef2962853557eb7a60bb6cf173a133edeacc0b8a7612b17b885573a9f8a5",
+          "bytes": 33960,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": null,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "2e22ef2962853557eb7a60bb6cf173a133edeacc0b8a7612b17b885573a9f8a5",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "program",
+      "tool": "aethc-native",
+      "backend": "llvm",
+      "opt": 3,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "0b2f56f3978f75883eb3aa5c17ac2393f534eb45459e5a3b2821f393afe96ad6",
+          "bytes": 34264,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        },
+        {
+          "binary_sha256": "0b2f56f3978f75883eb3aa5c17ac2393f534eb45459e5a3b2821f393afe96ad6",
+          "bytes": 34264,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": true,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "0b2f56f3978f75883eb3aa5c17ac2393f534eb45459e5a3b2821f393afe96ad6",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "spectrum",
+      "tool": "aethc-native",
+      "backend": "llvm",
+      "opt": 3,
+      "strip": false,
+      "builds": [
+        {
+          "binary_sha256": "2e7815cf55f0045fb3aa077bf6a8735671de46d1062d6ae3f1e80078a82b8c58",
+          "bytes": 33960,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        },
+        {
+          "binary_sha256": "2e7815cf55f0045fb3aa077bf6a8735671de46d1062d6ae3f1e80078a82b8c58",
+          "bytes": 33960,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": null,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "2e7815cf55f0045fb3aa077bf6a8735671de46d1062d6ae3f1e80078a82b8c58",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "program",
+      "tool": "aethc-native",
+      "backend": "llvm",
+      "opt": 2,
+      "strip": true,
+      "builds": [
+        {
+          "binary_sha256": "8cbd3e0201e70da203c916f6ea87c355c5746090f70edeaeb963fe2b961842a2",
+          "bytes": 34008,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        },
+        {
+          "binary_sha256": "8cbd3e0201e70da203c916f6ea87c355c5746090f70edeaeb963fe2b961842a2",
+          "bytes": 34008,
+          "identifier": "program",
+          "strict_signature_valid": true,
+          "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+          "stdout": "marked=5 probability=0.94531250 instructions=84",
+          "qisa_analysis": {
+            "qubits": 3,
+            "gates": 67,
+            "ry_rz": 28,
+            "loose_pair_bound": 14,
+            "adjacent_candidates": 0,
+            "excluded": {
+              "branch_entry": 0,
+              "same_wire": 0,
+              "type_or_slot": 0,
+              "overlap": 0
+            },
+            "independent_local_pairs": 0
+          },
+          "stdout_sha256": "8a411bb1a29a820662d9105d6dd445976fb8e0d63d4987decbf288c5f5ff29ca"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": true,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "8cbd3e0201e70da203c916f6ea87c355c5746090f70edeaeb963fe2b961842a2",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    },
+    {
+      "program": "spectrum",
+      "tool": "aethc-native",
+      "backend": "llvm",
+      "opt": 2,
+      "strip": true,
+      "builds": [
+        {
+          "binary_sha256": "d299a4d22098f5f740b50b989db1e46ba51da53af5d12935b52b769243419e0b",
+          "bytes": 33944,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        },
+        {
+          "binary_sha256": "d299a4d22098f5f740b50b989db1e46ba51da53af5d12935b52b769243419e0b",
+          "bytes": 33944,
+          "identifier": "spectrum",
+          "strict_signature_valid": true,
+          "synthetic": {
+            "counts": {
+              "correct_id": 16,
+              "wrong_id": 0,
+              "missed": 0,
+              "false_positive": 5,
+              "true_negative": 251
+            },
+            "max_abs_error": 2.220446049250313e-16
+          },
+          "stdout_sha256": "9653c132bc2ae42a248fb5204308383b480b35d62ae14d6bd826db11242d5880"
+        }
+      ],
+      "whole_file_equal": true,
+      "stdout_equal": true,
+      "qisa_equal": null,
+      "fileveil_negative": {
+        "exit": 4,
+        "version": "0.7.0-beta.1",
+        "result": "partially_verified",
+        "input_sha256": "d299a4d22098f5f740b50b989db1e46ba51da53af5d12935b52b769243419e0b",
+        "known": "not_detected",
+        "packets": 0,
+        "network_used": false,
+        "execution_authorized": false
+      }
+    }
+  ],
+  "summary": {
+    "pairs": 32,
+    "whole_file_equal": 32,
+    "stdout_equal": 32,
+    "qisa_equal": 16,
+    "qisa_pairs": 16,
+    "signatures_verified": 64,
+    "fileveil": {
+      "scans": 32,
+      "true_negative": 32,
+      "false_positive": 0,
+      "other": 0,
+      "distinct_files": 32
+    }
+  }
+}

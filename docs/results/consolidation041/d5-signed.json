@@ -1,0 +1,2142 @@
+{
+  "schema": "aether.signed-edges/1",
+  "version": "0.4.0-dev",
+  "commit": "52f97462d207a47808db8ed6a7de8b583c2f012b",
+  "sha256": {
+    "signed_edges.aeth": "cccfadc750dd73a4b02ee3aef6192fc6c1e6dcc65c7a5ac0b8ef104de401da4a",
+    "signed_edges.py": "13bb39c48823ca3010e7ffbc0425782bdfb7ee844aecbbe3fecd10459207c791",
+    "manifest.json": "c1cffa239dbadbd91e076483b939a68ca6e21b76ab58d354c6939873cca40ae3",
+    "aethc": "b6c65f72c4435640657610cc9ace2d807c3710dc7de4ca113c96d3803874bd7f",
+    "aethc-native": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+    "aether-cc": "5d90766cf9900575a5abc43feceaa44466f11003e031edcff15a2d1cfed4da3d"
+  },
+  "argv": [
+    "bits",
+    "0=div,1=rem",
+    "dividend",
+    "divisor"
+  ],
+  "builds": {
+    "seed-c-O0": {
+      "sha256": "db4d8b2f19df6745aede0bf099821ee4cee48cc17f859b6359ee2e8f57e951eb",
+      "cases": [
+        {
+          "args": [
+            "8",
+            "0",
+            "-127",
+            "-1"
+          ],
+          "expected": "127",
+          "exit": 0,
+          "stdout": "127",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-127",
+            "-1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "-2"
+          ],
+          "expected": "64",
+          "exit": 0,
+          "stdout": "64",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "-2"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "1"
+          ],
+          "expected": "-128",
+          "exit": 0,
+          "stdout": "-128",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-127",
+            "2"
+          ],
+          "expected": "-63",
+          "exit": 0,
+          "stdout": "-63",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-127",
+            "2"
+          ],
+          "expected": "-1",
+          "exit": 0,
+          "stdout": "-1",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775807",
+            "-1"
+          ],
+          "expected": "9223372036854775807",
+          "exit": 0,
+          "stdout": "9223372036854775807",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775807",
+            "-1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "-2"
+          ],
+          "expected": "4611686018427387904",
+          "exit": 0,
+          "stdout": "4611686018427387904",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "-2"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "1"
+          ],
+          "expected": "-9223372036854775808",
+          "exit": 0,
+          "stdout": "-9223372036854775808",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775807",
+            "2"
+          ],
+          "expected": "-4611686018427387903",
+          "exit": 0,
+          "stdout": "-4611686018427387903",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775807",
+            "2"
+          ],
+          "expected": "-1",
+          "exit": 0,
+          "stdout": "-1",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        }
+      ]
+    },
+    "seed-c-O3": {
+      "sha256": "a615792ec594c331b6a54303413f2dc5f81b1dd06591707084cdefaa008edb2f",
+      "cases": [
+        {
+          "args": [
+            "8",
+            "0",
+            "-127",
+            "-1"
+          ],
+          "expected": "127",
+          "exit": 0,
+          "stdout": "127",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-127",
+            "-1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "-2"
+          ],
+          "expected": "64",
+          "exit": 0,
+          "stdout": "64",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "-2"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "1"
+          ],
+          "expected": "-128",
+          "exit": 0,
+          "stdout": "-128",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-127",
+            "2"
+          ],
+          "expected": "-63",
+          "exit": 0,
+          "stdout": "-63",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-127",
+            "2"
+          ],
+          "expected": "-1",
+          "exit": 0,
+          "stdout": "-1",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775807",
+            "-1"
+          ],
+          "expected": "9223372036854775807",
+          "exit": 0,
+          "stdout": "9223372036854775807",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775807",
+            "-1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "-2"
+          ],
+          "expected": "4611686018427387904",
+          "exit": 0,
+          "stdout": "4611686018427387904",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "-2"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "1"
+          ],
+          "expected": "-9223372036854775808",
+          "exit": 0,
+          "stdout": "-9223372036854775808",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775807",
+            "2"
+          ],
+          "expected": "-4611686018427387903",
+          "exit": 0,
+          "stdout": "-4611686018427387903",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775807",
+            "2"
+          ],
+          "expected": "-1",
+          "exit": 0,
+          "stdout": "-1",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        }
+      ]
+    },
+    "seed-llvm-O0": {
+      "sha256": "73bb64442f2859b1eba8bdf574266bdc4e1571eda1a4198ba6dba5a74220e9bd",
+      "cases": [
+        {
+          "args": [
+            "8",
+            "0",
+            "-127",
+            "-1"
+          ],
+          "expected": "127",
+          "exit": 0,
+          "stdout": "127",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-127",
+            "-1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "-2"
+          ],
+          "expected": "64",
+          "exit": 0,
+          "stdout": "64",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "-2"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "1"
+          ],
+          "expected": "-128",
+          "exit": 0,
+          "stdout": "-128",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-127",
+            "2"
+          ],
+          "expected": "-63",
+          "exit": 0,
+          "stdout": "-63",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-127",
+            "2"
+          ],
+          "expected": "-1",
+          "exit": 0,
+          "stdout": "-1",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775807",
+            "-1"
+          ],
+          "expected": "9223372036854775807",
+          "exit": 0,
+          "stdout": "9223372036854775807",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775807",
+            "-1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "-2"
+          ],
+          "expected": "4611686018427387904",
+          "exit": 0,
+          "stdout": "4611686018427387904",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "-2"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "1"
+          ],
+          "expected": "-9223372036854775808",
+          "exit": 0,
+          "stdout": "-9223372036854775808",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775807",
+            "2"
+          ],
+          "expected": "-4611686018427387903",
+          "exit": 0,
+          "stdout": "-4611686018427387903",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775807",
+            "2"
+          ],
+          "expected": "-1",
+          "exit": 0,
+          "stdout": "-1",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        }
+      ]
+    },
+    "seed-llvm-O3": {
+      "sha256": "fd2e41ff309ce6b89924ad69042bee789bb16fd6fbee617747748843dbeefdd2",
+      "cases": [
+        {
+          "args": [
+            "8",
+            "0",
+            "-127",
+            "-1"
+          ],
+          "expected": "127",
+          "exit": 0,
+          "stdout": "127",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-127",
+            "-1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "-2"
+          ],
+          "expected": "64",
+          "exit": 0,
+          "stdout": "64",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "-2"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "1"
+          ],
+          "expected": "-128",
+          "exit": 0,
+          "stdout": "-128",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-127",
+            "2"
+          ],
+          "expected": "-63",
+          "exit": 0,
+          "stdout": "-63",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-127",
+            "2"
+          ],
+          "expected": "-1",
+          "exit": 0,
+          "stdout": "-1",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775807",
+            "-1"
+          ],
+          "expected": "9223372036854775807",
+          "exit": 0,
+          "stdout": "9223372036854775807",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775807",
+            "-1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "-2"
+          ],
+          "expected": "4611686018427387904",
+          "exit": 0,
+          "stdout": "4611686018427387904",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "-2"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "1"
+          ],
+          "expected": "-9223372036854775808",
+          "exit": 0,
+          "stdout": "-9223372036854775808",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775807",
+            "2"
+          ],
+          "expected": "-4611686018427387903",
+          "exit": 0,
+          "stdout": "-4611686018427387903",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775807",
+            "2"
+          ],
+          "expected": "-1",
+          "exit": 0,
+          "stdout": "-1",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        }
+      ]
+    },
+    "native-c-O0": {
+      "sha256": "f9449529f75f655569852b12924a30e02deb5cf6d79c8964fea3dc463b54c07d",
+      "cases": [
+        {
+          "args": [
+            "8",
+            "0",
+            "-127",
+            "-1"
+          ],
+          "expected": "127",
+          "exit": 0,
+          "stdout": "127",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-127",
+            "-1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "-2"
+          ],
+          "expected": "64",
+          "exit": 0,
+          "stdout": "64",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "-2"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "1"
+          ],
+          "expected": "-128",
+          "exit": 0,
+          "stdout": "-128",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-127",
+            "2"
+          ],
+          "expected": "-63",
+          "exit": 0,
+          "stdout": "-63",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-127",
+            "2"
+          ],
+          "expected": "-1",
+          "exit": 0,
+          "stdout": "-1",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775807",
+            "-1"
+          ],
+          "expected": "9223372036854775807",
+          "exit": 0,
+          "stdout": "9223372036854775807",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775807",
+            "-1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "-2"
+          ],
+          "expected": "4611686018427387904",
+          "exit": 0,
+          "stdout": "4611686018427387904",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "-2"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "1"
+          ],
+          "expected": "-9223372036854775808",
+          "exit": 0,
+          "stdout": "-9223372036854775808",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775807",
+            "2"
+          ],
+          "expected": "-4611686018427387903",
+          "exit": 0,
+          "stdout": "-4611686018427387903",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775807",
+            "2"
+          ],
+          "expected": "-1",
+          "exit": 0,
+          "stdout": "-1",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        }
+      ]
+    },
+    "native-c-O3": {
+      "sha256": "b4d203f01f4b6fe749461a1f9241eb648b253192fca1a744492c18a854846636",
+      "cases": [
+        {
+          "args": [
+            "8",
+            "0",
+            "-127",
+            "-1"
+          ],
+          "expected": "127",
+          "exit": 0,
+          "stdout": "127",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-127",
+            "-1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "-2"
+          ],
+          "expected": "64",
+          "exit": 0,
+          "stdout": "64",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "-2"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "1"
+          ],
+          "expected": "-128",
+          "exit": 0,
+          "stdout": "-128",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-127",
+            "2"
+          ],
+          "expected": "-63",
+          "exit": 0,
+          "stdout": "-63",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-127",
+            "2"
+          ],
+          "expected": "-1",
+          "exit": 0,
+          "stdout": "-1",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775807",
+            "-1"
+          ],
+          "expected": "9223372036854775807",
+          "exit": 0,
+          "stdout": "9223372036854775807",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775807",
+            "-1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "-2"
+          ],
+          "expected": "4611686018427387904",
+          "exit": 0,
+          "stdout": "4611686018427387904",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "-2"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "1"
+          ],
+          "expected": "-9223372036854775808",
+          "exit": 0,
+          "stdout": "-9223372036854775808",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775807",
+            "2"
+          ],
+          "expected": "-4611686018427387903",
+          "exit": 0,
+          "stdout": "-4611686018427387903",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775807",
+            "2"
+          ],
+          "expected": "-1",
+          "exit": 0,
+          "stdout": "-1",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        }
+      ]
+    },
+    "native-llvm-O0": {
+      "sha256": "a03bc99f8195a2fc82a06a769bfd168774ce8a8cefc67576f8e894b32cec2747",
+      "cases": [
+        {
+          "args": [
+            "8",
+            "0",
+            "-127",
+            "-1"
+          ],
+          "expected": "127",
+          "exit": 0,
+          "stdout": "127",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-127",
+            "-1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "-2"
+          ],
+          "expected": "64",
+          "exit": 0,
+          "stdout": "64",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "-2"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "1"
+          ],
+          "expected": "-128",
+          "exit": 0,
+          "stdout": "-128",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-127",
+            "2"
+          ],
+          "expected": "-63",
+          "exit": 0,
+          "stdout": "-63",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-127",
+            "2"
+          ],
+          "expected": "-1",
+          "exit": 0,
+          "stdout": "-1",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775807",
+            "-1"
+          ],
+          "expected": "9223372036854775807",
+          "exit": 0,
+          "stdout": "9223372036854775807",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775807",
+            "-1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "-2"
+          ],
+          "expected": "4611686018427387904",
+          "exit": 0,
+          "stdout": "4611686018427387904",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "-2"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "1"
+          ],
+          "expected": "-9223372036854775808",
+          "exit": 0,
+          "stdout": "-9223372036854775808",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775807",
+            "2"
+          ],
+          "expected": "-4611686018427387903",
+          "exit": 0,
+          "stdout": "-4611686018427387903",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775807",
+            "2"
+          ],
+          "expected": "-1",
+          "exit": 0,
+          "stdout": "-1",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        }
+      ]
+    },
+    "native-llvm-O3": {
+      "sha256": "2f29ee0e64d0be44d3c37aad0329b2c680db45102cd7abd1c523e8e93b1ad421",
+      "cases": [
+        {
+          "args": [
+            "8",
+            "0",
+            "-127",
+            "-1"
+          ],
+          "expected": "127",
+          "exit": 0,
+          "stdout": "127",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-127",
+            "-1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "-2"
+          ],
+          "expected": "64",
+          "exit": 0,
+          "stdout": "64",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "-2"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "1"
+          ],
+          "expected": "-128",
+          "exit": 0,
+          "stdout": "-128",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-127",
+            "2"
+          ],
+          "expected": "-63",
+          "exit": 0,
+          "stdout": "-63",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-127",
+            "2"
+          ],
+          "expected": "-1",
+          "exit": 0,
+          "stdout": "-1",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "0",
+            "-128",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "8",
+            "1",
+            "-128",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775807",
+            "-1"
+          ],
+          "expected": "9223372036854775807",
+          "exit": 0,
+          "stdout": "9223372036854775807",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775807",
+            "-1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "-2"
+          ],
+          "expected": "4611686018427387904",
+          "exit": 0,
+          "stdout": "4611686018427387904",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "-2"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "1"
+          ],
+          "expected": "-9223372036854775808",
+          "exit": 0,
+          "stdout": "-9223372036854775808",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "1"
+          ],
+          "expected": "0",
+          "exit": 0,
+          "stdout": "0",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775807",
+            "2"
+          ],
+          "expected": "-4611686018427387903",
+          "exit": 0,
+          "stdout": "-4611686018427387903",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775807",
+            "2"
+          ],
+          "expected": "-1",
+          "exit": 0,
+          "stdout": "-1",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "0",
+            "-9223372036854775808",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        },
+        {
+          "args": [
+            "64",
+            "1",
+            "-9223372036854775808",
+            "-1"
+          ],
+          "expected": "trap",
+          "exit": -5,
+          "stdout": "",
+          "stderr": "",
+          "passed": true
+        }
+      ]
+    }
+  },
+  "complete": true
+}

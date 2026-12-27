@@ -1,0 +1,282 @@
+{
+  "tools": {
+    "aethc-native": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+    "jxz": "e2c3114759f3756490176b7c63db9b45829f25f660ca42cd68e0f23e465eceac",
+    "aether-verify": "8924112feb54dd74e7654e7ec14d723f4d89a3b3853a7bf61a1e5988c939ef87"
+  },
+  "results": {
+    "slice": {
+      "function": "slice_value",
+      "outcome": "checked",
+      "status": 0,
+      "at": {
+        "line": 3,
+        "column": 9
+      },
+      "outside": {
+        "kind": "excluded",
+        "reason": "violates precondition",
+        "events": []
+      },
+      "execution": {
+        "result": 89,
+        "kind": "execution",
+        "events": []
+      }
+    },
+    "inclusive": {
+      "function": "slice_value",
+      "outcome": "counterexample",
+      "status": 1,
+      "at": {
+        "line": 3,
+        "column": 9
+      },
+      "reason": "index outside established range",
+      "witness": {
+        "args": [
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          0,
+          8,
+          8
+        ],
+        "trap": "index out of range",
+        "id": 31,
+        "line": 3,
+        "column": 9
+      },
+      "execution": {
+        "kind": "trap",
+        "reason": "index out of range",
+        "line": 3,
+        "events": []
+      }
+    },
+    "opaque-index": {
+      "function": "slice_value",
+      "outcome": "unknown",
+      "status": 2,
+      "at": {
+        "line": 3,
+        "column": 10
+      },
+      "reason": "call requires a contracted pure or read-only scalar function",
+      "execution": {
+        "result": 89,
+        "kind": "execution",
+        "events": []
+      }
+    },
+    "fill": {
+      "function": "fill",
+      "outcome": "checked",
+      "status": 0,
+      "at": {
+        "line": 3,
+        "column": 12
+      },
+      "outside": {
+        "kind": "excluded",
+        "reason": "violates precondition",
+        "events": []
+      },
+      "execution": {
+        "result": 29,
+        "kind": "execution",
+        "events": []
+      }
+    },
+    "stride": {
+      "function": "fill",
+      "outcome": "counterexample",
+      "status": 1,
+      "at": {
+        "line": 3,
+        "column": 12
+      },
+      "reason": "preservation not entailed",
+      "witness": {
+        "args": [
+          1
+        ],
+        "trap": "loop invariant",
+        "id": 44,
+        "line": 3,
+        "column": 12
+      },
+      "execution": {
+        "kind": "trap",
+        "reason": "loop invariant",
+        "line": 3,
+        "events": []
+      }
+    },
+    "opaque-step": {
+      "function": "fill",
+      "outcome": "unknown",
+      "status": 2,
+      "at": {
+        "line": 3,
+        "column": 37
+      },
+      "reason": "call requires a contracted pure or read-only scalar function",
+      "execution": {
+        "result": 29,
+        "kind": "execution",
+        "events": []
+      }
+    },
+    "saved": {
+      "function": "fill",
+      "outcome": "checked",
+      "status": 0,
+      "at": {
+        "line": 1,
+        "column": 46
+      },
+      "outside": {
+        "kind": "excluded",
+        "reason": "violates precondition",
+        "events": []
+      },
+      "execution": {
+        "result": 29,
+        "kind": "execution",
+        "events": []
+      }
+    },
+    "current": {
+      "function": "fill",
+      "outcome": "counterexample",
+      "status": 1,
+      "at": {
+        "line": 1,
+        "column": 46
+      },
+      "reason": "postcondition not entailed",
+      "witness": {
+        "args": [
+          1
+        ],
+        "trap": "postcondition",
+        "id": 66,
+        "line": 1,
+        "column": 46
+      },
+      "execution": {
+        "kind": "trap",
+        "reason": "postcondition",
+        "line": 1,
+        "events": []
+      }
+    },
+    "invalid": {
+      "function": "fill",
+      "outcome": "rejected",
+      "status": 2,
+      "at": {
+        "line": 1,
+        "column": 58
+      },
+      "diagnostic": {
+        "code": "CORE",
+        "severity": "error",
+        "message": "old requires one scalar parameter in a postcondition",
+        "location": {
+          "file": "invalid.aeth",
+          "start": 57,
+          "end": 60,
+          "line": 1,
+          "column": 58,
+          "end_line": 1,
+          "end_column": 61,
+          "utf16_column": 57,
+          "end_utf16_column": 60
+        }
+      }
+    }
+  },
+  "native": [
+    {
+      "case": "slice",
+      "backend": "c",
+      "opt": "-O0",
+      "returned": 89
+    },
+    {
+      "case": "slice",
+      "backend": "c",
+      "opt": "-O2",
+      "returned": 89
+    },
+    {
+      "case": "slice",
+      "backend": "llvm",
+      "opt": "-O0",
+      "returned": 89
+    },
+    {
+      "case": "slice",
+      "backend": "llvm",
+      "opt": "-O2",
+      "returned": 89
+    },
+    {
+      "case": "fill",
+      "backend": "c",
+      "opt": "-O0",
+      "returned": 29
+    },
+    {
+      "case": "fill",
+      "backend": "c",
+      "opt": "-O2",
+      "returned": 29
+    },
+    {
+      "case": "fill",
+      "backend": "llvm",
+      "opt": "-O0",
+      "returned": 29
+    },
+    {
+      "case": "fill",
+      "backend": "llvm",
+      "opt": "-O2",
+      "returned": 29
+    },
+    {
+      "case": "saved",
+      "backend": "c",
+      "opt": "-O0",
+      "returned": 29
+    },
+    {
+      "case": "saved",
+      "backend": "c",
+      "opt": "-O2",
+      "returned": 29
+    },
+    {
+      "case": "saved",
+      "backend": "llvm",
+      "opt": "-O0",
+      "returned": 29
+    },
+    {
+      "case": "saved",
+      "backend": "llvm",
+      "opt": "-O2",
+      "returned": 29
+    }
+  ]
+}

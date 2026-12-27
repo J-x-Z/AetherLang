@@ -1,0 +1,2999 @@
+{
+  "source": "c42212fca6e6468c27532606bd3ef4d9555020f72358211e681e882769180517",
+  "kit": "c1cffa239dbadbd91e076483b939a68ca6e21b76ab58d354c6939873cca40ae3",
+  "product": 144,
+  "checks": {
+    "O0": {
+      "verified": {
+        "llvm": 3,
+        "c": 3,
+        "direct-llvm": 8,
+        "isa": 5
+      },
+      "plans": [
+        {
+          "ids": [
+            1
+          ],
+          "hits": {
+            "1": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            2
+          ],
+          "hits": {
+            "2": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            3
+          ],
+          "hits": {
+            "3": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            4
+          ],
+          "hits": {
+            "4": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            5
+          ],
+          "hits": {
+            "5": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            6
+          ],
+          "hits": {
+            "6": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            7
+          ],
+          "hits": {
+            "7": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            8
+          ],
+          "hits": {
+            "8": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            9
+          ],
+          "hits": {
+            "9": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            10
+          ],
+          "hits": {
+            "10": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            11
+          ],
+          "hits": {
+            "11": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            12
+          ],
+          "hits": {
+            "12": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            13
+          ],
+          "hits": {
+            "13": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            14
+          ],
+          "hits": {
+            "14": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            15
+          ],
+          "hits": {
+            "15": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            16
+          ],
+          "hits": {
+            "16": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            17
+          ],
+          "hits": {
+            "17": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            18
+          ],
+          "hits": {
+            "18": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            19
+          ],
+          "hits": {
+            "19": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            1,
+            2
+          ],
+          "hits": {
+            "1": 65,
+            "2": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            1,
+            5
+          ],
+          "hits": {
+            "1": 65,
+            "5": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            1,
+            8
+          ],
+          "hits": {
+            "1": 65,
+            "8": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            1,
+            11
+          ],
+          "hits": {
+            "1": 65,
+            "11": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            4,
+            2
+          ],
+          "hits": {
+            "4": 65,
+            "2": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            4,
+            5
+          ],
+          "hits": {
+            "4": 65,
+            "5": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            4,
+            8
+          ],
+          "hits": {
+            "4": 65,
+            "8": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            4,
+            11
+          ],
+          "hits": {
+            "4": 65,
+            "11": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            7,
+            2
+          ],
+          "hits": {
+            "7": 65,
+            "2": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            7,
+            5
+          ],
+          "hits": {
+            "7": 65,
+            "5": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            7,
+            8
+          ],
+          "hits": {
+            "7": 65,
+            "8": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            7,
+            11
+          ],
+          "hits": {
+            "7": 65,
+            "11": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            10,
+            2
+          ],
+          "hits": {
+            "10": 65,
+            "2": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            10,
+            5
+          ],
+          "hits": {
+            "10": 65,
+            "5": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            10,
+            8
+          ],
+          "hits": {
+            "10": 65,
+            "8": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            10,
+            11
+          ],
+          "hits": {
+            "10": 65,
+            "11": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        }
+      ],
+      "runs": 2275,
+      "words": 210525,
+      "report_sha256": "9ec3b0e25d55d8c2c14fc878debb510f803487055807a5c660c2bdd0ba588428"
+    },
+    "O3": {
+      "verified": {
+        "llvm": 3,
+        "c": 3,
+        "direct-llvm": 8,
+        "isa": 5
+      },
+      "plans": [
+        {
+          "ids": [
+            1
+          ],
+          "hits": {
+            "1": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            2
+          ],
+          "hits": {
+            "2": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            3
+          ],
+          "hits": {
+            "3": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            4
+          ],
+          "hits": {
+            "4": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            5
+          ],
+          "hits": {
+            "5": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            6
+          ],
+          "hits": {
+            "6": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            7
+          ],
+          "hits": {
+            "7": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            8
+          ],
+          "hits": {
+            "8": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            9
+          ],
+          "hits": {
+            "9": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            10
+          ],
+          "hits": {
+            "10": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            11
+          ],
+          "hits": {
+            "11": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            12
+          ],
+          "hits": {
+            "12": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            13
+          ],
+          "hits": {
+            "13": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            14
+          ],
+          "hits": {
+            "14": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            15
+          ],
+          "hits": {
+            "15": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            16
+          ],
+          "hits": {
+            "16": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            17
+          ],
+          "hits": {
+            "17": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            18
+          ],
+          "hits": {
+            "18": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            19
+          ],
+          "hits": {
+            "19": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 0,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 0,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 1,
+            "calls": 1,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            1,
+            2
+          ],
+          "hits": {
+            "1": 65,
+            "2": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            1,
+            5
+          ],
+          "hits": {
+            "1": 65,
+            "5": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            1,
+            8
+          ],
+          "hits": {
+            "1": 65,
+            "8": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            1,
+            11
+          ],
+          "hits": {
+            "1": 65,
+            "11": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            4,
+            2
+          ],
+          "hits": {
+            "4": 65,
+            "2": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            4,
+            5
+          ],
+          "hits": {
+            "4": 65,
+            "5": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            4,
+            8
+          ],
+          "hits": {
+            "4": 65,
+            "8": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            4,
+            11
+          ],
+          "hits": {
+            "4": 65,
+            "11": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            7,
+            2
+          ],
+          "hits": {
+            "7": 65,
+            "2": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            7,
+            5
+          ],
+          "hits": {
+            "7": 65,
+            "5": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            7,
+            8
+          ],
+          "hits": {
+            "7": 65,
+            "8": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            7,
+            11
+          ],
+          "hits": {
+            "7": 65,
+            "11": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            10,
+            2
+          ],
+          "hits": {
+            "10": 65,
+            "2": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            10,
+            5
+          ],
+          "hits": {
+            "10": 65,
+            "5": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            10,
+            8
+          ],
+          "hits": {
+            "10": 65,
+            "8": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        },
+        {
+          "ids": [
+            10,
+            11
+          ],
+          "hits": {
+            "10": 65,
+            "11": 65
+          },
+          "runs": 65,
+          "words": 6015,
+          "nan_payloads": 0,
+          "max_ulp": 0,
+          "last_session": {
+            "scratch_bytes": 604,
+            "uploaded": 0,
+            "downloaded": 0,
+            "runs": 5,
+            "hosts": 1,
+            "metal": 0,
+            "vulkan": 0,
+            "commands": 2,
+            "calls": 2,
+            "dispatches": 0,
+            "error": 0,
+            "failed_command": 0
+          },
+          "rejected": {
+            "feature": -102,
+            "unverified": -107,
+            "forward": -101,
+            "null": -101,
+            "size_overflow": -101,
+            "nodes": -101,
+            "budget": -103
+          },
+          "rejected_run": {
+            "length": -101,
+            "null": -101,
+            "address_overflow": -101,
+            "overlap_x": -106,
+            "overlap_y": -106
+          }
+        }
+      ],
+      "runs": 2275,
+      "words": 210525,
+      "report_sha256": "24a477ddb84c196f2c8f8a943c132d95b2ad67e273b0c7f8b40e805904b8dfa2"
+    }
+  }
+}

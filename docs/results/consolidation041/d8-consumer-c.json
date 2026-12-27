@@ -1,0 +1,159 @@
+{
+  "status": "passed",
+  "fixtures_sha256": "5f2d65d10e1e62911de2d7f7d360cf5bafaf5ddb65fccffc64d2562b02c33c39",
+  "script_sha256": "79995e40b7651abab63c8dc0a085b0c1dd7b0977525e7f172516a0bb3fd20c68",
+  "legacy_sources": {
+    "source_tag": "v0.3.3",
+    "sha256": {
+      "examples/vqpu/grover.aeth": "8ba0d628b0de3c0a7e5e972db8976668756e5098a69d5d460b72431114225bd7",
+      "examples/web/mote.aeth": "d0e06ac34ec7e838445b198d9e76204f5a456a8b0e1705b1f23410500f7eada9",
+      "examples/web/mote/motion.mjs": "8274620dda99c2cf78c49d0a9779129b06611dc45d4a00870ca98b9e415abf31"
+    }
+  },
+  "cache_model_only": {
+    "4": [
+      2,
+      0,
+      1,
+      0,
+      2,
+      0
+    ],
+    "9": [
+      6,
+      0,
+      3,
+      0,
+      6,
+      0
+    ],
+    "14": [
+      8,
+      0,
+      4,
+      0,
+      8,
+      0
+    ]
+  },
+  "glass_requested": true,
+  "wasm_requested": false,
+  "browser_tested": false,
+  "external_application_tested": false,
+  "runs": {
+    "baseline": {
+      "version": "aethc 0.3.3 (self-hosted)",
+      "source_commit": "8fa8005b43c2a0f14ea71e37db7afa6a31da796c",
+      "manifest_sha256": "30586a4943d0163de57a7d9c20ca9b01088099bd011d5e5a6fb1613609cf0b93",
+      "compiler_sha256": "bd41a4c75cca8a6372e76dea7413e8cf7afeeb8534376a5d6338452e0c3b4937",
+      "backend": "c",
+      "quantum_sha256": "97ae55c68410d8fa0c1d0071f6e48dbdf1416ad0dbf824c0a5aa51daca1b6548",
+      "programs": {
+        "grover": {
+          "sha256": "8a783a47d370e88e6bfaafe6e8b62082915c61330f8b8dc5be7396983218417c",
+          "source": "8ba0d628b0de3c0a7e5e972db8976668756e5098a69d5d460b72431114225bd7"
+        },
+        "glass_call": {
+          "sha256": "9394c61767ae1d169c43f158135c10941e06d17a90d9918e108b6a93b43cab38",
+          "source": "866d080ed89b9ed0fd6154f30d6c155ec19c0733e6c5d223a909bf59b88cb8cc"
+        },
+        "circuits": {
+          "sha256": "10f63bcd3b0ace2c89d85309d497fd55be618e4f896fa26b31348b0b723a8de7",
+          "source": "a756ee9f0f6f1d19d701c47ad69cc1e92a95c915259fa1fc027b38329f8b72f9"
+        },
+        "mark": {
+          "sha256": "4b2b210a712124b24f15924c7ea7236299297649cfad09ead66fd09ac458f420",
+          "source": "ebee2fa30183968cfc6824b4687a85d6933f9df6d2abded69ede9053832ae9d5"
+        }
+      },
+      "grover": {
+        "source_sha256": "8ba0d628b0de3c0a7e5e972db8976668756e5098a69d5d460b72431114225bd7",
+        "output": "marked=5 probability=0.94531250 instructions=84",
+        "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+        "bytes": 2272
+      },
+      "glass": {
+        "source_sha256": "a0cfb6c059e8688a4bd6257a7aad7d23d9b187de2dc55550d8732ef56a3e5eca",
+        "output_sha256": "ec09598db8a30f4a46dae551012d2597cd8e7ee0bcaa10934495e390cf8e85cf",
+        "frames": 8,
+        "error_cases": 2,
+        "components": 211,
+        "max_abs_vs_baseline": null
+      },
+      "synthetic": {
+        "max_abs": {
+          "local_path_4": 6.106226635438361e-16,
+          "controlled_phase_8": 7.771561172376096e-16,
+          "dual_rotation_2": 1.1102230246251565e-15,
+          "bell_fp64_cpu": 0.0,
+          "bell_fp32_queue": 1.2101617152815436e-08,
+          "bell_axes_2": 2.220446049250313e-16,
+          "signed_amplitude_4": 2.220446049250313e-16
+        },
+        "json_cases": 4,
+        "bell_rows": 36,
+        "scalar_sha256": "f136500aa83fde786a685d3364cb125277c7598645bd232d617f91d01ee094da",
+        "signed_words": 5,
+        "cpu_queue_submissions": 2,
+        "device_provider_tested": false
+      }
+    },
+    "candidate": {
+      "version": "aethc 0.4.0-dev (self-hosted)",
+      "source_commit": "af89242ca2fc44b9bca5a86ee2bdac7dc1b1f497",
+      "manifest_sha256": "0f29bf987a2ff1989d2c255293242b3cc46ff8890610560c76fb60f719057aa0",
+      "compiler_sha256": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+      "backend": "c",
+      "quantum_sha256": "30cc98630c5f0593e71284a22d99cd83a55e6d0f3971d664edae873928769806",
+      "programs": {
+        "grover": {
+          "sha256": "6d90bc0a7bb7402a6db288191f3449e974b52210212f3f0a227e070d8788d3bc",
+          "source": "8ba0d628b0de3c0a7e5e972db8976668756e5098a69d5d460b72431114225bd7"
+        },
+        "glass_call": {
+          "sha256": "36561682a67041cb36f37d9a828507ff46e3c1aa98b7e270a4f5866214951683",
+          "source": "866d080ed89b9ed0fd6154f30d6c155ec19c0733e6c5d223a909bf59b88cb8cc"
+        },
+        "circuits": {
+          "sha256": "03cb526da8ca11d8ee04450c41034a2ecd6ab60eed2c0b28c6a40569f6c10804",
+          "source": "a756ee9f0f6f1d19d701c47ad69cc1e92a95c915259fa1fc027b38329f8b72f9"
+        },
+        "mark": {
+          "sha256": "d12e5a03158391b6e156a8719e583f9b67904ad90c5b2a66bc38c77146b4dc18",
+          "source": "ebee2fa30183968cfc6824b4687a85d6933f9df6d2abded69ede9053832ae9d5"
+        }
+      },
+      "grover": {
+        "source_sha256": "8ba0d628b0de3c0a7e5e972db8976668756e5098a69d5d460b72431114225bd7",
+        "output": "marked=5 probability=0.94531250 instructions=84",
+        "qisa_sha256": "ade0d4a5b6d88aef0ed68ca94a726a9c2f511dba259b1ed0603e8f2d96f218b7",
+        "bytes": 2272
+      },
+      "glass": {
+        "source_sha256": "a0cfb6c059e8688a4bd6257a7aad7d23d9b187de2dc55550d8732ef56a3e5eca",
+        "output_sha256": "133380aed3edb605f6ae0e01f4bc946a50645d9c8b03ea795cae3113808895d0",
+        "frames": 8,
+        "error_cases": 2,
+        "components": 211,
+        "max_abs_vs_baseline": 4.440892098500626e-16
+      },
+      "synthetic": {
+        "max_abs": {
+          "local_path_4": 6.106226635438361e-16,
+          "controlled_phase_8": 7.771561172376096e-16,
+          "dual_rotation_2": 1.1102230246251565e-15,
+          "bell_fp64_cpu": 0.0,
+          "bell_fp32_queue": 1.2101617152815436e-08,
+          "bell_axes_2": 2.220446049250313e-16,
+          "signed_amplitude_4": 2.220446049250313e-16
+        },
+        "json_cases": 4,
+        "bell_rows": 36,
+        "scalar_sha256": "f136500aa83fde786a685d3364cb125277c7598645bd232d617f91d01ee094da",
+        "signed_words": 5,
+        "cpu_queue_submissions": 2,
+        "device_provider_tested": false
+      }
+    }
+  }
+}

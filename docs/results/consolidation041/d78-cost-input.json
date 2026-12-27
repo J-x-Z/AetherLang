@@ -1,0 +1,18 @@
+{
+  "before": {
+    "program": "4ea14f41027eb1c8d9c4684dc6cbd37200cfcbd1a975b121aa43650605c8da2b",
+    "runtime": "25a148e9bc0ceb1be7326137be4afa165934473ba1f6a9d4170a314d8c81e131",
+    "jxz": "e2c3114759f3756490176b7c63db9b45829f25f660ca42cd68e0f23e465eceac",
+    "cache": "d095f2ac2ab27c3d4a87c07bca0e0a00431ff020965d00bdaa68c7876a6649db",
+    "bytes": 38145,
+    "points": 162
+  },
+  "after": {
+    "program": "4ea14f41027eb1c8d9c4684dc6cbd37200cfcbd1a975b121aa43650605c8da2b",
+    "runtime": "c002e316c06b43cf5c8997275fe00ead30a2b47fed8ec6d36d04935b1b906b63",
+    "jxz": "e2c3114759f3756490176b7c63db9b45829f25f660ca42cd68e0f23e465eceac",
+    "cache": "18657e48637049222964dc955b32389089119d79a78863b350ba1a13ce2714ab",
+    "bytes": 38245,
+    "points": 162
+  }
+}

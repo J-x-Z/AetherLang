@@ -1,0 +1,44 @@
+revision,compiler_sha12,file,section,graph,dtype,backend,numerator,denominator,fixed_ids,runs,events,words,max_ulp,nan_differences,selected_p50_ns,portable_p50_ns,selected_p95_ns,portable_p95_ns,ratio_p50,ratio_p95,raw_cpu_gap,detail
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/result.json,host_rejected,hadamard,f32,host,132,132,,,,,,,,,,,,,,
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/result.json,host_rejected_run,hadamard,f32,host,105,105,,,,,,,,,,,,,,
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/result.json,fixed_host_plans,hadamard,f32,host,21,21,,1260,1980,483735,0,128,,,,,,,,events=symbol calls; includes mixed plans
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/hadamard/report.json,verified_candidates,hadamard,f32,llvm,3,3,3,,360,73890,0,280,,,,,,,,generated=3 bitwise=1 rejected=0 events=symbol_calls
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/hadamard/report.json,verified_candidates,hadamard,f32,c,3,3,3,,420,73890,0,140,,,,,,,,generated=3 bitwise=2 rejected=0 events=symbol_calls
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/hadamard/report.json,verified_candidates,hadamard,f32,direct-llvm,6,6,6,,780,147780,0,560,,,,,,,,generated=6 bitwise=2 rejected=0 events=symbol_calls
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/hadamard/report.json,verified_candidates,hadamard,f32,isa,3,3,3,,420,73890,0,280,,,,,,,,generated=3 bitwise=1 rejected=0 events=symbol_calls
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/hadamard/report.json,verified_candidates,hadamard,f32,metal,0,3,0,,0,0,,0,,,,,,,,generated=0 bitwise=0 rejected=3 events=device_passes strict float GPU contract unavailable
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/hadamard/report.json,verified_candidates,hadamard,f32,vulkan,0,3,0,,0,0,,0,,,,,,,,generated=0 bitwise=0 rejected=3 events=device_passes strict float GPU contract unavailable
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/hadamard/report.json,verified_candidates,hadamard,f32,wasm,3,3,0,,0,12303,0,4,,,,,,,,generated=3 bitwise=1 rejected=0 events=outside_ACX
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/result.json,split_complex,hadamard,f32_vs_f64,host,5,5,,,,,,,,,,,,,,pairs_each=17 amplitude_abs=6.37953e-08 probability_abs=1.51647e-07 norm_abs=1.56462e-07
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/result.json,host_rejected,scale,f32,host,30,30,,,,,,,,,,,,,,
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/result.json,host_rejected_run,scale,f32,host,25,25,,,,,,,,,,,,,,
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/result.json,fixed_host_plans,scale,f32,host,5,5,,300,300,115175,0,64,,,,,,,,events=symbol calls; includes mixed plans
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/scale/report.json,verified_candidates,scale,f32,llvm,1,1,1,,60,24630,0,0,,,,,,,,generated=1 bitwise=1 rejected=0 events=symbol_calls
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/scale/report.json,verified_candidates,scale,f32,c,1,1,1,,60,24630,0,140,,,,,,,,generated=1 bitwise=0 rejected=0 events=symbol_calls
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/scale/report.json,verified_candidates,scale,f32,direct-llvm,2,2,2,,120,49260,0,0,,,,,,,,generated=2 bitwise=2 rejected=0 events=symbol_calls
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/scale/report.json,verified_candidates,scale,f32,isa,1,1,1,,60,24630,0,0,,,,,,,,generated=1 bitwise=1 rejected=0 events=symbol_calls
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/scale/report.json,verified_candidates,scale,f32,metal,0,1,0,,0,0,,0,,,,,,,,generated=0 bitwise=0 rejected=1 events=device_passes strict float GPU contract unavailable
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/scale/report.json,verified_candidates,scale,f32,vulkan,0,1,0,,0,0,,0,,,,,,,,generated=0 bitwise=0 rejected=1 events=device_passes strict float GPU contract unavailable
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/scale/report.json,verified_candidates,scale,f32,wasm,1,1,0,,0,4101,0,0,,,,,,,,generated=1 bitwise=1 rejected=0 events=outside_ACX
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/result.json,host_rejected,labels,u32,host,98,98,,,,,,,,,,,,,,
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/result.json,host_rejected_run,labels,u32,host,75,75,,,,,,,,,,,,,,
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/result.json,fixed_host_plans,labels,u32,host,15,15,,900,1380,345525,0,0,,,,,,,,events=symbol calls; includes mixed plans
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/result.json,fixed_device_passes,labels,u32,metal>metal,2,2,,1,2,4097,0,0,,,,,,,,upload_B=32776 download_B=16388
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/result.json,fixed_device_passes,labels,u32,metal>vulkan,2,2,,1,2,4097,0,0,,,,,,,,upload_B=65552 download_B=32776
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/result.json,fixed_device_passes,labels,u32,vulkan>metal,2,2,,1,2,4097,0,0,,,,,,,,upload_B=65552 download_B=32776
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/result.json,fixed_device_passes,labels,u32,vulkan>vulkan,2,2,,1,2,4097,0,0,,,,,,,,upload_B=32776 download_B=16388
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/labels/report.json,verified_candidates,labels,u32,llvm,3,3,3,,180,73890,0,0,,,,,,,,generated=3 bitwise=3 rejected=0 events=symbol_calls
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/labels/report.json,verified_candidates,labels,u32,c,3,3,3,,180,73890,0,0,,,,,,,,generated=3 bitwise=3 rejected=0 events=symbol_calls
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/labels/report.json,verified_candidates,labels,u32,direct-llvm,9,9,9,,600,221670,0,0,,,,,,,,generated=9 bitwise=9 rejected=0 events=symbol_calls
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/labels/report.json,verified_candidates,labels,u32,isa,6,6,6,,420,147780,0,0,,,,,,,,generated=6 bitwise=6 rejected=0 events=symbol_calls
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/labels/report.json,verified_candidates,labels,u32,metal,3,3,2,,4,13653,0,0,,,,,,,,generated=3 bitwise=3 rejected=0 events=device_passes differential_passes=18
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/labels/report.json,verified_candidates,labels,u32,vulkan,3,3,2,,4,13653,0,0,,,,,,,,generated=3 bitwise=3 rejected=0 events=device_passes differential_passes=18
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/labels/report.json,verified_candidates,labels,u32,wasm,3,3,0,,0,12303,0,0,,,,,,,,generated=3 bitwise=3 rejected=0 events=outside_ACX
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/result.json,expected_rejections,AC1,various,unavailable_or_invalid,8,8,,,,,,,,,,,,,,cuda float64 forward mixed orphan shift webgpu wide
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/abi-8q_jwh8z/result.json,abi_kernels,AC1,f32+u32,isa+direct-llvm,7,7,,,9464,287084,,0,,,,,,,,lanes=4+8
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/wasm-rzklndrp/result.json,node_graphs,hadamard,f32,scalar,1,1,,,,4097,0,0,,,,,,,,separate memories; not ACX
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/wasm-rzklndrp/result.json,node_graphs,hadamard,f32,simd128,1,1,,,,4097,0,0,,,,,,,,separate memories; not ACX
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/wasm-rzklndrp/result.json,node_graphs,scale,f32,scalar,1,1,,,,4097,0,0,,,,,,,,separate memories; not ACX
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/wasm-rzklndrp/result.json,node_graphs,scale,f32,simd128,1,1,,,,4097,0,0,,,,,,,,separate memories; not ACX
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/wasm-rzklndrp/result.json,node_graphs,labels,u32,scalar,1,1,,,,4097,0,0,,,,,,,,separate memories; not ACX
+af89242ca2fc,39ae5be270ed,raw/direct-yffx80iz/wasm-rzklndrp/result.json,node_graphs,labels,u32,simd128,1,1,,,,4097,0,0,,,,,,,,separate memories; not ACX

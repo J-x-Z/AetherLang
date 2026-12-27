@@ -1,0 +1,75 @@
+{
+  "sdk": {
+    "native": "darwin",
+    "compiler": "aethc 0.4.0-dev (self-hosted)",
+    "mc": "Homebrew LLVM version 23.1.8",
+    "objects": {
+      "zero": "8b0418c680093e9e12e2642d1858027842d3531bbfec7be136ec8b8cd970af3a",
+      "wide": "a73df54433b7ce3c76c4449e15928e6d6923135b01dfc202532185bb3a6e6c6b",
+      "top": "652e47c3b7e1532ac121393df154e7a5bcb3a597edf8aa4a3245aabca664bd83"
+    },
+    "rejected": {
+      "sdk": [
+        "partial",
+        "read_clear",
+        "read_only",
+        "short",
+        "width",
+        "gap",
+        "fifo"
+      ]
+    },
+    "executions": [
+      "sdk/zero-darwin/mmio_cases",
+      "sdk/zero-darwin/mmio_arm64",
+      "sdk/wide-darwin/mmio_cases",
+      "sdk/wide-darwin/mmio_arm64",
+      "sdk/top-darwin/mmio_cases",
+      "sdk/top-darwin/mmio_arm64"
+    ]
+  },
+  "source": {
+    "c": [
+      "le1-ir-O0",
+      "le1-ir-O3",
+      "le2-ir-O0",
+      "le2-ir-O3",
+      "le4-ir-O0",
+      "le4-ir-O3",
+      "le8-ir-O0",
+      "le8-ir-O3",
+      "be1-ir-O0",
+      "be1-ir-O3",
+      "be2-ir-O0",
+      "be2-ir-O3",
+      "be4-ir-O0",
+      "be4-ir-O3",
+      "be8-ir-O0",
+      "be8-ir-O3",
+      "policy4",
+      "policy8",
+      "mask"
+    ],
+    "llvm": [
+      "le1-ir-O0",
+      "le1-ir-O3",
+      "le2-ir-O0",
+      "le2-ir-O3",
+      "le4-ir-O0",
+      "le4-ir-O3",
+      "le8-ir-O0",
+      "le8-ir-O3",
+      "be1-ir-O0",
+      "be1-ir-O3",
+      "be2-ir-O0",
+      "be2-ir-O3",
+      "be4-ir-O0",
+      "be4-ir-O3",
+      "be8-ir-O0",
+      "be8-ir-O3",
+      "policy4",
+      "policy8",
+      "mask"
+    ]
+  }
+}

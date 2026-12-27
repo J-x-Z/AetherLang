@@ -1,0 +1,58 @@
+{
+  "draft": false,
+  "files": [
+    {
+      "digest": "sha256:419f2b274b13a521dc9922b9b3f80ea2b9b7135ae7331a2f243e4515298e01b1",
+      "name": "aetherlang-v0.3.3-android-arm64.tgz",
+      "size": 958751
+    },
+    {
+      "digest": "sha256:a7f001e591d7bf14afd04a9218bf561bbbd5b75607667a8a4842fdb4b23fc7bd",
+      "name": "aetherlang-v0.3.3-checksums.toml",
+      "size": 2423
+    },
+    {
+      "digest": "sha256:e135f8d4d888383e14253cbfd735160b000f33aaea3b7f752b3ea41209099bbf",
+      "name": "aetherlang-v0.3.3-linux-aarch64.tgz",
+      "size": 62128783
+    },
+    {
+      "digest": "sha256:f9c971b0067368bb31b8994b6eb23b7d4621a00533c5ca4326166ac24de12629",
+      "name": "aetherlang-v0.3.3-linux-x86_64.tgz",
+      "size": 63995883
+    },
+    {
+      "digest": "sha256:510b88a71cbd3f41b1bf303c5a82ce4d73d34cb53581223336c8c3b735f74671",
+      "name": "aetherlang-v0.3.3-macos-arm64.tar.gz",
+      "size": 40698045
+    },
+    {
+      "digest": "sha256:a14a269da86c2d701064bf41dc0d4f733bae8561e7997cbd5c813d863c64036d",
+      "name": "aetherlang-v0.3.3-offline.zip",
+      "size": 333123
+    },
+    {
+      "digest": "sha256:ff21a69b0d00593feef0cb9a08f65dea5908df6e5c37006353e93c5ab3ea362a",
+      "name": "aetherlang-v0.3.3-web.zip",
+      "size": 281819
+    },
+    {
+      "digest": "sha256:315de52a602f9d9b44255c6dd5a579b74cfa1f423db14d470a656ec295e6158a",
+      "name": "aetherlang-v0.3.3-windows-x86_64.zip",
+      "size": 2175286
+    },
+    {
+      "digest": "sha256:d2b5252ceea5fb4a46abc3b3494aa4675082151bd7712fc33f78f97f2aaea575",
+      "name": "MANIFEST-SHA256SUMS",
+      "size": 725
+    },
+    {
+      "digest": "sha256:d5076ace4b717a415381d3c771c375779d5f571331927665169b43330885768f",
+      "name": "SHA256SUMS",
+      "size": 699
+    }
+  ],
+  "prerelease": false,
+  "tag": "v0.3.3",
+  "url": "https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.3"
+}

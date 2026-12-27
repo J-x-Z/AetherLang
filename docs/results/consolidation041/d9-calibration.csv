@@ -1,0 +1,15 @@
+revision,compiler_sha12,file,section,graph,dtype,backend,numerator,denominator,fixed_ids,runs,events,words,max_ulp,nan_differences,selected_p50_ns,portable_p50_ns,selected_p95_ns,portable_p95_ns,ratio_p50,ratio_p95,raw_cpu_gap,detail
+83fd9e4484ed,39ae5be270ed,raw/direct-8zt1bh8w/pair-0/report.json,measured_objects,labels,u32,llvm,27,30,,101,,4097,,,361.0666667,425,363.8666667,430.5333333,0.8495686275,0.8451532982,0,seed=7129 ids=3 warmup=5 fused=1 fallback_refused
+83fd9e4484ed,39ae5be270ed,raw/direct-8zt1bh8w/pair-1/report.json,measured_objects,labels,u32,llvm,27,30,,101,,4097,,,361.0666667,425,361.1333333,433.3333333,0.8495686275,0.8333846154,0,seed=7130 ids=3 warmup=5 fused=1 fallback_refused
+83fd9e4484ed,39ae5be270ed,raw/direct-8zt1bh8w/pair-2/report.json,measured_objects,labels,u32,llvm,27,30,,101,,4097,,,363.8666667,463.8666667,366.6666667,486.1333333,0.7844208106,0.7542512342,0,seed=7131 ids=3 warmup=5 fused=1 fallback_refused
+83fd9e4484ed,39ae5be270ed,raw/direct-8zt1bh8w/pair-3/report.json,measured_objects,labels,u32,llvm,27,30,,101,,4097,,,355.5333333,419.4666667,361.1333333,436.0666667,0.8475842339,0.8281608317,0,seed=7132 ids=3 warmup=5 fused=1 fallback_refused
+83fd9e4484ed,39ae5be270ed,raw/direct-8zt1bh8w/pair-4/report.json,measured_objects,labels,u32,llvm,27,30,,101,,4097,,,366.6666667,472.2,372.2,497.2,0.7765071297,0.7485921158,0,seed=7133 ids=3 warmup=5 fused=1 fallback_refused
+83fd9e4484ed,39ae5be270ed,raw/direct-8zt1bh8w/pairs.json,auto_selected,labels,u32,llvm,5,5,,,,,,,,,,,,,,raw_fused_cpu_wins=5
+83fd9e4484ed,39ae5be270ed,raw/direct-8zt1bh8w/pairs.json,auto_selected,labels,u32,c,0,5,,,,,,,,,,,,,,raw_fused_cpu_wins=0
+83fd9e4484ed,39ae5be270ed,raw/direct-8zt1bh8w/pairs.json,auto_selected,labels,u32,direct-llvm,0,5,,,,,,,,,,,,,,raw_fused_cpu_wins=2
+83fd9e4484ed,39ae5be270ed,raw/direct-8zt1bh8w/pairs.json,auto_selected,labels,u32,isa,0,5,,,,,,,,,,,,,,raw_fused_cpu_wins=0
+83fd9e4484ed,39ae5be270ed,raw/direct-8zt1bh8w/pairs.json,auto_selected,labels,u32,metal,0,5,,,,,,,,,,,,,,device
+83fd9e4484ed,39ae5be270ed,raw/direct-8zt1bh8w/pairs.json,auto_selected,labels,u32,vulkan,0,5,,,,,,,,,,,,,,device
+83fd9e4484ed,39ae5be270ed,raw/direct-8zt1bh8w/pairs.json,auto_selected,labels,u32,wasm,0,0,,,,,,,,,,,,,,not admitted to native selection
+83fd9e4484ed,39ae5be270ed,raw/direct-8zt1bh8w/pairs.json,linked_faster_p50_ns,labels,u32,selected_vs_portable,5,5,,,,,,,,,,,0.8475842339,,,losses=0 ties=0 range=0.776507..0.849569
+83fd9e4484ed,39ae5be270ed,raw/direct-8zt1bh8w/pairs.json,linked_faster_p95_ns,labels,u32,selected_vs_portable,5,5,,,,,,,,,,,,0.8281608317,,losses=0 ties=0 range=0.748592..0.845153

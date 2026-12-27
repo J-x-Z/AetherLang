@@ -1,0 +1,58 @@
+revision,compiler_sha12,file,section,graph,dtype,backend,numerator,denominator,fixed_ids,runs,events,words,max_ulp,nan_differences,selected_p50_ns,portable_p50_ns,selected_p95_ns,portable_p95_ns,ratio_p50,ratio_p95,raw_cpu_gap,detail
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/result.json,host_rejected,hadamard,f32,host,132,132,,,,,,,,,,,,,,
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/result.json,host_rejected_run,hadamard,f32,host,105,105,,,,,,,,,,,,,,
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/result.json,fixed_host_plans,hadamard,f32,host,21,21,,1260,1980,483735,0,128,,,,,,,,events=symbol calls; includes mixed plans
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/hadamard/report.json,verified_candidates,hadamard,f32,llvm,3,3,3,,360,73890,0,280,,,,,,,,generated=3 bitwise=1 rejected=0 events=symbol_calls
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/hadamard/report.json,verified_candidates,hadamard,f32,c,3,3,3,,420,73890,0,140,,,,,,,,generated=3 bitwise=2 rejected=0 events=symbol_calls
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/hadamard/report.json,verified_candidates,hadamard,f32,direct-llvm,6,6,6,,780,147780,0,560,,,,,,,,generated=6 bitwise=2 rejected=0 events=symbol_calls
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/hadamard/report.json,verified_candidates,hadamard,f32,isa,3,3,3,,420,73890,0,280,,,,,,,,generated=3 bitwise=1 rejected=0 events=symbol_calls
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/hadamard/report.json,verified_candidates,hadamard,f32,metal,0,3,0,,0,0,,0,,,,,,,,generated=0 bitwise=0 rejected=3 events=device_passes strict float GPU contract unavailable
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/hadamard/report.json,verified_candidates,hadamard,f32,vulkan,0,3,0,,0,0,,0,,,,,,,,generated=0 bitwise=0 rejected=3 events=device_passes strict float GPU contract unavailable
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/hadamard/report.json,verified_candidates,hadamard,f32,wasm,3,3,0,,0,12303,0,4,,,,,,,,generated=3 bitwise=1 rejected=0 events=outside_ACX
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/result.json,split_complex,hadamard,f32_vs_f64,host,5,5,,,,,,,,,,,,,,pairs_each=17 amplitude_abs=6.37953e-08 probability_abs=1.51647e-07 norm_abs=1.56462e-07
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/result.json,host_rejected,scale,f32,host,30,30,,,,,,,,,,,,,,
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/result.json,host_rejected_run,scale,f32,host,25,25,,,,,,,,,,,,,,
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/result.json,fixed_host_plans,scale,f32,host,5,5,,300,300,115175,0,64,,,,,,,,events=symbol calls; includes mixed plans
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/scale/report.json,verified_candidates,scale,f32,llvm,1,1,1,,60,24630,0,0,,,,,,,,generated=1 bitwise=1 rejected=0 events=symbol_calls
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/scale/report.json,verified_candidates,scale,f32,c,1,1,1,,60,24630,0,140,,,,,,,,generated=1 bitwise=0 rejected=0 events=symbol_calls
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/scale/report.json,verified_candidates,scale,f32,direct-llvm,2,2,2,,120,49260,0,0,,,,,,,,generated=2 bitwise=2 rejected=0 events=symbol_calls
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/scale/report.json,verified_candidates,scale,f32,isa,1,1,1,,60,24630,0,0,,,,,,,,generated=1 bitwise=1 rejected=0 events=symbol_calls
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/scale/report.json,verified_candidates,scale,f32,metal,0,1,0,,0,0,,0,,,,,,,,generated=0 bitwise=0 rejected=1 events=device_passes strict float GPU contract unavailable
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/scale/report.json,verified_candidates,scale,f32,vulkan,0,1,0,,0,0,,0,,,,,,,,generated=0 bitwise=0 rejected=1 events=device_passes strict float GPU contract unavailable
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/scale/report.json,verified_candidates,scale,f32,wasm,1,1,0,,0,4101,0,0,,,,,,,,generated=1 bitwise=1 rejected=0 events=outside_ACX
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/result.json,host_rejected,labels,u32,host,98,98,,,,,,,,,,,,,,
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/result.json,host_rejected_run,labels,u32,host,75,75,,,,,,,,,,,,,,
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/result.json,fixed_host_plans,labels,u32,host,15,15,,900,1380,345525,0,0,,,,,,,,events=symbol calls; includes mixed plans
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/result.json,fixed_device_passes,labels,u32,metal>metal,2,2,,1,2,4097,0,0,,,,,,,,upload_B=32776 download_B=16388
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/result.json,fixed_device_passes,labels,u32,metal>vulkan,2,2,,1,2,4097,0,0,,,,,,,,upload_B=65552 download_B=32776
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/result.json,fixed_device_passes,labels,u32,vulkan>metal,2,2,,1,2,4097,0,0,,,,,,,,upload_B=65552 download_B=32776
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/result.json,fixed_device_passes,labels,u32,vulkan>vulkan,2,2,,1,2,4097,0,0,,,,,,,,upload_B=32776 download_B=16388
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/labels/report.json,verified_candidates,labels,u32,llvm,3,3,3,,180,73890,0,0,,,,,,,,generated=3 bitwise=3 rejected=0 events=symbol_calls
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/labels/report.json,verified_candidates,labels,u32,c,3,3,3,,180,73890,0,0,,,,,,,,generated=3 bitwise=3 rejected=0 events=symbol_calls
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/labels/report.json,verified_candidates,labels,u32,direct-llvm,9,9,9,,600,221670,0,0,,,,,,,,generated=9 bitwise=9 rejected=0 events=symbol_calls
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/labels/report.json,verified_candidates,labels,u32,isa,6,6,6,,420,147780,0,0,,,,,,,,generated=6 bitwise=6 rejected=0 events=symbol_calls
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/labels/report.json,verified_candidates,labels,u32,metal,3,3,2,,4,13653,0,0,,,,,,,,generated=3 bitwise=3 rejected=0 events=device_passes differential_passes=18
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/labels/report.json,verified_candidates,labels,u32,vulkan,3,3,2,,4,13653,0,0,,,,,,,,generated=3 bitwise=3 rejected=0 events=device_passes differential_passes=18
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/labels/report.json,verified_candidates,labels,u32,wasm,3,3,0,,0,12303,0,0,,,,,,,,generated=3 bitwise=3 rejected=0 events=outside_ACX
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/result.json,expected_rejections,AC1,various,unavailable_or_invalid,8,8,,,,,,,,,,,,,,cuda float64 forward mixed orphan shift webgpu wide
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/abi-rm_t6n93/result.json,abi_kernels,AC1,f32+u32,isa+direct-llvm,7,7,,,9464,287084,,0,,,,,,,,lanes=4+8
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/wasm-1mcuvvhn/result.json,node_graphs,hadamard,f32,scalar,1,1,,,,4097,0,0,,,,,,,,separate memories; not ACX
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/wasm-1mcuvvhn/result.json,node_graphs,hadamard,f32,simd128,1,1,,,,4097,0,0,,,,,,,,separate memories; not ACX
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/wasm-1mcuvvhn/result.json,node_graphs,scale,f32,scalar,1,1,,,,4097,0,0,,,,,,,,separate memories; not ACX
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/wasm-1mcuvvhn/result.json,node_graphs,scale,f32,simd128,1,1,,,,4097,0,0,,,,,,,,separate memories; not ACX
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/wasm-1mcuvvhn/result.json,node_graphs,labels,u32,scalar,1,1,,,,4097,0,0,,,,,,,,separate memories; not ACX
+52f97462d207,39ae5be270ed,raw/direct-r0r3dlgc/wasm-1mcuvvhn/result.json,node_graphs,labels,u32,simd128,1,1,,,,4097,0,0,,,,,,,,separate memories; not ACX
+52f97462d207,39ae5be270ed,raw/direct-smwl_j5d/pair-0/report.json,measured_objects,labels,u32,llvm,27,30,,101,,4097,,,552.7333333,666.6666667,558.3333333,691.6666667,0.8291,0.8072289157,0,seed=7129 ids=3 warmup=5 fused=1 fallback_refused
+52f97462d207,39ae5be270ed,raw/direct-smwl_j5d/pair-1/report.json,measured_objects,labels,u32,llvm,27,30,,101,,4097,,,827.7333333,1261.133333,833.3333333,1272.2,0.6563408574,0.6550332757,0,seed=7130 ids=3 warmup=5 fused=1 fallback_refused
+52f97462d207,39ae5be270ed,raw/direct-smwl_j5d/pair-2/report.json,measured_objects,labels,u32,llvm,27,30,,101,,4097,,,619.4,763.8666667,627.7333333,783.3333333,0.8108744982,0.8013617021,0.01520703554,seed=7131 ids=3 warmup=5 fused=1 fallback_refused
+52f97462d207,39ae5be270ed,raw/direct-smwl_j5d/pair-3/report.json,measured_objects,labels,u32,llvm,27,30,,101,,4097,,,613.8666667,722.2666667,616.6666667,736.0666667,0.8499169282,0.8377864324,0,seed=7132 ids=3 warmup=5 fused=1 fallback_refused
+52f97462d207,39ae5be270ed,raw/direct-smwl_j5d/pair-4/report.json,measured_objects,labels,u32,direct-llvm,27,30,,101,,4097,,,436.1333333,550,438.9333333,575,0.792969697,0.7633623188,0,seed=7133 ids=9 warmup=5 fused=1 fallback_refused
+52f97462d207,39ae5be270ed,raw/direct-smwl_j5d/pairs.json,auto_selected,labels,u32,llvm,4,5,,,,,,,,,,,,,,raw_fused_cpu_wins=3
+52f97462d207,39ae5be270ed,raw/direct-smwl_j5d/pairs.json,auto_selected,labels,u32,c,0,5,,,,,,,,,,,,,,raw_fused_cpu_wins=0
+52f97462d207,39ae5be270ed,raw/direct-smwl_j5d/pairs.json,auto_selected,labels,u32,direct-llvm,1,5,,,,,,,,,,,,,,raw_fused_cpu_wins=2
+52f97462d207,39ae5be270ed,raw/direct-smwl_j5d/pairs.json,auto_selected,labels,u32,isa,0,5,,,,,,,,,,,,,,raw_fused_cpu_wins=0
+52f97462d207,39ae5be270ed,raw/direct-smwl_j5d/pairs.json,auto_selected,labels,u32,metal,0,5,,,,,,,,,,,,,,device
+52f97462d207,39ae5be270ed,raw/direct-smwl_j5d/pairs.json,auto_selected,labels,u32,vulkan,0,5,,,,,,,,,,,,,,device
+52f97462d207,39ae5be270ed,raw/direct-smwl_j5d/pairs.json,auto_selected,labels,u32,wasm,0,0,,,,,,,,,,,,,,not admitted to native selection
+52f97462d207,39ae5be270ed,raw/direct-smwl_j5d/pairs.json,linked_faster_p50_ns,labels,u32,selected_vs_portable,5,5,,,,,,,,,,,0.8108744982,,,losses=0 ties=0 range=0.656341..0.849917
+52f97462d207,39ae5be270ed,raw/direct-smwl_j5d/pairs.json,linked_faster_p95_ns,labels,u32,selected_vs_portable,5,5,,,,,,,,,,,,0.8013617021,,losses=0 ties=0 range=0.655033..0.837786

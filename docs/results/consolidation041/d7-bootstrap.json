@@ -1,0 +1,873 @@
+{
+  "command_count": 237,
+  "complete": true,
+  "steps": [
+    "emit",
+    "diff",
+    "changes",
+    "llvm",
+    "cross"
+  ],
+  "package": {
+    "c": {
+      "checks": 144,
+      "stage4": "5cdd24cf2a9ac1d82d3f57123586445cd9e4da03358e614f5ab8e4d40078687e",
+      "generated_c": "f9259e62cd1344cc74b180b576486485a3205ca1cbecf98276b276c830cedc0a",
+      "receipt": "4d8a58609aa73fbadf620629626d9ae8d7808cb3e7b00488ee114d6935533036"
+    },
+    "llvm": {
+      "checks": 144,
+      "stage4": "5cdd24cf2a9ac1d82d3f57123586445cd9e4da03358e614f5ab8e4d40078687e",
+      "generated_c": "f9259e62cd1344cc74b180b576486485a3205ca1cbecf98276b276c830cedc0a",
+      "receipt": "687f9d2e87867c19f9632e98819de8dec903ccc4d3a18b1d07441ac4f7970a3c"
+    },
+    "regular": {
+      "entry": "src_aether/core/aethc.aeth",
+      "seed_sha256": "5cdd24cf2a9ac1d82d3f57123586445cd9e4da03358e614f5ab8e4d40078687e",
+      "executable_sha256": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+      "backend": "llvm",
+      "fixed_point": {
+        "c": {
+          "sha256": "a1788b522933fdc4174f830933a4d9be28e7c0a2528970031788982689e4fc7a",
+          "bytes": 5974866
+        },
+        "ll": {
+          "sha256": "b72f37b73cecbbbd83d5c0b3351987465a88ff6d00f5e5496406b3cc1e21e671",
+          "bytes": 8002406
+        }
+      }
+    }
+  },
+  "emit": {
+    "c": {
+      "sha256": "a1788b522933fdc4174f830933a4d9be28e7c0a2528970031788982689e4fc7a",
+      "bytes": 5974866
+    },
+    "ll": {
+      "sha256": "b72f37b73cecbbbd83d5c0b3351987465a88ff6d00f5e5496406b3cc1e21e671",
+      "bytes": 8002406
+    },
+    "core-c": {
+      "sha256": "f9259e62cd1344cc74b180b576486485a3205ca1cbecf98276b276c830cedc0a",
+      "bytes": 5974866
+    },
+    "core-ll": {
+      "sha256": "b9e46b1dc3d3a5e3a5cac1b4e4cc76dbe12d51672a402973a8fecf59f2753687",
+      "bytes": 8002406
+    }
+  },
+  "diff": {
+    "tools": {
+      "seed": "51ef4dfc87c6d67d350893173c2983952aafff5d8f69a9b457be275b0ff76665",
+      "seed-c": "596b8f40e922e8450eb45d243c51dc7b8846e47ee0a5df256b15e50c66f5f211",
+      "core": "5cdd24cf2a9ac1d82d3f57123586445cd9e4da03358e614f5ab8e4d40078687e",
+      "native": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401"
+    },
+    "seed": 20261226,
+    "rounds": 32,
+    "c_stage4_same_as_installed_core": true,
+    "frontend": [
+      {
+        "name": "block_values.aeth",
+        "sha256": "4a9778a2723d15d9e61498d1d59f4acbbec27f735fb55167e1ebe2fc429a3892",
+        "expected": true,
+        "codes": {
+          "seed": 0,
+          "seed-c": 0,
+          "core": 0,
+          "native": 0
+        }
+      },
+      {
+        "name": "generic_values.aeth",
+        "sha256": "98053de7ee99085e3248d514d4fe0788d3c9b06635c697b6bac9a0fb3677eb32",
+        "expected": true,
+        "codes": {
+          "seed": 0,
+          "seed-c": 0,
+          "core": 0,
+          "native": 0
+        }
+      },
+      {
+        "name": "step.ath",
+        "sha256": "95e7798279ee5a16cfea212ed096a507c3a34e28c2e8cdbbca7b904bd32b5be3",
+        "expected": true,
+        "codes": {
+          "seed": 0,
+          "seed-c": 0,
+          "core": 0,
+          "native": 0
+        }
+      },
+      {
+        "name": "literal_control_flow.aeth",
+        "sha256": "22076db1b5d5a331a6e4820845613b648885cc9ca4f33b09dd172a9c4e2c4c29",
+        "expected": true,
+        "codes": {
+          "seed": 0,
+          "seed-c": 0,
+          "core": 0,
+          "native": 0
+        }
+      },
+      {
+        "name": "literal_tail.aeth",
+        "sha256": "c66b2af6392332538e8c24ba57feb0d46eae31e18304d4aac7bfc459b7276968",
+        "expected": true,
+        "codes": {
+          "seed": 0,
+          "seed-c": 0,
+          "core": 0,
+          "native": 0
+        }
+      },
+      {
+        "name": "parse.aeth",
+        "sha256": "704630db8615cf698599dca41afc6970fd48367b5452fcb176f1d4125d700473",
+        "expected": false,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "lex.aeth",
+        "sha256": "09096d6376b689959d2451924f793613a54ba8398af5389ebf3484bc5616d6cd",
+        "expected": false,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "type.aeth",
+        "sha256": "0d014067d88516c675aac5c6a360db36043eb0f3f1306be7a1f2d848cd13695f",
+        "expected": false,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutable.aeth",
+        "sha256": "a9a9d60734829f7b53da9426340fe27c240c061cf547cda77a5d5e0f45730586",
+        "expected": false,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "unknown.aeth",
+        "sha256": "7bca678e74ca5b5a5bd2e8a1ddbc2575c4e2ca7e654c0c68c5a151dfb8c4962b",
+        "expected": false,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "generic.aeth",
+        "sha256": "093bd121ada8b8bf86bfaef9a45634c6aeb25dd49aed84a496589170c9baa027",
+        "expected": false,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0000.aeth",
+        "sha256": "8ad08ef9fc759a7cfd5ddc6410a2b676594295afac710d4c8a03933698d34d4e",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0001.aeth",
+        "sha256": "d2e81f9e643da5f068fc5c95fc1b99a1ef990a16daee32ebfbb22e1f165353b2",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0002.ath",
+        "sha256": "d6e8a3459e14e86457ff06d66ba6db4fae7a06bdef3882cb39a2646c1d36be54",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0003.aeth",
+        "sha256": "28592ab2ff24c922d972e671b6f644982529a8cbcc2ea8b0d561d54f30056436",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0004.aeth",
+        "sha256": "f496315f72b87c0b75aa6e1201918fb115ac2125806e9b0c60b25ee007403f98",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0005.ath",
+        "sha256": "179b222a1956fd822b17bb4b0abcd163d7e27f56023bb500e8aaeb13b78f2246",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0006.aeth",
+        "sha256": "fb9a8313aee3cb956114df167a785cbda15c1fa5d946ddccda0f9bcb5a5b3e86",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0007.aeth",
+        "sha256": "85c8ccd0b847a06981a5842a09ab9bb99c367eda7efb1f1b58e687fe657126a1",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0008.ath",
+        "sha256": "0741b9d78ae45f0b2944ef86b5b32b8f3cafe61c818273103e0ca168b9e7d603",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0009.aeth",
+        "sha256": "0c75fb5c4298493a2918555dd4ed74207483ccfc33065829b417003a4967a91b",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0010.aeth",
+        "sha256": "8a7d29ae97b4606e66f5d6a9de98754f0a83da589d1396337fc684ee7c85db9f",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0011.ath",
+        "sha256": "acb6359cc7d7f92f25d781985c976eb76fc9360bcbf6e3903a5d78c0bb3f8081",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0012.aeth",
+        "sha256": "29a00c700a749621195431ce806df490c57de0619745fdae50a747273ec39b2a",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0013.aeth",
+        "sha256": "b49839211e077c5ac84bebe07288739e64e7ed2a5cc3921b9f9c33ccf9743df0",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0014.ath",
+        "sha256": "8590f49e01fc9133444b733fa8832a81de9b0b7b7cec525ee7b1f5a9c0e48ef2",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0015.aeth",
+        "sha256": "e4bff7fbcac1812f9fdc06dcea60a6637d121a6db806a976247230d371a3c872",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0016.aeth",
+        "sha256": "767168f20340057227dbcb15bdcfb0539c5938ef271bdc4cd7788b1166bc9895",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0017.ath",
+        "sha256": "57ab313333183f1acccd53db1acd0f15e503a9b74933814f9894abf093ff915f",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0018.aeth",
+        "sha256": "8011903bd0cfac8512425c68e3d2a5b994bc4d7c82859143f54fea5a3ca96453",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0019.aeth",
+        "sha256": "f86e466f0db138d7cf1d02747492fc7f4824fbe1a5deba151a5c0df234836ead",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0020.ath",
+        "sha256": "6cd3c5b2c192b8953e8706585628253ca2c3da0dbbc3eff0573c2bc4da0f9c40",
+        "expected": null,
+        "codes": {
+          "seed": 0,
+          "seed-c": 0,
+          "core": 0,
+          "native": 0
+        }
+      },
+      {
+        "name": "mutate-0021.aeth",
+        "sha256": "287319b0f1ce5fc6e0ea5847f90f136d43d32d71b006072c714596278cd3ec5d",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0022.aeth",
+        "sha256": "3c18742a6086d66e294ea96d8cd5c2ce8b0ed37832d67df70e4d626246149464",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0023.ath",
+        "sha256": "f7d7e43fcbcd7f583e8be905f7cdca7d8f19dbb8946700ed64b7ad6aef7ce1a4",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0024.aeth",
+        "sha256": "e8b1a0bf781f56928442ec4973f94f043a6cc7d2393e762770eaa3815bf2304e",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0025.aeth",
+        "sha256": "fd2a0680469a64cbe1d7c4794ba46cdcbe1c1a81afbf34a781c6f2b59b192619",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0026.ath",
+        "sha256": "4df136c8a1d1ecbfdfa21c46945f00f64d24162c2ef768bcb3c9f45087c321c9",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0027.aeth",
+        "sha256": "9fceece21232227180d0c7f86ad3815c64411a56271f91ccaaa8104e4ce04d5a",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0028.aeth",
+        "sha256": "384f115cfbd5704262681acaf2adb659d012063d04a0890c1c3cedef2bf623f4",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0029.ath",
+        "sha256": "d5d15575489d52c5cfbb7d36ac7b67e350b80092c9cfa5bcfcf29e0ee53872d1",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0030.aeth",
+        "sha256": "afd26e44ac81046a30b4fe0a1a0042109e020936f83302932fbdcfd3f6f61d33",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      },
+      {
+        "name": "mutate-0031.aeth",
+        "sha256": "d5e3fbb103a56977abd7a6e4b0eca58e95880d804cf2abdabed6163e02ab28c8",
+        "expected": null,
+        "codes": {
+          "seed": 1,
+          "seed-c": 1,
+          "core": 1,
+          "native": 1
+        }
+      }
+    ],
+    "arithmetic": {
+      "seed-c": "50f3670cdb698b3f83dd6fd361760a6f700940a25977405786fc2410f2de694c",
+      "seed-llvm": "2f193ba870b536946c56b6569b2f1026a7585ac269a55f455efddaa70f69e8a9",
+      "seed-c-c": "50f3670cdb698b3f83dd6fd361760a6f700940a25977405786fc2410f2de694c",
+      "core-c": "16ec07c296c7739f662af7ea64374f2db28714964a26f6b92a30d8374f75b8b0",
+      "core-llvm": "b494b747e4b049f6f6b134adadc6d1c6866a81f82fe3ec7d0d23dcd930c6ec36",
+      "native-c": "16ec07c296c7739f662af7ea64374f2db28714964a26f6b92a30d8374f75b8b0",
+      "native-llvm": "b494b747e4b049f6f6b134adadc6d1c6866a81f82fe3ec7d0d23dcd930c6ec36"
+    },
+    "quality_archive": "e123f9bed1721bc6f3d116b96ca1b7a04150f377adad1299751d165defdbbab2",
+    "input": "b13038b9bf62196c267ed71fdf38023e59d9e4f775890522f568b00ac1d052c0",
+    "oracle": "a04980685dc93718b51f8c15bf065b13dc0d0bb4c8e2c2bd088dd5f29d68796c",
+    "samples": 256
+  },
+  "changes": {
+    "archive": "76f1686d1a294c7294ab41c22311aa64c65354db9319d87c4b9ae2585fe7a3f0",
+    "cli": 72,
+    "edits": 18,
+    "rejected": 52,
+    "records": 132,
+    "executions": 96,
+    "returns": 96,
+    "old_mismatches": [
+      {
+        "file": "naked_hash.aeth",
+        "before": [
+          [
+            1,
+            "E2402",
+            13,
+            15
+          ],
+          [
+            1,
+            "E2402",
+            9,
+            38
+          ]
+        ],
+        "after": [
+          1,
+          "E2402",
+          16,
+          20
+        ]
+      },
+      {
+        "file": "unicode_script.ath",
+        "before": [
+          [
+            1,
+            "E2001",
+            53,
+            60
+          ],
+          [
+            1,
+            "E1101",
+            53,
+            60
+          ]
+        ],
+        "after": [
+          1,
+          "E2001",
+          53,
+          60
+        ]
+      },
+      {
+        "file": "unicode_script_inline.ath",
+        "before": [
+          [
+            1,
+            "E2001",
+            30,
+            33
+          ],
+          [
+            1,
+            "E1101",
+            30,
+            33
+          ]
+        ],
+        "after": [
+          1,
+          "E2001",
+          30,
+          33
+        ]
+      },
+      {
+        "file": "unicode_script_id.ath",
+        "before": [
+          [
+            1,
+            "E2001",
+            48,
+            54
+          ],
+          [
+            1,
+            "E1101",
+            48,
+            54
+          ]
+        ],
+        "after": [
+          1,
+          "E2001",
+          48,
+          54
+        ]
+      },
+      {
+        "file": "script_id_only.ath",
+        "before": [
+          [
+            1,
+            "E2001",
+            48,
+            54
+          ],
+          [
+            1,
+            "E1101",
+            48,
+            54
+          ]
+        ],
+        "after": [
+          1,
+          "E2001",
+          48,
+          54
+        ]
+      },
+      {
+        "file": "script_emoji.ath",
+        "before": [
+          [
+            1,
+            "E2001",
+            30,
+            37
+          ],
+          [
+            1,
+            "E1101",
+            30,
+            37
+          ]
+        ],
+        "after": [
+          1,
+          "E2001",
+          30,
+          37
+        ]
+      },
+      {
+        "file": "script_emoji_before.ath",
+        "before": [
+          [
+            1,
+            "E2001",
+            39,
+            46
+          ],
+          [
+            1,
+            "E1101",
+            39,
+            46
+          ]
+        ],
+        "after": [
+          1,
+          "E2001",
+          39,
+          46
+        ]
+      },
+      {
+        "file": "script_single_before.ath",
+        "before": [
+          [
+            1,
+            "E2001",
+            40,
+            47
+          ],
+          [
+            1,
+            "E1101",
+            40,
+            47
+          ]
+        ],
+        "after": [
+          1,
+          "E2001",
+          40,
+          47
+        ]
+      },
+      {
+        "file": "script_duplicate.ath",
+        "before": [
+          [
+            1,
+            "CORE",
+            18,
+            21
+          ],
+          [
+            1,
+            "E1101",
+            18,
+            21
+          ]
+        ],
+        "after": [
+          1,
+          "E2003",
+          18,
+          21
+        ]
+      }
+    ]
+  },
+  "llvm": {
+    "checks": 123,
+    "ir": "b9e46b1dc3d3a5e3a5cac1b4e4cc76dbe12d51672a402973a8fecf59f2753687",
+    "receipt": "d57d1e9ae876831c9796c62d7af765ccaa15fd82fa26d41d9117a4b46c4512a9"
+  },
+  "cross": {
+    "old-new-aethc-llvm": {
+      "seed": "2bbd533bd1730c4d57bc3cb20f2049c3ef327fe92780f9c84b1db19090055d3a",
+      "source": "02e618e8462339054209dea6390e378bc024b2c2",
+      "binary": "a7e864c6ed1cbc3d5e26ef9c76fd5697573307f4dfeabb467c82f5d527d627f3",
+      "outputs": {
+        "c": {
+          "sha256": "a1788b522933fdc4174f830933a4d9be28e7c0a2528970031788982689e4fc7a",
+          "bytes": 5974866
+        },
+        "ll": {
+          "sha256": "b72f37b73cecbbbd83d5c0b3351987465a88ff6d00f5e5496406b3cc1e21e671",
+          "bytes": 8002406
+        }
+      }
+    },
+    "old-new-aethc-c-c": {
+      "seed": "1269fd2b1420115739d358ee408025c4340cb7e70b44dd2f9da1f421fed0306d",
+      "source": "02e618e8462339054209dea6390e378bc024b2c2",
+      "binary": "4d9c03541a1f13f968228d44ec7426be1283dcb2ea1f74bf95a8b3a4392ed77a",
+      "outputs": {
+        "c": {
+          "sha256": "a1788b522933fdc4174f830933a4d9be28e7c0a2528970031788982689e4fc7a",
+          "bytes": 5974866
+        },
+        "ll": {
+          "sha256": "b72f37b73cecbbbd83d5c0b3351987465a88ff6d00f5e5496406b3cc1e21e671",
+          "bytes": 8002406
+        }
+      }
+    },
+    "old-new-aethc-native-llvm": {
+      "seed": "3611f072118319a2591bb0879324fbc6882c0953b69428e0c2146dff9f4b95fd",
+      "source": "02e618e8462339054209dea6390e378bc024b2c2",
+      "binary": "11f9640ea48fbab321b8d5068d76a6d1156e7b3ff12c8227afb6044f9874d8a7",
+      "outputs": {
+        "c": {
+          "sha256": "a1788b522933fdc4174f830933a4d9be28e7c0a2528970031788982689e4fc7a",
+          "bytes": 5974866
+        },
+        "ll": {
+          "sha256": "b72f37b73cecbbbd83d5c0b3351987465a88ff6d00f5e5496406b3cc1e21e671",
+          "bytes": 8002406
+        }
+      }
+    },
+    "new-old-aethc-llvm": {
+      "seed": "51ef4dfc87c6d67d350893173c2983952aafff5d8f69a9b457be275b0ff76665",
+      "source": "38887b523708d3d50dce7d9ecba237b8429d3079",
+      "binary": "bfabd72c4270ec59f23b076dd97098ec5c5bc48133f3f1b8c88544a054c625f1",
+      "outputs": {
+        "c": {
+          "sha256": "b8068769a2d8bc5c30a483f960d54392b09f77efe80180f6bf81b4e72fbdc587",
+          "bytes": 5919230
+        },
+        "ll": {
+          "sha256": "482fde419c76bb410845ae5a4ece197f7a57f9263d72d2adfaaf247c1ee122a5",
+          "bytes": 7933571
+        }
+      }
+    },
+    "new-old-aethc-c-c": {
+      "seed": "596b8f40e922e8450eb45d243c51dc7b8846e47ee0a5df256b15e50c66f5f211",
+      "source": "38887b523708d3d50dce7d9ecba237b8429d3079",
+      "binary": "d16fea968abd30dd5666c705f46af4679a77437f3db16c98eef95bf0f73f4bc9",
+      "outputs": {
+        "c": {
+          "sha256": "b8068769a2d8bc5c30a483f960d54392b09f77efe80180f6bf81b4e72fbdc587",
+          "bytes": 5919230
+        },
+        "ll": {
+          "sha256": "482fde419c76bb410845ae5a4ece197f7a57f9263d72d2adfaaf247c1ee122a5",
+          "bytes": 7933571
+        }
+      }
+    },
+    "new-old-aethc-native-llvm": {
+      "seed": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+      "source": "38887b523708d3d50dce7d9ecba237b8429d3079",
+      "binary": "b694b30d2c9024e7d89f0719d82263bab3af0235eaf26ffc881368cd045daaa5",
+      "outputs": {
+        "c": {
+          "sha256": "b8068769a2d8bc5c30a483f960d54392b09f77efe80180f6bf81b4e72fbdc587",
+          "bytes": 5919230
+        },
+        "ll": {
+          "sha256": "482fde419c76bb410845ae5a4ece197f7a57f9263d72d2adfaaf247c1ee122a5",
+          "bytes": 7933571
+        }
+      }
+    }
+  }
+}

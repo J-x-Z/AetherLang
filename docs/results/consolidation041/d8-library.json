@@ -1,0 +1,3005 @@
+{
+  "contracts": {
+    "intervals": 32640,
+    "driver": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+    "kernel": "e5f218ba7da1022b33f424704ce1cfc82e8a49d4edf5e09b0db14a8001100523",
+    "checks": {
+      "c-O0": {
+        "asset_gate": {
+          "cert": "525503adf06908a23f7713f2b12f826158888df8e8a366e680a67c2ccc17b544",
+          "ir": "d116c9b4d29df6c5b368579ca20d9ddff3cc577c1ae88139658eeb6029477e04",
+          "claims": {
+            "asset_authorize": [
+              "precondition",
+              "precondition",
+              "precondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition"
+            ],
+            "asset_checked_len": [
+              "precondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition"
+            ],
+            "asset_pending": [
+              "precondition",
+              "no-wrap",
+              "postcondition",
+              "no-wrap",
+              "postcondition"
+            ]
+          }
+        },
+        "proofs": {
+          "cert": "c9ce88f687f71027b686a9850638dde057eed81815d231125c2e64ab86f139f1",
+          "ir": "123e8a47a18159c977c3d8e20a36a431593d2d0d208174d9d4016f21144e8e3f",
+          "claims": {
+            "aq_index": [
+              "precondition",
+              "precondition",
+              "postcondition",
+              "no-wrap",
+              "postcondition"
+            ],
+            "aq_advance": [
+              "precondition",
+              "precondition",
+              "precondition",
+              "no-wrap",
+              "no-wrap",
+              "no-wrap",
+              "postcondition",
+              "no-wrap",
+              "no-wrap",
+              "postcondition"
+            ],
+            "pauli_code": [
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition"
+            ],
+            "qt_bytes": [
+              "postcondition",
+              "postcondition",
+              "no-wrap",
+              "no-wrap",
+              "no-wrap",
+              "defined-division",
+              "unsigned-divmod",
+              "no-wrap",
+              "no-wrap",
+              "no-wrap",
+              "no-wrap",
+              "postcondition"
+            ],
+            "stream_count": [
+              "postcondition",
+              "postcondition",
+              "no-wrap",
+              "defined-division",
+              "unsigned-divmod",
+              "no-wrap",
+              "postcondition"
+            ],
+            "residue": [
+              "precondition",
+              "precondition",
+              "defined-division",
+              "unsigned-divmod",
+              "postcondition"
+            ],
+            "bound": [
+              "precondition",
+              "precondition",
+              "defined-division",
+              "unsigned-divmod",
+              "postcondition"
+            ],
+            "low": [
+              "precondition",
+              "precondition",
+              "precondition",
+              "precondition",
+              "defined-division",
+              "unsigned-divmod",
+              "postcondition",
+              "postcondition"
+            ]
+          }
+        },
+        "rejected": {
+          "wrapped": "counterexample",
+          "less": "counterexample",
+          "unsafe_zero": "counterexample",
+          "signed": "counterexample"
+        },
+        "native": "0fb5e6ce6a488f3eee3adfd81f81231df7b5f97e0ed2053f00be6a376ae654d1"
+      },
+      "c-O3": {
+        "asset_gate": {
+          "cert": "8b5d95a1559513f7a6422869dfc130e63695bb986e3ffa337d10119a494e2f95",
+          "ir": "9389b55e596bd073c8ed4b5788e527a3010b6f0118606fbd20435c3848af502b",
+          "claims": {
+            "asset_authorize": [
+              "precondition",
+              "precondition",
+              "precondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition"
+            ],
+            "asset_checked_len": [
+              "precondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition"
+            ],
+            "asset_pending": [
+              "precondition",
+              "no-wrap",
+              "postcondition",
+              "no-wrap",
+              "postcondition"
+            ]
+          }
+        },
+        "proofs": {
+          "cert": "9e4a3c26d209a3753ece852385f9f10c963a1afffe21e44bbd6a8aadce33c10b",
+          "ir": "ee15107f481ca7232b17a2a34908b0e3275570741f45817a9c5b834064965101",
+          "claims": {
+            "aq_index": [
+              "precondition",
+              "precondition",
+              "postcondition",
+              "no-wrap",
+              "postcondition"
+            ],
+            "aq_advance": [
+              "precondition",
+              "precondition",
+              "precondition",
+              "no-wrap",
+              "no-wrap",
+              "no-wrap",
+              "postcondition",
+              "no-wrap",
+              "no-wrap",
+              "postcondition"
+            ],
+            "pauli_code": [
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition"
+            ],
+            "qt_bytes": [
+              "postcondition",
+              "postcondition",
+              "no-wrap",
+              "no-wrap",
+              "no-wrap",
+              "defined-division",
+              "unsigned-divmod",
+              "no-wrap",
+              "no-wrap",
+              "no-wrap",
+              "no-wrap",
+              "postcondition"
+            ],
+            "stream_count": [
+              "postcondition",
+              "postcondition",
+              "no-wrap",
+              "defined-division",
+              "unsigned-divmod",
+              "no-wrap",
+              "postcondition"
+            ],
+            "residue": [
+              "precondition",
+              "precondition",
+              "defined-division",
+              "unsigned-divmod",
+              "postcondition"
+            ],
+            "bound": [
+              "precondition",
+              "precondition",
+              "defined-division",
+              "unsigned-divmod",
+              "postcondition"
+            ],
+            "low": [
+              "precondition",
+              "precondition",
+              "precondition",
+              "precondition",
+              "defined-division",
+              "unsigned-divmod",
+              "postcondition",
+              "postcondition"
+            ]
+          }
+        },
+        "rejected": {
+          "wrapped": "counterexample",
+          "less": "counterexample",
+          "unsafe_zero": "counterexample",
+          "signed": "counterexample"
+        },
+        "native": "d92e33c17c0f49635a84062904b173b4396bc3955472413c0fc236bfc9089ce9"
+      },
+      "llvm-O0": {
+        "asset_gate": {
+          "cert": "f45b821ad2435f224ae8026cf0a4fd4b4fb4ff55b8ff3794f64357a11842eb0a",
+          "ir": "8873f01c8033743a0c5cd246e6e2415dfd16e894c3b9b6d2f0aa25a74b8bbd20",
+          "claims": {
+            "asset_authorize": [
+              "precondition",
+              "precondition",
+              "precondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition"
+            ],
+            "asset_checked_len": [
+              "precondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition"
+            ],
+            "asset_pending": [
+              "precondition",
+              "no-wrap",
+              "postcondition",
+              "no-wrap",
+              "postcondition"
+            ]
+          }
+        },
+        "proofs": {
+          "cert": "73cc31a257f28c6517a128a19abfad17aef40196e22c8549f56fde6c23cc8a1a",
+          "ir": "de848269fdfe59555f78dc78e7b9b29bd6b69ce7bc15b40386149fd932c06bec",
+          "claims": {
+            "aq_index": [
+              "precondition",
+              "precondition",
+              "postcondition",
+              "no-wrap",
+              "postcondition"
+            ],
+            "aq_advance": [
+              "precondition",
+              "precondition",
+              "precondition",
+              "no-wrap",
+              "no-wrap",
+              "no-wrap",
+              "postcondition",
+              "no-wrap",
+              "no-wrap",
+              "postcondition"
+            ],
+            "pauli_code": [
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition"
+            ],
+            "qt_bytes": [
+              "postcondition",
+              "postcondition",
+              "no-wrap",
+              "no-wrap",
+              "no-wrap",
+              "defined-division",
+              "unsigned-divmod",
+              "no-wrap",
+              "no-wrap",
+              "no-wrap",
+              "no-wrap",
+              "postcondition"
+            ],
+            "stream_count": [
+              "postcondition",
+              "postcondition",
+              "no-wrap",
+              "defined-division",
+              "unsigned-divmod",
+              "no-wrap",
+              "postcondition"
+            ],
+            "residue": [
+              "precondition",
+              "precondition",
+              "defined-division",
+              "unsigned-divmod",
+              "postcondition"
+            ],
+            "bound": [
+              "precondition",
+              "precondition",
+              "defined-division",
+              "unsigned-divmod",
+              "postcondition"
+            ],
+            "low": [
+              "precondition",
+              "precondition",
+              "precondition",
+              "precondition",
+              "defined-division",
+              "unsigned-divmod",
+              "postcondition",
+              "postcondition"
+            ]
+          }
+        },
+        "rejected": {
+          "wrapped": "counterexample",
+          "less": "counterexample",
+          "unsafe_zero": "counterexample",
+          "signed": "counterexample"
+        },
+        "native": "8c214e5b635f9474e4f5fce8d92f7d19d8faa23445c28975032ab11d0c7808f6"
+      },
+      "llvm-O3": {
+        "asset_gate": {
+          "cert": "85dcea0196e1ac7571db1eb2525cd7876f854dd82bb5ae34aa39a89f9c26de5a",
+          "ir": "ec831fc9d7dbb9a869a904af23bad8e45ad97dac945e13d1a88d4d29363bc717",
+          "claims": {
+            "asset_authorize": [
+              "precondition",
+              "precondition",
+              "precondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition"
+            ],
+            "asset_checked_len": [
+              "precondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition"
+            ],
+            "asset_pending": [
+              "precondition",
+              "no-wrap",
+              "postcondition",
+              "no-wrap",
+              "postcondition"
+            ]
+          }
+        },
+        "proofs": {
+          "cert": "b606b0f3d35386a01ecdb29ffac088cb3d9bfbcf25727d504396866c46be73fa",
+          "ir": "a131ab75e2e8fb04c12e2479c267f0635813d67bfa1f3c046b125de28489a832",
+          "claims": {
+            "aq_index": [
+              "precondition",
+              "precondition",
+              "postcondition",
+              "no-wrap",
+              "postcondition"
+            ],
+            "aq_advance": [
+              "precondition",
+              "precondition",
+              "precondition",
+              "no-wrap",
+              "no-wrap",
+              "no-wrap",
+              "postcondition",
+              "no-wrap",
+              "no-wrap",
+              "postcondition"
+            ],
+            "pauli_code": [
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition",
+              "postcondition"
+            ],
+            "qt_bytes": [
+              "postcondition",
+              "postcondition",
+              "no-wrap",
+              "no-wrap",
+              "no-wrap",
+              "defined-division",
+              "unsigned-divmod",
+              "no-wrap",
+              "no-wrap",
+              "no-wrap",
+              "no-wrap",
+              "postcondition"
+            ],
+            "stream_count": [
+              "postcondition",
+              "postcondition",
+              "no-wrap",
+              "defined-division",
+              "unsigned-divmod",
+              "no-wrap",
+              "postcondition"
+            ],
+            "residue": [
+              "precondition",
+              "precondition",
+              "defined-division",
+              "unsigned-divmod",
+              "postcondition"
+            ],
+            "bound": [
+              "precondition",
+              "precondition",
+              "defined-division",
+              "unsigned-divmod",
+              "postcondition"
+            ],
+            "low": [
+              "precondition",
+              "precondition",
+              "precondition",
+              "precondition",
+              "defined-division",
+              "unsigned-divmod",
+              "postcondition",
+              "postcondition"
+            ]
+          }
+        },
+        "rejected": {
+          "wrapped": "counterexample",
+          "less": "counterexample",
+          "unsafe_zero": "counterexample",
+          "signed": "counterexample"
+        },
+        "native": "2c85416890e512ea9762b29a754d7c67014eee2b70128c051b7f18729ad0453b"
+      }
+    },
+    "definitions": {
+      "aq_index": {
+        "module": "sys_queue",
+        "original": "5361f7475fb97cb5bd79700466c1d522a63ff5ea758fcedf56346e60a8b59a90",
+        "contract": "requires n==64,requires at<128,ensures result<64"
+      },
+      "aq_advance": {
+        "module": "sys_queue",
+        "original": "ce1258ec77efe6169dc2c5dd76fdc5847f965ac93e42356e905f37ef49ac70c5",
+        "contract": "requires n==64,requires at<128,requires steps<=64,ensures result<128"
+      },
+      "pauli_code": {
+        "module": "quantum_pauli",
+        "original": "2fb2a1ec598c9b3d32bbe7c9a2995f11a1e2739d4c60fd5929d8b53d8292b0e3",
+        "contract": "ensures result<=4"
+      },
+      "qt_bytes": {
+        "module": "quantum_tableau",
+        "original": "3399b29e5ebe9e1604e55f83a085bbc6118cb73ca0247314a80b80d5117ebc9b",
+        "contract": "ensures result<=8455176"
+      },
+      "stream_count": {
+        "module": "asset_stream",
+        "original": "4fb8af292c292d31ec61c090b0a2f783da45e955735820ff7ae361d30e0c5664",
+        "contract": "ensures result<=32768"
+      },
+      "stream_extent": {
+        "module": "asset_stream",
+        "original": "4e2bcd089b17d98d1635b80363d2cd868b76162d1b7dbd1b9c24a8af408abac7",
+        "contract": null
+      }
+    },
+    "projection": "921c6cff8fe50df5db47f2f64dcd3253441116556f574e24ce357b8eac22ccba",
+    "executable_source": "d67222edbceea30966e8d50e141cb845974a53dd7ee432831a7c1bf9db566c1a"
+  },
+  "kat": {
+    "compiler": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+    "library": "eb4e14b7f6ef10df40a60f7a078920c44e6b24be23f76eb1f657142becfeb4e7",
+    "version": "OpenSSL 4.0.3 29 Sep 2026",
+    "backend": "llvm",
+    "executable": "287bb1250867caa0e18e2352aa538d0de52fdb320a1884c19bd748b68b73b4a8",
+    "source": "599fd49f4797159c926028c717f0554b654b8a211801d09c5bf884b1ddba5a81",
+    "provider": "7a164e463153a0bc8f62c65b03b901e201b601be861c9ce0dd37cd662287ff74",
+    "fixture": "f8289f34f4c7522565e97a2fd97463342d9648b4a5aa7988181a823317d8f795",
+    "checked_original_files": false,
+    "cases": [
+      {
+        "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/112690e8484dba7077709a05b1f3af58ddefdd5d/gen-val/json-files/ML-DSA-sigVer-FIPS204/",
+        "sha256": {
+          "prompt.json": "2a9b7fcbefdd8e69dd6fbe6b4abb7130d855e8429aaa6f4904385e68b7e63d3a",
+          "expectedResults.json": "33e0ea7dd9c3b0206712da50286ad746864371433977225ab77e8aae76358842"
+        },
+        "tgId": 3,
+        "tcId": 35
+      },
+      {
+        "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/3adf0837732eab0f801b387692b2db2166687208/gen-val/json-files/ML-DSA-sigVer-FIPS204/",
+        "sha256": {
+          "prompt.json": "c079f98addbde09bb8a577fa37683fa592a32e82ea116f1de21c91eda8c8c9bb",
+          "expectedResults.json": "09404115e6ae01df4d7da39d26923f5e7d0f4f4aa8337968e06151ec322e4013"
+        },
+        "tgId": 3,
+        "tcId": 40
+      },
+      {
+        "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/3adf0837732eab0f801b387692b2db2166687208/gen-val/json-files/ML-KEM-encapDecap-FIPS203/",
+        "sha256": {
+          "prompt.json": "ace9bd00814c71c9b1043438533c28c81f57b880d795ff1ab0d0b5a5edc2f29d",
+          "expectedResults.json": "47709884b4d8b462f5fa7de8b5f88a06b9a774e223c55f32c004351c65fcf122"
+        },
+        "tgId": 2,
+        "tcId": 26
+      }
+    ],
+    "ml_dsa_65": {
+      "pure_empty_context": true,
+      "accepted": [
+        35
+      ],
+      "rejected": [
+        40
+      ]
+    },
+    "ml_kem_768": {
+      "encapsulation": 26,
+      "ciphertext_bytes": 1088,
+      "shared_output_bytes": 32
+    },
+    "cms": "not exercised",
+    "certification": false
+  },
+  "lifetime": {
+    "status": "passed",
+    "tools": {
+      "aethc": {
+        "sha256": "51ef4dfc87c6d67d350893173c2983952aafff5d8f69a9b457be275b0ff76665",
+        "version": "aethc 0.4.0-dev",
+        "diagnostics": {
+          "after_move": {
+            "exit": 1,
+            "code": "E2301",
+            "line": 49,
+            "start": 1236,
+            "end": 1238,
+            "message": "Expected 'p' definitely initialized before use (it may be uninitialized or moved)"
+          },
+          "legacy_ai": {
+            "exit": 1,
+            "code": "E1000",
+            "line": 41,
+            "start": 939,
+            "end": 940,
+            "message": "Expected type annotation required: use `let x: Type = value;` (AetherLang requires explicit types)"
+          },
+          "shared_vec": {
+            "exit": 1,
+            "code": "E2405",
+            "line": 2,
+            "start": 25,
+            "end": 40,
+            "message": "only 'own T' has implemented ownership semantics; use typed references for borrowing"
+          },
+          "borrowed_vec": {
+            "exit": 0
+          },
+          "duplicate_move": {
+            "exit": 1,
+            "code": "E2301",
+            "line": 1,
+            "start": 126,
+            "end": 127,
+            "message": "Expected 'x' definitely initialized before use (it may be uninitialized or moved)"
+          },
+          "moved_input": {
+            "exit": 1,
+            "code": "E2301",
+            "line": 5,
+            "start": 182,
+            "end": 193,
+            "message": "Expected 'item' definitely initialized before use (it may be uninitialized or moved)"
+          },
+          "view_direct": {
+            "exit": 1,
+            "code": "E2405",
+            "line": 1,
+            "start": 34,
+            "end": 44,
+            "message": "Expected unsafe for raw address conversion in an async task; do not retain a poll-local address"
+          },
+          "original": {
+            "exit": 0
+          },
+          "short_borrow": {
+            "exit": 0
+          },
+          "print_owner": {
+            "exit": 1,
+            "code": "E2405",
+            "line": 86,
+            "start": 3467,
+            "end": 3468,
+            "message": "Expected no owned values in C variadic arguments"
+          },
+          "implicit_copy": {
+            "exit": 1,
+            "code": "E2100",
+            "line": 86,
+            "start": 3476,
+            "end": 3477,
+            "message": "Type mismatch: expected Deployment, got own Deployment"
+          },
+          "unhandled_load": {
+            "exit": 1,
+            "code": "E2100",
+            "line": 85,
+            "start": 3441,
+            "end": 3448,
+            "message": "Type mismatch: expected own Deployment, got result::Result<own Deployment, i32>"
+          },
+          "second_move": {
+            "exit": 1,
+            "code": "E2301",
+            "line": 90,
+            "start": 3637,
+            "end": 3638,
+            "message": "Expected 'd' definitely initialized before use (it may be uninitialized or moved)"
+          },
+          "read_owner": {
+            "exit": 1,
+            "code": "E2405",
+            "line": 86,
+            "start": 3474,
+            "end": 3479,
+            "message": "Expected unsafe block to expose an owned resource's raw pointer field"
+          },
+          "read_borrow": {
+            "exit": 1,
+            "code": "E2405",
+            "line": 59,
+            "start": 2463,
+            "end": 2468,
+            "message": "Expected unsafe block to expose an owned resource's raw pointer field"
+          },
+          "write_model": {
+            "exit": 1,
+            "code": "E2405",
+            "line": 59,
+            "start": 2444,
+            "end": 2449,
+            "message": "Expected unsafe block to expose an owned resource's raw pointer field"
+          },
+          "raw_variant": {
+            "exit": 1,
+            "code": "E2405",
+            "line": 3,
+            "start": 96,
+            "end": 101,
+            "message": "Expected unsafe block to expose an owned resource's raw pointer field"
+          },
+          "explicit_variant": {
+            "exit": 0
+          },
+          "numeric_variant": {
+            "exit": 0
+          },
+          "write_owner": {
+            "exit": 1,
+            "code": "E2405",
+            "line": 86,
+            "start": 3459,
+            "end": 3471,
+            "message": "Expected unsafe block to mutate an owned resource's raw payload"
+          },
+          "across_await": {
+            "exit": 1,
+            "code": "E2405",
+            "line": 63,
+            "start": 2621,
+            "end": 2626,
+            "message": "an owned payload cannot contain references or other owned values in this stage"
+          }
+        }
+      },
+      "aethc-native": {
+        "sha256": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+        "version": "aethc 0.4.0-dev (self-hosted)",
+        "diagnostics": {
+          "after_move": {
+            "exit": 1,
+            "code": "E2301",
+            "line": 49,
+            "start": 1237,
+            "end": 1238,
+            "message": "use of moved owned storage"
+          },
+          "legacy_ai": {
+            "exit": 1,
+            "code": "CORE",
+            "line": 23,
+            "start": 554,
+            "end": 560,
+            "message": "keyword cannot be used as an identifier"
+          },
+          "shared_vec": {
+            "exit": 1,
+            "code": "CORE",
+            "line": 2,
+            "start": 25,
+            "end": 31,
+            "message": "keyword cannot be used as an identifier"
+          },
+          "borrowed_vec": {
+            "exit": 0
+          },
+          "duplicate_move": {
+            "exit": 1,
+            "code": "E2301",
+            "line": 1,
+            "start": 126,
+            "end": 127,
+            "message": "use of moved owned value"
+          },
+          "moved_input": {
+            "exit": 1,
+            "code": "E2301",
+            "line": 5,
+            "start": 182,
+            "end": 187,
+            "message": "use of moved owned value"
+          },
+          "view_direct": {
+            "exit": 1,
+            "code": "E2405",
+            "line": 1,
+            "start": 37,
+            "end": 39,
+            "message": "raw address conversion in an async task requires unsafe; do not retain a poll-local address"
+          },
+          "original": {
+            "exit": 0
+          },
+          "short_borrow": {
+            "exit": 0
+          },
+          "print_owner": {
+            "exit": 1,
+            "code": "E2405",
+            "line": 86,
+            "start": 3467,
+            "end": 3468,
+            "message": "no owned values in C variadic arguments"
+          },
+          "implicit_copy": {
+            "exit": 1,
+            "code": "E2100",
+            "line": 86,
+            "start": 3476,
+            "end": 3477,
+            "message": "type mismatch: expected Deployment, got own Deployment"
+          },
+          "unhandled_load": {
+            "exit": 1,
+            "code": "E2100",
+            "line": 85,
+            "start": 3441,
+            "end": 3445,
+            "message": "type mismatch: expected own Deployment, got result::Result<own Deployment, i32>"
+          },
+          "second_move": {
+            "exit": 1,
+            "code": "E2301",
+            "line": 90,
+            "start": 3637,
+            "end": 3638,
+            "message": "use of moved owned value"
+          },
+          "read_owner": {
+            "exit": 1,
+            "code": "E2405",
+            "line": 86,
+            "start": 3473,
+            "end": 3474,
+            "message": "unsafe block is required to expose an owned resource raw pointer field"
+          },
+          "read_borrow": {
+            "exit": 1,
+            "code": "E2405",
+            "line": 59,
+            "start": 2462,
+            "end": 2463,
+            "message": "unsafe block is required to expose an owned resource raw pointer field"
+          },
+          "write_model": {
+            "exit": 1,
+            "code": "E2405",
+            "line": 59,
+            "start": 2443,
+            "end": 2444,
+            "message": "unsafe block is required to expose an owned resource raw pointer field"
+          },
+          "raw_variant": {
+            "exit": 1,
+            "code": "E2405",
+            "line": 3,
+            "start": 95,
+            "end": 96,
+            "message": "unsafe block is required to expose an owned resource raw pointer field"
+          },
+          "explicit_variant": {
+            "exit": 0
+          },
+          "numeric_variant": {
+            "exit": 0
+          },
+          "write_owner": {
+            "exit": 1,
+            "code": "E2405",
+            "line": 86,
+            "start": 3460,
+            "end": 3461,
+            "message": "unsafe block required to mutate an owned resource payload"
+          },
+          "across_await": {
+            "exit": 1,
+            "code": "E2405",
+            "line": 64,
+            "start": 2678,
+            "end": 2681,
+            "message": "async slots cannot hold checked references"
+          }
+        }
+      }
+    },
+    "cells": [
+      {
+        "id": "aethc-c-O0",
+        "status": "passed",
+        "core_sha256": "a512d387c5bef674d4d489eeace1a816c99207a592c83b9f166ff98d685932ea",
+        "core_stdout": "Point(10, 20)\nPoint(10, 20)\nPoint(20, 40)\nConsuming point: (20, 40)\n18 2 2 2 21\n-1 1 0 0 0\n-2 2 1 0 1\n-3 2 2 0 21\n-4 2 2 2 21\n-5 0 0 0 0\nBGRA 16 bytes, 2 spans, 24 byte target, two leases reclaimed\n",
+        "inference_sha256": "bc6bf787330390a713571ed95fcd6a9db0a22d72d5d6237393af2226f860c4cb",
+        "inference": {
+          "ok": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.5852287930575958,
+            "reference": 0.5852287930575958
+          },
+          "bounds": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.9655705976672326,
+            "reference": 0.9655705976672326
+          },
+          "zero_deadline": {
+            "exit": 75
+          },
+          "cancel_0": {
+            "exit": 75
+          },
+          "cancel_1": {
+            "exit": 75
+          },
+          "cancel_2": {
+            "exit": 75
+          },
+          "shape_error": {
+            "exit": 42
+          },
+          "schema_after_decode": {
+            "exit": 40
+          },
+          "floor": {
+            "exit": 67
+          },
+          "other_recipient": {
+            "exit": 65
+          },
+          "too_many_coordinates": {
+            "exit": 64
+          },
+          "no_coordinates": {
+            "exit": 64
+          },
+          "outside_domain": {
+            "exit": 64
+          },
+          "invalid_coordinate": {
+            "exit": 64
+          },
+          "negative_budget": {
+            "exit": 64
+          },
+          "budget_overflow": {
+            "exit": 64
+          }
+        }
+      },
+      {
+        "id": "aethc-c-O2",
+        "status": "passed",
+        "core_sha256": "7403edf2e5f1dc413a03be1b21aa00b0aff75d1c09aaddb4311606c6810264e4",
+        "core_stdout": "Point(10, 20)\nPoint(10, 20)\nPoint(20, 40)\nConsuming point: (20, 40)\n18 2 2 2 21\n-1 1 0 0 0\n-2 2 1 0 1\n-3 2 2 0 21\n-4 2 2 2 21\n-5 0 0 0 0\nBGRA 16 bytes, 2 spans, 24 byte target, two leases reclaimed\n",
+        "inference_sha256": "c2a426bfaebcd9a640bd0afe956d66a63d5032986faf574dd36c4f2e6c11850d",
+        "inference": {
+          "ok": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.5852287930575958,
+            "reference": 0.5852287930575958
+          },
+          "bounds": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.9655705976672326,
+            "reference": 0.9655705976672326
+          },
+          "zero_deadline": {
+            "exit": 75
+          },
+          "cancel_0": {
+            "exit": 75
+          },
+          "cancel_1": {
+            "exit": 75
+          },
+          "cancel_2": {
+            "exit": 75
+          },
+          "shape_error": {
+            "exit": 42
+          },
+          "schema_after_decode": {
+            "exit": 40
+          },
+          "floor": {
+            "exit": 67
+          },
+          "other_recipient": {
+            "exit": 65
+          },
+          "too_many_coordinates": {
+            "exit": 64
+          },
+          "no_coordinates": {
+            "exit": 64
+          },
+          "outside_domain": {
+            "exit": 64
+          },
+          "invalid_coordinate": {
+            "exit": 64
+          },
+          "negative_budget": {
+            "exit": 64
+          },
+          "budget_overflow": {
+            "exit": 64
+          }
+        }
+      },
+      {
+        "id": "aethc-c-O3",
+        "status": "passed",
+        "core_sha256": "ba190febec9770540da194cff45fe6ae7621e4033e942ef0edc0723ff6e982b5",
+        "core_stdout": "Point(10, 20)\nPoint(10, 20)\nPoint(20, 40)\nConsuming point: (20, 40)\n18 2 2 2 21\n-1 1 0 0 0\n-2 2 1 0 1\n-3 2 2 0 21\n-4 2 2 2 21\n-5 0 0 0 0\nBGRA 16 bytes, 2 spans, 24 byte target, two leases reclaimed\n",
+        "inference_sha256": "2ac265d36698af9c23b6df3932ca89f2429e480f2570152e1c349808618f3e1a",
+        "inference": {
+          "ok": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.5852287930575958,
+            "reference": 0.5852287930575958
+          },
+          "bounds": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.9655705976672326,
+            "reference": 0.9655705976672326
+          },
+          "zero_deadline": {
+            "exit": 75
+          },
+          "cancel_0": {
+            "exit": 75
+          },
+          "cancel_1": {
+            "exit": 75
+          },
+          "cancel_2": {
+            "exit": 75
+          },
+          "shape_error": {
+            "exit": 42
+          },
+          "schema_after_decode": {
+            "exit": 40
+          },
+          "floor": {
+            "exit": 67
+          },
+          "other_recipient": {
+            "exit": 65
+          },
+          "too_many_coordinates": {
+            "exit": 64
+          },
+          "no_coordinates": {
+            "exit": 64
+          },
+          "outside_domain": {
+            "exit": 64
+          },
+          "invalid_coordinate": {
+            "exit": 64
+          },
+          "negative_budget": {
+            "exit": 64
+          },
+          "budget_overflow": {
+            "exit": 64
+          }
+        }
+      },
+      {
+        "id": "aethc-llvm-O0",
+        "status": "passed",
+        "core_sha256": "46819075157cfcc73de8a8897928cb7b851c3b23874434a720d8204987b499db",
+        "core_stdout": "Point(10, 20)\nPoint(10, 20)\nPoint(20, 40)\nConsuming point: (20, 40)\n18 2 2 2 21\n-1 1 0 0 0\n-2 2 1 0 1\n-3 2 2 0 21\n-4 2 2 2 21\n-5 0 0 0 0\nBGRA 16 bytes, 2 spans, 24 byte target, two leases reclaimed\n",
+        "inference_sha256": "d4a6a6a204323cd3ace88c3de88713a0204344a45d4d2fe8620a0fa07b9268c6",
+        "inference": {
+          "ok": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.5852287930575958,
+            "reference": 0.5852287930575958
+          },
+          "bounds": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.9655705976672326,
+            "reference": 0.9655705976672326
+          },
+          "zero_deadline": {
+            "exit": 75
+          },
+          "cancel_0": {
+            "exit": 75
+          },
+          "cancel_1": {
+            "exit": 75
+          },
+          "cancel_2": {
+            "exit": 75
+          },
+          "shape_error": {
+            "exit": 42
+          },
+          "schema_after_decode": {
+            "exit": 40
+          },
+          "floor": {
+            "exit": 67
+          },
+          "other_recipient": {
+            "exit": 65
+          },
+          "too_many_coordinates": {
+            "exit": 64
+          },
+          "no_coordinates": {
+            "exit": 64
+          },
+          "outside_domain": {
+            "exit": 64
+          },
+          "invalid_coordinate": {
+            "exit": 64
+          },
+          "negative_budget": {
+            "exit": 64
+          },
+          "budget_overflow": {
+            "exit": 64
+          }
+        }
+      },
+      {
+        "id": "aethc-llvm-O2",
+        "status": "passed",
+        "core_sha256": "43d6f9e8a6c3be9f0f3a4a29f17a89f374a0f3490650d635f7c6a144bc1306f9",
+        "core_stdout": "Point(10, 20)\nPoint(10, 20)\nPoint(20, 40)\nConsuming point: (20, 40)\n18 2 2 2 21\n-1 1 0 0 0\n-2 2 1 0 1\n-3 2 2 0 21\n-4 2 2 2 21\n-5 0 0 0 0\nBGRA 16 bytes, 2 spans, 24 byte target, two leases reclaimed\n",
+        "inference_sha256": "1a1091f11ec785cc53136fd8e14b4b42374afeb7a4a524596f48eea73507d9fd",
+        "inference": {
+          "ok": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.5852287930575958,
+            "reference": 0.5852287930575958
+          },
+          "bounds": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.9655705976672326,
+            "reference": 0.9655705976672326
+          },
+          "zero_deadline": {
+            "exit": 75
+          },
+          "cancel_0": {
+            "exit": 75
+          },
+          "cancel_1": {
+            "exit": 75
+          },
+          "cancel_2": {
+            "exit": 75
+          },
+          "shape_error": {
+            "exit": 42
+          },
+          "schema_after_decode": {
+            "exit": 40
+          },
+          "floor": {
+            "exit": 67
+          },
+          "other_recipient": {
+            "exit": 65
+          },
+          "too_many_coordinates": {
+            "exit": 64
+          },
+          "no_coordinates": {
+            "exit": 64
+          },
+          "outside_domain": {
+            "exit": 64
+          },
+          "invalid_coordinate": {
+            "exit": 64
+          },
+          "negative_budget": {
+            "exit": 64
+          },
+          "budget_overflow": {
+            "exit": 64
+          }
+        }
+      },
+      {
+        "id": "aethc-llvm-O3",
+        "status": "passed",
+        "core_sha256": "d6e8bb510e8c833fd1e5cc0a7e8f3b951528c9945c14262170a11d4c3fe2beec",
+        "core_stdout": "Point(10, 20)\nPoint(10, 20)\nPoint(20, 40)\nConsuming point: (20, 40)\n18 2 2 2 21\n-1 1 0 0 0\n-2 2 1 0 1\n-3 2 2 0 21\n-4 2 2 2 21\n-5 0 0 0 0\nBGRA 16 bytes, 2 spans, 24 byte target, two leases reclaimed\n",
+        "inference_sha256": "10abc460285db3eb7aa05a33b95d9384acbc60386ee0c515b4e8edd709c41c11",
+        "inference": {
+          "ok": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.5852287930575958,
+            "reference": 0.5852287930575958
+          },
+          "bounds": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.9655705976672326,
+            "reference": 0.9655705976672326
+          },
+          "zero_deadline": {
+            "exit": 75
+          },
+          "cancel_0": {
+            "exit": 75
+          },
+          "cancel_1": {
+            "exit": 75
+          },
+          "cancel_2": {
+            "exit": 75
+          },
+          "shape_error": {
+            "exit": 42
+          },
+          "schema_after_decode": {
+            "exit": 40
+          },
+          "floor": {
+            "exit": 67
+          },
+          "other_recipient": {
+            "exit": 65
+          },
+          "too_many_coordinates": {
+            "exit": 64
+          },
+          "no_coordinates": {
+            "exit": 64
+          },
+          "outside_domain": {
+            "exit": 64
+          },
+          "invalid_coordinate": {
+            "exit": 64
+          },
+          "negative_budget": {
+            "exit": 64
+          },
+          "budget_overflow": {
+            "exit": 64
+          }
+        }
+      },
+      {
+        "id": "aethc-native-c-O0",
+        "status": "passed",
+        "core_sha256": "cbc1e6222594caa589a3dfb142432f0fca23a7f176fd5b3e53bcc7a1ed4738be",
+        "core_stdout": "Point(10, 20)\nPoint(10, 20)\nPoint(20, 40)\nConsuming point: (20, 40)\n18 2 2 2 21\n-1 1 0 0 0\n-2 2 1 0 1\n-3 2 2 0 21\n-4 2 2 2 21\n-5 0 0 0 0\nBGRA 16 bytes, 2 spans, 24 byte target, two leases reclaimed\n",
+        "inference_sha256": "946df2ee0385b58d42122f5a65cc32a286f2a33d4ab3f829235ec7d89cf27004",
+        "inference": {
+          "ok": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.5852287930575958,
+            "reference": 0.5852287930575958
+          },
+          "bounds": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.9655705976672326,
+            "reference": 0.9655705976672326
+          },
+          "zero_deadline": {
+            "exit": 75
+          },
+          "cancel_0": {
+            "exit": 75
+          },
+          "cancel_1": {
+            "exit": 75
+          },
+          "cancel_2": {
+            "exit": 75
+          },
+          "shape_error": {
+            "exit": 42
+          },
+          "schema_after_decode": {
+            "exit": 40
+          },
+          "floor": {
+            "exit": 67
+          },
+          "other_recipient": {
+            "exit": 65
+          },
+          "too_many_coordinates": {
+            "exit": 64
+          },
+          "no_coordinates": {
+            "exit": 64
+          },
+          "outside_domain": {
+            "exit": 64
+          },
+          "invalid_coordinate": {
+            "exit": 64
+          },
+          "negative_budget": {
+            "exit": 64
+          },
+          "budget_overflow": {
+            "exit": 64
+          }
+        }
+      },
+      {
+        "id": "aethc-native-c-O2",
+        "status": "passed",
+        "core_sha256": "0bfa3bb15ac382fc9a97cefe27993afc369e1f3361ee0443f9b522713405e23d",
+        "core_stdout": "Point(10, 20)\nPoint(10, 20)\nPoint(20, 40)\nConsuming point: (20, 40)\n18 2 2 2 21\n-1 1 0 0 0\n-2 2 1 0 1\n-3 2 2 0 21\n-4 2 2 2 21\n-5 0 0 0 0\nBGRA 16 bytes, 2 spans, 24 byte target, two leases reclaimed\n",
+        "inference_sha256": "dde922f31910828de6acddeff822672577b2d65945d327f1e99c54ee189cfb0c",
+        "inference": {
+          "ok": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.5852287930575958,
+            "reference": 0.5852287930575958
+          },
+          "bounds": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.9655705976672326,
+            "reference": 0.9655705976672326
+          },
+          "zero_deadline": {
+            "exit": 75
+          },
+          "cancel_0": {
+            "exit": 75
+          },
+          "cancel_1": {
+            "exit": 75
+          },
+          "cancel_2": {
+            "exit": 75
+          },
+          "shape_error": {
+            "exit": 42
+          },
+          "schema_after_decode": {
+            "exit": 40
+          },
+          "floor": {
+            "exit": 67
+          },
+          "other_recipient": {
+            "exit": 65
+          },
+          "too_many_coordinates": {
+            "exit": 64
+          },
+          "no_coordinates": {
+            "exit": 64
+          },
+          "outside_domain": {
+            "exit": 64
+          },
+          "invalid_coordinate": {
+            "exit": 64
+          },
+          "negative_budget": {
+            "exit": 64
+          },
+          "budget_overflow": {
+            "exit": 64
+          }
+        }
+      },
+      {
+        "id": "aethc-native-c-O3",
+        "status": "passed",
+        "core_sha256": "a018996a742f26728794c07319a4443f765c8680183e1eebf149088cc3676815",
+        "core_stdout": "Point(10, 20)\nPoint(10, 20)\nPoint(20, 40)\nConsuming point: (20, 40)\n18 2 2 2 21\n-1 1 0 0 0\n-2 2 1 0 1\n-3 2 2 0 21\n-4 2 2 2 21\n-5 0 0 0 0\nBGRA 16 bytes, 2 spans, 24 byte target, two leases reclaimed\n",
+        "inference_sha256": "93494a1ae246a7a31e6ed7da6d9e712b2184ddff5caceb73dcd531684fbebe97",
+        "inference": {
+          "ok": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.5852287930575958,
+            "reference": 0.5852287930575958
+          },
+          "bounds": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.9655705976672326,
+            "reference": 0.9655705976672326
+          },
+          "zero_deadline": {
+            "exit": 75
+          },
+          "cancel_0": {
+            "exit": 75
+          },
+          "cancel_1": {
+            "exit": 75
+          },
+          "cancel_2": {
+            "exit": 75
+          },
+          "shape_error": {
+            "exit": 42
+          },
+          "schema_after_decode": {
+            "exit": 40
+          },
+          "floor": {
+            "exit": 67
+          },
+          "other_recipient": {
+            "exit": 65
+          },
+          "too_many_coordinates": {
+            "exit": 64
+          },
+          "no_coordinates": {
+            "exit": 64
+          },
+          "outside_domain": {
+            "exit": 64
+          },
+          "invalid_coordinate": {
+            "exit": 64
+          },
+          "negative_budget": {
+            "exit": 64
+          },
+          "budget_overflow": {
+            "exit": 64
+          }
+        }
+      },
+      {
+        "id": "aethc-native-llvm-O0",
+        "status": "passed",
+        "core_sha256": "1b84bc7399a2f6b026ff694a328ed202ecbfd9dcea6a208ddac2f9204bdfa8c1",
+        "core_stdout": "Point(10, 20)\nPoint(10, 20)\nPoint(20, 40)\nConsuming point: (20, 40)\n18 2 2 2 21\n-1 1 0 0 0\n-2 2 1 0 1\n-3 2 2 0 21\n-4 2 2 2 21\n-5 0 0 0 0\nBGRA 16 bytes, 2 spans, 24 byte target, two leases reclaimed\n",
+        "inference_sha256": "36e3a41558a4233852e303e59060193253cda5b51e3795bd4d80b920a724396f",
+        "inference": {
+          "ok": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.5852287930575958,
+            "reference": 0.5852287930575958
+          },
+          "bounds": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.9655705976672326,
+            "reference": 0.9655705976672326
+          },
+          "zero_deadline": {
+            "exit": 75
+          },
+          "cancel_0": {
+            "exit": 75
+          },
+          "cancel_1": {
+            "exit": 75
+          },
+          "cancel_2": {
+            "exit": 75
+          },
+          "shape_error": {
+            "exit": 42
+          },
+          "schema_after_decode": {
+            "exit": 40
+          },
+          "floor": {
+            "exit": 67
+          },
+          "other_recipient": {
+            "exit": 65
+          },
+          "too_many_coordinates": {
+            "exit": 64
+          },
+          "no_coordinates": {
+            "exit": 64
+          },
+          "outside_domain": {
+            "exit": 64
+          },
+          "invalid_coordinate": {
+            "exit": 64
+          },
+          "negative_budget": {
+            "exit": 64
+          },
+          "budget_overflow": {
+            "exit": 64
+          }
+        }
+      },
+      {
+        "id": "aethc-native-llvm-O2",
+        "status": "passed",
+        "core_sha256": "43c8b3b666ec7e80b846a7a03d01d9696a18cbe47aed1ee186c088fcbbb5f4a1",
+        "core_stdout": "Point(10, 20)\nPoint(10, 20)\nPoint(20, 40)\nConsuming point: (20, 40)\n18 2 2 2 21\n-1 1 0 0 0\n-2 2 1 0 1\n-3 2 2 0 21\n-4 2 2 2 21\n-5 0 0 0 0\nBGRA 16 bytes, 2 spans, 24 byte target, two leases reclaimed\n",
+        "inference_sha256": "68b704b0ca8ee0851ce7c367894f7196acfc93dace3560ac6bd920d842270909",
+        "inference": {
+          "ok": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.5852287930575958,
+            "reference": 0.5852287930575958
+          },
+          "bounds": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.9655705976672326,
+            "reference": 0.9655705976672326
+          },
+          "zero_deadline": {
+            "exit": 75
+          },
+          "cancel_0": {
+            "exit": 75
+          },
+          "cancel_1": {
+            "exit": 75
+          },
+          "cancel_2": {
+            "exit": 75
+          },
+          "shape_error": {
+            "exit": 42
+          },
+          "schema_after_decode": {
+            "exit": 40
+          },
+          "floor": {
+            "exit": 67
+          },
+          "other_recipient": {
+            "exit": 65
+          },
+          "too_many_coordinates": {
+            "exit": 64
+          },
+          "no_coordinates": {
+            "exit": 64
+          },
+          "outside_domain": {
+            "exit": 64
+          },
+          "invalid_coordinate": {
+            "exit": 64
+          },
+          "negative_budget": {
+            "exit": 64
+          },
+          "budget_overflow": {
+            "exit": 64
+          }
+        }
+      },
+      {
+        "id": "aethc-native-llvm-O3",
+        "status": "passed",
+        "core_sha256": "8694a8bc1e66a7e48c25d64150f81c2767c6da5bb520f65f7ee4da10bdf32e5f",
+        "core_stdout": "Point(10, 20)\nPoint(10, 20)\nPoint(20, 40)\nConsuming point: (20, 40)\n18 2 2 2 21\n-1 1 0 0 0\n-2 2 1 0 1\n-3 2 2 0 21\n-4 2 2 2 21\n-5 0 0 0 0\nBGRA 16 bytes, 2 spans, 24 byte target, two leases reclaimed\n",
+        "inference_sha256": "f86108b7faa1b20ab003616d79198f94821a6e6b3c74cff504f9d3d7186ce878",
+        "inference": {
+          "ok": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.5852287930575958,
+            "reference": 0.5852287930575958
+          },
+          "bounds": {
+            "exit": 0,
+            "generation": 1,
+            "polls": 3,
+            "released": 1,
+            "probability": 0.9655705976672326,
+            "reference": 0.9655705976672326
+          },
+          "zero_deadline": {
+            "exit": 75
+          },
+          "cancel_0": {
+            "exit": 75
+          },
+          "cancel_1": {
+            "exit": 75
+          },
+          "cancel_2": {
+            "exit": 75
+          },
+          "shape_error": {
+            "exit": 42
+          },
+          "schema_after_decode": {
+            "exit": 40
+          },
+          "floor": {
+            "exit": 67
+          },
+          "other_recipient": {
+            "exit": 65
+          },
+          "too_many_coordinates": {
+            "exit": 64
+          },
+          "no_coordinates": {
+            "exit": 64
+          },
+          "outside_domain": {
+            "exit": 64
+          },
+          "invalid_coordinate": {
+            "exit": 64
+          },
+          "negative_budget": {
+            "exit": 64
+          },
+          "budget_overflow": {
+            "exit": 64
+          }
+        }
+      }
+    ],
+    "async_infer": true,
+    "sysroot": "kit",
+    "sources": {
+      "examples/ownership.aeth": "ea6612db29e2fb3612b90fc9f6e99af6d2fa3528c2ef5decf277018777b0e593",
+      "tests/regressions/bootstrap/owned/cleanup.aeth": "d899958317f8bb2b7762117b4bf41c450e8460a7c9e723313f2f3e73a568e592",
+      "tests/regressions/bootstrap/owned/error_paths.aeth": "ea3bd3c55309cd10808118ea3964f5cdc28dc93ef87c6534c8361bcd51b2f8bc",
+      "tests/regressions/bootstrap/owned/result.aeth": "5e67bb47c3d75831ba8f1a80d141199e82fd657ff67f809a3703fb07ad1f4ae7",
+      "tests/regressions/bootstrap/owned/temporary_arguments.aeth": "40a70b45ce6c4377a377acfb8baa54f40e7184034dc1c71877f9b0a454d31ffd",
+      "tests/regressions/owned_resources.aeth": "2b94102b29a1d0655725e4d58a483e13c6cdb5952bc8f3bc7e9cf864bfc3a5d6",
+      "tests/regressions/owned_fd_cleanup.aeth": "74e7ff422c67b6c14d366ab5a48480063eb8bcefa8cdb1936a742d0e141e6e55",
+      "tests/regressions/async04/arg_owner.aeth": "b5deb8479bfc942bbcdeffb43887a4c2b17ce3e8a455a9a07102845022b9fe82",
+      "tests/regressions/async04/owner_transfer.aeth": "9443d10f88d1180debcc352ce2ef6e151dfcf3cc72ebfdf892a087967d45fe4f",
+      "tests/regressions/async04/borrow_short.aeth": "50a95393d2967c477faaa72c755be65f466242e6c8114527690570774fcc92e5",
+      "tests/regressions/async04/propagate.aeth": "5e8d82b489ea73d3c1454838a7dfb528bb49dce332e15308c5c76df0a934a9c8",
+      "examples/language04/pixels.aeth": "a4a5fd3a50c24d0be24bd1c1264be373cefb89937228d94194fadcea1df33da8",
+      "examples/language04/pixels.c": "e08cba3c8555ddef030c134ca0f499e094b605372a3b18c2965fd6bd0c2f7020",
+      "examples/security/async_infer.aeth": "5e68b668909b8f7e8e4f244202a97e846375ea8eab4b6c0d9af2f7681f86a32c",
+      "tests/consolidation041/lifetime.py": "89c773a9a7af7fce59b8042e50e69d09c1ef6c2b6b1e8d9c341246ea7e8f62f4",
+      "tests/engineering04/language_compare.py": "5bd60008ca51f0973896b6722ccec74fa215322b751542c2312dde26c539fe13"
+    },
+    "stdlib": {
+      "owned_vec": "b368bc756d02c7fd1f9a526a286e3d9ed4a8b3f760c941b3337964284cf09b8c",
+      "owned_quantum": "1de0629783edd9c6e8084edfdc1dc905b05a5c7f82e4d9082cd4aa16f56d1511",
+      "owned_fd": "f011535b600adf02fec6c2baf6dea6dd8a177fa7c1ad1738e756bc2a1b59d2b3",
+      "gfx_pool": "15b1e2319f06befa5ad854e9943829e17ea0f601e9830902155f339c5750e24c",
+      "parse_int": "cfca3743263ef0c71b07a4d69ac4aaeb57a6d9de05b75483292a3adecc8cf438"
+    },
+    "expected_stdout": "Point(10, 20)\nPoint(10, 20)\nPoint(20, 40)\nConsuming point: (20, 40)\n18 2 2 2 21\n-1 1 0 0 0\n-2 2 1 0 1\n-3 2 2 0 21\n-4 2 2 2 21\n-5 0 0 0 0\nBGRA 16 bytes, 2 spans, 24 byte target, two leases reclaimed\n",
+    "fixture": {
+      "openssl": "OpenSSL 4.0.3 29 Sep 2026",
+      "libcrypto_sha256": "eb4e14b7f6ef10df40a60f7a078920c44e6b24be23f76eb1f657142becfeb4e7",
+      "public_models": {
+        "hybrid": "42e49ea014f9510556f3a36b1699a3d39d663980e1fb5eeeef3ae0786ec94a94",
+        "mlp": "24a270ab6361564f26c27af34bba7ee01548bf3a52f4dc5c6dfb78cf8faab798"
+      }
+    }
+  },
+  "provider": {
+    "compiler": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+    "library": "eb4e14b7f6ef10df40a60f7a078920c44e6b24be23f76eb1f657142becfeb4e7",
+    "cli": "2ed8d3feea05b602f61fa27f9c799cdb50f7a4540a3325c7e610ea9ded7cc6db",
+    "kdf_source": "1e6eea37570a6316152faf4b684db24880d20b56d96e08789c270ec2974d8408",
+    "backend": "llvm",
+    "key_api": {
+      "host": "Darwin",
+      "reached": true,
+      "scope": "symbol lookup only",
+      "library": "/System/Library/Frameworks/Security.framework/Security",
+      "symbol": "SecItemCopyMatching"
+    },
+    "builds": {
+      "examples/security/provider.aeth": {
+        "source": "a15b8572245b8d4d0e3a1bcc50c3357eb3473e34968c88a3e383d9888fcb6062",
+        "executable": "545fe6ce7d683ebb8d690ec4f8354dbf4817becc16a5286ead15bda53205a44e"
+      },
+      "tests/consolidation041/provider.aeth": {
+        "source": "86aad5d0daecabef57573f6eb78265c65656eebfc0246ee555c109ab6a3e1625",
+        "executable": "08d14b3375966a41a998528b72a5f0144593a9de633a50b0fdde7cabc06e3a00"
+      },
+      "tests/fileveil/openssl_kat.aeth": {
+        "source": "f7b91ac85b06da140280dd1c9fc98e2a337cd4943d41e5c10437f1cd5391b6a6",
+        "executable": "f16c10c2c6eef40d1f07b074cba2f6cad109ac44d51e804a5107276113b91398"
+      }
+    },
+    "cms": "ML-KEM-768 Aether seal to CLI open",
+    "version": "OpenSSL 4.0.3 29 Sep 2026",
+    "cli_version": "OpenSSL 4.0.3 29 Sep 2026 (Library: OpenSSL 4.0.3 29 Sep 2026)",
+    "discovery": {
+      "random": 1,
+      "ed25519": 1,
+      "ml_dsa65": 1,
+      "ml_kem768": 1,
+      "gcm": 1
+    },
+    "ed25519": {
+      "library": "OpenSSL 4.0.3 29 Sep 2026",
+      "external_Ed25519_RFC8032": true,
+      "invalid_rejected": 3,
+      "external_SHA256_abc": true,
+      "native_SHA256_abc": true
+    },
+    "known_answers": [
+      "RFC 5869 A.1, A.2, A.3",
+      "NIST GCM-AES256 #5",
+      "RFC 8032 7.1 #1",
+      "SHA-256 abc"
+    ],
+    "guards": [
+      "invalid HKDF ranges",
+      "overlap",
+      "output bounds",
+      "null provider and output wipe",
+      "GCM tag rejection"
+    ],
+    "interop": [
+      "SHA-256 abc",
+      "RFC8032/7.1/1",
+      "changed message",
+      "ED25519 Aether -> CLI",
+      "ED25519 CLI -> Aether",
+      "ED25519 wrong key",
+      "ED25519 trailing",
+      "ED25519 missing",
+      "ED25519 truncated",
+      "ED25519 oversized",
+      "ED25519 public for private",
+      "ML-DSA-65 Aether -> CLI",
+      "ML-DSA-65 CLI -> Aether",
+      "ML-DSA-65 wrong key",
+      "ML-DSA-65 trailing",
+      "ML-DSA-65 missing",
+      "ML-DSA-65 truncated",
+      "ML-DSA-65 oversized",
+      "ML-DSA-65 public for private",
+      "wrong operation",
+      "empty plaintext",
+      "invalid certificate",
+      "CMS Aether -> CLI",
+      "fresh envelope"
+    ]
+  },
+  "secret": {
+    "variants": [
+      {
+        "driver": "aethc",
+        "backend": "llvm",
+        "level": 0,
+        "direct": "2f49fa22926126b43960e18e14172dd8aacac0b02d7ffbec2265bac66a1ef23d",
+        "ir": "6976026ce338755a9149e7602adbd66cb0636dba7d72fba63d51b560bce8eb96",
+        "releases": 4,
+        "bytes_per_release": 257
+      },
+      {
+        "driver": "aethc",
+        "backend": "llvm",
+        "level": 2,
+        "direct": "0009016c9c616394869b80432e8b5241e0bcf5e0cf9a36fb672d8b6d6dd001b2",
+        "ir": "a5171c1cdbc6d6ada28a3eaab6c2a28b7fe88aff91e32ca5dcdfd85e9609c94e",
+        "releases": 4,
+        "bytes_per_release": 257
+      },
+      {
+        "driver": "aethc",
+        "backend": "llvm",
+        "level": 3,
+        "direct": "6b3f4a7311290ea33d32a25914033d133db7634e1daee75b2e6b0eb0ce226b24",
+        "ir": "108cdc5d9e27cffb3e618fa9ee247f9cfea67526905160a88ad7cb6e9ae57540",
+        "releases": 4,
+        "bytes_per_release": 257
+      },
+      {
+        "driver": "aethc",
+        "backend": "c",
+        "level": 0,
+        "direct": "78cdca5891daac190b83b88e12d322d93284af7c66aed247f4f608753b5e9fdf",
+        "ir": "e39148614bcaa239314b08efb17fc4603633b5852cac40f70023a801df5b8a9b",
+        "releases": 4,
+        "bytes_per_release": 257
+      },
+      {
+        "driver": "aethc",
+        "backend": "c",
+        "level": 2,
+        "direct": "333f40a933043116767e3331031ab0aa2fe06e72783d07fb0da28cbf13d017f3",
+        "ir": "9ecc86c56e190adfb4ad37cbc031601f5df9557e689f2d56c0b43c5bae83af4e",
+        "releases": 4,
+        "bytes_per_release": 257
+      },
+      {
+        "driver": "aethc",
+        "backend": "c",
+        "level": 3,
+        "direct": "c6d25780f9339a0c4ffdb0bdb11150ede47c802aaed4c72b80692f47da62c665",
+        "ir": "9a760eae3631a25072b94c17f583fdd120e6cea4982c466eabfe9f682ebbbca8",
+        "releases": 4,
+        "bytes_per_release": 257
+      },
+      {
+        "driver": "aethc-native",
+        "backend": "llvm",
+        "level": 0,
+        "direct": "25951530c7b826ff3f702602f53a14b4e41eea3735d08112d14dfe9aa717dcf1",
+        "ir": "bd5a8cbedb19f6a9deaca45470e41bfc8ba20ef1084f2bd649593d54df83ece1",
+        "releases": 4,
+        "bytes_per_release": 257
+      },
+      {
+        "driver": "aethc-native",
+        "backend": "llvm",
+        "level": 2,
+        "direct": "55284318c887e3136edde860e6a27413c91f60a3bcc0e205fad5383e3e8e8a8e",
+        "ir": "f8d2e618ef2b566e338e231242637eed315d01baa197f300eb249b4c1871d498",
+        "releases": 4,
+        "bytes_per_release": 257
+      },
+      {
+        "driver": "aethc-native",
+        "backend": "llvm",
+        "level": 3,
+        "direct": "d99f5cc395dd9dc1517f2eb37bf88508cb53cc755c9edc6eb872c7b668bc0a8c",
+        "ir": "0764ba97c604a5431e3809fed4dc87c08aa5e188d0ea8598a4846976e7a19db8",
+        "releases": 4,
+        "bytes_per_release": 257
+      },
+      {
+        "driver": "aethc-native",
+        "backend": "c",
+        "level": 0,
+        "direct": "d7de2f096d4a5a8b5372d63db1301b9163e8f1c0372547c915975cb1e70a698a",
+        "ir": "aee960597d182a4c5d6ff5a58d532d7c194f32b577f9eed331bf508a42ae517d",
+        "releases": 4,
+        "bytes_per_release": 257
+      },
+      {
+        "driver": "aethc-native",
+        "backend": "c",
+        "level": 2,
+        "direct": "846a320fd314dc5fcd34096bb436bf3632cdfb3e64a9ef135e73e8147e260f9b",
+        "ir": "ad05a72228fac3ef1ca5d083c0cd8fa3d1874b424d6a2b8a4dfb5b6361e5d4cb",
+        "releases": 4,
+        "bytes_per_release": 257
+      },
+      {
+        "driver": "aethc-native",
+        "backend": "c",
+        "level": 3,
+        "direct": "6735566d81d1b09ef3196ea196b302e4b3774e367040dafb6eb0705335fcad44",
+        "ir": "c71471c808a3fff0e8b5da71fb4160d5268a403a5ad6e932d4e5952a73cea760",
+        "releases": 4,
+        "bytes_per_release": 257
+      }
+    ],
+    "rejects": {
+      "aethc": [
+        "move_then_read",
+        "duplicate",
+        "print_owner",
+        "raw_pointer",
+        "wrong_type"
+      ],
+      "aethc-native": [
+        "move_then_read",
+        "duplicate",
+        "print_owner",
+        "raw_pointer",
+        "wrong_type"
+      ]
+    },
+    "observer": "redirect free after IR optimization"
+  },
+  "stream": {
+    "exercises": [
+      [
+        "no implicit create",
+        66,
+        0
+      ],
+      [
+        "write 1",
+        0,
+        0
+      ],
+      [
+        "read 1",
+        0,
+        1
+      ],
+      [
+        "write 1048576",
+        0,
+        0
+      ],
+      [
+        "read 1048576",
+        0,
+        1048576
+      ],
+      [
+        "write 1048577",
+        0,
+        0
+      ],
+      [
+        "read 1048577",
+        0,
+        1048577
+      ],
+      [
+        "write 2097169",
+        0,
+        0
+      ],
+      [
+        "read 2097169",
+        0,
+        2097169
+      ],
+      [
+        "read abort",
+        75,
+        1048576
+      ],
+      [
+        "floor",
+        67,
+        0
+      ],
+      [
+        "publisher",
+        64,
+        0
+      ],
+      [
+        "recipient",
+        64,
+        0
+      ],
+      [
+        "clear file",
+        66,
+        0
+      ],
+      [
+        "duplicate",
+        67,
+        0
+      ],
+      [
+        "size 0",
+        65,
+        0
+      ],
+      [
+        "size 34359738369",
+        65,
+        0
+      ],
+      [
+        "size 2097168",
+        66,
+        0
+      ],
+      [
+        "size 2097170",
+        66,
+        0
+      ],
+      [
+        "signature",
+        64,
+        0
+      ],
+      [
+        "index",
+        64,
+        0
+      ],
+      [
+        "generation",
+        64,
+        0
+      ],
+      [
+        "zero length",
+        65,
+        0
+      ],
+      [
+        "too large",
+        65,
+        0
+      ],
+      [
+        "invalid kind",
+        67,
+        0
+      ],
+      [
+        "missing last",
+        66,
+        0
+      ],
+      [
+        "extra part",
+        66,
+        0
+      ],
+      [
+        "wrong part",
+        64,
+        0
+      ],
+      [
+        "clear record",
+        64,
+        0
+      ],
+      [
+        "damaged last",
+        64,
+        0
+      ],
+      [
+        "signed failing last GCM tag",
+        23,
+        0
+      ],
+      [
+        "delete cancel",
+        72,
+        0
+      ],
+      [
+        "recover",
+        0,
+        0
+      ],
+      [
+        "retain floor",
+        67,
+        0
+      ],
+      [
+        "delete after cancel",
+        0,
+        2097169
+      ],
+      [
+        "delete interrupt",
+        73,
+        0
+      ],
+      [
+        "recover",
+        0,
+        0
+      ],
+      [
+        "retain floor",
+        67,
+        0
+      ],
+      [
+        "delete after interrupt",
+        0,
+        2097169
+      ],
+      [
+        "wal cancel",
+        72,
+        0
+      ],
+      [
+        "recover",
+        0,
+        0
+      ],
+      [
+        "retain floor",
+        67,
+        0
+      ],
+      [
+        "wal after cancel",
+        0,
+        2097169
+      ],
+      [
+        "wal interrupt",
+        73,
+        0
+      ],
+      [
+        "recover",
+        0,
+        0
+      ],
+      [
+        "retain floor",
+        67,
+        0
+      ],
+      [
+        "wal after interrupt",
+        0,
+        2097169
+      ],
+      [
+        "short input",
+        61,
+        0
+      ],
+      [
+        "trailing input",
+        61,
+        0
+      ],
+      [
+        "wrong old recipient",
+        64,
+        0
+      ],
+      [
+        "untrusted publisher",
+        64,
+        0
+      ],
+      [
+        "wrong signing type",
+        65,
+        0
+      ],
+      [
+        "rotation rollback",
+        66,
+        0
+      ],
+      [
+        "reopen after third-party close",
+        0,
+        0
+      ],
+      [
+        "readonly after recovery",
+        0,
+        2097169
+      ],
+      [
+        "rotation race and snapshot",
+        [
+          0,
+          67
+        ],
+        0
+      ],
+      [
+        "old keys",
+        64,
+        0
+      ],
+      [
+        "old recipient",
+        64,
+        0
+      ],
+      [
+        "old publisher",
+        64,
+        0
+      ],
+      [
+        "latest",
+        0,
+        2097169
+      ],
+      [
+        "old generation",
+        67,
+        0
+      ],
+      [
+        "no advance",
+        65,
+        0
+      ],
+      [
+        "large",
+        0,
+        0
+      ],
+      [
+        "large read",
+        0,
+        17825799
+      ],
+      [
+        "delete late interruption",
+        73,
+        0
+      ],
+      [
+        "delete owner recovery",
+        0,
+        0
+      ],
+      [
+        "delete still generation 3",
+        0,
+        17825799
+      ],
+      [
+        "wal late interruption",
+        73,
+        0
+      ],
+      [
+        "wal owner recovery",
+        0,
+        0
+      ],
+      [
+        "wal still generation 3",
+        0,
+        17825799
+      ]
+    ],
+    "sizes": [
+      1,
+      1048576,
+      1048577,
+      2097169,
+      17825799
+    ],
+    "engine": "f9fd56ec8d73446eb7e494c0098bdf3cdfeb0b5f21dddf413216ee543e20c264",
+    "peer": null,
+    "cli": "OpenSSL 4.0.3 29 Sep 2026 (Library: OpenSSL 4.0.3 29 Sep 2026)"
+  },
+  "interop70": {
+    "exercises": [
+      [
+        "no implicit create",
+        66,
+        0
+      ],
+      [
+        "write 1",
+        0,
+        0
+      ],
+      [
+        "read 1",
+        0,
+        1
+      ],
+      [
+        "write 1048576",
+        0,
+        0
+      ],
+      [
+        "read 1048576",
+        0,
+        1048576
+      ],
+      [
+        "write 1048577",
+        0,
+        0
+      ],
+      [
+        "read 1048577",
+        0,
+        1048577
+      ],
+      [
+        "write 2097169",
+        0,
+        0
+      ],
+      [
+        "read 2097169",
+        0,
+        2097169
+      ],
+      [
+        "read abort",
+        75,
+        1048576
+      ],
+      [
+        "floor",
+        67,
+        0
+      ],
+      [
+        "publisher",
+        64,
+        0
+      ],
+      [
+        "recipient",
+        64,
+        0
+      ],
+      [
+        "clear file",
+        66,
+        0
+      ],
+      [
+        "duplicate",
+        67,
+        0
+      ],
+      [
+        "size 0",
+        65,
+        0
+      ],
+      [
+        "size 34359738369",
+        65,
+        0
+      ],
+      [
+        "size 2097168",
+        66,
+        0
+      ],
+      [
+        "size 2097170",
+        66,
+        0
+      ],
+      [
+        "signature",
+        64,
+        0
+      ],
+      [
+        "index",
+        64,
+        0
+      ],
+      [
+        "generation",
+        64,
+        0
+      ],
+      [
+        "zero length",
+        65,
+        0
+      ],
+      [
+        "too large",
+        65,
+        0
+      ],
+      [
+        "invalid kind",
+        67,
+        0
+      ],
+      [
+        "missing last",
+        66,
+        0
+      ],
+      [
+        "extra part",
+        66,
+        0
+      ],
+      [
+        "wrong part",
+        64,
+        0
+      ],
+      [
+        "clear record",
+        64,
+        0
+      ],
+      [
+        "damaged last",
+        64,
+        0
+      ],
+      [
+        "signed failing last GCM tag",
+        23,
+        0
+      ],
+      [
+        "delete cancel",
+        72,
+        0
+      ],
+      [
+        "recover",
+        0,
+        0
+      ],
+      [
+        "retain floor",
+        67,
+        0
+      ],
+      [
+        "delete after cancel",
+        0,
+        2097169
+      ],
+      [
+        "delete interrupt",
+        73,
+        0
+      ],
+      [
+        "recover",
+        0,
+        0
+      ],
+      [
+        "retain floor",
+        67,
+        0
+      ],
+      [
+        "delete after interrupt",
+        0,
+        2097169
+      ],
+      [
+        "wal cancel",
+        72,
+        0
+      ],
+      [
+        "recover",
+        0,
+        0
+      ],
+      [
+        "retain floor",
+        67,
+        0
+      ],
+      [
+        "wal after cancel",
+        0,
+        2097169
+      ],
+      [
+        "wal interrupt",
+        73,
+        0
+      ],
+      [
+        "recover",
+        0,
+        0
+      ],
+      [
+        "retain floor",
+        67,
+        0
+      ],
+      [
+        "wal after interrupt",
+        0,
+        2097169
+      ],
+      [
+        "short input",
+        61,
+        0
+      ],
+      [
+        "trailing input",
+        61,
+        0
+      ],
+      [
+        "wrong old recipient",
+        64,
+        0
+      ],
+      [
+        "untrusted publisher",
+        64,
+        0
+      ],
+      [
+        "wrong signing type",
+        65,
+        0
+      ],
+      [
+        "rotation rollback",
+        66,
+        0
+      ],
+      [
+        "reopen after third-party close",
+        0,
+        0
+      ],
+      [
+        "readonly after recovery",
+        0,
+        2097169
+      ],
+      [
+        "rotation race and snapshot",
+        [
+          0,
+          67
+        ],
+        0
+      ],
+      [
+        "old keys",
+        64,
+        0
+      ],
+      [
+        "old recipient",
+        64,
+        0
+      ],
+      [
+        "old publisher",
+        64,
+        0
+      ],
+      [
+        "latest",
+        0,
+        2097169
+      ],
+      [
+        "old generation",
+        67,
+        0
+      ],
+      [
+        "no advance",
+        65,
+        0
+      ],
+      [
+        "large",
+        0,
+        0
+      ],
+      [
+        "large read",
+        0,
+        17825799
+      ],
+      [
+        "delete late interruption",
+        73,
+        0
+      ],
+      [
+        "delete owner recovery",
+        0,
+        0
+      ],
+      [
+        "delete still generation 3",
+        0,
+        17825799
+      ],
+      [
+        "wal late interruption",
+        73,
+        0
+      ],
+      [
+        "wal owner recovery",
+        0,
+        0
+      ],
+      [
+        "wal still generation 3",
+        0,
+        17825799
+      ]
+    ],
+    "sizes": [
+      1,
+      1048576,
+      1048577,
+      2097169,
+      17825799
+    ],
+    "engine": "f9fd56ec8d73446eb7e494c0098bdf3cdfeb0b5f21dddf413216ee543e20c264",
+    "peer": "c42cfafcaf94557e18d9621e7677b248170cdb3654dd5e46004599095f00be68",
+    "cli": "OpenSSL 4.0.3 29 Sep 2026 (Library: OpenSSL 4.0.3 29 Sep 2026)"
+  },
+  "interop62": {
+    "exercises": [
+      [
+        "no implicit create",
+        66,
+        0
+      ],
+      [
+        "write 1",
+        0,
+        0
+      ],
+      [
+        "read 1",
+        0,
+        1
+      ],
+      [
+        "write 1048576",
+        0,
+        0
+      ],
+      [
+        "read 1048576",
+        0,
+        1048576
+      ],
+      [
+        "write 1048577",
+        0,
+        0
+      ],
+      [
+        "read 1048577",
+        0,
+        1048577
+      ],
+      [
+        "write 2097169",
+        0,
+        0
+      ],
+      [
+        "read 2097169",
+        0,
+        2097169
+      ],
+      [
+        "read abort",
+        75,
+        1048576
+      ],
+      [
+        "floor",
+        67,
+        0
+      ],
+      [
+        "publisher",
+        64,
+        0
+      ],
+      [
+        "recipient",
+        64,
+        0
+      ],
+      [
+        "clear file",
+        66,
+        0
+      ],
+      [
+        "duplicate",
+        67,
+        0
+      ],
+      [
+        "size 0",
+        65,
+        0
+      ],
+      [
+        "size 34359738369",
+        65,
+        0
+      ],
+      [
+        "size 2097168",
+        66,
+        0
+      ],
+      [
+        "size 2097170",
+        66,
+        0
+      ],
+      [
+        "signature",
+        64,
+        0
+      ],
+      [
+        "index",
+        64,
+        0
+      ],
+      [
+        "generation",
+        64,
+        0
+      ],
+      [
+        "zero length",
+        65,
+        0
+      ],
+      [
+        "too large",
+        65,
+        0
+      ],
+      [
+        "invalid kind",
+        67,
+        0
+      ],
+      [
+        "missing last",
+        66,
+        0
+      ],
+      [
+        "extra part",
+        66,
+        0
+      ],
+      [
+        "wrong part",
+        64,
+        0
+      ],
+      [
+        "clear record",
+        64,
+        0
+      ],
+      [
+        "damaged last",
+        64,
+        0
+      ],
+      [
+        "signed failing last GCM tag",
+        23,
+        0
+      ],
+      [
+        "delete cancel",
+        72,
+        0
+      ],
+      [
+        "recover",
+        0,
+        0
+      ],
+      [
+        "retain floor",
+        67,
+        0
+      ],
+      [
+        "delete after cancel",
+        0,
+        2097169
+      ],
+      [
+        "delete interrupt",
+        73,
+        0
+      ],
+      [
+        "recover",
+        0,
+        0
+      ],
+      [
+        "retain floor",
+        67,
+        0
+      ],
+      [
+        "delete after interrupt",
+        0,
+        2097169
+      ],
+      [
+        "wal cancel",
+        72,
+        0
+      ],
+      [
+        "recover",
+        0,
+        0
+      ],
+      [
+        "retain floor",
+        67,
+        0
+      ],
+      [
+        "wal after cancel",
+        0,
+        2097169
+      ],
+      [
+        "wal interrupt",
+        73,
+        0
+      ],
+      [
+        "recover",
+        0,
+        0
+      ],
+      [
+        "retain floor",
+        67,
+        0
+      ],
+      [
+        "wal after interrupt",
+        0,
+        2097169
+      ],
+      [
+        "short input",
+        61,
+        0
+      ],
+      [
+        "trailing input",
+        61,
+        0
+      ],
+      [
+        "wrong old recipient",
+        64,
+        0
+      ],
+      [
+        "untrusted publisher",
+        64,
+        0
+      ],
+      [
+        "wrong signing type",
+        65,
+        0
+      ],
+      [
+        "rotation rollback",
+        66,
+        0
+      ],
+      [
+        "reopen after third-party close",
+        0,
+        0
+      ],
+      [
+        "readonly after recovery",
+        0,
+        2097169
+      ],
+      [
+        "rotation race and snapshot",
+        [
+          0,
+          67
+        ],
+        0
+      ],
+      [
+        "old keys",
+        64,
+        0
+      ],
+      [
+        "old recipient",
+        64,
+        0
+      ],
+      [
+        "old publisher",
+        64,
+        0
+      ],
+      [
+        "latest",
+        0,
+        2097169
+      ],
+      [
+        "old generation",
+        67,
+        0
+      ],
+      [
+        "no advance",
+        65,
+        0
+      ]
+    ],
+    "sizes": [
+      1,
+      1048576,
+      1048577,
+      2097169
+    ],
+    "engine": "c42cfafcaf94557e18d9621e7677b248170cdb3654dd5e46004599095f00be68",
+    "peer": null,
+    "cli": "OpenSSL 3.6.5 29 Sep 2026 (Library: OpenSSL 3.6.5 29 Sep 2026)"
+  }
+}

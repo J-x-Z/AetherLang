@@ -1,0 +1,67 @@
+{
+  "commands": 116,
+  "images": [
+    {
+      "name": "x86_64-pc-windows-gnu-server-llvm.exe",
+      "sha256": "01a658ba7031c43dadd452a78cf707c1a9fe24f03c658cd3f78aa7b691af6386",
+      "bytes": 123392
+    },
+    {
+      "name": "x86_64-pc-windows-gnu-server-c.exe",
+      "sha256": "9fb727086c50ae1408c5df64ec01d67e07749dec2f3bf4c769f264d791cde6da",
+      "bytes": 122880
+    },
+    {
+      "name": "x86_64-pc-windows-gnu-client-llvm.exe",
+      "sha256": "3ea59e2ba24f66e6b3989098074a9c61729e90c2f4d12ec249486c7668f3df4b",
+      "bytes": 89088
+    },
+    {
+      "name": "x86_64-pc-windows-gnu-client-c.exe",
+      "sha256": "8c1997d8097a3e9617f4e793a9b9ffd686cec774f4c6e7f9dd1ae4742aa640bc",
+      "bytes": 90112
+    },
+    {
+      "name": "x86_64-unknown-linux-gnu-server-llvm",
+      "sha256": "057344c9c73e71a42280d3b40924ee981696536dde84f40269568fc258647f52",
+      "bytes": 52616
+    },
+    {
+      "name": "x86_64-unknown-linux-gnu-server-c",
+      "sha256": "ac0d76da43816ec2efffaad8b5d6784436857edbf8ad2e3f1912e658202b0574",
+      "bytes": 50824
+    },
+    {
+      "name": "x86_64-unknown-linux-gnu-client-llvm",
+      "sha256": "285f4a2406f518f365676cdeb14fd700cfca18d1251c072a37d509cc0088ef0a",
+      "bytes": 22104
+    },
+    {
+      "name": "x86_64-unknown-linux-gnu-client-c",
+      "sha256": "7f51ad7d60420daca7f9df053f628a77321a497ec0d6809855b5700d2bbf6637",
+      "bytes": 22024
+    },
+    {
+      "name": "aarch64-unknown-linux-gnu-server-llvm",
+      "sha256": "f64bc6408cc15d4a7cd8a5518da409dfc9d8a4cf0ded85d7609a652a0f60e908",
+      "bytes": 45160
+    },
+    {
+      "name": "aarch64-unknown-linux-gnu-server-c",
+      "sha256": "1b605375dc95cab6c463810fa4b55a76e783728dd2bbff69d823e094010fbe8a",
+      "bytes": 44752
+    },
+    {
+      "name": "aarch64-unknown-linux-gnu-client-llvm",
+      "sha256": "04accf25359622f1493520899aa6e3443724ec723e1e99efa1a84afa9f46e890",
+      "bytes": 20856
+    },
+    {
+      "name": "aarch64-unknown-linux-gnu-client-c",
+      "sha256": "8a29e14f3772ef02928f1e1a509bc079c2ae18ea99374c49867bcbf26b1b2061",
+      "bytes": 20992
+    }
+  ],
+  "guest_abi_count": 8,
+  "os_executed": false
+}

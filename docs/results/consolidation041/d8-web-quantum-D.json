@@ -1,0 +1,143 @@
+{
+  "native": 180,
+  "web": 138,
+  "negative": 108,
+  "variants": [
+    {
+      "variant": "scalar",
+      "pages": 529,
+      "live": 0,
+      "peak": 34633504
+    },
+    {
+      "variant": "simd",
+      "pages": 529,
+      "live": 0,
+      "peak": 34633504
+    }
+  ],
+  "mixed": [
+    {
+      "variant": "scalar",
+      "n": 2,
+      "mode": 8,
+      "peak": 12637980,
+      "work": 639744,
+      "high": 135
+    },
+    {
+      "variant": "scalar",
+      "n": 5,
+      "mode": 8,
+      "peak": 12640872,
+      "work": 1559040,
+      "high": 135
+    },
+    {
+      "variant": "scalar",
+      "n": 16,
+      "mode": 8,
+      "peak": 12654132,
+      "work": 7058688,
+      "high": 135
+    },
+    {
+      "variant": "scalar",
+      "n": 22,
+      "mode": 8,
+      "peak": 12662892,
+      "work": 11468544,
+      "high": 135
+    },
+    {
+      "variant": "scalar",
+      "n": 31,
+      "mode": 8,
+      "peak": 12678192,
+      "work": 19949568,
+      "high": 135
+    },
+    {
+      "variant": "scalar",
+      "n": 8,
+      "mode": 5,
+      "peak": 11065088,
+      "work": 6154624
+    },
+    {
+      "variant": "scalar",
+      "n": 9,
+      "mode": 5,
+      "peak": 18933504,
+      "work": 46973696
+    },
+    {
+      "variant": "scalar",
+      "n": 10,
+      "mode": 5,
+      "peak": 50399040,
+      "work": 366835200
+    },
+    {
+      "variant": "simd",
+      "n": 2,
+      "mode": 8,
+      "peak": 12637980,
+      "work": 639744,
+      "high": 135
+    },
+    {
+      "variant": "simd",
+      "n": 5,
+      "mode": 8,
+      "peak": 12640872,
+      "work": 1559040,
+      "high": 135
+    },
+    {
+      "variant": "simd",
+      "n": 16,
+      "mode": 8,
+      "peak": 12654132,
+      "work": 7058688,
+      "high": 135
+    },
+    {
+      "variant": "simd",
+      "n": 22,
+      "mode": 8,
+      "peak": 12662892,
+      "work": 11468544,
+      "high": 135
+    },
+    {
+      "variant": "simd",
+      "n": 31,
+      "mode": 8,
+      "peak": 12678192,
+      "work": 19949568,
+      "high": 135
+    },
+    {
+      "variant": "simd",
+      "n": 8,
+      "mode": 5,
+      "peak": 11065088,
+      "work": 6154624
+    },
+    {
+      "variant": "simd",
+      "n": 9,
+      "mode": 5,
+      "peak": 18933504,
+      "work": 46973696
+    },
+    {
+      "variant": "simd",
+      "n": 10,
+      "mode": 5,
+      "peak": 50399040,
+      "work": 366835200
+    }
+  ]
+}

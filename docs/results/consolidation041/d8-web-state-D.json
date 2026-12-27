@@ -1,0 +1,125 @@
+{
+  "package": {
+    "version": "0.4.0-dev",
+    "manifest": "f6e22ebb298716bc5538cc9c5cd5958ca1166a27b69f858fd9a0abffbb8be6de",
+    "gpu": "6fb84cc8d61fbbd6ae5cb12062c6b947a856f432fdd1a94917c240ca38f15e37",
+    "worker": "7e8399cd23339f9f733916f0d29e3b92a38cbedf3ebea3812cac5136d7f858c8",
+    "scalar": "261820a0d7cbb8ffa3fd601e056e1ecd1b679de594fdb0390ce66e8526c9cb1b",
+    "simd": "9d127f80ff6e6f5d74f607ff2941a1df65732549b6b6efd3d65c7d80beae4937"
+  },
+  "node": "v26.10.0",
+  "scope": "Actual AW1 Wasm and SDK/worker.mjs via Node Worker threads, local files, fixed clock, WebGPU disabled",
+  "cases": [
+    {
+      "backend": "scalar",
+      "precision": 32,
+      "errors": {
+        "family": "CORRUPT",
+        "zeroVersion": "CORRUPT",
+        "futureVersion": "CORRUPT",
+        "rowCount": "CORRUPT",
+        "width": "CORRUPT",
+        "precision": "CORRUPT",
+        "bytes": "CORRUPT",
+        "peerSeed": "CORRUPT",
+        "sameSizeOtherShape": "CORRUPT",
+        "emptySecondRow": "NUMERIC",
+        "nanSecondRow": "NUMERIC",
+        "digest": "CORRUPT",
+        "short": "CORRUPT"
+      },
+      "late": 3,
+      "ticks": [
+        4,
+        3
+      ],
+      "end": "554508bda15cf713b57f4c18e62c61f47ea82506eb4b82e7e2c4989d552fc51e",
+      "peer": "8cc2aae364b7228f4d22abb887698623fb37f636de7f9391ecb69516f9ecb9fb",
+      "gpuAccess": false
+    },
+    {
+      "backend": "simd",
+      "precision": 32,
+      "errors": {
+        "family": "CORRUPT",
+        "zeroVersion": "CORRUPT",
+        "futureVersion": "CORRUPT",
+        "rowCount": "CORRUPT",
+        "width": "CORRUPT",
+        "precision": "CORRUPT",
+        "bytes": "CORRUPT",
+        "peerSeed": "CORRUPT",
+        "sameSizeOtherShape": "CORRUPT",
+        "emptySecondRow": "NUMERIC",
+        "nanSecondRow": "NUMERIC",
+        "digest": "CORRUPT",
+        "short": "CORRUPT"
+      },
+      "late": 3,
+      "ticks": [
+        4,
+        3
+      ],
+      "end": "554508bda15cf713b57f4c18e62c61f47ea82506eb4b82e7e2c4989d552fc51e",
+      "peer": "8cc2aae364b7228f4d22abb887698623fb37f636de7f9391ecb69516f9ecb9fb",
+      "gpuAccess": false
+    },
+    {
+      "backend": "scalar",
+      "precision": 64,
+      "errors": {
+        "family": "CORRUPT",
+        "zeroVersion": "CORRUPT",
+        "futureVersion": "CORRUPT",
+        "rowCount": "CORRUPT",
+        "width": "CORRUPT",
+        "precision": "CORRUPT",
+        "bytes": "CORRUPT",
+        "peerSeed": "CORRUPT",
+        "sameSizeOtherShape": "CORRUPT",
+        "emptySecondRow": "NUMERIC",
+        "nanSecondRow": "NUMERIC",
+        "digest": "CORRUPT",
+        "short": "CORRUPT"
+      },
+      "late": 3,
+      "ticks": [
+        4,
+        3
+      ],
+      "end": "98a73cc3a17c491d90b6f2851b3943c6cafed9061480ceb283a94d60bcca142e",
+      "peer": "2c348f68573465430ff81ae5df4a0eeaa0f3362cfbfacc6145422aaf8191987a",
+      "gpuAccess": false
+    },
+    {
+      "backend": "simd",
+      "precision": 64,
+      "errors": {
+        "family": "CORRUPT",
+        "zeroVersion": "CORRUPT",
+        "futureVersion": "CORRUPT",
+        "rowCount": "CORRUPT",
+        "width": "CORRUPT",
+        "precision": "CORRUPT",
+        "bytes": "CORRUPT",
+        "peerSeed": "CORRUPT",
+        "sameSizeOtherShape": "CORRUPT",
+        "emptySecondRow": "NUMERIC",
+        "nanSecondRow": "NUMERIC",
+        "digest": "CORRUPT",
+        "short": "CORRUPT"
+      },
+      "late": 3,
+      "ticks": [
+        4,
+        3
+      ],
+      "end": "98a73cc3a17c491d90b6f2851b3943c6cafed9061480ceb283a94d60bcca142e",
+      "peer": "2c348f68573465430ff81ae5df4a0eeaa0f3362cfbfacc6145422aaf8191987a",
+      "gpuAccess": false
+    }
+  ],
+  "threads": 20,
+  "staleRejected": 12,
+  "badCheckpointCalls": 104
+}
