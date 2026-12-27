@@ -228,10 +228,13 @@ fn q_alloc_vector(qubits:u32)->Result<*QuantumState,i32> {
     let amplitudes:*Complex64=alloc_bytes(bytes) as *Complex64;
     if amplitudes==0 as *Complex64 {free(state as *void);return Result::Err(Q_ALLOC);}
     state.qubits=qubits;state.length=length;state.amplitudes=amplitudes;
-    let mut i:u64=0;
-    while i<length {amplitudes[i]=Complex64{re:0.0,im:0.0};i=i+1;}
-    amplitudes[0].re=1.0;
+    q_reset(amplitudes,length);
     Result::Ok(state)
+}
+fn q_reset(amplitudes:*Complex64,length:u64) {
+    let mut i:u64=0;
+    while i<length {amplitudes[i]=q_complex(0.0,0.0);i+=1;}
+    amplitudes[0].re=1.0;
 }
 
 // Row-major 2×2 action on an active amplitude pair of a validated gate.
@@ -259,9 +262,9 @@ pub fn quantum_gate_matrix(gate:QuantumGate)->[Complex64;4] {
     return [a,b,c,d];
 }
 // Enumerate only the lower target of each affected amplitude pair.
-// Setting all fixed bits before incrementing skips the forbidden ranges.
-// Restore the required polarities afterwards. Carry into the length bit
-// ends the loop. Validated vectors use at most 62 index bits.
+// In each block, stride is the lowest free bit. Clearing the low run
+// of fixed bits reveals the next fixed bit, or the length sentinel.
+// The masked carry advances all outer controls in one operation.
 fn q_apply_mask(state:*QuantumState,gate:QuantumGate,mask:u64,bits:u64) {
     let target:u64=(1 as u64)<<(gate.target as u64);
     // Unary gates ignore control even if a legacy caller left it unbounded.
@@ -273,23 +276,40 @@ fn q_apply_mask(state:*QuantumState,gate:QuantumGate,mask:u64,bits:u64) {
     let step:u64=if gate.kind==Q_SWAP {target|control} else {target};
     let exchange:bool=gate.kind==Q_X || gate.kind==Q_CX || gate.kind==Q_SWAP;
     let matrix:[Complex64;4]=quantum_gate_matrix(gate);
-    let mut i:u64=pattern;
-    while i<state.length {
-        let j:u64=i^step;
-        let x:Complex64=state.amplitudes[i];let y:Complex64=state.amplitudes[j];
-        if exchange {
-            state.amplitudes[i]=y;state.amplitudes[j]=x;
-        } else if gate.kind==Q_RZ || gate.kind==Q_Z || gate.kind==Q_CZ {
-            state.amplitudes[i]=q_mul(matrix[0],x);
-            state.amplitudes[j]=q_mul(matrix[3],y);
-        } else if gate.kind==Q_RY || gate.kind==Q_H {
-            state.amplitudes[i]=q_add(q_scale(x,matrix[0].re),q_scale(y,matrix[1].re));
-            state.amplitudes[j]=q_add(q_scale(x,matrix[2].re),q_scale(y,matrix[3].re));
-        } else {
-            state.amplitudes[i]=complex_dot2(matrix[0],x,matrix[1],y);
-            state.amplitudes[j]=complex_dot2(matrix[2],x,matrix[3],y);
+    let amp:*Complex64=state.amplitudes;
+    let len:u64=state.length;
+    let mut stride:u64=1;let mut width:u64=1;
+    if fixed+1<len && len>4 {
+        stride=free_bits&(fixed+1);
+        let outer:u64=(fixed&(fixed+1))|len;
+        width=outer&((~outer)+1);
+    }
+    let mut base:u64=pattern;
+    // Single-pair and two-pair views use the original scalar carry.
+    // Otherwise each run spans the first group of free bits, with a
+    // single masked carry. The two ranges differ only in fixed bits.
+    while base<len {
+        let other:u64=base^step;
+        let mut offset:u64=0;
+        while offset<width {
+            let i:u64=base+offset;
+            let j:u64=other+offset;
+            let x:Complex64=amp[i];let y:Complex64=amp[j];
+            if exchange {
+                amp[i]=y;amp[j]=x;
+            } else if gate.kind==Q_RZ || gate.kind==Q_Z || gate.kind==Q_CZ {
+                amp[i]=q_mul(matrix[0],x);
+                amp[j]=q_mul(matrix[3],y);
+            } else if gate.kind==Q_RY || gate.kind==Q_H {
+                amp[i]=q_add(q_scale(x,matrix[0].re),q_scale(y,matrix[1].re));
+                amp[j]=q_add(q_scale(x,matrix[2].re),q_scale(y,matrix[3].re));
+            } else {
+                amp[i]=complex_dot2(matrix[0],x,matrix[1],y);
+                amp[j]=complex_dot2(matrix[2],x,matrix[3],y);
+            }
+            offset+=stride;
         }
-        i=(((i|fixed)+1)&free_bits)|pattern;
+        base=(((base|fixed)+width)&free_bits)|pattern;
     }
 }
 // A wire untouched since |0> is provably zero. Keep this exact fact only
@@ -335,17 +355,11 @@ pub fn quantum_apply_if(state:*QuantumState,g:QuantumGate,mask:u64,bits:u64)->i3
     return 0;
 }
 
-// Apply the original rotation and a separate shift: angle + pi/2 loses the
-// shift entirely for large finite angles. Matrix composition keeps it exact.
-fn q_simulate_shift(circuit:*Circuit,max_qubits:u32,index:u64,shift:f64)->Result<*QuantumState,i32> {
+pub fn quantum_simulate(circuit:*Circuit,max_qubits:u32)->Result<*QuantumState,i32> {
     if !quantum_validate(circuit) {return Result::Err(Q_INVALID);}
     let state:*QuantumState=quantum_state_new(circuit.qubits,max_qubits)?;
-    q_evolve_zero(state,circuit,index,shift);
+    q_evolve_zero(state,circuit,circuit.gates.len,0.0);
     Result::Ok(state)
-}
-pub fn quantum_simulate(circuit:*Circuit,max_qubits:u32)->Result<*QuantumState,i32> {
-    if circuit==0 as *Circuit {return Result::Err(Q_INVALID);}
-    q_simulate_shift(circuit,max_qubits,circuit.gates.len,0.0)
 }
 pub fn quantum_probability(state:*QuantumState,index:u64)->Result<f64,i32> {
     if !quantum_state_valid(state) || index>=state.length {return Result::Err(Q_INVALID);}
@@ -403,10 +417,15 @@ pub fn quantum_gradient(circuit:*Circuit,index:u64,qubit:u32,axis:i32,max_qubits
     let gate:QuantumGate=circuit.gates.data[index];
     if !quantum_rotation(gate.kind) {return Result::Err(Q_INVALID);}
     let shift:f64=1.5707963267948966192;
-    let plus:*QuantumState=q_simulate_shift(circuit,max_qubits,index,shift)?;
-    let high:Result<f64,i32>=quantum_expect(plus,qubit,axis);quantum_state_free(plus);
-    let minus:*QuantumState=q_simulate_shift(circuit,max_qubits,index,-shift)?;
-    let low:Result<f64,i32>=quantum_expect(minus,qubit,axis);quantum_state_free(minus);
+    let state:*QuantumState=quantum_state_new(circuit.qubits,max_qubits)?;
+    q_evolve_zero(state,circuit,index,shift);
+    let high:Result<f64,i32>=quantum_expect(state,qubit,axis);
+    // The two evaluations never overlap. Reuse the private allocation,
+    // explicitly restoring every component, including positive zeros.
+    q_reset(state.amplitudes,state.length);
+    q_evolve_zero(state,circuit,index,-shift);
+    let low:Result<f64,i32>=quantum_expect(state,qubit,axis);
+    quantum_state_free(state);
     Result::Ok((high?-low?)/2.0)
 }
 
