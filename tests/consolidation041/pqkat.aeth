@@ -1,0 +1,107 @@
+// Test only. All inputs, including the fixed ML-KEM encapsulation randomness,
+// are published ACVP cases. No private key, decapsulation or CMS path.
+use result::Result;
+use bytes::Bytes;
+use crypto_provider::*;
+use provider_io::{Loaded,load_file,view};
+
+// Public OpenSSL OSSL_PARAM layout. The library constructs the entries.
+#[repr(C)]
+struct Param {key:*u8,data_type:u32,data:*void,data_size:usize,return_size:usize}
+const EVP_PKEY_PUBLIC_KEY:i32=134; // openssl/evp.h and openssl/core_dispatch.h
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn OSSL_PARAM_construct_octet_string(name:*u8,data:*void,n:usize)->Param;
+    fn OSSL_PARAM_construct_end()->Param;
+    fn EVP_PKEY_CTX_new_from_name(lib:*void,name:*u8,prop:*u8)->*void;
+    fn EVP_PKEY_CTX_new_from_pkey(lib:*void,key:*void,prop:*u8)->*void;
+    fn EVP_PKEY_CTX_free(ctx:*void);
+    fn EVP_PKEY_free(key:*void);
+    fn EVP_PKEY_fromdata_init(ctx:*void)->i32;
+    fn EVP_PKEY_fromdata(ctx:*void,key:**void,selection:i32,params:*Param)->i32;
+    fn EVP_MD_CTX_new()->*void;
+    fn EVP_MD_CTX_free(ctx:*void);
+    fn EVP_DigestVerifyInit(ctx:*void,pctx:*void,md:*void,engine:*void,key:*void)->i32;
+    fn EVP_DigestVerify(ctx:*void,sig:*u8,n:usize,bytes:*u8,len:usize)->i32;
+    fn EVP_PKEY_encapsulate_init(ctx:*void,params:*Param)->i32;
+    fn EVP_PKEY_encapsulate(ctx:*void,out:*u8,n:*usize,secret:*u8,m:*usize)->i32;
+    fn CRYPTO_memcmp(a:*void,b:*void,n:usize)->i32;
+}
+
+fn import_public(name:*u8,data:Bytes)->Result<own ProviderKey,i32> {
+    let null:*void=0 as *void;
+    let ctx:*void=EVP_PKEY_CTX_new_from_name(null,name,0 as *u8);
+    if ctx==null {return Result::Err(77);}
+    let params:[Param;2]=[
+        OSSL_PARAM_construct_octet_string("pub",data.data as *void,data.len as usize),
+        OSSL_PARAM_construct_end()
+    ];
+    let mut raw:*void=null;
+    let ok:bool=EVP_PKEY_fromdata_init(ctx)==1 &&
+        EVP_PKEY_fromdata(ctx,&mut raw as **void,EVP_PKEY_PUBLIC_KEY,&params[0] as *Param)==1;
+    EVP_PKEY_CTX_free(ctx);
+    if !ok || raw==null {EVP_PKEY_free(raw);return Result::Err(71);}
+    let key:Result<own ProviderKey,i32>=crypto_retain(raw,false);
+    EVP_PKEY_free(raw);
+    key
+}
+
+fn verify(pk:*u8,msg:*u8,sig:*u8,expected:bool)->Result<(),i32> {
+    let p:own Loaded=load_file(pk,1952)?;
+    let m:own Loaded=load_file(msg,8192)?;
+    let s:own Loaded=load_file(sig,3309)?;
+    let key:own ProviderKey=import_public("ML-DSA-65",view(&p))?;
+    if key.algorithm!=ALG_ML_DSA65 || key.private_key {return Result::Err(72);}
+    let signature:AssetSignature=AssetSignature{algorithm:ALG_ML_DSA65,data:view(&s)};
+    // A setup error must not count as the expected negative verdict.
+    if !expected {
+        let nil:*void=0 as *void;
+        let ctx:*void=EVP_MD_CTX_new();
+        if ctx==nil {return Result::Err(79);}
+        let rejected:bool=EVP_DigestVerifyInit(ctx,nil,nil,nil,unsafe {key.key})==1 &&
+            EVP_DigestVerify(ctx,view(&s).data,view(&s).len as usize,view(&m).data,view(&m).len as usize)==0;
+        EVP_MD_CTX_free(ctx);
+        if !rejected {return Result::Err(80);}
+    }
+    if crypto_verify(&key,view(&m),signature)!=expected {return Result::Err(73);}
+    Result::Ok(())
+}
+
+fn encapsulate()->Result<(),i32> {
+    let pk:own Loaded=load_file("ek",1184)?;
+    let m:own Loaded=load_file("m",32)?;
+    let c:own Loaded=load_file("c",1088)?;
+    let k:own Loaded=load_file("k",32)?;
+    if view(&m).len!=32 || view(&c).len!=1088 || view(&k).len!=32 {return Result::Err(74);}
+    let key:own ProviderKey=import_public("ML-KEM-768",view(&pk))?;
+    if key.algorithm!=ALG_ML_KEM768 || key.private_key {return Result::Err(75);}
+    let ctx:*void=EVP_PKEY_CTX_new_from_pkey(0 as *void,unsafe {key.key},0 as *u8);
+    if ctx==0 as *void {return Result::Err(76);}
+    // EVP_KEM-ML-KEM(7) documents ikme exclusively for deterministic testing.
+    let params:[Param;2]=[
+        OSSL_PARAM_construct_octet_string("ikme",view(&m).data as *void,32),
+        OSSL_PARAM_construct_end()
+    ];
+    let mut out:[u8;1088]=[0;1088];let mut secret:[u8;32]=[0;32];
+    let mut n:usize=1088;let mut size:usize=32;
+    let ok:bool=EVP_PKEY_encapsulate_init(ctx,&params[0] as *Param)==1 &&
+        EVP_PKEY_encapsulate(ctx,&mut out[0] as *u8,&mut n as *usize,
+                             &mut secret[0] as *u8,&mut size as *usize)==1 &&
+        n==1088 && size==32 &&
+        CRYPTO_memcmp(&out[0] as *u8 as *void,view(&c).data as *void,n)==0 &&
+        CRYPTO_memcmp(&secret[0] as *u8 as *void,view(&k).data as *void,size)==0;
+    EVP_PKEY_CTX_free(ctx);
+    crypto_clean(Bytes{data:&mut secret[0] as *u8,len:32});
+    if !ok {return Result::Err(78);}
+    Result::Ok(())
+}
+
+fn check()->Result<(),i32> {
+    verify("pk35","message35","signature35",true)?;
+    verify("pk40","message40","signature40",false)?;
+    encapsulate()
+}
+fn main()->i32 {
+    printf("%s\n",crypto_version());
+    match check() {Result::Ok(_)=>0,Result::Err(e)=>e}
+}
