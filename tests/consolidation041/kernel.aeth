@@ -1,0 +1,243 @@
+// Unmodified across compiler and runtime arms. All state evolution is in
+// the public library. The two external clocks are isolated in timer.c.
+use result::Result;
+use quantum::*;
+use quantum_pauli::*;
+use qisa::*;
+use vqpu::*;
+use vq_sample::*;
+use parse_int::parse_bounded_i64;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn cons_clock()->u64;
+    fn cons_cpu()->u64;
+}
+
+fn op(k:i32,q:u32,r:u32,t:f64)->QuantumGate {
+    QuantumGate{kind:k,target:q,control:r,angle:t}
+}
+fn populate(c:*Circuit,depth:u32,seed:u32)->i32 {
+    let n:u32=c.qubits;
+    let mut q:u32=0;
+    while q<n {
+        if quantum_gate(c,Q_RY,q,0,(q+1) as f64*0.255)!=0 {return 50;}
+        q+=1;
+    }
+    let mut j:u32=0;
+    while j<depth {
+        let a:u32=(j*7+seed)%n;
+        let b:u32=(a+1+(j*3+seed)%(n-1))%n;
+        let k:i32=1+((j+seed)%10) as i32;
+        let angle:f64=0.0321*((j+1) as f64)-0.341;
+        if quantum_gate(c,k,a,b,angle)!=0 {return 51;}
+        j+=1;
+    }
+    0
+}
+
+// Independent small updates. Observations inside the loop are barriers.
+fn field(s:*QuantumState,a:f64)->Result<f64,i32> {
+    let n:u32=s.qubits;
+    let mut q:u32=0;
+    while q<n {
+        if quantum_apply(s,op(Q_RY,q,0,a+0.7*(q as f64)))!=0 ||
+           quantum_apply(s,op(Q_RZ,q,0,0.27-a))!=0 {return Result::Err(52);}
+        q+=1;
+    }
+    q=0;
+    while q<n {
+        if quantum_apply(s,op(8+(q%2) as i32,(q+1)%n,q,0.0))!=0 {return Result::Err(53);}
+        q+=1;
+    }
+    let mut total:f64=0.0;
+    q=0;
+    while q<n {
+        if quantum_apply(s,op(Q_RX,q,0,a))!=0 ||
+           quantum_apply(s,op(Q_RY,q,0,0.311))!=0 {return Result::Err(54);}
+        total+=quantum_expect(s,q,0)?;
+        total+=quantum_expect(s,q,1)?;
+        total+=quantum_expect(s,q,2)?;
+        q+=1;
+    }
+    let mut norm:f64=0.0;let mut i:u64=0;
+    while i<s.length {norm+=q_abs2(s.amplitudes[i]);i+=1;}
+    if !(norm>0.99999999 && norm<1.00000001) {return Result::Err(55);}
+    Result::Ok(total+norm)
+}
+fn phase_pair(s:*QuantumState,a:u32,b:u32,angle:f64)->i32 {
+    let mask:u64=(1 as u64)<<(a as u64);
+    let rc:i32=quantum_apply(s,op(Q_RZ,a,0,angle*0.5));
+    if rc!=0 {return rc;}
+    return quantum_apply_if(s,op(Q_RZ,b,0,angle),mask,mask);
+}
+// Parameter-dependent controlled phases, an observation, then the full
+// transform. No rendered image, texture or display work enters this clock.
+fn transform(s:*QuantumState,a:f64)->Result<f64,i32> {
+    let n:u32=s.qubits;let mut q:u32=0;
+    while q<n {
+        if quantum_apply(s,op(Q_RY,q,0,0.14+0.5*(q as f64)))!=0 ||
+           quantum_apply(s,op(Q_RZ,q,0,a-0.17))!=0 {return Result::Err(71);}
+        q+=1;
+    }
+    q=0;
+    while q<n {
+        if phase_pair(s,q,(q+1)%n,a*1.1)!=0 {return Result::Err(72);}
+        q+=1;
+    }
+    let mut y:f64=0.0;
+    q=0;
+    while q<n {
+        y+=quantum_expect(s,q,1)?;
+        y+=quantum_expect(s,q,2)?;
+        y+=quantum_expect(s,q,0)?;
+        q+=1;
+    }
+    q=n;
+    while q>0 {
+        q-=1;
+        if quantum_apply(s,op(Q_H,q,0,0.0))!=0 {return Result::Err(73);}
+        let mut b:u32=q;let mut delta:f64=3.141592653589793;
+        while b>0 {
+            b-=1;delta*=0.5;
+            if phase_pair(s,b,q,delta)!=0 {return Result::Err(74);}
+        }
+    }
+    q=0;
+    while q<n/2 {
+        if quantum_apply(s,op(Q_SWAP,q,n-1-q,0.0))!=0 {return Result::Err(75);}
+        q+=1;
+    }
+    let mut norm:f64=0.0;let mut i:u64=0;
+    while i<s.length {
+        let prob:f64=q_abs2(s.amplitudes[i]);
+        norm+=prob;y+=(i as f64)*prob;i+=1;
+    }
+    if !(norm>0.999999999 && norm<1.000000001) {return Result::Err(76);}
+    Result::Ok(y)
+}
+fn trajectory(im:*QImage,seed:u32)->Result<f64,i32> {
+    let mut p:VQExperiment=VQExperiment{image:im,shots:128,seed:seed,mask:3,inputs:0 as *VQInput,count:0,fuel:4096};
+    let h:*VQHistogram=vq_sample(&mut p as *VQExperiment,VQ_AUTO,16777216)?;
+    let mut ans:u32=0;
+    let mut bins:u32=0;let mut i:u32=0;
+    while i<4 {ans=ans*131+h.counts[i];bins+=h.counts[i];i+=1;}
+    vq_histogram_free(h);
+    if bins!=128 {return Result::Err(56);}
+    Result::Ok(ans as f64)
+}
+fn stage(kind:u32,c:*Circuit,im:*QImage,psi:*QuantumState,iter:u32,base:u32)->Result<f64,i32> {
+    let n:u32=c.qubits;let hi:u32=n-1;
+    let mut i:u32=0;let mut value:f64=0.0;
+    while i<iter {
+        let angle:f64=0.4743+(((base+i)%997) as f64)*0.001;
+        if kind==0 || kind==17 {
+            let st:*QuantumState=quantum_state_new(n,n)?;
+            let r:Result<f64,i32>=if kind==0 {field(st,angle)} else {transform(st,angle)};
+            quantum_state_free(st);value+=r?;
+        } else if kind==1 {
+            if quantum_set_angle(c,0,angle)!=0 {return Result::Err(57);}
+            let st:*QuantumState=quantum_simulate(c,n)?;
+            let r:Result<f64,i32>=quantum_expect(st,hi,0);
+            value+=st.amplitudes[st.length-1].im;
+            quantum_state_free(st);value+=r?;
+        } else if kind==2 {
+            value+=quantum_expect(psi,hi,0)?;
+            value+=quantum_expect(psi,0,1)?;
+            value+=quantum_expect(psi,(i+base)%n,2)?;
+        } else if kind==3 {
+            let select:[u32;1]=[(base+i)%n];let mut out:[f64;2]=[0.0;2];
+            quantum_marginal(psi,&select[0] as *u32,1,&mut out[0] as *f64,2)?;
+            value+=out[1]-out[0];
+        } else if kind==4 {
+            let terms:[PauliTerm;2]=[PauliTerm{x:0,z:1,weight:0.4},
+                PauliTerm{x:1|((1 as u64)<<(hi as u64)),z:1,weight:angle}];
+            value+=quantum_observe(psi,&terms[0] as *PauliTerm,2,0 as *f64,0)?;
+        } else if kind==5 {
+            if quantum_set_angle(c,(hi as u64),angle)!=0 {return Result::Err(58);}
+            value+=quantum_gradient(c,hi as u64,hi,0,n)?;
+        } else if kind==6 {
+            value+=trajectory(im,base+129*i)?;
+        } else if kind==7 {
+            let mut at:u32=0;
+            let v:*QImage=qisa_load(im.header as *u8,im.size as u64,&mut at as *u32)?;
+            value+=v.header.count as f64;
+            qisa_free(v);
+        } else if kind==8 {
+            let st:*QuantumState=quantum_state_new(n,n)?;
+            value+=st.amplitudes[0].re;
+            quantum_state_free(st);
+        } else if kind==9 {
+            let mut at:u32=0;
+            if qisa_verify(im,&mut at as *u32)!=0 {return Result::Err(59);}
+            value+=at as f64;
+        } else if kind==10 {
+            if quantum_set_angle(c,0,angle)!=0 {return Result::Err(60);}
+            value+=c.gates.data[0].angle;
+        } else if kind==11 {
+            let t:*VQTask=vq_planned(im,1,base+i,16777216,4096,VQ_AUTO)?;
+            value+=t.representation as f64;
+            vq_destroy(t);
+        } else if kind==12 {
+            let st:*QuantumState=quantum_state_new(n,n)?;
+            let mut q:u32=0;
+            while q<n {if quantum_apply(st,op(Q_H,q,0,0.0))!=0 {return Result::Err(68);}q+=1;}
+            let mut k:u64=0;
+            while k<st.length {
+                if (((base+i)>>((k%16) as u32))&1)!=0 {st.amplitudes[k].re= -st.amplitudes[k].re;}
+                k+=1;
+            }
+            q=0;
+            while q<n {if quantum_apply(st,op(Q_H,q,0,0.0))!=0 {return Result::Err(69);}q+=1;}
+            k=0;
+            while k<st.length {value+=st.amplitudes[k].re*((k+1) as f64);k+=1;}
+            quantum_state_free(st);
+        } else {
+            let k:i32=if kind==13 {Q_RX} else {if kind==14 {Q_RY} else {if kind==15 {Q_RZ} else {Q_CX}}};
+            let axis:u32=if (i&1)==0 {0} else {hi};
+            if quantum_apply(psi,op(k,axis,hi-axis,angle))!=0 {return Result::Err(61);}
+            value+=psi.amplitudes[(base+i) as u64%(psi.length)].re;
+        }
+        i+=1;
+    }
+    Result::Ok(value)
+}
+
+fn run(argv:**u8)->Result<i32,i32> {
+    let mut opt:[i64;6]=[0;6];
+    let mut i:u32=0;
+    while i<6 {
+        if !parse_bounded_i64(argv[1+i],1000000,&mut opt[i] as *i64) || opt[i]<0 {return Result::Err(62);}
+        i+=1;
+    }
+    let kind:u32=opt[0] as u32;let n:u32=opt[1] as u32;
+    let depth:u32=opt[2] as u32;let iter:u32=opt[3] as u32;
+    let samples:u32=opt[4] as u32;let seed:u32=opt[5] as u32;
+    if kind>17 || n<2 || n>22 || depth>1000 || iter==0 || samples==0 || samples>4096 ||
+       ((kind==6 || kind==11) && n>12) {return Result::Err(63);}
+    let started:u64=cons_clock();
+    let c:*Circuit=quantum_new(n)?;
+    let rc:i32=populate(c,depth,seed);
+    if rc!=0 {quantum_free(c);return Result::Err(rc);}
+    let im:*QImage=qisa_circuit(c)?;
+    let psi:*QuantumState=quantum_simulate(c,n)?;
+    let init:u64=cons_clock()-started;
+    printf("init %llu %llu %llu\n",init,c.gates.len,psi.length);
+    i=0;
+    while i<=samples {
+        let round:u32=seed+271*i;
+        let start:u64=cons_clock();
+        let cpu:u64=cons_cpu();
+        let value:f64=stage(kind,c,im,psi,iter,round)?;
+        let stop:u64=cons_cpu()-cpu;
+        let wall:u64=cons_clock()-start;
+        if !quantum_angle_valid(value) {return Result::Err(64);}
+        printf("%u %llu %llu %.17g\n",i,wall,stop,value);
+        i+=1;
+    }
+    quantum_state_free(psi);qisa_free(im);quantum_free(c);
+    Result::Ok(0)
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=7 {return 1;}
+    return match run(argv){Result::Ok(v)=>v, Result::Err(e)=>{printf("error %d\n",e);e}};
+}

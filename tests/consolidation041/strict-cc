@@ -1,0 +1,5 @@
+#!/bin/sh
+# Apply 0.4's math contract to comparisons with the historical C driver.
+set -eu
+: "${AETHER_TEST_CC:?point AETHER_TEST_CC at one matching clang or aether-cc}"
+exec "$AETHER_TEST_CC" -ffp-contract=off -fno-fast-math -fno-builtin-sin -fno-builtin-cos -fno-builtin-sinf -fno-builtin-cosf "$@"
