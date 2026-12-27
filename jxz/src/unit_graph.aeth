@@ -5,6 +5,7 @@
 use sha256::sha256_bytes;
 use vec::{Vec,vec_push};
 extern "C" {
+    fn memchr(data:*void,value:i32,n:usize)->*void;
     fn strncmp(a:*u8,b:*u8,n:u64)->i32;
     fn fprintf(file:*void,format:*u8,...)->i32;
     fn fwrite(data:*void,size:u64,count:u64,file:*void)->u64;
@@ -17,12 +18,26 @@ fn line_end(text:*u8,i:u64,end:u64)->u64 {
     if pos==end{return end;}
     pos+1
 }
+// Only line-start tags have structural meaning. Skip ordinary instructions
+// in bounded chunks, including NUL bytes and inline semicolons. The caller
+// supplies the start of a line and an exclusive limit.
+fn next_tag(text:*u8,start:u64,end:u64)->u64 {
+    let mut pos:u64=start;
+    while pos<end && end-pos>=2 {
+        let found:*void=memchr((text+pos) as *void,59,(end-pos-1) as usize);
+        if found==0 as *void {return end;}
+        let at:u64=(found as u64)-(text as u64);
+        if (at==start || text[at-1]==10) && text[at+1]==33 {return at;}
+        pos=at+1;
+    }
+    end
+}
 // Reserve ;! at the start of a line. All literal bytes in emitted LLVM strings
 // are hex escaped. Reject truncation and unknown records before the first spawn.
 pub fn read_parts(text:*u8,len:u64,parts:*Vec<IRPart>)->bool {
     if len<20 || strncmp(text,";!AETHER-LLVM-1 ",16)!=0 ||
        (text[16]!=48 && text[16]!=49) || text[17]!=10 {return false;}
-    let mut pos:u64=18;
+    let mut pos:u64=next_tag(text,18,len);
     let mut start:u64=0;let mut decl:u64=0;
     while pos<len {
         let end:u64=line_end(text,pos,len);
@@ -51,7 +66,7 @@ pub fn read_parts(text:*u8,len:u64,parts:*Vec<IRPart>)->bool {
                 if start==0 || decl!=0 || end-pos<10{return false;}
             }else{return false;}
         }
-        pos=end;
+        pos=next_tag(text,end,len);
     }
     false
 }
@@ -60,26 +75,23 @@ pub fn read_parts(text:*u8,len:u64,parts:*Vec<IRPart>)->bool {
 // signature. Global definitions include initializers. Include the separate
 // common type and per-unit dependency digests when comparing interfaces.
 pub fn index_part(file:*void,text:*u8,start:u64,end:u64)->bool {
-    let mut pos:u64=start;
+    let mut pos:u64=next_tag(text,start,end);
     while pos<end {
         let after:u64=line_end(text,pos,end);
-        if after-pos<4 || text[pos]!=59 || text[pos+1]!=33 {pos=after;continue;}
+        if after-pos<4 {pos=next_tag(text,after,end);continue;}
         let tag:u8=text[pos+2];
         if tag==77 || tag==85 || tag==82 {
             if fwrite((text+pos+2) as *void,1,after-pos-2,file)!=after-pos-2 {return false;}
         }else if tag==70 || tag==71 {
             let first:u64=line_end(text,after,end);
-            let mut stop:u64=first;
-            while stop<end && !(stop+1<end && text[stop]==59 && text[stop+1]==33) {
-                stop=line_end(text,stop,end);
-            }
+            let stop:u64=next_tag(text,first,end);
             let signature:[u8;65]=sha256_bytes(text+after,first-after);
-            let body:[u8;65]=sha256_bytes(text+after,stop-after);
+            let body:[u8;65]=if first==stop {signature} else {sha256_bytes(text+after,stop-after)};
             if fwrite((text+pos+2) as *void,1,after-pos-3,file)!=after-pos-3 ||
                fprintf(file," %s %s\n",&signature[0] as *u8,&body[0] as *u8)<0{return false;}
             pos=stop;continue;
         }
-        pos=after;
+        pos=next_tag(text,after,end);
     }
     true
 }
