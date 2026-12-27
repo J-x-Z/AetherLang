@@ -29,8 +29,16 @@ fn cases()->Result<i32,i32> {
     let b:*Tensor=tensor_from_data(1,&size as *u64,&after[0] as *f64)?;
     let x:*Tensor=tensor_sum(a)?;
     let y:*Tensor=tensor_sum(b)?;
-    let result:EqEvidence=eq_tensor(x,y,approx);
-    tensor_free(x);tensor_free(y);tensor_free(a);tensor_free(b);
+    // Both exact sums are 1. At 1e16 the spacing is 2, so a plain left fold
+    // rounds away the middle 1. tensor_sum carries it in the correction.
+    let sx:f64=tensor_get(x,0)?;
+    let sy:f64=tensor_get(y,0)?;
+    let same:EqEvidence=eq_tensor(x,y,exact);
+    let plain:*Tensor=tensor_zeros(0,0 as *u64)?;
+    tensor_set(plain,0,(before[0]+before[1])+before[2])?;
+    let result:EqEvidence=eq_tensor(plain,y,approx);
+    tensor_free(plain);tensor_free(x);tensor_free(y);tensor_free(a);tensor_free(b);
+    require(sx==1.0 && sy==1.0 && same.status==EQ_NUMERICAL && same.checked==1,17)?;
     require(result.status==EQ_DIFFERENT && result.left==0.0 && result.right==1.0,14)?;
     let oa:[u64;2]=[500000,500000];
     let ob:[u64;2]=[500300,499700];
