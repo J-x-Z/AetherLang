@@ -1,0 +1,378 @@
+{
+  "measurement": "Build round 0 and admission round 0 warm up. Last admission holds resident. Times include host transport.",
+  "common_sources": {
+    "scripts/build_inference.sh": "e68583a857ba9c9eb99e7aef2ddbf121e758d019c56ea2f42440e61d15d24339",
+    "runtime/tasks/platform.c": "a76be65659f90661d8923a3ad823396b9f12de27e954db3d41741d04683966bc",
+    "examples/inference/server.aeth": "0de3ee0a84541408a319e747eec495c4653f63ccea4e04818f7a171d4ffd09a3",
+    "examples/inference/reactor.aeth": "0fc4aa32885f3d39b076a0fc35b7c860810d1a4e4a9225bf6dca75ac0b87dcb4",
+    "examples/inference/protocol.aeth": "28274062dd1647ccef72660fadbba60e407bbc7786788931857fc7fd74530f20",
+    "examples/inference/workers.aeth": "2bcea6d45a5717965f8f4339a8c52e397c60dd0618c956f737e5719e8ecb70ba",
+    "examples/web/hybrid/models.mjs": "eb9a2c504d62b2b5f7150836c5dec81f21a28c56275abc325f084821dad5eb60"
+  },
+  "builds": {
+    "C": {
+      "tool": {
+        "version": "aethc 0.4.0-dev (self-hosted)",
+        "sha256": "3611f072118319a2591bb0879324fbc6882c0953b69428e0c2146dff9f4b95fd",
+        "source": "38887b523708d3d50dce7d9ecba237b8429d3079",
+        "manifest": "be00cad5045d3db712b1d9e7943d02f8d0a861e9d2bf130e7a7a8207cc1b248e"
+      },
+      "runs": [
+        {
+          "round": 0,
+          "ms": 840.078,
+          "rss_bytes": 102088704,
+          "exit": 0
+        },
+        {
+          "round": 1,
+          "ms": 810.896,
+          "rss_bytes": 102088704,
+          "exit": 0
+        },
+        {
+          "round": 2,
+          "ms": 808.409,
+          "rss_bytes": 101957632,
+          "exit": 0
+        },
+        {
+          "round": 3,
+          "ms": 817.916,
+          "rss_bytes": 102400000,
+          "exit": 0
+        },
+        {
+          "round": 4,
+          "ms": 816.759,
+          "rss_bytes": 102154240,
+          "exit": 0
+        },
+        {
+          "round": 5,
+          "ms": 812.227,
+          "rss_bytes": 101941248,
+          "exit": 0
+        },
+        {
+          "round": 6,
+          "ms": 810.886,
+          "rss_bytes": 102072320,
+          "exit": 0
+        }
+      ],
+      "binary": "1a02c42f47a82c5f5e9ecee9f9106a70fcdb8f60ef6a172a8af17517dd77ddda",
+      "bytes": 71384
+    },
+    "D": {
+      "tool": {
+        "version": "aethc 0.4.0-dev (self-hosted)",
+        "sha256": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+        "source": "83fd9e4484ed20dc1050f667dc2f9a919e13afba",
+        "manifest": "58dfb22843c0ef387642dfc0239c9864b039dfc460c2b11b0f691bfc18f8b83e"
+      },
+      "runs": [
+        {
+          "round": 0,
+          "ms": 847.788,
+          "rss_bytes": 102547456,
+          "exit": 0
+        },
+        {
+          "round": 1,
+          "ms": 825.628,
+          "rss_bytes": 102285312,
+          "exit": 0
+        },
+        {
+          "round": 2,
+          "ms": 982.153,
+          "rss_bytes": 103399424,
+          "exit": 0
+        },
+        {
+          "round": 3,
+          "ms": 806.341,
+          "rss_bytes": 101974016,
+          "exit": 0
+        },
+        {
+          "round": 4,
+          "ms": 803.55,
+          "rss_bytes": 101597184,
+          "exit": 0
+        },
+        {
+          "round": 5,
+          "ms": 829.843,
+          "rss_bytes": 102596608,
+          "exit": 0
+        },
+        {
+          "round": 6,
+          "ms": 812.072,
+          "rss_bytes": 101466112,
+          "exit": 0
+        }
+      ],
+      "binary": "e776e5b98b0db0bf79bc9af742d226eb2e575bde4528db8adc60a94a9ef301fd",
+      "bytes": 71432
+    },
+    "G": {
+      "tool": {
+        "version": "aethc 0.4.0-dev (self-hosted)",
+        "sha256": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+        "source": "83fd9e4484ed20dc1050f667dc2f9a919e13afba",
+        "manifest": "58dfb22843c0ef387642dfc0239c9864b039dfc460c2b11b0f691bfc18f8b83e"
+      },
+      "runs": [
+        {
+          "round": 0,
+          "ms": 976.9,
+          "rss_bytes": 114475008,
+          "exit": 0
+        },
+        {
+          "round": 1,
+          "ms": 948.751,
+          "rss_bytes": 113573888,
+          "exit": 0
+        },
+        {
+          "round": 2,
+          "ms": 956.348,
+          "rss_bytes": 114147328,
+          "exit": 0
+        },
+        {
+          "round": 3,
+          "ms": 988.004,
+          "rss_bytes": 113655808,
+          "exit": 0
+        },
+        {
+          "round": 4,
+          "ms": 989.013,
+          "rss_bytes": 114196480,
+          "exit": 0
+        },
+        {
+          "round": 5,
+          "ms": 996.047,
+          "rss_bytes": 114900992,
+          "exit": 0
+        },
+        {
+          "round": 6,
+          "ms": 953.88,
+          "rss_bytes": 113442816,
+          "exit": 0
+        }
+      ],
+      "binary": "58efe04b18a2a470c9c9f666ed6a7634306cc01625065e8bebec8b7dd81e4be2",
+      "bytes": 90584
+    }
+  },
+  "admission": [
+    {
+      "round": 0,
+      "arm": "D",
+      "ready_ns": 346669875,
+      "rss_bytes": 2097152,
+      "infer_ns": 15506958,
+      "simulate_ns": 468708
+    },
+    {
+      "round": 0,
+      "arm": "G",
+      "ready_ns": 349574834,
+      "rss_bytes": 6045696,
+      "infer_ns": 476750,
+      "simulate_ns": 295750
+    },
+    {
+      "round": 0,
+      "arm": "C",
+      "ready_ns": 341045625,
+      "rss_bytes": 2097152,
+      "infer_ns": 401709,
+      "simulate_ns": 172166
+    },
+    {
+      "round": 1,
+      "arm": "C",
+      "ready_ns": 2817708,
+      "rss_bytes": 2097152,
+      "infer_ns": 253166,
+      "simulate_ns": 165458
+    },
+    {
+      "round": 1,
+      "arm": "D",
+      "ready_ns": 3129250,
+      "rss_bytes": 2097152,
+      "infer_ns": 282958,
+      "simulate_ns": 168625
+    },
+    {
+      "round": 1,
+      "arm": "G",
+      "ready_ns": 7631417,
+      "rss_bytes": 6045696,
+      "infer_ns": 280125,
+      "simulate_ns": 158041
+    },
+    {
+      "round": 2,
+      "arm": "G",
+      "ready_ns": 6772000,
+      "rss_bytes": 6029312,
+      "infer_ns": 270000,
+      "simulate_ns": 176500
+    },
+    {
+      "round": 2,
+      "arm": "D",
+      "ready_ns": 2851834,
+      "rss_bytes": 2097152,
+      "infer_ns": 223750,
+      "simulate_ns": 150125
+    },
+    {
+      "round": 2,
+      "arm": "C",
+      "ready_ns": 2882125,
+      "rss_bytes": 2097152,
+      "infer_ns": 247167,
+      "simulate_ns": 217250
+    },
+    {
+      "round": 3,
+      "arm": "D",
+      "ready_ns": 2770041,
+      "rss_bytes": 2097152,
+      "infer_ns": 230000,
+      "simulate_ns": 147666
+    },
+    {
+      "round": 3,
+      "arm": "C",
+      "ready_ns": 2161583,
+      "rss_bytes": 2097152,
+      "infer_ns": 218000,
+      "simulate_ns": 133000
+    },
+    {
+      "round": 3,
+      "arm": "G",
+      "ready_ns": 6438791,
+      "rss_bytes": 6029312,
+      "infer_ns": 282917,
+      "simulate_ns": 172166
+    },
+    {
+      "round": 4,
+      "arm": "G",
+      "ready_ns": 6369625,
+      "rss_bytes": 6045696,
+      "infer_ns": 288209,
+      "simulate_ns": 191916
+    },
+    {
+      "round": 4,
+      "arm": "C",
+      "ready_ns": 2603667,
+      "rss_bytes": 2097152,
+      "infer_ns": 237292,
+      "simulate_ns": 174083
+    },
+    {
+      "round": 4,
+      "arm": "D",
+      "ready_ns": 2537875,
+      "rss_bytes": 2097152,
+      "infer_ns": 256916,
+      "simulate_ns": 183542
+    },
+    {
+      "round": 5,
+      "arm": "C",
+      "ready_ns": 3766375,
+      "rss_bytes": 2097152,
+      "infer_ns": 294042,
+      "simulate_ns": 209917
+    },
+    {
+      "round": 5,
+      "arm": "G",
+      "ready_ns": 6826000,
+      "rss_bytes": 6045696,
+      "infer_ns": 278000,
+      "simulate_ns": 211708
+    },
+    {
+      "round": 5,
+      "arm": "D",
+      "ready_ns": 2579208,
+      "rss_bytes": 2097152,
+      "infer_ns": 234584,
+      "simulate_ns": 184667
+    },
+    {
+      "round": 6,
+      "arm": "D",
+      "ready_ns": 2234292,
+      "rss_bytes": 2097152,
+      "infer_ns": 221750,
+      "simulate_ns": 164750
+    },
+    {
+      "round": 6,
+      "arm": "G",
+      "ready_ns": 6322875,
+      "rss_bytes": 6045696,
+      "infer_ns": 278000,
+      "simulate_ns": 177334
+    },
+    {
+      "round": 6,
+      "arm": "C",
+      "ready_ns": 2341750,
+      "rss_bytes": 2097152,
+      "infer_ns": 210333,
+      "simulate_ns": 175125
+    },
+    {
+      "round": 7,
+      "arm": "C",
+      "ready_ns": 1927625,
+      "rss_bytes": 2097152,
+      "infer_ns": 190750,
+      "simulate_ns": 165292
+    },
+    {
+      "round": 7,
+      "arm": "D",
+      "ready_ns": 1912042,
+      "rss_bytes": 2097152,
+      "infer_ns": 189458,
+      "simulate_ns": 164083
+    },
+    {
+      "round": 7,
+      "arm": "G",
+      "ready_ns": 5735792,
+      "rss_bytes": 6045696,
+      "infer_ns": 257041,
+      "simulate_ns": 168250
+    }
+  ],
+  "orders": [
+    "CDG",
+    "GDC",
+    "DCG",
+    "GCD",
+    "CGD",
+    "DGC"
+  ]
+}
