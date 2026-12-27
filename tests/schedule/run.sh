@@ -111,8 +111,10 @@ one() {
         .status=="ok" and .fallback==false and .norm_error<=1e-5 and
         .warm_repetitions==$n and (.samples|length)==($n+1) and
         .profile.p50_ns>0 and .profile.p95_ns>=.profile.p50_ns and
-        (if .selected=="cpu" then all(.samples[];.submits==0)
-         else .max_cpu_delta<=2e-6 and all(.samples[];.submits>0 and .passes>0 and .bytes_down>0) end)
+        all(.samples[]; .submits==.compute_submits+.transfer_submits and
+            .transfer_bytes<=.bytes_down and ((.transfer_submits==0)==(.transfer_bytes==0))) and
+        (if .selected=="cpu" then all(.samples[];.submits==0 and .compute_submits==0)
+         else .max_cpu_delta<=2e-6 and all(.samples[];.compute_submits==1 and .passes>0 and .bytes_down>0) end)
     ' "$file" >/dev/null; then
         echo "failed $label $arm, inspect $file" >&2
         exit 1
@@ -176,8 +178,14 @@ bad_cache() {
 bad_cache "$training" "$training"
 bad_cache budget.json
 bad_cache costs.json
+jq 'del(.samples[] | .compute_submits,.transfer_submits,.transfer_bytes)' "$training" >legacy.json
+native schedule cache legacy-costs.json legacy.json >legacy-merge.json
+jq -ne --slurpfile legacy legacy-costs.json --slurpfile cur "$training" \
+    '$legacy[0].points==[$cur[0].profile]' >/dev/null
 for change in '.profile.p95_ns+=1' '.samples|=.[1:]' '.profile.readout=2' \
-              '.candidates[0].signature=0' '.requested="auto"' '.samples[1].submits=1'; do
+              '.candidates[0].signature=0' '.requested="auto"' '.samples[1].submits=1' \
+              '.samples[1].compute_submits=1' '.samples[1].transfer_bytes=4' \
+              'del(.samples[1].transfer_submits)' 'del(.samples[0] | .compute_submits,.transfer_submits,.transfer_bytes)'; do
     jq "$change" "$training" >inconsistent.json
     bad_cache inconsistent.json
 done

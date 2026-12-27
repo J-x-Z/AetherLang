@@ -22,6 +22,9 @@ fn row(o:*Vec<u8>,t:*Timings)->Result<(),i32> {
     field(o,",\"sample_ns\":",t.sample)?;field(o,",\"release_ns\":",t.release)?;
     field(o,",\"bytes_up\":",t.up_bytes)?;field(o,",\"bytes_down\":",t.down_bytes)?;
     field(o,",\"submits\":",t.submits)?;field(o,",\"passes\":",t.passes)?;
+    field(o,",\"compute_submits\":",t.submits-t.transfer_submits)?;
+    field(o,",\"transfer_submits\":",t.transfer_submits)?;
+    field(o,",\"transfer_bytes\":",t.transfer_bytes)?;
     literal(o,"}")
 }
 fn devices(o:*Vec<u8>,s:*RunSession)->Result<(),i32> {

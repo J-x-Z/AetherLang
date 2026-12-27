@@ -11,9 +11,35 @@ use vq_format::literal;
 use quantum_portable::{qp_name,qp_uint};
 use statevector::SV_REVISION;
 use compute_placement::{CostPoint,place_same_key,PLACE_CPU};
+use compute::COMPUTE_VULKAN;
+use device::{DEVICE_STAGE_MIN,DEVICE_STAGE_WINDOW};
 use schedule_session::engine_name;
 use schedule_cost::{cost_point,emit_cost,timing,timing_insert,timing_quantile};
 extern "C" {fn printf(s:*u8,...)->i32;}
+
+// Legacy schedule/1 samples lack the entire split. Once present, all three
+// fields describe exactly one sv_submit followed by at most one sv_read.
+fn validate_transfers(row:*JsonValue,engine:u32,total:u64)->Result<(),i32> {
+    if json_get(row,"compute_submits")==0 as *JsonValue &&
+       json_get(row,"transfer_submits")==0 as *JsonValue &&
+       json_get(row,"transfer_bytes")==0 as *JsonValue {return Result::Ok(());}
+    let dispatch:u64=timing(row,"compute_submits")?;
+    let copies:u64=timing(row,"transfer_submits")?;
+    let staged:u64=timing(row,"transfer_bytes")?;
+    let expected:u64=if engine==PLACE_CPU {0 as u64} else {1 as u64};
+    if dispatch!=expected || copies+dispatch!=total {return Result::Err(JSON_RANGE);}
+    if copies==0 {
+        if staged!=0 {return Result::Err(JSON_RANGE);}
+    } else {
+        let down:u64=timing(row,"bytes_down")?;
+        // Only the final window can be short. A coherent tail may follow.
+        if (engine as i32)!=COMPUTE_VULKAN || staged>down || staged%4!=0 ||
+           (staged<down && staged%DEVICE_STAGE_WINDOW!=0) ||
+           staged<DEVICE_STAGE_MIN || (staged-1)/DEVICE_STAGE_WINDOW+1!=copies ||
+           (staged-1)%DEVICE_STAGE_WINDOW+1<DEVICE_STAGE_MIN {return Result::Err(JSON_RANGE);}
+    }
+    Result::Ok(())
+}
 
 fn receipt(r:*JsonValue)->Result<CostPoint,i32> {
     if !qp_name(json_get(r,"schema"),"aether.schedule/1") || !qp_name(json_get(r,"status"),"ok") ||
@@ -40,12 +66,15 @@ fn receipt(r:*JsonValue)->Result<CostPoint,i32> {
         if !(delta>=0.0 && delta<=2e-6) {return Result::Err(JSON_RANGE);}
     }
     let mut row:*JsonValue=rows.first;
+    let split:bool=json_get(row,"compute_submits")!=0 as *JsonValue;
     let mut durations:[u64;101]=[0;101];
     let mut i:u32=0;
     while row!=0 as *JsonValue {
         let ns:u64=timing(row,"total_ns")?;
         let submits:u64=timing(row,"submits")?;
         let passes:u64=timing(row,"passes")?;
+        if split!=(json_get(row,"compute_submits")!=0 as *JsonValue) {return Result::Err(JSON_RANGE);}
+        validate_transfers(row,p.engine,submits)?;
         if ns==0 || (i==0 && p.first!=ns) {return Result::Err(JSON_RANGE);}
         if p.engine==PLACE_CPU {
             if submits!=0 || passes!=0 {return Result::Err(JSON_RANGE);}

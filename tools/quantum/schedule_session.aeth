@@ -36,7 +36,8 @@ pub struct RunOptions {
 }
 pub struct Timings {
     total:u64,allocate:u64,upload:u64,submit:u64,queue:u64,kernel:u64,wait:u64,
-    read:u64,sample:u64,release:u64,up_bytes:u64,down_bytes:u64,submits:u64,passes:u64
+    read:u64,sample:u64,release:u64,up_bytes:u64,down_bytes:u64,submits:u64,passes:u64,
+    transfer_submits:u64,transfer_bytes:u64
 }
 pub struct Engine {
     queue:*ComputeQueue,image:Vec<u8>,driver:u64,device:u64,available:u64,
@@ -246,6 +247,7 @@ pub fn execute_once(s:*RunSession,t:*Timings,last:bool)->Result<(),i32> {
     } else {
         let mut up:u64=g.uploaded;let mut down:u64=g.downloaded;
         let mut passes:u64=g.passes;let mut submits:u64=g.queue.submitted;
+        let copies:u64=g.transfer_submits;let staged:u64=g.transfer_bytes;
         if provision {
             s.stage="upload";
             result(sv_upload(s.binding,s.host))?;
@@ -263,6 +265,8 @@ pub fn execute_once(s:*RunSession,t:*Timings,last:bool)->Result<(),i32> {
         t.read=now()-at;
         t.up_bytes=g.uploaded-up;t.down_bytes=g.downloaded-down;
         t.passes=g.passes-passes;t.submits=g.queue.submitted-submits;s.peak=g.queue.peak;
+        t.transfer_submits=g.transfer_submits-copies;t.transfer_bytes=g.transfer_bytes-staged;
+        if t.transfer_submits>t.submits || t.transfer_bytes>t.down_bytes {return Result::Err(Q_INVALID);}
     }
     if p.output==SV_SAMPLE {
         s.stage="sample";at=now();result(sv_sample(p,s.host))?;t.sample=now()-at;

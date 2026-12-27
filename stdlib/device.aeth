@@ -205,12 +205,14 @@ fn dev_free(s:*DeviceSession,key:DeviceKey)->i32 {
 }
 // A staged transfer counts as a queue submission, never as a compute pass.
 // The event owns one bounded allocation until the host finishes copying.
+pub const DEVICE_STAGE_MIN:u64=16384;
+pub const DEVICE_STAGE_WINDOW:u64=1048576;
 fn dev_download(s:*DeviceSession,slot:DeviceSlot,offset:u64,bytes:u64,host:*u8)->i32 {
     let q:*ComputeQueue=s.queue;
     let mut done:u64=0;
-    while q.backend==COMPUTE_VULKAN && bytes-done>=16384 {
+    while q.backend==COMPUTE_VULKAN && bytes-done>=DEVICE_STAGE_MIN {
         let mut n:u64=bytes-done;
-        if n>1048576 {n=1048576;}
+        if n>DEVICE_STAGE_WINDOW {n=DEVICE_STAGE_WINDOW;}
         let mut mapped:*void=0 as *void;
         let mut charge:u64=0;
         let mut code:i32=0;
