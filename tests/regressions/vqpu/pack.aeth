@@ -1,0 +1,121 @@
+// Rebuild each coefficient independently with the original scalar rule.
+// The packed key omits holes in the logical mask. The factor order is by
+// the wire at local axis zero, not by the first wire of a component.
+use quantum::*;
+use qisa::*;
+use qregister::*;
+use result::Result;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn memcmp(x:*void,y:*void,n:usize)->i32;
+}
+
+fn matches(bank:*QBank,mask:u32,v:*QuantumState)->bool {
+    let mut i:u64=0;
+    while i<v.length {
+        let mut value:Complex64=q_complex(1.0,0.0);
+        let mut h:u32=0;
+        while h<bank.limit {
+            if (mask&qmask(h))!=0 && bank.slots[h].axis==0 {
+                let part:*QuantumLease=bank.slots[h].block;
+                let mut key:u64=0;let mut j:u32=0;let mut k:u64=0;
+                while j<bank.limit {
+                    if (mask&qmask(j))!=0 {
+                        if bank.slots[j].block==part {
+                            key=key|(((i>>k)&1)<<(bank.slots[j].axis as u64));
+                        }
+                        k+=1;
+                    }
+                    j+=1;
+                }
+                value=q_mul(value,part.state.amplitudes[key]);
+            }
+            h+=1;
+        }
+        if memcmp((&value as *Complex64) as *void,(v.amplitudes+i) as *void,size_of(Complex64) as usize)!=0 {
+            return false;
+        }
+        i+=1;
+    }
+    true
+}
+
+fn rejected(b:*QBank,who:u64,mask:u32)->i32 {
+    match qbank_pack(b,who,mask) {
+        Result::Ok(v)=>{quantum_lease_free(v);0},Result::Err(e)=>e,
+    }
+}
+fn partitions(b:*QBank)->Result<(),i32> {
+    let initial:u64=b.account.pool.used_bytes;
+    let live:u64=b.account.pool.live_states;
+    if rejected(b,66,b.ready)!=VQ_OWNER || rejected(b,65,0)!=VQ_STALE ||
+       rejected(b,65,b.ready|qmask(20))!=VQ_STALE {return Result::Err(50);}
+    let mut mask:u32=b.ready;
+    while mask!=0 {
+        let mut width:u32=0;
+        let mut valid:bool=true;
+        let mut i:u32=0;
+        while i<b.limit {
+            if (mask&qmask(i))!=0 {
+                width+=1;
+                let mut j:u32=0;
+                while j<b.limit {
+                    if b.slots[j].block==b.slots[i].block && (mask&qmask(j))==0 {valid=false;}
+                    j+=1;
+                }
+            }
+            i+=1;
+        }
+        if valid {
+            let row:*QuantumLease=qbank_pack(b,65,mask)?;
+            if row.state.length!=(qmask(width) as u64) || !matches(b,mask,row.state) {return Result::Err(51);}
+            quantum_lease_free(row);
+        } else if rejected(b,65,mask)!=VQ_JOINT {return Result::Err(52);}
+        if initial!=b.account.pool.used_bytes || live!=b.account.pool.live_states {return Result::Err(53);}
+        mask=(mask-1)&b.ready;
+    }
+    Result::Ok(())
+}
+
+fn run()->Result<(),i32>{
+    let p:*QuantumPool=quantum_engine_pool(1048576,31,32)?;
+    let mut account:QAccount=QAccount{pool:p,peak:0};
+    let b:*QBank=qbank_new(&mut account as *QAccount,65,1,31)?;
+    let wires:[u32;7]=[30,6,0,13,8,27,9];
+    let mut i:u32=0;
+    while i<7 {
+        let q:u32=wires[i];
+        if qbank_allocate(b,q)!=0 || qbank_initialize(b,q)!=0 {return Result::Err(54);}
+        let g:QuantumGate=QuantumGate{kind:Q_RX+((i%3) as i32),target:q,control:0,angle:(i as f64)*0.21};
+        if qbank_apply(b,g)!=0 {return Result::Err(55);}
+        i+=1;
+    }
+    // Exercise negative zero independently of trigonometric folding.
+    b.slots[30].block.state.amplitudes[0]=q_complex(1.0,-0.0);
+    b.slots[30].block.state.amplitudes[1]=q_complex(-0.0,0.0);
+    partitions(b)?;
+    let target:[u32;6]=[30,13,8,30,27,9];
+    let ctrl:[u32;6]=[0,6,9,27,6,0];
+    i=0;
+    while i<6 {
+        let op:i32=Q_CX+((i%3) as i32);
+        if qbank_apply(b,QuantumGate{kind:op,target:target[i],control:ctrl[i],angle:0.0})!=0 {return Result::Err(56);}
+        partitions(b)?;
+        i+=1;
+    }
+    let before:u64=p.used_bytes;
+    p.byte_limit=before+2047;
+    if rejected(b,65,b.ready)!=Q_LIMIT || p.used_bytes!=before {return Result::Err(57);}
+    p.byte_limit+=1;
+    let d:*QuantumLease=qbank_pack(b,65,b.ready)?;
+    if p.used_bytes!=p.byte_limit || !matches(b,b.ready,d.state) {return Result::Err(58);}
+    quantum_lease_free(d);
+    qbank_destroy(b);
+    if p.used_bytes!=0 || p.live_states!=0 {return Result::Err(59);}
+    quantum_pool_close(p);
+    Result::Ok(())
+}
+fn main()->i32 {
+    return match run() {Result::Ok(_)=>{printf("pack masks=889 budget=ok\n");0},
+                        Result::Err(code)=>{printf("failure %d\n",code);code},};
+}

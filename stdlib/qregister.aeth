@@ -479,40 +479,64 @@ pub fn qbank_pack(bank:*QBank,caller:u64,mask:u32)->Result<*QuantumLease,i32> {
         k+=1;
     }
     let out:*QuantumLease=qr_lease(bank,width)?;
-    let mut representative:[u32;31]=[0;31];
-    let mut heads:[u32;31]=[0;31];
-    let mut count:u32=0;
-    let mut q:u32=0;
-    while q<bank.limit {
-        if (mask&qmask(q))!=0 && bank.slots[q].axis==0 {
-            heads[count]=q;
-            let mut j:u32=0;
-            while j<bank.limit {
-                if bank.slots[j].block==bank.slots[q].block {representative[j]=count;}
-                j+=1;
+    // Tensor factors keep the original order of axis-0 logical slots.
+    // Extend the product already stored in the result. For each block
+    // write all nonzero local indices first so the old prefix is alive
+    // for the last (index zero, in-place) multiply. Even the first 1*z
+    // is kept for signed zero. No scratch proportional to the output.
+    let dest:*Complex64=out.state.amplitudes;
+    let mut used:u32=0;
+    let mut flip:[u32;31]=[0;31];
+    let mut head:u32=0;
+    while head<width {
+        let which:u32=selected[head];head+=1;
+        if bank.slots[which].axis!=0 {continue;}
+        let block:*QuantumLease=bank.slots[which].block;
+        if block==0 as *QuantumLease {quantum_lease_free(out);return Result::Err(VQ_STALE);}
+        let state:*QuantumState=block.state;
+        let n:u32=state.qubits;
+        if n==0 || n>width || state.length!=(qmask(n) as u64) {
+            quantum_lease_free(out);return Result::Err(VQ_STALE);
+        }
+        // Map local bits into the packed key. An increment flips all
+        // lower bits through the least significant one of the new index.
+        let mut j:u32=0;let mut axes:u32=0;
+        while j<width {
+            let wire:u32=selected[j];
+            if bank.slots[wire].block==block {
+                let axis:u32=bank.slots[wire].axis;
+                if axis>=n || (axes&qmask(axis))!=0 {quantum_lease_free(out);return Result::Err(VQ_STALE);}
+                axes=axes|qmask(axis);
+                flip[axis]=qmask(j);
             }
-            count+=1;
+            j+=1;
         }
-        q+=1;
+        if axes!=qmask(n)-1 {quantum_lease_free(out);return Result::Err(VQ_STALE);}
+        j=1;
+        while j<n {flip[j]=flip[j]^flip[j-1];j+=1;}
+        let mut local:u32=1;let mut key:u32=0;
+        loop {
+            if local==qmask(n) {local=0;key=0;}
+            else {
+                let mut carry:u32=local;
+                let mut axis:u32=0;
+                while (carry&1)==0 {carry=carry>>1;axis+=1;}
+                key=key^flip[axis];
+            }
+            let value:Complex64=state.amplitudes[local];
+            let mut sub:u32=0;
+            loop {
+                dest[sub|key]=q_mul(dest[sub],value);
+                if sub==used {break;}
+                // Enumerate subsets of used in ascending order without
+                // unsigned underflow, including discontiguous components.
+                sub=(sub+(qmask(width)-used))&used;
+            }
+            if local==0 {break;}
+            local+=1;
+        }
+        used=used|flip[n-1];
     }
-    let mut basis:u32=0;
-    while basis<qmask(width) {
-        let mut indices:[u32;31]=[0;31];
-        q=0;
-        while q<width {
-            let which:u32=selected[q];
-            let r:u32=representative[which];
-            indices[r]=indices[r] | (((basis>>q)&1)<<bank.slots[which].axis);
-            q+=1;
-        }
-        let mut amplitude:Complex64=q_complex(1.0,0.0);
-        q=0;
-        while q<count {
-            amplitude=q_mul(amplitude,bank.slots[heads[q]].block.state.amplitudes[indices[q]]);
-            q+=1;
-        }
-        out.state.amplitudes[basis]=amplitude;
-        basis+=1;
-    }
+    if used!=qmask(width)-1 {quantum_lease_free(out);return Result::Err(VQ_STALE);}
     Result::Ok(out)
 }
