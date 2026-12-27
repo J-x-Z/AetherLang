@@ -130,7 +130,7 @@ def build(work, tool, root, source, output, backend, opt, extra=()):
     return checksum(output)
 
 
-def inference_fixture(work, tool, root, ssl, crypto):
+def public_store(work, tool, root, ssl, crypto):
     # Same protected storage boundary as engineering04/locker.py, without
     # training or starting a server. Consume the two public demo models.
     provider, locker = work / "evp", work / "locker"
@@ -143,7 +143,6 @@ def inference_fixture(work, tool, root, ssl, crypto):
     assert version in r.tool("version").decode(), "OpenSSL CLI and library must match"
     publisher = r.generate("ED25519", "issuer.pub")
     recipient = r.recipient()
-    other = r.recipient("other")
     db = work / "store.sqlite"
     metadata = {"openssl": version, "libcrypto_sha256": checksum(crypto), "public_models": {}}
     models = (ROOT / "examples/web/hybrid/models.mjs").read_text()
@@ -158,6 +157,14 @@ def inference_fixture(work, tool, root, ssl, crypto):
         result = r.call(locker, "install", ident, 2, 1, "issuer.pub", db,
                         "inventory.json", "sig", "asset.cms", data=recipient)
         assert json.loads(result)["generation"] == 1
+
+    return r, db, recipient, metadata
+
+
+def inference_fixture(work, tool, root, ssl, crypto):
+    r, db, recipient, metadata = public_store(work, tool, root, ssl, crypto)
+    other = r.recipient("other")
+    link = ("--link-object", crypto, "-l", "sqlite3")
 
     def exercise(exe):
         checks = {}
