@@ -2,7 +2,7 @@
 """Cross-link the native Aether JXZ Windows host. No Windows/Wine execution."""
 import argparse, hashlib, json, os, re, shutil, subprocess, tempfile
 from pathlib import Path
-from windows_support import inspect_pe, language_flags
+from windows_support import inspect_pe, package_link
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--compiler',required=True,type=Path);p.add_argument('--work-dir',required=True,type=Path)
 p.add_argument('--seed',type=Path,help='also lower and cross-link the same source through the Rust compiler')
@@ -20,8 +20,8 @@ shutil.copyfile(source/'host_windows.aeth',source/'host.aeth')
 records=[];report={'native_windows_executed':False,'status':'in-progress','seed_sha256':hashlib.sha256(seed.read_bytes()).hexdigest(),'source_hashes':{str(f.relative_to(w)):hashlib.sha256(f.read_bytes()).hexdigest() for folder in [source,stdlib] for f in sorted(folder.rglob('*.aeth'))},'checks':records}
 cache=base/'zig-cache';cache.mkdir(exist_ok=True);env={**os.environ,'TMPDIR':str(w),'ZIG_GLOBAL_CACHE_DIR':str(cache),'ZIG_LOCAL_CACHE_DIR':str(w/'zig-local')}
 def save():(w/'results.json').write_text(json.dumps(report,indent=2))
-def run(label,cmd):
- r=subprocess.run(list(map(str,cmd)),env=env,capture_output=True,timeout=240);records.append({'label':label,'command':list(map(str,cmd)),'status':r.returncode,'stdout':r.stdout.decode(errors='replace'),'stderr':r.stderr.decode(errors='replace')});save();assert r.returncode==0,(label,r.stdout,r.stderr)
+def run(label,cmd,*,cwd=None):
+ r=subprocess.run(list(map(str,cmd)),cwd=cwd,env=env,capture_output=True,timeout=240);records.append({'label':label,'command':list(map(str,cmd)),'status':r.returncode,'stdout':r.stdout.decode(errors='replace'),'stderr':r.stderr.decode(errors='replace')});save();assert r.returncode==0,(label,r.stdout,r.stderr)
 target=['--target','x86_64-pc-windows-gnu','-I',stdlib]
 run('check Windows JXZ',[seed,'check',source/'main.aeth',*target])
 products=[]
@@ -32,8 +32,8 @@ def link_jxz(driver, stem):
                                 '--backend',backend,'-O0','--emit-'+backend,'-o',emitted])
   for opt in (0,2):
    out=w/f'{stem}-{backend}-O{opt}.exe'
-   run(f'cross link {stem} {backend} O{opt}',[a.zig,'cc','-target','x86_64-windows-gnu',
-       f'-O{opt}',*language_flags(backend,strip=a.strip),emitted,'-lbcrypt','-lshell32','-o',out])
+   cmd,cwd=package_link(a.zig,backend,opt,emitted,out,strip=a.strip)
+   run(f'cross link {stem} {backend} O{opt}',cmd,cwd=cwd)
    products.append(inspect_pe(out,{'CreateProcessW','FindFirstFileW','GetCommandLineW','CreateHardLinkW','_errno'}))
 link_jxz(seed,'jxz')
 if a.seed:

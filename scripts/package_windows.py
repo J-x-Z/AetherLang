@@ -137,6 +137,10 @@ def save():
     (base/'latest.json').write_text(json.dumps(dict(run_dir=str(work), results=str(work/'results.json')), indent=2)+'\n')
 save()
 env = {**os.environ, 'TMPDIR':str(work)}
+# Debug-mode COFF links otherwise use the wall clock, including O0 fixtures
+# whose hashes are recorded in the portable evidence.
+env.setdefault('SOURCE_DATE_EPOCH', subprocess.check_output(
+    ['git', 'show', '-s', '--format=%ct', commit], cwd=repo, text=True).strip())
 zig = shutil.which(a.zig)
 if not zig:
     p.error('Zig was not found; supply --zig with the existing executable')

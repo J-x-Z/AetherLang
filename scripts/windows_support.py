@@ -1,5 +1,5 @@
 """Read actual PE headers/imports; does not execute the image."""
-import hashlib,struct
+import hashlib,os,struct
 from pathlib import Path
 
 def language_flags(backend, *, strip=False):
@@ -10,6 +10,16 @@ def language_flags(backend, *, strip=False):
  if backend != "c":return output
  flags=(Path(__file__).resolve().parents[1]/"stdlib/native_cc.flags").read_text().split()
  return [*output, "-std=c11", *flags]
+
+def package_link(zig, backend, level, source, out, *, strip):
+ # Zig's O0 sanitizer diagnostics retain even anonymous C type locations.
+ # Pass a relative input instead of dropping the checks or rewriting the PE.
+ cwd = source.parent if strip else None
+ if cwd and os.path.dirname(zig):
+  zig = Path(zig).absolute()
+ return [zig, 'cc', '-target', 'x86_64-windows-gnu', f'-O{level}',
+         *language_flags(backend, strip=strip), source.name if strip else source,
+         '-lbcrypt', '-lshell32', '-o', out], cwd
 
 def inspect_pe(path, required=(), *, library=False):
  data=path.read_bytes();assert data[:2]==b'MZ';offset=struct.unpack_from('<I',data,60)[0];assert data[offset:offset+4]==b'PE\0\0';machine,sections,_,_,_,opt,flags=struct.unpack_from('<HHIIIHH',data,offset+4);assert machine==0x8664 and flags&2 and bool(flags&0x2000)==library;assert struct.unpack_from('<H',data,offset+24)[0]==0x20b

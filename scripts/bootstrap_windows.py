@@ -2,7 +2,7 @@
 """Prepare and cross-link the Aether-written compiler for Windows x64; never run it."""
 import argparse,hashlib,json,os,re,shutil,subprocess,tempfile
 from pathlib import Path
-from windows_support import inspect_pe, language_flags
+from windows_support import inspect_pe, package_link
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--compiler',required=True,type=Path,help='Existing native Aether-built seed')
 p.add_argument('--work-dir',required=True,type=Path)
@@ -27,8 +27,8 @@ env={**os.environ,'ZIG_GLOBAL_CACHE_DIR':str(cache),'ZIG_LOCAL_CACHE_DIR':str(lo
 records=[]
 report=dict(native_windows_executed=False,status='in-progress',seed=str(seed),seed_sha256=hashlib.sha256(seed.read_bytes()).hexdigest(),target='x86_64-windows-gnu',source_hashes={str(f.relative_to(selected)):hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(selected.glob('*.aeth'))},checks=records)
 def save(): (w/'results.json').write_text(json.dumps(report,indent=2))
-def run(label,cmd):
- r=subprocess.run(list(map(str,cmd)),capture_output=True,timeout=240,env=env);records.append(dict(label=label,command=list(map(str,cmd)),status=r.returncode,stdout=r.stdout.decode(errors='replace'),stderr=r.stderr.decode(errors='replace')));save();assert r.returncode==0,(label,r.stderr.decode(errors='replace'));return r
+def run(label,cmd,*,cwd=None):
+ r=subprocess.run(list(map(str,cmd)),cwd=cwd,capture_output=True,timeout=240,env=env);records.append(dict(label=label,command=list(map(str,cmd)),status=r.returncode,stdout=r.stdout.decode(errors='replace'),stderr=r.stderr.decode(errors='replace')));save();assert r.returncode==0,(label,r.stderr.decode(errors='replace'));return r
 
 # Exercise the exact quoting algorithm on this host, using an independent
 # Microsoft argv grammar decoder. This is not Windows process execution.
@@ -74,7 +74,9 @@ for backend in ['c','llvm']:
  run('Aether emits '+backend,[seed,selected/'aethc.aeth',*target,'--emit-'+backend,'-o',emitted])
  for level in [0,2]:
   binary=w/f'aethc-{backend}-O{level}.exe'
-  run(f'cross link {backend} O{level}',[a.zig,'cc','-target','x86_64-windows-gnu',f'-O{level}',*language_flags(backend,strip=a.strip),emitted,'-lbcrypt','-lshell32','-o',binary]);products.append(inspect_pe(binary, {'CreateProcessW','GetCommandLineW','MoveFileExW','_errno'}))
+  cmd,cwd=package_link(a.zig,backend,level,emitted,binary,strip=a.strip)
+  run(f'cross link {backend} O{level}',cmd,cwd=cwd)
+  products.append(inspect_pe(binary, {'CreateProcessW','GetCommandLineW','MoveFileExW','_errno'}))
 # Compare the actual Aether-emitted foreign records to the target SDK definitions.
 s=(w/'compiler.c').read_text();m=re.search(r'extern int32_t CreateProcessW\(([^;]+)\);',s);assert m
 names=re.findall(r'(a\d+_s\d+)\*',m.group(1));assert len(names)==2
