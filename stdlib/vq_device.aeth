@@ -845,8 +845,7 @@ fn vqd_collect(v:*VQD,p:*VQExperiment,k:DeviceKernel,plan:DeviceKey,counts:Devic
     }
     if h.shots!=p.shots {return Q_NUMERIC;}
     h.peak=v.session.queue.peak;
-    h.mode=if v.session.queue.backend==COMPUTE_METAL {VQ_METAL} else {VQ_VULKAN};
-    return 0;
+    return vq_histogram_device(h,v.session.queue.backend,VQ_METAL,VQ_VULKAN,VQ_CUDA);
 }
 fn vqd_experiment(s:*DeviceSession,owner:u64,p:*VQExperiment,k:DeviceKernel,groups:u32,
                   h:*VQHistogram,rounds:u32,compat:bool,quota:u64)->i32 {

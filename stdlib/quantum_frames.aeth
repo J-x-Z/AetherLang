@@ -15,6 +15,7 @@ extern "C" {
 pub const VQ_PARITY:u32=8;
 pub const VQ_PARITY_METAL:u32=9;
 pub const VQ_PARITY_VULKAN:u32=10;
+pub const VQ_PARITY_CUDA:u32=16;
 pub struct QFramePlan {
     storage:*QuantumStorage,words:*u32,bits:u32,offset:u32,rank:u32,events:u32,capacity:u32
 }

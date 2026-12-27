@@ -12,7 +12,6 @@ use binary_io::read_path_bytes;
 use vec::{Vec,vec_free};
 extern "C" {
     fn printf(fmt:*u8,...)->i32;
-    fn strcmp(a:*u8,b:*u8)->i32;
     fn fabs(x:f64)->f64;
 }
 fn measure(p:*VQDObserver,v:*VQD,w:*PauliTerm,expected:*f64,clock:i32)->Result<u64,i32> {
@@ -75,16 +74,23 @@ fn setup(s:*DeviceSession,q:u32,left:*Vec<u8>,right:*Vec<u8>)->Result<i32,i32> {
     Result::Ok(0)
 }
 fn run(argv:**u8)->Result<i32,i32> {
+    let backend:i32=device_backend(argv[3])?;
     let mut image:Vec<u8>=read_path_bytes(argv[2],16777296)?;
-    let backend:i32=if strcmp(argv[3],"metal")==0 {COMPUTE_METAL} else {COMPUTE_VULKAN};
-    let s:*DeviceSession=device_open(125,backend,argv[1],67108864,image.data,image.len)?;
+    let opened:Result<*DeviceSession,i32>=device_open(125,backend,argv[1],67108864,image.data,image.len);
     vec_free(&mut image as *Vec<u8>);
-    let mut a:Vec<u8>=read_path_bytes(argv[4],16777296)?;
-    let mut b:Vec<u8>=read_path_bytes(argv[5],16777296)?;
-    setup(s,16,&mut a as *Vec<u8>,&mut b as *Vec<u8>)?;
-    setup(s,22,&mut a as *Vec<u8>,&mut b as *Vec<u8>)?;
+    let s:*DeviceSession=opened?;
+    let mut a:Vec<u8>=match read_path_bytes(argv[4],16777296) {
+        Result::Ok(v)=>v,Result::Err(e)=>{device_close(s);return Result::Err(e);},
+    };
+    let mut b:Vec<u8>=match read_path_bytes(argv[5],16777296) {
+        Result::Ok(v)=>v,Result::Err(e)=>{vec_free(&mut a as *Vec<u8>);device_close(s);return Result::Err(e);},
+    };
+    let result:Result<i32,i32>=match setup(s,16,&mut a as *Vec<u8>,&mut b as *Vec<u8>) {
+        Result::Ok(_)=>setup(s,22,&mut a as *Vec<u8>,&mut b as *Vec<u8>),
+        Result::Err(e)=>Result::Err(e),
+    };
     vec_free(&mut a as *Vec<u8>);vec_free(&mut b as *Vec<u8>);
-    device_close(s);Result::Ok(0)
+    device_close(s);result
 }
 fn main(argc:i32,argv:**u8)->i32 {
     if argc!=6 {return 2;}

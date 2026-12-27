@@ -9,6 +9,7 @@ extern "C" {
     fn calloc(n:u64,bytes:u64)->*void;
     fn free(p:*void);
     fn memcpy(dst:*void,src:*void,n:usize)->*void;
+    fn strcmp(a:*u8,b:*u8)->i32;
     fn aether_device_compile(ctx:*void,data:*void,bytes:u64,bindings:u32,code:*i32,native:*i64)->*void;
     fn aether_device_release(ctx:*void,program:*void);
     fn aether_device_dispatch(ctx:*void,program:*void,buffers:**void,bindings:u32,
@@ -77,6 +78,15 @@ fn dev_allocate(s:*DeviceSession,n:u32)->Result<*ComputeBuffer,i32> {
             Result::Err(e.code)
         },
     }
+}
+// Names select an ADK provider, not the generic compute/GEMM interface.
+// Never treat a misspelled or unavailable target as another accelerator.
+pub fn device_backend(name:*u8)->Result<i32,i32> {
+    if name==0 as *u8 {return Result::Err(COMPUTE_ARGUMENT);}
+    if strcmp(name,"metal")==0 {return Result::Ok(COMPUTE_METAL);}
+    if strcmp(name,"vulkan")==0 {return Result::Ok(COMPUTE_VULKAN);}
+    if strcmp(name,"cuda")==0 {return Result::Ok(COMPUTE_CUDA);}
+    Result::Err(COMPUTE_ARGUMENT)
 }
 pub fn device_open(context:u64,backend:i32,path:*u8,budget:u64,data:*u8,length:u64)->Result<*DeviceSession,i32> {
     if context==0 {return Result::Err(COMPUTE_ARGUMENT);}

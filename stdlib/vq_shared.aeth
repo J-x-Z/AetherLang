@@ -12,6 +12,7 @@ use result::Result;
 
 pub const VQ_SHARED_METAL:u32=11;
 pub const VQ_SHARED_VULKAN:u32=12;
+pub const VQ_SHARED_CUDA:u32=17;
 struct BornPlan {
     sets:[u32;31],order:[u32;31],draw:[u32;31],output:[u32;31],
     used:u32,shift:u32,sizes:[u32;5]
@@ -179,8 +180,7 @@ fn born_execute(job:*BornJob)->i32 {
     }
     if h.shots!=job.p.shots {return Q_NUMERIC;}
     h.parallel=h.shots;h.batches=1;h.peak=s.queue.peak;
-    h.mode=if s.queue.backend==COMPUTE_METAL {VQ_SHARED_METAL} else {VQ_SHARED_VULKAN};
-    return 0;
+    return vq_histogram_device(h,s.queue.backend,VQ_SHARED_METAL,VQ_SHARED_VULKAN,VQ_SHARED_CUDA);
 }
 fn born_prepare(s:*DeviceSession,owner:u64,p:*VQExperiment,h:*VQHistogram,image:*u8,bytes:u64)->i32 {
     let mut a:BornPlan=BornPlan{sets:[0;31],order:[0;31],draw:[0;31],output:[0;31],used:0,shift:0,sizes:[0;5]};

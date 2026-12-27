@@ -177,7 +177,7 @@ fn run(args:VQArgs,backend:i32,layout:u32,issue:*VQIssue)->Result<(),i32> {
     rc
 }
 fn usage()->i32 {
-    puts("usage: jxz qisa observe [--budget-mib N] cpu|blocks|tableau|sparse|mps|density|metal|vulkan PROGRAM.aqi JOB.json [PROVIDER VQPU.adk PAULI.adk]");
+    puts("usage: jxz qisa observe [--budget-mib N] cpu|blocks|tableau|sparse|mps|density|metal|vulkan|cuda PROGRAM.aqi JOB.json [PROVIDER VQPU.adk PAULI.adk]");
     puts("job: {\"terms\":[{\"pauli\":\"ZZ\",\"weight\":0.5}],\"slots\":[0],\"bindings\":[[0.0],[1.0]],\"gradient\":true}");
     puts("Only terms are required. Slots index the QISA constant table. Wire 0 is rightmost.");
     puts("Exact modes: tableau needs Clifford gates, mps needs adjacent pairs and bond <=32, density needs <=8 wires.");
@@ -221,9 +221,9 @@ fn main(argc:i32,argv:**u8)->i32 {
     else if strcmp(mode,"tableau")==0 {layout=VQ_TABLEAU;}
     else if strcmp(mode,"density")==0 {layout=VQ_DENSITY;}
     else if strcmp(mode,"mps")==0 {layout=VQ_MPS;}
-    else if strcmp(mode,"metal")==0 {backend=COMPUTE_METAL;}
-    else if strcmp(mode,"vulkan")==0 {backend=COMPUTE_VULKAN;}
-    else if strcmp(mode,"cpu")!=0 {return usage();}
+    else if strcmp(mode,"cpu")!=0 {
+        backend=match device_backend(mode){Result::Ok(b)=>b,Result::Err(_)=>{return usage();},};
+    }
     if backend==COMPUTE_CPU && args.argc!=4 {return usage();}
     let mut issue:VQIssue=VQIssue{area:"input",at:0,domain:VQI_IO};
     match run(args,backend,layout,&mut issue as *VQIssue) {

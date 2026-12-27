@@ -11,7 +11,7 @@ from pathlib import Path
 import random
 from statistics import median
 
-from device_support import ROOT, Tools, cpu_dispatch, options
+from device_support import DEVICE_BACKENDS, ROOT, Tools, cpu_dispatch, options
 from quantum_scale import MIB, allowance, headroom
 
 
@@ -95,7 +95,7 @@ def verify(report, rows, defaults, gradient, device, width):
     assert report["qubits"] == width and report["backend"] == device
     assert report["device"] and report["retained"] == 0 and report["peak_bytes"] > 0
     assert len(report["results"]) == len(rows)
-    gpu = device in ("metal", "vulkan")
+    gpu = device in DEVICE_BACKENDS
     limit = 5e-6 if gpu else 1e-11
     for args, result in zip(rows, report["results"]):
         params = list(defaults)
@@ -305,7 +305,7 @@ def compare(t, backend, main_adk, readout, baseline):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    options(parser)
+    options(parser, devices=tuple(DEVICE_BACKENDS))
     parser.add_argument(
         "--bin-dir", type=Path, help="exercise packaged JXZ, runtime and observation commands"
     )
@@ -316,6 +316,8 @@ def main():
         help="time a trusted baseline Pauli ADK against this build on the same device",
     )
     args = parser.parse_args()
+    if args.device == "cuda" and not args.bin_dir:
+        parser.error("CUDA requires a --bin-dir SDK built with --bundle-cuda")
     if args.wide and not args.device:
         parser.error("--wide requires --device")
     if args.compare_kernel and not args.wide:

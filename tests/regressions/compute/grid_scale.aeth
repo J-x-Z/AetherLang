@@ -41,10 +41,7 @@ fn load(path:*u8,dst:*void,limit:u64)->Result<u64,i32> {
     Result::Ok(len)
 }
 fn session(argv:**u8,budget:u64)->Result<*DeviceSession,i32> {
-    let backend:i32=if strcmp(argv[3],"metal")==0 {COMPUTE_METAL}
-                    else if strcmp(argv[3],"vulkan")==0 {COMPUTE_VULKAN}
-                    else if strcmp(argv[3],"cuda")==0 {COMPUTE_CUDA}
-                    else {return Result::Err(Q_INVALID);};
+    let backend:i32=device_backend(argv[3])?;
     let data:*u8=calloc(16777297,1) as *u8;
     if data==0 as *u8 {return Result::Err(Q_ALLOC);}
     let bytes:u64=match load(argv[2],data as *void,16777297) {

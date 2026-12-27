@@ -15,6 +15,7 @@ extern "C" {
 }
 pub const VQ_BRANCH_METAL:u32=13;
 pub const VQ_BRANCH_VULKAN:u32=14;
+pub const VQ_BRANCH_CUDA:u32=18;
 struct BranchPlan {
     sets:[u32;31],slots:[u32;31],masks:[u32;31],offset:[u32;31],
     plan:*u32,matrix:*f32,sizes:[u32;6],keys:[DeviceKey;6],bound:u32,workers:u32
@@ -192,8 +193,7 @@ fn vb_execute(a:*BranchPlan,s:*DeviceSession,p:*VQExperiment,h:*VQHistogram)->i3
     if h.shots!=p.shots {return Q_NUMERIC;}
     h.forks=status[3];
     h.peak=s.queue.peak;
-    h.mode=if s.queue.backend==COMPUTE_METAL {VQ_BRANCH_METAL} else {VQ_BRANCH_VULKAN};
-    return 0;
+    return vq_histogram_device(h,s.queue.backend,VQ_BRANCH_METAL,VQ_BRANCH_VULKAN,VQ_BRANCH_CUDA);
 }
 // No CPU measurement decisions or per-shot state downloads. The session
 // is opened directly on branch.adk and remains caller-owned on all exits.

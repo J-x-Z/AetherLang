@@ -1,7 +1,7 @@
 // Only explicitly chosen device modes open a local provider. Resolve the
 // packaged assets from the real executable, never from cwd or the input.
 use result::Result;
-use compute::{COMPUTE_METAL,COMPUTE_VULKAN};
+use compute::{COMPUTE_METAL,COMPUTE_VULKAN,COMPUTE_CUDA};
 use device::DEV_IMAGE;
 extern "C" {
     fn aether_device_asset(name:*u8)->*u8;
@@ -17,25 +17,31 @@ pub struct VQAssets {provider:*u8,program:*u8,aux:*u8}
 pub fn vq_assets_free(a:VQAssets) {
     free(a.provider as *void);free(a.program as *void);free(a.aux as *void);
 }
+fn adk(backend:i32,metal:*u8,vulkan:*u8,cuda:*u8)->*u8 {
+    if backend==COMPUTE_METAL {return aether_device_asset(metal);}
+    if backend==COMPUTE_VULKAN {return aether_device_asset(vulkan);}
+    if backend==COMPUTE_CUDA {return aether_device_asset(cuda);}
+    return 0 as *u8;
+}
 pub fn vq_assets(backend:i32,kind:i32)->Result<VQAssets,i32> {
-    if (backend!=COMPUTE_METAL && backend!=COMPUTE_VULKAN) || kind<VQA_PAULI || kind>VQA_BRANCH {
+    if (backend!=COMPUTE_METAL && backend!=COMPUTE_VULKAN && backend!=COMPUTE_CUDA) ||
+       kind<VQA_PAULI || kind>VQA_BRANCH {
         return Result::Err(DEV_IMAGE);
     }
-    let metal:bool=backend==COMPUTE_METAL;
     let provider:*u8=aether_device_provider_asset(backend);
     let mut program:*u8=0 as *u8;let mut aux:*u8=0 as *u8;
     if kind==VQA_BRANCH {
-        program=aether_device_asset(if metal {"branch-metal.adk"} else {"branch-vulkan.adk"});
+        program=adk(backend,"branch-metal.adk","branch-vulkan.adk","branch-cuda.adk");
     } else if kind==VQA_PARITY {
-        program=aether_device_asset(if metal {"parity-metal.adk"} else {"parity-vulkan.adk"});
+        program=adk(backend,"parity-metal.adk","parity-vulkan.adk","parity-cuda.adk");
     } else {
-        program=aether_device_asset(if metal {"vqpu-metal.adk"} else {"vqpu-vulkan.adk"});
+        program=adk(backend,"vqpu-metal.adk","vqpu-vulkan.adk","vqpu-cuda.adk");
         if kind==VQA_SAMPLE {
-            aux=aether_device_asset(if metal {"sample-metal.adk"} else {"sample-vulkan.adk"});
+            aux=adk(backend,"sample-metal.adk","sample-vulkan.adk","sample-cuda.adk");
         } else if kind==VQA_BORN {
-            aux=aether_device_asset(if metal {"born-metal.adk"} else {"born-vulkan.adk"});
+            aux=adk(backend,"born-metal.adk","born-vulkan.adk","born-cuda.adk");
         } else {
-            aux=aether_device_asset(if metal {"pauli-metal.adk"} else {"pauli-vulkan.adk"});
+            aux=adk(backend,"pauli-metal.adk","pauli-vulkan.adk","pauli-cuda.adk");
         }
     }
     let paths:VQAssets=VQAssets{provider:provider,program:program,aux:aux};

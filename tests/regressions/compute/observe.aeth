@@ -12,7 +12,6 @@ use binary_io::read_path_bytes;
 use vec::{Vec,vec_free};
 extern "C" {
     fn printf(fmt:*u8,...)->i32;
-    fn strcmp(a:*u8,b:*u8)->i32;
     fn cos(x:f64)->f64;
     fn sin(x:f64)->f64;
     fn fabs(x:f64)->f64;
@@ -291,8 +290,8 @@ fn tests(s:*DeviceSession,adk:*Vec<u8>,wide:bool)->Result<i32,i32> {
     Result::Ok(0)
 }
 fn run(argv:**u8,wide:bool)->Result<i32,i32> {
+    let backend:i32=device_backend(argv[3])?;
     let mut image:Vec<u8>=read_path_bytes(argv[2],16777296)?;
-    let backend:i32=if strcmp(argv[3],"metal")==0 {COMPUTE_METAL} else {COMPUTE_VULKAN};
     let session:Result<*DeviceSession,i32>=device_open(719,backend,argv[1],67108864,image.data,image.len);
     vec_free(&mut image as *Vec<u8>);
     let s:*DeviceSession=session?;

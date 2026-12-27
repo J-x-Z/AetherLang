@@ -9,6 +9,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+BRANCH_MODES = {"metal": 13, "vulkan": 14, "cuda": 18}
+
 
 def check(ok, message):
     if not ok:
@@ -29,7 +31,8 @@ def verify(directory, work, require_assets, device):
         check((directory / (name + suffix)).is_file(), f"missing packaged {name}")
     for backend in set(require_assets + ([device] if device else [])):
         assets = directory / "runtime/device"
-        provider = "metal.dylib" if backend == "metal" else ("vulkan.dll" if suffix else "vulkan.so")
+        provider = {"metal": "metal.dylib", "cuda": "cuda.so",
+                    "vulkan": "vulkan.dll" if suffix else "vulkan.so"}[backend]
         check((assets / provider).is_file(), f"missing {provider}")
         kernels = ["vqpu", "pauli", "sample", "parity", "born", "branch", "statevector"]
         if tuple(map(int, meta["version"].split(".")[:2])) >= (0, 4):
@@ -100,6 +103,7 @@ def verify(directory, work, require_assets, device):
         shot = json.loads(qisa("sample", "--json", engine, "bell.aqi", "4096", "731", "6", "7", "1"))
         # The two measured bits must agree even after the basis switch.
         check(shot["backend"] == engine and shot["counts"] == [2098, 0, 0, 1998], shot)
+        check(shot["mode"] == (BRANCH_MODES[target] if gpu else 1), shot)
         scan = json.loads(qisa("observe", target, "spin.aqi", src / "two_spin.json"))
         check(scan["backend"] == target and len(scan["results"]) == 4, scan)
         for report in (shot, scan):
@@ -120,8 +124,8 @@ def verify(directory, work, require_assets, device):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("directory", type=Path, help="bin directory or extracted Windows bundle")
-    p.add_argument("--require-assets", choices=["metal", "vulkan"], action="append", default=[])
-    p.add_argument("--device", choices=["metal", "vulkan"], help="also execute on a physical device")
+    p.add_argument("--require-assets", choices=tuple(BRANCH_MODES), action="append", default=[])
+    p.add_argument("--device", choices=tuple(BRANCH_MODES), help="also execute on a physical device")
     a = p.parse_args()
     with tempfile.TemporaryDirectory(prefix="aether qisa ") as temp:
         verify(a.directory.resolve(strict=True), Path(temp), a.require_assets, a.device)

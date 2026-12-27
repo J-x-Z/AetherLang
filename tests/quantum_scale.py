@@ -14,14 +14,13 @@ import subprocess
 import sys
 import time
 
-from device_support import ROOT, Runner, Tools, options
+from device_support import DEVICE_BACKENDS, ROOT, Runner, Tools, options
 
 MIB = 1 << 20
 REQUIRED = (*range(1, 9), 12, 16, 17, 20, 22)
 PRESSURE = (24, 26, 28)
 CPU_DEPTH = {16: 384, 20: 160, 22: 128}
 EQUAL = ((22, 1), (16, 64), (14, 256), (12, 1024))
-DEVICE_BACKENDS = {"metal": 2, "vulkan": 3, "cuda": 4}
 
 
 def headroom():

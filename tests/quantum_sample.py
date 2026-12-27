@@ -10,7 +10,15 @@ import re
 import struct
 from pathlib import Path
 
-from device_support import ROOT, Tools, cpu_dispatch, options
+from device_support import DEVICE_BACKENDS, ROOT, Tools, cpu_dispatch, options
+
+# Wire IDs predate CUDA. They cannot be inferred from the provider ID.
+SAMPLE_MODES = {
+    "metal": 6, "vulkan": 7, "cuda": 15,
+    "metal-parity": 9, "vulkan-parity": 10, "cuda-parity": 16,
+    "metal-shared": 11, "vulkan-shared": 12, "cuda-shared": 17,
+    "metal-branch": 13, "vulkan-branch": 14, "cuda-branch": 18,
+}
 
 
 def qisa_fixture(path, words, qubits=1, bits=2):
@@ -83,6 +91,7 @@ def branch_test(t, jxz, assets, mode, images):
         reference = json.loads(jxz("sample", "--json", "blocks", image, n, seed, bits, *replies))
         row = json.loads(jxz("sample", "--json", mode, image, n, seed, bits, *assets, *replies))
         assert row["backend"] == mode and row["device"] != "CPU" and row["retained"] == 0
+        assert row["mode"] == SAMPLE_MODES[mode], row
         assert row["counts"] == reference["counts"] and sum(row["counts"]) == n, row
         assert row["submits"] == row["batches"] == 1
         assert row["downloaded"] == 4 * (5 + len(row["counts"]))
@@ -235,11 +244,13 @@ def parity_bench(t, exe, backend, kernel):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    options(parser)
+    options(parser, devices=tuple(DEVICE_BACKENDS))
     parser.add_argument("--bin-dir", type=Path, help="use packaged tools directly")
     parser.add_argument("--wide", action="store_true", help="require a 22-wire shared state and 2^20 shots")
     parser.add_argument("--bench-shared", action="store_true", help="compare terminal sampling against full trajectories")
     args = parser.parse_args()
+    if args.device == "cuda" and not args.bin_dir:
+        parser.error("CUDA requires a --bin-dir SDK built with --bundle-cuda")
     if (args.wide or args.bench_shared) and not args.device:
         parser.error("wide and timing runs need --device")
     t = Tools(args)
@@ -297,6 +308,8 @@ def main():
             return image
 
         bell = build("bell_service")
+        for invalid in ("cud", "cuda0", "cuda-branch-extra", "metal-", "vulkan-parityx"):
+            assert not jxz("sample", "--json", invalid, bell, 3, 7, 6, 7, 1, status=1, needle="status=25")
         feedback = build("feedback")
         teleport = build("teleport", 0.73, -0.52)
         router = build("router")
@@ -313,7 +326,7 @@ def main():
             t.run([tools / "qresume", "resume", teleport, checkpoint], needle="epoch=2")
 
         def collect(mode, image, shots, seed, mask, *messages, parallel=1023, error=None):
-            extra = [t.provider, vq, reduce, parallel] if mode in ("metal", "vulkan") else []
+            extra = [t.provider, vq, reduce, parallel] if mode in DEVICE_BACKENDS else []
             out = jxz(
                 "sample", mode, image, shots, seed, mask, *extra, *messages, status=int(error is not None)
             )
@@ -325,12 +338,13 @@ def main():
             counts = {int(a): int(b) for a, b in re.findall(r"^bin (\d+) (\d+)$", out, re.M)}
             assert sum(counts.values()) == shots, out
             if extra:
-                expected_id = 2 if mode == "metal" else 3
+                expected_id = DEVICE_BACKENDS[mode]
                 n = math.ceil(shots / parallel)
                 submits = n * (3 + len(messages))
                 length = 4 * ((1 << mask.bit_count()) + 4)
                 for text in [
                     f"backend={expected_id} ",
+                    f"mode={SAMPLE_MODES[mode]} ",
                     f"batches={n} ",
                     f"submits={submits} ",
                     f"syncs={submits} ",
@@ -369,6 +383,7 @@ def main():
                 r = json.loads(out)
                 assert r["shots"] == sum(r["counts"]) == r["parallel"] == shots, r
                 assert r["backend"] == shared and r["retained"] == 0 and "rank" not in r, r
+                assert r["mode"] == SAMPLE_MODES[shared], r
                 assert (r["widest"], r["components"], r["batches"]) == (width, components, 1), r
                 assert r["downloaded"] == 4 * (components + 4 + (1 << mask.bit_count())), r
                 print("shared", backend, image.name, {k: v for k, v in r.items() if k != "counts"})
@@ -456,6 +471,7 @@ def main():
                 assert result["device"] == "CPU" and result["submits"] == 0
             else:
                 assert result["device"] != "CPU" and result["submits"] > 0
+                assert result["mode"] == SAMPLE_MODES[mode], result
             return result
 
         result = document("blocks", feedback, 3)
@@ -469,6 +485,12 @@ def main():
         if args.device:
             assert document(args.device, feedback, 3, t.provider, vq, reduce, 64)["counts"] == counts
             if args.bin_dir and (tools / "runtime/device" / ("sample-" + args.device + ".adk")).exists():
+                for other in sorted(DEVICE_BACKENDS.keys() - {args.device}):
+                    wrong = tools / "runtime/device" / ("vqpu-" + other + ".adk")
+                    if wrong.is_file():
+                        # A valid ADK for a different device must not redirect execution.
+                        assert not jxz("sample", "--json", args.device, bell, 3, 7, 6,
+                                       t.provider, wrong, reduce, 64, 7, 1, status=1, needle="status=32")
                 assert document(args.device, feedback, 3)["counts"] == counts
                 assert document(args.device, bell, 6, 7, 1)["counts"] == pair
                 assert not jxz(
@@ -477,6 +499,8 @@ def main():
                 assert document(args.device, bell, 6, "--batch", 64, 7, 1)["counts"] == pair
                 gpu = document(args.device + "-parity", noisy, 7, 0.25)
                 assert gpu["counts"] == parity_json["counts"]
+                for key in ("flip_x", "rank", "offset", "events"):
+                    assert gpu[key] == parity_json[key], (key, gpu, parity_json)
                 assert not jxz(
                     "sample",
                     "--json",

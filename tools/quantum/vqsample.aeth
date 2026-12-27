@@ -22,6 +22,7 @@ use parse_int::parse_bounded_i64;
 extern "C" {
     fn strtod(text:*u8,end:**u8)->f64;
     fn strcmp(a:*u8,b:*u8)->i32;
+    fn strncmp(a:*u8,b:*u8,n:usize)->i32;
     fn printf(fmt:*u8,...)->i32;
     fn snprintf(buf:*u8,n:usize,fmt:*u8,...)->i32;
 }
@@ -32,23 +33,31 @@ fn number(text:*u8)->Result<u32,i32> {
     }
     Result::Ok(result as u32)
 }
-fn engine(name:*u8)->Result<u32,i32> {
-    if strcmp(name,"auto")==0 {return Result::Ok(VQ_AUTO);}
-    if strcmp(name,"blocks")==0 {return Result::Ok(VQ_BLOCKS);}
-    if strcmp(name,"tableau")==0 {return Result::Ok(VQ_TABLEAU);}
-    if strcmp(name,"sparse")==0 {return Result::Ok(VQ_SPARSE);}
-    if strcmp(name,"mps")==0 {return Result::Ok(VQ_MPS);}
-    if strcmp(name,"density")==0 {return Result::Ok(VQ_DENSITY);}
-    if strcmp(name,"metal")==0 {return Result::Ok(VQ_METAL);}
-    if strcmp(name,"vulkan")==0 {return Result::Ok(VQ_VULKAN);}
-    if strcmp(name,"metal-branch")==0 {return Result::Ok(VQ_BRANCH_METAL);}
-    if strcmp(name,"vulkan-branch")==0 {return Result::Ok(VQ_BRANCH_VULKAN);}
-    if strcmp(name,"metal-shared")==0 {return Result::Ok(VQ_SHARED_METAL);}
-    if strcmp(name,"vulkan-shared")==0 {return Result::Ok(VQ_SHARED_VULKAN);}
-    if strcmp(name,"parity")==0 {return Result::Ok(VQ_PARITY);}
-    if strcmp(name,"metal-parity")==0 {return Result::Ok(VQ_PARITY_METAL);}
-    if strcmp(name,"vulkan-parity")==0 {return Result::Ok(VQ_PARITY_VULKAN);}
-    Result::Err(Q_UNSUPPORTED)
+// CLI selection separates the execution device from the algorithm. Histogram
+// mode numbers describe the result and are not ordered by either of these.
+struct SampleTarget {backend:i32,kind:i32,cpu:u32}
+fn gpu_target(backend:i32,suffix:*u8)->Result<SampleTarget,i32> {
+    let mut kind:i32=VQA_SAMPLE;
+    if strcmp(suffix,"-branch")==0 {kind=VQA_BRANCH;}
+    else if strcmp(suffix,"-shared")==0 {kind=VQA_BORN;}
+    else if strcmp(suffix,"-parity")==0 {kind=VQA_PARITY;}
+    else if suffix[0]!=0 {return Result::Err(Q_UNSUPPORTED);}
+    Result::Ok(SampleTarget{backend:backend,kind:kind,cpu:VQ_AUTO})
+}
+fn engine(name:*u8)->Result<SampleTarget,i32> {
+    if strncmp(name,"metal",5)==0 {return gpu_target(COMPUTE_METAL,&name[5] as *u8);}
+    if strncmp(name,"vulkan",6)==0 {return gpu_target(COMPUTE_VULKAN,&name[6] as *u8);}
+    if strncmp(name,"cuda",4)==0 {return gpu_target(COMPUTE_CUDA,&name[4] as *u8);}
+    let mut cpu:u32=VQ_AUTO;
+    let mut kind:i32=VQA_SAMPLE;
+    if strcmp(name,"blocks")==0 {cpu=VQ_BLOCKS;}
+    else if strcmp(name,"tableau")==0 {cpu=VQ_TABLEAU;}
+    else if strcmp(name,"sparse")==0 {cpu=VQ_SPARSE;}
+    else if strcmp(name,"mps")==0 {cpu=VQ_MPS;}
+    else if strcmp(name,"density")==0 {cpu=VQ_DENSITY;}
+    else if strcmp(name,"parity")==0 {kind=VQA_PARITY;}
+    else if strcmp(name,"auto")!=0 {return Result::Err(Q_UNSUPPORTED);}
+    Result::Ok(SampleTarget{backend:COMPUTE_CPU,kind:kind,cpu:cpu})
 }
 fn open_session(backend:i32,provider:*u8,path:*u8,budget:u64)->Result<*DeviceSession,i32> {
     let mut data:Vec<u8>=read_path_bytes(path,16777296)?;
@@ -80,13 +89,13 @@ fn sample_gpu(p:*VQExperiment,backend:i32,paths:VQAssets,group:*u8,budget:u64,
     vec_free(&mut aux as *Vec<u8>);
     finish(s,before,stats);return result;
 }
-fn sample_device(p:*VQExperiment,mode:u32,reply_start:i32,argv:**u8,budget:u64,
+fn sample_device(p:*VQExperiment,target:SampleTarget,reply_start:i32,argv:**u8,budget:u64,
                  stats:*VQSampleReport)->Result<*VQHistogram,i32> {
-    if mode==VQ_BRANCH_METAL || mode==VQ_BRANCH_VULKAN {
-        let kind:i32=if mode==VQ_BRANCH_METAL {COMPUTE_METAL} else {COMPUTE_VULKAN};
-        let assets:VQAssets=if reply_start==6 {vq_assets(kind,VQA_BRANCH)?}
+    let backend:i32=target.backend;
+    if target.kind==VQA_BRANCH {
+        let assets:VQAssets=if reply_start==6 {vq_assets(backend,VQA_BRANCH)?}
             else {VQAssets{provider:argv[6],program:argv[7],aux:0 as *u8}};
-        let opened:Result<*DeviceSession,i32>=open_session(kind,assets.provider,assets.program,budget);
+        let opened:Result<*DeviceSession,i32>=open_session(backend,assets.provider,assets.program,budget);
         if reply_start==6 {vq_assets_free(assets);}
         let s:*DeviceSession=match opened {Result::Ok(v)=>v,Result::Err(e)=>{return Result::Err(e);},};
         let before:u64=s.queue.used;
@@ -94,21 +103,19 @@ fn sample_device(p:*VQExperiment,mode:u32,reply_start:i32,argv:**u8,budget:u64,
         finish(s,before,stats);
         return hist;
     }
-    let backend:i32=if mode==VQ_METAL || mode==VQ_SHARED_METAL {COMPUTE_METAL} else {COMPUTE_VULKAN};
-    let terminal:bool=mode==VQ_SHARED_METAL || mode==VQ_SHARED_VULKAN;
+    let terminal:bool=target.kind==VQA_BORN;
     if reply_start==10 || reply_start==9 {
         let paths:VQAssets=VQAssets{provider:argv[6],program:argv[7],aux:argv[8]};
         let group:*u8=if terminal {0 as *u8} else {argv[9]};
         return sample_gpu(p,backend,paths,group,budget,stats);
     }
     let group:*u8=if terminal {0 as *u8} else if reply_start==6 {"auto"} else {argv[7]};
-    let paths:VQAssets=vq_assets(backend,if terminal {VQA_BORN} else {VQA_SAMPLE})?;
+    let paths:VQAssets=vq_assets(backend,target.kind)?;
     let result:Result<*VQHistogram,i32>=sample_gpu(p,backend,paths,group,budget,stats);
     vq_assets_free(paths);result
 }
-fn device_parity(plan:*QFramePlan,p:*VQExperiment,mode:u32,argc:i32,argv:**u8,budget:u64,
+fn device_parity(plan:*QFramePlan,p:*VQExperiment,backend:i32,argc:i32,argv:**u8,budget:u64,
                  stats:*VQSampleReport)->Result<*VQHistogram,i32> {
-    let backend:i32=if mode==VQ_PARITY_METAL {COMPUTE_METAL} else {COMPUTE_VULKAN};
     let paths:VQAssets=if argc==7 {vq_assets(backend,VQA_PARITY)?}
         else {VQAssets{provider:argv[7],program:argv[8],aux:0 as *u8}};
     let opened:Result<*DeviceSession,i32>=open_session(backend,paths.provider,paths.program,budget);
@@ -118,7 +125,7 @@ fn device_parity(plan:*QFramePlan,p:*VQExperiment,mode:u32,argc:i32,argv:**u8,bu
     let result:Result<*VQHistogram,i32>=qfd_counts(s,plan,p.seed,p.shots);
     finish(s,before,stats);return result;
 }
-fn parity(p:*VQExperiment,mode:u32,argc:i32,argv:**u8,budget:u64,
+fn parity(p:*VQExperiment,backend:i32,argc:i32,argv:**u8,budget:u64,
           stats:*VQSampleReport)->Result<*VQHistogram,i32> {
     let mut end:*u8=0 as *u8;
     let flip:f64=strtod(argv[6],&mut end as **u8);
@@ -139,32 +146,33 @@ fn parity(p:*VQExperiment,mode:u32,argc:i32,argv:**u8,budget:u64,
     let plan:*QFramePlan=match qf_compile(pool,p,flip) {
         Result::Ok(x)=>x,Result::Err(e)=>{quantum_pool_close(pool);return Result::Err(e);},
     };
-    let result:Result<*VQHistogram,i32>=if mode==VQ_PARITY {
+    let result:Result<*VQHistogram,i32>=if backend==COMPUTE_CPU {
         qf_counts(plan,p.seed,p.shots)
-    } else {device_parity(plan,p,mode,argc,argv,budget,stats)};
+    } else {device_parity(plan,p,backend,argc,argv,budget,stats)};
     stats.rank=plan.rank;stats.offset=plan.offset;stats.events=plan.events;
     stats.flip=flip;stats.host_peak=pool.peak_bytes;
     qf_free(plan);quantum_pool_close(pool);
     return result;
 }
 fn run(argc:i32,argv:**u8,budget:u64,json:bool)->Result<i32,i32> {
-    let mode:u32=engine(argv[1])?;
+    let target:SampleTarget=engine(argv[1])?;
+    let gpu:bool=target.backend!=COMPUTE_CPU;
     let shots:u32=number(argv[3])?;
     let seed:u32=number(argv[4])?;
     let mask:u32=number(argv[5])?;
     let mut at:i32=6;
-    let parity_mode:bool=mode>=VQ_PARITY && mode<=VQ_PARITY_VULKAN;
-    if mode==VQ_BRANCH_METAL || mode==VQ_BRANCH_VULKAN {
+    let parity_mode:bool=target.kind==VQA_PARITY;
+    if target.kind==VQA_BRANCH {
         if argc>6 {
             match number(argv[6]) {Result::Ok(_)=>{},Result::Err(_)=>{at=8;},}
         }
-    } else if mode==VQ_SHARED_METAL || mode==VQ_SHARED_VULKAN {
+    } else if target.kind==VQA_BORN {
         if argc!=6 && argc!=9 {return Result::Err(Q_INVALID);}
         at=argc;
     } else if parity_mode {
-        at=if mode==VQ_PARITY || argc==7 {7} else {9};
+        at=if !gpu || argc==7 {7} else {9};
         if argc!=at {return Result::Err(Q_INVALID);}
-    } else if mode>=VQ_METAL && argc>6 {
+    } else if gpu && argc>6 {
         // The bundled kernels accept the same transcript as CPU engines.
         // Only a non-numeric first argument selects the explicit provider form.
         if strcmp(argv[6],"--batch")==0 {at=8;}
@@ -197,10 +205,10 @@ fn run(argc:i32,argv:**u8,budget:u64,json:bool)->Result<i32,i32> {
     let mut data:VQSampleReport=vqs_report();
     let stats:*VQSampleReport=&mut data as *VQSampleReport;
     let result:Result<*VQHistogram,i32>=if parity_mode {
-        parity(p,mode,argc,argv,budget,stats)
-    } else if mode>=VQ_METAL {
-        sample_device(p,mode,reply_start,argv,budget,stats)
-    } else {vq_sample(p,mode,budget)};
+        parity(p,target.backend,argc,argv,budget,stats)
+    } else if gpu {
+        sample_device(p,target,reply_start,argv,budget,stats)
+    } else {vq_sample(p,target.cpu,budget)};
     qisa_free(image);
     if !json && stats.backend!=0 {vqs_status(stats);}
     if !json && stats.host_peak!=0 {
@@ -217,7 +225,7 @@ fn run(argc:i32,argv:**u8,budget:u64,json:bool)->Result<i32,i32> {
     }
     printf("shots=%u mask=%u seed=%u mode=%u reason=%u batches=%u peak=%llu\n",
            h.shots,mask,seed,h.mode,h.reason,h.batches,h.peak);
-    if mode==VQ_METAL || mode==VQ_VULKAN {printf("parallel=%u\n",h.parallel);}
+    if gpu && target.kind==VQA_SAMPLE {printf("parallel=%u\n",h.parallel);}
     if h.components!=0 {printf("parallel=%u components=%u widest=%u\n",h.parallel,h.components,h.widest);}
     let mut i:u32=0;
     while i<h.length {if h.counts[i]!=0 {printf("bin %u %u\n",i,h.counts[i]);}i+=1;}
@@ -235,12 +243,12 @@ fn failure(code:i32,usage_error:bool)->i32 {
 fn usage()->i32 {
     printf("optional prefix: vqsample [--json] [--budget-mib N] ... (default 64)\n");
     printf("vqsample auto|blocks|tableau|sparse|mps|density image.aqi shots seed bit-mask [channel bit ...]\n");
-    printf("vqsample metal|vulkan image.aqi shots seed bit-mask [--batch auto|N] [channel bit ...]\n");
-    printf("vqsample metal|vulkan image.aqi shots seed bit-mask provider vqpu.adk sample.adk batch|auto [channel bit ...]\n");
+    printf("vqsample metal|vulkan|cuda image.aqi shots seed bit-mask [--batch auto|N] [channel bit ...]\n");
+    printf("vqsample metal|vulkan|cuda image.aqi shots seed bit-mask provider vqpu.adk sample.adk batch|auto [channel bit ...]\n");
     printf("vqsample parity image.aqi shots seed bit-mask flip-x-probability\n");
-    printf("vqsample metal-parity|vulkan-parity image.aqi shots seed bit-mask flip-x-probability [provider parity.adk]\n");
-    printf("vqsample metal-branch|vulkan-branch image.aqi shots seed bit-mask [provider branch.adk] [channel bit ...]\n");
-    printf("vqsample metal-shared|vulkan-shared image.aqi shots seed bit-mask [provider vqpu.adk born.adk]\n");
+    printf("vqsample metal-parity|vulkan-parity|cuda-parity image.aqi shots seed bit-mask flip-x-probability [provider parity.adk]\n");
+    printf("vqsample metal-branch|vulkan-branch|cuda-branch image.aqi shots seed bit-mask [provider branch.adk] [channel bit ...]\n");
+    printf("vqsample metal-shared|vulkan-shared|cuda-shared image.aqi shots seed bit-mask [provider vqpu.adk born.adk]\n");
     return 2;
 }
 fn main(rawc:i32,rawv:**u8)->i32 {

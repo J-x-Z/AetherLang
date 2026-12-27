@@ -39,7 +39,7 @@ aether-device runtime/device/scheduler.aeth --target metal \
 
 ## 可选 CUDA 工作组
 
-在配备 NVIDIA 工具链的 Linux x86-64 主机，给 `scripts/package.py` 加上 `--bundle-cuda` 可将驱动适配器和 PTX 一并装入本地包，供 `jxz qisa schedule` 调用。通用 Linux 下载包内置 CPU 和 Vulkan。Linux x86-64 开发树可以直接编译并加载 PTX，不依赖 Python、nvcc 或 CUDA-Q。需要支持 NVPTX 的 Clang、与驱动兼容的 CUDA 头文件和 libcuda。指定的设备需要至少 7.5 计算能力以及并发托管内存访问能力。使用 `CUDA_VISIBLE_DEVICES` 选择第一块可见卡。提供方采用[驱动内存接口](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__MEM.html)、主上下文、独立流和[内核提交](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__EXEC.html)。故障时隔离受影响的会话，不重放已提交的命令。
+在配备 NVIDIA 工具链的 Linux x86-64 主机，给 `scripts/package.py` 加上 `--bundle-cuda` 可将驱动适配器和 PTX 一并装入本地包，供 `jxz qisa schedule`、`sample` 和 `observe` 调用。通用 Linux 下载包内置 CPU 和 Vulkan。Linux x86-64 开发树可以直接编译并加载 PTX，不依赖 Python、nvcc 或 CUDA-Q。需要支持 NVPTX 的 Clang、与驱动兼容的 CUDA 头文件和 libcuda。指定的设备需要至少 7.5 计算能力以及并发托管内存访问能力。使用 `CUDA_VISIBLE_DEVICES` 选择第一块可见卡。提供方采用[驱动内存接口](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__MEM.html)、主上下文、独立流和[内核提交](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__EXEC.html)。故障时隔离受影响的会话，不重放已提交的命令。
 
 ~~~sh
 bin="$WORK/math-sdk/bin"
@@ -48,7 +48,7 @@ sh scripts/build_device_provider.sh cuda "$bin" "$WORK/build-cuda"
 "$bin/jxz" qisa schedule bench cuda "$WORK/folded.aqi" fp32 --repeat 21
 ~~~
 
-使用[数学指南](MATH_UPGRADE.md)先构建本地开发 SDK 和输入文件。CUDA 只提供 ADK1 工作组，不提供 GEMM，也不实现 CUDA-Q 或 cuStabilizer。八个内核均已生成 PTX 并通过 sm_86 汇编。此次 [CachyOS 实机验收](MATH_UPGRADE.md#cachyos-实机验收)覆盖 RTX 3060 Laptop 上的状态向量内核，其余内核未逐个上机验证。驱动故障注入使用模拟驱动。
+使用[数学指南](MATH_UPGRADE.md)先构建本地开发 SDK 和输入文件。CUDA 只提供 ADK1 工作组，不提供 GEMM，也不实现 CUDA-Q 或 cuStabilizer。0.4.1 在 CachyOS 的 RTX 3060 Laptop 上运行了 statevector、vqpu、sample、parity、branch、born 和 pauli。单独的 PTX 编译和 sm_86 汇编测试不计作设备执行。参见[采样模式与调用方式](VQPU.md#采样设备与结果编号)。驱动故障注入使用模拟驱动。
 
 ## ABUS v1
 

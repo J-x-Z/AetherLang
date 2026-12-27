@@ -14,7 +14,6 @@ use device::*;
 use compute::*;
 extern "C" {
     fn printf(fmt:*u8,...)->i32;
-    fn strcmp(a:*u8,b:*u8)->i32;
 }
 fn apply(t:*QTableau,op:i32,q:u32)->i32 {
     return qt_apply(t,QuantumGate{kind:op,target:q,control:0,angle:0.0});
@@ -120,8 +119,8 @@ fn experiment(s:*DeviceSession)->Result<i32,i32> {
 }
 fn driver(argc:i32,argv:**u8)->Result<i32,i32> {
     if argc==1 {return experiment(0 as *DeviceSession);}
-    if argc!=4 || (strcmp(argv[1],"metal")!=0 && strcmp(argv[1],"vulkan")!=0) {return Result::Err(1);}
-    let backend:i32=if strcmp(argv[1],"metal")==0 {COMPUTE_METAL} else {COMPUTE_VULKAN};
+    if argc!=4 {return Result::Err(1);}
+    let backend:i32=device_backend(argv[1])?;
     let mut raw:Vec<u8>=read_path_bytes(argv[3],16777296)?;
     let opened:Result<*DeviceSession,i32>=device_open(1,backend,argv[2],1048576,raw.data,raw.len);
     vec_free(&mut raw as *Vec<u8>);let s:*DeviceSession=opened?;

@@ -9,6 +9,7 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+DEVICE_BACKENDS = {"metal": 2, "vulkan": 3, "cuda": 4}
 
 
 def options(p, *, compiler_required=True, devices=("metal", "vulkan")):
