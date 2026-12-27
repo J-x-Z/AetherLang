@@ -1,10 +1,12 @@
 # AetherLang 0.4.1 安全巩固与联合验收
 
-2026-12-27 UTC · 日用包 `4354385` · 长测 `83fd9e4` · Windows 实机 `17acd15` · [性能与复验入口](CONSOLIDATION041.md) · [接口和错误约定](PROTECTED_RELEASES.md) · [原始数据说明](results/consolidation041/README.md)
+2026-12-27 UTC · 日用包 `4354385` · 长测 `83fd9e4` · Windows 早期互操作 `17acd15` · [性能与复验入口](CONSOLIDATION041.md) · [接口和错误约定](PROTECTED_RELEASES.md) · [原始数据说明](results/consolidation041/README.md)
 
 ## 日用验收增量
 
-Mac mini M4 与 CachyOS x86_64 已切换 0.4.1。检查针对独立安装目录完成，原有安装与回滚入口保留。两机用普通终端再次执行 C、LLVM、Script、Core 和设备采样。[日用包指纹与复验](results/consolidation041/daily-update.json)关联[测量包](results/consolidation041/daily.json)中的 `mac_daily` 和 `daily`。修正输出文件刷新和属性诊断后，两机均重新执行顺序、边界和安全测试。此前三臂长测、FileVeil 和 Windows 记录保留原修订号。
+Windows x64 也已安装 `4354385`，实测回退 0.3.3 后再切回 0.4.1。独立清单校验覆盖 655 个载荷。使用本机 OpenSSL 4.1.1 和临时测试身份，[资产契约](../tests/security_assets.py)在 C 和 LLVM 上合计执行 60 次。各后端均检查 2 个成功场景、12 种拒绝结果、回调与密钥清理，以及 1 B 和 16 MiB 的借用密钥读取。结果见[日用记录](results/consolidation041/daily-update.json)的 `windows_native.assets`。本次没有重新测量 FileVeil、DPAPI 或发行签名。
+
+Mac mini M4 与 CachyOS x86_64 已切换 0.4.1。检查针对独立安装目录完成，原有安装与回滚入口保留。两机用普通终端再次执行 C、LLVM、Script、Core 和设备采样。[日用包指纹与复验](results/consolidation041/daily-update.json)关联[测量包](results/consolidation041/daily.json)中的 `mac_daily` 和 `daily`。修正输出文件刷新和属性诊断后，两机均重新执行顺序、边界和安全测试。此前三臂长测、FileVeil 和 Windows 扩展记录保留原修订号。
 
 | 检查 | 本次结果 | 使用边界 |
 |---|---|---|

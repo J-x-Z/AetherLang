@@ -2,10 +2,16 @@
 from collections import Counter, defaultdict
 import csv
 import json
+import os
 from pathlib import Path
 from statistics import median
+import sys
+from unittest.mock import patch
 
 from vulkan_readback import verify
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from package_quantum import package_environment, selected_vulkan
 
 DATA = Path(__file__).resolve().parents[2] / "docs/results/consolidation041"
 
@@ -99,6 +105,55 @@ def check_readback(report):
               "median paired reduction %.2f%%" % median(changes))
 
 
+def check_windows(update):
+    win, kit = update["windows_native"], update["windows_rebuild"]
+    assert win["source_commit"] == kit["source_commit"]
+    assert win["manifest_sha256"] == kit["manifest_sha256"]
+    assert win["verified_files"] + 2 == kit["files"]  # manifest and checksum list
+    assert len(set(win["checks"])) == 15
+    assert win["terminal"]["versions"] == ["0.4.1", "0.3.3", "0.4.1"]
+    assert win["assets"]["executions"] == 60 and win["assets"]["expected_exit"]["tag"] != 0
+    devices = win["vulkan"]
+    assert set(devices) == {"10de", "1002"}
+    # A cleaned package environment used to discard GPU selection and test
+    # the default card twice. Exercise both selection paths without a driver.
+    ambient = {"AETHER_VK_VENDOR": "1002", "AETHER_VK_HEAP": "shared",
+               "AETHER_VK_INDEX": "0", "AETHER_PATH": "outside-sdk"}
+    with patch.dict(os.environ, ambient, clear=True):
+        amd = package_environment("vulkan")
+        nv = package_environment("vulkan", 0x10de, "default")
+        assert not any(k.startswith("AETHER_") for k in package_environment(None))
+    assert amd["AETHER_VK_VENDOR"] == "1002" and amd["AETHER_VK_HEAP"] == "shared"
+    assert "AETHER_PATH" not in amd and "AETHER_VK_INDEX" not in nv and "AETHER_VK_HEAP" not in nv
+    for vendor, env in (("1002", amd), ("10de", nv)):
+        card = devices[vendor]
+        run = {"candidates": [dict(engine="vulkan", **card)]}
+        assert selected_vulkan(run, env)["device_id"] >> 32 == int(vendor, 16)
+        assert card["heap"] == env.get("AETHER_VK_HEAP", "default")
+        assert card["bell_counts"] == [2098, 0, 0, 1998]
+        assert min(card["sample_observe_submits"]) > 0 and min(card["state_submits"].values()) > 0
+        try:
+            selected_vulkan(run, nv if vendor == "1002" else amd)
+        except RuntimeError as e:
+            assert "wrong Vulkan vendor" in str(e)
+        else:
+            raise AssertionError("mismatched vendor accepted")
+
+    rows = load("windows-daily-reference")
+    expected = Counter((v, b, g, e, r) for v in devices for b in ("llvm", "c")
+                       for g in (10, 22, 48) for e, r in ((1, 0), (3, 0), (3, 1)))
+    assert Counter((x["vendor"], x["backend"], int(x["gates"]), int(x["engine"]),
+                    int(x["repeat"])) for x in rows) == expected
+    for x in rows:
+        assert int(x["amplitudes"]) == 2**22
+        if int(x["gates"]) >= 22:
+            assert x["nonzero"] == x["amplitudes"]
+        assert 0 <= float(x["component"]) < 2e-6 and 0 <= float(x["norm"]) < 1e-5
+        for key in ("probability_l1", "x_error", "z_error", "p1_reduction"):
+            assert 0 <= float(x[key]) < 5e-6
+    print("Windows SDK, GPU selection and 22q comparisons checked", len(rows))
+
+
 def check_update(base):
     """Tie the corrected SDKs to the actual measurement builds, without retiming them."""
     update = json.loads((DATA / "daily-update.json").read_text())
@@ -127,6 +182,7 @@ def check_update(base):
     win = update["windows_rebuild"]
     assert win["same_commit"] and win["source_commit"] == rev and not win["differing"]
     assert win["files"] == base["windows_rebuild"]["files"]
+    check_windows(update)
     web = update["web"]
     assert web["measured_catalog_sha256"] == base["web"]["catalog_sha256"]
     assert web["changed_payloads"] == [

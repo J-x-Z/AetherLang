@@ -17,9 +17,38 @@ def check(ok, message):
         raise RuntimeError(message)
 
 
-def verify(directory, work, require_assets, device):
-    suffix = ".exe" if os.name == "nt" else ""
+def package_environment(device, vendor=None, heap=None):
+    # Keep the SDK isolated. The four Vulkan selectors describe the test hardware,
+    # not a search path for other providers, kernels, or compilers.
     env = {k: v for k, v in os.environ.items() if not k.startswith("AETHER_")}
+    if device == "vulkan":
+        if vendor is None:
+            for key in ("AETHER_VK_VENDOR", "AETHER_VK_DEVICE", "AETHER_VK_INDEX"):
+                if os.environ.get(key):
+                    env[key] = os.environ[key]
+        else:
+            env["AETHER_VK_VENDOR"] = format(vendor, "x")
+        heap = heap or os.environ.get("AETHER_VK_HEAP") or "default"
+        check(heap in ("default", "shared"), "invalid Vulkan heap")
+        if heap == "shared":
+            env["AETHER_VK_HEAP"] = heap
+    return env
+
+
+def selected_vulkan(run, env):
+    gpu, = (c for c in run["candidates"] if c["engine"] == "vulkan")
+    ident = gpu["device_id"]
+    check(gpu["device"] and ident > 0, gpu)
+    if "AETHER_VK_VENDOR" in env:
+        check(ident >> 32 == int(env["AETHER_VK_VENDOR"], 16), ("wrong Vulkan vendor", gpu))
+    if "AETHER_VK_DEVICE" in env:
+        check(ident & 0xffffffff == int(env["AETHER_VK_DEVICE"], 16), ("wrong Vulkan device", gpu))
+    return gpu
+
+
+def verify(directory, work, require_assets, device, vendor=None, heap=None):
+    suffix = ".exe" if os.name == "nt" else ""
+    env = package_environment(device, vendor, heap)
     env["PATH"] = str(directory) + os.pathsep + env.get("PATH", "")
     meta = json.loads((directory / "manifest.json").read_bytes())
     for tool in ("aethc", "jxz"):
@@ -80,6 +109,7 @@ def verify(directory, work, require_assets, device):
     c, s = math.cos(0.35), math.sin(0.35)
     cr, sr = math.cos(0.325/2), math.sin(0.325/2)
     expected_state = (c*cr, -c*sr, 0, 0, 0, 0, s*cr, s*sr)
+    adapter_name = None
     for engine in ["cpu"] + ([device] if device else []):
         run = json.loads(qisa("schedule", "run", engine, "folded.aqi", "fp32",
                               "state.f32", "--checksum", "sha256"))
@@ -89,8 +119,14 @@ def verify(directory, work, require_assets, device):
         check((run["samples"][0]["submits"] > 0) == (engine != "cpu"), run)
         values = struct.unpack("<8f", state)
         check(max(abs(x - y) for x, y in zip(values, expected_state)) < 2e-7, values)
-        print(json.dumps({"native": report["sha256"], "equiv": eq["status"],
-                          "statevector": engine, "output": run["output_sha256"]}))
+        summary = {"native": report["sha256"], "equiv": eq["status"],
+                   "statevector": engine, "output": run["output_sha256"]}
+        if engine == "vulkan":
+            adapter = selected_vulkan(run, env)
+            adapter_name = adapter["device"]
+            summary.update(device=adapter["device"], device_id=adapter["device_id"],
+                           requested_heap=env.get("AETHER_VK_HEAP", "default"))
+        print(json.dumps(summary))
 
     src = directory / "examples/vqpu"
     qisa("build", src / "bell_service.aeth", "bell.aqi")
@@ -108,6 +144,8 @@ def verify(directory, work, require_assets, device):
         check(scan["backend"] == target and len(scan["results"]) == 4, scan)
         for report in (shot, scan):
             check(report["retained"] == 0 and (report["submits"] > 0) == gpu, report)
+            if target == "vulkan":
+                check(report["device"] == adapter_name, ("Vulkan device changed", report))
         # At theta = phi = 0 only ZI and ZZ contribute. Differentiate the
         # XX, YY and YX terms at the fixed 0.125 radian phase offset.
         row = scan["results"][0]
@@ -126,6 +164,14 @@ if __name__ == "__main__":
     p.add_argument("directory", type=Path, help="bin directory or extracted Windows bundle")
     p.add_argument("--require-assets", choices=tuple(BRANCH_MODES), action="append", default=[])
     p.add_argument("--device", choices=tuple(BRANCH_MODES), help="also execute on a physical device")
+    p.add_argument("--vulkan-vendor", type=lambda s: int(s, 16),
+                   help="pin the PCI vendor in hex, overriding Vulkan device and index selectors")
+    p.add_argument("--vulkan-heap", choices=("default", "shared"))
     a = p.parse_args()
+    if a.vulkan_vendor is not None and not 0 < a.vulkan_vendor <= 0xffff:
+        p.error("--vulkan-vendor must be a nonzero 16-bit PCI vendor")
+    if (a.vulkan_vendor is not None or a.vulkan_heap) and a.device != "vulkan":
+        p.error("--vulkan-vendor and --vulkan-heap require --device vulkan")
     with tempfile.TemporaryDirectory(prefix="aether qisa ") as temp:
-        verify(a.directory.resolve(strict=True), Path(temp), a.require_assets, a.device)
+        verify(a.directory.resolve(strict=True), Path(temp), a.require_assets, a.device,
+               a.vulkan_vendor, a.vulkan_heap)

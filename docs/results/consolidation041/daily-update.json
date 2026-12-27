@@ -142,6 +142,123 @@
     "manifest_sha256": "31a8a6c48e7c056204a533bd3ecbb96237fcd4412430df0d41cc8695dc6e8977",
     "differing": []
   },
+  "windows_native": {
+    "source_commit": "4354385c83c84c90065876df3c329db706c6398c",
+    "manifest_sha256": "31a8a6c48e7c056204a533bd3ecbb96237fcd4412430df0d41cc8695dc6e8977",
+    "verified_files": 655,
+    "cc_sha256": "f1377bd9c4e35669930d0fb2ebdc51cac1d1f4ca16638c0ed0d77c113bc195d3",
+    "clang": "clang version 21.1.8",
+    "checks": [
+      "clang-version",
+      "clang-build",
+      "clang-run",
+      "qisa-native",
+      "loader-native",
+      "compute-build-c",
+      "compute-run-c",
+      "compute-build-llvm",
+      "compute-run-llvm",
+      "compiler-native",
+      "jxz-native",
+      "mcp-protocol",
+      "mcp-native",
+      "process-native",
+      "csv-native"
+    ],
+    "assets": {
+      "openssl": "OpenSSL 4.1.1 1 Dec 2026",
+      "executions": 60,
+      "expected_exit": {
+        "authorized": 0,
+        "independent": 0,
+        "wrong-recipient": 23,
+        "absent-key": 21,
+        "wrong-algorithm": 21,
+        "trailing-key": 21,
+        "oversized-key": 21,
+        "tag": 23,
+        "ciphertext": 23,
+        "truncated": 20,
+        "extra": 20,
+        "short-length": 20,
+        "wrong-profile": 20,
+        "other-phase": 25
+      }
+    },
+    "terminal": {
+      "versions": [
+        "0.4.1",
+        "0.3.3",
+        "0.4.1"
+      ],
+      "launchers": 11,
+      "backends": [
+        "c",
+        "llvm"
+      ],
+      "mcp_tools": 4,
+      "wasm_bytes": {
+        "scalar": 20070,
+        "simd": 19272
+      }
+    },
+    "package_quantum_sha256": "f90c215c8dd487f0b9f27c6d5c82bb57baeb4c4434a2b8d7c565747af806da2b",
+    "vulkan": {
+      "10de": {
+        "device": "NVIDIA GeForce RTX 3060 Laptop GPU",
+        "device_id": 18545668793632,
+        "heap": "default",
+        "smoke_cases": 14,
+        "state_submits": {
+          "c": 140,
+          "llvm": 140
+        },
+        "bell_counts": [
+          2098,
+          0,
+          0,
+          1998
+        ],
+        "sample_observe_submits": [
+          1,
+          57
+        ],
+        "energy": -0.25,
+        "gradient": [
+          -1.1934940172359347,
+          0
+        ],
+        "folded_fp32_sha256": "83826aa28e76632f082e0928873981439a7f2f508348aa38850996c0448f9009"
+      },
+      "1002": {
+        "device": "AMD Radeon(TM) Graphics",
+        "device_id": 17600775984696,
+        "heap": "shared",
+        "smoke_cases": 14,
+        "state_submits": {
+          "c": 14,
+          "llvm": 14
+        },
+        "bell_counts": [
+          2098,
+          0,
+          0,
+          1998
+        ],
+        "sample_observe_submits": [
+          1,
+          57
+        ],
+        "energy": -0.25,
+        "gradient": [
+          -1.1934940172359347,
+          0
+        ],
+        "folded_fp32_sha256": "83826aa28e76632f082e0928873981439a7f2f508348aa38850996c0448f9009"
+      }
+    },
+    "platform": "Windows-10-10.0.26300-SP0"
+  },
   "web": {
     "catalog_sha256": "a04ca1e6682266ff0f09f0b4a4e5ac465c43499a15ccf57ff3c8fedfa8c09354",
     "files": 50,

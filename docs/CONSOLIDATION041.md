@@ -1,8 +1,8 @@
 # AetherLang 0.4.1 巩固结果
 
-2026-12-27 UTC · `work/aetherlang-04` · 起点 `f85e930` · macOS arm64 `83fd9e4` / LLVM 23.1.8 · Windows x64 `17acd15` / LLVM-MinGW Clang 21.1.8
+2026-12-27 UTC · `work/aetherlang-04` · 起点 `f85e930` · macOS arm64 `83fd9e4` / LLVM 23.1.8 · Windows x64 历史包 `17acd15` / LLVM-MinGW Clang 21.1.8
 
-**Mac mini M4 和 CachyOS x86_64 日用版本为 0.4.1。** 两套独立 SDK 由 `4354385` 构建，已在普通登录环境核对默认入口、编译、运行和设备采样。本文用 D9、`17acd15` 标注版本号仍为 `0.4.0-dev` 的历史开发包。下文的 D9 性能数据来自原始测量，没有更换标签。详见[日用验收](#日用验收)和[安全报告](SECURITY041.md)。
+**Mac mini M4、CachyOS x86_64 和 Windows x64 日用版本为 0.4.1。** 三套独立 SDK 由 `4354385` 构建，已在普通登录环境核对默认入口、编译、运行和设备采样。本文用 D9、`17acd15` 标注版本号仍为 `0.4.0-dev` 的历史开发包。下文的 D9 性能数据来自原始测量，没有更换标签。详见[日用验收](#日用验收)和[安全报告](SECURITY041.md)。
 
 **[Windows 追加验证](#windows-x64-实测)**。独立 SDK 完成双后端自举、工具、Win64 ABI 和实际 Vulkan 执行。RTX 3060 Laptop 用更大窗口读回 32 MiB，六对进程的耗时中位降幅为 LLVM 56.9%、C 58.2%，队列峰值多约 3 MiB。Radeon 核显默认堆有两项双 22q 任务超出预算，显式共享堆全部通过。首轮枚举物理设备约需 14 秒，频繁启动子进程的应用仍受影响。两项内存优化都保留为显式选项。下文未另行指定平台的旧对照数据均为 M4。
 
@@ -32,7 +32,7 @@
 |---|---|---|
 | Mac mini M4 | `99e3a83c0489` | LLVM 23.1.8 随包，C、LLVM、Metal、MoltenVK、MCP 和四个 SDK，旧 0.3.3 可回滚 |
 | CachyOS x86_64 | `3c6517c3ca1d` | Ryzen 7 5800H，系统 LLVM 23.1.5，RTX 3060 Laptop 的 CUDA 与 Vulkan、Radeon 核显的 Vulkan，旧 0.3.2 可回滚 |
-| Windows x64 | `31a8a6c48e7c` | 两次交叉构建的 657 个文件相同。Windows CI 验证种子、自举和 Win64 FFI。下方 GPU 实测属于 `17acd15`，新包待实装 |
+| Windows x64 | `31a8a6c48e7c` | 两次交叉构建的 657 个文件相同。Windows CI 验证种子、自举和 Win64 FFI。已[实装并回滚复验](#windows-041-日用复验)，双卡 C 与 LLVM 均跑通 16q 和 22q |
 | Web | `a04ca1e66822` | 50 项清单。编辑器 WASM 和原生对照程序同步更新。18 项编辑器检查，以及 Chromium、Firefox、WebKit 的 SDK 和在线与离线页面实测均通过 |
 
 [日用包记录](results/consolidation041/daily-update.json)列出相对[测量包](results/consolidation041/daily.json)的全部变动文件。两机各跑 C、LLVM 两条自举链，每链 144 项。重验设备加载、声明诊断、输出替换、MCP、运算顺序、边界和保护接口。已测的标准库、JXZ、调度与量子执行程序、GPU 内核二进制未变，沿用原版本标注的扩展测量。[离线复核方法](results/consolidation041/README.md#041-日用实测)列出每个数据表的口径。macOS 上游 compiler-rt 有已核对的构建路径标记，未做正式签发。Linux 包依赖本机 LLVM 动态库及驱动。切换只更新 AetherLang 前缀，保留旧版目录及系统默认 Rust、Clang 配置。
@@ -371,7 +371,26 @@ LLVM 构建还包含后端处理与链接，前端改善没有等量传递。自
 
 同一编译器、[D7 对 D8 库的 24 对对照](results/consolidation041/d8-parser.csv)中，162 个点的成本表解析中位从 150.58 → 89.15 µs，C 版 168.38 → 102.15 µs。小推理请求的解析约 232 → 167 ns。此处未包括模型推理、文件读取或设备发现。LLVM 每行 32 键约 101 → 102 µs，256 键约 112 → 110 µs，映射路径没有普遍收益。17 键的 LLVM P95 首轮增加了 33.5%，配对吞吐约 +0.1%。固定输入和程序摘要[追加 40 对](results/consolidation041/d9-json-17.json)后，P95 下降 12.07%，配对吞吐增加 0.64%。未观察到持续退化，也不足以声称有稳定收益。
 
+## Windows 0.4.1 日用复验
+
+在 Windows x64 build 26300 上，清单 `31a8a6c48e7c` 对应 655 个载荷、清单和校验表。用 LLVM-MinGW Clang 21.1.8 运行 `Test-Native.ps1`，15 个步骤通过。11 个启动入口随 0.4.1 → 0.3.3 → 0.4.1 共同切换，每次核对编译器、JXZ 和 Web 版本。新终端在含空格的独立目录里以 C 和 LLVM 编译 Script 平方和及 Core 错误处理示例，复验 MCP 握手、工具枚举与 JXZ 采样。配合本机的 Node 和 wasm32 工具，`fit.aeth` 生成标量与 SIMD 模块，Node 成功加载两者。浏览器交互数据来自其他已列明的主机。
+
+RTX 3060 Laptop 用默认堆，Radeon 核显显式选择共享堆。每卡两种后端分别通过 16q 和 [22q 全振幅对照](results/consolidation041/windows-daily-reference.csv)。10、22、48 门各检查 4,194,304 个复振幅，两卡最大分量绝对误差分别为 5.38×10⁻⁸ 以内和 5.88×10⁻⁹ 以内。CPU 和两块 GPU 的 Bell 采样各 4,096 次，计数均为 `[2098, 0, 0, 1998]`。24q、窗口大小对照与性能结论沿用下节原修订号。
+
+**复验时使用仓库中的脚本。** `4354385` 包内旧版 `package_quantum.py` 会清除 Vulkan 选卡变量。首次按厂商运行的两份采样记录都来自 RTX，已排除。更新的脚本用调度报告的设备 ID 核对厂商，并核对采样与观测的设备名称。相同型号有多个实例时，仅凭名称无法区分两个实例。以下示例从仓库根目录运行，`$Kit` 为独立包目录，`$Clang` 为配有 Windows 头文件及运行库的 x64 Clang，`$Out` 为新的测试目录。按实际硬件选用后两条命令。
+
+~~~powershell
+& "$Kit\Test-Native.ps1" -Clang $Clang -WorkDir "$Out\native"
+if ($LASTEXITCODE) { throw "Windows SDK" }
+python -B tests\package_quantum.py "$Kit" --device vulkan --vulkan-vendor 10de
+if ($LASTEXITCODE) { throw "NVIDIA Vulkan" }
+python -B tests\package_quantum.py "$Kit" --device vulkan --vulkan-vendor 1002 --vulkan-heap shared
+if ($LASTEXITCODE) { throw "AMD integrated Vulkan" }
+~~~
+
 ## Windows x64 实测
+
+以下为 `17acd15` 及其他明确标注的历史测量。
 
 [原生结果](results/consolidation041/windows-native.json) · [逐例资源和时间](results/consolidation041/windows-scale.csv) · [完整状态](results/consolidation041/windows-states.json) · [窗口对照](results/consolidation041/windows-readback.json) · [调度](results/consolidation041/windows-schedule.json) · [安全结果](SECURITY041.md#windows-原生复验)
 

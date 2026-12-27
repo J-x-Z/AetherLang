@@ -381,6 +381,12 @@ Run these commands from the kit directory with the native Clang path in $Clang.
 Pass the absolute path of runtime\device\vulkan.dll to the program. The loader
 requires an explicit path. Keep the matching ADK images from this SDK.
 ''')
+            if b'--vulkan-vendor' in (stage/'tests/package_quantum.py').read_bytes():
+                readme.write('''
+On multi-GPU hosts add `--vulkan-vendor 10de` (NVIDIA) or `--vulkan-vendor 1002`
+(AMD) to the comparison command. Use `--vulkan-heap shared` only on supported
+integrated devices. Check the returned device name and ID.
+''')
     files=[dict(name=f.relative_to(stage).as_posix(), bytes=f.stat().st_size, sha256=sha(f))
            for f in sorted(stage.rglob('*')) if f.is_file()]
     manifest=dict(format='aether-windows-native-bundle-1', version=version, source_commit=commit,

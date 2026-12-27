@@ -4,7 +4,7 @@
 
 ## 0.4.1 工具链、量子运行时和安全巩固
 
-0.4.1 的日用源码为 `4354385`，Mac mini 和 CachyOS 已切换，保留旧工具链。起点 `f85e930`，macOS 候选 `83fd9e4`、证据 `5425d1d`，Windows 候选 `17acd15`、证据 `d93229f`。未更改语言语法、公共 ABI 或外部项目。未签发正式包。
+0.4.1 的日用源码为 `4354385`，Mac mini、CachyOS 和 Windows x64 已切换，保留旧工具链。起点 `f85e930`，macOS 候选 `83fd9e4`、证据 `5425d1d`，Windows 候选 `17acd15`、证据 `d93229f`。未更改语言语法、公共 ABI 或外部项目。未签发正式包。
 
 | 工作 | 本轮已验证 | 边界及后续 |
 |---|---|---|
@@ -14,7 +14,7 @@
 | 安全 1–2 | [生命周期与契约](docs/SECURITY041.md)，优化前后所有权、顺序、整数与内存边界、敏感缓冲释放前观测 | 按具体所有者及回调定义保护范围，不承诺擦除所有副本 |
 | 安全 3–4 | 公开向量与互读、认证分块与轮换、发布者和代次检查、任务隔离、撤销、快照、设备失效检查 | 密钥保管、持久化和最低可信代次依赖部署方。新增流式接口限场景试用 |
 | 安全 5–7 | FileVeil 公共接口、可复现构建与包清单、三臂服务长测、[样本及复核命令](docs/results/consolidation041/README.md) | 公开标记仅部分验证。Linux 另有实机记录，Fold6 为 WAMR。正式签署与其余真机验收另列 |
-| 日用包 | [独立安装与回滚](docs/CONSOLIDATION041.md#日用验收)，Metal、MoltenVK、Linux CUDA 和两家 Vulkan，原生采样与观测、调度留出与安全联合验收 | Windows 新包已交叉构建，下面的实机结果属于 `17acd15`。MacBook Air 延后 |
+| 日用包 | [独立安装与回滚](docs/CONSOLIDATION041.md#日用验收)，Metal、MoltenVK、Linux CUDA 和两家 Vulkan，原生采样与观测、调度留出与安全联合验收 | Windows `4354385` 实装、回滚和双卡 22q 已复验。24q 压力与窗口测量仍属 `17acd15`。MacBook Air 延后 |
 | Windows x64 | [原生执行](docs/CONSOLIDATION041.md#windows-x64-实测)，双后端自举、ABI、JXZ、LSP、MCP、DPAPI、文件轮换与恢复、RTX 与 Radeon 的 Vulkan 22q 全态和 24q 分档，成本表拒绝不一致的传输记录 | LLVM-MinGW 21.1.8。核显共享堆和大窗口均需显式启用。未验证 Windows LLVM 23、CUDA-Q 或超过预算的 26q 和 28q |
 
 [交接与快速复验](HANDOFF.md) · [设备验收入口](docs/CONSOLIDATION041.md#其它设备的下一次验收)
