@@ -1,0 +1,3 @@
+// Each node can also be run alone. The shift by zero is an identity.
+pub fn difference(x:u32,y:u32)->u32 { x - y }
+pub fn mask_delta(x:u32,y:u32)->u32 { (x-y) & ((x<<0) | (y>>31)) }

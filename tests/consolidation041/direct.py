@@ -162,8 +162,8 @@ def exercise(lib, kernels, kind, graph, selected, vectors):
                 rejected_run=dict(length=-101, null=-101, address_overflow=-101, overlap_x=-106, overlap_y=-106))
 
 
-def inspect(work, rt, report):
-    assert report["source_sha256"] == digest(SOURCE) and not report["precision"]["max_device_ulp"]
+def inspect(work, rt, report, source=SOURCE):
+    assert report["source_sha256"] == digest(source) and not report["precision"]["max_device_ulp"]
     assert report["toolchain"]["runtime_sha256"] == digest(rt.path)
     candidates = report["candidates"]
     for c in candidates:

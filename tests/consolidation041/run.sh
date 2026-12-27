@@ -4,10 +4,11 @@ set -eu
 umask 077
 help() {
     cat >&2 <<'EOF'
-Usage: run.sh quick|cpu|ordered|hardware|mixed|security|service|web KIT OUT [FROZEN]
+Usage: run.sh quick|cpu|ordered|edges|hardware|mixed|security|service|web KIT OUT [FROZEN]
   KIT and FROZEN contain aethc-native and stdlib. OUT is a scratch volume.
   quick, cpu, service  require FROZEN. cpu uses the frozen 0.4 manifest.
   ordered              bitwise oracle and verifier agreement, both drivers at O0/O2/O3.
+  edges                signed division traps and AC1 u32 boundaries, POSIX Composite SDK.
   hardware             M4 Metal, Vulkan, AC1 and native FP32 device matrix.
   mixed                one hour on DEVICE (default metal). No other timed runs.
   security, service    use OPENSSL and LIBCRYPTO (matching executable and library).
@@ -22,7 +23,7 @@ EOF
 suite=$1
 case "$suite" in
     quick|cpu|service) [ "$#" = 4 ] || help ;;
-    ordered|hardware|mixed|security|web) [ "$#" = 3 ] || help ;;
+    ordered|edges|hardware|mixed|security|web) [ "$#" = 3 ] || help ;;
     *) help ;;
 esac
 here=$(CDPATH= cd -P -- "$(dirname "$0")" && pwd)
@@ -66,6 +67,11 @@ case "$suite" in
                     grep -x 'flow ok' "$bin-flow.log"
                 done
             done
+        done
+        ;;
+    edges)
+        for flavor in signed unsigned; do
+            py "$here/${flavor}_edges.py" --kit "$kit" --work-dir "$out"
         done
         ;;
     hardware)
