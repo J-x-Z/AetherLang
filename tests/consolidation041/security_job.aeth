@@ -1,0 +1,28 @@
+// Same deterministic shots for both loaders. Standalone QISA verifies
+// syntax, control-flow and lifetimes. Signed use additionally verifies the
+// publisher, object kind, generation, recipient, envelope and GCM tag.
+use result::Result;
+use qisa::*;
+use vqpu::VQ_BLOCKS;
+use vq_sample::*;
+extern "C" {
+    fn cons_clock()->u64;
+    fn printf(format:*u8,...)->i32;
+}
+pub fn trial_clock()->u64 {cons_clock()}
+pub fn evaluate(image:*QImage,step:u32,out:*u32)->i32 {
+    let mut x:VQExperiment=VQExperiment{image:image,shots:128,seed:811+step*193,mask:1,
+        inputs:0 as *VQInput,count:0,fuel:128};
+    let h:*VQHistogram=match vq_sample(&mut x as *VQExperiment,VQ_BLOCKS,262144) {
+        Result::Ok(h)=>h,Result::Err(e)=>{return e;},
+    };
+    let valid:bool=h.shots==128 && h.length==2 && h.mode==VQ_BLOCKS && h.counts[0]+h.counts[1]==128;
+    if valid {out[0]=h.counts[1];}
+    vq_histogram_free(h);
+    if !valid {return 88;}
+    0
+}
+pub fn record(i:u32,start:u64,value:u32) {
+    let elapsed:u64=trial_clock()-start;
+    printf("task %u %llu %u\n",i,elapsed,value);
+}

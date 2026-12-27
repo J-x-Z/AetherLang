@@ -1,0 +1,97 @@
+// No unprotected fallback. All signing material, credentials and workload
+// bytes in this benchmark are disposable, generated public fixtures.
+use result::Result;
+use qisa::*;
+use security_job::*;
+use provider_io::*;
+use crypto_provider::*;
+use asset_release::*;
+use bytes::Bytes;
+use vec::{Vec,vec_free};
+extern "C" {
+    fn printf(format:*u8,...)->i32;
+    fn strcmp(a:*u8,b:*u8)->i32;
+    fn memcmp(a:*void,b:*void,n:usize)->i32;
+}
+fn inspect(p:*u8,n:u64,step:u32,out:*u32)->i32 {
+    let mut bad:u32=0;
+    let image:*QImage=match qisa_load(p,n,&mut bad as *u32) {
+        Result::Ok(q)=>q,Result::Err(e)=>{return e;},
+    };
+    let rc:i32=evaluate(image,step,out);
+    crypto_clean(Bytes{data:image.header as *u8,len:n});
+    qisa_free(image);
+    rc
+}
+fn run(pubkey:*u8)->Result<(),i32> {
+    let recipient:own ProviderKey=pipe_key()?;
+    let publisher:own ProviderKey=public_key(pubkey)?;
+    let msg:own Loaded=load_file("manifest",RELEASE_MAX)?;
+    let sig:own Loaded=load_file("signature",8192)?;
+    let der:own Loaded=load_file("envelope",131072)?;
+    let obj:ReleaseData=ReleaseData{manifest:view(&msg),signature:view(&sig),cms:EncryptedAsset{data:view(&der)}};
+    let id:ReleaseId=ReleaseId{id:31,kind:ASSET_QISA,generation:2};
+    let mut i:u32=0;
+    while i<132 {
+        let mut value:u32=0;
+        let ptr:*u32=&mut value as *u32;
+        let step:u32=i;
+        let mut consume:_=|p:*u8,n:u64|inspect(p,n,step,ptr);
+        let start:u64=trial_clock();
+        let rc:i32=with_release(id,obj,&publisher,&recipient,&mut consume)?;
+        if rc!=0 {return Result::Err(rc);}
+        record(i,start,value);
+        i+=1;
+    }
+    Result::Ok(())
+}
+fn verify(pubkey:*u8,signature:*u8)->Result<(),i32> {
+    let publisher:own ProviderKey=public_key(pubkey)?;
+    let msg:own Loaded=load_file("manifest",RELEASE_MAX)?;
+    let sig:own Loaded=load_file(signature,8192)?;
+    let data:Bytes=view(&msg);
+    let pair:AssetSignature=AssetSignature{algorithm:publisher.algorithm,data:view(&sig)};
+    let mut i:u32=0;
+    while i<132 {
+        let start:u64=trial_clock();
+        if !crypto_verify(&publisher,data,pair) {return Result::Err(CRYPTO_REJECT);}
+        let elapsed:u64=trial_clock()-start;
+        printf("verify %u %llu %llu\n",i,elapsed,data.len);
+        i+=1;
+    }
+    Result::Ok(())
+}
+fn seal()->Result<(),i32> {
+    let key:own ProviderKey=pipe_key()?;
+    let cert:own Loaded=load_file("local.der",65536)?;
+    let input:own Loaded=load_file("data",1048576)?;
+    let plain:Bytes=view(&input);
+    let mut pin:_=|p:*u8,n:u64|n==plain.len && memcmp(p as *void,plain.data as *void,n as usize)==0;
+    let mut acknowledge:_=|p:*u8,n:u64|0 as i32;
+    let mut i:u32=0;
+    while i<22 {
+        let start:u64=trial_clock();
+        let mut record:Vec<u8>=crypto_seal(view(&cert),plain)?;
+        let elapsed:u64=trial_clock()-start;
+        let asset:EncryptedAsset=EncryptedAsset{data:Bytes{data:record.data,len:record.len}};
+        let t:u64=trial_clock();
+        let result:Result<i32,i32>=crypto_open(&key,asset,&mut pin,&mut acknowledge);
+        let opened:u64=trial_clock()-t;
+        let bytes:u64=record.len;
+        vec_free(&mut record as *Vec<u8>);
+        let rc:i32=result?;
+        if rc!=0 {return Result::Err(rc);}
+        printf("seal %u %llu %llu %llu %llu\n",i,elapsed,plain.len,bytes,opened);
+        i+=1;
+    }
+    Result::Ok(())
+}
+fn entry(n:i32,v:**u8)->Result<(),i32> {
+    if n==3 && strcmp(v[1],"run")==0 {return run(v[2]);}
+    if n==4 && strcmp(v[1],"verify")==0 {return verify(v[2],v[3]);}
+    if n==2 && strcmp(v[1],"seal")==0 {return seal();}
+    Result::Err(2)
+}
+fn main(n:i32,v:**u8)->i32 {
+    match entry(n,v) {Result::Ok(_)=>0,Result::Err(e)=>e}
+}

@@ -1,0 +1,29 @@
+// Baseline input is an explicitly public benchmark fixture.
+use result::Result;
+use qisa::*;
+use security_job::*;
+use binary_io::read_path_bytes;
+use vec::{Vec,vec_free};
+fn trial(b:*u8,n:u64)->Result<(),i32> {
+    let mut i:u32=0;
+    while i<132 {
+        let mut bad:u32=0;
+        let mut value:u32=0;
+        let start:u64=trial_clock();
+        let q:*QImage=qisa_load(b,n,&mut bad as *u32)?;
+        let rc:i32=evaluate(q,i,&mut value as *u32);
+        qisa_free(q);
+        if rc!=0 {return Result::Err(rc);}
+        record(i,start,value);
+        i+=1;
+    }
+    Result::Ok(())
+}
+fn main()->i32 {
+    let mut input:Vec<u8>=match read_path_bytes("task.aqi",65536) {
+        Result::Ok(v)=>v,Result::Err(_)=>{return 89;},
+    };
+    let out:Result<(),i32>=trial(input.data,input.len);
+    vec_free(&mut input as *Vec<u8>);
+    match out {Result::Ok(_)=>0,Result::Err(e)=>e}
+}
