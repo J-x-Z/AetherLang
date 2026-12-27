@@ -709,6 +709,9 @@ fn boot_p_attr_target(ctx:*BootContext,a:*BootDeclAttrs)->bool {
   if a.transparent{return boot_p_attr_error(ctx,a.layout,"repr(transparent) requires a struct with exactly one field");}
  }
  if a.first==0 as *BootToken || boot_p_word(ctx,"fn"){return true;}
+ if boot_p_word(ctx,"async"){
+  boot_diagnostic(ctx,a.first,"E2406","async functions cannot carry declaration attributes");return false;
+ }
  let global:bool=boot_p_word(ctx,"static");
  let bad:*BootToken=if global{a.function_only}else{a.first};
  if bad==0 as *BootToken{return true;}

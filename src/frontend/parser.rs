@@ -273,19 +273,28 @@ impl Parser {
         while self.check(&TokenKind::Hash) || self.check(&TokenKind::At) {
             attributes.push(self.parse_annotation()?);
         }
-        let repr = self.check_attributes(&attributes)?;
-        
         // Async remains an ordinary function until the state-machine lowering.
         let pub_async = self.check(&TokenKind::Pub) && self.peek().is_some_and(|t| matches!(&t.kind,TokenKind::Ident(n) if n=="async"));
         if matches!(self.current_kind(),TokenKind::Ident(n) if n=="async") || pub_async {
             if pub_async {self.advance();}
             let start=self.advance().span;
+            // Validate annotation syntax against the function, not its async
+            // modifier. A task constructor cannot carry native entry attributes.
+            self.check_attributes(&attributes)?;
+            if let Some(attr) = attributes.first() {
+                return Err(Error::Semantic {
+                    code: "E2406",
+                    span: attr.name.span,
+                    message: "async functions cannot carry declaration attributes".into(),
+                });
+            }
             let mut function=self.parse_function()?;
             function.is_pub=pub_async;
             attributes.push(Annotation{name:Ident{name:"async".into(),span:start},args:vec![],span:start});
             function.annotations=attributes;
             return Ok(Item::Function(function));
         }
+        let repr = self.check_attributes(&attributes)?;
         // Handle pub modifier - peek ahead to see what comes next
         match self.current_kind() {
             TokenKind::Pub => {

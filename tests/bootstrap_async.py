@@ -15,6 +15,24 @@ for name in ['basic.aeth','combined.aeth','resources.aeth','interleave.aeth','mo
   emitted=work/(name+('.c' if backend=='c' else '.ll'));run([a.compiler,source,'-I',repo/'stdlib','--emit-'+backend,'-o',emitted])
   for opt in ['0','2','san']:
    binary=work/f'{name}-{backend}-{opt}';flags=['-O'+opt] if opt!='san' else ['-O1','-g','-fsanitize=address,undefined','-fno-sanitize-recover=all'];run(['clang',*flags,emitted,'-lm','-o',binary]);run([binary],stdout={'basic.ath':'16\n','modules.ath':'29\n'}.get(name,''))
+# A well-formed declaration attribute conflicts with the async constructor.
+# Malformed attributes and non-function targets must retain their own errors.
+for spelling, visibility, code in [
+    ('#[no_mangle]', '', 'E2406'), ('@no_mangle', 'pub ', 'E2406'),
+    ('@simd', '', 'E2406'), ('#[drop]', 'pub ', 'E2406'),
+    ('@unknown', '', 'E1000'), ('#[repr(C)]', 'pub ', 'E1000'),
+]:
+    probe = work/'async_attr.aeth'
+    text = f'{spelling} {visibility}async fn task()->i32{{return 7;}}fn main(){{}}'
+    probe.write_text(text)
+    key = spelling.lstrip('#[@').split('(')[0].rstrip(']')
+    start = text.index(key)
+    for driver in (a.seed, a.compiler):
+        reply = run([driver, 'check', probe, '--error-format', 'json'], 1)
+        diagnostic = json.loads(reply.stderr)
+        loc = diagnostic['location']
+        assert (diagnostic['code'], loc['start'], loc['end']) == (code, start, start + len(key)), diagnostic
+
 negative={
  'outside.aeth':'fn main(){await yield_now();}',
  'native_export.aeth':'#[no_mangle] async fn exported()->i32{return 7;}fn main(){}',
