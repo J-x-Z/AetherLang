@@ -15,9 +15,11 @@ from build_selfhost import build as build_selfhost
 from linux_runtime import bundle_linux_llvm
 from package_web import WEB_INPUTS, stage_web
 from package_engineering import INPUTS, POSIX_CHECKS, stage_engineering
+from package_seed import seed_roots, seed_environment, check_seed
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--output', type=Path, required=True, help='new local release directory')
+p.add_argument('--rust-vendor', type=Path, help='also remap source locations from this Rust vendor directory')
 p.add_argument('--work-dir', type=Path, required=True, help='persistent bootstrap evidence')
 p.add_argument('--bundle-vulkan', action='store_true',
                help='include a native Vulkan provider and quantum kernels (requires Vulkan headers and glslc)')
@@ -139,6 +141,7 @@ if sys.platform == 'darwin' and not os.environ.get('SDKROOT'):
 commit = source_commit()
 target = Path(os.environ.get('CARGO_TARGET_DIR', root/'target')).resolve()
 env = dict(os.environ, CARGO_TARGET_DIR=str(target))
+seed_paths = seed_roots(env, root, target, args.rust_vendor)
 with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as scratch:
     stage = Path(scratch)
     (stage/'stdlib').mkdir()
@@ -191,17 +194,11 @@ with tempfile.TemporaryDirectory(prefix='.aether-package-', dir=out.parent) as s
     checks, generated = {}, []
     relocated_deps = None
     for backend in ('c', 'llvm'):
-        build_env = env
-        if backend == 'llvm' and args.bundle_linux_llvm:
-            build_env = dict(env)
-            flag = '-Clink-arg=-Wl,-rpath,$ORIGIN/lib'
-            if 'CARGO_ENCODED_RUSTFLAGS' in build_env:
-                build_env['CARGO_ENCODED_RUSTFLAGS'] = '\x1f'.join(filter(None, [build_env['CARGO_ENCODED_RUSTFLAGS'], flag]))
-            else:
-                build_env['RUSTFLAGS'] = ' '.join(filter(None, [build_env.get('RUSTFLAGS'), flag]))
+        build_env = seed_environment(env, seed_paths, linux_llvm=backend == 'llvm' and args.bundle_linux_llvm)
         command('sh', 'scripts/build.sh', args.llvm_feature if backend == 'llvm' else backend, env=build_env)
         seed = stage / ('aethc' if backend == 'llvm' else 'aethc-c')
         shutil.copy2(target/'release/aethc', seed)
+        check_seed(seed, seed_paths)
         if backend == 'llvm' and args.bundle_macos_runtime:
             # Exercise and hash exactly the executable that will be installed.
             from macos_runtime import bundle_macos_runtime

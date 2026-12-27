@@ -20,5 +20,8 @@ case "$backend" in
         set -- --no-default-features --features "$aether_feature" ;;
     *) printf '%s\n' 'Usage: scripts/build.sh [auto|llvm21|llvm22|llvm23|c]' >&2; exit 2 ;;
 esac
+if [ -n "${AETHER_SEED_CARGO_CONFIG:-}" ]; then
+    set -- "$@" --config "$AETHER_SEED_CARGO_CONFIG"
+fi
 aether_cargo build --locked --release "$@"
 printf '%s\n' "Compiler: $CARGO_TARGET_DIR/release/aethc"

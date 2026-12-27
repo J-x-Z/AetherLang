@@ -289,8 +289,15 @@ fn search_paths(cli: &Cli) -> Result<ModuleSearch, String> {
     // Only the actual Cargo profile executable may use developer sources.
     // In particular, copied installations/test prefixes anywhere below target/
     // must not silently borrow a different checkout's library.
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let build_root = option_env!("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| manifest.join("target"));
+    // Distribution seeds use the installed SDK lookup above. Keep the
+    // checkout fallback and its path literals confined to developer builds.
+    const DEV_ROOTS: Option<(&str, Option<&str>)> = match option_env!("AETHER_PACKAGED_SEED") {
+        Some(_) => None,
+        None => Some((env!("CARGO_MANIFEST_DIR"), option_env!("CARGO_TARGET_DIR"))),
+    };
+    let Some((manifest, target)) = DEV_ROOTS else { return Ok(paths); };
+    let manifest = PathBuf::from(manifest);
+    let build_root = target.map(PathBuf::from).unwrap_or_else(|| manifest.join("target"));
     let build_root = if build_root.is_absolute() { build_root } else { manifest.join(build_root) };
     if let Ok(build_root) = fs::canonicalize(build_root) {
         let filename = format!("aethc{}", std::env::consts::EXE_SUFFIX);
