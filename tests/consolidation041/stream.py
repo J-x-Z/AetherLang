@@ -8,6 +8,7 @@ import concurrent.futures
 import contextlib
 import hashlib
 import json
+import os
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -27,11 +28,35 @@ def framed(*keys):
 
 
 class Fixtures(Rig):
+    def __init__(self, directory, openssl, program, pipe_peer=None):
+        super().__init__(directory, openssl, program)
+        self.pipe_peer = pipe_peer
+
     def generate(self, alg, label):
         key = self.tool("genpkey", "-algorithm", alg, "-outform", "DER")
         pub = self.tool("pkey", "-inform", "DER", "-outform", "DER", "-pubout", data=key)
         (self.w / label).write_bytes(pub)
         return key
+
+    def recipient(self, label="recipient"):
+        if not self.pipe_peer:
+            return super().recipient(label)
+        key = self.generate("ML-KEM-768", label + ".pub")
+        cert = self.call(self.pipe_peer, "cert", label + ".pub")
+        (self.w / (label + ".der")).write_bytes(cert)
+        return key
+
+    def decrypt_fixture(self, private):
+        if self.pipe_peer:
+            return self.call(self.pipe_peer, "open", "part.cms", data=private)
+        return self.tool("cms", "-decrypt", "-inform", "DER", "-binary", "-in", "part.cms",
+                         "-inkey", "/dev/stdin", "-keyform", "DER", data=private)
+
+    def sign_inventory(self, signer):
+        if self.pipe_peer:
+            return self.call(self.pipe_peer, "sign", "inventory", data=signer)
+        return self.tool("pkeyutl", "-sign", "-rawin", "-inkey", "/dev/stdin", "-keyform", "DER",
+                         "-in", "inventory", data=signer)
 
 
 def data_file(path, n):
@@ -45,7 +70,8 @@ def data_file(path, n):
 def inventory(r, n, table, gen=1, audience="local.pub"):
     obj = dict(format="aether.stream.1", id=17, kind=3, generation=gen, length=n, chunk=CHUNK,
                recipient=checksum(r.w / audience), index_sha256=hashlib.sha256(table).hexdigest())
-    (r.w / "inventory").write_text(json.dumps(obj, separators=(",", ":")) + "\n", encoding="ascii")
+    # This is the signed wire representation. Never translate LF to CRLF.
+    (r.w / "inventory").write_bytes((json.dumps(obj, separators=(",", ":")) + "\n").encode("ascii"))
 
 
 def audit(r, db, private, n, gen=1, audience="local.pub", issuer="issuer.pub"):
@@ -64,8 +90,7 @@ def audit(r, db, private, n, gen=1, audience="local.pub", issuer="issuer.pub"):
                 assert generation == gen and part == i
                 assert hashlib.sha256(der).digest() == table[i * 32:(i + 1) * 32]
                 (r.w / "part.cms").write_bytes(der)
-                raw = r.tool("cms", "-decrypt", "-inform", "DER", "-binary", "-in", "part.cms",
-                             "-inkey", "/dev/stdin", "-keyform", "DER", data=private)
+                raw = r.decrypt_fixture(private)
                 assert raw == f.read(CHUNK)
             assert not f.read(1)
         return table
@@ -103,8 +128,7 @@ def broken_inputs(r, db, n, signer, reject):
         table = src.execute("SELECT digests FROM stream_head").fetchone()[0]
         table = table[:-32] + hashlib.sha256(damaged).digest()
         inventory(r, n, table)
-        sig = r.tool("pkeyutl", "-sign", "-rawin", "-inkey", "/dev/stdin", "-keyform", "DER",
-                     "-in", "inventory", data=signer)
+        sig = r.sign_inventory(signer)
         with other:
             other.execute("UPDATE stream_head SET digests=?,sig=?", (table, sig))
         reject(alt, "signed failing last GCM tag", 23)
@@ -120,7 +144,7 @@ def exercise(r, peer=None, large=False):
     def check(label, op, db, gen, arg, label1, label2="-", *, key, rc=0, count=0, program=None):
         p = subprocess.run([program or r.bin, op, db, str(gen), str(arg), label1, label2],
                            cwd=r.w, input=key, capture_output=True, timeout=90)
-        if p.returncode != rc or p.stdout != (b"" if rc == 73 else f"{count}\n".encode()) or p.stderr:
+        if p.returncode != rc or p.stdout != (b"" if rc == 73 else f"{count}{os.linesep}".encode()) or p.stderr:
             # Do not expose output even on a failed provider operation.
             raise RuntimeError((label, p.returncode, "expected", rc, "out/err bytes",
                                 len(p.stdout), len(p.stderr)))
@@ -193,7 +217,7 @@ def exercise(r, peer=None, large=False):
         def compete(program):
             p = subprocess.run([program, "rotate", db, "1", "2", "issuer.pub", "next.der"],
                                cwd=r.w, input=rotation, capture_output=True, timeout=90)
-            assert p.stdout == b"0\n" and not p.stderr
+            assert p.stdout == ("0" + os.linesep).encode() and not p.stderr
             return p.returncode
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             assert sorted(pool.map(compete, (r.bin, peer or r.bin))) == [0, 67]
@@ -238,9 +262,11 @@ def main():
         p.add_argument("--" + k, type=Path, required=True)
     p.add_argument("--program", type=Path)
     p.add_argument("--peer", type=Path)
+    p.add_argument("--pipe-peer", type=Path, help="stream_peer.c linked with the test OpenSSL library")
     p.add_argument("--compiler", type=Path)
     p.add_argument("--sysroot", type=Path, default=ROOT)
     p.add_argument("--libcrypto", type=Path)
+    p.add_argument("--sqlite-library", type=Path, help="optional SQLite library or Windows import library")
     p.add_argument("--backend", choices=("c", "llvm"), default="llvm")
     p.add_argument("--opt", choices=("0", "2", "3"), default="2")
     p.add_argument("--large", action="store_true")
@@ -252,14 +278,20 @@ def main():
     else:
         if not a.compiler or not a.libcrypto:
             p.error("Pass --compiler and --libcrypto, or --program")
-        exe = out / "stream"
+        exe = out / ("stream.exe" if os.name == "nt" else "stream")
+        sqlite = ["--link-object", a.sqlite_library.resolve(strict=True)] if a.sqlite_library else ["-l", "sqlite3"]
         subprocess.run([a.compiler.resolve(), "build", ROOT / "tests/consolidation041/stream.aeth",
                         "--sysroot", a.sysroot.resolve(), "-I", ROOT / "examples/security", "-O" + a.opt,
                         "--backend", a.backend, "--link-object", a.libcrypto.resolve(),
-                        "-l", "sqlite3", "-o", exe], check=True)
+                        *sqlite, "-o", exe], check=True)
+    if os.name == "nt" and not a.pipe_peer:
+        p.error("Windows needs --pipe-peer for the OpenSSL fixture operations using /dev/stdin")
+    helper = a.pipe_peer.resolve(strict=True) if a.pipe_peer else None
     with tempfile.TemporaryDirectory(dir=out) as w:
-        result = exercise(Fixtures(Path(w), a.openssl.resolve(), exe),
+        result = exercise(Fixtures(Path(w), a.openssl.resolve(), exe, helper),
                           a.peer.resolve() if a.peer else None, a.large)
+    if helper:
+        result["pipe_peer_sha256"] = checksum(helper)
     (out / "checks.json").write_text(json.dumps(result, indent=2) + "\n")
     print(out, len(result["exercises"]), max(result["sizes"]))
 
