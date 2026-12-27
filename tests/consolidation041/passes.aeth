@@ -47,9 +47,10 @@ fn circuit(n:u32,kind:u32,depth:u32)->Result<*Circuit,i32> {
     ok(quantum_gate(c,Q_H,0,0,0.0))?;
     Result::Ok(c)
 }
-fn vectors(c:*Circuit,first:u32,iterations:u32,samples:u32)->Result<(),i32> {
+fn vectors(c:*Circuit,first:u32,iterations:u32,samples:u32,full:bool)->Result<(),i32> {
     let batch:u32=if c.qubits<=8 {5} else {1};
-    let p:*SVPlan=sv_compile_f32(c,batch,c.qubits-1,257,4547)?;
+    let shots:u32=if full {0} else {257};
+    let p:*SVPlan=sv_compile_f32(c,batch,c.qubits-1,shots,4547)?;
     let h:*SVHost=sv_host(p,536870912)?;
     let mut i:u32=0;
     while i<=samples {
@@ -63,10 +64,12 @@ fn vectors(c:*Circuit,first:u32,iterations:u32,samples:u32)->Result<(),i32> {
         printf("%llu\n",elapsed);
         i+=1;
     }
-    ok(sv_sample_range(p,h,first))?;
+    if !full {ok(sv_sample_range(p,h,first))?;}
     ok(cons_emit(h.psi as *void,4*(p.elements as u64)))?;
-    ok(cons_emit(h.partial as *void,4*(p.parts as u64)))?;
-    ok(cons_emit(h.hist as *void,16*(p.batch as u64)))?;
+    if !full {
+        ok(cons_emit(h.partial as *void,4*(p.parts as u64)))?;
+        ok(cons_emit(h.hist as *void,16*(p.batch as u64)))?;
+    }
     sv_host_free(h);sv_free(p);
     Result::Ok(())
 }
@@ -98,23 +101,23 @@ fn observations(c:*Circuit,n:u32,iterations:u32,samples:u32)->Result<(),i32> {
     Result::Ok(())
 }
 fn run(argv:**u8)->Result<(),i32> {
-    let mut args:[i64;5]=[0;5];
+    let mut args:[i64;6]=[0;6];
     let mut i:u32=0;
-    while i<5 {
+    while i<6 {
         if !parse_bounded_i64(argv[i+1],4096,&mut args[i] as *i64) || args[i]<0 {return Result::Err(50);}
         i+=1;
     }
     let n:u32=args[0] as u32;let kind:u32=args[1] as u32;let size:u32=args[2] as u32;
     let iterations:u32=args[3] as u32;let samples:u32=args[4] as u32;
     if n<2 || n>22 || kind>3 || size==0 || size>100 || (kind==3 && size>16) ||
-       iterations==0 {return Result::Err(51);}
+       iterations==0 || args[5]>1 {return Result::Err(51);}
     let depth:u32=if kind==3 {21} else {size};
     let c:*Circuit=circuit(n,kind,depth)?;
     let rc:Result<(),i32>=if kind==3 {observations(c,size,iterations,samples)}
-        else {vectors(c,13,iterations,samples)};
+        else {vectors(c,13,iterations,samples,args[5]==1)};
     quantum_free(c);rc
 }
 fn main(argc:i32,argv:**u8)->i32 {
-    if argc!=6 {return 1;}
+    if argc!=7 {return 1;}
     return match run(argv){Result::Ok(_)=>0,Result::Err(e)=>e};
 }

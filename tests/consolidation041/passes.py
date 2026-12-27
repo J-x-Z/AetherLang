@@ -16,7 +16,8 @@ from cpu import HERE, PROTOCOL, checksum, dump, identity, sample, stats
 VARIETIES = ("mixed", "repeated", "untouched", "hamiltonian")
 # The last two fields specify invocations per sample and samples after one warmup.
 SCAN = [(n, k, 17, loops, count) for k in range(3)
-        for n,loops,count in ((6,32,24),(12,4,24),(16,1,8),(18,1,4),(20,1,2),(22,1,1))]
+        for n,loops,count in ((2,96,32),(4,64,32),(6,32,24),(8,16,24),(12,4,24),
+                              (16,1,8),(18,1,4),(20,1,2),(22,1,1))]
 PAULI = [(n,3,size,loops,count) for size in (1,2,3,8)
          for n,loops,count in ((6,96,24),(12,8,24),(16,1,8),(20,1,2))]
 CHECK = [(n,k,17 if k!=3 else n%8+1,1,0) for k in range(4) for n in range(2,13)]
@@ -102,7 +103,7 @@ def observables(n, count):
     return vals+[math.fsum(a*(0.441*k-1.3) for k,a in enumerate(vals))]
 
 
-def oracle(payload,n,kind,size):
+def oracle(payload,n,kind,size,full):
     if kind==3:
         assert len(payload)==8*(size+1)
         actual=struct.unpack(f"={size+1}d",payload)
@@ -115,17 +116,20 @@ def oracle(payload,n,kind,size):
     batch=5 if n<=8 else 1
     stripes=max(1,min(1024,count//128))
     nb=count*batch*8
-    assert len(payload)==nb+stripes*8*batch+batch*16
+    assert len(payload)==nb+(0 if full else stripes*8*batch+batch*16)
     for k in range(batch):
-        part=struct.unpack_from(f"={2*stripes}f",payload,nb+8*stripes*k)
-        assert all(x>=0 and math.isfinite(x) for x in part)
-        assert abs(math.fsum(part)-1)<=1e-5
-        assert sum(struct.unpack_from("=QQ",payload,nb+stripes*8*batch+k*16))==257
+        if not full:
+            part=struct.unpack_from(f"={2*stripes}f",payload,nb+8*stripes*k)
+            assert all(x>=0 and math.isfinite(x) for x in part)
+            assert abs(math.fsum(part)-1)<=1e-5
+            assert sum(struct.unpack_from("=QQ",payload,nb+stripes*8*batch+k*16))==257
         if n>12:
             continue
         expected=evolve(n,kind,size,k+13)
         pairs=struct.iter_unpack("=ff",memoryview(payload)[k*count*8:(k+1)*count*8])
         assert all(abs(complex(x,y)-v)<=2e-5 for (x,y),v in zip(pairs,expected))
+        if full:
+            continue
         for b in (0,1):
             exact=math.fsum(abs(v)**2 for i,v in enumerate(expected) if (i>>(n-1))==b)
             assert abs(exact-math.fsum(part[b::2]))<=2e-5
@@ -169,6 +173,7 @@ def main():
     ap.add_argument("--opt",default="2",choices=("0","2","3"))
     ap.add_argument("--pairs",type=int,default=6)
     ap.add_argument("--check",action="store_true",help="correctness only, small exact controls")
+    ap.add_argument("--state",action="store_true",help="skip sampling and probability reduction")
     ap.add_argument("--only",choices=VARIETIES,nargs="+",default=VARIETIES)
     ap.add_argument("--widths",nargs="+",type=int,default=range(2,23))
     a=ap.parse_args()
@@ -177,7 +182,7 @@ def main():
     a.work_dir.mkdir(parents=True,exist_ok=True)
     folder=Path(tempfile.mkdtemp(dir=a.work_dir.resolve(),prefix="passes-"))
     a.compiler=a.compiler.resolve(strict=True)
-    report=dict(host=platform.platform(),compiler=identity(a.compiler),backend=a.backend,
+    report=dict(host=platform.platform(),compiler=identity(a.compiler),backend=a.backend,state=a.state,
                 optimization=a.opt,source={f:checksum(HERE/f) for f in
                     ("passes.aeth","passes.py","timer.c","emit.c")},versions={},cases={})
     versions=compile_all(a,folder,report["versions"])
@@ -197,7 +202,7 @@ def main():
             else:
                 order.reverse()
             for label in order:
-                cmd=[versions[label],*row]
+                cmd=[versions[label],*row,int(a.state)]
                 if a.check:
                     output=subprocess.check_output(list(map(str,cmd)),cwd=folder)
                 else:
@@ -206,7 +211,7 @@ def main():
                 assert len(lines)==times+1
                 digest=hashlib.sha256(body).hexdigest()
                 if fingerprint is None:
-                    oracle(body,n,kind,size)
+                    oracle(body,n,kind,size,a.state)
                     fingerprint=digest
                 if digest!=fingerprint:
                     raise ValueError((key,label,rnd,"different full binary output",fingerprint,digest))

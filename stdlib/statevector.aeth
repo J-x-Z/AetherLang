@@ -159,7 +159,7 @@ pub fn sv_cpu(p:*SVPlan,h:*SVHost)->i32 { sv_cpu_range(p,h,0,false) }
 // A split batch keeps its absolute basis index and draw stream. A resumed
 // request supplies every amplitude and must not reinitialize its state.
 pub fn sv_cpu_range(p:*SVPlan,h:*SVHost,first:u32,resume:bool)->i32 {
-    if !sv_fits(p,h) || h.psi==0 as *f32 || (p.output==SV_SAMPLE && h.partial==0 as *f32) ||
+    if !sv_fits(p,h) || p.plan[0]==0 || h.psi==0 as *f32 || (p.output==SV_SAMPLE && h.partial==0 as *f32) ||
        p.batch>1024 || first>1024-p.batch {return Q_INVALID;}
     let pairs:u32=p.plan[0];
     let mut item:u32=0;
@@ -194,10 +194,18 @@ pub fn sv_cpu_range(p:*SVPlan,h:*SVHost,first:u32,resume:bool)->i32 {
             let real:bool=ai==0.0 && bi==0.0 && ci==0.0 && di==0.0;
             let exchange:bool=real && ar==0.0 && dr==0.0 && br==1.0 && cr==1.0;
             let diagonal:bool=br==0.0 && bi==0.0 && cr==0.0 && ci==0.0;
-            let mut index:u32=pattern;
-            while index<2*pairs {
-                let x:u32=2*index;
-                let y:u32=2*(index^toggle);
+            // Both starting indices use only fixed bits. Count the free
+            // bits once, in interleaved float units. With offset & fixed
+            // bits disjoint, adding the fixed mask sets those bits before
+            // the carry. Clear them again to get the next legal offset.
+            let left:u32=2*pattern;
+            let right:u32=2*(pattern^toggle);
+            let step:u32=2*(fixed+1);
+            let mask:u32=~(2*fixed);
+            let mut offset:u32=0;
+            loop {
+                let x:u32=left+offset;
+                let y:u32=right+offset;
                 let xr:f32=state[x];let xi:f32=state[x+1];
                 let yr:f32=state[y];let yi:f32=state[y+1];
                 if exchange {
@@ -214,7 +222,8 @@ pub fn sv_cpu_range(p:*SVPlan,h:*SVHost,first:u32,resume:bool)->i32 {
                     state[y]=(cr*xr-ci*xi)+(dr*yr-di*yi);
                     state[y+1]=(cr*xi+ci*xr)+(dr*yi+di*yr);
                 }
-                index=(((index|fixed)+1)&(~fixed))|pattern;
+                offset=(offset+step)&mask;
+                if offset>=4*pairs {break;}
             }
             g+=1;
         }
