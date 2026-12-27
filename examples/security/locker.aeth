@@ -12,7 +12,7 @@ use parse_int::parse_bounded_i64;
 use nn::*;
 use nn_model::*;
 use nn_format::*;
-use qisa::{QImage,qisa_load,qisa_free};
+use qisa::{QImage,qisa_visit,qisa_load,qisa_free};
 extern "C" {
     fn printf(format:*u8,...)->i32;
     fn strcmp(a:*u8,b:*u8)->i32;
@@ -51,6 +51,12 @@ fn inspect(p:*u8,n:u64,kind:u32,out:*Summary)->i32 {
     }
     if kind==ASSET_QISA {
         let mut bad:u32=0;
+        if ((p as usize)&7)==0 {
+            let mut collect:_=|q:*QImage|->i32 {out.entries=q.header.count;return 0 as i32;};
+            return match qisa_visit(p,n,&mut bad as *u32,&mut collect) {
+                Result::Ok(rc)=>rc,Result::Err(_)=>68,
+            };
+        }
         let image:*QImage=match qisa_load(p,n,&mut bad as *u32) {
             Result::Ok(v)=>v,Result::Err(_)=>{return 68;}
         };

@@ -1,0 +1,66 @@
+// Exact boundary and ownership checks. The visitor observes a non-owning
+// alias only during this call. Reject an invalid final instruction before
+// any application code runs, even if the encoded size itself is valid.
+use result::Result;
+use qisa::*;
+use quantum::Q_RY;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn memcpy(dst:*void,src:*void,n:usize)->*void;
+}
+fn check()->Result<(),i32> {
+    let im:*QImage=qisa_new(1,1,7,1)?;
+    im.angles[0]=1.25;
+    im.code[0]=qword(11,0,0,0);
+    im.code[1]=qword(QA_INIT,0,0,0);
+    im.code[2]=qword(Q_RY as u32,0,0,0);
+    im.code[3]=qword(QA_MZ,0,0,0);
+    im.code[4]=qword(QA_RESET,0,0,0);
+    im.code[5]=qword(QA_FREE,0,0,0);
+    im.code[6]=qword(QA_END,0,0,0);
+    let p:*u8=im.header as *u8;
+    let n:u64=im.size as u64;
+    let mut calls:u32=0;
+    let at:*u32=&mut calls as *u32;
+    let mut visit:_=|v:*QImage|->i32 {
+        at[0]+=1;
+        if v.header!=im.header || v.angles!=im.angles || v.locations!=im.locations ||
+           v.code!=im.code || v.size!=im.size || v.angles[0]!=1.25 {return 84 as i32;}
+        return 42 as i32;
+    };
+    let mut bad:u32=0;
+    let b:*u32=&mut bad as *u32;
+    let mut k:u64=0;
+    while k<=n+1 {
+        match qisa_visit(p,k,b,&mut visit) {
+            Result::Ok(rc)=>{if k!=n || rc!=42 {return Result::Err(80);}},
+            Result::Err(e)=>{if k==n || e!=QA_FORMAT {return Result::Err(81);}},
+        }
+        k+=1;
+    }
+    let mut area:[u64;40]=[0;40];
+    let raw:*u8=(&mut area[0] as *u64) as *u8;
+    k=1;
+    while k<8 {
+        memcpy((raw+k) as *void,p as *void,n as usize);
+        match qisa_visit(raw+k,n,b,&mut visit) {
+            Result::Ok(_)=>{return Result::Err(82);},
+            Result::Err(e)=>{if e!=QA_FORMAT {return Result::Err(83);}},
+        }
+        let copy:*QImage=qisa_load(raw+k,n,b)?;
+        qisa_free(copy);
+        k+=1;
+    }
+    im.code[6].op=111;
+    match qisa_visit(p,n,b,&mut visit) {
+        Result::Ok(_)=>{return Result::Err(85);},
+        Result::Err(e)=>{if e!=QA_OPERAND || bad!=6 {return Result::Err(86);}},
+    }
+    qisa_free(im);
+    if calls!=1 {return Result::Err(87);}
+    printf("qisa_visit length=%llu calls=%u unaligned=7\n",n,calls);
+    Result::Ok(())
+}
+fn main()->i32 {
+    match check() {Result::Ok(_)=>0,Result::Err(e)=>{printf("failed %d\n",e);e}}
+}
