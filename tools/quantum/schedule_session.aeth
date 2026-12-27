@@ -3,6 +3,7 @@ use binary_io::read_path_bytes;
 use vec::{Vec,vec_free};
 use sha256::{Sha256,sha256_new,sha256_update,sha256_digest,sha256_hex};
 use artifact_io::artifact_hash_file;
+use fd::{Descriptor,fd_open_read,fd_close};
 use compute::*;
 use compute_placement::*;
 use device::*;
@@ -19,6 +20,8 @@ extern "C" {
     fn aether_gpu_profile(ctx:*void)->u64;
     fn aether_gpu_elapsed(ctx:*void,queue:*u64)->u64;
     fn aether_clock_ns()->u64;
+    fn aether_profile_hash_available()->i32;
+    fn aether_profile_hash(fd:i32,limit:u64,digest:*u8)->i32;
     fn aether_host_spare()->u64;
     fn aether_host_label(buf:*u8,n:u32)->i32;
 }
@@ -65,6 +68,18 @@ pub fn end_session(s:*RunSession) {
     vec_free(&mut s.points as *Vec<CostPoint>);
     sv_host_free(s.host);sv_free(s.p);
 }
+// Hash exactly the bytes used by the portable scheduler. Public artifact
+// verification and format semantics are independent of this private adapter.
+fn profile_digest(path:*u8)->Result<[u8;65],i32> {
+    let limit:u64=67108864;
+    if aether_profile_hash_available()==0 {return artifact_hash_file(path,limit);}
+    let mut file:Descriptor=fd_open_read(path)?;
+    let mut bytes:[u8;32]=[0;32];
+    let status:i32=aether_profile_hash(file.value,limit,&mut bytes[0] as *u8);
+    fd_close(&mut file as *Descriptor)?;
+    if status!=0 {return Result::Err(status);}
+    Result::Ok(sha256_hex(bytes))
+}
 fn host_id(s:*RunSession)->Result<(),i32> {
     let title:*u8=&mut s.host_name[0] as *u8;
     let n:i32=aether_host_label(title,512);
@@ -73,7 +88,7 @@ fn host_id(s:*RunSession)->Result<(),i32> {
     if !s.opts.bench && !s.opts.checksum && s.points.len==0 {return Result::Ok(());}
     let path:*u8=aether_executable_path();
     if path==0 as *u8 {return Result::Err(Q_INVALID);}
-    let hash:Result<[u8;65],i32>=artifact_hash_file(path,67108864);
+    let hash:Result<[u8;65],i32>=profile_digest(path);
     free(path as *void);s.runtime=hash?;
     Result::Ok(())
 }
@@ -99,7 +114,7 @@ fn signature(s:*RunSession,e:*Engine,id:u32)->u64 {
 fn inspect(e:*Engine,id:u32,path:*u8,asset:*u8,budget:u64)->Result<(),i32> {
     if path==0 as *u8 || asset==0 as *u8 {return Result::Err(COMPUTE_DEVICE);}
     e.image=read_path_bytes(asset,1048576)?;
-    e.digest=artifact_hash_file(path,67108864)?;
+    e.digest=profile_digest(path)?;
     e.queue=match compute_program_queue(id as i32,budget,path) {
         Result::Ok(q)=>q,Result::Err(err)=>{return Result::Err(err.code);}
     };

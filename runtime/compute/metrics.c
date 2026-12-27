@@ -138,3 +138,38 @@ int aether_host_label(char *out, uint32_t capacity) {
                     sysconf(_SC_NPROCESSORS_ONLN));
 }
 #endif
+
+// Private scheduler adapter. Restrict the native path to an explicit host
+// capability, decided before opening the file. Never retry a failed digest.
+#if defined(__APPLE__) && !defined(AETHER_PORTABLE_PROFILE_HASH)
+#include <CommonCrypto/CommonDigest.h>
+#include <errno.h>
+
+int aether_profile_hash_available(void) { return 1; }
+
+// Borrow an open descriptor. Match artifact_io's bounded, streaming read,
+// including short reads, EINTR retries and a one-byte lookahead at the limit.
+int aether_profile_hash(int fd, uint64_t limit, unsigned char *out) {
+    CC_SHA256_CTX hash;
+    unsigned char buf[16384];
+    if (!out || CC_SHA256_Init(&hash) != 1) return EIO;
+    for (;;) {
+        size_t size = limit < sizeof buf ? (size_t)limit + 1 : sizeof buf;
+        ssize_t n = read(fd, buf, size);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return errno;
+        }
+        if (!n) return CC_SHA256_Final(out, &hash) == 1 ? 0 : EIO;
+        if ((uint64_t)n > limit) return EFBIG;
+        if (CC_SHA256_Update(&hash, buf, (CC_LONG)n) != 1) return EIO;
+        limit -= (uint64_t)n;
+    }
+}
+#else
+int aether_profile_hash_available(void) { return 0; }
+int aether_profile_hash(int fd, uint64_t limit, unsigned char *out) {
+    (void)fd; (void)limit; (void)out;
+    return -1;
+}
+#endif

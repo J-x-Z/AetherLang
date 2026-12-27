@@ -483,6 +483,8 @@ def main():
     ap.add_argument('--repo', type=Path, default=HERE.parents[1])
     ap.add_argument('--kit', type=Path, required=True, help='SDK directory with aethc-native')
     ap.add_argument('--pgo', type=Path, help='optional pre-existing tests/systems/pgo.py results')
+    ap.add_argument('--match-runtime', action='store_true',
+                    help='also match the recorded executable digest to this installed scheduler')
     ap.add_argument('--require-match', action='store_true', help='require reproduction of all prior choices')
     args = ap.parse_args()
     out = args.out.resolve()
@@ -498,6 +500,9 @@ def main():
         check(args.pgo is None, '--pgo only during raw import')
         data = json.loads(gzip.decompress(args.input.read_bytes()))
     source = validate(data)
+    if args.match_runtime:
+        runtime = compiler.with_name('aether-schedule' + compiler.suffix)
+        check(sha(runtime.read_bytes()) == source['runtime_sha256'], 'scheduler digest mismatch')
     packed = canonical(data)
     source['projection_sha256'] = sha(packed)
     if args.input.is_dir():
