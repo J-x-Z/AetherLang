@@ -30,7 +30,10 @@ def main():
     p.add_argument("--run-dir",required=True,type=Path,help="passing tests/hetero04.py directory")
     p.add_argument("--before",required=True,type=Path,help="same native.aeth built with the earlier library")
     p.add_argument("--work-dir",required=True,type=Path)
+    p.add_argument("--pairs",type=int,default=2,help="alternating matched pairs of fresh processes")
     args = p.parse_args()
+    if not 1 <= args.pairs <= 64:
+        p.error("--pairs must be 1..64")
     out = args.work_dir.resolve()
     out.mkdir(parents=True,exist_ok=True)
     if any(out.iterdir()):
@@ -45,7 +48,9 @@ def main():
         if sys.platform in ("darwin","linux"):
             check(headroom()[1]>=1024*MIB,"insufficient physical headroom")
         cases.extend([deep(14),deep(18)])
-    report = dict(status="running",samples=3,warmup=1,order=["before","after","after","before"],
+    order = [k for i in range(args.pairs) for k in
+             (("after","before") if i%2 else ("before","after"))]
+    report = dict(status="running",samples=3,warmup=1,order=order, pairs=args.pairs,
                   sha256={k:digest(v) for k,v in programs.items()},rows=[],medians={})
     try:
         for job in cases:

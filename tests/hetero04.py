@@ -188,7 +188,7 @@ class LocalTools(Tools):
             Runner.__init__(self,args)
             self.cc = self.env.get("CC","clang")
             self.compiler = args.compiler.resolve()
-            self.sysroot = ROOT
+            self.sysroot = args.bin_dir.resolve(strict=True) if args.bin_dir else ROOT
         obj = self.out/"timing.o"
         self.run([self.cc,"-std=c11","-O2","-c",FIX/"timing.c","-o",obj])
         self.link = ["--link-object",obj]
@@ -264,6 +264,7 @@ def build_web(t,args):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--compiler",type=Path,required=True)
+    p.add_argument("--bin-dir",type=Path,help="native SDK sysroot, providers and prebuilt kernels")
     p.add_argument("--work-dir",type=Path,required=True,help="new or empty directory")
     p.add_argument("--backend",choices=["llvm","c"],default="llvm")
     p.add_argument("--widths",type=int,nargs="+",choices=WIDTHS,default=[6,12])
@@ -272,6 +273,8 @@ def main():
     p.add_argument("--web",action="store_true",help="also run Chromium WASM and probe WebGPU")
     p.add_argument("--provider",type=Path)
     args = p.parse_args()
+    if args.bin_dir and (args.bin_dir/"aethc-native").resolve(strict=True) != args.compiler.resolve(strict=True):
+        p.error("--bin-dir requires its own aethc-native")
     if not 1 <= args.samples <= 31 or len(set(args.widths)) != len(args.widths):
         p.error("samples must be 1..31, widths distinct")
     if args.metal and sys.platform != "darwin":
@@ -311,6 +314,11 @@ def main():
         jobs = [case(n,batch) for n in args.widths for batch in (1,8 if n<=16 else 4 if n==20 else 2)]
         save(out/"cases.json",jobs)
         t = LocalTools(args)
+        if args.bin_dir:
+            report["native_manifest_sha256"] = digest(t.sysroot/"manifest.json")
+            for name in tuple(report["source_sha256"]):
+                if name.startswith(("stdlib/", "runtime/compute/")):
+                    report["source_sha256"][name] = digest(t.sysroot/name)
         report["compiler_version"] = t.run([t.compiler,"--version"]).strip()
         t.build(FIX/"fresh.aeth",t.out/"fresh",args.backend,link=False)
         report["fresh"] = parse(t.run([t.out/"fresh"]).strip())[1]
