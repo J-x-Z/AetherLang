@@ -112,8 +112,13 @@ def read_structures(folder,meta):
     assert 1<=batch<=256
     summary=data(folder/"summary.json")
     raw=defaultdict(list)
-    for line in (folder/"raw.jsonl").read_text().splitlines():
+    for position,line in enumerate((folder/"raw.jsonl").read_text().splitlines()):
         row=json.loads(line)
+        if meta.get("rotate"):
+            cases=meta["matrix"]
+            pair, pos=divmod(position,len(cases))
+            expected=cases[(pos+1+pair//2)%len(cases)]
+            assert row["pair"]==pair and row["key"]=="/".join(expected[:2])
         raw[row["key"]].append(row)
     assert raw.keys()==summary.keys()=={n+"/"+m for n,m,_,_ in meta["matrix"]}
     for index,(name,mode,err,_) in enumerate(meta["matrix"]):

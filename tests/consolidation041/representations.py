@@ -345,6 +345,19 @@ def table(path, summary):
                 writer.writerow(row)
 
 
+def pair_order(matrix, rounds, rotate):
+    """Rotate the first workload independently of the C/D order inside each pair."""
+    if not rotate:
+        for i, (_, _, error, _) in enumerate(matrix):
+            for r in range(1 if error else rounds):
+                yield i, r
+        return
+    # One CD and one DC at each launch position. Start away from case zero.
+    for r in range(rounds):
+        for pos in range(len(matrix)):
+            yield (pos + 1 + r//2) % len(matrix), r
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--frozen",type=Path,required=True)
@@ -355,6 +368,8 @@ def main():
     p.add_argument("--suite",choices=("smoke","full"),default="smoke")
     p.add_argument("--only",choices=list(families()),nargs="+")
     p.add_argument("--modes",choices=sorted({r for _,r,_,_ in jobs("full")}),nargs="+")
+    p.add_argument("--rotate", action="store_true",
+                   help="balance a focused sample across process launch positions and arm order")
     p.add_argument("--measure",action="store_true",help="enable timed repeats and process RSS")
     p.add_argument("--pairs",type=int,default=cpu.PROTOCOL["target_pairs"])
     p.add_argument("--samples",type=int,default=24)
@@ -377,6 +392,11 @@ def main():
               if (not args.only or name in args.only) and (not args.modes or mode in args.modes)]
     if not matrix:
         p.error("empty suite after filtering")
+    if args.rotate and (not args.measure or len(args.arms) != 2 or
+                        any(case[2] for case in matrix) or rounds % (2*len(matrix)) or
+                        args.samples * rounds * len(matrix) > 65536):
+        p.error("--rotate requires two timed arms, successful cases, complete cycles of "
+                "2 x case count pairs and at most 65536 observations per arm")
     # Two true bins, two reported bins, and one Pauli mean, across the full family.
     cells = 5*rounds*len(args.arms)*sum(mode=="trajectory" for _,mode,_,_ in matrix)
     args.work_dir.mkdir(parents=True,exist_ok=True)
@@ -387,7 +407,7 @@ def main():
         env.pop(k,None)
     context = dict(schema=1,platform=platform.platform(),backend=args.backend,optimization=2,
                    suite=args.suite,seed=args.seed,shots=args.shots,rounds=rounds,measured=args.measure,
-                   samples=args.samples if args.measure else 0,sampling_cells=cells,matrix=matrix,batch=args.batch,
+                   samples=args.samples if args.measure else 0,sampling_cells=cells,matrix=matrix,batch=args.batch,rotate=args.rotate,
                    sources={n:cpu.checksum(HERE/n) for n in
                             ("representations.py","representations.aeth","timer.c","protocol.json","cpu.py")},
                    references={n:cpu.checksum(HERE.parent/n) for n in ("quantum_measure.py","quantum_reference.py")},
@@ -407,27 +427,32 @@ def main():
     cpu.dump(dest/"context.json",context)
     summary = {}
     with (dest/"raw.jsonl").open("w") as f:
-        for index,(name,mode,err,cap) in enumerate(matrix):
+        pending = {}
+        for index, r in pair_order(matrix, rounds, args.rotate):
+            name,mode,err,cap = matrix[index]
             key = name+"/"+mode
-            rows = []
-            for r in range(rounds if not err else 1):
-                seed = args.seed+101*r
-                order = args.arms if (index+r)%2 == 0 else args.arms[::-1]
-                results = {arm:invoke(dest,arm,name,inputs,(mode,err,cap),seed,args,cells,env)
-                           for arm in order}
-                row = dict(key=key,pair=r,seed=seed,order=order,results=results)
-                f.write(json.dumps(row,separators=(",",":"),allow_nan=False)+"\n")
-                f.flush()
-                if not err and len(results)==2:
-                    c,d = results["C"],results["D"]
-                    if c["selected"] == d["selected"]:
-                        assert c["semantic_sha256"] == d["semantic_sha256"],(key,r,"bitwise drift")
-                rows.append(row)
+            seed = args.seed+101*r
+            order = args.arms if (index+r)%2 == 0 else args.arms[::-1]
+            results = {arm:invoke(dest,arm,name,inputs,(mode,err,cap),seed,args,cells,env)
+                       for arm in order}
+            row = dict(key=key,pair=r,seed=seed,order=order,results=results)
+            f.write(json.dumps(row,separators=(",",":"),allow_nan=False)+"\n")
+            f.flush()
+            if not err and len(results)==2:
+                c,d = results["C"],results["D"]
+                if c["selected"] == d["selected"]:
+                    assert c["semantic_sha256"] == d["semantic_sha256"],(key,r,"bitwise drift")
+            rows = pending.setdefault(key, [])
+            rows.append(row)
+            if not err and len(rows) != rounds:
+                continue
+            del pending[key]
             summary[key] = summarize(rows,args.arms,args.measure)
             summary[key]["inputs"] = dict(describe(inputs[name],mode,cap,args.shots),
                                           trials_per_sample=args.batch)
             cpu.dump(dest/"summary.json",summary)
             print(key,summary[key]["arms"]["C"]["status"],flush=True)
+    assert not pending and len(summary) == len(matrix)
     table(dest/"cost.csv",summary)
 
 
