@@ -303,9 +303,18 @@ fn ad_propagate(tape:*Tape,n:u64,backward:bool)->Result<(),i32> {
     if !backward && !tape.nodes.data[node.left].active && !tape.nodes.data[node.right].active {
         return Result::Ok(());
     }
-    let saved:*Tape=ad_new()?;
-    let replayed:Result<(),i32>=replay(tape,n,saved,backward);
-    ad_free(saved);
+    // The outer sweep already staged these gradients for rollback. Borrow
+    // the two boundary nodes for this replay only. The recipe evaluates
+    // and releases just its own suffix, even when a step fails.
+    let blank:Vec<Node>=vec_new();
+    let mut saved:Tape=Tape{nodes:blank,forward:false};
+    if !vec_reserve(&mut saved.nodes as *Vec<Node>,node.count+2) {return Result::Err(TENSOR_ALLOC);}
+    saved.nodes.data[0]=tape.nodes.data[node.left];
+    saved.nodes.data[1]=tape.nodes.data[node.right];
+    saved.nodes.len=2;
+    let replayed:Result<(),i32>=replay(tape,n,&mut saved as *Tape,backward);
+    ad_release(&mut saved as *Tape,2);
+    vec_free(&mut saved.nodes as *Vec<Node>);
     replayed
 }
 
@@ -411,18 +420,16 @@ fn replay(tape:*Tape,id:u64,t:*Tape,backward:bool)->Result<(),i32> {
     let node:Node=tape.nodes.data[id];
     let x:*Node=tape.nodes.data+node.left;
     let w:*Node=tape.nodes.data+node.right;
-    ad_variable(t,x.value)?;ad_variable(t,w.value)?;
     let mut i:u64=0;
     while i<node.count {replay_step(t,node.recipe[i])?;i+=1;}
-    // Carry partial cotangents into the local sweep. Summing each segment
-    // independently and adding it back would change floating point order.
-    transfer_gradient(t.nodes.data,x);
-    if x!=w {transfer_gradient(t.nodes.data+1,w);}
+    // Accumulate directly into partial cotangents, in the original order.
+    // Only active flags live in the local node copies. If x==w, local_id
+    // always selects slot zero and slot one must not overwrite its flag.
     if backward {
         transfer_gradient(t.nodes.data+(t.nodes.len-1),tape.nodes.data+id);
         reverse_retained(t,t.nodes.len,2)?;
-        transfer_gradient(x,t.nodes.data);
-        if x!=w {transfer_gradient(w,t.nodes.data+1);}
+        x.active=t.nodes.data[0].active;
+        if x!=w {w.active=t.nodes.data[1].active;}
     } else {
         i=2;
         while i<t.nodes.len {propagate_retained(t,i,false)?;i+=1;}
