@@ -29,6 +29,46 @@
 #undef aether_gpu_event_wait
 #ifdef VQB_FAULT_TEST
 #undef aether_device_dispatch
+#include <stdio.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#elif defined(__linux__)
+#include <unistd.h>
+#endif
+#ifndef VQB_METAL_MEMORY
+uint64_t vqb_device_bytes(void) { return UINT64_MAX; }
+#endif
+uint64_t vqb_current_rss(void) {
+#if defined(__APPLE__)
+    mach_task_basic_info_data_t info = {0};
+    mach_msg_type_number_t n = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &n) == KERN_SUCCESS)
+        return (uint64_t)info.resident_size;
+#elif defined(_WIN32)
+    PROCESS_MEMORY_COUNTERS pm;
+    if (GetProcessMemoryInfo(GetCurrentProcess(), &pm, sizeof(pm)))
+        return (uint64_t)pm.WorkingSetSize;
+#elif defined(__linux__)
+    long block = sysconf(_SC_PAGESIZE);
+    FILE *f = fopen("/proc/self/statm", "r");
+    unsigned long pages;
+    if (f) {
+        int ok = fscanf(f, "%*s%lu", &pages);
+        fclose(f);
+        if (ok == 1 && block > 0) return (uint64_t)pages * (uint64_t)block;
+    }
+#endif
+    return 0;
+}
+void vqb_idle(void) {
+    fflush(stdout);
+#ifdef _WIN32
+    Sleep(25);
+#else
+    struct timespec pause = {0, 25000000};
+    nanosleep(&pause, NULL);
+#endif
+}
 static uint32_t countdown;
 static int32_t injected;
 void vqb_fail_after(uint32_t nth, int32_t code) {
