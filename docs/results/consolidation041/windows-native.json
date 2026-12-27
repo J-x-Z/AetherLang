@@ -1,0 +1,2653 @@
+{
+  "schema": "aether.windows.native/1",
+  "security": {
+    "sdk": {
+      "commit": "b8381dbb03f4ad61b717382eeea43bc9647c267f",
+      "manifest": "b1484eb88fedbb939e0b1afd29590926267d5461cfe6f894947945b1b84582ed",
+      "version": "0.4.0-dev",
+      "sha256": {
+        "aethc.exe": "6cca7d024c0e0f5f4fc08d608164602d0b5d750e249b37774c214562251b0e48",
+        "aether-schedule.exe": "96afcdca1c25009514176f952f1d5fdb434279edb28f2fa25e3d753db6a98ae5",
+        "jxz.exe": "8ab8e462385358ff74be6e84f746a80e76c02a6b0fe118d4d4368f671e649125",
+        "runtime/device/statevector-vulkan.adk": "49e674b283a71f57766deb9bfcfd8ac6c4a0053651770a58484cc549fe962d66",
+        "runtime/device/vqpu-vulkan.adk": "d4d728237753764e3a0a58f023560abe71ba33e136fd7fcea3372ec8006d4673",
+        "runtime/device/vulkan.dll": "bb9603752ced61be60ae7249193fa4f9b268f3fc933773110ccc5463d5cadbc6",
+        "stdlib/device.aeth": "6d72cf204cfa3fc47f3414525ade92187e7f39d8ae97e09ecff476056be62cf0",
+        "stdlib/statevector.aeth": "b1110d8cbb761e1f584e9603c958cd377a512cb917f386cc9c6e195bbfbfbc4e",
+        "stdlib/statevector_device.aeth": "b6b3c2a8005913c38d6b6cf2a7a35204474e090ab454844f4c431bae88939d19"
+      }
+    },
+    "signed_cases_by_windows_status": {
+      "native-c-O0": {
+        "sha256": "05bc5a4186b7c91980509dd44c5b72aebcb506d7db4d146f33f5d061ce17dfcb",
+        "counts": {
+          "0": 16,
+          "3221225501": 4
+        }
+      },
+      "native-c-O3": {
+        "sha256": "6453604876c677a579eba67c88cd5fa99b04903f10e19a14f551d4a4d6c1c88a",
+        "counts": {
+          "0": 16,
+          "3221225501": 4
+        }
+      },
+      "native-llvm-O0": {
+        "sha256": "1fc7a20d7b28363fedd3cb1980d09d77203dc4568f9ce3834a7e19de9563861f",
+        "counts": {
+          "0": 16,
+          "3221225501": 4
+        }
+      },
+      "native-llvm-O3": {
+        "sha256": "33d99776d835be59aa6435e543516e72fffa984f3cf09361362c6303fcafe565",
+        "counts": {
+          "0": 16,
+          "3221225501": 4
+        }
+      }
+    },
+    "secret": {
+      "variants": [
+        {
+          "driver": "aethc.exe",
+          "backend": "llvm",
+          "level": 0,
+          "direct": "98a57b5183436a8de0ba5881df0a12fd4a207648cf96801b4c20dabbc8f70a8d",
+          "watched": "83af4f024c4ab6b463e0ae589bb85bbd310913ad2757819a40007e83842422ab",
+          "ir": "0c449f616f30db758142047544545f7f409a9f122a9637a3072483b744d78e1f",
+          "releases": 4,
+          "bytes_per_release": 257
+        },
+        {
+          "driver": "aethc.exe",
+          "backend": "llvm",
+          "level": 2,
+          "direct": "c2d9ae1aff055e711d4b1ae77e59d97ca82256f79aaca82e924b87f64d4ae11d",
+          "watched": "ffd30c9da3a3ef599f682b7e7b30429dba0dd06f66da3e8b2d666cda18a631ef",
+          "ir": "826e5776aed72988185767b14ee5fa0eec0bc7fa12c029b40213b91a0c6bf20e",
+          "releases": 4,
+          "bytes_per_release": 257
+        },
+        {
+          "driver": "aethc.exe",
+          "backend": "llvm",
+          "level": 3,
+          "direct": "cf470804d2da6a2774fba195d077d9cae630743247ac2da3ce3351f09af4d0ed",
+          "watched": "58cac02419c8ff2f850378ec927b982dcc6e5f14e99a32067b0f4aaeb607e0cc",
+          "ir": "3fde719c6196a0eebdc0241ed88e9d69e8693e1e472840ddc99febbbd6f3fb23",
+          "releases": 4,
+          "bytes_per_release": 257
+        },
+        {
+          "driver": "aethc.exe",
+          "backend": "c",
+          "level": 0,
+          "direct": "210144dfc93d725a474b14eab85eb9d821a4d6173d7d4f38873da46f056f9860",
+          "watched": "1e813c996b8b4847db618962259339ae76db60a6d9551a6a151763dfbccf9d30",
+          "ir": "083256d5c58347220415bf3d7183432b6c7cbbef7ea8975f69350ff19f5e05b7",
+          "releases": 4,
+          "bytes_per_release": 257
+        },
+        {
+          "driver": "aethc.exe",
+          "backend": "c",
+          "level": 2,
+          "direct": "a2890f1642b8d1ea9de0e88ae1612a4cae2d2e6d778188cafea058e3ac75cae1",
+          "watched": "1a0a35cf5e2486af3a05174cf4c251fc9bdfd0759596fd8ff6ac9f19589e29d3",
+          "ir": "225fcd7fdbcb143beded592e8fb53500fd7ff319db20f7226b5404be7d8713dc",
+          "releases": 4,
+          "bytes_per_release": 257
+        },
+        {
+          "driver": "aethc.exe",
+          "backend": "c",
+          "level": 3,
+          "direct": "81290cc3db045c88e98fd50c2e9e3c1f2db90728a011c6e7db37ab40cd0e66fe",
+          "watched": "bfa2622ada9e63e3e060d7c1930b20c47a5ec0550ea35eddf1c0b2f83156fc0a",
+          "ir": "07b8d7b70011f5e7bed860ed4519c2563ee73ae92582ad3359804c0138ea95c3",
+          "releases": 4,
+          "bytes_per_release": 257
+        }
+      ],
+      "rejects": {
+        "aethc.exe": [
+          "move_then_read",
+          "duplicate",
+          "print_owner",
+          "raw_pointer",
+          "wrong_type"
+        ]
+      },
+      "observer": "redirect free after IR optimization"
+    },
+    "dpapi": {
+      "dpapi_user_roundtrip": true,
+      "ui": false,
+      "persistent": false
+    },
+    "pe_public": {
+      "scope": "Public fixtures. SECRET_TEST_DIRECT checks five fills and scope behavior. No pre-free observer, private identity, CMS or certification.",
+      "platform": "win32",
+      "windows_version": [
+        10,
+        0,
+        26300
+      ],
+      "portable_manifest_pin": "e756db6e09faca9c30c0a8810bba2c2d076f9b9b39f31b06cd86aae88ffe286c",
+      "sdk_manifest": "8b1d15769ae5d59eb8e9ac52946ecc3b248630ac8311251d628276e1252fd848",
+      "compiler": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+      "provider_dll": "libcrypto-4-x64.dll",
+      "programs_passed": 20,
+      "null_controls_passed": 4,
+      "verified": {
+        "ordered-c-0.exe": "0272509e0df7d58f9e5f950691af52de19868ee91ae09db6c3547037ec8306b7",
+        "secret-c-0.exe": "50162049c08ac4afac7b6e1e2f632614e35799f9f8f012c8e08b3dbad169672e",
+        "provider-c-0.exe": "bb5f45a30b4ec2af0830ff1f9efb322f04850fa277046fe705f4dc52b06cec9c",
+        "ed-c-0.exe": "b21121b84719f6e0052c47863b2a51be6ac954e9580ff6702571467a81004f2e",
+        "pq-c-0.exe": "87122b8d7822debb2f71482f56d2de3c2ac99ce00033f368a3293a55d86670d6",
+        "ordered-c-3.exe": "2bcc319e59d1ad987497a09bc4c5273acdc18623f392c4906b0b3a435692d5d1",
+        "secret-c-3.exe": "c034e4cc3dd35be4ca2dec0a854249bba6d1f05eb9d9f677da024a7c9c555583",
+        "provider-c-3.exe": "527fc0e1eed6915dd851c7c7e2f7f76784f9dab0d9a880bec6ec3a16b90a9af9",
+        "ed-c-3.exe": "b13e5e81b5d8b195632bea392ba0ce2d91f048d403f60116fb79036bc0958a2a",
+        "pq-c-3.exe": "8aab5a4254eae88b827867272908a7aab33de2c40eaedbd2c33028be108d0c19",
+        "ordered-llvm-0.exe": "b7d66a57f8b6fc4afd89b5f0b8e5ad66a9595308ddbe4fcd8ae61623bec9ee70",
+        "secret-llvm-0.exe": "8aaa90b890ad4a70e4be74af73488f07f5eb7e7c45ebfea0f16352fd3cb49030",
+        "provider-llvm-0.exe": "688f4230aece7b201bb8b98c5986f96be771c81f0037da390c52573312017c18",
+        "ed-llvm-0.exe": "b4c5a6ee180696566a58e99a80df5ffbc6229319d016aa4e808ba6dd3c657b69",
+        "pq-llvm-0.exe": "de6e8b0c84c92b01e9533c9f61805cfe607bd1d31da142914b5332cd20c74f8e",
+        "ordered-llvm-3.exe": "92e066ea1906a5907d7090c00f89602a13e8f652813bebe3b3ed94d414fc89ec",
+        "secret-llvm-3.exe": "40e0e6f081a2731ce0b7370de1fa71be80da510c1e083f7dd61f27299968518b",
+        "provider-llvm-3.exe": "92f94fe239bda5e9084c54bcdd8a2e8480e8451e1e6a1949dc31b826db4ba90b",
+        "ed-llvm-3.exe": "b07edd0bb9aa7be4c9769365583ef81b55217140d1c4989f0ef3172604b9887b",
+        "pq-llvm-3.exe": "5a07e9ca6d479bd1915573e05e2c0295daf84554047ee67a210820f47eaf96f9",
+        "libcrypto-4-x64.dll": "650a87d86fd91240dcb6582837a7c3751ee1500fd101e38fa722547364071f6c",
+        "pqkat.py": "065053363d3ffde0f007827be0c9dd515bf7e7b14317acb3b3786f75f683de5e",
+        "pqkat.json": "f8289f34f4c7522565e97a2fd97463342d9648b4a5aa7988181a823317d8f795"
+      },
+      "public_vectors": [
+        [
+          3,
+          35
+        ],
+        [
+          3,
+          40
+        ],
+        [
+          2,
+          26
+        ]
+      ],
+      "rows": [
+        {
+          "program": "ordered-c-0",
+          "case": "normal",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "6328f2b161bce0593fcb39d4440bf2b559aac9c572f9c53d09cdea9f068b2855",
+          "exit": 0,
+          "stdout_sha256": "6328f2b161bce0593fcb39d4440bf2b559aac9c572f9c53d09cdea9f068b2855",
+          "stderr_bytes": 0
+        },
+        {
+          "program": "secret-c-0",
+          "case": "normal",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "exit": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0
+        },
+        {
+          "program": "provider-c-0",
+          "case": "normal",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "exit": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0
+        },
+        {
+          "program": "provider-c-0",
+          "case": "null-provider",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "exit": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0
+        },
+        {
+          "program": "ed-c-0",
+          "case": "normal",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "703ce2a028d32ad0ae61a6391ba1218fe10a99992fa3fbb3beebc733ddddc1d4",
+          "exit": 0,
+          "stdout_sha256": "703ce2a028d32ad0ae61a6391ba1218fe10a99992fa3fbb3beebc733ddddc1d4",
+          "stderr_bytes": 0
+        },
+        {
+          "program": "pq-c-0",
+          "case": "normal",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "815c9ebc8f158918a3fda0e124c9d172e1990c7a7933491d5f689561fc068efc",
+          "exit": 0,
+          "stdout_sha256": "815c9ebc8f158918a3fda0e124c9d172e1990c7a7933491d5f689561fc068efc",
+          "stderr_bytes": 0
+        },
+        {
+          "program": "ordered-c-3",
+          "case": "normal",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "6328f2b161bce0593fcb39d4440bf2b559aac9c572f9c53d09cdea9f068b2855",
+          "exit": 0,
+          "stdout_sha256": "6328f2b161bce0593fcb39d4440bf2b559aac9c572f9c53d09cdea9f068b2855",
+          "stderr_bytes": 0
+        },
+        {
+          "program": "secret-c-3",
+          "case": "normal",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "exit": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0
+        },
+        {
+          "program": "provider-c-3",
+          "case": "normal",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "exit": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0
+        },
+        {
+          "program": "provider-c-3",
+          "case": "null-provider",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "exit": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0
+        },
+        {
+          "program": "ed-c-3",
+          "case": "normal",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "703ce2a028d32ad0ae61a6391ba1218fe10a99992fa3fbb3beebc733ddddc1d4",
+          "exit": 0,
+          "stdout_sha256": "703ce2a028d32ad0ae61a6391ba1218fe10a99992fa3fbb3beebc733ddddc1d4",
+          "stderr_bytes": 0
+        },
+        {
+          "program": "pq-c-3",
+          "case": "normal",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "815c9ebc8f158918a3fda0e124c9d172e1990c7a7933491d5f689561fc068efc",
+          "exit": 0,
+          "stdout_sha256": "815c9ebc8f158918a3fda0e124c9d172e1990c7a7933491d5f689561fc068efc",
+          "stderr_bytes": 0
+        },
+        {
+          "program": "ordered-llvm-0",
+          "case": "normal",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "6328f2b161bce0593fcb39d4440bf2b559aac9c572f9c53d09cdea9f068b2855",
+          "exit": 0,
+          "stdout_sha256": "6328f2b161bce0593fcb39d4440bf2b559aac9c572f9c53d09cdea9f068b2855",
+          "stderr_bytes": 0
+        },
+        {
+          "program": "secret-llvm-0",
+          "case": "normal",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "exit": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0
+        },
+        {
+          "program": "provider-llvm-0",
+          "case": "normal",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "exit": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0
+        },
+        {
+          "program": "provider-llvm-0",
+          "case": "null-provider",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "exit": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0
+        },
+        {
+          "program": "ed-llvm-0",
+          "case": "normal",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "703ce2a028d32ad0ae61a6391ba1218fe10a99992fa3fbb3beebc733ddddc1d4",
+          "exit": 0,
+          "stdout_sha256": "703ce2a028d32ad0ae61a6391ba1218fe10a99992fa3fbb3beebc733ddddc1d4",
+          "stderr_bytes": 0
+        },
+        {
+          "program": "pq-llvm-0",
+          "case": "normal",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "815c9ebc8f158918a3fda0e124c9d172e1990c7a7933491d5f689561fc068efc",
+          "exit": 0,
+          "stdout_sha256": "815c9ebc8f158918a3fda0e124c9d172e1990c7a7933491d5f689561fc068efc",
+          "stderr_bytes": 0
+        },
+        {
+          "program": "ordered-llvm-3",
+          "case": "normal",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "6328f2b161bce0593fcb39d4440bf2b559aac9c572f9c53d09cdea9f068b2855",
+          "exit": 0,
+          "stdout_sha256": "6328f2b161bce0593fcb39d4440bf2b559aac9c572f9c53d09cdea9f068b2855",
+          "stderr_bytes": 0
+        },
+        {
+          "program": "secret-llvm-3",
+          "case": "normal",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "exit": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0
+        },
+        {
+          "program": "provider-llvm-3",
+          "case": "normal",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "exit": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0
+        },
+        {
+          "program": "provider-llvm-3",
+          "case": "null-provider",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "exit": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0
+        },
+        {
+          "program": "ed-llvm-3",
+          "case": "normal",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "703ce2a028d32ad0ae61a6391ba1218fe10a99992fa3fbb3beebc733ddddc1d4",
+          "exit": 0,
+          "stdout_sha256": "703ce2a028d32ad0ae61a6391ba1218fe10a99992fa3fbb3beebc733ddddc1d4",
+          "stderr_bytes": 0
+        },
+        {
+          "program": "pq-llvm-3",
+          "case": "normal",
+          "passed": true,
+          "expected_exit": 0,
+          "expected_stdout_sha256": "815c9ebc8f158918a3fda0e124c9d172e1990c7a7933491d5f689561fc068efc",
+          "exit": 0,
+          "stdout_sha256": "815c9ebc8f158918a3fda0e124c9d172e1990c7a7933491d5f689561fc068efc",
+          "stderr_bytes": 0
+        }
+      ]
+    }
+  },
+  "reference": {
+    "status": "native Windows acceptance passed",
+    "native_windows_executed": true,
+    "source_commit": "90dffcdc9ab8cbd1882a7c06f2365a11a11c8818",
+    "verified_files": 655,
+    "manifest_sha256": "276f42ddf2f5318086220de41837d0a1a959a0a212cec8ba9cae05eda7d71bf9",
+    "cc_sha256": "f1377bd9c4e35669930d0fb2ebdc51cac1d1f4ca16638c0ed0d77c113bc195d3",
+    "clang": "clang version 21.1.8 (https://github.com/llvm/llvm-project.git 2078da43e25a4623cab2d0d60decddf709aaea28)",
+    "pe": {
+      "format": "PE32+",
+      "machine": "AMD64"
+    },
+    "raw_receipt_sha256": "59f08ef1859d9d121c50c94008d2194193f75c00a1b4717b58270a1ee35161db",
+    "stages": [
+      {
+        "label": "clang-version",
+        "seconds": 0.1089999999999236,
+        "status": 0
+      },
+      {
+        "label": "clang-build",
+        "seconds": 1.1410000000000764,
+        "status": 0
+      },
+      {
+        "label": "clang-run",
+        "seconds": 0.125,
+        "status": 0
+      },
+      {
+        "label": "qisa-native",
+        "seconds": 1.5149999999998727,
+        "status": 0
+      },
+      {
+        "label": "loader-native",
+        "seconds": 1.0779999999999745,
+        "status": 0
+      },
+      {
+        "label": "compute-build-c",
+        "seconds": 1.594000000000051,
+        "status": 0
+      },
+      {
+        "label": "compute-run-c",
+        "seconds": 0.1089999999999236,
+        "status": 0
+      },
+      {
+        "label": "compute-build-llvm",
+        "seconds": 1.1880000000001019,
+        "status": 0
+      },
+      {
+        "label": "compute-run-llvm",
+        "seconds": 0.125,
+        "status": 0
+      },
+      {
+        "label": "compiler-native",
+        "seconds": 45.766000000000076,
+        "status": 0
+      },
+      {
+        "label": "jxz-native",
+        "seconds": 14.827999999999975,
+        "status": 0
+      },
+      {
+        "label": "mcp-protocol",
+        "seconds": 0.38999999999987267,
+        "status": 0
+      },
+      {
+        "label": "mcp-native",
+        "seconds": 4.25,
+        "status": 0
+      },
+      {
+        "label": "process-native",
+        "seconds": 4.266000000000076,
+        "status": 0
+      },
+      {
+        "label": "csv-native",
+        "seconds": 2.8589999999999236,
+        "status": 0
+      }
+    ],
+    "compiler": [
+      {
+        "label": "version",
+        "status": 0
+      },
+      {
+        "label": "native c O0 build",
+        "status": 0
+      },
+      {
+        "label": "native c O0 run",
+        "status": 0
+      },
+      {
+        "label": "COFF object c0",
+        "status": 0
+      },
+      {
+        "label": "large aggregate c O0 build",
+        "status": 0
+      },
+      {
+        "label": "large aggregate c O0 run",
+        "status": 0
+      },
+      {
+        "label": "native c O2 build",
+        "status": 0
+      },
+      {
+        "label": "native c O2 run",
+        "status": 0
+      },
+      {
+        "label": "COFF object c2",
+        "status": 0
+      },
+      {
+        "label": "large aggregate c O2 build",
+        "status": 0
+      },
+      {
+        "label": "large aggregate c O2 run",
+        "status": 0
+      },
+      {
+        "label": "extensionless staged link c",
+        "status": 0
+      },
+      {
+        "label": "native llvm O0 build",
+        "status": 0
+      },
+      {
+        "label": "native llvm O0 run",
+        "status": 0
+      },
+      {
+        "label": "COFF object llvm0",
+        "status": 0
+      },
+      {
+        "label": "large aggregate llvm O0 build",
+        "status": 0
+      },
+      {
+        "label": "large aggregate llvm O0 run",
+        "status": 0
+      },
+      {
+        "label": "native llvm O2 build",
+        "status": 0
+      },
+      {
+        "label": "native llvm O2 run",
+        "status": 0
+      },
+      {
+        "label": "COFF object llvm2",
+        "status": 0
+      },
+      {
+        "label": "large aggregate llvm O2 build",
+        "status": 0
+      },
+      {
+        "label": "large aggregate llvm O2 run",
+        "status": 0
+      },
+      {
+        "label": "extensionless staged link llvm",
+        "status": 0
+      },
+      {
+        "label": "parse failure preserves output",
+        "status": 1
+      },
+      {
+        "label": "missing child preserves output",
+        "status": 1
+      },
+      {
+        "label": "JSON diagnostics",
+        "status": 1
+      },
+      {
+        "label": "workspace symbols",
+        "status": 0
+      },
+      {
+        "label": "native self compiler c",
+        "status": 0
+      },
+      {
+        "label": "self compiler version c",
+        "status": 0
+      },
+      {
+        "label": "native self compiler llvm",
+        "status": 0
+      },
+      {
+        "label": "self compiler version llvm",
+        "status": 0
+      },
+      {
+        "label": "fixed point emit aethc",
+        "status": 0
+      },
+      {
+        "label": "fixed point emit stage2-c",
+        "status": 0
+      },
+      {
+        "label": "fixed point emit stage2-llvm",
+        "status": 0
+      },
+      {
+        "label": "compile independent Win64 C caller and callee",
+        "status": 0
+      },
+      {
+        "label": "Win64 ABI c O0 build",
+        "status": 0
+      },
+      {
+        "label": "Win64 bidirectional ABI c O0 run",
+        "status": 0
+      },
+      {
+        "label": "Win64 ABI c O2 build",
+        "status": 0
+      },
+      {
+        "label": "Win64 bidirectional ABI c O2 run",
+        "status": 0
+      },
+      {
+        "label": "Win64 ABI llvm O0 build",
+        "status": 0
+      },
+      {
+        "label": "Win64 bidirectional ABI llvm O0 run",
+        "status": 0
+      },
+      {
+        "label": "Win64 ABI llvm O2 build",
+        "status": 0
+      },
+      {
+        "label": "Win64 bidirectional ABI llvm O2 run",
+        "status": 0
+      },
+      {
+        "label": "Win64 narrow scalar signature",
+        "status": 0
+      },
+      {
+        "label": "reject Win64 empty record in",
+        "status": 1
+      },
+      {
+        "label": "reject Win64 empty record out",
+        "status": 1
+      },
+      {
+        "label": "reject Win64 nested-empty record in",
+        "status": 1
+      },
+      {
+        "label": "reject Win64 nested-empty record out",
+        "status": 1
+      },
+      {
+        "label": "native LSP suite",
+        "status": 0
+      }
+    ],
+    "jxz": [
+      {
+        "label": "initialize sharing fixture",
+        "exit": 0
+      },
+      {
+        "label": "publish original executable",
+        "exit": 0
+      },
+      {
+        "label": "build replacement executable",
+        "exit": 0
+      },
+      {
+        "label": "persistent sharing preserves published output",
+        "exit": 1
+      },
+      {
+        "label": "execute replacement after sharing clears",
+        "exit": 23
+      },
+      {
+        "label": "transient sharing publishes replacement",
+        "exit": 0
+      },
+      {
+        "label": "version",
+        "exit": 0
+      },
+      {
+        "label": "init",
+        "exit": 0
+      },
+      {
+        "label": "init preservation",
+        "exit": 1
+      },
+      {
+        "label": "language-server startup status missing compiler.exe",
+        "exit": 127
+      },
+      {
+        "label": "language-server startup status invalid compiler.exe",
+        "exit": 126
+      },
+      {
+        "label": "local graph build c",
+        "exit": 0
+      },
+      {
+        "label": "strip executable c",
+        "exit": 0
+      },
+      {
+        "label": "stripped graph c",
+        "exit": 0
+      },
+      {
+        "label": "local graph run c",
+        "exit": 0
+      },
+      {
+        "label": "native enumeration c",
+        "exit": 0
+      },
+      {
+        "label": "local graph build llvm",
+        "exit": 0
+      },
+      {
+        "label": "strip executable llvm",
+        "exit": 0
+      },
+      {
+        "label": "stripped graph llvm",
+        "exit": 0
+      },
+      {
+        "label": "local graph run llvm",
+        "exit": 0
+      },
+      {
+        "label": "native enumeration llvm",
+        "exit": 0
+      },
+      {
+        "label": "deterministic graph record",
+        "exit": 0
+      },
+      {
+        "label": "dependency edit rebuilds",
+        "exit": 3
+      },
+      {
+        "label": "build native lock helper",
+        "exit": 0
+      },
+      {
+        "label": "inherited lock survives parent death",
+        "exit": 1
+      },
+      {
+        "label": "recover interrupted publication",
+        "exit": 0
+      },
+      {
+        "label": "preserve unowned dependency record build",
+        "exit": 1
+      },
+      {
+        "label": "preserve unowned dependency record clean",
+        "exit": 1
+      },
+      {
+        "label": "preserve preexisting lock file build",
+        "exit": 1
+      },
+      {
+        "label": "preserve preexisting lock file clean",
+        "exit": 1
+      },
+      {
+        "label": "preserve malformed CRLF lock",
+        "exit": 1
+      },
+      {
+        "label": "offline preserves unowned empty cache",
+        "exit": 1
+      },
+      {
+        "label": "initialize empty cache",
+        "exit": 1
+      },
+      {
+        "label": "frozen needs every cached object",
+        "exit": 1
+      },
+      {
+        "label": "verified offline cache",
+        "exit": 0
+      },
+      {
+        "label": "corrupt offline cache rejected",
+        "exit": 1
+      },
+      {
+        "label": "native project LSP definition/unsaved/shutdown",
+        "exit": 0
+      },
+      {
+        "label": "build stdio error shim",
+        "exit": 0
+      },
+      {
+        "label": "zero errno read failure build c",
+        "exit": 0
+      },
+      {
+        "label": "zero errno read failure c",
+        "exit": 0
+      },
+      {
+        "label": "zero errno read failure build llvm",
+        "exit": 0
+      },
+      {
+        "label": "zero errno read failure llvm",
+        "exit": 0
+      },
+      {
+        "label": "redirected spawn status build c",
+        "exit": 0
+      },
+      {
+        "label": "redirected spawn status c",
+        "exit": 0
+      },
+      {
+        "label": "redirected spawn status build llvm",
+        "exit": 0
+      },
+      {
+        "label": "redirected spawn status llvm",
+        "exit": 0
+      },
+      {
+        "label": "clean owned outputs",
+        "exit": 0
+      }
+    ],
+    "lsp": [
+      {
+        "name": "fields",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 15
+      },
+      {
+        "name": "methods",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 9
+      },
+      {
+        "name": "utf16",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 7
+      },
+      {
+        "name": "utf16-diagnostic",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 3
+      },
+      {
+        "name": "qualified-source-positions-lf",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 6
+      },
+      {
+        "name": "literal-source-range-lf",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 3
+      },
+      {
+        "name": "qualified-source-positions-crlf",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 6
+      },
+      {
+        "name": "literal-source-range-crlf",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 3
+      },
+      {
+        "name": "vfs",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 8
+      },
+      {
+        "name": "vfs-new-directories",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 6
+      },
+      {
+        "name": "inline",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 4
+      },
+      {
+        "name": "temporary-method",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 4
+      },
+      {
+        "name": "script",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 4
+      },
+      {
+        "name": "json",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 3
+      },
+      {
+        "name": "parse-recovery",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 3
+      },
+      {
+        "name": "truncated",
+        "status": "pass",
+        "returncode": 1,
+        "replies": 0
+      },
+      {
+        "name": "duplicate",
+        "status": "pass",
+        "returncode": 1,
+        "replies": 0
+      },
+      {
+        "name": "too-large",
+        "status": "pass",
+        "returncode": 1,
+        "replies": 0
+      },
+      {
+        "name": "surrogate",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 3
+      },
+      {
+        "name": "utf8",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 3
+      },
+      {
+        "name": "nesting",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 3
+      },
+      {
+        "name": "shutdown",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 3
+      },
+      {
+        "name": "early-exit",
+        "status": "pass",
+        "returncode": 1,
+        "replies": 0
+      },
+      {
+        "name": "null-id-and-notification",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 5
+      },
+      {
+        "name": "duplicate-initialize",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 3
+      },
+      {
+        "name": "long-session",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 204
+      },
+      {
+        "name": "cli-symbols",
+        "status": "pass"
+      },
+      {
+        "name": "cli-json-script",
+        "status": "pass"
+      }
+    ],
+    "mcp_protocol": 8,
+    "csv": 10,
+    "process": 4
+  },
+  "candidate": {
+    "status": "native Windows acceptance passed",
+    "native_windows_executed": true,
+    "source_commit": "17acd159b506d8a3097a0dd00d16441af041e848",
+    "verified_files": 655,
+    "manifest_sha256": "f8057d691a389113d630c283d53ff3d23de9921ecb3a04111c2243204afa1cda",
+    "cc_sha256": "f1377bd9c4e35669930d0fb2ebdc51cac1d1f4ca16638c0ed0d77c113bc195d3",
+    "clang": "clang version 21.1.8 (https://github.com/llvm/llvm-project.git 2078da43e25a4623cab2d0d60decddf709aaea28)",
+    "pe": {
+      "format": "PE32+",
+      "machine": "AMD64"
+    },
+    "raw_receipt_sha256": "c84fe5dc47e56899d557622f711ec17ae389648e1e1cb9c68a8ccce36e616664",
+    "stages": [
+      {
+        "label": "clang-version",
+        "seconds": 0.04699999999957072,
+        "status": 0
+      },
+      {
+        "label": "clang-build",
+        "seconds": 0.9849999999996726,
+        "status": 0
+      },
+      {
+        "label": "clang-run",
+        "seconds": 0.0929999999998472,
+        "status": 0
+      },
+      {
+        "label": "qisa-native",
+        "seconds": 1.469000000000051,
+        "status": 0
+      },
+      {
+        "label": "loader-native",
+        "seconds": 0.9690000000000509,
+        "status": 0
+      },
+      {
+        "label": "compute-build-c",
+        "seconds": 1.4369999999998981,
+        "status": 0
+      },
+      {
+        "label": "compute-run-c",
+        "seconds": 0.11000000000058208,
+        "status": 0
+      },
+      {
+        "label": "compute-build-llvm",
+        "seconds": 1.139999999999418,
+        "status": 0
+      },
+      {
+        "label": "compute-run-llvm",
+        "seconds": 0.11000000000058208,
+        "status": 0
+      },
+      {
+        "label": "compiler-native",
+        "seconds": 45.92199999999957,
+        "status": 0
+      },
+      {
+        "label": "jxz-native",
+        "seconds": 14.530999999999949,
+        "status": 0
+      },
+      {
+        "label": "mcp-protocol",
+        "seconds": 0.3900000000003274,
+        "status": 0
+      },
+      {
+        "label": "mcp-native",
+        "seconds": 4.5,
+        "status": 0
+      },
+      {
+        "label": "process-native",
+        "seconds": 3.9849999999996726,
+        "status": 0
+      },
+      {
+        "label": "csv-native",
+        "seconds": 3.125,
+        "status": 0
+      }
+    ],
+    "compiler": [
+      {
+        "label": "version",
+        "status": 0
+      },
+      {
+        "label": "native c O0 build",
+        "status": 0
+      },
+      {
+        "label": "native c O0 run",
+        "status": 0
+      },
+      {
+        "label": "COFF object c0",
+        "status": 0
+      },
+      {
+        "label": "large aggregate c O0 build",
+        "status": 0
+      },
+      {
+        "label": "large aggregate c O0 run",
+        "status": 0
+      },
+      {
+        "label": "native c O2 build",
+        "status": 0
+      },
+      {
+        "label": "native c O2 run",
+        "status": 0
+      },
+      {
+        "label": "COFF object c2",
+        "status": 0
+      },
+      {
+        "label": "large aggregate c O2 build",
+        "status": 0
+      },
+      {
+        "label": "large aggregate c O2 run",
+        "status": 0
+      },
+      {
+        "label": "extensionless staged link c",
+        "status": 0
+      },
+      {
+        "label": "native llvm O0 build",
+        "status": 0
+      },
+      {
+        "label": "native llvm O0 run",
+        "status": 0
+      },
+      {
+        "label": "COFF object llvm0",
+        "status": 0
+      },
+      {
+        "label": "large aggregate llvm O0 build",
+        "status": 0
+      },
+      {
+        "label": "large aggregate llvm O0 run",
+        "status": 0
+      },
+      {
+        "label": "native llvm O2 build",
+        "status": 0
+      },
+      {
+        "label": "native llvm O2 run",
+        "status": 0
+      },
+      {
+        "label": "COFF object llvm2",
+        "status": 0
+      },
+      {
+        "label": "large aggregate llvm O2 build",
+        "status": 0
+      },
+      {
+        "label": "large aggregate llvm O2 run",
+        "status": 0
+      },
+      {
+        "label": "extensionless staged link llvm",
+        "status": 0
+      },
+      {
+        "label": "parse failure preserves output",
+        "status": 1
+      },
+      {
+        "label": "missing child preserves output",
+        "status": 1
+      },
+      {
+        "label": "JSON diagnostics",
+        "status": 1
+      },
+      {
+        "label": "workspace symbols",
+        "status": 0
+      },
+      {
+        "label": "native self compiler c",
+        "status": 0
+      },
+      {
+        "label": "self compiler version c",
+        "status": 0
+      },
+      {
+        "label": "native self compiler llvm",
+        "status": 0
+      },
+      {
+        "label": "self compiler version llvm",
+        "status": 0
+      },
+      {
+        "label": "fixed point emit aethc",
+        "status": 0
+      },
+      {
+        "label": "fixed point emit stage2-c",
+        "status": 0
+      },
+      {
+        "label": "fixed point emit stage2-llvm",
+        "status": 0
+      },
+      {
+        "label": "compile independent Win64 C caller and callee",
+        "status": 0
+      },
+      {
+        "label": "Win64 ABI c O0 build",
+        "status": 0
+      },
+      {
+        "label": "Win64 bidirectional ABI c O0 run",
+        "status": 0
+      },
+      {
+        "label": "Win64 ABI c O2 build",
+        "status": 0
+      },
+      {
+        "label": "Win64 bidirectional ABI c O2 run",
+        "status": 0
+      },
+      {
+        "label": "Win64 ABI llvm O0 build",
+        "status": 0
+      },
+      {
+        "label": "Win64 bidirectional ABI llvm O0 run",
+        "status": 0
+      },
+      {
+        "label": "Win64 ABI llvm O2 build",
+        "status": 0
+      },
+      {
+        "label": "Win64 bidirectional ABI llvm O2 run",
+        "status": 0
+      },
+      {
+        "label": "Win64 narrow scalar signature",
+        "status": 0
+      },
+      {
+        "label": "reject Win64 empty record in",
+        "status": 1
+      },
+      {
+        "label": "reject Win64 empty record out",
+        "status": 1
+      },
+      {
+        "label": "reject Win64 nested-empty record in",
+        "status": 1
+      },
+      {
+        "label": "reject Win64 nested-empty record out",
+        "status": 1
+      },
+      {
+        "label": "native LSP suite",
+        "status": 0
+      }
+    ],
+    "jxz": [
+      {
+        "label": "initialize sharing fixture",
+        "exit": 0
+      },
+      {
+        "label": "publish original executable",
+        "exit": 0
+      },
+      {
+        "label": "build replacement executable",
+        "exit": 0
+      },
+      {
+        "label": "persistent sharing preserves published output",
+        "exit": 1
+      },
+      {
+        "label": "execute replacement after sharing clears",
+        "exit": 23
+      },
+      {
+        "label": "transient sharing publishes replacement",
+        "exit": 0
+      },
+      {
+        "label": "version",
+        "exit": 0
+      },
+      {
+        "label": "init",
+        "exit": 0
+      },
+      {
+        "label": "init preservation",
+        "exit": 1
+      },
+      {
+        "label": "language-server startup status missing compiler.exe",
+        "exit": 127
+      },
+      {
+        "label": "language-server startup status invalid compiler.exe",
+        "exit": 126
+      },
+      {
+        "label": "local graph build c",
+        "exit": 0
+      },
+      {
+        "label": "strip executable c",
+        "exit": 0
+      },
+      {
+        "label": "stripped graph c",
+        "exit": 0
+      },
+      {
+        "label": "local graph run c",
+        "exit": 0
+      },
+      {
+        "label": "native enumeration c",
+        "exit": 0
+      },
+      {
+        "label": "local graph build llvm",
+        "exit": 0
+      },
+      {
+        "label": "strip executable llvm",
+        "exit": 0
+      },
+      {
+        "label": "stripped graph llvm",
+        "exit": 0
+      },
+      {
+        "label": "local graph run llvm",
+        "exit": 0
+      },
+      {
+        "label": "native enumeration llvm",
+        "exit": 0
+      },
+      {
+        "label": "deterministic graph record",
+        "exit": 0
+      },
+      {
+        "label": "dependency edit rebuilds",
+        "exit": 3
+      },
+      {
+        "label": "build native lock helper",
+        "exit": 0
+      },
+      {
+        "label": "inherited lock survives parent death",
+        "exit": 1
+      },
+      {
+        "label": "recover interrupted publication",
+        "exit": 0
+      },
+      {
+        "label": "preserve unowned dependency record build",
+        "exit": 1
+      },
+      {
+        "label": "preserve unowned dependency record clean",
+        "exit": 1
+      },
+      {
+        "label": "preserve preexisting lock file build",
+        "exit": 1
+      },
+      {
+        "label": "preserve preexisting lock file clean",
+        "exit": 1
+      },
+      {
+        "label": "preserve malformed CRLF lock",
+        "exit": 1
+      },
+      {
+        "label": "offline preserves unowned empty cache",
+        "exit": 1
+      },
+      {
+        "label": "initialize empty cache",
+        "exit": 1
+      },
+      {
+        "label": "frozen needs every cached object",
+        "exit": 1
+      },
+      {
+        "label": "verified offline cache",
+        "exit": 0
+      },
+      {
+        "label": "corrupt offline cache rejected",
+        "exit": 1
+      },
+      {
+        "label": "native project LSP definition/unsaved/shutdown",
+        "exit": 0
+      },
+      {
+        "label": "build stdio error shim",
+        "exit": 0
+      },
+      {
+        "label": "zero errno read failure build c",
+        "exit": 0
+      },
+      {
+        "label": "zero errno read failure c",
+        "exit": 0
+      },
+      {
+        "label": "zero errno read failure build llvm",
+        "exit": 0
+      },
+      {
+        "label": "zero errno read failure llvm",
+        "exit": 0
+      },
+      {
+        "label": "redirected spawn status build c",
+        "exit": 0
+      },
+      {
+        "label": "redirected spawn status c",
+        "exit": 0
+      },
+      {
+        "label": "redirected spawn status build llvm",
+        "exit": 0
+      },
+      {
+        "label": "redirected spawn status llvm",
+        "exit": 0
+      },
+      {
+        "label": "clean owned outputs",
+        "exit": 0
+      }
+    ],
+    "lsp": [
+      {
+        "name": "fields",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 15
+      },
+      {
+        "name": "methods",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 9
+      },
+      {
+        "name": "utf16",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 7
+      },
+      {
+        "name": "utf16-diagnostic",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 3
+      },
+      {
+        "name": "qualified-source-positions-lf",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 6
+      },
+      {
+        "name": "literal-source-range-lf",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 3
+      },
+      {
+        "name": "qualified-source-positions-crlf",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 6
+      },
+      {
+        "name": "literal-source-range-crlf",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 3
+      },
+      {
+        "name": "vfs",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 8
+      },
+      {
+        "name": "vfs-new-directories",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 6
+      },
+      {
+        "name": "inline",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 4
+      },
+      {
+        "name": "temporary-method",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 4
+      },
+      {
+        "name": "script",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 4
+      },
+      {
+        "name": "json",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 3
+      },
+      {
+        "name": "parse-recovery",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 3
+      },
+      {
+        "name": "truncated",
+        "status": "pass",
+        "returncode": 1,
+        "replies": 0
+      },
+      {
+        "name": "duplicate",
+        "status": "pass",
+        "returncode": 1,
+        "replies": 0
+      },
+      {
+        "name": "too-large",
+        "status": "pass",
+        "returncode": 1,
+        "replies": 0
+      },
+      {
+        "name": "surrogate",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 3
+      },
+      {
+        "name": "utf8",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 3
+      },
+      {
+        "name": "nesting",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 3
+      },
+      {
+        "name": "shutdown",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 3
+      },
+      {
+        "name": "early-exit",
+        "status": "pass",
+        "returncode": 1,
+        "replies": 0
+      },
+      {
+        "name": "null-id-and-notification",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 5
+      },
+      {
+        "name": "duplicate-initialize",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 3
+      },
+      {
+        "name": "long-session",
+        "status": "pass",
+        "returncode": 0,
+        "replies": 204
+      },
+      {
+        "name": "cli-symbols",
+        "status": "pass"
+      },
+      {
+        "name": "cli-json-script",
+        "status": "pass"
+      }
+    ],
+    "mcp_protocol": 8,
+    "csv": 10,
+    "process": 4
+  },
+  "candidate_pins": {
+    "commit": "17acd159b506d8a3097a0dd00d16441af041e848",
+    "manifest": "f8057d691a389113d630c283d53ff3d23de9921ecb3a04111c2243204afa1cda",
+    "version": "0.4.0-dev",
+    "sha256": {
+      "aethc.exe": "6cca7d024c0e0f5f4fc08d608164602d0b5d750e249b37774c214562251b0e48",
+      "aether-schedule.exe": "b1571e026a4f2675181f60338028e60cc706f3817c883ca4921542c1c311913c",
+      "jxz.exe": "8ab8e462385358ff74be6e84f746a80e76c02a6b0fe118d4d4368f671e649125",
+      "runtime/device/statevector-vulkan.adk": "49e674b283a71f57766deb9bfcfd8ac6c4a0053651770a58484cc549fe962d66",
+      "runtime/device/vqpu-vulkan.adk": "d4d728237753764e3a0a58f023560abe71ba33e136fd7fcea3372ec8006d4673",
+      "runtime/device/vulkan.dll": "a137d7b29fdf1d23ce0f7307a6e054960170312d0af4a7bf72e0c9f06e1f9db6",
+      "stdlib/device.aeth": "ae2bdecacf5fa37b1281b16104bb24ee4fa9787289d3fc812a3ccff8ea0cd005",
+      "stdlib/statevector.aeth": "29ef07bf1567b4c1f522b4c70b657bf5b1e32e4e76bb10a3130912cfaedc4a82",
+      "stdlib/statevector_device.aeth": "c103062c268db441e26d4163cc2de0876c2c13d4b66532497cd2bdf58d94d45b"
+    }
+  },
+  "rebuild": {
+    "source_commit": "17acd159b506d8a3097a0dd00d16441af041e848",
+    "same_commit": true,
+    "files": 657,
+    "manifest_sha256": "f8057d691a389113d630c283d53ff3d23de9921ecb3a04111c2243204afa1cda",
+    "differing": []
+  },
+  "vk_builds": [
+    "loader.obj",
+    "timing.obj",
+    "provider_abi-c.exe",
+    "runtime-c.exe",
+    "statevector16-c.exe",
+    "scale-c.exe",
+    "joint22-c.exe",
+    "scale_compact-c.exe",
+    "provider_abi-llvm.exe",
+    "runtime-llvm.exe",
+    "statevector16-llvm.exe",
+    "scale-llvm.exe",
+    "joint22-llvm.exe",
+    "scale_compact-llvm.exe"
+  ],
+  "stream_kit": {
+    "commit": "90dffcdc9ab8cbd1882a7c06f2365a11a11c8818",
+    "manifest": "276f42ddf2f5318086220de41837d0a1a959a0a212cec8ba9cae05eda7d71bf9",
+    "version": "0.4.0-dev",
+    "sha256": {
+      "aethc.exe": "6cca7d024c0e0f5f4fc08d608164602d0b5d750e249b37774c214562251b0e48",
+      "aether-schedule.exe": "179a5c066197ba9558de98766cdf2cbfd2793e8e8be77f340b678bcbb29961f8",
+      "jxz.exe": "8ab8e462385358ff74be6e84f746a80e76c02a6b0fe118d4d4368f671e649125",
+      "runtime/device/statevector-vulkan.adk": "49e674b283a71f57766deb9bfcfd8ac6c4a0053651770a58484cc549fe962d66",
+      "runtime/device/vqpu-vulkan.adk": "d4d728237753764e3a0a58f023560abe71ba33e136fd7fcea3372ec8006d4673",
+      "runtime/device/vulkan.dll": "a137d7b29fdf1d23ce0f7307a6e054960170312d0af4a7bf72e0c9f06e1f9db6",
+      "stdlib/device.aeth": "76b23bbbeb442fedfec9ce3252dc6dfcf53ec53fbda36ea1d445e1a80014caa6",
+      "stdlib/statevector.aeth": "b1110d8cbb761e1f584e9603c958cd377a512cb917f386cc9c6e195bbfbfbc4e",
+      "stdlib/statevector_device.aeth": "b6b3c2a8005913c38d6b6cf2a7a35204474e090ab454844f4c431bae88939d19"
+    }
+  },
+  "stream_libraries": {
+    "libcrypto-4-x64.dll": "650a87d86fd91240dcb6582837a7c3751ee1500fd101e38fa722547364071f6c",
+    "winsqlite3.dll": "a9148fbbbb59e40e0be60b6f0f85d286ac55a4558a8a3b1e4ccdcac41bfacfab",
+    "openssl.exe": "1317810271a06b879c1c78d5d1dd74bf568fc33a7c077df62d6a7a5473e69a2d"
+  },
+  "stream": [
+    {
+      "exercises": [
+        [
+          "no implicit create",
+          66,
+          0
+        ],
+        [
+          "write 1",
+          0,
+          0
+        ],
+        [
+          "read 1",
+          0,
+          1
+        ],
+        [
+          "write 1048576",
+          0,
+          0
+        ],
+        [
+          "read 1048576",
+          0,
+          1048576
+        ],
+        [
+          "write 1048577",
+          0,
+          0
+        ],
+        [
+          "read 1048577",
+          0,
+          1048577
+        ],
+        [
+          "write 2097169",
+          0,
+          0
+        ],
+        [
+          "read 2097169",
+          0,
+          2097169
+        ],
+        [
+          "read abort",
+          75,
+          1048576
+        ],
+        [
+          "floor",
+          67,
+          0
+        ],
+        [
+          "publisher",
+          64,
+          0
+        ],
+        [
+          "recipient",
+          64,
+          0
+        ],
+        [
+          "clear file",
+          66,
+          0
+        ],
+        [
+          "duplicate",
+          67,
+          0
+        ],
+        [
+          "size 0",
+          65,
+          0
+        ],
+        [
+          "size 34359738369",
+          65,
+          0
+        ],
+        [
+          "size 2097168",
+          66,
+          0
+        ],
+        [
+          "size 2097170",
+          66,
+          0
+        ],
+        [
+          "signature",
+          64,
+          0
+        ],
+        [
+          "index",
+          64,
+          0
+        ],
+        [
+          "generation",
+          64,
+          0
+        ],
+        [
+          "zero length",
+          65,
+          0
+        ],
+        [
+          "too large",
+          65,
+          0
+        ],
+        [
+          "invalid kind",
+          67,
+          0
+        ],
+        [
+          "missing last",
+          66,
+          0
+        ],
+        [
+          "extra part",
+          66,
+          0
+        ],
+        [
+          "wrong part",
+          64,
+          0
+        ],
+        [
+          "clear record",
+          64,
+          0
+        ],
+        [
+          "damaged last",
+          64,
+          0
+        ],
+        [
+          "signed failing last GCM tag",
+          23,
+          0
+        ],
+        [
+          "delete cancel",
+          72,
+          0
+        ],
+        [
+          "recover",
+          0,
+          0
+        ],
+        [
+          "retain floor",
+          67,
+          0
+        ],
+        [
+          "delete after cancel",
+          0,
+          2097169
+        ],
+        [
+          "delete interrupt",
+          73,
+          0
+        ],
+        [
+          "recover",
+          0,
+          0
+        ],
+        [
+          "retain floor",
+          67,
+          0
+        ],
+        [
+          "delete after interrupt",
+          0,
+          2097169
+        ],
+        [
+          "wal cancel",
+          72,
+          0
+        ],
+        [
+          "recover",
+          0,
+          0
+        ],
+        [
+          "retain floor",
+          67,
+          0
+        ],
+        [
+          "wal after cancel",
+          0,
+          2097169
+        ],
+        [
+          "wal interrupt",
+          73,
+          0
+        ],
+        [
+          "recover",
+          0,
+          0
+        ],
+        [
+          "retain floor",
+          67,
+          0
+        ],
+        [
+          "wal after interrupt",
+          0,
+          2097169
+        ],
+        [
+          "short input",
+          61,
+          0
+        ],
+        [
+          "trailing input",
+          61,
+          0
+        ],
+        [
+          "wrong old recipient",
+          64,
+          0
+        ],
+        [
+          "untrusted publisher",
+          64,
+          0
+        ],
+        [
+          "wrong signing type",
+          65,
+          0
+        ],
+        [
+          "rotation rollback",
+          66,
+          0
+        ],
+        [
+          "reopen after third-party close",
+          0,
+          0
+        ],
+        [
+          "readonly after recovery",
+          0,
+          2097169
+        ],
+        [
+          "rotation race and snapshot",
+          [
+            0,
+            67
+          ],
+          0
+        ],
+        [
+          "old keys",
+          64,
+          0
+        ],
+        [
+          "old recipient",
+          64,
+          0
+        ],
+        [
+          "old publisher",
+          64,
+          0
+        ],
+        [
+          "latest",
+          0,
+          2097169
+        ],
+        [
+          "old generation",
+          67,
+          0
+        ],
+        [
+          "no advance",
+          65,
+          0
+        ]
+      ],
+      "sizes": [
+        1,
+        1048576,
+        1048577,
+        2097169
+      ],
+      "engine": "4d1c2990184db6bfd631348cfd0f27551f31a4d7a8ec9e3a1931e4ea912d5688",
+      "peer": "cde272a668760419f41ce2992a40840a2024776042623ca13753bd0ff1aaa5f9",
+      "cli": "OpenSSL 4.1.1 1 Dec 2026 (Library: OpenSSL 4.1.1 1 Dec 2026)",
+      "pipe_peer_sha256": "3a1778e7f4cc4787612401f3938dce86f553e4e3006c339c64350e9dac940cfa",
+      "backend": "llvm"
+    },
+    {
+      "exercises": [
+        [
+          "no implicit create",
+          66,
+          0
+        ],
+        [
+          "write 1",
+          0,
+          0
+        ],
+        [
+          "read 1",
+          0,
+          1
+        ],
+        [
+          "write 1048576",
+          0,
+          0
+        ],
+        [
+          "read 1048576",
+          0,
+          1048576
+        ],
+        [
+          "write 1048577",
+          0,
+          0
+        ],
+        [
+          "read 1048577",
+          0,
+          1048577
+        ],
+        [
+          "write 2097169",
+          0,
+          0
+        ],
+        [
+          "read 2097169",
+          0,
+          2097169
+        ],
+        [
+          "read abort",
+          75,
+          1048576
+        ],
+        [
+          "floor",
+          67,
+          0
+        ],
+        [
+          "publisher",
+          64,
+          0
+        ],
+        [
+          "recipient",
+          64,
+          0
+        ],
+        [
+          "clear file",
+          66,
+          0
+        ],
+        [
+          "duplicate",
+          67,
+          0
+        ],
+        [
+          "size 0",
+          65,
+          0
+        ],
+        [
+          "size 34359738369",
+          65,
+          0
+        ],
+        [
+          "size 2097168",
+          66,
+          0
+        ],
+        [
+          "size 2097170",
+          66,
+          0
+        ],
+        [
+          "signature",
+          64,
+          0
+        ],
+        [
+          "index",
+          64,
+          0
+        ],
+        [
+          "generation",
+          64,
+          0
+        ],
+        [
+          "zero length",
+          65,
+          0
+        ],
+        [
+          "too large",
+          65,
+          0
+        ],
+        [
+          "invalid kind",
+          67,
+          0
+        ],
+        [
+          "missing last",
+          66,
+          0
+        ],
+        [
+          "extra part",
+          66,
+          0
+        ],
+        [
+          "wrong part",
+          64,
+          0
+        ],
+        [
+          "clear record",
+          64,
+          0
+        ],
+        [
+          "damaged last",
+          64,
+          0
+        ],
+        [
+          "signed failing last GCM tag",
+          23,
+          0
+        ],
+        [
+          "delete cancel",
+          72,
+          0
+        ],
+        [
+          "recover",
+          0,
+          0
+        ],
+        [
+          "retain floor",
+          67,
+          0
+        ],
+        [
+          "delete after cancel",
+          0,
+          2097169
+        ],
+        [
+          "delete interrupt",
+          73,
+          0
+        ],
+        [
+          "recover",
+          0,
+          0
+        ],
+        [
+          "retain floor",
+          67,
+          0
+        ],
+        [
+          "delete after interrupt",
+          0,
+          2097169
+        ],
+        [
+          "wal cancel",
+          72,
+          0
+        ],
+        [
+          "recover",
+          0,
+          0
+        ],
+        [
+          "retain floor",
+          67,
+          0
+        ],
+        [
+          "wal after cancel",
+          0,
+          2097169
+        ],
+        [
+          "wal interrupt",
+          73,
+          0
+        ],
+        [
+          "recover",
+          0,
+          0
+        ],
+        [
+          "retain floor",
+          67,
+          0
+        ],
+        [
+          "wal after interrupt",
+          0,
+          2097169
+        ],
+        [
+          "short input",
+          61,
+          0
+        ],
+        [
+          "trailing input",
+          61,
+          0
+        ],
+        [
+          "wrong old recipient",
+          64,
+          0
+        ],
+        [
+          "untrusted publisher",
+          64,
+          0
+        ],
+        [
+          "wrong signing type",
+          65,
+          0
+        ],
+        [
+          "rotation rollback",
+          66,
+          0
+        ],
+        [
+          "reopen after third-party close",
+          0,
+          0
+        ],
+        [
+          "readonly after recovery",
+          0,
+          2097169
+        ],
+        [
+          "rotation race and snapshot",
+          [
+            0,
+            67
+          ],
+          0
+        ],
+        [
+          "old keys",
+          64,
+          0
+        ],
+        [
+          "old recipient",
+          64,
+          0
+        ],
+        [
+          "old publisher",
+          64,
+          0
+        ],
+        [
+          "latest",
+          0,
+          2097169
+        ],
+        [
+          "old generation",
+          67,
+          0
+        ],
+        [
+          "no advance",
+          65,
+          0
+        ],
+        [
+          "large",
+          0,
+          0
+        ],
+        [
+          "large read",
+          0,
+          17825799
+        ],
+        [
+          "delete late interruption",
+          73,
+          0
+        ],
+        [
+          "delete owner recovery",
+          0,
+          0
+        ],
+        [
+          "delete still generation 3",
+          0,
+          17825799
+        ],
+        [
+          "wal late interruption",
+          73,
+          0
+        ],
+        [
+          "wal owner recovery",
+          0,
+          0
+        ],
+        [
+          "wal still generation 3",
+          0,
+          17825799
+        ]
+      ],
+      "sizes": [
+        1,
+        1048576,
+        1048577,
+        2097169,
+        17825799
+      ],
+      "engine": "cde272a668760419f41ce2992a40840a2024776042623ca13753bd0ff1aaa5f9",
+      "peer": "4d1c2990184db6bfd631348cfd0f27551f31a4d7a8ec9e3a1931e4ea912d5688",
+      "cli": "OpenSSL 4.1.1 1 Dec 2026 (Library: OpenSSL 4.1.1 1 Dec 2026)",
+      "pipe_peer_sha256": "3a1778e7f4cc4787612401f3938dce86f553e4e3006c339c64350e9dac940cfa",
+      "backend": "c"
+    }
+  ],
+  "vulkan_smoke": {
+    "10de": {
+      "raw_sha256": "eae380e8d001c984d496d80447c51c9dc1c138af283cd63cef6b7f2f81b2cbe2",
+      "binaries": {
+        "aether_vulkan.dll": "bb9603752ced61be60ae7249193fa4f9b268f3fc933773110ccc5463d5cadbc6",
+        "loader.obj": "ad62bf253f7362a9d4b170cd0d1333cd58300416b8f08a8d4457ca2bf9676bce",
+        "provider_abi-c.exe": "88d9a2f940ece0c13d7285c76a1b84e26593b9b5bad972fff6b5e913af280ea5",
+        "provider_abi-llvm.exe": "fd6468f537b6edd89e2fc4a1451ffe2619e12d88bb68ec844c5caa310645f935",
+        "runtime-c.exe": "efdf844b41b36ab9013515d1af2d205493aee4338af14696d01fda1da6bdf0d4",
+        "runtime-llvm.exe": "d2fc2ab7a22f6a0ba639d726a628ab218efa90aacc76298ac1436274c49c48f2",
+        "statevector16-c.exe": "7ea9594b4bd7af114569722985ccb55dd226cedf2a3a84d3bca26873fd5fc9db",
+        "statevector16-llvm.exe": "9216ead64a04287d6143944d4266d948cea98c6425917cb121ad0c6cb2424424"
+      },
+      "runs": [
+        {
+          "binary": "provider_abi-c.exe",
+          "exit": 0,
+          "stdout": "gpu=NVIDIA GeForce RTX 3060 Laptop GPU vendor=0x10de id=18545668793632 heap=6285164544 max_buffer=4294967295 available=1075212288 fp64=1 unified=0 queue=0\ngemm=11x13x9 checked=99 peak_buffers=3072\n"
+        },
+        {
+          "binary": "provider_abi-c.exe",
+          "exit": 3,
+          "stdout": "open error 1 native 0\n"
+        },
+        {
+          "binary": "provider_abi-c.exe",
+          "exit": 3,
+          "stdout": "open error 10 native 126\n"
+        },
+        {
+          "binary": "runtime-c.exe",
+          "exit": 0,
+          "stdout": "compute backend=1 device=0 values=10 error=0.00000000 used=40 peak=180 completed=3\n"
+        },
+        {
+          "binary": "statevector16-c.exe",
+          "exit": 0,
+          "stdout": "quantum backend=1 qubits=16 amplitudes=65536 max_l1=7.81873961e-08 norm=1.00000021 gradient=-0.398609264 energy=0.82004617 submissions=42 peak=2097216 remaining=0\n"
+        },
+        {
+          "binary": "runtime-c.exe",
+          "exit": 0,
+          "stdout": "compute backend=3 device=18545668793632 values=10 error=0.00000000 used=48 peak=1048576 completed=4\n"
+        },
+        {
+          "binary": "statevector16-c.exe",
+          "exit": 0,
+          "stdout": "quantum backend=3 qubits=16 amplitudes=65536 max_l1=7.81873961e-08 norm=1.00000021 gradient=-0.398609264 energy=0.82004617 submissions=42 peak=2097216 remaining=0\n"
+        },
+        {
+          "binary": "provider_abi-llvm.exe",
+          "exit": 0,
+          "stdout": "gpu=NVIDIA GeForce RTX 3060 Laptop GPU vendor=0x10de id=18545668793632 heap=6285164544 max_buffer=4294967295 available=1076121600 fp64=1 unified=0 queue=0\ngemm=11x13x9 checked=99 peak_buffers=3072\n"
+        },
+        {
+          "binary": "provider_abi-llvm.exe",
+          "exit": 3,
+          "stdout": "open error 1 native 0\n"
+        },
+        {
+          "binary": "provider_abi-llvm.exe",
+          "exit": 3,
+          "stdout": "open error 10 native 126\n"
+        },
+        {
+          "binary": "runtime-llvm.exe",
+          "exit": 0,
+          "stdout": "compute backend=1 device=0 values=10 error=0.00000000 used=40 peak=180 completed=3\n"
+        },
+        {
+          "binary": "statevector16-llvm.exe",
+          "exit": 0,
+          "stdout": "quantum backend=1 qubits=16 amplitudes=65536 max_l1=7.81873961e-08 norm=1.00000021 gradient=-0.398609264 energy=0.82004617 submissions=42 peak=2097216 remaining=0\n"
+        },
+        {
+          "binary": "runtime-llvm.exe",
+          "exit": 0,
+          "stdout": "compute backend=3 device=18545668793632 values=10 error=0.00000000 used=48 peak=1048576 completed=4\n"
+        },
+        {
+          "binary": "statevector16-llvm.exe",
+          "exit": 0,
+          "stdout": "quantum backend=3 qubits=16 amplitudes=65536 max_l1=7.81873961e-08 norm=1.00000021 gradient=-0.398609264 energy=0.82004617 submissions=42 peak=2097216 remaining=0\n"
+        }
+      ]
+    },
+    "1002": {
+      "raw_sha256": "95e38a4c25f84bc6003918af02c11e177213f9aae661fcb387afb7619b083248",
+      "binaries": {
+        "aether_vulkan.dll": "bb9603752ced61be60ae7249193fa4f9b268f3fc933773110ccc5463d5cadbc6",
+        "loader.obj": "ad62bf253f7362a9d4b170cd0d1333cd58300416b8f08a8d4457ca2bf9676bce",
+        "provider_abi-c.exe": "88d9a2f940ece0c13d7285c76a1b84e26593b9b5bad972fff6b5e913af280ea5",
+        "provider_abi-llvm.exe": "fd6468f537b6edd89e2fc4a1451ffe2619e12d88bb68ec844c5caa310645f935",
+        "runtime-c.exe": "efdf844b41b36ab9013515d1af2d205493aee4338af14696d01fda1da6bdf0d4",
+        "runtime-llvm.exe": "d2fc2ab7a22f6a0ba639d726a628ab218efa90aacc76298ac1436274c49c48f2",
+        "statevector16-c.exe": "7ea9594b4bd7af114569722985ccb55dd226cedf2a3a84d3bca26873fd5fc9db",
+        "statevector16-llvm.exe": "9216ead64a04287d6143944d4266d948cea98c6425917cb121ad0c6cb2424424"
+      },
+      "runs": [
+        {
+          "binary": "provider_abi-c.exe",
+          "exit": 0,
+          "stdout": "gpu=AMD Radeon(TM) Graphics vendor=0x1002 id=17600775984696 heap=268435456 max_buffer=4294967295 available=255013680 fp64=1 unified=1 queue=0\ngemm=11x13x9 checked=99 peak_buffers=3072\n"
+        },
+        {
+          "binary": "provider_abi-c.exe",
+          "exit": 3,
+          "stdout": "open error 1 native 0\n"
+        },
+        {
+          "binary": "provider_abi-c.exe",
+          "exit": 3,
+          "stdout": "open error 10 native 126\n"
+        },
+        {
+          "binary": "runtime-c.exe",
+          "exit": 0,
+          "stdout": "compute backend=1 device=0 values=10 error=0.00000000 used=40 peak=180 completed=3\n"
+        },
+        {
+          "binary": "statevector16-c.exe",
+          "exit": 0,
+          "stdout": "quantum backend=1 qubits=16 amplitudes=65536 max_l1=7.81873961e-08 norm=1.00000021 gradient=-0.398609264 energy=0.82004617 submissions=42 peak=2097216 remaining=0\n"
+        },
+        {
+          "binary": "runtime-c.exe",
+          "exit": 0,
+          "stdout": "compute backend=3 device=17600775984696 values=10 error=0.00000000 used=40 peak=1048576 completed=4\n"
+        },
+        {
+          "binary": "statevector16-c.exe",
+          "exit": 0,
+          "stdout": "quantum backend=3 qubits=16 amplitudes=65536 max_l1=7.81873961e-08 norm=1.00000021 gradient=-0.398609264 energy=0.82004617 submissions=42 peak=2097216 remaining=0\n"
+        },
+        {
+          "binary": "provider_abi-llvm.exe",
+          "exit": 0,
+          "stdout": "gpu=AMD Radeon(TM) Graphics vendor=0x1002 id=17600775984696 heap=268435456 max_buffer=4294967295 available=255013680 fp64=1 unified=1 queue=0\ngemm=11x13x9 checked=99 peak_buffers=3072\n"
+        },
+        {
+          "binary": "provider_abi-llvm.exe",
+          "exit": 3,
+          "stdout": "open error 1 native 0\n"
+        },
+        {
+          "binary": "provider_abi-llvm.exe",
+          "exit": 3,
+          "stdout": "open error 10 native 126\n"
+        },
+        {
+          "binary": "runtime-llvm.exe",
+          "exit": 0,
+          "stdout": "compute backend=1 device=0 values=10 error=0.00000000 used=40 peak=180 completed=3\n"
+        },
+        {
+          "binary": "statevector16-llvm.exe",
+          "exit": 0,
+          "stdout": "quantum backend=1 qubits=16 amplitudes=65536 max_l1=7.81873961e-08 norm=1.00000021 gradient=-0.398609264 energy=0.82004617 submissions=42 peak=2097216 remaining=0\n"
+        },
+        {
+          "binary": "runtime-llvm.exe",
+          "exit": 0,
+          "stdout": "compute backend=3 device=17600775984696 values=10 error=0.00000000 used=40 peak=1048576 completed=4\n"
+        },
+        {
+          "binary": "statevector16-llvm.exe",
+          "exit": 0,
+          "stdout": "quantum backend=3 qubits=16 amplitudes=65536 max_l1=7.81873961e-08 norm=1.00000021 gradient=-0.398609264 energy=0.82004617 submissions=42 peak=2097216 remaining=0\n"
+        }
+      ]
+    }
+  }
+}

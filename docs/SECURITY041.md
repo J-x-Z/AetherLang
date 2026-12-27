@@ -1,8 +1,8 @@
 # AetherLang 0.4.1 安全巩固与联合验收
 
-2026-12-27 UTC · 本地开发包 `83fd9e4` · [性能与复验入口](CONSOLIDATION041.md) · [接口和错误约定](PROTECTED_RELEASES.md) · [原始数据说明](results/consolidation041/README.md)
+2026-12-27 UTC · macOS `83fd9e4` · Windows `17acd15` · [性能与复验入口](CONSOLIDATION041.md) · [接口和错误约定](PROTECTED_RELEASES.md) · [原始数据说明](results/consolidation041/README.md)
 
-**可以沿用的生产路径**是在已有可信发布者、接收者和受控主机的部署中，使用原有格式完成验签、认证读取、版本检查和显式资源释放。本轮以兼容测试和实际执行核对这些机制。新开发包可以在 M4 上隔离使用，没有完成正式签发。新增大文件流、Direct ISA 和 FileVeil 的部分验证结果应分别按下表边界试用。
+**可以沿用的生产路径**是在已有可信发布者、接收者和受控主机的部署中，使用原有格式完成验签、认证读取、版本检查和显式资源释放。本轮以兼容测试和实际执行核对这些机制。新开发包可以在 M4 和 Windows x64 上隔离使用，没有完成正式签发。新增大文件流、Direct ISA 和 FileVeil 的部分验证结果应分别按下表边界试用。
 
 **部署时最重要的两条约束**是可信公钥和最低允许代次来自受控来源，以及任何认证失败都停止本次读取。单次检查通过不会授权后续变更的对象。需要保密的业务数据不能依赖本机回环端口、普通日志或构建清单提供访问控制。
 
@@ -82,6 +82,16 @@ macOS 的 [Security 临时密钥](https://developer.apple.com/documentation/secu
 - D5 的[有符号边界](results/consolidation041/d5-signed.json)和[无符号与内存边界](results/consolidation041/d5-unsigned.json)分别保留正常返回和拒绝路径。D6 的[顺序门回归](results/consolidation041/d6-ordered.csv)包含每个程序的摘要和独立判据。D7 的[契约回放](results/consolidation041/d7-contracts.json)区分有无前提的条件。
 - D6 与 D8 分别记录 [OpenSSL 3](results/consolidation041/d6-provider3.json) 和 [OpenSSL 4、生命周期、标准库与串流互操作](results/consolidation041/d8-library.json)。D8 [原生资源对照](results/consolidation041/d8-locker.json)包含 24 项提供程序检查、5 个加密资源、31 个拒绝样本和旧签名模型重载。还测了并发发布、进程在事务提交前中断和受保护服务启动。
 - [OS 临时密钥](results/consolidation041/key-interop.json)、[Linux 与 PE 构建](results/consolidation041/d6-guest-protection.jsonl)、[Linux 模拟客体](results/consolidation041/d8-linux.jsonl)和[WAMR](results/consolidation041/d8-wamr.jsonl)都保留各自的宿主或构建模式。没有用交叉链接替代执行。
+
+### Windows 原生复验
+
+[Windows 记录](results/consolidation041/windows-native.json)区分三组执行体。SDK 修订以各行的清单为准，后续仅保留原有结果的项目没有重记为最终包的实测。
+
+- **D6 交叉构建的 PE** 在 Windows x64 build 26300 上加载指定的 UCRT64 OpenSSL 4.1.1 DLL。按清单固定 20 个程序、提供库与公开向量，C 和 LLVM 各跑 O0、O3，顺序、作用域、HKDF / GCM、Ed25519、ML-KEM-768 和 ML-DSA-65 均通过。另 4 个禁用正常提供程序的子进程按预期失败。当前用户 DPAPI 在禁用交互的情况下完成固定公开消息的往返，没有借用个人身份或写入持久条目。
+- **`b8381db`** 在 Windows 上从源码编译。C、LLVM 各在 O0、O3 运行 20 个动态有符号除法和取余用例，64 个有效结果、16 个预期陷阱。只在指定陷阱用例接受 [`0xC000001D`](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-erref/596a1078-e883-4972-9bbc-49e60bebca55)，子进程错误提示由[测试驱动](https://learn.microsoft.com/en-us/windows/win32/api/errhandlingapi/nf-errhandlingapi-seterrormode)抑制。敏感缓冲区在 C、LLVM 各 O0、O2、O3 的优化后观察路径，每组 4 次释放前看到全部 257 字节归零。移动后访问、复制、输出所有者、裸指针和类型不匹配共 5 个编译拒绝通过。观察范围仅限指定对象。
+- **`90dffcd`** 用系统 `winsqlite3.dll` 和上述 OpenSSL 构建两个 O2 实现。LLVM 写、C 读等用例 62 项，反向含大文件 70 项。核对接收者、发布者、分块顺序、末块认证失败、中途取消、读快照和双写者轮换竞争。17,825,799 B 文件提交为第三代后，在 DELETE 和 WAL 两种日志模式分别中断第四代写入，恢复后均能重新验证第三代。没有在失败时改用明文。
+
+Windows 没有测试原来使用的 `/dev/stdin`。新增的[一次性测试端](../tests/consolidation041/stream_peer.c)用二进制管道接收临时密钥，调用 [X509 签发](https://docs.openssl.org/4.0/man3/X509_sign/)、[EVP 签名](https://docs.openssl.org/4.0/man3/EVP_DigestSignInit/)和 [CMS 解密](https://docs.openssl.org/4.0/man3/CMS_decrypt/)。每块只在认证成功后输出。双方共享密码库，这只验证格式和调用互操作。签名清单固定为 LF 字节，控制台输出单独核对平台行尾。macOS 保留原 CLI 路径，并用测试端另跑了一组，两路各 62 项通过。
 
 ## 安全与性能同组对照
 
@@ -184,13 +194,45 @@ Rust 种子走 C 后端生成的程序与自举驱动分别在 OpenSSL 3.6.5 和
 |---|---|---|
 | Mac mini M4，macOS 27.3.1，arm64 | LLVM 23.1.8 与 C，Rust 种子和自举前端。OpenSSL 3.6.5、4.0.3 的标准向量、签验、CMS 互操作、敏感缓冲生命周期和密钥轮换。系统 Security 临时 P-256 和 CryptoKit Ed25519 实测 | 未使用个人钥匙串、持久化系统密钥、硬件信任根、正式签名身份或公证 |
 | x86_64 / arm64 Linux | [无盘 Linux 客体](../tests/consolidation041/portable.py)，QEMU TCG，Debian 13 用户态，OpenSSL 3.5.9。两个架构各 20 个程序，C / LLVM、O0 / O3、顺序计算、敏感字节、HKDF 与 GCM、Ed25519、ML-KEM 和 ML-DSA 公开样本。另跑编译器、JXZ、模型及服务 | 该组没有跑 CMS 大文件。没有桌面总线、Secret Service 解锁、GPU 驱动、原生机器时延或功耗结果 |
-| Windows x64 | 20 个 PE 交叉编译并链接，解析所需符号并与匹配的 OpenSSL 4 x64 DLL 导出核对。另有服务和 JXZ 交叉构建 | 没有在 Windows 装载、运行、调用 DPAPI 或验证真实密钥轮换 |
+| Windows x64 | [原生运行](#windows-原生复验)公开向量、拒绝路径、DPAPI、缓冲区清理与流式轮换。独立 SDK 完成自举、JXZ、两种 GPU 的 Vulkan 实测 | 未测跨账号恢复、硬件密钥托管、真实发行签署或 Windows 长时间服务。此处没有 Windows 三组性能对照 |
 | Apple M4 图形和 Web | 硬件 Metal、经 MoltenVK 的 Vulkan，浏览器与 Node 验证 Web 状态隔离和显式故障处理。版本与试验范围见[性能报告](CONSOLIDATION041.md) | 注入设备丢失不会断开实体硬件。Web 运行时未提供与原生 OpenSSL/CMS 等价的密钥保管功能 |
 | Fold6，Android 17 | 通过已授权的无线 ADB 在 WAMR 执行标量 WebAssembly，11 个输出逐字节相同，预算拒绝符合约定 | 手机处于休眠显示状态，未接管其浏览器，也未测手机 WebGPU、Adreno 或 Android Keystore |
 
 **可在已验证的条件下采用**。编译检查、显式所有权、兼容的原生签名及认证读取、固定信任锚的本地资源加载均有成功和拒绝用例。部署方仍应固定提供程序版本，检验目标格式的完整读写能力，独立管理发布者、公钥、接收方私钥和代次。对同机其他进程不可见的敏感推理需要宿主隔离。示例回环服务本身没有认证调用者。
 
 **先限范围试用**。`aether.stream.1` 是新增接口。只应在已有可信配置、暂存回滚、数据库空间和恢复演练的部署中试用。Direct ISA 的算子覆盖、FileVeil 的部分验证状态、浏览器故障注入和模拟器里的跨平台结果都不构成独立的生产保证。当前候选没有经过生产认证或正式发行审批。
+
+### Windows 复验
+
+使用[相同的 Windows 工具链和测试目录](CONSOLIDATION041.md#windows-x64-实测)。这里的 `$Ssl` 是与导入库和 DLL 版本匹配的 UCRT64 OpenSSL 4 开发目录。命令从检出根目录运行。`$Pe` 是由 `portable.py` 产生并另行固定清单摘要的 D6 公开样本目录。仅最后一条命令依赖该目录及其原始 DLL，不能把其他版本的摘要代入。测试进程只使用一次性材料，勿传入真实密钥。
+
+~~~powershell
+$T = "tests\consolidation041"
+$env:CC = $Clang
+$env:AETHER_PATH = "$Kit\stdlib"
+$env:PATH = "$Ssl\bin;$(Split-Path $Clang);$env:PATH"
+$Crypto = "$Ssl\lib\libcrypto.dll.a"
+python -B "$T\oskeys.py" --work-dir "$Out"
+python -B "$T\signed_edges.py" --kit "$Kit" --work-dir "$Out"
+python -B "$T\secret_scope.py" --kit "$Kit" --cc "$Clang" --libcrypto "$Crypto" --work-dir "$Out"
+
+$sym = Select-String -Path "$Kit\stdlib\asset_store.aeth" -Pattern 'fn (sqlite3_\w+)' -AllMatches
+$names = $sym.Matches | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
+@("LIBRARY winsqlite3.dll","EXPORTS") + $names | Set-Content -Encoding ascii "$Out\winsqlite3.def"
+& "$(Split-Path $Clang)\llvm-dlltool.exe" -m i386:x86-64 -d "$Out\winsqlite3.def" -l "$Out\sqlite.a"
+& $Clang -std=c11 -O2 -I "$Ssl\include" "$T\stream_peer.c" "$Crypto" -o "$Out\peer.exe"
+foreach ($b in "llvm","c") {
+    & "$Kit\aethc.exe" build "$T\stream.aeth" --sysroot "$Kit" --cc "$Clang" -I examples\security --backend $b -O2 --link-object "$Crypto" --link-object "$Out\sqlite.a" -o "$Out\stream-$b.exe"
+    if ($LASTEXITCODE) { throw "stream build $b" }
+}
+$shared = @("--work-dir","$Out","--openssl","$Ssl\bin\openssl.exe","--pipe-peer","$Out\peer.exe")
+python -IB "$T\stream.py" @shared --program "$Out\stream-llvm.exe" --peer "$Out\stream-c.exe"
+python -IB "$T\stream.py" @shared --program "$Out\stream-c.exe" --peer "$Out\stream-llvm.exe" --large
+
+python -IB "$T\windows_pe.py" --pe-dir "$Pe" --dll-dir "$Ssl\bin" --out "$Out\pe.json" --manifest-sha256 e756db6e09faca9c30c0a8810bba2c2d076f9b9b39f31b06cd86aae88ffe286c --expect-version "OpenSSL 4.1.1 1 Dec 2026"
+~~~
+
+本机复验时 SDK 主机只有 OpenSSL 运行库和导入库，辅助对象由 M4 上的 Zig 使用 OpenSSL 4 开发头文件交叉编译，随后在 Windows 链接和执行。上面的全本机构建写法适用于已装配套开发头文件的机器。
 
 ## 单项复验
 

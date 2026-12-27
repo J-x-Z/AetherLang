@@ -1,8 +1,10 @@
 # AetherLang 0.4.1 巩固结果
 
-2026-12-27 UTC · `work/aetherlang-04` · 开发起点 `f85e930` · 最终打包源码 `83fd9e4` · macOS arm64 / LLVM 23.1.8
+2026-12-27 UTC · `work/aetherlang-04` · 起点 `f85e930` · macOS arm64 `83fd9e4` / LLVM 23.1.8 · Windows x64 `17acd15` / LLVM-MinGW Clang 21.1.8
 
-**结论是可以在 M4 上隔离试用。** 保留 0.3.3 日用安装和冻结的 0.4。0.4.1 是工程代号，工具仍报告 `0.4.0-dev`。用包的清单摘要区分修订。没有推送、发布、切换系统工具链或修改外部项目。
+**M4 和 Windows x64 已通过隔离试用验收。** 两台主机保留 0.3.3 日用安装和冻结的 0.4。0.4.1 是工程代号，工具仍报告 `0.4.0-dev`。用包的清单摘要区分修订。没有推送、发布、切换系统工具链或修改外部项目。
+
+**[Windows 追加验证](#windows-x64-实测)**。独立 SDK 完成双后端自举、工具、Win64 ABI 和实际 Vulkan 执行。RTX 3060 Laptop 用更大窗口读回 32 MiB，六对进程的耗时中位降幅为 LLVM 56.9%、C 58.2%，队列峰值多约 3 MiB。Radeon 核显默认堆有两项双 22q 任务超出预算，显式共享堆全部通过。首轮枚举物理设备约需 14 秒，频繁启动子进程的应用仍受影响。两项内存优化都保留为显式选项。下文未另行指定平台的旧对照数据均为 M4。
 
 [复现与回滚](#使用与复验) · [数据与复核方法](results/consolidation041/README.md) · [逐个消费者的更新方式](CONSUMERS041.md) · [安全、保护成本和平台矩阵](SECURITY041.md)
 
@@ -26,6 +28,7 @@
 
 | 受影响场景 | 观测 | 如何使用 |
 |---|---|---|
+| Windows 短任务、内存紧张的应用 | 首次枚举耗时远大于一轮热执行。Radeon 共享堆的进程峰值工作集配对增加 44.67%。35 MiB 下大窗口的 C 组单次配对慢 2.65%，两个后端方向不一致 | 复用会话。保持默认预留，在真实硬件上分别校准完整读回与只取摘要的工作负载 |
 | 即时启动与小工程 | 首次增量有建缓存成本。小工程热增量 299.81 ms，热整包 167.38 ms。冷调度最差是固定最快的 2.117 倍 | 小工程用整包。已知单一执行域时可直接固定。两项均为同版策略对照 |
 | 编译受保护任务 | 相同保护下 LLVM 冷编译 726.45 → 775.85 ms。C 产物增长约 16 KiB。候选每次重新认证比普通任务多约 94 µs | 区分启动一次验真和每次装载验真。不能靠取消认证换取运行收益 |
 | 固定模型常驻服务 | 普通与受保护候选都处理了 62,508 个任务。启动就绪 2.675 → 6.605 ms，编译峰值中位数增加 11.5%，运行 RSS 采样峰值高 3.70 MiB | [三组长测](SECURITY041.md#三组常驻服务)观察的是一次认证后的模型复用。版本切换、逐次授权和新对象都需重新校验 |
@@ -343,6 +346,131 @@ LLVM 构建还包含后端处理与链接，前端改善没有等量传递。自
 
 同一编译器、[D7 对 D8 库的 24 对对照](results/consolidation041/d8-parser.csv)中，162 个点的成本表解析中位从 150.58 → 89.15 µs，C 版 168.38 → 102.15 µs。小推理请求的解析约 232 → 167 ns。此处未包括模型推理、文件读取或设备发现。LLVM 每行 32 键约 101 → 102 µs，256 键约 112 → 110 µs，映射路径没有普遍收益。17 键的 LLVM P95 首轮增加了 33.5%，配对吞吐约 +0.1%。固定输入和程序摘要[追加 40 对](results/consolidation041/d9-json-17.json)后，P95 下降 12.07%，配对吞吐增加 0.64%。未观察到持续退化，也不足以声称有稳定收益。
 
+## Windows x64 实测
+
+[原生结果](results/consolidation041/windows-native.json) · [逐例资源和时间](results/consolidation041/windows-scale.csv) · [完整状态](results/consolidation041/windows-states.json) · [窗口对照](results/consolidation041/windows-readback.json) · [调度](results/consolidation041/windows-schedule.json) · [安全结果](SECURITY041.md#windows-原生复验)
+
+Windows build 26300，x86-64，独显 NVIDIA GeForce RTX 3060 Laptop 和 AMD Radeon 核显。使用安装在测试机上的 LLVM-MinGW Clang 21.1.8 与本轮隔离包。这里的设备执行路径为 Vulkan。没有在这台机器上验证 LLVM 23、原生 CUDA 或 CUDA-Q，也没有重跑 M4 的整套时延比赛。
+
+### 编译器和工具
+
+同一源码 `17acd159b506d8a3097a0dd00d16441af041e848` 在 M4 上两次独立交叉构建。Windows 已在独立目录执行，保留打包时生成的 `pending` 字段作为历史步骤。后续的 `candidate` 记录以相同清单摘要对应实机运行。
+
+- **可复现性**。固定 Windows 链接时间戳和打包测试的源位置后，两个目录的 657 个文件全部一致，含 655 个清单条目、清单和校验表。检查编译器与 JXZ 两套 C/LLVM、O0/O2 交叉产物的摘要。最终 `manifest.json` 的 SHA-256 为 `f8057d691a389113d630c283d53ff3d23de9921ecb3a04111c2243204afa1cda`。
+- **原生测试**。15 个阶段通过，含 49 个编译器步骤、47 个 JXZ 步骤、28 个 LSP 用例、8 个 MCP 协议用例、4 个进程和 10 个 CSV 用例。阶段间有嵌套。C 和 LLVM 各自自举下一代，比较固定点输出，并与独立 C 调用方和被调方互测 Win64 ABI。首轮 LSP 测试期待错误位置落在 `return`。实测两个前端都标记类型错误的 `true`，改为同时断言 CLI 字节区间 [41,45) 和 LSP 的 UTF-16 区间 [38,42)。
+- **复用边界**。本轮将 Windows 的 GPU 测试改为能直接用独立 SDK 的标准库、提供程序、镜像及加载器构建。编译器和脚本彼此分离。测试编排使用 Python，设备程序用 AetherLang。默认日用安装和外部消费者未改动。
+
+### 量子与预算
+
+[分档数据](results/consolidation041/windows-quantum.json)按构建记录，不能把不同修订的次数相加当成同一版的一次测试。
+
+| 实际执行 | 来源 | 结果 |
+|---|---|---|
+| CPU 参考、深度、联合块与紧凑表示 | `b8381db` | C 和 LLVM 共 36/36 |
+| RTX 3060 Laptop，默认 | `b507ed4` | 44/44 |
+| Radeon，默认 | `b8381db` | 42 通过，2 个双 22q 任务在分配前拒绝 |
+| Radeon，显式共享 | `90dffcd` | 44/44，含原来受限的两个任务 |
+| 两张卡，24q 解析解 | `90dffcd` | LLVM 各 1 次，均核对 16,777,216 个复振幅。最大分量误差 1.66×10⁻⁹ 以内 |
+| 两张卡，26q / 28q 压力档 | `90dffcd` | 估算各需 883,818,496 B 和 2,494,693,376 B，超过 512 MiB 测试上限，未分配、未执行 |
+
+正式矩阵含 1–8、12、16、17、20 和 22q，等状态内存组含 1×22、64×16、256×14 和 1,024×12。384 门线路在 29、63、64、65、128、257、384 门各核对一次。末层两卡最大分量误差均低于 4.14×10⁻⁹。24q 的队列峰值 RTX 137,514,256 B、Radeon 136,989,968 B，进程峰值分别为 227,590,144 B 和 221,589,504 B。映射内存可能重叠，不能直接相加。该组无任务残留。早期独立 ABI、矩阵、16q 和错误路径冒烟测试每张卡 14 项，保留对应 DLL 摘要。
+
+**最终 SDK 的全态复验**。每张卡各用 C 和 LLVM 运行 10、22 和 48 门线路，每条线路有一条 CPU FP32 和两条 GPU FP32 记录。所有 36 条都与 CPU FP64 参考逐个比较 4,194,304 个复振幅。GPU 两次分别使用默认和大窗口，误差统计完全一致。检查高位、远距离、密集输入、分组归约、采样及 64 路小批次。错配计划、越序提交和释放拒绝符合预期。下表仅统计 24 条 GPU 记录的最差值，逐项向上取三位有效数字。
+
+| GPU | 实部或虚部 | 范数偏差 | 概率 L1 | X 期望 | Z 期望 | 分组归约 |
+|---|---:|---:|---:|---:|---:|---:|
+| RTX | 5.38e-8 | 4.44e-7 | 4.69e-7 | 4.44e-7 | 2.99e-8 | 2.23e-7 |
+| Radeon 共享 | 5.88e-9 | 4.44e-7 | 4.73e-7 | 4.45e-7 | 2.99e-8 | 2.23e-7 |
+| 预定上限（严格小于） | 2e-6 | 1e-5 | 5e-6 | 5e-6 | 5e-6 | 5e-6 |
+
+### 读回与调度
+
+RTX 的成对试验按同一进程、同一缓冲执行。每种后端各 6 个独立进程，进程顺序和先读窗口交替。预热用 28 B 偏移、8 MiB + 28 B 长度。之后每个进程交错测 8 对完整 32 MiB 读回。计时不包括建会话、填充、逐字节对照及两端哨兵检查。表中先对每个窗口在每个进程取中位数，再跨进程汇总。降幅使用逐进程配对比值。
+
+| 48 MiB 队列 | 1 MiB 窗口 | 4 MiB 窗口 | 配对降幅中位 | 范围 |
+|---|---:|---:|---:|---:|
+| LLVM | 184.02 ms | 79.27 ms | 56.93% | 53.88–66.54% |
+| C | 182.08 ms | 77.37 ms | 58.20% | 56.07–60.73% |
+
+宽窗把 32 次复制降到 8 次，读回字节数相同。常驻 33,554,464 B，按窗口大小分别需 34,603,040 和 37,748,768 B。试验前后 RTX 利用率 92% / 94%，约 77–78 °C，有其它负载。只比较同进程下的相对变化。没有单独的功耗测量或端到端应用收益结论。
+
+35 MiB 下，4 MiB 请求先用 30 个 1 MiB 分段，再用一个可容纳的 2 MiB 尾段，共 31 次。偏移测试同理为 7 次，最后包含额外 28 字节。最初测试误以为会固定使用 32 次和 8 次。已由常驻字节、实际余量和末段规则独立计算预期，保留逐字节检查。峰值 35,651,648 B。每种后端仅一次进程对照，LLVM 快 2.01%，C 慢 2.65%，不据此调高默认预留。示例与回退契约见[设备文档](DEVICE_KERNEL.md)。
+
+**核显读回和工作集的权衡**。对同一条 22q、48 门 FP32 线路固定输入与种子，强制 Vulkan，重新分配并返回完整状态。每个进程初次运行后再取 3 次热运行的中位数。默认堆和共享堆各 6 个进程，顺序 ABBA 重复 3 次。下表为 6 个进程中位数，降幅先逐对算再取中位数。初始化、传输、等待存在重叠，不能把分项直接相加。
+
+| Radeon | 默认 | `AETHER_VK_HEAP=shared` | 逐对变化 |
+|---|---:|---:|---|
+| 热运行 | 1,543.32 ms | 155.39 ms | 降 90.01%，6/6 同向 |
+| 读回 | 1,409.72 ms | 20.31 ms | 降 98.58%，6/6 同向 |
+| GPU 内核 | 124.55 ms | 122.05 ms | 3/6 同向，最差慢 5.40%，无稳定改善 |
+| 含初始化和首次执行 | 16.32 s | 14.82 s | 降 9.72%，6/6 同向 |
+| 进程峰值工作集 | 124.74 MiB | 178.83 MiB | **增加 44.67%**，6/6 同向 |
+
+每次上传 6,224 B、取回 33,554,432 B，设备队列峰值均 33,568,880 B。共享堆使用有主机缓存的映射，工作集变化不能直接视作泄漏。上述走势支持在需要全态且物理内存充裕时选择共享堆，不能推及摘要请求或低内存机器。两种内存路径的设备签名分别为 `239919524082697`、`162085768773553`。默认堆 256 MiB，预算约 243 MiB，两个并发任务的计划超过可用预算的一半。共享堆报告约 7,219 MiB 可用，通过相同检查。没有调低预留。
+
+**调度回执**。旧检查器把一次计算等同于一次提交，导致 RTX 真实的 1 次计算和 32 次暂存复制被误判。现在按绑定的 FP32 布局复核上传量、下载量和计算/传输提交。Radeon 的映射读回没有额外提交。13 个进程各导入一份正确的成本表，再分别修改 5 个字段，65 次错误输入全部拒绝，原表内容摘要保持不变。保留旧记录格式。这里固定了 GPU，无法推断自动选择会胜过 CPU。
+
+**启动**。在另一个加计时的提供程序上，两个独立进程第一次枚举物理设备分别约 14.16 s、14.25 s，在相同实例内再次枚举约 2.53 ms、3.16 ms。首次枚举发生于按厂商筛选之前，不能将其归给某张卡。没有定位到具体驱动或系统服务。建议批处理程序复用会话。单次命令、GPU 内核和显示延迟仍需分开报告。
+
+### Windows 构建和复验
+
+在外置卷使用已验证的 D9 原生种子。`VKH` 指含 `vulkan/vulkan.h` 的目录，`VKL` 指 x64 Windows 的 Vulkan 导入库，需有 Zig 和 `glslc`。`W` 为新的输出目录。只构建一份时可跳过第二轮和比较。`windows_repro.py` 还逐项复核清单、校验表和交叉链接结果。
+
+~~~sh
+for id in a b; do
+  python3 -B scripts/package_windows.py --revision 17acd159b506d8a3097a0dd00d16441af041e848 \
+    --compiler "$SEED" --vulkan-include "$VKH" --vulkan-library "$VKL" \
+    --work-dir "$W/build-$id" --output "$W/sdk-$id" || exit 1
+done
+python3 -B tests/consolidation041/windows_repro.py "$W/sdk-a" "$W/sdk-b"
+~~~
+
+在 Windows 的新 PowerShell 进程从检出根目录运行。`$Kit` 指解包目录，`$Clang` 是包含 Windows 运行库的 LLVM-MinGW x64 Clang 绝对路径。`$Out` 为独立新目录。使用已固定清单的 SDK、64 位 Python 3 和本机 Vulkan 驱动。独立重建时须先核对本次构建的版本、工具、清单和差异，下面的摘要只适用于本次固定的二进制。每步检查退出码，遇错停止。使用普通 PowerShell 进程环境变量，无需编辑全局 PATH。
+
+~~~powershell
+$env:CC = $Clang
+$env:PATH = "$Kit;$(Split-Path $Clang);$env:PATH"
+$env:PYTHONUTF8 = "1"
+$env:JXZ_OFFLINE = "1"
+$env:OMP_NUM_THREADS = "1"
+$env:AETHER_VK_HEAP = $null
+$pin = (Get-FileHash -Algorithm SHA256 "$Kit\manifest.json").Hash
+if ($pin -ne "f8057d691a389113d630c283d53ff3d23de9921ecb3a04111c2243204afa1cda") { throw "Check the independently recorded kit pin" }
+python -B "$Kit\scripts\validate_windows.py" --package "$Kit" --cc "$Clang" --work-dir "$Out\native"
+if ($LASTEXITCODE) { throw "Windows SDK" }
+python -B tests\windows_vulkan.py native --kit "$Kit" --cc "$Clang" --dir "$Out\gpu" --scale
+python -B tests\windows_vulkan.py native --kit "$Kit" --cc "$Clang" --dir "$Out\states" --states
+python -B tests\quantum_scale.py --bin-dir "$Kit" --only core --backends llvm c --cap-mib 512 --work-dir "$Out\cpu"
+~~~
+
+在有对应硬件的机器按行选择 `$V`、`$PathKind` 和堆策略。这里的 `staged` / `mapped` 是对已知设备读回行为的断言。给定厂商并不保证所有型号使用同一路径。系统可用内存不足时停止试验。每次复跑选新输出目录。
+
+~~~powershell
+$V = "10de"
+$PathKind = "staged"
+$env:AETHER_VK_HEAP = $null
+# Radeon 共享堆测试时改用以下三行。默认堆清除该变量。
+# $V = "1002"
+# $PathKind = "mapped"
+# $env:AETHER_VK_HEAP = "shared"
+$R = "$Out\$V-$($env:AETHER_VK_HEAP)"
+python -B tests\windows_vulkan.py run --dir "$Out\gpu" --vendor $V --report "$R\smoke.json"
+python -B tests\windows_vulkan.py run --dir "$Out\states" --vendor $V --states --report "$R\states.json"
+$gpu = @("--prebuilt","$Out\gpu","--device","vulkan","--provider","$Kit\runtime\device\vulkan.dll","--vulkan-vendor",$V,"--cap-mib","512")
+python -B tests\quantum_scale.py @gpu --only dense tasks --backends llvm c --work-dir "$R\scale"
+python -B tests\quantum_scale.py @gpu --mode stress --only pressure --backends llvm --work-dir "$R\pressure"
+python -IB tests\consolidation041\windows_schedule.py --kit "$Kit" --cc "$Clang" --vendor $V --readback $PathKind --out "$R\cost"
+~~~
+
+独显读回对照使用两次执行的相同二进制。测试程序及脚本均需包含 `held` 记账字段（`cc10069` 或更新版本）。
+
+~~~powershell
+$env:AETHER_VK_HEAP = $null
+$vk = @("--kit","$Kit","--vendor","10de","--readback","staged")
+python -IB tests\consolidation041\vulkan_readback.py @vk --cc "$Clang" --tight --sessions 1 --work-dir "$Out\cap"
+python -IB tests\consolidation041\vulkan_readback.py @vk --prebuilt "$Out\cap" --sessions 6 --work-dir "$Out\pairs"
+~~~
+
 ## 使用与复验
 
 ### 固定当前开发包
@@ -510,12 +638,6 @@ python3 -B tests/quantum_scale.py --compiler "$KIT/aethc-native" --bin-dir "$KIT
 python3 -B tests/consolidation041/oskeys.py --work-dir "$OUT"
 ~~~
 
-- **Windows x64** 需准备目标原生 SDK、用平台文件生成的 Core 源码目录、带 C 运行库的 Clang 和已构建的 Vulkan 测试目录。下面的 PowerShell 变量依次为 `$Kit`、`$WindowsCore`、`$Clang`、`$VkTests` 和新建的 `$Out`。阶段 2 自举、原生密钥 API 和实际 GPU 提交分别验收。
-
-~~~powershell
-python -B tests/bootstrap_windows_native.py --compiler "$Kit\aethc-native.exe" --core-source "$WindowsCore" --cc "$Clang" --work-dir "$Out\boot"
-python -B tests/consolidation041/oskeys.py --work-dir "$Out\oskeys"
-python -B tests/windows_vulkan.py run --dir "$VkTests"
-~~~
+- **Windows x64** 已完成[本机验收](#windows-x64-实测)。另见[系统密钥、公开向量及流式文件复验](SECURITY041.md#windows-复验)。
 
 - **Fold6 浏览器** 在有授权的测试窗口再用 `sh scripts/build_web.sh preview "$R/web-D" 8032` 从 Mac 回环口提供静态站点，经指定设备的本地端口转发访问 `http://127.0.0.1:8032/lab/`。按 [Web 说明](WEB.md)记录实际适配器、回退原因、同一线路的标量与 GPU 输出、暂停、恢复、失效重试。关闭预览并只撤去本次建立的转发。WAMR 的结果没有替代这项检查。

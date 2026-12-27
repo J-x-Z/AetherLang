@@ -24,9 +24,76 @@
 
 `C` 为冻结的 0.4 SDK 及其库，`D` 为该轮候选，`E` 为新驱动加旧库，`F` 为旧驱动加新库。`A` 与 `B` 使用同一份历史源码与库，分别由 0.3.3、0.4 编译。`G` 只在服务中使用，表示 D 启用认证装载。`review` 是调查标记。`ns`、`µs`、`ms` 分别为纳秒、微秒、毫秒，`bytes` 为字节，MiB 为 2²⁰ B。百分比字段 `drop` 为耗时降幅，`gain` 为吞吐增幅，`rise` 为增幅，需要结合字段看正负。未跨不同任务或精度算总分。
 
+## Windows 实机数据
+
+[原生工具与保护](windows-native.json)、[168 项规模记录](windows-scale.csv)、[检查点、预算和启动探针](windows-quantum.json)、[完整状态](windows-states.json)、[显存窗口](windows-readback.json)和[调度样本](windows-schedule.json)是追加的 Windows 数据。各组的版本与指标见[实测报告](../../CONSOLIDATION041.md#windows-x64-实测)。`windows-scale.csv` 中 `headroom_B` 是启动前探测到的可用内存，`ceiling_B` 为施加保留和试验上限后的额度。`rss` 为进程峰值工作集字节数，`peak` 为运行时设备队列的峰值字节数。完整状态的 `engine=1` 表示 CPU FP32，`engine=3` 表示 Vulkan，`repeat=0/1` 对应 GPU 默认和大窗口请求。调度器保留原始 `p95_ns` 字段以核对协议，三次热样本无法估计尾延迟。本文只比较每进程的中位数。
+
+从检出根目录执行下面的命令即可复核六份文件。无需访问 Windows 或加载外部程序。检查包摘要关联、资源拒绝、不同预算的逐段提交数、调度缓存和各组配对的降幅。最后一列为耗时或字节数降幅百分比，负数表示增加。
+
+~~~sh
+python3 -IB - <<'PY'
+import csv, json, sys
+from pathlib import Path
+from statistics import median
+sys.path.insert(0, 'tests/consolidation041')
+from vulkan_readback import verify as readback
+from windows_schedule import verify as schedule
+p = Path('docs/results/consolidation041')
+def get(key):
+    return json.loads((p / ('windows-' + key + '.json')).read_bytes())
+kit = get('native')
+pin = kit['candidate_pins']
+assert kit['rebuild']['differing'] == [] and kit['rebuild']['files'] == 657
+assert kit['candidate']['manifest_sha256'] == kit['rebuild']['manifest_sha256'] == pin['manifest']
+assert all(s['status'] == 0 for s in kit['candidate']['stages'])
+assert [len(s['exercises']) for s in kit['stream']] == [62,70]
+with (p / 'windows-scale.csv').open(encoding='utf-8') as f:
+    rows = list(csv.DictReader(f))
+assert len(rows) == 168 and sum(r['status']=='passed' for r in rows) == 166
+assert all(r['status']=='passed' or (r['run'],r['q'],r['count'],r['status']) ==
+           ('apu','22','2','blocked') for r in rows)
+assert all(r['retained'] in ('', '0') for r in rows)
+for v, result in get('quantum')['pressure'].items():
+    assert [(c['q'],c['status']) for c in result['cases']] == [(24,'passed'),(26,'skipped'),(28,'skipped')]
+    for c in result['cases'][1:]:
+        assert c['plan']['combined'] > c['memory']['budget'] and not c.get('rows')
+for v, d in get('states')['devices'].items():
+    a = [r for c in d['cases'] for r in c.get('rows',[]) if r['engine']==3]
+    assert len(a)==12 and all(r['amplitudes']==4194304 for r in a)
+    assert {k:max(r[k] for r in a) for k in d['gpu_maxima']} == d['gpu_maxima']
+for mode in ('tight','paired'):
+    d = get('readback')[mode]
+    assert d['manifest'] == pin['manifest']
+    for b, s in d['summary'].items():
+        a = [readback(r['rows'],d['vendor'],True,r['first_large'],d['tight'])
+             for r in d['runs'] if r['backend']==b]
+        assert [median(t) for t in zip(*a)] == s['median_ns']
+        assert median(100*(x-y)/x for x,y in a) == s['median_reduction_pct']
+d = get('schedule')
+assert len(d['runs'])==13 and d['kit']==pin
+for r in d['runs']:
+    s = r['summary']
+    assert s['provider_sha256']==pin['sha256']['runtime/device/vulkan.dll']
+    assert s['runtime_sha256']==pin['sha256']['aether-schedule.exe']
+    assert sum(k.startswith('reject_') and v==2 for k,v in s['exit_codes'].items())==5
+    result=schedule(r['bench'],s['vendor'],s['runtime_sha256'],s['readback'])
+    assert all(s[k]==v for k,v in result.items())
+for metric in d['local_to_shared']:
+    def column(label):
+        return [(r['bench'][metric] if metric in ('cold_ns','rss_peak_bytes') else
+                 median(x[metric] for x in r['bench']['samples'][1:]))
+                for r in d['runs'] if r['label']==label]
+    a,b = column('local'),column('shared')
+    assert len(a)==len(b)==6
+    drop=median(100*(x-y)/x for x,y in zip(a,b))
+    assert drop==d['local_to_shared'][metric]['paired_reduction_pct']['median']
+    print(metric,median(a),median(b),round(drop,2))
+PY
+~~~
+
 ## 外置卷与原始记录
 
-完整开发记录在 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/consolidation-041-20261227`，以下称为 `BASE`。`PROGRESS.md` 记录开始时间、候选变更、未通过的试验和复验。D1 在根目录，后续的 `final`、`candidate`、`verified`、`daily`、`validated`、`consolidated`、`qualified`、`integrated` 依次为 D2–D9。各自的 `raw` 存放试验，`logs` 存放命令输出。名称描述当时工作阶段，只有 `integrated` 对应本轮最终开发包。不要在已有结果目录内重复构建。
+完整开发记录在 `/Volumes/WINDOWS/work/aetherlang-upgrade-work/consolidation-041-20261227`，以下称为 `BASE`。`PROGRESS.md` 记录开始时间、候选变更、未通过的试验和复验。D1 在根目录，后续的 `final`、`candidate`、`verified`、`daily`、`validated`、`consolidated`、`qualified`、`integrated` 依次为 D2–D9。各自的 `raw` 存放试验，`logs` 存放命令输出。`integrated` 对应 macOS 开发包，Windows 独立构建和原始记录在同级 Windows 试验目录。后者的 `summary.py` 从 `raw` 生成上述六份结果，未追加到原有 macOS 样本索引。不要在已有结果目录内重复构建。
 
 [samples.csv](samples.csv)索引本报告使用的原始记录，路径均相对于 `BASE`。同一文件可被多个表引用，`group` 用 `+` 连接。索引保留哈希与字节数，不把外置卷的可执行程序、数据库、凭据、外部工程或全部逐帧轨迹导入 Git。以下使用 Python 3.11 或更新版本，在本机现有检出内核对索引，并从一个已完成的试验重算分位与配对。
 

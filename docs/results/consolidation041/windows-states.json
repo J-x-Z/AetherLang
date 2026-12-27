@@ -1,0 +1,659 @@
+{
+  "schema": "aether.windows.state/1",
+  "kit": {
+    "commit": "17acd159b506d8a3097a0dd00d16441af041e848",
+    "manifest": "f8057d691a389113d630c283d53ff3d23de9921ecb3a04111c2243204afa1cda",
+    "version": "0.4.0-dev",
+    "sha256": {
+      "aethc.exe": "6cca7d024c0e0f5f4fc08d608164602d0b5d750e249b37774c214562251b0e48",
+      "aether-schedule.exe": "b1571e026a4f2675181f60338028e60cc706f3817c883ca4921542c1c311913c",
+      "jxz.exe": "8ab8e462385358ff74be6e84f746a80e76c02a6b0fe118d4d4368f671e649125",
+      "runtime/device/statevector-vulkan.adk": "49e674b283a71f57766deb9bfcfd8ac6c4a0053651770a58484cc549fe962d66",
+      "runtime/device/vqpu-vulkan.adk": "d4d728237753764e3a0a58f023560abe71ba33e136fd7fcea3372ec8006d4673",
+      "runtime/device/vulkan.dll": "a137d7b29fdf1d23ce0f7307a6e054960170312d0af4a7bf72e0c9f06e1f9db6",
+      "stdlib/device.aeth": "ae2bdecacf5fa37b1281b16104bb24ee4fa9787289d3fc812a3ccff8ea0cd005",
+      "stdlib/statevector.aeth": "29ef07bf1567b4c1f522b4c70b657bf5b1e32e4e76bb10a3130912cfaedc4a82",
+      "stdlib/statevector_device.aeth": "c103062c268db441e26d4163cc2de0876c2c13d4b66532497cd2bdf58d94d45b"
+    }
+  },
+  "devices": {
+    "10de": {
+      "raw_sha256": "171772e3c47037448c41b4c611d23e36005d37e3f96b602dd51d6107566e388f",
+      "heap": "default",
+      "binaries": {
+        "aether_vulkan.dll": "a137d7b29fdf1d23ce0f7307a6e054960170312d0af4a7bf72e0c9f06e1f9db6",
+        "loader.obj": "ad62bf253f7362a9d4b170cd0d1333cd58300416b8f08a8d4457ca2bf9676bce",
+        "sv_budget-c.exe": "05279da7f311dcd2154996e0a133e57c714817fa6f7a4299ff4a81731356e750",
+        "sv_budget-llvm.exe": "82e79da1d8b117b53b7a139dee6aea3a766a4ed24cb9a1e5d1951116fb11ce43",
+        "sv_cases-c.exe": "e31a82463559a6a2d2b094dbb988500fd1b8bf3599dc0740b2d9301341fca6e1",
+        "sv_cases-llvm.exe": "82c411a2504fc4114c00309cba42683d10bd4039f9e4952e32222302c2ad410a",
+        "statevector-vulkan.adk": "49e674b283a71f57766deb9bfcfd8ac6c4a0053651770a58484cc549fe962d66"
+      },
+      "cases": [
+        {
+          "binary": "sv_budget-c.exe",
+          "preflight": [
+            "preflight q=22 batch=1 host=33578048 device=34713724",
+            "preflight q=16 batch=64 host=33959984 device=35094652",
+            "preflight q=14 batch=256 host=33963056 device=35094652",
+            "preflight q=12 batch=1024 host=33975344 device=35094652",
+            "preflight q=23 batch=1 host=67132480 device=68268156",
+            "preflight q=24 batch=1 host=134241344 device=135377020",
+            "preflight q=26 batch=1 host=536894528 device=538030204",
+            "preflight q=28 batch=1 host=2147507264 device=2148642940"
+          ],
+          "exit": 0
+        },
+        {
+          "binary": "sv_cases-c.exe",
+          "exit": 0,
+          "rows": [
+            {
+              "engine": 1,
+              "repeat": 0,
+              "gates": 10,
+              "amplitudes": 4194304,
+              "nonzero": 4,
+              "component": 5.8740532438150694e-09,
+              "norm": 9.217401508720968e-09,
+              "probability_l1": 1.114161865545249e-08,
+              "x_error": 0,
+              "z_error": 1.3877787807814457e-17,
+              "p1_reduction": 2.9802322387695312e-08
+            },
+            {
+              "engine": 3,
+              "repeat": 0,
+              "gates": 10,
+              "amplitudes": 4194304,
+              "nonzero": 4,
+              "component": 5.3730591531575556e-08,
+              "norm": 1.4260137382038351e-07,
+              "probability_l1": 1.4260137340404988e-07,
+              "x_error": 0,
+              "z_error": 1.3877787807814457e-17,
+              "p1_reduction": 5.960464477539063e-08
+            },
+            {
+              "engine": 3,
+              "repeat": 1,
+              "gates": 10,
+              "amplitudes": 4194304,
+              "nonzero": 4,
+              "component": 5.3730591531575556e-08,
+              "norm": 1.4260137382038351e-07,
+              "probability_l1": 1.4260137340404988e-07,
+              "x_error": 0,
+              "z_error": 1.3877787807814457e-17,
+              "p1_reduction": 5.960464477539063e-08
+            },
+            {
+              "engine": 1,
+              "repeat": 0,
+              "gates": 22,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 4.7566736519674e-10,
+              "norm": 3.9032667031868584e-07,
+              "probability_l1": 4.1208658262287094e-07,
+              "x_error": 3.90616680778777e-07,
+              "z_error": 2.9817879828447635e-08,
+              "p1_reduction": 1.8043247407284468e-07
+            },
+            {
+              "engine": 3,
+              "repeat": 0,
+              "gates": 22,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 4.7566736519674e-10,
+              "norm": 3.9032667031868584e-07,
+              "probability_l1": 4.1208658262287094e-07,
+              "x_error": 3.90616680778777e-07,
+              "z_error": 2.9817879828447635e-08,
+              "p1_reduction": 1.8043247407284468e-07
+            },
+            {
+              "engine": 3,
+              "repeat": 1,
+              "gates": 22,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 4.7566736519674e-10,
+              "norm": 3.9032667031868584e-07,
+              "probability_l1": 4.1208658262287094e-07,
+              "x_error": 3.90616680778777e-07,
+              "z_error": 2.9817879828447635e-08,
+              "p1_reduction": 1.8043247407284468e-07
+            },
+            {
+              "engine": 1,
+              "repeat": 0,
+              "gates": 48,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 5.851167519249634e-10,
+              "norm": 4.4387592401662346e-07,
+              "probability_l1": 4.7214842113911086e-07,
+              "x_error": 4.4416459732410374e-07,
+              "z_error": 1.5750007655501372e-09,
+              "p1_reduction": 2.227025427403717e-07
+            },
+            {
+              "engine": 3,
+              "repeat": 0,
+              "gates": 48,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 5.571644276589766e-10,
+              "norm": 4.4364608431379793e-07,
+              "probability_l1": 4.6853326555717394e-07,
+              "x_error": 4.4393196974024107e-07,
+              "z_error": 1.4782810222246576e-09,
+              "p1_reduction": 2.220913623007803e-07
+            },
+            {
+              "engine": 3,
+              "repeat": 1,
+              "gates": 48,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 5.571644276589766e-10,
+              "norm": 4.4364608431379793e-07,
+              "probability_l1": 4.6853326555717394e-07,
+              "x_error": 4.4393196974024107e-07,
+              "z_error": 1.4782810222246576e-09,
+              "p1_reduction": 2.220913623007803e-07
+            }
+          ],
+          "lines": [
+            "device=NVIDIA GeForce RTX 3060 Laptop GPU driver=18086303161663488 id=18545668793632",
+            "q=3 batch=1 shots=0 groups=1 cpu_err=5.8741e-09 err=5.3731e-08 gpu_ns=28032 queue_ns=0",
+            "q=6 batch=64 shots=1000 groups=64 cpu_err=4.3158e-08 err=5.3731e-08 gpu_ns=36480 queue_ns=0",
+            "q=10 batch=4 shots=0 groups=32 cpu_err=4.3158e-08 err=5.3731e-08 gpu_ns=34016 queue_ns=0",
+            "q=17 batch=1 shots=4096 groups=1024 cpu_err=5.8741e-09 err=5.3731e-08 gpu_ns=112800 queue_ns=0",
+            "q=22 batch=1 shots=4096 groups=1024 cpu_err=5.8741e-09 err=5.3731e-08 gpu_ns=2502304 queue_ns=0",
+            "q=22 batch=1 shots=4096 groups=1024 cpu_err=4.7567e-10 err=4.7567e-10 gpu_ns=5452416 queue_ns=0",
+            "q=22 batch=1 shots=4096 groups=1024 cpu_err=5.8512e-10 err=5.5716e-10 gpu_ns=11639232 queue_ns=0",
+            "submits=140 passes=264 peak=37763184 failed=0"
+          ]
+        },
+        {
+          "binary": "sv_budget-llvm.exe",
+          "preflight": [
+            "preflight q=22 batch=1 host=33578048 device=34713724",
+            "preflight q=16 batch=64 host=33959984 device=35094652",
+            "preflight q=14 batch=256 host=33963056 device=35094652",
+            "preflight q=12 batch=1024 host=33975344 device=35094652",
+            "preflight q=23 batch=1 host=67132480 device=68268156",
+            "preflight q=24 batch=1 host=134241344 device=135377020",
+            "preflight q=26 batch=1 host=536894528 device=538030204",
+            "preflight q=28 batch=1 host=2147507264 device=2148642940"
+          ],
+          "exit": 0
+        },
+        {
+          "binary": "sv_cases-llvm.exe",
+          "exit": 0,
+          "rows": [
+            {
+              "engine": 1,
+              "repeat": 0,
+              "gates": 10,
+              "amplitudes": 4194304,
+              "nonzero": 4,
+              "component": 5.8740532438150694e-09,
+              "norm": 9.217401508720968e-09,
+              "probability_l1": 1.114161865545249e-08,
+              "x_error": 0,
+              "z_error": 1.3877787807814457e-17,
+              "p1_reduction": 2.9802322387695312e-08
+            },
+            {
+              "engine": 3,
+              "repeat": 0,
+              "gates": 10,
+              "amplitudes": 4194304,
+              "nonzero": 4,
+              "component": 5.3730591531575556e-08,
+              "norm": 1.4260137382038351e-07,
+              "probability_l1": 1.4260137340404988e-07,
+              "x_error": 0,
+              "z_error": 1.3877787807814457e-17,
+              "p1_reduction": 5.960464477539063e-08
+            },
+            {
+              "engine": 3,
+              "repeat": 1,
+              "gates": 10,
+              "amplitudes": 4194304,
+              "nonzero": 4,
+              "component": 5.3730591531575556e-08,
+              "norm": 1.4260137382038351e-07,
+              "probability_l1": 1.4260137340404988e-07,
+              "x_error": 0,
+              "z_error": 1.3877787807814457e-17,
+              "p1_reduction": 5.960464477539063e-08
+            },
+            {
+              "engine": 1,
+              "repeat": 0,
+              "gates": 22,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 4.7566736519674e-10,
+              "norm": 3.9032667031868584e-07,
+              "probability_l1": 4.1208658262287094e-07,
+              "x_error": 3.90616680778777e-07,
+              "z_error": 2.9817879828447635e-08,
+              "p1_reduction": 1.8043247407284468e-07
+            },
+            {
+              "engine": 3,
+              "repeat": 0,
+              "gates": 22,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 4.7566736519674e-10,
+              "norm": 3.9032667031868584e-07,
+              "probability_l1": 4.1208658262287094e-07,
+              "x_error": 3.90616680778777e-07,
+              "z_error": 2.9817879828447635e-08,
+              "p1_reduction": 1.8043247407284468e-07
+            },
+            {
+              "engine": 3,
+              "repeat": 1,
+              "gates": 22,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 4.7566736519674e-10,
+              "norm": 3.9032667031868584e-07,
+              "probability_l1": 4.1208658262287094e-07,
+              "x_error": 3.90616680778777e-07,
+              "z_error": 2.9817879828447635e-08,
+              "p1_reduction": 1.8043247407284468e-07
+            },
+            {
+              "engine": 1,
+              "repeat": 0,
+              "gates": 48,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 5.851167519249634e-10,
+              "norm": 4.4387592401662346e-07,
+              "probability_l1": 4.7214842113911086e-07,
+              "x_error": 4.4416459732410374e-07,
+              "z_error": 1.5750007655501372e-09,
+              "p1_reduction": 2.227025427403717e-07
+            },
+            {
+              "engine": 3,
+              "repeat": 0,
+              "gates": 48,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 5.571644276589766e-10,
+              "norm": 4.4364608431379793e-07,
+              "probability_l1": 4.6853326555717394e-07,
+              "x_error": 4.4393196974024107e-07,
+              "z_error": 1.4782810222246576e-09,
+              "p1_reduction": 2.220913623007803e-07
+            },
+            {
+              "engine": 3,
+              "repeat": 1,
+              "gates": 48,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 5.571644276589766e-10,
+              "norm": 4.4364608431379793e-07,
+              "probability_l1": 4.6853326555717394e-07,
+              "x_error": 4.4393196974024107e-07,
+              "z_error": 1.4782810222246576e-09,
+              "p1_reduction": 2.220913623007803e-07
+            }
+          ],
+          "lines": [
+            "device=NVIDIA GeForce RTX 3060 Laptop GPU driver=18086303161663488 id=18545668793632",
+            "q=3 batch=1 shots=0 groups=1 cpu_err=5.8741e-09 err=5.3731e-08 gpu_ns=30080 queue_ns=0",
+            "q=6 batch=64 shots=1000 groups=64 cpu_err=4.3158e-08 err=5.3731e-08 gpu_ns=38336 queue_ns=0",
+            "q=10 batch=4 shots=0 groups=32 cpu_err=4.3158e-08 err=5.3731e-08 gpu_ns=34912 queue_ns=0",
+            "q=17 batch=1 shots=4096 groups=1024 cpu_err=5.8741e-09 err=5.3731e-08 gpu_ns=117056 queue_ns=0",
+            "q=22 batch=1 shots=4096 groups=1024 cpu_err=5.8741e-09 err=5.3731e-08 gpu_ns=2467136 queue_ns=0",
+            "q=22 batch=1 shots=4096 groups=1024 cpu_err=4.7567e-10 err=4.7567e-10 gpu_ns=5393632 queue_ns=0",
+            "q=22 batch=1 shots=4096 groups=1024 cpu_err=5.8512e-10 err=5.5716e-10 gpu_ns=10735104 queue_ns=0",
+            "submits=140 passes=264 peak=37763184 failed=0"
+          ]
+        }
+      ],
+      "gpu_maxima": {
+        "component": 5.3730591531575556e-08,
+        "norm": 4.4364608431379793e-07,
+        "probability_l1": 4.6853326555717394e-07,
+        "x_error": 4.4393196974024107e-07,
+        "z_error": 2.9817879828447635e-08,
+        "p1_reduction": 2.220913623007803e-07
+      }
+    },
+    "1002": {
+      "raw_sha256": "a452f692b0ec580f2c3a6f771fe423b928c4da1c997389623f6848c35b6525bc",
+      "heap": "shared",
+      "binaries": {
+        "aether_vulkan.dll": "a137d7b29fdf1d23ce0f7307a6e054960170312d0af4a7bf72e0c9f06e1f9db6",
+        "loader.obj": "ad62bf253f7362a9d4b170cd0d1333cd58300416b8f08a8d4457ca2bf9676bce",
+        "sv_budget-c.exe": "05279da7f311dcd2154996e0a133e57c714817fa6f7a4299ff4a81731356e750",
+        "sv_budget-llvm.exe": "82e79da1d8b117b53b7a139dee6aea3a766a4ed24cb9a1e5d1951116fb11ce43",
+        "sv_cases-c.exe": "e31a82463559a6a2d2b094dbb988500fd1b8bf3599dc0740b2d9301341fca6e1",
+        "sv_cases-llvm.exe": "82c411a2504fc4114c00309cba42683d10bd4039f9e4952e32222302c2ad410a",
+        "statevector-vulkan.adk": "49e674b283a71f57766deb9bfcfd8ac6c4a0053651770a58484cc549fe962d66"
+      },
+      "cases": [
+        {
+          "binary": "sv_budget-c.exe",
+          "preflight": [
+            "preflight q=22 batch=1 host=33578048 device=34713724",
+            "preflight q=16 batch=64 host=33959984 device=35094652",
+            "preflight q=14 batch=256 host=33963056 device=35094652",
+            "preflight q=12 batch=1024 host=33975344 device=35094652",
+            "preflight q=23 batch=1 host=67132480 device=68268156",
+            "preflight q=24 batch=1 host=134241344 device=135377020",
+            "preflight q=26 batch=1 host=536894528 device=538030204",
+            "preflight q=28 batch=1 host=2147507264 device=2148642940"
+          ],
+          "exit": 0
+        },
+        {
+          "binary": "sv_cases-c.exe",
+          "exit": 0,
+          "rows": [
+            {
+              "engine": 1,
+              "repeat": 0,
+              "gates": 10,
+              "amplitudes": 4194304,
+              "nonzero": 4,
+              "component": 5.8740532438150694e-09,
+              "norm": 9.217401508720968e-09,
+              "probability_l1": 1.114161865545249e-08,
+              "x_error": 0,
+              "z_error": 1.3877787807814457e-17,
+              "p1_reduction": 2.9802322387695312e-08
+            },
+            {
+              "engine": 3,
+              "repeat": 0,
+              "gates": 10,
+              "amplitudes": 4194304,
+              "nonzero": 4,
+              "component": 5.8740532438150694e-09,
+              "norm": 9.217401508720968e-09,
+              "probability_l1": 1.114161865545249e-08,
+              "x_error": 0,
+              "z_error": 1.3877787807814457e-17,
+              "p1_reduction": 2.9802322387695312e-08
+            },
+            {
+              "engine": 3,
+              "repeat": 1,
+              "gates": 10,
+              "amplitudes": 4194304,
+              "nonzero": 4,
+              "component": 5.8740532438150694e-09,
+              "norm": 9.217401508720968e-09,
+              "probability_l1": 1.114161865545249e-08,
+              "x_error": 0,
+              "z_error": 1.3877787807814457e-17,
+              "p1_reduction": 2.9802322387695312e-08
+            },
+            {
+              "engine": 1,
+              "repeat": 0,
+              "gates": 22,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 4.7566736519674e-10,
+              "norm": 3.9032667031868584e-07,
+              "probability_l1": 4.1208658262287094e-07,
+              "x_error": 3.90616680778777e-07,
+              "z_error": 2.9817879828447635e-08,
+              "p1_reduction": 1.8043247407284468e-07
+            },
+            {
+              "engine": 3,
+              "repeat": 0,
+              "gates": 22,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 4.7566736519674e-10,
+              "norm": 3.9032667031868584e-07,
+              "probability_l1": 4.1208658262287094e-07,
+              "x_error": 3.90616680778777e-07,
+              "z_error": 2.9817879828447635e-08,
+              "p1_reduction": 1.8043247407284468e-07
+            },
+            {
+              "engine": 3,
+              "repeat": 1,
+              "gates": 22,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 4.7566736519674e-10,
+              "norm": 3.9032667031868584e-07,
+              "probability_l1": 4.1208658262287094e-07,
+              "x_error": 3.90616680778777e-07,
+              "z_error": 2.9817879828447635e-08,
+              "p1_reduction": 1.8043247407284468e-07
+            },
+            {
+              "engine": 1,
+              "repeat": 0,
+              "gates": 48,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 5.851167519249634e-10,
+              "norm": 4.4387592401662346e-07,
+              "probability_l1": 4.7214842113911086e-07,
+              "x_error": 4.4416459732410374e-07,
+              "z_error": 1.5750007655501372e-09,
+              "p1_reduction": 2.227025427403717e-07
+            },
+            {
+              "engine": 3,
+              "repeat": 0,
+              "gates": 48,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 5.851167519249634e-10,
+              "norm": 4.4387592401662346e-07,
+              "probability_l1": 4.7214842113911086e-07,
+              "x_error": 4.4416459732410374e-07,
+              "z_error": 1.5750007655501372e-09,
+              "p1_reduction": 2.227025427403717e-07
+            },
+            {
+              "engine": 3,
+              "repeat": 1,
+              "gates": 48,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 5.851167519249634e-10,
+              "norm": 4.4387592401662346e-07,
+              "probability_l1": 4.7214842113911086e-07,
+              "x_error": 4.4416459732410374e-07,
+              "z_error": 1.5750007655501372e-09,
+              "p1_reduction": 2.227025427403717e-07
+            }
+          ],
+          "lines": [
+            "device=AMD Radeon(TM) Graphics driver=18068291767501079 id=17600775984696",
+            "q=3 batch=1 shots=0 groups=1 cpu_err=5.8741e-09 err=5.8741e-09 gpu_ns=61320 queue_ns=0",
+            "q=6 batch=64 shots=1000 groups=64 cpu_err=4.3158e-08 err=4.3158e-08 gpu_ns=83160 queue_ns=0",
+            "q=10 batch=4 shots=0 groups=32 cpu_err=4.3158e-08 err=4.3158e-08 gpu_ns=88440 queue_ns=0",
+            "q=17 batch=1 shots=4096 groups=1024 cpu_err=5.8741e-09 err=5.8741e-09 gpu_ns=1637440 queue_ns=0",
+            "q=22 batch=1 shots=4096 groups=1024 cpu_err=5.8741e-09 err=5.8741e-09 gpu_ns=34144370 queue_ns=0",
+            "q=22 batch=1 shots=4096 groups=1024 cpu_err=4.7567e-10 err=4.7567e-10 gpu_ns=69319290 queue_ns=0",
+            "q=22 batch=1 shots=4096 groups=1024 cpu_err=5.8512e-10 err=5.8512e-10 gpu_ns=124396490 queue_ns=0",
+            "submits=14 passes=264 peak=33568880 failed=0"
+          ]
+        },
+        {
+          "binary": "sv_budget-llvm.exe",
+          "preflight": [
+            "preflight q=22 batch=1 host=33578048 device=34713724",
+            "preflight q=16 batch=64 host=33959984 device=35094652",
+            "preflight q=14 batch=256 host=33963056 device=35094652",
+            "preflight q=12 batch=1024 host=33975344 device=35094652",
+            "preflight q=23 batch=1 host=67132480 device=68268156",
+            "preflight q=24 batch=1 host=134241344 device=135377020",
+            "preflight q=26 batch=1 host=536894528 device=538030204",
+            "preflight q=28 batch=1 host=2147507264 device=2148642940"
+          ],
+          "exit": 0
+        },
+        {
+          "binary": "sv_cases-llvm.exe",
+          "exit": 0,
+          "rows": [
+            {
+              "engine": 1,
+              "repeat": 0,
+              "gates": 10,
+              "amplitudes": 4194304,
+              "nonzero": 4,
+              "component": 5.8740532438150694e-09,
+              "norm": 9.217401508720968e-09,
+              "probability_l1": 1.114161865545249e-08,
+              "x_error": 0,
+              "z_error": 1.3877787807814457e-17,
+              "p1_reduction": 2.9802322387695312e-08
+            },
+            {
+              "engine": 3,
+              "repeat": 0,
+              "gates": 10,
+              "amplitudes": 4194304,
+              "nonzero": 4,
+              "component": 5.8740532438150694e-09,
+              "norm": 9.217401508720968e-09,
+              "probability_l1": 1.114161865545249e-08,
+              "x_error": 0,
+              "z_error": 1.3877787807814457e-17,
+              "p1_reduction": 2.9802322387695312e-08
+            },
+            {
+              "engine": 3,
+              "repeat": 1,
+              "gates": 10,
+              "amplitudes": 4194304,
+              "nonzero": 4,
+              "component": 5.8740532438150694e-09,
+              "norm": 9.217401508720968e-09,
+              "probability_l1": 1.114161865545249e-08,
+              "x_error": 0,
+              "z_error": 1.3877787807814457e-17,
+              "p1_reduction": 2.9802322387695312e-08
+            },
+            {
+              "engine": 1,
+              "repeat": 0,
+              "gates": 22,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 4.7566736519674e-10,
+              "norm": 3.9032667031868584e-07,
+              "probability_l1": 4.1208658262287094e-07,
+              "x_error": 3.90616680778777e-07,
+              "z_error": 2.9817879828447635e-08,
+              "p1_reduction": 1.8043247407284468e-07
+            },
+            {
+              "engine": 3,
+              "repeat": 0,
+              "gates": 22,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 4.7566736519674e-10,
+              "norm": 3.9032667031868584e-07,
+              "probability_l1": 4.1208658262287094e-07,
+              "x_error": 3.90616680778777e-07,
+              "z_error": 2.9817879828447635e-08,
+              "p1_reduction": 1.8043247407284468e-07
+            },
+            {
+              "engine": 3,
+              "repeat": 1,
+              "gates": 22,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 4.7566736519674e-10,
+              "norm": 3.9032667031868584e-07,
+              "probability_l1": 4.1208658262287094e-07,
+              "x_error": 3.90616680778777e-07,
+              "z_error": 2.9817879828447635e-08,
+              "p1_reduction": 1.8043247407284468e-07
+            },
+            {
+              "engine": 1,
+              "repeat": 0,
+              "gates": 48,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 5.851167519249634e-10,
+              "norm": 4.4387592401662346e-07,
+              "probability_l1": 4.7214842113911086e-07,
+              "x_error": 4.4416459732410374e-07,
+              "z_error": 1.5750007655501372e-09,
+              "p1_reduction": 2.227025427403717e-07
+            },
+            {
+              "engine": 3,
+              "repeat": 0,
+              "gates": 48,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 5.851167519249634e-10,
+              "norm": 4.4387592401662346e-07,
+              "probability_l1": 4.7214842113911086e-07,
+              "x_error": 4.4416459732410374e-07,
+              "z_error": 1.5750007655501372e-09,
+              "p1_reduction": 2.227025427403717e-07
+            },
+            {
+              "engine": 3,
+              "repeat": 1,
+              "gates": 48,
+              "amplitudes": 4194304,
+              "nonzero": 4194304,
+              "component": 5.851167519249634e-10,
+              "norm": 4.4387592401662346e-07,
+              "probability_l1": 4.7214842113911086e-07,
+              "x_error": 4.4416459732410374e-07,
+              "z_error": 1.5750007655501372e-09,
+              "p1_reduction": 2.227025427403717e-07
+            }
+          ],
+          "lines": [
+            "device=AMD Radeon(TM) Graphics driver=18068291767501079 id=17600775984696",
+            "q=3 batch=1 shots=0 groups=1 cpu_err=5.8741e-09 err=5.8741e-09 gpu_ns=70520 queue_ns=0",
+            "q=6 batch=64 shots=1000 groups=64 cpu_err=4.3158e-08 err=4.3158e-08 gpu_ns=114440 queue_ns=0",
+            "q=10 batch=4 shots=0 groups=32 cpu_err=4.3158e-08 err=4.3158e-08 gpu_ns=78680 queue_ns=0",
+            "q=17 batch=1 shots=4096 groups=1024 cpu_err=5.8741e-09 err=5.8741e-09 gpu_ns=1316880 queue_ns=0",
+            "q=22 batch=1 shots=4096 groups=1024 cpu_err=5.8741e-09 err=5.8741e-09 gpu_ns=30896720 queue_ns=0",
+            "q=22 batch=1 shots=4096 groups=1024 cpu_err=4.7567e-10 err=4.7567e-10 gpu_ns=66256320 queue_ns=0",
+            "q=22 batch=1 shots=4096 groups=1024 cpu_err=5.8512e-10 err=5.8512e-10 gpu_ns=125807070 queue_ns=0",
+            "submits=14 passes=264 peak=33568880 failed=0"
+          ]
+        }
+      ],
+      "gpu_maxima": {
+        "component": 5.8740532438150694e-09,
+        "norm": 4.4387592401662346e-07,
+        "probability_l1": 4.7214842113911086e-07,
+        "x_error": 4.4416459732410374e-07,
+        "z_error": 2.9817879828447635e-08,
+        "p1_reduction": 2.227025427403717e-07
+      }
+    }
+  }
+}
