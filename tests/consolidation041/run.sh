@@ -7,7 +7,7 @@ help() {
 Usage: run.sh quick|cpu|ordered|hardware|mixed|security|service|web KIT OUT [FROZEN]
   KIT and FROZEN contain aethc-native and stdlib. OUT is a scratch volume.
   quick, cpu, service  require FROZEN. cpu uses the frozen 0.4 manifest.
-  ordered              repeats the bitwise oracle with both drivers at O0/O2/O3.
+  ordered              bitwise oracle and verifier agreement, both drivers at O0/O2/O3.
   hardware             M4 Metal, Vulkan, AC1 and native FP32 device matrix.
   mixed                one hour on DEVICE (default metal). No other timed runs.
   security, service    use OPENSSL and LIBCRYPTO (matching executable and library).
@@ -61,6 +61,9 @@ case "$suite" in
                     "$cc" build "$here/ordered.aeth" --sysroot "$kit" --backend "$be" "-O$opt" -o "$bin"
                     "$bin" > "$bin.log"
                     grep -x 'pairs 5439' "$bin.log"
+                    "$cc" build "$here/flow.aeth" --sysroot "$kit" --backend "$be" "-O$opt" -o "$bin-flow"
+                    "$bin-flow" > "$bin-flow.log"
+                    grep -x 'flow ok' "$bin-flow.log"
                 done
             done
         done

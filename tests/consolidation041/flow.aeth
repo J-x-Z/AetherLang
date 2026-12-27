@@ -1,0 +1,87 @@
+// The same linear body must give exactly the same status and PC after a
+// leading jump forces worklist verification. The second check is independent
+// of reachability: invalid operands anywhere take priority over flow errors.
+use result::Result;
+use qisa::*;
+extern "C" {fn printf(fmt:*u8,...)->i32;}
+
+fn compare(a:*QImage,b:*QImage,expected:i32,pc:u32)->bool {
+    let mut i:u32=0;
+    b.code[0]=qword(QA_JUMP,1,0,0);
+    while i<a.header.count { b.code[i+1]=a.code[i];i+=1; }
+    let mut p:u32=777;
+    let mut q:u32=777;
+    let first:i32=qisa_verify(a,&mut p as *u32);
+    let second:i32=qisa_verify(b,&mut q as *u32);
+    if first!=second || p+1!=q || (expected>=0 && (first!=expected || p!=pc)) {
+        printf("flow (%d,%u) (%d,%u) expected (%d,%u)\n",first,p,second,q,expected,pc);
+        return false;
+    }
+    true
+}
+fn cases(a:*QImage,b:*QImage)->bool {
+    let end:QWord=qword(QA_END,0,0,0);
+    let idle:QWord=qword(QA_YIELD,0,0,0);
+    a.code[0]=qword(QA_ALLOC,30,0,0);
+    a.code[1]=qword(QA_INIT,30,0,0);
+    a.code[2]=qword(QA_TAKE,30,0,0);
+    a.code[3]=qword(QA_MZ,30,31,0);
+    a.code[4]=qword(QA_RESET,30,0,0);
+    a.code[5]=qword(QA_FREE,30,0,0);
+    a.code[6]=qword(QA_WAIT,7,0,0);
+    a.code[7]=qword(QA_XOR,0,31,0);
+    a.code[8]=end;
+    if !compare(a,b,0,8) {return false;}
+    a.code[8]=idle;
+    if !compare(a,b,QA_FLOW,8) {return false;}
+    a.code[8]=end;a.code[6]=idle;
+    if !compare(a,b,QA_UNDEFINED,7) {return false;}
+    a.code[6]=end;
+    if !compare(a,b,QA_FLOW,7) {return false;}
+    a.code[4]=idle;
+    if !compare(a,b,QA_DIRTY,5) {return false;}
+    a.code[8]=qword(QA_INIT,31,0,0);
+    if !compare(a,b,QA_OPERAND,8) {return false;}
+    a.code[8]=end;a.code[4]=end;
+    if !compare(a,b,QA_LIFETIME,4) {return false;}
+    a.code[0]=idle;
+    if !compare(a,b,QA_LIFETIME,1) {return false;}
+    // Exhaust all triples over 16 distinct transfers, including defined
+    // bits, an unavailable control wire, aliasing operands and early END.
+    let words:[QWord;16]=[
+        qword(QA_ALLOC,0,0,0),qword(QA_INIT,0,0,0),qword(QA_TAKE,0,0,0),
+        qword(1,0,0,0),qword(8,0,1,0),qword(8,0,0,0),qword(QA_MZ,0,0,0),
+        qword(QA_RESET,0,0,0),qword(QA_FREE,0,0,0),idle,end,qword(QA_WAIT,1,0,0),
+        qword(QA_SET,31,1,0),qword(QA_XOR,0,31,0),qword(QA_XOR,31,31,0),qword(5,0,0,0)];
+    a.code[0]=qword(QA_ALLOC,0,0,0);a.code[1]=qword(QA_INIT,0,0,0);
+    a.code[5]=qword(QA_RESET,0,0,0);a.code[6]=qword(QA_FREE,0,0,0);
+    a.code[7]=idle;a.code[8]=end;
+    let mut i:u32=0;
+    while i<4096 {
+        a.code[2]=words[i&15];a.code[3]=words[(i>>4)&15];a.code[4]=words[i>>8];
+        if !compare(a,b,-1,0) {return false;}
+        i+=1;
+    }
+    true
+}
+fn run(n:u32)->Result<(),i32>{
+    let a:*QImage=qisa_new(31,32,n,1)?;
+    let b:*QImage=match qisa_new(31,32,n+1,1) {
+        Result::Ok(v)=>v,Result::Err(e)=>{qisa_free(a);return Result::Err(e);},
+    };
+    let mut ok:bool=false;
+    if n==9 {ok=cases(a,b);}
+    else {
+        let mut i:u32=0;
+        while i<n {a.code[i]=qword(QA_YIELD,0,0,0);i+=1;}
+        a.code[n-1]=qword(QA_END,0,0,0);
+        ok=compare(a,b,0,n-1);
+    }
+    qisa_free(a);qisa_free(b);
+    if !ok {return Result::Err(101);}
+    Result::Ok(())
+}
+fn check()->Result<(),i32>{run(1)?;run(9)?;run(QISA_MAX_WORDS-1)}
+fn main()->i32 {
+    return match check(){Result::Ok(_)=>{printf("flow ok\n");0},Result::Err(e)=>e};
+}

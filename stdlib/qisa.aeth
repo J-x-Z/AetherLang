@@ -226,7 +226,28 @@ fn qa_graph(image:*QImage, work:*QAWork, bad:*u32)->i32 {
     return 0;
 }
 
-// Peak auxiliary heap used by the control-flow verifier, excluding its
+// With no control transfers there is one incoming state per reachable PC.
+// Keep the exact error PC of the worklist, including the first unreachable
+// instruction after END. All operand shapes have already been checked.
+fn qa_linear(image:*QImage, bad:*u32)->i32 {
+    let mut next:QAFlow=QAFlow{live:0,ready:0,zero:0,defined:0,seen:false,queued:false};
+    let mut pc:u32=0;
+    while pc<image.header.count {
+        let w:QWord=image.code[pc];
+        let status:i32=qa_step(&mut next as *QAFlow,w);
+        if status!=0 { *bad=pc; return status; }
+        if w.op==QA_END {
+            if pc+1<image.header.count { *bad=pc+1; return QA_FLOW; }
+            *bad=pc;
+            return 0;
+        }
+        pc+=1;
+    }
+    *bad=pc-1;
+    return QA_FLOW;
+}
+
+// Worst-case auxiliary heap used by the control-flow verifier, excluding its
 // borrowed image. Counts are validated against QISA_MAX_WORDS on entry.
 pub fn qisa_verify_bytes(count:u32)->u64 {
     (count as u64)*((size_of(QAFlow) as u64)+4)
@@ -244,11 +265,15 @@ pub fn qisa_verify(image:*QImage, bad:*u32)->i32 {
         if !quantum_angle_valid(image.angles[i]) { return QA_OPERAND; }
         i+=1;
     }
+    let mut linear:bool=true;
     let mut pc:u32=0;
     while pc<h.count {
-        if !qa_shape(h,image.code[pc]) { *bad=pc; return QA_OPERAND; }
+        let w:QWord=image.code[pc];
+        if !qa_shape(h,w) { *bad=pc; return QA_OPERAND; }
+        if w.op==QA_BRANCH || w.op==QA_JUMP { linear=false; }
         pc+=1;
     }
+    if linear { return qa_linear(image,bad); }
     let states:*QAFlow=alloc_zeroed(h.count as u64,size_of(QAFlow) as u64) as *QAFlow;
     let todo:*u32=alloc_zeroed(h.count as u64,4) as *u32;
     if states==0 as *QAFlow || todo==0 as *u32 {
