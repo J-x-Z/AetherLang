@@ -108,6 +108,10 @@ if a.quantum_seed:
     if subprocess.check_output(['git', 'ls-tree', '--name-only', commit, '--', 'tools/device'], cwd=repo):
         paths.append('tools/device')
     suite_files.append('tests/package_quantum.py')
+    client = 'tests/regressions/compute/runtime.aeth'
+    if subprocess.check_output(['git', 'ls-tree', '--name-only', commit, '--', client], cwd=repo):
+        paths.append(client)
+        suite_files.append(client)
 if has_launcher:
     paths.append(launcher)
 archive = subprocess.check_output(['git', 'archive', '--format=tar', commit, *paths], cwd=repo)
@@ -191,6 +195,14 @@ def build_quantum(stage):
         products.append(inspect_pe(exe, {'_wopen', '_read'} if loader else ()))
     assets = stage/'runtime/device'
     assets.mkdir(parents=True)
+    # User-built device clients need the same public loader ABI as vqsample.
+    # Keep it tied to the archived SDK revision, including the header it uses.
+    glue = stage/'runtime/compute'
+    glue.mkdir(parents=True, exist_ok=True)
+    for name in ('loader.c', 'provider.h', 'metrics.c'):
+        src = source/'runtime/compute'/name
+        if name != 'metrics.c' or src.is_file():
+            shutil.copy2(src, glue/name)
     run('provider', [sys.executable, '-B', 'scripts/build_vulkan.py', '--zig', zig,
                      '--target', 'x86_64-windows-gnu', '--include', a.vulkan_include.resolve(strict=True),
                      '--library', a.vulkan_library.resolve(strict=True), '--output', assets/'vulkan.dll'])
@@ -212,7 +224,12 @@ for name, script in [('compiler','bootstrap_windows.py'),('jxz','bootstrap_jxz_w
     folder = work/name
     folder.mkdir()
     (folder/'zig-cache').symlink_to(cache, target_is_directory=True)
-    run(name, [sys.executable, source/'scripts'/script, '--compiler',seed,'--work-dir',folder,'--zig',zig])
+    # Older archived bootstraps lack the packaging option. Preserve their
+    # original contract rather than changing the archived source.
+    bootstrap = source/'scripts'/script
+    usage = subprocess.check_output([sys.executable, '-B', bootstrap, '--help'], cwd=source, env=env)
+    options = ['--strip'] if b'--strip' in usage.split() else []
+    run(name, [sys.executable, bootstrap, '--compiler',seed,'--work-dir',folder,'--zig',zig,*options])
     selected = Path(json.loads((folder/'latest.json').read_text())['run_dir'])
     receipt = json.loads((selected/'results.json').read_text())
     if receipt['native_windows_executed'] or any(x['status'] for x in receipt['checks']):
@@ -346,6 +363,19 @@ jxz qisa sample --json blocks bell.aqi 4096 731 6 7 1
 
 The CPU path needs no GPU driver. On compatible hardware with a Vulkan driver,
 run `python tests/package_quantum.py . --device vulkan` for the GPU comparison.
+
+For an Aether program that opens a compute queue, link the bundled loader.
+Run these commands from the kit directory with the native Clang path in $Clang.
+
+```powershell
+& $Clang -std=c11 -O2 -c .\runtime\compute\loader.c -o loader.obj
+.\aethc.exe build .\tests\regressions\compute\runtime.aeth --cc $Clang --backend llvm -O2 --link-object loader.obj -o app.exe
+.\app.exe cpu
+.\app.exe vulkan (Resolve-Path .\runtime\device\vulkan.dll).Path
+```
+
+Pass the absolute path of runtime\device\vulkan.dll to the program. The loader
+requires an explicit path. Keep the matching ADK images from this SDK.
 ''')
     files=[dict(name=f.relative_to(stage).as_posix(), bytes=f.stat().st_size, sha256=sha(f))
            for f in sorted(stage.rglob('*')) if f.is_file()]

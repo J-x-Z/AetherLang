@@ -8,6 +8,7 @@ p.add_argument('--compiler',required=True,type=Path,help='Existing native Aether
 p.add_argument('--work-dir',required=True,type=Path)
 p.add_argument('--core-source',type=Path)
 p.add_argument('--zig',default='zig')
+p.add_argument('--strip',action='store_true',help='omit path-dependent debug records when linking package fixtures')
 a=p.parse_args();repo=Path(__file__).resolve().parent.parent
 source=(a.core_source or repo/'src_aether/core').resolve();seed=a.compiler.resolve()
 base=a.work_dir.resolve();base.mkdir(parents=True,exist_ok=True);w=Path(tempfile.mkdtemp(prefix='run-',dir=base));(base/'latest.json').write_text(json.dumps(dict(run_dir=str(w),results=str(w/'results.json')),indent=2))
@@ -73,7 +74,7 @@ for backend in ['c','llvm']:
  run('Aether emits '+backend,[seed,selected/'aethc.aeth',*target,'--emit-'+backend,'-o',emitted])
  for level in [0,2]:
   binary=w/f'aethc-{backend}-O{level}.exe'
-  run(f'cross link {backend} O{level}',[a.zig,'cc','-target','x86_64-windows-gnu',f'-O{level}',*language_flags(backend),emitted,'-lbcrypt','-lshell32','-o',binary]);products.append(inspect_pe(binary, {'CreateProcessW','GetCommandLineW','MoveFileExW','_errno'}))
+  run(f'cross link {backend} O{level}',[a.zig,'cc','-target','x86_64-windows-gnu',f'-O{level}',*language_flags(backend,strip=a.strip),emitted,'-lbcrypt','-lshell32','-o',binary]);products.append(inspect_pe(binary, {'CreateProcessW','GetCommandLineW','MoveFileExW','_errno'}))
 # Compare the actual Aether-emitted foreign records to the target SDK definitions.
 s=(w/'compiler.c').read_text();m=re.search(r'extern int32_t CreateProcessW\(([^;]+)\);',s);assert m
 names=re.findall(r'(a\d+_s\d+)\*',m.group(1));assert len(names)==2

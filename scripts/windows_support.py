@@ -2,11 +2,14 @@
 import hashlib,struct
 from pathlib import Path
 
-def language_flags(backend):
+def language_flags(backend, *, strip=False):
+ # In a bundle even the unshipped O0 artifacts contribute their hashes to
+ # evidence/*.json. Keep path-dependent PDB identifiers out of all of them.
+ output = ["-s"] if strip else []
  # LLVM inputs already encode whether each operation may contract.
- if backend != "c":return []
+ if backend != "c":return output
  flags=(Path(__file__).resolve().parents[1]/"stdlib/native_cc.flags").read_text().split()
- return ["-std=c11", *flags]
+ return [*output, "-std=c11", *flags]
 
 def inspect_pe(path, required=(), *, library=False):
  data=path.read_bytes();assert data[:2]==b'MZ';offset=struct.unpack_from('<I',data,60)[0];assert data[offset:offset+4]==b'PE\0\0';machine,sections,_,_,_,opt,flags=struct.unpack_from('<HHIIIHH',data,offset+4);assert machine==0x8664 and flags&2 and bool(flags&0x2000)==library;assert struct.unpack_from('<H',data,offset+24)[0]==0x20b

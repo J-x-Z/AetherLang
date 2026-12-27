@@ -81,6 +81,18 @@ try:
     if 'tests/package_quantum.py' in names:
         run('qisa-native', [sys.executable, '-B', package/'tests/package_quantum.py',
                             package, '--require-assets', 'vulkan'])
+    client = 'tests/regressions/compute/runtime.aeth'
+    if client in names:
+        # Exercise the same link path as an SDK consumer, even on a CPU-only host.
+        loader = w/'loader.obj'
+        run('loader-native', [cc, '-std=c11', '-O2', '-c', package/'runtime/compute/loader.c', '-o', loader])
+        for backend in ('c', 'llvm'):
+            app = w/f'compute-{backend}.exe'
+            run('compute-build-'+backend, [package/'aethc.exe', 'build', package/client, '--cc', cc,
+                '--backend', backend, '-O2', '--link-object', loader, '-o', app])
+            result = run('compute-run-'+backend, [app, 'cpu'])
+            if not result.stdout.startswith(b'compute backend=1 ') or b'values=10 error=0.00000000 ' not in result.stdout:
+                raise RuntimeError('packaged compute client result mismatch: '+backend)
     run('compiler-native',[sys.executable,package/'tests/bootstrap_windows_native.py','--compiler',package/'aethc.exe',
         '--core-source',package/'source/core','--cc',cc,'--work-dir',w/'compiler','--lsp-runner',package/'tests/bootstrap_lsp.py'],timeout=1800)
     run('jxz-native',[sys.executable,package/'jxz/tests/windows_native.py','--jxz',package/'jxz.exe',

@@ -6,6 +6,7 @@ from windows_support import inspect_pe, language_flags
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--compiler',required=True,type=Path);p.add_argument('--work-dir',required=True,type=Path)
 p.add_argument('--seed',type=Path,help='also lower and cross-link the same source through the Rust compiler')
+p.add_argument('--strip',action='store_true',help='omit path-dependent debug records when linking package fixtures')
 p.add_argument('--jxz-source',type=Path);p.add_argument('--stdlib',type=Path);p.add_argument('--host-source',type=Path);p.add_argument('--zig',default='zig')
 a=p.parse_args();repo=Path(__file__).resolve().parent.parent;seed=a.compiler.resolve();base=a.work_dir.resolve();base.mkdir(parents=True,exist_ok=True);w=Path(tempfile.mkdtemp(prefix='run-',dir=base));(base/'latest.json').write_text(json.dumps({'run_dir':str(w)},indent=2))
 source=w/'source';source.mkdir();stdlib=w/'stdlib';shutil.copytree(a.stdlib or repo/'stdlib',stdlib)
@@ -32,7 +33,7 @@ def link_jxz(driver, stem):
   for opt in (0,2):
    out=w/f'{stem}-{backend}-O{opt}.exe'
    run(f'cross link {stem} {backend} O{opt}',[a.zig,'cc','-target','x86_64-windows-gnu',
-       f'-O{opt}',*language_flags(backend),emitted,'-lbcrypt','-lshell32','-o',out])
+       f'-O{opt}',*language_flags(backend,strip=a.strip),emitted,'-lbcrypt','-lshell32','-o',out])
    products.append(inspect_pe(out,{'CreateProcessW','FindFirstFileW','GetCommandLineW','CreateHardLinkW','_errno'}))
 link_jxz(seed,'jxz')
 if a.seed:
