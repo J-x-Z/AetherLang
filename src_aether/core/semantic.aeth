@@ -1238,12 +1238,47 @@ fn boot_check_range(ctx:*BootContext,node:*BootNode)->bool{
  node.kind=BN_BLOCK;node.body=iterator;node.left=0 as *BootNode;node.right=0 as *BootNode;return boot_check_statement(ctx,node);
 }
 
+// Core infers from the tail, not from the first early return. A tail
+// rewritten by boot_value_tail keeps bit 16. Expression-only closures
+// (including Script lambdas) use a synthetic return at the closure token.
+fn boot_closure_tail_kind(node:*BootNode,site:*BootToken)->i32{
+ if node==0 as *BootNode{return BY_VOID;}
+ if node.kind==BN_BLOCK{
+  let mut last:*BootNode=node.body;if last==0 as *BootNode{return BY_VOID;}
+  while last.next!=0 as *BootNode{last=last.next;}
+  if last.kind!=BN_RETURN&&last.kind!=BN_YIELD&&(last.flags&16)==0{return BY_VOID;}
+  return boot_closure_tail_kind(last,site);
+ }
+ if node.kind==BN_RETURN&&node.token!=site&&(node.flags&16)==0{return BY_NEVER;}
+ if node.kind==BN_RETURN||node.kind==BN_YIELD{return boot_closure_tail_kind(node.left,site);}
+ if node.kind==BN_VALUE{return boot_closure_tail_kind(node.body,site);}
+ if node.kind==BN_IF{
+  let first:i32=boot_closure_tail_kind(node.body,site);
+  if first!=BY_NEVER{return first;}
+  return boot_closure_tail_kind(node.third,site);
+ }
+ if node.kind==BN_MATCH&&node.params!=0 as *BootNode{
+  let mut arm:*BootNode=node.params;
+  while arm!=0 as *BootNode{
+   let result:i32=boot_closure_tail_kind(arm.body,site);if result!=BY_NEVER{return result;}
+   arm=arm.next;
+  }
+  return BY_NEVER;
+ }
+ return BY_INFER;
+}
+
 fn boot_check_closure(ctx:*BootContext,function:*BootNode)->bool{
  let saved_function:*BootNode=ctx.function;let saved_bindings:*BootBinding=ctx.bindings;let saved_depth:i32=ctx.depth;let saved_loop:i32=ctx.loop_depth;
  let saved_value:*BootType=ctx.value_type;let saved_target:*BootNode=ctx.value_target;let saved_unsafe:i32=ctx.unsafe_depth;
  ctx.function=function;ctx.bindings=0 as *BootBinding;ctx.depth=0;ctx.loop_depth=0;ctx.value_type=0 as *BootType;ctx.value_target=0 as *BootNode;ctx.unsafe_depth=0;
  let mut parameter:*BootNode=function.params;
  while parameter!=0 as *BootNode&&!ctx.failed{if !boot_type_valid(ctx,parameter.ty,parameter.token,false)||!boot_bind(ctx,parameter){break;}parameter=parameter.next;}
+ if !ctx.failed&&function.ty.kind==BY_INFER{
+  let tail:i32=boot_closure_tail_kind(function.body,function.token);
+  if tail==BY_NEVER{boot_diagnostic(ctx,function.token,"E2403","an explicit closure return type for a body containing return");}
+  else if tail==BY_VOID{function.ty=boot_type(ctx,BY_VOID);}
+ }
  if !ctx.failed{boot_check_statement(ctx,function.body);}
  if !ctx.failed&&function.ty.kind==BY_INFER{function.ty=boot_type(ctx,BY_VOID);}
  if !ctx.failed&&function.ty.kind!=BY_VOID&&(boot_flow(function.body)&1)!=0{boot_error(ctx,function.token,"closure may finish without returning a value");}
