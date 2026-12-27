@@ -180,6 +180,8 @@ def main():
     env = {k:v for k,v in os.environ.items() if not k.startswith(("AETHER_", "JXZ_", "LLVM_SYS_"))}
     env.update(CC=str(cc), AETHC=str(compiler), AETHER_BACKEND="llvm")
     report = dict(status="running", host=platform.platform(), measured=a.measure,
+                  kit_manifest_sha256=checksum(kit/"manifest.json") if (kit/"manifest.json").is_file() else None,
+                  sysroot_manifest_sha256=checksum(sysroot/"manifest.json") if (sysroot/"manifest.json").is_file() else None,
                   driver_sha256=checksum(a.jxz), compiler_sha256=checksum(compiler),
                   cc_sha256=checksum(cc), script_sha256=checksum(Path(__file__)),
                   jobs=a.jobs, flags=["--release","--frozen"], rows=[])

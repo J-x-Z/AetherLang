@@ -102,20 +102,34 @@ def frontend():
 
 
 def builds():
+    # Successive packages can contain the same compiler executable but
+    # different drivers and libraries. Never infer the package from that
+    # executable alone. Use the local manifest checked against bootstrap.
+    manifests = [args.manifest] if args.manifest else sorted((root/"dist").glob("*/manifest.json"))
+    matches = [m for m in manifests if hashlib.sha256(m.read_bytes()).hexdigest() == new["manifest"]]
+    check(matches, "provide --manifest for the bootstrapped SDK")
+    artifacts = {a["name"]: a["sha256"] for a in read(matches[0])["artifacts"]}
     for f in sorted(raw.glob("builds-*/results.json")):
         data = read(f)
         if data["compiler_sha256"] != new["compilers"]["aethc-native"] or not data["measured"]:
             continue
         check(data["status"] == "passed", f)
+        check(data["driver_sha256"] == artifacts["jxz-native"] and
+              data["cc_sha256"] == artifacts["aether-cc"], f)
+        binding = "tools"
+        if "kit_manifest_sha256" in data or "sysroot_manifest_sha256" in data:
+            check(data.get("kit_manifest_sha256") == new["manifest"] == data.get("sysroot_manifest_sha256"), f)
+            binding = "tools+manifest"
         groups = defaultdict(list)
         for i, row in enumerate(data["rows"]):
             c = row["cache"]
             check(row["whole_observed"] == row["incremental_observed"] and c["hits"] + c["compiled"] == c["total"]
                   and c["reasons"].count("hit") == c["hits"] and c["jobs"] == data["jobs"], f)
             groups[row["project"], row["case"], row["llvm"], row["source_sha256"]].append((i, row))
-        for (project, case, llvm, _), entries in groups.items():
+        for (project, case, llvm, source), entries in groups.items():
             indices, rows = zip(*entries)
             ident = dict(identity(new), llvm=llvm, jxz_sha256=data["driver_sha256"], jxz_version=data["driver_version"],
+                         source_sha256=source, cc_sha256=data["cc_sha256"], sdk_binding=binding,
                          indices="|".join(map(str, indices)))
             arms = {}
             for arm in ("whole", "incremental"):
@@ -149,6 +163,7 @@ def editor():
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("root", type=Path, help="run root containing raw/ and package/")
+parser.add_argument("--manifest", type=Path, help="pinned SDK manifest if dist/ is absent")
 parser.add_argument("--bootstrap", default="sdk-bootstrap-*", help="specific raw/ directory name if multiple")
 args = parser.parse_args()
 root = args.root.resolve()
@@ -165,7 +180,7 @@ editor()
 check({r["domain"] for r in output} == {"bootstrap", "frontend", "jxz", "lsp"}, "expected all four domains")
 fields = ("domain case phase arm control blocks n min_ms median_ms max_ms p95_ms p99_ms paired_drop_pct "
           "median_peak_bytes session_median_peak_bytes hits total compiled jobs version commit manifest tool tool_sha256 llvm jxz_version "
-          "jxz_sha256 receipt_checks raw indices receipt").split()
+          "jxz_sha256 cc_sha256 source_sha256 sdk_binding receipt_checks raw indices receipt").split()
 writer = csv.DictWriter(sys.stdout, fields, lineterminator="\n")
 writer.writeheader()
 writer.writerows(output)
