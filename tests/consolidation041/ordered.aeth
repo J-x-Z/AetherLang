@@ -34,6 +34,13 @@ fn reference(v:*QuantumState,g:QuantumGate,mask:u64,bits:u64) {
     }
 }
 
+fn rejects_axis(v:*QuantumState,q:u32,axis:i32)->bool {
+    match quantum_expect(v,q,axis) {
+        Result::Ok(_)=>false,
+        Result::Err(e)=>e==Q_INVALID,
+    }
+}
+
 fn readout(v:*QuantumState,q:u32)->Result<i32,i32> {
     let mut sums:[f64;2]=[0.0;2];let mut got:[f64;2]=[0.0;2];
     let mut obs:[f64;3]=[0.0;3];
@@ -101,6 +108,8 @@ fn check()->Result<u32,i32> {
             readout(v,q)?;
             q+=1;
         }
+        if !rejects_axis(v,0,-1) || !rejects_axis(v,n-1,3) || !rejects_axis(v,n,0) ||
+           !rejects_axis(v,4294967295,1) {return Result::Err(96);}
         let bad:QuantumGate=QuantumGate{kind:Q_X,target:0,control:0,angle:0.0};
         if quantum_apply_if(v,bad,1,1)!=Q_INVALID ||
            quantum_apply_if(v,bad,v.length,0)!=Q_INVALID ||

@@ -397,16 +397,33 @@ pub fn quantum_expect(state:*QuantumState,qubit:u32,axis:i32)->Result<f64,i32> {
     if !quantum_state_valid(state) || qubit>=state.qubits || axis<0 || axis>2 {return Result::Err(Q_INVALID);}
     let mask:u64=(1 as u64)<<(qubit as u64);
     let mut value:f64=0.0;let mut k:u64=0;
-    // Insert a zero bit at the observed axis. This visits exactly the
-    // original lower indices in order, including the highest wire.
+    // Insert a zero bit at the observed wire, preserving the ascending
+    // pair order. Select the axis once. In-loop selection can make the
+    // machine execute both serial reductions for every amplitude pair.
+    let p:*Complex64=state.amplitudes;
     let upper:u64=18446744073709551615^(mask-1);
-    while k<state.length/2 {
-        let i:u64=k+(k&upper);
-        let a:Complex64=state.amplitudes[i];let b:Complex64=state.amplitudes[i|mask];
-        if axis==0 {value=value+a.re*a.re+a.im*a.im-b.re*b.re-b.im*b.im;}
-        else if axis==1 {value=value+2.0*(a.re*b.re+a.im*b.im);}
-        else {value=value+2.0*(a.re*b.im-a.im*b.re);}
-        k+=1;
+    let limit:u64=state.length/2;
+    if axis==0 {
+        while k<limit {
+            let i:u64=k+(k&upper);
+            let a:Complex64=p[i];let b:Complex64=p[i|mask];
+            value=value+a.re*a.re+a.im*a.im-b.re*b.re-b.im*b.im;
+            k+=1;
+        }
+    } else if axis==1 {
+        while k<limit {
+            let i:u64=k+(k&upper);
+            let a:Complex64=p[i];let b:Complex64=p[i|mask];
+            value=value+2.0*(a.re*b.re+a.im*b.im);
+            k+=1;
+        }
+    } else {
+        while k<limit {
+            let i:u64=k+(k&upper);
+            let a:Complex64=p[i];let b:Complex64=p[i|mask];
+            value=value+2.0*(a.re*b.im-a.im*b.re);
+            k+=1;
+        }
     }
     Result::Ok(value)
 }
