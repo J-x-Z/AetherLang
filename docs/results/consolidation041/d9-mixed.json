@@ -1,0 +1,54 @@
+{
+  "summary": {
+    "sessions": 80,
+    "elapsed_ns": 3600219650000,
+    "cycles": 75430,
+    "feedback": 33792640,
+    "restored_tickets": 320,
+    "old_keys": 319,
+    "serviced": 12880,
+    "lost_sessions": 80,
+    "reopens": 79,
+    "task_bytes_left": 0,
+    "post_close_rss": {
+      "start": 16695296,
+      "last": 17743872,
+      "peak": 19677184,
+      "median_delta": -1654784
+    },
+    "post_close_metal": {
+      "start": 475136,
+      "last": 475136,
+      "peak": 475136,
+      "median_delta": 0
+    },
+    "device": "metal",
+    "backend": "llvm",
+    "sha256": {
+      "watch-llvm": "faff72f2e4d36a43da6d9a2866c9614f03897d4de76d3cd0e70872322bfdf751",
+      "metal.dylib": "893950f69c69260d5e4995b84f062fa8e7151636687b5f62e6d0b5d13db83690",
+      "vqpu-metal.adk": "1e36bf67d6d2a111b022d6169795797265f98c6d402c608893a200860d2bd39b",
+      "aethc-native": "39ae5be270ed3d27bad659350e341345afe832dfe2f623ed83ad1756fa7eb401",
+      "mixed-llvm.log": "16a5006b4f2e091bb035b3ecf767a73e95f49c047b480ad3ba34729bffc4d168"
+    }
+  },
+  "windows": {
+    "trajectories": 603440,
+    "restores": 75430,
+    "cancels": 75430,
+    "submits": 452580,
+    "passes": 5129240,
+    "uploads": 185256080,
+    "downloads": 111938120,
+    "wait_ns": 1190488977000,
+    "max_sampled_rss": 19857408,
+    "max_accounted": 622592
+  },
+  "groups": {
+    "submitted": 1280,
+    "uploaded": 395840,
+    "downloaded": 4801280,
+    "max_active_bytes": 17596416,
+    "max_charged_bytes": 327680
+  }
+}
