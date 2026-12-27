@@ -4,7 +4,7 @@ use quantum_provider::aq_difference;
 use vqpu::*;
 use qisa::*;
 use result::Result;
-extern "C" {fn printf(fmt:*u8,...)->i32;fn fabs(x:f64)->f64;fn sqrt(x:f64)->f64;}
+extern "C" {fn printf(fmt:*u8,...)->i32;fn fabs(x:f64)->f64;fn sqrt(x:f64)->f64;fn memcmp(a:*void,b:*void,n:usize)->i32;}
 fn gate(kind:i32,target:u32,control:u32,angle:f64)->QuantumGate {
     QuantumGate{kind:kind,target:target,control:control,angle:angle}
 }
@@ -141,10 +141,63 @@ fn planned()->Result<i32,i32> {
     if error!=Q_UNSUPPORTED {return Result::Err(53);}
     qisa_free(far);quantum_free(c);Result::Ok(0)
 }
+// Replay each physical basis amplitude independently without sharing
+// prefixes or using the export scratch. Cover both sides of the scratch
+// bound, a nontrivial bond, permutation and rollback on invalid orders.
+fn exported(p:*QuantumPool,n:u32,cap:u32)->Result<i32,i32> {
+    let s:*QMps=qm_new(p,n,cap,false)?;
+    let mut order:[u32;16]=[0;16];
+    let mut i:u32=0;
+    while i<n {
+        order[i]=n-1-i;
+        if qm_apply(s,gate(Q_RX,i,0,0.27+(i as f64)/13.0))!=0 {return Result::Err(70);}
+        if cap>1 && i!=0 && qm_apply(s,gate(Q_CX,i,i-1,0.0))!=0 {return Result::Err(71);}
+        i+=1;
+    }
+    let before:u64=p.used_bytes;
+    let mut trial:u32=0;
+    while trial<2 {
+        let perm:*u32=if trial==0 {0 as *u32} else {&mut order[0] as *u32};
+        let d:*QuantumLease=qm_dense_order(s,perm)?;
+        let mut k:u64=0;
+        while k<d.state.length {
+            let mut v:[Complex64;4]=[q_complex(1.0,0.0),q_complex(0.0,0.0),q_complex(0.0,0.0),q_complex(0.0,0.0)];
+            let mut q:u32=0;let mut index:u64=0;
+            while q<n {
+                let digit:u32=((k>>(q as u64))&1) as u32;
+                let dest:u32=if trial==0 {q} else {order[q]};
+                index=index|((digit as u64)<<(dest as u64));
+                let mut j:u32=0;
+                while j<s.bonds[q+1] {
+                    let mut sum:Complex64=q_complex(0.0,0.0);
+                    i=0;
+                    while i<s.bonds[q] {
+                        let offset:u32=q*s.stride+(2*i+digit)*cap+j;
+                        sum=q_add(sum,q_mul(v[i],s.sites[offset]));i+=1;
+                    }
+                    v[j+2]=sum;j+=1;
+                }
+                v[0]=v[2];v[1]=v[3];q+=1;
+            }
+            if memcmp((&v[0] as *Complex64) as *void,(d.state.amplitudes+index) as *void,size_of(Complex64) as usize)!=0 {return Result::Err(72);}
+            k+=1;
+        }
+        let distance:f64=qm_error(s,perm,d.state)?;
+        if distance!=0.0 {return Result::Err(73);}
+        quantum_lease_free(d);trial+=1;
+    }
+    order[1]=order[0];
+    let e:i32=match qm_dense_order(s,&mut order[0] as *u32) {
+        Result::Ok(out)=>{quantum_lease_free(out);0},Result::Err(code)=>code,
+    };
+    if e!=Q_INVALID || p.used_bytes!=before {return Result::Err(74);}
+    qm_free(s);Result::Ok(0)
+}
 fn run()->Result<i32,i32> {
     planned()?;resize()?;
     let p:*QuantumPool=quantum_engine_pool(1000000,96,16)?;
     complex_chain(p)?;truncation(p)?;long_chain(p)?;
+    exported(p,9,1)?;exported(p,10,1)?;exported(p,11,2)?;
     if p.live_states!=0 || p.used_bytes!=0 {return Result::Err(50);}
     quantum_pool_close(p);Result::Ok(0)
 }

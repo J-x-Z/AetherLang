@@ -538,6 +538,33 @@ pub fn qm_measure(s:*QMps,q:u32,u:f64,reset:bool,out:*u32)->i32 {
     if s.truncations>0 {s.distance_bound=1.0;}
     *out=if one {1} else {0};return 0;
 }
+// One contraction per edge of the prefix tree. Each child sees the same
+// prefix as the scalar verifier, with identical left-to-right products and
+// sums. The final reduction still walks physical basis indices in order.
+fn qm_prefix_step(s:*QMps,q:u32,bit:u32,left:*Complex64,right:*Complex64) {
+    let a:*Complex64=qm_site(s,q);
+    let mut j:u32=0;
+    while j<s.bonds[q+1] {
+        let mut sum:Complex64=q_complex(0.0,0.0);
+        let mut i:u32=0;
+        while i<s.bonds[q] {
+            sum=q_add(sum,q_mul(left[i],a[(2*i+bit)*s.cap+j]));i+=1;
+        }
+        right[j]=sum;j+=1;
+    }
+}
+fn qm_expand(s:*QMps,q:u32,left:*Complex64,d:*Complex64,index:u64,logical:*u32) {
+    let dest:u32=if logical==0 as *u32 {q} else {logical[q]};
+    let right:*Complex64=left+(s.cap as u64);
+    let mut bit:u32=0;
+    while bit<2 {
+        let key:u64=index|((bit as u64)<<(dest as u64));
+        qm_prefix_step(s,q,bit,left,right);
+        if q+1==s.n {d[key]=right[0];}
+        else {qm_expand(s,q+1,right,d,key,logical);}
+        bit+=1;
+    }
+}
 // A non-null permutation maps physical sites to logical basis bits.
 // Verification streams amplitudes, without allocating a second export.
 fn qm_read(s:*QMps,logical:*u32,d:*QuantumState,compare:bool)->Result<f64,i32> {
@@ -550,31 +577,43 @@ fn qm_read(s:*QMps,logical:*u32,d:*QuantumState,compare:bool)->Result<f64,i32> {
             seen=seen|bit;q+=1;
         }
     }
+    // The five scratch banks from s.x onward hold 10*cap*cap values.
+    // A single DFS path requires (n+1)*cap slots. Only cap 1..3 can
+    // exceed the workspace for dense pools (at most 31 physical sites).
+    if !compare {
+        if s.n>31 {return Result::Err(Q_LIMIT);}
+        if s.n+1<=10*s.cap {
+            s.x[0]=q_complex(1.0,0.0);
+            qm_expand(s,0,s.x,d.amplitudes,0,logical);
+        } else {
+            let mut path:[Complex64;96]=[q_complex(0.0,0.0);96];
+            path[0]=q_complex(1.0,0.0);
+            qm_expand(s,0,&mut path[0] as *Complex64,d.amplitudes,0,logical);
+        }
+    }
     let mut scale:f64=0.0;let mut square:f64=0.0;
     let mut n:u64=0;
     let mut norm:f64=0.0;
     while n<d.length {
-        let mut index:u64=0;
-        let mut left:*Complex64=s.tmp;let mut right:*Complex64=s.tmp+(s.cap as u64);
-        left[0]=q_complex(1.0,0.0);
-        let mut q:u32=0;
-        while q<s.n {
-            let bit:u32=((n>>(q as u64))&1) as u32;
-            let dest:u32=if logical==0 as *u32 {q} else {logical[q]};
-            index=index|((bit as u64)<<(dest as u64));
-            let a:*Complex64=qm_site(s,q);
-            let mut j:u32=0;
-            while j<s.bonds[q+1] {
-                let mut sum:Complex64=q_complex(0.0,0.0);
-                let mut i:u32=0;
-                while i<s.bonds[q] {
-                    sum=q_add(sum,q_mul(left[i],a[(2*i+bit)*s.cap+j]));i+=1;
-                }
-                right[j]=sum;j+=1;
+        let mut index:u64=n;
+        if logical!=0 as *u32 {
+            index=0;
+            let mut pos:u32=0;
+            while pos<s.n {
+                index=index|(((n>>(pos as u64))&1)<<(logical[pos] as u64));
+                pos+=1;
             }
-            let old:*Complex64=left;left=right;right=old;q+=1;
         }
         if compare {
+            let mut left:*Complex64=s.tmp;let mut right:*Complex64=s.tmp+(s.cap as u64);
+            left[0]=q_complex(1.0,0.0);
+            let mut q:u32=0;
+            while q<s.n {
+                let bit:u32=((n>>(q as u64))&1) as u32;
+                qm_prefix_step(s,q,bit,left,right);
+                let old:*Complex64=left;left=right;right=old;q+=1;
+            }
+            norm+=q_abs2(left[0]);
             let delta:Complex64=q_sub(left[0],d.amplitudes[index]);
             if !quantum_angle_valid(delta.re) || !quantum_angle_valid(delta.im) {return Result::Err(Q_NUMERIC);}
             let large:f64=if fabs(delta.re)>fabs(delta.im) {fabs(delta.re)} else {fabs(delta.im)};
@@ -583,8 +622,8 @@ fn qm_read(s:*QMps,logical:*u32,d:*QuantumState,compare:bool)->Result<f64,i32> {
                 square=square*ratio*ratio;scale=large;
             }
             if scale>0.0 {square+=q_abs2(q_complex(delta.re/scale,delta.im/scale));}
-        } else {d.amplitudes[index]=left[0];}
-        norm+=q_abs2(left[0]);n+=1;
+        } else {norm+=q_abs2(d.amplitudes[index]);}
+        n+=1;
     }
     let error:f64=scale*sqrt(square);
     if !(fabs(norm-1.0)<1e-9) || !quantum_angle_valid(error) {return Result::Err(Q_NUMERIC);}
