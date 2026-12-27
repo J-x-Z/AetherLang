@@ -14,6 +14,7 @@ use quantum::{Q_INVALID,Q_LIMIT,Q_ALLOC,Q_NUMERIC};
 extern "C" {
     fn free(p:*void);
     fn strlen(s:*u8)->usize;
+    fn getenv(name:*u8)->*u8;
     fn aether_executable_path()->*u8;
     fn aether_device_asset(name:*u8)->*u8;
     fn aether_device_provider_asset(backend:i32)->*u8;
@@ -107,6 +108,11 @@ fn signature(s:*RunSession,e:*Engine,id:u32)->u64 {
        !sha256_update(b,name,strlen(name) as u64) ||
        !sha256_update(b,&e.digest[0] as *u8,64) ||
        !sha256_update(b,e.image.data,e.image.len) {return 0;}
+    if (id as i32)==COMPUTE_VULKAN {
+        // Heap selection affects costs on the same PCI device and driver.
+        let heap:*u8=getenv("AETHER_VK_HEAP");
+        if heap!=0 as *u8 && heap[0]!=0 && !sha256_update(b,heap,strlen(heap) as u64) {return 0;}
+    }
     let digest:[u8;32]=sha256_digest(h);
     let mut i:u32=0;let mut tag:u64=0;
     while i<6 {tag=(tag<<8)|(digest[i] as u64);i+=1;}

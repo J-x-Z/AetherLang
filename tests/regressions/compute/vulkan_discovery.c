@@ -50,12 +50,15 @@ static VKAPI_ATTR void VKAPI_CALL memory(VkPhysicalDevice handle, VkPhysicalDevi
     VkPhysicalDeviceMemoryBudgetPropertiesEXT *b = p->pNext;
     b->heapBudget[0] = 1024;
     b->heapUsage[0] = used;
+    b->heapBudget[1] = 8192;
+    b->heapUsage[1] = 128;
 }
-static const char *test_vendor = "5143", *test_device, *test_index;
+static const char *test_vendor = "5143", *test_device, *test_index, *test_heap;
 static const char *mock_env(const char *name) {
     if (!strcmp(name, "AETHER_VK_VENDOR")) return test_vendor;
     if (!strcmp(name, "AETHER_VK_DEVICE")) return test_device;
     if (!strcmp(name, "AETHER_VK_INDEX")) return test_index;
+    if (!strcmp(name, "AETHER_VK_HEAP")) return test_heap;
     return NULL;
 }
 #define getenv mock_env
@@ -77,6 +80,40 @@ int main(void) {
     used = 512; caps(&d, &info); assert(info.available_bytes == 512);
     used = 1024; caps(&d, &info); assert(info.available_bytes == 1);
     used = 2048; caps(&d, &info); assert(info.available_bytes == 1);
+    // A small local heap and a large coherent system heap, as on a hybrid laptop.
+    d.props.deviceType = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+    d.memory.memoryHeapCount = 2;
+    d.memory.memoryHeaps[0].flags = VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
+    d.memory.memoryHeaps[1].size = 16384;
+    d.memory.memoryTypeCount = 3;
+    d.memory.memoryTypes[0] = (VkMemoryType){mapped_flags, 1};
+    d.memory.memoryTypes[1] = (VkMemoryType){mapped_flags | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0};
+    d.memory.memoryTypes[2] = (VkMemoryType){mapped_flags | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 1};
+    assert(configure_heap(&d) == VK_SUCCESS);
+    assert(memory_type(&d, 7, 0) == 1 && memory_type(&d, 7, 1) == 2);
+    caps(&d, &info);
+    assert(info.heap_bytes == 2048 && info.available_bytes == 1);
+    test_heap = "shared";
+    assert(configure_heap(&d) == VK_SUCCESS);
+    caps(&d, &info);
+    assert(info.heap_bytes == 16384 && info.available_bytes == 8064);
+    assert(memory_type(&d, 7, 0) == 2 && memory_type(&d, 3, 0) == UINT32_MAX);
+    d.memory.memoryTypes[2].heapIndex = 0;
+    assert(configure_heap(&d) == VK_ERROR_FEATURE_NOT_PRESENT);
+    d.memory.memoryTypes[2].heapIndex = 1;
+#ifdef VK_AMD_device_coherent_memory
+    d.memory.memoryTypes[2].propertyFlags |= VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD;
+    assert(configure_heap(&d) == VK_ERROR_FEATURE_NOT_PRESENT);
+    assert(memory_type(&d, 4, 0) == UINT32_MAX);
+    d.memory.memoryTypes[2].propertyFlags &= ~VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD;
+#endif
+    d.props.deviceType = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+    assert(configure_heap(&d) == VK_ERROR_FEATURE_NOT_PRESENT);
+    test_heap = "shraed";
+    assert(configure_heap(&d) == VK_ERROR_INITIALIZATION_FAILED);
+    test_heap = NULL;
+    assert(configure_heap(&d) == VK_SUCCESS);
+    assert(memory_type(&d, 7, 0) == 1);
     // The default filter selects the second device. No card is hard-coded.
     total = gpu = 2;
     assert(select_gpu(&d) == VK_SUCCESS && (uintptr_t)d.gpu == gpu && calls == 1);

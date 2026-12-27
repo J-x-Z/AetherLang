@@ -26,6 +26,9 @@ typedef struct {
     VkDevice device;
     PFN_vkGetPhysicalDeviceMemoryProperties2KHR get_memory;
     uint32_t family, timestamp_bits;
+    // Zero keeps the ordinary compute policy. A nonzero value pins a
+    // host-cached system heap (index + 1) for this integrated device.
+    uint32_t shared_heap;
     int profiling;
     VkQueue queue;
     VkCommandPool commands;
@@ -207,6 +210,52 @@ fail:
     return result;
 }
 
+static const VkMemoryPropertyFlags mapped_flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+
+static VkResult configure_heap(Device *d) {
+    const char *mode = getenv("AETHER_VK_HEAP");
+    d->shared_heap = 0;
+    if (!mode || !*mode) return VK_SUCCESS;
+    if (strcmp(mode, "shared")) return VK_ERROR_INITIALIZATION_FAILED;
+    if (d->props.deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) return VK_ERROR_FEATURE_NOT_PRESENT;
+    // Only ordinary cached, coherent system RAM qualifies. Do not select
+    // special extension types or silently use a discrete card's staging heap.
+    for (uint32_t i = 0; i < d->memory.memoryTypeCount; ++i) {
+        VkMemoryType t = d->memory.memoryTypes[i];
+        if (t.propertyFlags == (mapped_flags | VK_MEMORY_PROPERTY_HOST_CACHED_BIT) &&
+            !(d->memory.memoryHeaps[t.heapIndex].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)) {
+            d->shared_heap = t.heapIndex + 1;
+            return VK_SUCCESS;
+        }
+    }
+    return VK_ERROR_FEATURE_NOT_PRESENT;
+}
+
+// Query and allocation use the same ranking. Never cross a pinned heap
+// boundary even if a particular buffer's memoryTypeBits excludes it.
+static uint32_t memory_type(const Device *d, uint32_t mask, int readback) {
+    uint32_t best = UINT32_MAX;
+    for (uint32_t i = 0; i < d->memory.memoryTypeCount; ++i) {
+        VkMemoryType t = d->memory.memoryTypes[i];
+        VkMemoryPropertyFlags flags = t.propertyFlags;
+        if (!(mask & (1u << i)) || (flags & mapped_flags) != mapped_flags) continue;
+        if (d->shared_heap) {
+            if (t.heapIndex + 1 == d->shared_heap && flags == (mapped_flags | VK_MEMORY_PROPERTY_HOST_CACHED_BIT))
+                return i;
+            continue;
+        }
+#ifdef VK_AMD_device_coherent_memory
+        // deviceCoherentMemory is not enabled when creating this device.
+        if (flags & VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD) continue;
+#endif
+        if (readback && !(flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) continue;
+        if (best == UINT32_MAX) best = i;
+        int local = (flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
+        if (local != readback) return i;
+    }
+    return best;
+}
+
 static void *open_device(int32_t *code, int64_t *native) {
     *code = AETHER_GPU_ALLOCATION; *native = 0;
     Device *d = calloc(1, sizeof(*d));
@@ -232,6 +281,7 @@ static void *open_device(int32_t *code, int64_t *native) {
         d->get_memory = (PFN_vkGetPhysicalDeviceMemoryProperties2KHR)
             vkGetInstanceProcAddr(d->instance, "vkGetPhysicalDeviceMemoryProperties2KHR");
     vkGetPhysicalDeviceMemoryProperties(d->gpu, &d->memory);
+    CHECK(configure_heap(d));
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo queue = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
         .queueFamilyIndex = d->family, .queueCount = 1, .pQueuePriorities = &priority};
@@ -253,8 +303,6 @@ fail:
     return NULL;
 }
 
-static const VkMemoryPropertyFlags mapped_flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-
 static void caps(void *ctx, AetherGpuCaps *caps) {
     Device *d = ctx;
     VkPhysicalDeviceFeatures features;
@@ -270,14 +318,9 @@ static void caps(void *ctx, AetherGpuCaps *caps) {
         d->get_memory(d->gpu, &info);
     }
     // Describe the coherent mapped heap the allocation policy prefers.
-    int preferred = -1;
-    for (uint32_t i = 0; i < d->memory.memoryTypeCount; ++i) {
-        VkMemoryType t = d->memory.memoryTypes[i];
-        if ((t.propertyFlags & mapped_flags) != mapped_flags) continue;
-        int local = (t.propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
-        if (local <= preferred) continue;
-        preferred = local;
-        uint32_t h = t.heapIndex;
+    uint32_t type = memory_type(d, UINT32_MAX, 0);
+    if (type != UINT32_MAX) {
+        uint32_t h = d->memory.memoryTypes[type].heapIndex;
         caps->heap_bytes = d->memory.memoryHeaps[h].size;
         // ABI zero means unknown. A known exhausted heap must stop allocation.
         if (d->get_memory) caps->available_bytes = budget.heapBudget[h] > budget.heapUsage[h]
@@ -310,17 +353,7 @@ static Buffer *allocate_buffer(Device *d, uint64_t bytes, uint64_t remaining, in
     VkMemoryRequirements requirements;
     vkGetBufferMemoryRequirements(d->device, b->buffer, &requirements);
     if (requirements.size > remaining) { *code = AETHER_GPU_BUDGET; free_buffer(d,b); return NULL; }
-    uint32_t type = UINT32_MAX;
-    for (uint32_t i = 0; i < d->memory.memoryTypeCount; ++i) {
-        VkMemoryPropertyFlags flags = d->memory.memoryTypes[i].propertyFlags;
-        if (!(requirements.memoryTypeBits & (1u << i)) || (flags & mapped_flags) != mapped_flags)
-            continue;
-        if (readback && !(flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) continue;
-        if (type == UINT32_MAX) type = i;
-        // Prefer local memory for compute and cached system memory for CPU reads.
-        int local = (flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
-        if (local != readback) { type = i; break; }
-    }
+    uint32_t type = memory_type(d, requirements.memoryTypeBits, readback);
     if (type == UINT32_MAX) { result = VK_ERROR_FEATURE_NOT_PRESENT; goto fail; }
     VkMemoryAllocateInfo allocation = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
         .allocationSize = requirements.size, .memoryTypeIndex = type};
