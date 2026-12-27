@@ -53,7 +53,9 @@ def run(a):
     result = dict(variants=[], rejects={}, observer="redirect free after IR optimization")
     print(work, flush=True)
     observe = work / "observer.o"
+    ordinary = work / "ordinary.o"
     execute([cc, "-std=c11", "-O2", "-c", HERE / "secret_watch.c", "-o", observe])
+    execute([cc, "-std=c11", "-O2", "-DSECRET_TEST_DIRECT", "-c", HERE / "secret_watch.c", "-o", ordinary])
     for driver in ("aethc", "aethc-native"):
         compiler = kit / driver
         for backend in ("llvm", "c"):
@@ -72,10 +74,17 @@ def run(a):
                 observer = prefix.with_suffix(".watch.ll")
                 observer.write_text(ir.replace("@free(", "@secret_test_free("))
                 execute([cc, "-O0", observer, observe, ssl, "-lm", "-o", exe])
-                payload = b"".join(b"Q"+secrets.token_bytes(256) for _ in range(5))
+                direct = prefix.with_suffix(".direct")
+                execute([*base, flags[0], "--link-object", ordinary, "--link-object", ssl, "-o", direct])
+                frames = [b"Q"+secrets.token_bytes(256) for _ in range(5)]
+                payload = b"".join(frames)
+                execute([direct], data=payload)
                 execute([exe], data=payload)
-                assert all(payload[:64] not in p.read_bytes() for p in (exe, ll, source))
+                for p in (exe, direct, ll, source):
+                    encoded = p.read_bytes()
+                    assert not any(v[:64] in encoded for v in frames)
                 result["variants"].append(dict(driver=driver, backend=backend, level=level,
+                                               direct=sha256(direct.read_bytes()).hexdigest(),
                                                ir=sha256(ir.encode()).hexdigest(),
                                                releases=4, bytes_per_release=257))
         failed = result["rejects"][driver] = []
