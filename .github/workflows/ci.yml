@@ -36,6 +36,7 @@ jobs:
           python3 -B tests/engineering04/web_delivery.py
           python3 -B tests/engineering04/receipts.py
           python3 -B tests/engineering04/metrics.py
+          python3 -B tests/consolidation041/daily_receipts.py
       - run: sh scripts/test.sh c
       - name: Run SDK-free workspace, inference, gradients, task and BB84 checks
         run: |

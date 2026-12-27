@@ -1,0 +1,121 @@
+"""Recompute the 0.4.1 host results from the checked-in measurements. No GPU required."""
+from collections import Counter, defaultdict
+import csv
+import json
+from pathlib import Path
+from statistics import median
+
+from vulkan_readback import verify
+
+DATA = Path(__file__).resolve().parents[2] / "docs/results/consolidation041"
+
+
+def load(name):
+    with (DATA / (name + ".csv")).open(encoding="utf-8", newline="") as stream:
+        return list(csv.DictReader(stream))
+
+
+def check_devices(report):
+    ref = load("linux-reference")
+    pairs = {(p, b) for p in ("1002", "10de", "cuda") for b in ("c", "llvm")}
+    assert Counter((x["provider"], x["backend"], int(x["gates"])) for x in ref) == {
+        (*pair, gates): 3 for pair in pairs for gates in (10, 22, 48)
+    }
+    for x in ref:
+        assert int(x["amplitudes"]) == 2**22
+        if int(x["gates"]) > 10:
+            assert int(x["nonzero"]) == 2**22
+    for key, peak in report["reference_max"].items():
+        assert min(float(x[key]) for x in ref) >= 0
+        assert max(float(x[key]) for x in ref) == peak < 5e-6
+
+    scale = load("linux-scale")
+    assert Counter((x["provider"], x["run"]) for x in scale) == {
+        (provider, run): item["passed"]
+        for provider, trials in report["scales"].items() for run, item in trials.items()
+    }
+    for x in scale:
+        if x["kind"] not in ("cpu", "cpu-depth", "joint", "compact"):
+            assert int(x["peak"]) > 0 and int(x["retained"]) == 0
+        assert int(x["process_ns"]) > 0
+        if x["run"] == "pressure":
+            assert int(x["preflight_B"]) <= 2560 * 2**20
+    tasks = load("linux-tasks")
+    sizes = ((22, 1), (16, 64), (14, 256), (12, 1024), (17, 4), (22, 2))
+    assert Counter((x["provider"], x["backend"], x["run"], int(x["q"]), int(x["count"])) for x in tasks) == {
+        (*pair, run, q, n): 1 for pair in pairs for run in ("gate", "daily") for q, n in sizes
+    }
+    for x in tasks:
+        n = int(x["count"])
+        assert int(x["served"]) == n == int(x["branch0"]) + int(x["branch1"])
+        assert int(x["state_bytes"]) == int(x["snapshot_bytes"]) == (8 << int(x["q"])) * n
+        assert int(x["scheduling_read"]) == 0 and int(x["feedback_submits"]) == 1
+        assert int(x["ones"]) == int(x["branch1"])
+        assert int(x["cancelled"]) == int(x["recovered"]) == 1
+        assert 0 < int(x["min_steps"]) <= int(x["max_steps"]) <= int(x["min_steps"]) + 2
+    layers = load("linux-states")
+    for x in layers:
+        assert int(x["amplitudes"]) == 1 << int(x["q"])
+        for key in ("l2", "norm", "tv", "x", "y", "z", "bins", "pre_scale"):
+            assert 0 <= float(x[key]) < 5e-6
+        assert 0 <= float(x["max_abs"]) < 2e-6 and 0 <= float(x["reduction"]) < 1e-6
+        assert 0 <= float(x["max_prob"]) < 2e-6
+        assert 0 <= float(x["infidelity"]) < 1e-10 and 0 <= float(x["ref_norm"]) < 1e-10
+    for field, value in report["layer_max_22q"].items():
+        assert max(float(x[field]) for x in layers if x["run"] == "daily" and x["q"] == "22") == value
+    for p, b in pairs:
+        group = [x for x in layers if (x["provider"], x["backend"]) == (p, b)]
+        for run in ("gate", "daily"):
+            deep = [int(x["gates"]) for x in group if x["kind"] == "deep" and x["run"] == run]
+            assert deep == [29, 63, 64, 65, 128, 257, 384]
+        if b == "llvm":
+            assert [int(x["q"]) for x in group if x["kind"] == "analytic"] == [24, 26, 28]
+    print(len(scale), "scale runs,", len(ref), "22q comparisons,", len(tasks), "task runs")
+
+
+def check_readback(report):
+    runs = defaultdict(list)
+    for row in load("linux-readback"):
+        runs[row.pop("provider"), row.pop("backend"), row.pop("session")].append(row)
+    savings = defaultdict(list)
+    samples = defaultdict(list)
+    for (tag, backend, _), entries in runs.items():
+        meta = {tuple(r[k] for k in ("device_id", "first_large", "path", "remaining")) for r in entries}
+        (device, first, path, remaining), = meta
+        rows = [{"type": "device", "id": int(device)}]
+        rows.extend(dict(type="read", **{k: int(v) for k, v in r.items() if k != "path"}) for r in entries)
+        rows.append({"type": "ok", "remaining": int(remaining)})
+        assert path == report["readback"][tag]["path"]
+        small, large = verify(rows, int(tag[:4], 16), path == "staged", int(first), tag.endswith("-tight"))
+        savings[tag, backend].append(100 * (1 - large / small))
+        for r in rows[1:-1]:
+            if r["round"]:
+                samples[tag, backend, r["window"] >> 20].append(r["ns"])
+    assert len(runs) == 26
+    for (tag, backend), changes in sorted(savings.items()):
+        times = [median(samples[tag, backend, size]) for size in (1, 4)]
+        assert times == [report["readback"][tag]["median_ns"][f"{backend}-{n}MiB"] for n in (1, 4)]
+        print(tag, backend, len(changes), "sessions, pooled ms", [round(t / 1e6, 3) for t in times],
+              "median paired reduction %.2f%%" % median(changes))
+
+
+def main():
+    if not __debug__:
+        raise SystemExit("Assertions required")
+    d = json.loads((DATA / "daily.json").read_text())
+    check_devices(d["linux"])
+    check_readback(d["linux"])
+    for platform, run, path in [("macos", "daily", "mac"), ("linux", "daily", "linux"), ("linux", "gate", "linux")]:
+        s = d[platform]["schedule"]
+        summary = (s if path == "mac" else s[run])["summary"]
+        rows = [x for x in load(path + "-schedule") if x.get("run", "daily") == run]
+        assert len({r["id"] for r in rows}) == len(rows) == summary["cases"] == 60
+        assert Counter(x["engine"] for x in rows) == summary["selected"]
+        assert sum(x["best"] != x["engine"] for x in rows) == summary["slower_choices"]
+        for k in ("auto_ns", "cpu_ns", "best_ns"):
+            assert sum(int(x[k]) for x in rows) == summary["sum_" + k]
+        print(platform, run, "slower choices", summary["slower_choices"])
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,1394 @@
+{
+  "schema": "aether.consolidation041.daily/1",
+  "packages": {
+    "gate": {
+      "commit": "bc40dba49fbdbf7f2119f4909e740cff2846bfc8",
+      "manifest_sha256": "8e7701dee9f62a3e9089f28a586bcf76d46a84d0a40eb3070626d791a2b6573c",
+      "version": "0.4.1",
+      "status": "verified",
+      "files": 1737,
+      "payload_bytes": 30201295,
+      "publisher_signature": "not established",
+      "review": {},
+      "signatures": {}
+    },
+    "daily": {
+      "commit": "3df66b8243dee211f3d0255ec95187e82a85ee1a",
+      "manifest_sha256": "7345eec520da9efaa4dd7466ec124e2c610ec0efbcc9e21e854e4d4a738b7f5a",
+      "version": "0.4.1",
+      "status": "verified",
+      "files": 1737,
+      "payload_bytes": 30204169,
+      "publisher_signature": "not established",
+      "review": {},
+      "signatures": {}
+    },
+    "mac_gate": {
+      "commit": "bc40dba49fbdbf7f2119f4909e740cff2846bfc8",
+      "manifest_sha256": "dc3d8a35cd8106e93be21eedad743a317850311a135b7a35525ed0d292924729",
+      "version": "0.4.1",
+      "status": "review",
+      "files": 2123,
+      "payload_bytes": 334061660,
+      "publisher_signature": "not established",
+      "review": {
+        "private_build_directory/bundled_llvm": 1
+      },
+      "signatures": {
+        "ad_hoc": 71
+      }
+    },
+    "mac_daily": {
+      "commit": "3df66b8243dee211f3d0255ec95187e82a85ee1a",
+      "manifest_sha256": "9bb1725ac9b8cab281bedbb123c6ac2455d3f889a9f7723472dea20990343d84",
+      "version": "0.4.1",
+      "status": "review",
+      "files": 2123,
+      "payload_bytes": 334064422,
+      "publisher_signature": "not established",
+      "review": {
+        "private_build_directory/bundled_llvm": 1
+      },
+      "signatures": {
+        "ad_hoc": 71
+      }
+    }
+  },
+  "linux_changed_payloads": [
+    "aether-qplugins",
+    "aether-schedule",
+    "composite/lib/libaether_composite.a",
+    "composite/lib/libaether_composite.so",
+    "composite/sdk.json",
+    "composite/stdlib/device.aeth",
+    "composite/stdlib/quantum_frames.aeth",
+    "composite/stdlib/quantum_frames_device.aeth",
+    "composite/stdlib/vq_branch.aeth",
+    "composite/stdlib/vq_device.aeth",
+    "composite/stdlib/vq_sample.aeth",
+    "composite/stdlib/vq_shared.aeth",
+    "docs/DEVICE_KERNEL.md",
+    "stdlib/device.aeth",
+    "stdlib/quantum_frames.aeth",
+    "stdlib/quantum_frames_device.aeth",
+    "stdlib/vq_branch.aeth",
+    "stdlib/vq_device.aeth",
+    "stdlib/vq_sample.aeth",
+    "stdlib/vq_shared.aeth",
+    "tests/device_support.py",
+    "vqobserve",
+    "vqsample"
+  ],
+  "security": {
+    "linux": {
+      "version": "OpenSSL 4.1.1 1 Dec 2026",
+      "known_answers": [
+        "RFC 5869 A.1, A.2, A.3",
+        "NIST GCM-AES256 #5",
+        "RFC 8032 7.1 #1",
+        "SHA-256 abc"
+      ],
+      "ed25519": {
+        "library": "OpenSSL 4.1.1 1 Dec 2026",
+        "external_Ed25519_RFC8032": true,
+        "invalid_rejected": 3,
+        "external_SHA256_abc": true,
+        "native_SHA256_abc": true
+      },
+      "cms": "ML-KEM-768 Aether seal to CLI open",
+      "ml_dsa_65": {
+        "pure_empty_context": true,
+        "accepted": [
+          35
+        ],
+        "rejected": [
+          40
+        ]
+      },
+      "ml_kem_768": {
+        "encapsulation": 26,
+        "ciphertext_bytes": 1088,
+        "shared_output_bytes": 32
+      },
+      "interop": 24,
+      "stream": {
+        "exercises": [
+          [
+            "no implicit create",
+            66,
+            0
+          ],
+          [
+            "write 1",
+            0,
+            0
+          ],
+          [
+            "read 1",
+            0,
+            1
+          ],
+          [
+            "write 1048576",
+            0,
+            0
+          ],
+          [
+            "read 1048576",
+            0,
+            1048576
+          ],
+          [
+            "write 1048577",
+            0,
+            0
+          ],
+          [
+            "read 1048577",
+            0,
+            1048577
+          ],
+          [
+            "write 2097169",
+            0,
+            0
+          ],
+          [
+            "read 2097169",
+            0,
+            2097169
+          ],
+          [
+            "read abort",
+            75,
+            1048576
+          ],
+          [
+            "floor",
+            67,
+            0
+          ],
+          [
+            "publisher",
+            64,
+            0
+          ],
+          [
+            "recipient",
+            64,
+            0
+          ],
+          [
+            "clear file",
+            66,
+            0
+          ],
+          [
+            "duplicate",
+            67,
+            0
+          ],
+          [
+            "size 0",
+            65,
+            0
+          ],
+          [
+            "size 34359738369",
+            65,
+            0
+          ],
+          [
+            "size 2097168",
+            66,
+            0
+          ],
+          [
+            "size 2097170",
+            66,
+            0
+          ],
+          [
+            "signature",
+            64,
+            0
+          ],
+          [
+            "index",
+            64,
+            0
+          ],
+          [
+            "generation",
+            64,
+            0
+          ],
+          [
+            "zero length",
+            65,
+            0
+          ],
+          [
+            "too large",
+            65,
+            0
+          ],
+          [
+            "invalid kind",
+            67,
+            0
+          ],
+          [
+            "missing last",
+            66,
+            0
+          ],
+          [
+            "extra part",
+            66,
+            0
+          ],
+          [
+            "wrong part",
+            64,
+            0
+          ],
+          [
+            "clear record",
+            64,
+            0
+          ],
+          [
+            "damaged last",
+            64,
+            0
+          ],
+          [
+            "signed failing last GCM tag",
+            23,
+            0
+          ],
+          [
+            "delete cancel",
+            72,
+            0
+          ],
+          [
+            "recover",
+            0,
+            0
+          ],
+          [
+            "retain floor",
+            67,
+            0
+          ],
+          [
+            "delete after cancel",
+            0,
+            2097169
+          ],
+          [
+            "delete interrupt",
+            73,
+            0
+          ],
+          [
+            "recover",
+            0,
+            0
+          ],
+          [
+            "retain floor",
+            67,
+            0
+          ],
+          [
+            "delete after interrupt",
+            0,
+            2097169
+          ],
+          [
+            "wal cancel",
+            72,
+            0
+          ],
+          [
+            "recover",
+            0,
+            0
+          ],
+          [
+            "retain floor",
+            67,
+            0
+          ],
+          [
+            "wal after cancel",
+            0,
+            2097169
+          ],
+          [
+            "wal interrupt",
+            73,
+            0
+          ],
+          [
+            "recover",
+            0,
+            0
+          ],
+          [
+            "retain floor",
+            67,
+            0
+          ],
+          [
+            "wal after interrupt",
+            0,
+            2097169
+          ],
+          [
+            "short input",
+            61,
+            0
+          ],
+          [
+            "trailing input",
+            61,
+            0
+          ],
+          [
+            "wrong old recipient",
+            64,
+            0
+          ],
+          [
+            "untrusted publisher",
+            64,
+            0
+          ],
+          [
+            "wrong signing type",
+            65,
+            0
+          ],
+          [
+            "rotation rollback",
+            66,
+            0
+          ],
+          [
+            "reopen after third-party close",
+            0,
+            0
+          ],
+          [
+            "readonly after recovery",
+            0,
+            2097169
+          ],
+          [
+            "rotation race and snapshot",
+            [
+              0,
+              67
+            ],
+            0
+          ],
+          [
+            "old keys",
+            64,
+            0
+          ],
+          [
+            "old recipient",
+            64,
+            0
+          ],
+          [
+            "old publisher",
+            64,
+            0
+          ],
+          [
+            "latest",
+            0,
+            2097169
+          ],
+          [
+            "old generation",
+            67,
+            0
+          ],
+          [
+            "no advance",
+            65,
+            0
+          ],
+          [
+            "large",
+            0,
+            0
+          ],
+          [
+            "large read",
+            0,
+            17825799
+          ],
+          [
+            "delete late interruption",
+            73,
+            0
+          ],
+          [
+            "delete owner recovery",
+            0,
+            0
+          ],
+          [
+            "delete still generation 3",
+            0,
+            17825799
+          ],
+          [
+            "wal late interruption",
+            73,
+            0
+          ],
+          [
+            "wal owner recovery",
+            0,
+            0
+          ],
+          [
+            "wal still generation 3",
+            0,
+            17825799
+          ]
+        ],
+        "sizes": [
+          1,
+          1048576,
+          1048577,
+          2097169,
+          17825799
+        ]
+      },
+      "contract_intervals": 32640,
+      "lifetime_cells": 12,
+      "secret_variants": 12,
+      "rejects": 2,
+      "oskeys": {
+        "host": "Linux-7.3.8-1-cachyos-bore-x86_64-with-glibc2.44",
+        "libsecret": true,
+        "secret_service_running": false,
+        "scope": "library and session bus availability",
+        "persistent": false
+      }
+    },
+    "macos": {
+      "version": "OpenSSL 4.0.3 29 Sep 2026",
+      "known_answers": [
+        "RFC 5869 A.1, A.2, A.3",
+        "NIST GCM-AES256 #5",
+        "RFC 8032 7.1 #1",
+        "SHA-256 abc"
+      ],
+      "ed25519": {
+        "library": "OpenSSL 4.0.3 29 Sep 2026",
+        "external_Ed25519_RFC8032": true,
+        "invalid_rejected": 3,
+        "external_SHA256_abc": true,
+        "native_SHA256_abc": true
+      },
+      "cms": "ML-KEM-768 Aether seal to CLI open",
+      "ml_dsa_65": {
+        "pure_empty_context": true,
+        "accepted": [
+          35
+        ],
+        "rejected": [
+          40
+        ]
+      },
+      "ml_kem_768": {
+        "encapsulation": 26,
+        "ciphertext_bytes": 1088,
+        "shared_output_bytes": 32
+      },
+      "interop": 24,
+      "stream": {
+        "exercises": [
+          [
+            "no implicit create",
+            66,
+            0
+          ],
+          [
+            "write 1",
+            0,
+            0
+          ],
+          [
+            "read 1",
+            0,
+            1
+          ],
+          [
+            "write 1048576",
+            0,
+            0
+          ],
+          [
+            "read 1048576",
+            0,
+            1048576
+          ],
+          [
+            "write 1048577",
+            0,
+            0
+          ],
+          [
+            "read 1048577",
+            0,
+            1048577
+          ],
+          [
+            "write 2097169",
+            0,
+            0
+          ],
+          [
+            "read 2097169",
+            0,
+            2097169
+          ],
+          [
+            "read abort",
+            75,
+            1048576
+          ],
+          [
+            "floor",
+            67,
+            0
+          ],
+          [
+            "publisher",
+            64,
+            0
+          ],
+          [
+            "recipient",
+            64,
+            0
+          ],
+          [
+            "clear file",
+            66,
+            0
+          ],
+          [
+            "duplicate",
+            67,
+            0
+          ],
+          [
+            "size 0",
+            65,
+            0
+          ],
+          [
+            "size 34359738369",
+            65,
+            0
+          ],
+          [
+            "size 2097168",
+            66,
+            0
+          ],
+          [
+            "size 2097170",
+            66,
+            0
+          ],
+          [
+            "signature",
+            64,
+            0
+          ],
+          [
+            "index",
+            64,
+            0
+          ],
+          [
+            "generation",
+            64,
+            0
+          ],
+          [
+            "zero length",
+            65,
+            0
+          ],
+          [
+            "too large",
+            65,
+            0
+          ],
+          [
+            "invalid kind",
+            67,
+            0
+          ],
+          [
+            "missing last",
+            66,
+            0
+          ],
+          [
+            "extra part",
+            66,
+            0
+          ],
+          [
+            "wrong part",
+            64,
+            0
+          ],
+          [
+            "clear record",
+            64,
+            0
+          ],
+          [
+            "damaged last",
+            64,
+            0
+          ],
+          [
+            "signed failing last GCM tag",
+            23,
+            0
+          ],
+          [
+            "delete cancel",
+            72,
+            0
+          ],
+          [
+            "recover",
+            0,
+            0
+          ],
+          [
+            "retain floor",
+            67,
+            0
+          ],
+          [
+            "delete after cancel",
+            0,
+            2097169
+          ],
+          [
+            "delete interrupt",
+            73,
+            0
+          ],
+          [
+            "recover",
+            0,
+            0
+          ],
+          [
+            "retain floor",
+            67,
+            0
+          ],
+          [
+            "delete after interrupt",
+            0,
+            2097169
+          ],
+          [
+            "wal cancel",
+            72,
+            0
+          ],
+          [
+            "recover",
+            0,
+            0
+          ],
+          [
+            "retain floor",
+            67,
+            0
+          ],
+          [
+            "wal after cancel",
+            0,
+            2097169
+          ],
+          [
+            "wal interrupt",
+            73,
+            0
+          ],
+          [
+            "recover",
+            0,
+            0
+          ],
+          [
+            "retain floor",
+            67,
+            0
+          ],
+          [
+            "wal after interrupt",
+            0,
+            2097169
+          ],
+          [
+            "short input",
+            61,
+            0
+          ],
+          [
+            "trailing input",
+            61,
+            0
+          ],
+          [
+            "wrong old recipient",
+            64,
+            0
+          ],
+          [
+            "untrusted publisher",
+            64,
+            0
+          ],
+          [
+            "wrong signing type",
+            65,
+            0
+          ],
+          [
+            "rotation rollback",
+            66,
+            0
+          ],
+          [
+            "reopen after third-party close",
+            0,
+            0
+          ],
+          [
+            "readonly after recovery",
+            0,
+            2097169
+          ],
+          [
+            "rotation race and snapshot",
+            [
+              0,
+              67
+            ],
+            0
+          ],
+          [
+            "old keys",
+            64,
+            0
+          ],
+          [
+            "old recipient",
+            64,
+            0
+          ],
+          [
+            "old publisher",
+            64,
+            0
+          ],
+          [
+            "latest",
+            0,
+            2097169
+          ],
+          [
+            "old generation",
+            67,
+            0
+          ],
+          [
+            "no advance",
+            65,
+            0
+          ],
+          [
+            "large",
+            0,
+            0
+          ],
+          [
+            "large read",
+            0,
+            17825799
+          ],
+          [
+            "delete late interruption",
+            73,
+            0
+          ],
+          [
+            "delete owner recovery",
+            0,
+            0
+          ],
+          [
+            "delete still generation 3",
+            0,
+            17825799
+          ],
+          [
+            "wal late interruption",
+            73,
+            0
+          ],
+          [
+            "wal owner recovery",
+            0,
+            0
+          ],
+          [
+            "wal still generation 3",
+            0,
+            17825799
+          ]
+        ],
+        "sizes": [
+          1,
+          1048576,
+          1048577,
+          2097169,
+          17825799
+        ]
+      },
+      "contract_intervals": 32640,
+      "lifetime_cells": 12,
+      "secret_variants": 12,
+      "rejects": 2
+    }
+  },
+  "linux": {
+    "cpu": "AMD Ryzen 7 5800H",
+    "llvm": "23.1.5",
+    "os": "Linux 7.3.8-1-cachyos-bore x86_64",
+    "scales": {
+      "cuda": {
+        "gate": {
+          "passed": 80,
+          "failed": 0,
+          "blocked": 0,
+          "skipped": 0,
+          "device": "NVIDIA GeForce RTX 3060 Laptop GPU",
+          "target": "cuda",
+          "max_buffer": 6108020736,
+          "heap": 6108020736,
+          "source_sha256": "22661c4111a9cff562621c5d456dcf45df841d32d80bd9d85c29765815580740"
+        },
+        "pressure": {
+          "passed": 3,
+          "failed": 0,
+          "blocked": 0,
+          "skipped": 0,
+          "device": "NVIDIA GeForce RTX 3060 Laptop GPU",
+          "target": "cuda",
+          "max_buffer": 6108020736,
+          "heap": 6108020736,
+          "source_sha256": "6c183dfa51e1cb132317108fab9c23fca71fdaa11558ab00564ffe2f5425dd8c"
+        },
+        "daily": {
+          "passed": 44,
+          "failed": 0,
+          "blocked": 0,
+          "skipped": 0,
+          "device": "NVIDIA GeForce RTX 3060 Laptop GPU",
+          "target": "cuda",
+          "max_buffer": 6108020736,
+          "heap": 6108020736,
+          "source_sha256": "a46ba6ec662898d6c6c251dce5cbc44dbcd067203d733d2bad9296c260bd590a"
+        }
+      },
+      "10de": {
+        "gate": {
+          "passed": 80,
+          "failed": 0,
+          "blocked": 0,
+          "skipped": 0,
+          "device": "NVIDIA GeForce RTX 3060 Laptop GPU",
+          "target": "vulkan",
+          "max_buffer": 4294967295,
+          "heap": 6442450944,
+          "source_sha256": "0f3754e57994fcf4225adc6f05f8bddeae86f1fa7eeeacd34c3dd586f04cbaf6"
+        },
+        "pressure": {
+          "passed": 3,
+          "failed": 0,
+          "blocked": 0,
+          "skipped": 0,
+          "device": "NVIDIA GeForce RTX 3060 Laptop GPU",
+          "target": "vulkan",
+          "max_buffer": 4294967295,
+          "heap": 6442450944,
+          "source_sha256": "2dccb72d6c8b6f806820acbb533c07e5f9494b4d8b54ac49e94d98a877fd0b38"
+        },
+        "daily": {
+          "passed": 44,
+          "failed": 0,
+          "blocked": 0,
+          "skipped": 0,
+          "device": "NVIDIA GeForce RTX 3060 Laptop GPU",
+          "target": "vulkan",
+          "max_buffer": 4294967295,
+          "heap": 6442450944,
+          "source_sha256": "d642442a28fe6943eef154237a062e2d5615b4ca2f7ef74e3392618e73fff5c3"
+        }
+      },
+      "1002": {
+        "gate": {
+          "passed": 80,
+          "failed": 0,
+          "blocked": 0,
+          "skipped": 0,
+          "device": "AMD Radeon Graphics (RADV RENOIR)",
+          "target": "vulkan",
+          "max_buffer": 4294967295,
+          "heap": 5708279808,
+          "source_sha256": "7e6225ae5939e8615d14067bbeea1842add7ca6e060a24fc574fdc6dcd9dc366"
+        },
+        "pressure": {
+          "passed": 3,
+          "failed": 0,
+          "blocked": 0,
+          "skipped": 0,
+          "device": "AMD Radeon Graphics (RADV RENOIR)",
+          "target": "vulkan",
+          "max_buffer": 4294967295,
+          "heap": 5708279808,
+          "source_sha256": "25b5c0b5b48997792ff53765f92099b45f9bf53dca068c46d16dc8960a558b9c"
+        },
+        "daily": {
+          "passed": 44,
+          "failed": 0,
+          "blocked": 0,
+          "skipped": 0,
+          "device": "AMD Radeon Graphics (RADV RENOIR)",
+          "target": "vulkan",
+          "max_buffer": 4294967295,
+          "heap": 5708279808,
+          "source_sha256": "96a2d017484f5eaf4fb2aa3bbdd16d13f222631755794d6f106d78f1dcab0665"
+        }
+      }
+    },
+    "reference_rows": 54,
+    "readback": {
+      "1002": {
+        "raw_sha256": "6d6af473e5a7fad4d3d2498cfa6ea2a1a1c39ffa3533b03b7eb6dcb21186ff6f",
+        "path": "mapped",
+        "runs": 12,
+        "median_ns": {
+          "llvm-4MiB": 163467569.5,
+          "llvm-1MiB": 163439360.0,
+          "c-1MiB": 163273439.5,
+          "c-4MiB": 163228426.5
+        }
+      },
+      "10de": {
+        "raw_sha256": "3ad7876a76077e9037a611ca1d76800d28219592c04177fbb72983f0ce185307",
+        "path": "staged",
+        "runs": 12,
+        "median_ns": {
+          "llvm-4MiB": 28375238.5,
+          "llvm-1MiB": 60460514.0,
+          "c-1MiB": 59016485.5,
+          "c-4MiB": 28579994.0
+        }
+      },
+      "10de-tight": {
+        "raw_sha256": "5803a60ff7a8b53edf1a874c43194c28f0837646a67ef468fd1464cb3de6850b",
+        "path": "staged",
+        "runs": 2,
+        "median_ns": {
+          "llvm-4MiB": 58712276.5,
+          "llvm-1MiB": 60003277.0,
+          "c-1MiB": 59474458.5,
+          "c-4MiB": 57898636.0
+        }
+      }
+    },
+    "schedule": {
+      "gate": {
+        "summary": {
+          "cases": 60,
+          "selected": {
+            "cpu": 60
+          },
+          "slower_choices": 2,
+          "slower_fraction": 0.03333333333333333,
+          "slower_observed_fraction": 0.5,
+          "median_regret": 0,
+          "worst_choice": {
+            "id": "test-deep-17-1-warm-throughput",
+            "engine": "cpu",
+            "best": "cuda",
+            "policy_regret": 0.09684942096099514
+          },
+          "worst_observed": {
+            "id": "test-live-16-3-cold-latency",
+            "engine": "cpu",
+            "best": "cpu",
+            "observed_ratio": 1.6575202521638244
+          },
+          "sum_auto_ns": 77713887,
+          "sum_cpu_ns": 77591754,
+          "sum_best_ns": 77274837,
+          "median_decision_ns": 320,
+          "median_identity_ns": 563851,
+          "median_cache_ns": 362855,
+          "median_probe_ns": 3486
+        },
+        "calibration_rows": 162,
+        "holdout_sha256": "45fff8c5baf002391dd2a9768b54475eeb8efec3cc0e424e5ddaea4d55780be0"
+      },
+      "daily": {
+        "summary": {
+          "cases": 60,
+          "selected": {
+            "cpu": 60
+          },
+          "slower_choices": 1,
+          "slower_fraction": 0.016666666666666666,
+          "slower_observed_fraction": 0.48333333333333334,
+          "median_regret": 0,
+          "worst_choice": {
+            "id": "test-deep-17-1-warm-throughput",
+            "engine": "cpu",
+            "best": "cuda",
+            "policy_regret": 0.2675769264486718
+          },
+          "worst_observed": {
+            "id": "test-single-16-3-cold-latency",
+            "engine": "cpu",
+            "best": "cpu",
+            "observed_ratio": 1.595241105688287
+          },
+          "sum_auto_ns": 77204296,
+          "sum_cpu_ns": 75293779,
+          "sum_best_ns": 75135062,
+          "median_decision_ns": 291,
+          "median_identity_ns": 575150,
+          "median_cache_ns": 364584,
+          "median_probe_ns": 3486
+        },
+        "calibration_rows": 162,
+        "holdout_sha256": "acc3e5fdaca80d3fe1ecd7c77169a1544efa119a8f2ec682457a94e15e77a00d"
+      }
+    },
+    "math_equivalence_rows": 102,
+    "device_checks": {
+      "cuda": {
+        "backend": "cuda",
+        "sample_checks": 177,
+        "observe_22q": [
+          {
+            "terms": 8,
+            "submits": 1,
+            "passes": 2,
+            "read": 36,
+            "scratch": 73728,
+            "max_abs": 1.22110056733e-07,
+            "energy_err": 4.12452087317e-07
+          },
+          {
+            "terms": 8,
+            "submits": 1,
+            "passes": 2,
+            "read": 36,
+            "scratch": 73728,
+            "max_abs": 1.22110056733e-07,
+            "energy_err": 4.12452087317e-07
+          }
+        ]
+      },
+      "10de": {
+        "backend": "vulkan",
+        "sample_checks": 177,
+        "observe_22q": [
+          {
+            "terms": 8,
+            "submits": 1,
+            "passes": 2,
+            "read": 36,
+            "scratch": 65712,
+            "max_abs": 1.04675457802e-07,
+            "energy_err": 2.63439030923e-07
+          },
+          {
+            "terms": 8,
+            "submits": 1,
+            "passes": 2,
+            "read": 36,
+            "scratch": 65712,
+            "max_abs": 1.04675457802e-07,
+            "energy_err": 2.63439030923e-07
+          }
+        ]
+      },
+      "1002": {
+        "backend": "vulkan",
+        "sample_checks": 177,
+        "observe_22q": [
+          {
+            "terms": 8,
+            "submits": 1,
+            "passes": 2,
+            "read": 36,
+            "scratch": 65712,
+            "max_abs": 1.22110056733e-07,
+            "energy_err": 4.12452103415e-07
+          },
+          {
+            "terms": 8,
+            "submits": 1,
+            "passes": 2,
+            "read": 36,
+            "scratch": 65712,
+            "max_abs": 1.22110056733e-07,
+            "energy_err": 4.12452103415e-07
+          }
+        ]
+      }
+    },
+    "reference_max": {
+      "component": 5.3730591531575556e-08,
+      "norm": 4.4387592401662346e-07,
+      "probability_l1": 4.721484210433195e-07,
+      "x_error": 4.4416459710205913e-07,
+      "z_error": 2.98178798405907e-08,
+      "p1_reduction": 2.227025427403717e-07
+    },
+    "layer_max_22q": {
+      "max_abs": 2.36038883985e-08,
+      "l2": 5.91847143732e-07,
+      "tv": 2.84751928843e-07,
+      "norm": 2.76476511907e-07,
+      "x": 1.97861320439e-07,
+      "y": 2.21317772775e-07,
+      "z": 7.59408035345e-08
+    }
+  },
+  "macos": {
+    "schedule": {
+      "summary": {
+        "cases": 60,
+        "selected": {
+          "cpu": 60
+        },
+        "slower_choices": 0,
+        "slower_fraction": 0,
+        "slower_observed_fraction": 0.43333333333333335,
+        "median_regret": 0,
+        "worst_choice": {
+          "id": "test-deep-22-4-cold-latency",
+          "engine": "cpu",
+          "best": "cpu",
+          "policy_regret": 0
+        },
+        "worst_observed": {
+          "id": "test-mixed-16-3-cold-latency",
+          "engine": "cpu",
+          "best": "cpu",
+          "observed_ratio": 2.381358778625954
+        },
+        "sum_auto_ns": 45107751,
+        "sum_cpu_ns": 41192586,
+        "sum_best_ns": 41192586,
+        "median_decision_ns": 208,
+        "median_identity_ns": 78958,
+        "median_cache_ns": 153333,
+        "median_probe_ns": 2916
+      },
+      "calibration_rows": 162,
+      "holdout_sha256": "f90ee73444a98ca7a6814b73db8b5b1cc3b75714af66a3879ae940625305f0eb"
+    },
+    "cpu": "Apple M4",
+    "llvm": "23.1.8",
+    "changed_payloads": [
+      "aether-qplugins",
+      "aether-schedule",
+      "composite/lib/libaether_composite.a",
+      "composite/lib/libaether_composite.dylib",
+      "composite/sdk.json",
+      "composite/stdlib/device.aeth",
+      "composite/stdlib/quantum_frames.aeth",
+      "composite/stdlib/quantum_frames_device.aeth",
+      "composite/stdlib/vq_branch.aeth",
+      "composite/stdlib/vq_device.aeth",
+      "composite/stdlib/vq_sample.aeth",
+      "composite/stdlib/vq_shared.aeth",
+      "docs/DEVICE_KERNEL.md",
+      "stdlib/device.aeth",
+      "stdlib/quantum_frames.aeth",
+      "stdlib/quantum_frames_device.aeth",
+      "stdlib/vq_branch.aeth",
+      "stdlib/vq_device.aeth",
+      "stdlib/vq_sample.aeth",
+      "stdlib/vq_shared.aeth",
+      "tests/device_support.py",
+      "vqobserve",
+      "vqsample"
+    ],
+    "device_checks": {
+      "metal": {
+        "backend": "metal",
+        "sample_checks": 177,
+        "observe_22q": [
+          {
+            "terms": 8,
+            "submits": 1,
+            "passes": 2,
+            "read": 36,
+            "scratch": 98304,
+            "max_abs": 1.04675457857e-07,
+            "energy_err": 2.63439859094e-07
+          },
+          {
+            "terms": 8,
+            "submits": 1,
+            "passes": 2,
+            "read": 36,
+            "scratch": 98304,
+            "max_abs": 1.04675457857e-07,
+            "energy_err": 2.63439859094e-07
+          }
+        ]
+      },
+      "vulkan": {
+        "backend": "vulkan",
+        "sample_checks": 177,
+        "observe_22q": [
+          {
+            "terms": 8,
+            "submits": 1,
+            "passes": 2,
+            "read": 36,
+            "scratch": 65688,
+            "max_abs": 1.81714701397e-07,
+            "energy_err": 2.12775847108e-07
+          },
+          {
+            "terms": 8,
+            "submits": 1,
+            "passes": 2,
+            "read": 36,
+            "scratch": 65688,
+            "max_abs": 1.81714701397e-07,
+            "energy_err": 2.12775847108e-07
+          }
+        ]
+      }
+    }
+  },
+  "windows_rebuild": {
+    "source_commit": "3df66b8243dee211f3d0255ec95187e82a85ee1a",
+    "same_commit": true,
+    "files": 657,
+    "manifest_sha256": "950742e27d5dbc61c5b4d382b8d09745026e36da48584990bfa35e99f39af920",
+    "differing": []
+  },
+  "web": {
+    "catalog_sha256": "f24092c79093d2e8cb60dba0bc974269c3725efccb4c8cb570702d95cdf2c6e8",
+    "browsers": [
+      {
+        "engine": "chromium",
+        "version": "160.0.8195.19",
+        "sdk": 68,
+        "ui": 9,
+        "modes": [
+          "file",
+          "file-default",
+          "http"
+        ],
+        "adapter": "metal-3"
+      },
+      {
+        "engine": "firefox",
+        "version": "162.0",
+        "sdk": 46,
+        "ui": 9,
+        "modes": [
+          "file",
+          "file-default",
+          "http"
+        ],
+        "adapter": null
+      },
+      {
+        "engine": "webkit",
+        "version": "27.2",
+        "sdk": 68,
+        "ui": 9,
+        "modes": [
+          "file",
+          "file-default",
+          "http"
+        ],
+        "adapter": "apple"
+      }
+    ],
+    "browser_payload_identical": 44,
+    "state": {
+      "badCheckpointCalls": 104,
+      "staleRejected": 12,
+      "threads": 20
+    },
+    "loss": {
+      "passed": 18,
+      "failed": 0,
+      "scope": "Node Workers and real AW1 scalar Wasm, mock GPU object and fixed valid readbacks. No hardware or shader execution."
+    },
+    "lab": {
+      "native": 180,
+      "web": 138,
+      "negative": 108,
+      "variants": [
+        {
+          "variant": "scalar",
+          "pages": 529,
+          "live": 0,
+          "peak": 34633504
+        },
+        {
+          "variant": "simd",
+          "pages": 529,
+          "live": 0,
+          "peak": 34633504
+        }
+      ]
+    },
+    "mote": {
+      "queries": 13,
+      "count": 26,
+      "max": 0
+    }
+  }
+}
