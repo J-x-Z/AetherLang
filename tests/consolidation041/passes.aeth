@@ -1,0 +1,120 @@
+// Shared CPU traversals. Output is the complete result, outside the timer.
+// Each case begins on an independent, nonzero batch index.
+use result::Result;
+use quantum::*;
+use quantum_pauli::*;
+use statevector::*;
+use parse_int::parse_bounded_i64;
+extern "C" {
+    fn printf(fmt:*u8,...)->i32;
+    fn cons_clock()->u64;
+    fn cons_emit(p:*void,n:u64)->i32;
+}
+fn ok(rc:i32)->Result<(),i32> {
+    if rc!=0 {return Result::Err(rc);}
+    Result::Ok(())
+}
+
+fn circuit(n:u32,kind:u32,depth:u32)->Result<*Circuit,i32> {
+    let c:*Circuit=quantum_new(n)?;
+    let mut j:u32=0;
+    if kind!=2 {
+        while j<n {
+            ok(quantum_gate(c,Q_RY,j,0,0.051*(j as f64)+0.41))?;
+            j+=1;
+        }
+    }
+    j=0;
+    while j<depth {
+        let theta:f64=0.124*(j as f64)-0.461;
+        let t:u32=(j*5+1)%n;
+        let r:u32=(t+1+(3*j)%(n-1))%n;
+        if kind==1 {
+            // Same pair, different complex matrices. Include controlled
+            // and nonadjacent exchanges and an odd, unpaired tail.
+            let a:i32=if j%4==0 {Q_CX} else if j%4==1 {Q_RX} else if j%4==2 {Q_RY} else {Q_SWAP};
+            let b:i32=if j%4==0 {Q_CZ} else if j%4==3 {Q_SWAP} else {Q_RZ};
+            ok(quantum_gate(c,a,t,r,theta))?;
+            ok(quantum_gate(c,b,t,r,0.4-theta))?;
+        } else if kind==2 {
+            let k:i32=if j%3==0 {Q_RX} else if j%3==1 {Q_CX} else {Q_SWAP};
+            ok(quantum_gate(c,k,n-1,0,theta))?;
+        } else {
+            ok(quantum_gate(c,1+(j%10) as i32,t,r,theta))?;
+        }
+        j+=1;
+    }
+    ok(quantum_gate(c,Q_H,0,0,0.0))?;
+    Result::Ok(c)
+}
+fn vectors(c:*Circuit,first:u32,iterations:u32,samples:u32)->Result<(),i32> {
+    let batch:u32=if c.qubits<=8 {5} else {1};
+    let p:*SVPlan=sv_compile_f32(c,batch,c.qubits-1,257,4547)?;
+    let h:*SVHost=sv_host(p,536870912)?;
+    let mut i:u32=0;
+    while i<=samples {
+        let mut j:u32=0;
+        let t:u64=cons_clock();
+        while j<iterations {
+            ok(sv_cpu_range(p,h,first,false))?;
+            j+=1;
+        }
+        let elapsed:u64=cons_clock()-t;
+        printf("%llu\n",elapsed);
+        i+=1;
+    }
+    ok(sv_sample_range(p,h,first))?;
+    ok(cons_emit(h.psi as *void,4*(p.elements as u64)))?;
+    ok(cons_emit(h.partial as *void,4*(p.parts as u64)))?;
+    ok(cons_emit(h.hist as *void,16*(p.batch as u64)))?;
+    sv_host_free(h);sv_free(p);
+    Result::Ok(())
+}
+fn observations(c:*Circuit,n:u32,iterations:u32,samples:u32)->Result<(),i32> {
+    let s:*QuantumState=quantum_simulate(c,c.qubits)?;
+    let mut terms:[PauliTerm;16]=[PauliTerm{x:0,z:0,weight:0.0};16];
+    let mut values:[f64;17]=[0.0;17];
+    let mut i:u32=0;
+    while i<n {
+        let k:u64=i as u64;
+        terms[i]=PauliTerm{x:(k*359+1)&(s.length-1),z:((k+1)*453)&(s.length-1),weight:0.441*(i as f64)-1.3};
+        i+=1;
+    }
+    i=0;
+    while i<=samples {
+        let mut j:u32=0;
+        let t:u64=cons_clock();
+        while j<iterations {
+            values[n]=quantum_observe(s,&mut terms[0] as *PauliTerm,n,&mut values[0] as *f64,n)?;
+            j+=1;
+        }
+        let elapsed:u64=cons_clock()-t;
+        printf("%llu\n",elapsed);
+        i+=1;
+    }
+    let output:*f64=&mut values[0] as *f64;
+    ok(cons_emit(output as *void,8*((n+1) as u64)))?;
+    quantum_state_free(s);
+    Result::Ok(())
+}
+fn run(argv:**u8)->Result<(),i32> {
+    let mut args:[i64;5]=[0;5];
+    let mut i:u32=0;
+    while i<5 {
+        if !parse_bounded_i64(argv[i+1],4096,&mut args[i] as *i64) || args[i]<0 {return Result::Err(50);}
+        i+=1;
+    }
+    let n:u32=args[0] as u32;let kind:u32=args[1] as u32;let size:u32=args[2] as u32;
+    let iterations:u32=args[3] as u32;let samples:u32=args[4] as u32;
+    if n<2 || n>22 || kind>3 || size==0 || size>100 || (kind==3 && size>16) ||
+       iterations==0 {return Result::Err(51);}
+    let depth:u32=if kind==3 {21} else {size};
+    let c:*Circuit=circuit(n,kind,depth)?;
+    let rc:Result<(),i32>=if kind==3 {observations(c,size,iterations,samples)}
+        else {vectors(c,13,iterations,samples)};
+    quantum_free(c);rc
+}
+fn main(argc:i32,argv:**u8)->i32 {
+    if argc!=6 {return 1;}
+    return match run(argv){Result::Ok(_)=>0,Result::Err(e)=>e};
+}
